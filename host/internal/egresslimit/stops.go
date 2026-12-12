@@ -67,18 +67,6 @@ func (s *Stops) Clear(name string) error {
 	return s.save(next)
 }
 
-// Keep forgets the stop of each microVM keep does not report, as one that no longer exists or runs.
-func (s *Stops) Keep(keep func(name string) bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := maps.Clone(s.m)
-	maps.DeleteFunc(next, func(name string, _ Stop) bool { return !keep(name) })
-	if len(next) == len(s.m) {
-		return nil
-	}
-	return s.save(next)
-}
-
 func (s *Stops) save(next map[string]Stop) error {
 	if s.file != "" {
 		raw, err := json.Marshal(next)

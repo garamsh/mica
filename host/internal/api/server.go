@@ -23,6 +23,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	hostegress "github.com/garamsh/mvmd/host/internal/egress"
+	"github.com/garamsh/mvmd/host/internal/egresslimit"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/identity"
@@ -54,6 +55,9 @@ type Deps struct {
 	// MachineLimits are the egress limits the host's firewall holds its Machines to, which GET /v1/host
 	// reports (ADR 0105); nil on a host that writes no table inet naru.
 	MachineLimits *hostapi.MachineLimits
+	// EgressStops are the stops the host made of its Machines for their egress tries (ADR 0107), which
+	// a microVM reports as hostStop while it does not run; nil on a host that writes no table inet naru.
+	EgressStops *egresslimit.Stops
 	// Networks holds the host's virtual networks and the tunnel's peers. Nil means the host was
 	// started without them: the calls that need them are 501, and a microVM is created on none.
 	Networks Networks

@@ -53,8 +53,10 @@ func newWatch(t *testing.T) *watchRig {
 	r := &watchRig{counter: &fakeCounter{tries: map[netip.Addr]network.Tries{}}, rt: &fakeStopper{}, now: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC), log: &bytes.Buffer{}}
 	r.w = &egresslimit.Watch{
 		Tries: r.counter, Runtime: r.rt, Stops: stops, Window: 10 * time.Minute, MailTries: 50, ConnectionTries: 1000,
-		Machines: func(context.Context) ([]egresslimit.Machine, error) { return []egresslimit.Machine{machineA, machineB}, nil },
-		Now:      func() time.Time { return r.now }, Log: slog.New(slog.NewJSONHandler(r.log, nil)),
+		Machines: func(context.Context) ([]egresslimit.Machine, error) {
+			return []egresslimit.Machine{machineA, machineB}, nil
+		},
+		Now: func() time.Time { return r.now }, Log: slog.New(slog.NewJSONHandler(r.log, nil)),
 	}
 	return r
 }
