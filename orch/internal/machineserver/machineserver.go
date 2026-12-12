@@ -93,6 +93,7 @@ func (h *handler) routes() []route {
 		{"GET " + p + "secrets", h.serve(h.secrets)},
 		{"GET " + p + "secrets/{name}", h.serve(h.secret)},
 		{"DELETE " + p + "secrets/{name}", h.serve(h.deleteSecret)},
+		{"GET " + p + "gateway-keys", h.serve(h.gatewayKeys)},
 		{anonymous, h.register},
 		{"POST " + p + "renew", h.serve(h.renew)},
 	}

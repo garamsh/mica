@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/ecdh"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/garamsh/mvmd/egress/internal/ca"
 	"github.com/garamsh/mvmd/egress/internal/gateway"
+	"github.com/garamsh/mvmd/egress/internal/keys"
 	"github.com/garamsh/mvmd/lib/wire"
 )
 
@@ -32,6 +34,7 @@ func main() {
 func run() error {
 	control := flag.String("control", wire.EgressControlSocket, "the unix socket the control API is served on")
 	state := flag.String("state", gateway.DefaultStateDir, "the directory, mode 0700, that keeps each workspace's CA")
+	keyDir := flag.String("keys", gateway.DefaultKeyDir, "the directory of the private keys secrets are sealed to, one PKCS#8 PEM file each, mode 0600")
 	flag.Parse()
 	log := slog.Default()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -41,7 +44,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	g := gateway.New(gateway.Config{Log: log, Authorities: ca.NewStore(*state)})
+	held, refused := keys.Load(*keyDir)
+	for _, err := range refused {
+		log.Error("egress refused a key", "err", err)
+	}
+	log.Info("keys", "dir", *keyDir, "ids", keys.IDs(held))
+	g := gateway.New(gateway.Config{Log: log, Authorities: ca.NewStore(*state),
+		Keys: func() (map[string]*ecdh.PrivateKey, []error) { return keys.Load(*keyDir) }})
 	srv := &http.Server{Handler: g.ControlHandler(), ReadHeaderTimeout: 5 * time.Second}
 	errs := make(chan error, 1)
 	go func() { errs <- srv.Serve(l) }()

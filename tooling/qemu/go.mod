@@ -8,6 +8,7 @@ require (
 	github.com/garamsh/mvmd/lib/machineapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/orchapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/runtimeapi v0.1.0-dev.3
+	github.com/garamsh/mvmd/lib/sealed v0.0.0-00010101000000-000000000000
 	github.com/ulikunitz/xz v0.5.17
 	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/crypto v0.60.0
@@ -51,3 +52,5 @@ replace github.com/garamsh/mvmd/lib/wire => ../../lib/wire
 replace github.com/garamsh/mvmd/lib/machineapi => ../../lib/machineapi
 
 replace github.com/garamsh/mvmd/lib/routeapi => ../../lib/routeapi
+
+replace github.com/garamsh/mvmd/lib/sealed => ../../lib/sealed

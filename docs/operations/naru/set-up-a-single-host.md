@@ -85,4 +85,5 @@ A host whose signer has authorities that setup did not make, with nothing in `/v
 ## What it does not do
 
 - It puts nothing on the host's network: the proxy, like the Machine API, listens on the loopback alone, so a Machine's services are not reached from outside the host.
+- It places no gateway key, so the host takes no secret until the operator places one in `/var/lib/mvm-egress/keys` ([egress-gateway.md](../egress-gateway.md) §The gateway key).
 - `/var/lib/mvmctl/single-host` holds root of the host's signer, with the passphrase beside it: keep it out of backups that others can read.

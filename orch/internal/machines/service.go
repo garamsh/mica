@@ -64,6 +64,12 @@ type Service interface {
 	Secret(ctx context.Context, caller, name string) (machineapi.Secret, error)
 	Secrets(ctx context.Context, caller string) ([]machineapi.Secret, error)
 	DeleteSecret(ctx context.Context, caller, name string) error
+	// GatewayKeys answers the gateway keys a secret's value may be sealed to, ordered by ID; the
+	// operator adds one from its PEM, as openssl pkey -pubout writes it, and deletes one no secret
+	// is sealed to (ADR 0104 item 2). A secret's PUT names one of them, its keyId, or is refused.
+	GatewayKeys(ctx context.Context) ([]machineapi.GatewayKey, error)
+	AddGatewayKey(ctx context.Context, pem []byte) (k machineapi.GatewayKey, created bool, err error)
+	DeleteGatewayKey(ctx context.Context, id string) error
 	// PutCaller and Callers are the operator's grants of alias domains (naru ADR 0112 item 3).
 	PutCaller(ctx context.Context, c Caller) (Caller, error)
 	Callers(ctx context.Context) ([]Caller, error)
