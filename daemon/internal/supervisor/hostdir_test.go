@@ -36,6 +36,7 @@ func TestVirtiofsdArgs(t *testing.T) {
 		"--fd=3",
 		"--shared-dir=/state/hostdir",
 		"--sandbox=namespace",
+		"--thread-pool-size=0",
 		"--seccomp=kill",
 		"--cache=auto",
 		"--inode-file-handles=never",
@@ -221,9 +222,10 @@ func TestServeMain_MountsTheDirectoryThatWasOpened(t *testing.T) {
 	root, shared, outside := shareTree(t)
 	require.NoError(t, os.WriteFile(filepath.Join(shared, "mine"), nil, 0o644))
 	fake := filepath.Join(t.TempDir(), "virtiofsd")
-	script := "#!/bin/sh\nprintf '{\"seen\":\"%s\"}' \"$(ls \"$1\" | tr '\\n' ' ')\"\n"
+	script := "#!/bin/sh\nprintf '{\"seen\":\"%s\",\"env\":\"%s\"}' \"$(ls \"$1\" | tr '\\n' ' ')\" \"$(env | grep -v '^\\(PWD\\|SHLVL\\|_\\|OLDPWD\\)=' | wc -l | tr -d ' ')\"\n"
 	require.NoError(t, os.WriteFile(fake, []byte(script), 0o755))
 
 	res := inMountNamespace(t, "serve", map[string]string{"Root": root, "Shared": shared, "Outside": outside, "Fake": fake})
 	assert.Equal(t, "mine ", res["seen"], "virtiofsd sees the directory that was opened, not what the name leads to now")
+	assert.Equal(t, "0", res["env"], "virtiofsd is given no environment of the supervisor's")
 }

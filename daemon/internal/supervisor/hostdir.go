@@ -79,7 +79,7 @@ const (
 // Every flag whose default decides what the guest can do or the host's files
 // suffer is given, so that a virtiofsd release that changes a default changes
 // nothing here: it sandboxes itself in namespaces whose root is the directory,
-// kills itself on a system call outside its list, caches as the guest asks, opens
+// kills itself on a system call outside its list, serves each request on the thread that reads it with no pool, caches as the guest asks, opens
 // files by path and no file handle, takes no extended attribute, ACL or security
 // label, and gives every guest user the owner's ids, so a write of the guest,
 // root or not, lands as the owner.
@@ -89,6 +89,7 @@ func virtiofsdArgs(d *pb.HostDirectory, shared string) []string {
 		"--fd=" + strconv.Itoa(socketFD),
 		"--shared-dir=" + shared,
 		"--sandbox=namespace",
+		"--thread-pool-size=0",
 		"--seccomp=kill",
 		"--cache=auto",
 		"--inode-file-handles=never",
@@ -198,6 +199,9 @@ func startVirtiofsd(stateDir string, req *pb.StartRequest) (int, error) {
 	args := append([]string{serveCommand, mountPoint, d.GetVirtiofsd()}, virtiofsdArgs(d, mountPoint)...)
 	cmd := exec.Command(self, args...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	// Nothing of the supervisor's environment reaches virtiofsd, which serves a guest's
+	// requests as the owner of files.
+	cmd.Env = []string{}
 	cmd.ExtraFiles = []*os.File{f, dir}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS, UseCgroupFD: true, CgroupFD: int(cgroup.Fd())}
 	if err := cmd.Start(); err != nil {
@@ -240,6 +244,6 @@ func serveMain(args []string) int {
 	if err := unix.Close(directoryFD); err != nil {
 		return fail("close the directory: %v", err)
 	}
-	err = syscall.Exec(virtiofsd, append([]string{virtiofsd}, rest...), os.Environ())
+	err = syscall.Exec(virtiofsd, append([]string{virtiofsd}, rest...), []string{})
 	return fail("exec %s: %v", virtiofsd, err)
 }
