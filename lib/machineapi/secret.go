@@ -171,12 +171,18 @@ func SealSecret(key GatewayKey, caller, name string, r SecretRequest, value, cli
 	}
 	r = r.Clone()
 	f := r.Fields(caller, name)
-	var err error
-	if r.Sealed, err = sealed.Seal(key.PublicKey, f.Info(sealed.ValueLabel), value); err != nil {
+	info, err := f.Info(sealed.ValueLabel)
+	if err != nil {
+		return SecretRequest{}, err
+	}
+	if r.Sealed, err = sealed.Seal(key.PublicKey, info, value); err != nil {
 		return SecretRequest{}, err
 	}
 	if r.OAuthRefresh != nil && len(clientSecret) > 0 {
-		if r.OAuthRefresh.SealedClientSecret, err = sealed.Seal(key.PublicKey, f.Info(sealed.ClientSecretLabel), clientSecret); err != nil {
+		if info, err = f.Info(sealed.ClientSecretLabel); err != nil {
+			return SecretRequest{}, err
+		}
+		if r.OAuthRefresh.SealedClientSecret, err = sealed.Seal(key.PublicKey, info, clientSecret); err != nil {
 			return SecretRequest{}, err
 		}
 	}
@@ -192,7 +198,12 @@ func SealSecret(key GatewayKey, caller, name string, r SecretRequest, value, cli
 // secret's, while it changes a field the seal binds: such a value no longer opens, and this is the
 // one mismatch a server can see without the private key (ADR 0104 item 6).
 func (r SecretRequest) CheckReplace(caller, name string, stored SecretRequest) error {
-	if string(r.Fields(caller, name).Info(sealed.ValueLabel)) == string(stored.Fields(caller, name).Info(sealed.ValueLabel)) {
+	next, err := r.Fields(caller, name).Info(sealed.ValueLabel)
+	if err != nil {
+		return invalid("sealed", "is sealed with fields that have no info: %v", err)
+	}
+	held, err := stored.Fields(caller, name).Info(sealed.ValueLabel)
+	if err == nil && string(next) == string(held) {
 		return nil
 	}
 	if r.Sealed == stored.Sealed {

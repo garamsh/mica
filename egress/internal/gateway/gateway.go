@@ -251,14 +251,23 @@ func open(keys map[string]*ecdh.PrivateKey) egressapi.Opener {
 			return nil, nil, fmt.Errorf("the gateway holds no key %s, which the value is sealed to", s.KeyID)
 		}
 		f := s.Fields()
-		v, err := sealed.Open(k, f.Info(sealed.ValueLabel), s.Sealed)
+		info, err := f.Info(sealed.ValueLabel)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the secret's fields have no info to open its value with: %w", err)
+		}
+		v, err := sealed.Open(k, info, s.Sealed)
 		if err != nil {
 			return nil, nil, errors.New("the sealed value does not open with the key and the secret's fields: it was sealed for another caller, secret, key or fields")
 		}
 		if s.OAuth == nil || s.OAuth.SealedClientSecret == "" {
 			return v, nil, nil
 		}
-		cs, err := sealed.Open(k, f.Info(sealed.ClientSecretLabel), s.OAuth.SealedClientSecret)
+		info, err = f.Info(sealed.ClientSecretLabel)
+		if err != nil {
+			clear(v)
+			return nil, nil, fmt.Errorf("the secret's fields have no info to open its client secret with: %w", err)
+		}
+		cs, err := sealed.Open(k, info, s.OAuth.SealedClientSecret)
 		if err != nil {
 			clear(v)
 			return nil, nil, errors.New("the sealed client secret does not open with the key and the secret's fields")

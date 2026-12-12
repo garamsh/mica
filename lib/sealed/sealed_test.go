@@ -130,18 +130,18 @@ func TestInfo_IsTheLabelAZeroByteAndTheCanonicalFields(t *testing.T) {
 		`{"body":false,"caller":"garam","hosts":["a.example:8443","b.example"],"name":"anthropic",`+
 		`"oauthRefresh":{"clientAuth":"client_secret_post","clientId":"c","scope":"read write","tokenUrl":"https://idp.example/token"},`+
 		`"provider":"oauthRefresh","query":true}`,
-		string(f.Info(sealed.ValueLabel)), "hosts sorted, and a githubApp bound only for its provider")
-	assert.NotEqual(t, f.Info(sealed.ValueLabel), f.Info(sealed.ClientSecretLabel), "the label is part of it")
+		string(infoOf(t, f, sealed.ValueLabel)), "hosts sorted, and a githubApp bound only for its provider")
+	assert.NotEqual(t, infoOf(t, f, sealed.ValueLabel), infoOf(t, f, sealed.ClientSecretLabel), "the label is part of it")
 
 	app := sealed.Fields{Caller: "garam", Name: "gh", Hosts: []string{"api.github.com"}, Provider: "githubApp",
 		GitHubApp: &sealed.GitHubApp{AppID: sealed.MaxJSONInteger, InstallationID: 7, API: "https://ghe.example/api/v3"}}
 	assert.Equal(t, sealed.ValueLabel+"\x00"+
 		`{"body":false,"caller":"garam","githubApp":{"api":"https://ghe.example/api/v3","appId":9007199254740991,"installationId":7},`+
 		`"hosts":["api.github.com"],"name":"gh","provider":"githubApp","query":false}`,
-		string(app.Info(sealed.ValueLabel)))
+		string(infoOf(t, app, sealed.ValueLabel)))
 	fixed := sealed.Fields{Caller: "garam", Name: "k", Hosts: []string{"x.example"}}
 	assert.Equal(t, sealed.ValueLabel+"\x00"+`{"body":false,"caller":"garam","hosts":["x.example"],"name":"k","provider":"fixed","query":false}`,
-		string(fixed.Info(sealed.ValueLabel)), "no provider is fixed")
+		string(infoOf(t, fixed, sealed.ValueLabel)), "no provider is fixed")
 }
 
 func TestInfo_EachBoundFieldChangesIt(t *testing.T) {
@@ -149,10 +149,10 @@ func TestInfo_EachBoundFieldChangesIt(t *testing.T) {
 		return sealed.Fields{Caller: "garam", Name: "k", Hosts: []string{"a.example", "b.example"}, Provider: "oauthRefresh",
 			OAuthRefresh: &sealed.OAuthRefresh{TokenURL: "https://idp.example/token", ClientID: "c", ClientAuth: "none"}}
 	}
-	want := string(base().Info(sealed.ValueLabel))
+	want := string(infoOf(t, base(), sealed.ValueLabel))
 	same := base()
 	same.Hosts = []string{"b.example", "a.example"}
-	assert.Equal(t, want, string(same.Info(sealed.ValueLabel)), "control: the hosts' order is not bound")
+	assert.Equal(t, want, string(infoOf(t, same, sealed.ValueLabel)), "control: the hosts' order is not bound")
 	for what, change := range map[string]func(*sealed.Fields){
 		"caller":    func(f *sealed.Fields) { f.Caller = "other" },
 		"name":      func(f *sealed.Fields) { f.Name = "k2" },
@@ -167,13 +167,43 @@ func TestInfo_EachBoundFieldChangesIt(t *testing.T) {
 	} {
 		f := base()
 		change(&f)
-		assert.NotEqual(t, want, string(f.Info(sealed.ValueLabel)), what)
+		assert.NotEqual(t, want, string(infoOf(t, f, sealed.ValueLabel)), what)
+	}
+}
+
+func TestInfo_RefusesAStringThatIsNotUTF8(t *testing.T) {
+	base := func() sealed.Fields {
+		return sealed.Fields{Caller: "garam", Name: "k", Hosts: []string{"a.example", "b.example"}, Provider: "oauthRefresh",
+			OAuthRefresh: &sealed.OAuthRefresh{TokenURL: "https://idp.example/token", ClientID: "c", ClientAuth: "none"}}
+	}
+	// Control: U+FFFD itself is well-formed, and is what a range over the ill-formed strings below reads.
+	ok := base()
+	ok.Hosts[1] = "b\uFFFD.example"
+	infoOf(t, ok, sealed.ValueLabel)
+
+	for what, c := range map[string]struct {
+		change func(*sealed.Fields)
+		field  string
+	}{
+		"a lone high surrogate's encoding": {func(f *sealed.Fields) { f.Caller = "gar\xed\xa0\x80am" }, "caller"},
+		"a lone low surrogate's encoding":  {func(f *sealed.Fields) { f.OAuthRefresh.Scope = "a\xed\xbf\xbf" }, "oauthRefresh.scope"},
+		"a byte no UTF-8 sequence holds":   {func(f *sealed.Fields) { f.Hosts[1] = "b\xff.example" }, "hosts[1]"},
+		"a sequence cut short":             {func(f *sealed.Fields) { f.Name = "k\xc3" }, "name"},
+	} {
+		f := base()
+		c.change(&f)
+		for _, label := range []string{sealed.ValueLabel, sealed.ClientSecretLabel} {
+			info, err := f.Info(label)
+			require.ErrorIs(t, err, sealed.ErrNotUTF8, what)
+			assert.ErrorContains(t, err, c.field, what)
+			assert.Nil(t, info, what)
+		}
 	}
 }
 
 func TestInfo_WritesStringsAsRFC8785Does(t *testing.T) {
 	f := sealed.Fields{Caller: "c", Name: "n", Hosts: []string{"q\"\\\b\f\n\r\t\x01\x1f/é <>&"}}
-	info := string(f.Info(""))
+	info := string(infoOf(t, f, ""))
 	assert.Contains(t, info, `"hosts":["q\"\\\b\f\n\r\t\u0001\u001f/é`+" "+`<>&"]`,
 		"the short escapes, \\u00xx in lowercase for the other controls, and the rest as it is")
 
@@ -183,5 +213,13 @@ func TestInfo_WritesStringsAsRFC8785Does(t *testing.T) {
 	js, err := json.Marshal(map[string]any{"body": true, "caller": "garam", "hosts": []string{"a.example"}, "name": "k", "provider": "githubApp", "query": false,
 		"githubApp": map[string]any{"appId": 12, "installationId": 34, "api": "https://x.example/api"}})
 	require.NoError(t, err)
-	assert.Equal(t, "\x00"+string(js), string(plain.Info("")))
+	assert.Equal(t, "\x00"+string(js), string(infoOf(t, plain, "")))
+}
+
+// infoOf returns f's info under label, failing t where f has none.
+func infoOf(t *testing.T, f sealed.Fields, label string) []byte {
+	t.Helper()
+	info, err := f.Info(label)
+	require.NoError(t, err)
+	return info
 }

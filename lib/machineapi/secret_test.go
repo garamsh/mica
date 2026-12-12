@@ -34,21 +34,21 @@ func TestSealSecret_OpensForTheCallerTheNameAndTheFieldsItWasSealedWithAlone(t *
 	assert.Equal(t, key.ID, r.KeyID)
 	assert.Empty(t, r.Value)
 	f := r.Fields("garam", "llm")
-	v, err := sealed.Open(priv, f.Info(sealed.ValueLabel), r.Sealed)
+	v, err := sealed.Open(priv, infoOf(t, f, sealed.ValueLabel), r.Sealed)
 	require.NoError(t, err)
 	assert.Equal(t, "refresh", string(v))
-	cs, err := sealed.Open(priv, f.Info(sealed.ClientSecretLabel), r.OAuthRefresh.SealedClientSecret)
+	cs, err := sealed.Open(priv, infoOf(t, f, sealed.ClientSecretLabel), r.OAuthRefresh.SealedClientSecret)
 	require.NoError(t, err)
 	assert.Equal(t, "client", string(cs))
-	_, err = sealed.Open(priv, f.Info(sealed.ClientSecretLabel), r.Sealed)
+	_, err = sealed.Open(priv, infoOf(t, f, sealed.ClientSecretLabel), r.Sealed)
 	assert.ErrorIs(t, err, sealed.ErrNotOpened, "the value does not open as the client secret")
 
 	other, _ := pair(t)
-	_, err = sealed.Open(other, f.Info(sealed.ValueLabel), r.Sealed)
+	_, err = sealed.Open(other, infoOf(t, f, sealed.ValueLabel), r.Sealed)
 	assert.ErrorIs(t, err, sealed.ErrNotOpened, "another key")
 	for what, info := range map[string][]byte{
-		"another caller": r.Fields("functions", "llm").Info(sealed.ValueLabel),
-		"another name":   r.Fields("garam", "other").Info(sealed.ValueLabel),
+		"another caller": infoOf(t, r.Fields("functions", "llm"), sealed.ValueLabel),
+		"another name":   infoOf(t, r.Fields("garam", "other"), sealed.ValueLabel),
 	} {
 		_, err = sealed.Open(priv, info, r.Sealed)
 		assert.ErrorIs(t, err, sealed.ErrNotOpened, what)
@@ -62,7 +62,7 @@ func TestSealSecret_OpensForTheCallerTheNameAndTheFieldsItWasSealedWithAlone(t *
 func TestSecretRequestFields_BindsEveryFieldButTheValue(t *testing.T) {
 	base := oauthRequest()
 	info := func(r machineapi.SecretRequest) string {
-		return string(r.Fields("garam", "llm").Info(sealed.ValueLabel))
+		return string(infoOf(t, r.Fields("garam", "llm"), sealed.ValueLabel))
 	}
 	same := base.Clone()
 	same.Hosts = []string{"a.example.test", "b.example.test"}
@@ -170,4 +170,12 @@ func TestSecretRequestAnswer_HoldsNoSealedBytesAndSharesNoMemory(t *testing.T) {
 	a.Hosts[0] = "changed"
 	assert.Equal(t, "b.example.test", r.Hosts[0])
 	assert.Equal(t, machineapi.ProviderFixed, machineapi.SecretRequest{}.Answer("n").Provider, "a secret put without a provider is answered fixed")
+}
+
+// infoOf returns f's info under label, failing t where f has none.
+func infoOf(t *testing.T, f sealed.Fields, label string) []byte {
+	t.Helper()
+	info, err := f.Info(label)
+	require.NoError(t, err)
+	return info
 }

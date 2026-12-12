@@ -37,13 +37,20 @@ func opener(priv *ecdh.PrivateKey) egressapi.Opener {
 		if s.KeyID != sealed.KeyID(priv.PublicKey().Bytes()) {
 			return nil, nil, errors.New("the gateway holds no key " + s.KeyID)
 		}
-		v, err := sealed.Open(priv, s.Fields().Info(sealed.ValueLabel), s.Sealed)
+		info, err := s.Fields().Info(sealed.ValueLabel)
+		if err != nil {
+			return nil, nil, err
+		}
+		v, err := sealed.Open(priv, info, s.Sealed)
 		if err != nil {
 			return nil, nil, err
 		}
 		var cs []byte
 		if s.OAuth != nil && s.OAuth.SealedClientSecret != "" {
-			if cs, err = sealed.Open(priv, s.Fields().Info(sealed.ClientSecretLabel), s.OAuth.SealedClientSecret); err != nil {
+			if info, err = s.Fields().Info(sealed.ClientSecretLabel); err != nil {
+				return nil, nil, err
+			}
+			if cs, err = sealed.Open(priv, info, s.OAuth.SealedClientSecret); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -56,11 +63,11 @@ func sealTo(t *testing.T, pub []byte, s egressapi.Secret, value, clientSecret st
 	t.Helper()
 	var err error
 	s.KeyID = sealed.KeyID(pub)
-	s.Sealed, err = sealed.Seal(pub, s.Fields().Info(sealed.ValueLabel), []byte(value))
+	s.Sealed, err = sealed.Seal(pub, infoOf(t, s.Fields(), sealed.ValueLabel), []byte(value))
 	require.NoError(t, err)
 	if s.OAuth != nil && clientSecret != "" {
 		o := *s.OAuth
-		o.SealedClientSecret, err = sealed.Seal(pub, s.Fields().Info(sealed.ClientSecretLabel), []byte(clientSecret))
+		o.SealedClientSecret, err = sealed.Seal(pub, infoOf(t, s.Fields(), sealed.ClientSecretLabel), []byte(clientSecret))
 		require.NoError(t, err)
 		s.OAuth = &o
 	}
@@ -214,4 +221,12 @@ func TestCheckValue_RefusesWhatAHeaderCannotCarry(t *testing.T) {
 	for _, v := range []string{"", "s\n", "s\t", "s\xff", strings.Repeat("s", egressapi.MaxValue+1)} {
 		assert.Error(t, egressapi.CheckClientSecret([]byte(v)), "%q", v)
 	}
+}
+
+// infoOf returns f's info under label, failing t where f has none.
+func infoOf(t *testing.T, f sealed.Fields, label string) []byte {
+	t.Helper()
+	info, err := f.Info(label)
+	require.NoError(t, err)
+	return info
 }

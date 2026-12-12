@@ -193,7 +193,7 @@ func TestOrch_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		return false
 	}, 10*time.Second, 20*time.Millisecond, "control: the host's gateway is given the sealed value and client secret")
 	assert.Equal(t, key.ID, given.KeyID)
-	opened, err := sealed.Open(gatewayKey, req.Fields("garam", "logged").Info(sealed.ValueLabel), string(given.Sealed))
+	opened, err := sealed.Open(gatewayKey, infoOf(t, req.Fields("garam", "logged"), sealed.ValueLabel), string(given.Sealed))
 	require.NoError(t, err, "the sealed value orch gave opens with the gateway's key")
 	assert.Equal(t, value, string(opened))
 	require.NoError(t, o.garam.DeleteMachine(ctx, "logged"))
@@ -536,4 +536,12 @@ func TestOrch_RefusesTheMachineAPIOnAMemberOfAnotherZone(t *testing.T) {
 	m, err := o.c.MachineClient(t, 0, o.garamID).Machine(ctx, "web")
 	require.NoError(t, err, "control: the cluster's zone")
 	assert.True(t, strings.HasSuffix(m.Status.Address.Name, "."+machineZone), m.Status.Address.Name)
+}
+
+// infoOf returns f's info under label, failing t where f has none.
+func infoOf(t *testing.T, f sealed.Fields, label string) []byte {
+	t.Helper()
+	info, err := f.Info(label)
+	require.NoError(t, err)
+	return info
 }

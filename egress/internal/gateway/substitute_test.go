@@ -70,12 +70,18 @@ func (s secret) seal(ref egressapi.SecretRef, hosts ...string) egressapi.Secret 
 	}
 	pub := k.PublicKey().Bytes()
 	out.KeyID = sealed.KeyID(pub)
-	var err error
-	if out.Sealed, err = sealed.Seal(pub, out.Fields().Info(sealed.ValueLabel), []byte(s.Value)); err != nil {
+	info, err := out.Fields().Info(sealed.ValueLabel)
+	if err != nil {
+		panic(err)
+	}
+	if out.Sealed, err = sealed.Seal(pub, info, []byte(s.Value)); err != nil {
 		panic(err)
 	}
 	if s.OAuth != nil && s.OAuth.ClientSecret != "" {
-		if out.OAuth.SealedClientSecret, err = sealed.Seal(pub, out.Fields().Info(sealed.ClientSecretLabel), []byte(s.OAuth.ClientSecret)); err != nil {
+		if info, err = out.Fields().Info(sealed.ClientSecretLabel); err != nil {
+			panic(err)
+		}
+		if out.OAuth.SealedClientSecret, err = sealed.Seal(pub, info, []byte(s.OAuth.ClientSecret)); err != nil {
 			panic(err)
 		}
 	}

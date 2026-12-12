@@ -221,13 +221,13 @@ func TestSingleHost_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		if s.Sealed == "" {
 			return "", ""
 		}
-		v, err := sealed.Open(gatewayKey, s.Fields().Info(sealed.ValueLabel), s.Sealed)
+		v, err := sealed.Open(gatewayKey, infoOf(t, s.Fields(), sealed.ValueLabel), s.Sealed)
 		if err != nil {
 			return "<does not open>", ""
 		}
 		cs := ""
 		if s.OAuth != nil && s.OAuth.SealedClientSecret != "" {
-			b, err := sealed.Open(gatewayKey, s.Fields().Info(sealed.ClientSecretLabel), s.OAuth.SealedClientSecret)
+			b, err := sealed.Open(gatewayKey, infoOf(t, s.Fields(), sealed.ClientSecretLabel), s.OAuth.SealedClientSecret)
 			if err != nil {
 				return string(v), "<does not open>"
 			}
@@ -699,4 +699,12 @@ func servingPair(t *testing.T) (tls.Certificate, *x509.CertPool) {
 	pool := x509.NewCertPool()
 	pool.AddCert(leaf)
 	return pairOf(key, der, leaf), pool
+}
+
+// infoOf returns f's info under label, failing t where f has none.
+func infoOf(t *testing.T, f sealed.Fields, label string) []byte {
+	t.Helper()
+	info, err := f.Info(label)
+	require.NoError(t, err)
+	return info
 }

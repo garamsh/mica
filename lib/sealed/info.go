@@ -1,11 +1,13 @@
 package sealed
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // The labels that begin an info, one for each kind of value sealed, so that a sealed value of one
@@ -59,8 +61,10 @@ type OAuthRefresh struct {
 // whose hosts are sorted, whose provider is "fixed" when f states none, whose githubApp
 // ({"api", "appId", "installationId"}) is present only for a githubApp secret and whose
 // oauthRefresh ({"clientAuth", "clientId", "scope", "tokenUrl"}) only for an oauthRefresh one;
-// an api or a scope that is empty is absent.
-func (f Fields) Info(label string) []byte {
+// an api or a scope that is empty is absent. A field that is not well-formed UTF-8, a lone
+// surrogate's encoding among them, is refused with ErrNotUTF8 naming it: RFC 8785 has no form for
+// it, and writing it as U+FFFD would give two secrets one info.
+func (f Fields) Info(label string) ([]byte, error) {
 	provider := f.Provider
 	if provider == "" {
 		provider = "fixed"
@@ -90,9 +94,14 @@ func (f Fields) Info(label string) []byte {
 	var b strings.Builder
 	b.WriteString(label)
 	b.WriteByte(0)
-	canonical(&b, o)
-	return []byte(b.String())
+	if err := canonical(&b, o, ""); err != nil {
+		return nil, err
+	}
+	return []byte(b.String()), nil
 }
+
+// ErrNotUTF8 is the error of Info for a field that is not well-formed UTF-8.
+var ErrNotUTF8 = errors.New("is not well-formed UTF-8")
 
 // object is a JSON object whose members are strings, booleans, integers, lists of strings and
 // objects.
@@ -100,8 +109,9 @@ type object map[string]any
 
 // canonical writes v as RFC 8785 writes it. The keys it is given are ASCII, so their order by UTF-16
 // code units, which RFC 8785 asks, is their order by bytes. An integer is at most MaxJSONInteger,
-// which the callers check, and is written in decimal as ECMAScript writes it.
-func canonical(b *strings.Builder, v any) {
+// which the callers check, and is written in decimal as ECMAScript writes it. A string that is not
+// well-formed UTF-8 is refused, named by its path in v.
+func canonical(b *strings.Builder, v any, path string) error {
 	switch v := v.(type) {
 	case object:
 		b.WriteByte('{')
@@ -111,7 +121,9 @@ func canonical(b *strings.Builder, v any) {
 			}
 			quote(b, k)
 			b.WriteByte(':')
-			canonical(b, v[k])
+			if err := canonical(b, v[k], strings.TrimPrefix(path+"."+k, ".")); err != nil {
+				return err
+			}
 		}
 		b.WriteByte('}')
 	case []string:
@@ -120,10 +132,16 @@ func canonical(b *strings.Builder, v any) {
 			if i > 0 {
 				b.WriteByte(',')
 			}
+			if !utf8.ValidString(s) {
+				return fmt.Errorf("%s[%d] %w", path, i, ErrNotUTF8)
+			}
 			quote(b, s)
 		}
 		b.WriteByte(']')
 	case string:
+		if !utf8.ValidString(v) {
+			return fmt.Errorf("%s %w", path, ErrNotUTF8)
+		}
 		quote(b, v)
 	case bool:
 		b.WriteString(strconv.FormatBool(v))
@@ -132,11 +150,13 @@ func canonical(b *strings.Builder, v any) {
 	default:
 		panic(fmt.Sprintf("sealed: no canonical form for %T", v))
 	}
+	return nil
 }
 
 // quote writes s as a JSON string as RFC 8785 §3.2.2.2 has it: a quote, a reverse solidus and the
 // control characters escaped, with the short forms where JSON has one and \u00xx in lowercase
-// hexadecimal otherwise, and every other character as it is.
+// hexadecimal otherwise, and every other character as it is. s is well-formed UTF-8, which
+// canonical checks.
 func quote(b *strings.Builder, s string) {
 	b.WriteByte('"')
 	for _, c := range s {

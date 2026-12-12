@@ -18,8 +18,8 @@ const maxSecretsBody = 64 << 20
 
 // putGatewaySecrets takes the secrets orch's leader gives the host's egress gateway, whole, and
 // answers 204. A host that runs no gateway is 501, and one in single-host mode, whose own Machine
-// API gives its gateway the secrets, is 409. A secret the gateway would refuse is 422, and a set of
-// a lower revision than one taken is 409 CodeStaleSecrets, and so is a secret with no sealed value.
+// API gives its gateway the secrets, is 409. A secret with no sealed value, or one the gateway
+// would refuse, is 422, and a set of a lower revision than one taken is 409 CodeStaleSecrets.
 // The body holds sealed values, which the host passes on and cannot open (naru ADR 0104 item 7): no
 // answer and no log line repeats them, nor the decoder's words about them.
 func (s *Server) putGatewaySecrets(w http.ResponseWriter, r *http.Request) {
