@@ -57,8 +57,8 @@ table inet naru {
 	chain input {
 		type filter hook input priority 0; policy accept;
 		ct state established,related accept
-		iifname "tap*" ip saddr @machines ip daddr 10.0.0.1 tcp dport 3128 accept comment "a Machine to the gateway"
-		ip daddr 10.0.0.1 tcp dport 3128 counter drop comment "the gateway from no Machine"
+		iifname "tap*" ip saddr @machines ip daddr 10.0.0.1 tcp dport { 3128, 8090 } accept comment "a Machine to the gateway"
+		ip daddr 10.0.0.1 tcp dport { 3128, 8090 } counter drop comment "the gateway from no Machine"
 		iifname "tap*" counter drop comment "microVM to the host"
 		ip saddr @net_a counter drop comment "a to the host"
 	}
