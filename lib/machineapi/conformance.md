@@ -1,6 +1,6 @@
 # Machine API Conformance
 
-Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 10, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
+Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 11, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/machineapi/machineapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests.
 

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: naru Machine API
   version: machines/v1alpha1
-  x-spec-release: 10
+  x-spec-release: 11
   description: The Machine API of naru. The requirements are docs/architecture/naru/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
@@ -1386,7 +1386,7 @@ components:
           description: Whether the gateway may also put the value in a request's URL query. Off when absent, for the reason of body.
         provider:
           type: string
-          description: What is put in, one of fixed, githubApp, oauthRefresh and, since spec release 10, llm; fixed when absent. An open enum, as every other (MA-41).
+          description: What is put in, one of fixed, githubApp, oauthRefresh and, since spec release 11, llm; fixed when absent. An open enum, as every other (MA-41).
         githubApp:
           $ref: '#/components/schemas/GitHubApp'
         oauthRefresh:
@@ -1445,7 +1445,7 @@ components:
           description: Optional scope to ask for, of the characters RFC 6749 section 3.3 allows.
     LLM:
       type: object
-      description: Added in spec release 10. Required by the llm provider and refused with another (MA-64). An llm secret names one host, with no "*.", and neither body nor query; its value, the model API's key, is put in only at the gateway's LLM listener, port 8090 of the Machine's gateway address, for a request whose placeholder and source are the binding Machine's and whose model is allowed.
+      description: Added in spec release 11. Required by the llm provider and refused with another (MA-64). An llm secret names one host, with no "*.", and neither body nor query; its value, the model API's key, is put in only at the gateway's LLM listener, port 8090 of the Machine's gateway address, for a request whose placeholder and source are the binding Machine's and whose model is allowed.
       required:
       - provider
       - allowedModels
