@@ -68,6 +68,10 @@ type Options struct {
 	// Routes has the reconciler put the proxy's routes through the host, which a host that runs a
 	// proxy takes (naru ADR 0146 item 7).
 	Routes bool
+	// CallerOnly forwards every service's names only for its Machine's caller, as if each were
+	// callerOnly, --machine-caller-only: a host whose proxy only the host's own users reach, where
+	// a service open to any client would be open to each of them (ADR 0108).
+	CallerOnly bool
 	// Gateway is the host side of every microVM's tap, --machine-gateway, which the host's proxy
 	// reaches a Machine from. Each Machine admits it at its services' ports and nothing else does
 	// (ADR 0082); no address admits nothing.

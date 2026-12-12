@@ -21,6 +21,8 @@ type singleHostConfig struct {
 	zone, addr, records, signerSocket string
 	aliasDomains                      aliasDomains
 	routes                            bool
+	// callerOnly is --machine-caller-only, which makes every service's routes its caller's alone.
+	callerOnly bool
 	// gateway is --machine-gateway, which each Machine admits at its services' ports.
 	gateway netip.Addr
 	// forbidden is --forbidden-prefix, which a create's egress rule may not overlap (ADR 0088).
@@ -58,12 +60,21 @@ func checkSingleHost(orchURL string, revocations *identity.RevocationList, proxy
 	return nil
 }
 
+// checkCallerOnly refuses --machine-caller-only outside single-host mode, where orch decides each
+// route and the flag would change nothing.
+func checkCallerOnly(zone string, callerOnly bool) error {
+	if callerOnly && zone == "" {
+		return errors.New("--machine-caller-only is single-host mode's: give --machine-zone")
+	}
+	return nil
+}
+
 // serveMachineAPI serves the Machine API over the host's own code and runs its reconciler, until
 // ctx ends.
 func serveMachineAPI(ctx context.Context, c singleHostConfig, host *api.Server, conf *tls.Config, revocations *identity.RevocationList, log *slog.Logger) error {
 	m, err := machines.New(machines.Options{
 		Zone: c.zone, File: c.records, Host: host.Local(), Signer: machines.NewSignerSocket(c.signerSocket), Revocations: revocations,
-		AliasDomains: c.aliasDomains, Routes: c.routes, Gateway: c.gateway, Forbidden: c.forbidden, Egress: c.egress, Log: log.With("component", "machines"),
+		AliasDomains: c.aliasDomains, Routes: c.routes, CallerOnly: c.callerOnly, Gateway: c.gateway, Forbidden: c.forbidden, Egress: c.egress, Log: log.With("component", "machines"),
 	})
 	if err != nil {
 		return err
