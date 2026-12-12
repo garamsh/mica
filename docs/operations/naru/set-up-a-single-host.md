@@ -12,10 +12,26 @@ Every behaviour below is `mvmctl/internal/singlehost`'s, and its tests run it ov
 ## Run it
 
 ```
-mvmctl setup single-host --user <login> [--caller garam] [--image-cache-gib 64]
+mvmctl setup single-host --user <login> [--caller garam] [--image-cache-gib 64] [--host-directory-root <dir>]
 ```
 
-`--user` is the login the caller's files are given to, the user garam runs as. `--caller` is the caller's name, `garam` unless given. `--image-cache-gib` is the size of the image cache's file system where setup makes one.
+`--user` is the login the caller's files are given to, the user garam runs as. `--caller` is the caller's name, `garam` unless given. `--image-cache-gib` is the size of the image cache's file system where setup makes one. `--host-directory-root` is below.
+
+## Give a Machine a directory of the host
+
+A personal bot's workspace is a directory of the PC that the owner opens in an editor. Run setup once with `--host-directory-root <dir>`, the directory below which a Machine may be given one directory of the host:
+
+```
+mvmctl setup single-host --user <login> --host-directory-root /home/<login>/workspaces
+```
+
+It needs the `cloud-hypervisor` driver in `/etc/mvmd/mvmd.json.tmpl` (Firecracker has no virtio-fs; see [install.md](../install.md) for the change from the example template), the `virtiofsd` package, and an existing root that is not `/`. Setup puts `host_directory` in the template, restarts `mvmd` where that changed it, and refuses, changing nothing, a template of another driver or another root. Then create the Machine with the spec's `hostDirectory`:
+
+```json
+"hostDirectory": {"path": "/home/<login>/workspaces/bot", "mountPath": "/workspace"}
+```
+
+`path` must resolve, links followed, to a directory strictly below the root, and one Machine holds a directory at a time; the guest sees that directory and nothing else of the host, and what it writes there is yours on the host, whatever user it runs as. A Machine with a host directory has no snapshot. A host that is not a single host answers 422 on `spec.hostDirectory` ([mvmd ADR 0108](../../architecture/adr/0108-a-machine-on-a-single-host-has-one-host-directory-attached-through-a-virtiofsd-of-its-own-that-sees-only-that-directory.md)).
 
 garam runs it as `pkexec /usr/bin/mvmctl setup single-host --user "$USER"`, reads the one line of JSON on standard output, and decides by the exit code:
 
