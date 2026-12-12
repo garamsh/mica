@@ -99,6 +99,9 @@ func (s *Server) createMicroVM(w http.ResponseWriter, r *http.Request) {
 	if bad := checkGateway(req.Gateway, req.Files, isOSForm(req), req.Network); len(bad) > 0 {
 		fields, msg = append(fields, bad...), "the request is invalid"
 	}
+	if bad := checkLimits(req); len(bad) > 0 {
+		fields, msg = append(fields, bad...), "the request is invalid"
+	}
 	if len(fields) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, hostapi.ErrorBody{Error: msg, Fields: fields})
 		return
@@ -107,6 +110,7 @@ func (s *Server) createMicroVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.noStart = req.NoStart
+	p.create.Annotations = limitsAnnotations(req.EgressLimits)
 	if p.create.BootSet != "" && !s.deps.MachineGateway.IsValid() {
 		writeJSON(w, http.StatusNotImplemented, hostapi.ErrorBody{Error: "this host was started with no --machine-gateway, so it cannot write the network-config of an OS-form microVM"})
 		return
@@ -401,7 +405,7 @@ func (s *Server) dropMade(machine string, disks []string, stop bool) {
 func matches(m mvmd.Machine, sizes map[string]uint64, p plan) bool {
 	c := p.create
 	if m.ImageDigest != c.ImageDigest || m.CPU != c.CPU || m.MemoryBytes != c.MemoryBytes || m.RootDiskBytes != c.RootDiskBytes ||
-		m.RestartOnBoot != c.RestartOnBoot || m.Fenced != c.Fenced || m.WorkingDir != c.WorkingDir {
+		m.RestartOnBoot != c.RestartOnBoot || m.Fenced != c.Fenced || m.WorkingDir != c.WorkingDir || !sameAnnotations(m.Annotations, c.Annotations) {
 		return false
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(m.EnvNames)), slices.Sorted(maps.Keys(c.Env))) || !sameFiles(m.Files, c.Files) {

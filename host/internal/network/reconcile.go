@@ -3,15 +3,15 @@ package network
 import (
 	"context"
 	"log/slog"
-	"net/netip"
 	"time"
 )
 
 // Reconciler keeps the members of a Manager to the machines of the host.
 type Reconciler struct {
 	Manager *Manager
-	// Addresses lists the addresses of the host's machines.
-	Addresses func(ctx context.Context) ([]netip.Addr, error)
+	// Addresses lists the addresses of the host's machines, each with the egress limits its create
+	// asked for.
+	Addresses func(ctx context.Context) ([]Machine, error)
 	Interval  time.Duration
 	// Timeout bounds a pass, which holds the Manager's lock while it lists the machines.
 	Timeout time.Duration

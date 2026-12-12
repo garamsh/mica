@@ -21,6 +21,10 @@ table inet naru {
 		ct state established,related accept
 		iifname "tap*" counter drop comment "microVM to the host"
 	}
+	chain machine_limits {
+		type filter hook prerouting priority mangle; policy accept;
+		iifname "tap*" ip saddr @machines tcp dport { 25, 465, 587 } counter drop comment "a Machine to a mail port"
+	}
 	chain forward {
 		type filter hook forward priority 0; policy drop;
 		ct state established,related accept

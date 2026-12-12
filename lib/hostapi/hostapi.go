@@ -143,6 +143,16 @@ type Host struct {
 	// ForbiddenPrefixes are the prefixes no microVM of the host reaches, --forbidden-prefix, such
 	// as its LAN's, in the order given; absent when it forbids none (ADR 0088).
 	ForbiddenPrefixes []string `json:"forbiddenPrefixes,omitempty"`
+	// MachineLimits are the egress limits the host holds its Machines to (ADR 0105); absent on a host
+	// that writes no table inet naru, which limits none.
+	MachineLimits *MachineLimits `json:"machineLimits,omitempty"`
+}
+
+// MachineLimits are a host's egress limits: Default, what a Machine whose create asked for none is
+// held to, and Max, the most a create may ask for.
+type MachineLimits struct {
+	Default EgressLimits `json:"default"`
+	Max     EgressLimits `json:"max"`
 }
 
 // ProxyStatus is the host's mvm-proxy as hostd last asked its health endpoint: Healthy when it

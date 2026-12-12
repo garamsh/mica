@@ -134,6 +134,9 @@ type Machine struct {
 	EnvNames   []string
 	Files      []FileInfo
 	WorkingDir string
+	// Annotations are the ones the create set, which mvmd keeps unchanged and a restored Machine
+	// carries from its snapshot (ADR 0073).
+	Annotations map[string]string
 }
 
 // Create is what CreateMachine takes.
@@ -168,6 +171,8 @@ type Create struct {
 	User       string
 	WorkingDir string
 	Files      []File
+	// Annotations are kept by mvmd as they are, fixed for the Machine's life (ADR 0073).
+	Annotations map[string]string
 }
 
 // Kernel is a guest kernel the node offers, in the host API's type.

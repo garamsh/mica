@@ -118,7 +118,7 @@ func (s Spec) Check() error {
 	case s.FromSnapshot != nil && CheckName(s.FromSnapshot.Snapshot) != nil:
 		return invalid("spec.fromSnapshot.snapshot", "is not a DNS label")
 	}
-	for _, check := range []func() error{s.checkVolumes, s.checkRun, s.checkServices, s.checkPolicy, s.checkShape, s.checkGateway} {
+	for _, check := range []func() error{s.checkVolumes, s.checkRun, s.checkServices, s.checkPolicy, s.checkShape, s.checkGateway, s.checkLimits} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -264,12 +264,31 @@ func (s Spec) checkShape() error {
 	return nil
 }
 
+// checkLimits refuses an egress limit above MaxEgressLimit.
+func (s Spec) checkLimits() error {
+	if s.EgressLimits == nil {
+		return nil
+	}
+	if s.EgressLimits.BandwidthMbps > MaxEgressLimit {
+		return invalid("spec.egressLimits.bandwidthMbps", "is %d; at most %d", s.EgressLimits.BandwidthMbps, MaxEgressLimit)
+	}
+	if s.EgressLimits.Connections > MaxEgressLimit {
+		return invalid("spec.egressLimits.connections", "is %d; at most %d", s.EgressLimits.Connections, MaxEgressLimit)
+	}
+	return nil
+}
+
 // SameSpec reports whether a and b are the same spec for create's idempotency: State aside, and an
-// empty list or map the same as an absent one.
+// empty list or map, or egress limits that set nothing, the same as an absent one.
 // The encoding omits an empty list or map and orders a map's keys, so equal encodings are the same
 // spec.
 func SameSpec(a, b Spec) bool {
 	a.State, b.State = "", ""
+	for _, s := range []*Spec{&a, &b} {
+		if s.EgressLimits != nil && *s.EgressLimits == (EgressLimits{}) {
+			s.EgressLimits = nil
+		}
+	}
 	ja, ea := json.Marshal(a)
 	jb, eb := json.Marshal(b)
 	return ea == nil && eb == nil && string(ja) == string(jb)

@@ -257,7 +257,7 @@ func (s *Server) request(m *machine) (hostapi.CreateRequest, string) {
 	req := hostapi.CreateRequest{
 		Name: m.microVM(), Image: spec.Image, CPU: spec.CPU, Memory: spec.MemoryBytes, RootDiskBytes: spec.RootDiskBytes,
 		Env: spec.Env, Command: spec.Command, Args: spec.Args, User: spec.User, WorkingDir: spec.WorkingDir, RestartOnBoot: &restart,
-		NoStart: spec.State == machineapi.StateStopped, Gateway: gateway(m),
+		NoStart: spec.State == machineapi.StateStopped, Gateway: gateway(m), EgressLimits: egressLimits(spec.EgressLimits),
 	}
 	for _, rule := range spec.NetworkPolicy.Egress {
 		out := hostapi.Rule{Prefix: rule.Prefix, Protocol: rule.Protocol}
@@ -547,4 +547,12 @@ func refused(err error) bool {
 func notFound(err error) bool {
 	var he *hostapi.Error
 	return errors.As(err, &he) && he.Status == http.StatusNotFound
+}
+
+// egressLimits are the spec's egress limits in the host API's form (ADR 0105); nil asks for none.
+func egressLimits(l *machineapi.EgressLimits) *hostapi.EgressLimits {
+	if l == nil {
+		return nil
+	}
+	return &hostapi.EgressLimits{BandwidthMbps: l.BandwidthMbps, Connections: l.Connections}
 }

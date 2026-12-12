@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/garamsh/mvmd/host/internal/api"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/host/internal/network"
 )
@@ -21,6 +22,7 @@ type networkConfig struct {
 	proxy                         network.ProxyPorts
 	forbidden                     []netip.Prefix
 	gateway                       netip.Addr
+	limits, maxLimits             network.Limits
 }
 
 // networkManager builds the manager of the virtual networks from the flags, makes the tunnel
@@ -33,7 +35,7 @@ func networkManager(ctx context.Context, c networkConfig) (*network.Manager, err
 	}
 	m := &network.Manager{
 		Run: network.ExecRunner{}, State: c.state,
-		Base: network.Config{Management: mgmt, TapPrefix: c.tapPrefix, Egress: c.egress, LAN: c.lan, Proxy: c.proxy, Forbidden: c.forbidden, Gateway: c.gateway},
+		Base: network.Config{Management: mgmt, TapPrefix: c.tapPrefix, Egress: c.egress, LAN: c.lan, Proxy: c.proxy, Forbidden: c.forbidden, Gateway: c.gateway, Limits: c.limits, MaxLimits: c.maxLimits},
 	}
 	if c.tunnel != "" {
 		if m.Tunnel, err = network.NewWireGuard(c.tunnel, c.tunnelKey, c.tunnelPort); err != nil {
@@ -65,17 +67,17 @@ func startReconciler(ctx context.Context, m *network.Manager, rt mvmd.Runtime, l
 }
 
 // machineAddresses lists the addresses of the machines mvmd holds.
-func machineAddresses(rt mvmd.Runtime) func(context.Context) ([]netip.Addr, error) {
-	return func(ctx context.Context) ([]netip.Addr, error) {
+func machineAddresses(rt mvmd.Runtime) func(context.Context) ([]network.Machine, error) {
+	return func(ctx context.Context) ([]network.Machine, error) {
 		ms, err := rt.ListMachines(ctx)
 		if err != nil {
 			return nil, err
 		}
-		var out []netip.Addr
+		var out []network.Machine
 		for _, m := range ms {
 			for _, s := range m.Addresses {
 				if a, err := netip.ParseAddr(s); err == nil {
-					out = append(out, a)
+					out = append(out, network.Machine{Address: a, Limits: api.MachineLimits(m)})
 				}
 			}
 		}

@@ -25,6 +25,7 @@ import (
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/host/internal/network"
 	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/metrics"
 	"github.com/garamsh/mvmd/lib/wire"
@@ -85,6 +86,11 @@ func main() {
 		lan        = flag.String("lan-interface", "", "interface the host announces exposed LAN addresses on (naru ADR 0085); empty exposes none; needs --management-prefix")
 		tunnelPort = flag.Int("tunnel-port", 51820, "UDP port the tunnel listens on")
 
+		bandwidth      = flag.Uint("machine-bandwidth", defaultBandwidthMbps, "Mbit/s a Machine's packets leave the host at, at most, when its create asks for no rate (ADR 0105); held by the table inet naru, so only with --management-prefix")
+		bandwidthMax   = flag.Uint("machine-bandwidth-max", defaultBandwidthMbps, "the most Mbit/s a Machine's create may ask for; a higher one is held to it")
+		connections    = flag.Uint("machine-connections", defaultConnections, "connections a Machine holds open at once, at most, through the egress gateway or not, when its create asks for no number (ADR 0105)")
+		connectionsMax = flag.Uint("machine-connections-max", defaultConnections, "the most connections a Machine's create may ask for; a higher number is held to it")
+
 		proxyHealth = flag.String("proxy-health-addr", "", "the health endpoint of the host's mvm-proxy, which makes the host a candidate for a proxy exposure (naru ADR 0112); empty means the host runs none")
 		proxyAge    = flag.Duration("proxy-route-max-age", wire.ProxyRouteMaxAge, "the proxy's --route-max-age, which GET /v1/host reports so orch waits it out before it reuses an address a table named")
 		proxyTLS    = flag.Int("proxy-tls-port", 0, "the port of the proxy's TLS listener, which a proxy exposure's 443 is redirected to; needs --proxy-health-addr")
@@ -139,6 +145,11 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
+	limitsDefault, limitsMax, err := machineLimits{*bandwidth, *bandwidthMax, *connections, *connectionsMax}.check()
+	if err != nil {
+		log.Error(err.Error())
+		os.Exit(1)
+	}
 	if *lan != "" && *management == "" {
 		log.Error("--lan-interface needs --management-prefix: the exposed addresses are forwarded to a network's members")
 		os.Exit(1)
@@ -153,16 +164,19 @@ func main() {
 	}
 	var nets api.Networks
 	var netMgr *network.Manager
+	var hostLimits *hostapi.MachineLimits
 	if *management != "" {
 		m, err := networkManager(context.Background(), networkConfig{
 			management: *management, tapPrefix: *tapPrefix, egress: *egress,
 			tunnel: *tunnel, tunnelKey: *tunnelKey, tunnelPort: *tunnelPort, state: *netState, lan: *lan, proxy: proxyPorts, forbidden: forbidden, gateway: gw,
+			limits: limitsDefault, maxLimits: limitsMax,
 		})
 		if err != nil {
 			log.Error("cannot set up the virtual networks", "err", err.Error())
 			os.Exit(1)
 		}
 		nets, netMgr = m, m
+		hostLimits = report(limitsDefault, limitsMax)
 	}
 
 	revocations, err := newRevocations(revocationConfig{
@@ -308,7 +322,7 @@ func main() {
 	if *admitted {
 		pairFile = ""
 	}
-	srv := api.New(api.Deps{Runtime: rt, ClientCAFile: *clients, RefreshedCAFile: *trusted, HostFile: *hostFile, InitFile: *initFile, MachineGateway: gw, Networks: nets, Exposures: exposures, LANInterface: *lan, ProxyHealthy: proxyHealthy, Routes: routes, Virtualization: virt, Log: log, Metrics: reg, Revocations: revocations, LeaderTokenFile: *tokenFile, Identity: hostPair, Serving: serving, ForbiddenPrefixes: forbidden,
+	srv := api.New(api.Deps{Runtime: rt, ClientCAFile: *clients, RefreshedCAFile: *trusted, HostFile: *hostFile, InitFile: *initFile, MachineGateway: gw, Networks: nets, Exposures: exposures, LANInterface: *lan, ProxyHealthy: proxyHealthy, Routes: routes, Virtualization: virt, Log: log, Metrics: reg, Revocations: revocations, LeaderTokenFile: *tokenFile, Identity: hostPair, Serving: serving, ForbiddenPrefixes: forbidden, MachineLimits: hostLimits,
 		Egress: egressGateway, HostRoots: hostRoots(),
 		HostID: resetID, ResetMarker: *resetMarker, Reboot: rebootInit, CheckPair: pairAfterReset(revocations, pairFile), Signer: signerNode(signer), Importer: importer,
 		SingleHost: *machineZone != ""})

@@ -187,3 +187,27 @@ func TestSpecCheckForbidden_RefusesARuleThatOverlapsAForbiddenPrefix(t *testing.
 	}
 	assert.NoError(t, rule("0.0.0.0/0").CheckForbidden(nil), "a server with no forbidden prefix refuses no rule")
 }
+
+func TestSpecCheck_RefusesAnEgressLimitAboveTheBound(t *testing.T) {
+	for field, limits := range map[string]machineapi.EgressLimits{
+		"spec.egressLimits.bandwidthMbps": {BandwidthMbps: machineapi.MaxEgressLimit + 1},
+		"spec.egressLimits.connections":   {Connections: machineapi.MaxEgressLimit + 1},
+	} {
+		s := validSpec()
+		s.EgressLimits = &limits
+		var fe *machineapi.FieldError
+		require.ErrorAs(t, s.Check(), &fe, field)
+		assert.Equal(t, field, fe.Field)
+	}
+	s := validSpec()
+	s.EgressLimits = &machineapi.EgressLimits{BandwidthMbps: machineapi.MaxEgressLimit, Connections: machineapi.MaxEgressLimit}
+	assert.NoError(t, s.Check(), "control: the bound itself")
+}
+
+func TestSameSpec_EgressLimitsThatSetNothingAreAbsent(t *testing.T) {
+	a, b := validSpec(), validSpec()
+	b.EgressLimits = &machineapi.EgressLimits{}
+	assert.True(t, machineapi.SameSpec(a, b))
+	b.EgressLimits = &machineapi.EgressLimits{Connections: 64}
+	assert.False(t, machineapi.SameSpec(a, b), "control: limits that set a field")
+}

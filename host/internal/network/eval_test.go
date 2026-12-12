@@ -3,6 +3,7 @@ package network_test
 import (
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,12 +12,14 @@ import (
 )
 
 // packet is what the interpreter below judges: where it came in, where it goes out, its addresses,
-// its TCP destination port (0 for none), and whether it belongs to a flow that was allowed.
+// its TCP destination port (0 for none), whether it belongs to a flow that was allowed, and the user
+// of the host's socket that sent it ("" for a packet the host did not send).
 type packet struct {
 	in, out     string
 	src, dst    string
 	dport       int
 	established bool
+	skuid       string
 }
 
 // verdict is what the first rule that matches decides, with its comment, or the chain's policy.
@@ -155,9 +158,24 @@ func (tb *table) parseRule(t *testing.T, l string) rule {
 			r.matches = append(r.matches, func(p packet) bool { return in(set, get(p)) != not })
 		case "tcp":
 			require.Equal(t, "dport", f[i+1], "the interpreter knows only tcp dport, in %q", l)
-			port, err := strconv.Atoi(f[i+2])
-			require.NoError(t, err, "a port list is not known to the interpreter, in %q", l)
-			r.matches = append(r.matches, func(p packet) bool { return p.dport == port })
+			var ports []int
+			i += 2
+			if f[i] == "{" {
+				for i++; f[i] != "}"; i++ {
+					port, err := strconv.Atoi(strings.TrimSuffix(f[i], ","))
+					require.NoError(t, err, l)
+					ports = append(ports, port)
+				}
+			} else {
+				port, err := strconv.Atoi(f[i])
+				require.NoError(t, err, l)
+				ports = append(ports, port)
+			}
+			r.matches = append(r.matches, func(p packet) bool { return slices.Contains(ports, p.dport) })
+		case "meta":
+			require.Equal(t, "skuid", f[i+1], "the interpreter knows only meta skuid, in %q", l)
+			uid := f[i+2]
+			r.matches = append(r.matches, func(p packet) bool { return p.skuid == uid })
 			i += 2
 		case "counter":
 		case "accept":

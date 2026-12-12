@@ -37,6 +37,10 @@ type CreateRequest struct {
 	// Gateway is what the host's egress gateway is given for an image-form microVM on no network, a
 	// Machine; it is refused with a network or the OS form.
 	Gateway *Gateway `json:"gateway,omitempty"`
+	// EgressLimits are what a microVM on no network, a Machine, is held to (ADR 0105): a field absent
+	// or zero takes the host's own, and one above the host's most is held to that. It is refused with
+	// a network.
+	EgressLimits *EgressLimits `json:"egressLimits,omitempty"`
 
 	// The OS form, in place of Image, RootDiskBytes, Disks, Env and Command: a microVM that boots
 	// BootSet, with Cmdline added to the kernel's command line, a data disk of DataDisk bytes, a
@@ -80,4 +84,12 @@ type MicroVM struct {
 	// and ended the microVM, and is absent until it has.
 	Fenced        bool      `json:"fenced"`
 	FenceLapsedAt time.Time `json:"fenceLapsedAt,omitzero"`
+}
+
+// EgressLimits are the limits of a Machine's egress (ADR 0105): the rate its packets leave the host
+// at, in Mbit/s, and the connections it holds open at once, through the egress gateway or not. Zero
+// is no value.
+type EgressLimits struct {
+	BandwidthMbps uint32 `json:"bandwidthMbps,omitempty"`
+	Connections   uint32 `json:"connections,omitempty"`
 }
