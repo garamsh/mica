@@ -713,6 +713,25 @@ async fn only_so_many_commands_run_at_once() -> Result {
 }
 
 #[tokio::test]
+async fn the_entrypoint_is_not_one_of_the_commands_the_bound_counts() -> Result {
+    let mut h = Harness::start().await?;
+    h.exec("entrypoint", &["/bin/sleep", "30"]).await?;
+    for n in 0..16 {
+        start_with_input(&mut h, &format!("s{n}"), &["/bin/sleep", "30"], 0).await?;
+    }
+    let refused = h
+        .exec("s16", &["/bin/sleep", "30"])
+        .await
+        .err()
+        .ok_or("a seventeenth command started beside the entrypoint")?;
+    assert!(
+        refused.to_string().contains("resource exhausted"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn input_to_a_command_started_without_one_or_already_ended_is_refused() -> Result {
     let mut h = Harness::start().await?;
     h.exec("plain", &["/bin/sleep", "30"]).await?;

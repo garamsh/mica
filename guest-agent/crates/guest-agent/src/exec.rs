@@ -18,6 +18,7 @@ use tokio::process::ChildStdin;
 use tokio::process::Command;
 use tokio::sync::watch;
 
+use crate::boot::ENTRYPOINT;
 use crate::error::Error;
 use crate::reap::zombie_children;
 use crate::user::{Identity, UserSpec, Users};
@@ -57,7 +58,8 @@ struct Exec {
     input: tokio::sync::Mutex<Input>,
 }
 
-/// The most commands that run at once, with an input or without.
+/// The most commands that run at once, with an input or without. The Machine's entrypoint is not
+/// one of them: only the commands an exec started count.
 pub(crate) const MAX_RUNNING: usize = 16;
 
 /// The standard input of a command started with one.
@@ -174,8 +176,8 @@ impl Execs {
         let mut table = lock(&self.table);
         if !table.contains_key(&request.exec_id) {
             let running = table
-                .values()
-                .filter(|exec| lock(&exec.state).pid.is_some())
+                .iter()
+                .filter(|(id, exec)| id.as_str() != ENTRYPOINT && lock(&exec.state).pid.is_some())
                 .count();
             if running >= MAX_RUNNING {
                 return Err(Error::Exhausted(format!(

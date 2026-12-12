@@ -18,8 +18,8 @@ func execEntries() []machine.ExecEntry {
 	return []machine.ExecEntry{
 		{
 			Machine: "m", ID: "a", Request: "r1", Answered: true,
-			Spec:   machine.ExecSpec{Command: []string{"echo", "hi"}, Env: map[string]string{"K": "v"}, WorkingDir: "/tmp", User: "app:staff"},
-			Record: machine.ExecRecord{ID: "a", Status: machine.ExecExited, ExitCode: 3, TermSignal: 9},
+			Spec:   machine.ExecSpec{Command: []string{"echo", "hi"}, Env: map[string]string{"K": "v"}, WorkingDir: "/tmp", User: "app:staff", Stdin: true, TimeoutSeconds: 30},
+			Record: machine.ExecRecord{ID: "a", Status: machine.ExecExited, ExitCode: 3, TermSignal: 9, TimedOut: true},
 		},
 		{
 			Machine: "m", ID: "b", Request: "r2",
