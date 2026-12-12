@@ -46,6 +46,10 @@ type HostDirectories interface {
 	Resolve(ctx context.Context, path string) (ResolvedDirectory, error)
 	// Virtiofsd is the host path of the virtiofsd the node's configuration names.
 	Virtiofsd() string
+	// Root is the resolved root the node allows directories below: the one place
+	// whose files the supervisor opens a directory beneath, so that no link made
+	// after Resolve leads out of it.
+	Root() string
 }
 
 // WithHostDirectories gives the service the host it resolves a Machine's

@@ -40,6 +40,7 @@ func TestCreate_HostDirectoryIsRecordedResolvedAndBooted(t *testing.T) {
 	require.NotNil(t, boot.HostDirectory)
 	assert.Equal(t, "/srv/share/a", boot.HostDirectory.Path)
 	assert.Equal(t, "/usr/libexec/virtiofsd", boot.Virtiofsd)
+	assert.Equal(t, "/srv/share", boot.HostDirectoryRoot)
 	boots := e.guest.Boots("m")
 	require.Len(t, boots, 1)
 	require.NotNil(t, boots[0].HostDirectory)

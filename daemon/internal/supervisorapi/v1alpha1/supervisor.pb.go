@@ -443,14 +443,19 @@ type HostDirectory struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The absolute path of the virtiofsd executable on the host.
 	Virtiofsd string `protobuf:"bytes,1,opt,name=virtiofsd,proto3" json:"virtiofsd,omitempty"`
-	// The directory to serve: absolute, clean and already resolved by mvmd.
+	// The directory to serve: absolute, clean, already resolved by mvmd and
+	// strictly below root.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// The host user and group every write of the guest lands as: neither zero.
 	Uid uint32 `protobuf:"varint,3,opt,name=uid,proto3" json:"uid,omitempty"`
 	Gid uint32 `protobuf:"varint,4,opt,name=gid,proto3" json:"gid,omitempty"`
 	// The socket the virtiofsd listens on: a file directly in run_dir, which the
 	// supervisor makes and gives to the Machine's user.
-	Socket        string `protobuf:"bytes,5,opt,name=socket,proto3" json:"socket,omitempty"`
+	Socket string `protobuf:"bytes,5,opt,name=socket,proto3" json:"socket,omitempty"`
+	// The root the node allows host directories below: absolute and clean. The
+	// supervisor opens path beneath it, refusing every link, and serves the
+	// directory it opened, not the name.
+	Root          string `protobuf:"bytes,6,opt,name=root,proto3" json:"root,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -516,6 +521,13 @@ func (x *HostDirectory) GetGid() uint32 {
 func (x *HostDirectory) GetSocket() string {
 	if x != nil {
 		return x.Socket
+	}
+	return ""
+}
+
+func (x *HostDirectory) GetRoot() string {
+	if x != nil {
+		return x.Root
 	}
 	return ""
 }
@@ -807,13 +819,14 @@ const file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
 	"\x06cgroup\x18\b \x01(\tR\x06cgroup\x12%\n" +
 	"\x0frun_dir_in_path\x18\t \x01(\tR\frunDirInPath\x12N\n" +
 	"\x0ehost_directory\x18\n" +
-	" \x01(\v2'.mvmd.supervisor.v1alpha1.HostDirectoryR\rhostDirectory\"}\n" +
+	" \x01(\v2'.mvmd.supervisor.v1alpha1.HostDirectoryR\rhostDirectory\"\x91\x01\n" +
 	"\rHostDirectory\x12\x1c\n" +
 	"\tvirtiofsd\x18\x01 \x01(\tR\tvirtiofsd\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x10\n" +
 	"\x03uid\x18\x03 \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\x04 \x01(\rR\x03gid\x12\x16\n" +
-	"\x06socket\x18\x05 \x01(\tR\x06socket\"\x0f\n" +
+	"\x06socket\x18\x05 \x01(\tR\x06socket\x12\x12\n" +
+	"\x04root\x18\x06 \x01(\tR\x04root\"\x0f\n" +
 	"\rStartResponse\"@\n" +
 	"\x10SetExpiryRequest\x12,\n" +
 	"\x12expiry_boottime_ns\x18\x01 \x01(\x03R\x10expiryBoottimeNs\"A\n" +

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 
@@ -204,7 +205,7 @@ func (s *server) Start(_ context.Context, req *pb.StartRequest) (*pb.StartRespon
 		return nil, status.Error(codes.FailedPrecondition, "the expiry has passed")
 	}
 	if req.GetHostDirectory() != nil {
-		if s.virtiofsd, err = startVirtiofsd(req); err != nil {
+		if s.virtiofsd, err = startVirtiofsd(filepath.Dir(s.cfg.Socket), req); err != nil {
 			return nil, status.Errorf(codes.Unavailable, "start the host directory's virtiofsd: %v", err)
 		}
 	}
@@ -257,6 +258,9 @@ func (s *server) Inspect(context.Context, *pb.InspectRequest) (*pb.InspectRespon
 func Main(args []string, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == confineCommand {
 		return confineMain(args[1:])
+	}
+	if len(args) > 0 && args[0] == serveCommand {
+		return serveMain(args[1:])
 	}
 	fs := flag.NewFlagSet("mvmd-supervisor", flag.ContinueOnError)
 	fs.SetOutput(stderr)

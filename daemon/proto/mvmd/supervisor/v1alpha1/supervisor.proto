@@ -109,7 +109,8 @@ message StartRequest {
 message HostDirectory {
   // The absolute path of the virtiofsd executable on the host.
   string virtiofsd = 1;
-  // The directory to serve: absolute, clean and already resolved by mvmd.
+  // The directory to serve: absolute, clean, already resolved by mvmd and
+  // strictly below root.
   string path = 2;
   // The host user and group every write of the guest lands as: neither zero.
   uint32 uid = 3;
@@ -117,6 +118,10 @@ message HostDirectory {
   // The socket the virtiofsd listens on: a file directly in run_dir, which the
   // supervisor makes and gives to the Machine's user.
   string socket = 5;
+  // The root the node allows host directories below: absolute and clean. The
+  // supervisor opens path beneath it, refusing every link, and serves the
+  // directory it opened, not the name.
+  string root = 6;
 }
 
 message StartResponse {}

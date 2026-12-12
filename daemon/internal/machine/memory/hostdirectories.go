@@ -43,3 +43,6 @@ func (h *HostDirectories) Resolve(_ context.Context, path string) (machine.Resol
 
 // Virtiofsd implements machine.HostDirectories.
 func (h *HostDirectories) Virtiofsd() string { return h.exec }
+
+// Root implements machine.HostDirectories.
+func (h *HostDirectories) Root() string { return "/srv/share" }

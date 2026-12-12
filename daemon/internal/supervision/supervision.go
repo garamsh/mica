@@ -597,6 +597,7 @@ func toHostDirectory(p machine.ProcessDescription, runDir string) *pb.HostDirect
 	}
 	return &pb.HostDirectory{
 		Virtiofsd: p.Virtiofsd,
+		Root:      p.HostDirectoryRoot,
 		Path:      p.HostDirectory.Path,
 		Uid:       p.HostDirectory.UID,
 		Gid:       p.HostDirectory.GID,

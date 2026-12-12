@@ -79,7 +79,7 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	}
 	if m.HostDirectory != nil {
 		hd := *m.HostDirectory
-		boot.HostDirectory, boot.Virtiofsd = &hd, s.hostDirs.Virtiofsd()
+		boot.HostDirectory, boot.Virtiofsd, boot.HostDirectoryRoot = &hd, s.hostDirs.Virtiofsd(), s.hostDirs.Root()
 	}
 	var err error
 	if boot.RunDir, err = s.supervisor.RunDir(id); err != nil {

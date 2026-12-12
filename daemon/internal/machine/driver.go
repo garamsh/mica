@@ -142,6 +142,9 @@ type BootSpec struct {
 	HostDirectory *HostDirectory
 	// Virtiofsd is the host path of the virtiofsd that serves HostDirectory.
 	Virtiofsd string
+	// HostDirectoryRoot is the root the node allows host directories below, which
+	// the supervisor opens HostDirectory beneath (ADR 0110 item 4).
+	HostDirectoryRoot string
 }
 
 // HostDirectorySocket is the name in the run directory of the socket of the
@@ -277,6 +280,9 @@ type ProcessDescription struct {
 	// RunDir/HostDirectorySocket (ADR 0110).
 	HostDirectory *HostDirectory
 	Virtiofsd     string
+	// HostDirectoryRoot is the root HostDirectory lies strictly below, which the
+	// supervisor opens it beneath.
+	HostDirectoryRoot string
 }
 
 // RunFile is a host file the supervisor hard links into the Machine's run
@@ -292,7 +298,7 @@ type RunFile struct {
 // Machine's boot rather than from the Driver (ADR 0015).
 func (p ProcessDescription) For(boot BootSpec) ProcessDescription {
 	p.Tap, p.Guest, p.RunDir = boot.Network.Tap, boot.Ceiling.OrElse(boot.Resources), boot.RunDir
-	p.HostDirectory, p.Virtiofsd = boot.HostDirectory, boot.Virtiofsd
+	p.HostDirectory, p.Virtiofsd, p.HostDirectoryRoot = boot.HostDirectory, boot.Virtiofsd, boot.HostDirectoryRoot
 	return p
 }
 
