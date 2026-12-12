@@ -45,6 +45,11 @@ func (s *service) Create(ctx context.Context, caller, name string, spec machinea
 	if err := spec.Check(); err != nil {
 		return machineapi.Machine{}, false, err
 	}
+	if spec.HostDirectory != nil {
+		// A directory of a host is for a single host only: a cluster places a Machine on any of its
+		// hosts and moves it, which a directory of one host cannot follow (ADR 0108 item 11).
+		return machineapi.Machine{}, false, &machineapi.FieldError{Field: "spec.hostDirectory", Problem: "is refused by a cluster: only a single host gives a Machine a directory of it"}
+	}
 	if err := spec.CheckForbidden(s.forbidden); err != nil {
 		return machineapi.Machine{}, false, err
 	}

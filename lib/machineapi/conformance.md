@@ -1,6 +1,6 @@
 # Machine API Conformance
 
-Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 8, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
+Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 9, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/machineapi/machineapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests.
 
@@ -62,6 +62,7 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-54 | A create whose egress rule overlaps a prefix the server forbids is 422 `egress-forbidden` naming the rule and the prefix, and makes nothing | `ForbiddenEgress` | A create with `fromSnapshot`; that the hosts drop a Machine's packets to the prefix: the suite reaches no host |
 | MA-55 | `gateway-keys` answers each gateway key with its ID, the SHA-256 of its public key, and its algorithm, ordered by ID; a secret's value and client secret are sealed to one of them; a plaintext `value` or `oauthRefresh.clientSecret`, a `sealed` that is not the base64 of a seal of 1 to 8192 bytes, a `keyId` the server holds no key of, and a `PUT` that keeps the sealed bytes the secret holds while it changes a field they are sealed with are 422 `invalid` | `GatewaySecrets` | That the gateway opens a value only for the caller, the secret and the fields it was sealed with: the suite reaches no gateway, so `lib/sealed`, `egress/internal/gateway` and the fleet test check it; a removal of a key a secret is sealed to: the Machine API has no call that removes a key |
 | MA-56 | A spec's `egressLimits` is kept and read back as asked, compared by create, and a field above 1000000 is 422 `invalid` naming it | `EgressLimits` (create, read, a repeat with the same and with other limits, each field above the bound) | That the server holds the Machine to them, a field absent taking its default and one above its most held to it |
+| MA-57 | A spec's `hostDirectory` is checked by the library's rules (an absolute clean `path` other than `/`, a clean absolute `mountPath` that is no volume's), and a server that allows none refuses it, 422 `invalid` naming `spec.hostDirectory`, and makes nothing | `HostDirectory` (each bad form, and a well-formed one, which the two implementations here refuse since neither is set to allow one) | A server set to allow a directory: the suite has no `Config` field for it, so what it keeps, the root, symlinks, one Machine for a directory and the guest's uid are the implementation's to test (`daemon/internal/hostdir`, `daemon/internal/machine`) and need a real host to verify |
 
 The client's own rules (an unknown phase, capability, field or code) are tested in `lib/machineapi`, not by a scenario, since a scenario drives a server.
 

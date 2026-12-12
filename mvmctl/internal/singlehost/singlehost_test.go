@@ -134,13 +134,17 @@ func (h *host) exists(p string) bool {
 
 // setup runs Setup for the caller garam, given to alice.
 func (h *host) setup() (singlehost.Outcome, string, error) {
+	return h.setupWith(singlehost.Options{Caller: "garam", User: "alice", ImageCacheBytes: 64 << 30})
+}
+
+func (h *host) setupWith(o singlehost.Options) (singlehost.Outcome, string, error) {
 	var log bytes.Buffer
 	sh := singlehost.Host{
 		Root: h.root, Check: h.check, ImageCache: h, Commands: h, Signer: h, Log: &log,
 		Probe: func(_ context.Context, c singlehost.Caller) error { h.probed = append(h.probed, c); return h.probeErr },
 		Now:   func() time.Time { return h.now }, Wait: 30 * time.Millisecond, Poll: time.Millisecond,
 	}
-	out, err := sh.Setup(context.Background(), singlehost.Options{Caller: "garam", User: "alice", ImageCacheBytes: 64 << 30})
+	out, err := sh.Setup(context.Background(), o)
 	return out, log.String(), err
 }
 
@@ -574,5 +578,72 @@ func TestReport_WritesOneLineOfJSONAndTheExitCodeOfEachEnd(t *testing.T) {
 		var b bytes.Buffer
 		assert.Equal(t, c.code, singlehost.Report(&b, c.out, c.err), c.name)
 		assert.Equal(t, c.want+"\n", b.String(), c.name)
+	}
+}
+
+const chTemplate = `{
+  "driver": "cloud-hypervisor",
+  "state_dir": "/var/lib/mvmd",
+  "network": {"ipv4_prefix": "10.77.0.0/24", "ipv4_gateway": "` + gateway + `"}
+}
+`
+
+func (h *host) hostDirOptions(root string) singlehost.Options {
+	return singlehost.Options{Caller: "garam", User: "alice", ImageCacheBytes: 64 << 30, HostDirectoryRoot: root}
+}
+
+func TestSetup_PutsTheHostDirectoryRootInATemplateOfTheCloudHypervisorDriverOnce(t *testing.T) {
+	h := newHost(t)
+	h.write(singlehost.Template, chTemplate, 0o644)
+	h.write("/usr/lib/virtiofsd", "packaged", 0o755)
+	h.write("/srv/share/x", "", 0o644)
+	_, _, err := h.setupWith(h.hostDirOptions("/srv/share"))
+	require.NoError(t, err)
+	got := h.read(singlehost.Template)
+	assert.Contains(t, got, `"host_directory": {"root": "/srv/share", "virtiofsd": "/usr/lib/virtiofsd"},`)
+	assert.Equal(t, 1, strings.Count(got, "host_directory"))
+	assert.True(t, restarts(h, "mvmd.service"), "mvmd reads the template again")
+
+	h.calls = nil
+	_, _, err = h.setupWith(h.hostDirOptions("/srv/share"))
+	require.NoError(t, err)
+	assert.Equal(t, got, h.read(singlehost.Template), "a run again changes nothing")
+	assert.False(t, restarts(h, "mvmd.service"))
+}
+
+// restarts reports whether setup restarted unit.
+func restarts(h *host, unit string) bool {
+	for _, c := range h.ran("systemctl") {
+		if c[0] == "restart" && slices.Contains(c, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSetup_RefusesAHostDirectoryRootItCannotGive(t *testing.T) {
+	for name, tc := range map[string]struct {
+		template, root, want string
+		virtiofsd            bool
+	}{
+		"the firecracker driver":      {shippedTemplate, "/srv/share", "cloud-hypervisor driver", true},
+		"no virtiofsd":                {chTemplate, "/srv/share", "virtiofsd is missing", false},
+		"the root /":                  {chTemplate, "/", "other than /", true},
+		"a relative root":             {chTemplate, "share", "absolute", true},
+		"a root that is no directory": {chTemplate, "/srv/nowhere", "not a directory", true},
+		"another root": {strings.Replace(chTemplate, "{\n", "{\n  \"host_directory\": {\"root\": \"/srv/other\", \"virtiofsd\": \"/usr/lib/virtiofsd\"},\n", 1),
+			"/srv/share", "already names host_directory.root", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			h.write(singlehost.Template, tc.template, 0o644)
+			h.write("/srv/share/x", "", 0o644)
+			if tc.virtiofsd {
+				h.write("/usr/lib/virtiofsd", "packaged", 0o755)
+			}
+			_, _, err := h.setupWith(h.hostDirOptions(tc.root))
+			require.ErrorContains(t, err, tc.want)
+			assert.Equal(t, tc.template, h.read(singlehost.Template), "the template is left as it was")
+		})
 	}
 }

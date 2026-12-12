@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -265,7 +266,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		deadline:    deadline,
 		supervisors: supervisors,
 		images:      imgs,
-		server:      api.New(machines, nodeCatalog, deadline, imgs.service, driver.Info(), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
+		server:      api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
 		Substitutes: sub,
 		ready:       make(chan struct{}),
 	}, nil
@@ -412,4 +413,14 @@ func Main(args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// reportedInfo is the Driver's info as the runtime API reports it: a node that
+// allows no host directory does not report the capability, though its Driver
+// has it, so that a client learns the node's answer without a create (ADR 0108).
+func reportedInfo(info machine.DriverInfo, cfg Config) machine.DriverInfo {
+	if cfg.HostDirectory == nil {
+		info.Capabilities = slices.DeleteFunc(slices.Clone(info.Capabilities), func(c machine.Capability) bool { return c == machine.CapabilityHostDirectory })
+	}
+	return info
 }

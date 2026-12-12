@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: naru Machine API
   version: machines/v1alpha1
-  x-spec-release: 8
+  x-spec-release: 9
   description: The Machine API of naru. The requirements are docs/architecture/naru/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
@@ -713,6 +713,21 @@ components:
             $ref: '#/components/schemas/SecretBinding'
         egressLimits:
           $ref: '#/components/schemas/EgressLimits'
+        hostDirectory:
+          $ref: '#/components/schemas/HostDirectory'
+    HostDirectory:
+      type: object
+      description: Added in spec release 9. The one directory of the Machine's host its guest reads and writes at mountPath, fixed for the Machine's life. Only a server that serves one host and is set to allow it takes one; any other answers 422 invalid naming spec.hostDirectory (MA-57).
+      required:
+      - path
+      - mountPath
+      properties:
+        path:
+          type: string
+          description: An absolute, clean path on the host other than /, below the root the host allows; a read answers it as the server resolved it.
+        mountPath:
+          type: string
+          description: Where the guest mounts it, a clean absolute path outside /proc, /sys, /dev and /run/mvmd and no volume's.
     EgressLimits:
       type: object
       description: Added in spec release 8. What the server holds the Machine's egress to; a field absent or zero takes the server's default, and one above the server's most is held to that most; kept as asked (MA-56). Its packets to the ports 25, 465 and 587 are dropped whatever it says.

@@ -48,6 +48,9 @@ func (s *Server) view(m mvmd.Machine, sizes map[string]uint64) hostapi.MicroVM {
 	if x, ok := s.memberOf(m); ok {
 		v.Network = x.Network
 	}
+	if d := m.HostDirectory; d != nil {
+		v.HostDirectory = &hostapi.HostDirectory{Path: d.Path, MountPath: d.MountPath}
+	}
 	for _, d := range m.Disks {
 		v.Disks = append(v.Disks, hostapi.DiskSpec{Name: diskName(m.ID, d.ID), SizeBytes: sizes[d.ID], ReadOnly: d.ReadOnly, MountPath: d.MountPath})
 	}
@@ -102,9 +105,17 @@ func (s *Server) createMicroVM(w http.ResponseWriter, r *http.Request) {
 	if bad := checkLimits(req); len(bad) > 0 {
 		fields, msg = append(fields, bad...), "the request is invalid"
 	}
+	if len(fields) == 0 {
+		if bad := s.checkHostDirectory(r.Context(), req); len(bad) > 0 {
+			fields, msg = append(fields, bad...), "the request is invalid"
+		}
+	}
 	if len(fields) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, hostapi.ErrorBody{Error: msg, Fields: fields})
 		return
+	}
+	if d := req.HostDirectory; d != nil {
+		p.create.HostDirectory = &mvmd.HostDirectory{Path: d.Path, MountPath: d.MountPath}
 	}
 	if s.refuseForbidden(w, req.NetworkPolicy.Egress) {
 		return
@@ -409,6 +420,10 @@ func matches(m mvmd.Machine, sizes map[string]uint64, p plan) bool {
 		return false
 	}
 	if !slices.Equal(slices.Sorted(slices.Values(m.EnvNames)), slices.Sorted(maps.Keys(c.Env))) || !sameFiles(m.Files, c.Files) {
+		return false
+	}
+	if (m.HostDirectory == nil) != (c.HostDirectory == nil) ||
+		(c.HostDirectory != nil && m.HostDirectory.MountPath != c.HostDirectory.MountPath) {
 		return false
 	}
 	if !samePolicy(m.Policy, c.Policy) || m.BootSet != c.BootSet || m.Cmdline != c.Cmdline ||

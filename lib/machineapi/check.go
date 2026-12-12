@@ -118,7 +118,7 @@ func (s Spec) Check() error {
 	case s.FromSnapshot != nil && CheckName(s.FromSnapshot.Snapshot) != nil:
 		return invalid("spec.fromSnapshot.snapshot", "is not a DNS label")
 	}
-	for _, check := range []func() error{s.checkVolumes, s.checkRun, s.checkServices, s.checkPolicy, s.checkShape, s.checkGateway, s.checkLimits} {
+	for _, check := range []func() error{s.checkVolumes, s.checkRun, s.checkServices, s.checkPolicy, s.checkShape, s.checkGateway, s.checkLimits, s.checkHostDirectory} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -274,6 +274,25 @@ func (s Spec) checkLimits() error {
 	}
 	if s.EgressLimits.Connections > MaxEgressLimit {
 		return invalid("spec.egressLimits.connections", "is %d; at most %d", s.EgressLimits.Connections, MaxEgressLimit)
+	}
+	return nil
+}
+
+func (s Spec) checkHostDirectory() error {
+	d := s.HostDirectory
+	if d == nil {
+		return nil
+	}
+	switch {
+	case !path.IsAbs(d.Path) || path.Clean(d.Path) != d.Path || d.Path == "/" || strings.ContainsRune(d.Path, 0):
+		return invalid("spec.hostDirectory.path", "is not an absolute, clean path other than /")
+	case CheckPath(d.MountPath) != nil:
+		return invalid("spec.hostDirectory.mountPath", "is not a clean absolute path outside /proc, /sys, /dev and /run/mvmd")
+	}
+	for _, v := range s.Volumes {
+		if v.MountPath == d.MountPath {
+			return invalid("spec.hostDirectory.mountPath", "is a volume's mount path")
+		}
 	}
 	return nil
 }

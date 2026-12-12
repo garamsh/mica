@@ -137,6 +137,14 @@ type Machine struct {
 	// Annotations are the ones the create set, which mvmd keeps unchanged and a restored Machine
 	// carries from its snapshot (ADR 0073).
 	Annotations map[string]string
+	// HostDirectory is the directory the Machine shares, as mvmd resolved it, nil for none (ADR 0108).
+	HostDirectory *HostDirectory
+}
+
+// HostDirectory is a directory of the node's host a Machine's guest mounts (ADR 0108).
+type HostDirectory struct {
+	Path      string
+	MountPath string
 }
 
 // Create is what CreateMachine takes.
@@ -173,6 +181,9 @@ type Create struct {
 	Files      []File
 	// Annotations are kept by mvmd as they are, fixed for the Machine's life (ADR 0073).
 	Annotations map[string]string
+	// HostDirectory is the directory to share, nil for none; mvmd refuses it where the node allows
+	// none (ADR 0108).
+	HostDirectory *HostDirectory
 }
 
 // Kernel is a guest kernel the node offers, in the host API's type.
@@ -193,6 +204,8 @@ type Info struct {
 	BootSets []BootSet
 	// MachinePrefixes are the prefixes mvmd gives the addresses of Machines from.
 	MachinePrefixes []string
+	// HostDirectory is whether the node allows a Machine a directory of its host (ADR 0108).
+	HostDirectory bool
 }
 
 // BootSet is a boot set to add: its name and the SHA-256 digests, in hex, the kernel and the initrd

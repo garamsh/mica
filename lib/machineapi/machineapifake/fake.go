@@ -248,6 +248,9 @@ func (f *Fake) create(caller, name string, spec machineapi.Spec) (machineapi.Mac
 	if err := spec.Check(); err != nil {
 		return machineapi.Machine{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
 	}
+	if spec.HostDirectory != nil {
+		return machineapi.Machine{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "spec.hostDirectory: this server allows no host directory")
+	}
 	if err := spec.CheckForbidden(f.o.Forbidden); err != nil {
 		return machineapi.Machine{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeEgressForbidden, "%v", err)
 	}
