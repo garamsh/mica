@@ -58,6 +58,9 @@ const (
 	// SignerEnv and HostdEnv are the units' flags, which setup writes.
 	SignerEnv = "/etc/mvmd/mvm-signer.env"
 	HostdEnv  = "/etc/mvmd/mvm-hostd.env"
+	// HostFile is the host's region and labels, which hostd reads for each Machine it places. Setup
+	// writes it, with none, only where it is absent, so the operator's region and labels are kept.
+	HostFile = "/etc/mvmd/hostd/host.json"
 	// HostdDropIn orders hostd after the signer, whose socket it reads the revocation list from.
 	HostdDropIn = "/etc/systemd/system/mvm-hostd.service.d/single-host.conf"
 	// Template is mvmd's template, which setup writes once from the one the mvmd package ships.
@@ -476,7 +479,7 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		"--cert=" + SignerNodeDir + "/tls.crt", "--key=" + SignerNodeDir + "/tls.key", "--client-ca=" + SignerNodeDir + "/client-ca.crt", "--signer-pair",
 		"--revocation-public-key=" + Dir + "/revocation.pub", "--revocation-signer-socket=" + SignerSocket,
 		"--machine-zone=" + Zone, "--machine-api-addr=127.0.0.1:" + wire.MachineAPIPort,
-		"--machine-gateway=" + gateway.String(),
+		"--machine-gateway=" + gateway.String(), "--host-file=" + HostFile,
 	}
 	files := []struct{ path, content, unit string }{
 		{SignerEnv, "MVM_SIGNER_ARGS=--node-id=" + nodeID + " --node-name=127.0.0.1 --node-dir=" + SignerNodeDir + "\n", "mvm-signer.service"},
@@ -484,6 +487,11 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		{HostdDropIn, "[Unit]\nWants=mvm-signer.service\nAfter=mvm-signer.service\n", "mvm-hostd.service"},
 	}
 	changed := map[string]bool{}
+	if wrote, err := h.create(HostFile, "{\"labels\":{}}\n"); err != nil {
+		return nil, err
+	} else if wrote {
+		h.logf("wrote %s", HostFile)
+	}
 	for _, f := range files {
 		wrote, err := h.replace(f.path, marker+f.content)
 		if err != nil {
@@ -495,6 +503,21 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// create writes content to file unless file exists, whatever it holds.
+func (h Host) create(file, content string) (bool, error) {
+	p := h.path(file)
+	switch _, err := os.Lstat(p); {
+	case err == nil:
+		return false, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return false, err
+	}
+	return true, atomicfile.Write(p, []byte(content), 0o644)
 }
 
 // replace writes content to file unless file holds it already, and refuses a file that is not

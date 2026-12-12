@@ -323,7 +323,8 @@ func TestSetup_SetsAFreshHostUpAndIssuesTheCallerACertificate(t *testing.T) {
 	assert.Equal(t, "# Written by mvmctl setup single-host (ADR 0089), which replaces this file each time it runs.\n"+
 		"MVM_HOSTD_ARGS=--listen=127.0.0.1:7443 --cert=/var/lib/mvm-signer/node/tls.crt --key=/var/lib/mvm-signer/node/tls.key --client-ca=/var/lib/mvm-signer/node/client-ca.crt --signer-pair"+
 		" --revocation-public-key=/var/lib/mvmctl/single-host/revocation.pub --revocation-signer-socket=/run/mvm-signer/signer.sock"+
-		" --machine-zone=garam.run --machine-api-addr=127.0.0.1:7600 --machine-gateway=10.77.0.1\n", h.read(singlehost.HostdEnv))
+		" --machine-zone=garam.run --machine-api-addr=127.0.0.1:7600 --machine-gateway=10.77.0.1 --host-file=/etc/mvmd/hostd/host.json\n", h.read(singlehost.HostdEnv))
+	assert.Equal(t, "{\"labels\":{}}\n", h.read(singlehost.HostFile), "the host file hostd places each Machine by, with no region and no labels")
 	assert.Contains(t, h.read(singlehost.HostdDropIn), "\n[Unit]\nWants=mvm-signer.service\nAfter=mvm-signer.service\n")
 
 	assert.Equal(t, [][]string{
@@ -340,7 +341,7 @@ func TestSetup_RunAgainKeepsWhatIsThereAndRestartsNothing(t *testing.T) {
 	first, _, err := h.setup()
 	require.NoError(t, err)
 	files := map[string]string{}
-	for _, f := range []string{singlehost.Dir + "/root.person", singlehost.Dir + "/passphrase", singlehost.Dir + "/recovery.key", singlehost.SignerEnv, singlehost.HostdEnv, singlehost.HostdDropIn, first.Caller.Certificate, first.Caller.Key} {
+	for _, f := range []string{singlehost.Dir + "/root.person", singlehost.Dir + "/passphrase", singlehost.Dir + "/recovery.key", singlehost.SignerEnv, singlehost.HostdEnv, singlehost.HostdDropIn, singlehost.HostFile, first.Caller.Certificate, first.Caller.Key} {
 		files[f] = h.read(f)
 	}
 	h.calls = nil
@@ -468,6 +469,15 @@ func TestSetup_RefusesAUnitsFileItDidNotWrite(t *testing.T) {
 	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-hostd.service"})
 }
 
+func TestSetup_KeepsAHostFileThatIsThere(t *testing.T) {
+	h := newHost(t)
+	own := `{"region":"kr-seoul","labels":{"disk":"nvme"}}` + "\n"
+	h.write(singlehost.HostFile, own, 0o644)
+	_, _, err := h.setup()
+	require.NoError(t, err)
+	assert.Equal(t, own, h.read(singlehost.HostFile), "the operator's region and labels are kept")
+}
+
 func TestSetup_KeepsATemplateThatIsThereAndAdmitsItsGateway(t *testing.T) {
 	h := newHost(t)
 	own := strings.ReplaceAll(shippedTemplate, gateway, "10.88.0.1")
@@ -475,7 +485,7 @@ func TestSetup_KeepsATemplateThatIsThereAndAdmitsItsGateway(t *testing.T) {
 	_, _, err := h.setup()
 	require.NoError(t, err)
 	assert.Equal(t, own, h.read(singlehost.Template))
-	assert.Contains(t, h.read(singlehost.HostdEnv), " --machine-gateway=10.88.0.1\n")
+	assert.Contains(t, h.read(singlehost.HostdEnv), " --machine-gateway=10.88.0.1 --host-file=")
 
 	h.write(singlehost.Template, strings.ReplaceAll(shippedTemplate, `"ipv4_gateway": "`+gateway+`"`, `"ipv6_gateway": "fd00::1"`), 0o600)
 	_, _, err = h.setup()
