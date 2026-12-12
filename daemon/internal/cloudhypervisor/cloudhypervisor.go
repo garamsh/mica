@@ -70,10 +70,10 @@ func New(cfg Config) (*Driver, error) {
 }
 
 // Info implements machine.Driver. The optional capabilities reported are the
-// console, snapshot, disk hot-plug and disk resize, and on x86_64 resize: v54.0's vCPU and
+// console, snapshot, disk hot-plug, disk resize and host directory, and on x86_64 resize: v54.0's vCPU and
 // memory hot-plug are x86_64's, and elsewhere Resize refuses (unsupported).
 func (d *Driver) Info() machine.DriverInfo {
-	caps := []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug, machine.CapabilityDiskResize}
+	caps := []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug, machine.CapabilityDiskResize, machine.CapabilityHostDirectory}
 	if resizeCapable(d.goarch) {
 		caps = append(caps, machine.CapabilityCPUResize, machine.CapabilityMemoryResize)
 	}

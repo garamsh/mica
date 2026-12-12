@@ -78,6 +78,9 @@ func checkRequest(req *pb.StartRequest) error {
 			return err
 		}
 	}
+	if err := checkHostDirectory(req); err != nil {
+		return err
+	}
 	// The root's layout is refused here, before anything is made for the start.
 	_, err := mountsFor(req)
 	return err

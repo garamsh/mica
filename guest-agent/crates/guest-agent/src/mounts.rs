@@ -79,6 +79,25 @@ fn delete_within(dir: &Path, device: u64) -> io::Result<()> {
 }
 
 impl Mounts for LinuxMounts {
+    fn mount_host_directory(&self, tag: &str, path: &str) -> io::Result<()> {
+        let target = resolve_target(Path::new("/"), path)?;
+        create_parents(&target)?;
+        if !fs::metadata(&target)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "is not a directory",
+            ));
+        }
+        mount(
+            Some(tag),
+            &target,
+            Some("virtiofs"),
+            MsFlags::MS_NODEV | MsFlags::MS_NOSUID,
+            None::<&str>,
+        )
+        .map_err(io::Error::from)
+    }
+
     fn prepare(&self) -> io::Result<()> {
         let none = MsFlags::empty();
         mount_at(

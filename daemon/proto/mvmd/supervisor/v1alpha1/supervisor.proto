@@ -99,6 +99,24 @@ message StartRequest {
   // The path the run directory has in the process's root, where it is mounted
   // read-write (ADR 0019). A request without it is refused.
   string run_dir_in_path = 9;
+  // A host directory the guest shares (ADR 0108). When set, the supervisor
+  // starts a virtiofsd for it before the process and ends the namespace if the
+  // virtiofsd ends. Absent from a release that did not offer it.
+  HostDirectory host_directory = 10;
+}
+
+// HostDirectory is the directory a virtiofsd serves to one Machine's guest.
+message HostDirectory {
+  // The absolute path of the virtiofsd executable on the host.
+  string virtiofsd = 1;
+  // The directory to serve: absolute, clean and already resolved by mvmd.
+  string path = 2;
+  // The host user and group every write of the guest lands as: neither zero.
+  uint32 uid = 3;
+  uint32 gid = 4;
+  // The socket the virtiofsd listens on: a file directly in run_dir, which the
+  // supervisor makes and gives to the Machine's user.
+  string socket = 5;
 }
 
 message StartResponse {}

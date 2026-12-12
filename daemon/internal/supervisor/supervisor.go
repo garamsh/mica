@@ -76,7 +76,10 @@ type server struct {
 	expiry  int64
 	started bool
 	vmm     int
-	console *Console
+	// virtiofsd is the id of the process that serves the host directory, zero
+	// when there is none.
+	virtiofsd int
+	console   *Console
 }
 
 // Run counts the expiry and serves the socket until the process exits, which
@@ -135,6 +138,13 @@ func (s *server) reap(ctx context.Context) {
 				break
 			}
 			s.mu.Lock()
+			if s.virtiofsd != 0 && pid == s.virtiofsd {
+				s.mu.Unlock()
+				// The guest's share is gone, so the Machine is: ending the
+				// namespace ends the VMM with it.
+				slog.Error("virtiofsd ended; ending the namespace", "pid", pid, "status", waitReason(ws))
+				os.Exit(1)
+			}
 			ended := s.started && pid == s.vmm
 			console := s.console
 			s.mu.Unlock()
@@ -193,8 +203,17 @@ func (s *server) Start(_ context.Context, req *pb.StartRequest) (*pb.StartRespon
 	if s.expiry <= now {
 		return nil, status.Error(codes.FailedPrecondition, "the expiry has passed")
 	}
+	if req.GetHostDirectory() != nil {
+		if s.virtiofsd, err = startVirtiofsd(req); err != nil {
+			return nil, status.Errorf(codes.Unavailable, "start the host directory's virtiofsd: %v", err)
+		}
+	}
 	pid, console, err := launch(s.cfg.Socket, req, lim)
 	if err != nil {
+		if s.virtiofsd != 0 {
+			_ = unix.Kill(s.virtiofsd, unix.SIGKILL)
+			s.virtiofsd = 0
+		}
 		return nil, status.Errorf(codes.Unavailable, "start the process: %v", err)
 	}
 	s.started, s.vmm, s.console = true, pid, console

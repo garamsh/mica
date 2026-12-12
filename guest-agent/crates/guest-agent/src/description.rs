@@ -26,6 +26,34 @@ pub struct BootDescription {
     pub files: Vec<BootFile>,
     /// The Machine's network.
     pub network: NetworkConfig,
+    /// The directory of the host mounted in the booted root, if the Machine has one.
+    pub host_directory: Option<HostDirectory>,
+}
+
+/// A host directory the guest has as a virtio-fs device: the device's tag and where it is mounted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostDirectory {
+    /// The tag of the virtio-fs device.
+    pub tag: String,
+    /// Where it is mounted in the booted root.
+    pub mount_path: String,
+}
+
+impl HostDirectory {
+    fn parse(wire: v1alpha1::HostDirectory) -> Result<Self, Error> {
+        if wire.tag.is_empty() || wire.tag.len() > 36 || !wire.tag.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(Error::Invalid(
+                "host_directory.tag is not 1 to 36 printable characters".into(),
+            ));
+        }
+        check_path(&wire.mount_path).map_err(|why| {
+            Error::Invalid(format!("host_directory.mount_path {:?} {why}", wire.mount_path))
+        })?;
+        Ok(Self {
+            tag: wire.tag,
+            mount_path: wire.mount_path,
+        })
+    }
 }
 
 /// The entrypoint's command line, environment, working directory and user.
@@ -214,6 +242,7 @@ impl TryFrom<v1alpha1::BootRequest> for BootDescription {
             },
             files,
             network: request.network.unwrap_or_default().try_into()?,
+            host_directory: request.host_directory.map(HostDirectory::parse).transpose()?,
         })
     }
 }

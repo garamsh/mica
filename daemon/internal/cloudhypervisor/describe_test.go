@@ -359,3 +359,19 @@ func TestInfo_ReportsTheLongestCommandLineDescribeAccepts(t *testing.T) {
 	_, err = n.driver.Describe(context.Background(), "m1", spec)
 	require.ErrorContains(t, err, "command line")
 }
+
+// A boot with a host directory has a virtio-fs device on the virtiofsd's socket
+// in the run directory and shared guest memory; one without has neither (ADR 0108).
+func TestArgs_HostDirectory(t *testing.T) {
+	spec := machine.BootSpec{Resources: machine.Resources{VCPUs: 1, MemoryBytes: 256 << 20}}
+	plain := strings.Join(cloudhypervisor.Args(spec, "amd64"), " ")
+	assert.NotContains(t, plain, "--fs")
+	assert.NotContains(t, plain, "shared=on")
+
+	spec.HostDirectory = &machine.HostDirectory{Path: "/srv/a", MountPath: "/work", UID: 1001, GID: 1001}
+	shared := cloudhypervisor.Args(spec, "amd64")
+	i := slices.Index(shared, "--fs")
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, "tag=host,socket=/run/virtiofsd.sock", shared[i+1])
+	assert.Contains(t, shared, "size=256M,shared=on")
+}
