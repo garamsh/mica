@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: naru Machine API
   version: machines/v1alpha1
-  x-spec-release: 6
+  x-spec-release: 8
   description: The Machine API of naru. The requirements are docs/architecture/naru/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
@@ -697,6 +697,22 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SecretBinding'
+        egressLimits:
+          $ref: '#/components/schemas/EgressLimits'
+    EgressLimits:
+      type: object
+      description: Added in spec release 8. What the server holds the Machine's egress to; a field absent or zero takes the server's default, and one above the server's most is held to that most; kept as asked (MA-56). Its packets to the ports 25, 465 and 587 are dropped whatever it says.
+      properties:
+        bandwidthMbps:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: The rate the Machine's packets leave its host at, in Mbit/s.
+        connections:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+          description: The connections the Machine holds open at once.
     Volume:
       type: object
       required:

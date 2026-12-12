@@ -266,7 +266,7 @@ func (r *Reconciler) request(p *pass, e *Entry) (hostapi.CreateRequest, error) {
 	req := hostapi.CreateRequest{
 		Name: e.Binding.MicroVM(e.ID), Image: s.Image, CPU: s.CPU, Memory: s.MemoryBytes, RootDiskBytes: s.RootDiskBytes,
 		Env: s.Env, Command: s.Command, Args: s.Args, User: s.User, WorkingDir: s.WorkingDir, RestartOnBoot: &restart,
-		Gateway: gateway(e),
+		Gateway: gateway(e), EgressLimits: egressLimits(s.EgressLimits),
 	}
 	for _, rule := range s.NetworkPolicy.Egress {
 		out := hostapi.Rule{Prefix: rule.Prefix, Protocol: rule.Protocol}
@@ -307,4 +307,12 @@ func (r *Reconciler) request(p *pass, e *Entry) (hostapi.CreateRequest, error) {
 		req.Disks = append(req.Disks, d)
 	}
 	return req, nil
+}
+
+// egressLimits are the spec's egress limits in the host API's form (ADR 0105); nil asks for none.
+func egressLimits(l *machineapi.EgressLimits) *hostapi.EgressLimits {
+	if l == nil {
+		return nil
+	}
+	return &hostapi.EgressLimits{BandwidthMbps: l.BandwidthMbps, Connections: l.Connections}
 }

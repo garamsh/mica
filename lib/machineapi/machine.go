@@ -98,7 +98,22 @@ type Spec struct {
 	// names a secret the caller has (ADR 0081 items 3, 6, 7 and 12). Added in spec release 4.
 	GatewayHosts   []string        `json:"gatewayHosts,omitempty"`
 	SecretBindings []SecretBinding `json:"secretBindings,omitempty"`
+	// EgressLimits are what the server holds the Machine's egress to (ADR 0105). Added in spec
+	// release 8.
+	EgressLimits *EgressLimits `json:"egressLimits,omitempty"`
 }
+
+// EgressLimits are the limits of a Machine's egress: the rate its packets leave its host at, in
+// Mbit/s, and the connections it holds open at once. A field absent or zero takes the server's own
+// default, and one above the server's most is held to that most; the Machine's spec keeps what was
+// asked. Its packets to the mail ports 25, 465 and 587 are dropped whatever these say.
+type EgressLimits struct {
+	BandwidthMbps uint32 `json:"bandwidthMbps,omitempty"`
+	Connections   uint32 `json:"connections,omitempty"`
+}
+
+// MaxEgressLimit bounds each field of EgressLimits.
+const MaxEgressLimit = 1_000_000
 
 // Volume is a disk that lives as long as its Machine and moves with it, formatted ext4 and
 // mounted at MountPath.

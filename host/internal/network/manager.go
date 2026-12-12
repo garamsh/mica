@@ -51,7 +51,7 @@ type Manager struct {
 	Run Runner
 	// Tunnel is the host's end of the tunnel; nil leaves the host with no tunnel.
 	Tunnel Tunnel
-	Base   Config // Management, TapPrefix, Egress, Forbidden, LAN and Proxy, which do not change
+	Base   Config // Management, TapPrefix, Egress, Forbidden, Gateway, LAN, Proxy and the limits, which do not change
 	// State is the file the state is kept in; empty keeps it in memory only.
 	State string
 	// Now is the clock the leases' deadlines are read against; nil is time.Now.
@@ -274,7 +274,7 @@ func (m *Manager) Attach(ctx context.Context, x Member) error {
 		}
 	}
 	next.Members = append(next.Members, x)
-	next.Machines = slices.DeleteFunc(slices.Clone(m.c.Machines), func(a netip.Addr) bool { return a == x.Address })
+	next.Machines = slices.DeleteFunc(slices.Clone(m.c.Machines), func(o Machine) bool { return o.Address == x.Address })
 	return m.apply(ctx, next)
 }
 
@@ -289,34 +289,34 @@ func (m *Manager) Detach(ctx context.Context, a netip.Addr) error {
 			next.Members = append(next.Members, o)
 		}
 	}
-	next.Machines = slices.DeleteFunc(slices.Clone(m.c.Machines), func(x netip.Addr) bool { return x == a })
+	next.Machines = slices.DeleteFunc(slices.Clone(m.c.Machines), func(x Machine) bool { return x.Address == a })
 	return m.apply(ctx, next)
 }
 
 // Reconcile drops the members and the Machines whose address no machine of the host holds, and
-// applies. live lists the addresses of the host's machines; it is called with the Manager locked, so
-// an Attach or an Admit is either before it and seen, or after and kept. A failure of live changes
-// nothing.
-func (m *Manager) Reconcile(ctx context.Context, live func(context.Context) ([]netip.Addr, error)) error {
+// applies. live lists the addresses of the host's machines, each with the egress limits its create
+// asked for, which a Machine kept takes; it is called with the Manager locked, so an Attach or an
+// Admit is either before it and seen, or after and kept. A failure of live changes nothing.
+func (m *Manager) Reconcile(ctx context.Context, live func(context.Context) ([]Machine, error)) error {
 	return m.reconcile(ctx, live, false)
 }
 
 // Adopt is Reconcile that also takes every address no member holds as a Machine's, for the pass at
 // start, before the API serves, when no microVM is between its create and its Attach.
-func (m *Manager) Adopt(ctx context.Context, live func(context.Context) ([]netip.Addr, error)) error {
+func (m *Manager) Adopt(ctx context.Context, live func(context.Context) ([]Machine, error)) error {
 	return m.reconcile(ctx, live, true)
 }
 
-func (m *Manager) reconcile(ctx context.Context, live func(context.Context) ([]netip.Addr, error), adopt bool) error {
+func (m *Manager) reconcile(ctx context.Context, live func(context.Context) ([]Machine, error), adopt bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	addrs, err := live(ctx)
+	ms, err := live(ctx)
 	if err != nil {
 		return fmt.Errorf("list the host's machines: %w", err)
 	}
-	held := make(map[netip.Addr]bool, len(addrs))
-	for _, a := range addrs {
-		held[a] = true
+	held := make(map[netip.Addr]bool, len(ms))
+	for _, x := range ms {
+		held[x.Address] = true
 	}
 	next := m.c
 	next.Members, next.Machines = nil, nil
@@ -328,32 +328,30 @@ func (m *Manager) reconcile(ctx context.Context, live func(context.Context) ([]n
 		}
 	}
 	machine := map[netip.Addr]bool{}
-	for _, a := range m.c.Machines {
-		machine[a] = true
+	for _, x := range m.c.Machines {
+		machine[x.Address] = true
 	}
-	for _, a := range addrs {
-		if !member[a] && (machine[a] || adopt) {
-			next.Machines = append(next.Machines, a)
-			machine[a] = false
+	for _, x := range ms {
+		if !member[x.Address] && (machine[x.Address] || adopt) {
+			next.Machines = append(next.Machines, x)
+			machine[x.Address] = false
 		}
 	}
 	return m.apply(ctx, next)
 }
 
-// Admit takes the addresses of a microVM put on no network as a Machine's, and applies when that
-// changes anything. An address a member holds changes no rule, so apply keeps none of it.
-func (m *Manager) Admit(ctx context.Context, addrs ...netip.Addr) error {
+// Admit takes the addresses of a microVM put on no network as a Machine's, with the egress limits
+// its create asked for, and applies when that changes anything. An address a member holds changes
+// no rule, so apply keeps none of it.
+func (m *Manager) Admit(ctx context.Context, limits Limits, addrs ...netip.Addr) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := m.c
-	next.Machines = append([]netip.Addr(nil), m.c.Machines...)
+	next.Machines = slices.DeleteFunc(slices.Clone(m.c.Machines), func(x Machine) bool { return slices.Contains(addrs, x.Address) })
 	for _, a := range addrs {
-		if !slices.Contains(next.Machines, a) {
-			next.Machines = append(next.Machines, a)
+		if !slices.ContainsFunc(next.Machines, func(x Machine) bool { return x.Address == a }) {
+			next.Machines = append(next.Machines, Machine{Address: a, Limits: limits})
 		}
-	}
-	if len(next.Machines) == len(m.c.Machines) {
-		return nil
 	}
 	return m.apply(ctx, next)
 }
@@ -405,6 +403,7 @@ func (m *Manager) run(ctx context.Context, next Config) error {
 
 func (m *Manager) withBase(c Config) Config {
 	c.Management, c.TapPrefix, c.Egress, c.Forbidden, c.LAN, c.Proxy, c.Gateway = m.Base.Management, m.Base.TapPrefix, m.Base.Egress, m.Base.Forbidden, m.Base.LAN, m.Base.Proxy, m.Base.Gateway
+	c.Limits, c.MaxLimits = m.Base.Limits, m.Base.MaxLimits
 	return c
 }
 
@@ -535,7 +534,7 @@ func stateOf(c Config) string {
 	raw, _ := json.Marshal(struct {
 		state
 		Exposures []Exposure
-		Machines  []netip.Prefix
-	}{state{Networks: nets, Members: members, Peers: peers, Mesh: c.Mesh, MeshPool: c.MeshPool}, exposures, c.machines()})
+		Machines  []Machine
+	}{state{Networks: nets, Members: members, Peers: peers, Mesh: c.Mesh, MeshPool: c.MeshPool}, exposures, c.limited()})
 	return string(raw)
 }

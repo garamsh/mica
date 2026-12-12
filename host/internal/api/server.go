@@ -51,6 +51,9 @@ type Deps struct {
 	// masked: a create or a resume whose egress rule overlaps one is 422 egress-forbidden, and GET
 	// /v1/host reports them (ADR 0088). The host's firewall drops a Machine's packets to them.
 	ForbiddenPrefixes []netip.Prefix
+	// MachineLimits are the egress limits the host's firewall holds its Machines to, which GET /v1/host
+	// reports (ADR 0105); nil on a host that writes no table inet naru.
+	MachineLimits *hostapi.MachineLimits
 	// Networks holds the host's virtual networks and the tunnel's peers. Nil means the host was
 	// started without them: the calls that need them are 501, and a microVM is created on none.
 	Networks Networks

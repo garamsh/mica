@@ -269,7 +269,7 @@ func createMachineRequest(cr Create) *v1alpha2.CreateMachineRequest {
 		Resources:     &v1alpha2.Resources{CpuCount: cr.CPU, MemoryBytes: cr.MemoryBytes},
 		RootDiskBytes: cr.RootDiskBytes, NetworkPolicy: policyToProto(cr.Policy), RoutedPrefixes: cr.RoutedPrefixes,
 		RestartOnBoot: cr.RestartOnBoot, Fenced: cr.Fenced, RequestedIpv4: cr.RequestedIPv4,
-		Command: cr.Command, Args: cr.Args, User: cr.User, WorkingDir: cr.WorkingDir,
+		Command: cr.Command, Args: cr.Args, User: cr.User, WorkingDir: cr.WorkingDir, Annotations: cr.Annotations,
 	}
 	for _, name := range slices.Sorted(maps.Keys(cr.Env)) {
 		req.Env = append(req.Env, &v1alpha2.EnvVar{Name: name, Value: cr.Env[name]})
@@ -463,6 +463,7 @@ func machineFromProto(m *v1alpha2.Machine) Machine {
 		RootDiskBytes: m.GetRootDiskBytes(), Policy: policyFromProto(m.GetNetworkPolicy()),
 		BootSet: m.GetOsBoot().GetBootSet(), Cmdline: m.GetOsBoot().GetKernelCmdline(), RoutedPrefixes: m.GetRoutedPrefixes(),
 		RestartOnBoot: m.GetRestartOnBoot(), Fenced: m.GetFenced(), EnvNames: m.GetEnvNames(), WorkingDir: m.GetWorkingDir(),
+		Annotations: m.GetAnnotations(),
 	}
 	for _, f := range m.GetFiles() {
 		out.Files = append(out.Files, FileInfo{Path: f.GetPath(), Mode: f.GetMode(), SizeBytes: f.GetSizeBytes()})

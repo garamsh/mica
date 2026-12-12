@@ -431,6 +431,23 @@ func TestSingleHost_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		}, vm.NetworkPolicy.Ingress)
 	})
 
+	// A spec's egress limits reach the host's create, which keeps them with the microVM (ADR 0105).
+	t.Run("EgressLimitsReachTheHost", func(t *testing.T) {
+		spec := singleSpec()
+		spec.EgressLimits = &machineapi.EgressLimits{BandwidthMbps: 5, Connections: 64}
+		m, _, err := garamClient.CreateMachine(t.Context(), "limited", spec)
+		require.NoError(t, err)
+		microVM := machineapi.MachinePrefix + m.ID + "-0"
+		require.Eventually(t, func() bool {
+			_, err := hostd.Local().MicroVM(t.Context(), microVM)
+			return err == nil
+		}, 10*time.Second, 20*time.Millisecond, "the reconciler made the Machine's microVM")
+		made, err := rt.InspectMachine(t.Context(), microVM)
+		require.NoError(t, err)
+		assert.Equal(t, `{"bandwidthMbps":5,"connections":64}`, made.Annotations[LimitsAnnotation])
+		require.NoError(t, garamClient.DeleteMachine(t.Context(), "limited"))
+	})
+
 	// A caller-only service is routed with the signer's caller authority and revocation list, and is
 	// left out while they cannot be read, as orch leaves it out (ADR 0082 item 4).
 	t.Run("CallerOnlyRoutes", func(t *testing.T) {

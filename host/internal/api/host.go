@@ -89,6 +89,7 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		Mvmd:              hostapi.MvmdInfo{Version: rt.APIVersion, Driver: rt.Driver, Kernels: rt.Kernels},
 		Naru:              naru,
 		ForbiddenPrefixes: forbiddenStrings(s.deps.ForbiddenPrefixes),
+		MachineLimits:     s.deps.MachineLimits,
 	}
 	if out.Mvmd.Kernels == nil {
 		out.Mvmd.Kernels = []mvmd.Kernel{}

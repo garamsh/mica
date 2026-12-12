@@ -95,6 +95,7 @@ func Run(t *testing.T, c Config) {
 		{"Aliases", Aliases},
 		{"GatewaySecrets", GatewaySecrets},
 		{"ForbiddenEgress", ForbiddenEgress},
+		{"EgressLimits", EgressLimits},
 		{"Credentials", Credentials},
 		{"UnknownField", UnknownField},
 		{"NoHost", NoHost},
