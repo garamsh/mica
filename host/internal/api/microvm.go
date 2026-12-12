@@ -203,6 +203,12 @@ func (s *Server) createMicroVM(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &gerr):
 		s.gatewayFail(w, gerr.err)
 		return
+	case err != nil && req.HostDirectory != nil && errors.Is(err, mvmd.ErrPrecondition):
+		// mvmd says the node allows no directory, which Info said it did a moment ago or the Driver
+		// cannot give one: the request's field is what it cannot do, 422 as for any other host that
+		// gives none (ADR 0110 item 7), and not the 409 of a state that may change.
+		writeJSON(w, http.StatusUnprocessableEntity, hostapi.ErrorBody{Error: err.Error(), Fields: []string{"hostDirectory"}})
+		return
 	case err != nil:
 		s.fail(w, err)
 		return

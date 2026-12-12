@@ -2,12 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/lib/hostapi"
 )
 
@@ -53,4 +55,15 @@ func TestMicroVM_AHostDirectoryIsRefusedWhereTheHostCannotGiveOne(t *testing.T) 
 			assert.NotContains(t, e.rt.machines, "web", "nothing is made")
 		})
 	}
+}
+
+// A node that allowed a directory when Info said so and refuses it at the create
+// gets the same 422 as one that said it did not, and the microVM is not made.
+func TestMicroVM_AHostDirectoryMvmdRefusesAtTheCreateIs422(t *testing.T) {
+	e := startSingleHost(t, true)
+	e.rt.failAt = map[string]error{"createMachine web": fmt.Errorf("%w: the node allows no host directory", mvmd.ErrPrecondition)}
+	code, b := e.do(t, e.as(t, ProvisionerOrganization), "POST", "/v1/microvms", hostDirBody())
+	require.Equal(t, 422, code, string(b))
+	assert.Equal(t, []string{"hostDirectory"}, errorBody(t, b).Fields)
+	assert.NotContains(t, e.rt.machines, "web")
 }
