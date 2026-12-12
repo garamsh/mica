@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/garamsh/mvmd/lib/wire"
 	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck"
 	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck/linux"
 	"github.com/garamsh/mvmd/mvmctl/internal/imagecache"
@@ -54,6 +55,7 @@ func setupSingleHost(fs *pflag.FlagSet) runner {
 				Commands:   system.Exec{},
 				Signer:     singlehost.SocketSigner{Path: singlehost.SignerSocket},
 				Probe:      singlehost.MachineAPIAnswers("/"),
+				ProxyProbe: singlehost.ProxyForwards(wire.ProxyHealthAddr),
 				Log:        stderr,
 				Now:        time.Now,
 				Wait:       2 * time.Minute,
