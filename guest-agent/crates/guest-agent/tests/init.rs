@@ -809,7 +809,9 @@ async fn boot_mounts_the_host_directory_after_the_disks() -> Result {
     agent.client.boot(request).await?;
     let steps = agent.log.entries();
     let disks = steps.iter().position(|e| e == "disk mount_recorded");
-    let share = steps.iter().position(|e| e == "mount_host_directory host /work");
+    let share = steps
+        .iter()
+        .position(|e| e == "mount_host_directory host /work");
     assert!(
         disks.is_some() && share.is_some() && disks < share,
         "the steps were {steps:?}"
@@ -819,7 +821,8 @@ async fn boot_mounts_the_host_directory_after_the_disks() -> Result {
 
 /// A host directory the agent cannot mount safely is refused as invalid, and nothing is mounted.
 #[tokio::test]
-async fn boot_refuses_a_host_directory_at_a_path_the_agent_reserves_or_that_is_not_clean() -> Result {
+async fn boot_refuses_a_host_directory_at_a_path_the_agent_reserves_or_that_is_not_clean() -> Result
+{
     for path in ["/", "work", "/work/../etc", "/proc/x", "/run/mvmd", ""] {
         let mut agent = Agent::start().await?;
         let mut request = agent.boot_request("sleep 30");
@@ -830,7 +833,11 @@ async fn boot_refuses_a_host_directory_at_a_path_the_agent_reserves_or_that_is_n
         let status = agent.client.boot(request).await.expect_err(path);
         assert_eq!(status.code(), tonic::Code::InvalidArgument, "{path}");
         assert!(
-            !agent.log.entries().iter().any(|e| e.starts_with("mount_host_directory")),
+            !agent
+                .log
+                .entries()
+                .iter()
+                .any(|e| e.starts_with("mount_host_directory")),
             "{path}"
         );
     }
