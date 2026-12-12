@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"path/filepath"
 	"testing"
@@ -20,9 +21,7 @@ type fakeCounter struct{ tries map[netip.Addr]network.Tries }
 
 func (f *fakeCounter) Tries(context.Context) (map[netip.Addr]network.Tries, error) {
 	out := map[netip.Addr]network.Tries{}
-	for a, t := range f.tries {
-		out[a] = t
-	}
+	maps.Copy(out, f.tries)
 	return out, nil
 }
 

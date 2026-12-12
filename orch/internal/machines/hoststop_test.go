@@ -43,6 +43,7 @@ func TestHostStop_AMachineItsHostStoppedForItsEgressStaysStoppedUntilItsCallerSt
 	r.pass()
 	assert.Equal(t, "stopped", r.hosts.MicroVMs("h-a")[vm].State, "a later pass does not start it either")
 	assert.Equal(t, machineapi.StopEgressLimit, r.record("web").Status.StopReason, "and keeps the reason")
+	assert.Contains(t, r.record("web").Status.Reason, "51 packets to a mail port", "and the host's words")
 	assert.Len(t, r.fleet.of(machines.EventStopped), 1, "the stop is recorded once")
 
 	_, err = r.svc.Start(t.Context(), "garam", "web")

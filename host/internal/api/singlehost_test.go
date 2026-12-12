@@ -34,8 +34,8 @@ import (
 
 	hostegress "github.com/garamsh/mvmd/host/internal/egress"
 	"github.com/garamsh/mvmd/host/internal/egress/egresstest"
-	"github.com/garamsh/mvmd/host/internal/machines"
 	"github.com/garamsh/mvmd/host/internal/egresslimit"
+	"github.com/garamsh/mvmd/host/internal/machines"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/host/internal/signer"
 	"github.com/garamsh/mvmd/lib/egressapi"
