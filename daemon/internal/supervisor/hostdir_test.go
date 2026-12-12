@@ -110,11 +110,12 @@ func TestOpenBeneath(t *testing.T) {
 	f.Close()
 
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, "link")))
-	require.NoError(t, os.Symlink(filepath.Join(root, "a"), filepath.Join(root, "inside")))
-	require.NoError(t, os.Symlink(outside, filepath.Join(root, "a", "last")))
+	require.NoError(t, os.Symlink("a", filepath.Join(root, "inside")))
+	require.NoError(t, os.Symlink("b", filepath.Join(root, "a", "last")))
 	for name, path := range map[string]string{
 		"a link out of the root":     filepath.Join(root, "link"),
 		"a link inside the root":     filepath.Join(root, "inside", "b"),
+		"a link inside as the last":  filepath.Join(root, "a", "last"),
 		"a link as the last part":    filepath.Join(root, "a", "last"),
 		"a path through a link out":  filepath.Join(root, "link", "x"),
 		"the root itself":            root,
@@ -149,6 +150,19 @@ func TestStartVirtiofsd_RefusesALinkPutInThePathAfterTheCheck(t *testing.T) {
 	assert.Contains(t, err.Error(), "without following a link")
 	_, statErr := os.Stat(req.HostDirectory.Socket)
 	assert.ErrorIs(t, statErr, os.ErrNotExist, "no socket is made for a directory that was refused")
+}
+
+// A link that stays inside the root is refused as well: the path mvmd resolved
+// has none, so one that is there now was put there.
+func TestStartVirtiofsd_RefusesALinkThatStaysInsideTheRoot(t *testing.T) {
+	root, shared, _ := shareTree(t)
+	req := ownedRequest(t, root, shared)
+	require.NoError(t, os.Rename(filepath.Join(root, "a"), filepath.Join(root, "a.moved")))
+	require.NoError(t, os.Symlink("a.moved", filepath.Join(root, "a")))
+
+	_, err := startVirtiofsd(t.TempDir(), req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "without following a link")
 }
 
 // A directory replaced by another that is owned by someone else is refused
