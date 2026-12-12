@@ -34,7 +34,9 @@ func TestEgressMachines_AreTheMicroVMsOnNoNetworkWithTheirOwners(t *testing.T) {
 		{ID: "plain", Addresses: []string{"10.0.0.10"}},
 		{ID: "member", Addresses: []string{"10.0.0.3"}, Annotations: map[string]string{api.OwnerAnnotation: `{"caller":"org-1"}`}},
 	}}
-	members := func() []network.Member { return []network.Member{{Network: "a", Address: netip.MustParseAddr("10.0.0.3")}} }
+	members := func() []network.Member {
+		return []network.Member{{Network: "a", Address: netip.MustParseAddr("10.0.0.3")}}
+	}
 	got, err := egressMachines(rt, members)(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []egresslimit.Machine{
