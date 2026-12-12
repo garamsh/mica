@@ -94,6 +94,9 @@ type Machines interface {
 	DeleteAbandonedVolumes(ctx context.Context, caller, name, host string, epoch uint64) error
 	PutCaller(ctx context.Context, c machines.Caller) (machines.Caller, error)
 	Callers(ctx context.Context) ([]machines.Caller, error)
+	GatewayKeys(ctx context.Context) ([]machineapi.GatewayKey, error)
+	AddGatewayKey(ctx context.Context, pem []byte) (machineapi.GatewayKey, bool, error)
+	DeleteGatewayKey(ctx context.Context, id string) error
 }
 
 // HostCredentials is the signer a host renews its certificate through, and reads the authorities
@@ -168,6 +171,9 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("DELETE /v1/machines/{caller}/{name}/move", h.guard(auth.Operate, h.cancelMove))
 	mux.HandleFunc("GET /v1/callers", h.guard(auth.Read, h.callerList))
 	mux.HandleFunc("PUT /v1/callers/{name}", h.guard(auth.Operate, h.callerApply))
+	mux.HandleFunc("GET /v1/gateway-keys", h.guard(auth.Read, h.gatewayKeyList))
+	mux.HandleFunc("POST /v1/gateway-keys", h.guard(auth.Operate, h.gatewayKeyAdd))
+	mux.HandleFunc("DELETE /v1/gateway-keys/{id}", h.guard(auth.Operate, h.gatewayKeyDelete))
 	mux.HandleFunc("GET /v1/groups", h.guard(auth.Read, h.groupList))
 	mux.HandleFunc("GET /v1/groups/{name}", h.guard(auth.Read, h.groupGet))
 	mux.HandleFunc("PUT /v1/groups/{name}", h.guard(auth.Operate, h.groupApply))
@@ -359,7 +365,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, inventory.ErrNotFound), errors.Is(err, machines.ErrNotFound), errors.Is(err, machines.ErrNoMove):
 		status, msg = http.StatusNotFound, err.Error()
 	case errors.Is(err, machines.ErrNotPlaced), errors.Is(err, machines.ErrMoving), errors.Is(err, machines.ErrDeleting),
-		errors.Is(err, machines.ErrLost), errors.Is(err, machines.ErrNotLost), errors.Is(err, errAbandonedBound):
+		errors.Is(err, machines.ErrLost), errors.Is(err, machines.ErrNotLost), errors.Is(err, errAbandonedBound),
+		errors.Is(err, machines.ErrGatewayKeyInUse):
 		status, msg = http.StatusConflict, err.Error()
 	case errors.Is(err, machineapi.ErrInvalid):
 		status, msg = http.StatusUnprocessableEntity, err.Error()
@@ -394,8 +401,11 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		logger(r).Error("request failed", "err", err.Error())
 	}
 	code := ""
-	if errors.Is(err, exposures.ErrAddressHeld) {
+	switch {
+	case errors.Is(err, exposures.ErrAddressHeld):
 		code = orchapi.CodeAddressHeld
+	case errors.Is(err, machines.ErrGatewayKeyInUse):
+		code = orchapi.CodeGatewayKeyInUse
 	}
 	writeJSON(w, status, orchapi.Error{Message: msg, Code: code})
 }
@@ -475,6 +485,42 @@ func (h *handler) callerApply(w http.ResponseWriter, r *http.Request, _ identity
 		c, err := h.Machines.PutCaller(r.Context(), machines.Caller{Name: r.PathValue("name"), AliasDomains: spec.AliasDomains})
 		reply(w, r, orchapi.Caller{Name: c.Name, AliasDomains: c.AliasDomains}, err)
 	}
+}
+
+// gatewayKeyList shows the keys a secret's value may be sealed to (ADR 0104 item 2).
+func (h *handler) gatewayKeyList(w http.ResponseWriter, r *http.Request, _ identity.Identity) {
+	ks, err := h.Machines.GatewayKeys(r.Context())
+	if ks == nil {
+		ks = []machineapi.GatewayKey{}
+	}
+	reply(w, r, ks, err)
+}
+
+// gatewayKeyAdd adds a gateway key from its PEM: 201 when orch did not hold it.
+func (h *handler) gatewayKeyAdd(w http.ResponseWriter, r *http.Request, _ identity.Identity) {
+	var spec orchapi.GatewayKeySpec
+	if !decode(w, r, &spec) {
+		return
+	}
+	k, created, err := h.Machines.AddGatewayKey(r.Context(), []byte(spec.PEM))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, k)
+}
+
+// gatewayKeyDelete removes a gateway key no secret is sealed to.
+func (h *handler) gatewayKeyDelete(w http.ResponseWriter, r *http.Request, _ identity.Identity) {
+	if err := h.Machines.DeleteGatewayKey(r.Context(), r.PathValue("id")); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) pending(w http.ResponseWriter, r *http.Request, _ identity.Identity) {

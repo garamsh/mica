@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
 )
@@ -21,6 +22,10 @@ func (f *Fake) routes() {
 	p := machineapi.PathPrefix
 	m.HandleFunc("GET "+p+"info", f.handle(func(string, *http.Request) (int, any, error) {
 		return http.StatusOK, machineapi.Info{Version: machineapi.Version, SpecRelease: machineapi.SpecRelease, Capabilities: offered()}, nil
+	}))
+	m.HandleFunc("GET "+p+"gateway-keys", f.handle(func(string, *http.Request) (int, any, error) {
+		keys := slices.SortedFunc(slices.Values(f.o.GatewayKeys), func(a, b machineapi.GatewayKey) int { return strings.Compare(a.ID, b.ID) })
+		return http.StatusOK, machineapi.GatewayKeyList{Keys: append([]machineapi.GatewayKey{}, keys...)}, nil
 	}))
 	m.HandleFunc("PUT "+p+"machines/{name}", f.handle(func(c string, r *http.Request) (int, any, error) {
 		var spec machineapi.Spec

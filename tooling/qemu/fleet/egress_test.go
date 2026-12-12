@@ -3,6 +3,7 @@
 package fleet_test
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -17,7 +18,10 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 	"github.com/garamsh/mvmd/tooling/qemu/internal/distro"
 )
 
@@ -78,6 +83,30 @@ type egressScenario struct {
 	api  *machineapi.Client
 	// token and other are the secrets' values: random, so that no journal holds them by chance.
 	token, other string
+	// keyID is the gateway key's ID, whose private half placeGatewayKey put on the host and whose
+	// public half the Machine API publishes (ADR 0104).
+	keyID string
+}
+
+// gatewayKeyDir is mvm-egress's key directory, gateway.DefaultKeyDir, where the operator puts the
+// private half of each gateway key.
+const gatewayKeyDir = "/var/lib/mvm-egress/keys"
+
+// placeGatewayKey makes a gateway key, puts its private half on the host as the operator does
+// (docs/operations/egress-gateway.md), mode 0600 and owned by mvm-egress, and returns its public
+// half, PEM as openssl pkey -pubout writes it.
+func (e *egressScenario) placeGatewayKey() string {
+	t := e.t
+	k, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	priv, err := x509.MarshalPKCS8PrivateKey(k)
+	require.NoError(t, err)
+	pub, err := x509.MarshalPKIXPublicKey(k.PublicKey())
+	require.NoError(t, err)
+	e.keyID = sealed.KeyID(k.PublicKey().Bytes())
+	e.sh(e.host, "install -d -m 0700 -o mvm-egress -g mvm-egress "+gatewayKeyDir)
+	e.put(e.host, gatewayKeyDir+"/"+e.keyID[:16]+".pem", 0o600, "mvm-egress:mvm-egress", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: priv})))
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub}))
 }
 
 func TestFleet_AMachineReachesItsHostsThroughTheEgressGatewayWithItsSecretsOnASingleHost(t *testing.T) {
@@ -85,6 +114,7 @@ func TestFleet_AMachineReachesItsHostsThroughTheEgressGatewayWithItsSecretsOnASi
 	host := f.hosts()[0]
 	f.startEcho(host)
 	e := &egressScenario{fleet: f, host: host, api: f.singleHost(host)}
+	e.placeGatewayKey()
 	m := e.putSecretsAndCreate()
 	e.reachesItsHostsThroughTheGateway(m)
 
@@ -122,6 +152,9 @@ func TestFleet_AMachineReachesItsHostsThroughTheEgressGatewayWithItsSecretsUnder
 	f.enrollAndAdmit("eu-1")
 	f.runProbe(host, nftProbe)
 	e := &egressScenario{fleet: f, host: host, api: (&machineFleet{fleet: f}).callerClient()}
+	pub := filepath.Join(t.TempDir(), "gateway.pub.pem")
+	require.NoError(t, os.WriteFile(pub, []byte(e.placeGatewayKey()), 0o644))
+	f.must(f.orch("gateway-key", "add", pub), "gateway-key add")
 	m := e.putSecretsAndCreate()
 	e.reachesItsHostsThroughTheGateway(m)
 
@@ -134,6 +167,21 @@ func TestFleet_AMachineReachesItsHostsThroughTheEgressGatewayWithItsSecretsUnder
 		return f.counter(host, gatewayFromNoMachine) > before
 	})
 	assert.NotContains(t, f.journal(1, "mvm-orchd.service"), e.token, "orch's journal holds no value")
+	e.storesNoValue(1, "/var/lib/mvm-orchd")
+	removed := f.orch("gateway-key", "remove", e.keyID)
+	require.Error(t, removed.Err, "orch keeps a key a secret is sealed to")
+	assert.Contains(t, removed.Stderr, "409")
+}
+
+// storesNoValue checks that no file under the directories on host i holds a secret's value: orch's
+// store and hostd's state hold it sealed (ADR 0104 item 4).
+func (e *egressScenario) storesNoValue(i int, dirs ...string) {
+	e.t.Helper()
+	for _, v := range []string{e.token, e.other} {
+		r := e.node(i).Run(e.t.Context(), "grep -rlF "+distro.Quote(v)+" "+strings.Join(dirs, " "), nil)
+		assert.Error(e.t, r.Err, "no file of %v on %s holds a value: %s", dirs, hostName(i), r.Stdout)
+		assert.Empty(e.t, strings.TrimSpace(r.Stdout), "no file of %v on %s holds a value", dirs, hostName(i))
+	}
 }
 
 // gatewayOf is host i's machine gateway, where its egress gateway listens.
@@ -224,15 +272,31 @@ func (e *egressScenario) putSecretsAndCreate() machineapi.Machine {
 	t := e.t
 	ctx := t.Context()
 	e.token, e.other = randomValue(t), randomValue(t)
+	keys, err := e.api.GatewayKeys(ctx)
+	require.NoError(t, err, "read the gateway keys")
+	i := slices.IndexFunc(keys, func(k machineapi.GatewayKey) bool { return k.ID == e.keyID })
+	require.GreaterOrEqual(t, i, 0, "the Machine API publishes the key placed on the host: %+v", keys)
+
+	// A plaintext value is refused, and nothing is stored under the name.
+	_, _, err = e.api.PutSecret(ctx, tokenSecret, machineapi.SecretRequest{Value: e.token, Hosts: []string{echoHost}})
+	var refusal *machineapi.Error
+	require.ErrorAs(t, err, &refusal, "a plaintext value is refused")
+	assert.Equal(t, http.StatusUnprocessableEntity, refusal.Status)
+	assert.NotContains(t, refusal.Message, e.token, "the refusal quotes no value")
+	_, err = e.api.Secret(ctx, tokenSecret)
+	require.Error(t, err, "the refused secret is not stored")
+
 	for _, s := range []struct{ name, value, host string }{{tokenSecret, e.token, echoHost}, {otherSecret, e.other, otherHost}} {
-		got, _, err := e.api.PutSecret(ctx, s.name, machineapi.SecretRequest{Value: s.value, Hosts: []string{s.host}})
+		req, err := machineapi.SealSecret(keys[i], egressCaller, s.name, machineapi.SecretRequest{Hosts: []string{s.host}}, []byte(s.value), nil)
+		require.NoError(t, err, "seal the secret %s", s.name)
+		got, _, err := e.api.PutSecret(ctx, s.name, req)
 		require.NoError(t, err, "put the secret %s", s.name)
-		require.NotContains(t, got.Value, s.value, "the answer holds no value")
+		assert.Equal(t, e.keyID, got.KeyID)
 	}
 	spec := e.spec()
 	spec.GatewayHosts = []string{echoHost, otherHost, tunnelHost, peerHost + ":" + probePort}
 	spec.SecretBindings = []machineapi.SecretBinding{{Placeholder: tokenPlaceholder, Secret: tokenSecret}, {Placeholder: otherPlaceholder, Secret: otherSecret}}
-	_, _, err := e.api.CreateMachine(ctx, egressMachine, spec)
+	_, _, err = e.api.CreateMachine(ctx, egressMachine, spec)
 	require.NoError(t, err, "create the Machine")
 	return e.awaitRunning(egressMachine)
 }
@@ -400,6 +464,7 @@ func (e *egressScenario) reachesItsHostsThroughTheGateway(m machineapi.Machine) 
 	for _, v := range []string{e.token, e.other} {
 		assert.NotContains(t, all, v, "the host's journal holds no value")
 	}
+	e.storesNoValue(e.host, "/var/lib/mvm-hostd", "/var/lib/mvm-egress")
 }
 
 // addressOf is the Machine's IPv4 address, as its kernel's local routes hold it, which curl reads

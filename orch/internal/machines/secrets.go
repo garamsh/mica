@@ -2,10 +2,12 @@ package machines
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 // Secret is a secret as orch stores it, under /naru/orch/secrets/<caller>/<name>: its value, which
@@ -29,7 +31,15 @@ func (s *service) PutSecret(ctx context.Context, caller, name string, r machinea
 		return machineapi.Secret{}, false, err
 	}
 	sc := Secret{Caller: caller, Name: name, SecretRequest: r.Clone()}
-	created, err := s.store.PutSecret(ctx, sc)
+	created, err := s.store.PutSecret(ctx, sc, func(stored *Secret) error {
+		if stored == nil {
+			return nil
+		}
+		return r.CheckReplace(caller, name, stored.SecretRequest)
+	})
+	if errors.Is(err, ErrGatewayKeyNotFound) {
+		return machineapi.Secret{}, false, r.CheckKey(nil)
+	}
 	if err != nil {
 		return machineapi.Secret{}, false, err
 	}
@@ -77,4 +87,22 @@ func (s *service) checkBindings(ctx context.Context, caller string, spec machine
 		}
 	}
 	return nil
+}
+
+func (s *service) GatewayKeys(ctx context.Context) ([]machineapi.GatewayKey, error) {
+	return s.store.GatewayKeys(ctx)
+}
+
+func (s *service) AddGatewayKey(ctx context.Context, pem []byte) (machineapi.GatewayKey, bool, error) {
+	pub, err := sealed.ParsePublicKey(pem)
+	if err != nil {
+		return machineapi.GatewayKey{}, false, &machineapi.FieldError{Field: "publicKey", Problem: err.Error()}
+	}
+	k := machineapi.NewGatewayKey(pub)
+	created, err := s.store.PutGatewayKey(ctx, k)
+	return k, created, err
+}
+
+func (s *service) DeleteGatewayKey(ctx context.Context, id string) error {
+	return notFound(s.store.DeleteGatewayKey(ctx, id), "gateway key", id)
 }

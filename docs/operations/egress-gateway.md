@@ -1,8 +1,8 @@
 # Secrets through the egress gateway
 
-What a host needs for its Machines to reach their hosts through the egress gateway, how a caller puts a secret and binds it, which clients work with what hostd puts in a Machine, and what to do for a client that does not. Why the gateway behaves as it does is [naru/egress.md](../architecture/naru/egress.md) and [ADR 0081](../architecture/adr/0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md).
+What a host needs for its Machines to reach their hosts through the egress gateway, how a caller puts a secret and binds it, which clients work with what hostd puts in a Machine, and what to do for a client that does not. Why the gateway behaves as it does is [naru/egress.md](../architecture/naru/egress.md), [ADR 0081](../architecture/adr/0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md) and [ADR 0104](../architecture/adr/0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mvm-egress-opens-it-amending-adr-0081-item-6.md).
 
-Checked by reading garamsh/mvmd at commit 1e94608ad297c893ed7ccbd49e25b2ef007e9195. The fleet scenarios in `tooling/qemu/fleet/egress_test.go` run these steps on Debian 13 package hosts, one on a single host and one under orch, but no run is recorded yet (#945).
+Checked by reading garamsh/mvmd at commit 11342c2d6d5e33e6627001ea1cb349ca23b7ac3b with the changes of the pull request for #1026. The fleet scenarios in `tooling/qemu/fleet/egress_test.go` run these steps on Debian 13 package hosts, one on a single host and one under orch, but no run is recorded yet (#945, #1026).
 
 ## What the host needs
 
@@ -12,18 +12,40 @@ Checked by reading garamsh/mvmd at commit 1e94608ad297c893ed7ccbd49e25b2ef007e91
 - **`--forbidden-prefix`** for each prefix of the host's LAN on such a host ([install.md](./install.md) §Keep Machines off the host's LAN). The gateway refuses a name that resolves into one of them, or into a Machine prefix, the management prefix or orch's mesh ([egress.md](../architecture/naru/egress.md) §Destinations).
 - **The destinations' CAs in the host's trust store.** The gateway verifies a destination's certificate against the host's trust store before it puts a secret in, and answers 502 when it does not verify. hostd copies the host's roots into each Machine's CA bundle when it creates the Machine. A destination with a private CA needs that CA installed on the host before the Machine is created. On Debian, put it in `/usr/local/share/ca-certificates/<name>.crt` and run `update-ca-certificates`. Then run `systemctl restart mvm-egress`, because Go's `crypto/x509` reads the system roots once per process (`systemRootsPool` in `src/crypto/x509/root.go`, Go 1.27.4).
 
+## The gateway key
+
+A secret reaches the gateway sealed to a gateway key, and only the gateway opens it ([ADR 0104](../architecture/adr/0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mvm-egress-opens-it-amending-adr-0081-item-6.md)). Orch and hostd hold the sealed bytes and never the value. A cluster has one key at a time, two during a rotation. A single host is its own cluster.
+
+1. **Make the key pair** on a machine the operator trusts with it. OpenSSL 4.1.1 writes both halves in the forms mvm-egress and orch read:
+
+   ```
+   openssl genpkey -algorithm X25519 -out gateway.pem
+   openssl pkey -in gateway.pem -pubout -out gateway.pub.pem
+   ```
+
+2. **Place the private half on every gateway host**, in mvm-egress's key directory, one file per key, mode 0600 and owned by `mvm-egress`:
+
+   ```
+   install -d -m 0700 -o mvm-egress -g mvm-egress /var/lib/mvm-egress/keys
+   install -m 0600 -o mvm-egress -g mvm-egress gateway.pem /var/lib/mvm-egress/keys/gateway.pem
+   ```
+
+   mvm-egress reads the directory at its start and again at each table hostd gives it, so it needs no restart. It skips a file whose name starts with a dot, and refuses, by name in its journal (`egress refused a key`), a file another user may read or that is not an X25519 private key in PKCS #8 PEM. The `-keys` flag in `MVM_EGRESS_ARGS` of `/etc/mvmd/mvm-egress.env` names another directory. The private half goes nowhere else: not to orch, hostd or the signer.
+3. **Under orch, give orch the public half:** `mvmctl gateway-key add gateway.pub.pem`, as an operator. mvmctl refuses a file that is not an X25519 public key before it sends anything, so a private key given by mistake does not leave the machine. `mvmctl gateway-key list` prints each key's ID, the SHA-256 of the public key in hexadecimal. On a single host there is no such step: the Machine API publishes the keys of the private halves the host's mvm-egress holds.
+
+**Rotate** by adding the new key on the hosts and in orch, having each caller seal its secrets again to the new ID, then `mvmctl gateway-key remove <old id>`, and last removing the old file from the hosts. Orch refuses the remove with 409 `gateway-key-in-use` while a secret is sealed to the key. A host that loses the file of a key a secret is still sealed to lacks that secret: the gateway refuses the requests that need it with 503 and names the secret.
+
 ## Put a secret and bind it
 
 A caller does this through the Machine API, as the caller its certificate names. Orch's API and a single host's API at `https://127.0.0.1:7600` take the same calls ([naru/machines.md](../architecture/naru/machines.md), MA-51 to MA-53). The examples use the caller's files that `mvmctl setup single-host` writes. A Go caller uses `lib/machineapi` (`PutSecret`, `CreateMachine`).
 
-1. **Put the secret:** `PUT /machines/v1alpha1/secrets/<name>`, with the value and the hosts it may be put in for. Keep the value off the command line, where the process list and the shell's history hold it. Write the body to a file of mode 0600 and send that file:
+1. **Seal the value and put the secret:** read the keys at `GET /machines/v1alpha1/gateway-keys`, seal the value to the key whose ID the caller was configured with, and `PUT /machines/v1alpha1/secrets/<name>` with the sealed value, its key ID and the hosts it may be put in for. A Go caller seals with `lib/machineapi` (`GatewayKeys`, `SealSecret`, then `PutSecret`); another seals with an HPKE implementation as ADR 0104 items 4 and 5 have it. The seal binds the caller, the name and every field of the secret but its value, so changing the hosts, `body`, `query` or provider needs a new seal. The body is:
 
    ```
-   curl --cert tls.crt --key tls.key --cacert ca.crt -X PUT -H 'Content-Type: application/json' \
-     --data-binary @token.json https://127.0.0.1:7600/machines/v1alpha1/secrets/token
+   {"sealed":"<base64 of the seal>","keyId":"<the key's ID>","hosts":["api.github.com"]}
    ```
 
-   Here `token.json` is `{"value":"<the token>","hosts":["api.github.com"]}`. A host is a DNS name, optionally with a port, 443 when absent, and a leading `*.` matches one or more labels. The answer is 201 the first time and 200 after that. The answer, and a later `GET`, hold `<set>` in place of the value. Putting the secret again replaces the value, and the Machines that bind it get the new one without being created again.
+   A host is a DNS name, optionally with a port, 443 when absent, and a leading `*.` matches one or more labels. The answer is 201 the first time and 200 after that, and holds the key ID but neither the value nor the sealed bytes. A body with a plaintext `value` or `oauthRefresh.clientSecret` is refused with 422, and so is a `keyId` that names no key the server holds. Putting the secret again with a new seal replaces the value, and the Machines that bind it get the new one without being created again. A value that does not open on a host, such as one sealed with other fields, is refused there: the gateway answers the requests that need it with 503, names the secret, and logs `egress lacks a secret's value` with the reason.
 2. **Bind it in the Machine's spec.** `gatewayHosts` lists every host the Machine may reach through the gateway, with or without a secret. `secretBindings` pairs each placeholder the Machine sends with a secret's name:
 
    ```
@@ -58,6 +80,6 @@ The guest needs no resolver for these hosts, since the gateway resolves the name
 
 ## Read what the gateway did
 
-`journalctl -u mvm-egress` on the Machine's host holds one line for each tunnel (`egress tunnel`), each request it forwarded (`egress request`) and each refusal (`egress refused`). Each line has the source address, `workspace=<the Machine's id>`, the method, the host and port, and the outcome. A forwarded request also names the secrets put in, as `secrets=[<caller>/<name>]`, and a refusal its status and reason. No line holds a value, a header value, a path or a query.
+`journalctl -u mvm-egress` on the Machine's host holds one line for each tunnel (`egress tunnel`), each request it forwarded (`egress request`) and each refusal (`egress refused`). Each line has the source address, `workspace=<the Machine's id>`, the method, the host and port, and the outcome. A forwarded request also names the secrets put in, as `secrets=[<caller>/<name>]`, and a refusal its status and reason. No line holds a value, a sealed value, a header value, a path or a query.
 
 With the gateway stopped, a Machine reaches nothing but its direct exceptions. Once the gateway runs again, hostd gives it its table within 5 seconds ([naru/egress.md](../architecture/naru/egress.md) §Fail closed).

@@ -6,14 +6,17 @@ package gateway
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +24,7 @@ import (
 	"github.com/garamsh/mvmd/egress/internal/ca"
 	"github.com/garamsh/mvmd/egress/internal/provider"
 	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 // Config is what a Gateway is made from. A nil function is the default named beside it.
@@ -41,11 +45,19 @@ type Config struct {
 	// Roots verifies a destination's certificate where the gateway opens TLS: the host's trust
 	// store when nil.
 	Roots *x509.CertPool
+	// Keys returns the private keys a secret's value is sealed to, by ID, and an error for each
+	// key file it refused (ADR 0104 item 3). It is called at each table and each GET of the keys,
+	// so a key placed for a rotation needs no restart. Nil holds no key: every secret is lacked.
+	Keys func() (map[string]*ecdh.PrivateKey, []error)
 }
 
 // DefaultStateDir is the gateway's state directory, which systemd makes for mvm-egress.service,
 // mode 0700: it holds the workspaces' CAs.
 const DefaultStateDir = "/var/lib/mvm-egress"
+
+// DefaultKeyDir is the directory of the gateway's private keys (ADR 0104 item 3): in its state
+// directory, which only the gateway's user reads.
+const DefaultKeyDir = DefaultStateDir + "/keys"
 
 // ErrInvalid is a table that did not check; the gateway keeps the table it had.
 var ErrInvalid = errors.New("the table does not check")
@@ -136,10 +148,25 @@ func (g *Gateway) dialChecked(_ context.Context, _, addr string) (net.Conn, erro
 // that a secret it binds may be put in for, and the CA permits the destinations of that table
 // alone (#920, the decision on its plan's item 3). The first table after the gateway starts takes
 // the CAs the store kept.
+//
+// Each secret a workspace binds is opened with the key its KeyID names and its own fields (ADR
+// 0104), and the opened values are held in memory alone, in the rules: a table that no longer
+// binds a secret drops its value with the rules it replaces. A secret the gateway cannot open is
+// one it lacks, and each is logged once a table by name and reason, never by value.
 func (g *Gateway) SetTable(t egressapi.Table) error {
 	rules, err := t.Check()
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	rules = rules.Open(open(g.keys()))
+	lacked := map[egressapi.SecretRef]bool{}
+	for a := range rules.All() {
+		for _, b := range a.Bindings {
+			if b.Lacks != "" && !lacked[b.Secret] {
+				lacked[b.Secret] = true
+				g.conf.Log.Warn("egress lacks a secret's value", "secret", b.Secret.String(), "reason", b.Lacks)
+			}
+		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -191,6 +218,53 @@ func (g *Gateway) SetTable(t egressapi.Table) error {
 		}
 	}
 	return nil
+}
+
+// keys returns the private keys Config.Keys reads, logging each file it refused.
+func (g *Gateway) keys() map[string]*ecdh.PrivateKey {
+	if g.conf.Keys == nil {
+		return nil
+	}
+	keys, errs := g.conf.Keys()
+	for _, err := range errs {
+		g.conf.Log.Error("egress refused a key", "err", err)
+	}
+	return keys
+}
+
+// Keys returns the public key of each private key the gateway reads, ordered by ID.
+func (g *Gateway) Keys() []egressapi.Key {
+	keys := g.keys()
+	out := make([]egressapi.Key, 0, len(keys))
+	for _, id := range slices.Sorted(maps.Keys(keys)) {
+		out = append(out, egressapi.Key{ID: id, PublicKey: keys[id].PublicKey().Bytes()})
+	}
+	return out
+}
+
+// open returns the Opener of keys: a secret's value, and its client secret, opened with the key
+// its KeyID names and the info of its own fields.
+func open(keys map[string]*ecdh.PrivateKey) egressapi.Opener {
+	return func(s egressapi.Secret) ([]byte, []byte, error) {
+		k, ok := keys[s.KeyID]
+		if !ok {
+			return nil, nil, fmt.Errorf("the gateway holds no key %s, which the value is sealed to", s.KeyID)
+		}
+		f := s.Fields()
+		v, err := sealed.Open(k, f.Info(sealed.ValueLabel), s.Sealed)
+		if err != nil {
+			return nil, nil, errors.New("the sealed value does not open with the key and the secret's fields: it was sealed for another caller, secret, key or fields")
+		}
+		if s.OAuth == nil || s.OAuth.SealedClientSecret == "" {
+			return v, nil, nil
+		}
+		cs, err := sealed.Open(k, f.Info(sealed.ClientSecretLabel), s.OAuth.SealedClientSecret)
+		if err != nil {
+			clear(v)
+			return nil, nil, errors.New("the sealed client secret does not open with the key and the secret's fields")
+		}
+		return v, cs, nil
+	}
 }
 
 // authorities returns the CA of each workspace of rules: the one had holds for it, else a new one

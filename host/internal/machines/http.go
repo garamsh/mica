@@ -131,8 +131,16 @@ func (s *Server) Handler() http.Handler {
 		if err := decode(r, &req); err != nil {
 			return 0, nil, unquoted(err)
 		}
-		sc, created, err := s.putSecret(c, r.PathValue("name"), req)
+		keys, err := s.gatewayKeys(r.Context())
+		if err != nil {
+			return 0, nil, err
+		}
+		sc, created, err := s.putSecret(c, r.PathValue("name"), req, keys)
 		return createdOr(created), sc, err
+	}))
+	m.HandleFunc("GET "+p+"gateway-keys", s.handle(func(_ string, r *http.Request) (int, any, error) {
+		keys, err := s.gatewayKeys(r.Context())
+		return http.StatusOK, machineapi.GatewayKeyList{Keys: keys}, err
 	}))
 	m.HandleFunc("GET "+p+"secrets", s.handle(func(c string, _ *http.Request) (int, any, error) {
 		return http.StatusOK, s.secrets(c), nil

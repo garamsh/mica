@@ -1,6 +1,6 @@
 // Package egresstest is a fake mvm-egress for tests: it serves lib/egressapi's control API on a
 // unix socket, checks each table as the gateway does (egressapi.Table.Check), keeps the last one it
-// took, and answers a workspace's CA, a certificate of its own text, for a workspace the table gives
+// took, answers the keys a test sets, and answers a workspace's CA, a certificate of its own text, for a workspace the table gives
 // an intercepted destination.
 package egresstest
 
@@ -28,6 +28,14 @@ type Gateway struct {
 	cas    map[string]string
 	refuse string
 	down   bool
+	keys   []egressapi.Key
+}
+
+// SetKeys makes the gateway answer keys as the public keys of the private keys it holds.
+func (g *Gateway) SetKeys(keys []egressapi.Key) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.keys = append([]egressapi.Key{}, keys...)
 }
 
 // Start serves a fake gateway until the test ends.
@@ -138,6 +146,11 @@ func (g *Gateway) handler() http.Handler {
 			h.Workspaces = len(g.table.Workspaces)
 		}
 		answer(w, http.StatusOK, h)
+	})
+	mux.HandleFunc("GET "+egressapi.KeysPath, func(w http.ResponseWriter, _ *http.Request) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		answer(w, http.StatusOK, egressapi.Keys{Keys: append([]egressapi.Key{}, g.keys...)})
 	})
 	mux.HandleFunc("GET "+egressapi.AuthorityPattern, func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()

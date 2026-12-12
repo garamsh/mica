@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -23,6 +26,7 @@ import (
 	"github.com/garamsh/mvmd/egress/internal/ca"
 	"github.com/garamsh/mvmd/egress/internal/gateway"
 	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 // The addresses the tests' resolver answers. None is loopback, so the gateway's own check runs on
@@ -60,6 +64,34 @@ type fixture struct {
 	// state is the gateway's state directory, and roots the trust store it verifies upstreams with.
 	state string
 	roots *x509.CertPool
+	// keys are the private keys the gateway reads at each table, by ID: gatewayKey alone unless a
+	// test places or takes away one, and keyErrs the key files it refused.
+	keys    map[string]*ecdh.PrivateKey
+	keyErrs []error
+}
+
+// gatewayKey is the key the tests seal a secret's value to unless they name another.
+var gatewayKey = newKey()
+
+func newKey() *ecdh.PrivateKey {
+	k, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
+
+// keyID is the ID of k's public key.
+func keyID(k *ecdh.PrivateKey) string { return sealed.KeyID(k.PublicKey().Bytes()) }
+
+// setKeys replaces the keys the gateway reads at its next table.
+func (f *fixture) setKeys(keys ...*ecdh.PrivateKey) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keys = map[string]*ecdh.PrivateKey{}
+	for _, k := range keys {
+		f.keys[keyID(k)] = k
+	}
 }
 
 type syncBuffer struct {
@@ -100,7 +132,7 @@ func newFixture(t *testing.T) *fixture { return newFixtureIn(t, t.TempDir()) }
 // newFixtureIn returns a fixture whose gateway keeps its CAs in state.
 func newFixtureIn(t *testing.T, state string) *fixture {
 	f := &fixture{t: t, log: &syncBuffer{}, names: map[string][]netip.Addr{}, failDial: map[netip.Addr]bool{}, targets: map[netip.Addr]string{},
-		state: state, roots: x509.NewCertPool()}
+		state: state, roots: x509.NewCertPool(), keys: map[string]*ecdh.PrivateKey{keyID(gatewayKey): gatewayKey}}
 	up, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	f.upstream = up
@@ -148,6 +180,11 @@ func newFixtureIn(t *testing.T, state string) *fixture {
 			return d.DialContext(ctx, "tcp", target)
 		},
 		HostAddrs: func() ([]netip.Addr, error) { return []netip.Addr{hostAddr}, nil },
+		Keys: func() (map[string]*ecdh.PrivateKey, []error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return maps.Clone(f.keys), f.keyErrs
+		},
 	})
 	t.Cleanup(func() { _ = f.gw.Close() })
 	return f

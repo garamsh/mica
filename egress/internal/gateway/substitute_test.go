@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -25,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 // marker begins every secret value the tests put in the table, so each test can search the whole
@@ -37,17 +39,59 @@ const value = marker + "a b&c"
 
 var other = egressapi.SecretRef{Caller: "alice", Name: "other"}
 
+// secret is a secret as the tests write it: its value, and an OAuthRefresh's client secret, in
+// plaintext, which secretTable seals to a key as a caller would (ADR 0104).
+type secret struct {
+	Value     string
+	Body      bool
+	Query     bool
+	Provider  string
+	GitHubApp *egressapi.GitHubApp
+	OAuth     *egressapi.OAuthRefresh
+	// Key is the key the value is sealed to: gatewayKey when nil.
+	Key *ecdh.PrivateKey
+}
+
+// seal returns the table's form of s for ref and hosts: its value, and its client secret, sealed
+// to its key with the secret's own fields. A secret without a value has none in the table.
+func (s secret) seal(ref egressapi.SecretRef, hosts ...string) egressapi.Secret {
+	out := egressapi.Secret{SecretRef: ref, Hosts: hosts, Body: s.Body, Query: s.Query, Provider: s.Provider, GitHubApp: s.GitHubApp}
+	if s.OAuth != nil {
+		o := *s.OAuth
+		o.ClientSecret = ""
+		out.OAuth = &o
+	}
+	if s.Value == "" {
+		return out
+	}
+	k := s.Key
+	if k == nil {
+		k = gatewayKey
+	}
+	pub := k.PublicKey().Bytes()
+	out.KeyID = sealed.KeyID(pub)
+	var err error
+	if out.Sealed, err = sealed.Seal(pub, out.Fields().Info(sealed.ValueLabel), []byte(s.Value)); err != nil {
+		panic(err)
+	}
+	if s.OAuth != nil && s.OAuth.ClientSecret != "" {
+		if out.OAuth.SealedClientSecret, err = sealed.Seal(pub, out.Fields().Info(sealed.ClientSecretLabel), []byte(s.OAuth.ClientSecret)); err != nil {
+			panic(err)
+		}
+	}
+	return out
+}
+
 // secretTable is a table whose workspace may reach hosts and binds GH_TOKEN to the github secret,
-// allowed for api.github.com, with its value and the opt-ins set, and OTHER_TOKEN to a secret
-// allowed for other.example.com only.
-func secretTable(hosts []string, gh egressapi.Secret) egressapi.Table {
+// allowed for api.github.com, with its value sealed and the opt-ins set, and OTHER_TOKEN to a
+// secret allowed for other.example.com only.
+func secretTable(hosts []string, gh secret) egressapi.Table {
 	t := table(hosts...)
 	t.Workspaces[0].Bindings = []egressapi.Binding{
 		{Placeholder: "GH_TOKEN", Secret: github},
 		{Placeholder: "OTHER_TOKEN", Secret: other},
 	}
-	gh.SecretRef, gh.Hosts = github, []string{"api.github.com"}
-	t.Secrets = []egressapi.Secret{gh, {SecretRef: other, Hosts: []string{"other.example.com"}, Value: marker + "other"}}
+	t.Secrets = []egressapi.Secret{gh.seal(github, "api.github.com"), secret{Value: marker + "other"}.seal(other, "other.example.com")}
 	return t
 }
 
@@ -106,7 +150,7 @@ func (f *fixture) serveEchoPlain() *atomic.Int32 {
 // secretFixture is a fixture whose workspace binds the secrets of secretTable, reaching
 // api.github.com through an echo destination over TLS the gateway trusts. Its log is searched for
 // the marker when the test ends.
-func secretFixture(t *testing.T, hosts []string, gh egressapi.Secret) (*fixture, *atomic.Int32) {
+func secretFixture(t *testing.T, hosts []string, gh secret) (*fixture, *atomic.Int32) {
 	f := newFixture(t)
 	is := newIssuer(t)
 	f.roots.AddCert(is.cert)
@@ -150,7 +194,7 @@ func newRequest(t *testing.T, method, target, body string, header ...string) *ht
 }
 
 func TestGateway_PutsABoundSecretInHeaderValuesOnlyByDefault(t *testing.T) {
-	f, hits := secretFixture(t, []string{"api.github.com"}, egressapi.Secret{Value: value})
+	f, hits := secretFixture(t, []string{"api.github.com"}, secret{Value: value})
 
 	req := newRequest(t, http.MethodPost, "https://api.github.com/repos/GH_TOKEN?token=GH_TOKEN", "{\"token\":\"GH_TOKEN\"}",
 		"Authorization", "Bearer GH_TOKEN", "X-Both", "GH_TOKEN:GH_TOKEN")
@@ -175,14 +219,14 @@ func TestGateway_PutsABoundSecretInHeaderValuesOnlyByDefault(t *testing.T) {
 
 func TestGateway_PutsASecretInTheQueryAndTheBodyOnlyWhenItOptsIn(t *testing.T) {
 	t.Run("query", func(t *testing.T) {
-		f, _ := secretFixture(t, []string{"api.github.com"}, egressapi.Secret{Value: value, Query: true})
+		f, _ := secretFixture(t, []string{"api.github.com"}, secret{Value: value, Query: true})
 		status, got, _ := do(t, f.client(), newRequest(t, http.MethodPost, "https://api.github.com/x?a=GH_TOKEN&b=1", "GH_TOKEN"))
 		require.Equal(t, http.StatusOK, status)
 		assert.Equal(t, "/x?a="+url.QueryEscape(value)+"&b=1", got.URI, "put in the query, escaped as a query component")
 		assert.Equal(t, "GH_TOKEN", got.Body, "not in the body, which the secret did not turn on")
 	})
 	t.Run("body of a known length", func(t *testing.T) {
-		f, _ := secretFixture(t, []string{"api.github.com"}, egressapi.Secret{Value: value, Body: true})
+		f, _ := secretFixture(t, []string{"api.github.com"}, secret{Value: value, Body: true})
 		status, got, _ := do(t, f.client(), newRequest(t, http.MethodPost, "https://api.github.com/x?a=GH_TOKEN", "k=GH_TOKEN"))
 		require.Equal(t, http.StatusOK, status)
 		assert.Equal(t, "k="+value, got.Body)
@@ -190,7 +234,7 @@ func TestGateway_PutsASecretInTheQueryAndTheBodyOnlyWhenItOptsIn(t *testing.T) {
 		assert.Equal(t, "/x?a=GH_TOKEN", got.URI, "not in the query, which the secret did not turn on")
 	})
 	t.Run("chunked body", func(t *testing.T) {
-		f, _ := secretFixture(t, []string{"api.github.com"}, egressapi.Secret{Value: value, Body: true})
+		f, _ := secretFixture(t, []string{"api.github.com"}, secret{Value: value, Body: true})
 		req := newRequest(t, http.MethodPost, "https://api.github.com/x", "")
 		req.Body, req.ContentLength = io.NopCloser(strings.NewReader("GH_TOKEN GH_TOKEN")), -1
 		status, got, _ := do(t, f.client(), req)
@@ -205,7 +249,7 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 	big := strings.Repeat("x", 1<<20) + "GH_TOKEN" // past the 1 MiB bound egress.md states
 	tests := []struct {
 		name    string
-		secret  egressapi.Secret
+		secret  secret
 		hosts   []string
 		request func(t *testing.T) *http.Request
 		control func(t *testing.T) *http.Request
@@ -213,7 +257,7 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 		reason  string
 	}{
 		{
-			name: "a placeholder whose secret is not allowed for the host", secret: egressapi.Secret{Value: value},
+			name: "a placeholder whose secret is not allowed for the host", secret: secret{Value: value},
 			request: func(t *testing.T) *http.Request {
 				return newRequest(t, http.MethodGet, "https://api.github.com/x", "", "Authorization", "Bearer OTHER_TOKEN")
 			},
@@ -223,7 +267,7 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 			status: http.StatusForbidden, reason: "the request carries a placeholder whose secret is not allowed for its host",
 		},
 		{
-			name: "such a placeholder in the path", secret: egressapi.Secret{Value: value},
+			name: "such a placeholder in the path", secret: secret{Value: value},
 			request: func(t *testing.T) *http.Request {
 				return newRequest(t, http.MethodGet, "https://api.github.com/OTHER_TOKEN", "")
 			},
@@ -233,7 +277,7 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 			status: http.StatusForbidden, reason: "the request carries a placeholder whose secret is not allowed for its host",
 		},
 		{
-			name: "such a placeholder in the query", secret: egressapi.Secret{Value: value},
+			name: "such a placeholder in the query", secret: secret{Value: value},
 			request: func(t *testing.T) *http.Request {
 				return newRequest(t, http.MethodGet, "https://api.github.com/x?t=OTHER_TOKEN", "")
 			},
@@ -243,7 +287,7 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 			status: http.StatusForbidden, reason: "the request carries a placeholder whose secret is not allowed for its host",
 		},
 		{
-			name: "such a placeholder in a body the gateway reads", secret: egressapi.Secret{Value: value, Body: true},
+			name: "such a placeholder in a body the gateway reads", secret: secret{Value: value, Body: true},
 			request: func(t *testing.T) *http.Request {
 				return newRequest(t, http.MethodPost, "https://api.github.com/x", "OTHER_TOKEN")
 			},
@@ -253,15 +297,15 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 			status: http.StatusForbidden, reason: "the request carries a placeholder whose secret is not allowed for its host",
 		},
 		{
-			name: "a secret whose value the gateway lacks", secret: egressapi.Secret{},
+			name: "a secret whose value the gateway lacks", secret: secret{},
 			request: func(t *testing.T) *http.Request {
 				return newRequest(t, http.MethodGet, "https://api.github.com/x", "", "Authorization", "Bearer GH_TOKEN")
 			},
 			control: func(t *testing.T) *http.Request { return newRequest(t, http.MethodGet, "https://api.github.com/x", "") },
-			status:  http.StatusServiceUnavailable, reason: "the gateway lacks the value of a secret the request needs",
+			status:  http.StatusServiceUnavailable, reason: "the gateway lacks the value of the secret alice/github, which the request needs: the table holds no value of it",
 		},
 		{
-			name: "a body above the bound", secret: egressapi.Secret{Value: value, Body: true},
+			name: "a body above the bound", secret: secret{Value: value, Body: true},
 			request: func(t *testing.T) *http.Request {
 				return newRequest(t, http.MethodPost, "https://api.github.com/x", big+"x")
 			},
@@ -271,7 +315,7 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 			status: http.StatusRequestEntityTooLarge, reason: "the gateway puts a secret in a body of at most 1048576 bytes",
 		},
 		{
-			name: "a compressed body", secret: egressapi.Secret{Value: value, Body: true},
+			name: "a compressed body", secret: secret{Value: value, Body: true},
 			request: func(t *testing.T) *http.Request {
 				return newRequest(t, http.MethodPost, "https://api.github.com/x", "GH_TOKEN", "Content-Encoding", "gzip")
 			},
@@ -281,7 +325,7 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 			status: http.StatusUnsupportedMediaType, reason: "the gateway does not put a secret in a body with a Content-Encoding",
 		},
 		{
-			name: "a request for another host than its CONNECT's", secret: egressapi.Secret{Value: value},
+			name: "a request for another host than its CONNECT's", secret: secret{Value: value},
 			request: func(t *testing.T) *http.Request {
 				r := newRequest(t, http.MethodGet, "https://api.github.com/x", "", "Authorization", "Bearer GH_TOKEN")
 				r.Host = "evil.example.com"
@@ -295,7 +339,7 @@ func TestGateway_RefusesARequestItCannotPutABoundSecretIn(t *testing.T) {
 			status: http.StatusMisdirectedRequest, reason: "the request's host is not the host of its CONNECT",
 		},
 		{
-			name: "a request to change protocol", secret: egressapi.Secret{Value: value},
+			name: "a request to change protocol", secret: secret{Value: value},
 			request: func(t *testing.T) *http.Request {
 				return newRequest(t, http.MethodGet, "https://api.github.com/x", "", "Connection", "Upgrade", "Upgrade", "websocket")
 			},
@@ -335,7 +379,7 @@ func (f *fixture) proxyClient() *http.Client {
 }
 
 func TestGateway_SendsAnHTTPURLToAHostABoundSecretGoesToOverVerifiedTLS(t *testing.T) {
-	f, hits := secretFixture(t, []string{"api.github.com"}, egressapi.Secret{Value: value})
+	f, hits := secretFixture(t, []string{"api.github.com"}, secret{Value: value})
 
 	req := newRequest(t, http.MethodGet, "http://api.github.com/x?q=1", "", "Authorization", "Bearer GH_TOKEN")
 	req.Header["User-Agent"] = []string{""} // the client sends none
@@ -357,7 +401,7 @@ func TestGateway_RefusesAnHTTPURLWhoseDestinationsCertificateDoesNotVerify(t *te
 	f.names["api.github.com"] = []netip.Addr{publicAddr}
 	trusted := newIssuer(t)
 	f.roots.AddCert(trusted.cert)
-	require.NoError(t, f.gw.SetTable(secretTable([]string{"api.github.com"}, egressapi.Secret{Value: value})))
+	require.NoError(t, f.gw.SetTable(secretTable([]string{"api.github.com"}, secret{Value: value})))
 	req := func() *http.Request {
 		return newRequest(t, http.MethodGet, "http://api.github.com/x", "", "Authorization", "Bearer GH_TOKEN")
 	}
@@ -375,7 +419,7 @@ func TestGateway_RefusesAnHTTPURLWhoseDestinationsCertificateDoesNotVerify(t *te
 }
 
 func TestGateway_ForwardsAnHTTPURLToAnotherAllowedHostAsPlainHTTPWithNothingPutIn(t *testing.T) {
-	f, _ := secretFixture(t, []string{"api.github.com", "plain.example.net:80"}, egressapi.Secret{Value: value})
+	f, _ := secretFixture(t, []string{"api.github.com", "plain.example.net:80"}, secret{Value: value})
 	f.names["plain.example.net"] = []netip.Addr{publicAddr2}
 	hits := f.serveEchoPlain()
 

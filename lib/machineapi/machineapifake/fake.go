@@ -48,6 +48,9 @@ type Options struct {
 	// Forbidden are the prefixes no Machine reaches: a create whose egress rule overlaps one is
 	// 422 egress-forbidden, as on a server configured with them (spec release 5).
 	Forbidden []netip.Prefix
+	// GatewayKeys are the gateway keys GET .../gateway-keys answers, which a secret's keyId names
+	// one of (spec release 7). With none, every PUT of a secret is refused.
+	GatewayKeys []machineapi.GatewayKey
 }
 
 // Fake is the in-memory Machine API. It is an http.Handler, served over mutual TLS: the caller is

@@ -2,8 +2,12 @@ package orchd_test
 
 import (
 	"crypto"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -24,6 +28,7 @@ import (
 	"github.com/garamsh/mvmd/lib/machineapi"
 	"github.com/garamsh/mvmd/lib/machineapi/machineapitest"
 	"github.com/garamsh/mvmd/lib/orchapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 	"github.com/garamsh/mvmd/orch/internal/inventory"
 	"github.com/garamsh/mvmd/orch/internal/machines"
 	machinesetcd "github.com/garamsh/mvmd/orch/internal/machines/etcd"
@@ -119,6 +124,14 @@ func TestOrch_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		_, err := o.c.Client(t, 0, &alice).ApplyCaller(t.Context(), caller, orchapi.CallerSpec{AliasDomains: domains})
 		require.NoError(t, err)
 	}
+	// The secrets' scenarios seal to the key the operator added (ADR 0104 item 2); orch holds only
+	// its public half.
+	gatewayKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKIXPublicKey(gatewayKey.PublicKey())
+	require.NoError(t, err)
+	key, err := o.c.Client(t, 0, &alice).AddGatewayKey(t.Context(), orchapi.GatewayKeySpec{PEM: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))})
+	require.NoError(t, err)
 	hc, base := o.c.MachineHTTP(t, 0, o.garamID)
 	cfg := machineapitest.Config{
 		HTTP: hc, URL: base, Forbidden: lanPrefix,
@@ -156,25 +169,33 @@ func TestOrch_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 	// to run binds one here, and its host's gateway is given the value and the client secret.
 	ctx := t.Context()
 	value, clientSecret := machineapitest.SecretMarker+"orch-value", machineapitest.SecretMarker+"orch-client-secret"
-	_, _, err := o.garam.PutSecret(ctx, "logged", machineapi.SecretRequest{Value: value, Hosts: []string{"api.github.com"},
+	req, err := machineapi.SealSecret(key, "garam", "logged", machineapi.SecretRequest{Hosts: []string{"api.github.com"},
 		Provider: machineapi.ProviderOAuthRefresh, OAuthRefresh: &machineapi.OAuthRefresh{
-			TokenURL: "https://idp.example/token", ClientID: "client", ClientAuth: machineapi.ClientAuthPost, ClientSecret: clientSecret}})
+			TokenURL: "https://idp.example/token", ClientID: "client", ClientAuth: machineapi.ClientAuthPost}}, []byte(value), []byte(clientSecret))
+	require.NoError(t, err)
+	_, _, err = o.garam.PutSecret(ctx, "logged", req)
 	require.NoError(t, err)
 	spec := machineSpec()
 	spec.GatewayHosts = []string{"api.github.com"}
 	spec.SecretBindings = []machineapi.SecretBinding{{Placeholder: "GH_TOKEN", Secret: "logged"}}
 	_, _, err = o.garam.CreateMachine(ctx, "logged", spec)
 	require.NoError(t, err)
+	var given hostapi.GatewaySecret
 	require.Eventually(t, func() bool {
 		for _, set := range hosts.Secrets("h-a") {
 			for _, sc := range set.Secrets {
-				if string(sc.Value) == value && sc.OAuthRefresh != nil && string(sc.OAuthRefresh.ClientSecret) == clientSecret {
+				if string(sc.Sealed) == req.Sealed && sc.OAuthRefresh != nil && string(sc.OAuthRefresh.SealedClientSecret) == req.OAuthRefresh.SealedClientSecret {
+					given = sc
 					return true
 				}
 			}
 		}
 		return false
-	}, 10*time.Second, 20*time.Millisecond, "control: the host's gateway is given the value and the client secret")
+	}, 10*time.Second, 20*time.Millisecond, "control: the host's gateway is given the sealed value and client secret")
+	assert.Equal(t, key.ID, given.KeyID)
+	opened, err := sealed.Open(gatewayKey, req.Fields("garam", "logged").Info(sealed.ValueLabel), string(given.Sealed))
+	require.NoError(t, err, "the sealed value orch gave opens with the gateway's key")
+	assert.Equal(t, value, string(opened))
 	require.NoError(t, o.garam.DeleteMachine(ctx, "logged"))
 
 	// No line orch logged while the scenarios ran holds a secret's value or client secret (ADR 0081

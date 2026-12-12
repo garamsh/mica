@@ -2,6 +2,7 @@ package machineapi_test
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -26,6 +27,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 type node = map[string]any
@@ -258,6 +260,7 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 		"Secret":       {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Secret(ctx, n); return err }, "", "Secret"},
 		"Secrets":      {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Secrets(ctx); return err }, "", "SecretList"},
 		"DeleteSecret": {func(ctx context.Context, c *machineapi.Client) error { return c.DeleteSecret(ctx, n) }, "", ""},
+		"GatewayKeys":  {func(ctx context.Context, c *machineapi.Client) error { _, err := c.GatewayKeys(ctx); return err }, "", "GatewayKeyList"},
 		"DeleteAlias":  {func(ctx context.Context, c *machineapi.Client) error { return c.DeleteAlias(ctx, h) }, "", ""},
 		"Register":     {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Register(ctx, "t", nil); return err }, "RegisterRequest", "Credential"},
 		"Renew": {func(ctx context.Context, c *machineapi.Client) error {
@@ -413,18 +416,40 @@ func TestOpenAPI_StatesTheBoundsTheChecksApply(t *testing.T) {
 	assert.NoError(t, gateway(hosts[:len(hosts)-1], bindings[:len(bindings)-1]))
 	assert.Error(t, gateway(hosts, nil))
 	assert.Error(t, gateway(nil, bindings))
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	gk := machineapi.NewGatewayKey(priv.PublicKey().Bytes())
 	secret := func(value string, hosts []string) error {
-		return machineapi.SecretRequest{Value: value, Hosts: hosts}.Check()
+		r, err := machineapi.SealSecret(gk, "garam", "s", machineapi.SecretRequest{Hosts: hosts}, []byte(value), nil)
+		require.NoError(t, err)
+		return r.Check()
 	}
-	// A value's bound counts bytes, which a JSON Schema maxLength, counting characters, cannot state.
-	assert.Nil(t, property("SecretRequest", "value", "maxLength"), "no bound in characters")
-	most := property("SecretRequest", "value", "x-max-bytes").(int)
+	// The bound of a sealed value's plaintext counts bytes, which a JSON Schema maxLength, counting
+	// characters, cannot state, and it bounds the plaintext and not the base64 that holds its seal.
+	assert.Nil(t, property("SecretRequest", "sealed", "maxLength"), "no bound in characters")
+	most := property("SecretRequest", "sealed", "x-max-bytes").(int)
 	assert.EqualValues(t, machineapi.MaxSecretBytes, most)
 	assert.NoError(t, secret(strings.Repeat("v", most), hosts[:property("SecretRequest", "hosts", "maxItems").(int)]))
 	assert.Error(t, secret(strings.Repeat("v", most+1), hosts[:1]))
-	assert.NoError(t, secret(strings.Repeat("é", most/2), hosts[:1]), "two bytes a character, at the bound")
-	assert.Error(t, secret(strings.Repeat("é", most/2+1), hosts[:1]), "above the bound in bytes, below it in characters")
 	assert.Error(t, secret("v", hosts))
-	assert.Error(t, secret("", hosts[:1]), "minLength 1")
+	assert.Error(t, secret("", hosts[:1]), "a seal of nothing")
 	assert.Error(t, secret("v", nil), "minItems 1")
+	keyID := regexp.MustCompile(property("SecretRequest", "keyId", "pattern").(string))
+	for _, v := range []string{gk.ID, strings.ToUpper(gk.ID), gk.ID[1:], gk.ID + "0", ""} {
+		r, err := machineapi.SealSecret(gk, "garam", "s", machineapi.SecretRequest{Hosts: hosts[:1]}, []byte("v"), nil)
+		require.NoError(t, err)
+		r.KeyID = v
+		assert.Equal(t, r.Check() == nil, keyID.MatchString(v), "the keyId %q", v)
+	}
+	for _, f := range []string{"appId", "installationId"} {
+		assert.EqualValues(t, sealed.MaxJSONInteger, property("GitHubApp", f, "maximum"), f)
+	}
+	app := func(id int64) error {
+		r, err := machineapi.SealSecret(gk, "garam", "s", machineapi.SecretRequest{Hosts: hosts[:1], Provider: machineapi.ProviderGitHubApp,
+			GitHubApp: &machineapi.GitHubApp{AppID: id, InstallationID: id}}, []byte("v"), nil)
+		require.NoError(t, err)
+		return r.Check()
+	}
+	assert.NoError(t, app(sealed.MaxJSONInteger))
+	assert.Error(t, app(sealed.MaxJSONInteger+1))
 }

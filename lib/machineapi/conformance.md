@@ -57,9 +57,10 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-49 | The release is the answering member's | none | All of it: it needs members of two releases |
 | MA-50 | A service's `callerOnly` is kept and read back; a proxy forwards it only for the Machine's caller | `CallerOnly` (kept and read back) | What a proxy forwards: the suite reaches no proxy |
 | MA-51 | The secret calls: create, replace, read and list without the value, delete; a secret's opt-ins and provider are kept and read back, a PUT replacing them | `GatewaySecrets` | None found |
-| MA-52 | No answer, refusal, event or log line holds a secret's value, a GitHub App's key or an OAuth client's secret; a read answers the client secret `<set>` | `GatewaySecrets` (every answer and refusal of the secret calls, the Machine reads, the list and the events, for values marked with `SecretMarker`) | The logs: the suite reads none, so an implementation checks its own for `SecretMarker`, as `orch/internal/orchd` and `host/internal/api` do; what the gateway receives |
+| MA-52 | No answer, refusal, event or log line holds a secret's value, a GitHub App's key or an OAuth client's secret, nor their sealed bytes; a read answers the sealed client secret `<set>` | `GatewaySecrets` (every answer and refusal of the secret calls, the Machine reads, the list, the events and the gateway keys, for values marked with `SecretMarker` and for every sealed value the scenario put) | The logs: the suite reads none, so an implementation checks its own for `SecretMarker`, as `orch/internal/orchd` and `host/internal/api` do; what the gateway receives |
 | MA-53 | `gatewayHosts` and `secretBindings` are kept; a binding of a secret the caller has not is 422 `secret-not-found`; a bound secret's delete is 204 and leaves the binding | `GatewaySecrets` | That the gateway refuses a request needing a deleted secret: the suite reaches no gateway |
 | MA-54 | A create whose egress rule overlaps a prefix the server forbids is 422 `egress-forbidden` naming the rule and the prefix, and makes nothing | `ForbiddenEgress` | A create with `fromSnapshot`; that the hosts drop a Machine's packets to the prefix: the suite reaches no host |
+| MA-55 | `gateway-keys` answers each gateway key with its ID, the SHA-256 of its public key, and its algorithm, ordered by ID; a secret's value and client secret are sealed to one of them; a plaintext `value` or `oauthRefresh.clientSecret`, a `sealed` that is not the base64 of a seal of 1 to 8192 bytes, a `keyId` the server holds no key of, and a `PUT` that keeps the sealed bytes the secret holds while it changes a field they are sealed with are 422 `invalid` | `GatewaySecrets` | That the gateway opens a value only for the caller, the secret and the fields it was sealed with: the suite reaches no gateway, so `lib/sealed`, `egress/internal/gateway` and the fleet test check it; a removal of a key a secret is sealed to: the Machine API has no call that removes a key |
 | MA-56 | A spec's `egressLimits` is kept and read back as asked, compared by create, and a field above 1000000 is 422 `invalid` naming it | `EgressLimits` (create, read, a repeat with the same and with other limits, each field above the bound) | That the server holds the Machine to them, a field absent taking its default and one above its most held to it |
 
 The client's own rules (an unknown phase, capability, field or code) are tested in `lib/machineapi`, not by a scenario, since a scenario drives a server.
@@ -82,7 +83,7 @@ The client's own rules (an unknown phase, capability, field or code) are tested 
 | `Anonymous` | `Credentials` |
 | `Token` | `Credentials` |
 | `CallerKey` | `Credentials` |
-| `CallerCert` | `Credentials` |
+| `CallerCert` | `Credentials`, `GatewaySecrets` (the caller a value is sealed for is its common name) |
 | `Symlink` | `FileWrites`, `FileReads` |
 | `Stall` | `ExecTimeout` |
 | `HTTP` | `UnknownField`, `NoHost`, `UnknownPath`, `GatewaySecrets` |
@@ -97,3 +98,5 @@ The client's own rules (an unknown phase, capability, field or code) are tested 
 - `Stall`: a command of the guest of `Spec` that writes its argument on stdout and then runs until it is ended; where the guest has `sh` and `sleep`, `sh -c 'printf %s "$1"; exec sleep 3600' sh <output>` is one.
 - `HTTP` and `URL`: an HTTP client that presents `Caller`'s certificate, and the base URL of the server it reaches.
 - `Forbidden`: a prefix the server under test was started with as forbidden to every Machine.
+
+Beside `Config`, `GatewaySecrets` needs the server to hold at least one gateway key, as an operator gives orch one with `mvmctl gateway-key add` and as single-host mode reads the keys of its host's mvm-egress. It seals to the first key `gateway-keys` answers, and opens nothing, so the private key stays with whatever gateway the implementation has, or with none.

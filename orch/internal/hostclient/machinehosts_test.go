@@ -192,11 +192,11 @@ func TestMachineHostsGivesAHostsGatewayItsSecretsUnderTheTermsToken(t *testing.T
 
 	ctx, end := leader.NewTerm(t.Context(), 42, "/k")
 	defer end(nil)
-	set := hostapi.GatewaySecrets{Revision: 7, Secrets: []hostapi.GatewaySecret{{Caller: "garam", Name: "github", Hosts: []string{"api.github.com"}, Value: "ghp_SENT"}}}
+	set := hostapi.GatewaySecrets{Revision: 7, Secrets: []hostapi.GatewaySecret{{Caller: "garam", Name: "github", Hosts: []string{"api.github.com"}, Sealed: "c2VhbGVkLWdocC1TRU5U", KeyID: "abababababababababababababababababababababababababababababababab"}}}
 	require.NoError(t, m.GiveSecrets(ctx, "b-gw", set))
 	var got hostapi.GatewaySecrets
 	require.NoError(t, json.Unmarshal(gw.body("PUT /v1/egress/secrets"), &got))
-	assert.Equal(t, set, got, "the whole set, its value with it")
+	assert.Equal(t, set, got, "the whole set, its sealed value with it")
 	gw.mu.Lock()
 	assert.Equal(t, "42", gw.tokens["PUT /v1/egress/secrets"], "under the term's token, so a host refuses a deposed leader's set")
 	gw.mu.Unlock()
