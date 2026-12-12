@@ -69,6 +69,33 @@ func (f *Fake) routes() {
 		out, err := f.exec(r.Context(), c, r.PathValue("name"), e)
 		return http.StatusOK, out, err
 	}))
+	m.HandleFunc("PUT "+p+"machines/{name}/execs/{id}", f.handle(func(c string, r *http.Request) (int, any, error) {
+		var e machineapi.ExecSessionRequest
+		if err := decode(r, &e); err != nil {
+			return 0, nil, err
+		}
+		out, err := f.startExec(c, r.PathValue("name"), r.PathValue("id"), e)
+		return http.StatusOK, out, err
+	}))
+	m.HandleFunc("POST "+p+"machines/{name}/execs/{id}/input", f.handle(func(c string, r *http.Request) (int, any, error) {
+		var e machineapi.ExecInputRequest
+		if err := decode(r, &e); err != nil {
+			return 0, nil, err
+		}
+		out, err := f.execInput(c, r.PathValue("name"), r.PathValue("id"), e)
+		return http.StatusOK, out, err
+	}))
+	m.HandleFunc("POST "+p+"machines/{name}/execs/{id}/signal", f.handle(func(c string, r *http.Request) (int, any, error) {
+		var e machineapi.ExecSignalRequest
+		if err := decode(r, &e); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusNoContent, nil, f.execSignal(c, r.PathValue("name"), r.PathValue("id"), e)
+	}))
+	m.HandleFunc("GET "+p+"machines/{name}/execs/{id}/output", f.handle(func(c string, r *http.Request) (int, any, error) {
+		out, err := f.execOutput(r.Context(), c, r.PathValue("name"), r.PathValue("id"), r.URL.Query().Get("after"))
+		return http.StatusOK, out, err
+	}))
 	m.HandleFunc("GET "+p+"machines/{name}/files", f.handle(func(c string, r *http.Request) (int, any, error) {
 		b, err := f.readFile(c, r.PathValue("name"), r.URL.Query().Get("path"))
 		return http.StatusOK, raw(b), err
@@ -186,6 +213,8 @@ func (f *Fake) answer(op func(r *http.Request) (int, any, error)) http.HandlerFu
 		switch b := body.(type) {
 		case nil:
 			w.WriteHeader(status)
+		case writer:
+			b(w)
 		case raw:
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.WriteHeader(status)

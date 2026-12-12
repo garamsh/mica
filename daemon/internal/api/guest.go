@@ -25,7 +25,7 @@ var outputStreams = map[machine.OutputStream]v1alpha2.OutputStream{
 }
 
 func execRecordToWire(r machine.ExecRecord) *v1alpha2.ExecRecord {
-	wire := &v1alpha2.ExecRecord{ExecId: string(r.ID), Status: execStatuses[r.Status], Reason: r.Reason, ExitCode: r.ExitCode, TermSignal: r.TermSignal}
+	wire := &v1alpha2.ExecRecord{ExecId: string(r.ID), Status: execStatuses[r.Status], Reason: r.Reason, ExitCode: r.ExitCode, TermSignal: r.TermSignal, TimedOut: r.TimedOut}
 	if !r.EndedAt.IsZero() {
 		wire.EndedAt = timestamppb.New(r.EndedAt)
 	}
@@ -37,7 +37,7 @@ func (s *Server) Exec(ctx context.Context, req *v1alpha2.ExecRequest) (*v1alpha2
 	if err != nil {
 		return nil, err
 	}
-	spec := machine.ExecSpec{Command: req.GetCommand(), Env: req.GetEnv(), WorkingDir: req.GetWorkingDir(), User: req.GetUser()}
+	spec := machine.ExecSpec{Command: req.GetCommand(), Env: req.GetEnv(), WorkingDir: req.GetWorkingDir(), User: req.GetUser(), Stdin: req.GetStdin(), TimeoutSeconds: req.GetTimeoutSeconds()}
 	record, err := s.machines.Exec(ctx, id, machine.ExecID(req.GetExecId()), machine.RequestID(req.GetRequestId()), spec)
 	if err != nil {
 		return nil, status(err)
@@ -80,6 +80,18 @@ func (s *Server) SignalExec(ctx context.Context, req *v1alpha2.SignalExecRequest
 		return nil, status(err)
 	}
 	return &v1alpha2.SignalExecResponse{}, nil
+}
+
+func (s *Server) WriteExecInput(ctx context.Context, req *v1alpha2.WriteExecInputRequest) (*v1alpha2.WriteExecInputResponse, error) {
+	id, err := target(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	taken, err := s.machines.WriteExecInput(ctx, id, machine.ExecID(req.GetExecId()), req.GetOffset(), req.GetData(), req.GetClose())
+	if err != nil {
+		return nil, status(err)
+	}
+	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: taken.Accepted, Closed: taken.Closed}, nil
 }
 
 func (s *Server) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadFileResponse]) error {

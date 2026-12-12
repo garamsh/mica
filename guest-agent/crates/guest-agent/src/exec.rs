@@ -13,20 +13,29 @@ use std::time::{Duration, SystemTime};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{WaitPidFlag, waitpid};
 use nix::unistd::Pid;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::ChildStdin;
 use tokio::process::Command;
 use tokio::sync::watch;
 
+use crate::boot::ENTRYPOINT;
 use crate::error::Error;
 use crate::reap::zombie_children;
 use crate::user::{Identity, UserSpec, Users};
-use crate::v1alpha1::{ExecRecord, ExecRequest, ExecStatus, OutputChunk, OutputStream};
+use crate::v1alpha1::{
+    ExecRecord, ExecRequest, ExecStatus, OutputChunk, OutputStream, WriteExecInputResponse,
+};
 
 /// How long the output pipes may stay open after the command exited. A background process the
 /// command left behind can hold them for good, and the record must not wait on it.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
 
 const READ_SIZE: usize = 64 * 1024;
+
+/// How long one write of input waits for the command to read its pipe. A write that the pipe did
+/// not take whole in that time answers with what it took, and the client retries the rest, so no
+/// call holds the channel for a command that reads nothing.
+const INPUT_WAIT: Duration = Duration::from_secs(5);
 
 /// The reason a record gives when the agent ends first.
 const CUT_SHORT_REASON: &str = "the Guest Agent ended while the command was running";
@@ -45,6 +54,23 @@ struct Exec {
     state: Mutex<State>,
     /// Signalled after every change to `state`.
     changed: watch::Sender<()>,
+    /// The command's standard input, which writers take one at a time.
+    input: tokio::sync::Mutex<Input>,
+}
+
+/// The most commands that run at once, with an input or without. The Machine's entrypoint is not
+/// one of them: only the commands an exec started count.
+pub(crate) const MAX_RUNNING: usize = 16;
+
+/// The standard input of a command started with one.
+#[derive(Default)]
+struct Input {
+    /// The pipe, until the input is closed; none for a command started without an input.
+    pipe: Option<ChildStdin>,
+    /// Whether the command was started with an input at all.
+    opened: bool,
+    /// How many bytes of the input the pipe has taken.
+    accepted: u64,
 }
 
 struct State {
@@ -58,6 +84,8 @@ struct State {
     chunks: VecDeque<OutputChunk>,
     /// The length of the output sequence: stdout and stderr in the order they were read.
     len: u64,
+    /// The agent ended the command at its time limit.
+    timed_out: bool,
 }
 
 enum Ended {
@@ -146,6 +174,17 @@ impl Execs {
 
         // The table stays locked across the spawn, so two starts of one ID cannot both run.
         let mut table = lock(&self.table);
+        if !table.contains_key(&request.exec_id) {
+            let running = table
+                .iter()
+                .filter(|(id, exec)| id.as_str() != ENTRYPOINT && lock(&exec.state).pid.is_some())
+                .count();
+            if running >= MAX_RUNNING {
+                return Err(Error::Exhausted(format!(
+                    "{running} commands are running; the most is {MAX_RUNNING}"
+                )));
+            }
+        }
         let exec = match table.entry(request.exec_id.clone()) {
             Entry::Occupied(known) => return Ok(lock(&known.get().state).record.clone()),
             Entry::Vacant(slot) => slot.insert(Arc::new(Exec::new(&request.exec_id))).clone(),
@@ -153,19 +192,36 @@ impl Execs {
 
         let mut command = self.command(program, args, &request.env, &request.working_dir, identity);
         command
-            .stdin(Stdio::null())
+            .stdin(if request.stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         match command.spawn() {
             Ok(mut child) => {
                 let streams = (child.stdout.take(), child.stderr.take());
+                if let Some(pipe) = child.stdin.take() {
+                    // Nobody else holds the exec yet, so the lock is free; a writer that took it
+                    // first would find no pipe and refuse as an exec with no input.
+                    if let Ok(mut input) = exec.input.try_lock() {
+                        *input = Input {
+                            pipe: Some(pipe),
+                            opened: true,
+                            accepted: 0,
+                        };
+                    }
+                }
+                let timeout = (request.timeout_seconds != 0)
+                    .then(|| Duration::from_secs(u64::from(request.timeout_seconds)));
                 let record = {
                     let mut state = lock(&exec.state);
                     state.record.status = ExecStatus::Started.into();
                     state.pid = child.id();
                     state.record.clone()
                 };
-                tokio::spawn(supervise(exec, self.retention, child, streams));
+                tokio::spawn(supervise(exec, self.retention, timeout, child, streams));
                 Ok(record)
             }
             Err(error) => {
@@ -271,6 +327,85 @@ impl Execs {
         })
     }
 
+    /// Write to a running command's input at `offset` of the input as one sequence, and close it
+    /// when `close` is set. The bytes before what the pipe has taken are skipped, so a repeat
+    /// writes nothing twice. A command that does not read within [`INPUT_WAIT`] leaves the rest
+    /// untaken, which the answer's offset tells.
+    pub(crate) async fn write_input(
+        &self,
+        exec_id: &str,
+        offset: u64,
+        data: &[u8],
+        close: bool,
+    ) -> Result<WriteExecInputResponse, Error> {
+        let exec = self.find(exec_id)?;
+        let mut input = exec.input.lock().await;
+        if !input.opened {
+            return Err(Error::PreconditionFailed(format!(
+                "exec {exec_id} was started with no input"
+            )));
+        }
+        if offset > input.accepted {
+            return Err(Error::Invalid(format!(
+                "offset {offset} is beyond the {} bytes of input taken",
+                input.accepted
+            )));
+        }
+        let skip = usize::try_from(input.accepted - offset).unwrap_or(usize::MAX);
+        let fresh = data.get(skip..).unwrap_or_default();
+        if input.pipe.is_none() {
+            if !fresh.is_empty() {
+                return Err(Error::PreconditionFailed(format!(
+                    "the input of exec {exec_id} is closed"
+                )));
+            }
+            return Ok(WriteExecInputResponse {
+                accepted_offset: input.accepted,
+                closed: true,
+            });
+        }
+        if lock(&exec.state).pid.is_none() {
+            return Err(Error::PreconditionFailed(format!(
+                "exec {exec_id} is not running"
+            )));
+        }
+        let deadline = tokio::time::Instant::now() + INPUT_WAIT;
+        let mut taken = 0;
+        while taken < fresh.len() {
+            let Some(pipe) = input.pipe.as_mut() else {
+                break;
+            };
+            match tokio::time::timeout_at(deadline, pipe.write(&fresh[taken..])).await {
+                Ok(Ok(n)) => {
+                    taken += n;
+                    input.accepted += n as u64;
+                }
+                // The command ended or closed its end: nothing more is taken, and the record says
+                // how it ended.
+                Ok(Err(error)) if error.kind() == io::ErrorKind::BrokenPipe => {
+                    input.pipe = None;
+                    return Err(Error::PreconditionFailed(format!(
+                        "exec {exec_id} reads no more input"
+                    )));
+                }
+                Ok(Err(error)) => {
+                    return Err(Error::Io {
+                        context: format!("write the input of exec {exec_id}"),
+                        source: error,
+                    });
+                }
+                Err(_) => break,
+            }
+        }
+        if close && taken == fresh.len() {
+            input.pipe = None;
+        }
+        Ok(WriteExecInputResponse {
+            accepted_offset: input.accepted,
+            closed: input.pipe.is_none(),
+        })
+    }
+
     /// End every running command and record that the agent ended before it did.
     pub(crate) fn cut_short(&self) {
         let execs: Vec<Arc<Exec>> = lock(&self.table).values().cloned().collect();
@@ -309,8 +444,10 @@ impl Exec {
                 ended: None,
                 chunks: VecDeque::new(),
                 len: 0,
+                timed_out: false,
             }),
             changed: watch::Sender::new(()),
+            input: tokio::sync::Mutex::default(),
         }
     }
 
@@ -366,6 +503,7 @@ impl Exec {
                     state.record.ended_at = Some(at.into());
                     state.record.exit_code = status.code().unwrap_or_default();
                     state.record.term_signal = status.signal().unwrap_or_default();
+                    state.record.timed_out = state.timed_out && state.record.term_signal == 9;
                 }
                 Some(Ended::Lost(reason)) => {
                     state.record.status = ExecStatus::CutShort.into();
@@ -441,6 +579,7 @@ fn chunks_after(chunks: &VecDeque<OutputChunk>, after: u64) -> Vec<OutputChunk> 
 async fn supervise(
     exec: Arc<Exec>,
     retention: u64,
+    timeout: Option<Duration>,
     mut child: tokio::process::Child,
     (stdout, stderr): (
         Option<tokio::process::ChildStdout>,
@@ -455,7 +594,21 @@ async fn supervise(
         pumps.spawn(pump(exec.clone(), retention, OutputStream::Stderr, stderr));
     }
     // The process ID is out of reach of a signal from here on, whatever the pipes still hold.
-    exec.reaped(match child.wait().await {
+    let waited = match timeout {
+        Some(limit) => match tokio::time::timeout(limit, child.wait()).await {
+            Ok(waited) => waited,
+            Err(_) => {
+                // The limit passed with the command still running: end it, and say so in the
+                // record. A command that ended on its own at the same moment is not marked.
+                lock(&exec.state).timed_out = true;
+                // The command may have ended already; the record decides what is reported.
+                let _ = child.start_kill();
+                child.wait().await
+            }
+        },
+        None => child.wait().await,
+    };
+    exec.reaped(match waited {
         Ok(status) => Ended::Exit(status, SystemTime::now()),
         Err(error) => Ended::Lost(format!("the agent lost the command: {error}")),
     });

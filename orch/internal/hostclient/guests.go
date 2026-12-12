@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -85,4 +86,70 @@ func guestError(err error) error {
 		return fmt.Errorf("%w: %s", machineapi.ErrInvalid, he.Message)
 	}
 	return fmt.Errorf("%w: %v", machines.ErrHostUnavailable, err)
+}
+
+func (m *MachineHosts) StartExecSession(ctx context.Context, host, microVM, id string, r hostapi.ExecSessionRequest) (hostapi.ExecSession, error) {
+	api, err := m.guest(ctx, host)
+	if err != nil {
+		return hostapi.ExecSession{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	out, err := api.StartExecSession(ctx, microVM, id, r)
+	return out, sessionError(err)
+}
+
+// ExecSessionOutput opens the host's stream, which the caller reads for as long as the session runs:
+// it takes no timeout of its own, and the caller's context ends it.
+func (m *MachineHosts) ExecSessionOutput(ctx context.Context, host, microVM, id string, after uint64) (io.ReadCloser, error) {
+	api, err := m.guest(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	body, err := api.ExecSessionOutput(ctx, microVM, id, after)
+	return body, sessionError(err)
+}
+
+func (m *MachineHosts) WriteExecInput(ctx context.Context, host, microVM, id string, r hostapi.ExecInputRequest) (hostapi.ExecInputResult, error) {
+	api, err := m.guest(ctx, host)
+	if err != nil {
+		return hostapi.ExecInputResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	out, err := api.WriteExecSessionInput(ctx, microVM, id, r)
+	return out, sessionError(err)
+}
+
+func (m *MachineHosts) SignalExecSession(ctx context.Context, host, microVM, id string, signal int32) error {
+	api, err := m.guest(ctx, host)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return sessionError(api.SignalExecSession(ctx, microVM, id, signal))
+}
+
+// sessionError is guestError with the refusals of an exec session: a session the guest has not is
+// not found, another command under its id a conflict, a guest at its bound the limit, a command that
+// ended its end, and an offset it no longer holds the earliest it does.
+func sessionError(err error) error {
+	var he *hostapi.Error
+	if !errors.As(err, &he) {
+		return guestError(err)
+	}
+	switch {
+	case he.Code == hostapi.CodeExecAbsent:
+		return fmt.Errorf("%w: %s", machines.ErrNotFound, he.Message)
+	case he.Code == hostapi.CodeExecLimit:
+		return fmt.Errorf("%w: %s", machines.ErrExecLimit, he.Message)
+	case he.Code == hostapi.CodeExecEnded:
+		return fmt.Errorf("%w: %s", machines.ErrExecEnded, he.Message)
+	case he.Code == hostapi.CodeOutputGone:
+		return &machines.OutputGoneError{Earliest: he.Earliest, Message: he.Message}
+	case he.Status == http.StatusConflict && he.Code == "":
+		return fmt.Errorf("%w: %s", machines.ErrConflict, he.Message)
+	}
+	return guestError(err)
 }

@@ -21,7 +21,7 @@ import (
 // Guest is an in-memory machine.Guest: one guest per Machine, holding files
 // and commands. It does not model a VMM, so it answers whether or not the
 // Machine runs; the lifecycle is what refuses a call. Its steps are "health",
-// "boot", "catch-up", "exec", "read-exec-output", "signal",
+// "boot", "catch-up", "exec", "read-exec-output", "signal", "write-exec-input",
 // "read-file", "write-file", "patch-file", "list-files", "search-files", "terminate", "find-disk", "watch-probes",
 // "release-disk" and "online-vcpus"; a failing step
 // answers machine.ErrGuestUnreachable unless told another error.
@@ -59,6 +59,11 @@ type guestExec struct {
 	output []machine.OutputChunk
 	next   uint64
 	held   int
+	// stdin is whether the command was started with an input, and input what
+	// it was given, until closed.
+	stdin  bool
+	input  []byte
+	closed bool
 }
 
 // NewGuest returns a Guest with no files and no commands, holding the newest
@@ -214,7 +219,7 @@ func (g *Guest) RefuseExec(exec machine.ExecID, reason string) {
 }
 
 // Exec implements machine.Guest: the command starts and runs until Finish.
-func (g *Guest) Exec(_ context.Context, _ machine.MachineID, exec machine.ExecID, _ machine.ExecSpec) (machine.ExecRecord, error) {
+func (g *Guest) Exec(_ context.Context, _ machine.MachineID, exec machine.ExecID, spec machine.ExecSpec) (machine.ExecRecord, error) {
 	if err := g.enter("exec"); err != nil {
 		return machine.ExecRecord{}, err
 	}
@@ -225,7 +230,7 @@ func (g *Guest) Exec(_ context.Context, _ machine.MachineID, exec machine.ExecID
 	}
 	e, ok := g.execs[exec]
 	if !ok {
-		e = &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}}
+		e = &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}, stdin: spec.Stdin}
 		g.execs[exec] = e
 	}
 	if g.loseExec {
@@ -269,6 +274,15 @@ func (g *Guest) Finish(exec machine.ExecID, exitCode int32) {
 	r.Status, r.ExitCode = machine.ExecExited, exitCode
 }
 
+// FinishTimedOut ends the command as the guest ends one at its time limit:
+// killed by SIGKILL, with the record saying so.
+func (g *Guest) FinishTimedOut(exec machine.ExecID) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r := &g.execs[exec].record
+	r.Status, r.TermSignal, r.TimedOut = machine.ExecExited, 9, true
+}
+
 // FinishAt ends the command with the exit code, and the time the guest read
 // when it reaped it.
 func (g *Guest) FinishAt(exec machine.ExecID, exitCode int32, at time.Time) {
@@ -295,6 +309,41 @@ func (g *Guest) Signal(_ context.Context, _ machine.MachineID, exec machine.Exec
 	}
 	g.signals[exec] = append(g.signals[exec], signal)
 	return nil
+}
+
+// WriteExecInput implements machine.Guest: a command started with an input
+// takes the bytes, which Input reports, and the same offset again writes
+// nothing twice.
+func (g *Guest) WriteExecInput(_ context.Context, _ machine.MachineID, exec machine.ExecID, offset uint64, data []byte, closeInput bool) (machine.ExecInput, error) {
+	if err := g.enter("write-exec-input"); err != nil {
+		return machine.ExecInput{}, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e, ok := g.execs[exec]
+	switch {
+	case !ok:
+		return machine.ExecInput{}, machine.ErrExecAbsent
+	case !e.stdin || e.record.Status != machine.ExecStarted:
+		return machine.ExecInput{}, machine.ErrExecNotRunning
+	case offset > uint64(len(e.input)):
+		return machine.ExecInput{}, machine.ErrInputInvalid
+	}
+	fresh := data[min(uint64(len(e.input))-offset, uint64(len(data))):]
+	if e.closed && len(fresh) > 0 {
+		return machine.ExecInput{}, machine.ErrExecNotRunning
+	}
+	e.input = append(e.input, fresh...)
+	e.closed = e.closed || closeInput
+	return machine.ExecInput{Accepted: uint64(len(e.input)), Closed: e.closed}, nil
+}
+
+// Input returns what the command was given and whether its input is closed.
+func (g *Guest) Input(exec machine.ExecID) (data []byte, closed bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e := g.execs[exec]
+	return slices.Clone(e.input), e.closed
 }
 
 // Signals returns the signals the command took, in order.

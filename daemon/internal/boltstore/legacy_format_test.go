@@ -174,3 +174,28 @@ func TestStore_ARecordWithoutAKernelNameLoadsWithNone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "next", again[0].Machine.Kernel)
 }
+
+// An exec entry written before a command could have an input or a time limit loads as a command
+// with neither, which is what it was, and not as one that timed out.
+func TestStore_AnExecEntryWithoutAnInputOrALimitLoadsWithNeither(t *testing.T) {
+	ctx := context.Background()
+	dir := writeLegacy(t, map[string]string{"m": legacyMachine}, map[string]string{"a": legacyExecA})
+	db := open(t, dir)
+	defer db.Close()
+
+	got, err := db.Machines().Load(ctx)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Len(t, got[0].Execs, 1)
+	assert.False(t, got[0].Execs[0].Spec.Stdin)
+	assert.Zero(t, got[0].Execs[0].Spec.TimeoutSeconds)
+	assert.False(t, got[0].Execs[0].Record.TimedOut)
+
+	// Saved again with them set, they are kept.
+	e := got[0].Execs[0]
+	e.Spec.Stdin, e.Spec.TimeoutSeconds, e.Record.TimedOut = true, 5, true
+	require.NoError(t, db.Machines().SaveExec(ctx, e))
+	again, err := db.Machines().Load(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []machine.ExecEntry{e}, again[0].Execs)
+}

@@ -73,6 +73,10 @@ func TestFake_PassesTheConformanceTest(t *testing.T) {
 			require.NoError(t, s.Symlink("garam", machine, path, target))
 		},
 		Stall: func(output string) []string { return []string{"stall", output} },
+		Echo:  []string{"cat"},
+		ForgetOutput: func(t *testing.T, machine, id string) uint64 {
+			return s.ForgetOutput("garam", machine, id)
+		},
 	})
 }
 

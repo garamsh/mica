@@ -91,6 +91,8 @@ type machine struct {
 	files map[string][]byte
 	// links are the guest's symbolic links, each to its target, which Symlink plants.
 	links map[string]string
+	// sessions are the exec sessions, by id.
+	sessions map[string]*session
 }
 
 // snapshot is a snapshot and the guest files and links it took: those under its Machine's volumes.
@@ -153,6 +155,8 @@ type refusal struct {
 	status int
 	code   machineapi.Code
 	msg    string
+	// earliest is the offset an output-gone refusal names.
+	earliest uint64
 }
 
 func (r *refusal) Error() string { return r.msg }
@@ -666,7 +670,7 @@ func (f *Fake) deleteAlias(caller, hostname string) error {
 func errorOf(err error) (int, machineapi.ErrorBody) {
 	var r *refusal
 	if errors.As(err, &r) {
-		return r.status, machineapi.ErrorBody{Error: r.msg, Code: r.code}
+		return r.status, machineapi.ErrorBody{Error: r.msg, Code: r.code, Earliest: r.earliest}
 	}
 	return http.StatusInternalServerError, machineapi.ErrorBody{Error: "internal error", Code: machineapi.CodeInternal}
 }

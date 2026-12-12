@@ -51,6 +51,15 @@ const (
 	CodeNotDue Code = "not-due"
 	// CodeRateLimited: 429, more registrations from one source address than the server takes.
 	CodeRateLimited Code = "rate-limited"
+	// CodeExecLimit: 429, a start of an exec session while the Machine runs the most sessions with an
+	// input it allows (16): end one or wait for one to end, and start again (spec release 10).
+	CodeExecLimit Code = "exec-limit"
+	// CodeOutputGone: 410, a read of an exec session's output from an offset before the earliest the
+	// guest still holds, which the refusal's Earliest names (spec release 10).
+	CodeOutputGone Code = "output-gone"
+	// CodeExecEnded: 409, input or a signal to a session whose command has ended or whose input is
+	// closed or was never opened (spec release 10).
+	CodeExecEnded Code = "exec-ended"
 	// CodeInternal: 500, a failure of the server's own.
 	CodeInternal Code = "internal"
 	// CodeUnimplemented: 501, an operation this server does not serve yet.
@@ -64,6 +73,8 @@ const (
 type ErrorBody struct {
 	Error string `json:"error"`
 	Code  Code   `json:"code"`
+	// Earliest is the earliest offset of an exec session's output the guest holds, on CodeOutputGone.
+	Earliest uint64 `json:"earliest,omitempty"`
 }
 
 // Error is a refusal or failure the Machine API answered. Read it with errors.As.
@@ -71,6 +82,8 @@ type Error struct {
 	Status  int
 	Message string
 	Code    Code
+	// Earliest is the earliest offset of an exec session's output the guest holds, on CodeOutputGone.
+	Earliest uint64
 }
 
 func (e *Error) Error() string {

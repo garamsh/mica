@@ -219,7 +219,7 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 	require.NoError(t, err)
 	cert := &x509.Certificate{Raw: []byte("cert"), PublicKey: &key.PublicKey}
 	// The names in capitals are the path parameters.
-	const n, h = "NAME", "HOSTNAME"
+	const n, h, id = "NAME", "HOSTNAME", "EXECID"
 	ops := map[string]operation{
 		"Info": {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Info(ctx); return err }, "", "Info"},
 		"CreateMachine": {func(ctx context.Context, c *machineapi.Client) error {
@@ -245,9 +245,25 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 			_, err := c.Exec(ctx, n, machineapi.ExecRequest{})
 			return err
 		}, "ExecRequest", "ExecResult"},
-		"ReadFile":  {func(ctx context.Context, c *machineapi.Client) error { _, err := c.ReadFile(ctx, n, "/f"); return err }, "", "bytes"},
-		"WriteFile": {func(ctx context.Context, c *machineapi.Client) error { return c.WriteFile(ctx, n, "/f", []byte("x")) }, "bytes", ""},
-		"Events":    {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Events(ctx, "1"); return err }, "", "EventPage"},
+		"StartExecSession": {func(ctx context.Context, c *machineapi.Client) error {
+			_, err := c.StartExecSession(ctx, n, id, machineapi.ExecSessionRequest{})
+			return err
+		}, "ExecSessionRequest", "ExecSession"},
+		"ExecOutput": {func(ctx context.Context, c *machineapi.Client) error {
+			s, err := c.ExecOutput(ctx, n, id, 0)
+			if err == nil {
+				err = s.Close()
+			}
+			return err
+		}, "", ""},
+		"WriteExecInput": {func(ctx context.Context, c *machineapi.Client) error {
+			_, err := c.WriteExecInput(ctx, n, id, machineapi.ExecInputRequest{})
+			return err
+		}, "ExecInputRequest", "ExecInputResult"},
+		"SignalExec": {func(ctx context.Context, c *machineapi.Client) error { return c.SignalExec(ctx, n, id, 9) }, "ExecSignalRequest", ""},
+		"ReadFile":   {func(ctx context.Context, c *machineapi.Client) error { _, err := c.ReadFile(ctx, n, "/f"); return err }, "", "bytes"},
+		"WriteFile":  {func(ctx context.Context, c *machineapi.Client) error { return c.WriteFile(ctx, n, "/f", []byte("x")) }, "bytes", ""},
+		"Events":     {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Events(ctx, "1"); return err }, "", "EventPage"},
 		"PutAlias": {func(ctx context.Context, c *machineapi.Client) error {
 			_, _, err := c.PutAlias(ctx, h, machineapi.AliasRequest{})
 			return err
@@ -282,7 +298,7 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 	var query []string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, strings.TrimSuffix(machineapi.PathPrefix, "/"))
-		path = strings.NewReplacer(h, "{hostname}", n, "{name}").Replace(path)
+		path = strings.NewReplacer(h, "{hostname}", n, "{name}", id, "{id}").Replace(path)
 		request, contentType = strings.ToLower(r.Method)+" "+path, r.Header.Get("Content-Type")
 		for q := range r.URL.Query() {
 			query = append(query, q)
@@ -371,6 +387,8 @@ func TestOpenAPI_StatesTheBoundsTheChecksApply(t *testing.T) {
 	}
 	assert.EqualValues(t, machineapi.MaxServiceName, property("Service", "name", "maxLength"))
 	assert.EqualValues(t, machineapi.MaxExecSeconds, property("ExecRequest", "timeoutSeconds", "maximum"))
+	assert.EqualValues(t, machineapi.MaxSessionSeconds, property("ExecSessionRequest", "timeoutSeconds", "maximum"))
+	assert.EqualValues(t, machineapi.MaxSessionInput, property("ExecInputRequest", "offset", "maximum"))
 	assert.EqualValues(t, machineapi.MaxGraceSeconds, property("StopRequest", "graceSeconds", "maximum"))
 	files := func(n int, mode uint32) error {
 		s := valid()

@@ -47,6 +47,7 @@ service RuntimeService {
   rpc Exec(ExecRequest) returns (ExecResponse);
   rpc ReadExecOutput(ReadExecOutputRequest) returns (stream ReadExecOutputResponse);
   rpc SignalExec(SignalExecRequest) returns (SignalExecResponse);
+  rpc WriteExecInput(WriteExecInputRequest) returns (WriteExecInputResponse);
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
   rpc WriteFile(stream WriteFileRequest) returns (WriteFileResponse);
   rpc PatchFile(PatchFileRequest) returns (PatchFileResponse);
@@ -76,7 +77,8 @@ service RuntimeService {
 // gRPC status code carries the kind for a caller that reads no details:
 // SUCCESS is OK, REJECTED is INVALID_ARGUMENT, NOT_FOUND is NOT_FOUND,
 // CONFLICT is ALREADY_EXISTS, PRECONDITION_FAILED is FAILED_PRECONDITION,
-// UNSUPPORTED is UNIMPLEMENTED, FAILED is INTERNAL.
+// UNSUPPORTED is UNIMPLEMENTED, FAILED is INTERNAL, EXHAUSTED is
+// RESOURCE_EXHAUSTED.
 enum OutcomeKind {
   OUTCOME_KIND_UNSPECIFIED = 0;
   OUTCOME_KIND_SUCCESS = 1;
@@ -90,6 +92,9 @@ enum OutcomeKind {
   // (runtime-api.md, Calling rules). Kept because removing a value is a new
   // version (runtime-api.md, Scope and version).
   OUTCOME_KIND_IN_PROGRESS = 8;
+  // A bound the daemon or the guest keeps is reached and nothing changed:
+  // too many commands running at once. Maps to RESOURCE_EXHAUSTED.
+  OUTCOME_KIND_EXHAUSTED = 9;
 }
 
 // Failure is the status detail of every non-OK call.
@@ -1087,6 +1092,10 @@ message ExecRecord {
   // guest's own. Set only when status is EXITED, and unset where the time is
   // not known.
   google.protobuf.Timestamp ended_at = 6;
+  // The Guest Agent ended the command with SIGKILL because it ran past the
+  // request's timeout_seconds. Set only when status is EXITED, with
+  // term_signal 9.
+  bool timed_out = 7;
 }
 
 // ExecRequest starts a command as the Machine's entrypoint is started. The
@@ -1108,6 +1117,13 @@ message ExecRequest {
   // guest as CreateMachine's user is. Empty is the entrypoint's user. A name
   // that does not resolve is NOT_FOUND and starts nothing.
   string user = 7;
+  // Give the command an input that WriteExecInput writes to, in place of an
+  // empty one. Part of the request's repeat key.
+  bool stdin = 8;
+  // When non-zero, the Guest Agent ends the command with SIGKILL this many
+  // seconds after it started, whether or not a client reads its output. Zero
+  // sets no limit. Part of the request's repeat key.
+  uint32 timeout_seconds = 9;
 }
 
 message ExecResponse {
@@ -1159,6 +1175,30 @@ message SignalExecRequest {
 }
 
 message SignalExecResponse {}
+
+// WriteExecInputRequest writes to the input of a command that was started
+// with ExecRequest.stdin, at a byte offset of the input as one sequence, and
+// optionally closes it. A repeat is safe: the bytes before the offset mvmd has
+// taken are skipped.
+message WriteExecInputRequest {
+  string machine_id = 1;
+  string exec_id = 2;
+  // Past what the Guest Agent has taken is rejected, since a gap would be
+  // input the command never gets.
+  uint64 offset = 3;
+  bytes data = 4;
+  // Close the input once data is taken, so the command reads end of file.
+  bool close = 5;
+}
+
+message WriteExecInputResponse {
+  // The length of the input taken. Less than offset plus the length of data
+  // when the command did not read fast enough within the Guest Agent's wait;
+  // the client retries from this offset.
+  uint64 accepted_offset = 1;
+  // The input is closed.
+  bool closed = 2;
+}
 
 message ReadFileRequest {
   string machine_id = 1;

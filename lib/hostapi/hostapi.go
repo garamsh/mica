@@ -37,6 +37,8 @@ type ErrorBody struct {
 	Fields []string `json:"fields,omitempty"`
 	// Code names a refusal a caller acts on; it is empty for the rest.
 	Code string `json:"code,omitempty"`
+	// Earliest is the earliest offset of exec output the guest still holds, on an output-gone 410.
+	Earliest uint64 `json:"earliest,omitempty"`
 }
 
 // CodeAddressTaken is the Code of the 409 to an exposure whose address an ARP probe found another

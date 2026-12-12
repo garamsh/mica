@@ -285,6 +285,7 @@ var (
 	ErrConflict           = errors.New("conflict")
 	ErrPreconditionFailed = errors.New("precondition failed")
 	ErrUnsupported        = errors.New("unsupported")
+	ErrExhausted          = errors.New("exhausted")
 	ErrFailed             = errors.New("failed")
 )
 

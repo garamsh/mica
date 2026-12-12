@@ -11,7 +11,7 @@ The entry point for anyone who implements or calls naru's Machine API, `machines
 
 ## Implement the API
 
-- Run `machineapitest.Run` against your server. It drives the implementation through the client alone; the `Config` it takes is what a scenario needs of the implementation, its hooks (`ExpireLog`, `Symlink`, `Token`) are how a scenario reaches what the API does not expose, and `Stall` names a command of the guest that runs past its timeout. [conformance.md](./conformance.md) names the scenarios that fail without each field.
+- Run `machineapitest.Run` against your server. It drives the implementation through the client alone; the `Config` it takes is what a scenario needs of the implementation, its hooks (`ExpireLog`, `Symlink`, `Token`, `ForgetOutput`) are how a scenario reaches what the API does not expose, and `Stall` names a command of the guest that runs past its timeout. [conformance.md](./conformance.md) names the scenarios that fail without each field.
 - `machineapifake` is the in-memory implementation that passes it, the reference implementation that stands as the second beside orch until v1 (naru ADR 0108 item 2). `machineapifake.Start` serves one over mutual TLS, with registration tokens from `Token` and an `AnonymousClient` to register with.
 - `Spec.Check`, `SameSpec`, `Spec.Redact`, `CheckAliasHostname`, `CheckAliasCertificate`, `CheckGatewayHost` and `SecretRequest.Check` are the rules every implementation applies, defined once here.
 - A secret takes, from release 6, its `body` and `query` opt-ins (off) and a `provider` (`fixed`, `githubApp` or `oauthRefresh`) with that provider's fields; an OAuth client's secret is held and answered `<set>` as a value is.
