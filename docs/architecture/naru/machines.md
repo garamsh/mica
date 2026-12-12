@@ -140,7 +140,7 @@ The API's types, client, conformance test and in-memory implementation are built
     - A Machine created or restored with `state: stopped` is created with `noStart`: its microVM is made and never booted, and the Machine goes from `pending` to `stopped`. A start then starts the microVM made.
     - No create is made from a host's answer that its probe repeated, since a microVM made since would be missing from it.
   - **A refused create.** A create the host refuses (a 4xx other than 401, 403, 404, 409 and 429) fails the Machine with the host's message, and is not made again for that generation; a start or stop, a new generation, is created again. Any other failure is retried on the next pass.
-  - **Restarts.** A desired state it has not yet acted on is acted on at once. A Machine that stopped on its own after that, while desired running, is started again at most once a minute; each attempt is a `machine.restart` fleet event, and between attempts the Machine shows `stopped` or `failed` with that reason.
+  - **Restarts.** A desired state it has not yet acted on is acted on at once. A Machine that stopped on its own after that, while desired running, is started again at most once a minute; each attempt is a `machine.restart` fleet event, and between attempts the Machine shows `stopped` or `failed` with that reason. A Machine its host stopped for its egress (`hostStop` on its microVM) is not started again: its desired state becomes stopped, with `stopReason` `egress-limit`, and a `machine.stopped` fleet event is appended (ADR 0107).
   - **Stopping.** A stop gives the host the grace the caller asked for, at most 240 s; a grace stored before the bound is given as 240.
   - **A host that does not answer** leaves its Machines `unknown` with the reason "the Machine's host does not answer" (the operator reads the host too), and nothing of them is placed elsewhere. A deleted Machine on it stays `deleting`, its name held.
   - **Deleting.** A deleted Machine's microVM is deleted with its disks, then the record goes, freeing the name and the id and giving its allocation back, with the `deleted` event and a tombstone at `/naru/orch/machine-tombstones/<id>`. One deleted before it was placed goes at once.
@@ -269,6 +269,7 @@ What a caller and an operator can rely on from the Machine API and from the Mach
   | Type | Meaning | What an operator does |
   | --- | --- | --- |
   | `machine.restart` | A Machine that stopped on its own was started again, at most once a minute; each attempt is one. | A run of them is a Machine that keeps crashing: tell its caller. |
+  | `machine.stopped` | A Machine's host stopped it on its own: `reason` `egress-limit`, with the host's `detail`, `host` and `microvm`; it stays stopped until its caller starts it. | Nothing; its caller reads `stopReason` and tells its organization's admin. |
   | `machine.moved` | A move completed: the Machine runs on the target and the source's copy is gone. | Nothing. |
   | `machine.move-aborted` | A move was abandoned before its commit; the Machine stays on its source. | Read the detail, then ask for the move again. |
   | `machine.move-lost` | A move's target was abandoned after its commit: the Machine is lost there, and the source's stopped copy is left as an older epoch. | Needs action: abandon the Machine's volumes or bring the target back. |
