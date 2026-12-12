@@ -95,6 +95,9 @@ type App struct {
 	// beforeReconcile, when set, runs before the reconciliation. Tests use it
 	// to hold the daemon there.
 	beforeReconcile func()
+	// beforeServe, when set, runs with the gRPC server after the daemon is
+	// ready and before it serves. Tests use it to end the daemon there.
+	beforeServe func(*grpc.Server)
 }
 
 // New builds the graph: it opens the database and constructs every adapter the
@@ -348,7 +351,15 @@ func (a *App) Serve(ctx context.Context) error {
 		g.GracefulStop()
 	}()
 	close(a.ready)
+	if a.beforeServe != nil {
+		a.beforeServe(g)
+	}
 	serveErr := g.Serve(l)
+	if errors.Is(serveErr, grpc.ErrServerStopped) && ctx.Err() != nil {
+		// The context ended, and the stopper above stopped the server,
+		// before Serve began: that is a shutdown, not a failure.
+		serveErr = nil
+	}
 	cancel()
 	wg.Wait()
 	close(errs)
