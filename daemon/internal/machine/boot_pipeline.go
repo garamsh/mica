@@ -77,6 +77,10 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	if m.OS != nil {
 		boot.Initrd, boot.CommandLine = p.initrd, m.OS.CommandLine
 	}
+	if m.HostDirectory != nil {
+		hd := *m.HostDirectory
+		boot.HostDirectory, boot.Virtiofsd = &hd, s.hostDirs.Virtiofsd()
+	}
 	var err error
 	if boot.RunDir, err = s.supervisor.RunDir(id); err != nil {
 		return stopped(fail(ErrFailed, "name the run directory: %v", err))

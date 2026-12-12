@@ -122,6 +122,8 @@ enum Capability {
   CAPABILITY_MEMORY_RESIZE = 4;
   CAPABILITY_CONSOLE = 5;
   CAPABILITY_DISK_RESIZE = 6;
+  // The Driver serves one host directory to a Machine's guest (ADR 0108).
+  CAPABILITY_HOST_DIRECTORY = 7;
 }
 
 // ImageRef locates an image to pull: the repository to fetch it from and the
@@ -262,6 +264,29 @@ message Machine {
   // did not report them.
   optional uint32 entrypoint_uid = 24;
   optional uint32 entrypoint_gid = 25;
+  // The host directory the Machine was created with (ADR 0108), absent when it
+  // has none.
+  HostDirectory host_directory = 26;
+}
+
+// A host directory shared with a Machine's guest (ADR 0108). At Create only
+// path and mount_path are set; Inspect and List report them with the path as
+// the node resolved it and the owner's ids.
+message HostDirectory {
+  // An absolute, clean path on the node's host. The node resolves every link in
+  // it and allows only a directory strictly below the root its configuration
+  // names, owned by a user other than root, that no other Machine holds or
+  // lies inside or contains; anything else is REJECTED, naming the path, a node
+  // that allows none is PRECONDITION_FAILED, and a directory another Machine
+  // holds is CONFLICT naming it.
+  string path = 1;
+  // Where the guest mounts it: absolute and clean, not "/", not under /proc,
+  // /sys, /dev or /run/mvmd, and not a mount path of a disk of the Machine.
+  string mount_path = 2;
+  // Set by the node in Inspect and List: the uid and gid of the directory's
+  // owner, which every write of the guest lands as. Ignored at Create.
+  uint32 uid = 3;
+  uint32 gid = 4;
 }
 
 // OsBoot is the OS form of a Machine (ADR 0058): the guest boots a whole
@@ -492,6 +517,13 @@ message CreateMachineRequest {
   // A repeat of the request with other annotations is CONFLICT, as with any
   // other changed parameter.
   map<string, string> annotations = 23;
+  // Optional (ADR 0108). One host directory shared with the guest, read-write,
+  // fixed for the Machine's life. It needs the Driver's CAPABILITY_HOST_DIRECTORY
+  // and a node whose configuration allows a root; an OS-form Machine refuses it.
+  // A Machine that has one is not snapshotted (PRECONDITION_FAILED). A repeat of
+  // the request with another directory is CONFLICT, as with any changed
+  // parameter.
+  HostDirectory host_directory = 24;
 }
 
 message CreateMachineResponse {
