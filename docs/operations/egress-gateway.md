@@ -65,6 +65,7 @@ Each is set unless the spec sets it ([naru/host.md](../architecture/naru/host.md
 | Variable | Value |
 |---|---|
 | `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` | `http://<machine gateway>:3128` |
+| `NO_PROXY`, `no_proxy` | `<machine gateway>`, so that a request to the LLM listener goes there directly |
 | `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` | `/etc/mvm-egress/ca-bundle.pem`: the Machine's CA and the host's roots |
 | `NODE_EXTRA_CA_CERTS` | `/etc/mvm-egress/ca.pem`: the Machine's CA alone |
 
@@ -78,8 +79,25 @@ The guest needs no resolver for these hosts, since the gateway resolves the name
 - **A client that can send `http://` URLs** may send plain HTTP to the gateway in place of `https://`. The gateway opens verified TLS upstream for a host a bound secret goes to, so the client needs no CA ([naru/egress.md](../architecture/naru/egress.md) §`http://` in absolute form).
 - **What the gateway cannot carry** gets a direct exception. That covers a connection that is not HTTP and cannot use an HTTP proxy, as many database drivers cannot, and a client that speaks only HTTP/2 to a host a bound secret goes to, since the gateway offers only HTTP/1.1 there. A direct exception is an egress rule of the spec's `networkPolicy`, with the prefix, protocol and ports, which the Machine reaches directly, past the gateway ([ADR 0081](../architecture/adr/0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md) items 2 and 14). Its credential then goes in the spec's `env` or `files`, and the gateway puts no secret in. A rule that overlaps a forbidden prefix is refused `egress-forbidden`. ssh reaches a host of the list through the gateway as a tunnel, with a `ProxyCommand` that sends a `CONNECT`.
 
+## Call a model API with an API key
+
+An `llm` secret holds a model API's key, which the gateway puts in at its LLM listener, port 8090 of the Machine's gateway address, for the models the secret allows and within its limits ([ADR 0106](../architecture/adr/0106-an-llm-secrets-key-is-put-in-only-at-the-gateways-llm-listener-for-a-model-it-allows-within-its-limits-and-the-gateway-counts-each-machines-usage-amending-adr-0104.md)). It covers API keys only. A Claude subscription is logged in to inside the Machine, and its hosts, when they are on the Machine's `gatewayHosts`, are tunnels the gateway reads nothing of.
+
+1. **Put the secret.** Seal the key as any value, with `provider` `llm`, one host and the `llm` fields, which the seal binds too:
+
+   ```
+   {"sealed":"...","keyId":"...","hosts":["api.anthropic.com"],"provider":"llm",
+    "llm":{"provider":"anthropic","allowedModels":["claude-sonnet-4-5"],"limits":{"requestsPerMinute":60,"tokensPerDay":2000000}}}
+   ```
+
+   `llm.provider` is `anthropic`, whose key goes in `x-api-key`, or `openai`, whose key goes in `Authorization: Bearer`. A limit absent or 0 is none.
+2. **Bind it,** with a placeholder drawn at random for the Machine, and list the secret's host in `gatewayHosts`.
+3. **Point the client at the gateway.** Its base URL is `http://<machine gateway>:8090/llm/<secret>/`, and its API key is the placeholder. hostd sets `NO_PROXY` and `no_proxy` to the gateway's address, so a client that reads the proxy variables reaches the listener directly.
+
+The listener answers 401 for another token, 404 for a secret the Machine does not bind, 403 for a model the secret does not allow, 429 with `Retry-After` past a limit, and 503 when the gateway cannot open the key. The limits are counted per Machine and per host's gateway, in memory: a restart of `mvm-egress` starts them again.
+
 ## Read what the gateway did
 
-`journalctl -u mvm-egress` on the Machine's host holds one line for each tunnel (`egress tunnel`), each request it forwarded (`egress request`) and each refusal (`egress refused`). Each line has the source address, `workspace=<the Machine's id>`, the method, the host and port, and the outcome. A forwarded request also names the secrets put in, as `secrets=[<caller>/<name>]`, and a refusal its status and reason. No line holds a value, a sealed value, a header value, a path or a query.
+`journalctl -u mvm-egress` on the Machine's host holds one line for each tunnel (`egress tunnel`), each request it forwarded (`egress request`) and each refusal (`egress refused`). Each line has the source address, `workspace=<the Machine's id>`, the method, the host and port, and the outcome. A forwarded request also names the secrets put in, as `secrets=[<caller>/<name>]`, and a refusal its status and reason. No line holds a value, a sealed value, a header value, a path or a query. The LLM listener adds a line for each request (`egress llm`, with the secret, the model, the status and the tokens), each limit hit (`egress llm limit`), and, once each minute ends, the minute's counts of each Machine, secret and model (`egress llm usage`: `requests`, `inputTokens`, `outputTokens` and `refused`). No line holds a prompt, an answer or the key.
 
 With the gateway stopped, a Machine reaches nothing but its direct exceptions. Once the gateway runs again, hostd gives it its table within 5 seconds ([naru/egress.md](../architecture/naru/egress.md) §Fail closed).

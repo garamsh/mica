@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -70,6 +71,26 @@ func TestEcho_AnswersAnyOtherPath404(t *testing.T) {
 		assert.Equal(t, want, res.StatusCode, path)
 	}
 	assert.Contains(t, log.String(), "GET /other authorization=\n", "a request is logged whatever it is answered")
+}
+
+func TestComplete_AnswersAChatCompletionWithItsUsage(t *testing.T) {
+	s, log := serve(t)
+	req, err := http.NewRequest(http.MethodPost, s.URL+"/v1/chat/completions", strings.NewReader(`{"model":"m"}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer key-1")
+	res, err := s.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(res.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Contains(t, string(body), `"usage":`+CompletionUsage)
+	assert.Contains(t, log.String(), "naru945-echo: "+req.URL.Host+" POST /v1/chat/completions authorization=Bearer key-1\n")
+
+	res, err = s.Client().Get(s.URL + "/v1/chat/completions")
+	require.NoError(t, err)
+	_ = res.Body.Close()
+	assert.Equal(t, http.StatusNotFound, res.StatusCode, "a GET is no completion")
 }
 
 // TestAdvertise_GitListsTheRefsOverHTTPS runs the git of the test host against the server, as the

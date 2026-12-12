@@ -40,7 +40,8 @@ func TestCreate_GivesMvmdTheMachinesRunConfiguration(t *testing.T) {
 	assert.Equal(t, []string{"--port", "8080"}, got.Args)
 	assert.Equal(t, "1000:1000", got.User)
 	assert.Equal(t, "/srv", got.WorkingDir)
-	assert.Equal(t, map[string]string{"TOKEN": "s3cret", "HTTP_PROXY": proxyURL, "HTTPS_PROXY": proxyURL, "http_proxy": proxyURL, "https_proxy": proxyURL}, got.Env,
+	assert.Equal(t, map[string]string{"TOKEN": "s3cret", "HTTP_PROXY": proxyURL, "HTTPS_PROXY": proxyURL, "http_proxy": proxyURL, "https_proxy": proxyURL,
+		"NO_PROXY": "10.1.0.1", "no_proxy": "10.1.0.1"}, got.Env,
 		"the request's environment, and the egress gateway as its proxy")
 	assert.Equal(t, []hostapi.File{{Path: "/etc/app.conf", Mode: 0o600, Content: []byte("listen 8080")}}, got.Files)
 	assert.Equal(t, []mvmd.Attachment{{ID: "web.data", MountPath: "/data"}}, got.Disks)

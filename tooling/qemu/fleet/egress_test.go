@@ -54,11 +54,14 @@ const (
 	tunnelHost   = "plain." + egressDomain
 	unlistedHost = "unlisted." + egressDomain
 	peerHost     = "peer." + egressDomain
-	echoPrefix   = "10.79.2.0/24"
-	echoAddr     = "10.79.2.1"
-	echoUnit     = "naru-httpsecho"
-	echoCADir    = "/usr/local/share/ca-certificates"
-	echoEtc      = "/etc/naru945"
+	// llmHost is the model API the llm secret is for, which naru-httpsecho answers as an
+	// OpenAI-shaped one (ADR 0106).
+	llmHost    = "llm." + egressDomain
+	echoPrefix = "10.79.2.0/24"
+	echoAddr   = "10.79.2.1"
+	echoUnit   = "naru-httpsecho"
+	echoCADir  = "/usr/local/share/ca-certificates"
+	echoEtc    = "/etc/naru945"
 	// egressCaller is the caller of both scenarios, and egressMachine the Machine that binds the
 	// secrets.
 	egressCaller  = machineCaller
@@ -66,6 +69,11 @@ const (
 	// tokenSecret and otherSecret are the caller's secrets, bound by the placeholders.
 	tokenSecret, otherSecret           = "token", "other-token"
 	tokenPlaceholder, otherPlaceholder = "naru945-token-placeholder", "naru945-other-placeholder"
+	// llmSecret is the caller's llm secret, llmPlaceholder the token the Machine sends in place of
+	// its key, and llmModel the one model it allows.
+	llmSecret, llmPlaceholder, llmModel = "llm", "naru945-llm-placeholder", "naru945-model"
+	// llmPort is the gateway's LLM listener's port, lib/wire.LLMPort.
+	llmPort = "8090"
 	// repoPath is the repository git lists, and repoHead the commit naru-httpsecho advertises.
 	repoPath = "/naru945.git"
 	repoHead = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -81,8 +89,9 @@ type egressScenario struct {
 	*fleet
 	host int
 	api  *machineapi.Client
-	// token and other are the secrets' values: random, so that no journal holds them by chance.
-	token, other string
+	// token, other and llmKey are the secrets' values: random, so that no journal holds them by
+	// chance.
+	token, other, llmKey string
 	// keyID is the gateway key's ID, whose private half placeGatewayKey put on the host and whose
 	// public half the Machine API publishes (ADR 0104).
 	keyID string
@@ -177,7 +186,7 @@ func TestFleet_AMachineReachesItsHostsThroughTheEgressGatewayWithItsSecretsUnder
 // store and hostd's state hold it sealed (ADR 0104 item 4).
 func (e *egressScenario) storesNoValue(i int, dirs ...string) {
 	e.t.Helper()
-	for _, v := range []string{e.token, e.other} {
+	for _, v := range []string{e.token, e.other, e.llmKey} {
 		r := e.node(i).Run(e.t.Context(), "grep -rlF "+distro.Quote(v)+" "+strings.Join(dirs, " "), nil)
 		assert.Error(e.t, r.Err, "no file of %v on %s holds a value: %s", dirs, hostName(i), r.Stdout)
 		assert.Empty(e.t, strings.TrimSpace(r.Stdout), "no file of %v on %s holds a value", dirs, hostName(i))
@@ -198,7 +207,7 @@ func (f *fleet) startEcho(i int) {
 	f.runProbe(1, echoUnit, net.JoinHostPort(echoAddr, "443"), echoEtc+"/echo.crt", echoEtc+"/echo.key")
 
 	var hosts strings.Builder
-	for _, h := range []string{echoHost, otherHost, tunnelHost, unlistedHost} {
+	for _, h := range []string{echoHost, otherHost, tunnelHost, unlistedHost, llmHost} {
 		fmt.Fprintf(&hosts, "%s %s\n", echoAddr, h)
 	}
 	f.sh(i, "ip route add "+echoPrefix+" dev "+distro.FleetNIC+" && printf %s "+distro.Quote(hosts.String())+" >> /etc/hosts")
@@ -224,7 +233,7 @@ func echoPKI(t *testing.T) (ca, cert, key string) {
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: echoHost},
-		DNSNames:  []string{echoHost, otherHost, tunnelHost, unlistedHost},
+		DNSNames:  []string{echoHost, otherHost, tunnelHost, unlistedHost, llmHost},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -271,7 +280,7 @@ func (f *fleet) singleHost(i int) *machineapi.Client {
 func (e *egressScenario) putSecretsAndCreate() machineapi.Machine {
 	t := e.t
 	ctx := t.Context()
-	e.token, e.other = randomValue(t), randomValue(t)
+	e.token, e.other, e.llmKey = randomValue(t), randomValue(t), randomValue(t)
 	keys, err := e.api.GatewayKeys(ctx)
 	require.NoError(t, err, "read the gateway keys")
 	i := slices.IndexFunc(keys, func(k machineapi.GatewayKey) bool { return k.ID == e.keyID })
@@ -293,9 +302,15 @@ func (e *egressScenario) putSecretsAndCreate() machineapi.Machine {
 		require.NoError(t, err, "put the secret %s", s.name)
 		assert.Equal(t, e.keyID, got.KeyID)
 	}
+	llm, err := machineapi.SealSecret(keys[i], egressCaller, llmSecret, machineapi.SecretRequest{Hosts: []string{llmHost}, Provider: machineapi.ProviderLLM,
+		LLM: &machineapi.LLM{Provider: machineapi.LLMOpenAI, AllowedModels: []string{llmModel}}}, []byte(e.llmKey), nil)
+	require.NoError(t, err, "seal the llm secret")
+	_, _, err = e.api.PutSecret(ctx, llmSecret, llm)
+	require.NoError(t, err, "put the llm secret")
 	spec := e.spec()
-	spec.GatewayHosts = []string{echoHost, otherHost, tunnelHost, peerHost + ":" + probePort}
-	spec.SecretBindings = []machineapi.SecretBinding{{Placeholder: tokenPlaceholder, Secret: tokenSecret}, {Placeholder: otherPlaceholder, Secret: otherSecret}}
+	spec.GatewayHosts = []string{echoHost, otherHost, tunnelHost, peerHost + ":" + probePort, llmHost}
+	spec.SecretBindings = []machineapi.SecretBinding{{Placeholder: tokenPlaceholder, Secret: tokenSecret}, {Placeholder: otherPlaceholder, Secret: otherSecret},
+		{Placeholder: llmPlaceholder, Secret: llmSecret}}
 	_, _, err = e.api.CreateMachine(ctx, egressMachine, spec)
 	require.NoError(t, err, "create the Machine")
 	return e.awaitRunning(egressMachine)
@@ -466,6 +481,58 @@ func (e *egressScenario) reachesItsHostsThroughTheGateway(m machineapi.Machine) 
 		assert.NotContains(t, all, v, "the host's journal holds no value")
 	}
 	e.storesNoValue(e.host, "/var/lib/mvm-hostd", "/var/lib/mvm-egress")
+	e.callsAModelAPIThroughTheLLMListener(m)
+}
+
+// callsAModelAPIThroughTheLLMListener checks, on the Machine m that binds the llm secret, that it
+// reaches the model API at the gateway's LLM listener with its placeholder, that the model API
+// receives the key and the Machine never does, that the gateway refuses another model and another
+// token, that a CONNECT to the model API's host tunnels untouched, and that the gateway logs the
+// minute's usage (ADR 0106).
+func (e *egressScenario) callsAModelAPIThroughTheLLMListener(m machineapi.Machine) {
+	t := e.t
+	complete := func(token, model string) (string, string) {
+		// No --noproxy: the no_proxy hostd sets has curl reach the gateway's address directly.
+		r := e.exec(egressMachine, "/usr/bin/curl", "-sS", "--connect-timeout", "5", "--max-time", "20",
+			"-w", "\n%{http_code}", "-H", "Authorization: Bearer "+token, "-H", "Content-Type: application/json",
+			"-d", `{"model":"`+model+`","messages":[{"role":"user","content":"naru945-prompt"}]}`,
+			"http://"+net.JoinHostPort(gatewayOf(e.host), llmPort)+"/llm/"+llmSecret+"/v1/chat/completions")
+		out := string(r.Stdout)
+		i := strings.LastIndexByte(out, '\n')
+		if i < 0 {
+			return "", out + string(r.Stderr)
+		}
+		return out[i+1:], out[:i]
+	}
+	var body string
+	eventually(t, "the Machine's request reaches the model API through the LLM listener", func() bool {
+		var status string
+		status, body = complete(llmPlaceholder, llmModel)
+		return status == "200"
+	})
+	assert.Contains(t, body, "naru945-completion", "the model API's answer comes back")
+	assert.NotContains(t, body, e.llmKey, "and holds no key")
+	assert.True(t, e.echoed(llmHost, "/v1/chat/completions", e.llmKey), "the model API received the key in place of the placeholder")
+	assert.False(t, e.echoed(llmHost, "/v1/chat/completions", llmPlaceholder), "and never the placeholder")
+
+	status, _ := complete(llmPlaceholder, "naru945-other-model")
+	assert.Equal(t, "403", status, "a model the secret does not allow")
+	status, _ = complete("naru945-not-the-placeholder", llmModel)
+	assert.Equal(t, "401", status, "a token that is not the binding's")
+	got := e.curl(egressMachine, llmHost, llmPlaceholder)
+	assert.Equal(t, "200", got.status, "a CONNECT to the model API's host is carried: %+v", got)
+	assert.True(t, e.echoed(llmHost, "/echo", llmPlaceholder), "as a tunnel, with the placeholder unchanged")
+	assert.False(t, e.echoed(llmHost, "/echo", e.llmKey), "and without the key")
+
+	usage := regexp.MustCompile(`egress llm usage workspace=` + regexp.QuoteMeta(m.ID) + ` secret=` + regexp.QuoteMeta(egressCaller+"/"+llmSecret) +
+		` model=` + llmModel + ` minute=\S+ requests=1 inputTokens=11 outputTokens=13 `)
+	eventually(t, "the gateway logs the minute's usage of the llm secret", func() bool {
+		return usage.MatchString(e.journal(e.host, "mvm-egress.service"))
+	})
+	all := e.node(e.host).Journal(t.Context())
+	for _, v := range []string{e.llmKey, "naru945-prompt"} {
+		assert.NotContains(t, all, v, "the host's journal holds no key and no prompt")
+	}
 }
 
 // addressOf is the Machine's IPv4 address, as its kernel's local routes hold it, which curl reads

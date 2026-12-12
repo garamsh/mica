@@ -286,7 +286,7 @@ func TestLLM_RefusesARequestPastALimitWithRetryAfter(t *testing.T) {
 
 	f.setNow(time.Date(2026, 12, 13, 10, 1, 15, 0, time.UTC))
 	resp = f.llmRequest(loopback, "claude", "X-Api-Key", llmPlaceholder, "m-a")
-	require.Equal(t, http.StatusOK, resp.StatusCode, "control: the next minute takes requests again, at 45 of the day's 40 tokens")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "control: the next minute takes requests again, at 30 of the day's 40 tokens")
 	require.Eventually(t, func() bool {
 		n := 0
 		for _, l := range f.log.lines(t) {
