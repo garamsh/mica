@@ -99,11 +99,12 @@ func (r *Reconciler) giveSecrets(ctx context.Context, p *pass) error {
 	return errors.Join(errs...)
 }
 
-// gatewaySecret is the secret as a host's gateway takes it: every field its caller put, its value
-// and an OAuth client's secret among them.
+// gatewaySecret is the secret as a host's gateway takes it: every field its caller put, its sealed
+// value and an OAuth client's sealed secret among them, which only the gateway opens (ADR 0104).
 func gatewaySecret(sc Secret) hostapi.GatewaySecret {
 	out := hostapi.GatewaySecret{
-		Caller: sc.Caller, Name: sc.Name, Hosts: slices.Clone(sc.Hosts), Value: hostapi.SecretValue(sc.Value),
+		Caller: sc.Caller, Name: sc.Name, Hosts: slices.Clone(sc.Hosts),
+		Sealed: hostapi.SecretValue(sc.Sealed), KeyID: sc.KeyID,
 		Body: sc.Body, Query: sc.Query, Provider: sc.Provider,
 	}
 	if a := sc.GitHubApp; a != nil {
@@ -112,7 +113,7 @@ func gatewaySecret(sc Secret) hostapi.GatewaySecret {
 	if o := sc.OAuthRefresh; o != nil {
 		out.OAuthRefresh = &hostapi.GatewayOAuthRefresh{
 			TokenURL: o.TokenURL, ClientID: o.ClientID, ClientAuth: o.ClientAuth,
-			ClientSecret: hostapi.SecretValue(o.ClientSecret), Scope: o.Scope,
+			SealedClientSecret: hostapi.SecretValue(o.SealedClientSecret), Scope: o.Scope,
 		}
 	}
 	return out

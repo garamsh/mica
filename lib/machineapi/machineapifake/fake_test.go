@@ -1,6 +1,8 @@
 package machineapifake_test
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -30,8 +32,21 @@ func spec() machineapi.Spec {
 	}
 }
 
+// gatewayKeys returns n gateway keys of new X25519 key pairs, whose private keys are dropped:
+// no scenario opens a value.
+func gatewayKeys(t *testing.T, n int) []machineapi.GatewayKey {
+	var keys []machineapi.GatewayKey
+	for range n {
+		k, err := ecdh.X25519().GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		keys = append(keys, machineapi.NewGatewayKey(k.PublicKey().Bytes()))
+	}
+	return keys
+}
+
 func TestFake_PassesTheConformanceTest(t *testing.T) {
 	s := machineapifake.Start(t, machineapifake.Options{
+		GatewayKeys:  gatewayKeys(t, 2),
 		Zone:         zone,
 		AliasDomains: map[string][]string{"garam": {"workspaces.example.test", "shared.example.test"}, "functions": {"shared.example.test"}},
 		Latency:      300 * time.Millisecond,

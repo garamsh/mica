@@ -17,6 +17,7 @@ require (
 	github.com/garamsh/mvmd/lib/metrics v0.0.0-00010101000000-000000000000 // indirect
 	github.com/garamsh/mvmd/lib/orchapi v0.0.0-00010101000000-000000000000 // indirect
 	github.com/garamsh/mvmd/lib/routeapi v0.0.0-00010101000000-000000000000 // indirect
+	github.com/garamsh/mvmd/lib/sealed v0.0.0-00010101000000-000000000000 // indirect
 	github.com/garamsh/mvmd/lib/wire v0.0.0-00010101000000-000000000000 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/prometheus/client_golang v1.25.0 // indirect
@@ -47,3 +48,5 @@ replace github.com/garamsh/mvmd/lib/wire => ../lib/wire
 replace github.com/garamsh/mvmd/lib/machineapi => ../lib/machineapi
 
 replace github.com/garamsh/mvmd/lib/routeapi => ../lib/routeapi
+
+replace github.com/garamsh/mvmd/lib/sealed => ../lib/sealed

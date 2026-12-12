@@ -361,6 +361,20 @@ paths:
           description: Done
         default:
           $ref: '#/components/responses/Refusal'
+  /gateway-keys:
+    get:
+      operationId: gatewayKeys
+      summary: The gateway keys a secret's value is sealed to, ordered by ID
+      description: Added in spec release 7 (ADR 0104 items 1 and 2). A caller seals to the key whose ID it was configured with; more than one key is answered while one is rotated.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayKeyList'
+        default:
+          $ref: '#/components/responses/Refusal'
   /secrets:
     get:
       operationId: listSecrets
@@ -385,7 +399,7 @@ paths:
     put:
       operationId: putSecret
       summary: Create or replace a secret of the caller's
-      description: Added in spec release 4. Replaces the value and the hosts. No answer, refusal included, holds the value (MA-52).
+      description: Added in spec release 4. Replaces the sealed value and every other field. No answer, refusal included, holds the value or its sealed bytes (MA-52). Since spec release 7 the value is sealed to a gateway key, a plaintext value or client secret is 422, a keyId that names no gateway key is 422, and so is the sealed value the secret holds with a field it is sealed with changed (MA-55).
       requestBody:
         required: true
         content:
@@ -1086,14 +1100,21 @@ components:
     SecretRequest:
       type: object
       required:
-      - value
+      - sealed
+      - keyId
       - hosts
       properties:
         value:
-          minLength: 1
-          x-max-bytes: 8192
-          description: UTF-8 of at most 8192 bytes (x-max-bytes; bytes, not characters), holding no U+FFFD and no control character but a tab, and for a githubApp secret, whose value is the App's private key in PEM, the line breaks CR and LF too. For a fixed secret the value put in; for githubApp the key; for oauthRefresh the refresh token. Never answered.
           type: string
+          description: Refused since spec release 7, 422 with the field value. A value reaches the server sealed, in sealed.
+        sealed:
+          type: string
+          x-max-bytes: 8192
+          description: Added in spec release 7. x-max-bytes bounds the plaintext, not this field. The value sealed with HPKE base mode (RFC 9180, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305) to the gateway key keyId names, the encapsulated key followed by the ciphertext, in standard base64 with padding; a plaintext of 1 to 8192 bytes. The info is the label "mvmd egress secret value v1", a zero byte, and the RFC 8785 encoding of the caller's name, the secret's name, the hosts sorted, body, query, provider (fixed when absent), and githubApp or oauthRefresh without its client secret (ADR 0104 item 5). What the plaintext holds is checked by the gateway that opens it, as for a fixed secret the value put in, UTF-8 with no control character but a tab; for githubApp the App's private key in PEM, whose line breaks it takes; for oauthRefresh the refresh token. Never answered.
+        keyId:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Added in spec release 7. The id of the gateway key the value is sealed to, one GET .../gateway-keys answers.
         hosts:
           minItems: 1
           maxItems: 256
@@ -1124,11 +1145,13 @@ components:
         appId:
           type: integer
           format: int64
-          description: Positive.
+          maximum: 9007199254740991
+          description: Positive, and at most 2^53-1, which RFC 8785 writes exactly.
         installationId:
           type: integer
           format: int64
-          description: Positive.
+          maximum: 9007199254740991
+          description: Positive, and at most 2^53-1, which RFC 8785 writes exactly.
         api:
           type: string
           maxLength: 2048
@@ -1153,9 +1176,11 @@ components:
           type: string
           description: One of client_secret_basic, client_secret_post and none. How the client authenticates (RFC 6749 section 2.3.1). Always stated.
         clientSecret:
-          x-max-bytes: 8192
           type: string
-          description: Required with client_secret_basic and client_secret_post, refused with none. Never answered; a read answers <set>.
+          description: Refused since spec release 7, 422 with the field oauthRefresh.clientSecret. The client secret reaches the server sealed, in sealedClientSecret.
+        sealedClientSecret:
+          type: string
+          description: Added in spec release 7. The client secret sealed as sealed is, to the same key, under the label "mvmd egress oauth client secret v1"; a plaintext of 1 to 8192 bytes holding no control character. Required with client_secret_basic and client_secret_post, refused with none. Never answered; a read answers <set>.
         scope:
           maxLength: 1024
           type: string
@@ -1165,7 +1190,7 @@ components:
       required:
       - name
       - hosts
-      - value
+      - keyId
       - body
       - query
       - provider
@@ -1176,9 +1201,9 @@ components:
           type: array
           items:
             type: string
-        value:
+        keyId:
           type: string
-          description: Always <set>.
+          description: Added in spec release 7, replacing value, which release 6 answered <set>. The gateway key the value is sealed to; neither the value nor its sealed bytes are answered.
         body:
           type: boolean
         query:
@@ -1190,6 +1215,33 @@ components:
           $ref: '#/components/schemas/GitHubApp'
         oauthRefresh:
           $ref: '#/components/schemas/OAuthRefresh'
+    GatewayKeyList:
+      type: object
+      required:
+      - keys
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/GatewayKey'
+    GatewayKey:
+      type: object
+      required:
+      - id
+      - publicKey
+      - algorithm
+      properties:
+        id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: The SHA-256 of the public key's 32 bytes, in lowercase hexadecimal.
+        publicKey:
+          type: string
+          format: byte
+          description: The X25519 public key's 32 bytes, in standard base64.
+        algorithm:
+          type: string
+          description: hpke-x25519-hkdf-sha256-chacha20poly1305, the HPKE suite a value is sealed with. An open enum, as every other (MA-41).
     SecretList:
       type: object
       required:

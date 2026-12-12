@@ -29,6 +29,10 @@ var (
 	ErrSnapshotNotFound = errors.New("no such snapshot of the caller's")
 	// ErrSecretNotFound is a create that binds a secret the caller has not.
 	ErrSecretNotFound = errors.New("no such secret of the caller's")
+	// ErrGatewayKeyNotFound is a secret sealed to a gateway key the store does not hold.
+	ErrGatewayKeyNotFound = errors.New("no such gateway key")
+	// ErrGatewayKeyInUse is a gateway key's delete while a secret is sealed to it.
+	ErrGatewayKeyInUse = errors.New("a secret is sealed to the gateway key")
 	// ErrSnapshotMismatch is a restore whose volumes are not the snapshot's by name and size.
 	ErrSnapshotMismatch = errors.New("the volumes are not the snapshot's")
 	// ErrCursorExpired is a cursor older than the caller's log keeps.
