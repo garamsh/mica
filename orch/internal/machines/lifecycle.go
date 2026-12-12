@@ -173,6 +173,7 @@ func (s *service) change(ctx context.Context, caller, name string, change func(r
 			return r.Machine(), nil
 		}
 		r.Status.Generation++
+		r.Status.StopReason = ""
 		// A placed Machine shows the state it heads for at once, in the event this change appends;
 		// one that waits for a host stays pending, and one whose host does not answer stays unknown.
 		if r.Binding != nil && r.Status.Phase != machineapi.PhaseUnknown && r.Status.Phase != machineapi.PhaseLost {

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: naru Machine API
   version: machines/v1alpha1
-  x-spec-release: 8
+  x-spec-release: 9
   description: The Machine API of naru. The requirements are docs/architecture/naru/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
@@ -873,6 +873,9 @@ components:
         phase:
           $ref: '#/components/schemas/Phase'
         reason:
+          type: string
+        stopReason:
+          description: Set while a Machine its host stopped on its own stays stopped (release 9); egress-limit is the only value.
           type: string
         address:
           $ref: '#/components/schemas/Address'

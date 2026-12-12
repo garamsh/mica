@@ -1,6 +1,6 @@
 # Machine API Conformance
 
-Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 8, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
+Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 9, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/machineapi/machineapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests.
 
@@ -61,6 +61,7 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-53 | `gatewayHosts` and `secretBindings` are kept; a binding of a secret the caller has not is 422 `secret-not-found`; a bound secret's delete is 204 and leaves the binding | `GatewaySecrets` | That the gateway refuses a request needing a deleted secret: the suite reaches no gateway |
 | MA-54 | A create whose egress rule overlaps a prefix the server forbids is 422 `egress-forbidden` naming the rule and the prefix, and makes nothing | `ForbiddenEgress` | A create with `fromSnapshot`; that the hosts drop a Machine's packets to the prefix: the suite reaches no host |
 | MA-56 | A spec's `egressLimits` is kept and read back as asked, compared by create, and a field above 1000000 is 422 `invalid` naming it | `EgressLimits` (create, read, a repeat with the same and with other limits, each field above the bound) | That the server holds the Machine to them, a field absent taking its default and one above its most held to it |
+| MA-57 | A Machine its host stopped for its egress has phase `stopped`, `stopReason` `egress-limit` and desired state `stopped`, and a start clears `stopReason` | none: a caller cannot make a host stop a Machine | All of it; orch's `orchtest` and single-host mode's tests check it |
 
 The client's own rules (an unknown phase, capability, field or code) are tested in `lib/machineapi`, not by a scenario, since a scenario drives a server.
 
