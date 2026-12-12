@@ -113,7 +113,7 @@ func TestFleet_AMachineReachesItsHostsThroughTheEgressGatewayWithItsSecretsOnASi
 }
 
 func TestFleet_AMachineReachesItsHostsThroughTheEgressGatewayWithItsSecretsUnderOrch(t *testing.T) {
-	f := newFleet(t, fleetOpts{controls: 1, hosts: 1, vmMiB: 1024,
+	f := newFleet(t, fleetOpts{controls: 1, hosts: 1, vmMiB: 1024, vmCPUs: 4,
 		orchArgs: func(int) []string { return []string{"--machine-zone=" + machineZone} }})
 	host := f.hosts()[0]
 	f.startEcho(host)
@@ -361,9 +361,10 @@ func (e *egressScenario) reachesItsHostsThroughTheGateway(m machineapi.Machine) 
 	assert.NotZero(t, r.ExitCode, "nor the host's API at the gateway's address: %s", r.Stderr)
 
 	// A direct egress exception of the spec still reaches its destination, and the Machine with it
-	// alone reaches nothing through the gateway.
+	// alone reaches nothing through the gateway. The neighbour binds no secret, so hostd puts no CA
+	// in it and the image holds no bundle: -k, since what is checked is the path, not the trust.
 	n := e.neighbour(machineapi.Rule{Prefix: echoAddr + "/32", Protocol: "tcp", Ports: []machineapi.PortRange{{First: 443, Last: 443}}})
-	got = e.curl(n, echoHost, "exception", direct...)
+	got = e.curl(n, echoHost, "exception", append(direct, "-k")...)
 	assert.Equal(t, "200", got.status, "the direct exception reaches the destination: %+v", got)
 	assert.True(t, e.echoed(echoHost, "/echo", "exception"))
 	got = e.curl(n, echoHost, "no-workspace")
