@@ -58,7 +58,7 @@ type SecretRef struct {
 // the gateway obtains with the value, the App's private key in PEM, which it puts in nowhere;
 // ProviderOAuthRefresh puts in an access token the gateway obtains with the value, a refresh token,
 // from the token endpoint OAuth names; ProviderLLM's value is a model API's key, which the gateway
-// puts in only at its LLM listener, for a request LLM allows (ADR 0106).
+// puts in only at its LLM listener, for a request LLM allows (ADR 0111).
 type Secret struct {
 	SecretRef
 	Hosts     []string   `json:"hosts"`

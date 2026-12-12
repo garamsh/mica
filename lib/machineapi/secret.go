@@ -45,7 +45,7 @@ const (
 	// ProviderOAuthRefresh puts in an access token the refresh token the value is obtains.
 	ProviderOAuthRefresh = "oauthRefresh"
 	// ProviderLLM puts the value, a model API's key, in only at the gateway's LLM listener, in
-	// place of the placeholder a Machine sends there, for a model LLM allows (ADR 0106).
+	// place of the placeholder a Machine sends there, for a model LLM allows (ADR 0111).
 	ProviderLLM = "llm"
 )
 

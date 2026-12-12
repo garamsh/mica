@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,7 +22,11 @@ import (
 
 // control serves a gateway's control API on a unix socket and returns a client for it.
 func control(t *testing.T, gw *gateway.Gateway) (*egressapi.Client, string) {
-	socket := filepath.Join(t.TempDir(), "control.sock")
+	// t.TempDir carries the test's name, which with a long TMPDIR passes the 107 bytes of a socket path.
+	dir, err := os.MkdirTemp("", "s")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s.sock")
 	l, err := net.Listen("unix", socket)
 	require.NoError(t, err)
 	srv := &http.Server{Handler: gw.ControlHandler()}

@@ -93,7 +93,7 @@ type Rules struct {
 // Allowed is what one workspace may reach: its id, its destinations, the destinations among them
 // that a secret it binds may be put in for, which a CA made for it permits (ADR 0081 item 13), the
 // placeholders it binds, and apart from those the placeholders it binds to an LLM secret, which
-// only the LLM listener puts in and whose hosts are not intercepted (ADR 0106).
+// only the LLM listener puts in and whose hosts are not intercepted (ADR 0111).
 type Allowed struct {
 	ID           string
 	Destinations []Destination

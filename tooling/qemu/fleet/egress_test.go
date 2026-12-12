@@ -55,7 +55,7 @@ const (
 	unlistedHost = "unlisted." + egressDomain
 	peerHost     = "peer." + egressDomain
 	// llmHost is the model API the llm secret is for, which naru-httpsecho answers as an
-	// OpenAI-shaped one (ADR 0106).
+	// OpenAI-shaped one (ADR 0111).
 	llmHost    = "llm." + egressDomain
 	echoPrefix = "10.79.2.0/24"
 	echoAddr   = "10.79.2.1"
@@ -493,7 +493,7 @@ func (e *egressScenario) reachesItsHostsThroughTheGateway(m machineapi.Machine) 
 // reaches the model API at the gateway's LLM listener with its placeholder, that the model API
 // receives the key and the Machine never does, that the gateway refuses another model and another
 // token, that a CONNECT to the model API's host tunnels untouched, and that the gateway logs the
-// minute's usage (ADR 0106).
+// minute's usage (ADR 0111).
 func (e *egressScenario) callsAModelAPIThroughTheLLMListener(m machineapi.Machine) {
 	t := e.t
 	complete := func(token, model string) (string, string) {

@@ -104,12 +104,19 @@ func jsonAnswer(body string) func(w http.ResponseWriter) {
 // to the secret name, with token in header.
 func (f *fixture) llmRequest(from netip.Addr, name, header, token, model string) *http.Response {
 	f.t.Helper()
+	return f.llmSend(from, name, header, token, http.MethodPost,
+		`{"model":"`+model+`","messages":[{"role":"user","content":"`+prompt+`"}]}`)
+}
+
+// llmSend sends method with body through the fixture's LLM listener from the address from, to the
+// secret name, with token in header.
+func (f *fixture) llmSend(from netip.Addr, name, header, token, method, body string) *http.Response {
+	f.t.Helper()
 	f.mu.Lock()
 	require.NotEmpty(f.t, f.llmListeners, "the gateway opened no LLM listener")
 	addr := f.llmListeners[len(f.llmListeners)-1].Addr().String()
 	f.mu.Unlock()
-	req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/llm/"+name+"/v1/messages?beta=true",
-		strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"`+prompt+`"}]}`))
+	req, err := http.NewRequest(method, "http://"+addr+"/llm/"+name+"/v1/messages?beta=true", strings.NewReader(body))
 	require.NoError(f.t, err)
 	if token != "" {
 		req.Header.Set(header, token)
@@ -264,6 +271,40 @@ func TestLLM_RefusesAWrongTokenOrSourceAndAModelTheSecretDoesNotAllow(t *testing
 	assert.Len(t, u.sent(), 1, "no refused request reached the upstream")
 	f.setNow(time.Now().Add(time.Minute))
 	assert.EqualValues(t, 1, f.usageLine("m-c")["refused"], "a model refused is counted refused")
+}
+
+// The model checked must be the one the model API runs: encoding/json would match "MODEL" to the
+// field and take the last of two "model" keys, while the model API reads the exact key.
+func TestLLM_RefusesABodyThatCouldNameAnotherModelUpstream(t *testing.T) {
+	f := newFixture(t)
+	u := &upstream{answer: jsonAnswer(`{}`)}
+	f.serveUpstream(newIssuer(t), "api.anthropic.com", u)
+	require.NoError(t, f.gw.SetTable(llmTable(egressapi.LLMAnthropic, egressapi.LLMLimits{})))
+
+	for what, c := range map[string]struct {
+		method, body string
+		status       int
+	}{
+		"an allowed model, with others nested": {http.MethodPost, `{"stream":false,"model":"m-a","metadata":{"model":"m-c","MODEL":"m-c"}}`, http.StatusOK},
+		"MODEL after model":                    {http.MethodPost, `{"model":"m-c","MODEL":"m-a"}`, http.StatusBadRequest},
+		"MODEL before model":                   {http.MethodPost, `{"MODEL":"m-a","model":"m-c"}`, http.StatusBadRequest},
+		"Model alone":                          {http.MethodPost, `{"Model":"m-a"}`, http.StatusBadRequest},
+		"model twice, the allowed one last":    {http.MethodPost, `{"model":"m-c","model":"m-a"}`, http.StatusBadRequest},
+		"model twice, the allowed one first":   {http.MethodPost, `{"model":"m-a","model":"m-c"}`, http.StatusBadRequest},
+		"model twice, once escaped":            {http.MethodPost, `{"model":"m-c","\u006dodel":"m-a"}`, http.StatusBadRequest},
+		"another key twice":                    {http.MethodPost, `{"model":"m-a","stream":false,"stream":true}`, http.StatusBadRequest},
+		"a model only nested":                  {http.MethodPost, `{"metadata":{"model":"m-a"}}`, http.StatusForbidden},
+		"a model that is no string":            {http.MethodPost, `{"model":["m-a"]}`, http.StatusForbidden},
+		"a second value after the object":      {http.MethodPost, `{"model":"m-a"}{"model":"m-c"}`, http.StatusForbidden},
+		"an array":                             {http.MethodPost, `[{"model":"m-a"}]`, http.StatusForbidden},
+		"a GET with no body":                   {http.MethodGet, ``, http.StatusForbidden},
+	} {
+		resp := f.llmSend(loopback, "claude", "X-Api-Key", llmPlaceholder, c.method, c.body)
+		assert.Equal(t, c.status, resp.StatusCode, "%s: %s", what, body(t, resp))
+	}
+	require.Len(t, u.sent(), 1, "only the control reached the upstream")
+	f.setNow(time.Now().Add(time.Minute))
+	assert.EqualValues(t, 12, f.usageLine("")["refused"], "each refused body is counted refused, with no model")
 }
 
 func TestLLM_RefusesARequestPastALimitWithRetryAfter(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 
 // meter holds, in memory, each workspace's use of each LLM secret: the window its limits are
 // counted in, and the per-minute counts of each model that have not been taken yet. A restart of
-// the gateway starts both again (ADR 0106).
+// the gateway starts both again (ADR 0111).
 type meter struct {
 	mu      sync.Mutex
 	windows map[use]*window
@@ -60,7 +60,8 @@ func (m *meter) windowOf(u use, now time.Time) *window {
 // admit counts a request of u at now against limits and returns "", or, for a request past one,
 // the limit it is past and when the window that holds it ends; such a request is counted refused.
 // A request is admitted while the day's tokens are below the limit, so the request that crosses
-// it is carried and the next refused.
+// it is carried and the next refused. Tokens are counted only when an answer ends, so every request
+// admitted below the limit, concurrent ones included, is carried and can pass it by its own tokens.
 func (m *meter) admit(u use, model string, limits egressapi.LLMLimits, now time.Time) (string, time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

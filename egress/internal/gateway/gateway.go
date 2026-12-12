@@ -236,7 +236,13 @@ func (g *Gateway) SetTable(t egressapi.Table) error {
 		}
 		g.listener, g.llmListener = l, ll
 		g.conns.Go(func() { g.accept(l) })
-		g.conns.Go(func() { _ = g.llm.Serve(ll) })
+		g.conns.Go(func() {
+			// A listener closed by a move or by Close ends Serve; anything else leaves the LLM
+			// listener closed, so it is logged.
+			if err := g.llm.Serve(ll); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				g.conf.Log.Error("egress llm listener stopped", "listen", ll.Addr().String(), "err", err)
+			}
+		})
 	}
 	g.state.Store(&state{Rules: rules, authorities: authorities})
 	g.tokens.Forget(func(ref egressapi.SecretRef) bool {

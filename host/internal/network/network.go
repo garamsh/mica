@@ -125,7 +125,7 @@ type Config struct {
 	Forbidden []netip.Prefix
 	// Gateway is the address the host's egress gateway takes Machines' proxy connections on, at
 	// wire.EgressPort (naru ADR 0081 item 1), and their model API requests on, at wire.LLMPort (ADR
-	// 0106): a Machine reaches those ports of the host and no other, and nothing else reaches them. The zero value means the host runs no gateway.
+	// 0111): a Machine reaches those ports of the host and no other, and nothing else reaches them. The zero value means the host runs no gateway.
 	Gateway netip.Addr
 	// LAN is the interface the host announces exposed addresses on; empty means the host exposes
 	// none.

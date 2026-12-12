@@ -30,7 +30,7 @@ const (
 
 // proxyVars name the gateway as a Machine's HTTP proxy (naru ADR 0081 item 5), and noProxyVars
 // the gateway's address as one a client reaches without it, so that a request to the LLM listener
-// goes there directly (ADR 0106); bundleVars point the common TLS clients at the bundle, and caVar
+// goes there directly (ADR 0111); bundleVars point the common TLS clients at the bundle, and caVar
 // Node.js at the CA alone, whose roots it adds to its own (item 13). hostd sets each one the
 // request does not.
 var (
@@ -116,7 +116,7 @@ func (s *Server) noEgress(w http.ResponseWriter) bool {
 }
 
 // gatewayRule is the egress rule that admits a Machine to the gateway's ports, the proxy's and the
-// LLM listener's, and no further port of the host (naru ADR 0081 item 1, ADR 0106 item 2).
+// LLM listener's, and no further port of the host (naru ADR 0081 item 1, ADR 0111 item 2).
 func (s *Server) gatewayRule() mvmd.Rule {
 	port := uint32(gatewayPort())
 	llm, _ := strconv.ParseUint(wire.LLMPort, 10, 16)

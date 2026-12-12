@@ -103,7 +103,7 @@ const (
 	// host's machine gateway address (ADR 0081 item 1; the port #920's plan chose).
 	EgressPort = "3128"
 	// LLMPort is the port of the gateway's LLM listener, at the same address: plain HTTP, through
-	// which a Machine reaches a model API with its llm secret's key put in (ADR 0106).
+	// which a Machine reaches a model API with its llm secret's key put in (ADR 0111).
 	LLMPort = "8090"
 	// EgressRunDir is the gateway's own directory, and EgressControlSocket in it the unix socket
 	// of its control API (lib/egressapi), through which mvm-hostd sets its table.

@@ -39,7 +39,7 @@ func DefaultListenLLM(addr netip.Addr) (net.Listener, error) {
 // the placeholder from and never carries on.
 var llmHeaders = []string{"X-Api-Key", "Authorization"}
 
-// serveLLM answers a request at the LLM listener (ADR 0106): /llm/<secret>/<path> from a workspace
+// serveLLM answers a request at the LLM listener (ADR 0111): /llm/<secret>/<path> from a workspace
 // that binds its caller's LLM secret of that name, with the binding's placeholder in place of the
 // key, goes to the secret's one host at <path>, over TLS that verifies the host, with the key put
 // in, for a model the secret allows and within its limits; its answer comes back as it is, and its
@@ -97,7 +97,12 @@ func (g *Gateway) serveLLM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := use{workspace: ws.ID, secret: b.Secret}
-	rec.model = modelOf(body)
+	rec.model, err = modelOf(body)
+	if err != nil {
+		g.meter.refuse(u, "", now)
+		g.refuseLLM(w, rec, refusal{http.StatusBadRequest, err.Error()})
+		return
+	}
 	if !b.LLM.Allows(rec.model) {
 		g.meter.refuse(u, rec.model, now)
 		g.refuseLLM(w, rec, refusal{http.StatusForbidden, "the request names no model the secret allows"})
@@ -204,16 +209,48 @@ func placeholderOf(r *http.Request, placeholder string) bool {
 	return false
 }
 
-// modelOf returns the model a request's JSON body names, or "" for a body that names none or
-// names what is not a model's name, so that no record holds what a workspace put there.
-func modelOf(body []byte) string {
-	var v struct {
-		Model string `json:"model"`
+// errAmbiguousModel is a body whose model an upstream could read otherwise than the gateway: one
+// that holds a top-level key twice, or a key other than "model" that is "model" under case folding.
+// encoding/json matches a field's name without case and takes the last match, while a model API
+// reads the exact key, so such a body would pass the check with one model and run another.
+var errAmbiguousModel = errors.New("the body names its model more than once or under another case")
+
+// modelOf returns the model a request's JSON body names at its exact top-level key "model", or ""
+// for a body that is not one JSON object, names none, or names what is not a model's name, so that
+// no record holds what a workspace put there. A body the upstream could read another model from is
+// errAmbiguousModel.
+func modelOf(body []byte) (string, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return "", nil
 	}
-	if json.Unmarshal(body, &v) != nil || !egressapi.IsModel(v.Model) {
-		return ""
+	var model string
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return "", nil
+		}
+		key, _ := t.(string)
+		if seen[key] || (key != "model" && strings.EqualFold(key, "model")) {
+			return "", errAmbiguousModel
+		}
+		seen[key] = true
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return "", nil
+		}
+		if key == "model" && json.Unmarshal(v, &model) != nil {
+			model = ""
+		}
 	}
-	return v.Model
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return "", nil
+	}
+	if _, err := dec.Token(); err != io.EOF || !egressapi.IsModel(model) {
+		return "", nil
+	}
+	return model, nil
 }
 
 // connectionHeaders returns the hop-by-hop headers of h, with those its Connection header names.
