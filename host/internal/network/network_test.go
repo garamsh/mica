@@ -245,6 +245,8 @@ type fakeRunner struct {
 	fail    bool
 	failNth map[int]bool
 	table   string
+	// lists answers `nft -j list set inet naru <set>` by the set's name.
+	lists map[string][]byte
 }
 
 func (f *fakeRunner) Run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
@@ -256,6 +258,9 @@ func (f *fakeRunner) Run(_ context.Context, stdin []byte, name string, args ...s
 	}
 	if strings.Contains(string(stdin), "add table") {
 		f.table = string(stdin)
+	}
+	if len(args) == 6 && args[1] == "list" {
+		return f.lists[args[5]], nil
 	}
 	return nil, nil
 }

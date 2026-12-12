@@ -458,12 +458,27 @@ func byLimit(ms []Machine, of func(Limits) uint32) ([]uint32, map[uint32][]netip
 func connections(l Limits) uint32 { return l.Connections }
 func bandwidth(l Limits) uint32   { return l.BandwidthMbps }
 
-// limitSets writes the dynamic sets the limits count in: for each number of connections a Machine
-// is held to, a set whose elements count the connections of one Machine's address, and for each
-// rate, a set whose elements meter one Machine's packets. A metered element no packet has renewed
+// The dynamic sets whose elements count, by a Machine's address, its packets the chain machine_limits
+// dropped: to a mail port, and past the connections it may hold open (ADR 0107 item 2).
+const (
+	TriesMail        = "mail_tries"
+	TriesConnections = "connection_tries"
+)
+
+// limitSets writes the dynamic sets the limits count in: the two sets of tries, and for each number
+// of connections a Machine is held to, a set whose elements count the connections of one Machine's
+// address, and for each rate, a set whose elements meter one Machine's packets. A metered element no packet has renewed
 // for a minute lapses, and its Machine starts again with a full burst.
 func limitSets(c Config, line func(string, ...any)) {
 	ms := c.limited()
+	for _, name := range []string{TriesMail, TriesConnections} {
+		line("\tset %s {", name)
+		line("\t\ttype ipv4_addr")
+		line("\t\tsize 65535")
+		line("\t\tflags dynamic")
+		line("\t\tcounter")
+		line("\t}")
+	}
 	values, _ := byLimit(ms, connections)
 	for _, v := range values {
 		line("\tset conns_%d {", v)
@@ -492,10 +507,10 @@ func machineLimits(c Config, line func(string, ...any)) {
 	ms := c.limited()
 	line("\tchain machine_limits {")
 	line("\t\ttype filter hook prerouting priority mangle; policy accept;")
-	line("\t\tiifname \"%s*\" ip saddr @machines tcp dport { %s } counter drop comment \"a Machine to a mail port\"", c.TapPrefix, mailPortList())
+	line("\t\tiifname \"%s*\" ip saddr @machines tcp dport { %s } add @%s { ip saddr } counter drop comment \"a Machine to a mail port\"", c.TapPrefix, mailPortList(), TriesMail)
 	values, groups := byLimit(ms, connections)
 	for _, v := range values {
-		line("\t\tiifname \"%s*\" ip saddr { %s } ct state new add @conns_%d { ip saddr ct count over %d } counter drop comment \"a Machine over its connections\"", c.TapPrefix, addrList(groups[v]), v, v)
+		line("\t\tiifname \"%s*\" ip saddr { %s } ct state new add @conns_%d { ip saddr ct count over %d } add @%s { ip saddr } counter drop comment \"a Machine over its connections\"", c.TapPrefix, addrList(groups[v]), v, v, TriesConnections)
 	}
 	values, groups = byLimit(ms, bandwidth)
 	for _, v := range values {
