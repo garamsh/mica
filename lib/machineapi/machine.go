@@ -109,7 +109,7 @@ type Spec struct {
 
 // HostDirectory is a directory of a single host a Machine's guest mounts. Path is absolute and clean
 // on the host and must lie below the root the host allows; the server resolves it, so a read answers
-// the path as resolved. MountPath is where the guest mounts it, a clean absolute path not a volume's.
+// the path as resolved. MountPath is where the guest mounts it, a clean absolute path that is not, contains or lies inside a volume's.
 // It is fixed for the Machine's life.
 type HostDirectory struct {
 	Path      string `json:"path"`

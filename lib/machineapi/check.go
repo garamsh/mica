@@ -290,8 +290,8 @@ func (s Spec) checkHostDirectory() error {
 		return invalid("spec.hostDirectory.mountPath", "is not a clean absolute path outside /proc, /sys, /dev and /run/mvmd")
 	}
 	for _, v := range s.Volumes {
-		if v.MountPath == d.MountPath {
-			return invalid("spec.hostDirectory.mountPath", "is a volume's mount path")
+		if v.MountPath == d.MountPath || strings.HasPrefix(v.MountPath, d.MountPath+"/") || strings.HasPrefix(d.MountPath, v.MountPath+"/") {
+			return invalid("spec.hostDirectory.mountPath", "is, contains or lies inside a volume's mount path")
 		}
 	}
 	return nil

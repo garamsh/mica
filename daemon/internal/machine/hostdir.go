@@ -78,8 +78,8 @@ func (s Spec) checkHostDirectory() error {
 		return fail(ErrInvalid, "host_directory: %v", err)
 	}
 	for _, a := range s.Disks {
-		if a.MountPath == d.MountPath {
-			return fail(ErrInvalid, "host_directory: the mount path %q is a disk's", d.MountPath)
+		if a.MountPath != "" && overlaps(a.MountPath, d.MountPath) {
+			return fail(ErrInvalid, "host_directory: the mount path %q is, contains or lies inside the disk mount path %q", d.MountPath, a.MountPath)
 		}
 	}
 	return nil

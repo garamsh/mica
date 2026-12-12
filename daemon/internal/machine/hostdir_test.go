@@ -63,13 +63,15 @@ func TestCreate_HostDirectoryRefusals(t *testing.T) {
 		assert.ErrorIs(t, e.svc.Create(ctx, "m", "r", shared("/etc", "/work")), machine.ErrInvalid)
 	})
 	for name, spec := range map[string]machine.Spec{
-		"a relative path":   shared("srv/share/a", "/work"),
-		"dot dot":           shared("/srv/share/a/../b", "/work"),
-		"the root":          shared("/", "/work"),
-		"no mount path":     shared("/srv/share/a", ""),
-		"a relative mount":  shared("/srv/share/a", "work"),
-		"a reserved mount":  shared("/srv/share/a", "/proc/x"),
-		"a mount of a disk": withDisk(shared("/srv/share/a", "/data"), "/data"),
+		"a relative path":          shared("srv/share/a", "/work"),
+		"dot dot":                  shared("/srv/share/a/../b", "/work"),
+		"the root":                 shared("/", "/work"),
+		"no mount path":            shared("/srv/share/a", ""),
+		"a relative mount":         shared("/srv/share/a", "work"),
+		"a reserved mount":         shared("/srv/share/a", "/proc/x"),
+		"a mount of a disk":        withDisk(shared("/srv/share/a", "/data"), "/data"),
+		"a mount inside a disk's":  withDisk(shared("/srv/share/a", "/data/work"), "/data"),
+		"a mount holding a disk's": withDisk(shared("/srv/share/a", "/data"), "/data/sub"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, _ := hostDirEnv(machine.CapabilityHostDirectory, machine.CapabilityDiskHotplug)
@@ -132,4 +134,18 @@ func TestCreate_OSFormRefusesHostDirectory(t *testing.T) {
 	spec.OS = &machine.OSBoot{BootSet: "x"}
 	e, _ := hostDirEnv(machine.CapabilityHostDirectory)
 	assert.ErrorIs(t, e.svc.Create(context.Background(), "m", "r", spec), machine.ErrInvalid)
+}
+
+// A disk attached later is refused a mount path that overlaps the directory's.
+func TestAttachDisk_RefusesAMountPathThatOverlapsTheHostDirectory(t *testing.T) {
+	ctx := context.Background()
+	e, _ := hostDirEnv(machine.CapabilityHostDirectory, machine.CapabilityDiskHotplug)
+	e.disks.Provide("d1")
+	require.NoError(t, e.svc.Create(ctx, "m", "r", shared("/srv/share/a", "/work")))
+	for _, path := range []string{"/work", "/work/sub", "/"} {
+		err := e.svc.AttachDisk(ctx, "m", machine.DiskAttachment{Disk: "d1", MountPath: path})
+		assert.Error(t, err, path)
+	}
+	assert.ErrorIs(t, e.svc.AttachDisk(ctx, "m", machine.DiskAttachment{Disk: "d1", MountPath: "/work/sub"}), machine.ErrInvalid)
+	assert.NoError(t, e.svc.AttachDisk(ctx, "m", machine.DiskAttachment{Disk: "d1", MountPath: "/data"}))
 }

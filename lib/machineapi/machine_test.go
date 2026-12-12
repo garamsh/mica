@@ -89,6 +89,12 @@ func TestSpecCheck_NamesTheFieldAtFault(t *testing.T) {
 		{"spec.hostDirectory.mountPath", func(s *machineapi.Spec) {
 			s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/share", MountPath: s.Volumes[0].MountPath}
 		}},
+		{"spec.hostDirectory.mountPath", func(s *machineapi.Spec) {
+			s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/share", MountPath: s.Volumes[0].MountPath + "/inner"}
+		}},
+		{"spec.hostDirectory.mountPath", func(s *machineapi.Spec) {
+			s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/share", MountPath: "/"}
+		}},
 		{"spec.env", func(s *machineapi.Spec) { s.Env = map[string]string{"A=B": "1"} }},
 		{"spec.workingDir", func(s *machineapi.Spec) { s.WorkingDir = "relative" }},
 		{"spec.files[0].mode", func(s *machineapi.Spec) { s.Files[0].Mode = 0o17777 }},
