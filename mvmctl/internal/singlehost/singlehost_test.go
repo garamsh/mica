@@ -140,7 +140,7 @@ func (h *host) setup() (singlehost.Outcome, string, error) {
 	var log bytes.Buffer
 	sh := singlehost.Host{
 		Root: h.root, Check: h.check, ImageCache: h, Commands: h, Signer: h, Log: &log,
-		Probe: func(_ context.Context, c singlehost.Caller) error { h.probed = append(h.probed, c); return h.probeErr },
+		Probe:      func(_ context.Context, c singlehost.Caller) error { h.probed = append(h.probed, c); return h.probeErr },
 		ProxyProbe: func(context.Context) error { h.proxyProbed++; return h.proxyErr },
 		Now:        func() time.Time { return h.now }, Wait: 30 * time.Millisecond, Poll: time.Millisecond,
 	}
