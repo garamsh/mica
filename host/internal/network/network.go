@@ -44,6 +44,15 @@ type Limits struct {
 	Connections   uint32 `json:"connections,omitempty"`
 }
 
+// The most a host's limits may be. A rate's rule meters bytes with a burst of an eighth of a second,
+// and the kernel refuses a byte limit whose nanoseconds per second times its rate and burst passes 64
+// bits, which is past 131,176 Mbit/s; MaxBandwidthMbps is that rounded down. A count of connections
+// is a 32-bit number in its rule; MaxConnections is a round million, well inside it.
+const (
+	MaxBandwidthMbps = 100_000
+	MaxConnections   = 1_000_000
+)
+
 // resolve fills each field of l that is zero from the host's limits, and holds each to the host's
 // most where it sets one.
 func (l Limits) resolve(def, most Limits) Limits {

@@ -24,14 +24,15 @@ func TestMachineLimits_RefusesAZeroALimitPastTheBoundAndADefaultAboveItsMost(t *
 	for what, l := range map[string]machineLimits{
 		"a zero rate":                        {0, 20, 256, 256},
 		"a zero most of connections":         {20, 20, 256, 0},
-		"a rate past the bound":              {20, maxLimit + 1, 256, 256},
+		"a rate past the bound":              {20, network.MaxBandwidthMbps + 1, 256, 256},
+		"connections past the bound":         {20, 20, 256, network.MaxConnections + 1},
 		"a default rate above its most":      {40, 20, 256, 256},
 		"default connections above the most": {20, 20, 512, 256},
 	} {
 		_, _, err := l.check()
 		assert.Error(t, err, what)
 	}
-	_, _, err := machineLimits{20, maxLimit, 256, maxLimit}.check()
+	_, _, err := machineLimits{20, network.MaxBandwidthMbps, 256, network.MaxConnections}.check()
 	assert.NoError(t, err, "control: a most at the bound")
 }
 

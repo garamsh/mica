@@ -2,6 +2,7 @@ package network_test
 
 import (
 	"context"
+	"math/bits"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -83,6 +84,33 @@ func TestRuleset_AHostWithNoLimitsHoldsNoMachineToOne(t *testing.T) {
 	conns, rates := heldTo(t, parseTable(t, network.Ruleset(c)))
 	assert.Equal(t, map[string]int{"10.0.0.10": 64, "10.0.0.11": 4096}, conns, "only what a Machine asked for")
 	assert.Equal(t, map[string]int{"10.0.0.10": 625_000, "10.0.0.11": 12_500_000}, rates)
+}
+
+// takenByTheKernel is the kernel's check of a byte limit (net/netfilter/nft_limit.c, nft_limit_init):
+// its nanoseconds per second times its rate and burst, the size of its bucket, fits 64 bits.
+func takenByTheKernel(rate, burst uint64) bool {
+	sum, carry := bits.Add64(rate, burst, 0)
+	hi, _ := bits.Mul64(1_000_000_000, sum)
+	return carry == 0 && hi == 0
+}
+
+func TestRuleset_TheMostRateAHostTakesIsARuleTheKernelTakes(t *testing.T) {
+	ruleAt := func(mbps uint32) (rate, burst uint64) {
+		c := machinesWithLimits()
+		c.Machines = []network.Machine{{Address: addr("10.0.0.9")}}
+		c.Limits = network.Limits{BandwidthMbps: mbps, Connections: 256}
+		c.MaxLimits = c.Limits
+		for _, l := range parseTable(t, network.Ruleset(c)).chains["machine_limits"].lines {
+			if m := rateRule.FindStringSubmatch(l); m != nil {
+				rate, _ = strconv.ParseUint(m[3], 10, 64)
+				burst, _ = strconv.ParseUint(m[4], 10, 64)
+			}
+		}
+		require.NotZero(t, rate, "the chain meters the Machine at %d Mbit/s", mbps)
+		return rate, burst
+	}
+	assert.True(t, takenByTheKernel(ruleAt(network.MaxBandwidthMbps)), "the bound of --machine-bandwidth-max")
+	assert.False(t, takenByTheKernel(ruleAt(131_177)), "control: past the kernel's most, which nft -f refuses whole")
 }
 
 func TestRuleset_NoMachineReachesAMailPort(t *testing.T) {
