@@ -118,5 +118,11 @@ func egressSecret(sc *secret) egressapi.Secret {
 			SealedClientSecret: o.SealedClientSecret, Scope: o.Scope,
 		}
 	}
+	if l := sc.LLM; l != nil {
+		out.LLM = &egressapi.LLM{Provider: l.Provider, AllowedModels: slices.Clone(l.AllowedModels)}
+		if l.Limits != nil {
+			out.LLM.Limits = egressapi.LLMLimits{RequestsPerMinute: l.Limits.RequestsPerMinute, TokensPerDay: l.Limits.TokensPerDay}
+		}
+	}
 	return out
 }

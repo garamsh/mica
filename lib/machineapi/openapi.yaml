@@ -1386,11 +1386,13 @@ components:
           description: Whether the gateway may also put the value in a request's URL query. Off when absent, for the reason of body.
         provider:
           type: string
-          description: What is put in, one of fixed, githubApp and oauthRefresh; fixed when absent. An open enum, as every other (MA-41).
+          description: What is put in, one of fixed, githubApp, oauthRefresh and, since spec release 9, llm; fixed when absent. An open enum, as every other (MA-41).
         githubApp:
           $ref: '#/components/schemas/GitHubApp'
         oauthRefresh:
           $ref: '#/components/schemas/OAuthRefresh'
+        llm:
+          $ref: '#/components/schemas/LLM'
     GitHubApp:
       type: object
       description: Required by the githubApp provider and refused with another.
@@ -1441,6 +1443,41 @@ components:
           maxLength: 1024
           type: string
           description: Optional scope to ask for, of the characters RFC 6749 section 3.3 allows.
+    LLM:
+      type: object
+      description: Added in spec release 9. Required by the llm provider and refused with another (MA-57). An llm secret names one host, with no "*.", and neither body nor query; its value, the model API's key, is put in only at the gateway's LLM listener, port 8090 of the Machine's gateway address, for a request whose placeholder and source are the binding Machine's and whose model is allowed.
+      required:
+      - provider
+      - allowedModels
+      properties:
+        provider:
+          type: string
+          description: The model API, anthropic or openai, which says the header the key goes in, x-api-key or Authorization as a bearer token.
+        allowedModels:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The models a request may name, each named once; any other is refused 403.
+          items:
+            type: string
+            pattern: '^[!#-\[\]-~]{1,128}$'
+            maxLength: 128
+        limits:
+          $ref: '#/components/schemas/LLMLimits'
+    LLMLimits:
+      type: object
+      description: The limits on one Machine's use of one llm secret; a request past one is refused 429 with Retry-After. A limit absent or 0 is none.
+      properties:
+        requestsPerMinute:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+          description: The most requests a minute.
+        tokensPerDay:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+          description: The most tokens a day (UTC), the requests' and the answers' together, as the answers' usage counts them.
     Secret:
       type: object
       required:
@@ -1466,11 +1503,13 @@ components:
           type: boolean
         provider:
           type: string
-          description: One of fixed, githubApp and oauthRefresh, always stated; fixed for a secret put without one.
+          description: One of fixed, githubApp, oauthRefresh and llm, always stated; fixed for a secret put without one.
         githubApp:
           $ref: '#/components/schemas/GitHubApp'
         oauthRefresh:
           $ref: '#/components/schemas/OAuthRefresh'
+        llm:
+          $ref: '#/components/schemas/LLM'
     GatewayKeyList:
       type: object
       required:

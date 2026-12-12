@@ -108,6 +108,7 @@ func Run(t *testing.T, c Config) {
 		{"ForbiddenEgress", ForbiddenEgress},
 		{"EgressLimits", EgressLimits},
 		{"HostDirectory", HostDirectory},
+		{"LLMSecrets", LLMSecrets},
 		{"Credentials", Credentials},
 		{"UnknownField", UnknownField},
 		{"NoHost", NoHost},

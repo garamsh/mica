@@ -386,3 +386,65 @@ func TestTable_CheckCarriesAnOAuthRefreshSecretAndPrintsNoClientSecret(t *testin
 		assert.NotContains(t, fmt.Sprintf("%v %+v %#v", a.Bindings[0].OAuth, *a.Bindings[0].OAuth, a.Bindings[0].OAuth.ClientSecret), "cl1ent-s3cret")
 	}
 }
+
+func TestTable_CheckKeepsAnLLMBindingApartAndInterceptsNoneOfItsHosts(t *testing.T) {
+	claude := egressapi.SecretRef{Caller: "alice", Name: "claude"}
+	fixed := egressapi.SecretRef{Caller: "alice", Name: "fixed"}
+	llm := egressapi.Secret{SecretRef: claude, Hosts: []string{"api.anthropic.com"}, Sealed: sealedForm, KeyID: keyID, Provider: egressapi.ProviderLLM,
+		LLM: &egressapi.LLM{Provider: egressapi.LLMAnthropic, AllowedModels: []string{"m-a"}, Limits: egressapi.LLMLimits{RequestsPerMinute: 5}}}
+	table := func(secret egressapi.SecretRef) egressapi.Table {
+		return egressapi.Table{
+			Listen: netip.MustParseAddr("10.88.0.1"),
+			Workspaces: []egressapi.Workspace{{ID: "bound", Source: netip.MustParseAddr("10.88.0.2"), Hosts: []string{"api.anthropic.com"},
+				Bindings: []egressapi.Binding{{Placeholder: "LLM_TOKEN", Secret: secret}}}},
+			Secrets: []egressapi.Secret{llm, {SecretRef: fixed, Hosts: []string{"api.anthropic.com"}, Sealed: sealedForm, KeyID: keyID}},
+		}
+	}
+	r, err := table(claude).Check()
+	require.NoError(t, err)
+	a, _ := r.Lookup(netip.MustParseAddr("10.88.0.2"))
+	assert.Empty(t, a.Bindings, "an llm binding is put in by the LLM listener alone")
+	assert.Empty(t, a.Intercepted, "a CONNECT to an llm secret's host tunnels")
+	b, ok := a.LLMBinding("claude")
+	require.True(t, ok)
+	assert.Equal(t, "LLM_TOKEN", b.Placeholder)
+	assert.Equal(t, llm.LLM, b.LLM)
+	_, ok = a.LLMBinding("fixed")
+	assert.False(t, ok, "a fixed secret is no llm binding")
+
+	r, err = table(fixed).Check()
+	require.NoError(t, err)
+	a, _ = r.Lookup(netip.MustParseAddr("10.88.0.2"))
+	assert.Len(t, a.Bindings, 1, "control: a fixed secret for the same host is bound for substitution")
+	assert.True(t, a.Intercepts("api.anthropic.com", 443), "control: and its host is intercepted")
+}
+
+func TestTable_CheckRefusesAnLLMSecretTheGatewayCannotServe(t *testing.T) {
+	base := func() egressapi.Table {
+		t := validTable()
+		t.Secrets[0].Sealed, t.Secrets[0].KeyID = sealedForm, keyID
+		t.Secrets[0].Provider = egressapi.ProviderLLM
+		t.Secrets[0].LLM = &egressapi.LLM{Provider: egressapi.LLMOpenAI, AllowedModels: []string{"m-a", "m-b"}}
+		return t
+	}
+	_, err := base().Check()
+	require.NoError(t, err, "control: the llm secret checks")
+	for what, change := range map[string]func(*egressapi.Table){
+		"no llm":                    func(t *egressapi.Table) { t.Secrets[0].LLM = nil },
+		"an llm for a fixed secret": func(t *egressapi.Table) { t.Secrets[0].Provider = "" },
+		"two hosts":                 func(t *egressapi.Table) { t.Secrets[0].Hosts = append(t.Secrets[0].Hosts, "b.example.com") },
+		"a wildcard host":           func(t *egressapi.Table) { t.Secrets[0].Hosts = []string{"*.github.com"} },
+		"the query opt-in":          func(t *egressapi.Table) { t.Secrets[0].Query = true },
+		"another model API":         func(t *egressapi.Table) { t.Secrets[0].LLM.Provider = "gemini" },
+		"no model":                  func(t *egressapi.Table) { t.Secrets[0].LLM.AllowedModels = nil },
+		"a model twice":             func(t *egressapi.Table) { t.Secrets[0].LLM.AllowedModels = []string{"m-a", "m-a"} },
+		"a model with a quote":      func(t *egressapi.Table) { t.Secrets[0].LLM.AllowedModels = []string{`m"a`} },
+		"a negative limit":          func(t *egressapi.Table) { t.Secrets[0].LLM.Limits.TokensPerDay = -1 },
+		"a githubApp too":           func(t *egressapi.Table) { t.Secrets[0].GitHubApp = &egressapi.GitHubApp{AppID: 1, InstallationID: 1} },
+	} {
+		tb := base()
+		change(&tb)
+		_, err := tb.Check()
+		assert.Error(t, err, what)
+	}
+}

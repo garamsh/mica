@@ -22,9 +22,10 @@ var (
 	clientSecretValue = sealedOf("sealed-cs-MARKER-51c0a7")
 	appValue          = sealedOf("sealed-app-MARKER-RSA")
 	refreshValue      = sealedOf("sealed-rt-MARKER-2b7f")
+	llmValue          = sealedOf("sealed-llm-MARKER-9d1e")
 )
 
-// secretsSet is a set of three secrets of alice, one of each provider, every field set.
+// secretsSet is a set of four secrets of alice, one of each provider, every field set.
 func secretsSet(rev int64) hostapi.GatewaySecrets {
 	return hostapi.GatewaySecrets{Revision: rev, Secrets: []hostapi.GatewaySecret{
 		{Caller: "alice", Name: "github", Hosts: []string{"api.github.com"}, Sealed: hostapi.SecretValue(secretValue), KeyID: testKeyID,
@@ -34,6 +35,8 @@ func secretsSet(rev int64) hostapi.GatewaySecrets {
 		{Caller: "alice", Name: "oauth", Hosts: []string{"example.com"}, Sealed: hostapi.SecretValue(refreshValue), KeyID: testKeyID, Provider: "oauthRefresh",
 			OAuthRefresh: &hostapi.GatewayOAuthRefresh{TokenURL: "https://auth.example/token", ClientID: "cid", ClientAuth: "client_secret_post",
 				SealedClientSecret: hostapi.SecretValue(clientSecretValue), Scope: "repo read"}},
+		{Caller: "alice", Name: "claude", Hosts: []string{"api.anthropic.com"}, Sealed: hostapi.SecretValue(llmValue), KeyID: testKeyID, Provider: "llm",
+			LLM: &hostapi.GatewayLLM{Provider: "anthropic", AllowedModels: []string{"m-a", "m-b"}, RequestsPerMinute: 30, TokensPerDay: 1000}},
 	}}
 }
 
@@ -45,6 +48,7 @@ func bindingAll() map[string]any {
 		{"placeholder": "GITHUB_TOKEN_PLACEHOLDER", "caller": "alice", "secret": "github"},
 		{"placeholder": "APP_TOKEN_PLACEHOLDER", "caller": "alice", "secret": "app"},
 		{"placeholder": "OAUTH_TOKEN_PLACEHOLDER", "caller": "alice", "secret": "oauth"},
+		{"placeholder": "LLM_TOKEN_PLACEHOLDER", "caller": "alice", "secret": "claude"},
 	}
 	b["gateway"] = g
 	return b
@@ -101,6 +105,9 @@ func TestEgressSecrets_TheGatewayTakesEverySecretWithEveryField(t *testing.T) {
 		"oauth": {SecretRef: egressapi.SecretRef{Caller: "alice", Name: "oauth"}, Hosts: []string{"example.com"}, Sealed: refreshValue,
 			KeyID: testKeyID, Provider: "oauthRefresh", OAuth: &egressapi.OAuthRefresh{TokenURL: "https://auth.example/token", ClientID: "cid",
 				ClientAuth: "client_secret_post", SealedClientSecret: clientSecretValue, Scope: "repo read"}},
+		"claude": {SecretRef: egressapi.SecretRef{Caller: "alice", Name: "claude"}, Hosts: []string{"api.anthropic.com"}, Sealed: llmValue,
+			KeyID: testKeyID, Provider: "llm", LLM: &egressapi.LLM{Provider: "anthropic", AllowedModels: []string{"m-a", "m-b"},
+				Limits: egressapi.LLMLimits{RequestsPerMinute: 30, TokensPerDay: 1000}}},
 	}, tableSecrets(t, e))
 }
 
