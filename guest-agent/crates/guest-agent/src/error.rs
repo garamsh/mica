@@ -31,6 +31,10 @@ pub enum Error {
         earliest_offset: u64,
     },
 
+    /// A bound the agent keeps on a resource is reached, and nothing changed.
+    #[error("resource exhausted: {0}")]
+    Exhausted(String),
+
     /// The path or the exec ID names nothing.
     #[error("not found: {0}")]
     NotFound(String),

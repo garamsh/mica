@@ -64,13 +64,18 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 		return resp.StatusCode, nil, fmt.Errorf("%w: %s %s answered more than %d bytes", ErrResponseTooLarge, method, path, maxResponse)
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		var eb ErrorBody
-		if json.Unmarshal(data, &eb) != nil || eb.Error == "" {
-			eb.Error = strings.TrimSpace(string(data))
-		}
-		return resp.StatusCode, nil, &Error{Status: resp.StatusCode, Message: eb.Error, Code: eb.Code}
+		return resp.StatusCode, nil, errorOf(resp.StatusCode, data)
 	}
 	return resp.StatusCode, data, nil
+}
+
+// errorOf is the *Error a refusal's body holds.
+func errorOf(status int, data []byte) *Error {
+	var eb ErrorBody
+	if json.Unmarshal(data, &eb) != nil || eb.Error == "" {
+		eb.Error = strings.TrimSpace(string(data))
+	}
+	return &Error{Status: status, Message: eb.Error, Code: eb.Code, Earliest: eb.Earliest}
 }
 
 // call sends in as JSON when it is not nil, decodes the answer into out when it is not nil, and

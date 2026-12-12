@@ -162,6 +162,19 @@ func TestOrch_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		},
 		// The fake host's "stall" writes its arguments and runs until its timeout.
 		Stall: func(output string) []string { return []string{"stall", output} },
+		Echo:  []string{"cat"},
+		// The fake host holds a session's output from the offset it is told.
+		ForgetOutput: func(t *testing.T, machine, id string) uint64 {
+			m, err := o.garam.Machine(t.Context(), machine)
+			require.NoError(t, err)
+			for vm := range hosts.MicroVMs("h-a") {
+				if strings.HasPrefix(vm, "m-"+m.ID+"-") {
+					return hosts.ForgetOutput("h-a", vm, id)
+				}
+			}
+			require.FailNow(t, "no microVM", "the host runs no microVM of the Machine %s", machine)
+			return 0
+		},
 	}
 	machineapitest.Run(t, cfg)
 

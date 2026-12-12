@@ -49,6 +49,7 @@ const (
 	RuntimeService_Exec_FullMethodName                 = "/mvmd.runtime.v1alpha2.RuntimeService/Exec"
 	RuntimeService_ReadExecOutput_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/ReadExecOutput"
 	RuntimeService_SignalExec_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/SignalExec"
+	RuntimeService_WriteExecInput_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/WriteExecInput"
 	RuntimeService_ReadFile_FullMethodName             = "/mvmd.runtime.v1alpha2.RuntimeService/ReadFile"
 	RuntimeService_WriteFile_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/WriteFile"
 	RuntimeService_PatchFile_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/PatchFile"
@@ -105,6 +106,7 @@ type RuntimeServiceClient interface {
 	Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResponse, error)
 	ReadExecOutput(ctx context.Context, in *ReadExecOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadExecOutputResponse], error)
 	SignalExec(ctx context.Context, in *SignalExecRequest, opts ...grpc.CallOption) (*SignalExecResponse, error)
+	WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error)
 	ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadFileResponse], error)
 	WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileRequest, WriteFileResponse], error)
 	PatchFile(ctx context.Context, in *PatchFileRequest, opts ...grpc.CallOption) (*PatchFileResponse, error)
@@ -434,6 +436,16 @@ func (c *runtimeServiceClient) SignalExec(ctx context.Context, in *SignalExecReq
 	return out, nil
 }
 
+func (c *runtimeServiceClient) WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WriteExecInputResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_WriteExecInput_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeServiceClient) ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadFileResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &RuntimeService_ServiceDesc.Streams[4], RuntimeService_ReadFile_FullMethodName, cOpts...)
@@ -659,6 +671,7 @@ type RuntimeServiceServer interface {
 	Exec(context.Context, *ExecRequest) (*ExecResponse, error)
 	ReadExecOutput(*ReadExecOutputRequest, grpc.ServerStreamingServer[ReadExecOutputResponse]) error
 	SignalExec(context.Context, *SignalExecRequest) (*SignalExecResponse, error)
+	WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error)
 	ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[ReadFileResponse]) error
 	WriteFile(grpc.ClientStreamingServer[WriteFileRequest, WriteFileResponse]) error
 	PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error)
@@ -768,6 +781,9 @@ func (UnimplementedRuntimeServiceServer) ReadExecOutput(*ReadExecOutputRequest, 
 }
 func (UnimplementedRuntimeServiceServer) SignalExec(context.Context, *SignalExecRequest) (*SignalExecResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SignalExec not implemented")
+}
+func (UnimplementedRuntimeServiceServer) WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteExecInput not implemented")
 }
 func (UnimplementedRuntimeServiceServer) ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[ReadFileResponse]) error {
 	return status.Error(codes.Unimplemented, "method ReadFile not implemented")
@@ -1289,6 +1305,24 @@ func _RuntimeService_SignalExec_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_WriteExecInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WriteExecInputRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).WriteExecInput(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_WriteExecInput_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).WriteExecInput(ctx, req.(*WriteExecInputRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_ReadFile_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ReadFileRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1603,6 +1637,10 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SignalExec",
 			Handler:    _RuntimeService_SignalExec_Handler,
+		},
+		{
+			MethodName: "WriteExecInput",
+			Handler:    _RuntimeService_WriteExecInput_Handler,
 		},
 		{
 			MethodName: "PatchFile",

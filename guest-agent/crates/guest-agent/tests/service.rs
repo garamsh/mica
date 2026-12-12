@@ -11,8 +11,8 @@ use guest_agent::v1alpha1::{
     EntryKind, ExecOutputGone, ExecRecord, ExecRequest, ExecStatus, FileEntry, HealthRequest, Ids,
     InfoRequest, ListFilesRequest, OutputChunk, OutputStream, PatchFileRequest, PatchOutcome,
     ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, SearchFilesRequest,
-    SignalRequest, WriteFileEnd, WriteFileRequest, WriteFileStart, WrongFileKind,
-    read_exec_output_response, write_file_request,
+    SignalRequest, WriteExecInputRequest, WriteFileEnd, WriteFileRequest, WriteFileStart,
+    WrongFileKind, read_exec_output_response, write_file_request,
 };
 use hyper_util::rt::TokioIo;
 use sha2::{Digest, Sha256};
@@ -604,6 +604,154 @@ async fn signal_ends_a_running_command_and_the_record_names_it() -> Result {
         .err()
         .ok_or("a signal to an ended command was accepted")?;
     assert_eq!(again.code(), Code::FailedPrecondition);
+    Ok(())
+}
+
+async fn start_with_input(
+    h: &mut Harness,
+    id: &str,
+    argv: &[&str],
+    timeout_seconds: u32,
+) -> Result {
+    h.client
+        .exec(ExecRequest {
+            exec_id: id.into(),
+            argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+            stdin: true,
+            timeout_seconds,
+            ..ExecRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+async fn write_input(
+    h: &mut Harness,
+    id: &str,
+    offset: u64,
+    data: &[u8],
+    close: bool,
+) -> std::result::Result<guest_agent::v1alpha1::WriteExecInputResponse, tonic::Status> {
+    Ok(h.client
+        .write_exec_input(WriteExecInputRequest {
+            exec_id: id.into(),
+            offset,
+            data: data.to_vec(),
+            close,
+        })
+        .await?
+        .into_inner())
+}
+
+#[tokio::test]
+async fn input_written_after_the_start_reaches_the_command_and_a_repeat_writes_nothing_twice()
+-> Result {
+    let mut h = Harness::start().await?;
+    start_with_input(&mut h, "e1", &["/bin/cat"], 0).await?;
+
+    let first = write_input(&mut h, "e1", 0, b"abc", false).await?;
+    assert_eq!(first.accepted_offset, 3);
+    // The same write again, and one that overlaps it, add only what is new.
+    assert_eq!(
+        write_input(&mut h, "e1", 0, b"abc", false)
+            .await?
+            .accepted_offset,
+        3
+    );
+    assert_eq!(
+        write_input(&mut h, "e1", 1, b"bcdef", false)
+            .await?
+            .accepted_offset,
+        6
+    );
+    let gap = write_input(&mut h, "e1", 9, b"x", false)
+        .await
+        .err()
+        .ok_or("a write past the end of the input was accepted")?;
+    assert_eq!(gap.code(), Code::InvalidArgument);
+
+    let closed = write_input(&mut h, "e1", 6, b"\n", true).await?;
+    assert!(closed.closed);
+    // A repeat of the close succeeds; a byte after it does not.
+    assert!(write_input(&mut h, "e1", 7, b"", true).await?.closed);
+    let late = write_input(&mut h, "e1", 7, b"x", false)
+        .await
+        .err()
+        .ok_or("a write after the close was accepted")?;
+    assert_eq!(late.code(), Code::FailedPrecondition);
+
+    let (chunks, record) = h.output("e1", 0).await?;
+    assert_eq!(stream_bytes(&chunks, OutputStream::Stdout), b"abcdef\n");
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert_eq!(record.exit_code, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_so_many_commands_run_at_once() -> Result {
+    let mut h = Harness::start().await?;
+    for n in 0..16 {
+        start_with_input(&mut h, &format!("s{n}"), &["/bin/sleep", "30"], 0).await?;
+    }
+    let refused = start_with_input(&mut h, "s16", &["/bin/sleep", "30"], 0)
+        .await
+        .err()
+        .ok_or("a seventeenth command started")?;
+    assert!(
+        refused.to_string().contains("resource exhausted"),
+        "{refused}"
+    );
+    // A command without an input is held to it too, and a repeat of a start is not new.
+    let plain = h
+        .exec("plain", &["/bin/sleep", "30"])
+        .await
+        .err()
+        .ok_or("a seventeenth command without an input started")?;
+    assert!(plain.to_string().contains("resource exhausted"), "{plain}");
+    start_with_input(&mut h, "s0", &["/bin/sleep", "30"], 0).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn input_to_a_command_started_without_one_or_already_ended_is_refused() -> Result {
+    let mut h = Harness::start().await?;
+    h.exec("plain", &["/bin/sleep", "30"]).await?;
+    let none = write_input(&mut h, "plain", 0, b"x", false)
+        .await
+        .err()
+        .ok_or("input to a command with none was accepted")?;
+    assert_eq!(none.code(), Code::FailedPrecondition);
+
+    start_with_input(&mut h, "short", &["/bin/true"], 0).await?;
+    h.output("short", 0).await?;
+    let ended = write_input(&mut h, "short", 0, b"x", false)
+        .await
+        .err()
+        .ok_or("input to an ended command was accepted")?;
+    assert_eq!(ended.code(), Code::FailedPrecondition);
+
+    let absent = write_input(&mut h, "nope", 0, b"x", false)
+        .await
+        .err()
+        .ok_or("input to an unknown exec was accepted")?;
+    assert_eq!(absent.code(), Code::NotFound);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_past_its_time_limit_is_killed_and_the_record_says_so() -> Result {
+    let mut h = Harness::start().await?;
+    start_with_input(&mut h, "slow", &["/bin/sleep", "30"], 1).await?;
+
+    let (_, record) = h.output("slow", 0).await?;
+
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert_eq!(record.term_signal, 9);
+    assert!(record.timed_out);
+    // A command that ends by itself is not marked.
+    h.exec("quick", &["/bin/true"]).await?;
+    let (_, quick) = h.output("quick", 0).await?;
+    assert!(!quick.timed_out);
     Ok(())
 }
 

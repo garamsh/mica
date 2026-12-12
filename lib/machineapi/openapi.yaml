@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: naru Machine API
   version: machines/v1alpha1
-  x-spec-release: 9
+  x-spec-release: 10
   description: The Machine API of naru. The requirements are docs/architecture/naru/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
@@ -178,6 +178,144 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExecResult'
+        default:
+          $ref: '#/components/responses/Refusal'
+  /machines/{name}/execs/{id}:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    put:
+      operationId: startExecSession
+      summary: Start an exec session in the running Machine
+      description: Names a command the caller reads the output of while it runs, and may feed. It is
+        idempotent by id (MA-57); the same request again answers the session as it is, and another under
+        the id is 409 conflict. A command is ended with SIGKILL at its timeoutSeconds, 0 being 600 (MA-58).
+        A Machine that runs 16 commands refuses another 429 exec-limit (MA-62).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecSessionRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecSession'
+        default:
+          $ref: '#/components/responses/Refusal'
+  /machines/{name}/execs/{id}/output:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: after
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    get:
+      operationId: execOutput
+      summary: Read a session's output from an offset, while it runs and to its end
+      description: Newline-terminated JSON, each line an ExecOutputLine, flushed as it is written. An
+        empty line is a heartbeat. The last line has status, with endOffset; a stream that ends without
+        one was cut, and is read again from the offset after its last data (MA-59). An offset before the
+        earliest the guest holds is 410 output-gone with earliest (MA-60).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/x-ndjson:
+              schema:
+                $ref: '#/components/schemas/ExecOutputLine'
+        default:
+          $ref: '#/components/responses/Refusal'
+  /machines/{name}/execs/{id}/input:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    post:
+      operationId: writeExecInput
+      summary: Write to a session's input
+      description: Idempotent by offset (MA-61). The answer says how much of the input the guest holds;
+        a write it took only part of is written again from there. At most 262144 bytes a call and 1048576
+        in all (413 above). A command that has ended, or an input that is closed or was never opened, is
+        409 exec-ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecInputRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecInputResult'
+        default:
+          $ref: '#/components/responses/Refusal'
+  /machines/{name}/execs/{id}/signal:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    post:
+      operationId: signalExec
+      summary: Send a signal to a session's command
+      description: SIGKILL, 9, cancels a session (MA-61). A command that has ended is 409 exec-ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecSignalRequest'
+      responses:
+        '204':
+          description: Done
         default:
           $ref: '#/components/responses/Refusal'
   /machines/{name}/files:
@@ -574,6 +712,9 @@ components:
       - token-refused
       - not-due
       - rate-limited
+      - exec-limit
+      - output-gone
+      - exec-ended
       - internal
       - unimplemented
       - unavailable
@@ -988,6 +1129,106 @@ components:
           type: integer
           minimum: 0
           maximum: 600
+    ExecState:
+      type: string
+      description: A reader keeps a value it does not name.
+      x-extensible-enum:
+      - running
+      - exited
+      - notStarted
+      - cutShort
+    ExecSessionRequest:
+      type: object
+      required:
+      - command
+      properties:
+        command:
+          minItems: 1
+          description: The first element is not empty.
+          type: array
+          items:
+            type: string
+        timeoutSeconds:
+          type: integer
+          minimum: 0
+          maximum: 3600
+        stdin:
+          type: boolean
+    ExecSession:
+      type: object
+      required:
+      - id
+      - state
+      properties:
+        id:
+          type: string
+        state:
+          $ref: '#/components/schemas/ExecState'
+        exitCode:
+          type: integer
+          format: int32
+        signal:
+          type: integer
+          format: int32
+        timedOut:
+          type: boolean
+        reason:
+          type: string
+        endOffset:
+          type: integer
+          format: int64
+          minimum: 0
+    ExecOutputLine:
+      type: object
+      properties:
+        offset:
+          type: integer
+          format: int64
+          minimum: 0
+        stream:
+          type: string
+          description: stdout or stderr.
+        data:
+          type: string
+          format: byte
+        status:
+          $ref: '#/components/schemas/ExecSession'
+    ExecInputRequest:
+      type: object
+      required:
+      - offset
+      properties:
+        offset:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1048576
+        data:
+          type: string
+          format: byte
+        close:
+          type: boolean
+    ExecInputResult:
+      type: object
+      required:
+      - accepted
+      - closed
+      properties:
+        accepted:
+          type: integer
+          format: int64
+          minimum: 0
+        closed:
+          type: boolean
+    ExecSignalRequest:
+      type: object
+      required:
+      - signal
+      properties:
+        signal:
+          type: integer
+          format: int32
+          description: A signal number as on Linux, 1 to 64.
     ExecResult:
       type: object
       required:
@@ -1312,3 +1553,8 @@ components:
           type: string
         code:
           $ref: '#/components/schemas/Code'
+        earliest:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The earliest offset of an exec session's output the guest holds, on output-gone.

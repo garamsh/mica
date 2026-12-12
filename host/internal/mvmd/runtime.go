@@ -21,6 +21,8 @@ var (
 	ErrInvalid = errors.New("invalid")
 	// ErrPrecondition is a Machine in a state that does not allow the call.
 	ErrPrecondition = errors.New("precondition failed")
+	// ErrExhausted is a call refused for a bound mvmd or its guest keeps.
+	ErrExhausted = errors.New("exhausted")
 	// ErrUnavailable is mvmd not answering: it is down, restarting or not yet listening.
 	ErrUnavailable = errors.New("mvmd is not answering")
 )
@@ -278,7 +280,40 @@ type ExecRecord struct {
 	Reason     string
 	ExitCode   int32
 	TermSignal int32
+	// TimedOut is a command the guest ended with SIGKILL at the time limit it was started with.
+	TimedOut bool
 }
+
+// ExecStart is a command started as a session: one that keeps its input open and that the guest
+// ends at its own time limit.
+type ExecStart struct {
+	Command    []string
+	Env        map[string]string
+	User       string
+	WorkingDir string
+	// Stdin opens the command's input, which WriteExecInput feeds.
+	Stdin bool
+	// TimeoutSeconds is the limit the guest ends the command at with SIGKILL; 0 is none.
+	TimeoutSeconds uint32
+}
+
+// ExecInput is how much of an exec's input the guest has taken, and whether it is closed.
+type ExecInput struct {
+	Accepted uint64
+	Closed   bool
+}
+
+// OutputGoneError is a read of exec output from an offset before the earliest the guest holds. It
+// is an ErrPrecondition.
+type OutputGoneError struct {
+	Earliest uint64
+	Reason   string
+}
+
+func (e *OutputGoneError) Error() string { return e.Reason }
+
+// Unwrap makes the error an ErrPrecondition for a caller that does not tell it apart.
+func (e *OutputGoneError) Unwrap() error { return ErrPrecondition }
 
 // Chunk is a piece of an exec's output: Stderr's or stdout's, at Offset in the whole output.
 type Chunk struct {
@@ -355,6 +390,16 @@ type Runtime interface {
 	// Exec starts command in the Running Machine under execID, once: the same ID again is the same
 	// record. A Machine that is not Running is ErrPrecondition.
 	Exec(ctx context.Context, machineID, execID string, command []string, env map[string]string, user, workingDir string) (ExecRecord, error)
+	// StartExec starts a session under execID, once: the same ID and start again is the same
+	// record, and the same ID with another start is ErrConflict. A guest already running the most
+	// sessions it allows is ErrExhausted.
+	StartExec(ctx context.Context, machineID, execID string, start ExecStart) (ExecRecord, error)
+	// WriteExecInput gives the session's input data at offset of the input as one sequence, and
+	// closes the input after it when closeInput is set. Bytes the guest already took are skipped, so
+	// a repeat writes nothing twice; an offset past what it took is ErrInvalid, and a command that
+	// has ended, has no input or has it closed is ErrPrecondition. The guest may take only part of
+	// data in the time it waits: ExecInput.Accepted says how much of the sequence it holds.
+	WriteExecInput(ctx context.Context, machineID, execID string, offset uint64, data []byte, closeInput bool) (ExecInput, error)
 	// ReadExecOutput passes each chunk of the exec's output after the offset to sink, in order,
 	// and returns the record once the command ended. A read the channel to the guest cut is read
 	// again from the last chunk passed; sink's error ends the read and is returned as it is.

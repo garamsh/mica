@@ -375,6 +375,8 @@ impl Boot {
                     env: run.env.clone(),
                     working_dir: run.working_dir.clone(),
                     user: String::new(),
+                    stdin: false,
+                    timeout_seconds: 0,
                 },
                 identity.as_ref(),
             )

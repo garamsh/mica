@@ -100,6 +100,12 @@ type Service interface {
 	// SignalExec delivers the signal to the exec's command. The guest answers
 	// for a command that has ended: ErrPreconditionFailed.
 	SignalExec(ctx context.Context, id MachineID, exec ExecID, signal int32) error
+	// WriteExecInput writes data at the offset of the input of a command started
+	// with ExecSpec.Stdin, closing the input when closeInput is set, and returns
+	// how much of the input the guest has taken. A repeat of what was taken
+	// writes nothing. An exec that has ended, has no input or has it closed is
+	// ErrPreconditionFailed, and an offset past what was taken ErrInvalid.
+	WriteExecInput(ctx context.Context, id MachineID, exec ExecID, offset uint64, data []byte, closeInput bool) (ExecInput, error)
 	ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error
 	// WriteFile commits the whole content or leaves the old. A non-nil owner
 	// is given the file, and one that names math.MaxUint32 is ErrInvalid.

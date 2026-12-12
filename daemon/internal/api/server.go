@@ -148,6 +148,8 @@ func status(err error) error {
 			kind = v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED
 		case errors.Is(outcome, machine.ErrUnsupported):
 			kind = v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED
+		case errors.Is(outcome, machine.ErrExhausted):
+			kind = v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED
 		}
 	}
 	return v1alpha2.NewError(kind, reason)
