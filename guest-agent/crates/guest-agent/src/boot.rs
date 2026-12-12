@@ -337,8 +337,14 @@ impl Boot {
         }
 
         let disks = system.disks.clone();
+        let mounts = system.mounts.clone();
+        let host_directory = description.host_directory.clone();
         blocking(BootStep::MountDisks, move || {
-            disks.mount_recorded().map_err(io::Error::other)
+            disks.mount_recorded().map_err(io::Error::other)?;
+            match host_directory {
+                Some(share) => mounts.mount_host_directory(&share.tag, &share.mount_path),
+                None => Ok(()),
+            }
         })
         .await?;
 

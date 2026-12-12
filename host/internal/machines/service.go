@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/machineapi"
@@ -25,6 +26,19 @@ func (s *Server) create(caller, name string, spec machineapi.Spec) (machineapi.M
 	}
 	if err := spec.CheckForbidden(s.o.Forbidden); err != nil {
 		return machineapi.Machine{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeEgressForbidden, "%v", err)
+	}
+	if spec.HostDirectory != nil {
+		// The reconciler makes the microVM later, so the refusal of a host that gives no directory is
+		// made here, where the caller reads it (ADR 0110 item 7).
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		h, err := s.o.Host.Host(ctx)
+		if err != nil {
+			return machineapi.Machine{}, false, refuse(http.StatusServiceUnavailable, machineapi.CodeUnavailable, "the host's mvmd could not be asked whether it allows a host directory")
+		}
+		if !h.Mvmd.HostDirectory {
+			return machineapi.Machine{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "spec.hostDirectory: this host's mvmd allows no host directory")
+		}
 	}
 	if spec.State == "" {
 		spec.State = machineapi.StateRunning

@@ -341,6 +341,9 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		},
 		Network: networkConfig(boot.Network),
 	}
+	if d := boot.HostDirectory; d != nil {
+		req.HostDirectory = &guestv1alpha1.HostDirectory{Tag: machine.HostDirectoryTag, MountPath: d.MountPath}
+	}
 	var entrypoint *machine.IDs
 	err := g.run(ctx, id, opBoot, func(c guestv1alpha1.GuestServiceClient) error {
 		info, err := c.Info(ctx, &guestv1alpha1.InfoRequest{}, grpc.WaitForReady(true))

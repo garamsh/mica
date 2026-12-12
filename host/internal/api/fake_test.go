@@ -290,7 +290,7 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, c mvmd.Create) (mvmd.Mach
 		BootSet: c.BootSet, Cmdline: c.Cmdline, RoutedPrefixes: c.RoutedPrefixes, RestartOnBoot: c.RestartOnBoot, Fenced: c.Fenced,
 		ID: c.ID, State: mvmd.StateCreated, ImageDigest: c.ImageDigest, CPU: c.CPU, MemoryBytes: c.MemoryBytes,
 		RootDiskBytes: c.RootDiskBytes, Disks: c.Disks, Policy: c.Policy, Addresses: []string{"10.1.0.5"},
-		WorkingDir: c.WorkingDir, Annotations: c.Annotations,
+		WorkingDir: c.WorkingDir, Annotations: c.Annotations, HostDirectory: c.HostDirectory,
 	}
 	// Like mvmd, the environment by name and the files without their content.
 	for name := range c.Env {

@@ -520,6 +520,22 @@ func TestBoot_SendsTheWholeDescriptionToTheMachineNamed(t *testing.T) {
 	assert.Nil(t, b.boot.GetNetwork().GetIpv6(), "a family not served gets nothing")
 }
 
+// A host directory is sent as the device tag and the mount path; a Machine with
+// none sends none (ADR 0110).
+func TestBoot_SendsTheHostDirectoryOnlyWhenTheMachineHasOne(t *testing.T) {
+	h := newHarness(t)
+	with, without := h.agentOf(t, "with"), h.agentOf(t, "without")
+	boot := machine.GuestBoot{HostDirectory: &machine.HostDirectory{Path: "/srv/a", MountPath: "/work", UID: 1001, GID: 1001}}
+
+	require.NoError(t, booted(h.guest.Boot(context.Background(), "with", boot)))
+	assert.Equal(t, "host", with.boot.GetHostDirectory().GetTag())
+	assert.Equal(t, "/work", with.boot.GetHostDirectory().GetMountPath())
+	assert.NotContains(t, with.boot.GetHostDirectory().String(), "/srv/a", "the host path stays on the host")
+
+	require.NoError(t, booted(h.guest.Boot(context.Background(), "without", machine.GuestBoot{})))
+	assert.Nil(t, without.boot.GetHostDirectory())
+}
+
 // Boot sends the description only to an agent that serves the version the
 // daemon speaks, and says which versions the refused agent served.
 func TestBoot_RefusesAnAgentThatDoesNotServeTheDaemonsVersion(t *testing.T) {

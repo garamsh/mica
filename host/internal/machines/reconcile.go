@@ -259,6 +259,9 @@ func (s *Server) request(m *machine) (hostapi.CreateRequest, string) {
 		Env: spec.Env, Command: spec.Command, Args: spec.Args, User: spec.User, WorkingDir: spec.WorkingDir, RestartOnBoot: &restart,
 		NoStart: spec.State == machineapi.StateStopped, Gateway: gateway(m), EgressLimits: egressLimits(spec.EgressLimits),
 	}
+	if d := spec.HostDirectory; d != nil {
+		req.HostDirectory = &hostapi.HostDirectory{Path: d.Path, MountPath: d.MountPath}
+	}
 	for _, rule := range spec.NetworkPolicy.Egress {
 		out := hostapi.Rule{Prefix: rule.Prefix, Protocol: rule.Protocol}
 		for _, pr := range rule.Ports {

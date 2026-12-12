@@ -240,6 +240,11 @@ type service struct {
 	boot BootIdentity
 	// restarts counts the restarts Watch has begun and that have not ended.
 	restarts sync.WaitGroup
+	// hostDirs resolves a Machine's host directory, nil where the node allows
+	// none (ADR 0110). hostDirMu is held by a Create that names a directory from
+	// the check against the other Machines' to the setting of its record.
+	hostDirs  HostDirectories
+	hostDirMu sync.Mutex
 }
 
 // DefaultBootTimeout is how long Start waits for the guest's boot when the

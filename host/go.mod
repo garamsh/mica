@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/garamsh/mvmd/lib/atomicfile v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/runtimeapi v0.1.0-dev.3
+	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.85.0
@@ -84,3 +84,5 @@ replace github.com/garamsh/mvmd/lib/connlimit => ../lib/connlimit
 replace github.com/garamsh/mvmd/lib/egressapi => ../lib/egressapi
 
 replace github.com/garamsh/mvmd/lib/sealed => ../lib/sealed
+
+replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi

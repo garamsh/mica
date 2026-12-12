@@ -137,6 +137,11 @@ func (g *GRPC) Info(ctx context.Context) (Info, error) {
 		i.Driver = d[0].GetDriver().GetName() + " " + d[0].GetDriver().GetVersion()
 	}
 	i.MachinePrefixes = r.GetMachinePrefixes()
+	for _, d := range r.GetDrivers() {
+		if slices.Contains(d.GetCapabilities(), v1alpha2.Capability_CAPABILITY_HOST_DIRECTORY) {
+			i.HostDirectory = true
+		}
+	}
 	for _, k := range r.GetKernels() {
 		i.Kernels = append(i.Kernels, Kernel{Name: k.GetName(), Digest: k.GetDigest(), Default: k.GetIsDefault()})
 	}
@@ -276,6 +281,9 @@ func createMachineRequest(cr Create) *v1alpha2.CreateMachineRequest {
 	}
 	for _, f := range cr.Files {
 		req.Files = append(req.Files, &v1alpha2.File{Path: f.Path, Content: f.Content, Mode: f.Mode})
+	}
+	if d := cr.HostDirectory; d != nil {
+		req.HostDirectory = &v1alpha2.HostDirectory{Path: d.Path, MountPath: d.MountPath}
 	}
 	if cr.BootSet != "" {
 		req.OsBoot = &v1alpha2.OsBoot{BootSet: cr.BootSet, KernelCmdline: cr.Cmdline}
@@ -470,6 +478,9 @@ func machineFromProto(m *v1alpha2.Machine) Machine {
 	}
 	if m.GetFenceLapsedAt() != nil {
 		out.FenceLapsedAt = m.GetFenceLapsedAt().AsTime()
+	}
+	if d := m.GetHostDirectory(); d != nil {
+		out.HostDirectory = &HostDirectory{Path: d.GetPath(), MountPath: d.GetMountPath()}
 	}
 	if out.State == "" {
 		out.State = strings.ToLower(strings.TrimPrefix(m.GetState().String(), "MACHINE_STATE_"))

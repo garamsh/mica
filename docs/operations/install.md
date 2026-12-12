@@ -183,6 +183,7 @@ What each section decides:
 | `conversion` | The converter's kernel and initrd, its size and its time limit. There is no default: a converter too small for an image fails the pull. |
 | `supervision` | `binary` is the supervisor. `cgroup` must exist when it is set, and puts each supervisor outside mvmd's cgroup, which the unit below relies on. `vmm_cgroup` is made by mvmd. |
 | `network` | The prefixes the node serves (IPv4, IPv6 or both), the gateway, and the resolvers. A real Driver requires it. |
+| `host_directory` | Optional, and only with the `cloud-hypervisor` driver: `root`, an absolute clean path other than `/`, below which a Machine may be given one directory of the host, and `virtiofsd`, the absolute path of the host's `virtiofsd` (the distribution's package; `/usr/lib/virtiofsd` or `/usr/libexec/virtiofsd`). Without it a create that names a host directory is refused. The guest kernel needs `CONFIG_FUSE_FS` and `CONFIG_VIRTIO_FS`, which the packaged one has ([ADR 0110](../architecture/adr/0110-a-machine-on-a-single-host-has-one-host-directory-attached-through-a-virtiofsd-of-its-own-that-sees-only-that-directory.md)). |
 | `registry` | Optional: a credentials file, credential helpers and a CA bundle. They are read at each pull, so a change reaches the next pull without a restart (`docs/architecture/runtime.md` §Registry access). |
 | `boot_timeout`, `call_timeout`, `pull_timeout` | Optional Go durations. |
 

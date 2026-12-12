@@ -91,6 +91,30 @@ type storedSpec struct {
 	// Annotations is absent from a record written before they existed (ADR
 	// 0073), and from one whose Machine has none.
 	Annotations map[string]string `json:"Annotations,omitempty"`
+	// HostDirectory is absent from a record written before it existed (ADR
+	// 0108), and from one whose Machine has none.
+	HostDirectory *storedHostDirectory `json:"HostDirectory,omitempty"`
+}
+
+// storedHostDirectory is a Machine's host directory as it is written.
+type storedHostDirectory struct {
+	Path      string
+	MountPath string
+	UID, GID  uint32
+}
+
+func storeHostDirectory(d *machine.HostDirectory) *storedHostDirectory {
+	if d == nil {
+		return nil
+	}
+	return &storedHostDirectory{Path: d.Path, MountPath: d.MountPath, UID: d.UID, GID: d.GID}
+}
+
+func loadHostDirectory(d *storedHostDirectory) *machine.HostDirectory {
+	if d == nil {
+		return nil
+	}
+	return &machine.HostDirectory{Path: d.Path, MountPath: d.MountPath, UID: d.UID, GID: d.GID}
 }
 
 // storedOS is the OS form of a Machine as it is written.
@@ -367,6 +391,7 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 		RestartOnBoot:      s.RestartOnBoot,
 		Fenced:             s.Fenced,
 		Annotations:        s.Annotations,
+		HostDirectory:      storeHostDirectory(s.HostDirectory),
 	}, nil
 }
 
@@ -460,6 +485,7 @@ func (s storedSpec) load() (machine.Spec, error) {
 		RestartOnBoot:      s.RestartOnBoot,
 		Fenced:             s.Fenced,
 		Annotations:        s.Annotations,
+		HostDirectory:      loadHostDirectory(s.HostDirectory),
 	}, nil
 }
 
