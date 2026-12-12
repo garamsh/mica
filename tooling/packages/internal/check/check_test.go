@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/tooling/packages/internal/check"
+	"github.com/garamsh/mvmd/tooling/packages/internal/standin"
 )
 
 const tag = "v0.1.0-rc.1"
@@ -41,33 +42,16 @@ func buildTag(t *testing.T, version string) (string, []byte, error) {
 // version on them.
 func buildIn(t *testing.T, version, in string, change func()) (string, []byte, error) {
 	t.Helper()
-	for _, b := range []string{"mvmd", "mvmd-supervisor", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy", "mvm-egress", "mvmctl"} {
-		write(t, filepath.Join(in, "bin", b), "#!/bin/sh\necho "+b+"\n", 0o755)
-	}
-	for _, g := range []string{"vmlinux", "kernel.config", "guest-initrd.cpio", "converter-initrd.cpio"} {
-		write(t, filepath.Join(in, "guest", g), "stand-in "+g+"\n", 0o644)
-	}
-	for _, f := range []string{"firecracker/firecracker", "cloud_hypervisor/cloud-hypervisor"} {
-		write(t, filepath.Join(in, "vmm", f), "#!/bin/sh\necho "+filepath.Base(f)+"\n", 0o755)
-	}
-	for _, f := range []string{"firecracker/LICENSE", "firecracker/NOTICE", "firecracker/THIRD-PARTY",
-		"cloud_hypervisor/Apache-2.0.txt", "cloud_hypervisor/BSD-3-Clause.txt"} {
-		write(t, filepath.Join(in, "vmm", f), "stand-in "+f+"\n", 0o644)
-	}
-	write(t, filepath.Join(in, "vmm/firecracker/version"), "v1.17.0\n", 0o644)
-	write(t, filepath.Join(in, "vmm/cloud_hypervisor/version"), "v54.0\n", 0o644)
+	require.NoError(t, standin.Inputs(in))
 	change()
 	out := t.TempDir()
-	cmd := exec.Command("../../../../packaging/build.sh", version, in, out)
-	cmd.Env = append(os.Environ(), "RELEASES_URL=https://releases.example/mvmd")
-	b, err := cmd.CombinedOutput()
+	b, err := standin.Build(version, in, out)
 	return out, b, err
 }
 
 func write(t *testing.T, name, content string, mode os.FileMode) {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o755))
-	require.NoError(t, os.WriteFile(name, []byte(content), mode))
+	require.NoError(t, standin.Write(name, content, mode))
 }
 
 func TestDir_AcceptsEveryPackageTheBuildWrites(t *testing.T) {

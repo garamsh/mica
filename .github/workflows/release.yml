@@ -19,10 +19,20 @@ name: release
 #
 # A tag with "-" in its name (v0.1.0-dev.1 or v0.1.0-rc.1) is a pre-release, which the index says.
 #
-# A tag publishes once. A run for a tag whose SHA256SUMS is published compares the new build's with
-# it: if they agree it uploads, signs and attests nothing, and if they differ it fails. The publish
-# job signs SHA256SUMS with cosign, keyless through this workflow's OIDC identity, and attests the
-# provenance of every asset in it, then puts the files, SHA256SUMS last. The index job then adds the
+# The sign job signs the package files with the project's OpenPGP key (make sign-release, ADR 0106):
+# a header signature in each .rpm, a detached <file>.sig beside each Arch package, the public key as
+# mvmd.asc, and SHA256SUMS, written again over all of them, as SHA256SUMS.asc; it checks each
+# signature with the public key alone. The key is the armored OpenPGP secret key in the secret
+# PACKAGES_SIGNING_KEY and its passphrase in PACKAGES_SIGNING_PASSPHRASE (empty when the key has
+# none), secrets of the repository or of the environment `releases`. Only the owner holds the key;
+# nothing here makes one. Without the secret a pre-release is published unsigned with a notice, and
+# a release fails. Every signature is dated at the tag's commit (or the key's creation, if later), so
+# a second run of a tag signs to the same bytes.
+#
+# A tag publishes once. A run for a tag whose SHA256SUMS is published compares the new build's,
+# signed, with it: if they agree it uploads, signs and attests nothing more, and if they differ it
+# fails. The publish job signs SHA256SUMS with cosign, keyless through this workflow's OIDC
+# identity, and attests the provenance of every asset in it, then puts the files, SHA256SUMS last. The index job then adds the
 # tag to index.json. The store is written with a key that only the environment `releases`, which
 # only a v* tag deploys to, holds; GitHub holds no other copy of a release.
 #
@@ -156,8 +166,67 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  # The signing key is given to this job alone, which runs only the signing tool over the built
+  # assets. The environment `releases`, which only a v* tag deploys to, may hold the key's secrets.
+  sign:
     needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      # Go for the signing tool; Moved by Dependabot as in .github/actions/setup.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: tooling/packages/go.sum
+
+      # The distribution's rpm, not pinned: rpmsign and rpmkeys. gpg and gpgv are the runner image's.
+      - name: Install rpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          rpm --version
+          gpg --version | head -n 1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: build/release
+
+      - name: Sign the package files
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+          PACKAGES_SIGNING_PASSPHRASE: ${{ secrets.PACKAGES_SIGNING_PASSPHRASE }}
+        run: make sign-release VERSION="$TAG"
+
+      # The fingerprint a user compares with the one garam.sh shows, in the run's summary.
+      - name: Record the signing key
+        run: |
+          if [ ! -e build/release/SHA256SUMS.asc ]; then
+            echo "::notice::sign: the secret PACKAGES_SIGNING_KEY is not set, so the package files of the pre-release $TAG are not signed; SHA256SUMS and its cosign signature cover them"
+            exit 0
+          fi
+          {
+            echo "Signed with the key below; compare its fingerprint with the one garam.sh shows."
+            echo '```'
+            gpg --show-keys --with-fingerprint build/release/mvmd.asc
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signed
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: sign
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # The environment holds the secrets of the release store, which only a v* tag may use (its
@@ -171,18 +240,30 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
+          name: release-signed
           path: release
 
-      # The assets and their SHA256SUMS and nothing else; the signature bundle is added below, and
-      # is not in SHA256SUMS because it signs it.
+      # The assets and their SHA256SUMS and nothing else: signed, 37 assets, the 10 Arch packages'
+      # .sig files and mvmd.asc, with SHA256SUMS.asc beside SHA256SUMS; unsigned (a pre-release
+      # without the key), the 37 assets. The cosign bundle is added below, and is not in SHA256SUMS
+      # because it signs it.
       - name: Check the assets against SHA256SUMS
         working-directory: release
         run: |
           sha256sum --check SHA256SUMS
           n=$(ls | wc -l)
-          echo "release: $n file(s), SHA256SUMS lists $(wc -l <SHA256SUMS)"
-          [ "$n" -eq 38 ] || { echo "release: expected 37 assets and SHA256SUMS" >&2; exit 1; }
+          listed=$(wc -l <SHA256SUMS)
+          echo "release: $n file(s), SHA256SUMS lists $listed"
+          if [ -e SHA256SUMS.asc ]; then
+            [ "$n" -eq 50 ] && [ "$listed" -eq 48 ] \
+              || { echo "release: expected 37 assets, 10 .sig files, mvmd.asc, SHA256SUMS and SHA256SUMS.asc" >&2; exit 1; }
+          else
+            case "$TAG" in
+              *-*) ;;
+              *) echo "release: $TAG is not a pre-release and its files are not signed" >&2; exit 1 ;;
+            esac
+            [ "$n" -eq 38 ] && [ "$listed" -eq 37 ] || { echo "release: expected 37 assets and SHA256SUMS" >&2; exit 1; }
+          fi
 
       # A tag publishes once. SHA256SUMS is the last file a publication puts, so a tag with one is
       # complete. It is read from the public address, which is what a user reads. If it is there it
@@ -256,33 +337,41 @@ jobs:
           }
           for f in *; do
             case "$f" in
-              SHA256SUMS | SHA256SUMS.sigstore.json) ;;
+              SHA256SUMS | SHA256SUMS.asc | SHA256SUMS.sigstore.json) ;;
               *) put "$f" ;;
             esac
           done
+          if [ -e SHA256SUMS.asc ]; then put SHA256SUMS.asc; fi
           put SHA256SUMS.sigstore.json
           put SHA256SUMS
 
       # What a user is told to check: a file is the one SHA256SUMS lists, and SHA256SUMS the one this
-      # workflow signed. The first run of a tag is checked from outside by this step.
+      # workflow signed, with cosign and, when the files are signed, with the published mvmd.asc
+      # alone. The first run of a tag is checked from outside by this step.
       - name: Check the published files
         if: steps.existing.outputs.identical != 'true'
         run: |
           mkdir check
-          for f in SHA256SUMS SHA256SUMS.sigstore.json; do
+          files="SHA256SUMS SHA256SUMS.sigstore.json"
+          if [ -e release/SHA256SUMS.asc ]; then files="$files SHA256SUMS.asc mvmd.asc"; fi
+          for f in $files; do
             curl -fsS --retry 3 -o "check/$f" "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/$TAG/$f"
           done
           cmp check/SHA256SUMS release/SHA256SUMS
           cosign verify-blob --bundle check/SHA256SUMS.sigstore.json \
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$WORKFLOW_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com check/SHA256SUMS
+          if [ -e check/mvmd.asc ]; then
+            gpg --batch --dearmor --output check/mvmd.gpg check/mvmd.asc
+            gpgv --keyring "$PWD/check/mvmd.gpg" check/SHA256SUMS.asc check/SHA256SUMS
+          fi
         env:
           WORKFLOW_REF: ${{ github.ref }}
 
   # The index is put after every file of the tag, and by one run at a time, so two tags never read
   # the same index and each put over the other's.
   index:
-    needs: [build, publish]
+    needs: [build, sign, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: releases
@@ -299,7 +388,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
+          name: release-signed
           path: release
 
       # <prefix>/index.json lists every release: packaging/release-index.sh adds this tag's, keeps
