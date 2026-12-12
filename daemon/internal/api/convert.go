@@ -111,6 +111,9 @@ func specOf(req *v1alpha2.CreateMachineRequest) (machine.Spec, error) {
 	spec.RestartOnBoot = req.GetRestartOnBoot()
 	spec.Fenced = req.GetFenced()
 	spec.Annotations = req.GetAnnotations()
+	if d := req.GetHostDirectory(); d != nil {
+		spec.HostDirectory = &machine.HostDirectory{Path: d.GetPath(), MountPath: d.GetMountPath()}
+	}
 	var err error
 	if spec.RoutedPrefixes, err = routedOf(req.GetRoutedPrefixes()); err != nil {
 		return spec, err
@@ -202,6 +205,7 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 		Fenced:            m.Fenced,
 		FenceLapsedAt:     timeToWire(m.FenceLapsedAt),
 		Annotations:       maps.Clone(m.Annotations),
+		HostDirectory:     hostDirectoryToWire(m.HostDirectory),
 		NetworkPolicy: &v1alpha2.NetworkPolicy{
 			Egress:  rulesToWire(m.Policy.Egress),
 			Ingress: rulesToWire(m.Policy.Ingress),
@@ -239,4 +243,13 @@ func deadlineToWire(st fencing.Status) *v1alpha2.DeadlineStatus {
 		Remaining:         durationpb.New(st.Remaining),
 		LastRenewalNumber: st.Renewal,
 	}
+}
+
+// hostDirectoryToWire is a Machine's host directory as the runtime API reports
+// it: the resolved path and the owner's ids (ADR 0108).
+func hostDirectoryToWire(d *machine.HostDirectory) *v1alpha2.HostDirectory {
+	if d == nil {
+		return nil
+	}
+	return &v1alpha2.HostDirectory{Path: d.Path, MountPath: d.MountPath, Uid: d.UID, Gid: d.GID}
 }

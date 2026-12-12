@@ -31,6 +31,7 @@ import (
 	fencingmemory "github.com/garamsh/mvmd/daemon/internal/fencing/memory"
 	"github.com/garamsh/mvmd/daemon/internal/guestchannel"
 	"github.com/garamsh/mvmd/daemon/internal/hostcapacity"
+	"github.com/garamsh/mvmd/daemon/internal/hostdir"
 	"github.com/garamsh/mvmd/daemon/internal/hostnet"
 	imagememory "github.com/garamsh/mvmd/daemon/internal/image/memory"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
@@ -239,10 +240,18 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		}
 		sub.Disks, sub.Snapshots, sub.DiskSnapshots = nil, nil, nil
 	}
+	var machineOpts []machine.Option
+	if h := cfg.HostDirectory; h != nil {
+		host, err := hostdir.New(h.Root, h.Virtiofsd, cfg.StateDir, runDirs)
+		if err != nil {
+			return nil, err
+		}
+		machineOpts = append(machineOpts, machine.WithHostDirectories(host))
+	}
 	log := events.NewService(eventsKept)
 	deadline := fencing.NewService(clock, db.Deadline(), supervisors, log, fencing.WithFences(db.Fences()))
 	nodeCatalog := catalog.NewService(located, snapshots, db.Machines(), catalog.WithCallTimeout(callTimeout), catalog.WithBootSets(bootSets), catalog.WithAddedBootSets(addedSets), catalog.WithDiskSnapshots(diskSnapshots))
-	machines := machine.NewService(driver, deadline, network, disks, located, snapshots, guest, wallClock{}, db.Machines(), deadline, uids, log, machine.WithBootTimeout(bootTimeout), machine.WithCatalog(nodeCatalog), machine.WithCallTimeout(callTimeout), machine.WithKernels(kernels), machine.WithBootFiles(bootFiles), machine.WithDiskSnapshots(diskSnapshots), machine.WithBootIdentity(clock), machine.WithFences(deadline))
+	machines := machine.NewService(driver, deadline, network, disks, located, snapshots, guest, wallClock{}, db.Machines(), deadline, uids, log, append(machineOpts, machine.WithBootTimeout(bootTimeout), machine.WithCatalog(nodeCatalog), machine.WithCallTimeout(callTimeout), machine.WithKernels(kernels), machine.WithBootFiles(bootFiles), machine.WithDiskSnapshots(diskSnapshots), machine.WithBootIdentity(clock), machine.WithFences(deadline))...)
 
 	machinesHeld := func() (uint32, error) {
 		all, err := machines.List(context.Background())

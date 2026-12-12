@@ -92,6 +92,11 @@ type Config struct {
 	// The first must be non-zero (root is forbidden) and Count must be
 	// positive; the range must not overflow uint32 (ADR 0015).
 	VMMUIDRange VMMUIDRangeConfig `json:"vmm_uid_range"`
+	// HostDirectory, when set, lets a Machine share one directory below its root
+	// with its guest (ADR 0108). It needs the Cloud Hypervisor driver, the only
+	// one that reports the capability. Without it a create that names a host
+	// directory is refused.
+	HostDirectory *HostDirectoryConfig `json:"host_directory,omitempty"`
 	// Supervision, when set, starts a real mvmd-supervisor per Machine in place
 	// of the in-memory substitute.
 	Supervision *SupervisionConfig `json:"supervision,omitempty"`
@@ -540,6 +545,15 @@ func (c VMMUIDRangeConfig) ToUIDRange() machine.UIDRange {
 	return machine.UIDRange{First: c.First, Count: c.Count}
 }
 
+// HostDirectoryConfig is the node's allowance of host directories (ADR 0108).
+type HostDirectoryConfig struct {
+	// Root is the absolute path of the directory a shared directory must lie
+	// strictly below, after links are resolved. It is not "/".
+	Root string `json:"root"`
+	// Virtiofsd is the absolute path of the virtiofsd that serves a share.
+	Virtiofsd string `json:"virtiofsd"`
+}
+
 // SupervisionConfig places the per-Machine supervisors (ADR 0003).
 type SupervisionConfig struct {
 	// Binary is the absolute path of mvmd-supervisor.
@@ -624,6 +638,12 @@ func (c Config) check() error {
 		return fmt.Errorf("the disk section is for a real driver, not %q", c.Driver)
 	case c.Driver == DriverMemory && c.Conversion != nil:
 		return fmt.Errorf("the conversion section is for a real driver, not %q", c.Driver)
+	case c.HostDirectory != nil && c.Driver != DriverCloudHypervisor:
+		return fmt.Errorf("the host_directory section is for driver %q, whose VMM has virtio-fs, not %q", DriverCloudHypervisor, c.Driver)
+	case c.HostDirectory != nil && (!filepath.IsAbs(c.HostDirectory.Root) || filepath.Clean(c.HostDirectory.Root) != c.HostDirectory.Root || c.HostDirectory.Root == "/"):
+		return fmt.Errorf("host_directory.root %q is not an absolute, clean path other than /", c.HostDirectory.Root)
+	case c.HostDirectory != nil && !filepath.IsAbs(c.HostDirectory.Virtiofsd):
+		return fmt.Errorf("host_directory.virtiofsd %q is not an absolute path", c.HostDirectory.Virtiofsd)
 	case c.Driver == DriverMemory && c.Registry != nil:
 		return fmt.Errorf("the registry section is for a real driver, not %q", c.Driver)
 	}
