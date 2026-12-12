@@ -361,7 +361,7 @@ func TestInfo_ReportsTheLongestCommandLineDescribeAccepts(t *testing.T) {
 }
 
 // A boot with a host directory has a virtio-fs device on the virtiofsd's socket
-// in the run directory and shared guest memory; one without has neither (ADR 0108).
+// in the run directory and shared guest memory; one without has neither (ADR 0110).
 func TestArgs_HostDirectory(t *testing.T) {
 	spec := machine.BootSpec{Resources: machine.Resources{VCPUs: 1, MemoryBytes: 256 << 20}}
 	plain := strings.Join(cloudhypervisor.Args(spec, "amd64"), " ")

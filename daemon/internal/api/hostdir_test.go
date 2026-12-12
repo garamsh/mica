@@ -15,7 +15,7 @@ import (
 
 // Create Machine takes a host directory; a node that allows none refuses it as
 // FAILED_PRECONDITION and one that does reports the resolved path and owner
-// (ADR 0108).
+// (ADR 0110).
 func TestCreateMachine_HostDirectory(t *testing.T) {
 	ctx := context.Background()
 	srv, _ := limitedServer(memory.NewSnapshotStore(), 4)

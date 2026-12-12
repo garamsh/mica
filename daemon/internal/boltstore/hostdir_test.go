@@ -11,7 +11,7 @@ import (
 )
 
 // A Machine's host directory is stored with its record, read back whole after a
-// restart, and absent from the record of a Machine that has none (ADR 0108).
+// restart, and absent from the record of a Machine that has none (ADR 0110).
 func TestStore_KeepsTheHostDirectory(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

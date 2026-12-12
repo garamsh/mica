@@ -69,7 +69,7 @@ type MvmdInfo struct {
 	BootSets []BootSet `json:"bootSets"`
 	// MachinePrefixes are the prefixes mvmd gives the addresses of microVMs from, in CIDR form.
 	MachinePrefixes []string `json:"machinePrefixes"`
-	// HostDirectory is whether mvmd allows a microVM a directory of this host (ADR 0108): the
+	// HostDirectory is whether mvmd allows a microVM a directory of this host (ADR 0110): the
 	// node's configuration names a root and its driver can give one.
 	HostDirectory bool `json:"hostDirectory,omitempty"`
 }

@@ -122,7 +122,7 @@ enum Capability {
   CAPABILITY_MEMORY_RESIZE = 4;
   CAPABILITY_CONSOLE = 5;
   CAPABILITY_DISK_RESIZE = 6;
-  // The Driver serves one host directory to a Machine's guest (ADR 0108).
+  // The Driver serves one host directory to a Machine's guest (ADR 0110).
   CAPABILITY_HOST_DIRECTORY = 7;
 }
 
@@ -264,12 +264,12 @@ message Machine {
   // did not report them.
   optional uint32 entrypoint_uid = 24;
   optional uint32 entrypoint_gid = 25;
-  // The host directory the Machine was created with (ADR 0108), absent when it
+  // The host directory the Machine was created with (ADR 0110), absent when it
   // has none.
   HostDirectory host_directory = 26;
 }
 
-// A host directory shared with a Machine's guest (ADR 0108). At Create only
+// A host directory shared with a Machine's guest (ADR 0110). At Create only
 // path and mount_path are set; Inspect and List report them with the path as
 // the node resolved it and the owner's ids.
 message HostDirectory {
@@ -517,7 +517,7 @@ message CreateMachineRequest {
   // A repeat of the request with other annotations is CONFLICT, as with any
   // other changed parameter.
   map<string, string> annotations = 23;
-  // Optional (ADR 0108). One host directory shared with the guest, read-write,
+  // Optional (ADR 0110). One host directory shared with the guest, read-write,
   // fixed for the Machine's life. It needs the Driver's CAPABILITY_HOST_DIRECTORY
   // and a node whose configuration allows a root; an OS-form Machine refuses it.
   // A Machine that has one is not snapshotted (PRECONDITION_FAILED). A repeat of

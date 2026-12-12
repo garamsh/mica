@@ -128,7 +128,7 @@ type Options struct {
 	// ImageCacheBytes is the size of the image cache's file system where setup makes one.
 	ImageCacheBytes int64
 	// HostDirectoryRoot, when set, is the directory below which a Machine may be given one directory
-	// of the host (mvmd ADR 0108): setup puts it in mvmd's template as host_directory.root, which
+	// of the host (mvmd ADR 0110): setup puts it in mvmd's template as host_directory.root, which
 	// needs the template's driver to be cloud-hypervisor.
 	HostDirectoryRoot string
 }

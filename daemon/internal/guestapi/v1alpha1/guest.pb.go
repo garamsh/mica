@@ -453,7 +453,7 @@ type BootRequest struct {
 	// part of the description a repeat is compared by.
 	HostUnixNanos int64 `protobuf:"varint,5,opt,name=host_unix_nanos,json=hostUnixNanos,proto3" json:"host_unix_nanos,omitempty"`
 	// The directory of the host the Machine shares, mounted at the step that
-	// mounts the disks (ADR 0108). Absent for a Machine with none.
+	// mounts the disks (ADR 0110). Absent for a Machine with none.
 	HostDirectory *HostDirectory `protobuf:"bytes,6,opt,name=host_directory,json=hostDirectory,proto3" json:"host_directory,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -44,7 +44,7 @@ const (
 	// a Machine from a snapshot.
 	CapabilitySnapshot Capability = "snapshot"
 	// CapabilityHostDirectory gives a Machine one directory of the host through
-	// virtio-fs (ADR 0108).
+	// virtio-fs (ADR 0110).
 	CapabilityHostDirectory Capability = "host-directory"
 )
 
@@ -138,14 +138,14 @@ type BootSpec struct {
 	// HostDirectory is the Machine's host directory as the node resolved it, nil
 	// for a Machine with none; the lifecycle sets it, and a Driver that reports
 	// CapabilityHostDirectory gives the VMM a virtio-fs device for it, whose
-	// socket is InRunDir/HostDirectorySocket (ADR 0108).
+	// socket is InRunDir/HostDirectorySocket (ADR 0110).
 	HostDirectory *HostDirectory
 	// Virtiofsd is the host path of the virtiofsd that serves HostDirectory.
 	Virtiofsd string
 }
 
 // HostDirectorySocket is the name in the run directory of the socket of the
-// virtiofsd of a Machine's host directory (ADR 0108).
+// virtiofsd of a Machine's host directory (ADR 0110).
 const HostDirectorySocket = "virtiofsd.sock"
 
 // OSForm reports whether the boot is an OS-form Machine's, which names its own
@@ -274,7 +274,7 @@ type ProcessDescription struct {
 	RunDir string
 	// HostDirectory and Virtiofsd are the boot's: the supervisor starts a virtiofsd
 	// of Virtiofsd for the directory before the VMM, listening at
-	// RunDir/HostDirectorySocket (ADR 0108).
+	// RunDir/HostDirectorySocket (ADR 0110).
 	HostDirectory *HostDirectory
 	Virtiofsd     string
 }

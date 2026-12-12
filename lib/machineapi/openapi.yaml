@@ -717,7 +717,7 @@ components:
           $ref: '#/components/schemas/HostDirectory'
     HostDirectory:
       type: object
-      description: Added in spec release 9. The one directory of the Machine's host its guest reads and writes at mountPath, fixed for the Machine's life. Only a server that serves one host and is set to allow it takes one; any other answers 422 invalid naming spec.hostDirectory (MA-57).
+      description: Added in spec release 9. The one directory of the Machine's host its guest reads and writes at mountPath, fixed for the Machine's life. Only a server that serves one host and is set to allow it takes one; any other answers 422 invalid naming spec.hostDirectory (MA-63).
       required:
       - path
       - mountPath

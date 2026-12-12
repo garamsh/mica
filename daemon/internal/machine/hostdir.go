@@ -7,11 +7,11 @@ import (
 )
 
 // HostDirectoryTag is the tag the virtio-fs device of a host directory
-// advertises, and the guest mounts it by (ADR 0108).
+// advertises, and the guest mounts it by (ADR 0110).
 const HostDirectoryTag = "host"
 
 // HostDirectory is the one directory of the node's host a Machine shares with
-// its guest, read-write (ADR 0108). A Create is given Path and MountPath; the
+// its guest, read-write (ADR 0110). A Create is given Path and MountPath; the
 // Machine holds Path as Resolve answered it and the owner's ids.
 type HostDirectory struct {
 	// Path is the directory on the host: what the client named at Create and
@@ -38,7 +38,7 @@ type ResolvedDirectory struct {
 // root its configuration allows and the files below it. It answers in the
 // outcome kinds of this package, so that a refusal reaches the caller as it
 // is: ErrInvalid for a path outside what the node allows, ErrPreconditionFailed
-// for a node that allows none (ADR 0108).
+// for a node that allows none (ADR 0110).
 type HostDirectories interface {
 	// Resolve follows every link of path and returns the directory it names,
 	// which must lie strictly below the allowed root and be owned by a user other
@@ -121,7 +121,7 @@ func (s *service) refuseSharedDirectory(id MachineID, d HostDirectory) error {
 
 // recheckHostDirectory resolves a Machine's directory again at a start: the
 // directory must still lie where the node allows and be where it was, owned by
-// whom it was (ADR 0108).
+// whom it was (ADR 0110).
 func (s *service) recheckHostDirectory(ctx context.Context, m Machine) error {
 	if m.HostDirectory == nil {
 		return nil

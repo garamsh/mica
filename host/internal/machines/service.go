@@ -29,7 +29,7 @@ func (s *Server) create(caller, name string, spec machineapi.Spec) (machineapi.M
 	}
 	if spec.HostDirectory != nil {
 		// The reconciler makes the microVM later, so the refusal of a host that gives no directory is
-		// made here, where the caller reads it (ADR 0108 item 11).
+		// made here, where the caller reads it (ADR 0110 item 11).
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		h, err := s.o.Host.Host(ctx)

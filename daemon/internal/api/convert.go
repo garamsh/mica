@@ -246,7 +246,7 @@ func deadlineToWire(st fencing.Status) *v1alpha2.DeadlineStatus {
 }
 
 // hostDirectoryToWire is a Machine's host directory as the runtime API reports
-// it: the resolved path and the owner's ids (ADR 0108).
+// it: the resolved path and the owner's ids (ADR 0110).
 func hostDirectoryToWire(d *machine.HostDirectory) *v1alpha2.HostDirectory {
 	if d == nil {
 		return nil

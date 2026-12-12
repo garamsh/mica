@@ -31,7 +31,7 @@ It needs the `cloud-hypervisor` driver in `/etc/mvmd/mvmd.json.tmpl` (Firecracke
 "hostDirectory": {"path": "/home/<login>/workspaces/bot", "mountPath": "/workspace"}
 ```
 
-`path` must resolve, links followed, to a directory strictly below the root, and one Machine holds a directory at a time; the guest sees that directory and nothing else of the host, and what it writes there is yours on the host, whatever user it runs as. A Machine with a host directory has no snapshot. A host that is not a single host answers 422 on `spec.hostDirectory` ([mvmd ADR 0108](../../architecture/adr/0108-a-machine-on-a-single-host-has-one-host-directory-attached-through-a-virtiofsd-of-its-own-that-sees-only-that-directory.md)).
+`path` must resolve, links followed, to a directory strictly below the root, and one Machine holds a directory at a time; the guest sees that directory and nothing else of the host, and what it writes there is yours on the host, whatever user it runs as. A Machine with a host directory has no snapshot. A host that is not a single host answers 422 on `spec.hostDirectory` ([mvmd ADR 0110](../../architecture/adr/0110-a-machine-on-a-single-host-has-one-host-directory-attached-through-a-virtiofsd-of-its-own-that-sees-only-that-directory.md)).
 
 garam runs it as `pkexec /usr/bin/mvmctl setup single-host --user "$USER"`, reads the one line of JSON on standard output, and decides by the exit code:
 

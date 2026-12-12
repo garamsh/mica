@@ -195,7 +195,7 @@ type GuestBoot struct {
 	Probes  []Probe
 	Network GuestNetwork
 	// HostDirectory is the directory the agent mounts from the virtio-fs device
-	// tagged HostDirectoryTag, nil for none (ADR 0108).
+	// tagged HostDirectoryTag, nil for none (ADR 0110).
 	HostDirectory *HostDirectory
 	// Clock is the host's wall clock. The Guest reads it as it sends the
 	// request, after the agent answers and not before, because the agent

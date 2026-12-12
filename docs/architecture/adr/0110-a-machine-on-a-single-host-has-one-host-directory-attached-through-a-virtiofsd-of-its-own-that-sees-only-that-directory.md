@@ -1,4 +1,4 @@
-# ADR 0108: A Machine on a single host has one host directory attached, through a virtiofsd of its own that sees only that directory
+# ADR 0110: A Machine on a single host has one host directory attached, through a virtiofsd of its own that sees only that directory
 
 > Status: accepted
 > Date: 2026-12-13

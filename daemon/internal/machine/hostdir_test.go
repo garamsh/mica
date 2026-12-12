@@ -27,7 +27,7 @@ func hostDirEnv(caps ...machine.Capability) (*env, *memory.HostDirectories) {
 }
 
 // A Machine records the directory as resolved and boots with it: the VMM's
-// description and the guest's boot both carry it, with the owner's ids (ADR 0108).
+// description and the guest's boot both carry it, with the owner's ids (ADR 0110).
 func TestCreate_HostDirectoryIsRecordedResolvedAndBooted(t *testing.T) {
 	ctx := context.Background()
 	e, _ := hostDirEnv(machine.CapabilityHostDirectory)
@@ -84,7 +84,7 @@ func withDisk(spec machine.Spec, mount string) machine.Spec {
 }
 
 // One directory, one Machine: the same directory, one inside it and one that
-// holds it are each a conflict that names the holder (ADR 0108).
+// holds it are each a conflict that names the holder (ADR 0110).
 func TestCreate_HostDirectoryHasOneMachine(t *testing.T) {
 	ctx := context.Background()
 	e, _ := hostDirEnv(machine.CapabilityHostDirectory)

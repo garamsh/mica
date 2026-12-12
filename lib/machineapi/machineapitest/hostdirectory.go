@@ -10,7 +10,7 @@ import (
 	"github.com/garamsh/mvmd/lib/machineapi"
 )
 
-// HostDirectory checks a spec's host directory (spec release 9, MA-57): a form the library's rules
+// HostDirectory checks a spec's host directory (spec release 9, MA-63): a form the library's rules
 // refuse is 422 invalid naming the field, and so is a well-formed one at a server that allows none,
 // which neither implementation in this repository is set to do in its scenarios; neither makes a
 // Machine. What a server set to allow a directory keeps and guards is the implementation's to test.

@@ -102,7 +102,7 @@ type Spec struct {
 	// release 8.
 	EgressLimits *EgressLimits `json:"egressLimits,omitempty"`
 	// HostDirectory is the one directory of the Machine's host its guest reads and writes at
-	// MountPath (ADR 0108). Only a server that serves one host and is set to allow it takes one;
+	// MountPath (ADR 0110). Only a server that serves one host and is set to allow it takes one;
 	// any other refuses it, 422 invalid naming spec.hostDirectory. Added in spec release 9.
 	HostDirectory *HostDirectory `json:"hostDirectory,omitempty"`
 }

@@ -797,7 +797,7 @@ async fn boot_takes_the_steps_in_order_and_runs_the_entrypoint_as_described() ->
 }
 
 /// A host directory is mounted at the step that mounts the disks, after the disks and before the
-/// entrypoint runs, from the tag and at the path the description names (ADR 0108).
+/// entrypoint runs, from the tag and at the path the description names (ADR 0110).
 #[tokio::test]
 async fn boot_mounts_the_host_directory_after_the_disks() -> Result {
     let mut agent = Agent::start().await?;

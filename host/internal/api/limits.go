@@ -39,7 +39,7 @@ func MachineLimits(m mvmd.Machine) network.Limits {
 func sameAnnotations(have, want map[string]string) bool { return maps.Equal(have, want) }
 
 // checkHostDirectory returns the field a request's host directory makes wrong: only a host in
-// single-host mode whose mvmd allows one takes it, and only an image-form microVM has one (ADR 0108).
+// single-host mode whose mvmd allows one takes it, and only an image-form microVM has one (ADR 0110).
 func (s *Server) checkHostDirectory(ctx context.Context, r hostapi.CreateRequest) []string {
 	if r.HostDirectory == nil {
 		return nil

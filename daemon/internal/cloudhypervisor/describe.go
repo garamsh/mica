@@ -147,7 +147,7 @@ func args(spec machine.BootSpec, goarch string) []string {
 		a = append(a, fmt.Sprintf("path=%s,readonly=%s,image_type=raw,id=%s", machine.InDisk(i), ro, diskdevice.Name(i, dev.Disk)))
 	}
 	if spec.HostDirectory != nil {
-		// The virtiofsd's socket is the supervisor's, in the run directory (ADR 0108).
+		// The virtiofsd's socket is the supervisor's, in the run directory (ADR 0110).
 		a = append(a, "--fs", fmt.Sprintf("tag=%s,socket=%s", machine.HostDirectoryTag, vmmconfig.InRun(machine.HostDirectorySocket)))
 	}
 	if spec.Network.Tap != "" {

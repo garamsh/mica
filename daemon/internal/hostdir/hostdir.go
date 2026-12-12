@@ -1,6 +1,6 @@
 // Package hostdir is the adapter behind machine.HostDirectories: the files of
 // the node's host that decide which directory a Machine may share with its
-// guest (ADR 0108).
+// guest (ADR 0110).
 package hostdir
 
 import (

@@ -48,7 +48,7 @@ func checkHostDirectory(req *pb.StartRequest) error {
 }
 
 // virtiofsdArgs is the command line of the virtiofsd that serves d on the
-// inherited listening socket, descriptor 3 (ADR 0108): it sandboxes itself in
+// inherited listening socket, descriptor 3 (ADR 0110): it sandboxes itself in
 // namespaces whose root is the directory, and gives every guest user the owner's
 // ids, so a write of the guest, root or not, lands as the owner.
 func virtiofsdArgs(d *pb.HostDirectory) []string {

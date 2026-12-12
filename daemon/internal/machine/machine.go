@@ -195,7 +195,7 @@ type Spec struct {
 	// snapshot of this one holds the same.
 	Annotations map[string]string
 	// HostDirectory is the one directory of the host the Machine shares with its
-	// guest (ADR 0108). Create records it as the node resolved it; fixed for the
+	// guest (ADR 0110). Create records it as the node resolved it; fixed for the
 	// Machine's life.
 	HostDirectory *HostDirectory
 }

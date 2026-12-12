@@ -330,7 +330,7 @@ type StartRequest struct {
 	// The path the run directory has in the process's root, where it is mounted
 	// read-write (ADR 0019). A request without it is refused.
 	RunDirInPath string `protobuf:"bytes,9,opt,name=run_dir_in_path,json=runDirInPath,proto3" json:"run_dir_in_path,omitempty"`
-	// A host directory the guest shares (ADR 0108). When set, the supervisor
+	// A host directory the guest shares (ADR 0110). When set, the supervisor
 	// starts a virtiofsd for it before the process and ends the namespace if the
 	// virtiofsd ends. Absent from a release that did not offer it.
 	HostDirectory *HostDirectory `protobuf:"bytes,10,opt,name=host_directory,json=hostDirectory,proto3" json:"host_directory,omitempty"`

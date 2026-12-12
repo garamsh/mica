@@ -29,7 +29,7 @@ func hostDirectoryRequest(runDir string) *pb.StartRequest {
 
 // The command line serves the one directory inside a namespace sandbox and
 // squashes every guest id to the owner's, which is what makes a write of the
-// guest land as the owning user (ADR 0108).
+// guest land as the owning user (ADR 0110).
 func TestVirtiofsdArgs(t *testing.T) {
 	got := virtiofsdArgs(hostDirectoryRequest("/run/m").GetHostDirectory())
 	assert.Equal(t, []string{

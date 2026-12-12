@@ -93,7 +93,7 @@ type Config struct {
 	// positive; the range must not overflow uint32 (ADR 0015).
 	VMMUIDRange VMMUIDRangeConfig `json:"vmm_uid_range"`
 	// HostDirectory, when set, lets a Machine share one directory below its root
-	// with its guest (ADR 0108). It needs the Cloud Hypervisor driver, the only
+	// with its guest (ADR 0110). It needs the Cloud Hypervisor driver, the only
 	// one that reports the capability. Without it a create that names a host
 	// directory is refused.
 	HostDirectory *HostDirectoryConfig `json:"host_directory,omitempty"`
@@ -545,7 +545,7 @@ func (c VMMUIDRangeConfig) ToUIDRange() machine.UIDRange {
 	return machine.UIDRange{First: c.First, Count: c.Count}
 }
 
-// HostDirectoryConfig is the node's allowance of host directories (ADR 0108).
+// HostDirectoryConfig is the node's allowance of host directories (ADR 0110).
 type HostDirectoryConfig struct {
 	// Root is the absolute path of the directory a shared directory must lie
 	// strictly below, after links are resolved. It is not "/".

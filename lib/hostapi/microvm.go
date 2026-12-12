@@ -42,7 +42,7 @@ type CreateRequest struct {
 	// a network.
 	EgressLimits *EgressLimits `json:"egressLimits,omitempty"`
 	// HostDirectory is the one directory of the host the microVM shares, read and written by its
-	// guest at MountPath (ADR 0108). Only a host in single-host mode takes one, and only an image-form
+	// guest at MountPath (ADR 0110). Only a host in single-host mode takes one, and only an image-form
 	// microVM may have it; elsewhere it is 422 on hostDirectory.
 	HostDirectory *HostDirectory `json:"hostDirectory,omitempty"`
 
@@ -92,7 +92,7 @@ type MicroVM struct {
 	HostDirectory *HostDirectory `json:"hostDirectory,omitempty"`
 }
 
-// HostDirectory is a directory of the host a microVM's guest mounts (ADR 0108): its absolute path
+// HostDirectory is a directory of the host a microVM's guest mounts (ADR 0110): its absolute path
 // on the host, which must lie below the root the host's mvmd allows, and where the guest mounts it.
 type HostDirectory struct {
 	Path      string `json:"path"`

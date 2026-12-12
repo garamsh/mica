@@ -521,7 +521,7 @@ func TestBoot_SendsTheWholeDescriptionToTheMachineNamed(t *testing.T) {
 }
 
 // A host directory is sent as the device tag and the mount path; a Machine with
-// none sends none (ADR 0108).
+// none sends none (ADR 0110).
 func TestBoot_SendsTheHostDirectoryOnlyWhenTheMachineHasOne(t *testing.T) {
 	h := newHarness(t)
 	with, without := h.agentOf(t, "with"), h.agentOf(t, "without")

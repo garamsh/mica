@@ -590,7 +590,7 @@ func logTail(dir string) string {
 
 // toHostDirectory is the host directory of a process description as the
 // supervisor is asked to serve it, its virtiofsd's socket a file in the run
-// directory (ADR 0108); nil for a process with none.
+// directory (ADR 0110); nil for a process with none.
 func toHostDirectory(p machine.ProcessDescription, runDir string) *pb.HostDirectory {
 	if p.HostDirectory == nil {
 		return nil

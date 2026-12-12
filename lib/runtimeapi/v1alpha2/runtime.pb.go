@@ -170,7 +170,7 @@ const (
 	Capability_CAPABILITY_MEMORY_RESIZE Capability = 4
 	Capability_CAPABILITY_CONSOLE       Capability = 5
 	Capability_CAPABILITY_DISK_RESIZE   Capability = 6
-	// The Driver serves one host directory to a Machine's guest (ADR 0108).
+	// The Driver serves one host directory to a Machine's guest (ADR 0110).
 	Capability_CAPABILITY_HOST_DIRECTORY Capability = 7
 )
 
@@ -1283,7 +1283,7 @@ type Machine struct {
 	// did not report them.
 	EntrypointUid *uint32 `protobuf:"varint,24,opt,name=entrypoint_uid,json=entrypointUid,proto3,oneof" json:"entrypoint_uid,omitempty"`
 	EntrypointGid *uint32 `protobuf:"varint,25,opt,name=entrypoint_gid,json=entrypointGid,proto3,oneof" json:"entrypoint_gid,omitempty"`
-	// The host directory the Machine was created with (ADR 0108), absent when it
+	// The host directory the Machine was created with (ADR 0110), absent when it
 	// has none.
 	HostDirectory *HostDirectory `protobuf:"bytes,26,opt,name=host_directory,json=hostDirectory,proto3" json:"host_directory,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1502,7 +1502,7 @@ func (x *Machine) GetHostDirectory() *HostDirectory {
 	return nil
 }
 
-// A host directory shared with a Machine's guest (ADR 0108). At Create only
+// A host directory shared with a Machine's guest (ADR 0110). At Create only
 // path and mount_path are set; Inspect and List report them with the path as
 // the node resolved it and the owner's ids.
 type HostDirectory struct {
@@ -2382,7 +2382,7 @@ type CreateMachineRequest struct {
 	// A repeat of the request with other annotations is CONFLICT, as with any
 	// other changed parameter.
 	Annotations map[string]string `protobuf:"bytes,23,rep,name=annotations,proto3" json:"annotations,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Optional (ADR 0108). One host directory shared with the guest, read-write,
+	// Optional (ADR 0110). One host directory shared with the guest, read-write,
 	// fixed for the Machine's life. It needs the Driver's CAPABILITY_HOST_DIRECTORY
 	// and a node whose configuration allows a root; an OS-form Machine refuses it.
 	// A Machine that has one is not snapshotted (PRECONDITION_FAILED). A repeat of
