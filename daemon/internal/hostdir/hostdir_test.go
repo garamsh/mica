@@ -114,3 +114,22 @@ func TestResolve_JudgesTheResolvedPath(t *testing.T) {
 	real, _ := filepath.EvalSymlinks(filepath.Join(root, "sub"))
 	assert.Equal(t, real, got.Path)
 }
+
+// A directory whose path from the root passes through a directory others can
+// write is refused: they could replace it (ADR 0110 item 5).
+func TestResolve_RefusesAPathThroughADirectoryOthersCanWrite(t *testing.T) {
+	root, _, h := layout(t)
+	for name, dir := range map[string]string{"the root": root, "a directory between": filepath.Join(root, "sub")} {
+		for _, bit := range []os.FileMode{0o020, 0o002} {
+			t.Run(name, func(t *testing.T) {
+				info, err := os.Stat(dir)
+				require.NoError(t, err)
+				require.NoError(t, os.Chmod(dir, info.Mode().Perm()|bit))
+				t.Cleanup(func() { _ = os.Chmod(dir, info.Mode().Perm()) })
+				_, err = h.Resolve(context.Background(), filepath.Join(root, "sub", "inner"))
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "writable by its group or others")
+			})
+		}
+	}
+}

@@ -64,6 +64,9 @@ func New(root, virtiofsd string, forbidden ...string) (*Host, error) {
 // Virtiofsd implements machine.HostDirectories.
 func (h *Host) Virtiofsd() string { return h.virtiofsd }
 
+// Root implements machine.HostDirectories.
+func (h *Host) Root() string { return h.root }
+
 // Resolve implements machine.HostDirectories.
 func (h *Host) Resolve(_ context.Context, path string) (machine.ResolvedDirectory, error) {
 	refuse := func(format string, a ...any) (machine.ResolvedDirectory, error) {
@@ -84,6 +87,9 @@ func (h *Host) Resolve(_ context.Context, path string) (machine.ResolvedDirector
 			return refuse("%q holds or lies inside mvmd's own files", path)
 		}
 	}
+	if err := h.refuseWritableAbove(resolved); err != nil {
+		return refuse("%v", err)
+	}
 	var st syscall.Stat_t
 	if err := syscall.Stat(resolved, &st); err != nil {
 		return refuse("%q cannot be read: %v", path, err)
@@ -95,6 +101,26 @@ func (h *Host) Resolve(_ context.Context, path string) (machine.ResolvedDirector
 		return refuse("%q is owned by root, whose ids a guest must not write as", path)
 	}
 	return machine.ResolvedDirectory{Path: resolved, UID: st.Uid, GID: st.Gid}, nil
+}
+
+// refuseWritableAbove refuses a directory whose path, from the root down to the
+// directory's parent, passes through a directory that its group or others can
+// write: whoever can write there can rename the directory and put another where
+// it was, which the supervisor then refuses at the start, so the Machine fails
+// there instead of serving what it was not given (ADR 0110 item 2).
+func (h *Host) refuseWritableAbove(resolved string) error {
+	for dir := filepath.Dir(resolved); ; dir = filepath.Dir(dir) {
+		var st syscall.Stat_t
+		if err := syscall.Lstat(dir, &st); err != nil {
+			return fmt.Errorf("%q cannot be read: %v", dir, err)
+		}
+		if st.Mode&(syscall.S_IWGRP|syscall.S_IWOTH) != 0 {
+			return fmt.Errorf("%q, above the directory, is writable by its group or others", dir)
+		}
+		if dir == h.root {
+			return nil
+		}
+	}
 }
 
 // within reports whether p is dir or lies inside it.
