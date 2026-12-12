@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -149,9 +150,7 @@ func (g *Gateway) serveLLM(w http.ResponseWriter, r *http.Request) {
 	for _, h := range connectionHeaders(resp.Header) {
 		resp.Header.Del(h)
 	}
-	for k, vs := range resp.Header {
-		w.Header()[k] = vs
-	}
+	maps.Copy(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	scan := &usageScan{stream: strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")}
 	flusher, _ := w.(http.Flusher)
@@ -233,8 +232,7 @@ func connectionHeaders(h http.Header) []string {
 // reasonOf is the reason of a failed request to a model API: a dial's refusal as the address check
 // gave it, else that it failed, without the error's text, which may name the URL and so its path.
 func reasonOf(err error) string {
-	var d *provider.DialError
-	if errors.As(err, &d) {
+	if d, ok := errors.AsType[*provider.DialError](err); ok {
 		return d.Reason
 	}
 	return "the request failed"

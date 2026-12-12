@@ -388,9 +388,14 @@ func (e *egressScenario) curl(name, host, auth string, opts ...string) curlOutco
 	return o
 }
 
-// echoed reports whether naru-httpsecho printed a request to host carrying auth as its bearer token.
+// echoed reports whether naru-httpsecho printed a GET to host carrying auth as its bearer token.
 func (e *egressScenario) echoed(host, path, auth string) bool {
-	return strings.Contains(e.journal(1, echoUnit), fmt.Sprintf("naru945-echo: %s GET %s authorization=Bearer %s\n", host, path, auth))
+	return e.echoedMethod(http.MethodGet, host, path, auth)
+}
+
+// echoedMethod is echoed for a request of the method given.
+func (e *egressScenario) echoedMethod(method, host, path, auth string) bool {
+	return strings.Contains(e.journal(1, echoUnit), fmt.Sprintf("naru945-echo: %s %s %s authorization=Bearer %s\n", host, method, path, auth))
 }
 
 // reachesItsHostsThroughTheGateway checks, on the Machine m that binds both secrets, every path the
@@ -512,8 +517,8 @@ func (e *egressScenario) callsAModelAPIThroughTheLLMListener(m machineapi.Machin
 	})
 	assert.Contains(t, body, "naru945-completion", "the model API's answer comes back")
 	assert.NotContains(t, body, e.llmKey, "and holds no key")
-	assert.True(t, e.echoed(llmHost, "/v1/chat/completions", e.llmKey), "the model API received the key in place of the placeholder")
-	assert.False(t, e.echoed(llmHost, "/v1/chat/completions", llmPlaceholder), "and never the placeholder")
+	assert.True(t, e.echoedMethod(http.MethodPost, llmHost, "/v1/chat/completions", e.llmKey), "the model API received the key in place of the placeholder")
+	assert.False(t, e.echoedMethod(http.MethodPost, llmHost, "/v1/chat/completions", llmPlaceholder), "and never the placeholder")
 
 	status, _ := complete(llmPlaceholder, "naru945-other-model")
 	assert.Equal(t, "403", status, "a model the secret does not allow")
