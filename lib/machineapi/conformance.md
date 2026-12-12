@@ -1,6 +1,6 @@
 # Machine API Conformance
 
-Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 6, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
+Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 8, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/machineapi/machineapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests.
 
@@ -60,6 +60,7 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-52 | No answer, refusal, event or log line holds a secret's value, a GitHub App's key or an OAuth client's secret; a read answers the client secret `<set>` | `GatewaySecrets` (every answer and refusal of the secret calls, the Machine reads, the list and the events, for values marked with `SecretMarker`) | The logs: the suite reads none, so an implementation checks its own for `SecretMarker`, as `orch/internal/orchd` and `host/internal/api` do; what the gateway receives |
 | MA-53 | `gatewayHosts` and `secretBindings` are kept; a binding of a secret the caller has not is 422 `secret-not-found`; a bound secret's delete is 204 and leaves the binding | `GatewaySecrets` | That the gateway refuses a request needing a deleted secret: the suite reaches no gateway |
 | MA-54 | A create whose egress rule overlaps a prefix the server forbids is 422 `egress-forbidden` naming the rule and the prefix, and makes nothing | `ForbiddenEgress` | A create with `fromSnapshot`; that the hosts drop a Machine's packets to the prefix: the suite reaches no host |
+| MA-56 | A spec's `egressLimits` is kept and read back as asked, compared by create, and a field above 1000000 is 422 `invalid` naming it | `EgressLimits` (create, read, a repeat with the same and with other limits, each field above the bound) | That the server holds the Machine to them, a field absent taking its default and one above its most held to it |
 
 The client's own rules (an unknown phase, capability, field or code) are tested in `lib/machineapi`, not by a scenario, since a scenario drives a server.
 

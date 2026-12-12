@@ -87,6 +87,15 @@ A host that serves other people's Machines keeps them off its LAN with its own f
 
 (read) To check: `GET /v1/host` answers the list as `forbiddenPrefixes`, and `nft list chain inet naru forward` shows the rule `a Machine to a forbidden prefix` with its counter, which rises when a Machine tries an address of the LAN.
 
+## Limit each Machine's egress
+
+A host's Machines leave through its public address, so its firewall holds each one to no mail port, a rate and a number of open connections ([ADR 0105](../architecture/adr/0105-a-host-holds-each-machines-egress-to-no-mail-port-a-rate-and-a-number-of-open-connections-in-its-table-inet-naru-and-keeps-what-a-create-asked-for-as-an-mvmd-annotation.md)). They take effect with `--management-prefix`, as the rest of `inet naru` does.
+
+- The defaults hold a Machine to 20 Mbit/s and 256 connections at once, and let no create ask for more. To change what a Machine whose spec asks for nothing gets, give `--machine-bandwidth` and `--machine-connections`; to let a spec's `egressLimits` ask for more, raise `--machine-bandwidth-max` and `--machine-connections-max`. A default above its most is refused at start.
+- TCP 25, 465 and 587 are dropped for every Machine and for the egress gateway, and no flag opens them.
+
+(read) To check: `GET /v1/host` answers the limits as `machineLimits`, and `nft list chain inet naru machine_limits` shows the rules `a Machine to a mail port`, `a Machine over its connections` and `a Machine over its bandwidth` with their counters.
+
 ## Place the files
 
 Without the packages, build the two binaries from `daemon/` with the Go toolchain `go.work` names, or take them from a release. Run:
