@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -43,11 +44,30 @@ type Result struct {
 	Skews                 []Skew
 	// WrongGo holds the folders whose go directive is not go.work's.
 	WrongGo []string
+	// Unresolvable holds, for each published module, each module of the workspace it requires at
+	// Placeholder, which a repository that requires the published module cannot resolve.
+	Unresolvable []Unresolvable
+}
+
+// Placeholder is the version a module of the workspace requires another at, resolved by its
+// replace line, which go ignores in a module it does not build as the main one.
+const Placeholder = "v0.0.0-00010101000000-000000000000"
+
+// Unresolvable is a published module, by its folder, that requires the workspace module Path at
+// Placeholder.
+type Unresolvable struct {
+	Module, Path string
+}
+
+func (u Unresolvable) String() string {
+	return fmt.Sprintf("%s requires %s at %s, which a repository requiring %s cannot resolve: require it at a pseudo-version of a commit that holds it", u.Module, u.Path, Placeholder, u.Module)
 }
 
 // Check reads the go.mod of every module go.work uses. A module of the workspace itself is not a
-// dependency here: its requirement is the placeholder version its replace line resolves.
-func Check(root string) (Result, error) {
+// dependency here: its requirement is the placeholder version its replace line resolves, except in
+// a published module, one other repositories require, named by its folder: there a workspace
+// module required at Placeholder is Unresolvable.
+func Check(root string, published ...string) (Result, error) {
 	work, err := workspace.Read(root)
 	if err != nil {
 		return Result{}, err
@@ -79,6 +99,9 @@ func Check(root string) (Result, error) {
 		}
 		for _, r := range f.Require {
 			if own[r.Mod.Path] {
+				if r.Mod.Version == Placeholder && slices.Contains(published, dir) {
+					res.Unresolvable = append(res.Unresolvable, Unresolvable{Module: dir, Path: r.Mod.Path})
+				}
 				continue
 			}
 			if versions[r.Mod.Path] == nil {
