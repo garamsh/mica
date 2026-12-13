@@ -129,3 +129,27 @@ func TestFake_RefusesACursorOlderThanTheLogKeeps(t *testing.T) {
 	require.NoError(t, err, "the cursor just before the oldest event kept misses nothing")
 	assert.Len(t, kept.Events, 2)
 }
+
+func TestFake_SetGatewayKeysRotatesTheKeysItListsAndTakesASecretSealedTo(t *testing.T) {
+	keys := gatewayKeys(t, 2)
+	s := machineapifake.Start(t, machineapifake.Options{GatewayKeys: keys[:1]})
+	c := s.Client("garam")
+	put := func(k machineapi.GatewayKey) error {
+		r, err := machineapi.SealSecret(k, "garam", "github", machineapi.SecretRequest{Hosts: []string{"api.github.com"}}, []byte("v"), nil)
+		require.NoError(t, err)
+		_, _, err = c.PutSecret(t.Context(), "github", r)
+		return err
+	}
+	require.NoError(t, put(keys[0]))
+	require.Error(t, put(keys[1]), "a key the fake does not list is refused")
+
+	s.SetGatewayKeys(keys[1:])
+	listed, err := c.GatewayKeys(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, keys[1:], listed)
+	held, err := c.Secret(t.Context(), "github")
+	require.NoError(t, err)
+	assert.Equal(t, keys[0].ID, held.KeyID, "a secret sealed to the key rotated out is kept")
+	require.Error(t, put(keys[0]), "the key rotated out is refused")
+	require.NoError(t, put(keys[1]), "control: the key rotated in is taken")
+}
