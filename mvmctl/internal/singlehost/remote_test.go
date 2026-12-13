@@ -105,3 +105,26 @@ func TestMachineAPIAnswers_ListsTheCallersMachinesTrustingOnlyItsCAFile(t *testi
 	c.CA = "/other"
 	require.ErrorContains(t, probe(context.Background(), c), "certificate signed by unknown authority", "a server the CA file does not name is refused")
 }
+
+func TestProxyForwards_FailsUntilTheProxyForwardsOnATableYoungEnough(t *testing.T) {
+	var answer string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method+" "+r.URL.Path != "GET /healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, answer)
+	}))
+	t.Cleanup(srv.Close)
+	probe := singlehost.ProxyForwards(srv.Listener.Addr().String())
+
+	answer = `{"revision":0,"expired":true}`
+	require.ErrorContains(t, probe(context.Background()), "has loaded no routes from hostd yet")
+	answer = `{"revision":4,"receivedAt":"2026-12-12T00:00:00Z","expired":true}`
+	require.ErrorContains(t, probe(context.Background()), "revision 4, are older than its --route-max-age")
+	answer = `{"revision":4,"receivedAt":"2026-12-12T00:00:00Z","expired":false}`
+	require.NoError(t, probe(context.Background()), "a proxy forwarding on a young table answers")
+
+	srv.Close()
+	require.Error(t, probe(context.Background()), "a proxy that does not answer fails")
+}

@@ -542,7 +542,28 @@ func TestSingleHost_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		h.stop()
 		h.o.Signer = signer
 		h.start()
-		table(true)
+		f = table(true)
+		i = slices.IndexFunc(f.Routes, func(r routeapi.Route) bool { return r.Hostname == open })
+		require.Empty(t, f.Routes[i].Caller, "control: a service that is not callerOnly is any client's")
+
+		// --machine-caller-only makes every service its caller's alone, the open one too (ADR 0108).
+		h.stop()
+		h.o.CallerOnly = true
+		h.start()
+		require.Eventually(t, func() bool {
+			b, err := os.ReadFile(filepath.Join(dir, "routes.json"))
+			f = routeapi.File{}
+			if err != nil || json.Unmarshal(b, &f) != nil {
+				return false
+			}
+			i := slices.IndexFunc(f.Routes, func(r routeapi.Route) bool { return r.Hostname == open })
+			return i >= 0 && f.Routes[i].Caller == "garam"
+		}, 10*time.Second, 20*time.Millisecond, "the open service's route names the Machine's caller")
+		assert.False(t, slices.ContainsFunc(f.Routes, func(r routeapi.Route) bool { return r.Caller == "" }), "no route is any client's")
+		require.NotNil(t, f.Callers, "the table carries the caller trust its routes are checked against")
+		h.stop()
+		h.o.CallerOnly = false
+		h.start()
 	})
 
 	machineapitest.Run(t, machineapitest.Config{

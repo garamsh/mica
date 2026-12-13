@@ -87,6 +87,9 @@ type host struct {
 	// probeErr is what the Machine API probe answers, and probed what it was asked.
 	probeErr error
 	probed   []singlehost.Caller
+	// proxyErr is what mvm-proxy's health answers, and proxyProbed how often it was asked.
+	proxyErr    error
+	proxyProbed int
 }
 
 const gateway = "10.77.0.1"
@@ -105,7 +108,7 @@ func newHost(t *testing.T) *host {
 	for _, c := range []string{"Linux 6.12 or later", hostcheck.KVM, hostcheck.ImageCacheCondition(hostcheck.DefaultStateDir)} {
 		h.conditions = append(h.conditions, hostcheck.Result{Condition: c})
 	}
-	for _, f := range []string{"/usr/bin/mvmd", "/usr/lib/mvmd/guest/guest.json", "/usr/bin/mvm-hostd", "/usr/bin/mvm-signer", "/usr/bin/mvm-egress"} {
+	for _, f := range []string{"/usr/bin/mvmd", "/usr/lib/mvmd/guest/guest.json", "/usr/bin/mvm-hostd", "/usr/bin/mvm-signer", "/usr/bin/mvm-egress", "/usr/bin/mvm-proxy"} {
 		h.write(f, "packaged", 0o755)
 	}
 	h.write(singlehost.ShippedTemplate, shippedTemplate, 0o644)
@@ -141,8 +144,9 @@ func (h *host) setupWith(o singlehost.Options) (singlehost.Outcome, string, erro
 	var log bytes.Buffer
 	sh := singlehost.Host{
 		Root: h.root, Check: h.check, ImageCache: h, Commands: h, Signer: h, Log: &log,
-		Probe: func(_ context.Context, c singlehost.Caller) error { h.probed = append(h.probed, c); return h.probeErr },
-		Now:   func() time.Time { return h.now }, Wait: 30 * time.Millisecond, Poll: time.Millisecond,
+		Probe:      func(_ context.Context, c singlehost.Caller) error { h.probed = append(h.probed, c); return h.probeErr },
+		ProxyProbe: func(context.Context) error { h.proxyProbed++; return h.proxyErr },
+		Now:        func() time.Time { return h.now }, Wait: 30 * time.Millisecond, Poll: time.Millisecond,
 	}
 	out, err := sh.Setup(context.Background(), o)
 	return out, log.String(), err
@@ -287,6 +291,7 @@ func TestSetup_SetsAFreshHostUpAndIssuesTheCallerACertificate(t *testing.T) {
 	assert.Equal(t, singlehost.Caller{
 		Name: "garam", MachineAPI: "https://127.0.0.1:7600", Certificate: "/var/lib/mvmctl/callers/garam/tls.crt",
 		Key: "/var/lib/mvmctl/callers/garam/tls.key", CA: "/var/lib/mvmctl/callers/garam/ca.crt", NotAfter: out.Caller.NotAfter,
+		Proxy: "127.0.0.1:7643", ProxyCA: "/var/lib/mvmctl/callers/garam/proxy-ca.crt",
 	}, out.Caller)
 	cert := h.callerCert()
 	assert.Equal(t, "garam", cert.Subject.CommonName)
@@ -327,17 +332,204 @@ func TestSetup_SetsAFreshHostUpAndIssuesTheCallerACertificate(t *testing.T) {
 	assert.Equal(t, "# Written by mvmctl setup single-host (ADR 0089), which replaces this file each time it runs.\n"+
 		"MVM_HOSTD_ARGS=--listen=127.0.0.1:7443 --cert=/var/lib/mvm-signer/node/tls.crt --key=/var/lib/mvm-signer/node/tls.key --client-ca=/var/lib/mvm-signer/node/client-ca.crt --signer-pair"+
 		" --revocation-public-key=/var/lib/mvmctl/single-host/revocation.pub --revocation-signer-socket=/run/mvm-signer/signer.sock"+
-		" --machine-zone=garam.run --machine-api-addr=127.0.0.1:7600 --machine-gateway=10.77.0.1 --host-file=/etc/mvmd/hostd/host.json\n", h.read(singlehost.HostdEnv))
+		" --machine-zone=garam.run --machine-api-addr=127.0.0.1:7600 --machine-gateway=10.77.0.1 --host-file=/etc/mvmd/hostd/host.json"+
+		" --proxy-health-addr=127.0.0.1:7480 --proxy-tls-port=7643 --machine-caller-only\n", h.read(singlehost.HostdEnv))
 	assert.Equal(t, "{\"labels\":{}}\n", h.read(singlehost.HostFile), "the host file hostd places each Machine by, with no region and no labels")
 	assert.Contains(t, h.read(singlehost.HostdDropIn), "\n[Unit]\nWants=mvm-signer.service\nAfter=mvm-signer.service\n")
 
 	assert.Equal(t, [][]string{
 		{"daemon-reload"},
 		{"enable", "--now", "mvm-signer.service"}, {"restart", "mvm-signer.service"},
-		{"enable", "--now", "mvmd.service", "mvm-egress.service", "mvm-hostd.service"}, {"restart", "mvm-hostd.service"},
+		{"enable", "--now", "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"}, {"restart", "mvm-hostd.service", "mvm-proxy.service"},
 	}, h.ran("systemctl"), "the signer runs before hostd, which reads it at its start")
 	assert.Equal(t, []singlehost.Caller{out.Caller}, h.probed, "setup ends once the Machine API answers the caller")
+	assert.Equal(t, 1, h.proxyProbed, "and mvm-proxy forwards on hostd's routes")
 	assert.Zero(t, h.ensured, "the image cache took fs-verity already")
+}
+
+// zonePair is the zone's certificate and key mvm-proxy serves, and the authority the caller is given.
+func (h *host) zonePair(c singlehost.Caller) (cert *x509.Certificate, key *ecdsa.PrivateKey, ca *x509.Certificate) {
+	h.t.Helper()
+	parse := func(p string) *x509.Certificate {
+		b, _ := pem.Decode([]byte(h.read(p)))
+		require.NotNil(h.t, b, p)
+		cert, err := x509.ParseCertificate(b.Bytes)
+		require.NoError(h.t, err, p)
+		return cert
+	}
+	kb, _ := pem.Decode([]byte(h.read(singlehost.ZoneKey)))
+	require.NotNil(h.t, kb)
+	k, err := x509.ParsePKCS8PrivateKey(kb.Bytes)
+	require.NoError(h.t, err)
+	return parse(singlehost.ZoneCert), k.(*ecdsa.PrivateKey), parse(c.ProxyCA)
+}
+
+func TestSetup_RunsTheProxyOnTheLoopbackForTheMachinesCallersAlone(t *testing.T) {
+	h := newHost(t)
+	out, log, err := h.setup()
+	require.NoError(t, err, log)
+
+	assert.Equal(t, "# Written by mvmctl setup single-host (ADR 0089), which replaces this file each time it runs.\n"+
+		"MVM_PROXY_ARGS=--listen=127.0.0.1:7643 --cert=/etc/mvmd/proxy/zone.crt --key=/etc/mvmd/proxy/zone.key"+
+		" --routes-file=/var/lib/naru/proxy-routes/routes.json --revision-file=/run/mvm-proxy/revision --health-addr=127.0.0.1:7480\n", h.read(singlehost.ProxyEnv),
+		"the proxy listens on the loopback alone and answers no plain HTTP")
+	assert.Contains(t, h.read(singlehost.HostdEnv), " --proxy-health-addr=127.0.0.1:7480 --proxy-tls-port=7643 --machine-caller-only\n",
+		"hostd writes the proxy's routes, each its Machine's caller's alone")
+
+	cert, key, ca := h.zonePair(out.Caller)
+	assert.True(t, key.PublicKey.Equal(cert.PublicKey), "the zone's key is its certificate's")
+	assert.Equal(t, h.read(singlehost.ZoneAuthority), h.read(out.Caller.ProxyCA), "the caller trusts the zone authority")
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	_, err = cert.Verify(x509.VerifyOptions{Roots: roots, DNSName: "m-a1b2c3.garam.run", KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
+	require.NoError(t, err, "the zone's certificate covers a Machine's stable name and chains to the authority the caller is given")
+	assert.Equal(t, []string{"garam.run"}, ca.PermittedDNSDomains, "the authority vouches for no name outside the zone")
+	assert.True(t, ca.PermittedDNSDomainsCritical)
+	for p, mode := range map[string]os.FileMode{singlehost.ZoneKey: 0o640, singlehost.ZoneCert: 0o644, singlehost.Dir + "/zone-ca.key": 0o600, out.Caller.ProxyCA: 0o644} {
+		info, err := os.Stat(h.path(p))
+		require.NoError(t, err, p)
+		assert.Equal(t, mode, info.Mode().Perm(), p)
+	}
+	assert.Contains(t, h.ran("chown"), []string{"root:mvm-proxy", h.path(singlehost.ZoneKey)}, "the proxy's group reads the zone's key")
+	for _, d := range []string{"/etc/mvmd/proxy", "/var/lib/naru/proxy-routes"} {
+		assert.Contains(t, h.ran("install"), []string{"-d", "-o", "root", "-g", "mvm-proxy", "-m", "0750", h.path(d)}, d)
+	}
+	assert.Contains(t, log, "mvm-proxy forwards the Machines' services at 127.0.0.1:7643 for their callers alone")
+}
+
+func TestSetup_IssuesTheZoneAgainWhereItIsNotTheAuthoritysOrItsKeys(t *testing.T) {
+	h := newHost(t)
+	first, _, err := h.setup()
+	require.NoError(t, err)
+	authority := h.read(singlehost.ZoneAuthority)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	h.write(singlehost.ZoneKey, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), 0o640)
+	h.calls = nil
+
+	_, _, err = h.setup()
+	require.NoError(t, err)
+	cert, zoneKey, _ := h.zonePair(first.Caller)
+	assert.True(t, zoneKey.PublicKey.Equal(cert.PublicKey), "a certificate for the key is issued")
+	assert.False(t, zoneKey.Equal(key), "for a new key")
+	assert.Equal(t, authority, h.read(singlehost.ZoneAuthority), "the authority is kept")
+	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-proxy.service"}, "the proxy serves the new pair")
+}
+
+func TestSetup_MakesTheZoneAuthorityAgainWithinItsLastThirtyDays(t *testing.T) {
+	h := newHost(t)
+	// The authority setup made ten years ago ends in 29 days, and so does the certificate it issued.
+	old := newAuthority(t, "zone")
+	old.cert = selfSigned(t, old.key, h.now.Add(29*24*time.Hour))
+	h.write(singlehost.ZoneAuthority, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: old.cert.Raw})), 0o644)
+	h.write(singlehost.Dir+"/zone-ca.key", pkcs8(t, old.key), 0o600)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	leaf := zoneLeaf(t, old, &leafKey.PublicKey)
+	h.write(singlehost.ZoneCert, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})), 0o644)
+	h.write(singlehost.ZoneKey, pkcs8(t, leafKey), 0o640)
+
+	out, log, err := h.setup()
+	require.NoError(t, err, log)
+	cert, _, ca := h.zonePair(out.Caller)
+	assert.NotEqual(t, old.cert.Raw, ca.Raw, "a new authority")
+	assert.True(t, ca.NotAfter.After(h.now.Add(9*365*24*time.Hour)), "valid for years")
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	_, err = cert.Verify(x509.VerifyOptions{Roots: roots, DNSName: "m-a1b2c3.garam.run", KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
+	require.NoError(t, err, "the zone's certificate is the new authority's")
+	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-hostd.service", "mvm-proxy.service"})
+
+	// Control: 31 days before its end the authority and its certificate are kept.
+	h2 := newHost(t)
+	old.cert = selfSigned(t, old.key, h2.now.Add(31*24*time.Hour))
+	leaf = zoneLeaf(t, old, &leafKey.PublicKey)
+	h2.write(singlehost.ZoneAuthority, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: old.cert.Raw})), 0o644)
+	h2.write(singlehost.Dir+"/zone-ca.key", pkcs8(t, old.key), 0o600)
+	h2.write(singlehost.ZoneCert, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})), 0o644)
+	h2.write(singlehost.ZoneKey, pkcs8(t, leafKey), 0o640)
+	out, _, err = h2.setup()
+	require.NoError(t, err)
+	_, _, ca = h2.zonePair(out.Caller)
+	assert.Equal(t, old.cert.Raw, ca.Raw, "control: the authority is kept")
+	assert.Equal(t, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})), h2.read(singlehost.ZoneCert), "control: its certificate is kept")
+}
+
+// zoneLeaf is the zone's certificate for pub, as setup issues it from a.
+func zoneLeaf(t *testing.T, a authority, pub any) *x509.Certificate {
+	t.Helper()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(8), Subject: pkix.Name{CommonName: "*.garam.run"}, DNSNames: []string{"*.garam.run"},
+		NotBefore: a.cert.NotBefore, NotAfter: a.cert.NotAfter,
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, a.cert, pub, a.key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	return cert
+}
+
+// selfSigned is a zone authority of key, the zone's alone, valid until notAfter.
+func selfSigned(t *testing.T, key *ecdsa.PrivateKey, notAfter time.Time) *x509.Certificate {
+	t.Helper()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "zone"}, NotBefore: notAfter.Add(-10 * 365 * 24 * time.Hour), NotAfter: notAfter,
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, PermittedDNSDomains: []string{"garam.run"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	return cert
+}
+
+func pkcs8(t *testing.T, key *ecdsa.PrivateKey) string {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func TestSetup_RefusesAZoneCertificateOrKeyItDidNotWrite(t *testing.T) {
+	other := newAuthority(t, "the site's")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	theirs := other.issue(t, "*.garam.run", identity.RoleCaller, &key.PublicKey, time.Now().Add(90*24*time.Hour), x509.ExtKeyUsageServerAuth)
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"another authority's certificate": {map[string]string{singlehost.ZoneCert: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: theirs.Raw})), singlehost.ZoneKey: pkcs8(t, key)},
+			"/etc/mvmd/proxy/zone.crt was not written by setup single-host"},
+		"a key without a certificate": {map[string]string{singlehost.ZoneKey: pkcs8(t, key)},
+			"/etc/mvmd/proxy/zone.key is there without /etc/mvmd/proxy/zone.crt, so it was not written by setup single-host"},
+		"a certificate that is no PEM": {map[string]string{singlehost.ZoneCert: "not PEM\n"}, "/etc/mvmd/proxy/zone.crt was not written by setup single-host"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			for f, content := range c.files {
+				h.write(f, content, 0o640)
+			}
+			_, _, err := h.setup()
+			require.ErrorContains(t, err, c.want)
+			assert.Empty(t, h.calls, "nothing is made or started")
+			assert.False(t, h.exists(singlehost.ProxyEnv), "no file is written")
+			for f, content := range c.files {
+				assert.Equal(t, content, h.read(f), "%s is kept", f)
+			}
+		})
+	}
+}
+
+func TestSetup_FailsWhereTheProxyNeverForwards(t *testing.T) {
+	h := newHost(t)
+	h.proxyErr = errors.New("mvm-proxy has loaded no routes from hostd yet")
+	_, _, err := h.setup()
+	require.ErrorContains(t, err, "mvm-proxy at 127.0.0.1:7480 to forward on the routes hostd writes: mvm-proxy has loaded no routes from hostd yet; journalctl -u mvm-proxy -u mvm-hostd says why")
+	assert.Greater(t, h.proxyProbed, 1, "it asks again until the wait ends")
 }
 
 func TestSetup_RunAgainKeepsWhatIsThereAndRestartsNothing(t *testing.T) {
@@ -345,7 +537,8 @@ func TestSetup_RunAgainKeepsWhatIsThereAndRestartsNothing(t *testing.T) {
 	first, _, err := h.setup()
 	require.NoError(t, err)
 	files := map[string]string{}
-	for _, f := range []string{singlehost.Dir + "/root.person", singlehost.Dir + "/passphrase", singlehost.Dir + "/recovery.key", singlehost.SignerEnv, singlehost.HostdEnv, singlehost.HostdDropIn, singlehost.HostFile, first.Caller.Certificate, first.Caller.Key} {
+	for _, f := range []string{singlehost.Dir + "/root.person", singlehost.Dir + "/passphrase", singlehost.Dir + "/recovery.key", singlehost.SignerEnv, singlehost.HostdEnv, singlehost.HostdDropIn, singlehost.HostFile, first.Caller.Certificate, first.Caller.Key,
+		singlehost.ProxyEnv, singlehost.ZoneCert, singlehost.ZoneKey, singlehost.ZoneAuthority, first.Caller.ProxyCA} {
 		files[f] = h.read(f)
 	}
 	h.calls = nil
@@ -358,8 +551,9 @@ func TestSetup_RunAgainKeepsWhatIsThereAndRestartsNothing(t *testing.T) {
 	}
 	assert.Len(t, h.issued, 1, "the caller's certificate is not issued again")
 	assert.Empty(t, h.ran("runuser"), "the signer is not initialised again")
-	assert.Equal(t, [][]string{{"daemon-reload"}, {"enable", "--now", "mvm-signer.service"}, {"enable", "--now", "mvmd.service", "mvm-egress.service", "mvm-hostd.service"}}, h.ran("systemctl"))
+	assert.Equal(t, [][]string{{"daemon-reload"}, {"enable", "--now", "mvm-signer.service"}, {"enable", "--now", "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"}}, h.ran("systemctl"))
 	assert.Contains(t, log, "kept root's person file")
+	assert.Contains(t, log, "kept the zone's certificate")
 	assert.Contains(t, log, "kept garam's certificate")
 }
 
@@ -470,7 +664,7 @@ func TestSetup_RefusesAUnitsFileItDidNotWrite(t *testing.T) {
 	_, _, err = h.setup()
 	require.NoError(t, err)
 	assert.Contains(t, h.read(singlehost.HostdEnv), "--machine-zone=garam.run")
-	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-hostd.service"})
+	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-hostd.service", "mvm-proxy.service"}, "hostd, and the proxy the refused run never configured")
 }
 
 func TestSetup_KeepsAHostFileThatIsThere(t *testing.T) {
@@ -534,11 +728,13 @@ func TestSetup_RefusesASignerItDidNotMake(t *testing.T) {
 }
 
 func TestSetup_NamesThePackageOfAFileItNeeds(t *testing.T) {
-	h := newHost(t)
-	require.NoError(t, os.Remove(h.path("/usr/bin/mvm-signer")))
-	_, _, err := h.setup()
-	require.ErrorContains(t, err, "/usr/bin/mvm-signer is missing: install the mvm-signer package")
-	assert.Empty(t, h.calls)
+	for _, pkg := range []string{"mvm-signer", "mvm-proxy"} {
+		h := newHost(t)
+		require.NoError(t, os.Remove(h.path("/usr/bin/"+pkg)))
+		_, _, err := h.setup()
+		require.ErrorContains(t, err, "/usr/bin/"+pkg+" is missing: install the "+pkg+" package")
+		assert.Empty(t, h.calls)
+	}
 }
 
 func TestSetup_FailsWhereTheMachineAPINeverAnswers(t *testing.T) {
@@ -567,8 +763,8 @@ func TestReport_WritesOneLineOfJSONAndTheExitCodeOfEachEnd(t *testing.T) {
 		code int
 		want string
 	}{
-		{"ready", singlehost.Outcome{State: singlehost.Ready, Caller: singlehost.Caller{Name: "garam", MachineAPI: singlehost.MachineAPI, Certificate: "/c", Key: "/k", CA: "/a", NotAfter: notAfter}}, nil, 0,
-			`{"state":"ready","machineApi":"https://127.0.0.1:7600","zone":"garam.run","caller":"garam","certificate":"/c","key":"/k","ca":"/a","notAfter":"2027-03-11T07:00:00Z"}`},
+		{"ready", singlehost.Outcome{State: singlehost.Ready, Caller: singlehost.Caller{Name: "garam", MachineAPI: singlehost.MachineAPI, Certificate: "/c", Key: "/k", CA: "/a", NotAfter: notAfter, Proxy: singlehost.ProxyAddr, ProxyCA: "/p"}}, nil, 0,
+			`{"state":"ready","machineApi":"https://127.0.0.1:7600","zone":"garam.run","caller":"garam","certificate":"/c","key":"/k","ca":"/a","notAfter":"2027-03-11T07:00:00Z","proxy":"127.0.0.1:7643","proxyCa":"/p"}`},
 		{"no-kvm", singlehost.Outcome{State: singlehost.NoKVM, Missing: missing}, nil, 3,
 			`{"state":"no-kvm","missing":[{"condition":"/dev/kvm (KVM with VT-x or AMD-V)","missing":"there is no /dev/kvm"}]}`},
 		{"host-unfit", singlehost.Outcome{State: singlehost.HostUnfit, Missing: []hostcheck.Result{{Condition: "WireGuard", Missing: "load wireguard"}}}, nil, 4,
