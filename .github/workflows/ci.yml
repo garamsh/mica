@@ -35,7 +35,7 @@ jobs:
           uname -r
       # Pins cargo-deny at the version stack-rust.md names; the action checks the download
       # against the checksum it records for that version.
-      - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
         with:
           tool: cargo-deny@0.20.2
       # The verified downloads of converter/mkfs-erofs/build.sh, keyed on the digests it pins, so
