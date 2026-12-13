@@ -46,8 +46,11 @@ const (
 
 // pki is a test authority with the zone's wildcard pair and an alias's own pair.
 type pki struct {
-	pool        *x509.CertPool
-	zone        tls.Certificate
+	pool *x509.CertPool
+	// zoneCert and zoneKey are the zone's pair, of serial 2, as PEM.
+	zoneCert, zoneKey string
+	// issue returns a new pair, as PEM, of serial for name, from the authority.
+	issue       func(serial int64, name string) (string, string)
 	aliasCert   string
 	aliasKey    string
 	aliasSerial *big.Int
@@ -81,12 +84,10 @@ func newPKI(t *testing.T) pki {
 			string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
 	}
 	zc, zk := leaf(2, "*.m.test")
-	zone, err := tls.X509KeyPair([]byte(zc), []byte(zk))
-	require.NoError(t, err)
 	ac, ak := leaf(3, alias)
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	return pki{pool: pool, zone: zone, aliasCert: ac, aliasKey: ak, aliasSerial: big.NewInt(3)}
+	return pki{pool: pool, zoneCert: zc, zoneKey: zk, issue: leaf, aliasCert: ac, aliasKey: ak, aliasSerial: big.NewInt(3)}
 }
 
 // backend is a Machine's http service: it answers what it saw of each request.
@@ -137,13 +138,15 @@ func loopbackDial(ctx context.Context, network, address string, local netip.Addr
 	return d.DialContext(ctx, network, ap.String())
 }
 
-// fixture is a proxy serving on a loopback listener, with its routes file and clock.
+// fixture is a proxy serving on a loopback listener, with its routes file, the zone's pair and
+// clock.
 type fixture struct {
 	t        *testing.T
 	pki      pki
 	addr     string
 	dir      string
 	routes   *proxy.Routes
+	zone     *proxy.Zone
 	srv      *proxy.Server
 	now      atomic.Pointer[time.Time]
 	received time.Time
@@ -170,6 +173,23 @@ func (b *lockedBuffer) String() string {
 
 func (f *fixture) path() string     { return filepath.Join(f.dir, "routes.json") }
 func (f *fixture) revision() string { return filepath.Join(f.dir, "revision") }
+func (f *fixture) zoneCert() string { return filepath.Join(f.dir, "zone.crt") }
+func (f *fixture) zoneKey() string  { return filepath.Join(f.dir, "zone.key") }
+
+// writeZone replaces the zone's certificate file, then its key file, each by a rename, and reads
+// them back.
+func (f *fixture) writeZone(cert, key string) {
+	f.t.Helper()
+	for _, file := range []struct{ path, content string }{{f.zoneCert(), cert}, {f.zoneKey(), key}} {
+		path, content := file.path, file.content
+		tmp := path + ".tmp"
+		require.NoError(f.t, os.WriteFile(tmp, []byte(content), 0o640))
+		require.NoError(f.t, os.Rename(tmp, path))
+		got, err := os.ReadFile(path)
+		require.NoError(f.t, err)
+		require.Equal(f.t, content, string(got))
+	}
+}
 
 func (f *fixture) write(revision int64, mesh string, routes ...routeapi.Route) {
 	f.t.Helper()
@@ -205,7 +225,10 @@ func newFixtureWith(t *testing.T, tune func(*proxy.Config), maxAge time.Duration
 	clock := func() time.Time { return *f.now.Load() }
 	f.routes = proxy.NewRoutes(f.path(), f.revision(), clock, log)
 	require.NoError(t, f.routes.Load())
-	conf := proxy.Config{Zone: f.pki.zone, Routes: f.routes, MaxAge: maxAge, Now: clock, Log: log, Dial: loopbackDial}
+	f.writeZone(f.pki.zoneCert, f.pki.zoneKey)
+	f.zone = proxy.NewZone(f.zoneCert(), f.zoneKey(), log)
+	require.NoError(t, f.zone.Load())
+	conf := proxy.Config{Zone: f.zone, Routes: f.routes, MaxAge: maxAge, Now: clock, Log: log, Dial: loopbackDial}
 	if tune != nil {
 		tune(&conf)
 	}
@@ -665,7 +688,7 @@ func TestProxy_KeepsAcceptingAfterAnAcceptFails(t *testing.T) {
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	l := &failingOnce{Listener: inner}
-	srv := proxy.New(proxy.Config{Zone: f.pki.zone, Routes: f.routes, MaxAge: time.Hour, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Dial: loopbackDial})
+	srv := proxy.New(proxy.Config{Zone: f.zone, Routes: f.routes, MaxAge: time.Hour, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Dial: loopbackDial})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = srv.Serve(ctx, l); close(done) }()

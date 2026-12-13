@@ -4,7 +4,7 @@ The operator's steps on a cluster of package hosts to give every host a LAN inte
 
 It starts from the cluster of [new-cluster.md](./new-cluster.md), whose "Check the cluster" answers. A package host has no init and no `spec.proxy` or `spec.host.network` to patch, so the flags that init derives from them ([naru/config.md](../architecture/naru/config.md) §`proxy`) go in the host's `/etc/mvmd/<unit>.env` ([install.md](./install.md) step 5). The steps for an image host are [naru/run-machines-across-hosts.md](./naru/run-machines-across-hosts.md) §2 and §3, whose orch steps (the grant, the pools and the exposures) are the same here. Issuing the zone's wildcard certificate and the zone's DNS records are the site's.
 
-Checked as [README.md](./README.md) states, against commit e954bfbfdcc40e2138400d173b5de13779b334c1 of garamsh/mvmd: the flags are read from `host/cmd/mvm-hostd/main.go`, `proxy/cmd/mvm-proxy/main.go` and `lib/init/config/daemons.go`, and the proxy host's setup from `startProxy` in `tooling/qemu/fleet/fleet_test.go`, which runs it on VMs with KVM. The steps below were run in this order on aurora, three package hosts on `0.1.0~dev.7`, on 2026-12-12: two proxy exposures were announced, one on each proxy host, port 80 answered a 308 redirect and TLS on 443 verified.
+Checked as [README.md](./README.md) states, against commit e954bfbfdcc40e2138400d173b5de13779b334c1 of garamsh/mvmd: the flags are read from `host/cmd/mvm-hostd/main.go`, `proxy/cmd/mvm-proxy/main.go` and `lib/init/config/daemons.go`, and the proxy host's setup from `startProxy` in `tooling/qemu/fleet/fleet_test.go`, which runs it on VMs with KVM. §Renewing the zone's pair is read from `proxy/internal/proxy/zone.go` as pull request #1054 adds it, and was run only in that package's tests. The steps below were run in this order on aurora, three package hosts on `0.1.0~dev.7`, on 2026-12-12: two proxy exposures were announced, one on each proxy host, port 80 answered a 308 redirect and TLS on 443 verified.
 
 Values in angle brackets are yours. Every `mvmctl` command that talks to orch takes `--orch-url`, `--orch-ca`, `--identity` and `--passphrase-file`, as in new-cluster.md step 14; none of the commands below takes `--socket`, which is the signer's. A command of the signer, such as `mvmctl caller token`, reaches it on a package host through `--socket <dir>/signer.sock`, the first member's signer socket forwarded over SSH as new-cluster.md step 6 says, with `--admin <dir>/root.person --passphrase-file <pass>`.
 
@@ -29,7 +29,7 @@ In `MVM_PROXY_ARGS`, for `mvm-proxy`:
 | Flag | Value | Why |
 |---|---|---|
 | `--listen` | `0.0.0.0:443` | Where TLS is terminated; at least one address must be on `0.0.0.0`. |
-| `--cert`, `--key` | the zone's certificate with its chain, and its key | PEM files that the user `mvm-proxy` reads. |
+| `--cert`, `--key` | the zone's certificate with its chain, and its key | PEM files that the user `mvm-proxy` reads, again every `--reload-interval` (1 s), so a renewed pair needs no restart (§Renewing the zone's pair). |
 | `--routes-file` | `/var/lib/naru/proxy-routes/routes.json` | The table hostd writes. hostd has no flag for it, so the proxy's must be this. |
 | `--revision-file` | `/run/mvm-proxy/revision` | Where the proxy writes the revision it loaded, for hostd. The unit's `RuntimeDirectory` makes `/run/mvm-proxy`. |
 | `--health-addr` | `127.0.0.1:7480` | The same as hostd's `--proxy-health-addr`. |
@@ -88,6 +88,15 @@ The proxy takes no orch address and no authority: it trusts nothing over the net
 
    `--host-management-prefix` and `--host-egress-interface` have orch check the mesh pool against the management prefix. It prints `mvmctl: orch keeps the host profile; hosts admitted from now on are built from it`. Hosts already admitted get a mesh address on orch's next pass; `mvmctl host get <host ID>` shows it as `meshAddress`.
 7. **A network and an address pool**, then **a proxy exposure for each proxy host**, as [naru/run-machines-across-hosts.md](./naru/run-machines-across-hosts.md) §3 steps 1 to 3 say: `mvmctl network apply -f network.yaml`, `mvmctl address-pool apply -f pool.yaml` with the LAN addresses nothing else uses, and `mvmctl proxy-exposure apply -f exposure.yaml` with `ports: [443, 80]` and a `requestedAddress` for each. The host announces an address with a gratuitous ARP on its LAN interface, so each address lies inside a prefix of that interface (`host/internal/network/exposure.go`, `ErrOutsideLAN`).
+
+## Renewing the zone's pair
+
+The proxy reads `zone.crt` and `zone.key` every second and serves a pair that changed to the handshakes after it. Connections already open keep the certificate their handshake took, and nothing restarts.
+
+1. **Write the renewed pair** over the two files, with the same owners and modes as step 1 of §On each proxy host, the certificate and then the key, each written to a new file in `/etc/mvmd/proxy/` and renamed over the old. A renewal tool that writes the files in place is read the same way.
+2. **Check it loaded.** Within a second `journalctl -u mvm-proxy` logs `loaded the zone's certificate` with the new `serial` and `not_after`, and `openssl s_client -connect 127.0.0.1:443 -servername m-<id>.<zone> </dev/null 2>/dev/null | openssl x509 -noout -serial -enddate` prints them.
+   - Between the two renames the proxy may see the new certificate with the old key: it logs `kept the zone's certificate it had` with `private key does not match public key` (`private key type does not match public key type` where the key's type changed), keeps serving the old pair, and loads the new one once the key is written.
+   - A pair that does not parse, or whose key is not the certificate's, logs `kept the zone's certificate it had` once and leaves the old pair in service until a pair that loads is written.
 
 ## Check
 
