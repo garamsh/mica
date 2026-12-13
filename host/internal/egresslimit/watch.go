@@ -43,14 +43,18 @@ type Watch struct {
 	seen map[netip.Addr][]sample
 }
 
-// sample is the tries a pass found a Machine made since the pass before.
+// sample is the tries a pass found a Machine made since the pass before, and the microVM that held
+// the address then.
 type sample struct {
-	at    time.Time
-	tries network.Tries
+	at      time.Time
+	microVM string
+	tries   network.Tries
 }
 
 // Once reads the tries, adds what each Machine made since the last pass to its window, and stops each
 // Machine past a most. A count lower than the last, as after the table was replaced, counts from zero.
+// Tries count toward the microVM that held the address when they were read: an address a new microVM
+// took starts its window empty, so a Machine is never stopped for the tries of one deleted before it.
 func (w *Watch) Once(ctx context.Context) error {
 	now := w.Now()
 	cur, err := w.Tries.Tries(ctx)
@@ -60,46 +64,47 @@ func (w *Watch) Once(ctx context.Context) error {
 	if w.seen == nil {
 		w.seen = map[netip.Addr][]sample{}
 	}
+	fresh := map[netip.Addr]network.Tries{}
 	for a, t := range cur {
-		d := since(t, w.last[a])
-		if d != (network.Tries{}) {
-			w.seen[a] = append(w.seen[a], sample{at: now, tries: d})
+		if d := since(t, w.last[a]); d != (network.Tries{}) {
+			fresh[a] = d
+		}
+	}
+	var byAddr map[netip.Addr]Machine
+	if len(fresh) > 0 || len(w.seen) > 0 {
+		// The last count stays until the Machines are read, so tries a failed read missed are counted
+		// on the next pass.
+		if byAddr, err = w.machines(ctx); err != nil {
+			return err
 		}
 	}
 	w.last = cur
-	var over []netip.Addr
+	for a, d := range fresh {
+		m, ok := byAddr[a]
+		if !ok {
+			// No Machine holds the address now: the tries were another's, which is gone.
+			continue
+		}
+		if ss := w.seen[a]; len(ss) > 0 && ss[0].microVM != m.MicroVM {
+			delete(w.seen, a)
+		}
+		w.seen[a] = append(w.seen[a], sample{at: now, microVM: m.MicroVM, tries: d})
+	}
 	for a, ss := range w.seen {
 		for len(ss) > 0 && now.Sub(ss[0].at) >= w.Window {
 			ss = ss[1:]
 		}
-		if len(ss) == 0 {
+		m, ok := byAddr[a]
+		if len(ss) == 0 || !ok || ss[0].microVM != m.MicroVM {
+			// The window is empty, or the microVM that made the tries no longer holds the address.
 			delete(w.seen, a)
 			continue
 		}
 		w.seen[a] = ss
-		if _, why := w.past(ss); why != "" {
-			over = append(over, a)
-		}
-	}
-	if len(over) == 0 {
-		return nil
-	}
-	ms, err := w.Machines(ctx)
-	if err != nil {
-		return fmt.Errorf("list the Machines: %w", err)
-	}
-	byAddr := map[netip.Addr]Machine{}
-	for _, m := range ms {
-		byAddr[m.Address] = m
-	}
-	for _, a := range over {
-		m, ok := byAddr[a]
-		if !ok {
-			// No Machine holds the address now: the tries were another's, which is gone.
-			delete(w.seen, a)
+		kind, why := w.past(ss)
+		if why == "" {
 			continue
 		}
-		kind, why := w.past(w.seen[a])
 		if err := w.stop(ctx, m, Stop{Reason: ReasonEgressLimit, Detail: why, At: now.UTC()}, kind); err != nil {
 			w.Log.Error("cannot stop a Machine over its egress tries", "microvm", m.MicroVM, "err", err.Error())
 			continue
@@ -107,6 +112,19 @@ func (w *Watch) Once(ctx context.Context) error {
 		delete(w.seen, a)
 	}
 	return nil
+}
+
+// machines reads the Machines of the host by their addresses.
+func (w *Watch) machines(ctx context.Context) (map[netip.Addr]Machine, error) {
+	ms, err := w.Machines(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the Machines: %w", err)
+	}
+	byAddr := make(map[netip.Addr]Machine, len(ms))
+	for _, m := range ms {
+		byAddr[m.Address] = m
+	}
+	return byAddr, nil
 }
 
 // past names the kind of tries ss holds more of than the host's most, and says so in words; both are
