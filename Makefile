@@ -111,10 +111,13 @@ lint:
 lint-imports:
 	cd tooling/importcheck && go run ./cmd/importcheck -root $(CURDIR) $(addprefix -outside ,$(OUTSIDE_WORK))
 
-# lint-modules fails when two modules of go.work require one dependency at different versions, or a
-# go.mod's go directive is not go.work's. It prints how many dependencies it compared.
+# lint-modules fails when two modules of go.work require one dependency at different versions, a
+# go.mod's go directive is not go.work's, or a module of PUBLISHED_MODULES, which other repositories
+# require, requires a module of go.work at the placeholder version, which they cannot resolve. It
+# prints how many dependencies it compared.
+PUBLISHED_MODULES := lib/machineapi lib/runtimeapi
 lint-modules:
-	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR)
+	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
 
 format:
 	$(call each_module, \
