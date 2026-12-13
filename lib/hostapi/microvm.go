@@ -45,6 +45,10 @@ type CreateRequest struct {
 	// of each of the Machine's connections and of a stop it makes (ADR 0107). It is refused with a
 	// network.
 	Owner *Owner `json:"owner,omitempty"`
+	// HostDirectory is the one directory of the host the microVM shares, read and written by its
+	// guest at MountPath (ADR 0110). Only a host in single-host mode takes one, and only an image-form
+	// microVM may have it; elsewhere it is 422 on hostDirectory.
+	HostDirectory *HostDirectory `json:"hostDirectory,omitempty"`
 
 	// The OS form, in place of Image, RootDiskBytes, Disks, Env and Command: a microVM that boots
 	// BootSet, with Cmdline added to the kernel's command line, a data disk of DataDisk bytes, a
@@ -91,6 +95,15 @@ type MicroVM struct {
 	// HostStop is the stop the host made of the microVM on its own, while it is not running; absent
 	// otherwise. A start, a create or a delete of the microVM ends it.
 	HostStop *HostStop `json:"hostStop,omitempty"`
+	// HostDirectory is the directory the microVM shares, Path as mvmd resolved it.
+	HostDirectory *HostDirectory `json:"hostDirectory,omitempty"`
+}
+
+// HostDirectory is a directory of the host a microVM's guest mounts (ADR 0110): its absolute path
+// on the host, which must lie below the root the host's mvmd allows, and where the guest mounts it.
+type HostDirectory struct {
+	Path      string `json:"path"`
+	MountPath string `json:"mountPath"`
 }
 
 // Owner is the caller a Machine belongs to and the caller's name for it.

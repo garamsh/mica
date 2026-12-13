@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/garamsh/mvmd/lib/wire"
 	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck"
 	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck/linux"
 	"github.com/garamsh/mvmd/mvmctl/internal/imagecache"
@@ -33,6 +34,7 @@ func setupSingleHost(fs *pflag.FlagSet) runner {
 	caller := fs.String("caller", "garam", "the caller of the Machine API given a certificate, a lowercase DNS label")
 	user := fs.String("user", "", "the login the caller's certificate, key and authority are given to")
 	gib := fs.Int64("image-cache-gib", 64, "the size in GiB of the image cache's file system, where the host's own takes no fs-verity")
+	hostDir := fs.String("host-directory-root", "", "the directory below which a Machine may be given one directory of this host (mvmd ADR 0110); needs the cloud-hypervisor driver and virtiofsd")
 	return func(args []string, stdout, stderr io.Writer) error {
 		if err := positional(args, 0); err != nil {
 			return err
@@ -54,12 +56,13 @@ func setupSingleHost(fs *pflag.FlagSet) runner {
 				Commands:   system.Exec{},
 				Signer:     singlehost.SocketSigner{Path: singlehost.SignerSocket},
 				Probe:      singlehost.MachineAPIAnswers("/"),
+				ProxyProbe: singlehost.ProxyForwards(wire.ProxyHealthAddr),
 				Log:        stderr,
 				Now:        time.Now,
 				Wait:       2 * time.Minute,
 				Poll:       time.Second,
 			}
-			out, err = h.Setup(context.Background(), singlehost.Options{Caller: *caller, User: *user, ImageCacheBytes: *gib << 30})
+			out, err = h.Setup(context.Background(), singlehost.Options{Caller: *caller, User: *user, ImageCacheBytes: *gib << 30, HostDirectoryRoot: *hostDir})
 		}
 		code := singlehost.Report(stdout, out, err)
 		switch {

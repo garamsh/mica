@@ -25,7 +25,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/lib/identity"
+	"github.com/garamsh/mvmd/lib/machineapi"
 	"github.com/garamsh/mvmd/lib/orchapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 // fakeOrch records what mvmctl sends and answers the endpoints it calls.
@@ -46,6 +48,9 @@ type fakeOrch struct {
 	drains, grants []string
 	// callers are the grants PUT /v1/callers/{name} carried, in order.
 	callers []orchapi.Caller
+	// postedKeys are the PEMs every POST /v1/gateway-keys carried, a refused one included,
+	// gatewayKeys those it took, and deletedKeys the IDs deleted.
+	postedKeys, gatewayKeys, deletedKeys []string
 	// machines are what the Machine reads answer, and moves each move sent: "move <caller>/<name>"
 	// with its request, or "cancel <caller>/<name>".
 	machines []orchapi.Machine
@@ -372,6 +377,47 @@ func newFakeOrch(t *testing.T, pending ...orchapi.Pending) *fakeOrch {
 			_ = json.NewEncoder(w).Encode(orchapi.Host{ID: r.PathValue("id"), Proxy: verb == "grant"})
 		})
 	}
+	mux.HandleFunc("POST /v1/gateway-keys", func(w http.ResponseWriter, r *http.Request) {
+		var spec orchapi.GatewayKeySpec
+		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.postedKeys = append(f.postedKeys, spec.PEM)
+		f.mu.Unlock()
+		pub, err := sealed.ParsePublicKey([]byte(spec.PEM))
+		if err != nil {
+			http.Error(w, `{"error":"publicKey: not a key"}`, http.StatusUnprocessableEntity)
+			return
+		}
+		f.mu.Lock()
+		f.gatewayKeys = append(f.gatewayKeys, spec.PEM)
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(machineapi.NewGatewayKey(pub))
+	})
+	mux.HandleFunc("GET /v1/gateway-keys", func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		out := []machineapi.GatewayKey{}
+		for _, p := range f.gatewayKeys {
+			pub, _ := sealed.ParsePublicKey([]byte(p))
+			out = append(out, machineapi.NewGatewayKey(pub))
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	mux.HandleFunc("DELETE /v1/gateway-keys/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "in-use" {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(orchapi.Error{Message: "a secret is sealed to the gateway key", Code: orchapi.CodeGatewayKeyInUse})
+			return
+		}
+		f.mu.Lock()
+		f.deletedKeys = append(f.deletedKeys, r.PathValue("id"))
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("PUT /v1/callers/{name}", func(w http.ResponseWriter, r *http.Request) {
 		var spec orchapi.CallerSpec
 		if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {

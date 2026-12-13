@@ -105,6 +105,7 @@ func main() {
 		machineAddr    = flag.String("machine-api-addr", "0.0.0.0:"+wire.MachineAPIPort, "address of the Machine API in single-host mode")
 		machineRecords = flag.String("machine-records", "/var/lib/mvm-hostd/machines.json", "the file the Machines, snapshots, aliases and event logs are kept in, mode 0600, in single-host mode")
 		machineSigner  = flag.String("machine-signer-socket", "/run/mvm-signer/signer.sock", "the host's signer, which registers and renews the callers in single-host mode")
+		machineCaller  = flag.Bool("machine-caller-only", false, "in single-host mode, have the proxy forward every service only for its Machine's caller, as if each were callerOnly (ADR 0108)")
 	)
 	machineAliases := aliasDomains{}
 	flag.Var(machineAliases, "machine-alias-domain", "caller=domain: a domain outside the zone the caller may publish aliases in, in single-host mode; repeated")
@@ -200,6 +201,10 @@ func main() {
 	}, log)
 	if err != nil {
 		log.Error("cannot set up the revocation list", "err", err.Error())
+		os.Exit(1)
+	}
+	if err := checkCallerOnly(*machineZone, *machineCaller); err != nil {
+		log.Error(err.Error())
 		os.Exit(1)
 	}
 	if *machineZone != "" {
@@ -347,7 +352,7 @@ func main() {
 		HostID: resetID, ResetMarker: *resetMarker, Reboot: rebootInit, CheckPair: pairAfterReset(revocations, pairFile), Signer: signerNode(signer), Importer: importer,
 		SingleHost: *machineZone != ""})
 	if *machineZone != "" {
-		single := singleHostConfig{zone: *machineZone, addr: *machineAddr, records: *machineRecords, signerSocket: *machineSigner, aliasDomains: machineAliases, routes: routes != nil, gateway: gw, forbidden: forbidden}
+		single := singleHostConfig{zone: *machineZone, addr: *machineAddr, records: *machineRecords, signerSocket: *machineSigner, aliasDomains: machineAliases, routes: routes != nil, callerOnly: *machineCaller, gateway: gw, forbidden: forbidden}
 		if egressGateway != nil {
 			single.egress = egressGateway
 		}

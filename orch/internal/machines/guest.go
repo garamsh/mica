@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/machineapi"
@@ -65,4 +66,71 @@ func (s *service) WriteFile(ctx context.Context, caller, name, path string, cont
 		return err
 	}
 	return s.guests.WriteFile(ctx, host, vm, path, content)
+}
+
+// checkExecID refuses an ID that is not a name, as a Machine's is.
+func checkExecID(id string) error {
+	if err := machineapi.CheckName(id); err != nil {
+		return fmt.Errorf("%w: the exec session id: %v", machineapi.ErrInvalid, err)
+	}
+	return nil
+}
+
+func (s *service) StartExecSession(ctx context.Context, caller, name, id string, req machineapi.ExecSessionRequest) (machineapi.ExecSession, error) {
+	if err := checkExecID(id); err != nil {
+		return machineapi.ExecSession{}, err
+	}
+	if err := req.Check(); err != nil {
+		return machineapi.ExecSession{}, err
+	}
+	host, vm, spec, err := s.guest(ctx, caller, name)
+	if err != nil {
+		return machineapi.ExecSession{}, err
+	}
+	out, err := s.guests.StartExecSession(ctx, host, vm, id, hostapi.ExecSessionRequest{Command: req.Command, TimeoutSeconds: req.TimeoutSeconds, Stdin: req.Stdin, Env: spec.Env, User: spec.User, WorkingDir: spec.WorkingDir})
+	return sessionOf(out), err
+}
+
+func sessionOf(s hostapi.ExecSession) machineapi.ExecSession {
+	return machineapi.ExecSession{ID: s.ID, State: machineapi.ExecState(s.State), ExitCode: s.ExitCode, Signal: s.Signal, TimedOut: s.TimedOut, Reason: s.Reason, EndOffset: s.EndOffset}
+}
+
+func (s *service) ExecOutput(ctx context.Context, caller, name, id string, after uint64) (io.ReadCloser, error) {
+	if err := checkExecID(id); err != nil {
+		return nil, err
+	}
+	host, vm, _, err := s.guest(ctx, caller, name)
+	if err != nil {
+		return nil, err
+	}
+	return s.guests.ExecSessionOutput(ctx, host, vm, id, after)
+}
+
+func (s *service) WriteExecInput(ctx context.Context, caller, name, id string, req machineapi.ExecInputRequest) (machineapi.ExecInputResult, error) {
+	if err := checkExecID(id); err != nil {
+		return machineapi.ExecInputResult{}, err
+	}
+	if err := req.Check(); err != nil {
+		return machineapi.ExecInputResult{}, fmt.Errorf("%w: %v", ErrTooLarge, err)
+	}
+	host, vm, _, err := s.guest(ctx, caller, name)
+	if err != nil {
+		return machineapi.ExecInputResult{}, err
+	}
+	out, err := s.guests.WriteExecInput(ctx, host, vm, id, hostapi.ExecInputRequest{Offset: req.Offset, Data: req.Data, Close: req.Close})
+	return machineapi.ExecInputResult{Accepted: out.Accepted, Closed: out.Closed}, err
+}
+
+func (s *service) SignalExec(ctx context.Context, caller, name, id string, signal int32) error {
+	if err := checkExecID(id); err != nil {
+		return err
+	}
+	if err := (machineapi.ExecSignalRequest{Signal: signal}).Check(); err != nil {
+		return err
+	}
+	host, vm, _, err := s.guest(ctx, caller, name)
+	if err != nil {
+		return err
+	}
+	return s.guests.SignalExecSession(ctx, host, vm, id, signal)
 }

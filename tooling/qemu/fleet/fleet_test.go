@@ -485,11 +485,11 @@ func (f *fleet) issueOrch(i int) (crt, key string) {
 // of state "existing" joins host 1's member, which adds it and gives it the cluster.
 func (f *fleet) orchArgs(i int, members []int, state string) []string {
 	args := []string{
-		"--name=" + orchName(i), "--data-dir=/var/lib/naru/orch/etcd",
+		"--name=" + orchName(i), "--data-dir=/var/lib/mvm-orchd/etcd",
 		"--peer-url=https://" + net.JoinHostPort(nodeIP(i), orchPeerPort), "--client-url=https://" + net.JoinHostPort(nodeIP(i), orchClientPort),
 		"--initial-cluster-state=" + state, "--listen=0.0.0.0:" + orchPort,
 		"--cert=" + orchEtc + "/orch.crt", "--key=" + orchEtc + "/orch.key", "--ca=" + orchEtc + "/ca.crt",
-		"--signer-socket=" + signerSocket, "--snapshot-dir=/var/lib/naru/orch/snapshots",
+		"--signer-socket=" + signerSocket, "--snapshot-dir=/var/lib/mvm-orchd/snapshots",
 		"--revocation-public-key=" + orchEtc + "/revocation.pub",
 		"--host-client-cert=" + orchEtc + "/orch.crt", "--host-client-key=" + orchEtc + "/orch.key",
 		"--host-ca=" + orchEtc + "/host-ca.crt", "--recovery-public-key=" + orchEtc + "/recovery.pub",

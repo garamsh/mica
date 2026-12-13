@@ -16,19 +16,24 @@ import (
 	"github.com/garamsh/mvmd/lib/wire"
 )
 
-// clientSecretValue is the OAuth client's secret of the tests' oauthRefresh secret, held as a
-// value is.
-const clientSecretValue = "cs_MARKER_51c0a7"
+// clientSecretValue is the OAuth client's sealed secret of the tests' oauthRefresh secret, held as
+// a sealed value is, and appValue and refreshValue the sealed values of the other two secrets.
+var (
+	clientSecretValue = sealedOf("sealed-cs-MARKER-51c0a7")
+	appValue          = sealedOf("sealed-app-MARKER-RSA")
+	refreshValue      = sealedOf("sealed-rt-MARKER-2b7f")
+)
 
 // secretsSet is a set of three secrets of alice, one of each provider, every field set.
 func secretsSet(rev int64) hostapi.GatewaySecrets {
 	return hostapi.GatewaySecrets{Revision: rev, Secrets: []hostapi.GatewaySecret{
-		{Caller: "alice", Name: "github", Hosts: []string{"api.github.com"}, Value: secretValue, Body: true, Query: true, Provider: "fixed"},
-		{Caller: "alice", Name: "app", Hosts: []string{"api.github.com"}, Value: "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n",
+		{Caller: "alice", Name: "github", Hosts: []string{"api.github.com"}, Sealed: hostapi.SecretValue(secretValue), KeyID: testKeyID,
+			Body: true, Query: true, Provider: "fixed"},
+		{Caller: "alice", Name: "app", Hosts: []string{"api.github.com"}, Sealed: hostapi.SecretValue(appValue), KeyID: testKeyID,
 			Provider: "githubApp", GitHubApp: &hostapi.GatewayGitHubApp{AppID: 7, InstallationID: 11, API: "https://ghe.example/api/v3"}},
-		{Caller: "alice", Name: "oauth", Hosts: []string{"example.com"}, Value: "rt_MARKER_2b7f", Provider: "oauthRefresh",
+		{Caller: "alice", Name: "oauth", Hosts: []string{"example.com"}, Sealed: hostapi.SecretValue(refreshValue), KeyID: testKeyID, Provider: "oauthRefresh",
 			OAuthRefresh: &hostapi.GatewayOAuthRefresh{TokenURL: "https://auth.example/token", ClientID: "cid", ClientAuth: "client_secret_post",
-				ClientSecret: clientSecretValue, Scope: "repo read"}},
+				SealedClientSecret: hostapi.SecretValue(clientSecretValue), Scope: "repo read"}},
 	}}
 }
 
@@ -88,14 +93,14 @@ func TestEgressSecrets_TheGatewayTakesEverySecretWithEveryField(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code, "a create that binds them is taken once the host holds them: %s", b)
 
 	assert.Equal(t, map[string]egressapi.Secret{
-		"github": {SecretRef: egressapi.SecretRef{Caller: "alice", Name: "github"}, Hosts: []string{"api.github.com"}, Value: secretValue,
-			Body: true, Query: true, Provider: "fixed"},
+		"github": {SecretRef: egressapi.SecretRef{Caller: "alice", Name: "github"}, Hosts: []string{"api.github.com"}, Sealed: secretValue,
+			KeyID: testKeyID, Body: true, Query: true, Provider: "fixed"},
 		"app": {SecretRef: egressapi.SecretRef{Caller: "alice", Name: "app"}, Hosts: []string{"api.github.com"},
-			Value: "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n", Provider: "githubApp",
+			Sealed: appValue, KeyID: testKeyID, Provider: "githubApp",
 			GitHubApp: &egressapi.GitHubApp{AppID: 7, InstallationID: 11, API: "https://ghe.example/api/v3"}},
-		"oauth": {SecretRef: egressapi.SecretRef{Caller: "alice", Name: "oauth"}, Hosts: []string{"example.com"}, Value: "rt_MARKER_2b7f",
-			Provider: "oauthRefresh", OAuth: &egressapi.OAuthRefresh{TokenURL: "https://auth.example/token", ClientID: "cid",
-				ClientAuth: "client_secret_post", ClientSecret: clientSecretValue, Scope: "repo read"}},
+		"oauth": {SecretRef: egressapi.SecretRef{Caller: "alice", Name: "oauth"}, Hosts: []string{"example.com"}, Sealed: refreshValue,
+			KeyID: testKeyID, Provider: "oauthRefresh", OAuth: &egressapi.OAuthRefresh{TokenURL: "https://auth.example/token", ClientID: "cid",
+				ClientAuth: "client_secret_post", SealedClientSecret: clientSecretValue, Scope: "repo read"}},
 	}, tableSecrets(t, e))
 }
 
@@ -110,7 +115,7 @@ func TestEgressSecrets_ASetReplacesTheOneBeforeWhole(t *testing.T) {
 	code, b = e.putSecrets(t, c, hostapi.GatewaySecrets{Revision: 2, Secrets: []hostapi.GatewaySecret{}}, "")
 	require.Equal(t, http.StatusNoContent, code, string(b))
 	for name, s := range tableSecrets(t, e) {
-		assert.Empty(t, s.Value, "%s: the gateway no longer holds the value of a secret the set left out", name)
+		assert.Empty(t, s.Sealed, "%s: the gateway no longer holds the sealed value of a secret the set left out", name)
 		assert.Nil(t, s.OAuth, "%s: nor its client", name)
 	}
 }
@@ -126,11 +131,11 @@ func TestEgressSecrets_ALowerRevisionIsRefusedAndTheSameOneTaken(t *testing.T) {
 	code, b = e.putSecrets(t, c, hostapi.GatewaySecrets{Revision: 4, Secrets: []hostapi.GatewaySecret{}}, "")
 	require.Equal(t, http.StatusConflict, code, string(b))
 	assert.Equal(t, hostapi.CodeStaleSecrets, errorBody(t, b).Code)
-	assert.Equal(t, egressapi.Value(secretValue), tableSecrets(t, e)["github"].Value, "the refused set changed nothing")
+	assert.Equal(t, secretValue, tableSecrets(t, e)["github"].Sealed, "the refused set changed nothing")
 
 	code, b = e.putSecrets(t, c, hostapi.GatewaySecrets{Revision: 5, Secrets: []hostapi.GatewaySecret{}}, "")
 	require.Equal(t, http.StatusNoContent, code, "control: the revision taken is taken again: %s", b)
-	assert.Empty(t, tableSecrets(t, e)["github"].Value)
+	assert.Empty(t, tableSecrets(t, e)["github"].Sealed)
 }
 
 func TestEgressSecrets_AHostWithNoGatewayAnswers501(t *testing.T) {
@@ -163,7 +168,7 @@ func TestEgressSecrets_AnEarlierLeadersSetIsRefused(t *testing.T) {
 	empty := `{"revision":1,"secrets":[]}`
 	code, b := e.putSecrets(t, c, empty, "20")
 	require.Equal(t, http.StatusNoContent, code, string(b))
-	code, b = e.putSecrets(t, c, `{"revision":2,"secrets":[{"caller":"alice","name":"github","hosts":["api.github.com"],"value":"`+secretValue+`"}]}`, "19")
+	code, b = e.putSecrets(t, c, `{"revision":2,"secrets":[{"caller":"alice","name":"github","hosts":["api.github.com"],"sealed":"`+secretValue+`","keyId":"`+testKeyID+`"}]}`, "19")
 	require.Equal(t, http.StatusConflict, code, string(b))
 	assert.Equal(t, hostapi.CodeStaleLeader, errorBody(t, b).Code)
 	code, b = e.do(t, c, "POST", "/v1/microvms", boundBody())
@@ -175,10 +180,11 @@ func TestEgressSecrets_ABodyThatIsNotTheCallsJSONIsRefusedWithoutItsWords(t *tes
 	c := e.as(t, ProvisionerOrganization)
 	for _, body := range []string{
 		`{"` + secretValue + `":1}`,
-		`{"revision":1,"secrets":[{"caller":"alice","name":"github","hosts":["api.github.com"],"value":"` + secretValue + `","extra":1}]}`,
-		`{"revision":1,"secrets":[{"caller":"alice","name":"github","value":"` + secretValue + `"}]} {}`,
+		`{"revision":1,"secrets":[{"caller":"alice","name":"github","hosts":["api.github.com"],"sealed":"` + secretValue + `","extra":1}]}`,
+		`{"revision":1,"secrets":[{"caller":"alice","name":"github","sealed":"` + secretValue + `"}]} {}`,
 		`{"revision":"` + secretValue + `"}`,
-		`{"revision":1,"secrets":[{"value":"` + secretValue,
+		`{"revision":1,"secrets":[{"sealed":"` + secretValue,
+		`{"revision":1,"secrets":[{"caller":"alice","name":"github","hosts":["api.github.com"],"value":"` + secretValue + `"}]}`,
 	} {
 		code, b := e.putSecrets(t, c, body, "")
 		require.Equal(t, http.StatusBadRequest, code, "%s: %s", body, b)
@@ -192,11 +198,15 @@ func TestEgressSecrets_ASecretTheGatewayWouldNotPutInIsInvalid(t *testing.T) {
 	e := start(t)
 	c := e.as(t, ProvisionerOrganization)
 	for name, change := range map[string]func(*hostapi.GatewaySecret){
-		"provider":  func(s *hostapi.GatewaySecret) { s.Provider = "unknown" },
-		"caller":    func(s *hostapi.GatewaySecret) { s.Caller = "Alice" },
-		"no host":   func(s *hostapi.GatewaySecret) { s.Hosts = nil },
-		"value":     func(s *hostapi.GatewaySecret) { s.Value += "\n" },
-		"no secret": func(s *hostapi.GatewaySecret) { s.OAuthRefresh.ClientSecret = "" },
+		"provider":                   func(s *hostapi.GatewaySecret) { s.Provider = "unknown" },
+		"caller":                     func(s *hostapi.GatewaySecret) { s.Caller = "Alice" },
+		"no host":                    func(s *hostapi.GatewaySecret) { s.Hosts = nil },
+		"no sealed value":            func(s *hostapi.GatewaySecret) { s.Sealed = "" },
+		"a sealed value not base64":  func(s *hostapi.GatewaySecret) { s.Sealed += "\n" },
+		"a sealed value too short":   func(s *hostapi.GatewaySecret) { s.Sealed = "AAAA" },
+		"no key ID":                  func(s *hostapi.GatewaySecret) { s.KeyID = "" },
+		"a key ID not lowercase hex": func(s *hostapi.GatewaySecret) { s.KeyID = strings.ToUpper(testKeyID) },
+		"no secret":                  func(s *hostapi.GatewaySecret) { s.OAuthRefresh.SealedClientSecret = "" },
 	} {
 		set := secretsSet(1)
 		i := 0
@@ -245,7 +255,7 @@ func TestEgressSecrets_NoAnswerAndNoLogLineHoldsAValue(t *testing.T) {
 		answers.WriteString(string(b))
 	}
 	assert.NotEmpty(t, e.egressLog.String(), "control: the calls were logged")
-	for _, v := range []string{secretValue, clientSecretValue, "rt_MARKER_2b7f", "BEGIN RSA"} {
+	for _, v := range []string{secretValue, clientSecretValue, refreshValue, appValue} {
 		assert.NotContains(t, answers.String(), v)
 		assert.NotContains(t, e.egressLog.String(), v)
 	}

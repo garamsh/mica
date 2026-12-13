@@ -31,6 +31,7 @@ func TestNewError_CarriesTheGRPCCodeTheProtoStates(t *testing.T) {
 		{v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, codes.FailedPrecondition},
 		{v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, codes.Unimplemented},
 		{v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, codes.Internal},
+		{v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, codes.ResourceExhausted},
 	}
 	for _, tt := range tests {
 		t.Run(tt.kind.String(), func(t *testing.T) {

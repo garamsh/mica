@@ -41,6 +41,11 @@ service GuestService {
       returns (stream ReadExecOutputResponse);
   // Deliver a signal to a running command.
   rpc Signal(SignalRequest) returns (SignalResponse);
+  // Write to the standard input of a running command that was started with
+  // ExecRequest.stdin, at a byte offset of the input as one sequence, and
+  // optionally close it. A repeat of a write is safe: the bytes before the
+  // offset the agent has taken are skipped.
+  rpc WriteExecInput(WriteExecInputRequest) returns (WriteExecInputResponse);
 
   // Follow the results of the probes RunConfig.probes describes. On open the
   // stream sends the current result of every probe, one message each in the
@@ -147,6 +152,19 @@ message BootRequest {
   // leaves the clock alone; a negative value is refused as invalid. It is not
   // part of the description a repeat is compared by.
   int64 host_unix_nanos = 5;
+  // The directory of the host the Machine shares, mounted at the step that
+  // mounts the disks (ADR 0110). Absent for a Machine with none.
+  HostDirectory host_directory = 6;
+}
+
+// A host directory given to the guest as a virtio-fs device.
+message HostDirectory {
+  // The tag the virtio-fs device is known by; the mount's source.
+  string tag = 1;
+  // Where the agent mounts it in the booted root: an absolute, clean path other
+  // than "/", outside the directories the agent reserves, read-write with nodev
+  // and nosuid.
+  string mount_path = 2;
 }
 
 message BootResponse {
@@ -374,6 +392,9 @@ message ExecRecord {
   // The guest's CLOCK_REALTIME when the agent reaped the command; set when
   // status is EXITED and unset otherwise.
   google.protobuf.Timestamp ended_at = 7;
+  // The agent ended the command with SIGKILL because it ran past
+  // ExecRequest.timeout_seconds; set when status is EXITED, with term_signal 9.
+  bool timed_out = 8;
 }
 
 message ExecRequest {
@@ -391,6 +412,13 @@ message ExecRequest {
   // RunConfig.user. Empty is RunConfig.user, which is root where that is
   // empty too. A name that does not resolve is NOT_FOUND and starts nothing.
   string user = 5;
+  // Give the command a standard input it reads what WriteExecInput writes
+  // from, instead of an empty one. The input ends when a write closes it, and
+  // when the command ends.
+  bool stdin = 6;
+  // When non-zero, the agent ends the command with SIGKILL this many seconds
+  // after it started, whether or not a client is reading. Zero sets no limit.
+  uint32 timeout_seconds = 7;
 }
 
 message ExecResponse {
@@ -439,6 +467,28 @@ message SignalRequest {
 }
 
 message SignalResponse {}
+
+message WriteExecInputRequest {
+  string exec_id = 1;
+  // The position of data in the command's input as one sequence of bytes.
+  // Past what the agent has taken is INVALID_ARGUMENT, since a gap would be
+  // input the command never gets.
+  uint64 offset = 2;
+  bytes data = 3;
+  // Close the input once data is taken, so the command reads end of file. A
+  // repeat of a close succeeds.
+  bool close = 4;
+}
+
+message WriteExecInputResponse {
+  // The length of the input the agent has taken: the command's pipe took the
+  // bytes before it. Less than offset plus the length of data when the command
+  // did not read fast enough within the agent's wait, which the client
+  // retries from this offset.
+  uint64 accepted_offset = 1;
+  // The input is closed.
+  bool closed = 2;
+}
 
 message ReadFileRequest {
   // An absolute path.

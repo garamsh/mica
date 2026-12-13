@@ -160,6 +160,10 @@ impl Mounts for TestMounts {
         lock(&self.placed).extend_from_slice(files);
         Ok(())
     }
+
+    fn mount_host_directory(&self, tag: &str, path: &str) -> io::Result<()> {
+        self.step("mount_host_directory", &format!("{tag} {path}"))
+    }
 }
 
 /// Users that read their accounts from the text given, and keep the identity each command was
@@ -633,6 +637,7 @@ impl Agent {
             }),
             network: Some(network_config("10.1.2.3/32", "fd00::2/128")),
             host_unix_nanos: 0,
+            host_directory: None,
         }
     }
 
@@ -788,6 +793,54 @@ async fn boot_takes_the_steps_in_order_and_runs_the_entrypoint_as_described() ->
     );
     assert_eq!(record.status(), ExecStatus::Exited);
     assert_eq!(record.exit_code, 0);
+    Ok(())
+}
+
+/// A host directory is mounted at the step that mounts the disks, after the disks and before the
+/// entrypoint runs, from the tag and at the path the description names (ADR 0110).
+#[tokio::test]
+async fn boot_mounts_the_host_directory_after_the_disks() -> Result {
+    let mut agent = Agent::start().await?;
+    let mut request = agent.boot_request("sleep 30");
+    request.host_directory = Some(guest_agent::v1alpha1::HostDirectory {
+        tag: "host".into(),
+        mount_path: "/work".into(),
+    });
+    agent.client.boot(request).await?;
+    let steps = agent.log.entries();
+    let disks = steps.iter().position(|e| e == "disk mount_recorded");
+    let share = steps
+        .iter()
+        .position(|e| e == "mount_host_directory host /work");
+    assert!(
+        disks.is_some() && share.is_some() && disks < share,
+        "the steps were {steps:?}"
+    );
+    Ok(())
+}
+
+/// A host directory the agent cannot mount safely is refused as invalid, and nothing is mounted.
+#[tokio::test]
+async fn boot_refuses_a_host_directory_at_a_path_the_agent_reserves_or_that_is_not_clean() -> Result
+{
+    for path in ["/", "work", "/work/../etc", "/proc/x", "/run/mvmd", ""] {
+        let mut agent = Agent::start().await?;
+        let mut request = agent.boot_request("sleep 30");
+        request.host_directory = Some(guest_agent::v1alpha1::HostDirectory {
+            tag: "host".into(),
+            mount_path: path.into(),
+        });
+        let status = agent.client.boot(request).await.expect_err(path);
+        assert_eq!(status.code(), tonic::Code::InvalidArgument, "{path}");
+        assert!(
+            !agent
+                .log
+                .entries()
+                .iter()
+                .any(|e| e.starts_with("mount_host_directory")),
+            "{path}"
+        );
+    }
     Ok(())
 }
 

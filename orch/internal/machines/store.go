@@ -117,12 +117,22 @@ type Store interface {
 	Secret(ctx context.Context, caller, name string) (Secret, error)
 	// Secrets returns the caller's secrets, ordered by name.
 	Secrets(ctx context.Context, caller string) ([]Secret, error)
-	// PutSecret writes s over what its name held, and reports whether it made it.
-	PutSecret(ctx context.Context, s Secret) (created bool, err error)
+	// PutSecret writes s over what its name held, and reports whether it made it, once check takes
+	// what the name held, nil when nothing, and while that and the gateway key s is sealed to are
+	// still the ones read: check's error otherwise, or ErrGatewayKeyNotFound when the store holds no
+	// key s.KeyID.
+	PutSecret(ctx context.Context, s Secret, check func(stored *Secret) error) (created bool, err error)
 	// GatewaySecrets returns every caller's secrets and the revision of the store they were read at.
 	GatewaySecrets(ctx context.Context) ([]Secret, int64, error)
 	// DeleteSecret removes the caller's secret; ErrNotFound when there is none.
 	DeleteSecret(ctx context.Context, caller, name string) error
+	// GatewayKeys returns the gateway keys a secret's value may be sealed to, ordered by ID.
+	GatewayKeys(ctx context.Context) ([]machineapi.GatewayKey, error)
+	// PutGatewayKey writes k, and reports whether the store did not hold it.
+	PutGatewayKey(ctx context.Context, k machineapi.GatewayKey) (created bool, err error)
+	// DeleteGatewayKey removes the key id while no secret is sealed to it: ErrGatewayKeyInUse while
+	// one is, and ErrNotFound when the store holds no such key.
+	DeleteGatewayKey(ctx context.Context, id string) error
 	// Caller returns what the operator granted the caller; an empty grant when nothing.
 	Caller(ctx context.Context, name string) (Caller, error)
 	// Callers returns every grant, ordered by name.

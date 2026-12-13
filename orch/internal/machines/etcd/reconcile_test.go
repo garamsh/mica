@@ -272,7 +272,11 @@ func TestWatch_WakesOnTheMachineAPIsWritesAndNotOnTheReconcilersOwn(t *testing.T
 	w.woken("a snapshot's delete", 5*time.Second)
 
 	// A secret's put and delete wake the pass that gives each host's gateway the secrets.
-	_, err = s.PutSecret(ctx, machines.Secret{Caller: "garam", Name: "token", SecretRequest: machineapi.SecretRequest{Value: "v", Hosts: []string{"api.github.com"}}})
+	key := machineapi.NewGatewayKey(make([]byte, 32))
+	_, err = s.PutGatewayKey(ctx, key)
+	require.NoError(t, err)
+	_, err = s.PutSecret(ctx, machines.Secret{Caller: "garam", Name: "token", SecretRequest: machineapi.SecretRequest{Sealed: "c2VhbGVk", KeyID: key.ID, Hosts: []string{"api.github.com"}}},
+		func(*machines.Secret) error { return nil })
 	require.NoError(t, err)
 	w.woken("a secret's put", 5*time.Second)
 	require.NoError(t, s.DeleteSecret(ctx, "garam", "token"))

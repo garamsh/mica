@@ -3,12 +3,14 @@ package egress_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"log/slog"
 	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,8 +23,12 @@ import (
 	"github.com/garamsh/mvmd/lib/egressapi"
 )
 
-// marker is a secret's value, which neither the state file nor the log may hold.
-const marker = "sk-live-MARKER-7f3a9c"
+// marker is a secret's sealed value, which neither the state file nor the log may hold (naru ADR
+// 0104 item 7), and keyID the key it is sealed to.
+var (
+	marker = base64.StdEncoding.EncodeToString([]byte("sealed-MARKER-7f3a9c-" + strings.Repeat("x", 48)))
+	keyID  = strings.Repeat("ab", 32)
+)
 
 var (
 	listen = netip.MustParseAddr("10.77.0.1")
@@ -65,7 +71,7 @@ func bound(source string) egress.Workspace {
 }
 
 func secret(value string) egressapi.Secret {
-	return egressapi.Secret{SecretRef: ref, Hosts: []string{"api.github.com"}, Value: egressapi.Value(value)}
+	return egressapi.Secret{SecretRef: ref, Hosts: []string{"api.github.com"}, Sealed: value, KeyID: keyID}
 }
 
 func TestPut_RefusesABindingToASecretTheHostWasNotGiven(t *testing.T) {
@@ -84,7 +90,31 @@ func TestPut_RefusesABindingToASecretTheHostWasNotGiven(t *testing.T) {
 	require.Len(t, tb.Workspaces, 1)
 	assert.Equal(t, "ws-1", tb.Workspaces[0].ID)
 	require.Len(t, tb.Secrets, 1)
-	assert.Equal(t, egressapi.Value(marker), tb.Secrets[0].Value, "the gateway is given the value")
+	assert.Equal(t, marker, tb.Secrets[0].Sealed, "the gateway is given the sealed value as it came")
+	assert.Equal(t, keyID, tb.Secrets[0].KeyID)
+}
+
+// A Machine that stops has its workspace removed, and the table then carries no sealed value of a
+// secret no other running Machine binds, so the gateway drops the opened value (naru ADR 0104 item
+// 8). A secret another running Machine binds stays.
+func TestRemove_DropsTheSealedValueOfASecretNoRunningMachineBinds(t *testing.T) {
+	r := start(t)
+	ctx := context.Background()
+	require.NoError(t, r.g.SetSecrets(ctx, []egressapi.Secret{secret(marker)}))
+	require.NoError(t, r.g.Put(ctx, "m1", bound("10.77.0.5")))
+	w2 := bound("10.77.0.6")
+	w2.ID = "ws-2"
+	require.NoError(t, r.g.Put(ctx, "m2", w2))
+
+	require.NoError(t, r.g.Remove(ctx, "m1"))
+	tb, _ := r.fake.Table()
+	require.Len(t, tb.Secrets, 1, "control: the secret another running Machine binds stays")
+	assert.Equal(t, marker, tb.Secrets[0].Sealed)
+
+	require.NoError(t, r.g.Remove(ctx, "m2"))
+	tb, _ = r.fake.Table()
+	assert.Empty(t, tb.Workspaces)
+	assert.Empty(t, tb.Secrets, "no table carries the sealed value once no running Machine binds it")
 }
 
 func TestPut_KeepsNothingTheGatewayRefused(t *testing.T) {
@@ -116,7 +146,7 @@ func TestState_HoldsNoSecretValueAndTheLogNamesNone(t *testing.T) {
 	r.g.Check(ctx)
 
 	tb, _ := r.fake.Table()
-	require.Equal(t, egressapi.Value(marker), tb.Secrets[0].Value, "the setup: the gateway was given the value")
+	require.Equal(t, marker, tb.Secrets[0].Sealed, "the setup: the gateway was given the sealed value")
 	b, err := os.ReadFile(r.file)
 	require.NoError(t, err)
 	assert.Contains(t, string(b), "api.github.com", "control: the file holds the secret's hosts")
@@ -218,7 +248,7 @@ func TestNew_ARestartOfHostdKeepsTheLiveWorkspacesAndNoValue(t *testing.T) {
 	assert.Equal(t, netip.MustParseAddr("10.77.0.9"), tb.Workspaces[0].Source, "the source is the one mvmd reports")
 	require.Len(t, tb.Secrets, 1, "the bound secret is carried with its hosts")
 	assert.Equal(t, []string{"api.github.com"}, tb.Secrets[0].Hosts)
-	assert.Empty(t, tb.Secrets[0].Value, "hostd kept no value across its restart: the gateway refuses what needs it")
+	assert.Empty(t, tb.Secrets[0].Sealed, "hostd kept no sealed value across its restart: the gateway refuses what needs it")
 }
 
 func TestSettle_SetsTheTableARefusedRemoveLeft(t *testing.T) {

@@ -273,11 +273,12 @@ func relayAnswer(w io.Writer, up *bufio.Reader) (status int, answered bool, err 
 
 // value returns what is put in for b: its value for a fixed secret, and a token obtained with it
 // for a secret whose provider issues one (ADR 0083 item 4). It refuses with 503 a secret whose
-// value the gateway lacks (ADR 0081 item 9), and with 502 one whose token cannot be obtained,
-// naming the secret and the provider's reason, never the key, the JWT or a token.
+// value the gateway lacks (ADR 0081 item 9), naming it and why, as a seal that does not open (ADR
+// 0104 item 6), and with 502 one whose token cannot be obtained, naming the secret and the
+// provider's reason, never the key, the JWT or a token.
 func (g *Gateway) value(b egressapi.Bound) (string, refusal) {
 	if b.Value == "" {
-		return "", refusal{http.StatusServiceUnavailable, "the gateway lacks the value of a secret the request needs"}
+		return "", refusal{http.StatusServiceUnavailable, "the gateway lacks the value of the secret " + b.Secret.String() + ", which the request needs: " + b.Lacks}
 	}
 	if b.GitHubApp == nil && b.OAuth == nil {
 		return string(b.Value), refusal{}

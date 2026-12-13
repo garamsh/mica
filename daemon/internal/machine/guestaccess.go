@@ -103,8 +103,10 @@ func guestFailure(err error, call string) *Error {
 	switch {
 	case errors.Is(err, ErrFileAbsent), errors.Is(err, ErrExecAbsent):
 		return fail(ErrNotFound, "%s: %v", call, err)
-	case errors.Is(err, ErrNotRegular), errors.Is(err, ErrNotDirectory), errors.Is(err, ErrSignalInvalid), errors.Is(err, ErrPatternInvalid):
+	case errors.Is(err, ErrNotRegular), errors.Is(err, ErrNotDirectory), errors.Is(err, ErrSignalInvalid), errors.Is(err, ErrInputInvalid), errors.Is(err, ErrPatternInvalid):
 		return fail(ErrInvalid, "%s: %v", call, err)
+	case errors.Is(err, ErrExecLimit):
+		return fail(ErrExhausted, "%s: %v", call, err)
 	case errors.Is(err, ErrPatchPrecondition), errors.Is(err, ErrExecNotRunning):
 		return fail(ErrPreconditionFailed, "%s: %v", call, err)
 	default:
@@ -163,6 +165,32 @@ func (s *service) SignalExec(ctx context.Context, id MachineID, exec ExecID, sig
 		return guestFailure(err, "signal exec")
 	}
 	return nil
+}
+
+// maxExecInput is the most one WriteExecInput carries, which keeps one call
+// to one message of the channel.
+const maxExecInput = 1 << 20
+
+func (s *service) WriteExecInput(ctx context.Context, id MachineID, exec ExecID, offset uint64, data []byte, closeInput bool) (ExecInput, error) {
+	switch {
+	case exec == "":
+		return ExecInput{}, fail(ErrInvalid, "the exec identifier is empty")
+	case exec == entrypointExec:
+		return ExecInput{}, fail(ErrInvalid, "the guest's entrypoint takes no input")
+	case len(data) > maxExecInput:
+		return ExecInput{}, fail(ErrInvalid, "the input is %d bytes; at most %d to a call", len(data), maxExecInput)
+	}
+	if err := s.requireRunning(id, "write exec input"); err != nil {
+		return ExecInput{}, err
+	}
+	if err := s.execs.known(id, exec); err != nil {
+		return ExecInput{}, err
+	}
+	taken, err := s.guest.WriteExecInput(ctx, id, exec, offset, data, closeInput)
+	if err != nil {
+		return ExecInput{}, guestFailure(err, "write exec input")
+	}
+	return taken, nil
 }
 
 func (s *service) ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error {

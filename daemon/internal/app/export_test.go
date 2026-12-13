@@ -1,6 +1,8 @@
 package app
 
 import (
+	"google.golang.org/grpc"
+
 	"github.com/garamsh/mvmd/daemon/internal/fencing"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
@@ -20,3 +22,7 @@ func ConversionDriver(a *App) machine.Driver { return a.images.driver }
 
 // PinnedBootFiles is the checker the node runs over its boot sets' files.
 func PinnedBootFiles() machine.BootFileChecker { return pinnedBootFiles{} }
+
+// HoldBeforeServe sets the step the daemon runs after it is ready and before
+// it serves, with the server it will serve on.
+func HoldBeforeServe(a *App, step func(*grpc.Server)) { a.beforeServe = step }

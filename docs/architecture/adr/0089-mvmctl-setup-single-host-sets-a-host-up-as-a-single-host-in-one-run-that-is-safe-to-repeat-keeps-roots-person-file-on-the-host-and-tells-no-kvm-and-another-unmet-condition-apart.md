@@ -49,3 +49,7 @@ Drafted for #955. It settles the set-up that the Consequences of [naru ADR 0146]
 - Someone who is not root on a desktop reads root's person file or the caller's key, for example through a backup of `/var/lib/naru`.
 - garam needs the Machine API from another host, such as a phone on the same network, and the loopback address is in the way.
 - Hosts set up by hand and then by setup, or the other way, are common, and the refusal of files setup did not write blocks more set-ups than it protects.
+
+## Errata
+
+- 2026-12-13: items 3 and 5 leave out the host file. hostd reads its labels from the file `--host-file` names, and without one the reconciler stopped at "read the host: host API 500" on every pass, so a single host set up by them never ran a Machine ([#1038](https://github.com/garamsh/mvmd/issues/1038)). Setup writes `/etc/mvmd/hostd/host.json` as `{"labels":{}}` once and keeps a host file that is there, as it keeps mvmd's template, and hostd runs with `--host-file=/etc/mvmd/hostd/host.json`. The decision stands.

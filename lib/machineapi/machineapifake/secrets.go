@@ -26,10 +26,18 @@ func (f *Fake) putSecret(caller, name string, r machineapi.SecretRequest) (machi
 	if err := r.Check(); err != nil {
 		return machineapi.Secret{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
 	}
+	if err := r.CheckKey(f.o.GatewayKeys); err != nil {
+		return machineapi.Secret{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	a := f.account(caller)
-	_, held := a.secrets[name]
+	stored, held := a.secrets[name]
+	if held {
+		if err := r.CheckReplace(caller, name, stored); err != nil {
+			return machineapi.Secret{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
+		}
+	}
 	a.secrets[name] = r.Clone()
 	return r.Answer(name), !held, nil
 }

@@ -2,6 +2,7 @@ package machineapi_test
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -26,6 +27,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 type node = map[string]any
@@ -217,7 +219,7 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 	require.NoError(t, err)
 	cert := &x509.Certificate{Raw: []byte("cert"), PublicKey: &key.PublicKey}
 	// The names in capitals are the path parameters.
-	const n, h = "NAME", "HOSTNAME"
+	const n, h, id = "NAME", "HOSTNAME", "EXECID"
 	ops := map[string]operation{
 		"Info": {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Info(ctx); return err }, "", "Info"},
 		"CreateMachine": {func(ctx context.Context, c *machineapi.Client) error {
@@ -243,9 +245,25 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 			_, err := c.Exec(ctx, n, machineapi.ExecRequest{})
 			return err
 		}, "ExecRequest", "ExecResult"},
-		"ReadFile":  {func(ctx context.Context, c *machineapi.Client) error { _, err := c.ReadFile(ctx, n, "/f"); return err }, "", "bytes"},
-		"WriteFile": {func(ctx context.Context, c *machineapi.Client) error { return c.WriteFile(ctx, n, "/f", []byte("x")) }, "bytes", ""},
-		"Events":    {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Events(ctx, "1"); return err }, "", "EventPage"},
+		"StartExecSession": {func(ctx context.Context, c *machineapi.Client) error {
+			_, err := c.StartExecSession(ctx, n, id, machineapi.ExecSessionRequest{})
+			return err
+		}, "ExecSessionRequest", "ExecSession"},
+		"ExecOutput": {func(ctx context.Context, c *machineapi.Client) error {
+			s, err := c.ExecOutput(ctx, n, id, 0)
+			if err == nil {
+				err = s.Close()
+			}
+			return err
+		}, "", ""},
+		"WriteExecInput": {func(ctx context.Context, c *machineapi.Client) error {
+			_, err := c.WriteExecInput(ctx, n, id, machineapi.ExecInputRequest{})
+			return err
+		}, "ExecInputRequest", "ExecInputResult"},
+		"SignalExec": {func(ctx context.Context, c *machineapi.Client) error { return c.SignalExec(ctx, n, id, 9) }, "ExecSignalRequest", ""},
+		"ReadFile":   {func(ctx context.Context, c *machineapi.Client) error { _, err := c.ReadFile(ctx, n, "/f"); return err }, "", "bytes"},
+		"WriteFile":  {func(ctx context.Context, c *machineapi.Client) error { return c.WriteFile(ctx, n, "/f", []byte("x")) }, "bytes", ""},
+		"Events":     {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Events(ctx, "1"); return err }, "", "EventPage"},
 		"PutAlias": {func(ctx context.Context, c *machineapi.Client) error {
 			_, _, err := c.PutAlias(ctx, h, machineapi.AliasRequest{})
 			return err
@@ -258,6 +276,7 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 		"Secret":       {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Secret(ctx, n); return err }, "", "Secret"},
 		"Secrets":      {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Secrets(ctx); return err }, "", "SecretList"},
 		"DeleteSecret": {func(ctx context.Context, c *machineapi.Client) error { return c.DeleteSecret(ctx, n) }, "", ""},
+		"GatewayKeys":  {func(ctx context.Context, c *machineapi.Client) error { _, err := c.GatewayKeys(ctx); return err }, "", "GatewayKeyList"},
 		"DeleteAlias":  {func(ctx context.Context, c *machineapi.Client) error { return c.DeleteAlias(ctx, h) }, "", ""},
 		"Register":     {func(ctx context.Context, c *machineapi.Client) error { _, err := c.Register(ctx, "t", nil); return err }, "RegisterRequest", "Credential"},
 		"Renew": {func(ctx context.Context, c *machineapi.Client) error {
@@ -279,7 +298,7 @@ func TestOpenAPI_DescribesTheClientsOperations(t *testing.T) {
 	var query []string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, strings.TrimSuffix(machineapi.PathPrefix, "/"))
-		path = strings.NewReplacer(h, "{hostname}", n, "{name}").Replace(path)
+		path = strings.NewReplacer(h, "{hostname}", n, "{name}", id, "{id}").Replace(path)
 		request, contentType = strings.ToLower(r.Method)+" "+path, r.Header.Get("Content-Type")
 		for q := range r.URL.Query() {
 			query = append(query, q)
@@ -368,6 +387,8 @@ func TestOpenAPI_StatesTheBoundsTheChecksApply(t *testing.T) {
 	}
 	assert.EqualValues(t, machineapi.MaxServiceName, property("Service", "name", "maxLength"))
 	assert.EqualValues(t, machineapi.MaxExecSeconds, property("ExecRequest", "timeoutSeconds", "maximum"))
+	assert.EqualValues(t, machineapi.MaxSessionSeconds, property("ExecSessionRequest", "timeoutSeconds", "maximum"))
+	assert.EqualValues(t, machineapi.MaxSessionInput, property("ExecInputRequest", "offset", "maximum"))
 	assert.EqualValues(t, machineapi.MaxGraceSeconds, property("StopRequest", "graceSeconds", "maximum"))
 	files := func(n int, mode uint32) error {
 		s := valid()
@@ -413,18 +434,40 @@ func TestOpenAPI_StatesTheBoundsTheChecksApply(t *testing.T) {
 	assert.NoError(t, gateway(hosts[:len(hosts)-1], bindings[:len(bindings)-1]))
 	assert.Error(t, gateway(hosts, nil))
 	assert.Error(t, gateway(nil, bindings))
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	gk := machineapi.NewGatewayKey(priv.PublicKey().Bytes())
 	secret := func(value string, hosts []string) error {
-		return machineapi.SecretRequest{Value: value, Hosts: hosts}.Check()
+		r, err := machineapi.SealSecret(gk, "garam", "s", machineapi.SecretRequest{Hosts: hosts}, []byte(value), nil)
+		require.NoError(t, err)
+		return r.Check()
 	}
-	// A value's bound counts bytes, which a JSON Schema maxLength, counting characters, cannot state.
-	assert.Nil(t, property("SecretRequest", "value", "maxLength"), "no bound in characters")
-	most := property("SecretRequest", "value", "x-max-bytes").(int)
+	// The bound of a sealed value's plaintext counts bytes, which a JSON Schema maxLength, counting
+	// characters, cannot state, and it bounds the plaintext and not the base64 that holds its seal.
+	assert.Nil(t, property("SecretRequest", "sealed", "maxLength"), "no bound in characters")
+	most := property("SecretRequest", "sealed", "x-max-bytes").(int)
 	assert.EqualValues(t, machineapi.MaxSecretBytes, most)
 	assert.NoError(t, secret(strings.Repeat("v", most), hosts[:property("SecretRequest", "hosts", "maxItems").(int)]))
 	assert.Error(t, secret(strings.Repeat("v", most+1), hosts[:1]))
-	assert.NoError(t, secret(strings.Repeat("é", most/2), hosts[:1]), "two bytes a character, at the bound")
-	assert.Error(t, secret(strings.Repeat("é", most/2+1), hosts[:1]), "above the bound in bytes, below it in characters")
 	assert.Error(t, secret("v", hosts))
-	assert.Error(t, secret("", hosts[:1]), "minLength 1")
+	assert.Error(t, secret("", hosts[:1]), "a seal of nothing")
 	assert.Error(t, secret("v", nil), "minItems 1")
+	keyID := regexp.MustCompile(property("SecretRequest", "keyId", "pattern").(string))
+	for _, v := range []string{gk.ID, strings.ToUpper(gk.ID), gk.ID[1:], gk.ID + "0", ""} {
+		r, err := machineapi.SealSecret(gk, "garam", "s", machineapi.SecretRequest{Hosts: hosts[:1]}, []byte("v"), nil)
+		require.NoError(t, err)
+		r.KeyID = v
+		assert.Equal(t, r.Check() == nil, keyID.MatchString(v), "the keyId %q", v)
+	}
+	for _, f := range []string{"appId", "installationId"} {
+		assert.EqualValues(t, sealed.MaxJSONInteger, property("GitHubApp", f, "maximum"), f)
+	}
+	app := func(id int64) error {
+		r, err := machineapi.SealSecret(gk, "garam", "s", machineapi.SecretRequest{Hosts: hosts[:1], Provider: machineapi.ProviderGitHubApp,
+			GitHubApp: &machineapi.GitHubApp{AppID: id, InstallationID: id}}, []byte("v"), nil)
+		require.NoError(t, err)
+		return r.Check()
+	}
+	assert.NoError(t, app(sealed.MaxJSONInteger))
+	assert.Error(t, app(sealed.MaxJSONInteger+1))
 }

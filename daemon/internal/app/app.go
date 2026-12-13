@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +32,7 @@ import (
 	fencingmemory "github.com/garamsh/mvmd/daemon/internal/fencing/memory"
 	"github.com/garamsh/mvmd/daemon/internal/guestchannel"
 	"github.com/garamsh/mvmd/daemon/internal/hostcapacity"
+	"github.com/garamsh/mvmd/daemon/internal/hostdir"
 	"github.com/garamsh/mvmd/daemon/internal/hostnet"
 	imagememory "github.com/garamsh/mvmd/daemon/internal/image/memory"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
@@ -93,6 +95,9 @@ type App struct {
 	// beforeReconcile, when set, runs before the reconciliation. Tests use it
 	// to hold the daemon there.
 	beforeReconcile func()
+	// beforeServe, when set, runs with the gRPC server after the daemon is
+	// ready and before it serves. Tests use it to end the daemon there.
+	beforeServe func(*grpc.Server)
 }
 
 // New builds the graph: it opens the database and constructs every adapter the
@@ -239,10 +244,18 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		}
 		sub.Disks, sub.Snapshots, sub.DiskSnapshots = nil, nil, nil
 	}
+	var machineOpts []machine.Option
+	if h := cfg.HostDirectory; h != nil {
+		host, err := hostdir.New(h.Root, h.Virtiofsd, cfg.StateDir, runDirs)
+		if err != nil {
+			return nil, err
+		}
+		machineOpts = append(machineOpts, machine.WithHostDirectories(host))
+	}
 	log := events.NewService(eventsKept)
 	deadline := fencing.NewService(clock, db.Deadline(), supervisors, log, fencing.WithFences(db.Fences()))
 	nodeCatalog := catalog.NewService(located, snapshots, db.Machines(), catalog.WithCallTimeout(callTimeout), catalog.WithBootSets(bootSets), catalog.WithAddedBootSets(addedSets), catalog.WithDiskSnapshots(diskSnapshots))
-	machines := machine.NewService(driver, deadline, network, disks, located, snapshots, guest, wallClock{}, db.Machines(), deadline, uids, log, machine.WithBootTimeout(bootTimeout), machine.WithCatalog(nodeCatalog), machine.WithCallTimeout(callTimeout), machine.WithKernels(kernels), machine.WithBootFiles(bootFiles), machine.WithDiskSnapshots(diskSnapshots), machine.WithBootIdentity(clock), machine.WithFences(deadline))
+	machines := machine.NewService(driver, deadline, network, disks, located, snapshots, guest, wallClock{}, db.Machines(), deadline, uids, log, append(machineOpts, machine.WithBootTimeout(bootTimeout), machine.WithCatalog(nodeCatalog), machine.WithCallTimeout(callTimeout), machine.WithKernels(kernels), machine.WithBootFiles(bootFiles), machine.WithDiskSnapshots(diskSnapshots), machine.WithBootIdentity(clock), machine.WithFences(deadline))...)
 
 	machinesHeld := func() (uint32, error) {
 		all, err := machines.List(context.Background())
@@ -256,7 +269,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		deadline:    deadline,
 		supervisors: supervisors,
 		images:      imgs,
-		server:      api.New(machines, nodeCatalog, deadline, imgs.service, driver.Info(), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
+		server:      api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
 		Substitutes: sub,
 		ready:       make(chan struct{}),
 	}, nil
@@ -338,7 +351,15 @@ func (a *App) Serve(ctx context.Context) error {
 		g.GracefulStop()
 	}()
 	close(a.ready)
+	if a.beforeServe != nil {
+		a.beforeServe(g)
+	}
 	serveErr := g.Serve(l)
+	if errors.Is(serveErr, grpc.ErrServerStopped) && ctx.Err() != nil {
+		// The context ended, and the stopper above stopped the server,
+		// before Serve began: that is a shutdown, not a failure.
+		serveErr = nil
+	}
 	cancel()
 	wg.Wait()
 	close(errs)
@@ -403,4 +424,14 @@ func Main(args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// reportedInfo is the Driver's info as the runtime API reports it: a node that
+// allows no host directory does not report the capability, though its Driver
+// has it, so that a client learns the node's answer without a create (ADR 0110).
+func reportedInfo(info machine.DriverInfo, cfg Config) machine.DriverInfo {
+	if cfg.HostDirectory == nil {
+		info.Capabilities = slices.DeleteFunc(slices.Clone(info.Capabilities), func(c machine.Capability) bool { return c == machine.CapabilityHostDirectory })
+	}
+	return info
 }

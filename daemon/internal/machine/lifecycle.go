@@ -63,6 +63,24 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 		return fail(ErrUnsupported, "the node keeps no fences of Machines")
 	}
 
+	if spec.HostDirectory != nil {
+		if !s.driver.Info().has(CapabilityHostDirectory) {
+			return fail(ErrPreconditionFailed, "the Driver cannot give a Machine a host directory")
+		}
+		resolved, err := s.resolveHostDirectory(ctx, *spec.HostDirectory)
+		if err != nil {
+			return err
+		}
+		// Held until the record is set, so two Creates cannot both take
+		// directories that overlap.
+		s.hostDirMu.Lock()
+		defer s.hostDirMu.Unlock()
+		if err := s.refuseSharedDirectory(id, resolved); err != nil {
+			return err
+		}
+		held.HostDirectory = &resolved
+	}
+
 	// An OS-form Machine's disks are drives of its boot, so it needs no hot-plug.
 	if spec.OS == nil && len(spec.Disks) > 0 && !s.driver.Info().has(CapabilityDiskHotplug) {
 		return fail(ErrUnsupported, "the Driver cannot hot-plug, so it cannot start a Machine with a disk")
@@ -202,6 +220,9 @@ func validateCreate(id MachineID, request RequestID, spec Spec, limits DriverLim
 	if err := validateAnnotations(spec.Annotations); err != nil {
 		return err
 	}
+	if err := spec.checkHostDirectory(); err != nil {
+		return err
+	}
 	seen := make(map[DiskID]bool)
 	mounts := make(map[string]bool)
 	for _, a := range spec.Disks {
@@ -325,6 +346,9 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 			return fail(ErrPreconditionFailed, "kernel %q is not offered by the node", cmp.Or(m.Kernel, s.kernels.Default))
 		}
 	}
+	if err := s.recheckHostDirectory(ctx, m); err != nil {
+		return err
+	}
 	if err := s.permitter.PermitStart(ctx, id); err != nil {
 		permitRefused = true
 		return fail(ErrPreconditionFailed, "starting is not permitted: %v", err)
@@ -376,7 +400,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 			if err != nil {
 				return err
 			}
-			description := GuestBoot{ImageUUID: image.UUID, RootDiskUUID: m.RootDiskUUID, Run: run, User: user, Files: m.Files, Probes: m.Probes, Network: m.Network.guestNetwork(), Clock: s.clock}
+			description := GuestBoot{ImageUUID: image.UUID, RootDiskUUID: m.RootDiskUUID, Run: run, User: user, Files: m.Files, Probes: m.Probes, Network: m.Network.guestNetwork(), HostDirectory: m.HostDirectory, Clock: s.clock}
 			resolved, err := s.guest.Boot(ctx, id, description)
 			if err != nil {
 				return fmt.Errorf("send the boot description to the guest: %w", err)

@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -101,5 +102,43 @@ func MachineAPIAnswers(root string) func(ctx context.Context, c Caller) error {
 		}
 		_, err = api.Machines(ctx)
 		return err
+	}
+}
+
+// proxyHealth is the part of mvm-proxy's GET /healthz that tells a proxy forwarding on a table
+// from one that has none, or one too old to forward on.
+type proxyHealth struct {
+	Revision int64 `json:"revision"`
+	Expired  bool  `json:"expired"`
+}
+
+// ProxyForwards returns a ProxyProbe that asks the health of the mvm-proxy at addr, and fails
+// until it forwards on a table, which hostd writes on its first pass.
+func ProxyForwards(addr string) func(ctx context.Context) error {
+	hc := &http.Client{Timeout: callTimeout}
+	return func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/healthz", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("mvm-proxy's health answered %s", resp.Status)
+		}
+		var h proxyHealth
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&h); err != nil {
+			return fmt.Errorf("mvm-proxy's health: %w", err)
+		}
+		switch {
+		case h.Revision == 0:
+			return errors.New("mvm-proxy has loaded no routes from hostd yet")
+		case h.Expired:
+			return fmt.Errorf("mvm-proxy's routes, revision %d, are older than its --route-max-age", h.Revision)
+		}
+		return nil
 	}
 }

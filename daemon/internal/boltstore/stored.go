@@ -91,6 +91,30 @@ type storedSpec struct {
 	// Annotations is absent from a record written before they existed (ADR
 	// 0073), and from one whose Machine has none.
 	Annotations map[string]string `json:"Annotations,omitempty"`
+	// HostDirectory is absent from a record written before it existed (ADR
+	// 0110), and from one whose Machine has none.
+	HostDirectory *storedHostDirectory `json:"HostDirectory,omitempty"`
+}
+
+// storedHostDirectory is a Machine's host directory as it is written.
+type storedHostDirectory struct {
+	Path      string
+	MountPath string
+	UID, GID  uint32
+}
+
+func storeHostDirectory(d *machine.HostDirectory) *storedHostDirectory {
+	if d == nil {
+		return nil
+	}
+	return &storedHostDirectory{Path: d.Path, MountPath: d.MountPath, UID: d.UID, GID: d.GID}
+}
+
+func loadHostDirectory(d *storedHostDirectory) *machine.HostDirectory {
+	if d == nil {
+		return nil
+	}
+	return &machine.HostDirectory{Path: d.Path, MountPath: d.MountPath, UID: d.UID, GID: d.GID}
 }
 
 // storedOS is the OS form of a Machine as it is written.
@@ -195,6 +219,10 @@ type storedExecSpec struct {
 	Env        map[string]string `json:"Env"`
 	WorkingDir string            `json:"WorkingDir"`
 	User       string            `json:"User,omitempty"`
+	// Stdin and TimeoutSeconds are absent from an entry written before they existed, which read
+	// as a command with no input and no time limit, as it was.
+	Stdin          bool   `json:"Stdin,omitempty"`
+	TimeoutSeconds uint32 `json:"TimeoutSeconds,omitempty"`
 }
 
 type storedExecRecord struct {
@@ -204,6 +232,8 @@ type storedExecRecord struct {
 	ExitCode   int32           `json:"ExitCode"`
 	TermSignal int32           `json:"TermSignal"`
 	EndedAt    time.Time       `json:"EndedAt,omitzero"`
+	// TimedOut is absent from an entry written before it existed, which read as false.
+	TimedOut bool `json:"TimedOut,omitempty"`
 }
 
 // enum is the stored names of one lifecycle enum. A value is written as its
@@ -367,6 +397,7 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 		RestartOnBoot:      s.RestartOnBoot,
 		Fenced:             s.Fenced,
 		Annotations:        s.Annotations,
+		HostDirectory:      storeHostDirectory(s.HostDirectory),
 	}, nil
 }
 
@@ -460,6 +491,7 @@ func (s storedSpec) load() (machine.Spec, error) {
 		RestartOnBoot:      s.RestartOnBoot,
 		Fenced:             s.Fenced,
 		Annotations:        s.Annotations,
+		HostDirectory:      loadHostDirectory(s.HostDirectory),
 	}, nil
 }
 
@@ -554,8 +586,8 @@ func storeExec(e machine.ExecEntry) (storedExec, error) {
 	}
 	return storedExec{
 		Machine: e.Machine, ID: e.ID, Request: e.Request, Answered: e.Answered,
-		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User},
-		Record: storedExecRecord{ID: e.Record.ID, Status: status, Reason: e.Record.Reason, ExitCode: e.Record.ExitCode, TermSignal: e.Record.TermSignal, EndedAt: e.Record.EndedAt},
+		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds},
+		Record: storedExecRecord{ID: e.Record.ID, Status: status, Reason: e.Record.Reason, ExitCode: e.Record.ExitCode, TermSignal: e.Record.TermSignal, EndedAt: e.Record.EndedAt, TimedOut: e.Record.TimedOut},
 	}, nil
 }
 
@@ -566,7 +598,7 @@ func (s storedExec) load() (machine.ExecEntry, error) {
 	}
 	return machine.ExecEntry{
 		Machine: s.Machine, ID: s.ID, Request: s.Request, Answered: s.Answered,
-		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User},
-		Record: machine.ExecRecord{ID: s.Record.ID, Status: status, Reason: s.Record.Reason, ExitCode: s.Record.ExitCode, TermSignal: s.Record.TermSignal, EndedAt: s.Record.EndedAt.UTC()},
+		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds},
+		Record: machine.ExecRecord{ID: s.Record.ID, Status: status, Reason: s.Record.Reason, ExitCode: s.Record.ExitCode, TermSignal: s.Record.TermSignal, EndedAt: s.Record.EndedAt.UTC(), TimedOut: s.Record.TimedOut},
 	}, nil
 }

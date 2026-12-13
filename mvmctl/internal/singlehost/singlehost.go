@@ -1,8 +1,8 @@
 // Package singlehost turns a host with the packages installed into a single host of naru in one
 // run that is safe to repeat (ADR 0089): it checks the conditions naru runs under, puts mvmd's
 // image cache on fs-verity where it needs to, makes the signer's root and starts the signer, mvmd,
-// the egress gateway and hostd in single-host mode, and issues a caller of the Machine API its
-// certificate.
+// the egress gateway, hostd in single-host mode and mvm-proxy on the loopback, and issues a caller
+// of the Machine API its certificate (ADR 0108).
 package singlehost
 
 import (
@@ -58,12 +58,28 @@ const (
 	// SignerEnv and HostdEnv are the units' flags, which setup writes.
 	SignerEnv = "/etc/mvmd/mvm-signer.env"
 	HostdEnv  = "/etc/mvmd/mvm-hostd.env"
+	// HostFile is the host's region and labels, which hostd reads for each Machine it places. Setup
+	// writes it, with none, only where it is absent, so the operator's region and labels are kept.
+	HostFile = "/etc/mvmd/hostd/host.json"
 	// HostdDropIn orders hostd after the signer, whose socket it reads the revocation list from.
 	HostdDropIn = "/etc/systemd/system/mvm-hostd.service.d/single-host.conf"
 	// Template is mvmd's template, which setup writes once from the one the mvmd package ships.
 	Template = "/etc/mvmd/mvmd.json.tmpl"
 	// ShippedTemplate is the example template the mvmd package installs.
 	ShippedTemplate = "/usr/share/mvmd/mvmd.json.tmpl"
+	// ProxyAddr is where mvm-proxy terminates TLS for the Machines' stable names: the host's
+	// loopback alone, on a port of its own so that a web server of the desktop's on 443 is no
+	// conflict (ADR 0108).
+	ProxyAddr = "127.0.0.1:" + proxyPort
+	// ProxyEnv is mvm-proxy's flags, which setup writes.
+	ProxyEnv = "/etc/mvmd/mvm-proxy.env"
+	// ZoneCert and ZoneKey are the zone's certificate, *.garam.run from setup's zone authority, and
+	// its key, which mvm-proxy serves.
+	ZoneCert = "/etc/mvmd/proxy/zone.crt"
+	ZoneKey  = "/etc/mvmd/proxy/zone.key"
+	// ZoneAuthority is the authority the zone's certificate chains to, which the caller is given;
+	// its key is beside it, root's alone.
+	ZoneAuthority = Dir + "/zone-ca.crt"
 )
 
 const (
@@ -82,12 +98,21 @@ const (
 	renewWithin = 30 * 24 * time.Hour
 	// requestTTL is how long root's signed request to the signer is valid.
 	requestTTL = 5 * time.Minute
+	// proxyPort is the port of ProxyAddr.
+	proxyPort = "7643"
+	// proxyUser is mvm-proxy's user and group, which reads the zone's key and the routes file.
+	proxyUser = "mvm-proxy"
+	// zoneAuthorityKey is the zone authority's key.
+	zoneAuthorityKey = Dir + "/zone-ca.key"
+	// zoneLife is how long the zone authority, and the zone's certificate with it, is valid.
+	zoneLife = 10 * 365 * 24 * time.Hour
 )
 
 // packaged are the files the packages install that setup needs, each with the package that does.
 var packaged = []struct{ file, pkg string }{
 	{"/usr/bin/mvmd", "mvmd"}, {ShippedTemplate, "mvmd"}, {"/usr/lib/mvmd/guest/guest.json", "mvm-guest"},
 	{"/usr/bin/mvm-hostd", "mvm-hostd"}, {"/usr/bin/mvm-signer", "mvm-signer"}, {"/usr/bin/mvm-egress", "mvm-egress"},
+	{"/usr/bin/mvm-proxy", "mvm-proxy"},
 }
 
 // State is how a setup ended.
@@ -110,10 +135,13 @@ type Outcome struct {
 	Caller  Caller
 }
 
-// Caller is a caller's credential for the Machine API, its paths on the host.
+// Caller is a caller's credential for the Machine API, its paths on the host, and where it dials
+// its Machines' services: Proxy, whose certificate chains to ProxyCA, takes the same certificate
+// and key.
 type Caller struct {
 	Name, MachineAPI, Certificate, Key, CA string
 	NotAfter                               time.Time
+	Proxy, ProxyCA                         string
 }
 
 // Options are what the operator chooses.
@@ -124,6 +152,10 @@ type Options struct {
 	User string
 	// ImageCacheBytes is the size of the image cache's file system where setup makes one.
 	ImageCacheBytes int64
+	// HostDirectoryRoot, when set, is the directory below which a Machine may be given one directory
+	// of the host (mvmd ADR 0110): setup puts it in mvmd's template as host_directory.root, which
+	// needs the template's driver to be cloud-hypervisor.
+	HostDirectoryRoot string
 }
 
 // ImageCache puts mvmd's image cache on a file system with fs-verity (imagecache.Host).
@@ -149,6 +181,8 @@ type Host struct {
 	Signer   Signer
 	// Probe asks the Machine API as the caller, and fails until it answers.
 	Probe func(ctx context.Context, c Caller) error
+	// ProxyProbe asks mvm-proxy's health, and fails until it forwards on a table hostd wrote.
+	ProxyProbe func(ctx context.Context) error
 	// Log receives a line for each step.
 	Log io.Writer
 	// Now is the clock certificates are judged by; Wait and Poll bound and pace the waits for
@@ -174,7 +208,10 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 	if out, done, err := h.conditions(ctx, o.ImageCacheBytes); err != nil || done {
 		return out, err
 	}
-	gateway, err := h.template()
+	if err := h.zoneIsSetups(); err != nil {
+		return Outcome{}, err
+	}
+	gateway, templateChanged, err := h.template(o.HostDirectoryRoot)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -182,7 +219,14 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	if templateChanged {
+		changed["mvmd.service"] = true
+	}
 	if err := h.root(ctx); err != nil {
+		return Outcome{}, err
+	}
+	zoneCA, err := h.zone(ctx, changed)
+	if err != nil {
 		return Outcome{}, err
 	}
 	if _, err := h.Commands.Run(ctx, "systemctl", "daemon-reload"); err != nil {
@@ -195,10 +239,10 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	if err := h.start(ctx, changed, "mvmd.service", "mvm-egress.service", "mvm-hostd.service"); err != nil {
+	if err := h.start(ctx, changed, "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"); err != nil {
 		return Outcome{}, err
 	}
-	caller, err := h.caller(ctx, o, auth)
+	caller, err := h.caller(ctx, o, auth, zoneCA)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -206,6 +250,10 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("%w; journalctl -u mvmd -u mvm-hostd says why", err)
 	}
 	h.logf("the Machine API answers %s at %s", o.Caller, MachineAPI)
+	if err := h.wait(ctx, "mvm-proxy at "+wire.ProxyHealthAddr+" to forward on the routes hostd writes", func() error { return h.ProxyProbe(ctx) }); err != nil {
+		return Outcome{}, fmt.Errorf("%w; journalctl -u mvm-proxy -u mvm-hostd says why", err)
+	}
+	h.logf("mvm-proxy forwards the Machines' services at %s for their callers alone", ProxyAddr)
 	return Outcome{State: Ready, Caller: caller}, nil
 }
 
@@ -247,39 +295,106 @@ func unmet(results []hostcheck.Result) []hostcheck.Result {
 var gatewayField = regexp.MustCompile(`"ipv4_gateway"\s*:\s*"([^"]*)"`)
 
 // template writes mvmd's template from the shipped one where there is none, keeps one that is
-// there, and returns the IPv4 gateway it names, which hostd admits to the Machines' services.
-func (h Host) template() (netip.Addr, error) {
+// there, puts the host directory root in it where one is asked for, and returns the IPv4 gateway it
+// names, which hostd admits to the Machines' services, and whether it changed the file.
+func (h Host) template(hostDirectoryRoot string) (netip.Addr, bool, error) {
 	file := h.path(Template)
+	changed := false
 	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
 		shipped, err := os.ReadFile(h.path(ShippedTemplate))
 		if err != nil {
-			return netip.Addr{}, err
+			return netip.Addr{}, false, err
 		}
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			return netip.Addr{}, err
+			return netip.Addr{}, false, err
 		}
 		if err := atomicfile.Write(file, shipped, 0o644); err != nil {
-			return netip.Addr{}, err
+			return netip.Addr{}, false, err
 		}
 		h.logf("wrote %s from %s", Template, ShippedTemplate)
 	} else if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, false, err
 	} else {
 		h.logf("kept %s", Template)
 	}
 	b, err := os.ReadFile(file)
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, false, err
+	}
+	if hostDirectoryRoot != "" {
+		withDir, wrote, err := h.hostDirectory(b, hostDirectoryRoot)
+		if err != nil {
+			return netip.Addr{}, false, err
+		}
+		if wrote {
+			if err := atomicfile.Write(file, withDir, 0o644); err != nil {
+				return netip.Addr{}, false, err
+			}
+			b, changed = withDir, true
+			h.logf("put host_directory.root %s in %s", hostDirectoryRoot, Template)
+		}
 	}
 	m := gatewayField.FindSubmatch(b)
 	if m == nil {
-		return netip.Addr{}, fmt.Errorf("%s names no network.ipv4_gateway, which hostd admits to the Machines' services (ADR 0082)", Template)
+		return netip.Addr{}, false, fmt.Errorf("%s names no network.ipv4_gateway, which hostd admits to the Machines' services (ADR 0082)", Template)
 	}
 	gw, err := netip.ParseAddr(string(m[1]))
 	if err != nil || !gw.Is4() {
-		return netip.Addr{}, fmt.Errorf("%s: network.ipv4_gateway %q is not an IPv4 address", Template, m[1])
+		return netip.Addr{}, false, fmt.Errorf("%s: network.ipv4_gateway %q is not an IPv4 address", Template, m[1])
 	}
-	return gw, nil
+	return gw, changed, nil
+}
+
+// virtiofsdPaths are where a distribution puts virtiofsd, tried in order.
+var virtiofsdPaths = []string{"/usr/libexec/virtiofsd", "/usr/lib/virtiofsd", "/usr/lib/qemu/virtiofsd"}
+
+var (
+	driverField        = regexp.MustCompile(`"driver"\s*:\s*"([^"]*)"`)
+	hostDirectoryField = regexp.MustCompile(`"host_directory"\s*:\s*\{[^}]*"root"\s*:\s*("(?:[^"\\]|\\.)*")`)
+)
+
+// hostDirectory returns the template with host_directory.root set to root, and whether that changed
+// it. It refuses a root that is not an absolute clean path other than /, a template whose driver is
+// not cloud-hypervisor, the only one whose VMM has virtio-fs, a host without virtiofsd, and a
+// template that names another root: the operator's own is not setup's to replace.
+func (h Host) hostDirectory(tmpl []byte, root string) ([]byte, bool, error) {
+	if !path.IsAbs(root) || path.Clean(root) != root || root == "/" {
+		return nil, false, fmt.Errorf("--host-directory-root %q is not an absolute, clean path other than /", root)
+	}
+	if st, err := os.Stat(h.path(root)); err != nil || !st.IsDir() {
+		return nil, false, fmt.Errorf("--host-directory-root %s is not a directory of this host", root)
+	}
+	if m := driverField.FindSubmatch(tmpl); m == nil || string(m[1]) != "cloud-hypervisor" {
+		return nil, false, fmt.Errorf("%s does not run the cloud-hypervisor driver, the only one whose VMM shares a directory: set it as install.md says, then run this again", Template)
+	}
+	if m := hostDirectoryField.FindSubmatch(tmpl); m != nil {
+		var have string
+		if err := json.Unmarshal(m[1], &have); err != nil || have != root {
+			return nil, false, fmt.Errorf("%s already names host_directory.root %s: change it there if it is to be %s", Template, m[1], root)
+		}
+		return tmpl, false, nil
+	}
+	if bytes.Contains(tmpl, []byte(`"host_directory"`)) {
+		return nil, false, fmt.Errorf("%s has a host_directory setup cannot read: set its root to %s there", Template, root)
+	}
+	var daemon string
+	for _, p := range virtiofsdPaths {
+		if _, err := os.Stat(h.path(p)); err == nil {
+			daemon = p
+			break
+		}
+	}
+	if daemon == "" {
+		return nil, false, fmt.Errorf("virtiofsd is missing, at none of %s: install it (the virtiofsd or qemu package of the distribution)", strings.Join(virtiofsdPaths, ", "))
+	}
+	i := bytes.IndexByte(tmpl, '{')
+	if i < 0 {
+		return nil, false, fmt.Errorf("%s holds no object to put host_directory in", Template)
+	}
+	r, _ := json.Marshal(root)
+	d, _ := json.Marshal(daemon)
+	block := fmt.Sprintf("\n  \"host_directory\": {\"root\": %s, \"virtiofsd\": %s},", r, d)
+	return append(append(append([]byte{}, tmpl[:i+1]...), block...), tmpl[i+1:]...), true, nil
 }
 
 // root makes the signer's authorities and root's person file, unless root's person file is there.
@@ -476,14 +591,25 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		"--cert=" + SignerNodeDir + "/tls.crt", "--key=" + SignerNodeDir + "/tls.key", "--client-ca=" + SignerNodeDir + "/client-ca.crt", "--signer-pair",
 		"--revocation-public-key=" + Dir + "/revocation.pub", "--revocation-signer-socket=" + SignerSocket,
 		"--machine-zone=" + Zone, "--machine-api-addr=127.0.0.1:" + wire.MachineAPIPort,
-		"--machine-gateway=" + gateway.String(),
+		"--machine-gateway=" + gateway.String(), "--host-file=" + HostFile,
+		"--proxy-health-addr=" + wire.ProxyHealthAddr, "--proxy-tls-port=" + proxyPort, "--machine-caller-only",
+	}
+	proxy := []string{
+		"--listen=" + ProxyAddr, "--cert=" + ZoneCert, "--key=" + ZoneKey,
+		"--routes-file=" + wire.ProxyRoutesFile, "--revision-file=" + wire.ProxyRevisionFile, "--health-addr=" + wire.ProxyHealthAddr,
 	}
 	files := []struct{ path, content, unit string }{
 		{SignerEnv, "MVM_SIGNER_ARGS=--node-id=" + nodeID + " --node-name=127.0.0.1 --node-dir=" + SignerNodeDir + "\n", "mvm-signer.service"},
 		{HostdEnv, "MVM_HOSTD_ARGS=" + strings.Join(hostd, " ") + "\n", "mvm-hostd.service"},
 		{HostdDropIn, "[Unit]\nWants=mvm-signer.service\nAfter=mvm-signer.service\n", "mvm-hostd.service"},
+		{ProxyEnv, "MVM_PROXY_ARGS=" + strings.Join(proxy, " ") + "\n", "mvm-proxy.service"},
 	}
 	changed := map[string]bool{}
+	if wrote, err := h.create(HostFile, "{\"labels\":{}}\n"); err != nil {
+		return nil, err
+	} else if wrote {
+		h.logf("wrote %s", HostFile)
+	}
 	for _, f := range files {
 		wrote, err := h.replace(f.path, marker+f.content)
 		if err != nil {
@@ -495,6 +621,21 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// create writes content to file unless file exists, whatever it holds.
+func (h Host) create(file, content string) (bool, error) {
+	p := h.path(file)
+	switch _, err := os.Lstat(p); {
+	case err == nil:
+		return false, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return false, err
+	}
+	return true, atomicfile.Write(p, []byte(content), 0o644)
 }
 
 // replace writes content to file unless file holds it already, and refuses a file that is not
@@ -556,12 +697,12 @@ func (h Host) signerReady(ctx context.Context) (identity.Authorities, error) {
 	return auth, nil
 }
 
-// caller leaves the caller's certificate, key and the host authority in the caller's directory,
-// issuing a certificate where there is none the signer's operator authority issued for the name
-// that is valid beyond renewWithin, and gives the directory to the caller's user.
-func (h Host) caller(ctx context.Context, o Options, auth identity.Authorities) (Caller, error) {
+// caller leaves the caller's certificate, key, the host authority and the zone authority in the
+// caller's directory, issuing a certificate where there is none the signer's operator authority
+// issued for the name that is valid beyond renewWithin, and gives the directory to the caller's user.
+func (h Host) caller(ctx context.Context, o Options, auth identity.Authorities, zoneCA *x509.Certificate) (Caller, error) {
 	dir := path.Join(CallersDir, o.Caller)
-	c := Caller{Name: o.Caller, MachineAPI: MachineAPI, Certificate: dir + "/tls.crt", Key: dir + "/tls.key", CA: dir + "/ca.crt"}
+	c := Caller{Name: o.Caller, MachineAPI: MachineAPI, Certificate: dir + "/tls.crt", Key: dir + "/tls.key", CA: dir + "/ca.crt", Proxy: ProxyAddr, ProxyCA: dir + "/proxy-ca.crt"}
 	if err := os.MkdirAll(h.path(CallersDir), 0o755); err != nil {
 		return Caller{}, err
 	}
@@ -581,10 +722,12 @@ func (h Host) caller(ctx context.Context, o Options, auth identity.Authorities) 
 	} else if c.NotAfter, err = h.issueCaller(ctx, c); err != nil {
 		return Caller{}, err
 	}
-	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: auth.Host})
-	if old, err := os.ReadFile(h.path(c.CA)); err != nil || !bytes.Equal(old, ca) {
-		if err := atomicfile.Write(h.path(c.CA), ca, 0o644); err != nil {
-			return Caller{}, err
+	for file, der := range map[string][]byte{c.CA: auth.Host, c.ProxyCA: zoneCA.Raw} {
+		ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+		if old, err := os.ReadFile(h.path(file)); err != nil || !bytes.Equal(old, ca) {
+			if err := atomicfile.Write(h.path(file), ca, 0o644); err != nil {
+				return Caller{}, err
+			}
 		}
 	}
 	if _, err := h.Commands.Run(ctx, "chown", "-R", o.User+":", h.path(dir)); err != nil {
@@ -729,6 +872,8 @@ type report struct {
 	Key         string    `json:"key,omitempty"`
 	CA          string    `json:"ca,omitempty"`
 	NotAfter    string    `json:"notAfter,omitempty"`
+	Proxy       string    `json:"proxy,omitempty"`
+	ProxyCA     string    `json:"proxyCa,omitempty"`
 }
 
 type missing struct {
@@ -745,7 +890,8 @@ func Report(w io.Writer, out Outcome, err error) int {
 		r, code = report{State: "failed", Error: err.Error()}, 1
 	case out.State == Ready:
 		c := out.Caller
-		r = report{State: string(Ready), MachineAPI: c.MachineAPI, Zone: Zone, Caller: c.Name, Certificate: c.Certificate, Key: c.Key, CA: c.CA, NotAfter: c.NotAfter.UTC().Format(time.RFC3339)}
+		r = report{State: string(Ready), MachineAPI: c.MachineAPI, Zone: Zone, Caller: c.Name, Certificate: c.Certificate, Key: c.Key, CA: c.CA,
+			NotAfter: c.NotAfter.UTC().Format(time.RFC3339), Proxy: c.Proxy, ProxyCA: c.ProxyCA}
 	case out.State == NoKVM:
 		code = ExitNoKVM
 	default:

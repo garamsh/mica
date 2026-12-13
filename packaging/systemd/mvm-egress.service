@@ -3,8 +3,10 @@
 # IP_FREEBIND, which needs none either. Its control socket is /run/mvm-egress/control.sock, mode
 # 0600 in a directory of mode 0700, so mvm-hostd (root) reaches it and no other user does. Its
 # state directory /var/lib/mvm-egress, mode 0700, keeps each workspace's CA in a file of mode 0600,
-# so a restart keeps the CA a guest trusts and no other user reads its key. Its flags are the
-# operator's, in MVM_EGRESS_ARGS of /etc/mvmd/mvm-egress.env.
+# so a restart keeps the CA a guest trusts and no other user reads its key. The private keys a
+# secret's value is sealed to are in its keys directory, /var/lib/mvm-egress/keys, one file of mode
+# 0600 each, which the operator places (ADR 0104 item 3). Its flags are the operator's, in
+# MVM_EGRESS_ARGS of /etc/mvmd/mvm-egress.env.
 [Unit]
 Description=mvm-egress egress gateway
 Documentation=https://github.com/garamsh/mvmd/blob/dev/docs/operations/install.md

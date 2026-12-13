@@ -43,6 +43,9 @@ const (
 	// CapabilitySnapshot snapshots a Running or Paused Machine and restores
 	// a Machine from a snapshot.
 	CapabilitySnapshot Capability = "snapshot"
+	// CapabilityHostDirectory gives a Machine one directory of the host through
+	// virtio-fs (ADR 0110).
+	CapabilityHostDirectory Capability = "host-directory"
 )
 
 // DriverInfo names the Driver in service and what it supports.
@@ -132,7 +135,21 @@ type BootSpec struct {
 	// them under InRunDir. The Supervision port names it and the supervisor is
 	// given the same.
 	RunDir string
+	// HostDirectory is the Machine's host directory as the node resolved it, nil
+	// for a Machine with none; the lifecycle sets it, and a Driver that reports
+	// CapabilityHostDirectory gives the VMM a virtio-fs device for it, whose
+	// socket is InRunDir/HostDirectorySocket (ADR 0110).
+	HostDirectory *HostDirectory
+	// Virtiofsd is the host path of the virtiofsd that serves HostDirectory.
+	Virtiofsd string
+	// HostDirectoryRoot is the root the node allows host directories below, which
+	// the supervisor opens HostDirectory beneath (ADR 0110 item 4).
+	HostDirectoryRoot string
 }
+
+// HostDirectorySocket is the name in the run directory of the socket of the
+// virtiofsd of a Machine's host directory (ADR 0110).
+const HostDirectorySocket = "virtiofsd.sock"
 
 // OSForm reports whether the boot is an OS-form Machine's, which names its own
 // initrd (ADR 0058).
@@ -258,6 +275,14 @@ type ProcessDescription struct {
 	// names. The supervisor bind-mounts it read-write at InRunDir in the VMM's
 	// root.
 	RunDir string
+	// HostDirectory and Virtiofsd are the boot's: the supervisor starts a virtiofsd
+	// of Virtiofsd for the directory before the VMM, listening at
+	// RunDir/HostDirectorySocket (ADR 0110).
+	HostDirectory *HostDirectory
+	Virtiofsd     string
+	// HostDirectoryRoot is the root HostDirectory lies strictly below, which the
+	// supervisor opens it beneath.
+	HostDirectoryRoot string
 }
 
 // RunFile is a host file the supervisor hard links into the Machine's run
@@ -273,6 +298,7 @@ type RunFile struct {
 // Machine's boot rather than from the Driver (ADR 0015).
 func (p ProcessDescription) For(boot BootSpec) ProcessDescription {
 	p.Tap, p.Guest, p.RunDir = boot.Network.Tap, boot.Ceiling.OrElse(boot.Resources), boot.RunDir
+	p.HostDirectory, p.Virtiofsd, p.HostDirectoryRoot = boot.HostDirectory, boot.Virtiofsd, boot.HostDirectoryRoot
 	return p
 }
 

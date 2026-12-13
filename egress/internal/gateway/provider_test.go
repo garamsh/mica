@@ -107,9 +107,9 @@ func (f *fixture) serveTokens(e *tokenEndpoint, addr netip.Addr) string {
 
 // appFixture is secretFixture whose github secret is a GitHub App's, its tokens from e at addr.
 func appFixture(t *testing.T, e *tokenEndpoint, addr netip.Addr) (*fixture, func() int32, string) {
-	f, hits := secretFixture(t, []string{"api.github.com"}, egressapi.Secret{})
+	f, hits := secretFixture(t, []string{"api.github.com"}, secret{})
 	key := f.serveTokens(e, addr)
-	tbl := secretTable([]string{"api.github.com"}, egressapi.Secret{Value: egressapi.Value(key), Provider: egressapi.ProviderGitHubApp,
+	tbl := secretTable([]string{"api.github.com"}, secret{Value: key, Provider: egressapi.ProviderGitHubApp,
 		GitHubApp: &egressapi.GitHubApp{AppID: 42, InstallationID: 77, API: "https://tokens.example.com"}})
 	require.NoError(t, f.gw.SetTable(tbl))
 	t.Cleanup(func() {
@@ -184,9 +184,9 @@ func TestGateway_RefusesARequestWhenTheTokenCannotBeObtained(t *testing.T) {
 // from e at addr, with the refresh token and the client secret as markers no log line may hold.
 func oauthFixture(t *testing.T, e *tokenEndpoint, addr netip.Addr) (*fixture, func() int32) {
 	e.oauth = true
-	f, hits := secretFixture(t, []string{"api.github.com"}, egressapi.Secret{})
+	f, hits := secretFixture(t, []string{"api.github.com"}, secret{})
 	f.serveTokens(e, addr)
-	tbl := secretTable([]string{"api.github.com"}, egressapi.Secret{Value: marker + "refresh", Provider: egressapi.ProviderOAuthRefresh,
+	tbl := secretTable([]string{"api.github.com"}, secret{Value: marker + "refresh", Provider: egressapi.ProviderOAuthRefresh,
 		OAuth: &egressapi.OAuthRefresh{TokenURL: "https://tokens.example.com/token", ClientID: "client",
 			ClientAuth: egressapi.ClientAuthPost, ClientSecret: marker + "clientsecret"}})
 	require.NoError(t, f.gw.SetTable(tbl))
@@ -213,7 +213,7 @@ func TestGateway_PutsInAnAccessTokenAnOAuthRefreshTokenObtainsAndRotatesTheRefre
 	assert.Equal(t, marker+"refresh", e.forms[0].Get("refresh_token"))
 
 	// The same table given again keeps the rotated token; the access token is not asked for again.
-	require.NoError(t, f.gw.SetTable(secretTable([]string{"api.github.com"}, egressapi.Secret{Value: marker + "refresh", Provider: egressapi.ProviderOAuthRefresh,
+	require.NoError(t, f.gw.SetTable(secretTable([]string{"api.github.com"}, secret{Value: marker + "refresh", Provider: egressapi.ProviderOAuthRefresh,
 		OAuth: &egressapi.OAuthRefresh{TokenURL: "https://tokens.example.com/token", ClientID: "client",
 			ClientAuth: egressapi.ClientAuthPost, ClientSecret: marker + "clientsecret"}})))
 	status, got, _ := do(t, cl, newRequest(t, http.MethodGet, "https://api.github.com/x", "", "Authorization", "Bearer GH_TOKEN"))

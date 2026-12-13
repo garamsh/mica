@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -22,8 +23,18 @@ import (
 	"github.com/garamsh/mvmd/lib/hostapi"
 )
 
-// secretValue is the value of the secret the tests bind, which no answer and no log may hold.
-const secretValue = "ghp_MARKER_9d2e71"
+// secretValue is the sealed value of the secret the tests bind, which no answer and no log may hold
+// (naru ADR 0104 item 7), and testKeyID the key it is sealed to.
+var (
+	secretValue = sealedOf("sealed-ghp-MARKER-9d2e71")
+	testKeyID   = strings.Repeat("ab", 32)
+)
+
+// sealedOf is a sealed value of the right form whose base64 holds text, which a test searches
+// answers and logs for. The host checks the form only: it cannot open a sealed value.
+func sealedOf(text string) string {
+	return base64.StdEncoding.EncodeToString([]byte(text + strings.Repeat("-", 64)))
+}
 
 const proxyURL = "http://10.1.0.1:3128"
 
@@ -33,7 +44,7 @@ var gatewayRule = hostapi.Rule{Prefix: "10.1.0.1/32", Protocol: "tcp", Ports: []
 func giveSecret(t *testing.T, e *env) {
 	t.Helper()
 	require.NoError(t, e.gateway.SetSecrets(context.Background(), []egressapi.Secret{{
-		SecretRef: egressapi.SecretRef{Caller: "alice", Name: "github"}, Hosts: []string{"api.github.com"}, Value: secretValue,
+		SecretRef: egressapi.SecretRef{Caller: "alice", Name: "github"}, Hosts: []string{"api.github.com"}, Sealed: secretValue, KeyID: testKeyID,
 	}}))
 }
 
@@ -401,7 +412,7 @@ func TestEgress_TheLogAndTheStateHoldNoSecretValue(t *testing.T) {
 	code, b := e.do(t, c, "POST", "/v1/microvms", boundBody())
 	require.Equal(t, 201, code, string(b))
 	tb, _ := e.egress.Table()
-	require.Equal(t, egressapi.Value(secretValue), tb.Secrets[0].Value, "the setup: the gateway was given the value")
+	require.Equal(t, secretValue, tb.Secrets[0].Sealed, "the setup: the gateway was given the sealed value")
 	e.egress.Refuse("refused")
 	code, _ = e.do(t, c, "DELETE", "/v1/microvms/web", nil)
 	require.Equal(t, 409, code)

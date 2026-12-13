@@ -446,6 +446,9 @@ func (s *service) AttachDisk(ctx context.Context, id MachineID, a DiskAttachment
 				return fail(ErrInvalid, "mount path %q is already the mount of disk %q", a.MountPath, other.Disk)
 			}
 		}
+		if h := m.HostDirectory; h != nil && overlaps(h.MountPath, a.MountPath) {
+			return fail(ErrInvalid, "mount path %q is, contains or lies inside the host directory's mount path %q", a.MountPath, h.MountPath)
+		}
 	}
 	if have, attached := m.attachment(a.Disk); attached {
 		if have != a {

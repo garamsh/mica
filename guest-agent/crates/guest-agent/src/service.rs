@@ -27,8 +27,9 @@ use crate::v1alpha1::{
     ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, ReadFileResponse,
     ReleaseDiskRequest, ReleaseDiskResponse, SearchFilesRequest, SearchFilesResponse,
     SignalRequest, SignalResponse, TerminateRequest, TerminateResponse, UpdateNetworkRequest,
-    UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse, WriteFileRequest,
-    WriteFileResponse, WrongFileKind, read_exec_output_response, write_file_request,
+    UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse, WriteExecInputRequest,
+    WriteExecInputResponse, WriteFileRequest, WriteFileResponse, WrongFileKind,
+    read_exec_output_response, write_file_request,
 };
 
 /// The contract versions the agent serves.
@@ -145,6 +146,7 @@ impl From<Error> for Status {
                 Status::out_of_range(message),
                 &ExecOutputGone { earliest_offset },
             ),
+            Error::Exhausted(_) => Status::resource_exhausted(message),
             Error::NotFound(_) => Status::not_found(message),
             Error::PermissionDenied(_) => Status::permission_denied(message),
             Error::PreconditionFailed(_) => Status::failed_precondition(message),
@@ -310,6 +312,24 @@ impl GuestService for Guest {
         let request = request.into_inner();
         self.execs.signal(&request.exec_id, request.signal)?;
         Ok(Response::new(SignalResponse {}))
+    }
+
+    async fn write_exec_input(
+        &self,
+        request: Request<WriteExecInputRequest>,
+    ) -> Result<Response<WriteExecInputResponse>, Status> {
+        self.boot.ready()?;
+        let request = request.into_inner();
+        let answer = self
+            .execs
+            .write_input(
+                &request.exec_id,
+                request.offset,
+                &request.data,
+                request.close,
+            )
+            .await?;
+        Ok(Response::new(answer))
     }
 
     type WatchProbesStream = ReceiverStream<Result<WatchProbesResponse, Status>>;

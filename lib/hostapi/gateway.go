@@ -42,13 +42,15 @@ type GatewaySecrets struct {
 
 // GatewaySecret is a secret as the gateway takes it, with every field its caller put (ADR 0083):
 // the caller and the name that a GatewayBinding names it by, the destination hosts it may be put in
-// for, its value, its body and query opt-ins and its provider, with the provider's GitHubApp or
-// OAuthRefresh.
+// for, its value sealed to the gateway key KeyID names (naru ADR 0104), its body and query opt-ins
+// and its provider, with the provider's GitHubApp or OAuthRefresh. The host passes the sealed
+// value to its gateway as it is, and cannot open it.
 type GatewaySecret struct {
 	Caller       string               `json:"caller"`
 	Name         string               `json:"name"`
 	Hosts        []string             `json:"hosts"`
-	Value        SecretValue          `json:"value"`
+	Sealed       SecretValue          `json:"sealed"`
+	KeyID        string               `json:"keyId"`
 	Body         bool                 `json:"body,omitempty"`
 	Query        bool                 `json:"query,omitempty"`
 	Provider     string               `json:"provider,omitempty"`
@@ -65,26 +67,27 @@ type GatewayGitHubApp struct {
 }
 
 // GatewayOAuthRefresh is the token endpoint and the client an oauthRefresh secret obtains access
-// tokens with; the client's secret is held as the secret's value is.
+// tokens with; the client's secret is sealed as the secret's value is, to the same key.
 type GatewayOAuthRefresh struct {
-	TokenURL     string      `json:"tokenUrl"`
-	ClientID     string      `json:"clientId"`
-	ClientAuth   string      `json:"clientAuth"`
-	ClientSecret SecretValue `json:"clientSecret,omitempty"`
-	Scope        string      `json:"scope,omitempty"`
+	TokenURL           string      `json:"tokenUrl"`
+	ClientID           string      `json:"clientId"`
+	ClientAuth         string      `json:"clientAuth"`
+	SealedClientSecret SecretValue `json:"sealedClientSecret,omitempty"`
+	Scope              string      `json:"scope,omitempty"`
 }
 
-// String prints the client with its secret as <set>. A pointer to the struct is printed by its
-// fields, and not by their String, where a verb does not fit it, so the struct prints itself.
+// String prints the client with its sealed secret as <set>. A pointer to the struct is printed by
+// its fields, and not by their String, where a verb does not fit it, so the struct prints itself.
 func (o GatewayOAuthRefresh) String() string {
-	return fmt.Sprintf("{TokenURL:%s ClientID:%s ClientAuth:%s ClientSecret:%s Scope:%s}", o.TokenURL, o.ClientID, o.ClientAuth, o.ClientSecret, o.Scope)
+	return fmt.Sprintf("{TokenURL:%s ClientID:%s ClientAuth:%s SealedClientSecret:%s Scope:%s}", o.TokenURL, o.ClientID, o.ClientAuth, o.SealedClientSecret, o.Scope)
 }
 
 // GoString is String, for %#v.
 func (o GatewayOAuthRefresh) GoString() string { return o.String() }
 
-// SecretValue is a secret's value, or an OAuth client's secret. It prints as <set>, never as
-// itself, so one that reaches a log line or an error by mistake shows only that it is there.
+// SecretValue is a secret's sealed value, or an OAuth client's sealed secret. It prints as <set>,
+// never as itself, so one that reaches a log line or an error by mistake shows only that it is
+// there: no log holds the sealed bytes either (naru ADR 0104 item 7).
 type SecretValue string
 
 // String returns "<set>", or "" for the empty value.

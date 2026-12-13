@@ -29,6 +29,10 @@ var (
 	ErrSnapshotNotFound = errors.New("no such snapshot of the caller's")
 	// ErrSecretNotFound is a create that binds a secret the caller has not.
 	ErrSecretNotFound = errors.New("no such secret of the caller's")
+	// ErrGatewayKeyNotFound is a secret sealed to a gateway key the store does not hold.
+	ErrGatewayKeyNotFound = errors.New("no such gateway key")
+	// ErrGatewayKeyInUse is a gateway key's delete while a secret is sealed to it.
+	ErrGatewayKeyInUse = errors.New("a secret is sealed to the gateway key")
 	// ErrSnapshotMismatch is a restore whose volumes are not the snapshot's by name and size.
 	ErrSnapshotMismatch = errors.New("the volumes are not the snapshot's")
 	// ErrCursorExpired is a cursor older than the caller's log keeps.
@@ -41,6 +45,11 @@ var (
 	ErrFileNotFound = errors.New("the guest has no such file")
 	// ErrTooLarge is an exec's output or a guest file above machineapi.MaxGuestBytes.
 	ErrTooLarge = errors.New("larger than the most a guest call carries")
+	// ErrExecLimit is a start of an exec session while the Machine runs the most it allows.
+	ErrExecLimit = errors.New("the Machine runs the most exec sessions")
+	// ErrExecEnded is input or a signal to an exec session whose command has ended, or whose input
+	// is closed or was never opened.
+	ErrExecEnded = errors.New("the exec session's command has ended, or has no input to write")
 	// ErrHostUnavailable is a guest call the Machine's host did not answer.
 	ErrHostUnavailable = errors.New("the Machine's host did not answer")
 )
@@ -204,3 +213,12 @@ func (s Snapshot) Answer() machineapi.Snapshot {
 	a.Spec = a.Spec.Redact()
 	return a
 }
+
+// OutputGoneError is a read of an exec session's output from an offset before the earliest the guest
+// holds.
+type OutputGoneError struct {
+	Earliest uint64
+	Message  string
+}
+
+func (e *OutputGoneError) Error() string { return e.Message }

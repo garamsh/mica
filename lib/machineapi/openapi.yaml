@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: naru Machine API
   version: machines/v1alpha1
-  x-spec-release: 9
+  x-spec-release: 11
   description: The Machine API of naru. The requirements are docs/architecture/naru/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
@@ -178,6 +178,144 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExecResult'
+        default:
+          $ref: '#/components/responses/Refusal'
+  /machines/{name}/execs/{id}:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    put:
+      operationId: startExecSession
+      summary: Start an exec session in the running Machine
+      description: Names a command the caller reads the output of while it runs, and may feed. It is
+        idempotent by id (MA-57); the same request again answers the session as it is, and another under
+        the id is 409 conflict. A command is ended with SIGKILL at its timeoutSeconds, 0 being 600 (MA-58).
+        A Machine that runs 16 commands refuses another 429 exec-limit (MA-62).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecSessionRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecSession'
+        default:
+          $ref: '#/components/responses/Refusal'
+  /machines/{name}/execs/{id}/output:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: after
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    get:
+      operationId: execOutput
+      summary: Read a session's output from an offset, while it runs and to its end
+      description: Newline-terminated JSON, each line an ExecOutputLine, flushed as it is written. An
+        empty line is a heartbeat. The last line has status, with endOffset; a stream that ends without
+        one was cut, and is read again from the offset after its last data (MA-59). An offset before the
+        earliest the guest holds is 410 output-gone with earliest (MA-60).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/x-ndjson:
+              schema:
+                $ref: '#/components/schemas/ExecOutputLine'
+        default:
+          $ref: '#/components/responses/Refusal'
+  /machines/{name}/execs/{id}/input:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    post:
+      operationId: writeExecInput
+      summary: Write to a session's input
+      description: Idempotent by offset (MA-61). The answer says how much of the input the guest holds;
+        a write it took only part of is written again from there. At most 262144 bytes a call and 1048576
+        in all (413 above). A command that has ended, or an input that is closed or was never opened, is
+        409 exec-ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecInputRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecInputResult'
+        default:
+          $ref: '#/components/responses/Refusal'
+  /machines/{name}/execs/{id}/signal:
+    parameters:
+    - name: name
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    post:
+      operationId: signalExec
+      summary: Send a signal to a session's command
+      description: SIGKILL, 9, cancels a session (MA-61). A command that has ended is 409 exec-ended.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecSignalRequest'
+      responses:
+        '204':
+          description: Done
         default:
           $ref: '#/components/responses/Refusal'
   /machines/{name}/files:
@@ -361,6 +499,20 @@ paths:
           description: Done
         default:
           $ref: '#/components/responses/Refusal'
+  /gateway-keys:
+    get:
+      operationId: gatewayKeys
+      summary: The gateway keys a secret's value is sealed to, ordered by ID
+      description: Added in spec release 7 (ADR 0104 items 1 and 2). A caller seals to the key whose ID it was configured with; more than one key is answered while one is rotated.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GatewayKeyList'
+        default:
+          $ref: '#/components/responses/Refusal'
   /secrets:
     get:
       operationId: listSecrets
@@ -385,7 +537,7 @@ paths:
     put:
       operationId: putSecret
       summary: Create or replace a secret of the caller's
-      description: Added in spec release 4. Replaces the value and the hosts. No answer, refusal included, holds the value (MA-52).
+      description: Added in spec release 4. Replaces the sealed value and every other field. No answer, refusal included, holds the value or its sealed bytes (MA-52). Since spec release 7 the value is sealed to a gateway key, a plaintext value or client secret is 422, a keyId that names no gateway key is 422, and so is the sealed value the secret holds with a field it is sealed with changed (MA-55).
       requestBody:
         required: true
         content:
@@ -560,6 +712,9 @@ components:
       - token-refused
       - not-due
       - rate-limited
+      - exec-limit
+      - output-gone
+      - exec-ended
       - internal
       - unimplemented
       - unavailable
@@ -699,6 +854,21 @@ components:
             $ref: '#/components/schemas/SecretBinding'
         egressLimits:
           $ref: '#/components/schemas/EgressLimits'
+        hostDirectory:
+          $ref: '#/components/schemas/HostDirectory'
+    HostDirectory:
+      type: object
+      description: Added in spec release 9. The one directory of the Machine's host its guest reads and writes at mountPath, fixed for the Machine's life. Only a server that serves one host and is set to allow it takes one; any other answers 422 invalid naming spec.hostDirectory (MA-63).
+      required:
+      - path
+      - mountPath
+      properties:
+        path:
+          type: string
+          description: An absolute, clean path on the host other than /, below the root the host allows; a read answers it as the server resolved it.
+        mountPath:
+          type: string
+          description: Where the guest mounts it, a clean absolute path outside /proc, /sys, /dev and /run/mvmd, that is not, contains or lies inside a volume's mount path.
     EgressLimits:
       type: object
       description: Added in spec release 8. What the server holds the Machine's egress to; a field absent or zero takes the server's default, and one above the server's most is held to that most; kept as asked (MA-56). Its packets to the ports 25, 465 and 587 are dropped whatever it says.
@@ -875,7 +1045,7 @@ components:
         reason:
           type: string
         stopReason:
-          description: Set while a Machine its host stopped on its own stays stopped (release 9); egress-limit is the only value.
+          description: Set while a Machine its host stopped on its own stays stopped (release 11); egress-limit is the only value.
           type: string
         address:
           $ref: '#/components/schemas/Address'
@@ -962,6 +1132,106 @@ components:
           type: integer
           minimum: 0
           maximum: 600
+    ExecState:
+      type: string
+      description: A reader keeps a value it does not name.
+      x-extensible-enum:
+      - running
+      - exited
+      - notStarted
+      - cutShort
+    ExecSessionRequest:
+      type: object
+      required:
+      - command
+      properties:
+        command:
+          minItems: 1
+          description: The first element is not empty.
+          type: array
+          items:
+            type: string
+        timeoutSeconds:
+          type: integer
+          minimum: 0
+          maximum: 3600
+        stdin:
+          type: boolean
+    ExecSession:
+      type: object
+      required:
+      - id
+      - state
+      properties:
+        id:
+          type: string
+        state:
+          $ref: '#/components/schemas/ExecState'
+        exitCode:
+          type: integer
+          format: int32
+        signal:
+          type: integer
+          format: int32
+        timedOut:
+          type: boolean
+        reason:
+          type: string
+        endOffset:
+          type: integer
+          format: int64
+          minimum: 0
+    ExecOutputLine:
+      type: object
+      properties:
+        offset:
+          type: integer
+          format: int64
+          minimum: 0
+        stream:
+          type: string
+          description: stdout or stderr.
+        data:
+          type: string
+          format: byte
+        status:
+          $ref: '#/components/schemas/ExecSession'
+    ExecInputRequest:
+      type: object
+      required:
+      - offset
+      properties:
+        offset:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1048576
+        data:
+          type: string
+          format: byte
+        close:
+          type: boolean
+    ExecInputResult:
+      type: object
+      required:
+      - accepted
+      - closed
+      properties:
+        accepted:
+          type: integer
+          format: int64
+          minimum: 0
+        closed:
+          type: boolean
+    ExecSignalRequest:
+      type: object
+      required:
+      - signal
+      properties:
+        signal:
+          type: integer
+          format: int32
+          description: A signal number as on Linux, 1 to 64.
     ExecResult:
       type: object
       required:
@@ -1089,14 +1359,21 @@ components:
     SecretRequest:
       type: object
       required:
-      - value
+      - sealed
+      - keyId
       - hosts
       properties:
         value:
-          minLength: 1
-          x-max-bytes: 8192
-          description: UTF-8 of at most 8192 bytes (x-max-bytes; bytes, not characters), holding no U+FFFD and no control character but a tab, and for a githubApp secret, whose value is the App's private key in PEM, the line breaks CR and LF too. For a fixed secret the value put in; for githubApp the key; for oauthRefresh the refresh token. Never answered.
           type: string
+          description: Refused since spec release 7, 422 with the field value. A value reaches the server sealed, in sealed.
+        sealed:
+          type: string
+          x-max-bytes: 8192
+          description: Added in spec release 7. x-max-bytes bounds the plaintext, not this field. The value sealed with HPKE base mode (RFC 9180, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305) to the gateway key keyId names, the encapsulated key followed by the ciphertext, in standard base64 with padding; a plaintext of 1 to 8192 bytes. The info is the label "mvmd egress secret value v1", a zero byte, and the RFC 8785 encoding of the caller's name, the secret's name, the hosts sorted, body, query, provider (fixed when absent), and githubApp or oauthRefresh without its client secret (ADR 0104 item 5). What the plaintext holds is checked by the gateway that opens it, as for a fixed secret the value put in, UTF-8 with no control character but a tab; for githubApp the App's private key in PEM, whose line breaks it takes; for oauthRefresh the refresh token. Never answered.
+        keyId:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Added in spec release 7. The id of the gateway key the value is sealed to, one GET .../gateway-keys answers.
         hosts:
           minItems: 1
           maxItems: 256
@@ -1127,11 +1404,13 @@ components:
         appId:
           type: integer
           format: int64
-          description: Positive.
+          maximum: 9007199254740991
+          description: Positive, and at most 2^53-1, which RFC 8785 writes exactly.
         installationId:
           type: integer
           format: int64
-          description: Positive.
+          maximum: 9007199254740991
+          description: Positive, and at most 2^53-1, which RFC 8785 writes exactly.
         api:
           type: string
           maxLength: 2048
@@ -1156,9 +1435,11 @@ components:
           type: string
           description: One of client_secret_basic, client_secret_post and none. How the client authenticates (RFC 6749 section 2.3.1). Always stated.
         clientSecret:
-          x-max-bytes: 8192
           type: string
-          description: Required with client_secret_basic and client_secret_post, refused with none. Never answered; a read answers <set>.
+          description: Refused since spec release 7, 422 with the field oauthRefresh.clientSecret. The client secret reaches the server sealed, in sealedClientSecret.
+        sealedClientSecret:
+          type: string
+          description: Added in spec release 7. The client secret sealed as sealed is, to the same key, under the label "mvmd egress oauth client secret v1"; a plaintext of 1 to 8192 bytes holding no control character. Required with client_secret_basic and client_secret_post, refused with none. Never answered; a read answers <set>.
         scope:
           maxLength: 1024
           type: string
@@ -1168,7 +1449,7 @@ components:
       required:
       - name
       - hosts
-      - value
+      - keyId
       - body
       - query
       - provider
@@ -1179,9 +1460,9 @@ components:
           type: array
           items:
             type: string
-        value:
+        keyId:
           type: string
-          description: Always <set>.
+          description: Added in spec release 7, replacing value, which release 6 answered <set>. The gateway key the value is sealed to; neither the value nor its sealed bytes are answered.
         body:
           type: boolean
         query:
@@ -1193,6 +1474,33 @@ components:
           $ref: '#/components/schemas/GitHubApp'
         oauthRefresh:
           $ref: '#/components/schemas/OAuthRefresh'
+    GatewayKeyList:
+      type: object
+      required:
+      - keys
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/GatewayKey'
+    GatewayKey:
+      type: object
+      required:
+      - id
+      - publicKey
+      - algorithm
+      properties:
+        id:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: The SHA-256 of the public key's 32 bytes, in lowercase hexadecimal.
+        publicKey:
+          type: string
+          format: byte
+          description: The X25519 public key's 32 bytes, in standard base64.
+        algorithm:
+          type: string
+          description: hpke-x25519-hkdf-sha256-chacha20poly1305, the HPKE suite a value is sealed with. An open enum, as every other (MA-41).
     SecretList:
       type: object
       required:
@@ -1248,3 +1556,8 @@ components:
           type: string
         code:
           $ref: '#/components/schemas/Code'
+        earliest:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The earliest offset of an exec session's output the guest holds, on output-gone.

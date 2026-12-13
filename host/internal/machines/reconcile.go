@@ -260,6 +260,9 @@ func (s *Server) request(m *machine) (hostapi.CreateRequest, string) {
 		NoStart: spec.State == machineapi.StateStopped, Gateway: gateway(m), EgressLimits: egressLimits(spec.EgressLimits),
 		Owner: &hostapi.Owner{Caller: m.Caller, Machine: m.Name},
 	}
+	if d := spec.HostDirectory; d != nil {
+		req.HostDirectory = &hostapi.HostDirectory{Path: d.Path, MountPath: d.MountPath}
+	}
 	for _, rule := range spec.NetworkPolicy.Egress {
 		out := hostapi.Rule{Prefix: rule.Prefix, Protocol: rule.Protocol}
 		for _, pr := range rule.Ports {
@@ -506,7 +509,7 @@ func (s *Server) routes() []routeapi.Route {
 			if i == 0 {
 				service = ""
 			}
-			out = append(out, route(machineapi.StableName(m.ID, service, s.o.Zone), m, svc))
+			out = append(out, s.route(machineapi.StableName(m.ID, service, s.o.Zone), m, svc))
 		}
 	}
 	for _, a := range s.rec.Aliases {
@@ -518,7 +521,7 @@ func (s *Server) routes() []routeapi.Route {
 		if i < 0 {
 			continue
 		}
-		rt := route(a.Alias.Hostname, m, m.Spec.Services[i])
+		rt := s.route(a.Alias.Hostname, m, m.Spec.Services[i])
 		rt.Certificate, rt.Key = a.Request.Certificate, a.Request.Key
 		out = append(out, rt)
 	}
@@ -530,7 +533,9 @@ func (s *Server) routes() []routeapi.Route {
 	return out
 }
 
-func route(hostname string, m *machine, svc machineapi.Service) routeapi.Route {
+// route is the route of hostname to m's service svc, its caller's alone where svc is callerOnly
+// or the host makes every service so.
+func (s *Server) route(hostname string, m *machine, svc machineapi.Service) routeapi.Route {
 	p := routeapi.RouteHTTP
 	if svc.Protocol == machineapi.ServiceTCP {
 		p = routeapi.RouteTCP
@@ -539,7 +544,7 @@ func route(hostname string, m *machine, svc machineapi.Service) routeapi.Route {
 		Hostname: hostname, Machine: m.ID, Address: m.Address, Port: int(svc.Port), Protocol: p,
 		ProxyProtocol: svc.ProxyProtocol, Running: m.Status.Phase == machineapi.PhaseRunning,
 	}
-	if svc.CallerOnly {
+	if svc.CallerOnly || s.o.CallerOnly {
 		rt.Caller = m.Caller
 	}
 	return rt
