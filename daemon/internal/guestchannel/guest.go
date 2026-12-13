@@ -64,6 +64,7 @@ const (
 	opBoot
 	opExec
 	opSignal
+	opInput
 	opFile
 	opSearch
 	opPatch
@@ -221,9 +222,13 @@ func mapError(op operation, err error) error {
 		return fmt.Errorf("%w: %s", context.Canceled, msg)
 	case codes.DeadlineExceeded:
 		return fmt.Errorf("%w: %s", context.DeadlineExceeded, msg)
+	case codes.ResourceExhausted:
+		if op == opExec {
+			return fmt.Errorf("%w: %s", machine.ErrExecLimit, msg)
+		}
 	case codes.NotFound:
 		switch op {
-		case opExec, opSignal:
+		case opExec, opSignal, opInput:
 			return fmt.Errorf("%w: %s", machine.ErrExecAbsent, msg)
 		case opFile, opSearch, opPatch:
 			return fmt.Errorf("%w: %s", machine.ErrFileAbsent, msg)
@@ -235,7 +240,7 @@ func mapError(op operation, err error) error {
 			switch op {
 			case opPatch:
 				return fmt.Errorf("%w: %s", machine.ErrPatchPrecondition, msg)
-			case opSignal:
+			case opSignal, opInput:
 				return fmt.Errorf("%w: %s", machine.ErrExecNotRunning, msg)
 			}
 		}
@@ -243,6 +248,8 @@ func mapError(op operation, err error) error {
 		switch op {
 		case opSignal:
 			return fmt.Errorf("%w: %s", machine.ErrSignalInvalid, msg)
+		case opInput:
+			return fmt.Errorf("%w: %s", machine.ErrInputInvalid, msg)
 		case opSearch:
 			return fmt.Errorf("%w: %s", machine.ErrPatternInvalid, msg)
 		}
@@ -305,6 +312,7 @@ func execRecord(r *guestv1alpha1.ExecRecord) (machine.ExecRecord, error) {
 		ExitCode:   r.GetExitCode(),
 		TermSignal: r.GetTermSignal(),
 		EndedAt:    endedAt(r.GetEndedAt()),
+		TimedOut:   r.GetTimedOut(),
 	}, nil
 }
 
@@ -340,6 +348,9 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 			Probes:     runProbes(boot.Probes),
 		},
 		Network: networkConfig(boot.Network),
+	}
+	if d := boot.HostDirectory; d != nil {
+		req.HostDirectory = &guestv1alpha1.HostDirectory{Tag: machine.HostDirectoryTag, MountPath: d.MountPath}
 	}
 	var entrypoint *machine.IDs
 	err := g.run(ctx, id, opBoot, func(c guestv1alpha1.GuestServiceClient) error {
@@ -417,11 +428,13 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 	var rec machine.ExecRecord
 	err := g.run(ctx, id, opExec, func(c guestv1alpha1.GuestServiceClient) error {
 		resp, err := c.Exec(ctx, &guestv1alpha1.ExecRequest{
-			ExecId:     string(exec),
-			Argv:       spec.Command,
-			Env:        spec.Env,
-			WorkingDir: spec.WorkingDir,
-			User:       spec.User,
+			ExecId:         string(exec),
+			Argv:           spec.Command,
+			Env:            spec.Env,
+			WorkingDir:     spec.WorkingDir,
+			User:           spec.User,
+			Stdin:          spec.Stdin,
+			TimeoutSeconds: spec.TimeoutSeconds,
 		})
 		if err != nil {
 			return err
@@ -664,6 +677,21 @@ func (g *Guest) Signal(ctx context.Context, id machine.MachineID, exec machine.E
 		_, err := c.Signal(ctx, &guestv1alpha1.SignalRequest{ExecId: string(exec), Signal: signal})
 		return err
 	})
+}
+
+// WriteExecInput implements machine.Guest. A call that did not reach the agent
+// is repeated by run, which is safe: the agent skips the bytes it has taken.
+func (g *Guest) WriteExecInput(ctx context.Context, id machine.MachineID, exec machine.ExecID, offset uint64, data []byte, closeInput bool) (machine.ExecInput, error) {
+	var taken machine.ExecInput
+	err := g.run(ctx, id, opInput, func(c guestv1alpha1.GuestServiceClient) error {
+		resp, err := c.WriteExecInput(ctx, &guestv1alpha1.WriteExecInputRequest{ExecId: string(exec), Offset: offset, Data: data, Close: closeInput})
+		if err != nil {
+			return err
+		}
+		taken = machine.ExecInput{Accepted: resp.GetAcceptedOffset(), Closed: resp.GetClosed()}
+		return nil
+	})
+	return taken, err
 }
 
 var entryKinds = map[guestv1alpha1.EntryKind]machine.EntryKind{

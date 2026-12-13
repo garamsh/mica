@@ -21,6 +21,12 @@ type ExecSpec struct {
 	// User is the OCI-form user an exec runs as; empty is the entrypoint's.
 	// The entrypoint's own spec does not set it: Boot carries that user apart.
 	User string
+	// Stdin gives the command an input WriteExecInput writes to, in place of
+	// an empty one.
+	Stdin bool
+	// TimeoutSeconds, when non-zero, has the guest end the command with SIGKILL
+	// that many seconds after it started.
+	TimeoutSeconds uint32
 }
 
 // ExecStatus is where an exec record is.
@@ -52,6 +58,17 @@ type ExecRecord struct {
 	// Guest Agent read it when it reaped the command. It is zero where the
 	// guest gave no time; mvmd never puts its own in its place.
 	EndedAt time.Time
+	// TimedOut is a command the guest ended with SIGKILL at its
+	// ExecSpec.TimeoutSeconds.
+	TimedOut bool
+}
+
+// ExecInput is how much of a command's input the guest has taken.
+type ExecInput struct {
+	// Accepted is the length of the input the command's pipe has taken.
+	Accepted uint64
+	// Closed is the input closed.
+	Closed bool
 }
 
 // OutputStream names which of the command's streams a chunk came from.
@@ -131,6 +148,12 @@ var (
 	// ErrSignalInvalid is a signal the guest does not take: a number that is
 	// not a signal.
 	ErrSignalInvalid = errors.New("not a signal number")
+	// ErrInputInvalid is a write of input at an offset past what the guest has
+	// taken.
+	ErrInputInvalid = errors.New("the input offset is past what the guest has taken")
+	// ErrExecLimit is a start the guest refuses because it already runs the most
+	// commands it allows.
+	ErrExecLimit = errors.New("the guest runs the most commands")
 	// ErrPatternInvalid is a Search pattern the guest refuses because it is
 	// not a valid glob; the reason names it.
 	ErrPatternInvalid = errors.New("not a valid glob pattern")
@@ -194,6 +217,9 @@ type GuestBoot struct {
 	// entrypoint's start.
 	Probes  []Probe
 	Network GuestNetwork
+	// HostDirectory is the directory the agent mounts from the virtio-fs device
+	// tagged HostDirectoryTag, nil for none (ADR 0110).
+	HostDirectory *HostDirectory
 	// Clock is the host's wall clock. The Guest reads it as it sends the
 	// request, after the agent answers and not before, because the agent
 	// listens some time after the VMM starts, and the guest sets its clock to
@@ -266,6 +292,15 @@ type Guest interface {
 	// ErrExecNotRunning for a command that has ended and ErrSignalInvalid for a
 	// number that is not a signal.
 	Signal(ctx context.Context, id MachineID, exec ExecID, signal int32) error
+	// WriteExecInput writes data at the offset of the command's input and
+	// closes the input when close is set, and returns how much the guest has
+	// taken, which is less than the offset plus the length of data when the
+	// command did not read in time. A repeat of bytes already taken writes
+	// nothing. It returns ErrExecAbsent for an exec the guest does not hold,
+	// ErrExecNotRunning for a command that has ended, was started with no input
+	// or has its input closed, and ErrInputInvalid for an offset past what the
+	// guest has taken.
+	WriteExecInput(ctx context.Context, id MachineID, exec ExecID, offset uint64, data []byte, closeInput bool) (ExecInput, error)
 	// ReadFile sends the file's content in chunks.
 	ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error
 	// WriteFile replaces the file with what content yields until io.EOF. Any

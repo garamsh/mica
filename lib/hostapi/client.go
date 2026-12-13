@@ -24,6 +24,8 @@ type Error struct {
 	Message string
 	Fields  []string
 	Code    string
+	// Earliest is the earliest offset the guest holds, on an output-gone refusal.
+	Earliest uint64
 }
 
 func (e *Error) Error() string {
@@ -90,18 +92,24 @@ func (c *Client) fetch(ctx context.Context, method, path string, body io.Reader,
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= http.StatusBadRequest {
+		return resp.StatusCode, nil, readError(resp)
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
-		var eb ErrorBody
-		if json.Unmarshal(data, &eb) != nil || eb.Error == "" {
-			eb.Error = http.StatusText(resp.StatusCode)
-		}
-		return resp.StatusCode, nil, &Error{Status: resp.StatusCode, Message: eb.Error, Fields: eb.Fields, Code: eb.Code}
-	}
 	return resp.StatusCode, data, nil
+}
+
+// readError reads a refusal's body into an *Error.
+func readError(resp *http.Response) *Error {
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	var eb ErrorBody
+	if json.Unmarshal(data, &eb) != nil || eb.Error == "" {
+		eb.Error = http.StatusText(resp.StatusCode)
+	}
+	return &Error{Status: resp.StatusCode, Message: eb.Error, Fields: eb.Fields, Code: eb.Code, Earliest: eb.Earliest}
 }
 
 func microVMPath(name string) string { return "/v1/microvms/" + url.PathEscape(name) }

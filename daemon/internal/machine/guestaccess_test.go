@@ -757,3 +757,77 @@ func TestSignalExec_OutcomeRepeatAndFailure(t *testing.T) {
 	requireKind(t, e.svc.SignalExec(ctx, "m", "y", 15), machine.ErrFailed)
 	e.requireState(t, "m", machine.StateRunning)
 }
+
+// Row "Write exec input": a command started with an input takes the bytes at
+// their offset once, the close ends the input, and what cannot take input is
+// refused before the guest is asked.
+func TestWriteExecInput_OffsetsAndRefusals(t *testing.T) {
+	ctx := context.Background()
+	refusedUnlessRunning(t, func(e *env) error {
+		_, err := e.svc.WriteExecInput(ctx, "m", "x", 0, []byte("a"), false)
+		return err
+	})
+
+	e := newEnv()
+	e.inState(t, "m", machine.StateRunning)
+	withInput := machine.ExecSpec{Command: []string{"cat"}, Stdin: true}
+	_, err := e.svc.Exec(ctx, "m", "x", "r", withInput)
+	require.NoError(t, err)
+	_, err = e.svc.Exec(ctx, "m", "plain", "r2", echo)
+	require.NoError(t, err)
+
+	_, err = e.svc.WriteExecInput(ctx, "m", "", 0, nil, false)
+	requireKind(t, err, machine.ErrInvalid)
+	_, err = e.svc.WriteExecInput(ctx, "m", "entrypoint", 0, nil, false)
+	requireKind(t, err, machine.ErrInvalid)
+	_, err = e.svc.WriteExecInput(ctx, "m", "unknown", 0, []byte("a"), false)
+	requireKind(t, err, machine.ErrNotFound)
+	_, err = e.svc.WriteExecInput(ctx, "other", "x", 0, []byte("a"), false)
+	requireKind(t, err, machine.ErrNotFound)
+	_, err = e.svc.WriteExecInput(ctx, "m", "x", 0, make([]byte, 1<<20+1), false)
+	requireKind(t, err, machine.ErrInvalid)
+	_, err = e.svc.WriteExecInput(ctx, "m", "plain", 0, []byte("a"), false)
+	requireKind(t, err, machine.ErrPreconditionFailed)
+	assert.Zero(t, e.guest.Calls("write-exec-input")-1, "only the call to the exec with no input reached the guest")
+
+	taken, err := e.svc.WriteExecInput(ctx, "m", "x", 0, []byte("abc"), false)
+	require.NoError(t, err)
+	assert.Equal(t, machine.ExecInput{Accepted: 3}, taken)
+	taken, err = e.svc.WriteExecInput(ctx, "m", "x", 1, []byte("bcd"), true)
+	require.NoError(t, err)
+	assert.Equal(t, machine.ExecInput{Accepted: 4, Closed: true}, taken)
+	data, closed := e.guest.Input("x")
+	assert.Equal(t, "abcd", string(data), "an overlapping write adds only what is new")
+	assert.True(t, closed)
+
+	_, err = e.svc.WriteExecInput(ctx, "m", "x", 9, []byte("z"), false)
+	requireKind(t, err, machine.ErrInvalid)
+	_, err = e.svc.WriteExecInput(ctx, "m", "x", 4, []byte("z"), false)
+	requireKind(t, err, machine.ErrPreconditionFailed)
+
+	e.guest.Finish("x", 0)
+	_, err = e.svc.WriteExecInput(ctx, "m", "x", 4, nil, false)
+	requireKind(t, err, machine.ErrPreconditionFailed)
+}
+
+// The input and the time limit are part of what a repeat of an exec is
+// compared by.
+func TestExec_InputAndTimeoutAreInTheRepeatKey(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	e.inState(t, "m", machine.StateRunning)
+	spec := machine.ExecSpec{Command: []string{"cat"}, Stdin: true, TimeoutSeconds: 60}
+	_, err := e.svc.Exec(ctx, "m", "x", "r", spec)
+	require.NoError(t, err)
+	_, err = e.svc.Exec(ctx, "m", "x", "r", spec)
+	require.NoError(t, err, "the same call repeated")
+
+	other := spec
+	other.Stdin = false
+	_, err = e.svc.Exec(ctx, "m", "x", "r", other)
+	requireKind(t, err, machine.ErrConflict)
+	other = spec
+	other.TimeoutSeconds = 61
+	_, err = e.svc.Exec(ctx, "m", "x", "r", other)
+	requireKind(t, err, machine.ErrConflict)
+}

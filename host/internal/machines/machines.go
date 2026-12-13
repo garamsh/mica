@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
 	"sync"
@@ -36,6 +37,10 @@ type Host interface {
 	DiskSnapshots(ctx context.Context) ([]hostapi.DiskSnapshot, error)
 	DeleteDiskSnapshot(ctx context.Context, name string) error
 	Exec(ctx context.Context, microVM string, r hostapi.ExecRequest) (hostapi.ExecResult, error)
+	StartExecSession(ctx context.Context, microVM, id string, r hostapi.ExecSessionRequest) (hostapi.ExecSession, error)
+	ExecSessionOutput(ctx context.Context, microVM, id string, after uint64) (io.ReadCloser, error)
+	WriteExecSessionInput(ctx context.Context, microVM, id string, r hostapi.ExecInputRequest) (hostapi.ExecInputResult, error)
+	SignalExecSession(ctx context.Context, microVM, id string, signal int32) error
 	ReadFile(ctx context.Context, microVM, path string) ([]byte, error)
 	WriteFile(ctx context.Context, microVM, path string, content []byte) error
 	PutRoutes(ctx context.Context, t routeapi.Table) (hostapi.RoutesAnswer, error)
@@ -104,6 +109,8 @@ type refusal struct {
 	status int
 	code   machineapi.Code
 	msg    string
+	// earliest is the earliest offset of an exec output the guest holds, on CodeOutputGone.
+	earliest uint64
 }
 
 func (r *refusal) Error() string { return r.msg }

@@ -22,10 +22,13 @@ const sigkill = 9
 // errTooLarge is an exec's output or a guest file above hostapi.MaxGuestBytes.
 var errTooLarge = fmt.Errorf("larger than %d bytes", hostapi.MaxGuestBytes)
 
-// guestRead reports whether the request reads a guest's file, which may hold its secrets, so it
-// needs the provisioner role as a change does.
+// guestRead reports whether the request reads a guest's file or a session's output, which may hold
+// its secrets, so it needs the provisioner role as a change does.
 func guestRead(r *http.Request) bool {
-	return strings.HasPrefix(r.URL.Path, "/v1/microvms/") && strings.HasSuffix(r.URL.Path, "/files")
+	if !strings.HasPrefix(r.URL.Path, "/v1/microvms/") {
+		return false
+	}
+	return strings.HasSuffix(r.URL.Path, "/files") || strings.Contains(r.URL.Path, "/execs/") && strings.HasSuffix(r.URL.Path, "/output")
 }
 
 // running returns the name of the request's microVM when it runs. An absent one is answered 404,

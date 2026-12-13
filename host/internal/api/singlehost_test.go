@@ -139,6 +139,7 @@ func TestSingleHost_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	dir := t.TempDir()
 	rt := newFake()
+	rt.sessionLimit = 16 // the guest agent's bound on the commands it runs
 	rt.info.CPUs, rt.info.MemoryBytes = singleHostCPUs, singleHostGB<<30
 	hostFile := filepath.Join(dir, "host.json")
 	require.NoError(t, os.WriteFile(hostFile, []byte(`{"region":"kr-seoul"}`), 0o600))
@@ -595,6 +596,9 @@ func TestSingleHost_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		},
 		// The in-memory mvmd's "stall" writes its arguments and runs until a signal ends it.
 		Stall: func(output string) []string { return []string{"stall", output} },
+		Echo:  []string{"echo-stdin"},
+		// The in-memory mvmd holds a session's output from the offset it is told.
+		ForgetOutput: func(t *testing.T, _, id string) uint64 { return rt.forgetOutput("session-" + id) },
 	})
 	// No line hostd logged while the scenarios ran holds a secret's value (ADR 0081 item 6).
 	assert.False(t, strings.Contains(logs.String(), machineapitest.SecretMarker), "a line hostd logged holds a secret's value")

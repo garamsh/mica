@@ -194,6 +194,10 @@ type Spec struct {
 	// written at Create and never changed (ADR 0073). A Machine restored from a
 	// snapshot of this one holds the same.
 	Annotations map[string]string
+	// HostDirectory is the one directory of the host the Machine shares with its
+	// guest (ADR 0110). Create records it as the node resolved it; fixed for the
+	// Machine's life.
+	HostDirectory *HostDirectory
 }
 
 // Machine is a Machine as Inspect reports it.
@@ -281,6 +285,7 @@ var (
 	ErrConflict           = errors.New("conflict")
 	ErrPreconditionFailed = errors.New("precondition failed")
 	ErrUnsupported        = errors.New("unsupported")
+	ErrExhausted          = errors.New("exhausted")
 	ErrFailed             = errors.New("failed")
 )
 
@@ -333,6 +338,10 @@ func (s Spec) clone() Spec {
 	if s.OS != nil {
 		os := *s.OS
 		s.OS = &os
+	}
+	if s.HostDirectory != nil {
+		d := *s.HostDirectory
+		s.HostDirectory = &d
 	}
 	return s
 }

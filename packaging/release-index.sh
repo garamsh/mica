@@ -10,8 +10,10 @@
 #   {"version": "v0.1.0", "prerelease": false, "commit": "<sha>",
 #    "files": [{"name": "...", "size": 123, "sha256": "..."}, ...]}
 #
-# where files are the assets SHA256SUMS lists, in its order; SHA256SUMS and its signature
-# SHA256SUMS.sigstore.json are published beside them and are not listed. A version already in the index
+# where files are the assets SHA256SUMS lists, in its order, the package files' signatures and the
+# public key mvmd.asc among them when the release is signed (ADR 0106); SHA256SUMS and its
+# signatures SHA256SUMS.asc and SHA256SUMS.sigstore.json are published beside them and are not
+# listed. A version already in the index
 # is kept as it is when the new entry is the same, and refused when it differs: a release is
 # published once and never changed. A version with a "-" in it is a pre-release.
 set -euo pipefail

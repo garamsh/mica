@@ -47,6 +47,7 @@ service RuntimeService {
   rpc Exec(ExecRequest) returns (ExecResponse);
   rpc ReadExecOutput(ReadExecOutputRequest) returns (stream ReadExecOutputResponse);
   rpc SignalExec(SignalExecRequest) returns (SignalExecResponse);
+  rpc WriteExecInput(WriteExecInputRequest) returns (WriteExecInputResponse);
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
   rpc WriteFile(stream WriteFileRequest) returns (WriteFileResponse);
   rpc PatchFile(PatchFileRequest) returns (PatchFileResponse);
@@ -76,7 +77,8 @@ service RuntimeService {
 // gRPC status code carries the kind for a caller that reads no details:
 // SUCCESS is OK, REJECTED is INVALID_ARGUMENT, NOT_FOUND is NOT_FOUND,
 // CONFLICT is ALREADY_EXISTS, PRECONDITION_FAILED is FAILED_PRECONDITION,
-// UNSUPPORTED is UNIMPLEMENTED, FAILED is INTERNAL.
+// UNSUPPORTED is UNIMPLEMENTED, FAILED is INTERNAL, EXHAUSTED is
+// RESOURCE_EXHAUSTED.
 enum OutcomeKind {
   OUTCOME_KIND_UNSPECIFIED = 0;
   OUTCOME_KIND_SUCCESS = 1;
@@ -90,6 +92,9 @@ enum OutcomeKind {
   // (runtime-api.md, Calling rules). Kept because removing a value is a new
   // version (runtime-api.md, Scope and version).
   OUTCOME_KIND_IN_PROGRESS = 8;
+  // A bound the daemon or the guest keeps is reached and nothing changed:
+  // too many commands running at once. Maps to RESOURCE_EXHAUSTED.
+  OUTCOME_KIND_EXHAUSTED = 9;
 }
 
 // Failure is the status detail of every non-OK call.
@@ -122,6 +127,8 @@ enum Capability {
   CAPABILITY_MEMORY_RESIZE = 4;
   CAPABILITY_CONSOLE = 5;
   CAPABILITY_DISK_RESIZE = 6;
+  // The Driver serves one host directory to a Machine's guest (ADR 0110).
+  CAPABILITY_HOST_DIRECTORY = 7;
 }
 
 // ImageRef locates an image to pull: the repository to fetch it from and the
@@ -262,6 +269,29 @@ message Machine {
   // did not report them.
   optional uint32 entrypoint_uid = 24;
   optional uint32 entrypoint_gid = 25;
+  // The host directory the Machine was created with (ADR 0110), absent when it
+  // has none.
+  HostDirectory host_directory = 26;
+}
+
+// A host directory shared with a Machine's guest (ADR 0110). At Create only
+// path and mount_path are set; Inspect and List report them with the path as
+// the node resolved it and the owner's ids.
+message HostDirectory {
+  // An absolute, clean path on the node's host. The node resolves every link in
+  // it and allows only a directory strictly below the root its configuration
+  // names, owned by a user other than root, that no other Machine holds or
+  // lies inside or contains; anything else is REJECTED, naming the path, a node
+  // that allows none is PRECONDITION_FAILED, and a directory another Machine
+  // holds is CONFLICT naming it.
+  string path = 1;
+  // Where the guest mounts it: absolute and clean, not "/", not under /proc,
+  // /sys, /dev or /run/mvmd, and not a mount path of a disk of the Machine.
+  string mount_path = 2;
+  // Set by the node in Inspect and List: the uid and gid of the directory's
+  // owner, which every write of the guest lands as. Ignored at Create.
+  uint32 uid = 3;
+  uint32 gid = 4;
 }
 
 // OsBoot is the OS form of a Machine (ADR 0058): the guest boots a whole
@@ -492,6 +522,13 @@ message CreateMachineRequest {
   // A repeat of the request with other annotations is CONFLICT, as with any
   // other changed parameter.
   map<string, string> annotations = 23;
+  // Optional (ADR 0110). One host directory shared with the guest, read-write,
+  // fixed for the Machine's life. It needs the Driver's CAPABILITY_HOST_DIRECTORY
+  // and a node whose configuration allows a root; an OS-form Machine refuses it.
+  // A Machine that has one is not snapshotted (PRECONDITION_FAILED). A repeat of
+  // the request with another directory is CONFLICT, as with any changed
+  // parameter.
+  HostDirectory host_directory = 24;
 }
 
 message CreateMachineResponse {
@@ -1055,6 +1092,10 @@ message ExecRecord {
   // guest's own. Set only when status is EXITED, and unset where the time is
   // not known.
   google.protobuf.Timestamp ended_at = 6;
+  // The Guest Agent ended the command with SIGKILL because it ran past the
+  // request's timeout_seconds. Set only when status is EXITED, with
+  // term_signal 9.
+  bool timed_out = 7;
 }
 
 // ExecRequest starts a command as the Machine's entrypoint is started. The
@@ -1076,6 +1117,13 @@ message ExecRequest {
   // guest as CreateMachine's user is. Empty is the entrypoint's user. A name
   // that does not resolve is NOT_FOUND and starts nothing.
   string user = 7;
+  // Give the command an input that WriteExecInput writes to, in place of an
+  // empty one. Part of the request's repeat key.
+  bool stdin = 8;
+  // When non-zero, the Guest Agent ends the command with SIGKILL this many
+  // seconds after it started, whether or not a client reads its output. Zero
+  // sets no limit. Part of the request's repeat key.
+  uint32 timeout_seconds = 9;
 }
 
 message ExecResponse {
@@ -1127,6 +1175,30 @@ message SignalExecRequest {
 }
 
 message SignalExecResponse {}
+
+// WriteExecInputRequest writes to the input of a command that was started
+// with ExecRequest.stdin, at a byte offset of the input as one sequence, and
+// optionally closes it. A repeat is safe: the bytes before the offset mvmd has
+// taken are skipped.
+message WriteExecInputRequest {
+  string machine_id = 1;
+  string exec_id = 2;
+  // Past what the Guest Agent has taken is rejected, since a gap would be
+  // input the command never gets.
+  uint64 offset = 3;
+  bytes data = 4;
+  // Close the input once data is taken, so the command reads end of file.
+  bool close = 5;
+}
+
+message WriteExecInputResponse {
+  // The length of the input taken. Less than offset plus the length of data
+  // when the command did not read fast enough within the Guest Agent's wait;
+  // the client retries from this offset.
+  uint64 accepted_offset = 1;
+  // The input is closed.
+  bool closed = 2;
+}
 
 message ReadFileRequest {
   string machine_id = 1;

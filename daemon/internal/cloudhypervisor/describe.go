@@ -146,6 +146,10 @@ func args(spec machine.BootSpec, goarch string) []string {
 		}
 		a = append(a, fmt.Sprintf("path=%s,readonly=%s,image_type=raw,id=%s", machine.InDisk(i), ro, diskdevice.Name(i, dev.Disk)))
 	}
+	if spec.HostDirectory != nil {
+		// The virtiofsd's socket is the supervisor's, in the run directory (ADR 0110).
+		a = append(a, "--fs", fmt.Sprintf("tag=%s,socket=%s", machine.HostDirectoryTag, vmmconfig.InRun(machine.HostDirectorySocket)))
+	}
 	if spec.Network.Tap != "" {
 		a = append(a, "--net", fmt.Sprintf("id=%s,fd=[%d],mac=%s", netID, tapDescriptor, spec.Network.MAC))
 	}
@@ -175,6 +179,11 @@ func cpusArg(spec machine.BootSpec, goarch string) string {
 // resources adds no device.
 func memoryArg(spec machine.BootSpec, goarch string) string {
 	a := fmt.Sprintf("size=%dM", spec.Resources.MemoryBytes/vmmboot.MiB)
+	if spec.HostDirectory != nil {
+		// A vhost-user device reads and writes the guest's memory from another
+		// process, which needs it shared.
+		a += ",shared=on"
+	}
 	if extra := ceiling(spec).MemoryBytes - spec.Resources.MemoryBytes; extra > 0 && resizeCapable(goarch) {
 		a += fmt.Sprintf(",hotplug_method=virtio-mem,hotplug_size=%dM", extra/vmmboot.MiB)
 	}

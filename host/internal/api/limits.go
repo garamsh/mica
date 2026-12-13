@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 
@@ -36,6 +37,21 @@ func MachineLimits(m mvmd.Machine) network.Limits {
 
 // sameAnnotations reports whether mvmd holds for a microVM the annotations a create would set.
 func sameAnnotations(have, want map[string]string) bool { return maps.Equal(have, want) }
+
+// checkHostDirectory returns the field a request's host directory makes wrong: only a host in
+// single-host mode whose mvmd allows one takes it, and only an image-form microVM has one (ADR 0110).
+func (s *Server) checkHostDirectory(ctx context.Context, r hostapi.CreateRequest) []string {
+	if r.HostDirectory == nil {
+		return nil
+	}
+	if !s.deps.SingleHost || isOSForm(r) {
+		return []string{"hostDirectory"}
+	}
+	if info, err := s.deps.Runtime.Info(ctx); err != nil || !info.HostDirectory {
+		return []string{"hostDirectory"}
+	}
+	return nil
+}
 
 // checkLimits returns the field a request's egress limits make wrong: they are a Machine's, so a
 // microVM put on a network takes none.

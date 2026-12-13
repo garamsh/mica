@@ -407,6 +407,50 @@ func TestRealAgent_Signal(t *testing.T) {
 	assert.NotErrorIs(t, err, machine.ErrExecAbsent)
 }
 
+// A command given an input reads what is written after it started, once whatever the repeats, and
+// ends at the close; the real agent's answers map to the port's errors.
+func TestRealAgent_Input(t *testing.T) {
+	ctx := context.Background()
+	g, _ := realAgent(t)
+	_, err := g.Exec(ctx, "m", "cat", machine.ExecSpec{Command: []string{"/bin/cat"}, Stdin: true})
+	require.NoError(t, err)
+
+	taken, err := g.WriteExecInput(ctx, "m", "cat", 0, []byte("a code"), false)
+	require.NoError(t, err)
+	assert.Equal(t, machine.ExecInput{Accepted: 6}, taken)
+	taken, err = g.WriteExecInput(ctx, "m", "cat", 0, []byte("a code\n"), true)
+	require.NoError(t, err)
+	assert.Equal(t, machine.ExecInput{Accepted: 7, Closed: true}, taken, "the repeat wrote only the new byte")
+	_, err = g.WriteExecInput(ctx, "m", "cat", 99, []byte("x"), false)
+	require.ErrorIs(t, err, machine.ErrInputInvalid)
+	_, err = g.WriteExecInput(ctx, "m", "never-started", 0, nil, false)
+	require.ErrorIs(t, err, machine.ErrExecAbsent)
+
+	var out []machine.OutputChunk
+	var final machine.ExecRecord
+	require.Eventually(t, func() bool {
+		out, final, err = readOutput(g, "cat", 0)
+		return err == nil && final.Status == machine.ExecExited
+	}, 10*time.Second, 20*time.Millisecond)
+	var got []byte
+	for _, c := range out {
+		got = append(got, c.Data...)
+	}
+	assert.Equal(t, "a code\n", string(got))
+	assert.Equal(t, int32(0), final.ExitCode)
+	_, err = g.WriteExecInput(ctx, "m", "cat", 7, []byte("x"), false)
+	require.ErrorIs(t, err, machine.ErrExecNotRunning, "a command that has ended")
+
+	_, err = g.Exec(ctx, "m", "slow", machine.ExecSpec{Command: []string{"/bin/sleep", "60"}, TimeoutSeconds: 1})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, final, err = readOutput(g, "slow", 0)
+		return err == nil && final.Status == machine.ExecExited
+	}, 10*time.Second, 20*time.Millisecond)
+	assert.True(t, final.TimedOut)
+	assert.Equal(t, int32(9), final.TermSignal)
+}
+
 // Each status the real agent sends maps to the port's error, and each has a
 // control: the call that succeeds, or the same call that fails another way.
 func TestRealAgent_StatusesMapToThePortsErrors(t *testing.T) {

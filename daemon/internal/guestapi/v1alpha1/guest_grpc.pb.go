@@ -29,6 +29,7 @@ const (
 	GuestService_Exec_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Exec"
 	GuestService_ReadExecOutput_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/ReadExecOutput"
 	GuestService_Signal_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/Signal"
+	GuestService_WriteExecInput_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/WriteExecInput"
 	GuestService_WatchProbes_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/WatchProbes"
 	GuestService_ReadFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/ReadFile"
 	GuestService_WriteFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/WriteFile"
@@ -79,6 +80,11 @@ type GuestServiceClient interface {
 	ReadExecOutput(ctx context.Context, in *ReadExecOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadExecOutputResponse], error)
 	// Deliver a signal to a running command.
 	Signal(ctx context.Context, in *SignalRequest, opts ...grpc.CallOption) (*SignalResponse, error)
+	// Write to the standard input of a running command that was started with
+	// ExecRequest.stdin, at a byte offset of the input as one sequence, and
+	// optionally close it. A repeat of a write is safe: the bytes before the
+	// offset the agent has taken are skipped.
+	WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error)
 	// Follow the results of the probes RunConfig.probes describes. On open the
 	// stream sends the current result of every probe, one message each in the
 	// order of the description, and then one message for each probe's change of
@@ -232,6 +238,16 @@ func (c *guestServiceClient) Signal(ctx context.Context, in *SignalRequest, opts
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SignalResponse)
 	err := c.cc.Invoke(ctx, GuestService_Signal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WriteExecInputResponse)
+	err := c.cc.Invoke(ctx, GuestService_WriteExecInput_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -442,6 +458,11 @@ type GuestServiceServer interface {
 	ReadExecOutput(*ReadExecOutputRequest, grpc.ServerStreamingServer[ReadExecOutputResponse]) error
 	// Deliver a signal to a running command.
 	Signal(context.Context, *SignalRequest) (*SignalResponse, error)
+	// Write to the standard input of a running command that was started with
+	// ExecRequest.stdin, at a byte offset of the input as one sequence, and
+	// optionally close it. A repeat of a write is safe: the bytes before the
+	// offset the agent has taken are skipped.
+	WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error)
 	// Follow the results of the probes RunConfig.probes describes. On open the
 	// stream sends the current result of every probe, one message each in the
 	// order of the description, and then one message for each probe's change of
@@ -549,6 +570,9 @@ func (UnimplementedGuestServiceServer) ReadExecOutput(*ReadExecOutputRequest, gr
 }
 func (UnimplementedGuestServiceServer) Signal(context.Context, *SignalRequest) (*SignalResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Signal not implemented")
+}
+func (UnimplementedGuestServiceServer) WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteExecInput not implemented")
 }
 func (UnimplementedGuestServiceServer) WatchProbes(*WatchProbesRequest, grpc.ServerStreamingServer[WatchProbesResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchProbes not implemented")
@@ -707,6 +731,24 @@ func _GuestService_Signal_Handler(srv interface{}, ctx context.Context, dec func
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GuestServiceServer).Signal(ctx, req.(*SignalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_WriteExecInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WriteExecInputRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).WriteExecInput(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_WriteExecInput_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).WriteExecInput(ctx, req.(*WriteExecInputRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -932,6 +974,10 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Signal",
 			Handler:    _GuestService_Signal_Handler,
+		},
+		{
+			MethodName: "WriteExecInput",
+			Handler:    _GuestService_WriteExecInput_Handler,
 		},
 		{
 			MethodName: "PatchFile",

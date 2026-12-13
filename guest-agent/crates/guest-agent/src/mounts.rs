@@ -20,6 +20,10 @@ const UPPER: &str = "/mnt/disk/upper";
 const WORK: &str = "/mnt/disk/work";
 /// The tmpfs that holds the content of the files, which only the agent mounts.
 const FILES: &str = "/run/mvmd/files";
+/// What a host directory is mounted with: no device node and no set-id bit of the
+/// share takes effect, and it can be executed from, since a workspace holds the
+/// programs built in it (ADR 0110 item 6).
+const HOST_DIRECTORY_FLAGS: MsFlags = MsFlags::MS_NODEV.union(MsFlags::MS_NOSUID);
 const OVERLAY_OPTIONS: &str = "lowerdir=/mnt/image,upperdir=/mnt/disk/upper,workdir=/mnt/disk/work";
 
 /// Mounts through the `mount` system call.
@@ -79,6 +83,25 @@ fn delete_within(dir: &Path, device: u64) -> io::Result<()> {
 }
 
 impl Mounts for LinuxMounts {
+    fn mount_host_directory(&self, tag: &str, path: &str) -> io::Result<()> {
+        let target = resolve_target(Path::new("/"), path)?;
+        create_parents(&target)?;
+        if !fs::metadata(&target)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "is not a directory",
+            ));
+        }
+        mount(
+            Some(tag),
+            &target,
+            Some("virtiofs"),
+            HOST_DIRECTORY_FLAGS,
+            None::<&str>,
+        )
+        .map_err(io::Error::from)
+    }
+
     fn prepare(&self) -> io::Result<()> {
         let none = MsFlags::empty();
         mount_at(
@@ -820,5 +843,13 @@ mod tests {
             assert_eq!(fs::read(control.root().join("etc/shadowed"))?, b"ok");
             Ok(())
         }
+    }
+
+    /// The share is mounted `nodev,nosuid` and not `noexec` (ADR 0110 item 6).
+    #[test]
+    fn a_host_directory_is_mounted_nodev_nosuid_and_executable() {
+        assert!(HOST_DIRECTORY_FLAGS.contains(MsFlags::MS_NODEV | MsFlags::MS_NOSUID));
+        assert!(!HOST_DIRECTORY_FLAGS.contains(MsFlags::MS_NOEXEC));
+        assert!(!HOST_DIRECTORY_FLAGS.contains(MsFlags::MS_RDONLY));
     }
 }

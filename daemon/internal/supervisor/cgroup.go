@@ -14,6 +14,13 @@ import (
 // default.
 const cpuPeriod = 100000
 
+// virtiofsdTasks is the tasks added to the VMM's pids.max for a Machine with a
+// host directory: the virtiofsd that serves it runs in the same cgroup, so its
+// own processes and threads, the sandbox's fork and its threads for the guest's
+// queues count against the VMM's pids.max, which the Driver sized for the VMM
+// alone (ADR 0110 item 4).
+const virtiofsdTasks = 16
+
 // limits are the cgroup limits of one VMM process (ADR 0015).
 type limits struct {
 	memoryMax uint64
@@ -43,9 +50,13 @@ func limitsFor(req *pb.StartRequest) (limits, error) {
 		return limits{}, errors.New("the guest memory and the memory overhead overflow")
 	}
 	cpus := float64(req.GetGuestVcpus()) + p.GetOverheadCpus()
+	tasks := p.GetOverheadTasks()
+	if req.GetHostDirectory() != nil {
+		tasks += virtiofsdTasks
+	}
 	return limits{
 		memoryMax: req.GetGuestMemoryBytes() + p.GetOverheadMemoryBytes(),
-		pidsMax:   p.GetOverheadTasks(),
+		pidsMax:   tasks,
 		cpuQuota:  uint64(math.Round(cpus * cpuPeriod)),
 		cpuPeriod: cpuPeriod,
 	}, nil

@@ -26,8 +26,10 @@ import (
 // links Symlink plants, which a read and a write follow none of, as a guest's do, and
 // which an exec and a disk snapshot ignore.
 type FakeMachineHosts struct {
-	mu    sync.Mutex
-	hosts map[string]*fakeMachineHost
+	mu sync.Mutex
+	// sessions are the exec sessions, by host, microVM and id.
+	sessions map[string]*fakeSession
+	hosts    map[string]*fakeMachineHost
 	// DeleteDelay holds each delete of a microVM that long, so a delete outlasts a round trip of
 	// the Machine API as a real host's does.
 	DeleteDelay time.Duration
@@ -61,6 +63,8 @@ type fakeMachineHost struct {
 	volumes   map[string]map[string][]byte
 	snapFiles map[string]map[string][]byte
 	execs     []hostapi.ExecRequest
+	// sessionStarts are every exec session asked.
+	sessionStarts []hostapi.ExecSessionRequest
 	// links are each microVM's symbolic links, by guest path, each to its target.
 	links map[string]map[string]string
 	// grants are the host's exports not yet fetched, imported the disks imports made that no

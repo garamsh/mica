@@ -7,7 +7,7 @@ import (
 
 // SpecRelease is the release of the specification of Version these types hold. It rises by one when
 // the specification adds something within the version.
-const SpecRelease uint32 = 8
+const SpecRelease uint32 = 10
 
 // Info is the body of GET .../info: what the server speaks and offers.
 type Info struct {

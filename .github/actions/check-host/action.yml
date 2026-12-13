@@ -13,10 +13,11 @@ runs:
     - name: Allow unprivileged user namespaces
       shell: bash
       run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-    # Unit tests under tooling/qemu build disks with qemu-img and copy OVMF's variable store; the
-    # runner image carries neither. They are the distribution's packages, not pinned.
-    - name: Install qemu-utils and ovmf
+    # Unit tests under tooling/qemu build disks with qemu-img and copy OVMF's variable store, and
+    # the signing tests under tooling/packages sign and check .rpm files with rpmsign and rpmkeys;
+    # the runner image carries none of them. They are the distribution's packages, not pinned.
+    - name: Install qemu-utils, ovmf and rpm
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends qemu-utils ovmf
+        sudo apt-get install -y --no-install-recommends qemu-utils ovmf rpm

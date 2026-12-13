@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/garamsh/mvmd/lib/identity"
@@ -25,6 +26,37 @@ const (
 
 // register is the one operation that takes no client certificate: the token is the authentication.
 var register = "POST " + machineapi.PathPrefix + "register"
+
+// stream is a body relayed as it is read, flushed at each read: an exec session's output.
+type stream struct{ io.ReadCloser }
+
+// streamWrite is how long one write of a stream may take before its reader is given up; the
+// listener's writeTimeout would cut a stream that outlives it.
+const streamWrite = 30 * time.Second
+
+// relay copies body to w as it comes, each write under its own deadline. It ends without a last
+// line when the body or the reader fails, which the reader takes as a cut.
+func relay(w http.ResponseWriter, body io.ReadCloser) {
+	defer body.Close()
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	_ = rc.Flush() // a silent command's reader gets its headers now, not with its first byte
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := body.Read(buf)
+		if n > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(streamWrite))
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			_ = rc.Flush()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
 
 // raw is a body answered as it is, not as JSON.
 type raw []byte
@@ -77,6 +109,41 @@ func (s *Server) Handler() http.Handler {
 		}
 		out, err := s.exec(r.Context(), c, r.PathValue("name"), req)
 		return http.StatusOK, out, err
+	}))
+	m.HandleFunc("PUT "+p+"machines/{name}/execs/{id}", s.handle(func(c string, r *http.Request) (int, any, error) {
+		var req machineapi.ExecSessionRequest
+		if err := decode(r, &req); err != nil {
+			return 0, nil, err
+		}
+		out, err := s.startExec(r.Context(), c, r.PathValue("name"), r.PathValue("id"), req)
+		return http.StatusOK, out, err
+	}))
+	m.HandleFunc("POST "+p+"machines/{name}/execs/{id}/input", s.handle(func(c string, r *http.Request) (int, any, error) {
+		var req machineapi.ExecInputRequest
+		if err := decode(r, &req); err != nil {
+			return 0, nil, err
+		}
+		out, err := s.execInput(r.Context(), c, r.PathValue("name"), r.PathValue("id"), req)
+		return http.StatusOK, out, err
+	}))
+	m.HandleFunc("POST "+p+"machines/{name}/execs/{id}/signal", s.handle(func(c string, r *http.Request) (int, any, error) {
+		var req machineapi.ExecSignalRequest
+		if err := decode(r, &req); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusNoContent, nil, s.execSignal(r.Context(), c, r.PathValue("name"), r.PathValue("id"), req)
+	}))
+	m.HandleFunc("GET "+p+"machines/{name}/execs/{id}/output", s.handle(func(c string, r *http.Request) (int, any, error) {
+		after := uint64(0)
+		if v := r.URL.Query().Get("after"); v != "" {
+			n, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return 0, nil, refuse(http.StatusBadRequest, machineapi.CodeInvalid, "after: %q is not an offset", v)
+			}
+			after = n
+		}
+		body, err := s.execOutput(r.Context(), c, r.PathValue("name"), r.PathValue("id"), after)
+		return http.StatusOK, stream{body}, err
 	}))
 	m.HandleFunc("GET "+p+"machines/{name}/files", s.handle(func(c string, r *http.Request) (int, any, error) {
 		b, err := s.readFile(r.Context(), c, r.PathValue("name"), r.URL.Query().Get("path"))
@@ -197,12 +264,14 @@ func (s *Server) answer(op func(r *http.Request) (int, any, error)) http.Handler
 				s.o.Log.Error("a Machine API request failed", "method", r.Method, "path", r.URL.Path, "err", err.Error())
 				rf = &refusal{status: http.StatusInternalServerError, code: machineapi.CodeInternal, msg: "internal error"}
 			}
-			writeJSON(w, rf.status, machineapi.ErrorBody{Error: rf.msg, Code: rf.code})
+			writeJSON(w, rf.status, machineapi.ErrorBody{Error: rf.msg, Code: rf.code, Earliest: rf.earliest})
 			return
 		}
 		switch b := body.(type) {
 		case nil:
 			w.WriteHeader(status)
+		case stream:
+			relay(w, b.ReadCloser)
 		case raw:
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.WriteHeader(status)

@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"io"
 	"net/netip"
 	"time"
 
@@ -36,6 +37,13 @@ type Service interface {
 	// Exec runs a command in the running Machine's guest, and ReadFile and WriteFile read and
 	// replace one of its files, whole, through the Machine's host.
 	Exec(ctx context.Context, caller, name string, r machineapi.ExecRequest) (machineapi.ExecResult, error)
+	// The calls of an exec session (naru ADR 0148): the caller names a command, reads its output
+	// while it runs, from an offset it may read again from, writes its input, and signals it.
+	// ExecOutput returns the host's lines as they come, which the caller closes.
+	StartExecSession(ctx context.Context, caller, name, id string, r machineapi.ExecSessionRequest) (machineapi.ExecSession, error)
+	ExecOutput(ctx context.Context, caller, name, id string, after uint64) (io.ReadCloser, error)
+	WriteExecInput(ctx context.Context, caller, name, id string, r machineapi.ExecInputRequest) (machineapi.ExecInputResult, error)
+	SignalExec(ctx context.Context, caller, name, id string, signal int32) error
 	ReadFile(ctx context.Context, caller, name, path string) ([]byte, error)
 	WriteFile(ctx context.Context, caller, name, path string, content []byte) error
 	// Events returns the caller's events after the cursor since, the whole log when since is empty.

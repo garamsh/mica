@@ -1,6 +1,6 @@
 # Machine API Conformance
 
-Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 8, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
+Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 9, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/machineapi/machineapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests.
 
@@ -62,6 +62,13 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-54 | A create whose egress rule overlaps a prefix the server forbids is 422 `egress-forbidden` naming the rule and the prefix, and makes nothing | `ForbiddenEgress` | A create with `fromSnapshot`; that the hosts drop a Machine's packets to the prefix: the suite reaches no host |
 | MA-55 | `gateway-keys` answers each gateway key with its ID, the SHA-256 of its public key, and its algorithm, ordered by ID; a secret's value and client secret are sealed to one of them; a plaintext `value` or `oauthRefresh.clientSecret`, a `sealed` that is not the base64 of a seal of 1 to 8192 bytes, a `keyId` the server holds no key of, and a `PUT` that keeps the sealed bytes the secret holds while it changes a field they are sealed with are 422 `invalid` | `GatewaySecrets` | That the gateway opens a value only for the caller, the secret and the fields it was sealed with: the suite reaches no gateway, so `lib/sealed`, `egress/internal/gateway` and the fleet test check it; a removal of a key a secret is sealed to: the Machine API has no call that removes a key |
 | MA-56 | A spec's `egressLimits` is kept and read back as asked, compared by create, and a field above 1000000 is 422 `invalid` naming it | `EgressLimits` (create, read, a repeat with the same and with other limits, each field above the bound) | That the server holds the Machine to them, a field absent taking its default and one above its most held to it |
+| MA-57 | An exec session's start is idempotent by id, answers `running`, and another command under the id is 409 `conflict`; another caller's start, read, input and signal on the Machine are 404 `not-found` | `ExecSessionStream` | None found |
+| MA-58 | A session's command past its `timeoutSeconds` is ended with SIGKILL and is `exited` with `signal` 9, exit 137 and `timedOut`; a limit above 3600 is 422 `invalid` | `ExecSessionEnd` | That the limit's default is 600 |
+| MA-59 | A session's output is read while the command runs, and ends with a status line whose `endOffset` is the output's length; a reader that opens it again from an offset reads what follows | `ExecSessionStream` | The heartbeat, and a stream a hop cut |
+| MA-60 | An output read below what the guest holds is 410 `output-gone` with `earliest` | `ExecSessionGone` (a read from 0 after `ForgetOutput` dropped what was written, and one from `earliest`) | That a real guest drops output at its 16 MiB retention: `ForgetOutput` stands for it, and the guest agent's and the daemon's tests hold the retention |
+| MA-61 | Input is written by offset and a repeat takes nothing twice; an offset past what was taken is 422, a write above 256 KiB is 413, input to an ended command is 409 `exec-ended`; a signal ends the command with 128 plus its number, and one to an ended command is 409 `exec-ended`; a session that was not started is 404 | `ExecSessionStream`, `ExecSessionEnd` | The 1 MiB total, and the bound of the signal's number |
+| MA-62 | A start while 16 commands run is 429 `exec-limit`, with `stdin` or without, and a command that ended frees a place | `ExecSessionLimit` | None found |
+| MA-63 | A spec's `hostDirectory` is checked by the library's rules (an absolute clean `path` other than `/`, a clean absolute `mountPath` that is no volume's), and a server that allows none refuses it, 422 `invalid` naming `spec.hostDirectory`, and makes nothing | `HostDirectory` (each bad form, and a well-formed one, which the two implementations here refuse since neither is set to allow one) | A server set to allow a directory: the suite has no `Config` field for it, so what it keeps, the root, symlinks, one Machine for a directory and the guest's uid are the implementation's to test (`daemon/internal/hostdir`, `daemon/internal/machine`) and need a real host to verify |
 
 The client's own rules (an unknown phase, capability, field or code) are tested in `lib/machineapi`, not by a scenario, since a scenario drives a server.
 
@@ -86,16 +93,20 @@ The client's own rules (an unknown phase, capability, field or code) are tested 
 | `CallerCert` | `Credentials`, `GatewaySecrets` (the caller a value is sealed for is its common name) |
 | `Symlink` | `FileWrites`, `FileReads` |
 | `Stall` | `ExecTimeout` |
+| `Echo` | `ExecSessionStream`, `ExecSessionEnd`, `ExecSessionLimit`, `ExecSessionGone` |
+| `ForgetOutput` | `ExecSessionGone` |
 | `HTTP` | `UnknownField`, `NoHost`, `UnknownPath`, `GatewaySecrets` |
 | `URL` | `UnknownField`, `NoHost`, `UnknownPath`, `GatewaySecrets` |
 | `Forbidden` | `ForbiddenEgress` |
 
-`ExpireLog`, `Token` and `Symlink` reach what the API has no operation for, `Stall` names a command the guest runs, and `HTTP` and `URL` send what the Go client cannot. An implementation outside this repository supplies them from its own side of the API, as the tests that run `Run` here do (`lib/machineapi/machineapifake/fake_test.go`, `orch/internal/orchd/machineapi_test.go`, `host/internal/api/singlehost_test.go`):
+`ExpireLog`, `Token`, `Symlink` and `ForgetOutput` reach what the API has no operation for, `Stall` and `Echo` name a command the guest runs, and `HTTP` and `URL` send what the Go client cannot. An implementation outside this repository supplies them from its own side of the API, as the tests that run `Run` here do (`lib/machineapi/machineapifake/fake_test.go`, `orch/internal/orchd/machineapi_test.go`, `host/internal/api/singlehost_test.go`):
 
 - `ExpireLog`: drop the events of `Caller`'s log, as the log's age would.
 - `Token`: ask the signer, or whatever issues registration tokens, for a token for the name.
 - `Symlink`: plant the link in the guest, through the implementation's own reach into it; where the guest of `Spec` has `ln`, an exec of `ln -sfn <target> <path>` through `Caller` does it.
 - `Stall`: a command of the guest of `Spec` that writes its argument on stdout and then runs until it is ended; where the guest has `sh` and `sleep`, `sh -c 'printf %s "$1"; exec sleep 3600' sh <output>` is one.
+- `Echo`: a command of the guest of `Spec` that writes what it reads on its stdin to its stdout as it reads it and ends with exit code 0 when its stdin is closed; `cat` is one, in a guest that has it.
+- `ForgetOutput`: make the implementation hold the output of the caller's session from the end of what it has written, as a guest's retention would drop the oldest bytes, and return that offset.
 - `HTTP` and `URL`: an HTTP client that presents `Caller`'s certificate, and the base URL of the server it reaches.
 - `Forbidden`: a prefix the server under test was started with as forbidden to every Machine.
 
