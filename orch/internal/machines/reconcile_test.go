@@ -62,9 +62,17 @@ type rig struct {
 	rec   *machines.Reconciler
 }
 
-// host is a host in kr-seoul with 16 CPUs, the memory given and a TiB of disk.
+// host is a host in kr-seoul with 16 CPUs, the memory given and a TiB of disk, which runs an egress
+// gateway.
 func host(id string, memory uint64) machines.Host {
-	return machines.Host{ID: id, Region: "kr-seoul", Capacity: hostapi.Resources{CPU: 16, Memory: memory, Disk: 1 << 40}}
+	return machines.Host{ID: id, Region: "kr-seoul", Gateway: true, Capacity: hostapi.Resources{CPU: 16, Memory: memory, Disk: 1 << 40}}
+}
+
+// ungated is host with no egress gateway, as mvm-hostd started without --machine-gateway.
+func ungated(id string, memory uint64) machines.Host {
+	h := host(id, memory)
+	h.Gateway = false
+	return h
 }
 
 func newRig(t *testing.T, hosts ...machines.Host) *rig {

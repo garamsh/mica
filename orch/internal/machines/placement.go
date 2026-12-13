@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math/bits"
 	"slices"
+	"strings"
 
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/machineapi"
@@ -106,14 +107,24 @@ type stage struct {
 }
 
 // place chooses the host of the spec of the Machine id among the candidates: the filters of naru ADR 0110
-// item 4, then the one with the largest share of its allocatable memory left after the placement,
-// a tie broken by rendezvous hashing of id over the hosts' IDs (item 5). A restore goes only to the
-// snapshot's host, onto, and its reasons name that host.
+// item 4, with ADR 0112's egress gateway after draining, then the one with the largest share of its
+// allocatable memory left after the placement, a tie broken by rendezvous hashing of id over the
+// hosts' IDs (item 5). A restore goes only to the snapshot's host, onto, and its reasons name that
+// host.
 func place(id string, spec machineapi.Spec, cs []candidate, onto string) placement {
 	n := need(spec)
 	stages := []stage{
 		{func(c candidate) bool { return c.Answering && !c.Abandoned }, "no host answers", nil},
 		{func(c candidate) bool { return !c.Draining }, "every host that answers is draining", nil},
+		// Every Machine's microVM is an image-form microVM on no network, which leaves through the
+		// host's egress gateway: a host with none refuses its create (host.md).
+		{func(c candidate) bool { return c.Gateway }, "no host runs an egress gateway", func(cs []candidate) string {
+			ids := make([]string, len(cs))
+			for i, c := range cs {
+				ids[i] = c.ID
+			}
+			return "no host runs an egress gateway: none on " + strings.Join(ids, ", ")
+		}},
 		{func(c candidate) bool { return spec.Shape.Region == "" || c.Region == spec.Shape.Region }, "no host is in the shape's region", nil},
 		{func(c candidate) bool { return carries(c.Host, spec.Shape.Labels) }, "no host carries the shape's labels", nil},
 		// No host reports GPUs before the later goal's GPU hosts (naru ADR 0111), so a GPU Machine waits.

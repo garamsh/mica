@@ -140,6 +140,12 @@ func (f *FakeMachineHosts) Drain(id string, draining bool) {
 	f.set(id, func(h *fakeMachineHost) { h.host.Draining = draining })
 }
 
+// Gateway sets whether the host runs an egress gateway, as a host started with or without
+// --machine-gateway reports it.
+func (f *FakeMachineHosts) Gateway(id string, runs bool) {
+	f.set(id, func(h *fakeMachineHost) { h.host.Gateway = runs })
+}
+
 // Stale makes List give the host's answer as one its probe repeated, as a host that missed one
 // probe is given.
 func (f *FakeMachineHosts) Stale(id string, stale bool) {
@@ -155,7 +161,9 @@ func (f *FakeMachineHosts) RefuseDisks(id string, err error) {
 	f.set(id, func(h *fakeMachineHost) { h.refuseDisks = err })
 }
 
-// Hang holds every call to the host but List until the function it returns is called.
+// Hang holds every call to the host but List and GiveSecrets until the function it returns is
+// called. A pass waits for GiveSecrets before its host work, which hostclient bounds by its call
+// timeout, so a hang that held it would hold the pass, not the host's work.
 func (f *FakeMachineHosts) Hang(id string) (release func()) {
 	ch := make(chan struct{})
 	f.set(id, func(h *fakeMachineHost) { h.hang = ch })
@@ -302,6 +310,11 @@ func (f *FakeMachineHosts) Create(_ context.Context, host string, r hostapi.Crea
 	if h.refuse != nil {
 		return hostapi.MicroVM{}, h.refuse
 	}
+	if !h.host.Gateway && r.Network == "" && r.BootSet == "" {
+		// As hostd answers an image-form microVM on no network when it runs no gateway.
+		return hostapi.MicroVM{}, &hostapi.Error{Status: http.StatusNotImplemented,
+			Message: "this host was started with no --machine-gateway, so it has no egress gateway for a microVM on no network"}
+	}
 	if g := r.Gateway; g != nil {
 		for _, b := range g.Bindings {
 			if !h.named[b.Caller+"/"+b.Secret] {
@@ -356,10 +369,11 @@ func (f *FakeMachineHosts) Create(_ context.Context, host string, r hostapi.Crea
 func (f *FakeMachineHosts) GiveSecrets(_ context.Context, host string, s hostapi.GatewaySecrets) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	h, err := f.answering(host)
-	if err != nil {
-		return err
+	h, ok := f.hosts[host]
+	if !ok || h.down {
+		return fmt.Errorf("host %s does not answer", host)
 	}
+	h.calls++
 	if h.refuseSecrets != nil {
 		return h.refuseSecrets
 	}

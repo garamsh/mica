@@ -114,6 +114,13 @@ func (r *Reconciler) create(ctx context.Context, p *pass, e *Entry) error {
 	if reason := p.ungivenSecrets(e.Spec, b.Host); reason != "" {
 		return r.set(ctx, e, func(rec *Record) { rec.Status.Phase, rec.Status.Reason = machineapi.PhasePending, reason })
 	}
+	if p.ungated(b.Host) {
+		// Placement leaves such a host out; this is a Machine bound before its host lost the gateway.
+		reason, operatorReason := noGateway(b.Host)
+		return r.set(ctx, e, func(rec *Record) {
+			rec.Status.Phase, rec.Status.Reason, rec.OperatorReason = machineapi.PhasePending, reason, operatorReason
+		})
+	}
 	req, err := r.request(p, e)
 	if err != nil {
 		return r.set(ctx, e, func(rec *Record) {

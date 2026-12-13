@@ -148,3 +148,15 @@ func (p *pass) ungivenSecrets(spec machineapi.Spec, host string) string {
 		return "waiting for the host " + host + " to take the secrets the Machine binds"
 	}
 }
+
+// ungated reports whether host runs no egress gateway, so cannot create a Machine: every Machine's
+// microVM is on no network and leaves through the gateway, and a host started without
+// --machine-gateway answers its create 501 (ADR 0112).
+func (p *pass) ungated(host string) bool { return !p.hosts[host].Gateway }
+
+// noGateway is the reason a Machine bound to a host with no egress gateway waits, the caller's and
+// the operator's, which names the host.
+func noGateway(host string) (reason, operatorReason string) {
+	return "its host runs no egress gateway, so the Machine cannot be created there",
+		"the host " + host + " runs no egress gateway (mvm-hostd --machine-gateway), so the Machine cannot be created there"
+}

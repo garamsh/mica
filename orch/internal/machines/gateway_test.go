@@ -28,11 +28,14 @@ var (
 	refreshValue = sealedOf("rt_BOUND_11aa")
 )
 
-// gatewayHost is host with an egress gateway.
-func gatewayHost(id string, memory uint64) machines.Host {
-	h := host(id, memory)
-	h.Gateway = true
-	return h
+// placeOnly runs a pass in which the host's answer is a stale one, so the Machines are placed there
+// and none is created.
+func (r *rig) placeOnly(host string) {
+	r.t.Helper()
+	r.hosts.Stale(host, true)
+	r.pass()
+	r.hosts.Stale(host, false)
+	require.Empty(r.t, r.hosts.Creates(host), "the setup: nothing is created on a stale answer")
 }
 
 // putSecrets gives garam the secrets github (fixed, both opt-ins) and oauth (oauthRefresh), which a
@@ -97,7 +100,7 @@ func (r *rig) last(host string) hostapi.GatewaySecrets {
 }
 
 func TestGateway_AHostIsGivenTheSecretsItsMachinesBindAndNoOther(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib), gatewayHost("h-b", 32*gib), host("h-c", 16*gib))
+	r := newRig(t, host("h-a", 64*gib), host("h-b", 32*gib), ungated("h-c", 16*gib))
 	r.putSecrets()
 	m := r.create("web", binding())
 	r.pass()
@@ -120,7 +123,7 @@ func TestGateway_AHostIsGivenTheSecretsItsMachinesBindAndNoOther(t *testing.T) {
 }
 
 func TestGateway_AMachineWithoutBindingsIsCreatedWithAGatewayOfItsIDAlone(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	m := r.create("web", spec())
 	r.pass()
 	creates := r.hosts.Creates("h-a")
@@ -130,7 +133,7 @@ func TestGateway_AMachineWithoutBindingsIsCreatedWithAGatewayOfItsIDAlone(t *tes
 }
 
 func TestGateway_EachPassGivesTheSetAtTheStoresRevisionThen(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	r.putSecrets()
 	r.create("web", binding())
 	r.pass()
@@ -143,7 +146,7 @@ func TestGateway_EachPassGivesTheSetAtTheStoresRevisionThen(t *testing.T) {
 }
 
 func TestGateway_AHostLosesTheValuesOnceNoMachineOfItsBindsThem(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	r.putSecrets()
 	r.create("web", binding())
 	r.pass()
@@ -160,7 +163,7 @@ func TestGateway_AHostLosesTheValuesOnceNoMachineOfItsBindsThem(t *testing.T) {
 }
 
 func TestGateway_ADeletedSecretLeavesTheSet(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	r.putSecrets()
 	r.create("web", binding())
 	r.pass()
@@ -170,7 +173,7 @@ func TestGateway_ADeletedSecretLeavesTheSet(t *testing.T) {
 }
 
 func TestGateway_AMoveGivesTheTargetTheSecretsBeforeItsCreateAndTheSourceLosesThem(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib), gatewayHost("h-b", 32*gib))
+	r := newRig(t, host("h-a", 64*gib), host("h-b", 32*gib))
 	r.putSecrets()
 	m := r.create("web", binding())
 	r.pass()
@@ -191,7 +194,7 @@ func TestGateway_AMoveGivesTheTargetTheSecretsBeforeItsCreateAndTheSourceLosesTh
 }
 
 func TestGateway_AMoveWaitsOnATargetThatDidNotTakeTheSecrets(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib), gatewayHost("h-b", 32*gib))
+	r := newRig(t, host("h-a", 64*gib), host("h-b", 32*gib))
 	r.putSecrets()
 	r.create("web", binding())
 	r.pass()
@@ -210,7 +213,7 @@ func TestGateway_AMoveWaitsOnATargetThatDidNotTakeTheSecrets(t *testing.T) {
 }
 
 func TestGateway_AHostThatDidNotTakeTheSecretsIsAskedNoCreateOfAMachineThatBinds(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	r.putSecrets()
 	r.hosts.RefuseSecrets("h-a", errors.New("host h-a does not answer"))
 	r.create("web", binding())
@@ -229,21 +232,71 @@ func TestGateway_AHostThatDidNotTakeTheSecretsIsAskedNoCreateOfAMachineThatBinds
 	assert.Equal(t, machineapi.PhaseRunning, r.record("web").Status.Phase, "control: it is created once the host takes them")
 }
 
-func TestGateway_AMachineThatBindsOnAHostWithNoGatewayIsPendingWithItsReason(t *testing.T) {
+func TestGateway_AMachineThatBindsOnAHostThatLostItsGatewayIsPendingWithItsReason(t *testing.T) {
 	r := newRig(t, host("h-a", 64*gib))
 	r.putSecrets()
 	r.create("web", binding())
+	r.placeOnly("h-a")
+	r.hosts.Gateway("h-a", false)
+	r.pass()
+
+	web := r.record("web")
+	require.NotNil(t, web.Binding, "the setup: the Machine was placed on the host while it ran a gateway")
+	assert.Empty(t, r.hosts.Creates("h-a"), "no create is asked of the host")
+	assert.Equal(t, machineapi.PhasePending, web.Status.Phase)
+	assert.Equal(t, "the host h-a runs no egress gateway, so it cannot be given the secrets the Machine binds", web.Status.Reason)
+}
+
+func TestGateway_AMachineIsPlacedOnlyOnAHostThatRunsAGateway(t *testing.T) {
+	r := newRig(t, ungated("h-a", 64*gib), host("h-b", 32*gib))
 	r.create("plain", spec())
 	r.pass()
 
-	creates := r.hosts.Creates("h-a")
-	require.Len(t, creates, 1, "control: a Machine that binds nothing is created on the host")
-	assert.Equal(t, r.record("plain").Binding.MicroVM(r.record("plain").ID), creates[0].Name)
-	assert.Empty(t, r.hosts.Secrets("h-a"), "a host with no gateway is given no secrets")
-	web := r.record("web")
-	require.NotNil(t, web.Binding, "the setup: the Machine is placed on the host")
-	assert.Equal(t, machineapi.PhasePending, web.Status.Phase)
-	assert.Equal(t, "the host h-a runs no egress gateway, so it cannot be given the secrets the Machine binds", web.Status.Reason)
+	plain := r.record("plain")
+	require.NotNil(t, plain.Binding)
+	assert.Equal(t, "h-b", plain.Binding.Host, "not h-a, which has more memory left but no gateway")
+	assert.Empty(t, r.hosts.Creates("h-a"))
+	assert.Equal(t, machineapi.PhaseRunning, plain.Status.Phase, "control: it is created on the host that runs a gateway")
+}
+
+func TestGateway_AMachineWaitsWhileNoHostRunsAGatewayAndIsCreatedOnceOneDoes(t *testing.T) {
+	r := newRig(t, ungated("h-a", 64*gib))
+	r.create("plain", spec())
+	r.pass()
+	r.pass()
+
+	plain := r.record("plain")
+	assert.Nil(t, plain.Binding, "the Machine is not placed on a host with no gateway")
+	assert.Empty(t, r.hosts.Creates("h-a"), "and its create is never asked, on any pass")
+	assert.Equal(t, machineapi.PhasePending, plain.Status.Phase)
+	assert.Equal(t, "no host runs an egress gateway", plain.Status.Reason)
+	assert.Equal(t, "no host runs an egress gateway: none on h-a", plain.OperatorReason, "the operator reads the hosts")
+
+	r.hosts.Gateway("h-a", true)
+	r.pass()
+	assert.Equal(t, machineapi.PhaseRunning, r.record("plain").Status.Phase, "control: the same Machine is placed and created once the host runs a gateway")
+	assert.Len(t, r.hosts.Creates("h-a"), 1)
+}
+
+func TestGateway_AMachineBoundToAHostThatLostItsGatewayWaitsWithoutACreate(t *testing.T) {
+	r := newRig(t, host("h-a", 64*gib))
+	r.create("plain", spec())
+	r.placeOnly("h-a")
+	r.hosts.Gateway("h-a", false)
+	r.pass()
+	r.pass()
+
+	plain := r.record("plain")
+	require.NotNil(t, plain.Binding, "the setup: the Machine was placed while the host ran a gateway")
+	assert.Empty(t, r.hosts.Creates("h-a"), "the host's create, which it refuses 501, is never asked")
+	assert.Equal(t, machineapi.PhasePending, plain.Status.Phase)
+	assert.Equal(t, "its host runs no egress gateway, so the Machine cannot be created there", plain.Status.Reason)
+	assert.Equal(t, "the host h-a runs no egress gateway (mvm-hostd --machine-gateway), so the Machine cannot be created there", plain.OperatorReason)
+
+	r.hosts.Gateway("h-a", true)
+	r.pass()
+	assert.Equal(t, machineapi.PhaseRunning, r.record("plain").Status.Phase, "control: it is created once the host runs a gateway again")
+	assert.Len(t, r.hosts.Creates("h-a"), 1)
 }
 
 // oauth is garam's oauth, as putSecrets puts it.
@@ -254,7 +307,7 @@ func oauth() machineapi.SecretRequest {
 }
 
 func TestGateway_AMachineWhoseSecretWasDeletedBeforeItsCreateWaitsForTheSecret(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	r.putSecrets()
 	r.create("web", binding())
 	require.NoError(t, r.svc.DeleteSecret(t.Context(), "garam", "oauth"))
@@ -272,7 +325,7 @@ func TestGateway_AMachineWhoseSecretWasDeletedBeforeItsCreateWaitsForTheSecret(t
 }
 
 func TestGateway_AMoveWaitsForASecretDeletedBeforeTheTargetsCreate(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib), gatewayHost("h-b", 32*gib))
+	r := newRig(t, host("h-a", 64*gib), host("h-b", 32*gib))
 	r.putSecrets()
 	r.create("web", binding())
 	r.pass()
@@ -292,7 +345,7 @@ func TestGateway_AMoveWaitsForASecretDeletedBeforeTheTargetsCreate(t *testing.T)
 }
 
 func TestGateway_AMoveWaitsToStartOnATargetThatDidNotTakeTheSecrets(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib), gatewayHost("h-b", 32*gib))
+	r := newRig(t, host("h-a", 64*gib), host("h-b", 32*gib))
 	r.putSecrets()
 	m := r.create("web", binding())
 	r.pass()
@@ -319,7 +372,7 @@ func TestGateway_AMoveWaitsToStartOnATargetThatDidNotTakeTheSecrets(t *testing.T
 }
 
 func TestGateway_AnotherCallersMachineBindsItsOwnSecretOfTheSameName(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	r.putSecrets()
 	theirs := spec()
 	theirs.GatewayHosts = []string{"api.github.com"}
@@ -338,7 +391,7 @@ func TestGateway_AnotherCallersMachineBindsItsOwnSecretOfTheSameName(t *testing.
 }
 
 func TestGateway_NoLogLineAndNoEventHoldsAValue(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib), gatewayHost("h-b", 32*gib))
+	r := newRig(t, host("h-a", 64*gib), host("h-b", 32*gib))
 	var log bytes.Buffer
 	r.rec = machines.NewReconciler(machines.ReconcilerConfig{
 		Store: r.store, Hosts: r.hosts, Clock: r.clock, Reserve: machines.Reserve{CPU: 1, Memory: 2 * gib}, Fleet: r.fleet,
