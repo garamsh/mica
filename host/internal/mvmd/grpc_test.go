@@ -107,3 +107,9 @@ func TestDiskSnapshotFromProto(t *testing.T) {
 	d := diskSnapshotFromProto(&v1alpha2.DiskSnapshot{Id: "before", DiskId: "web.data", SizeBytes: 1 << 30, AllocatedBytes: 4096, CreatedAt: timestamppb.New(at)})
 	assert.Equal(t, DiskSnapshot{ID: "before", DiskID: "web.data", SizeBytes: 1 << 30, AllocatedBytes: 4096, CreatedAt: at}, d)
 }
+
+func TestAnnotations_GoToMvmdWithTheCreateAndComeBackWithTheMachine(t *testing.T) {
+	annotations := map[string]string{"mvm-hostd/egress-limits": `{"connections":64}`}
+	assert.Equal(t, annotations, createMachineRequest(Create{ID: "web", Annotations: annotations}).GetAnnotations())
+	assert.Equal(t, annotations, machineFromProto(&v1alpha2.Machine{Id: "web", Annotations: annotations}).Annotations)
+}

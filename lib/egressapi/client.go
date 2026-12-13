@@ -72,6 +72,19 @@ func (c *Client) Authority(ctx context.Context, id string) (string, error) {
 	return a.Certificate, nil
 }
 
+// Keys returns the public keys of the private keys the gateway holds, ordered by ID.
+func (c *Client) Keys(ctx context.Context) ([]Key, error) {
+	var k Keys
+	data, err := c.do(ctx, http.MethodGet, KeysPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &k); err != nil {
+		return nil, err
+	}
+	return k.Keys, nil
+}
+
 // do sends body and returns the answer's body. An answer of 400 or above is an *Error.
 func (c *Client) do(ctx context.Context, method, path string, body io.Reader) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://egress"+path, body)

@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"io"
 	"net/netip"
 	"time"
 
@@ -36,6 +37,13 @@ type Service interface {
 	// Exec runs a command in the running Machine's guest, and ReadFile and WriteFile read and
 	// replace one of its files, whole, through the Machine's host.
 	Exec(ctx context.Context, caller, name string, r machineapi.ExecRequest) (machineapi.ExecResult, error)
+	// The calls of an exec session (naru ADR 0148): the caller names a command, reads its output
+	// while it runs, from an offset it may read again from, writes its input, and signals it.
+	// ExecOutput returns the host's lines as they come, which the caller closes.
+	StartExecSession(ctx context.Context, caller, name, id string, r machineapi.ExecSessionRequest) (machineapi.ExecSession, error)
+	ExecOutput(ctx context.Context, caller, name, id string, after uint64) (io.ReadCloser, error)
+	WriteExecInput(ctx context.Context, caller, name, id string, r machineapi.ExecInputRequest) (machineapi.ExecInputResult, error)
+	SignalExec(ctx context.Context, caller, name, id string, signal int32) error
 	ReadFile(ctx context.Context, caller, name, path string) ([]byte, error)
 	WriteFile(ctx context.Context, caller, name, path string, content []byte) error
 	// Events returns the caller's events after the cursor since, the whole log when since is empty.
@@ -64,6 +72,12 @@ type Service interface {
 	Secret(ctx context.Context, caller, name string) (machineapi.Secret, error)
 	Secrets(ctx context.Context, caller string) ([]machineapi.Secret, error)
 	DeleteSecret(ctx context.Context, caller, name string) error
+	// GatewayKeys answers the gateway keys a secret's value may be sealed to, ordered by ID; the
+	// operator adds one from its PEM, as openssl pkey -pubout writes it, and deletes one no secret
+	// is sealed to (ADR 0104 item 2). A secret's PUT names one of them, its keyId, or is refused.
+	GatewayKeys(ctx context.Context) ([]machineapi.GatewayKey, error)
+	AddGatewayKey(ctx context.Context, pem []byte) (k machineapi.GatewayKey, created bool, err error)
+	DeleteGatewayKey(ctx context.Context, id string) error
 	// PutCaller and Callers are the operator's grants of alias domains (naru ADR 0112 item 3).
 	PutCaller(ctx context.Context, c Caller) (Caller, error)
 	Callers(ctx context.Context) ([]Caller, error)

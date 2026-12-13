@@ -30,6 +30,16 @@ func TestLimitsFor_AddsTheDriversOverheadToTheGuest(t *testing.T) {
 	assert.Equal(t, limits{memoryMax: 2 << 30, pidsMax: 8, cpuQuota: 125000, cpuPeriod: 100000}, other)
 }
 
+// A Machine with a host directory has the tasks of its virtiofsd added: the
+// virtiofsd runs in the VMM's cgroup.
+func TestLimitsFor_AddsTheTasksOfVirtiofsdForAHostDirectory(t *testing.T) {
+	req := request(1<<30, 2, 64<<20, 40, 0.5)
+	req.HostDirectory = &pb.HostDirectory{}
+	got, err := limitsFor(req)
+	require.NoError(t, err)
+	assert.Equal(t, uint32(40+virtiofsdTasks), got.pidsMax)
+}
+
 func TestLimitsFor_RefusesALimitThatLimitsNothingOrEverything(t *testing.T) {
 	for name, req := range map[string]*pb.StartRequest{
 		"no guest memory": request(0, 2, 1, 40, 0.5),

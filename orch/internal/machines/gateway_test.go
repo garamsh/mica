@@ -18,13 +18,14 @@ import (
 	"github.com/garamsh/mvmd/orch/internal/machines"
 )
 
-// The values of the tests' secrets, which only a host running a Machine that binds them may be
-// given, and no log line or event may hold.
-const (
-	boundValue   = "ghp_BOUND_7c1e"
-	clientSecret = "cs_BOUND_93ad"
-	unboundValue = "ghp_UNBOUND_40f2"
-	otherValue   = "ghp_OTHER_c55b"
+// The sealed values of the tests' secrets, which only a host running a Machine that binds them may
+// be given, and no log line or event may hold. Orch checks their form only: it cannot open them.
+var (
+	boundValue   = sealedOf("ghp_BOUND_7c1e")
+	clientSecret = sealedOf("cs_BOUND_93ad")
+	unboundValue = sealedOf("ghp_UNBOUND_40f2")
+	otherValue   = sealedOf("ghp_OTHER_c55b")
+	refreshValue = sealedOf("rt_BOUND_11aa")
 )
 
 // gatewayHost is host with an egress gateway.
@@ -38,16 +39,17 @@ func gatewayHost(id string, memory uint64) machines.Host {
 // Machine binds, and unused, which none does, and functions a github of its own.
 func (r *rig) putSecrets() {
 	r.t.Helper()
+	r.addKey()
 	for _, s := range []struct {
 		caller, name string
 		req          machineapi.SecretRequest
 	}{
-		{"garam", "github", machineapi.SecretRequest{Value: boundValue, Hosts: []string{"api.github.com"}, Body: true, Query: true}},
-		{"garam", "oauth", machineapi.SecretRequest{Value: "rt_BOUND_11aa", Hosts: []string{"example.com"}, Provider: machineapi.ProviderOAuthRefresh,
+		{"garam", "github", machineapi.SecretRequest{Sealed: boundValue, KeyID: testKeyID, Hosts: []string{"api.github.com"}, Body: true, Query: true}},
+		{"garam", "oauth", machineapi.SecretRequest{Sealed: refreshValue, KeyID: testKeyID, Hosts: []string{"example.com"}, Provider: machineapi.ProviderOAuthRefresh,
 			OAuthRefresh: &machineapi.OAuthRefresh{TokenURL: "https://auth.example/token", ClientID: "cid", ClientAuth: machineapi.ClientAuthBasic,
-				ClientSecret: clientSecret, Scope: "repo"}}},
-		{"garam", "unused", machineapi.SecretRequest{Value: unboundValue, Hosts: []string{"api.github.com"}}},
-		{"functions", "github", machineapi.SecretRequest{Value: otherValue, Hosts: []string{"api.github.com"}}},
+				SealedClientSecret: clientSecret, Scope: "repo"}}},
+		{"garam", "unused", machineapi.SecretRequest{Sealed: unboundValue, KeyID: testKeyID, Hosts: []string{"api.github.com"}}},
+		{"functions", "github", machineapi.SecretRequest{Sealed: otherValue, KeyID: testKeyID, Hosts: []string{"api.github.com"}}},
 	} {
 		_, _, err := r.svc.PutSecret(r.t.Context(), s.caller, s.name, s.req)
 		require.NoError(r.t, err)
@@ -65,10 +67,10 @@ func binding() machineapi.Spec {
 // bound are garam's github and oauth as a host's gateway is given them, every field carried.
 func bound() []hostapi.GatewaySecret {
 	return []hostapi.GatewaySecret{
-		{Caller: "garam", Name: "github", Hosts: []string{"api.github.com"}, Value: boundValue, Body: true, Query: true},
-		{Caller: "garam", Name: "oauth", Hosts: []string{"example.com"}, Value: "rt_BOUND_11aa", Provider: machineapi.ProviderOAuthRefresh,
+		{Caller: "garam", Name: "github", Hosts: []string{"api.github.com"}, Sealed: hostapi.SecretValue(boundValue), KeyID: testKeyID, Body: true, Query: true},
+		{Caller: "garam", Name: "oauth", Hosts: []string{"example.com"}, Sealed: hostapi.SecretValue(refreshValue), KeyID: testKeyID, Provider: machineapi.ProviderOAuthRefresh,
 			OAuthRefresh: &hostapi.GatewayOAuthRefresh{TokenURL: "https://auth.example/token", ClientID: "cid", ClientAuth: machineapi.ClientAuthBasic,
-				ClientSecret: clientSecret, Scope: "repo"}},
+				SealedClientSecret: hostapi.SecretValue(clientSecret), Scope: "repo"}},
 	}
 }
 
@@ -77,7 +79,7 @@ func (r *rig) holds(host string, values ...string) bool {
 	for _, set := range r.hosts.Secrets(host) {
 		for _, sc := range set.Secrets {
 			for _, v := range values {
-				if string(sc.Value) == v || sc.OAuthRefresh != nil && string(sc.OAuthRefresh.ClientSecret) == v {
+				if string(sc.Sealed) == v || sc.OAuthRefresh != nil && string(sc.OAuthRefresh.SealedClientSecret) == v {
 					return true
 				}
 			}
@@ -133,11 +135,11 @@ func TestGateway_EachPassGivesTheSetAtTheStoresRevisionThen(t *testing.T) {
 	r.create("web", binding())
 	r.pass()
 	first := r.last("h-a").Revision
-	_, _, err := r.svc.PutSecret(t.Context(), "garam", "github", machineapi.SecretRequest{Value: "ghp_ROTATED_2d0c", Hosts: []string{"api.github.com"}})
+	_, _, err := r.svc.PutSecret(t.Context(), "garam", "github", machineapi.SecretRequest{Sealed: rotated, KeyID: testKeyID, Hosts: []string{"api.github.com"}})
 	require.NoError(t, err)
 	r.pass()
 	assert.Greater(t, r.last("h-a").Revision, first, "a later read is a later revision")
-	assert.Equal(t, hostapi.SecretValue("ghp_ROTATED_2d0c"), r.last("h-a").Secrets[0].Value, "a changed value reaches the host at the next pass")
+	assert.Equal(t, hostapi.SecretValue(rotated), r.last("h-a").Secrets[0].Sealed, "a changed value reaches the host at the next pass")
 }
 
 func TestGateway_AHostLosesTheValuesOnceNoMachineOfItsBindsThem(t *testing.T) {
@@ -246,9 +248,9 @@ func TestGateway_AMachineThatBindsOnAHostWithNoGatewayIsPendingWithItsReason(t *
 
 // oauth is garam's oauth, as putSecrets puts it.
 func oauth() machineapi.SecretRequest {
-	return machineapi.SecretRequest{Value: "rt_BOUND_11aa", Hosts: []string{"example.com"}, Provider: machineapi.ProviderOAuthRefresh,
+	return machineapi.SecretRequest{Sealed: refreshValue, KeyID: testKeyID, Hosts: []string{"example.com"}, Provider: machineapi.ProviderOAuthRefresh,
 		OAuthRefresh: &machineapi.OAuthRefresh{TokenURL: "https://auth.example/token", ClientID: "cid", ClientAuth: machineapi.ClientAuthBasic,
-			ClientSecret: clientSecret, Scope: "repo"}}
+			SealedClientSecret: clientSecret, Scope: "repo"}}
 }
 
 func TestGateway_AMachineWhoseSecretWasDeletedBeforeItsCreateWaitsForTheSecret(t *testing.T) {
@@ -331,7 +333,7 @@ func TestGateway_AnotherCallersMachineBindsItsOwnSecretOfTheSameName(t *testing.
 	assert.Equal(t, &hostapi.Gateway{ID: m.ID, Hosts: []string{"api.github.com"},
 		Bindings: []hostapi.GatewayBinding{{Placeholder: "GITHUB_PLACEHOLDER", Caller: "functions", Secret: "github"}}}, creates[0].Gateway,
 		"the binding names the Machine's caller")
-	assert.Equal(t, []hostapi.GatewaySecret{{Caller: "functions", Name: "github", Hosts: []string{"api.github.com"}, Value: otherValue}}, r.last("h-a").Secrets,
+	assert.Equal(t, []hostapi.GatewaySecret{{Caller: "functions", Name: "github", Hosts: []string{"api.github.com"}, Sealed: hostapi.SecretValue(otherValue), KeyID: testKeyID}}, r.last("h-a").Secrets,
 		"the host is given that caller's secret, and not garam's of the same name")
 }
 
@@ -364,7 +366,7 @@ func TestGateway_NoLogLineAndNoEventHoldsAValue(t *testing.T) {
 	require.NoError(t, jerr)
 	text += string(events)
 	assert.Contains(t, text, "h-a", "control: the refusal was reported")
-	for _, v := range []string{boundValue, clientSecret, unboundValue, otherValue, "rt_BOUND_11aa"} {
+	for _, v := range []string{boundValue, clientSecret, unboundValue, otherValue, refreshValue} {
 		assert.False(t, strings.Contains(text, v), "a log line, error or event holds the value %s", v)
 	}
 }

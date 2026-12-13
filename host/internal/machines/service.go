@@ -3,10 +3,12 @@ package machines
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/machineapi"
@@ -25,6 +27,19 @@ func (s *Server) create(caller, name string, spec machineapi.Spec) (machineapi.M
 	}
 	if err := spec.CheckForbidden(s.o.Forbidden); err != nil {
 		return machineapi.Machine{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeEgressForbidden, "%v", err)
+	}
+	if spec.HostDirectory != nil {
+		// The reconciler makes the microVM later, so the refusal of a host that gives no directory is
+		// made here, where the caller reads it (ADR 0110 item 7).
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		h, err := s.o.Host.Host(ctx)
+		if err != nil {
+			return machineapi.Machine{}, false, refuse(http.StatusServiceUnavailable, machineapi.CodeUnavailable, "the host's mvmd could not be asked whether it allows a host directory")
+		}
+		if !h.Mvmd.HostDirectory {
+			return machineapi.Machine{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "spec.hostDirectory: this host's mvmd allows no host directory")
+		}
 	}
 	if spec.State == "" {
 		spec.State = machineapi.StateRunning
@@ -182,6 +197,98 @@ func (s *Server) exec(ctx context.Context, caller, name string, r machineapi.Exe
 		return machineapi.ExecResult{}, guestError(name, err)
 	}
 	return machineapi.ExecResult{ExitCode: out.ExitCode, Signal: out.Signal, TimedOut: out.TimedOut, Stdout: out.Stdout, Stderr: out.Stderr}, nil
+}
+
+// sessionEnv is what a session's start carries as an exec's does: the Machine's env, user and
+// working directory.
+func (s *Server) startExec(ctx context.Context, caller, name, id string, r machineapi.ExecSessionRequest) (machineapi.ExecSession, error) {
+	if err := r.Check(); err != nil {
+		return machineapi.ExecSession{}, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
+	}
+	if err := machineapi.CheckName(id); err != nil {
+		return machineapi.ExecSession{}, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "id: %v", err)
+	}
+	vm, spec, err := s.running(caller, name)
+	if err != nil {
+		return machineapi.ExecSession{}, err
+	}
+	out, err := s.o.Host.StartExecSession(ctx, vm, id, hostapi.ExecSessionRequest{Command: r.Command, TimeoutSeconds: r.TimeoutSeconds, Stdin: r.Stdin, Env: spec.Env, User: spec.User, WorkingDir: spec.WorkingDir})
+	if err != nil {
+		return machineapi.ExecSession{}, sessionError(name, err)
+	}
+	return sessionOf(out), nil
+}
+
+func (s *Server) execOutput(ctx context.Context, caller, name, id string, after uint64) (io.ReadCloser, error) {
+	vm, _, err := s.session(caller, name, id)
+	if err != nil {
+		return nil, err
+	}
+	body, err := s.o.Host.ExecSessionOutput(ctx, vm, id, after)
+	if err != nil {
+		return nil, sessionError(name, err)
+	}
+	return body, nil
+}
+
+func (s *Server) execInput(ctx context.Context, caller, name, id string, r machineapi.ExecInputRequest) (machineapi.ExecInputResult, error) {
+	if err := r.Check(); err != nil {
+		return machineapi.ExecInputResult{}, refuse(http.StatusRequestEntityTooLarge, machineapi.CodeInvalid, "%v", err)
+	}
+	vm, _, err := s.session(caller, name, id)
+	if err != nil {
+		return machineapi.ExecInputResult{}, err
+	}
+	out, err := s.o.Host.WriteExecSessionInput(ctx, vm, id, hostapi.ExecInputRequest{Offset: r.Offset, Data: r.Data, Close: r.Close})
+	if err != nil {
+		return machineapi.ExecInputResult{}, sessionError(name, err)
+	}
+	return machineapi.ExecInputResult{Accepted: out.Accepted, Closed: out.Closed}, nil
+}
+
+func (s *Server) execSignal(ctx context.Context, caller, name, id string, r machineapi.ExecSignalRequest) error {
+	if err := r.Check(); err != nil {
+		return refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
+	}
+	vm, _, err := s.session(caller, name, id)
+	if err != nil {
+		return err
+	}
+	return sessionError(name, s.o.Host.SignalExecSession(ctx, vm, id, r.Signal))
+}
+
+// session returns the microVM of the caller's Machine name for a call on one of its sessions.
+func (s *Server) session(caller, name, id string) (string, machineapi.Spec, error) {
+	if err := machineapi.CheckName(id); err != nil {
+		return "", machineapi.Spec{}, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "id: %v", err)
+	}
+	return s.running(caller, name)
+}
+
+func sessionOf(s hostapi.ExecSession) machineapi.ExecSession {
+	return machineapi.ExecSession{ID: s.ID, State: machineapi.ExecState(s.State), ExitCode: s.ExitCode, Signal: s.Signal, TimedOut: s.TimedOut, Reason: s.Reason, EndOffset: s.EndOffset}
+}
+
+// sessionError is guestError with the codes of a session: a session or an output offset that is not
+// there, a session whose command has ended, and the limit.
+func sessionError(name string, err error) error {
+	var he *hostapi.Error
+	if err == nil || !errors.As(err, &he) {
+		return guestError(name, err)
+	}
+	switch {
+	case he.Status == http.StatusTooManyRequests && he.Code == hostapi.CodeExecLimit:
+		return refuse(http.StatusTooManyRequests, machineapi.CodeExecLimit, "%s", he.Message)
+	case he.Code == hostapi.CodeExecAbsent:
+		return refuse(http.StatusNotFound, machineapi.CodeNotFound, "%s", he.Message)
+	case he.Code == hostapi.CodeExecEnded:
+		return refuse(http.StatusConflict, machineapi.CodeExecEnded, "%s", he.Message)
+	case he.Code == hostapi.CodeOutputGone:
+		return &refusal{status: http.StatusGone, code: machineapi.CodeOutputGone, msg: he.Message, earliest: he.Earliest}
+	case he.Status == http.StatusConflict && he.Code != hostapi.CodeNotRunning:
+		return refuse(http.StatusConflict, machineapi.CodeConflict, "%s", he.Message)
+	}
+	return guestError(name, err)
 }
 
 func (s *Server) readFile(ctx context.Context, caller, name, p string) ([]byte, error) {

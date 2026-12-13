@@ -38,6 +38,11 @@ pub trait Mounts: Send + Sync {
     /// agent mounts, each bound read-only onto its path, with the directories and the empty target
     /// it needs created. Nothing is written to the root disk, and no error shows content.
     fn place_files(&self, files: &[BootFile]) -> io::Result<()>;
+
+    /// Mount the virtio-fs device `tag` read-write at `path` in the booted root, with no device
+    /// nodes and no set-user-id files. `path` is resolved as a disk's mount path is, following no
+    /// link out of the root, and its directories are created.
+    fn mount_host_directory(&self, tag: &str, path: &str) -> io::Result<()>;
 }
 
 /// The Machine's network, as the boot and a restore configure it.

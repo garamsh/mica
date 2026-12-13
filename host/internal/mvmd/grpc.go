@@ -86,6 +86,9 @@ func (g *GRPC) fail(err error) error {
 		return err
 	}
 	msg := st.Message()
+	if earliest, gone := v1alpha2.EarliestOffset(err); gone {
+		return &OutputGoneError{Earliest: earliest, Reason: msg}
+	}
 	switch st.Code() {
 	case codes.NotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, msg)
@@ -95,6 +98,8 @@ func (g *GRPC) fail(err error) error {
 		return fmt.Errorf("%w: %s", ErrInvalid, msg)
 	case codes.FailedPrecondition:
 		return fmt.Errorf("%w: %s", ErrPrecondition, msg)
+	case codes.ResourceExhausted:
+		return fmt.Errorf("%w: %s", ErrExhausted, msg)
 	case codes.Unavailable:
 		_ = g.Close()
 		return fmt.Errorf("%w: %s", ErrUnavailable, msg)
@@ -137,6 +142,11 @@ func (g *GRPC) Info(ctx context.Context) (Info, error) {
 		i.Driver = d[0].GetDriver().GetName() + " " + d[0].GetDriver().GetVersion()
 	}
 	i.MachinePrefixes = r.GetMachinePrefixes()
+	for _, d := range r.GetDrivers() {
+		if slices.Contains(d.GetCapabilities(), v1alpha2.Capability_CAPABILITY_HOST_DIRECTORY) {
+			i.HostDirectory = true
+		}
+	}
 	for _, k := range r.GetKernels() {
 		i.Kernels = append(i.Kernels, Kernel{Name: k.GetName(), Digest: k.GetDigest(), Default: k.GetIsDefault()})
 	}
@@ -269,13 +279,16 @@ func createMachineRequest(cr Create) *v1alpha2.CreateMachineRequest {
 		Resources:     &v1alpha2.Resources{CpuCount: cr.CPU, MemoryBytes: cr.MemoryBytes},
 		RootDiskBytes: cr.RootDiskBytes, NetworkPolicy: policyToProto(cr.Policy), RoutedPrefixes: cr.RoutedPrefixes,
 		RestartOnBoot: cr.RestartOnBoot, Fenced: cr.Fenced, RequestedIpv4: cr.RequestedIPv4,
-		Command: cr.Command, Args: cr.Args, User: cr.User, WorkingDir: cr.WorkingDir,
+		Command: cr.Command, Args: cr.Args, User: cr.User, WorkingDir: cr.WorkingDir, Annotations: cr.Annotations,
 	}
 	for _, name := range slices.Sorted(maps.Keys(cr.Env)) {
 		req.Env = append(req.Env, &v1alpha2.EnvVar{Name: name, Value: cr.Env[name]})
 	}
 	for _, f := range cr.Files {
 		req.Files = append(req.Files, &v1alpha2.File{Path: f.Path, Content: f.Content, Mode: f.Mode})
+	}
+	if d := cr.HostDirectory; d != nil {
+		req.HostDirectory = &v1alpha2.HostDirectory{Path: d.Path, MountPath: d.MountPath}
 	}
 	if cr.BootSet != "" {
 		req.OsBoot = &v1alpha2.OsBoot{BootSet: cr.BootSet, KernelCmdline: cr.Cmdline}
@@ -463,12 +476,16 @@ func machineFromProto(m *v1alpha2.Machine) Machine {
 		RootDiskBytes: m.GetRootDiskBytes(), Policy: policyFromProto(m.GetNetworkPolicy()),
 		BootSet: m.GetOsBoot().GetBootSet(), Cmdline: m.GetOsBoot().GetKernelCmdline(), RoutedPrefixes: m.GetRoutedPrefixes(),
 		RestartOnBoot: m.GetRestartOnBoot(), Fenced: m.GetFenced(), EnvNames: m.GetEnvNames(), WorkingDir: m.GetWorkingDir(),
+		Annotations: m.GetAnnotations(),
 	}
 	for _, f := range m.GetFiles() {
 		out.Files = append(out.Files, FileInfo{Path: f.GetPath(), Mode: f.GetMode(), SizeBytes: f.GetSizeBytes()})
 	}
 	if m.GetFenceLapsedAt() != nil {
 		out.FenceLapsedAt = m.GetFenceLapsedAt().AsTime()
+	}
+	if d := m.GetHostDirectory(); d != nil {
+		out.HostDirectory = &HostDirectory{Path: d.GetPath(), MountPath: d.GetMountPath()}
 	}
 	if out.State == "" {
 		out.State = strings.ToLower(strings.TrimPrefix(m.GetState().String(), "MACHINE_STATE_"))
@@ -608,6 +625,27 @@ func (g *GRPC) Exec(ctx context.Context, machineID, execID string, command []str
 	return execRecordFromProto(resp.GetRecord()), nil
 }
 
+func (g *GRPC) StartExec(ctx context.Context, machineID, execID string, start ExecStart) (ExecRecord, error) {
+	resp, err := call(ctx, g, func(c v1alpha2.RuntimeServiceClient) (*v1alpha2.ExecResponse, error) {
+		// The exec's own ID is its request ID, as for Exec.
+		return c.Exec(ctx, &v1alpha2.ExecRequest{ExecId: execID, RequestId: execID, MachineId: machineID, Command: start.Command, Env: start.Env, User: start.User, WorkingDir: start.WorkingDir, Stdin: start.Stdin, TimeoutSeconds: start.TimeoutSeconds})
+	})
+	if err != nil {
+		return ExecRecord{}, err
+	}
+	return execRecordFromProto(resp.GetRecord()), nil
+}
+
+func (g *GRPC) WriteExecInput(ctx context.Context, machineID, execID string, offset uint64, data []byte, closeInput bool) (ExecInput, error) {
+	resp, err := call(ctx, g, func(c v1alpha2.RuntimeServiceClient) (*v1alpha2.WriteExecInputResponse, error) {
+		return c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: machineID, ExecId: execID, Offset: offset, Data: data, Close: closeInput})
+	})
+	if err != nil {
+		return ExecInput{}, err
+	}
+	return ExecInput{Accepted: resp.GetAcceptedOffset(), Closed: resp.GetClosed()}, nil
+}
+
 // ReadExecOutput's sink error reaches the caller as it is: fail passes on what is no gRPC status.
 func (g *GRPC) ReadExecOutput(ctx context.Context, machineID, execID string, after uint64, sink func(Chunk) error) (ExecRecord, error) {
 	rec, err := call(ctx, g, func(c v1alpha2.RuntimeServiceClient) (*v1alpha2.ExecRecord, error) {
@@ -622,7 +660,7 @@ func (g *GRPC) ReadExecOutput(ctx context.Context, machineID, execID string, aft
 }
 
 func execRecordFromProto(r *v1alpha2.ExecRecord) ExecRecord {
-	out := ExecRecord{Reason: r.GetReason(), ExitCode: r.GetExitCode(), TermSignal: r.GetTermSignal()}
+	out := ExecRecord{Reason: r.GetReason(), ExitCode: r.GetExitCode(), TermSignal: r.GetTermSignal(), TimedOut: r.GetTimedOut()}
 	switch r.GetStatus() {
 	case v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED:
 		out.Status = ExecNotStarted

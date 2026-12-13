@@ -320,7 +320,7 @@ func (f *fleet) snapshot(i int) string {
 // lose is control host i after it lost what the signer and orch keep: both stopped, their
 // directories and their files under /etc/mvmd removed.
 func (f *fleet) lose(i int) {
-	f.sh(i, "systemctl disable --now mvm-orchd.service mvm-signer.service && rm -rf /var/lib/naru/orch "+signerDir+" "+signerOut+
+	f.sh(i, "systemctl disable --now mvm-orchd.service mvm-signer.service && rm -rf /var/lib/mvm-orchd "+signerDir+" "+signerOut+
 		" "+orchEtc+" "+signerEtc+" /etc/mvmd/mvm-orchd.env /etc/mvmd/mvm-signer.env")
 }
 

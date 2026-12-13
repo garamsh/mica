@@ -69,6 +69,9 @@ impl Mounts for Unused {
     fn place_files(&self, _: &[BootFile]) -> io::Result<()> {
         Ok(())
     }
+    fn mount_host_directory(&self, _: &str, _: &str) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Users for Unused {

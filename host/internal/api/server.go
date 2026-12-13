@@ -51,6 +51,9 @@ type Deps struct {
 	// masked: a create or a resume whose egress rule overlaps one is 422 egress-forbidden, and GET
 	// /v1/host reports them (ADR 0088). The host's firewall drops a Machine's packets to them.
 	ForbiddenPrefixes []netip.Prefix
+	// MachineLimits are the egress limits the host's firewall holds its Machines to, which GET /v1/host
+	// reports (ADR 0105); nil on a host that writes no table inet naru.
+	MachineLimits *hostapi.MachineLimits
 	// Networks holds the host's virtual networks and the tunnel's peers. Nil means the host was
 	// started without them: the calls that need them are 501, and a microVM is created on none.
 	Networks Networks
@@ -162,6 +165,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /v1/microvms/{name}/fence", s.getFence)
 	mux.HandleFunc("POST /v1/microvms/{name}/snapshot", s.snapshotMicroVM)
 	mux.HandleFunc("POST /v1/microvms/{name}/exec", s.execMicroVM)
+	mux.HandleFunc("PUT /v1/microvms/{name}/execs/{id}", s.putExecSession)
+	mux.HandleFunc("GET /v1/microvms/{name}/execs/{id}/output", s.getExecOutput)
+	mux.HandleFunc("POST /v1/microvms/{name}/execs/{id}/input", s.postExecInput)
+	mux.HandleFunc("POST /v1/microvms/{name}/execs/{id}/signal", s.postExecSignal)
 	mux.HandleFunc("GET /v1/microvms/{name}/files", s.readFile)
 	mux.HandleFunc("PUT /v1/microvms/{name}/files", s.writeFile)
 	mux.HandleFunc("GET /v1/snapshots", s.listSnapshots)

@@ -20,6 +20,9 @@ const (
 	// AuthorityPattern answers, by GET, the Authority of the workspace whose id is in the path, and
 	// 404 when the gateway holds none for it. AuthorityPath gives a workspace's path.
 	AuthorityPattern = "/v1/workspaces/{id}/ca"
+	// KeysPath answers, by GET, the Keys the gateway holds the private keys of, which a secret's
+	// value is sealed to (ADR 0104 item 2): single-host mode answers them as its gateway keys.
+	KeysPath = "/v1/keys"
 )
 
 // AuthorityPath returns the path of the Authority of the workspace id.
@@ -60,6 +63,19 @@ type Authority struct {
 	Certificate string `json:"certificate"`
 }
 
+// Keys is what the gateway answers at KeysPath: the public key of each private key it read from
+// its key directory, ordered by ID.
+type Keys struct {
+	Keys []Key `json:"keys"`
+}
+
+// Key is a gateway key: its ID, the SHA-256 of PublicKey in lowercase hexadecimal, and the
+// X25519 public key's 32 bytes, base64 in JSON.
+type Key struct {
+	ID        string `json:"id"`
+	PublicKey []byte `json:"publicKey"`
+}
+
 // ErrorAnswer is the body of a refusal or failure the control API answers.
 type ErrorAnswer struct {
 	Message string `json:"message"`
@@ -70,6 +86,8 @@ type Rules struct {
 	listen    netip.Addr
 	forbidden []netip.Prefix
 	bySource  map[netip.Addr]Allowed
+	// secrets are the table's secrets by name, as it gave them, sealed, for Open.
+	secrets map[SecretRef]Secret
 }
 
 // Allowed is what one workspace may reach: its id, its destinations, the destinations among them
@@ -104,7 +122,10 @@ func (t Table) Check() (Rules, error) {
 	if err != nil {
 		return Rules{}, err
 	}
-	r := Rules{listen: t.Listen, forbidden: t.Forbidden, bySource: make(map[netip.Addr]Allowed, len(t.Workspaces))}
+	r := Rules{listen: t.Listen, forbidden: t.Forbidden, bySource: make(map[netip.Addr]Allowed, len(t.Workspaces)), secrets: make(map[SecretRef]Secret, len(t.Secrets))}
+	for _, s := range t.Secrets {
+		r.secrets[s.SecretRef] = s
+	}
 	ids := make(map[string]bool, len(t.Workspaces))
 	for i, w := range t.Workspaces {
 		switch {
@@ -141,6 +162,66 @@ func (t Table) Check() (Rules, error) {
 		r.bySource[w.Source] = a
 	}
 	return r, nil
+}
+
+// Opener opens the sealed value of s and, for an oauthRefresh secret whose client authenticates by
+// secret, its sealed client secret, or says, without either, why it cannot: no key of s's KeyID,
+// or a seal that does not open with it and s's fields.
+type Opener func(s Secret) (value, clientSecret []byte, err error)
+
+// Open returns r with the value of each secret its workspaces bind opened by open, once each,
+// and checked by CheckValue, and an oauthRefresh secret's client secret by CheckClientSecret. A
+// secret open cannot open, or whose value or client secret does not check, is one the gateway
+// lacks, and its Bound's Lacks says why, naming neither (ADR 0104 item 6). r is not changed.
+func (r Rules) Open(open Opener) Rules {
+	out := r
+	out.bySource = make(map[netip.Addr]Allowed, len(r.bySource))
+	opened := map[SecretRef]Bound{}
+	for src, a := range r.bySource {
+		bs := make([]Bound, len(a.Bindings))
+		for i, b := range a.Bindings {
+			o, ok := opened[b.Secret]
+			if !ok {
+				o = r.open(b, open)
+				opened[b.Secret] = o
+			}
+			o.Placeholder = b.Placeholder
+			bs[i] = o
+		}
+		a.Bindings = bs
+		out.bySource[src] = a
+	}
+	return out
+}
+
+// open returns b with its value, and its client secret, opened, or with Lacks set.
+func (r Rules) open(b Bound, open Opener) Bound {
+	if b.Lacks != "" {
+		return b
+	}
+	s := r.secrets[b.Secret]
+	v, cs, err := open(s)
+	defer clear(v)
+	defer clear(cs)
+	if err != nil {
+		b.Lacks = err.Error()
+		return b
+	}
+	if err := CheckValue(s.Provider, v); err != nil {
+		b.Lacks = err.Error()
+		return b
+	}
+	if b.OAuth != nil && b.OAuth.ClientAuth != ClientAuthNone {
+		if err := CheckClientSecret(cs); err != nil {
+			b.Lacks = err.Error()
+			return b
+		}
+		o := *b.OAuth
+		o.ClientSecret = Value(cs)
+		b.OAuth = &o
+	}
+	b.Value = Value(v)
+	return b
 }
 
 // Listen returns the address the gateway listens on.

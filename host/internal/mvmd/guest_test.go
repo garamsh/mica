@@ -26,6 +26,7 @@ type guestServer struct {
 	mu      sync.Mutex
 	exec    *v1alpha2.ExecRequest
 	signal  *v1alpha2.SignalExecRequest
+	input   *v1alpha2.WriteExecInputRequest
 	output  []*v1alpha2.ReadExecOutputResponse
 	file    map[string][]byte
 	start   *v1alpha2.WriteFileStart
@@ -57,6 +58,16 @@ func (s *guestServer) SignalExec(_ context.Context, r *v1alpha2.SignalExecReques
 	defer s.mu.Unlock()
 	s.signal = r
 	return &v1alpha2.SignalExecResponse{}, nil
+}
+
+func (s *guestServer) WriteExecInput(_ context.Context, r *v1alpha2.WriteExecInputRequest) (*v1alpha2.WriteExecInputResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.input = r
+	if r.GetOffset() > 100 {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "past what was taken")
+	}
+	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: r.GetOffset() + uint64(len(r.GetData())), Closed: r.GetClose()}, nil
 }
 
 func (s *guestServer) ReadFile(r *v1alpha2.ReadFileRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadFileResponse]) error {
@@ -180,4 +191,38 @@ func TestWriteFile_SendsTheStartThenTheContentInChunks(t *testing.T) {
 
 	require.NoError(t, g.WriteFile(t.Context(), "m-1", "/data/empty", bytes.NewReader(nil)))
 	assert.Equal(t, "/data/empty", srv.start.GetPath(), "an empty file is its start alone")
+}
+
+func TestStartExec_SendsTheInputAndTheLimitAndReadsWhetherTheGuestEndedItAtIt(t *testing.T) {
+	srv := &guestServer{}
+	g := guestGRPC(t, srv)
+	rec, err := g.StartExec(t.Context(), "m-1", "session-a", ExecStart{Command: []string{"login"}, Stdin: true, TimeoutSeconds: 90})
+	require.NoError(t, err)
+	assert.Equal(t, ExecStarted, rec.Status)
+	assert.Equal(t, "session-a", srv.exec.GetExecId())
+	assert.Equal(t, "session-a", srv.exec.GetRequestId())
+	assert.True(t, srv.exec.GetStdin())
+	assert.Equal(t, uint32(90), srv.exec.GetTimeoutSeconds())
+	assert.True(t, execRecordFromProto(&v1alpha2.ExecRecord{TimedOut: true}).TimedOut)
+}
+
+func TestWriteExecInput_SendsTheOffsetAndAnswersWhatTheGuestTook(t *testing.T) {
+	srv := &guestServer{}
+	g := guestGRPC(t, srv)
+	in, err := g.WriteExecInput(t.Context(), "m-1", "session-a", 4, []byte("abc"), true)
+	require.NoError(t, err)
+	assert.Equal(t, ExecInput{Accepted: 7, Closed: true}, in)
+	assert.Equal(t, uint64(4), srv.input.GetOffset())
+	assert.True(t, srv.input.GetClose())
+	_, err = g.WriteExecInput(t.Context(), "m-1", "session-a", 101, nil, false)
+	assert.ErrorIs(t, err, ErrInvalid)
+}
+
+func TestFail_ReadsAnExhaustedCallAndTheEarliestOffsetOfOutputThatIsGone(t *testing.T) {
+	g := &GRPC{}
+	assert.ErrorIs(t, g.fail(v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, "16 run")), ErrExhausted)
+	var gone *OutputGoneError
+	require.ErrorAs(t, g.fail(v1alpha2.NewOutputGone("held from 9", 9)), &gone)
+	assert.Equal(t, uint64(9), gone.Earliest)
+	assert.ErrorIs(t, gone, ErrPrecondition)
 }

@@ -37,6 +37,8 @@ type ErrorBody struct {
 	Fields []string `json:"fields,omitempty"`
 	// Code names a refusal a caller acts on; it is empty for the rest.
 	Code string `json:"code,omitempty"`
+	// Earliest is the earliest offset of exec output the guest still holds, on an output-gone 410.
+	Earliest uint64 `json:"earliest,omitempty"`
 }
 
 // CodeAddressTaken is the Code of the 409 to an exposure whose address an ARP probe found another
@@ -69,6 +71,9 @@ type MvmdInfo struct {
 	BootSets []BootSet `json:"bootSets"`
 	// MachinePrefixes are the prefixes mvmd gives the addresses of microVMs from, in CIDR form.
 	MachinePrefixes []string `json:"machinePrefixes"`
+	// HostDirectory is whether mvmd allows a microVM a directory of this host (ADR 0110): the
+	// node's configuration names a root and its driver can give one.
+	HostDirectory bool `json:"hostDirectory,omitempty"`
 }
 
 // BootSet is a boot set the host offers: its name, the SHA-256 digests of its files and how the host
@@ -143,6 +148,16 @@ type Host struct {
 	// ForbiddenPrefixes are the prefixes no microVM of the host reaches, --forbidden-prefix, such
 	// as its LAN's, in the order given; absent when it forbids none (ADR 0088).
 	ForbiddenPrefixes []string `json:"forbiddenPrefixes,omitempty"`
+	// MachineLimits are the egress limits the host holds its Machines to (ADR 0105); absent on a host
+	// that writes no table inet naru, which limits none.
+	MachineLimits *MachineLimits `json:"machineLimits,omitempty"`
+}
+
+// MachineLimits are a host's egress limits: Default, what a Machine whose create asked for none is
+// held to, and Max, the most a create may ask for.
+type MachineLimits struct {
+	Default EgressLimits `json:"default"`
+	Max     EgressLimits `json:"max"`
 }
 
 // ProxyStatus is the host's mvm-proxy as hostd last asked its health endpoint: Healthy when it

@@ -300,6 +300,7 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			RunDir:           runDir,
 			RunDirInPath:     machine.InRunDir,
 			Cgroup:           vmmCgroup,
+			HostDirectory:    toHostDirectory(process, runDir),
 		})
 		return err
 	})
@@ -585,4 +586,21 @@ func logTail(dir string) string {
 		s = s[len(s)-512:]
 	}
 	return s
+}
+
+// toHostDirectory is the host directory of a process description as the
+// supervisor is asked to serve it, its virtiofsd's socket a file in the run
+// directory (ADR 0110); nil for a process with none.
+func toHostDirectory(p machine.ProcessDescription, runDir string) *pb.HostDirectory {
+	if p.HostDirectory == nil {
+		return nil
+	}
+	return &pb.HostDirectory{
+		Virtiofsd: p.Virtiofsd,
+		Root:      p.HostDirectoryRoot,
+		Path:      p.HostDirectory.Path,
+		Uid:       p.HostDirectory.UID,
+		Gid:       p.HostDirectory.GID,
+		Socket:    filepath.Join(runDir, machine.HostDirectorySocket),
+	}
 }

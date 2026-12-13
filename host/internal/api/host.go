@@ -86,9 +86,10 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 	out := hostapi.Host{
 		HostID: s.deps.HostID, LANInterface: s.deps.LANInterface, Region: info.Region, Labels: info.Labels, ReportedLabels: reported,
 		Capacity:          hostapi.Resources{CPU: rt.CPUs, Memory: rt.MemoryBytes, Disk: rt.StateTotalBytes},
-		Mvmd:              hostapi.MvmdInfo{Version: rt.APIVersion, Driver: rt.Driver, Kernels: rt.Kernels},
+		Mvmd:              hostapi.MvmdInfo{Version: rt.APIVersion, Driver: rt.Driver, Kernels: rt.Kernels, HostDirectory: rt.HostDirectory},
 		Naru:              naru,
 		ForbiddenPrefixes: forbiddenStrings(s.deps.ForbiddenPrefixes),
+		MachineLimits:     s.deps.MachineLimits,
 	}
 	if out.Mvmd.Kernels == nil {
 		out.Mvmd.Kernels = []mvmd.Kernel{}

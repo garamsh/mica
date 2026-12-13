@@ -98,7 +98,35 @@ type Spec struct {
 	// names a secret the caller has (ADR 0081 items 3, 6, 7 and 12). Added in spec release 4.
 	GatewayHosts   []string        `json:"gatewayHosts,omitempty"`
 	SecretBindings []SecretBinding `json:"secretBindings,omitempty"`
+	// EgressLimits are what the server holds the Machine's egress to (ADR 0105). Added in spec
+	// release 8.
+	EgressLimits *EgressLimits `json:"egressLimits,omitempty"`
+	// HostDirectory is the one directory of the Machine's host its guest reads and writes at
+	// MountPath (ADR 0110). Only a server that serves one host and is set to allow it takes one;
+	// any other refuses it, 422 invalid naming spec.hostDirectory. Added in spec release 9.
+	HostDirectory *HostDirectory `json:"hostDirectory,omitempty"`
 }
+
+// HostDirectory is a directory of a single host a Machine's guest mounts. Path is absolute and clean
+// on the host and must lie below the root the host allows; the server resolves it, so a read answers
+// the path as resolved. MountPath is where the guest mounts it, a clean absolute path that is not, contains or lies inside a volume's.
+// It is fixed for the Machine's life.
+type HostDirectory struct {
+	Path      string `json:"path"`
+	MountPath string `json:"mountPath"`
+}
+
+// EgressLimits are the limits of a Machine's egress: the rate its packets leave its host at, in
+// Mbit/s, and the connections it holds open at once. A field absent or zero takes the server's own
+// default, and one above the server's most is held to that most; the Machine's spec keeps what was
+// asked. Its packets to the mail ports 25, 465 and 587 are dropped whatever these say.
+type EgressLimits struct {
+	BandwidthMbps uint32 `json:"bandwidthMbps,omitempty"`
+	Connections   uint32 `json:"connections,omitempty"`
+}
+
+// MaxEgressLimit bounds each field of EgressLimits.
+const MaxEgressLimit = 1_000_000
 
 // Volume is a disk that lives as long as its Machine and moves with it, formatted ext4 and
 // mounted at MountPath.

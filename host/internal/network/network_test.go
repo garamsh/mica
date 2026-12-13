@@ -23,6 +23,15 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
+// machinesAt are Machines at the addresses, each asking for no egress limits.
+func machinesAt(addrs ...string) []network.Machine {
+	out := make([]network.Machine, len(addrs))
+	for i, a := range addrs {
+		out[i] = network.Machine{Address: addr(a)}
+	}
+	return out
+}
+
 func golden(t *testing.T, name, got string) {
 	t.Helper()
 	path := filepath.Join("testdata", name)
@@ -573,7 +582,7 @@ func TestManager_ReconcileDropsTheMembersNoMachineHolds(t *testing.T) {
 	require.NoError(t, m.Attach(ctx, network.Member{Network: "a", Address: addr("10.0.0.4")}))
 
 	// mvmd lost 10.0.0.3 while hostd was down.
-	require.NoError(t, m.Reconcile(ctx, func(context.Context) ([]netip.Addr, error) { return []netip.Addr{addr("10.0.0.4")}, nil }))
+	require.NoError(t, m.Reconcile(ctx, func(context.Context) ([]network.Machine, error) { return machinesAt("10.0.0.4"), nil }))
 	assert.Equal(t, []network.Member{{Network: "a", Address: addr("10.0.0.4")}}, m.Members())
 	tb := parseTable(t, f.table)
 	assert.Equal(t, []netip.Prefix{pfx("10.0.0.4/32"), pfx("10.8.0.0/16")}, tb.sets["net_a"], "the stale address is out of a's set")
@@ -586,14 +595,14 @@ func TestManager_ReconcileDropsTheMembersNoMachineHolds(t *testing.T) {
 
 	// A pass that cannot list the machines changes nothing.
 	before := len(f.calls)
-	err := m.Reconcile(ctx, func(context.Context) ([]netip.Addr, error) { return nil, errors.New("mvmd is down") })
+	err := m.Reconcile(ctx, func(context.Context) ([]network.Machine, error) { return nil, errors.New("mvmd is down") })
 	assert.ErrorContains(t, err, "mvmd is down")
 	assert.Len(t, m.Members(), 2)
 	assert.Len(t, f.calls, before)
 
 	// A pass that finds every member live applies nothing.
-	require.NoError(t, m.Reconcile(ctx, func(context.Context) ([]netip.Addr, error) {
-		return []netip.Addr{addr("10.0.0.3"), addr("10.0.0.4")}, nil
+	require.NoError(t, m.Reconcile(ctx, func(context.Context) ([]network.Machine, error) {
+		return machinesAt("10.0.0.3", "10.0.0.4"), nil
 	}))
 	assert.Len(t, f.calls, before)
 }
@@ -605,7 +614,7 @@ func TestReconciler_AHungListEndsAndBlocksNoOtherCall(t *testing.T) {
 	hung := make(chan struct{})
 	r := &network.Reconciler{
 		Manager: m, Timeout: 50 * time.Millisecond,
-		Addresses: func(ctx context.Context) ([]netip.Addr, error) {
+		Addresses: func(ctx context.Context) ([]network.Machine, error) {
 			close(hung)
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -720,7 +729,7 @@ func TestManager_KeepsTheMeshPoolAcrossARestart(t *testing.T) {
 
 func TestRuleset_AMachineLeavesByTheEgressFromItsOwnAddressAndReachesNoNetwork(t *testing.T) {
 	c := twoNetworks()
-	c.Machines = []netip.Addr{addr("10.0.0.9"), addr("10.0.0.3")}
+	c.Machines = machinesAt("10.0.0.9", "10.0.0.3")
 	tb := parseTable(t, network.Ruleset(c))
 	for _, tc := range []struct {
 		name   string
@@ -746,7 +755,7 @@ func TestRuleset_AMachineLeavesByTheEgressFromItsOwnAddressAndReachesNoNetwork(t
 
 func TestRuleset_AMachineReachesNothingOnItsHost(t *testing.T) {
 	c := twoNetworks()
-	c.Machines = []netip.Addr{addr("10.0.0.9")}
+	c.Machines = machinesAt("10.0.0.9")
 	tb := parseTable(t, network.Ruleset(c))
 	for _, tc := range []struct {
 		name string
@@ -767,7 +776,7 @@ func TestRuleset_AMachineReachesNothingOnItsHost(t *testing.T) {
 }
 
 func TestRuleset_AMachineWithNoNetworkDeclaredLeavesByTheEgress(t *testing.T) {
-	c := network.Config{Machines: []netip.Addr{addr("10.0.0.9")}, Management: pfx("172.16.0.0/24"), TapPrefix: "tap", Egress: "eth0"}
+	c := network.Config{Machines: machinesAt("10.0.0.9"), Management: pfx("172.16.0.0/24"), TapPrefix: "tap", Egress: "eth0"}
 	tb := parseTable(t, network.Ruleset(c))
 	got := tb.judge("forward", packet{in: "tap9", out: "eth0", src: "10.0.0.9", dst: "1.1.1.1"})
 	assert.True(t, got.accept, got.rule)
@@ -784,21 +793,15 @@ func TestManager_AdmitsAMachineAndForgetsItWhenItsMicroVMIsGone(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, m.Declare(ctx, network.Network{Name: "a", Prefix: pfx("10.8.0.0/16")}))
 	require.NoError(t, m.Attach(ctx, network.Member{Network: "a", Address: addr("10.0.0.3")}))
-	live := func(addrs ...string) func(context.Context) ([]netip.Addr, error) {
-		return func(context.Context) ([]netip.Addr, error) {
-			var out []netip.Addr
-			for _, a := range addrs {
-				out = append(out, addr(a))
-			}
-			return out, nil
-		}
+	live := func(addrs ...string) func(context.Context) ([]network.Machine, error) {
+		return func(context.Context) ([]network.Machine, error) { return machinesAt(addrs...), nil }
 	}
 
-	require.NoError(t, m.Admit(ctx, addr("10.0.0.9"), addr("10.0.0.3")))
+	require.NoError(t, m.Admit(ctx, network.Limits{}, addr("10.0.0.9"), addr("10.0.0.3")))
 	tb := parseTable(t, f.table)
 	assert.Equal(t, []netip.Prefix{pfx("10.0.0.9/32")}, tb.sets["machines"], "a member's address is left to its network")
 	before := len(f.calls)
-	require.NoError(t, m.Admit(ctx, addr("10.0.0.9")))
+	require.NoError(t, m.Admit(ctx, network.Limits{}, addr("10.0.0.9")))
 	assert.Len(t, f.calls, before, "admitted again, nothing changes")
 
 	require.NoError(t, m.Reconcile(ctx, live("10.0.0.3", "10.0.0.9", "10.0.0.5")))
@@ -807,10 +810,10 @@ func TestManager_AdmitsAMachineAndForgetsItWhenItsMicroVMIsGone(t *testing.T) {
 	require.NoError(t, m.Reconcile(ctx, live("10.0.0.3")))
 	assert.NotContains(t, parseTable(t, f.table).sets, "machines", "a Machine whose microVM is gone leaves the set")
 
-	require.NoError(t, m.Admit(ctx, addr("10.0.0.9")))
+	require.NoError(t, m.Admit(ctx, network.Limits{}, addr("10.0.0.9")))
 	require.NoError(t, m.Detach(ctx, addr("10.0.0.9")))
 	assert.NotContains(t, parseTable(t, f.table).sets, "machines", "a deleted Machine's microVM leaves it")
-	require.NoError(t, m.Admit(ctx, addr("10.0.0.9")))
+	require.NoError(t, m.Admit(ctx, network.Limits{}, addr("10.0.0.9")))
 	require.NoError(t, m.Attach(ctx, network.Member{Network: "a", Address: addr("10.0.0.9")}))
 	tb = parseTable(t, f.table)
 	assert.NotContains(t, tb.sets, "machines", "an address put on a network is its network's")
@@ -823,8 +826,8 @@ func TestManager_AdoptTakesTheMicroVMsOnNoNetworkAsMachines(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, m.Declare(ctx, network.Network{Name: "a", Prefix: pfx("10.8.0.0/16")}))
 	require.NoError(t, m.Attach(ctx, network.Member{Network: "a", Address: addr("10.0.0.3")}))
-	require.NoError(t, m.Adopt(ctx, func(context.Context) ([]netip.Addr, error) {
-		return []netip.Addr{addr("10.0.0.3"), addr("10.0.0.9")}, nil
+	require.NoError(t, m.Adopt(ctx, func(context.Context) ([]network.Machine, error) {
+		return machinesAt("10.0.0.3", "10.0.0.9"), nil
 	}))
 	assert.Equal(t, []netip.Prefix{pfx("10.0.0.9/32")}, parseTable(t, f.table).sets["machines"], "every microVM but the members")
 	assert.Equal(t, []network.Member{{Network: "a", Address: addr("10.0.0.3")}}, m.Members())
@@ -835,8 +838,8 @@ func TestReconciler_AdoptsAtTheFirstPassThatSucceedsAndNotAfter(t *testing.T) {
 	m := newManager(f, tun, "")
 	ctx := context.Background()
 	require.NoError(t, m.Declare(ctx, network.Network{Name: "a", Prefix: pfx("10.8.0.0/16")}))
-	addrs, fail := []netip.Addr{addr("10.0.0.9")}, true
-	r := &network.Reconciler{Manager: m, Timeout: time.Second, Log: slog.Default(), Addresses: func(context.Context) ([]netip.Addr, error) {
+	addrs, fail := machinesAt("10.0.0.9"), true
+	r := &network.Reconciler{Manager: m, Timeout: time.Second, Log: slog.Default(), Addresses: func(context.Context) ([]network.Machine, error) {
 		if fail {
 			return nil, errors.New("mvmd is down")
 		}
@@ -846,7 +849,7 @@ func TestReconciler_AdoptsAtTheFirstPassThatSucceedsAndNotAfter(t *testing.T) {
 	fail = false
 	require.NoError(t, r.Once(ctx))
 	assert.Equal(t, []netip.Prefix{pfx("10.0.0.9/32")}, parseTable(t, f.table).sets["machines"], "the first pass that lists the machines adopts")
-	addrs = append(addrs, addr("10.0.0.5"))
+	addrs = append(addrs, machinesAt("10.0.0.5")...)
 	require.NoError(t, r.Once(ctx))
 	assert.Equal(t, []netip.Prefix{pfx("10.0.0.9/32")}, parseTable(t, f.table).sets["machines"], "a later pass does not")
 }
@@ -857,11 +860,11 @@ func TestManager_ANetworksMemberIsNoMachineOnceItsNetworkIsRemoved(t *testing.T)
 	ctx := context.Background()
 	require.NoError(t, m.Declare(ctx, network.Network{Name: "a", Prefix: pfx("10.8.0.0/16")}))
 	require.NoError(t, m.Attach(ctx, network.Member{Network: "a", Address: addr("10.0.0.3")}))
-	require.NoError(t, m.Adopt(ctx, func(context.Context) ([]netip.Addr, error) {
-		return []netip.Addr{addr("10.0.0.3"), addr("10.0.0.4"), addr("10.0.0.9")}, nil
+	require.NoError(t, m.Adopt(ctx, func(context.Context) ([]network.Machine, error) {
+		return machinesAt("10.0.0.3", "10.0.0.4", "10.0.0.9"), nil
 	}))
 	require.NoError(t, m.Attach(ctx, network.Member{Network: "a", Address: addr("10.0.0.4")}), "adopted, then put on a")
-	require.NoError(t, m.Admit(ctx, addr("10.0.0.3")), "a member admitted by mistake")
+	require.NoError(t, m.Admit(ctx, network.Limits{}, addr("10.0.0.3")), "a member admitted by mistake")
 	require.Equal(t, []netip.Prefix{pfx("10.0.0.9/32")}, parseTable(t, f.table).sets["machines"], "the setup: the one Machine")
 
 	require.NoError(t, m.Remove(ctx, "a"))
@@ -873,7 +876,7 @@ func TestManager_ANetworksMemberIsNoMachineOnceItsNetworkIsRemoved(t *testing.T)
 // home LAN, IPv4 and IPv6, beside the management prefix.
 func machinesWithForbidden() network.Config {
 	return network.Config{
-		Machines:   []netip.Addr{addr("10.0.0.9"), addr("10.0.0.10")},
+		Machines:   machinesAt("10.0.0.9", "10.0.0.10"),
 		Management: pfx("172.16.0.0/24"), TapPrefix: "tap", Egress: "eth0",
 		Forbidden: []netip.Prefix{pfx("192.168.0.0/24"), pfx("fd12:3456:789a::/48"), pfx("192.168.0.128/25")},
 	}
@@ -963,8 +966,8 @@ func TestManager_KeepsTheForbiddenPrefixesForAMachineAdoptedAtStart(t *testing.T
 	f, tun := &fakeRunner{}, &fakeTunnel{}
 	m := newManager(f, tun, "")
 	m.Base.Forbidden = []netip.Prefix{pfx("192.168.0.0/24")}
-	require.NoError(t, m.Adopt(context.Background(), func(context.Context) ([]netip.Addr, error) {
-		return []netip.Addr{addr("10.0.0.9")}, nil
+	require.NoError(t, m.Adopt(context.Background(), func(context.Context) ([]network.Machine, error) {
+		return machinesAt("10.0.0.9"), nil
 	}))
 	tb := parseTable(t, f.table)
 	require.Equal(t, []netip.Prefix{pfx("10.0.0.9/32")}, tb.sets["machines"], "the setup: the microVM is a Machine")

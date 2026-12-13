@@ -118,7 +118,7 @@ func (s Spec) Check() error {
 	case s.FromSnapshot != nil && CheckName(s.FromSnapshot.Snapshot) != nil:
 		return invalid("spec.fromSnapshot.snapshot", "is not a DNS label")
 	}
-	for _, check := range []func() error{s.checkVolumes, s.checkRun, s.checkServices, s.checkPolicy, s.checkShape, s.checkGateway} {
+	for _, check := range []func() error{s.checkVolumes, s.checkRun, s.checkServices, s.checkPolicy, s.checkShape, s.checkGateway, s.checkLimits, s.checkHostDirectory} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -264,12 +264,50 @@ func (s Spec) checkShape() error {
 	return nil
 }
 
+// checkLimits refuses an egress limit above MaxEgressLimit.
+func (s Spec) checkLimits() error {
+	if s.EgressLimits == nil {
+		return nil
+	}
+	if s.EgressLimits.BandwidthMbps > MaxEgressLimit {
+		return invalid("spec.egressLimits.bandwidthMbps", "is %d; at most %d", s.EgressLimits.BandwidthMbps, MaxEgressLimit)
+	}
+	if s.EgressLimits.Connections > MaxEgressLimit {
+		return invalid("spec.egressLimits.connections", "is %d; at most %d", s.EgressLimits.Connections, MaxEgressLimit)
+	}
+	return nil
+}
+
+func (s Spec) checkHostDirectory() error {
+	d := s.HostDirectory
+	if d == nil {
+		return nil
+	}
+	switch {
+	case !path.IsAbs(d.Path) || path.Clean(d.Path) != d.Path || d.Path == "/" || strings.ContainsRune(d.Path, 0):
+		return invalid("spec.hostDirectory.path", "is not an absolute, clean path other than /")
+	case CheckPath(d.MountPath) != nil:
+		return invalid("spec.hostDirectory.mountPath", "is not a clean absolute path outside /proc, /sys, /dev and /run/mvmd")
+	}
+	for _, v := range s.Volumes {
+		if v.MountPath == d.MountPath || strings.HasPrefix(v.MountPath, d.MountPath+"/") || strings.HasPrefix(d.MountPath, v.MountPath+"/") {
+			return invalid("spec.hostDirectory.mountPath", "is, contains or lies inside a volume's mount path")
+		}
+	}
+	return nil
+}
+
 // SameSpec reports whether a and b are the same spec for create's idempotency: State aside, and an
-// empty list or map the same as an absent one.
+// empty list or map, or egress limits that set nothing, the same as an absent one.
 // The encoding omits an empty list or map and orders a map's keys, so equal encodings are the same
 // spec.
 func SameSpec(a, b Spec) bool {
 	a.State, b.State = "", ""
+	for _, s := range []*Spec{&a, &b} {
+		if s.EgressLimits != nil && *s.EgressLimits == (EgressLimits{}) {
+			s.EgressLimits = nil
+		}
+	}
 	ja, ea := json.Marshal(a)
 	jb, eb := json.Marshal(b)
 	return ea == nil && eb == nil && string(ja) == string(jb)

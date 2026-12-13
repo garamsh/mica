@@ -125,3 +125,9 @@ func (h *handler) secret(r *http.Request, caller string) (int, any, error) {
 func (h *handler) deleteSecret(r *http.Request, caller string) (int, any, error) {
 	return http.StatusNoContent, nil, h.Machines.DeleteSecret(r.Context(), caller, r.PathValue("name"))
 }
+
+// gatewayKeys answers the keys a caller seals a secret's value to (ADR 0104 item 2).
+func (h *handler) gatewayKeys(r *http.Request, _ string) (int, any, error) {
+	l, err := h.Machines.GatewayKeys(r.Context())
+	return http.StatusOK, machineapi.GatewayKeyList{Keys: l}, err
+}

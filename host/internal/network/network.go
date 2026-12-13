@@ -30,6 +30,44 @@ type Member struct {
 	Address netip.Addr `json:"address"`
 }
 
+// Machine is a microVM of the host on no network: its address, and the egress limits its create
+// asked for, zero where it asked for none.
+type Machine struct {
+	Address netip.Addr
+	Limits  Limits
+}
+
+// Limits are what a Machine's egress is held to (ADR 0105): the rate its packets leave at, in Mbit/s,
+// and the connections it holds open at once. Zero is no value: the host's own applies.
+type Limits struct {
+	BandwidthMbps uint32 `json:"bandwidthMbps,omitempty"`
+	Connections   uint32 `json:"connections,omitempty"`
+}
+
+// The most a host's limits may be. A rate's rule meters bytes with a burst of an eighth of a second,
+// and the kernel refuses a byte limit whose nanoseconds per second times its rate and burst passes 64
+// bits, which is past 131,176 Mbit/s; MaxBandwidthMbps is that rounded down. A count of connections
+// is a 32-bit number in its rule; MaxConnections is a round million, well inside it.
+const (
+	MaxBandwidthMbps = 100_000
+	MaxConnections   = 1_000_000
+)
+
+// resolve fills each field of l that is zero from the host's limits, and holds each to the host's
+// most where it sets one.
+func (l Limits) resolve(def, most Limits) Limits {
+	pick := func(asked, def, most uint32) uint32 {
+		if asked == 0 {
+			asked = def
+		}
+		if most != 0 && asked > most {
+			asked = most
+		}
+		return asked
+	}
+	return Limits{BandwidthMbps: pick(l.BandwidthMbps, def.BandwidthMbps, most.BandwidthMbps), Connections: pick(l.Connections, def.Connections, most.Connections)}
+}
+
 // Peer is another host the tunnel reaches: its public key, where it listens, the prefixes it
 // holds and its mesh address, which are the only addresses the tunnel accepts from it and sends to
 // it. Mesh is the zero value for a peer that has none. Proxy is whether the peer runs mvm-proxy,
@@ -56,11 +94,16 @@ func (p Peer) allowed() []netip.Prefix {
 type Config struct {
 	Networks []Network
 	Members  []Member
-	// Machines are the addresses of the host's microVMs that are no network's member, a Machine's
-	// as orch creates it (naru ADR 0112 item 7): each passes the forged-source rule from its own address
-	// and leaves by the egress, under its own policy, and reaches no network and no management.
-	Machines []netip.Addr
-	Peers    []Peer
+	// Machines are the host's microVMs that are no network's member, a Machine's as orch creates it
+	// (naru ADR 0112 item 7): each passes the forged-source rule from its own address and leaves by
+	// the egress, under its own policy and its egress limits, and reaches no network and no
+	// management.
+	Machines []Machine
+	// Limits are the egress limits of a Machine whose create asked for none, --machine-bandwidth and
+	// --machine-connections, and MaxLimits the most a create may ask for, --machine-bandwidth-max and
+	// --machine-connections-max (ADR 0105). A field that is zero in both sets no limit of its kind.
+	Limits, MaxLimits Limits
+	Peers             []Peer
 	// Mesh is the host's own address on the tunnel (naru ADR 0113 item 1); the zero value means none.
 	Mesh netip.Addr
 	// MeshPool is the prefix the hosts' mesh addresses come from (naru ADR 0119): of its sources, only a

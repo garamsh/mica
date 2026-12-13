@@ -61,6 +61,13 @@ type Config struct {
 	// until it is ended, as sh -c 'printf %s "$1"; exec sleep 3600' sh <output> does in a guest
 	// that has sh and sleep.
 	Stall func(output string) []string
+	// Echo is a command the guest of Spec runs that writes its stdin to its stdout as it reads it
+	// and ends with exit code 0 when its stdin is closed, as cat does in a guest that has it.
+	Echo []string
+	// ForgetOutput makes the implementation hold the output of the caller's Machine's session id
+	// only from the offset it returns, as a guest's retention drops the oldest bytes once a
+	// command's output outgrows it: everything the session has written so far is dropped.
+	ForgetOutput func(t *testing.T, machine, id string) uint64
 	// HTTP presents Caller's certificate to the implementation at URL, its https base URL, for
 	// the scenarios that send a request or read an answer the client cannot.
 	HTTP *http.Client
@@ -90,11 +97,17 @@ func Run(t *testing.T, c Config) {
 		{"Secrets", Secrets},
 		{"RunningOnly", RunningOnly},
 		{"ExecTimeout", ExecTimeout},
+		{"ExecSessionStream", ExecSessionStream},
+		{"ExecSessionEnd", ExecSessionEnd},
+		{"ExecSessionLimit", ExecSessionLimit},
+		{"ExecSessionGone", ExecSessionGone},
 		{"FileWrites", FileWrites},
 		{"FileReads", FileReads},
 		{"Aliases", Aliases},
 		{"GatewaySecrets", GatewaySecrets},
 		{"ForbiddenEgress", ForbiddenEgress},
+		{"EgressLimits", EgressLimits},
+		{"HostDirectory", HostDirectory},
 		{"Credentials", Credentials},
 		{"UnknownField", UnknownField},
 		{"NoHost", NoHost},

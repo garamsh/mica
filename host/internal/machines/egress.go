@@ -3,11 +3,14 @@ package machines
 import (
 	"context"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
+	"github.com/garamsh/mvmd/lib/machineapi"
 )
 
 // Egress is hostd's egress component, which gives the host's egress gateway its table (ADR 0081
@@ -15,6 +18,29 @@ import (
 type Egress interface {
 	// SetSecrets replaces the secrets the gateway may put in, whole.
 	SetSecrets(ctx context.Context, secrets []egressapi.Secret) error
+	// Keys returns the public keys of the private keys the gateway holds, which a caller seals a
+	// secret's value to (naru ADR 0104 item 2).
+	Keys(ctx context.Context) ([]egressapi.Key, error)
+}
+
+// gatewayKeys are the gateway's keys as the Machine API answers them, ordered by ID: none on a
+// host with no gateway, so every secret's PUT is refused there (naru ADR 0104 item 11). A gateway
+// that does not answer is 503.
+func (s *Server) gatewayKeys(ctx context.Context) ([]machineapi.GatewayKey, error) {
+	out := []machineapi.GatewayKey{}
+	if s.o.Egress == nil {
+		return out, nil
+	}
+	keys, err := s.o.Egress.Keys(ctx)
+	if err != nil {
+		s.o.Log.Warn("cannot read the egress gateway's keys", "err", err.Error())
+		return nil, refuse(http.StatusServiceUnavailable, machineapi.CodeUnavailable, "the host's egress gateway does not answer its keys")
+	}
+	for _, k := range keys {
+		out = append(out, machineapi.NewGatewayKey(k.PublicKey))
+	}
+	slices.SortFunc(out, func(a, b machineapi.GatewayKey) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
 }
 
 // gateway is the host API's gateway of the Machine: its id, its gateway hosts and its bindings,
@@ -75,12 +101,12 @@ func (s *Server) unboundSecret(m *machine) string {
 	return ""
 }
 
-// egressSecret is the secret as the gateway takes it: every field the caller put, its value and an
-// OAuth client's secret among them.
+// egressSecret is the secret as the gateway takes it: every field the caller put, its sealed value
+// and an OAuth client's sealed secret among them, which hostd cannot open (naru ADR 0104 item 7).
 func egressSecret(sc *secret) egressapi.Secret {
 	out := egressapi.Secret{
 		SecretRef: egressapi.SecretRef{Caller: sc.Caller, Name: sc.Name},
-		Hosts:     slices.Clone(sc.Hosts), Value: egressapi.Value(sc.Value),
+		Hosts:     slices.Clone(sc.Hosts), Sealed: sc.Sealed, KeyID: sc.KeyID,
 		Body: sc.Body, Query: sc.Query, Provider: sc.Provider,
 	}
 	if a := sc.GitHubApp; a != nil {
@@ -89,7 +115,7 @@ func egressSecret(sc *secret) egressapi.Secret {
 	if o := sc.OAuthRefresh; o != nil {
 		out.OAuth = &egressapi.OAuthRefresh{
 			TokenURL: o.TokenURL, ClientID: o.ClientID, ClientAuth: o.ClientAuth,
-			ClientSecret: egressapi.Value(o.ClientSecret), Scope: o.Scope,
+			SealedClientSecret: o.SealedClientSecret, Scope: o.Scope,
 		}
 	}
 	return out

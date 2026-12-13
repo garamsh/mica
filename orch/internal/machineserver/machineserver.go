@@ -83,6 +83,10 @@ func (h *handler) routes() []route {
 		{"GET " + p + "snapshots/{name}", h.serve(h.snapshot)},
 		{"DELETE " + p + "snapshots/{name}", h.serve(h.deleteSnapshot)},
 		{"POST " + p + "machines/{name}/exec", h.serve(h.exec)},
+		{"PUT " + p + "machines/{name}/execs/{id}", h.serve(h.startExec)},
+		{"GET " + p + "machines/{name}/execs/{id}/output", h.execOutput},
+		{"POST " + p + "machines/{name}/execs/{id}/input", h.serve(h.execInput)},
+		{"POST " + p + "machines/{name}/execs/{id}/signal", h.serve(h.execSignal)},
 		{"GET " + p + "machines/{name}/files", h.serve(h.readFile)},
 		{"PUT " + p + "machines/{name}/files", h.serve(h.writeFile)},
 		{"GET " + p + "events", h.serve(h.events)},
@@ -93,6 +97,7 @@ func (h *handler) routes() []route {
 		{"GET " + p + "secrets", h.serve(h.secrets)},
 		{"GET " + p + "secrets/{name}", h.serve(h.secret)},
 		{"DELETE " + p + "secrets/{name}", h.serve(h.deleteSecret)},
+		{"GET " + p + "gateway-keys", h.serve(h.gatewayKeys)},
 		{anonymous, h.register},
 		{"POST " + p + "renew", h.serve(h.renew)},
 	}
@@ -191,6 +196,9 @@ func (h *handler) serve(fn caller) http.HandlerFunc {
 			writeError(w, r, err)
 			return
 		}
+		if status == 0 {
+			return // the handler has answered, as a stream does
+		}
 		switch b := body.(type) {
 		case nil:
 			w.WriteHeader(status)
@@ -245,7 +253,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	status, code, msg := http.StatusInternalServerError, machineapi.CodeInternal, "internal error"
 	var forbidden *machineapi.EgressForbiddenError
+	var gone *machines.OutputGoneError
+	var earliest uint64
 	switch {
+	case errors.As(err, &gone):
+		status, code, msg, earliest = http.StatusGone, machineapi.CodeOutputGone, err.Error(), gone.Earliest
+	case errors.Is(err, machines.ErrExecLimit):
+		status, code, msg = http.StatusTooManyRequests, machineapi.CodeExecLimit, err.Error()
+	case errors.Is(err, machines.ErrExecEnded):
+		status, code, msg = http.StatusConflict, machineapi.CodeExecEnded, err.Error()
 	case errors.Is(err, identity.ErrRevoked), errors.Is(err, identity.ErrRole), errors.Is(err, identity.ErrNoChain), errors.Is(err, errCaller):
 		status, code, msg = http.StatusForbidden, machineapi.CodeForbidden, err.Error()
 	case errors.Is(err, errTokenRefused):
@@ -303,5 +319,5 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		logger(r).Error("request failed", "err", err.Error())
 	}
-	writeJSON(w, status, machineapi.ErrorBody{Error: msg, Code: code})
+	writeJSON(w, status, machineapi.ErrorBody{Error: msg, Code: code, Earliest: earliest})
 }

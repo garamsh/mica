@@ -4,7 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 // The bounds of a secret and of a workspace's bindings, as the Machine API's: a secret names
@@ -42,10 +46,12 @@ type SecretRef struct {
 }
 
 // Secret is a secret the table's workspaces bind: its name, with its caller, the destination hosts
-// it may be put in for, each as ParseDestination takes it, its value, and whether it may also be
-// put in a request's body and in its URL query, both off by default since an allowed host that
-// echoes what it is sent would hand the workspace the value (ADR 0083 item 5). An empty value is
-// one the gateway lacks: it refuses the requests that need it (ADR 0081 item 9).
+// it may be put in for, each as ParseDestination takes it, its value sealed to the gateway key
+// KeyID names (ADR 0104), and whether it may also be put in a request's body and in its URL query,
+// both off by default since an allowed host that echoes what it is sent would hand the workspace
+// the value (ADR 0083 item 5). A secret with no sealed value is one the gateway lacks: it refuses
+// the requests that need it (ADR 0081 item 9), and so it does for a sealed value that does not
+// open, or opens to what CheckValue refuses.
 //
 // Its provider says what is put in (ADR 0083 item 4): ProviderFixed, the default, puts the value in
 // as it is; ProviderGitHubApp puts in an installation token of the GitHub App GitHubApp names, which
@@ -55,7 +61,8 @@ type SecretRef struct {
 type Secret struct {
 	SecretRef
 	Hosts     []string   `json:"hosts"`
-	Value     Value      `json:"value,omitempty"`
+	Sealed    string     `json:"sealed,omitempty"`
+	KeyID     string     `json:"keyId,omitempty"`
 	Body      bool       `json:"body,omitempty"`
 	Query     bool       `json:"query,omitempty"`
 	Provider  string     `json:"provider,omitempty"`
@@ -92,14 +99,16 @@ const MaxScope = 1024
 // OAuthRefresh is what a ProviderOAuthRefresh secret obtains an access token with (ADR 0083 item
 // 4, RFC 6749 §6): the token endpoint, an https URL; the client's ID; how the client authenticates,
 // one of ClientAuthBasic, ClientAuthPost and ClientAuthNone, which is stated and never assumed; the
-// client's secret, held as a secret's value is, for the first two and absent for the third; and an
-// optional scope to ask for.
+// client's secret, sealed as a secret's value is, to the same key, for the first two and absent for
+// the third; and an optional scope to ask for. ClientSecret is the client secret opened, which no
+// table carries: Rules.Open sets it in the rules the gateway answers from.
 type OAuthRefresh struct {
-	TokenURL     string `json:"tokenUrl"`
-	ClientID     string `json:"clientId"`
-	ClientAuth   string `json:"clientAuth"`
-	ClientSecret Value  `json:"clientSecret,omitempty"`
-	Scope        string `json:"scope,omitempty"`
+	TokenURL           string `json:"tokenUrl"`
+	ClientID           string `json:"clientId"`
+	ClientAuth         string `json:"clientAuth"`
+	SealedClientSecret string `json:"sealedClientSecret,omitempty"`
+	ClientSecret       Value  `json:"-"`
+	Scope              string `json:"scope,omitempty"`
 }
 
 // DefaultGitHubAPI is the API a GitHubApp that names none obtains its tokens from.
@@ -115,12 +124,15 @@ type GitHubApp struct {
 }
 
 // Bound is one placeholder a workspace binds, with what the gateway puts in for it: the secret's
-// name, its destinations, its value and its two opt-ins.
+// name, its destinations, its value and its two opt-ins. Value is empty until Rules.Open opens it,
+// and stays empty, with Lacks saying why, for a value the gateway cannot open or that CheckValue
+// refuses.
 type Bound struct {
 	Placeholder string
 	Secret      SecretRef
 	Hosts       []Destination
 	Value       Value
+	Lacks       string
 	Body        bool
 	Query       bool
 	// GitHubApp is the App a ProviderGitHubApp secret obtains its tokens for, its API given, and
@@ -149,10 +161,10 @@ type Binding struct {
 	Secret      SecretRef `json:"secret"`
 }
 
-// checkSecrets returns each secret by its name, as a Bound without its placeholder, or refuses a
-// secret whose caller or name is not a DNS label, one named twice, one whose hosts are not 1 to
-// MaxHosts destinations, one whose value is longer than MaxValue, and one whose provider
-// checkProvider refuses.
+// checkSecrets returns each secret by its name, as a Bound without its placeholder and its value,
+// or refuses a secret whose caller or name is not a DNS label, one named twice, one whose hosts are
+// not 1 to MaxHosts destinations, one whose sealed value or key ID is not of their form, and one
+// whose provider checkProvider refuses.
 func checkSecrets(secrets []Secret) (map[SecretRef]Bound, error) {
 	byRef := make(map[SecretRef]Bound, len(secrets))
 	for i, s := range secrets {
@@ -164,8 +176,10 @@ func checkSecrets(secrets []Secret) (map[SecretRef]Bound, error) {
 			return nil, fmt.Errorf("secrets[%d]: %s/%s is named twice", i, s.Caller, s.Name)
 		case len(s.Hosts) == 0 || len(s.Hosts) > MaxHosts:
 			return nil, fmt.Errorf("secrets[%d]: names no host or more than %d", i, MaxHosts)
-		case len(s.Value) > MaxValue:
-			return nil, fmt.Errorf("secrets[%d]: the value is longer than %d bytes", i, MaxValue)
+		case s.Sealed != "" && sealed.CheckForm(s.Sealed, MaxValue) != nil:
+			return nil, fmt.Errorf("secrets[%d]: the sealed value is not the base64 of a seal of 1 to %d bytes", i, MaxValue)
+		case s.Sealed != "" && !sealed.IsKeyID(s.KeyID):
+			return nil, fmt.Errorf("secrets[%d]: the keyId is not a key's ID", i)
 		}
 		app, oauth, err := checkProvider(s)
 		if err != nil {
@@ -179,26 +193,27 @@ func checkSecrets(secrets []Secret) (map[SecretRef]Bound, error) {
 			}
 			ds = append(ds, d)
 		}
-		byRef[s.SecretRef] = Bound{Secret: s.SecretRef, Hosts: ds, Value: s.Value, Body: s.Body, Query: s.Query, GitHubApp: app, OAuth: oauth}
+		lacks := ""
+		if s.Sealed == "" {
+			lacks = "the table holds no value of it"
+		}
+		byRef[s.SecretRef] = Bound{Secret: s.SecretRef, Hosts: ds, Lacks: lacks, Body: s.Body, Query: s.Query, GitHubApp: app, OAuth: oauth}
 	}
 	return byRef, nil
 }
 
 // checkProvider returns the GitHubApp of a ProviderGitHubApp secret, its API given, the OAuthRefresh
-// of a ProviderOAuthRefresh one (checkOAuth), and nil for the rest. It refuses a provider it does not know; a fixed secret that names a GitHubApp, or
-// whose value holds a control character, since the value goes in a header value, where a line
-// break would start another header; and a GitHubApp secret that names no GitHubApp, an App or
-// installation id that is not positive, or an API that is not an https URL with a host and no
-// user, query or fragment. A GitHubApp's value, a key in PEM, is checked when it is used, so a
-// key that does not parse refuses the requests that need it and not the whole table.
+// of a ProviderOAuthRefresh one (checkOAuth), and nil for the rest. It refuses a provider it does
+// not know; a fixed secret that names a GitHubApp or an OAuthRefresh; and a GitHubApp secret that
+// names no GitHubApp, an App or installation id that is not positive, or an API that is not an
+// https URL with a host and no user, query or fragment. What a value holds is checked when it is
+// opened (CheckValue), and a GitHubApp's key, in PEM, when it is used, so a value that does not
+// check refuses the requests that need it and not the whole table.
 func checkProvider(s Secret) (*GitHubApp, *OAuthRefresh, error) {
 	switch s.Provider {
 	case "", ProviderFixed:
-		switch {
-		case s.GitHubApp != nil, s.OAuth != nil:
+		if s.GitHubApp != nil || s.OAuth != nil {
 			return nil, nil, fmt.Errorf("a %s secret names a githubApp or an oauthRefresh", ProviderFixed)
-		case strings.ContainsFunc(string(s.Value), func(c rune) bool { return c < ' ' && c != '\t' || c == 0x7f }):
-			return nil, nil, errors.New("the value holds a control character")
 		}
 		return nil, nil, nil
 	case ProviderGitHubApp:
@@ -234,13 +249,15 @@ func checkProvider(s Secret) (*GitHubApp, *OAuthRefresh, error) {
 // checkOAuth returns the OAuthRefresh o, or refuses a secret that names none, a token endpoint that
 // is not an https URL with a host and no user, query or fragment, a client ID that is not 1 to
 // MaxPlaceholder visible ASCII characters, a client authentication that is none of the three, a
-// client secret that a client authenticating by secret lacks or a public client has, one that holds
-// a control character, and a scope that is not visible ASCII words RFC 6749 §3.3 allows.
+// sealed client secret that a client authenticating by secret lacks or a public client has, or
+// that is not of a sealed value's form, and a scope that is not visible ASCII words RFC 6749 §3.3
+// allows. The returned OAuthRefresh holds no ClientSecret: Rules.Open sets it.
 func checkOAuth(o *OAuthRefresh) (*OAuthRefresh, error) {
 	if o == nil {
 		return nil, fmt.Errorf("a %s secret names no oauthRefresh", ProviderOAuthRefresh)
 	}
 	c := *o
+	c.ClientSecret = ""
 	u, err := url.Parse(c.TokenURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return nil, errors.New("the oauthRefresh's tokenUrl is not an https URL with a host and no user, query or fragment")
@@ -250,18 +267,18 @@ func checkOAuth(o *OAuthRefresh) (*OAuthRefresh, error) {
 	}
 	switch c.ClientAuth {
 	case ClientAuthBasic, ClientAuthPost:
-		if c.ClientSecret == "" {
-			return nil, fmt.Errorf("the oauthRefresh's clientAuth %s needs a clientSecret", c.ClientAuth)
+		if c.SealedClientSecret == "" {
+			return nil, fmt.Errorf("the oauthRefresh's clientAuth %s needs a sealedClientSecret", c.ClientAuth)
+		}
+		if sealed.CheckForm(c.SealedClientSecret, MaxValue) != nil {
+			return nil, fmt.Errorf("the oauthRefresh's sealedClientSecret is not the base64 of a seal of 1 to %d bytes", MaxValue)
 		}
 	case ClientAuthNone:
-		if c.ClientSecret != "" {
-			return nil, fmt.Errorf("the oauthRefresh's clientAuth %s takes no clientSecret", ClientAuthNone)
+		if c.SealedClientSecret != "" {
+			return nil, fmt.Errorf("the oauthRefresh's clientAuth %s takes no sealedClientSecret", ClientAuthNone)
 		}
 	default:
 		return nil, fmt.Errorf("the oauthRefresh's clientAuth is none of %s, %s and %s", ClientAuthBasic, ClientAuthPost, ClientAuthNone)
-	}
-	if len(c.ClientSecret) > MaxValue || strings.ContainsFunc(string(c.ClientSecret), func(r rune) bool { return r < ' ' || r == 0x7f }) {
-		return nil, fmt.Errorf("the oauthRefresh's clientSecret is longer than %d bytes or holds a control character", MaxValue)
 	}
 	if len(c.Scope) > MaxScope || strings.ContainsFunc(c.Scope, func(r rune) bool { return r < ' ' || r > '~' || r == '"' || r == '\\' }) {
 		return nil, fmt.Errorf("the oauthRefresh's scope is longer than %d bytes or holds a character RFC 6749 §3.3 does not allow", MaxScope)
@@ -297,4 +314,48 @@ func checkBindings(bs []Binding, secrets map[SecretRef]Bound) ([]Bound, error) {
 		bound = append(bound, s)
 	}
 	return bound, nil
+}
+
+// Fields returns the fields of s that its seal binds (ADR 0104 item 5), as the Machine API's
+// SecretRequest.Fields gives them for the same secret.
+func (s Secret) Fields() sealed.Fields {
+	f := sealed.Fields{Caller: s.Caller, Name: s.Name, Hosts: slices.Clone(s.Hosts), Body: s.Body, Query: s.Query, Provider: s.Provider}
+	if a := s.GitHubApp; a != nil {
+		f.GitHubApp = &sealed.GitHubApp{AppID: a.AppID, InstallationID: a.InstallationID, API: a.API}
+	}
+	if o := s.OAuth; o != nil {
+		f.OAuthRefresh = &sealed.OAuthRefresh{TokenURL: o.TokenURL, ClientID: o.ClientID, ClientAuth: o.ClientAuth, Scope: o.Scope}
+	}
+	return f
+}
+
+// CheckValue refuses an opened value the gateway does not put in for a secret of provider: an
+// empty one, one above MaxValue bytes, one that is not UTF-8, and one holding a control character
+// other than a tab, which a header value cannot carry, but for a GitHub App's key, which is PEM,
+// the line breaks PEM has (CR and LF). These are the rules the Machine API stated for a plaintext
+// value before spec release 7 (ADR 0104 item 6). No refusal quotes the value.
+func CheckValue(provider string, v []byte) error {
+	breaks := provider == ProviderGitHubApp
+	switch {
+	case len(v) == 0:
+		return errors.New("the value opened is empty")
+	case len(v) > MaxValue:
+		return fmt.Errorf("the value opened is above %d bytes", MaxValue)
+	case !utf8.Valid(v):
+		return errors.New("the value opened is not UTF-8")
+	case slices.ContainsFunc([]rune(string(v)), func(c rune) bool {
+		return c != '\t' && (c < 0x20 || c == 0x7f) && !(breaks && (c == '\n' || c == '\r'))
+	}):
+		return errors.New("the value opened holds a control character other than a tab, and for a " + ProviderGitHubApp + " secret a line break")
+	}
+	return nil
+}
+
+// CheckClientSecret refuses an opened client secret: an empty one, one above MaxValue bytes, one
+// that is not UTF-8, and one holding a control character.
+func CheckClientSecret(v []byte) error {
+	if len(v) == 0 || len(v) > MaxValue || !utf8.Valid(v) || strings.ContainsFunc(string(v), func(c rune) bool { return c < 0x20 || c == 0x7f }) {
+		return fmt.Errorf("the client secret opened is empty, above %d bytes, not UTF-8, or holds a control character", MaxValue)
+	}
+	return nil
 }

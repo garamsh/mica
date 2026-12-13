@@ -46,6 +46,9 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	if err := m.requireAgent("snapshot"); err != nil {
 		return err
 	}
+	if m.HostDirectory != nil {
+		return fail(ErrPreconditionFailed, "Machine %q has a host directory, which a snapshot cannot hold", id)
+	}
 	info := s.driver.Info()
 	if !info.has(CapabilitySnapshot) {
 		return fail(ErrUnsupported, "the Driver %s does not support snapshot", info.Name)

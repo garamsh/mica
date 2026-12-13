@@ -1,6 +1,7 @@
 package egressapi_test
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -142,9 +143,15 @@ func TestTable_CheckRefusesATableWhole(t *testing.T) {
 		{"a secret named twice", func(t *egressapi.Table) { t.Secrets = append(t.Secrets, t.Secrets[0]) }},
 		{"a secret with no host", func(t *egressapi.Table) { t.Secrets[0].Hosts = nil }},
 		{"a secret host that is no destination", func(t *egressapi.Table) { t.Secrets[0].Hosts = []string{"api.github.com:0"} }},
-		{"a secret value with a line break", func(t *egressapi.Table) { t.Secrets[0].Value = "token\r\nX-Injected: 1" }},
-		{"a secret value with a NUL", func(t *egressapi.Table) { t.Secrets[0].Value = "tok\x00en" }},
-		{"a secret value with a DEL", func(t *egressapi.Table) { t.Secrets[0].Value = "tok\x7fen" }},
+		{"a sealed value that is not base64", func(t *egressapi.Table) { t.Secrets[0].Sealed, t.Secrets[0].KeyID = "not base64!", keyID }},
+		{"a sealed value too short for a seal", func(t *egressapi.Table) {
+			t.Secrets[0].Sealed, t.Secrets[0].KeyID = base64.StdEncoding.EncodeToString(make([]byte, 48)), keyID
+		}},
+		{"a sealed value above MaxValue", func(t *egressapi.Table) {
+			t.Secrets[0].Sealed, t.Secrets[0].KeyID = base64.StdEncoding.EncodeToString(make([]byte, 48+egressapi.MaxValue+1)), keyID
+		}},
+		{"a sealed value with no keyId", func(t *egressapi.Table) { t.Secrets[0].Sealed = sealedForm }},
+		{"a sealed value whose keyId is in upper case", func(t *egressapi.Table) { t.Secrets[0].Sealed, t.Secrets[0].KeyID = sealedForm, strings.ToUpper(keyID) }},
 		{"a provider the gateway does not know", func(t *egressapi.Table) { t.Secrets[0].Provider = "oauth" }},
 		{"a fixed secret that names a githubApp", func(t *egressapi.Table) {
 			t.Secrets[0].GitHubApp = &egressapi.GitHubApp{AppID: 1, InstallationID: 2}
@@ -187,7 +194,7 @@ func TestTable_CheckRefusesATableWhole(t *testing.T) {
 			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientAuth: egressapi.ClientAuthNone})
 		}},
 		{"an oauthRefresh with no clientAuth", func(t *egressapi.Table) {
-			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", ClientSecret: "s"})
+			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", SealedClientSecret: sealedForm})
 		}},
 		{"an oauthRefresh whose clientAuth is unknown", func(t *egressapi.Table) {
 			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", ClientAuth: "private_key_jwt"})
@@ -196,16 +203,13 @@ func TestTable_CheckRefusesATableWhole(t *testing.T) {
 			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", ClientAuth: egressapi.ClientAuthBasic})
 		}},
 		{"a public oauthRefresh client that has a secret", func(t *egressapi.Table) {
-			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", ClientAuth: egressapi.ClientAuthNone, ClientSecret: "s"})
+			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", ClientAuth: egressapi.ClientAuthNone, SealedClientSecret: sealedForm})
 		}},
-		{"an oauthRefresh clientSecret with a control character", func(t *egressapi.Table) {
-			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", ClientAuth: egressapi.ClientAuthPost, ClientSecret: "s\n"})
+		{"an oauthRefresh sealedClientSecret that is not base64", func(t *egressapi.Table) {
+			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", ClientAuth: egressapi.ClientAuthPost, SealedClientSecret: "s\n"})
 		}},
 		{"an oauthRefresh scope with a quote", func(t *egressapi.Table) {
 			oauth(t, egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "c", ClientAuth: egressapi.ClientAuthNone, Scope: `a"b`})
-		}},
-		{"a secret value longer than MaxValue", func(t *egressapi.Table) {
-			t.Secrets[0].Value = egressapi.Value(strings.Repeat("v", egressapi.MaxValue+1))
 		}},
 		{"a binding to a secret the table does not hold", func(t *egressapi.Table) {
 			t.Workspaces[0].Bindings[0].Secret.Caller = "bob"
@@ -291,16 +295,20 @@ func TestTable_CheckCarriesEachBindingWithItsSecret(t *testing.T) {
 		Listen: netip.MustParseAddr("10.88.0.1"),
 		Workspaces: []egressapi.Workspace{{ID: "bound", Source: netip.MustParseAddr("10.88.0.2"), Hosts: []string{"api.github.com"},
 			Bindings: []egressapi.Binding{{Placeholder: "GH_TOKEN", Secret: gh}}}},
-		Secrets: []egressapi.Secret{{SecretRef: gh, Hosts: []string{"api.github.com"}, Value: "v\tt " + egressapi.Value(strings.Repeat("v", egressapi.MaxValue-4)), Query: true}},
+		Secrets: []egressapi.Secret{{SecretRef: gh, Hosts: []string{"api.github.com"}, Sealed: sealedForm, KeyID: keyID, Query: true}},
 	}
 	r, err := table.Check()
-	require.NoError(t, err, "control: a value of MaxValue bytes with a tab and a space checks")
+	require.NoError(t, err)
 	a, _ := r.Lookup(netip.MustParseAddr("10.88.0.2"))
 	require.Len(t, a.Bindings, 1)
+	assert.Empty(t, a.Bindings[0].Value, "the rules of a table hold no value until they are opened")
+	value := "v\tt " + strings.Repeat("v", egressapi.MaxValue-4)
+	a, _ = r.Open(opens(value, "")).Lookup(netip.MustParseAddr("10.88.0.2"))
 	b := a.Bindings[0]
 	assert.Equal(t, "GH_TOKEN", b.Placeholder)
 	assert.Equal(t, gh, b.Secret)
-	assert.Equal(t, table.Secrets[0].Value, b.Value)
+	assert.Equal(t, egressapi.Value(value), b.Value, "a value of MaxValue bytes with a tab and a space")
+	assert.Empty(t, b.Lacks)
 	assert.True(t, b.Query)
 	assert.False(t, b.Body, "the body is off unless the secret turns it on")
 	assert.True(t, b.Allows("api.github.com", 443))
@@ -325,7 +333,6 @@ func app(t *egressapi.Table, a egressapi.GitHubApp) {
 
 func TestTable_CheckCarriesAGitHubAppSecretWithItsAPI(t *testing.T) {
 	gh := egressapi.SecretRef{Caller: "alice", Name: "app"}
-	key := egressapi.Value("-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n")
 	for api, want := range map[string]string{
 		"":                                egressapi.DefaultGitHubAPI,
 		"https://ghe.example.com/api/v3/": "https://ghe.example.com/api/v3",
@@ -334,22 +341,17 @@ func TestTable_CheckCarriesAGitHubAppSecretWithItsAPI(t *testing.T) {
 			Listen: netip.MustParseAddr("10.88.0.1"),
 			Workspaces: []egressapi.Workspace{{ID: "bound", Source: netip.MustParseAddr("10.88.0.2"), Hosts: []string{"api.github.com"},
 				Bindings: []egressapi.Binding{{Placeholder: "GH_TOKEN", Secret: gh}}}},
-			Secrets: []egressapi.Secret{{SecretRef: gh, Hosts: []string{"api.github.com"}, Value: key, Provider: egressapi.ProviderGitHubApp,
+			Secrets: []egressapi.Secret{{SecretRef: gh, Hosts: []string{"api.github.com"}, Sealed: sealedForm, KeyID: keyID, Provider: egressapi.ProviderGitHubApp,
 				GitHubApp: &egressapi.GitHubApp{AppID: 1, InstallationID: 2, API: api}}},
 		}
 		r, err := table.Check()
-		require.NoError(t, err, "a key in PEM, with its line breaks, is a GitHub App secret's value")
+		require.NoError(t, err)
 		a, _ := r.Lookup(netip.MustParseAddr("10.88.0.2"))
 		require.Len(t, a.Bindings, 1)
 		require.NotNil(t, a.Bindings[0].GitHubApp)
 		assert.Equal(t, egressapi.GitHubApp{AppID: 1, InstallationID: 2, API: want}, *a.Bindings[0].GitHubApp)
 		assert.Equal(t, api, table.Secrets[0].GitHubApp.API, "the table's own secret is not changed")
 	}
-
-	fixed := egressapi.Table{Listen: netip.MustParseAddr("10.88.0.1"),
-		Secrets: []egressapi.Secret{{SecretRef: gh, Hosts: []string{"api.github.com"}, Value: key}}}
-	_, err := fixed.Check()
-	assert.Error(t, err, "control: the same value is refused for a fixed secret, whose value goes in a header")
 }
 
 // oauth makes the table's first secret an OAuth refresh secret of o.
@@ -362,20 +364,25 @@ func TestTable_CheckCarriesAnOAuthRefreshSecretAndPrintsNoClientSecret(t *testin
 	for _, auth := range []string{egressapi.ClientAuthBasic, egressapi.ClientAuthPost, egressapi.ClientAuthNone} {
 		o := egressapi.OAuthRefresh{TokenURL: "https://idp.example.com/token", ClientID: "client", ClientAuth: auth, Scope: "a b"}
 		if auth != egressapi.ClientAuthNone {
-			o.ClientSecret = "cl1ent-s3cret"
+			o.SealedClientSecret = sealedForm
 		}
 		table := egressapi.Table{
 			Listen: netip.MustParseAddr("10.88.0.1"),
 			Workspaces: []egressapi.Workspace{{ID: "bound", Source: netip.MustParseAddr("10.88.0.2"), Hosts: []string{"api.example.com"},
 				Bindings: []egressapi.Binding{{Placeholder: "DRIVE_TOKEN", Secret: ref}}}},
-			Secrets: []egressapi.Secret{{SecretRef: ref, Hosts: []string{"api.example.com"}, Value: "refresh-token", Provider: egressapi.ProviderOAuthRefresh, OAuth: &o}},
+			Secrets: []egressapi.Secret{{SecretRef: ref, Hosts: []string{"api.example.com"}, Sealed: sealedForm, KeyID: keyID, Provider: egressapi.ProviderOAuthRefresh, OAuth: &o}},
 		}
 		r, err := table.Check()
 		require.NoError(t, err, auth)
-		a, _ := r.Lookup(netip.MustParseAddr("10.88.0.2"))
+		a, _ := r.Open(opens("refresh-token", "cl1ent-s3cret")).Lookup(netip.MustParseAddr("10.88.0.2"))
 		require.Len(t, a.Bindings, 1)
 		require.NotNil(t, a.Bindings[0].OAuth)
-		assert.Equal(t, o, *a.Bindings[0].OAuth)
+		want := o
+		if auth != egressapi.ClientAuthNone {
+			want.ClientSecret = "cl1ent-s3cret"
+		}
+		assert.Equal(t, want, *a.Bindings[0].OAuth)
+		assert.Equal(t, egressapi.Value("refresh-token"), a.Bindings[0].Value)
 		assert.NotContains(t, fmt.Sprintf("%v %+v %#v", a.Bindings[0].OAuth, *a.Bindings[0].OAuth, a.Bindings[0].OAuth.ClientSecret), "cl1ent-s3cret")
 	}
 }

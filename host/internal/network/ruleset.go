@@ -2,8 +2,10 @@ package network
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,7 +57,8 @@ func elementText(p netip.Prefix) string {
 // network's set, to the management prefix, from a tap with a source no local member and no Machine
 // holds, and from another host's mesh address is dropped and counted by a rule of its own. A
 // Machine's traffic leaves by the egress, and to a network, the management prefix or a forbidden
-// prefix is dropped and counted.
+// prefix is dropped and counted. The chain machine_limits holds each Machine to its egress limits,
+// and the output chain drops the egress gateway's connections to a mail port (ADR 0105).
 // The input chain drops and counts a new connection from a tap, or from a network's member
 // arriving by the tunnel, to any address of the host, and one to an exposure's address but to a
 // port the host serves the exposure on itself.
@@ -119,6 +122,7 @@ func Ruleset(c Config) string {
 		if len(forbidden6) > 0 {
 			typedSet("forbidden6", "ipv6_addr", forbidden6)
 		}
+		limitSets(c, line)
 	}
 
 	line("\tchain input {")
@@ -138,6 +142,16 @@ func Ruleset(c Config) string {
 	}
 	exposureInput(c, line)
 	line("\t}")
+
+	if c.Gateway.IsValid() {
+		line("\tchain output {")
+		line("\t\ttype filter hook output priority 0; policy accept;")
+		line("\t\tmeta skuid %d tcp dport { %s } counter drop comment \"the gateway to a mail port\"", wire.EgressUID, mailPortList())
+		line("\t}")
+	}
+	if c.TapPrefix != "" && len(machines) > 0 {
+		machineLimits(c, line)
+	}
 
 	line("\tchain forward {")
 	line("\t\ttype filter hook forward priority 0; policy drop;")
@@ -393,15 +407,100 @@ func (c Config) forbidden() (v4, v6 []netip.Prefix) {
 
 // machines are the Machines' addresses as /32s, sorted, with any a network's member holds left out.
 func (c Config) machines() []netip.Prefix {
+	var out []netip.Prefix
+	for _, m := range c.limited() {
+		out = append(out, netip.PrefixFrom(m.Address, 32))
+	}
+	return sortedPrefixes(out)
+}
+
+// limited are the Machines no network's member holds, sorted by address, each with the limits it is
+// held to: its own, filled and bounded by the host's. An address listed twice keeps its first.
+func (c Config) limited() []Machine {
 	member := map[netip.Addr]bool{}
 	for _, m := range c.Members {
 		member[m.Address] = true
 	}
-	var out []netip.Prefix
-	for _, a := range c.Machines {
-		if !member[a] {
-			out = append(out, netip.PrefixFrom(a, 32))
+	var out []Machine
+	for _, m := range c.Machines {
+		if !member[m.Address] {
+			member[m.Address] = true
+			out = append(out, Machine{Address: m.Address, Limits: m.Limits.resolve(c.Limits, c.MaxLimits)})
 		}
 	}
-	return sortedPrefixes(out)
+	slices.SortFunc(out, func(a, b Machine) int { return a.Address.Compare(b.Address) })
+	return out
+}
+
+// mailPorts are the ports of mail submission and relay, which no Machine reaches (ADR 0105 item 1).
+var mailPorts = []int{25, 465, 587}
+
+func mailPortList() string {
+	s := make([]string, len(mailPorts))
+	for i, p := range mailPorts {
+		s[i] = strconv.Itoa(p)
+	}
+	return strings.Join(s, ", ")
+}
+
+// byLimit groups the Machines' addresses by the value of one of their limits, leaving out those it
+// is zero for, which have no limit of that kind; the values come in ascending order.
+func byLimit(ms []Machine, of func(Limits) uint32) ([]uint32, map[uint32][]netip.Addr) {
+	groups := map[uint32][]netip.Addr{}
+	for _, m := range ms {
+		if v := of(m.Limits); v != 0 {
+			groups[v] = append(groups[v], m.Address)
+		}
+	}
+	return slices.Sorted(maps.Keys(groups)), groups
+}
+
+func connections(l Limits) uint32 { return l.Connections }
+func bandwidth(l Limits) uint32   { return l.BandwidthMbps }
+
+// limitSets writes the dynamic sets the limits count in: for each number of connections a Machine
+// is held to, a set whose elements count the connections of one Machine's address, and for each
+// rate, a set whose elements meter one Machine's packets. A metered element no packet has renewed
+// for a minute lapses, and its Machine starts again with a full burst.
+func limitSets(c Config, line func(string, ...any)) {
+	ms := c.limited()
+	values, _ := byLimit(ms, connections)
+	for _, v := range values {
+		line("\tset conns_%d {", v)
+		line("\t\ttype ipv4_addr")
+		line("\t\tsize 65535")
+		line("\t\tflags dynamic")
+		line("\t}")
+	}
+	values, _ = byLimit(ms, bandwidth)
+	for _, v := range values {
+		line("\tset rate_%d {", v)
+		line("\t\ttype ipv4_addr")
+		line("\t\tsize 65535")
+		line("\t\tflags dynamic,timeout")
+		line("\t\ttimeout 1m")
+		line("\t}")
+	}
+}
+
+// machineLimits writes the chain that holds each Machine to its egress limits (ADR 0105), on every
+// packet from its tap before it is routed, so a connection to the host's egress gateway is held as
+// one forwarded by the egress is: its packets to a mail port are dropped and counted; its new
+// connection past the number it may hold open is dropped and counted; and its packets past its rate
+// are dropped and counted, which holds a TCP flow to the rate and stops nothing.
+func machineLimits(c Config, line func(string, ...any)) {
+	ms := c.limited()
+	line("\tchain machine_limits {")
+	line("\t\ttype filter hook prerouting priority mangle; policy accept;")
+	line("\t\tiifname \"%s*\" ip saddr @machines tcp dport { %s } counter drop comment \"a Machine to a mail port\"", c.TapPrefix, mailPortList())
+	values, groups := byLimit(ms, connections)
+	for _, v := range values {
+		line("\t\tiifname \"%s*\" ip saddr { %s } ct state new add @conns_%d { ip saddr ct count over %d } counter drop comment \"a Machine over its connections\"", c.TapPrefix, addrList(groups[v]), v, v)
+	}
+	values, groups = byLimit(ms, bandwidth)
+	for _, v := range values {
+		rate := uint64(v) * 1_000_000 / 8
+		line("\t\tiifname \"%s*\" ip saddr { %s } update @rate_%d { ip saddr limit rate over %d bytes/second burst %d bytes } counter drop comment \"a Machine over its bandwidth\"", c.TapPrefix, addrList(groups[v]), v, rate, rate/8)
+	}
+	line("\t}")
 }

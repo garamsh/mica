@@ -32,6 +32,8 @@ type fakeRuntime struct {
 	// show, as of a create under way that hostd did not make.
 	unlisted []string
 	contents map[string][]byte
+	// sessionLimit, when set, is the most commands StartExec lets run.
+	sessionLimit int
 	// ignoreRequested makes CreateMachine give its own address and not the requested one, as an mvmd
 	// that predates mvmd#817 does.
 	ignoreRequested bool
@@ -91,6 +93,14 @@ type fakeExec struct {
 	record     mvmd.ExecRecord
 	done       chan struct{}
 	signals    []int32
+	// A session's: whether it has an input, the bytes the input took, whether it is closed, the
+	// earliest offset of its output still held, and a channel closed at each change to its output.
+	stdin    bool
+	input    []byte
+	closed   bool
+	earliest uint64
+	changed  chan struct{}
+	start    mvmd.ExecStart
 }
 
 // step records a call that changes mvmd and returns the error a test set for it.
@@ -290,7 +300,7 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, c mvmd.Create) (mvmd.Mach
 		BootSet: c.BootSet, Cmdline: c.Cmdline, RoutedPrefixes: c.RoutedPrefixes, RestartOnBoot: c.RestartOnBoot, Fenced: c.Fenced,
 		ID: c.ID, State: mvmd.StateCreated, ImageDigest: c.ImageDigest, CPU: c.CPU, MemoryBytes: c.MemoryBytes,
 		RootDiskBytes: c.RootDiskBytes, Disks: c.Disks, Policy: c.Policy, Addresses: []string{"10.1.0.5"},
-		WorkingDir: c.WorkingDir,
+		WorkingDir: c.WorkingDir, Annotations: c.Annotations, HostDirectory: c.HostDirectory,
 	}
 	// Like mvmd, the environment by name and the files without their content.
 	for name := range c.Env {
@@ -636,31 +646,50 @@ func (f *fakeRuntime) ReadExecOutput(ctx context.Context, _, execID string, afte
 	if !ok {
 		return mvmd.ExecRecord{}, mvmd.ErrNotFound
 	}
-	for _, c := range x.output {
-		if c.Offset < after {
-			continue
-		}
-		if err := sink(c); err != nil {
-			return mvmd.ExecRecord{}, err
-		}
+	if after < x.earliest {
+		return mvmd.ExecRecord{}, &mvmd.OutputGoneError{Earliest: x.earliest, Reason: "output before the earliest offset is no longer held"}
 	}
-	select {
-	case <-x.done:
+	cursor := after
+	for {
 		f.mu.Lock()
-		defer f.mu.Unlock()
-		return x.record, nil
-	case <-ctx.Done():
-		if x.command[0] == "late" {
-			f.mu.Lock()
-			select {
-			case <-x.done:
-			default:
-				x.record = mvmd.ExecRecord{Status: mvmd.ExecExited}
-				close(x.done)
-			}
-			f.mu.Unlock()
+		ended := false
+		select {
+		case <-x.done:
+			ended = true
+		default:
 		}
-		return mvmd.ExecRecord{}, ctx.Err()
+		chunks, wake := slices.Clone(x.output), x.changed
+		f.mu.Unlock()
+		for _, c := range chunks {
+			if c.Offset < cursor {
+				continue
+			}
+			if err := sink(c); err != nil {
+				return mvmd.ExecRecord{}, err
+			}
+			cursor = c.Offset + uint64(len(c.Data))
+		}
+		if ended {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return x.record, nil
+		}
+		select {
+		case <-x.done:
+		case <-wake:
+		case <-ctx.Done():
+			if x.command[0] == "late" {
+				f.mu.Lock()
+				select {
+				case <-x.done:
+				default:
+					x.record = mvmd.ExecRecord{Status: mvmd.ExecExited}
+					close(x.done)
+				}
+				f.mu.Unlock()
+			}
+			return mvmd.ExecRecord{}, ctx.Err()
+		}
 	}
 }
 

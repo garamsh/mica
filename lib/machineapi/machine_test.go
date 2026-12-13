@@ -77,6 +77,24 @@ func TestSpecCheck_NamesTheFieldAtFault(t *testing.T) {
 			s.Volumes = append(s.Volumes, machineapi.Volume{Name: "data", SizeBytes: 1, MountPath: "/other"})
 		}},
 		{"spec.volumes[0].mountPath", func(s *machineapi.Spec) { s.Volumes[0].MountPath = "/proc/data" }},
+		{"spec.hostDirectory.path", func(s *machineapi.Spec) {
+			s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/../etc", MountPath: "/work"}
+		}},
+		{"spec.hostDirectory.path", func(s *machineapi.Spec) {
+			s.HostDirectory = &machineapi.HostDirectory{Path: "/", MountPath: "/work"}
+		}},
+		{"spec.hostDirectory.mountPath", func(s *machineapi.Spec) {
+			s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/share", MountPath: "/proc/x"}
+		}},
+		{"spec.hostDirectory.mountPath", func(s *machineapi.Spec) {
+			s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/share", MountPath: s.Volumes[0].MountPath}
+		}},
+		{"spec.hostDirectory.mountPath", func(s *machineapi.Spec) {
+			s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/share", MountPath: s.Volumes[0].MountPath + "/inner"}
+		}},
+		{"spec.hostDirectory.mountPath", func(s *machineapi.Spec) {
+			s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/share", MountPath: "/"}
+		}},
 		{"spec.env", func(s *machineapi.Spec) { s.Env = map[string]string{"A=B": "1"} }},
 		{"spec.workingDir", func(s *machineapi.Spec) { s.WorkingDir = "relative" }},
 		{"spec.files[0].mode", func(s *machineapi.Spec) { s.Files[0].Mode = 0o17777 }},
@@ -186,4 +204,28 @@ func TestSpecCheckForbidden_RefusesARuleThatOverlapsAForbiddenPrefix(t *testing.
 		assert.NoError(t, rule(p).CheckForbidden(lan), "a rule of %s, outside every forbidden prefix, is kept", p)
 	}
 	assert.NoError(t, rule("0.0.0.0/0").CheckForbidden(nil), "a server with no forbidden prefix refuses no rule")
+}
+
+func TestSpecCheck_RefusesAnEgressLimitAboveTheBound(t *testing.T) {
+	for field, limits := range map[string]machineapi.EgressLimits{
+		"spec.egressLimits.bandwidthMbps": {BandwidthMbps: machineapi.MaxEgressLimit + 1},
+		"spec.egressLimits.connections":   {Connections: machineapi.MaxEgressLimit + 1},
+	} {
+		s := validSpec()
+		s.EgressLimits = &limits
+		var fe *machineapi.FieldError
+		require.ErrorAs(t, s.Check(), &fe, field)
+		assert.Equal(t, field, fe.Field)
+	}
+	s := validSpec()
+	s.EgressLimits = &machineapi.EgressLimits{BandwidthMbps: machineapi.MaxEgressLimit, Connections: machineapi.MaxEgressLimit}
+	assert.NoError(t, s.Check(), "control: the bound itself")
+}
+
+func TestSameSpec_EgressLimitsThatSetNothingAreAbsent(t *testing.T) {
+	a, b := validSpec(), validSpec()
+	b.EgressLimits = &machineapi.EgressLimits{}
+	assert.True(t, machineapi.SameSpec(a, b))
+	b.EgressLimits = &machineapi.EgressLimits{Connections: 64}
+	assert.False(t, machineapi.SameSpec(a, b), "control: limits that set a field")
 }

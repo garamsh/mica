@@ -58,6 +58,9 @@ const (
 	// SignerEnv and HostdEnv are the units' flags, which setup writes.
 	SignerEnv = "/etc/mvmd/mvm-signer.env"
 	HostdEnv  = "/etc/mvmd/mvm-hostd.env"
+	// HostFile is the host's region and labels, which hostd reads for each Machine it places. Setup
+	// writes it, with none, only where it is absent, so the operator's region and labels are kept.
+	HostFile = "/etc/mvmd/hostd/host.json"
 	// HostdDropIn orders hostd after the signer, whose socket it reads the revocation list from.
 	HostdDropIn = "/etc/systemd/system/mvm-hostd.service.d/single-host.conf"
 	// Template is mvmd's template, which setup writes once from the one the mvmd package ships.
@@ -124,6 +127,10 @@ type Options struct {
 	User string
 	// ImageCacheBytes is the size of the image cache's file system where setup makes one.
 	ImageCacheBytes int64
+	// HostDirectoryRoot, when set, is the directory below which a Machine may be given one directory
+	// of the host (mvmd ADR 0110): setup puts it in mvmd's template as host_directory.root, which
+	// needs the template's driver to be cloud-hypervisor.
+	HostDirectoryRoot string
 }
 
 // ImageCache puts mvmd's image cache on a file system with fs-verity (imagecache.Host).
@@ -174,13 +181,16 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 	if out, done, err := h.conditions(ctx, o.ImageCacheBytes); err != nil || done {
 		return out, err
 	}
-	gateway, err := h.template()
+	gateway, templateChanged, err := h.template(o.HostDirectoryRoot)
 	if err != nil {
 		return Outcome{}, err
 	}
 	changed, err := h.unitFiles(gateway)
 	if err != nil {
 		return Outcome{}, err
+	}
+	if templateChanged {
+		changed["mvmd.service"] = true
 	}
 	if err := h.root(ctx); err != nil {
 		return Outcome{}, err
@@ -247,39 +257,106 @@ func unmet(results []hostcheck.Result) []hostcheck.Result {
 var gatewayField = regexp.MustCompile(`"ipv4_gateway"\s*:\s*"([^"]*)"`)
 
 // template writes mvmd's template from the shipped one where there is none, keeps one that is
-// there, and returns the IPv4 gateway it names, which hostd admits to the Machines' services.
-func (h Host) template() (netip.Addr, error) {
+// there, puts the host directory root in it where one is asked for, and returns the IPv4 gateway it
+// names, which hostd admits to the Machines' services, and whether it changed the file.
+func (h Host) template(hostDirectoryRoot string) (netip.Addr, bool, error) {
 	file := h.path(Template)
+	changed := false
 	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
 		shipped, err := os.ReadFile(h.path(ShippedTemplate))
 		if err != nil {
-			return netip.Addr{}, err
+			return netip.Addr{}, false, err
 		}
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-			return netip.Addr{}, err
+			return netip.Addr{}, false, err
 		}
 		if err := atomicfile.Write(file, shipped, 0o644); err != nil {
-			return netip.Addr{}, err
+			return netip.Addr{}, false, err
 		}
 		h.logf("wrote %s from %s", Template, ShippedTemplate)
 	} else if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, false, err
 	} else {
 		h.logf("kept %s", Template)
 	}
 	b, err := os.ReadFile(file)
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, false, err
+	}
+	if hostDirectoryRoot != "" {
+		withDir, wrote, err := h.hostDirectory(b, hostDirectoryRoot)
+		if err != nil {
+			return netip.Addr{}, false, err
+		}
+		if wrote {
+			if err := atomicfile.Write(file, withDir, 0o644); err != nil {
+				return netip.Addr{}, false, err
+			}
+			b, changed = withDir, true
+			h.logf("put host_directory.root %s in %s", hostDirectoryRoot, Template)
+		}
 	}
 	m := gatewayField.FindSubmatch(b)
 	if m == nil {
-		return netip.Addr{}, fmt.Errorf("%s names no network.ipv4_gateway, which hostd admits to the Machines' services (ADR 0082)", Template)
+		return netip.Addr{}, false, fmt.Errorf("%s names no network.ipv4_gateway, which hostd admits to the Machines' services (ADR 0082)", Template)
 	}
 	gw, err := netip.ParseAddr(string(m[1]))
 	if err != nil || !gw.Is4() {
-		return netip.Addr{}, fmt.Errorf("%s: network.ipv4_gateway %q is not an IPv4 address", Template, m[1])
+		return netip.Addr{}, false, fmt.Errorf("%s: network.ipv4_gateway %q is not an IPv4 address", Template, m[1])
 	}
-	return gw, nil
+	return gw, changed, nil
+}
+
+// virtiofsdPaths are where a distribution puts virtiofsd, tried in order.
+var virtiofsdPaths = []string{"/usr/libexec/virtiofsd", "/usr/lib/virtiofsd", "/usr/lib/qemu/virtiofsd"}
+
+var (
+	driverField        = regexp.MustCompile(`"driver"\s*:\s*"([^"]*)"`)
+	hostDirectoryField = regexp.MustCompile(`"host_directory"\s*:\s*\{[^}]*"root"\s*:\s*("(?:[^"\\]|\\.)*")`)
+)
+
+// hostDirectory returns the template with host_directory.root set to root, and whether that changed
+// it. It refuses a root that is not an absolute clean path other than /, a template whose driver is
+// not cloud-hypervisor, the only one whose VMM has virtio-fs, a host without virtiofsd, and a
+// template that names another root: the operator's own is not setup's to replace.
+func (h Host) hostDirectory(tmpl []byte, root string) ([]byte, bool, error) {
+	if !path.IsAbs(root) || path.Clean(root) != root || root == "/" {
+		return nil, false, fmt.Errorf("--host-directory-root %q is not an absolute, clean path other than /", root)
+	}
+	if st, err := os.Stat(h.path(root)); err != nil || !st.IsDir() {
+		return nil, false, fmt.Errorf("--host-directory-root %s is not a directory of this host", root)
+	}
+	if m := driverField.FindSubmatch(tmpl); m == nil || string(m[1]) != "cloud-hypervisor" {
+		return nil, false, fmt.Errorf("%s does not run the cloud-hypervisor driver, the only one whose VMM shares a directory: set it as install.md says, then run this again", Template)
+	}
+	if m := hostDirectoryField.FindSubmatch(tmpl); m != nil {
+		var have string
+		if err := json.Unmarshal(m[1], &have); err != nil || have != root {
+			return nil, false, fmt.Errorf("%s already names host_directory.root %s: change it there if it is to be %s", Template, m[1], root)
+		}
+		return tmpl, false, nil
+	}
+	if bytes.Contains(tmpl, []byte(`"host_directory"`)) {
+		return nil, false, fmt.Errorf("%s has a host_directory setup cannot read: set its root to %s there", Template, root)
+	}
+	var daemon string
+	for _, p := range virtiofsdPaths {
+		if _, err := os.Stat(h.path(p)); err == nil {
+			daemon = p
+			break
+		}
+	}
+	if daemon == "" {
+		return nil, false, fmt.Errorf("virtiofsd is missing, at none of %s: install it (the virtiofsd or qemu package of the distribution)", strings.Join(virtiofsdPaths, ", "))
+	}
+	i := bytes.IndexByte(tmpl, '{')
+	if i < 0 {
+		return nil, false, fmt.Errorf("%s holds no object to put host_directory in", Template)
+	}
+	r, _ := json.Marshal(root)
+	d, _ := json.Marshal(daemon)
+	block := fmt.Sprintf("\n  \"host_directory\": {\"root\": %s, \"virtiofsd\": %s},", r, d)
+	return append(append(append([]byte{}, tmpl[:i+1]...), block...), tmpl[i+1:]...), true, nil
 }
 
 // root makes the signer's authorities and root's person file, unless root's person file is there.
@@ -476,7 +553,7 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		"--cert=" + SignerNodeDir + "/tls.crt", "--key=" + SignerNodeDir + "/tls.key", "--client-ca=" + SignerNodeDir + "/client-ca.crt", "--signer-pair",
 		"--revocation-public-key=" + Dir + "/revocation.pub", "--revocation-signer-socket=" + SignerSocket,
 		"--machine-zone=" + Zone, "--machine-api-addr=127.0.0.1:" + wire.MachineAPIPort,
-		"--machine-gateway=" + gateway.String(),
+		"--machine-gateway=" + gateway.String(), "--host-file=" + HostFile,
 	}
 	files := []struct{ path, content, unit string }{
 		{SignerEnv, "MVM_SIGNER_ARGS=--node-id=" + nodeID + " --node-name=127.0.0.1 --node-dir=" + SignerNodeDir + "\n", "mvm-signer.service"},
@@ -484,6 +561,11 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		{HostdDropIn, "[Unit]\nWants=mvm-signer.service\nAfter=mvm-signer.service\n", "mvm-hostd.service"},
 	}
 	changed := map[string]bool{}
+	if wrote, err := h.create(HostFile, "{\"labels\":{}}\n"); err != nil {
+		return nil, err
+	} else if wrote {
+		h.logf("wrote %s", HostFile)
+	}
 	for _, f := range files {
 		wrote, err := h.replace(f.path, marker+f.content)
 		if err != nil {
@@ -495,6 +577,21 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+// create writes content to file unless file exists, whatever it holds.
+func (h Host) create(file, content string) (bool, error) {
+	p := h.path(file)
+	switch _, err := os.Lstat(p); {
+	case err == nil:
+		return false, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return false, err
+	}
+	return true, atomicfile.Write(p, []byte(content), 0o644)
 }
 
 // replace writes content to file unless file holds it already, and refuses a file that is not

@@ -365,3 +365,50 @@ func TestGuestAPI_AnInvalidMessageIsRefused(t *testing.T) {
 	_, err = ok.Recv()
 	requireKind(t, err, notFound)
 }
+
+// Write exec input through the wired graph: the bytes reach the command once,
+// whatever the number of times the call is repeated, and the command's record
+// carries the time limit's kill.
+func TestGuestAPI_WriteExecInput(t *testing.T) {
+	ctx := context.Background()
+	n := running(t)
+	g := n.app.Substitutes.Guest
+	c := n.client
+	req := execRequest()
+	req.Stdin, req.TimeoutSeconds = true, 60
+	_, err := c.Exec(ctx, req)
+	require.NoError(t, err)
+
+	got, err := c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: "m", ExecId: "x", Data: []byte("code")})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(4), got.GetAcceptedOffset())
+	got, err = c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: "m", ExecId: "x", Data: []byte("code"), Close: true})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(4), got.GetAcceptedOffset(), "the repeat wrote nothing")
+	assert.True(t, got.GetClosed())
+	data, closed := g.Input("x")
+	assert.Equal(t, "code", string(data))
+	assert.True(t, closed)
+
+	_, err = c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: "m", ExecId: "other"})
+	requireKind(t, err, notFound)
+	_, err = c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: "m", ExecId: "x", Offset: 9, Data: []byte("z")})
+	requireKind(t, err, rejected)
+
+	g.FinishTimedOut("x")
+	out, err := c.ReadExecOutput(ctx, &v1alpha2.ReadExecOutputRequest{MachineId: "m", ExecId: "x"})
+	require.NoError(t, err)
+	var last *v1alpha2.ExecRecord
+	for {
+		msg, err := out.Recv()
+		if err != nil {
+			break
+		}
+		if r := msg.GetRecord(); r != nil {
+			last = r
+		}
+	}
+	require.NotNil(t, last)
+	assert.True(t, last.GetTimedOut())
+	assert.Equal(t, int32(9), last.GetTermSignal())
+}

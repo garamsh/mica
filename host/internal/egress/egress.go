@@ -34,6 +34,7 @@ type Control interface {
 	SetTable(ctx context.Context, t egressapi.Table) error
 	Health(ctx context.Context) (egressapi.Health, error)
 	Authority(ctx context.Context, id string) (string, error)
+	Keys(ctx context.Context) ([]egressapi.Key, error)
 }
 
 // Workspace is one Machine as the gateway knows it: the id it records the Machine's requests under,
@@ -285,6 +286,14 @@ func (g *Gateway) SetSecrets(ctx context.Context, secrets []egressapi.Secret) er
 		return err
 	}
 	return nil
+}
+
+// Keys returns the public keys of the private keys the gateway holds, which a secret's value is
+// sealed to in single-host mode (naru ADR 0104 item 2).
+func (g *Gateway) Keys(ctx context.Context) ([]egressapi.Key, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return g.c.Control.Keys(ctx)
 }
 
 // Authority returns the certificate of the CA the gateway made for the workspace id, in PEM, and

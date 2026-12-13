@@ -12,10 +12,26 @@ Every behaviour below is `mvmctl/internal/singlehost`'s, and its tests run it ov
 ## Run it
 
 ```
-mvmctl setup single-host --user <login> [--caller garam] [--image-cache-gib 64]
+mvmctl setup single-host --user <login> [--caller garam] [--image-cache-gib 64] [--host-directory-root <dir>]
 ```
 
-`--user` is the login the caller's files are given to, the user garam runs as. `--caller` is the caller's name, `garam` unless given. `--image-cache-gib` is the size of the image cache's file system where setup makes one.
+`--user` is the login the caller's files are given to, the user garam runs as. `--caller` is the caller's name, `garam` unless given. `--image-cache-gib` is the size of the image cache's file system where setup makes one. `--host-directory-root` is below.
+
+## Give a Machine a directory of the host
+
+A personal bot's workspace is a directory of the PC that the owner opens in an editor. Run setup once with `--host-directory-root <dir>`, the directory below which a Machine may be given one directory of the host:
+
+```
+mvmctl setup single-host --user <login> --host-directory-root /home/<login>/workspaces
+```
+
+It needs the `cloud-hypervisor` driver in `/etc/mvmd/mvmd.json.tmpl` (Firecracker has no virtio-fs; see [install.md](../install.md) for the change from the example template), the `virtiofsd` package, and an existing root that is not `/`. Setup puts `host_directory` in the template, restarts `mvmd` where that changed it, and refuses, changing nothing, a template of another driver or another root. Then create the Machine with the spec's `hostDirectory`:
+
+```json
+"hostDirectory": {"path": "/home/<login>/workspaces/bot", "mountPath": "/workspace"}
+```
+
+`path` must resolve, links followed, to a directory strictly below the root, no directory from the root down to its parent may be writable by a group or by others, and one Machine holds a directory at a time; a link put in the path after the Machine was created makes its start fail, and a file system mounted below the directory is not shared; the guest sees that directory and nothing else of the host, and what it writes there is yours on the host, whatever user it runs as. A Machine with a host directory has no snapshot. A host that is not a single host answers 422 on `spec.hostDirectory` ([mvmd ADR 0110](../../architecture/adr/0110-a-machine-on-a-single-host-has-one-host-directory-attached-through-a-virtiofsd-of-its-own-that-sees-only-that-directory.md)).
 
 garam runs it as `pkexec /usr/bin/mvmctl setup single-host --user "$USER"`, reads the one line of JSON on standard output, and decides by the exit code:
 
@@ -56,7 +72,7 @@ In this order, each step kept where it is done:
 1. Checks the files of the packages above, naming a missing package.
 2. Checks the conditions `mvmctl host check` reads. Without `/dev/kvm` it ends `no-kvm`; with another unmet, `host-unfit`. Where the image cache's is the one unmet, it puts the cache on fs-verity as `mvmctl host image-cache` does ([install.md](../install.md), step 6) and checks again.
 3. Writes `/etc/mvmd/mvmd.json.tmpl` from `/usr/share/mvmd/mvmd.json.tmpl` where there is none, and keeps one that is there.
-4. Writes `/etc/mvmd/mvm-signer.env`, `/etc/mvmd/mvm-hostd.env` and `/etc/systemd/system/mvm-hostd.service.d/single-host.conf`. Each opens with the line `# Written by mvmctl setup single-host (ADR 0089), which replaces this file each time it runs.`; a file of these names without it ends the run before anything is made: move it away to have setup write it.
+4. Writes `/etc/mvmd/mvm-signer.env`, `/etc/mvmd/mvm-hostd.env` and `/etc/systemd/system/mvm-hostd.service.d/single-host.conf`. Each opens with the line `# Written by mvmctl setup single-host (ADR 0089), which replaces this file each time it runs.`; a file of these names without it ends the run before anything is made: move it away to have setup write it. Writes `/etc/mvmd/hostd/host.json`, the host's region and labels hostd places each Machine by, with none, `{"labels":{}}`, where there is none, and keeps one that is there, so a region or a label the operator writes in it stays.
 5. Makes the signer's authorities and root's person file in `/var/lib/mvmctl/single-host`: the passphrase, the recovery key encrypted under it and its public half, root's person file and the signer's revocation key, all root's, the directory 0700.
 6. Reloads systemd, enables and starts `mvm-signer.service`, waits for the signer, then enables and starts `mvmd.service`, `mvm-egress.service` and `mvm-hostd.service`, restarting a unit whose file it wrote. hostd serves the Machine API on `127.0.0.1:7600` and the host API on `127.0.0.1:7443`.
 7. Issues the caller's certificate where needed, and waits up to two minutes for the Machine API to list the caller's Machines with it. Where it does not, the run fails and `journalctl -u mvmd -u mvm-hostd` says why.
@@ -66,4 +82,5 @@ A host whose signer has authorities that setup did not make, with nothing in `/v
 ## What it does not do
 
 - It installs and starts no `mvm-proxy`, so a Machine's services are not reached from outside the host.
+- It places no gateway key, so the host takes no secret until the operator places one in `/var/lib/mvm-egress/keys` ([egress-gateway.md](../egress-gateway.md) §The gateway key).
 - `/var/lib/mvmctl/single-host` holds root of the host's signer, with the passphrase beside it: keep it out of backups that others can read.
