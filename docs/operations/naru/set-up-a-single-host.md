@@ -2,7 +2,7 @@
 
 One command sets the host it runs on up as a single host: mvmd, the signer, the egress gateway, `mvm-proxy` on the host's loopback and `mvm-hostd` serving the Machine API itself ([naru ADR 0146](../../architecture/naru/adr/0146-naru-hostd-serves-the-machine-api-itself-in-single-host-mode-with-its-records-in-a-file-and-its-callers-certificates-from-the-hosts-signer.md)), and a certificate for one caller of the Machine API. garam runs it once, as root, the first time it starts on a desktop. Why it does each step is [ADR 0089](../../architecture/adr/0089-mvmctl-setup-single-host-sets-a-host-up-as-a-single-host-in-one-run-that-is-safe-to-repeat-keeps-roots-person-file-on-the-host-and-tells-no-kvm-and-another-unmet-condition-apart.md), and for the proxy [ADR 0108](../../architecture/adr/0108-mvmctl-setup-single-host-also-runs-mvm-proxy-on-the-hosts-loopback-with-a-zone-certificate-from-an-authority-of-its-own-and-hostd-makes-every-service-its-callers-alone-amending-adr-0089-items-2-to-7.md).
 
-Every behaviour below is `mvmctl/internal/singlehost`'s, and its tests run it over a file tree of their own with stand-ins for `install`, `runuser`, `mvm-signer init`, `systemctl`, `chown`, the signer, the Machine API and the proxy's health. No run on a real host is recorded yet: PR #975 lists that run for a clean Debian or Ubuntu host, and the PR of #1040 the proxy's.
+Every behaviour below is `mvmctl/internal/singlehost`'s, and its tests run it over a file tree of their own with stand-ins for `install`, `runuser`, `mvm-signer init`, `systemctl`, `chown`, the signer, the Machine API and the proxy's health. No run on a real host is recorded yet: PR #975 lists that run for a clean Debian or Ubuntu host, and PR #1042 the proxy's.
 
 ## What it needs
 
