@@ -1,8 +1,9 @@
 // Package singlehost turns a host with the packages installed into a single host of naru in one
 // run that is safe to repeat (ADR 0089): it checks the conditions naru runs under, puts mvmd's
 // image cache on fs-verity where it needs to, makes the signer's root and starts the signer, mvmd,
-// the egress gateway, hostd in single-host mode and mvm-proxy on the loopback, and issues a caller
-// of the Machine API its certificate (ADR 0108).
+// the egress gateway with a gateway key of its own, hostd in single-host mode and mvm-proxy on the
+// loopback, and issues a caller of the Machine API its certificate (ADR 0108) and the gateway
+// key's public half (ADR 0113).
 package singlehost
 
 import (
@@ -80,6 +81,13 @@ const (
 	// ZoneAuthority is the authority the zone's certificate chains to, which the caller is given;
 	// its key is beside it, root's alone.
 	ZoneAuthority = Dir + "/zone-ca.crt"
+	// EgressEnv is mvm-egress's flags, which setup writes.
+	EgressEnv = "/etc/mvmd/mvm-egress.env"
+	// GatewayKeysDir is the directory of the private keys mvm-egress opens sealed secrets with, which
+	// setup gives mvm-egress as its -keys: root's, in mvm-egress's group (ADR 0113).
+	GatewayKeysDir = "/etc/mvmd/egress-keys"
+	// GatewayKey is setup's gateway key in GatewayKeysDir, whose public half the caller seals to.
+	GatewayKey = GatewayKeysDir + "/single-host.pem"
 )
 
 const (
@@ -135,13 +143,15 @@ type Outcome struct {
 	Caller  Caller
 }
 
-// Caller is a caller's credential for the Machine API, its paths on the host, and where it dials
-// its Machines' services: Proxy, whose certificate chains to ProxyCA, takes the same certificate
-// and key.
+// Caller is a caller's credential for the Machine API, its paths on the host, where it dials its
+// Machines' services, and the gateway key it seals secrets to: Proxy, whose certificate chains to
+// ProxyCA, takes the same certificate and key, and GatewayKey is the public half of setup's
+// gateway key in PEM.
 type Caller struct {
 	Name, MachineAPI, Certificate, Key, CA string
 	NotAfter                               time.Time
 	Proxy, ProxyCA                         string
+	GatewayKey                             string
 }
 
 // Options are what the operator chooses.
@@ -211,6 +221,9 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 	if err := h.zoneIsSetups(); err != nil {
 		return Outcome{}, err
 	}
+	if _, err := h.readGatewayKey(); err != nil {
+		return Outcome{}, err
+	}
 	gateway, templateChanged, err := h.template(o.HostDirectoryRoot)
 	if err != nil {
 		return Outcome{}, err
@@ -229,6 +242,10 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	gatewayKey, err := h.gatewayKey(ctx, changed)
+	if err != nil {
+		return Outcome{}, err
+	}
 	if _, err := h.Commands.Run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return Outcome{}, err
 	}
@@ -242,7 +259,7 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 	if err := h.start(ctx, changed, "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"); err != nil {
 		return Outcome{}, err
 	}
-	caller, err := h.caller(ctx, o, auth, zoneCA)
+	caller, err := h.caller(ctx, o, auth, zoneCA, gatewayKey)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -603,6 +620,7 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		{HostdEnv, "MVM_HOSTD_ARGS=" + strings.Join(hostd, " ") + "\n", "mvm-hostd.service"},
 		{HostdDropIn, "[Unit]\nWants=mvm-signer.service\nAfter=mvm-signer.service\n", "mvm-hostd.service"},
 		{ProxyEnv, "MVM_PROXY_ARGS=" + strings.Join(proxy, " ") + "\n", "mvm-proxy.service"},
+		{EgressEnv, "MVM_EGRESS_ARGS=--keys=" + GatewayKeysDir + "\n", "mvm-egress.service"},
 	}
 	changed := map[string]bool{}
 	if wrote, err := h.create(HostFile, "{\"labels\":{}}\n"); err != nil {
@@ -697,12 +715,14 @@ func (h Host) signerReady(ctx context.Context) (identity.Authorities, error) {
 	return auth, nil
 }
 
-// caller leaves the caller's certificate, key, the host authority and the zone authority in the
-// caller's directory, issuing a certificate where there is none the signer's operator authority
-// issued for the name that is valid beyond renewWithin, and gives the directory to the caller's user.
-func (h Host) caller(ctx context.Context, o Options, auth identity.Authorities, zoneCA *x509.Certificate) (Caller, error) {
+// caller leaves the caller's certificate, key, the host authority, the zone authority and the
+// gateway key's public half gatewayKey in the caller's directory, issuing a certificate where there
+// is none the signer's operator authority issued for the name that is valid beyond renewWithin, and
+// gives the directory to the caller's user.
+func (h Host) caller(ctx context.Context, o Options, auth identity.Authorities, zoneCA *x509.Certificate, gatewayKey []byte) (Caller, error) {
 	dir := path.Join(CallersDir, o.Caller)
-	c := Caller{Name: o.Caller, MachineAPI: MachineAPI, Certificate: dir + "/tls.crt", Key: dir + "/tls.key", CA: dir + "/ca.crt", Proxy: ProxyAddr, ProxyCA: dir + "/proxy-ca.crt"}
+	c := Caller{Name: o.Caller, MachineAPI: MachineAPI, Certificate: dir + "/tls.crt", Key: dir + "/tls.key", CA: dir + "/ca.crt", Proxy: ProxyAddr, ProxyCA: dir + "/proxy-ca.crt",
+		GatewayKey: dir + "/gateway-key.pem"}
 	if err := os.MkdirAll(h.path(CallersDir), 0o755); err != nil {
 		return Caller{}, err
 	}
@@ -722,10 +742,18 @@ func (h Host) caller(ctx context.Context, o Options, auth identity.Authorities, 
 	} else if c.NotAfter, err = h.issueCaller(ctx, c); err != nil {
 		return Caller{}, err
 	}
-	for file, der := range map[string][]byte{c.CA: auth.Host, c.ProxyCA: zoneCA.Raw} {
-		ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-		if old, err := os.ReadFile(h.path(file)); err != nil || !bytes.Equal(old, ca) {
-			if err := atomicfile.Write(h.path(file), ca, 0o644); err != nil {
+	pub, err := gatewayKeyPEM(gatewayKey)
+	if err != nil {
+		return Caller{}, fmt.Errorf("the gateway key's public half: %w", err)
+	}
+	files := map[string][]byte{
+		c.CA:         pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: auth.Host}),
+		c.ProxyCA:    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: zoneCA.Raw}),
+		c.GatewayKey: pub,
+	}
+	for file, b := range files {
+		if old, err := os.ReadFile(h.path(file)); err != nil || !bytes.Equal(old, b) {
+			if err := atomicfile.Write(h.path(file), b, 0o644); err != nil {
 				return Caller{}, err
 			}
 		}
@@ -874,6 +902,7 @@ type report struct {
 	NotAfter    string    `json:"notAfter,omitempty"`
 	Proxy       string    `json:"proxy,omitempty"`
 	ProxyCA     string    `json:"proxyCa,omitempty"`
+	GatewayKey  string    `json:"gatewayKey,omitempty"`
 }
 
 type missing struct {
@@ -891,7 +920,7 @@ func Report(w io.Writer, out Outcome, err error) int {
 	case out.State == Ready:
 		c := out.Caller
 		r = report{State: string(Ready), MachineAPI: c.MachineAPI, Zone: Zone, Caller: c.Name, Certificate: c.Certificate, Key: c.Key, CA: c.CA,
-			NotAfter: c.NotAfter.UTC().Format(time.RFC3339), Proxy: c.Proxy, ProxyCA: c.ProxyCA}
+			NotAfter: c.NotAfter.UTC().Format(time.RFC3339), Proxy: c.Proxy, ProxyCA: c.ProxyCA, GatewayKey: c.GatewayKey}
 	case out.State == NoKVM:
 		code = ExitNoKVM
 	default:

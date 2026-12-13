@@ -291,7 +291,7 @@ func TestSetup_SetsAFreshHostUpAndIssuesTheCallerACertificate(t *testing.T) {
 	assert.Equal(t, singlehost.Caller{
 		Name: "garam", MachineAPI: "https://127.0.0.1:7600", Certificate: "/var/lib/mvmctl/callers/garam/tls.crt",
 		Key: "/var/lib/mvmctl/callers/garam/tls.key", CA: "/var/lib/mvmctl/callers/garam/ca.crt", NotAfter: out.Caller.NotAfter,
-		Proxy: "127.0.0.1:7643", ProxyCA: "/var/lib/mvmctl/callers/garam/proxy-ca.crt",
+		Proxy: "127.0.0.1:7643", ProxyCA: "/var/lib/mvmctl/callers/garam/proxy-ca.crt", GatewayKey: "/var/lib/mvmctl/callers/garam/gateway-key.pem",
 	}, out.Caller)
 	cert := h.callerCert()
 	assert.Equal(t, "garam", cert.Subject.CommonName)
@@ -340,7 +340,7 @@ func TestSetup_SetsAFreshHostUpAndIssuesTheCallerACertificate(t *testing.T) {
 	assert.Equal(t, [][]string{
 		{"daemon-reload"},
 		{"enable", "--now", "mvm-signer.service"}, {"restart", "mvm-signer.service"},
-		{"enable", "--now", "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"}, {"restart", "mvm-hostd.service", "mvm-proxy.service"},
+		{"enable", "--now", "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"}, {"restart", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"},
 	}, h.ran("systemctl"), "the signer runs before hostd, which reads it at its start")
 	assert.Equal(t, []singlehost.Caller{out.Caller}, h.probed, "setup ends once the Machine API answers the caller")
 	assert.Equal(t, 1, h.proxyProbed, "and mvm-proxy forwards on hostd's routes")
@@ -440,7 +440,7 @@ func TestSetup_MakesTheZoneAuthorityAgainWithinItsLastThirtyDays(t *testing.T) {
 	roots.AddCert(ca)
 	_, err = cert.Verify(x509.VerifyOptions{Roots: roots, DNSName: "m-a1b2c3.garam.run", KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 	require.NoError(t, err, "the zone's certificate is the new authority's")
-	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-hostd.service", "mvm-proxy.service"})
+	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"})
 
 	// Control: 31 days before its end the authority and its certificate are kept.
 	h2 := newHost(t)
@@ -538,7 +538,8 @@ func TestSetup_RunAgainKeepsWhatIsThereAndRestartsNothing(t *testing.T) {
 	require.NoError(t, err)
 	files := map[string]string{}
 	for _, f := range []string{singlehost.Dir + "/root.person", singlehost.Dir + "/passphrase", singlehost.Dir + "/recovery.key", singlehost.SignerEnv, singlehost.HostdEnv, singlehost.HostdDropIn, singlehost.HostFile, first.Caller.Certificate, first.Caller.Key,
-		singlehost.ProxyEnv, singlehost.ZoneCert, singlehost.ZoneKey, singlehost.ZoneAuthority, first.Caller.ProxyCA} {
+		singlehost.ProxyEnv, singlehost.ZoneCert, singlehost.ZoneKey, singlehost.ZoneAuthority, first.Caller.ProxyCA,
+		singlehost.EgressEnv, singlehost.GatewayKey, first.Caller.GatewayKey} {
 		files[f] = h.read(f)
 	}
 	h.calls = nil
@@ -555,6 +556,7 @@ func TestSetup_RunAgainKeepsWhatIsThereAndRestartsNothing(t *testing.T) {
 	assert.Contains(t, log, "kept root's person file")
 	assert.Contains(t, log, "kept the zone's certificate")
 	assert.Contains(t, log, "kept garam's certificate")
+	assert.Contains(t, log, "kept the gateway key")
 }
 
 func TestSetup_IssuesTheCallerAgainWithinItsLastThirtyDays(t *testing.T) {
@@ -664,7 +666,8 @@ func TestSetup_RefusesAUnitsFileItDidNotWrite(t *testing.T) {
 	_, _, err = h.setup()
 	require.NoError(t, err)
 	assert.Contains(t, h.read(singlehost.HostdEnv), "--machine-zone=garam.run")
-	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-hostd.service", "mvm-proxy.service"}, "hostd, and the proxy the refused run never configured")
+	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"},
+		"hostd, and the proxy and the gateway the refused run never configured")
 }
 
 func TestSetup_KeepsAHostFileThatIsThere(t *testing.T) {
@@ -763,8 +766,8 @@ func TestReport_WritesOneLineOfJSONAndTheExitCodeOfEachEnd(t *testing.T) {
 		code int
 		want string
 	}{
-		{"ready", singlehost.Outcome{State: singlehost.Ready, Caller: singlehost.Caller{Name: "garam", MachineAPI: singlehost.MachineAPI, Certificate: "/c", Key: "/k", CA: "/a", NotAfter: notAfter, Proxy: singlehost.ProxyAddr, ProxyCA: "/p"}}, nil, 0,
-			`{"state":"ready","machineApi":"https://127.0.0.1:7600","zone":"garam.run","caller":"garam","certificate":"/c","key":"/k","ca":"/a","notAfter":"2027-03-11T07:00:00Z","proxy":"127.0.0.1:7643","proxyCa":"/p"}`},
+		{"ready", singlehost.Outcome{State: singlehost.Ready, Caller: singlehost.Caller{Name: "garam", MachineAPI: singlehost.MachineAPI, Certificate: "/c", Key: "/k", CA: "/a", NotAfter: notAfter, Proxy: singlehost.ProxyAddr, ProxyCA: "/p", GatewayKey: "/g"}}, nil, 0,
+			`{"state":"ready","machineApi":"https://127.0.0.1:7600","zone":"garam.run","caller":"garam","certificate":"/c","key":"/k","ca":"/a","notAfter":"2027-03-11T07:00:00Z","proxy":"127.0.0.1:7643","proxyCa":"/p","gatewayKey":"/g"}`},
 		{"no-kvm", singlehost.Outcome{State: singlehost.NoKVM, Missing: missing}, nil, 3,
 			`{"state":"no-kvm","missing":[{"condition":"/dev/kvm (KVM with VT-x or AMD-V)","missing":"there is no /dev/kvm"}]}`},
 		{"host-unfit", singlehost.Outcome{State: singlehost.HostUnfit, Missing: []hostcheck.Result{{Condition: "WireGuard", Missing: "load wireguard"}}}, nil, 4,

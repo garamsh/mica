@@ -111,24 +111,7 @@ func (r *Routes) writeRevision() error {
 // Watch loads the routes file every interval until ctx ends, and logs each failure once per
 // version of the file.
 func (r *Routes) Watch(ctx context.Context, every time.Duration) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	var last string
-	for {
-		if err := r.Load(); err != nil {
-			if msg := err.Error(); msg != last {
-				r.log.Warn("kept the routes it had", "err", err)
-				last = msg
-			}
-		} else {
-			last = ""
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+	watch(ctx, every, r.Load, func(err error) { r.log.Warn("kept the routes it had", "err", err) })
 }
 
 func (r *Routes) table() *table { return r.current.Load() }
