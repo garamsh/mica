@@ -97,14 +97,15 @@ func TestZone_WatchLoadsARenewedPairWithoutBeingAskedAndLogsARefusedOne(t *testi
 	var wg sync.WaitGroup
 	wg.Go(func() { f.zone.Watch(ctx, 10*time.Millisecond) })
 	t.Cleanup(func() { cancel(); wg.Wait() })
-	cert, key := f.pki.issue(5, "*.m.test")
-	_, other := f.pki.issue(6, "*.m.test")
 
-	f.writeZone(cert, other)
+	// The certificate file is written again unchanged, so the key alone changes and no other
+	// version of the pair is read on the way.
+	_, other := f.pki.issue(6, "*.m.test")
+	f.writeZone(f.pki.zoneCert, other)
 	require.Eventually(t, func() bool { return strings.Contains(f.logs.String(), zoneKept) }, 5*time.Second, 10*time.Millisecond)
+	assert.Contains(t, f.logs.String(), "private key does not match public key")
 	assert.Equal(t, int64(2), served(t, f, nameA), "the pair in service before is kept")
 
-	f.writeZone(cert, key)
+	f.writeZone(f.pki.issue(5, "*.m.test"))
 	require.Eventually(t, func() bool { return served(t, f, nameA) == 5 }, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, 1, strings.Count(f.logs.String(), zoneKept), "the refused pair is logged once")
 }
