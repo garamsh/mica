@@ -18,6 +18,7 @@ import (
 
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/machineapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 // callTimeout bounds one call to the signer or the Machine API.
@@ -78,7 +79,9 @@ func (s SocketSigner) call(ctx context.Context, method, path string, body []byte
 }
 
 // MachineAPIAnswers returns a Probe that lists the caller's Machines with its credential, whose
-// files are under root, and trusts only the authority in its CA file.
+// files are under root, and trusts only the authority in its CA file. Where the caller has a
+// gateway key, it also fails until GET .../gateway-keys lists that key, which the host's
+// mvm-egress holds once it has read its key directory.
 func MachineAPIAnswers(root string) func(ctx context.Context, c Caller) error {
 	return func(ctx context.Context, c Caller) error {
 		pair, err := tls.LoadX509KeyPair(filepath.Join(root, c.Certificate), filepath.Join(root, c.Key))
@@ -100,9 +103,35 @@ func MachineAPIAnswers(root string) func(ctx context.Context, c Caller) error {
 		if err != nil {
 			return err
 		}
-		_, err = api.Machines(ctx)
+		if _, err := api.Machines(ctx); err != nil || c.GatewayKey == "" {
+			return err
+		}
+		return listsGatewayKey(ctx, api, filepath.Join(root, c.GatewayKey))
+	}
+}
+
+// listsGatewayKey fails unless the Machine API api lists the gateway key whose public half is in
+// file.
+func listsGatewayKey(ctx context.Context, api *machineapi.Client, file string) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
 		return err
 	}
+	pub, err := sealed.ParsePublicKey(b)
+	if err != nil {
+		return fmt.Errorf("%s %w", file, err)
+	}
+	keys, err := api.GatewayKeys(ctx)
+	if err != nil {
+		return err
+	}
+	id := sealed.KeyID(pub)
+	for _, k := range keys {
+		if k.ID == id && bytes.Equal(k.PublicKey, pub) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the Machine API does not list the gateway key %s yet", id)
 }
 
 // proxyHealth is the part of mvm-proxy's GET /healthz that tells a proxy forwarding on a table
