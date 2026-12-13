@@ -177,6 +177,8 @@ func (r *Reconciler) converge(ctx context.Context, e *Entry, vm hostapi.MicroVM)
 		}
 		// A grace stored before the Machine API bounded it is the most a host's stop takes.
 		vm, err = r.cfg.Hosts.Stop(ctx, b.Host, name, min(e.StopGraceSeconds, hostapi.MaxGraceSeconds))
+	case e.Spec.State != machineapi.StateStopped && !running && restart && vm.HostStop != nil:
+		return r.hostStopped(ctx, e, vm)
 	case e.Spec.State != machineapi.StateStopped && !running:
 		now := r.cfg.Clock.Now()
 		if restart && now.Sub(e.Restarted) < RestartEvery {
@@ -212,12 +214,35 @@ func (r *Reconciler) converge(ctx context.Context, e *Entry, vm hostapi.MicroVM)
 	}
 	address := privateAddress(vm)
 	return r.set(ctx, e, func(rec *Record) {
-		rec.Status.Phase, rec.Status.Reason, rec.OperatorReason = phase, "", ""
+		// A Machine its host stopped keeps saying why until its caller starts it.
+		if phase != machineapi.PhaseStopped || rec.Status.StopReason == "" {
+			rec.Status.Reason, rec.OperatorReason = "", ""
+		}
+		rec.Status.Phase = phase
 		rec.Status.ObservedGeneration = rec.Status.Generation
 		if address.IsValid() {
 			rec.PrivateAddress = address
 		}
 	})
+}
+
+// hostStopped records the stop the host made of the Machine on its own, which ran under this generation
+// (ADR 0107): its desired state becomes stopped, in a generation already observed, so it is not started
+// again until its caller starts it; its status says why, and the fleet's log has the stop.
+func (r *Reconciler) hostStopped(ctx context.Context, e *Entry, vm hostapi.MicroVM) error {
+	b := *e.Binding
+	reason := "the host stopped the Machine: " + vm.HostStop.Detail
+	if err := r.set(ctx, e, func(rec *Record) {
+		rec.Spec.State = machineapi.StateStopped
+		rec.Status.Generation++
+		rec.Status.ObservedGeneration = rec.Status.Generation
+		rec.Status.Phase, rec.Status.Reason, rec.OperatorReason = stopped(vm), reason, reason
+		rec.Status.StopReason = vm.HostStop.Reason
+	}); err != nil {
+		return err
+	}
+	r.fleet(ctx, EventStopped, e.Record, map[string]string{"host": b.Host, "microvm": b.MicroVM(e.ID), "reason": vm.HostStop.Reason, "detail": vm.HostStop.Detail})
+	return nil
 }
 
 // privateAddress is the first IPv4 address the host reports of the microVM, the one mvmd gave it;
@@ -266,7 +291,7 @@ func (r *Reconciler) request(p *pass, e *Entry) (hostapi.CreateRequest, error) {
 	req := hostapi.CreateRequest{
 		Name: e.Binding.MicroVM(e.ID), Image: s.Image, CPU: s.CPU, Memory: s.MemoryBytes, RootDiskBytes: s.RootDiskBytes,
 		Env: s.Env, Command: s.Command, Args: s.Args, User: s.User, WorkingDir: s.WorkingDir, RestartOnBoot: &restart,
-		Gateway: gateway(e), EgressLimits: egressLimits(s.EgressLimits),
+		Gateway: gateway(e), EgressLimits: egressLimits(s.EgressLimits), Owner: &hostapi.Owner{Caller: e.Caller, Machine: e.Name},
 	}
 	for _, rule := range s.NetworkPolicy.Egress {
 		out := hostapi.Rule{Prefix: rule.Prefix, Protocol: rule.Protocol}

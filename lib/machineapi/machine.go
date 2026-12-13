@@ -214,12 +214,20 @@ type Status struct {
 	Phase Phase `json:"phase"`
 	// Reason says why a pending, failed or unknown Machine is so, naming what of the spec or shape
 	// cannot be met and no figure of the fleet's capacity.
-	Reason             string       `json:"reason,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// StopReason is set while a Machine its host stopped on its own stays stopped: StopEgressLimit is
+	// the only one. Such a Machine's desired state is stopped, and it runs again when its caller starts
+	// it, which clears this. A client reads a value it does not know as a stop of another kind.
+	StopReason         string       `json:"stopReason,omitempty"`
 	Address            Address      `json:"address"`
 	Generation         uint64       `json:"generation"`
 	ObservedGeneration uint64       `json:"observedGeneration"`
 	Capabilities       Capabilities `json:"capabilities"`
 }
+
+// StopEgressLimit is the StopReason of a Machine its host stopped for its egress: more packets to a mail
+// port, or more new connections past its number, in the host's window than the host allows.
+const StopEgressLimit = "egress-limit"
 
 // Address is how the Machine is reached: Name is its stable name, <id>.<zone>, which no move
 // changes. Its other services are <service>--<id>.<zone>.

@@ -1,6 +1,6 @@
 # Machine API Conformance
 
-Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 9, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
+Which `machineapitest` scenario checks each numbered requirement of `machines/v1alpha1`, spec release 11, and what no scenario checks. The requirements are `docs/architecture/naru/machines.md` §The API; a number here is its `[MA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/machineapi/machineapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests.
 
@@ -69,6 +69,7 @@ A scenario is the exported function of that name in `lib/machineapi/machineapite
 | MA-61 | Input is written by offset and a repeat takes nothing twice; an offset past what was taken is 422, a write above 256 KiB is 413, input to an ended command is 409 `exec-ended`; a signal ends the command with 128 plus its number, and one to an ended command is 409 `exec-ended`; a session that was not started is 404 | `ExecSessionStream`, `ExecSessionEnd` | The 1 MiB total, and the bound of the signal's number |
 | MA-62 | A start while 16 commands run is 429 `exec-limit`, with `stdin` or without, and a command that ended frees a place | `ExecSessionLimit` | None found |
 | MA-63 | A spec's `hostDirectory` is checked by the library's rules (an absolute clean `path` other than `/`, a clean absolute `mountPath` that is no volume's), and a server that allows none refuses it, 422 `invalid` naming `spec.hostDirectory`, and makes nothing | `HostDirectory` (each bad form, and a well-formed one, which the two implementations here refuse since neither is set to allow one) | A server set to allow a directory: the suite has no `Config` field for it, so what it keeps, the root, symlinks, one Machine for a directory and the guest's uid are the implementation's to test (`daemon/internal/hostdir`, `daemon/internal/machine`) and need a real host to verify |
+| MA-64 | A Machine its host stopped for its egress has phase `stopped`, `stopReason` `egress-limit` and desired state `stopped`, and a start clears `stopReason` | none: a caller cannot make a host stop a Machine | All of it; orch's `orchtest` and single-host mode's tests check it |
 
 The client's own rules (an unknown phase, capability, field or code) are tested in `lib/machineapi`, not by a scenario, since a scenario drives a server.
 

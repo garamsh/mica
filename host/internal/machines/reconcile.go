@@ -258,6 +258,7 @@ func (s *Server) request(m *machine) (hostapi.CreateRequest, string) {
 		Name: m.microVM(), Image: spec.Image, CPU: spec.CPU, Memory: spec.MemoryBytes, RootDiskBytes: spec.RootDiskBytes,
 		Env: spec.Env, Command: spec.Command, Args: spec.Args, User: spec.User, WorkingDir: spec.WorkingDir, RestartOnBoot: &restart,
 		NoStart: spec.State == machineapi.StateStopped, Gateway: gateway(m), EgressLimits: egressLimits(spec.EgressLimits),
+		Owner: &hostapi.Owner{Caller: m.Caller, Machine: m.Name},
 	}
 	if d := spec.HostDirectory; d != nil {
 		req.HostDirectory = &hostapi.HostDirectory{Path: d.Path, MountPath: d.MountPath}
@@ -321,6 +322,16 @@ func (s *Server) converge(ctx context.Context, m *machine, vm hostapi.MicroVM) e
 			return err
 		}
 		vm, err = s.o.Host.StopMicroVM(ctx, m.microVM(), hostapi.StopRequest{GraceSeconds: min(m.StopGraceSeconds, hostapi.MaxGraceSeconds)})
+	case m.Spec.State != machineapi.StateStopped && !running && vm.HostStop != nil && m.Status.ObservedGeneration == m.Status.Generation:
+		// The host stopped the Machine on its own, which ran under this generation (ADR 0107): its
+		// desired state becomes stopped, in a generation already observed, until its caller starts it.
+		reason := "the host stopped the Machine: " + vm.HostStop.Detail
+		return s.set(m, func(r *machine) {
+			r.Spec.State = machineapi.StateStopped
+			r.Status.Generation++
+			setPhase(phaseOf(vm), reason)(r)
+			r.Status.StopReason = vm.HostStop.Reason
+		})
 	case m.Spec.State != machineapi.StateStopped && !running:
 		if err := s.set(m, setPhase(machineapi.PhaseStarting, "")); err != nil {
 			return err
@@ -335,8 +346,12 @@ func (s *Server) converge(ctx context.Context, m *machine, vm hostapi.MicroVM) e
 		phase = machineapi.PhaseStopped
 	}
 	reason := ""
-	if phase == machineapi.PhaseFailed {
+	switch {
+	case phase == machineapi.PhaseFailed:
 		reason = vm.Failure
+	case phase == machineapi.PhaseStopped && m.Status.StopReason != "":
+		// A Machine its host stopped keeps saying why until its caller starts it.
+		reason = m.Status.Reason
 	}
 	address := privateAddress(vm)
 	return s.set(m, func(r *machine) {

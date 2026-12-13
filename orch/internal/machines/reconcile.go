@@ -47,6 +47,9 @@ const (
 const (
 	// EventRestart is a Machine that stopped on its own started again; each attempt is one.
 	EventRestart = "machine.restart"
+	// EventStopped is a Machine its host stopped on its own, with the host's reason (egress-limit) and
+	// detail (ADR 0107).
+	EventStopped = "machine.stopped"
 	// EventOlderEpoch is the microVM of an older epoch of a live Machine stopped, and left on its
 	// host with its disks for the move that settles it.
 	EventOlderEpoch = "machine.older-epoch"
