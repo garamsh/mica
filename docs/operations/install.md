@@ -59,7 +59,7 @@ Every package of a release depends on the others it needs at that exact version,
    gpg --show-keys --with-fingerprint mvmd.asc
    ```
 
-   `mvmd.asc` is the project's signing key ([ADR 0106](../architecture/adr/0106-every-package-file-of-a-release-is-signed-with-the-projects-openpgp-key-an-rpm-signature-in-each-rpm-a-detached-sig-beside-each-arch-package-and-sha256sums-asc-over-the-rest-amending-adr-0080-items-10-and-11.md)). The fingerprint `gpg` prints must be the one garam.sh publishes for it, character for character; if it is not, stop: nothing in the release can then be trusted, whatever its signatures say. The release store also serves the key at its root as `https://dl.garam.sh/signing-key.asc`; whichever copy is fetched, its fingerprint is what is compared. Then check `SHA256SUMS` with that key, and cosign's signature as Place the files below says:
+   `mvmd.asc` is the project's signing key ([ADR 0106](../architecture/adr/0106-every-package-file-of-a-release-is-signed-with-the-projects-openpgp-key-an-rpm-signature-in-each-rpm-a-detached-sig-beside-each-arch-package-and-sha256sums-asc-over-the-rest-amending-adr-0080-items-10-and-11.md)). The fingerprint `gpg` prints must be the one garam.sh publishes for it, character for character; if it is not, stop: nothing in the release can then be trusted, whatever its signatures say. Then check `SHA256SUMS` with that key, and cosign's signature as Place the files below says:
 
    ```
    gpg --import mvmd.asc
