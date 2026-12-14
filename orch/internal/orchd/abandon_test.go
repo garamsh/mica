@@ -204,8 +204,8 @@ var _ machines.Hosts = abandonedFrom{}
 
 func TestOrch_TheMachinesOfAnAbandonedHostAreLostAndTheirVolumesListed(t *testing.T) {
 	hosts := orchtest.NewFakeMachineHosts(
-		machines.Host{ID: "h-a", Region: "kr-seoul", Capacity: hostapi.Resources{CPU: 64, Memory: 256 << 30, Disk: 4 << 40}},
-		machines.Host{ID: "h-b", Region: "kr-seoul", Capacity: hostapi.Resources{CPU: 64, Memory: 128 << 30, Disk: 4 << 40}},
+		machines.Host{ID: "h-a", Region: "kr-seoul", Gateway: true, Capacity: hostapi.Resources{CPU: 64, Memory: 256 << 30, Disk: 4 << 40}},
+		machines.Host{ID: "h-b", Region: "kr-seoul", Gateway: true, Capacity: hostapi.Resources{CPU: 64, Memory: 128 << 30, Disk: 4 << 40}},
 	)
 	o := startMachineOrchWith(t, orchtest.Options{NewMachineHosts: func(inv inventory.Service) machines.Hosts { return abandonedFrom{hosts, inv} }})
 	ctx := t.Context()

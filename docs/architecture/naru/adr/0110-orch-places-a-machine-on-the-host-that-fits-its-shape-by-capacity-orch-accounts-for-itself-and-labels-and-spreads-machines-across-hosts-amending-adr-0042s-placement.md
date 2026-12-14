@@ -1,6 +1,6 @@
 # ADR 0110: orch places a Machine on the host that fits its shape, by capacity orch accounts for itself and by labels, and spreads Machines across hosts, amending ADR 0042's placement
 
-> Status: accepted
+> Status: accepted; item 4 amended by [mvmd ADR 0112](../../adr/0112-orch-places-a-machine-only-on-a-host-that-runs-an-egress-gateway-and-a-machine-bound-to-a-host-that-lost-its-gateway-waits-amending-naru-adr-0110-item-4.md)
 > Date: 2026-11-24
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

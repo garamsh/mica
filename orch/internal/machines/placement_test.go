@@ -16,10 +16,10 @@ func fits() machineapi.Spec {
 	return machineapi.Spec{CPU: 2, MemoryBytes: 4 * gib, RootDiskBytes: 10 * gib, Volumes: []machineapi.Volume{{Name: "data", SizeBytes: 20 * gib}}}
 }
 
-// roomy is a candidate that answers, in kr-seoul, with the room left given.
+// roomy is a candidate that answers, in kr-seoul, runs an egress gateway, with the room left given.
 func roomy(id string, cpu, memory, disk int64) candidate {
 	return candidate{
-		Host:        Host{ID: id, Region: "kr-seoul", Answering: true, Labels: map[string]string{"mvmd.garam.sh/site": "a"}, Reported: map[string]string{"mvmd.garam.sh/virtualization": "metal"}},
+		Host:        Host{ID: id, Region: "kr-seoul", Answering: true, Gateway: true, Labels: map[string]string{"mvmd.garam.sh/site": "a"}, Reported: map[string]string{"mvmd.garam.sh/virtualization": "metal"}},
 		allocatable: amounts{64, 256 * gib, 4096 * gib},
 		left:        amounts{cpu, memory, disk},
 	}
@@ -59,6 +59,11 @@ func TestPlace_NamesTheFirstConditionNoHostMeets(t *testing.T) {
 	down.Answering = false
 	draining := roomy("h-a", 64, 256*gib, 4096*gib)
 	draining.Draining = true
+	ungated := func(id string) candidate {
+		c := roomy(id, 64, 256*gib, 4096*gib)
+		c.Gateway = false
+		return c
+	}
 	for _, c := range []struct {
 		what           string
 		spec           machineapi.Spec
@@ -68,6 +73,7 @@ func TestPlace_NamesTheFirstConditionNoHostMeets(t *testing.T) {
 		{"no host", fits(), nil, "no host answers", "no host answers"},
 		{"none answers", fits(), []candidate{down}, "no host answers", "no host answers"},
 		{"all draining", fits(), []candidate{draining}, "every host that answers is draining", "every host that answers is draining"},
+		{"no gateway", fits(), []candidate{draining, ungated("h-b"), ungated("h-c")}, "no host runs an egress gateway", "no host runs an egress gateway: none on h-b, h-c"},
 		{"region", elsewhere, []candidate{roomy("h-a", 64, 256*gib, 4096*gib)}, "no host is in the shape's region", "no host is in the shape's region"},
 		{"labels", labelled, []candidate{roomy("h-a", 64, 256*gib, 4096*gib)}, "no host carries the shape's labels", "no host carries the shape's labels"},
 		{"gpu", gpu, []candidate{roomy("h-a", 64, 256*gib, 4096*gib)}, "no host has the shape's GPUs", "no host has the shape's GPUs"},

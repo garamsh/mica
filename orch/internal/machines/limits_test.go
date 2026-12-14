@@ -11,7 +11,7 @@ import (
 )
 
 func TestLimits_TheCreateCarriesTheSpecsEgressLimitsToTheHost(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	s := spec()
 	s.EgressLimits = &machineapi.EgressLimits{BandwidthMbps: 5, Connections: 64}
 	r.create("limited", s)
@@ -29,7 +29,7 @@ func TestLimits_TheCreateCarriesTheSpecsEgressLimitsToTheHost(t *testing.T) {
 }
 
 func TestHostDirectory_AClusterRefusesASpecThatHasOne(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	s := spec()
 	s.HostDirectory = &machineapi.HostDirectory{Path: "/srv/share/bot", MountPath: "/workspace"}
 	_, _, err := r.svc.Create(t.Context(), "garam", "dir", s)

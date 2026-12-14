@@ -30,8 +30,8 @@ func orchStatus(t *testing.T, err error) int {
 
 func TestOrch_MovesAMachineAnOperatorAsksToAnotherHost(t *testing.T) {
 	hosts := orchtest.NewFakeMachineHosts(
-		machines.Host{ID: "h-a", Region: "kr-seoul", Capacity: hostapi.Resources{CPU: 64, Memory: 256 << 30, Disk: 4 << 40}},
-		machines.Host{ID: "h-b", Region: "kr-seoul", Capacity: hostapi.Resources{CPU: 64, Memory: 128 << 30, Disk: 4 << 40}},
+		machines.Host{ID: "h-a", Region: "kr-seoul", Gateway: true, Capacity: hostapi.Resources{CPU: 64, Memory: 256 << 30, Disk: 4 << 40}},
+		machines.Host{ID: "h-b", Region: "kr-seoul", Gateway: true, Capacity: hostapi.Resources{CPU: 64, Memory: 128 << 30, Disk: 4 << 40}},
 	)
 	o := startMachineOrchWith(t, orchtest.Options{NewMachineHosts: func(inventory.Service) machines.Hosts { return hosts }})
 	ctx := t.Context()
@@ -92,8 +92,8 @@ func TestOrch_RefusesAMoveOfAMachineNotPlacedAndANarrowingItsShapeContradicts(t 
 
 func TestOrch_TakesAMoveWithAnEmptyChunkedBodyAsAMoveWithinTheShape(t *testing.T) {
 	hosts := orchtest.NewFakeMachineHosts(
-		machines.Host{ID: "h-a", Region: "kr-seoul", Capacity: hostapi.Resources{CPU: 64, Memory: 256 << 30, Disk: 4 << 40}},
-		machines.Host{ID: "h-b", Region: "kr-seoul", Capacity: hostapi.Resources{CPU: 64, Memory: 128 << 30, Disk: 4 << 40}},
+		machines.Host{ID: "h-a", Region: "kr-seoul", Gateway: true, Capacity: hostapi.Resources{CPU: 64, Memory: 256 << 30, Disk: 4 << 40}},
+		machines.Host{ID: "h-b", Region: "kr-seoul", Gateway: true, Capacity: hostapi.Resources{CPU: 64, Memory: 128 << 30, Disk: 4 << 40}},
 	)
 	o := startMachineOrchWith(t, orchtest.Options{NewMachineHosts: func(inventory.Service) machines.Hosts { return hosts }, MachineInterval: time.Hour})
 	_, _, err := o.garam.CreateMachine(t.Context(), "web", machineSpec())

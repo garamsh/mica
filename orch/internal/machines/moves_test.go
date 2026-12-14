@@ -262,6 +262,45 @@ func TestMove_WaitsWhileNoOtherHostFitsAndSaysWhy(t *testing.T) {
 	assert.Equal(t, machineapi.PhaseRunning, r.record("web").Status.Phase)
 }
 
+func TestMove_WaitsWhileTheOnlyOtherHostRunsNoGateway(t *testing.T) {
+	r := newRig(t, host("h-a", 64*gib), ungated("h-b", 64*gib))
+	r.create("web", spec())
+	r.pass()
+	r.move(orchapi.MoveRequest{})
+	r.pass()
+
+	rec := r.record("web")
+	require.NotNil(t, rec.Move)
+	assert.Equal(t, machines.MoveRequested, rec.Move.Step, "no target is reserved")
+	assert.Contains(t, rec.Move.Reason, "no host runs an egress gateway: none on h-b")
+	assert.Empty(t, r.hosts.Creates("h-b"))
+
+	r.hosts.Gateway("h-b", true)
+	r.pass()
+	assert.Nil(t, r.record("web").Move, "control: the move ends once the host runs a gateway")
+	assert.Equal(t, "h-b", r.record("web").Binding.Host)
+}
+
+func TestMove_WaitsToCreateTheMachineOnATargetThatLostItsGateway(t *testing.T) {
+	r, m := placedOnA(t)
+	busyTarget(r, "h-b")
+	r.move(orchapi.MoveRequest{})
+	r.pass()
+	require.Equal(t, machines.MoveStopped, r.record("web").Move.Step, "the setup: the move waits at the copy to h-b")
+
+	r.hosts.Gateway("h-b", false)
+	r.hosts.RefuseImports("h-b", nil)
+	r.pass()
+	rec := r.record("web")
+	require.NotNil(t, rec.Move)
+	assert.Equal(t, "the move waits to create the Machine on the target: the host h-b runs no egress gateway (mvm-hostd --machine-gateway), so the Machine cannot be created there", rec.Move.Reason)
+	assert.Empty(t, r.hosts.Creates("h-b"), "the target's create, which it refuses 501, is not asked")
+
+	r.hosts.Gateway("h-b", true)
+	r.pass()
+	r.moved(m)
+}
+
 func TestMove_ACancelAfterTheTargetsCreateDeletesItsCopy(t *testing.T) {
 	r, m := placedOnA(t)
 	r.move(orchapi.MoveRequest{})

@@ -534,6 +534,10 @@ func (r *Reconciler) createTarget(ctx context.Context, p *pass, e *Entry) error 
 	if reason := p.ungivenSecrets(e.Spec, t.Host); reason != "" {
 		return r.waits(ctx, e, "the move waits to create the Machine on the target: "+reason)
 	}
+	if p.ungated(t.Host) {
+		_, reason := noGateway(t.Host)
+		return r.waits(ctx, e, "the move waits to create the Machine on the target: "+reason)
+	}
 	on := *e
 	on.Binding = &t
 	req, err := r.request(p, &on)
