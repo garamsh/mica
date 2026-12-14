@@ -312,14 +312,16 @@ build: rebuild-erofs-utils
 
 # Each initrd is part of build: it is written to <workspace>/target/initrd.cpio and its digest
 # printed. The binary is built a second time in a fresh target directory, and build fails unless
-# that build gives the same digest: the initrd is reproducible. The workspace, Cargo's home and the
+# that build gives the same digest: the initrd is reproducible. The build line clears RUSTC_WRAPPER,
+# so neither build is answered from a compiler cache and the digest comparison reflects the compiler
+# rather than the cache. The workspace, Cargo's home and the
 # target directory are remapped to fixed names, so no path of the machine that builds is in the
 # binary, and the digest does not depend on where the checkout is. The converter's initrd also
 # holds the pinned mkfs.erofs, which build.sh has built twice and compared.
 # build_initrd takes the target directory, the output, the build's number, the crate and the
 # files the initrd holds beside the crate's binary.
 define build_initrd
-CARGO_TARGET_DIR="$(1)" $(CARGO) build --release --locked --target $(RUST_TARGET) -p $(4) \
+CARGO_TARGET_DIR="$(1)" RUSTC_WRAPPER= $(CARGO) build --release --locked --target $(RUST_TARGET) -p $(4) \
   --config "build.rustflags=[\"--remap-path-prefix=$$workspace=/build\", \"--remap-path-prefix=$$cargo_home=/cargo\", \"--remap-path-prefix=$(1)=/build/target\"]"; \
 $(CARGO) run --locked --quiet -p mkinitrd -- "$(1)/$(RUST_TARGET)/release/$(4)" $(5) "$(2)"; \
 echo "$@: $(4) build $(3): $$(sha256sum "$(2)" | cut -d' ' -f1)  $$(wc -c < "$(2)") bytes"
