@@ -40,7 +40,7 @@ func uses(machine string, n int) []hostapi.EgressRecord {
 }
 
 func TestRecords_EachKindIsAnEventOfTheMachinesCallerAndIsAppendedOnce(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	m := r.create("web", spec())
 	r.pass()
 	r.hosts.AddEgressRecords("h-a",
@@ -76,7 +76,7 @@ func TestRecords_EachKindIsAnEventOfTheMachinesCallerAndIsAppendedOnce(t *testin
 }
 
 func TestRecords_ANewLeaderOrALostAnswerNeitherDropsNorRepeatsARecord(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	m := r.create("web", spec())
 	r.pass()
 	r.hosts.AddEgressRecords("h-a", uses(m.ID, 2)...)
@@ -97,7 +97,7 @@ func TestRecords_ANewLeaderOrALostAnswerNeitherDropsNorRepeatsARecord(t *testing
 
 func TestRecords_AGapInTheHostsSequenceIsRecordedWithHowManyWereLost(t *testing.T) {
 	var logs bytes.Buffer
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	m := r.create("web", spec())
 	r.rec = machines.NewReconciler(machines.ReconcilerConfig{Store: r.store, Hosts: r.hosts, Clock: r.clock, Reserve: machines.Reserve{CPU: 1, Memory: 2 * gib}, Fleet: r.fleet,
 		Log: slog.New(slog.NewTextHandler(&logs, nil))})
@@ -119,7 +119,7 @@ func TestRecords_AGapInTheHostsSequenceIsRecordedWithHowManyWereLost(t *testing.
 }
 
 func TestRecords_ARecordOfAMachineTheStoreDoesNotHoldIsDroppedAndTheCursorMovesOn(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	m := r.create("web", spec())
 	r.pass()
 	r.hosts.AddEgressRecords("h-a", append(uses("0123456789abcdef", 1), uses(m.ID, 1)...)...)
@@ -131,7 +131,7 @@ func TestRecords_ARecordOfAMachineTheStoreDoesNotHoldIsDroppedAndTheCursorMovesO
 }
 
 func TestRecords_AManyRecordsAreAppendedInBatchesTheStoreTakes(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	m := r.create("web", spec())
 	r.pass()
 	n := 2*machines.MaxUseBatch + 7
@@ -145,7 +145,7 @@ func TestRecords_AManyRecordsAreAppendedInBatchesTheStoreTakes(t *testing.T) {
 }
 
 func TestRecords_NoEventHoldsASecretsValueOrItsSealedBytes(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	r.putSecrets()
 	m := r.create("web", binding())
 	r.pass()
@@ -162,7 +162,7 @@ func TestRecords_NoEventHoldsASecretsValueOrItsSealedBytes(t *testing.T) {
 }
 
 func TestRecords_AHostWhoseLedgerWasMadeAnewIsReadFromItsStartAndTheChangeIsRecorded(t *testing.T) {
-	r := newRig(t, gatewayHost("h-a", 64*gib))
+	r := newRig(t, host("h-a", 64*gib))
 	m := r.create("web", spec())
 	r.pass()
 	r.hosts.NewEgressLedger("h-a", "ledger-1")

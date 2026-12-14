@@ -166,9 +166,10 @@ func (f *FakeMachineHosts) RefuseDisks(id string, err error) {
 	f.set(id, func(h *fakeMachineHost) { h.refuseDisks = err })
 }
 
-// Hang holds every call to the host but List and GiveSecrets until the function it returns is
-// called. A pass waits for GiveSecrets before its host work, which hostclient bounds by its call
-// timeout, so a hang that held it would hold the pass, not the host's work.
+// Hang holds every call to the host but List, GiveSecrets and EgressRecords until the function it
+// returns is called. A pass waits for GiveSecrets and for the gateway's records before its host work,
+// which hostclient bounds by its call timeout, so a hang that held them would hold the pass, not the
+// host's work.
 func (f *FakeMachineHosts) Hang(id string) (release func()) {
 	ch := make(chan struct{})
 	f.set(id, func(h *fakeMachineHost) { h.hang = ch })
@@ -393,10 +394,11 @@ func (f *FakeMachineHosts) GiveSecrets(_ context.Context, host string, s hostapi
 func (f *FakeMachineHosts) EgressRecords(_ context.Context, host, ledger string, after int64) (hostapi.EgressRecords, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	h, err := f.answering(host)
-	if err != nil {
-		return hostapi.EgressRecords{}, err
+	h, ok := f.hosts[host]
+	if !ok || h.down {
+		return hostapi.EgressRecords{}, fmt.Errorf("host %s does not answer", host)
 	}
+	h.calls++
 	if ledger != "" && ledger != h.ledgerID {
 		after = 0
 	}
