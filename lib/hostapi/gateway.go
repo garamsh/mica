@@ -43,7 +43,7 @@ type GatewaySecrets struct {
 // GatewaySecret is a secret as the gateway takes it, with every field its caller put (ADR 0083):
 // the caller and the name that a GatewayBinding names it by, the destination hosts it may be put in
 // for, its value sealed to the gateway key KeyID names (naru ADR 0104), its body and query opt-ins
-// and its provider, with the provider's GitHubApp or OAuthRefresh. The host passes the sealed
+// and its provider, with the provider's GitHubApp, OAuthRefresh or LLM. The host passes the sealed
 // value to its gateway as it is, and cannot open it.
 type GatewaySecret struct {
 	Caller       string               `json:"caller"`
@@ -56,6 +56,16 @@ type GatewaySecret struct {
 	Provider     string               `json:"provider,omitempty"`
 	GitHubApp    *GatewayGitHubApp    `json:"githubApp,omitempty"`
 	OAuthRefresh *GatewayOAuthRefresh `json:"oauthRefresh,omitempty"`
+	LLM          *GatewayLLM          `json:"llm,omitempty"`
+}
+
+// GatewayLLM is the model API an llm secret's key is for, the models a request through it may
+// name, and the most requests a minute and tokens a day one Machine's requests may take, 0 for none.
+type GatewayLLM struct {
+	Provider          string   `json:"provider"`
+	AllowedModels     []string `json:"allowedModels"`
+	RequestsPerMinute int64    `json:"requestsPerMinute,omitempty"`
+	TokensPerDay      int64    `json:"tokensPerDay,omitempty"`
 }
 
 // GatewayGitHubApp is the App and installation a githubApp secret obtains tokens for, and the base

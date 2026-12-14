@@ -29,13 +29,16 @@ const (
 	caFileMode = 0o644
 )
 
-// proxyVars name the gateway as a Machine's HTTP proxy (naru ADR 0081 item 5); bundleVars point the
-// common TLS clients at the bundle, and caVar Node.js at the CA alone, whose roots it adds to its
-// own (item 13). hostd sets each one the request does not.
+// proxyVars name the gateway as a Machine's HTTP proxy (naru ADR 0081 item 5), and noProxyVars
+// the gateway's address as one a client reaches without it, so that a request to the LLM listener
+// goes there directly (ADR 0111); bundleVars point the common TLS clients at the bundle, and caVar
+// Node.js at the CA alone, whose roots it adds to its own (item 13). hostd sets each one the
+// request does not.
 var (
-	proxyVars  = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
-	bundleVars = []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"}
-	caVar      = "NODE_EXTRA_CA_CERTS"
+	proxyVars   = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
+	noProxyVars = []string{"NO_PROXY", "no_proxy"}
+	bundleVars  = []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"}
+	caVar       = "NODE_EXTRA_CA_CERTS"
 )
 
 // addressTries bounds how many addresses a create with bindings asks mvmd for, each refused as
@@ -113,11 +116,13 @@ func (s *Server) noEgress(w http.ResponseWriter) bool {
 	return true
 }
 
-// gatewayRule is the egress rule that admits a Machine to the gateway's port and no further port of
-// the host (naru ADR 0081 item 1).
+// gatewayRule is the egress rule that admits a Machine to the gateway's ports, the proxy's and the
+// LLM listener's, and no further port of the host (naru ADR 0081 item 1, ADR 0111 item 2).
 func (s *Server) gatewayRule() mvmd.Rule {
 	port := uint32(gatewayPort())
-	return mvmd.Rule{Prefix: netip.PrefixFrom(s.deps.Egress.Listen(), 32).String(), Protocol: "tcp", Ports: []hostapi.PortRange{{First: port, Last: port}}}
+	llm, _ := strconv.ParseUint(wire.LLMPort, 10, 16)
+	return mvmd.Rule{Prefix: netip.PrefixFrom(s.deps.Egress.Listen(), 32).String(), Protocol: "tcp",
+		Ports: []hostapi.PortRange{{First: port, Last: port}, {First: uint32(llm), Last: uint32(llm)}}}
 }
 
 // withGatewayRule returns the policy with the gateway's rule added after the request's own, which
@@ -133,6 +138,7 @@ func (s *Server) gateThrough(p *plan) {
 	p.create.Policy = s.withGatewayRule(p.create.Policy)
 	proxy := "http://" + netip.AddrPortFrom(s.deps.Egress.Listen(), gatewayPort()).String()
 	p.create.Env = withDefaults(p.create.Env, proxyVars, proxy)
+	p.create.Env = withDefaults(p.create.Env, noProxyVars, s.deps.Egress.Listen().String())
 }
 
 // gatewayPort is the port the gateway takes Machines' proxy connections on.

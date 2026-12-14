@@ -116,6 +116,12 @@ func gatewaySecret(sc Secret) hostapi.GatewaySecret {
 			SealedClientSecret: hostapi.SecretValue(o.SealedClientSecret), Scope: o.Scope,
 		}
 	}
+	if l := sc.LLM; l != nil {
+		out.LLM = &hostapi.GatewayLLM{Provider: l.Provider, AllowedModels: slices.Clone(l.AllowedModels)}
+		if l.Limits != nil {
+			out.LLM.RequestsPerMinute, out.LLM.TokensPerDay = l.Limits.RequestsPerMinute, l.Limits.TokensPerDay
+		}
+	}
 	return out
 }
 

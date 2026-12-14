@@ -13,8 +13,8 @@ import (
 // scenario lists the repository's refs, which is the whole of a request git makes over HTTPS.
 const repoHead = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-// handler answers /echo and a repository's ref advertisement, and prints a line to log for each
-// request.
+// handler answers /echo, a repository's ref advertisement and a chat completion, and prints a line
+// to log for each request.
 func handler(log io.Writer) http.Handler {
 	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,6 +24,8 @@ func handler(log io.Writer) http.Handler {
 		switch {
 		case r.URL.Path == "/echo":
 			echo(w, r)
+		case r.URL.Path == "/v1/chat/completions" && r.Method == http.MethodPost:
+			complete(w)
 		case strings.HasSuffix(r.URL.Path, ".git/info/refs") && r.URL.Query().Get("service") == "git-upload-pack":
 			advertise(w)
 		default:
@@ -54,6 +56,16 @@ func advertise(w http.ResponseWriter) {
 	_, _ = io.WriteString(w, pkt("# service=git-upload-pack\n")+"0000"+
 		pkt(repoHead+" HEAD\x00symref=HEAD:refs/heads/main agent=naru-httpsecho\n")+
 		pkt(repoHead+" refs/heads/main\n")+"0000")
+}
+
+// CompletionUsage is the usage a chat completion answers, as an OpenAI-shaped model API counts it.
+const CompletionUsage = `{"prompt_tokens":11,"completion_tokens":13,"total_tokens":24}`
+
+// complete answers a chat completion of an OpenAI-shaped model API, whatever was asked, with
+// CompletionUsage.
+func complete(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"naru945-completion"}}],"usage":`+CompletionUsage+"}\n")
 }
 
 // pkt is s as one pkt-line: its length, the four hex digits included, then s.

@@ -930,7 +930,7 @@ func TestRuleset_MachinesWithGateway(t *testing.T) {
 	golden(t, "machines-gateway.nft", network.Ruleset(machinesWithGateway()))
 }
 
-func TestRuleset_OnlyAMachineReachesTheGatewaysPort(t *testing.T) {
+func TestRuleset_OnlyAMachineReachesTheGatewaysPorts(t *testing.T) {
 	tb := parseTable(t, network.Ruleset(machinesWithGateway()))
 	require.ElementsMatch(t, []netip.Prefix{pfx("10.0.0.9/32"), pfx("10.0.0.10/32")}, tb.sets["machines"], "the setup: the Machines' set holds both")
 	for _, tc := range []struct {
@@ -944,6 +944,10 @@ func TestRuleset_OnlyAMachineReachesTheGatewaysPort(t *testing.T) {
 		{"a forged source to the gateway's port", packet{in: "tap9", src: "10.0.0.77", dst: "10.0.0.1", dport: 3128}, verdict{false, "the gateway from no Machine"}},
 		{"the LAN to the gateway's port", packet{in: "eth0", src: "192.168.0.5", dst: "10.0.0.1", dport: 3128}, verdict{false, "the gateway from no Machine"}},
 		{"the host itself to the gateway's port", packet{in: "lo", src: "10.0.0.1", dst: "10.0.0.1", dport: 3128}, verdict{false, "the gateway from no Machine"}},
+		{"a Machine to the LLM listener's port", packet{in: "tap9", src: "10.0.0.9", dst: "10.0.0.1", dport: 8090}, verdict{true, "a Machine to the gateway"}},
+		{"a forged source to the LLM listener's port", packet{in: "tap9", src: "10.0.0.77", dst: "10.0.0.1", dport: 8090}, verdict{false, "the gateway from no Machine"}},
+		{"the LAN to the LLM listener's port", packet{in: "eth0", src: "192.168.0.5", dst: "10.0.0.1", dport: 8090}, verdict{false, "the gateway from no Machine"}},
+		{"the host itself to the LLM listener's port", packet{in: "lo", src: "10.0.0.1", dst: "10.0.0.1", dport: 8090}, verdict{false, "the gateway from no Machine"}},
 		{"control: the LAN to another port of the host", packet{in: "eth0", src: "192.168.0.5", dst: "10.0.0.1", dport: 22}, verdict{true, "policy accept"}},
 	} {
 		got := tb.judge("input", tc.p)

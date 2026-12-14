@@ -91,13 +91,26 @@ type Rules struct {
 }
 
 // Allowed is what one workspace may reach: its id, its destinations, the destinations among them
-// that a secret it binds may be put in for, which a CA made for it permits (ADR 0081 item 13), and
-// the placeholders it binds.
+// that a secret it binds may be put in for, which a CA made for it permits (ADR 0081 item 13), the
+// placeholders it binds, and apart from those the placeholders it binds to an LLM secret, which
+// only the LLM listener puts in and whose hosts are not intercepted (ADR 0111).
 type Allowed struct {
 	ID           string
 	Destinations []Destination
 	Intercepted  []Destination
 	Bindings     []Bound
+	LLM          []Bound
+}
+
+// LLMBinding returns the binding of a's to the LLM secret of its caller named name, and false when
+// a binds none.
+func (a Allowed) LLMBinding(name string) (Bound, bool) {
+	for _, b := range a.LLM {
+		if b.Secret.Name == name {
+			return b, true
+		}
+	}
+	return Bound{}, false
 }
 
 // Check returns the rules of t, or refuses t whole: a listen address that is not IPv4 or is
@@ -155,9 +168,14 @@ func (t Table) Check() (Rules, error) {
 		}
 		var hosts []Destination
 		for _, b := range bound {
+			if b.LLM != nil {
+				a.LLM = append(a.LLM, b)
+				continue
+			}
+			a.Bindings = append(a.Bindings, b)
 			hosts = append(hosts, b.Hosts...)
 		}
-		a.Intercepted, a.Bindings = intersect(a.Destinations, hosts), bound
+		a.Intercepted = intersect(a.Destinations, hosts)
 		ids[w.ID] = true
 		r.bySource[w.Source] = a
 	}
@@ -177,9 +195,12 @@ func (r Rules) Open(open Opener) Rules {
 	out := r
 	out.bySource = make(map[netip.Addr]Allowed, len(r.bySource))
 	opened := map[SecretRef]Bound{}
-	for src, a := range r.bySource {
-		bs := make([]Bound, len(a.Bindings))
-		for i, b := range a.Bindings {
+	each := func(in []Bound) []Bound {
+		if in == nil {
+			return nil
+		}
+		bs := make([]Bound, len(in))
+		for i, b := range in {
 			o, ok := opened[b.Secret]
 			if !ok {
 				o = r.open(b, open)
@@ -188,7 +209,10 @@ func (r Rules) Open(open Opener) Rules {
 			o.Placeholder = b.Placeholder
 			bs[i] = o
 		}
-		a.Bindings = bs
+		return bs
+	}
+	for src, a := range r.bySource {
+		a.Bindings, a.LLM = each(a.Bindings), each(a.LLM)
 		out.bySource[src] = a
 	}
 	return out

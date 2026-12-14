@@ -68,6 +68,11 @@ type fixture struct {
 	// test places or takes away one, and keyErrs the key files it refused.
 	keys    map[string]*ecdh.PrivateKey
 	keyErrs []error
+	// llmListeners are the LLM listeners the gateway opened, now is the time it counts at, the
+	// clock's when zero, and tick when it logs the usage of the minutes that ended.
+	llmListeners []net.Listener
+	now          time.Time
+	tick         chan time.Time
 }
 
 // gatewayKey is the key the tests seal a secret's value to unless they name another.
@@ -132,7 +137,7 @@ func newFixture(t *testing.T) *fixture { return newFixtureIn(t, t.TempDir()) }
 // newFixtureIn returns a fixture whose gateway keeps its CAs in state.
 func newFixtureIn(t *testing.T, state string) *fixture {
 	f := &fixture{t: t, log: &syncBuffer{}, names: map[string][]netip.Addr{}, failDial: map[netip.Addr]bool{}, targets: map[netip.Addr]string{},
-		state: state, roots: x509.NewCertPool(), keys: map[string]*ecdh.PrivateKey{keyID(gatewayKey): gatewayKey}}
+		state: state, roots: x509.NewCertPool(), keys: map[string]*ecdh.PrivateKey{keyID(gatewayKey): gatewayKey}, tick: make(chan time.Time)}
 	up, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	f.upstream = up
@@ -185,6 +190,24 @@ func newFixtureIn(t *testing.T, state string) *fixture {
 			defer f.mu.Unlock()
 			return maps.Clone(f.keys), f.keyErrs
 		},
+		ListenLLM: func(netip.Addr) (net.Listener, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err == nil {
+				f.llmListeners = append(f.llmListeners, l)
+			}
+			return l, err
+		},
+		Now: func() time.Time {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.now.IsZero() {
+				return time.Now()
+			}
+			return f.now
+		},
+		UsageTick: f.tick,
 	})
 	t.Cleanup(func() { _ = f.gw.Close() })
 	return f
@@ -459,7 +482,8 @@ func TestGateway_KeepsItsTableWhenANewOneIsRefused(t *testing.T) {
 func TestGateway_KeepsItsListenerWhenTheNewAddressCannotBeOpened(t *testing.T) {
 	var opened []net.Listener
 	gw := gateway.New(gateway.Config{
-		Log: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Log:       slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		ListenLLM: func(netip.Addr) (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") },
 		Listen: func(addr netip.Addr) (net.Listener, error) {
 			if addr == netip.MustParseAddr("10.88.0.2") {
 				return nil, errors.New("address not available")
