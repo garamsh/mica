@@ -191,6 +191,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("DELETE /v1/networks/{name}", s.deleteNetwork)
 	mux.HandleFunc("PUT /v1/routes", s.putRoutes)
 	mux.HandleFunc("PUT /v1/egress/secrets", s.putGatewaySecrets)
+	mux.HandleFunc("GET /v1/egress/records", s.getEgressRecords)
 	mux.HandleFunc("PUT /v1/peers", s.putPeers)
 	mux.HandleFunc("GET /v1/peers", s.getPeers)
 	mux.HandleFunc("GET /v1/tunnel", s.getTunnel)
