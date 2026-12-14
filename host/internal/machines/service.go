@@ -352,11 +352,13 @@ func (s *Server) events(caller, since string) (machineapi.EventPage, error) {
 		}
 		after = n
 	}
-	oldest := l.Seq + 1
+	floor := l.Floor
 	if len(l.Events) > 0 {
-		oldest = l.Events[0].Seq
+		floor = max(floor, l.Events[0].Seq-1)
+	} else {
+		floor = max(floor, l.Seq)
 	}
-	if since != "" && after+1 < oldest {
+	if since != "" && after < floor {
 		return machineapi.EventPage{}, refuse(http.StatusGone, machineapi.CodeCursorExpired, "the cursor %d is older than the log keeps: list the Machines again", after)
 	}
 	p := machineapi.EventPage{Events: []machineapi.Event{}, Cursor: strconv.FormatUint(l.Seq, 10)}

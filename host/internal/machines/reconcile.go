@@ -68,6 +68,9 @@ func (s *Server) Reconcile(ctx context.Context) error {
 	if err := s.giveSecrets(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("give the egress gateway the secrets: %w", err))
 	}
+	if err := s.takeRecords(); err != nil {
+		errs = append(errs, fmt.Errorf("take the egress gateway's records: %w", err))
+	}
 	list, err := s.o.Host.MicroVMs(ctx)
 	if err != nil {
 		return errors.Join(append(errs, fmt.Errorf("list the microVMs: %w", err))...)

@@ -22,12 +22,12 @@ func (s *Server) getEgressRecords(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, hostapi.ErrorBody{Error: "the query's after is not a sequence number"})
 		return
 	}
-	recs, err := eg.Records(after)
+	id, recs, err := eg.Records(r.URL.Query().Get("id"), after)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, hostapi.ErrorBody{Error: "the host could not keep its egress records: " + err.Error()})
 		return
 	}
-	out := hostapi.EgressRecords{Records: make([]hostapi.EgressRecord, 0, len(recs))}
+	out := hostapi.EgressRecords{ID: id, Records: make([]hostapi.EgressRecord, 0, len(recs))}
 	for _, rec := range recs {
 		if e, ok := egressRecord(rec); ok {
 			out.Records = append(out.Records, e)

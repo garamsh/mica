@@ -10,3 +10,4 @@ const MaxEventAge = maxEventAge
 
 // SetClock makes s date the age bound of the logs by now.
 func SetClock(s *Store, now func() time.Time) { s.now = now }
+func KeepUseEvents(s *Store, n int)           { s.keepUse = n }

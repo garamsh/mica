@@ -9,18 +9,24 @@
 //     /naru/orch/host-allocations/<host>;
 //   - the zone of the stable names, which every member is started with, under /naru/orch/machine-zone;
 //   - each caller's event log under /naru/orch/machine-events/<caller>/, apart from the fleet's,
-//     with the revision of the newest event it dropped under /naru/orch/machine-event-floors/<caller>.
+//     with the revision of the newest event it dropped under /naru/orch/machine-event-floors/<caller>;
+//   - each caller's use events, which count and refuse a Machine's secrets, under
+//     /naru/orch/machine-use-events/<caller>/ with a floor and a bound of their own, and the cursor of
+//     each host's egress records under /naru/orch/egress-record-cursors/<host>.
 //
 // An event is appended in the transaction that writes the status it carries, and its cursor is the
 // revision that committed it, as in the fleet's log.
 package etcd
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -61,6 +67,9 @@ type Store struct {
 	kv clientv3.KV
 	// keepEvents is how many events a caller's log keeps; maxEvents unless a test says less.
 	keepEvents int
+	// keepUse is how many use events (useevents.go) a caller's log keeps; maxUseEvents unless a test
+	// says less.
+	keepUse int
 	// now dates the age bound of the logs.
 	now func() time.Time
 }
@@ -68,7 +77,9 @@ type Store struct {
 var _ machines.Store = (*Store)(nil)
 
 // New returns a store over kv.
-func New(kv clientv3.KV) *Store { return &Store{kv: kv, keepEvents: maxEvents, now: time.Now} }
+func New(kv clientv3.KV) *Store {
+	return &Store{kv: kv, keepEvents: maxEvents, keepUse: maxUseEvents, now: time.Now}
+}
 
 func machineKey(caller, name string) string  { return MachinePrefix + caller + "/" + name }
 func snapshotKey(caller, name string) string { return SnapshotPrefix + caller + "/" + name }
@@ -240,7 +251,8 @@ func (s *Store) Events(ctx context.Context, caller string, after *int64) ([]mach
 	if after != nil {
 		opts = append(opts, clientv3.WithMinModRev(*after+1))
 	}
-	resp, err := s.kv.Txn(ctx).Then(clientv3.OpGet(floorKey(caller)), clientv3.OpGet(eventsOf(caller), opts...)).Commit()
+	resp, err := s.kv.Txn(ctx).Then(clientv3.OpGet(floorKey(caller)), clientv3.OpGet(useFloorKey(caller)),
+		clientv3.OpGet(eventsOf(caller), opts...), clientv3.OpGet(useEventsOf(caller), opts...)).Commit()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -250,6 +262,11 @@ func (s *Store) Events(ctx context.Context, caller string, after *int64) ([]mach
 		if err != nil {
 			return nil, 0, err
 		}
+		useFloor, err := floorOf(resp.Responses[1].GetResponseRange().Kvs)
+		if err != nil {
+			return nil, 0, err
+		}
+		floor = max(floor, useFloor)
 		switch {
 		case *after > rev:
 			return nil, 0, fmt.Errorf("%w: %d is after the log's revision %d", machines.ErrBadCursor, *after, rev)
@@ -257,7 +274,10 @@ func (s *Store) Events(ctx context.Context, caller string, after *int64) ([]mach
 			return nil, 0, fmt.Errorf("%w: %d is before the oldest event kept, after %d", machines.ErrCursorExpired, *after, floor)
 		}
 	}
-	kvs := resp.Responses[1].GetResponseRange().Kvs
+	kvs := append(resp.Responses[2].GetResponseRange().Kvs, resp.Responses[3].GetResponseRange().Kvs...)
+	slices.SortStableFunc(kvs, func(a, b *mvccpb.KeyValue) int {
+		return cmp.Or(cmp.Compare(a.ModRevision, b.ModRevision), bytes.Compare(a.Key, b.Key))
+	})
 	out := make([]machineapi.Event, 0, len(kvs))
 	for _, kv := range kvs {
 		var ev machineapi.Event
@@ -299,14 +319,18 @@ func floorOf(kvs []*mvccpb.KeyValue) (int64, error) {
 // recording the newest dropped revision as the log's floor in the same transaction. A trim that
 // fails or races another is left to the next write, so it is no failure of the write it follows.
 func (s *Store) trim(ctx context.Context, caller string) {
-	prefix := eventsOf(caller)
+	s.trimLog(ctx, eventsOf(caller), floorKey(caller), s.keepEvents)
+}
+
+// trimLog is trim of the log under prefix, whose floor is under floor, to keep events.
+func (s *Store) trimLog(ctx context.Context, prefix, floor string, keep int) {
 	cutoff := fmt.Sprintf("%s%020d", prefix, max(s.now().Add(-maxEventAge).UnixNano(), 0))
 	for {
 		n, err := s.kv.Get(ctx, prefix, clientv3.WithPrefix(), clientv3.WithCountOnly())
 		if err != nil {
 			return
 		}
-		over := max(n.Count-int64(s.keepEvents), 0)
+		over := max(n.Count-int64(keep), 0)
 		aged, err := s.kv.Get(ctx, prefix, clientv3.WithRange(cutoff), clientv3.WithCountOnly())
 		if err != nil {
 			return
@@ -320,13 +344,13 @@ func (s *Store) trim(ctx context.Context, caller string) {
 		if err != nil || len(old.Kvs) == 0 {
 			return
 		}
-		floor, err := s.kv.Get(ctx, floorKey(caller))
+		fl, err := s.kv.Get(ctx, floor)
 		if err != nil {
 			return
 		}
-		cond := clientv3.Compare(clientv3.CreateRevision(floorKey(caller)), "=", 0)
-		if len(floor.Kvs) > 0 {
-			cond = clientv3.Compare(clientv3.ModRevision(floorKey(caller)), "=", floor.Kvs[0].ModRevision)
+		cond := clientv3.Compare(clientv3.CreateRevision(floor), "=", 0)
+		if len(fl.Kvs) > 0 {
+			cond = clientv3.Compare(clientv3.ModRevision(floor), "=", fl.Kvs[0].ModRevision)
 		}
 		ops := make([]clientv3.Op, 0, len(old.Kvs)+1)
 		newest := int64(0)
@@ -334,7 +358,7 @@ func (s *Store) trim(ctx context.Context, caller string) {
 			ops = append(ops, clientv3.OpDelete(string(kv.Key)))
 			newest = max(newest, kv.ModRevision)
 		}
-		ops = append(ops, clientv3.OpPut(floorKey(caller), strconv.FormatInt(newest, 10)))
+		ops = append(ops, clientv3.OpPut(floor, strconv.FormatInt(newest, 10)))
 		if resp, err := s.kv.Txn(ctx).If(cond).Then(ops...).Commit(); err != nil || !resp.Succeeded {
 			return
 		}

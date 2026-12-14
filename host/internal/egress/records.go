@@ -2,6 +2,8 @@ package egress
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,9 @@ const maxHeld = 20000
 // epoch and the last sequence of it the host took, the host's own next sequence, and the records
 // numbered by it. The numbers are the host's, so they go on across a restart of the gateway.
 type ledger struct {
+	// ID is chosen when the ledger is first made, so a reader that kept a sequence of another ledger
+	// knows this one numbers anew.
+	ID      string             `json:"id"`
 	Epoch   string             `json:"epoch"`
 	Through int64              `json:"through"`
 	Next    int64              `json:"next"`
@@ -31,14 +36,22 @@ func (g *Gateway) recordsFile() string { return g.c.File + ".records" }
 // loadLedger reads the ledger the file holds, empty when there is none.
 func (g *Gateway) loadLedger() error {
 	b, err := os.ReadFile(g.recordsFile())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
 		return err
+	default:
+		if err := json.Unmarshal(b, &g.ledger); err != nil {
+			return fmt.Errorf("%s: %w", g.recordsFile(), err)
+		}
 	}
-	if err := json.Unmarshal(b, &g.ledger); err != nil {
-		return fmt.Errorf("%s: %w", g.recordsFile(), err)
+	if g.ledger.ID == "" {
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return err
+		}
+		g.ledger.ID = hex.EncodeToString(id[:])
+		return g.saveLedger()
 	}
 	return nil
 }
@@ -93,10 +106,15 @@ func (g *Gateway) Collect(ctx context.Context) error {
 
 // Records returns the records after the host's sequence after, and forgets those up to it, which
 // the reader keeps. Its sequences only grow, so a reader that asks after the last it took reads
-// each record once.
-func (g *Gateway) Records(after int64) ([]egressapi.Record, error) {
+// each record once, when id is the ledger's: a reader that holds another id, or none, is of another
+// ledger and its sequence says nothing of this one, so after is taken as 0. It also returns the ledger's id, which another ledger, made when the host's file
+// was lost, does not share.
+func (g *Gateway) Records(id string, after int64) (string, []egressapi.Record, error) {
 	g.recMu.Lock()
 	defer g.recMu.Unlock()
+	if id != "" && id != g.ledger.ID {
+		after = 0
+	}
 	i, _ := slices.BinarySearchFunc(g.ledger.Records, after, func(r egressapi.Record, s int64) int { return int(r.Seq - s) })
 	if i < len(g.ledger.Records) && g.ledger.Records[i].Seq == after {
 		i++
@@ -107,8 +125,8 @@ func (g *Gateway) Records(after int64) ([]egressapi.Record, error) {
 		g.ledger.Records = kept
 		if err := g.saveLedger(); err != nil {
 			g.ledger.Records = old
-			return nil, err
+			return "", nil, err
 		}
 	}
-	return slices.Clone(g.ledger.Records), nil
+	return g.ledger.ID, slices.Clone(g.ledger.Records), nil
 }
