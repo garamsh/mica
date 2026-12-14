@@ -175,6 +175,7 @@ test: erofs-utils
 	@echo "$@: the glob cases of the Guest Agent and of the in-memory Guest are one file of $$(grep -vc '^#' $(firstword $(GLOB_CASES))) case(s)"
 	$(call each_rust, $(count_members); $(CARGO) test --workspace --locked)
 	packaging/release-index-test.sh
+	packaging/repository-inputs-test.sh
 	packaging/postinstall-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
@@ -417,7 +418,7 @@ packages: guest-initrd converter-initrd guest-kernel
 # the OpenPGP key in the environment variable PACKAGES_SIGNING_KEY (and PACKAGES_SIGNING_PASSPHRASE
 # when the key has one), which only a workflow's secrets hold (ADR 0080, ADR 0095), with the public
 # key, the dnf .repo file and the apt source for REPOSITORY_URL, which the caller gives: the release
-# workflow does not run it (ADR 0095). It needs dpkg-scanpackages, gpg, rpmsign and createrepo_c.
+# workflow runs it for a release that is not a pre-release (ADR 0116). It needs dpkg-scanpackages, gpg, rpmsign and createrepo_c.
 REPOSITORY_DIR := $(BUILD)/repository
 REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:

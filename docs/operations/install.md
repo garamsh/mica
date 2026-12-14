@@ -49,7 +49,20 @@ A release carries mvmd and the host daemons as `.deb` and `.rpm` packages for x8
 
 Every package of a release depends on the others it needs at that exact version, so install them from one release. The two VMM packages carry the upstream binaries that `tooling/firecracker/fetch.sh` and `tooling/cloud-hypervisor/fetch.sh` pin and verify, under their upstream licence, `Apache-2.0 AND BSD-3-Clause`; the other packages' licence is ADR 0085's.
 
-1. **Fetch the release's files** from the release store, `https://dl.garam.sh/mvmd/<tag>/`, and check them: the signing key against the fingerprint garam.sh publishes, `SHA256SUMS` with that key's signature `SHA256SUMS.asc` (and with cosign's, as Place the files below says), then each file against `SHA256SUMS`. `https://dl.garam.sh/mvmd/index.json` lists the releases: each entry has the `version`, whether it is a `prerelease`, the `commit`, and its `files` with their `name`, `size` and `sha256`. Nothing is installed from GitHub. There is no apt, dnf or pacman repository yet; the signed apt repository moves to the release store's `apt/` later ([ADR 0095](../architecture/adr/0095-a-release-is-put-in-the-projects-s3-compatible-release-store-and-read-from-dl-garam-sh-with-no-github-releases-or-pages-amending-adr-0080-item-11.md)). For example, the Debian packages of `v0.1.0`:
+1. **Fetch the release's files** from the release store, `https://dl.garam.sh/mvmd/<tag>/`, and check them: the signing key against the fingerprint garam.sh publishes, `SHA256SUMS` with that key's signature `SHA256SUMS.asc` (and with cosign's, as Place the files below says), then each file against `SHA256SUMS`. `https://dl.garam.sh/mvmd/index.json` lists the releases: each entry has the `version`, whether it is a `prerelease`, the `commit`, and its `files` with their `name`, `size` and `sha256`. Nothing is installed from GitHub. A release that is not a pre-release is also in the signed apt and dnf repositories at `https://dl.garam.sh/mvmd/apt/` ([ADR 0116](../architecture/adr/0116-the-release-workflow-builds-the-signed-apt-and-dnf-repositories-of-every-release-that-is-not-a-pre-release-from-the-store-and-puts-them-under-apt-of-the-release-prefix-amending-adr-0095-item-5.md)), which hold every such release, so a host installs and upgrades it with its package manager; there is no pacman repository. The key of the repositories is the same `mvmd.asc`, and `https://dl.garam.sh/signing-key.asc` serves it too. Compare its fingerprint with garam.sh's first, then:
+
+   ```
+   # apt
+   curl -fsSL https://dl.garam.sh/mvmd/apt/mvmd.gpg | sudo tee /usr/share/keyrings/mvmd.gpg >/dev/null
+   gpg --show-keys --with-fingerprint /usr/share/keyrings/mvmd.gpg
+   curl -fsSL https://dl.garam.sh/mvmd/apt/mvmd.sources | sudo tee /etc/apt/sources.list.d/mvmd.sources >/dev/null
+   sudo apt update && sudo apt install mvmd mvm-hostd
+   # dnf; it asks to import the key, whose fingerprint is the one compared
+   sudo curl -fsSL -o /etc/yum.repos.d/mvmd.repo https://dl.garam.sh/mvmd/apt/mvmd.repo
+   sudo dnf install mvmd mvm-hostd
+   ```
+
+   A pre-release is in neither; install it from its files, as the rest of this step and step 2 say. For example, the Debian packages of `v0.1.0`:
 
    ```
    tag=v0.1.0
