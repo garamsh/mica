@@ -8,7 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/garamsh/mvmd/lib/init/apply"
 	"github.com/garamsh/mvmd/lib/init/config"
+	"github.com/garamsh/mvmd/lib/init/store"
 )
 
 // proxyDoc is a host that runs hostd and mvm-proxy.
@@ -59,10 +61,10 @@ func TestParse_ProxyRunsNaruProxyAsItsUserAbleToBindPort443(t *testing.T) {
 		{Path: "/run/mvm-proxy", Mode: "0755", UID: 6003, GID: 6003},
 		{Path: "/var/lib/naru/proxy-routes", Mode: "0750", UID: 0, GID: 6003},
 	}, p.Dirs, "the proxy writes its revision in its own directory and reads the routes hostd writes in its group")
-	assert.Equal(t, []string{config.ProxyKeyFile}, p.RestartOnChange)
+	assert.Empty(t, p.RestartOnChange, "the proxy reads its pair again every --reload-interval, so a renewed pair needs no restart (#1055)")
 	crt := file(t, cfg, config.ProxyCertFile)
 	assert.Contains(t, crt.Content, "BEGIN CERTIFICATE")
-	assert.Equal(t, []string{"mvm-proxy"}, crt.Restart)
+	assert.Empty(t, crt.Restart, "an apply that renews the pair rewrites the two files and restarts nothing (#1055)")
 
 	dumped, err := yaml.Dump(cfg)
 	require.NoError(t, err)
@@ -182,4 +184,77 @@ func TestParse_TheProxyServiceAndCertificateGoWithTheSection(t *testing.T) {
 		assert.NotContains(t, a, "--proxy-", "hostd's proxy flags go with the section")
 	}
 	assert.Empty(t, cfg.Spec.Files)
+}
+
+// applyRig is the apply engine over fakes that record what an apply restarted and wrote,
+// and do nothing else.
+type applyRig struct {
+	engine    *apply.Engine
+	restarted []string
+	written   []string
+}
+
+func newApplyRig(t *testing.T, doc string) *applyRig {
+	t.Helper()
+	cfg, err := config.Parse([]byte(doc))
+	require.NoError(t, err)
+	r := &applyRig{}
+	r.engine = apply.New(apply.Deps{Store: r, Services: r, Files: r, Time: r, Routes: r, Registries: r, API: r},
+		store.Stored{Revision: 1, Config: cfg})
+	return r
+}
+
+func (r *applyRig) Save(store.Stored) error { return nil }
+func (r *applyRig) Start(s config.Service) error {
+	r.restarted = append(r.restarted, s.Name)
+	return nil
+}
+func (r *applyRig) Stop(string)         {}
+func (r *applyRig) Restart(name string) { r.restarted = append(r.restarted, name) }
+func (r *applyRig) ReplaceFile(f config.File) error {
+	r.written = append(r.written, f.Path)
+	return nil
+}
+func (r *applyRig) ConfigureTime([]string)            {}
+func (r *applyRig) AddRoute(config.Route) error       { return nil }
+func (r *applyRig) DeleteRoute(config.Route) error    { return nil }
+func (r *applyRig) WriteRegistries(config.Spec) error { return nil }
+func (r *applyRig) Reload(config.API) error           { return nil }
+
+// actions lists the result's actions as "<action> <target>".
+func actions(res apply.Result) []string {
+	var out []string
+	for _, a := range res.Actions {
+		out = append(out, a.Action+" "+a.Target)
+	}
+	return out
+}
+
+func TestApply_RenewingTheZonePairRewritesTheTwoFilesAndRestartsNothing(t *testing.T) {
+	r := newApplyRig(t, proxyDoc(t))
+	renewed, _, _ := throwaway(t)
+
+	res, err := r.engine.Apply(apply.Request{Revision: 1, Mode: apply.NoReboot, Patch: map[string]any{
+		"spec": map[string]any{
+			"proxy": map[string]any{"certificate": renewed},
+			"files": []any{map[string]any{"path": config.ProxyKeyFile, "content": "a renewed key"}},
+		},
+	}})
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []string{"store config", "write-file " + config.ProxyCertFile, "write-file " + config.ProxyKeyFile},
+		actions(res), "an apply that changes only the pair rewrites both files and restarts no service: the proxy reads its pair again every --reload-interval (#1055)")
+	assert.ElementsMatch(t, []string{config.ProxyCertFile, config.ProxyKeyFile}, r.written)
+}
+
+func TestApply_ChangingAProxyFlagStillRestartsTheProxy(t *testing.T) {
+	r := newApplyRig(t, proxyDoc(t))
+
+	res, err := r.engine.Apply(apply.Request{Revision: 1, Mode: apply.NoReboot, Patch: map[string]any{
+		"spec": map[string]any{"proxy": map[string]any{"routeMaxAge": "45m"}},
+	}})
+	require.NoError(t, err)
+
+	assert.Contains(t, actions(res), "restart "+config.ProxyService, "a flag change reaches the proxy through a restart, which dropping the pair's restarts leaves in place (#1055)")
+	assert.Empty(t, r.written, "a flag change writes no file")
 }

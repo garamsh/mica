@@ -868,8 +868,10 @@ func proxyService(p Proxy) (Service, File) {
 			{Path: wire.ProxyRunDir, Mode: "0755", UID: wire.ProxyUID, GID: wire.ProxyUID},
 			{Path: wire.ProxyRoutesDir, Mode: "0750", UID: 0, GID: wire.ProxyUID},
 		},
-		RestartOnChange: []string{ProxyKeyFile},
-	}, File{Path: ProxyCertFile, Mode: "0644", Content: p.Certificate, Restart: []string{ProxyService}}
+		// No RestartOnChange on the key and no Restart on the derived certificate: the proxy reads
+		// its pair again every --reload-interval and serves a renewed one to new handshakes, so a
+		// renewal writes the two files and restarts no service (#1055).
+	}, File{Path: ProxyCertFile, Mode: "0644", Content: p.Certificate}
 }
 
 // hostdRevocation returns the flags and files that give mvm-hostd the revocation list's key, max
