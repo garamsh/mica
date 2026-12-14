@@ -71,7 +71,7 @@ func TestRecords_EachKindIsAnEventOfTheMachinesCallerAndIsAppendedOnce(t *testin
 	assert.Equal(t, recordMinute.Add(time.Minute), *got[3].RetryAfter)
 	cur, err := r.store.EgressCursor(t.Context(), "h-a")
 	require.NoError(t, err)
-	assert.Equal(t, int64(5), cur, "the cursor is past the dropped record too")
+	assert.EqualValues(t, 5, cur.Seq, "the cursor is past the dropped record too")
 	assert.Empty(t, r.fleet.of(machines.EventEgressRecordsLost), "control: no gap")
 }
 
@@ -127,7 +127,7 @@ func TestRecords_ARecordOfAMachineTheStoreDoesNotHoldIsDroppedAndTheCursorMovesO
 	assert.Len(t, r.useEvents(), 1)
 	cur, err := r.store.EgressCursor(t.Context(), "h-a")
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), cur)
+	assert.EqualValues(t, 2, cur.Seq)
 }
 
 func TestRecords_AManyRecordsAreAppendedInBatchesTheStoreTakes(t *testing.T) {
@@ -159,4 +159,28 @@ func TestRecords_NoEventHoldsASecretsValueOrItsSealedBytes(t *testing.T) {
 	for _, v := range []string{boundValue, clientSecret, refreshValue, unboundValue, otherValue} {
 		assert.NotContains(t, string(b), v)
 	}
+}
+
+func TestRecords_AHostWhoseLedgerWasMadeAnewIsReadFromItsStartAndTheChangeIsRecorded(t *testing.T) {
+	r := newRig(t, gatewayHost("h-a", 64*gib))
+	m := r.create("web", spec())
+	r.pass()
+	r.hosts.NewEgressLedger("h-a", "ledger-1")
+	r.hosts.AddEgressRecords("h-a", uses(m.ID, 3)...)
+	r.pass()
+	require.Len(t, r.useEvents(), 3)
+
+	r.hosts.NewEgressLedger("h-a", "ledger-2")
+	r.hosts.AddEgressRecords("h-a", uses(m.ID, 1)...)
+	r.pass()
+	r.pass()
+
+	assert.Len(t, r.useEvents(), 4, "the record numbered 1 is read though the cursor was 3")
+	lost := r.fleet.of(machines.EventEgressRecordsLost)
+	require.Len(t, lost, 1, "once")
+	assert.Equal(t, "ledger-1", lost[0].Detail["was"])
+	assert.Equal(t, "ledger-2", lost[0].Detail["now"])
+	cur, err := r.store.EgressCursor(t.Context(), "h-a")
+	require.NoError(t, err)
+	assert.Equal(t, machines.EgressCursor{ID: "ledger-2", Seq: 1}, cur)
 }

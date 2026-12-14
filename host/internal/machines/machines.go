@@ -155,6 +155,8 @@ type records struct {
 	RoutesRevision int64 `json:"routesRevision,omitempty"`
 	// EgressCursor is the sequence of the last egress record appended to the logs as a use event.
 	EgressCursor int64 `json:"egressCursor,omitempty"`
+	// EgressLedger is the id of the egress ledger the cursor is of.
+	EgressLedger string `json:"egressLedger,omitempty"`
 }
 
 // machine is a Machine's record: its spec as created, with the values a read never answers.

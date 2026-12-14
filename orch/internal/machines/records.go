@@ -39,21 +39,41 @@ func (r *Reconciler) readRecords(ctx context.Context, p *pass) []error {
 }
 
 func (r *Reconciler) readHostRecords(ctx context.Context, p *pass, host string) error {
-	cursor, err := r.cfg.Store.EgressCursor(ctx, host)
+	stored, err := r.cfg.Store.EgressCursor(ctx, host)
 	if err != nil {
 		return err
 	}
-	recs, err := r.cfg.Hosts.EgressRecords(ctx, host, cursor)
-	if err != nil || len(recs) == 0 {
+	cursor := stored
+	ans, err := r.cfg.Hosts.EgressRecords(ctx, host, cursor.ID, cursor.Seq)
+	if err != nil {
 		return err
 	}
-	if first := recs[0].Seq; first > cursor+1 {
-		lost := first - cursor - 1
-		r.cfg.Log.Warn("a host dropped egress records orch had not read", "host", host, "lost", lost, "after", cursor, "next", first)
+	if cursor.ID != "" && ans.ID != cursor.ID {
+		// The host's file was lost and its ledger made anew, which numbers from 1: what orch read of
+		// the old one says nothing of this one, and the host answered from the start. What the old one still
+		// held when its file was lost is unknown (naru ADR 0117 item 4).
+		r.cfg.Log.Warn("a host's egress ledger is another than the one orch read", "host", host, "was", cursor.ID, "now", ans.ID)
 		r.fleetEvent(ctx, EventEgressRecordsLost, host, map[string]string{
-			"host": host, "lost": strconv.FormatInt(lost, 10), "after": strconv.FormatInt(cursor, 10), "next": strconv.FormatInt(first, 10)})
+			"host": host, "reason": "the host's egress ledger changed", "was": cursor.ID, "now": ans.ID, "after": strconv.FormatInt(cursor.Seq, 10)})
+		cursor = EgressCursor{ID: ans.ID}
+	} else if cursor.ID == "" {
+		cursor.ID = ans.ID
+	}
+	recs := ans.Records
+	if len(recs) == 0 {
+		if cursor == stored {
+			return nil
+		}
+		return r.appendUse(ctx, host, stored, cursor, nil)
+	}
+	if first := recs[0].Seq; first > cursor.Seq+1 {
+		lost := first - cursor.Seq - 1
+		r.cfg.Log.Warn("a host dropped egress records orch had not read", "host", host, "lost", lost, "after", cursor.Seq, "next", first)
+		r.fleetEvent(ctx, EventEgressRecordsLost, host, map[string]string{
+			"host": host, "lost": strconv.FormatInt(lost, 10), "after": strconv.FormatInt(cursor.Seq, 10), "next": strconv.FormatInt(first, 10)})
 	}
 	now := r.cfg.Clock.Now().UTC()
+	from := stored
 	for batch := range slices.Chunk(recs, MaxUseBatch) {
 		var evs []CallerEvent
 		for _, rec := range batch {
@@ -63,14 +83,20 @@ func (r *Reconciler) readHostRecords(ctx context.Context, p *pass, host string) 
 				}
 			}
 		}
-		to := batch[len(batch)-1].Seq
-		if err := r.cfg.Store.AppendUse(ctx, host, cursor, to, evs); err != nil {
-			if errors.Is(err, ErrRaced) {
-				return nil
-			}
+		to := EgressCursor{ID: cursor.ID, Seq: batch[len(batch)-1].Seq}
+		if err := r.appendUse(ctx, host, from, to, evs); err != nil {
 			return err
 		}
-		cursor = to
+		from = to
+	}
+	return nil
+}
+
+// appendUse appends evs and moves the host's cursor; a cursor another writer moved since it was
+// read is no failure, since the next pass reads from the one in the store.
+func (r *Reconciler) appendUse(ctx context.Context, host string, from, to EgressCursor, evs []CallerEvent) error {
+	if err := r.cfg.Store.AppendUse(ctx, host, from, to, evs); err != nil && !errors.Is(err, ErrRaced) {
+		return err
 	}
 	return nil
 }

@@ -18,14 +18,23 @@ import (
 
 // heldRecords is hostd's egress component as takeRecords sees it: the records the gateway made, of
 // which a read forgets those up to the sequence it names.
-type heldRecords struct{ records []egressapi.Record }
+type heldRecords struct {
+	records []egressapi.Record
+	id      string
+}
 
 func (h *heldRecords) SetSecrets(context.Context, []egressapi.Secret) error { return nil }
 func (h *heldRecords) Keys(context.Context) ([]egressapi.Key, error)        { return nil, nil }
 
-func (h *heldRecords) Records(after int64) ([]egressapi.Record, error) {
+func (h *heldRecords) Records(id string, after int64) (string, []egressapi.Record, error) {
+	if id != "" && id != h.id {
+		after = 0
+	}
 	h.records = slices.DeleteFunc(h.records, func(r egressapi.Record) bool { return r.Seq <= after })
-	return slices.Clone(h.records), nil
+	if h.id == "" {
+		h.id = "ledger-1"
+	}
+	return h.id, slices.Clone(h.records), nil
 }
 
 func (h *heldRecords) add(seq int64, r egressapi.Record) {
@@ -131,4 +140,23 @@ func TestTakeRecords_UseEventsBeyondTheirBoundDropTheOldestUseEventsAndNoStatusE
 	assert.EqualValues(t, 4, got[0].Count, "the oldest three went")
 	_, err = s.events("garam", cursor)
 	assert.Error(t, err, "a cursor before the dropped events is expired")
+}
+
+func TestTakeRecords_ALedgerMadeAnewIsReadFromItsStart(t *testing.T) {
+	dir := t.TempDir()
+	logs := &bytes.Buffer{}
+	eg := &heldRecords{}
+	s := recordsServer(t, dir, eg, logs)
+	eg.add(1, useRecord("0123456789abcdef", 1))
+	eg.add(2, useRecord("0123456789abcdef", 2))
+	eg.add(3, useRecord("0123456789abcdef", 3))
+	require.NoError(t, s.takeRecords())
+
+	eg.records, eg.id = nil, "ledger-2"
+	eg.add(1, useRecord("0123456789abcdef", 4))
+	require.NoError(t, s.takeRecords())
+	assert.Len(t, eventsOf(t, s, machineapi.EventSecretUse), 4, "the record numbered 1 is read though the cursor was 3")
+	assert.Contains(t, logs.String(), "ledger-2")
+	require.NoError(t, s.takeRecords())
+	assert.Len(t, eventsOf(t, s, machineapi.EventSecretUse), 4)
 }

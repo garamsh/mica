@@ -155,11 +155,12 @@ func (c *Client) PutRoutes(ctx context.Context, r routeapi.Table) (RoutesAnswer,
 	return out, err
 }
 
-// EgressRecords returns the records of the host's egress gateway after the host's sequence after,
-// and has the host forget those up to it.
-func (c *Client) EgressRecords(ctx context.Context, after int64) (EgressRecords, error) {
+// EgressRecords returns the records of the host's egress gateway after the host's sequence after of
+// the ledger id, and has the host forget those up to it. A host whose ledger is another answers every
+// record it holds, with its own ID.
+func (c *Client) EgressRecords(ctx context.Context, id string, after int64) (EgressRecords, error) {
 	var r EgressRecords
-	err := c.do(ctx, http.MethodGet, "/v1/egress/records?after="+strconv.FormatInt(after, 10), nil, &r)
+	err := c.do(ctx, http.MethodGet, "/v1/egress/records?after="+strconv.FormatInt(after, 10)+"&id="+url.QueryEscape(id), nil, &r)
 	return r, err
 }
 

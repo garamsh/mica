@@ -165,5 +165,8 @@ type EgressRecord struct {
 // sequence N, oldest first. The host forgets the records up to N, which the reader keeps, so a
 // reader that stores the last Seq it took with what it appended reads each record once.
 type EgressRecords struct {
+	// ID names the ledger the sequences are of. A host whose file was lost makes another ledger, which
+	// numbers from 1: a reader that holds another ID reads from 0.
+	ID      string         `json:"id"`
 	Records []EgressRecord `json:"records"`
 }

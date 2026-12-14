@@ -27,6 +27,13 @@ type CallerEvent struct {
 	Event  machineapi.Event
 }
 
+// EgressCursor is the last record of a host's egress ledger orch appended: the ledger's ID and the
+// record's sequence in it. A host whose file was lost makes a ledger of another ID.
+type EgressCursor struct {
+	ID  string `json:"id"`
+	Seq int64  `json:"seq"`
+}
+
 // MaxUseBatch is the most use events one AppendUse takes.
 const MaxUseBatch = 100
 
@@ -109,13 +116,13 @@ type Store interface {
 	// revision the read is current at. A nil after is the whole log. A revision above the current one
 	// is ErrBadCursor; one older than the log keeps is ErrCursorExpired.
 	Events(ctx context.Context, caller string, after *int64) ([]machineapi.Event, int64, error)
-	// EgressCursor returns the sequence of the last record of the host's egress gateway appended as a
-	// use event, 0 when none.
-	EgressCursor(ctx context.Context, host string) (int64, error)
+	// EgressCursor returns the last record of the host's egress gateway appended as a use event, the
+	// zero cursor when none.
+	EgressCursor(ctx context.Context, host string) (EgressCursor, error)
 	// AppendUse appends the use events, at most MaxUseBatch, to their callers' logs, which bound them
 	// apart from the status events, and moves the host's cursor from one sequence to the other in the
 	// same transaction, while it is still from; ErrRaced otherwise.
-	AppendUse(ctx context.Context, host string, from, to int64, evs []CallerEvent) error
+	AppendUse(ctx context.Context, host string, from, to EgressCursor, evs []CallerEvent) error
 	// MarkDeleting writes r, marked deleting, removes aliases, its Machine's, and appends ev in one
 	// transaction, while r and each alias are still the ones read; ErrRaced otherwise. An alias's
 	// create writes its Machine, so one created since r was read fails the guard.

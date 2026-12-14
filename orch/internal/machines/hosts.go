@@ -32,7 +32,7 @@ type Hosts interface {
 	GiveSecrets(ctx context.Context, host string, s hostapi.GatewaySecrets) error
 	// EgressRecords returns the records of the host's egress gateway after the host's sequence after,
 	// and has the host forget those up to it.
-	EgressRecords(ctx context.Context, host string, after int64) ([]hostapi.EgressRecord, error)
+	EgressRecords(ctx context.Context, host, ledger string, after int64) (hostapi.EgressRecords, error)
 }
 
 // Host is an admitted host as the reconciler sees it in one pass.

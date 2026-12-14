@@ -116,11 +116,11 @@ func (m *MachineHosts) GiveSecrets(ctx context.Context, host string, s hostapi.G
 	return m.c.act(ctx, host, false, func(ctx context.Context, a *hostapi.Client) error { return a.PutGatewaySecrets(ctx, s) })
 }
 
-func (m *MachineHosts) EgressRecords(ctx context.Context, host string, after int64) ([]hostapi.EgressRecord, error) {
-	var out []hostapi.EgressRecord
+func (m *MachineHosts) EgressRecords(ctx context.Context, host, ledger string, after int64) (hostapi.EgressRecords, error) {
+	var out hostapi.EgressRecords
 	err := m.c.act(ctx, host, false, func(ctx context.Context, a *hostapi.Client) error {
-		r, err := a.EgressRecords(ctx, after)
-		out = r.Records
+		var err error
+		out, err = a.EgressRecords(ctx, ledger, after)
 		return err
 	})
 	return out, err

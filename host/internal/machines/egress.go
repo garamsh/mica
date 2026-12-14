@@ -24,7 +24,7 @@ type Egress interface {
 	Keys(ctx context.Context) ([]egressapi.Key, error)
 	// Records returns the records the gateway made after the host's sequence after, and forgets
 	// those up to it, which the reader keeps (naru ADR 0104 item 10).
-	Records(after int64) ([]egressapi.Record, error)
+	Records(id string, after int64) (string, []egressapi.Record, error)
 }
 
 // gatewayKeys are the gateway's keys as the Machine API answers them, ordered by ID: none on a
@@ -141,18 +141,29 @@ func (s *Server) takeRecords() error {
 		return nil
 	}
 	s.mu.Lock()
-	cursor := s.rec.EgressCursor
+	stored, ledger := s.rec.EgressCursor, s.rec.EgressLedger
+	cursor := stored
 	s.mu.Unlock()
-	recs, err := s.o.Egress.Records(cursor)
-	if err != nil || len(recs) == 0 {
+	id, recs, err := s.o.Egress.Records(ledger, cursor)
+	if err != nil {
 		return err
 	}
-	if first := recs[0].Seq; first > cursor+1 {
+	if ledger != "" && id != ledger {
+		// The host's egress file was lost and its ledger made anew, which numbers from 1: it answered from
+		// its start (naru ADR 0117 item 4).
+		s.o.Log.Warn("the egress ledger is another than the one read", "was", ledger, "now", id)
+		cursor = 0
+	}
+	if len(recs) == 0 && id == ledger {
+		return nil
+	}
+	if len(recs) > 0 && recs[0].Seq > cursor+1 {
+		first := recs[0].Seq
 		s.o.Log.Warn("the egress records the host dropped past its most were not read", "lost", first-cursor-1, "after", cursor, "next", first)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.rec.EgressCursor != cursor {
+	if s.rec.EgressCursor != stored || s.rec.EgressLedger != ledger {
 		return nil
 	}
 	byID := map[string]*machine{}
@@ -172,7 +183,11 @@ func (s *Server) takeRecords() error {
 	for c := range touched {
 		s.trimLog(c, now)
 	}
-	s.rec.EgressCursor = recs[len(recs)-1].Seq
+	s.rec.EgressLedger = id
+	s.rec.EgressCursor = 0
+	if len(recs) > 0 {
+		s.rec.EgressCursor = recs[len(recs)-1].Seq
+	}
 	return s.save()
 }
 
