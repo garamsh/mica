@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 )
 
 // maxAnswer bounds an answer the client reads: a Health, an Authority, whose certificate names up
@@ -83,6 +85,28 @@ func (c *Client) Keys(ctx context.Context) ([]Key, error) {
 		return nil, err
 	}
 	return k.Keys, nil
+}
+
+// Records returns the gateway's records after the sequence after of the epoch given; an epoch
+// the gateway does not have, such as "", is answered every record it holds.
+func (c *Client) Records(ctx context.Context, epoch string, after int64) (Records, error) {
+	var r Records
+	data, err := c.do(ctx, http.MethodGet, recordsQuery(epoch, after, "after"), nil)
+	if err != nil {
+		return Records{}, err
+	}
+	return r, json.Unmarshal(data, &r)
+}
+
+// Forget has the gateway forget its records of the epoch up to and including through, which the
+// caller keeps. A gateway of another epoch forgets none.
+func (c *Client) Forget(ctx context.Context, epoch string, through int64) error {
+	_, err := c.do(ctx, http.MethodDelete, recordsQuery(epoch, through, "through"), nil)
+	return err
+}
+
+func recordsQuery(epoch string, seq int64, name string) string {
+	return RecordsPath + "?" + url.Values{"epoch": {epoch}, name: {strconv.FormatInt(seq, 10)}}.Encode()
 }
 
 // do sends body and returns the answer's body. An answer of 400 or above is an *Error.

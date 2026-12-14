@@ -36,8 +36,9 @@ name: release
 # tag to index.json. The store is written with a key that only the environment `releases`, which
 # only a v* tag deploys to, holds; GitHub holds no other copy of a release.
 #
-# The signed apt and dnf repositories (packaging/repository.sh) are not built here: they move to the
-# release store later (ADR 0095).
+# The repository job builds the signed apt and dnf repositories (packaging/repository.sh) of every
+# release that is not a pre-release, read back from the store, and puts them under <prefix>/apt/
+# (ADR 0116). A pre-release changes none.
 #
 # Moved by (every pin below): Dependabot (.github/dependabot.yml) proposes the bump of each action
 # SHA. The cosign version is moved by the PM, in a pull request that reads cosign's current
@@ -421,3 +422,92 @@ jobs:
         run: |
           curl -fsS --retry 3 -o published.json "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json"
           jq -e --arg v "$TAG" '.releases | map(.version) | index($v) != null' published.json
+
+  # The repositories hold the packages of every release that is not a pre-release, so each run reads
+  # them back from the store, as a user does, and checks them against the SHA256SUMS of their release
+  # (packaging/repository-inputs.sh). Package files are put once and never again; the indexes are
+  # put over, with a short cache, and the file that makes a repository current last. The key only
+  # writes, so a file is skipped when the public address already serves it at the same size.
+  repository:
+    if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
+    needs: [build, index]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: releases
+    concurrency:
+      group: release-repository
+      cancel-in-progress: false
+    env:
+      STORE: ${{ vars.RELEASES_PUBLIC_URL || 'https://dl.garam.sh' }}/${{ vars.RELEASES_PREFIX || 'mvmd' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      # The distribution's tools, not pinned, as the sign job's rpm: dpkg-scanpackages, rpmsign and
+      # createrepo_c. gpg, gpgv, jq and curl are the runner image's.
+      - name: Install the repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev rpm createrepo-c
+          createrepo_c --version
+
+      - name: Read the packages of the releases
+        run: packaging/repository-inputs.sh "$STORE" packages
+
+      - name: Build the repositories
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+          PACKAGES_SIGNING_PASSPHRASE: ${{ secrets.PACKAGES_SIGNING_PASSPHRASE }}
+        run: make repository PACKAGES_DIR="$PWD/packages" REPOSITORY_DIR="$PWD/repository" REPOSITORY_URL="$STORE/apt"
+
+      - name: Upload the repositories
+        working-directory: repository
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_ACCESS_KEY }}
+        run: |
+          test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY" \
+            || { echo "repository: the environment releases lacks the secrets RELEASES_ACCESS_KEY_ID and RELEASES_SECRET_ACCESS_KEY" >&2; exit 1; }
+          aws configure set default.s3.addressing_style path
+          aws configure set default.s3.multipart_threshold 64MB
+          aws configure set default.s3.multipart_chunksize 64MB
+          # put <file> <cache-control>: the file at <prefix>/apt/<file>.
+          put() {
+            aws s3 cp --endpoint-url "$RELEASES_ENDPOINT" --only-show-errors --cache-control "$2" \
+              "$1" "s3://$RELEASES_BUCKET/$RELEASES_PREFIX/apt/$1"
+            echo "repository: uploaded $RELEASES_PREFIX/apt/$1"
+          }
+          # package <file>: a package file is put once, and again only if the store serves another size.
+          package() {
+            served=$(curl -sI --retry 3 "$STORE/apt/$1" | tr -d '\r' | awk -F': ' 'tolower($1) == "content-length" { print $2 }')
+            if [ "$served" = "$(stat -c %s "$1")" ]; then
+              echo "repository: $1 is served already"
+            else
+              put "$1" 'public, max-age=31536000, immutable'
+            fi
+          }
+          short='public, max-age=60'
+          for f in deb/*.deb rpm/*.rpm; do package "$f"; done
+          # An index names the files above it, so it is put after them; the signed file of each
+          # repository, which makes it current, is last.
+          for f in mvmd.asc mvmd.gpg mvmd.repo mvmd.sources deb/Packages deb/Packages.gz deb/Release deb/Release.gpg; do put "$f" "$short"; done
+          put deb/InRelease "$short"
+          find rpm/repodata -type f ! -name 'repomd.xml*' | sort | while read -r f; do put "$f" 'public, max-age=31536000, immutable'; done
+          put rpm/repodata/repomd.xml "$short"
+          put rpm/repodata/repomd.xml.asc "$short"
+
+      # What a host checks, from the public address and with the key alone: apt's InRelease and
+      # dnf's repomd.xml against the key the repository publishes.
+      - name: Check the published repositories
+        run: |
+          mkdir check
+          for f in mvmd.gpg deb/InRelease deb/Release deb/Release.gpg rpm/repodata/repomd.xml rpm/repodata/repomd.xml.asc; do
+            mkdir -p "check/$(dirname "$f")"
+            curl -fsS --retry 3 -o "check/$f" "$STORE/apt/$f"
+          done
+          gpgv --keyring "$PWD/check/mvmd.gpg" check/deb/InRelease
+          gpgv --keyring "$PWD/check/mvmd.gpg" check/deb/Release.gpg check/deb/Release
+          gpgv --keyring "$PWD/check/mvmd.gpg" check/rpm/repodata/repomd.xml.asc check/rpm/repodata/repomd.xml
+          echo "repository: $STORE/apt serves repositories signed by the key of mvmd.gpg"

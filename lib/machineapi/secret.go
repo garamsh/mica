@@ -33,6 +33,7 @@ type SecretRequest struct {
 	Provider     string        `json:"provider,omitempty"`
 	GitHubApp    *GitHubApp    `json:"githubApp,omitempty"`
 	OAuthRefresh *OAuthRefresh `json:"oauthRefresh,omitempty"`
+	LLM          *LLM          `json:"llm,omitempty"`
 }
 
 // The providers of a secret.
@@ -43,7 +44,42 @@ const (
 	ProviderGitHubApp = "githubApp"
 	// ProviderOAuthRefresh puts in an access token the refresh token the value is obtains.
 	ProviderOAuthRefresh = "oauthRefresh"
+	// ProviderLLM puts the value, a model API's key, in only at the gateway's LLM listener, in
+	// place of the placeholder a Machine sends there, for a model LLM allows (ADR 0111).
+	ProviderLLM = "llm"
 )
+
+// The model APIs an LLM secret's key is for, which say the header the key goes in.
+const (
+	// LLMAnthropic puts the key in x-api-key.
+	LLMAnthropic = "anthropic"
+	// LLMOpenAI puts it in Authorization as a bearer token.
+	LLMOpenAI = "openai"
+)
+
+// The bounds of an LLM secret.
+const (
+	// MaxAllowedModels is the most models an LLM secret allows.
+	MaxAllowedModels = 64
+	// MaxModel is the longest a model's name may be.
+	MaxModel = 128
+)
+
+// LLM is the model API a ProviderLLM secret's key is for, one of LLMAnthropic and LLMOpenAI; the
+// models a request may name, 1 to MaxAllowedModels; and the limits on one Machine's use of it.
+type LLM struct {
+	Provider      string     `json:"provider"`
+	AllowedModels []string   `json:"allowedModels"`
+	Limits        *LLMLimits `json:"limits,omitempty"`
+}
+
+// LLMLimits are the most requests one Machine sends a minute, and the most tokens, its requests'
+// and its answers' together, it uses a day (UTC), through one LLM secret. A limit of 0, or absent
+// limits, is none.
+type LLMLimits struct {
+	RequestsPerMinute int64 `json:"requestsPerMinute,omitempty"`
+	TokensPerDay      int64 `json:"tokensPerDay,omitempty"`
+}
 
 // The client authentications of an OAuthRefresh (RFC 6749 §2.3.1).
 const (
@@ -89,6 +125,7 @@ type Secret struct {
 	Provider     string        `json:"provider"`
 	GitHubApp    *GitHubApp    `json:"githubApp,omitempty"`
 	OAuthRefresh *OAuthRefresh `json:"oauthRefresh,omitempty"`
+	LLM          *LLM          `json:"llm,omitempty"`
 }
 
 // SecretList is the body of GET .../secrets: the caller's secrets, ordered by name.
@@ -127,6 +164,15 @@ func (r SecretRequest) Clone() SecretRequest {
 		o := *r.OAuthRefresh
 		r.OAuthRefresh = &o
 	}
+	if r.LLM != nil {
+		l := *r.LLM
+		l.AllowedModels = slices.Clone(l.AllowedModels)
+		if l.Limits != nil {
+			m := *l.Limits
+			l.Limits = &m
+		}
+		r.LLM = &l
+	}
 	return r
 }
 
@@ -145,7 +191,7 @@ func (r SecretRequest) Answer(name string) Secret {
 		p = ProviderFixed
 	}
 	return Secret{Name: name, Hosts: r.Hosts, KeyID: r.KeyID, Body: r.Body, Query: r.Query, Provider: p,
-		GitHubApp: r.GitHubApp, OAuthRefresh: r.OAuthRefresh}
+		GitHubApp: r.GitHubApp, OAuthRefresh: r.OAuthRefresh, LLM: r.LLM}
 }
 
 // Fields returns the fields of r that a seal binds (ADR 0104 item 5), for the caller's secret name.
@@ -156,6 +202,12 @@ func (r SecretRequest) Fields(caller, name string) sealed.Fields {
 	}
 	if o := r.OAuthRefresh; o != nil {
 		f.OAuthRefresh = &sealed.OAuthRefresh{TokenURL: o.TokenURL, ClientID: o.ClientID, ClientAuth: o.ClientAuth, Scope: o.Scope}
+	}
+	if l := r.LLM; l != nil {
+		f.LLM = &sealed.LLM{Provider: l.Provider, AllowedModels: slices.Clone(l.AllowedModels)}
+		if l.Limits != nil {
+			f.LLM.RequestsPerMinute, f.LLM.TokensPerDay = l.Limits.RequestsPerMinute, l.Limits.TokensPerDay
+		}
 	}
 	return f
 }
@@ -228,14 +280,14 @@ func (r SecretRequest) CheckKey(keys []GatewayKey) error {
 // Check refuses, with a FieldError, a secret a PUT cannot take: a plaintext value or client
 // secret, which a server never takes (ADR 0104 item 4); a sealed value that CheckSealed refuses,
 // or a keyId that is not a key's ID; hosts that are not 1 to MaxGatewayHosts distinct gateway
-// hosts; a provider that is none of the three, or whose fields are absent, are another provider's,
-// or are not what checkGitHubApp and checkOAuthRefresh take. What a value holds is checked by the
+// hosts; a provider that is none of the four, or whose fields are absent, are another provider's,
+// or are not what checkGitHubApp, checkOAuthRefresh and checkLLM take. What a value holds is checked by the
 // gateway that opens it, since nothing else can (ADR 0104 item 6). No refusal quotes a value.
 func (r SecretRequest) Check() error {
 	switch r.Provider {
-	case "", ProviderFixed, ProviderGitHubApp, ProviderOAuthRefresh:
+	case "", ProviderFixed, ProviderGitHubApp, ProviderOAuthRefresh, ProviderLLM:
 	default:
-		return invalid("provider", "is none of %s, %s and %s", ProviderFixed, ProviderGitHubApp, ProviderOAuthRefresh)
+		return invalid("provider", "is none of %s, %s, %s and %s", ProviderFixed, ProviderGitHubApp, ProviderOAuthRefresh, ProviderLLM)
 	}
 	switch {
 	case r.Value != "":
@@ -261,13 +313,63 @@ func (r SecretRequest) Check() error {
 	if r.Provider != ProviderOAuthRefresh && r.OAuthRefresh != nil {
 		return invalid("oauthRefresh", "is given for a secret whose provider is not %s", ProviderOAuthRefresh)
 	}
+	if r.Provider != ProviderLLM && r.LLM != nil {
+		return invalid("llm", "is given for a secret whose provider is not %s", ProviderLLM)
+	}
 	switch r.Provider {
 	case ProviderGitHubApp:
 		return checkGitHubApp(r.GitHubApp)
 	case ProviderOAuthRefresh:
 		return checkOAuthRefresh(r.OAuthRefresh)
+	case ProviderLLM:
+		return r.checkLLM()
 	}
 	return nil
+}
+
+// checkLLM refuses an llm secret whose LLM is absent; that names other than one host, or a host
+// led by "*.", since the gateway sends each request to that one host; that is put in a body or a
+// query, since the key goes in a header alone; whose LLM's provider is neither model API; whose
+// models are not 1 to MaxAllowedModels distinct names of 1 to MaxModel visible ASCII characters
+// with no quote or backslash; or whose limits are below 0 or above sealed.MaxJSONInteger.
+func (r SecretRequest) checkLLM() error {
+	l := r.LLM
+	var limits LLMLimits
+	if l != nil && l.Limits != nil {
+		limits = *l.Limits
+	}
+	switch {
+	case l == nil:
+		return invalid("llm", "is absent: an %s secret names its model API and the models it allows", ProviderLLM)
+	case len(r.Hosts) != 1 || strings.HasPrefix(r.Hosts[0], "*."):
+		return invalid("hosts", "is not one host with no \"*.\": an %s secret's requests go to the one host it names", ProviderLLM)
+	case r.Body || r.Query:
+		return invalid("body", "or query is set: an %s secret's key goes in a header alone", ProviderLLM)
+	case l.Provider != LLMAnthropic && l.Provider != LLMOpenAI:
+		return invalid("llm.provider", "is neither %s nor %s", LLMAnthropic, LLMOpenAI)
+	case len(l.AllowedModels) == 0 || len(l.AllowedModels) > MaxAllowedModels:
+		return invalid("llm.allowedModels", "does not name 1 to %d models", MaxAllowedModels)
+	case limits.RequestsPerMinute < 0 || limits.RequestsPerMinute > sealed.MaxJSONInteger:
+		return invalid("llm.limits.requestsPerMinute", "is not 0 to %d", int64(sealed.MaxJSONInteger))
+	case limits.TokensPerDay < 0 || limits.TokensPerDay > sealed.MaxJSONInteger:
+		return invalid("llm.limits.tokensPerDay", "is not 0 to %d", int64(sealed.MaxJSONInteger))
+	}
+	for i, m := range l.AllowedModels {
+		field := fmt.Sprintf("llm.allowedModels[%d]", i)
+		switch {
+		case !IsModel(m):
+			return invalid(field, "is not 1 to %d visible ASCII characters with no quote or backslash", MaxModel)
+		case slices.Contains(l.AllowedModels[:i], m):
+			return invalid(field, "names %s twice", m)
+		}
+	}
+	return nil
+}
+
+// IsModel reports whether m is a model's name as an LLM secret allows one: 1 to MaxModel visible
+// ASCII characters with no quote or backslash.
+func IsModel(m string) bool {
+	return m != "" && len(m) <= MaxModel && !strings.ContainsFunc(m, func(c rune) bool { return c <= ' ' || c > '~' || c == '"' || c == '\\' })
 }
 
 // CheckSealed refuses, with a FieldError of field, what cannot be a value of at most

@@ -243,3 +243,71 @@ func TestMarkDeleting_RefusesAMachineGivenAnAliasSinceItWasRead(t *testing.T) {
 	_, _, err = s.Alias(ctx, "app.m.example")
 	assert.ErrorIs(t, err, machines.ErrNotFound, "the alias goes in the delete's write")
 }
+
+func use(r machines.Record, n int64, at time.Time) machines.CallerEvent {
+	return machines.CallerEvent{Caller: r.Caller, Seq: n, Event: machineapi.Event{Type: machineapi.EventSecretUse, Machine: r.Name, ID: r.ID, Status: r.Status, Time: at, Secret: "github", Count: n}}
+}
+
+func TestAppendUse_AMachinesUseEventsBeyondTheirBoundDropItsOldestUseEventsAndNoStatusEvent(t *testing.T) {
+	s := newStore(t)
+	machinesetcd.KeepUseEvents(s, 3)
+	ctx := t.Context()
+	now := time.Now()
+	r := record("garam", "web", "0123456789abcdef")
+	require.NoError(t, s.Create(ctx, r, 0, event(r, now)))
+	_, rev, err := s.Machine(ctx, "garam", "web")
+	require.NoError(t, err)
+	require.NoError(t, update(ctx, s, r, rev, now.Add(time.Second)))
+
+	require.NoError(t, s.AppendUse(ctx, "h-a", machines.EgressCursor{}, machines.EgressCursor{ID: "l1", Seq: 5}, []machines.CallerEvent{use(r, 1, now), use(r, 2, now), use(r, 3, now), use(r, 4, now), use(r, 5, now)}))
+
+	evs, _, err := s.Events(ctx, "garam", nil)
+	require.NoError(t, err)
+	var counts []int64
+	status := 0
+	for _, e := range evs {
+		if e.Type == machineapi.EventStatus {
+			status++
+		} else {
+			counts = append(counts, e.Count)
+		}
+	}
+	assert.Equal(t, 2, status, "both status events stay")
+	assert.Equal(t, []int64{3, 4, 5}, counts, "the newest three use events stay, oldest first")
+}
+
+func TestAppendUse_AUseEventsDropExpiresACursorBeforeIt(t *testing.T) {
+	s := newStore(t)
+	machinesetcd.KeepUseEvents(s, 1)
+	ctx := t.Context()
+	r := record("garam", "web", "0123456789abcdef")
+	require.NoError(t, s.Create(ctx, r, 0, event(r, time.Now())))
+	_, cursor, err := s.Events(ctx, "garam", nil)
+	require.NoError(t, err)
+	require.NoError(t, s.AppendUse(ctx, "h-a", machines.EgressCursor{}, machines.EgressCursor{ID: "l1", Seq: 2}, []machines.CallerEvent{use(r, 1, time.Now()), use(r, 2, time.Now())}))
+	_, _, err = s.Events(ctx, "garam", &cursor)
+	assert.ErrorIs(t, err, machines.ErrCursorExpired, "the log no longer holds what followed the cursor")
+}
+
+func TestAppendUse_TheCursorMovesWithTheEventsAndOnlyFromWhereItWas(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	r := record("garam", "web", "0123456789abcdef")
+	require.NoError(t, s.Create(ctx, r, 0, event(r, time.Now())))
+	cur, err := s.EgressCursor(ctx, "h-a")
+	require.NoError(t, err)
+	assert.Zero(t, cur, "none yet")
+
+	require.NoError(t, s.AppendUse(ctx, "h-a", machines.EgressCursor{}, machines.EgressCursor{ID: "l1", Seq: 4}, []machines.CallerEvent{use(r, 4, time.Now())}))
+	assert.ErrorIs(t, s.AppendUse(ctx, "h-a", machines.EgressCursor{}, machines.EgressCursor{ID: "l1", Seq: 4}, []machines.CallerEvent{use(r, 4, time.Now())}), machines.ErrRaced, "the same batch again, from a cursor read before")
+	assert.ErrorIs(t, s.AppendUse(ctx, "h-a", machines.EgressCursor{ID: "l1", Seq: 2}, machines.EgressCursor{ID: "l1", Seq: 6}, nil), machines.ErrRaced, "a cursor that is not the stored one")
+	cur, err = s.EgressCursor(ctx, "h-a")
+	require.NoError(t, err)
+	assert.Equal(t, machines.EgressCursor{ID: "l1", Seq: 4}, cur)
+	evs, _, err := s.Events(ctx, "garam", nil)
+	require.NoError(t, err)
+	assert.Len(t, evs, 2, "the status event and one use event, not two")
+	require.NoError(t, s.AppendUse(ctx, "h-a", machines.EgressCursor{ID: "l1", Seq: 4}, machines.EgressCursor{ID: "l1", Seq: 9}, nil), "records that make no event still move the cursor")
+	cur, _ = s.EgressCursor(ctx, "h-a")
+	assert.Equal(t, machines.EgressCursor{ID: "l1", Seq: 9}, cur)
+}

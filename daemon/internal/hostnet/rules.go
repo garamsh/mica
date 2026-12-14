@@ -59,7 +59,8 @@ func egressChain(tap string) string  { return "eg_" + tap }
 func ingressChain(tap string) string { return "in_" + tap }
 
 // addBase adds the tables, the base chains and the rules that do not belong to
-// one Machine: the VMM users' output drop (ADR 0015) and the masquerade of
+// one Machine: the VMM users' output drop (ADR 0015), the drop of a Machine's new
+// connections to private ranges (ADR 0114) and the masquerade of
 // what leaves the node (ADR 0011). Adding a table that exists changes nothing.
 func (n *Network) addBase(c *nftables.Conn, t tables) {
 	c.AddTable(t.netdev)
@@ -70,8 +71,8 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 			Hooknum: hook, Priority: nftables.ChainPriorityFilter, Policy: &policyAccept,
 		})
 	}
-	filter(chainForward, nftables.ChainHookForward)
-	filter(chainInput, nftables.ChainHookInput)
+	forward := filter(chainForward, nftables.ChainHookForward)
+	input := filter(chainInput, nftables.ChainHookInput)
 	output := filter(chainOutput, nftables.ChainHookOutput)
 	post := c.AddChain(&nftables.Chain{
 		Table: t.inet, Name: chainPostrouting, Type: nftables.ChainTypeNAT,
@@ -83,6 +84,7 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 		Table: t.inet, Chain: output,
 		Exprs: join(skuidIn(r.First, r.First+r.Count-1), verdict(expr.VerdictDrop)),
 	})
+	n.addPrivateRangeDrops(c, t, forward, input)
 	// An accept ends the chain, so a destination in a no-masquerade prefix
 	// skips the masquerade rules below it.
 	for _, p := range n.cfg.NoMasquerade {

@@ -26,11 +26,11 @@ func (f *Fake) putSecret(caller, name string, r machineapi.SecretRequest) (machi
 	if err := r.Check(); err != nil {
 		return machineapi.Secret{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if err := r.CheckKey(f.o.GatewayKeys); err != nil {
 		return machineapi.Secret{}, false, refuse(http.StatusUnprocessableEntity, machineapi.CodeInvalid, "%v", err)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	a := f.account(caller)
 	stored, held := a.secrets[name]
 	if held {
@@ -40,6 +40,22 @@ func (f *Fake) putSecret(caller, name string, r machineapi.SecretRequest) (machi
 	}
 	a.secrets[name] = r.Clone()
 	return r.Answer(name), !held, nil
+}
+
+// SetGatewayKeys replaces the gateway keys the Fake answers and takes a secret's keyId from, as a
+// rotation on a server changes them. A secret sealed to a key no longer among them is kept, as a
+// server keeps one.
+func (f *Fake) SetGatewayKeys(keys []machineapi.GatewayKey) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.o.GatewayKeys = slices.Clone(keys)
+}
+
+// gatewayKeys are the gateway keys the Fake answers now.
+func (f *Fake) gatewayKeys() []machineapi.GatewayKey {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.o.GatewayKeys)
 }
 
 func (f *Fake) secret(caller, name string) (machineapi.Secret, error) {

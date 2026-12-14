@@ -24,8 +24,8 @@ const (
 const MaxJSONInteger = 1<<53 - 1
 
 // Fields are the fields of a secret that a seal binds: every one but the value (ADR 0104 item 5).
-// Provider is the provider as the secret states it, "" for fixed; GitHubApp and OAuthRefresh are
-// bound only for the provider that takes them.
+// Provider is the provider as the secret states it, "" for fixed; GitHubApp, OAuthRefresh and LLM
+// are bound only for the provider that takes them.
 type Fields struct {
 	Caller       string
 	Name         string
@@ -35,6 +35,7 @@ type Fields struct {
 	Provider     string
 	GitHubApp    *GitHubApp
 	OAuthRefresh *OAuthRefresh
+	LLM          *LLM
 }
 
 // GitHubApp is a githubApp secret's App, as the seal binds it.
@@ -53,15 +54,25 @@ type OAuthRefresh struct {
 	Scope      string
 }
 
+// LLM is an llm secret's model API, allowed models and limits, as the seal binds them.
+type LLM struct {
+	Provider          string
+	AllowedModels     []string
+	RequestsPerMinute int64
+	TokensPerDay      int64
+}
+
 // Info is the HPKE info of a value sealed under label for the secret f: the label, a zero byte,
 // and the RFC 8785 encoding of the object
 //
-//	{"body", "caller", "githubApp", "hosts", "name", "oauthRefresh", "provider", "query"}
+//	{"body", "caller", "githubApp", "hosts", "llm", "name", "oauthRefresh", "provider", "query"}
 //
 // whose hosts are sorted, whose provider is "fixed" when f states none, whose githubApp
-// ({"api", "appId", "installationId"}) is present only for a githubApp secret and whose
-// oauthRefresh ({"clientAuth", "clientId", "scope", "tokenUrl"}) only for an oauthRefresh one;
-// an api or a scope that is empty is absent. A field that is not well-formed UTF-8, a lone
+// ({"api", "appId", "installationId"}) is present only for a githubApp secret, whose
+// oauthRefresh ({"clientAuth", "clientId", "scope", "tokenUrl"}) only for an oauthRefresh one,
+// and whose llm ({"allowedModels", "limits": {"requestsPerMinute", "tokensPerDay"}, "provider"},
+// the models sorted and a limit of 0 written as 0) only for an llm one; an api or a scope that is
+// empty is absent. A field that is not well-formed UTF-8, a lone
 // surrogate's encoding among them, is refused with ErrNotUTF8 naming it: RFC 8785 has no form for
 // it, and writing it as U+FFFD would give two secrets one info.
 func (f Fields) Info(label string) ([]byte, error) {
@@ -90,6 +101,13 @@ func (f Fields) Info(label string) ([]byte, error) {
 			r["scope"] = f.OAuthRefresh.Scope
 		}
 		o["oauthRefresh"] = r
+	}
+	if provider == "llm" && f.LLM != nil {
+		o["llm"] = object{
+			"allowedModels": slices.Sorted(slices.Values(f.LLM.AllowedModels)),
+			"limits":        object{"requestsPerMinute": f.LLM.RequestsPerMinute, "tokensPerDay": f.LLM.TokensPerDay},
+			"provider":      f.LLM.Provider,
+		}
 	}
 	var b strings.Builder
 	b.WriteString(label)

@@ -260,15 +260,53 @@ const (
 	EventStatus EventType = "status"
 	// EventDeleted is the Machine gone, its volumes with it, and its name free.
 	EventDeleted EventType = "deleted"
+	// EventSecretUse is the count of the values a host's gateway put in for the Machine's requests of
+	// a secret to a host in a minute, from spec release 13: Secret, Host, Minute and Count. It holds
+	// no value.
+	EventSecretUse EventType = "machine.secret-use"
+	// EventSealFailure is a secret of the Machine whose sealed value its host's gateway could not
+	// open, from spec release 13: Secret, Reason and At. The gateway refuses the requests that need
+	// the value until the caller puts the secret again.
+	EventSealFailure EventType = "machine.seal-failure"
+	// EventLLMUsage is the Machine's use of an llm secret for a model in a minute, from spec release
+	// 13: Secret, Model, Minute, Requests, InputTokens, OutputTokens and Refused.
+	EventLLMUsage EventType = "machine.llm-usage"
+	// EventLLMLimit is a request of the Machine past a limit of an llm secret, from spec release 13:
+	// Secret, Model, Limit, At and RetryAfter.
+	EventLLMLimit EventType = "machine.llm-limit"
 )
 
-// Event is one change of one of the caller's Machines.
+// Event is one change of one of the caller's Machines, or from spec release 13 one count or refusal
+// of its secrets. An event of a type from release 13 carries the Machine's status as it was when the
+// event was logged, and the fields its type names; none holds a value, a sealed value, a path or a
+// query.
 type Event struct {
 	Type    EventType `json:"type"`
 	Machine string    `json:"machine"`
 	ID      string    `json:"id"`
 	Status  Status    `json:"status"`
 	Time    time.Time `json:"time"`
+	// Secret is the name of the caller's secret the event is about.
+	Secret string `json:"secret,omitempty"`
+	// Host is the destination host of a secret's use.
+	Host string `json:"host,omitempty"`
+	// Model is the model of an llm secret's use or limit.
+	Model string `json:"model,omitempty"`
+	// Minute is the start of the minute a count is of.
+	Minute *time.Time `json:"minute,omitempty"`
+	// Count is the values put in during the minute.
+	Count        int64 `json:"count,omitempty"`
+	Requests     int64 `json:"requests,omitempty"`
+	InputTokens  int64 `json:"inputTokens,omitempty"`
+	OutputTokens int64 `json:"outputTokens,omitempty"`
+	// Refused is the requests the gateway refused during the minute.
+	Refused int64 `json:"refused,omitempty"`
+	// Reason says why a sealed value did not open.
+	Reason string `json:"reason,omitempty"`
+	// Limit names the limit a request passed, and At and RetryAfter say when and until when.
+	Limit      string     `json:"limit,omitempty"`
+	At         *time.Time `json:"at,omitempty"`
+	RetryAfter *time.Time `json:"retryAfter,omitempty"`
 }
 
 // EventPage is the body of GET .../events: the events after the cursor asked for, oldest first,

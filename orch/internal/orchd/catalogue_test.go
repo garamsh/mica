@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mvmd/lib/machineapi"
 )
 
 // section returns the lines of the "### Observability" subsection of a responsibility document.
@@ -122,10 +124,15 @@ func TestCatalogue_ListsWhatTheCodeNames(t *testing.T) {
 			wantOrch[e] = true
 		}
 	}
-	// The Machine API's codes and event types are the machines.md rows that are not machine.*; the
-	// lib/machineapi test holds them.
+	// The Machine API's codes and event types are the machines.md rows that are not fleet events of
+	// Machines, which are machine.* but for the use events of release 13; the lib/machineapi test
+	// holds them.
+	use := map[string]bool{}
+	for _, typ := range []machineapi.EventType{machineapi.EventSecretUse, machineapi.EventSealFailure, machineapi.EventLLMUsage, machineapi.EventLLMLimit} {
+		use[string(typ)] = true
+	}
 	for name := range machinesDoc {
-		if !strings.HasPrefix(name, "machine.") {
+		if !strings.HasPrefix(name, "machine.") || use[name] {
 			delete(machinesDoc, name)
 		}
 	}

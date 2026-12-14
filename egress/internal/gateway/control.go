@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/garamsh/mvmd/lib/egressapi"
 )
@@ -46,7 +47,32 @@ func (g *Gateway) ControlHandler() http.Handler {
 		}
 		answer(w, http.StatusOK, egressapi.Authority{Certificate: string(cert)})
 	})
+	mux.HandleFunc("GET "+egressapi.RecordsPath, func(w http.ResponseWriter, r *http.Request) {
+		after, ok := recordsSeq(w, r, "after")
+		if !ok {
+			return
+		}
+		answer(w, http.StatusOK, g.records.after(r.URL.Query().Get("epoch"), after))
+	})
+	mux.HandleFunc("DELETE "+egressapi.RecordsPath, func(w http.ResponseWriter, r *http.Request) {
+		through, ok := recordsSeq(w, r, "through")
+		if !ok {
+			return
+		}
+		g.records.forget(r.URL.Query().Get("epoch"), through)
+		w.WriteHeader(http.StatusNoContent)
+	})
 	return mux
+}
+
+// recordsSeq reads the sequence the query names, or answers 400.
+func recordsSeq(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
+	n, err := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+	if err != nil || n < 0 {
+		answerError(w, http.StatusBadRequest, "the query's "+name+" is not a sequence number")
+		return 0, false
+	}
+	return n, true
 }
 
 func answerError(w http.ResponseWriter, status int, msg string) {

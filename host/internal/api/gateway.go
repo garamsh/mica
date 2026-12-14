@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,13 +29,16 @@ const (
 	caFileMode = 0o644
 )
 
-// proxyVars name the gateway as a Machine's HTTP proxy (naru ADR 0081 item 5); bundleVars point the
-// common TLS clients at the bundle, and caVar Node.js at the CA alone, whose roots it adds to its
-// own (item 13). hostd sets each one the request does not.
+// proxyVars name the gateway as a Machine's HTTP proxy (naru ADR 0081 item 5), and noProxyVars
+// the gateway's address as one a client reaches without it, so that a request to the LLM listener
+// goes there directly (ADR 0111); bundleVars point the common TLS clients at the bundle, and caVar
+// Node.js at the CA alone, whose roots it adds to its own (item 13). hostd sets each one the
+// request does not.
 var (
-	proxyVars  = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
-	bundleVars = []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"}
-	caVar      = "NODE_EXTRA_CA_CERTS"
+	proxyVars   = []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
+	noProxyVars = []string{"NO_PROXY", "no_proxy"}
+	bundleVars  = []string{"SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO"}
+	caVar       = "NODE_EXTRA_CA_CERTS"
 )
 
 // addressTries bounds how many addresses a create with bindings asks mvmd for, each refused as
@@ -112,11 +116,13 @@ func (s *Server) noEgress(w http.ResponseWriter) bool {
 	return true
 }
 
-// gatewayRule is the egress rule that admits a Machine to the gateway's port and no further port of
-// the host (naru ADR 0081 item 1).
+// gatewayRule is the egress rule that admits a Machine to the gateway's ports, the proxy's and the
+// LLM listener's, and no further port of the host (naru ADR 0081 item 1, ADR 0111 item 2).
 func (s *Server) gatewayRule() mvmd.Rule {
 	port := uint32(gatewayPort())
-	return mvmd.Rule{Prefix: netip.PrefixFrom(s.deps.Egress.Listen(), 32).String(), Protocol: "tcp", Ports: []hostapi.PortRange{{First: port, Last: port}}}
+	llm, _ := strconv.ParseUint(wire.LLMPort, 10, 16)
+	return mvmd.Rule{Prefix: netip.PrefixFrom(s.deps.Egress.Listen(), 32).String(), Protocol: "tcp",
+		Ports: []hostapi.PortRange{{First: port, Last: port}, {First: uint32(llm), Last: uint32(llm)}}}
 }
 
 // withGatewayRule returns the policy with the gateway's rule added after the request's own, which
@@ -132,6 +138,7 @@ func (s *Server) gateThrough(p *plan) {
 	p.create.Policy = s.withGatewayRule(p.create.Policy)
 	proxy := "http://" + netip.AddrPortFrom(s.deps.Egress.Listen(), gatewayPort()).String()
 	p.create.Env = withDefaults(p.create.Env, proxyVars, proxy)
+	p.create.Env = withDefaults(p.create.Env, noProxyVars, s.deps.Egress.Listen().String())
 }
 
 // gatewayPort is the port the gateway takes Machines' proxy connections on.
@@ -162,13 +169,9 @@ func (s *Server) addAuthority(ctx context.Context, c *mvmd.Create, id string) er
 	if err != nil || !ok {
 		return err
 	}
-	bundle := ca
-	if s.deps.HostRoots != "" {
-		roots, err := os.ReadFile(s.deps.HostRoots)
-		if err != nil {
-			return fmt.Errorf("the host's trusted roots: %w", err)
-		}
-		bundle = ca + "\n" + string(roots)
+	bundle, err := s.bundle(ca)
+	if err != nil {
+		return err
 	}
 	files := append(slices.Clone(c.Files),
 		hostapi.File{Path: caPath, Mode: caFileMode, Content: []byte(ca)},
@@ -178,6 +181,60 @@ func (s *Server) addAuthority(ctx context.Context, c *mvmd.Create, id string) er
 	}
 	c.Files = files
 	c.Env = withAuthorityEnv(c.Env)
+	return nil
+}
+
+// bundle returns the bundle of the CA ca and the host's trusted roots, the CA alone when the host
+// names none.
+func (s *Server) bundle(ca string) (string, error) {
+	if s.deps.HostRoots == "" {
+		return ca, nil
+	}
+	roots, err := os.ReadFile(s.deps.HostRoots)
+	if err != nil {
+		return "", fmt.Errorf("the host's trusted roots: %w", err)
+	}
+	return ca + "\n" + string(roots), nil
+}
+
+// refreshAuthority gives a Machine resumed from a snapshot the CA the gateway holds for its
+// workspace id, in place of the one the snapshot's files hold: a gateway that did not hold the
+// workspace made a new CA when the resume put it (#1005). A Machine whose snapshot has no CA file was
+// never given one, and one whose workspace has no CA has no secret to intercept for; each is left as
+// it is. The Machine's variables name the same two paths as before, so the files alone change.
+func (s *Server) refreshAuthority(ctx context.Context, name, id string) error {
+	ca, ok, err := s.deps.Egress.Authority(ctx, id)
+	if err != nil {
+		return gatewayError{err}
+	}
+	if !ok {
+		return nil
+	}
+	var held bytes.Buffer
+	err = s.deps.Runtime.ReadFile(ctx, name, caPath, func(b []byte) error {
+		if held.Len()+len(b) > hostapi.MaxGuestBytes {
+			return errTooLarge
+		}
+		held.Write(b)
+		return nil
+	})
+	switch {
+	case errors.Is(err, mvmd.ErrNotFound):
+		return nil
+	case err != nil && !errors.Is(err, errTooLarge):
+		return err
+	case err == nil && held.String() == ca:
+		return nil
+	}
+	bundle, err := s.bundle(ca)
+	if err != nil {
+		return err
+	}
+	for path, content := range map[string]string{caPath: ca, bundlePath: bundle} {
+		if err := s.deps.Runtime.WriteFile(ctx, name, path, strings.NewReader(content)); err != nil {
+			return fmt.Errorf("give the resumed Machine its gateway's CA at %s: %w", path, err)
+		}
+	}
 	return nil
 }
 

@@ -85,6 +85,10 @@ func egressSecrets(in []hostapi.GatewaySecret) []egressapi.Secret {
 				SealedClientSecret: string(o.SealedClientSecret), Scope: o.Scope,
 			}
 		}
+		if l := sc.LLM; l != nil {
+			e.LLM = &egressapi.LLM{Provider: l.Provider, AllowedModels: slices.Clone(l.AllowedModels),
+				Limits: egressapi.LLMLimits{RequestsPerMinute: l.RequestsPerMinute, TokensPerDay: l.TokensPerDay}}
+		}
 		out = append(out, e)
 	}
 	return out

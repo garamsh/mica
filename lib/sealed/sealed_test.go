@@ -171,6 +171,31 @@ func TestInfo_EachBoundFieldChangesIt(t *testing.T) {
 	}
 }
 
+func TestInfo_BindsAnLLMSecretsAPIModelsAndLimits(t *testing.T) {
+	base := func() sealed.Fields {
+		return sealed.Fields{Caller: "garam", Name: "claude", Hosts: []string{"api.anthropic.com"}, Provider: "llm",
+			LLM: &sealed.LLM{Provider: "anthropic", AllowedModels: []string{"m-a", "m-b"}, RequestsPerMinute: 60, TokensPerDay: 1000}}
+	}
+	want := string(infoOf(t, base(), sealed.ValueLabel))
+	assert.Contains(t, want, `"llm":{"allowedModels":["m-a","m-b"],"limits":{"requestsPerMinute":60,"tokensPerDay":1000},"provider":"anthropic"}`)
+	same := base()
+	same.LLM.AllowedModels = []string{"m-b", "m-a"}
+	assert.Equal(t, want, string(infoOf(t, same, sealed.ValueLabel)), "control: the models' order is not bound")
+	for what, change := range map[string]func(*sealed.Fields){
+		"llm provider":      func(f *sealed.Fields) { f.LLM.Provider = "openai" },
+		"allowedModels":     func(f *sealed.Fields) { f.LLM.AllowedModels = []string{"m-a"} },
+		"requestsPerMinute": func(f *sealed.Fields) { f.LLM.RequestsPerMinute = 0 },
+		"tokensPerDay":      func(f *sealed.Fields) { f.LLM.TokensPerDay = 1001 },
+	} {
+		f := base()
+		change(&f)
+		assert.NotEqual(t, want, string(infoOf(t, f, sealed.ValueLabel)), what)
+	}
+	fixed := base()
+	fixed.Provider = ""
+	assert.NotContains(t, string(infoOf(t, fixed, sealed.ValueLabel)), `"llm"`, "llm is bound only for an llm secret")
+}
+
 func TestInfo_RefusesAStringThatIsNotUTF8(t *testing.T) {
 	base := func() sealed.Fields {
 		return sealed.Fields{Caller: "garam", Name: "k", Hosts: []string{"a.example", "b.example"}, Provider: "oauthRefresh",

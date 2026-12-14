@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: naru Machine API
   version: machines/v1alpha1
-  x-spec-release: 11
+  x-spec-release: 13
   description: The Machine API of naru. The requirements are docs/architecture/naru/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
@@ -690,6 +690,10 @@ components:
       x-extensible-enum:
       - status
       - deleted
+      - machine.secret-use
+      - machine.seal-failure
+      - machine.llm-usage
+      - machine.llm-limit
     Code:
       type: string
       description: A reader keeps a code it does not know.
@@ -1105,6 +1109,47 @@ components:
         time:
           type: string
           format: date-time
+        secret:
+          type: string
+          description: Added in spec release 13. The caller's secret a machine.* event is about.
+        host:
+          type: string
+          description: The destination host of a machine.secret-use.
+        model:
+          type: string
+          description: The model of a machine.llm-usage or machine.llm-limit.
+        minute:
+          type: string
+          format: date-time
+          description: The start of the minute a machine.secret-use or machine.llm-usage counts.
+        count:
+          type: integer
+          format: int64
+          description: The values put in during the minute, of a machine.secret-use.
+        requests:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        refused:
+          type: integer
+          format: int64
+        reason:
+          type: string
+          description: Why a sealed value did not open, of a machine.seal-failure.
+        limit:
+          type: string
+          description: The limit a machine.llm-limit's request passed.
+        at:
+          type: string
+          format: date-time
+        retryAfter:
+          type: string
+          format: date-time
     EventPage:
       type: object
       required:
@@ -1389,11 +1434,13 @@ components:
           description: Whether the gateway may also put the value in a request's URL query. Off when absent, for the reason of body.
         provider:
           type: string
-          description: What is put in, one of fixed, githubApp and oauthRefresh; fixed when absent. An open enum, as every other (MA-41).
+          description: What is put in, one of fixed, githubApp, oauthRefresh and, since spec release 12, llm; fixed when absent. An open enum, as every other (MA-41).
         githubApp:
           $ref: '#/components/schemas/GitHubApp'
         oauthRefresh:
           $ref: '#/components/schemas/OAuthRefresh'
+        llm:
+          $ref: '#/components/schemas/LLM'
     GitHubApp:
       type: object
       description: Required by the githubApp provider and refused with another.
@@ -1444,6 +1491,41 @@ components:
           maxLength: 1024
           type: string
           description: Optional scope to ask for, of the characters RFC 6749 section 3.3 allows.
+    LLM:
+      type: object
+      description: Added in spec release 12. Required by the llm provider and refused with another (MA-65). An llm secret names one host, with no "*.", and neither body nor query; its value, the model API's key, is put in only at the gateway's LLM listener, port 8090 of the Machine's gateway address, for a request whose placeholder and source are the binding Machine's and whose model is allowed.
+      required:
+      - provider
+      - allowedModels
+      properties:
+        provider:
+          type: string
+          description: The model API, anthropic or openai, which says the header the key goes in, x-api-key or Authorization as a bearer token.
+        allowedModels:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: The models a request may name, each named once; any other is refused 403.
+          items:
+            type: string
+            pattern: '^[!#-\[\]-~]{1,128}$'
+            maxLength: 128
+        limits:
+          $ref: '#/components/schemas/LLMLimits'
+    LLMLimits:
+      type: object
+      description: The limits on one Machine's use of one llm secret; a request past one is refused 429 with Retry-After. A limit absent or 0 is none.
+      properties:
+        requestsPerMinute:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+          description: The most requests a minute.
+        tokensPerDay:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+          description: The most tokens a day (UTC), the requests' and the answers' together, as the answers' usage counts them.
     Secret:
       type: object
       required:
@@ -1469,11 +1551,13 @@ components:
           type: boolean
         provider:
           type: string
-          description: One of fixed, githubApp and oauthRefresh, always stated; fixed for a secret put without one.
+          description: One of fixed, githubApp, oauthRefresh and llm, always stated; fixed for a secret put without one.
         githubApp:
           $ref: '#/components/schemas/GitHubApp'
         oauthRefresh:
           $ref: '#/components/schemas/OAuthRefresh'
+        llm:
+          $ref: '#/components/schemas/LLM'
     GatewayKeyList:
       type: object
       required:

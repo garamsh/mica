@@ -35,6 +35,8 @@ type Control interface {
 	Health(ctx context.Context) (egressapi.Health, error)
 	Authority(ctx context.Context, id string) (string, error)
 	Keys(ctx context.Context) ([]egressapi.Key, error)
+	Records(ctx context.Context, epoch string, after int64) (egressapi.Records, error)
+	Forget(ctx context.Context, epoch string, through int64) error
 }
 
 // Workspace is one Machine as the gateway knows it: the id it records the Machine's requests under,
@@ -85,6 +87,10 @@ type Gateway struct {
 	set, healthy bool
 	// forbidden is the Forbidden of the table last built.
 	forbidden []netip.Prefix
+
+	// recMu guards ledger, the records kept for orch to read (records.go).
+	recMu  sync.Mutex
+	ledger ledger
 }
 
 // New returns the Gateway the file describes, or an empty one when the file does not exist. It
@@ -93,7 +99,7 @@ func New(c Config) (*Gateway, error) {
 	g := &Gateway{c: c, st: state{Workspaces: map[string]Workspace{}, SecretHosts: map[string][]string{}}, secrets: map[egressapi.SecretRef]egressapi.Secret{}}
 	b, err := os.ReadFile(c.File)
 	if errors.Is(err, os.ErrNotExist) {
-		return g, nil
+		return g, g.loadLedger()
 	}
 	if err != nil {
 		return nil, err
@@ -107,7 +113,7 @@ func New(c Config) (*Gateway, error) {
 	if g.st.SecretHosts == nil {
 		g.st.SecretHosts = map[string][]string{}
 	}
-	return g, nil
+	return g, g.loadLedger()
 }
 
 // Listen is the address the gateway listens on.
@@ -328,6 +334,9 @@ func (g *Gateway) Run(ctx context.Context, interval time.Duration) {
 	for {
 		g.prune(ctx)
 		g.Check(ctx)
+		if err := g.Collect(ctx); err != nil && ctx.Err() == nil {
+			g.c.Log.Warn("cannot take the egress gateway's records", "err", err.Error())
+		}
 		select {
 		case <-ctx.Done():
 			return

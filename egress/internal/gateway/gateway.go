@@ -49,6 +49,13 @@ type Config struct {
 	// key file it refused (ADR 0104 item 3). It is called at each table and each GET of the keys,
 	// so a key placed for a rotation needs no restart. Nil holds no key: every secret is lacked.
 	Keys func() (map[string]*ecdh.PrivateKey, []error)
+	// ListenLLM opens the LLM listener at the table's address: DefaultListenLLM.
+	ListenLLM func(addr netip.Addr) (net.Listener, error)
+	// Now is the time an LLM secret's limits and usage are counted at: time.Now.
+	Now func() time.Time
+	// UsageTick is when the gateway logs the LLM usage of each minute that ended: every minute
+	// when nil.
+	UsageTick <-chan time.Time
 }
 
 // DefaultStateDir is the gateway's state directory, which systemd makes for mvm-egress.service,
@@ -74,8 +81,16 @@ type Gateway struct {
 	// tokens holds the short-lived tokens obtained for the secrets whose provider issues them.
 	tokens *provider.Tokens
 
-	mu       sync.Mutex // held while a table is set; guards listener
-	listener net.Listener
+	// llm serves the LLM listener; llmClient sends its requests on, and meter counts them.
+	llm       *http.Server
+	llmClient *http.Client
+	meter     *meter
+	// records are what the host reads: counts of use, seals that did not open, LLM counts.
+	records *records
+
+	mu          sync.Mutex // held while a table is set; guards listener and llmListener
+	listener    net.Listener
+	llmListener net.Listener
 }
 
 // state is a table that checked and the CA of each of its workspaces that has one.
@@ -105,15 +120,36 @@ func New(conf Config) *Gateway {
 	if conf.Authorities == nil {
 		conf.Authorities = ca.NewStore(DefaultStateDir)
 	}
+	if conf.ListenLLM == nil {
+		conf.ListenLLM = DefaultListenLLM
+	}
+	if conf.Now == nil {
+		conf.Now = time.Now
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &Gateway{conf: conf, ctx: ctx, cancel: cancel}
-	g.tokens = provider.NewTokens(&http.Client{Timeout: requestTimeout,
-		// An answer that redirects is the provider's answer, not a place to send a key or a token to.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{
+	g := &Gateway{conf: conf, ctx: ctx, cancel: cancel, meter: newMeter(), records: newRecords()}
+	// An answer that redirects is the provider's answer, not a place to send a key or a token to.
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	transport := func() *http.Transport {
+		return &http.Transport{
 			DialContext:     g.dialChecked,
 			TLSClientConfig: &tls.Config{RootCAs: conf.Roots, MinVersion: tls.VersionTLS12},
-		}})
+		}
+	}
+	g.tokens = provider.NewTokens(&http.Client{Timeout: requestTimeout, CheckRedirect: noRedirect, Transport: transport()})
+	// A model API's answer may stream for minutes: only its headers are bounded.
+	llmTransport := transport()
+	llmTransport.ResponseHeaderTimeout = 5 * time.Minute
+	g.llmClient = &http.Client{CheckRedirect: noRedirect, Transport: llmTransport}
+	g.llm = &http.Server{Handler: http.HandlerFunc(g.serveLLM), ReadHeaderTimeout: requestTimeout,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
+	tick := conf.UsageTick
+	if tick == nil {
+		t := time.NewTicker(time.Minute)
+		tick = t.C
+		context.AfterFunc(ctx, t.Stop)
+	}
+	g.conns.Go(func() { g.logUsage(tick) })
 	return g
 }
 
@@ -160,9 +196,14 @@ func (g *Gateway) SetTable(t egressapi.Table) error {
 	}
 	rules = rules.Open(open(g.keys()))
 	lacked := map[egressapi.SecretRef]bool{}
+	lacking := map[sealKey]string{}
 	for a := range rules.All() {
-		for _, b := range a.Bindings {
-			if b.Lacks != "" && !lacked[b.Secret] {
+		for _, b := range slices.Concat(a.Bindings, a.LLM) {
+			if b.Lacks == "" {
+				continue
+			}
+			lacking[sealKey{use{a.ID, b.Secret}}] = b.Lacks
+			if !lacked[b.Secret] {
 				lacked[b.Secret] = true
 				g.conf.Log.Warn("egress lacks a secret's value", "secret", b.Secret.String(), "reason", b.Lacks)
 			}
@@ -191,13 +232,27 @@ func (g *Gateway) SetTable(t egressapi.Table) error {
 		if err != nil {
 			return fmt.Errorf("listen at %v: %w", rules.Listen(), err)
 		}
+		ll, err := g.conf.ListenLLM(rules.Listen())
+		if err != nil {
+			_ = l.Close()
+			return fmt.Errorf("listen for the LLM listener at %v: %w", rules.Listen(), err)
+		}
 		if g.listener != nil {
 			_ = g.listener.Close()
+			_ = g.llmListener.Close()
 		}
-		g.listener = l
+		g.listener, g.llmListener = l, ll
 		g.conns.Go(func() { g.accept(l) })
+		g.conns.Go(func() {
+			// A listener closed by a move or by Close ends Serve; anything else leaves the LLM
+			// listener closed, so it is logged.
+			if err := g.llm.Serve(ll); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				g.conf.Log.Error("egress llm listener stopped", "listen", ll.Addr().String(), "err", err)
+			}
+		})
 	}
 	g.state.Store(&state{Rules: rules, authorities: authorities})
+	g.records.seals(g.conf.Now(), lacking)
 	g.tokens.Forget(func(ref egressapi.SecretRef) bool {
 		for a := range rules.All() {
 			for _, b := range a.Bindings {
@@ -330,9 +385,9 @@ func (g *Gateway) Health() egressapi.Health {
 func (g *Gateway) Close() error {
 	g.mu.Lock()
 	g.cancel()
-	var err error
+	err := g.llm.Close()
 	if g.listener != nil {
-		err = g.listener.Close()
+		err = errors.Join(err, g.listener.Close())
 	}
 	g.mu.Unlock()
 	g.conns.Wait()

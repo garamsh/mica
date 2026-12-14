@@ -48,6 +48,7 @@ type secret struct {
 	Provider  string
 	GitHubApp *egressapi.GitHubApp
 	OAuth     *egressapi.OAuthRefresh
+	LLM       *egressapi.LLM
 	// Key is the key the value is sealed to: gatewayKey when nil.
 	Key *ecdh.PrivateKey
 }
@@ -55,7 +56,7 @@ type secret struct {
 // seal returns the table's form of s for ref and hosts: its value, and its client secret, sealed
 // to its key with the secret's own fields. A secret without a value has none in the table.
 func (s secret) seal(ref egressapi.SecretRef, hosts ...string) egressapi.Secret {
-	out := egressapi.Secret{SecretRef: ref, Hosts: hosts, Body: s.Body, Query: s.Query, Provider: s.Provider, GitHubApp: s.GitHubApp}
+	out := egressapi.Secret{SecretRef: ref, Hosts: hosts, Body: s.Body, Query: s.Query, Provider: s.Provider, GitHubApp: s.GitHubApp, LLM: s.LLM}
 	if s.OAuth != nil {
 		o := *s.OAuth
 		o.ClientSecret = ""

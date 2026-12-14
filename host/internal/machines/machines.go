@@ -99,6 +99,9 @@ type Options struct {
 const (
 	logSize = 20000
 	logAge  = 7 * 24 * time.Hour
+	// useLogSize bounds the use events of a log apart from its status events, so they never push a
+	// status event out (naru ADR 0117 item 2).
+	useLogSize = 20000
 )
 
 // maxAliasesPerMachine is the most aliases a Machine holds (MA-42).
@@ -150,6 +153,10 @@ type records struct {
 	Logs      map[string]*eventLog `json:"logs"`
 	// RoutesRevision is the revision of the last routing table put to the host.
 	RoutesRevision int64 `json:"routesRevision,omitempty"`
+	// EgressCursor is the sequence of the last egress record appended to the logs as a use event.
+	EgressCursor int64 `json:"egressCursor,omitempty"`
+	// EgressLedger is the id of the egress ledger the cursor is of.
+	EgressLedger string `json:"egressLedger,omitempty"`
 }
 
 // machine is a Machine's record: its spec as created, with the values a read never answers.
@@ -198,7 +205,9 @@ type alias struct {
 // eventLog is a caller's events, oldest first; Seq is the sequence number of the newest, and a
 // cursor is a sequence number.
 type eventLog struct {
-	Seq    uint64   `json:"seq"`
+	Seq uint64 `json:"seq"`
+	// Floor is the sequence of the newest event the log dropped, 0 when none.
+	Floor  uint64   `json:"floor,omitempty"`
 	Events []logged `json:"events"`
 }
 

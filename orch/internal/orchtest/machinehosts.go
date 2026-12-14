@@ -73,6 +73,11 @@ type fakeMachineHost struct {
 	grants        map[string]fakeGrant
 	imported      map[string]map[string][]byte
 	refuseImports error
+	// records are the host's egress records not yet forgotten, each with its own Seq; lastSeq is the
+	// newest Seq given.
+	records  []hostapi.EgressRecord
+	lastSeq  int64
+	ledgerID string
 	// exports and imports count the calls asked.
 	exports, imports int
 	// secrets are every set of secrets the host was given, in order, and named the secrets it was
@@ -382,6 +387,51 @@ func (f *FakeMachineHosts) GiveSecrets(_ context.Context, host string, s hostapi
 		h.named[sc.Caller+"/"+sc.Name] = true
 	}
 	return nil
+}
+
+// EgressRecords answers the records after the sequence and forgets those up to it, as a host does.
+func (f *FakeMachineHosts) EgressRecords(_ context.Context, host, ledger string, after int64) (hostapi.EgressRecords, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, err := f.answering(host)
+	if err != nil {
+		return hostapi.EgressRecords{}, err
+	}
+	if ledger != "" && ledger != h.ledgerID {
+		after = 0
+	}
+	h.records = slices.DeleteFunc(h.records, func(r hostapi.EgressRecord) bool { return r.Seq <= after })
+	return hostapi.EgressRecords{ID: h.ledgerID, Records: slices.Clone(h.records)}, nil
+}
+
+// AddEgressRecords gives the host's gateway records, which take the next sequences, and returns the
+// sequence of the last.
+func (f *FakeMachineHosts) AddEgressRecords(id string, recs ...hostapi.EgressRecord) int64 {
+	f.set(id, func(h *fakeMachineHost) {
+		for _, r := range recs {
+			h.lastSeq++
+			r.Seq = h.lastSeq
+			h.records = append(h.records, r)
+		}
+	})
+	return f.lastSeqOf(id)
+}
+
+// NewEgressLedger gives the host another ledger, as a host whose file was lost makes: its records
+// are gone, its sequences number from 1 and its ledger has another id.
+func (f *FakeMachineHosts) NewEgressLedger(id, ledger string) {
+	f.set(id, func(h *fakeMachineHost) { h.records, h.lastSeq, h.ledgerID = nil, 0, ledger })
+}
+
+// DropEgressRecords has the host drop its n oldest records, as past its most it keeps.
+func (f *FakeMachineHosts) DropEgressRecords(id string, n int) {
+	f.set(id, func(h *fakeMachineHost) { h.records = h.records[min(n, len(h.records)):] })
+}
+
+func (f *FakeMachineHosts) lastSeqOf(id string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.hosts[id].lastSeq
 }
 
 // RefuseSecrets makes the host answer every set of secrets with err; nil stops it.
