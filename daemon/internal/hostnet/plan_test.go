@@ -310,3 +310,80 @@ func TestAddBase_AddsOneAcceptBeforeTheMasqueradeForEachNoMasqueradePrefix(t *te
 		}
 	}
 }
+
+func privateConfig() Config {
+	return Config{
+		IPv4Prefix: netip.MustParsePrefix("10.77.0.0/24"), IPv4Gateway: netip.MustParseAddr("10.77.0.1"),
+		IPv6Prefix:  netip.MustParsePrefix("fd77::/64"),
+		Resolvers:   []netip.Addr{netip.MustParseAddr("192.168.0.1")},
+		VMMUIDRange: machine.UIDRange{First: 4000, Count: 1000},
+	}
+}
+
+func baseRules(t *testing.T, cfg Config) []message {
+	t.Helper()
+	n, err := New(cfg)
+	require.NoError(t, err)
+	return sent(t, func(c *nftables.Conn) { n.addBase(c, newTables()) })
+}
+
+func TestAddBase_DropsANewConnectionToEachPrivateRangeFromAMachineInForwardAndInput(t *testing.T) {
+	msgs := baseRules(t, privateConfig())
+	forward, input := rulesIn(msgs, inet, "forward"), rulesIn(msgs, inet, "input")
+	require.Len(t, forward, len(privateRanges), "a drop for each range, both families being served")
+	require.Len(t, input, len(privateRanges))
+	for i, r := range privateRanges {
+		assert.True(t, bytes.Contains(forward[i].raw, r.Masked().Addr().AsSlice()), "forward rule %d names %s", i, r)
+		assert.True(t, bytes.Contains(input[i].raw, r.Masked().Addr().AsSlice()), "input rule %d names %s", i, r)
+	}
+}
+
+func TestAddBase_LeavesOutOfTheDropWhatTheNodeKnows(t *testing.T) {
+	cfg := privateConfig()
+	cfg.NoMasquerade = []netip.Prefix{netip.MustParsePrefix("10.78.0.0/16")}
+	cfg.AllowPrefixes = []netip.Prefix{netip.MustParsePrefix("172.20.0.0/16")}
+	forward := rulesIn(baseRules(t, cfg), inet, "forward")
+
+	byRange := map[netip.Prefix][]byte{}
+	for i, r := range privateRanges {
+		byRange[r] = forward[i].raw
+	}
+	ten := byRange[privateRanges[0]]
+	for _, p := range []string{"10.77.0.0", "10.78.0.0"} {
+		assert.True(t, bytes.Contains(ten, netip.MustParseAddr(p).AsSlice()), "the 10/8 drop excepts %s", p)
+	}
+	assert.True(t, bytes.Contains(byRange[privateRanges[1]], netip.MustParseAddr("172.20.0.0").AsSlice()), "the allowed prefix is left out of 172.16/12")
+	assert.True(t, bytes.Contains(byRange[privateRanges[2]], netip.MustParseAddr("192.168.0.1").AsSlice()), "the resolver is left out of 192.168/16")
+	assert.True(t, bytes.Contains(byRange[privateRanges[6]], linkLocalGateway.AsSlice()), "fe80::1 is left out of fe80::/10")
+	assert.False(t, bytes.Contains(byRange[privateRanges[3]], netip.MustParseAddr("10.77.0.0").AsSlice()), "control: 100.64/10 has no exception")
+}
+
+func TestAddBase_AddsNoRuleForARangeAnExceptionHoldsWholeOrAFamilyTheNodeDoesNotServe(t *testing.T) {
+	cfg := privateConfig()
+	cfg.AllowPrefixes = []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")}
+	assert.Len(t, rulesIn(baseRules(t, cfg), inet, "forward"), len(privateRanges)-1, "192.168/16 is opened whole")
+
+	cfg = privateConfig()
+	cfg.IPv6Prefix = netip.Prefix{}
+	assert.Len(t, rulesIn(baseRules(t, cfg), inet, "forward"), 5, "the five IPv4 ranges only")
+}
+
+func TestAddBase_PutsThePrivateRangeDropsBeforeEveryMachinesJump(t *testing.T) {
+	n, err := New(privateConfig())
+	require.NoError(t, err)
+	plan, err := newTables().plan(testMachine(true, true))
+	require.NoError(t, err)
+	msgs := sent(t, func(c *nftables.Conn) { n.addBase(c, newTables()); plan.add(c) })
+	forward := rulesIn(msgs, inet, "forward")
+	require.Len(t, forward, len(privateRanges)+2)
+	for _, r := range forward[:len(privateRanges)] {
+		assert.Empty(t, r.userdata, "the drops belong to no Machine, so removing one leaves them")
+	}
+	assert.Equal(t, "mvmdtest", forward[len(privateRanges)].userdata)
+}
+
+func TestConfigValidate_RefusesAnInvalidAllowedPrefix(t *testing.T) {
+	cfg := privateConfig()
+	cfg.AllowPrefixes = []netip.Prefix{{}}
+	assert.Error(t, cfg.Validate())
+}
