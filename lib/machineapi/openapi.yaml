@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: naru Machine API
   version: machines/v1alpha1
-  x-spec-release: 12
+  x-spec-release: 13
   description: The Machine API of naru. The requirements are docs/architecture/naru/machines.md §The API, numbered
     and mapped to their checks in conformance.md. A server refuses a request field it does not name; a
     client ignores one in an answer. A later release may add a value to an enumeration
@@ -690,6 +690,10 @@ components:
       x-extensible-enum:
       - status
       - deleted
+      - machine.secret-use
+      - machine.seal-failure
+      - machine.llm-usage
+      - machine.llm-limit
     Code:
       type: string
       description: A reader keeps a code it does not know.
@@ -1103,6 +1107,47 @@ components:
         status:
           $ref: '#/components/schemas/Status'
         time:
+          type: string
+          format: date-time
+        secret:
+          type: string
+          description: Added in spec release 13. The caller's secret a machine.* event is about.
+        host:
+          type: string
+          description: The destination host of a machine.secret-use.
+        model:
+          type: string
+          description: The model of a machine.llm-usage or machine.llm-limit.
+        minute:
+          type: string
+          format: date-time
+          description: The start of the minute a machine.secret-use or machine.llm-usage counts.
+        count:
+          type: integer
+          format: int64
+          description: The values put in during the minute, of a machine.secret-use.
+        requests:
+          type: integer
+          format: int64
+        inputTokens:
+          type: integer
+          format: int64
+        outputTokens:
+          type: integer
+          format: int64
+        refused:
+          type: integer
+          format: int64
+        reason:
+          type: string
+          description: Why a sealed value did not open, of a machine.seal-failure.
+        limit:
+          type: string
+          description: The limit a machine.llm-limit's request passed.
+        at:
+          type: string
+          format: date-time
+        retryAfter:
           type: string
           format: date-time
     EventPage:

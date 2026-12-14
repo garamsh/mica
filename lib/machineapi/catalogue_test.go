@@ -73,7 +73,7 @@ func TestCatalogue_ListsTheCodesAndEventTypes(t *testing.T) {
 	require.Contains(t, types, "deleted", "the scan found the event types")
 	got := map[string]bool{}
 	for _, name := range observability(t) {
-		if !strings.HasPrefix(name, "machine.") {
+		if !strings.HasPrefix(name, "machine.") || types[name] {
 			got[name] = true
 		}
 	}

@@ -83,17 +83,61 @@ func (s *Server) save() error {
 // emit appends the Machine's status to its caller's log and trims the log to what it keeps. It is
 // called with s.mu held, before save.
 func (s *Server) emit(typ machineapi.EventType, m *machine) {
-	l := s.rec.Logs[m.Caller]
+	s.emitEvent(m.Caller, machineapi.Event{Type: typ, Machine: m.Name, ID: m.ID, Status: m.Status, Time: s.o.Now().UTC()})
+}
+
+// isUse reports whether the event counts or refuses a secret, which the log bounds apart from the
+// rest.
+func isUse(t machineapi.EventType) bool {
+	switch t {
+	case machineapi.EventSecretUse, machineapi.EventSealFailure, machineapi.EventLLMUsage, machineapi.EventLLMLimit:
+		return true
+	}
+	return false
+}
+
+// emitEvent appends ev to the caller's log and trims it. It is called with s.mu held, before save.
+func (s *Server) emitEvent(caller string, ev machineapi.Event) {
+	s.appendEvent(caller, ev)
+	s.trimLog(caller, ev.Time)
+}
+
+// appendEvent appends ev to the caller's log without trimming it.
+func (s *Server) appendEvent(caller string, ev machineapi.Event) {
+	l := s.rec.Logs[caller]
 	if l == nil {
 		l = &eventLog{}
-		s.rec.Logs[m.Caller] = l
+		s.rec.Logs[caller] = l
 	}
-	now := s.o.Now().UTC()
 	l.Seq++
-	l.Events = append(l.Events, logged{Seq: l.Seq, Event: machineapi.Event{Type: typ, Machine: m.Name, ID: m.ID, Status: m.Status, Time: now}})
-	drop := max(len(l.Events)-logSize, 0)
-	for drop < len(l.Events) && now.Sub(l.Events[drop].Event.Time) > logAge {
-		drop++
+	l.Events = append(l.Events, logged{Seq: l.Seq, Event: ev})
+}
+
+// trimLog drops the caller's oldest use events beyond useLogSize, its oldest other events beyond
+// logSize, and each older than logAge at now. The log's floor rises to the sequence of the newest
+// event dropped.
+func (s *Server) trimLog(caller string, now time.Time) {
+	l := s.rec.Logs[caller]
+	var use, other int
+	for _, e := range l.Events {
+		if isUse(e.Event.Type) {
+			use++
+		} else {
+			other++
+		}
 	}
-	l.Events = l.Events[drop:]
+	kept := l.Events[:0:0]
+	for _, e := range l.Events {
+		over, limit := &other, logSize
+		if isUse(e.Event.Type) {
+			over, limit = &use, useLogSize
+		}
+		if *over > limit || now.Sub(e.Event.Time) > logAge {
+			*over--
+			l.Floor = max(l.Floor, e.Seq)
+			continue
+		}
+		kept = append(kept, e)
+	}
+	l.Events = kept
 }

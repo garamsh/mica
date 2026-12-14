@@ -30,6 +30,9 @@ type Hosts interface {
 	ImportDisk(ctx context.Context, host string, r hostapi.ImportRequest) (hostapi.Imported, error)
 	// GiveSecrets replaces the secrets the host's egress gateway holds with s, whole.
 	GiveSecrets(ctx context.Context, host string, s hostapi.GatewaySecrets) error
+	// EgressRecords returns the records of the host's egress gateway after the host's sequence after,
+	// and has the host forget those up to it.
+	EgressRecords(ctx context.Context, host string, after int64) ([]hostapi.EgressRecord, error)
 }
 
 // Host is an admitted host as the reconciler sees it in one pass.

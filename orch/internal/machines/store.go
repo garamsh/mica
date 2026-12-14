@@ -20,6 +20,16 @@ type SnapshotEntry struct {
 	Rev int64
 }
 
+// CallerEvent is a use event for a caller's log, made from the host's record number Seq.
+type CallerEvent struct {
+	Caller string
+	Seq    int64
+	Event  machineapi.Event
+}
+
+// MaxUseBatch is the most use events one AppendUse takes.
+const MaxUseBatch = 100
+
 // Allocation is what orch has given away on one host, under /naru/orch/host-allocations/<host>: the
 // sum of the resources of the Machines bound there, volumes included (naru ADR 0110 item 2), and the
 // revision it was read at, 0 when the host has none.
@@ -99,6 +109,13 @@ type Store interface {
 	// revision the read is current at. A nil after is the whole log. A revision above the current one
 	// is ErrBadCursor; one older than the log keeps is ErrCursorExpired.
 	Events(ctx context.Context, caller string, after *int64) ([]machineapi.Event, int64, error)
+	// EgressCursor returns the sequence of the last record of the host's egress gateway appended as a
+	// use event, 0 when none.
+	EgressCursor(ctx context.Context, host string) (int64, error)
+	// AppendUse appends the use events, at most MaxUseBatch, to their callers' logs, which bound them
+	// apart from the status events, and moves the host's cursor from one sequence to the other in the
+	// same transaction, while it is still from; ErrRaced otherwise.
+	AppendUse(ctx context.Context, host string, from, to int64, evs []CallerEvent) error
 	// MarkDeleting writes r, marked deleting, removes aliases, its Machine's, and appends ev in one
 	// transaction, while r and each alias are still the ones read; ErrRaced otherwise. An alias's
 	// create writes its Machine, so one created since r was read fails the guard.

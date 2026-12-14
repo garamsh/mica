@@ -65,6 +65,9 @@ const (
 	EventUnknownDiskSnapshot = "machine.unknown-disk-snapshot"
 	// EventAllocationDrift is a host whose allocation is not the sum of its bindings. One per change.
 	EventAllocationDrift = "machine.allocation-drift"
+	// EventEgressRecordsLost is a host's egress records its hostd dropped past the most it keeps
+	// before orch read them: Detail holds the host and how many (naru ADR 0117 item 4). One per gap.
+	EventEgressRecordsLost = "machine.egress-records-lost"
 )
 
 // ReconcilerConfig is what the reconciler runs over.
@@ -215,6 +218,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 	errs = append(errs, r.deleteCopies(ctx, p)...)
 	errs = append(errs, r.age(ctx, p)...)
 	errs = append(errs, r.giveSecrets(ctx, p))
+	errs = append(errs, r.readRecords(ctx, p)...)
 	r.dispatch(ctx, p)
 	p.mu.Lock()
 	defer p.mu.Unlock()
