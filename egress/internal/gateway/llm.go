@@ -111,6 +111,7 @@ func (g *Gateway) serveLLM(w http.ResponseWriter, r *http.Request) {
 	if limit, until := g.meter.admit(u, rec.model, b.LLM.Limits, now); limit != "" {
 		g.conf.Log.Warn("egress llm limit", "workspace", ws.ID, "secret", rec.secret, "model", rec.model,
 			"limit", limit, "at", now.UTC(), "retryAfter", until.UTC())
+		g.records.add(egressapi.Record{LLMLimit: &egressapi.LLMLimit{Workspace: ws.ID, Secret: b.Secret, Model: rec.model, Limit: limit, At: now.UTC(), RetryAfter: until.UTC()}})
 		w.Header().Set("Retry-After", strconv.FormatInt(int64(until.Sub(now).Round(time.Second)/time.Second), 10))
 		g.refuseLLM(w, rec, refusal{http.StatusTooManyRequests, "the request is past the secret's " + limit + " limit"})
 		return
@@ -283,7 +284,10 @@ func (g *Gateway) logUsage(tick <-chan time.Time) {
 			return
 		case <-tick:
 		}
-		for _, u := range g.meter.take(g.conf.Now()) {
+		now := g.conf.Now()
+		usage := g.meter.take(now)
+		g.records.close(now, usage)
+		for _, u := range usage {
 			g.conf.Log.Info("egress llm usage", "workspace", u.Workspace, "secret", u.Secret.String(), "model", u.Model,
 				"minute", u.Minute.UTC(), "requests", u.Requests, "inputTokens", u.InputTokens, "outputTokens", u.OutputTokens, "refused", u.Refused)
 		}

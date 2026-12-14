@@ -57,6 +57,9 @@ func (g *Gateway) relay(w io.Writer, req *http.Request, up net.Conn, ws egressap
 		g.refuse(w, rec, refusal{http.StatusBadGateway, "the destination did not answer the request"})
 		return
 	}
+	for _, name := range put {
+		g.records.use(use{ws.ID, secretOf(ws.Bindings, name)}, to.host, g.conf.Now())
+	}
 	attrs := append(rec.attrs(), "outcome", "forwarded", "status", status, "secrets", put)
 	if err != nil {
 		g.conf.Log.Warn("egress request", append(attrs, "reason", "the answer ended early")...)
@@ -294,4 +297,14 @@ func (g *Gateway) value(b egressapi.Bound) (string, refusal) {
 		return "", refusal{http.StatusBadGateway, "the gateway could not obtain a token for " + b.Secret.String() + ": " + reason}
 	}
 	return token, refusal{}
+}
+
+// secretOf returns the secret of bs that name, a SecretRef's String, names.
+func secretOf(bs []egressapi.Bound, name string) egressapi.SecretRef {
+	for _, b := range bs {
+		if b.Secret.String() == name {
+			return b.Secret
+		}
+	}
+	return egressapi.SecretRef{}
 }

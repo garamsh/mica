@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -29,6 +31,10 @@ type Gateway struct {
 	refuse string
 	down   bool
 	keys   []egressapi.Key
+	// epoch, seq and held are the records the gateway holds: AddRecord makes one, and a Forget drops those it covers.
+	epoch string
+	seq   int64
+	held  []egressapi.Record
 }
 
 // SetKeys makes the gateway answer keys as the public keys of the private keys it holds.
@@ -103,8 +109,55 @@ func (g *Gateway) Down(down bool) {
 	g.down = down
 }
 
+// AddRecord has the gateway hold rec, numbered as the gateway numbers them.
+func (g *Gateway) AddRecord(rec egressapi.Record) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.seq++
+	rec.Seq = g.seq
+	g.held = append(g.held, rec)
+}
+
+// RestartRecords has the gateway start its records again under another epoch, as its restart does.
+func (g *Gateway) RestartRecords(epoch string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.epoch, g.seq, g.held = epoch, 0, nil
+}
+
+// Held returns how many records the gateway holds.
+func (g *Gateway) Held() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.held)
+}
+
 func (g *Gateway) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+egressapi.RecordsPath, func(w http.ResponseWriter, r *http.Request) {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if r.URL.Query().Get("epoch") != g.epoch {
+			after = 0
+		}
+		out := egressapi.Records{Epoch: g.epoch, Records: []egressapi.Record{}}
+		for _, rec := range g.held {
+			if rec.Seq > after {
+				out.Records = append(out.Records, rec)
+			}
+		}
+		answer(w, http.StatusOK, out)
+	})
+	mux.HandleFunc("DELETE "+egressapi.RecordsPath, func(w http.ResponseWriter, r *http.Request) {
+		through, _ := strconv.ParseInt(r.URL.Query().Get("through"), 10, 64)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if r.URL.Query().Get("epoch") == g.epoch {
+			g.held = slices.DeleteFunc(g.held, func(rec egressapi.Record) bool { return rec.Seq <= through })
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("PUT "+egressapi.TablePath, func(w http.ResponseWriter, r *http.Request) {
 		var t egressapi.Table
 		dec := json.NewDecoder(r.Body)

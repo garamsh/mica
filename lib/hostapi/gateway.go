@@ -1,6 +1,9 @@
 package hostapi
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // Gateway is what a Machine gives the host's egress gateway, fixed at its create or resume as its
 // network policy is (naru ADR 0081): the id the gateway records its requests under (the Machine
@@ -118,3 +121,49 @@ func (v SecretValue) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte(v.Strin
 // CodeStaleSecrets is the Code of the 409 to a set of secrets whose revision is below the last the
 // host took.
 const CodeStaleSecrets = "stale-secrets"
+
+// The types of an EgressRecord.
+const (
+	// EgressSecretUse is the count of the values the gateway put in for a Machine's requests of a
+	// secret to a host in a minute: Host, Minute and Count.
+	EgressSecretUse = "secret-use"
+	// EgressSealFailure is a secret of a Machine whose sealed value the gateway could not open:
+	// Reason and At.
+	EgressSealFailure = "seal-failure"
+	// EgressLLMUsage is a Machine's use of an LLM secret for a model in a minute: Model, Minute,
+	// Requests, InputTokens, OutputTokens and Refused.
+	EgressLLMUsage = "llm-usage"
+	// EgressLLMLimit is a request of a Machine past a limit of an LLM secret: Model, Limit, At and
+	// RetryAfter.
+	EgressLLMLimit = "llm-limit"
+)
+
+// EgressRecord is one record the host's egress gateway made and the host keeps for orch (naru ADR
+// 0104 item 10). Machine is the Machine's id and Secret the name of its caller's secret. Seq is the
+// host's own sequence, which only grows. A record holds no value, sealed value, placeholder,
+// header, path or query.
+type EgressRecord struct {
+	Seq          int64     `json:"seq"`
+	Type         string    `json:"type"`
+	Machine      string    `json:"machine"`
+	Secret       string    `json:"secret"`
+	Host         string    `json:"host,omitempty"`
+	Model        string    `json:"model,omitempty"`
+	Minute       time.Time `json:"minute,omitzero"`
+	Count        int64     `json:"count,omitempty"`
+	Requests     int64     `json:"requests,omitempty"`
+	InputTokens  int64     `json:"inputTokens,omitempty"`
+	OutputTokens int64     `json:"outputTokens,omitempty"`
+	Refused      int64     `json:"refused,omitempty"`
+	Reason       string    `json:"reason,omitempty"`
+	Limit        string    `json:"limit,omitempty"`
+	At           time.Time `json:"at,omitzero"`
+	RetryAfter   time.Time `json:"retryAfter,omitzero"`
+}
+
+// EgressRecords is the body of GET /v1/egress/records?after=N: the records after the host's
+// sequence N, oldest first. The host forgets the records up to N, which the reader keeps, so a
+// reader that stores the last Seq it took with what it appended reads each record once.
+type EgressRecords struct {
+	Records []EgressRecord `json:"records"`
+}

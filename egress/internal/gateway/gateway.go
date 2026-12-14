@@ -85,6 +85,8 @@ type Gateway struct {
 	llm       *http.Server
 	llmClient *http.Client
 	meter     *meter
+	// records are what the host reads: counts of use, seals that did not open, LLM counts.
+	records *records
 
 	mu          sync.Mutex // held while a table is set; guards listener and llmListener
 	listener    net.Listener
@@ -125,7 +127,7 @@ func New(conf Config) *Gateway {
 		conf.Now = time.Now
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &Gateway{conf: conf, ctx: ctx, cancel: cancel, meter: newMeter()}
+	g := &Gateway{conf: conf, ctx: ctx, cancel: cancel, meter: newMeter(), records: newRecords()}
 	// An answer that redirects is the provider's answer, not a place to send a key or a token to.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	transport := func() *http.Transport {
@@ -194,9 +196,14 @@ func (g *Gateway) SetTable(t egressapi.Table) error {
 	}
 	rules = rules.Open(open(g.keys()))
 	lacked := map[egressapi.SecretRef]bool{}
+	lacking := map[sealKey]string{}
 	for a := range rules.All() {
-		for _, b := range a.Bindings {
-			if b.Lacks != "" && !lacked[b.Secret] {
+		for _, b := range slices.Concat(a.Bindings, a.LLM) {
+			if b.Lacks == "" {
+				continue
+			}
+			lacking[sealKey{use{a.ID, b.Secret}}] = b.Lacks
+			if !lacked[b.Secret] {
 				lacked[b.Secret] = true
 				g.conf.Log.Warn("egress lacks a secret's value", "secret", b.Secret.String(), "reason", b.Lacks)
 			}
@@ -245,6 +252,7 @@ func (g *Gateway) SetTable(t egressapi.Table) error {
 		})
 	}
 	g.state.Store(&state{Rules: rules, authorities: authorities})
+	g.records.seals(g.conf.Now(), lacking)
 	g.tokens.Forget(func(ref egressapi.SecretRef) bool {
 		for a := range rules.All() {
 			for _, b := range a.Bindings {

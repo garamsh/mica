@@ -184,6 +184,10 @@ func TestLLM_PutsTheKeyInForAnAllowedModelAndCountsItsAnswersUsage(t *testing.T)
 	assert.EqualValues(t, 15, l["inputTokens"], "the input and its cache's")
 	assert.EqualValues(t, 7, l["outputTokens"])
 	assert.EqualValues(t, 0, l["refused"])
+	recs := readRecords(t, f.gw, "", 0).Records
+	require.Len(t, recs, 1, "the minute's count is a record the host reads")
+	require.NotNil(t, recs[0].LLMUsage)
+	assert.EqualValues(t, 15, recs[0].LLMUsage.InputTokens)
 
 	log := f.log.String()
 	for _, never := range []string{llmKey, llmPlaceholder, prompt, "/v1/messages", "beta=true"} {
@@ -324,6 +328,11 @@ func TestLLM_RefusesARequestPastALimitWithRetryAfter(t *testing.T) {
 	l := f.waitLine("egress llm limit")
 	assert.Equal(t, egressapi.LimitRequestsPerMinute, l["limit"])
 	assert.Equal(t, "alice/claude", l["secret"])
+	recs := readRecords(t, f.gw, "", 0).Records
+	require.Len(t, recs, 1, "the limit hit is a record the host reads")
+	require.NotNil(t, recs[0].LLMLimit)
+	assert.Equal(t, egressapi.LimitRequestsPerMinute, recs[0].LLMLimit.Limit)
+	assert.Equal(t, "alice/claude", recs[0].LLMLimit.Secret.String())
 
 	f.setNow(time.Date(2026, 12, 13, 10, 1, 15, 0, time.UTC))
 	resp = f.llmRequest(loopback, "claude", "X-Api-Key", llmPlaceholder, "m-a")
