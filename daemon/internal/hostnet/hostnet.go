@@ -37,6 +37,10 @@ type Config struct {
 	// NoMasquerade are destination prefixes, each in a family the node serves,
 	// that a Machine's traffic reaches with its own source address (ADR 0049).
 	NoMasquerade []netip.Prefix
+	// AllowPrefixes are prefixes inside the private, shared or link-local
+	// ranges that a Machine's new connections may still reach (ADR 0114).
+	// Empty by default.
+	AllowPrefixes []netip.Prefix
 }
 
 // Network implements machine.Network on the host it runs on.
@@ -102,6 +106,11 @@ func (c Config) Validate() error {
 			return fmt.Errorf("no-masquerade prefix %s is IPv4 and the node does not serve IPv4", p)
 		case a.Is6() && (!v6 || a.Is4In6()):
 			return fmt.Errorf("no-masquerade prefix %s is IPv6 and the node does not serve IPv6", p)
+		}
+	}
+	for _, p := range c.AllowPrefixes {
+		if !p.IsValid() {
+			return errors.New("an allowed prefix is invalid")
 		}
 	}
 	return c.VMMUIDRange.Validate()
