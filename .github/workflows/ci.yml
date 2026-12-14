@@ -133,7 +133,9 @@ jobs:
   # The end-to-end tests run the built mvmd on each real Driver in turn: they pull images from a registry
   # they serve through the converter microVM, check what it made, and check the cache's pre-boot
   # check. They need KVM, and loop mounts and fs-verity on ext4, which the runner image has. The job
-  # fails, and does not skip, when /dev/kvm cannot be used or an input is missing.
+  # fails, and does not skip, when /dev/kvm cannot be used or an input is missing. Each of its two
+  # runs of make test-e2e bounds its tests by E2E_TIMEOUT (30 minutes), so both together stay below
+  # the job's timeout and a hung test is named in the log.
   e2e:
     timeout-minutes: 90
     runs-on: ubuntu-24.04

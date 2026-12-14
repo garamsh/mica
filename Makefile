@@ -248,6 +248,12 @@ test-cloud-hypervisor: guest-initrd
 # input fails the tests and never skips them. E2E_DRIVER is the one selection input: the tests are
 # the same under both Drivers, and a name that is neither fails the run.
 E2E_DRIVER ?= firecracker
+# E2E_TIMEOUT bounds each e2e test binary: go test fails a package that runs past it, naming the
+# tests still running and printing every goroutine. The default of 10 minutes is about the time of
+# the whole suite on Cloud Hypervisor in CI (#1028), so it is raised to three times that. It stays
+# below the e2e job's timeout in ci.yml, which runs the target once per Driver, so a hung test fails
+# its run with the log printed instead of the job being cancelled before the log is.
+E2E_TIMEOUT ?= 30m
 .PHONY: converter-initrd test-e2e
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
@@ -272,7 +278,7 @@ test-e2e: guest-initrd converter-initrd
 	export MVMD_E2E_SUPERVISOR=$(CURDIR)/e2e/target/mvmd-supervisor; \
 	export FSCK_EROFS=$(CURDIR)/$(EROFS_UTILS)/fsck.erofs; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd e2e && go test -tags e2e_real -count=1 -v -run '^TestE2E_' ./...) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! (cd e2e && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_' ./...) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
 	n=$$(grep -c '^--- PASS: TestE2E_' "$$log" || true); \
 	echo "$@: $$n test(s) passed under $(E2E_DRIVER), selected by -run '^TestE2E_' under the e2e_real tag"; \
