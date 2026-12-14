@@ -23,3 +23,9 @@ func TestCheckSingleHost_RefusesAProxyWithNoGateway(t *testing.T) {
 	assert.NoError(t, checkSingleHost("", revocations, true, gateway), "control: the same host with a gateway starts")
 	assert.NoError(t, checkSingleHost("", revocations, false, netip.Addr{}), "a host with no proxy needs no gateway")
 }
+
+func TestCheckCallerOnly_RefusesTheFlagOutsideSingleHostMode(t *testing.T) {
+	assert.ErrorContains(t, checkCallerOnly("", true), "--machine-caller-only is single-host mode's: give --machine-zone")
+	assert.NoError(t, checkCallerOnly("garam.run", true), "control: single-host mode takes it")
+	assert.NoError(t, checkCallerOnly("", false), "a host that does not give it is not refused")
+}

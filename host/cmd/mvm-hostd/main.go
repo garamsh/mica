@@ -19,6 +19,7 @@ import (
 
 	"github.com/garamsh/mvmd/host/internal/api"
 	hostegress "github.com/garamsh/mvmd/host/internal/egress"
+	"github.com/garamsh/mvmd/host/internal/egresslimit"
 	"github.com/garamsh/mvmd/host/internal/enroll"
 	"github.com/garamsh/mvmd/host/internal/fence"
 	"github.com/garamsh/mvmd/host/internal/hardware"
@@ -91,6 +92,11 @@ func main() {
 		connections    = flag.Uint("machine-connections", defaultConnections, "connections a Machine holds open at once, at most, through the egress gateway or not, when its create asks for no number (ADR 0105)")
 		connectionsMax = flag.Uint("machine-connections-max", defaultConnections, "the most connections a Machine's create may ask for; a higher number is held to it")
 
+		egressWindow    = flag.Duration("egress-window", defaultEgressWindow, "how far back a Machine's dropped tries count toward its stop (ADR 0107); 1m to 24h; only with --management-prefix")
+		egressMail      = flag.Uint64("egress-stop-mail-tries", defaultEgressMailTries, "a Machine that sends more packets to a mail port than this in --egress-window is stopped, with the reason egress-limit")
+		egressConns     = flag.Uint64("egress-stop-connection-tries", defaultEgressConnectionTries, "a Machine that tries more new connections past its --machine-connections than this in --egress-window is stopped, with the reason egress-limit")
+		egressStopsFile = flag.String("egress-stops-state", "/var/lib/mvm-hostd/egress-stops.json", "file the host's stops of Machines for their egress tries are kept in until the microVM is started, made again or deleted, mode 0600")
+
 		proxyHealth = flag.String("proxy-health-addr", "", "the health endpoint of the host's mvm-proxy, which makes the host a candidate for a proxy exposure (naru ADR 0112); empty means the host runs none")
 		proxyAge    = flag.Duration("proxy-route-max-age", wire.ProxyRouteMaxAge, "the proxy's --route-max-age, which GET /v1/host reports so orch waits it out before it reuses an address a table named")
 		proxyTLS    = flag.Int("proxy-tls-port", 0, "the port of the proxy's TLS listener, which a proxy exposure's 443 is redirected to; needs --proxy-health-addr")
@@ -99,6 +105,7 @@ func main() {
 		machineAddr    = flag.String("machine-api-addr", "0.0.0.0:"+wire.MachineAPIPort, "address of the Machine API in single-host mode")
 		machineRecords = flag.String("machine-records", "/var/lib/mvm-hostd/machines.json", "the file the Machines, snapshots, aliases and event logs are kept in, mode 0600, in single-host mode")
 		machineSigner  = flag.String("machine-signer-socket", "/run/mvm-signer/signer.sock", "the host's signer, which registers and renews the callers in single-host mode")
+		machineCaller  = flag.Bool("machine-caller-only", false, "in single-host mode, have the proxy forward every service only for its Machine's caller, as if each were callerOnly (ADR 0108)")
 	)
 	machineAliases := aliasDomains{}
 	flag.Var(machineAliases, "machine-alias-domain", "caller=domain: a domain outside the zone the caller may publish aliases in, in single-host mode; repeated")
@@ -150,6 +157,11 @@ func main() {
 		log.Error(err.Error())
 		os.Exit(1)
 	}
+	egressStop := egressStopFlags{window: *egressWindow, mailTries: *egressMail, connectionTries: *egressConns}
+	if err := egressStop.check(); err != nil {
+		log.Error(err.Error())
+		os.Exit(1)
+	}
 	if *lan != "" && *management == "" {
 		log.Error("--lan-interface needs --management-prefix: the exposed addresses are forwarded to a network's members")
 		os.Exit(1)
@@ -165,6 +177,7 @@ func main() {
 	var nets api.Networks
 	var netMgr *network.Manager
 	var hostLimits *hostapi.MachineLimits
+	var egressStops *egresslimit.Stops
 	if *management != "" {
 		m, err := networkManager(context.Background(), networkConfig{
 			management: *management, tapPrefix: *tapPrefix, egress: *egress,
@@ -177,6 +190,10 @@ func main() {
 		}
 		nets, netMgr = m, m
 		hostLimits = report(limitsDefault, limitsMax)
+		if egressStops, err = egresslimit.OpenStops(*egressStopsFile); err != nil {
+			log.Error("cannot read the host's stops of Machines", "err", err.Error())
+			os.Exit(1)
+		}
 	}
 
 	revocations, err := newRevocations(revocationConfig{
@@ -184,6 +201,10 @@ func main() {
 	}, log)
 	if err != nil {
 		log.Error("cannot set up the revocation list", "err", err.Error())
+		os.Exit(1)
+	}
+	if err := checkCallerOnly(*machineZone, *machineCaller); err != nil {
+		log.Error(err.Error())
 		os.Exit(1)
 	}
 	if *machineZone != "" {
@@ -245,6 +266,10 @@ func main() {
 	}
 	if netMgr != nil {
 		startReconciler(ctx, netMgr, rt, log)
+		if err := startEgressLimits(ctx, egressLimitStart{nets: netMgr, rt: rt, gw: gw, stops: egressStops, flags: egressStop, log: log}); err != nil {
+			log.Error("cannot record the Machines' connections", "err", err.Error())
+			os.Exit(1)
+		}
 	}
 	var egressGateway *hostegress.Gateway
 	if gw.IsValid() {
@@ -322,12 +347,12 @@ func main() {
 	if *admitted {
 		pairFile = ""
 	}
-	srv := api.New(api.Deps{Runtime: rt, ClientCAFile: *clients, RefreshedCAFile: *trusted, HostFile: *hostFile, InitFile: *initFile, MachineGateway: gw, Networks: nets, Exposures: exposures, LANInterface: *lan, ProxyHealthy: proxyHealthy, Routes: routes, Virtualization: virt, Log: log, Metrics: reg, Revocations: revocations, LeaderTokenFile: *tokenFile, Identity: hostPair, Serving: serving, ForbiddenPrefixes: forbidden, MachineLimits: hostLimits,
+	srv := api.New(api.Deps{Runtime: rt, ClientCAFile: *clients, RefreshedCAFile: *trusted, HostFile: *hostFile, InitFile: *initFile, MachineGateway: gw, Networks: nets, Exposures: exposures, LANInterface: *lan, ProxyHealthy: proxyHealthy, Routes: routes, Virtualization: virt, Log: log, Metrics: reg, Revocations: revocations, LeaderTokenFile: *tokenFile, Identity: hostPair, Serving: serving, ForbiddenPrefixes: forbidden, MachineLimits: hostLimits, EgressStops: egressStops,
 		Egress: egressGateway, HostRoots: hostRoots(),
 		HostID: resetID, ResetMarker: *resetMarker, Reboot: rebootInit, CheckPair: pairAfterReset(revocations, pairFile), Signer: signerNode(signer), Importer: importer,
 		SingleHost: *machineZone != ""})
 	if *machineZone != "" {
-		single := singleHostConfig{zone: *machineZone, addr: *machineAddr, records: *machineRecords, signerSocket: *machineSigner, aliasDomains: machineAliases, routes: routes != nil, gateway: gw, forbidden: forbidden}
+		single := singleHostConfig{zone: *machineZone, addr: *machineAddr, records: *machineRecords, signerSocket: *machineSigner, aliasDomains: machineAliases, routes: routes != nil, callerOnly: *machineCaller, gateway: gw, forbidden: forbidden}
 		if egressGateway != nil {
 			single.egress = egressGateway
 		}

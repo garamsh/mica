@@ -1044,6 +1044,9 @@ components:
           $ref: '#/components/schemas/Phase'
         reason:
           type: string
+        stopReason:
+          description: Set while a Machine its host stopped on its own stays stopped (release 11); egress-limit is the only value.
+          type: string
         address:
           $ref: '#/components/schemas/Address'
         generation:
@@ -1386,7 +1389,7 @@ components:
           description: Whether the gateway may also put the value in a request's URL query. Off when absent, for the reason of body.
         provider:
           type: string
-          description: What is put in, one of fixed, githubApp, oauthRefresh and, since spec release 11, llm; fixed when absent. An open enum, as every other (MA-41).
+          description: What is put in, one of fixed, githubApp, oauthRefresh and, since spec release 12, llm; fixed when absent. An open enum, as every other (MA-41).
         githubApp:
           $ref: '#/components/schemas/GitHubApp'
         oauthRefresh:
@@ -1445,7 +1448,7 @@ components:
           description: Optional scope to ask for, of the characters RFC 6749 section 3.3 allows.
     LLM:
       type: object
-      description: Added in spec release 11. Required by the llm provider and refused with another (MA-64). An llm secret names one host, with no "*.", and neither body nor query; its value, the model API's key, is put in only at the gateway's LLM listener, port 8090 of the Machine's gateway address, for a request whose placeholder and source are the binding Machine's and whose model is allowed.
+      description: Added in spec release 12. Required by the llm provider and refused with another (MA-65). An llm secret names one host, with no "*.", and neither body nor query; its value, the model API's key, is put in only at the gateway's LLM listener, port 8090 of the Machine's gateway address, for a request whose placeholder and source are the binding Machine's and whose model is allowed.
       required:
       - provider
       - allowedModels

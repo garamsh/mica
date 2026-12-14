@@ -18,7 +18,7 @@
 # .repo file and the apt source name it.
 #
 # Usage: repository.sh <packages> <out> <base-url>
-# It needs gpg, dpkg-scanpackages (dpkg-dev), rpmsign (rpm) and createrepo_c.
+# It needs gpg, gpgv, dpkg-scanpackages (dpkg-dev), rpmsign (rpm) and createrepo_c.
 set -euo pipefail
 
 if [ "$#" -ne 3 ]; then
@@ -29,7 +29,7 @@ packages=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 base=${3%/}
-for tool in gpg dpkg-scanpackages rpmsign createrepo_c; do
+for tool in gpg gpgv dpkg-scanpackages rpmsign createrepo_c; do
   command -v "$tool" >/dev/null || { echo "repository: $tool is not installed" >&2; exit 1; }
 done
 if [ -z "${PACKAGES_SIGNING_KEY:-}" ]; then

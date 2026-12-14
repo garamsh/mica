@@ -50,6 +50,11 @@ func oifnameNotStarting(prefix string) []expr.Any {
 	return []expr.Any{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, cmp(expr.CmpOpNeq, []byte(prefix))}
 }
 
+// iifnameStarting matches an input interface whose name starts with prefix.
+func iifnameStarting(prefix string) []expr.Any {
+	return []expr.Any{&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1}, cmp(expr.CmpOpEq, []byte(prefix))}
+}
+
 // nfprotoIs matches the family of the packet, which an inet chain must do
 // before it reads an address.
 func nfprotoIs(family byte) []expr.Any {

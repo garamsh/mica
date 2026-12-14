@@ -189,6 +189,15 @@ func (f *FakeMachineHosts) Exit(id, microVM, state string) {
 	})
 }
 
+// HostStop stops a microVM as its host does on its own, with the stop's reason and detail.
+func (f *FakeMachineHosts) HostStop(id, microVM string, st hostapi.HostStop) {
+	f.set(id, func(h *fakeMachineHost) {
+		vm := h.vms[microVM]
+		vm.State, vm.HostStop = "stopped", &st
+		h.vms[microVM] = vm
+	})
+}
+
 // Put places a microVM on the host behind the reconciler's back.
 func (f *FakeMachineHosts) Put(id string, vm hostapi.MicroVM) {
 	f.set(id, func(h *fakeMachineHost) { h.vms[vm.Name] = vm })
@@ -385,6 +394,10 @@ func (f *FakeMachineHosts) state(host, microVM, state string) (hostapi.MicroVM, 
 		return hostapi.MicroVM{}, notFound("no microVM %s", microVM)
 	}
 	vm.State = state
+	if state == "running" {
+		// A start ends the host's own stop, as the host's does.
+		vm.HostStop = nil
+	}
 	if state == "running" && len(vm.Addresses) == 0 && !f.NoAddresses {
 		f.made++
 		vm.Addresses = []string{f.address()}

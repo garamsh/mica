@@ -41,6 +41,10 @@ type CreateRequest struct {
 	// or zero takes the host's own, and one above the host's most is held to that. It is refused with
 	// a network.
 	EgressLimits *EgressLimits `json:"egressLimits,omitempty"`
+	// Owner is whom a microVM on no network, a Machine, belongs to, which the host names in its record
+	// of each of the Machine's connections and of a stop it makes (ADR 0107). It is refused with a
+	// network.
+	Owner *Owner `json:"owner,omitempty"`
 	// HostDirectory is the one directory of the host the microVM shares, read and written by its
 	// guest at MountPath (ADR 0110). Only a host in single-host mode takes one, and only an image-form
 	// microVM may have it; elsewhere it is 422 on hostDirectory.
@@ -88,6 +92,9 @@ type MicroVM struct {
 	// and ended the microVM, and is absent until it has.
 	Fenced        bool      `json:"fenced"`
 	FenceLapsedAt time.Time `json:"fenceLapsedAt,omitzero"`
+	// HostStop is the stop the host made of the microVM on its own, while it is not running; absent
+	// otherwise. A start, a create or a delete of the microVM ends it.
+	HostStop *HostStop `json:"hostStop,omitempty"`
 	// HostDirectory is the directory the microVM shares, Path as mvmd resolved it.
 	HostDirectory *HostDirectory `json:"hostDirectory,omitempty"`
 }
@@ -98,6 +105,24 @@ type HostDirectory struct {
 	Path      string `json:"path"`
 	MountPath string `json:"mountPath"`
 }
+
+// Owner is the caller a Machine belongs to and the caller's name for it.
+type Owner struct {
+	Caller  string `json:"caller,omitempty"`
+	Machine string `json:"machine,omitempty"`
+}
+
+// HostStop is a stop a host made of a microVM on its own: Reason is a code, Detail says why in words,
+// and At is when.
+type HostStop struct {
+	Reason string    `json:"reason"`
+	Detail string    `json:"detail"`
+	At     time.Time `json:"at"`
+}
+
+// StopEgressLimit is the Reason of a stop for a Machine's egress tries: the host's most of its packets
+// to a mail port, or of its new connections past its number, in the host's window (ADR 0107).
+const StopEgressLimit = "egress-limit"
 
 // EgressLimits are the limits of a Machine's egress (ADR 0105): the rate its packets leave the host
 // at, in Mbit/s, and the connections it holds open at once, through the egress gateway or not. Zero

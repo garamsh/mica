@@ -111,10 +111,13 @@ lint:
 lint-imports:
 	cd tooling/importcheck && go run ./cmd/importcheck -root $(CURDIR) $(addprefix -outside ,$(OUTSIDE_WORK))
 
-# lint-modules fails when two modules of go.work require one dependency at different versions, or a
-# go.mod's go directive is not go.work's. It prints how many dependencies it compared.
+# lint-modules fails when two modules of go.work require one dependency at different versions, a
+# go.mod's go directive is not go.work's, or a module of PUBLISHED_MODULES, which other repositories
+# require, requires a module of go.work at the placeholder version, which they cannot resolve. It
+# prints how many dependencies it compared.
+PUBLISHED_MODULES := lib/machineapi lib/runtimeapi
 lint-modules:
-	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR)
+	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
 
 format:
 	$(call each_module, \
@@ -172,6 +175,7 @@ test: erofs-utils
 	@echo "$@: the glob cases of the Guest Agent and of the in-memory Guest are one file of $$(grep -vc '^#' $(firstword $(GLOB_CASES))) case(s)"
 	$(call each_rust, $(count_members); $(CARGO) test --workspace --locked)
 	packaging/release-index-test.sh
+	packaging/repository-inputs-test.sh
 	packaging/postinstall-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
@@ -414,7 +418,7 @@ packages: guest-initrd converter-initrd guest-kernel
 # the OpenPGP key in the environment variable PACKAGES_SIGNING_KEY (and PACKAGES_SIGNING_PASSPHRASE
 # when the key has one), which only a workflow's secrets hold (ADR 0080, ADR 0095), with the public
 # key, the dnf .repo file and the apt source for REPOSITORY_URL, which the caller gives: the release
-# workflow does not run it (ADR 0095). It needs dpkg-scanpackages, gpg, rpmsign and createrepo_c.
+# workflow runs it for a release that is not a pre-release (ADR 0116). It needs dpkg-scanpackages, gpg, rpmsign and createrepo_c.
 REPOSITORY_DIR := $(BUILD)/repository
 REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
@@ -428,8 +432,9 @@ repository:
 # built with, and the scripts and configuration that build it, a git archive of HEAD. Every file is
 # named for what it is, VERSION and the architecture, and SHA256SUMS lists them all, so a file added
 # to the directory is an asset. Go builds with -trimpath and -buildvcs=false and without cgo, so the
-# binaries do not depend on the checkout's path, its history or the host's libc. The release
-# workflow signs SHA256SUMS. VERSION is the tag the release is cut for and has no default.
+# binaries do not depend on the checkout's path, its history or the host's libc. sign-release signs
+# the package files and SHA256SUMS, and the release workflow signs SHA256SUMS with cosign too. VERSION
+# is the tag the release is cut for and has no default.
 RELEASE_DIR := build/release
 RELEASE_ARCH := $(if $(filter x86_64,$(shell uname -m)),amd64,$(if $(filter aarch64 arm64,$(shell uname -m)),arm64,$(error release: no architecture for $(shell uname -m))))
 GUEST_KERNEL_SCRIPTS := image/build.env image/builder image/pkgs/build.sh image/pkgs/docker-bake.hcl image/pkgs/fetch.sh image/pkgs/kernel
@@ -454,6 +459,22 @@ release: packages
 	echo "$@: $$n asset(s) for $(VERSION) linux/$(RELEASE_ARCH), selected by listing $(RELEASE_DIR) after the build"; \
 	if [ "$$n" -ne 37 ]; then echo "$@: expected 37 assets: 2 programs, 2 initrds, 30 package files, and the guest kernel's source, .config and build scripts" >&2; exit 1; fi; \
 	cat $(RELEASE_DIR)/SHA256SUMS
+
+# sign-release signs the package files and SHA256SUMS of $(RELEASE_DIR), as make release wrote them,
+# with mvm-pkgsign (ADR 0106): a header signature in each .rpm (rpmsign), a detached <file>.sig beside
+# each Arch package, the public key as mvmd.asc, and SHA256SUMS written again over them all and
+# signed as SHA256SUMS.asc, which covers the .deb files and every other asset. It then checks each
+# signature with the public key alone. The key is the armored OpenPGP secret key in the environment
+# variable PACKAGES_SIGNING_KEY, with its passphrase, if any, in PACKAGES_SIGNING_PASSPHRASE, which
+# only the release workflow's secrets hold; without it a pre-release is left unsigned and a release
+# fails. Every signature is dated SIGN_TIME, HEAD's commit time, or the signing key's creation if that
+# is later, so a second run over the same build writes the same bytes. It needs gpg, gpgv, rpmsign
+# and rpmkeys. VERSION is the release's tag.
+SIGN_TIME ?= $(shell git log -1 --format=%ct HEAD)
+.PHONY: sign-release
+sign-release:
+	@test -n "$(VERSION)" || { echo "$@: VERSION is not set; it is the tag of the release in $(RELEASE_DIR)" >&2; exit 2; }
+	cd tooling/packages && go run ./cmd/mvm-pkgsign -time "$(SIGN_TIME)" $(CURDIR)/$(RELEASE_DIR) "$(VERSION)"
 
 # The image targets run in the builder container (docs/architecture/naru/image.md §The builder, naru ADR 0063):
 # image, image-upgrade, disk, image-release and image-repro start image/builder/run.sh, which runs the

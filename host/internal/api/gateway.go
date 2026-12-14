@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -168,13 +169,9 @@ func (s *Server) addAuthority(ctx context.Context, c *mvmd.Create, id string) er
 	if err != nil || !ok {
 		return err
 	}
-	bundle := ca
-	if s.deps.HostRoots != "" {
-		roots, err := os.ReadFile(s.deps.HostRoots)
-		if err != nil {
-			return fmt.Errorf("the host's trusted roots: %w", err)
-		}
-		bundle = ca + "\n" + string(roots)
+	bundle, err := s.bundle(ca)
+	if err != nil {
+		return err
 	}
 	files := append(slices.Clone(c.Files),
 		hostapi.File{Path: caPath, Mode: caFileMode, Content: []byte(ca)},
@@ -184,6 +181,60 @@ func (s *Server) addAuthority(ctx context.Context, c *mvmd.Create, id string) er
 	}
 	c.Files = files
 	c.Env = withAuthorityEnv(c.Env)
+	return nil
+}
+
+// bundle returns the bundle of the CA ca and the host's trusted roots, the CA alone when the host
+// names none.
+func (s *Server) bundle(ca string) (string, error) {
+	if s.deps.HostRoots == "" {
+		return ca, nil
+	}
+	roots, err := os.ReadFile(s.deps.HostRoots)
+	if err != nil {
+		return "", fmt.Errorf("the host's trusted roots: %w", err)
+	}
+	return ca + "\n" + string(roots), nil
+}
+
+// refreshAuthority gives a Machine resumed from a snapshot the CA the gateway holds for its
+// workspace id, in place of the one the snapshot's files hold: a gateway that did not hold the
+// workspace made a new CA when the resume put it (#1005). A Machine whose snapshot has no CA file was
+// never given one, and one whose workspace has no CA has no secret to intercept for; each is left as
+// it is. The Machine's variables name the same two paths as before, so the files alone change.
+func (s *Server) refreshAuthority(ctx context.Context, name, id string) error {
+	ca, ok, err := s.deps.Egress.Authority(ctx, id)
+	if err != nil {
+		return gatewayError{err}
+	}
+	if !ok {
+		return nil
+	}
+	var held bytes.Buffer
+	err = s.deps.Runtime.ReadFile(ctx, name, caPath, func(b []byte) error {
+		if held.Len()+len(b) > hostapi.MaxGuestBytes {
+			return errTooLarge
+		}
+		held.Write(b)
+		return nil
+	})
+	switch {
+	case errors.Is(err, mvmd.ErrNotFound):
+		return nil
+	case err != nil && !errors.Is(err, errTooLarge):
+		return err
+	case err == nil && held.String() == ca:
+		return nil
+	}
+	bundle, err := s.bundle(ca)
+	if err != nil {
+		return err
+	}
+	for path, content := range map[string]string{caPath: ca, bundlePath: bundle} {
+		if err := s.deps.Runtime.WriteFile(ctx, name, path, strings.NewReader(content)); err != nil {
+			return fmt.Errorf("give the resumed Machine its gateway's CA at %s: %w", path, err)
+		}
+	}
 	return nil
 }
 

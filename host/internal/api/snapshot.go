@@ -248,6 +248,17 @@ func (s *Server) resumeSnapshot(w http.ResponseWriter, r *http.Request) {
 		s.networkFail(w, err)
 		return
 	}
+	if gate && req.Gateway != nil {
+		if err := s.refreshAuthority(ctx, m.ID, req.Gateway.ID); err != nil {
+			undo()
+			if gerr := (gatewayError{}); errors.As(err, &gerr) {
+				s.gatewayFail(w, gerr.err)
+				return
+			}
+			s.fail(w, err)
+			return
+		}
+	}
 	sizes, err := diskSizes(ctx, s.deps.Runtime)
 	if err != nil {
 		s.fail(w, err)

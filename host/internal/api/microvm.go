@@ -40,7 +40,7 @@ func (s *Server) view(m mvmd.Machine, sizes map[string]uint64) hostapi.MicroVM {
 		Name: m.ID, MachineID: m.ID, State: m.State, Failure: m.Failure, Addresses: m.Addresses,
 		ImageDigest: m.ImageDigest, CPU: m.CPU, Memory: m.MemoryBytes, RootDiskBytes: m.RootDiskBytes,
 		Disks: []hostapi.DiskSpec{}, NetworkPolicy: m.Policy, BootSet: m.BootSet, Cmdline: m.Cmdline,
-		RestartOnBoot: m.RestartOnBoot, Fenced: m.Fenced, FenceLapsedAt: m.FenceLapsedAt,
+		RestartOnBoot: m.RestartOnBoot, Fenced: m.Fenced, FenceLapsedAt: m.FenceLapsedAt, HostStop: s.hostStop(m),
 	}
 	if v.Addresses == nil {
 		v.Addresses = []string{}
@@ -121,7 +121,7 @@ func (s *Server) createMicroVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.noStart = req.NoStart
-	p.create.Annotations = limitsAnnotations(req.EgressLimits)
+	p.create.Annotations = createAnnotations(req)
 	if p.create.BootSet != "" && !s.deps.MachineGateway.IsValid() {
 		writeJSON(w, http.StatusNotImplemented, hostapi.ErrorBody{Error: "this host was started with no --machine-gateway, so it cannot write the network-config of an OS-form microVM"})
 		return
@@ -173,6 +173,7 @@ func (s *Server) createMicroVM(w http.ResponseWriter, r *http.Request) {
 				s.fail(w, err)
 				return
 			}
+			s.clearStop(req.Name)
 		}
 		// A repeat attaches again, which a host that restarted since needs.
 		if err := s.attach(ctx, req.Network, existing); err != nil {
@@ -186,6 +187,8 @@ func (s *Server) createMicroVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A stop kept for an earlier microVM of the name is not this one's.
+	s.clearStop(req.Name)
 	// Every create on no network takes its address under the gateway's lock (ADR 0098).
 	create := rt.CreateMachine
 	put := false
@@ -590,6 +593,7 @@ func (s *Server) startMicroVM(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
+		s.clearStop(name)
 	}
 	// A microVM made without a start may have had no address before it: a Machine's is admitted now.
 	if _, member := s.memberOf(m); !member {
@@ -643,6 +647,7 @@ func (s *Server) deleteMicroVM(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.clearStop(name)
 	s.detach(ctx, m)
 	if !s.dropWorkspace(ctx, w, name) {
 		return

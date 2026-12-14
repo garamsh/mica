@@ -224,25 +224,99 @@ func readRPM(name string) (Package, error) {
 	return p, nil
 }
 
-// parseRPM reads an rpm's 96-byte lead, its signature header and its header, which starts on the
-// next multiple of 8, and none of its payload.
-func parseRPM(b []byte) (Package, error) {
+// rpmParts is an rpm split into what follows its 96-byte lead: the signature header, the header,
+// which starts on the next multiple of 8, and the payload after it.
+type rpmParts struct {
+	signature, header rpmHeader
+	// headerBytes is the header from its magic to the end of its data, what a header-only OpenPGP
+	// signature signs.
+	headerBytes []byte
+	payload     []byte
+}
+
+// splitRPM reads the parts of the rpm b.
+func splitRPM(b []byte) (rpmParts, error) {
 	const lead = 96
 	if len(b) < lead || !bytes.HasPrefix(b, []byte{0xed, 0xab, 0xee, 0xdb}) {
-		return Package{}, errors.New("not an rpm: no lead")
+		return rpmParts{}, errors.New("not an rpm: no lead")
 	}
-	_, n, err := readRPMHeader(b[lead:])
+	sig, n, err := readRPMHeader(b[lead:])
 	if err != nil {
-		return Package{}, fmt.Errorf("signature header: %w", err)
+		return rpmParts{}, fmt.Errorf("signature header: %w", err)
 	}
 	start := lead + (n+7)/8*8
 	if start > len(b) {
-		return Package{}, errors.New("header: cut short")
+		return rpmParts{}, errors.New("header: cut short")
 	}
-	h, _, err := readRPMHeader(b[start:])
+	h, n, err := readRPMHeader(b[start:])
 	if err != nil {
-		return Package{}, fmt.Errorf("header: %w", err)
+		return rpmParts{}, fmt.Errorf("header: %w", err)
 	}
+	return rpmParts{signature: sig, header: h, headerBytes: b[start : start+n], payload: b[start+n:]}, nil
+}
+
+// The tags of an rpm's OpenPGP signatures of its header, in the signature header: rpm puts an RSA
+// key's in RSAHEADER and an EdDSA, ECDSA or DSA key's in DSAHEADER (rpm's lib/rpmtag.h).
+const (
+	rpmSigDSAHeader = 267
+	rpmSigRSAHeader = 268
+)
+
+// The header tags of the payload's digest and its algorithm, which rpm numbers as OpenPGP numbers
+// hash algorithms.
+const (
+	rpmPayloadDigest     = 5092
+	rpmPayloadDigestAlgo = 5093
+	rpmHashSHA256        = 8
+)
+
+// RPMSigned is what the OpenPGP signatures of an rpm cover. A header-only signature signs Header,
+// and Header records PayloadSHA256, the SHA-256 of Payload, so the two together vouch for the whole
+// package.
+type RPMSigned struct {
+	Header []byte
+	// Signatures are the OpenPGP signature packets of the signature header, none for an unsigned
+	// rpm.
+	Signatures    [][]byte
+	PayloadSHA256 string
+	Payload       []byte
+}
+
+// ReadRPMSigned reads what the OpenPGP signatures of the rpm at name cover. An rpm whose header
+// records no payload digest, or one by another algorithm than SHA-256, is refused: nothing would
+// tie its payload to its signed header.
+func ReadRPMSigned(name string) (RPMSigned, error) {
+	b, err := os.ReadFile(name)
+	if err != nil {
+		return RPMSigned{}, err
+	}
+	p, err := splitRPM(b)
+	if err != nil {
+		return RPMSigned{}, fmt.Errorf("%s: %w", name, err)
+	}
+	if algo := p.header.ints[rpmPayloadDigestAlgo]; len(algo) != 1 || algo[0] != rpmHashSHA256 {
+		return RPMSigned{}, fmt.Errorf("%s: the header records the payload digest's algorithm as %v, not SHA-256 (%d)", name, algo, rpmHashSHA256)
+	}
+	digest := p.header.strings[rpmPayloadDigest]
+	if len(digest) != 1 {
+		return RPMSigned{}, fmt.Errorf("%s: the header holds %d payload digest(s), not 1", name, len(digest))
+	}
+	s := RPMSigned{Header: p.headerBytes, PayloadSHA256: digest[0], Payload: p.payload}
+	for _, tag := range []uint32{rpmSigRSAHeader, rpmSigDSAHeader} {
+		if v, ok := p.signature.bins[tag]; ok {
+			s.Signatures = append(s.Signatures, v)
+		}
+	}
+	return s, nil
+}
+
+// parseRPM reads an rpm's lead, its signature header and its header, and none of its payload.
+func parseRPM(b []byte) (Package, error) {
+	parts, err := splitRPM(b)
+	if err != nil {
+		return Package{}, err
+	}
+	h := parts.header
 
 	p := Package{Files: map[string]File{}, Scripts: map[string]string{}}
 	var nvr [3]string
@@ -311,10 +385,11 @@ func rpmFileMode(mode uint64) (fs.FileMode, bool) {
 }
 
 // rpmHeader is an rpm header's entries by tag: those of a string type as strings, those of an
-// integer type as integers, and none of another type.
+// integer type as integers, those of the binary type as bytes, and none of another type.
 type rpmHeader struct {
 	strings map[uint32][]string
 	ints    map[uint32][]uint64
+	bins    map[uint32][]byte
 }
 
 // readRPMHeader reads the header structure at the start of b and returns it with its length.
@@ -331,7 +406,7 @@ func readRPMHeader(b []byte) (rpmHeader, int, error) {
 		return rpmHeader{}, 0, errors.New("cut short")
 	}
 	index, store := b[16:16+16*count], b[16+16*count:16+16*count+size]
-	h := rpmHeader{strings: map[uint32][]string{}, ints: map[uint32][]uint64{}}
+	h := rpmHeader{strings: map[uint32][]string{}, ints: map[uint32][]uint64{}, bins: map[uint32][]byte{}}
 	for e := range slices.Chunk(index, 16) {
 		tag, kind := binary.BigEndian.Uint32(e), binary.BigEndian.Uint32(e[4:])
 		offset, n := int64(binary.BigEndian.Uint32(e[8:])), int64(binary.BigEndian.Uint32(e[12:]))
@@ -356,6 +431,11 @@ func readRPMHeader(b []byte) (rpmHeader, int, error) {
 				}
 				h.strings[tag], data = append(h.strings[tag], string(s)), rest
 			}
+		case 7: // BIN, whose count is its length in bytes
+			if n > int64(len(data)) {
+				return rpmHeader{}, 0, fmt.Errorf("tag %d runs past the data", tag)
+			}
+			h.bins[tag] = data[:n]
 		}
 	}
 	return h, int(16 + 16*count + size), nil

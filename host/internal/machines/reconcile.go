@@ -258,6 +258,7 @@ func (s *Server) request(m *machine) (hostapi.CreateRequest, string) {
 		Name: m.microVM(), Image: spec.Image, CPU: spec.CPU, Memory: spec.MemoryBytes, RootDiskBytes: spec.RootDiskBytes,
 		Env: spec.Env, Command: spec.Command, Args: spec.Args, User: spec.User, WorkingDir: spec.WorkingDir, RestartOnBoot: &restart,
 		NoStart: spec.State == machineapi.StateStopped, Gateway: gateway(m), EgressLimits: egressLimits(spec.EgressLimits),
+		Owner: &hostapi.Owner{Caller: m.Caller, Machine: m.Name},
 	}
 	if d := spec.HostDirectory; d != nil {
 		req.HostDirectory = &hostapi.HostDirectory{Path: d.Path, MountPath: d.MountPath}
@@ -321,6 +322,16 @@ func (s *Server) converge(ctx context.Context, m *machine, vm hostapi.MicroVM) e
 			return err
 		}
 		vm, err = s.o.Host.StopMicroVM(ctx, m.microVM(), hostapi.StopRequest{GraceSeconds: min(m.StopGraceSeconds, hostapi.MaxGraceSeconds)})
+	case m.Spec.State != machineapi.StateStopped && !running && vm.HostStop != nil && m.Status.ObservedGeneration == m.Status.Generation:
+		// The host stopped the Machine on its own, which ran under this generation (ADR 0107): its
+		// desired state becomes stopped, in a generation already observed, until its caller starts it.
+		reason := "the host stopped the Machine: " + vm.HostStop.Detail
+		return s.set(m, func(r *machine) {
+			r.Spec.State = machineapi.StateStopped
+			r.Status.Generation++
+			setPhase(phaseOf(vm), reason)(r)
+			r.Status.StopReason = vm.HostStop.Reason
+		})
 	case m.Spec.State != machineapi.StateStopped && !running:
 		if err := s.set(m, setPhase(machineapi.PhaseStarting, "")); err != nil {
 			return err
@@ -335,8 +346,12 @@ func (s *Server) converge(ctx context.Context, m *machine, vm hostapi.MicroVM) e
 		phase = machineapi.PhaseStopped
 	}
 	reason := ""
-	if phase == machineapi.PhaseFailed {
+	switch {
+	case phase == machineapi.PhaseFailed:
 		reason = vm.Failure
+	case phase == machineapi.PhaseStopped && m.Status.StopReason != "":
+		// A Machine its host stopped keeps saying why until its caller starts it.
+		reason = m.Status.Reason
 	}
 	address := privateAddress(vm)
 	return s.set(m, func(r *machine) {
@@ -494,7 +509,7 @@ func (s *Server) routes() []routeapi.Route {
 			if i == 0 {
 				service = ""
 			}
-			out = append(out, route(machineapi.StableName(m.ID, service, s.o.Zone), m, svc))
+			out = append(out, s.route(machineapi.StableName(m.ID, service, s.o.Zone), m, svc))
 		}
 	}
 	for _, a := range s.rec.Aliases {
@@ -506,7 +521,7 @@ func (s *Server) routes() []routeapi.Route {
 		if i < 0 {
 			continue
 		}
-		rt := route(a.Alias.Hostname, m, m.Spec.Services[i])
+		rt := s.route(a.Alias.Hostname, m, m.Spec.Services[i])
 		rt.Certificate, rt.Key = a.Request.Certificate, a.Request.Key
 		out = append(out, rt)
 	}
@@ -518,7 +533,9 @@ func (s *Server) routes() []routeapi.Route {
 	return out
 }
 
-func route(hostname string, m *machine, svc machineapi.Service) routeapi.Route {
+// route is the route of hostname to m's service svc, its caller's alone where svc is callerOnly
+// or the host makes every service so.
+func (s *Server) route(hostname string, m *machine, svc machineapi.Service) routeapi.Route {
 	p := routeapi.RouteHTTP
 	if svc.Protocol == machineapi.ServiceTCP {
 		p = routeapi.RouteTCP
@@ -527,7 +544,7 @@ func route(hostname string, m *machine, svc machineapi.Service) routeapi.Route {
 		Hostname: hostname, Machine: m.ID, Address: m.Address, Port: int(svc.Port), Protocol: p,
 		ProxyProtocol: svc.ProxyProtocol, Running: m.Status.Phase == machineapi.PhaseRunning,
 	}
-	if svc.CallerOnly {
+	if svc.CallerOnly || s.o.CallerOnly {
 		rt.Caller = m.Caller
 	}
 	return rt

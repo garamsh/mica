@@ -496,6 +496,10 @@ type NetworkConfig struct {
 	// NoMasquerade are CIDRs, in the families the node serves, that traffic
 	// from a Machine reaches with the Machine's own source address (ADR 0049).
 	NoMasquerade []string `json:"no_masquerade"`
+	// AllowPrefixes are CIDRs inside the private, shared and link-local
+	// ranges that a Machine's new connections may still reach (ADR 0114).
+	// Empty by default, which keeps those ranges closed.
+	AllowPrefixes []string `json:"allow_prefixes"`
 }
 
 // toHostnet parses the node's network into the adapter's configuration.
@@ -530,6 +534,13 @@ func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error)
 			return out, fmt.Errorf("network.no_masquerade: %w", err)
 		}
 		out.NoMasquerade = append(out.NoMasquerade, p)
+	}
+	for _, s := range c.AllowPrefixes {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return out, fmt.Errorf("network.allow_prefixes: %w", err)
+		}
+		out.AllowPrefixes = append(out.AllowPrefixes, p)
 	}
 	return out, out.Validate()
 }

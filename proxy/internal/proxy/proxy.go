@@ -37,8 +37,8 @@ const (
 // Config is what a Server is made from.
 type Config struct {
 	// Zone is the zone's wildcard certificate and key, which serves every name an alias's own
-	// certificate does not.
-	Zone tls.Certificate
+	// certificate does not. Each handshake takes the pair in service when it begins.
+	Zone *Zone
 	// Routes is the table the proxy forwards on.
 	Routes *Routes
 	// MaxAge is how long after hostd took a table the proxy forwards on it (--route-max-age).
@@ -200,10 +200,10 @@ func (s *Server) handle(ctx context.Context, raw net.Conn) {
 			}
 			cert := r.cert
 			if cert == nil {
-				if s.conf.Zone.Leaf.VerifyHostname(r.Hostname) != nil {
+				cert = s.conf.Zone.certificate()
+				if cert == nil || cert.Leaf.VerifyHostname(r.Hostname) != nil {
 					return noCertificate, nil
 				}
-				cert = &s.conf.Zone
 			}
 			chosen, leaf = r, cert.Leaf
 			c := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*cert}}

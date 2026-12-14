@@ -4,10 +4,8 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,17 +36,17 @@ func run() error {
 		healthAddr   = flag.String("health-addr", wire.ProxyHealthAddr, "where GET /healthz is answered")
 		redirects    = flag.String("redirect-listen", "", "the addresses plain HTTP is answered on with a redirect to https, separated by commas; empty answers none")
 		maxAge       = flag.Duration("route-max-age", wire.ProxyRouteMaxAge, "how long after hostd took a table it is forwarded on")
-		reload       = flag.Duration("reload-interval", time.Second, "how often the routes file is checked for a new table")
+		reload       = flag.Duration("reload-interval", time.Second, "how often the routes file is checked for a new table, and the zone's certificate and key for a new pair")
 	)
 	flag.Parse()
 	if *maxAge <= 0 || *reload <= 0 {
 		return errors.New("--route-max-age and --reload-interval must be positive")
 	}
-	zone, err := tls.LoadX509KeyPair(*cert, *key)
-	if err != nil {
-		return fmt.Errorf("the zone's certificate: %w", err)
-	}
 	log := slog.Default()
+	zone := proxy.NewZone(*cert, *key, log)
+	if err := zone.Load(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -80,6 +78,7 @@ func run() error {
 		}
 	}
 	go routes.Watch(ctx, *reload)
+	go zone.Watch(ctx, *reload)
 	log.Info("serving", "listen", *listen, "redirect", *redirects, "health", *healthAddr, "routes", *routesFile)
 	errs := make(chan error, 2)
 	go func() { errs <- srv.ServeRedirects(ctx, plain...) }()

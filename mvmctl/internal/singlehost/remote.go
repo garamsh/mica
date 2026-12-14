@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/machineapi"
+	"github.com/garamsh/mvmd/lib/sealed"
 )
 
 // callTimeout bounds one call to the signer or the Machine API.
@@ -77,7 +79,9 @@ func (s SocketSigner) call(ctx context.Context, method, path string, body []byte
 }
 
 // MachineAPIAnswers returns a Probe that lists the caller's Machines with its credential, whose
-// files are under root, and trusts only the authority in its CA file.
+// files are under root, and trusts only the authority in its CA file. Where the caller has a
+// gateway key, it also fails until GET .../gateway-keys lists that key, which the host's
+// mvm-egress holds once it has read its key directory.
 func MachineAPIAnswers(root string) func(ctx context.Context, c Caller) error {
 	return func(ctx context.Context, c Caller) error {
 		pair, err := tls.LoadX509KeyPair(filepath.Join(root, c.Certificate), filepath.Join(root, c.Key))
@@ -99,7 +103,71 @@ func MachineAPIAnswers(root string) func(ctx context.Context, c Caller) error {
 		if err != nil {
 			return err
 		}
-		_, err = api.Machines(ctx)
+		if _, err := api.Machines(ctx); err != nil || c.GatewayKey == "" {
+			return err
+		}
+		return listsGatewayKey(ctx, api, filepath.Join(root, c.GatewayKey))
+	}
+}
+
+// listsGatewayKey fails unless the Machine API api lists the gateway key whose public half is in
+// file.
+func listsGatewayKey(ctx context.Context, api *machineapi.Client, file string) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
 		return err
+	}
+	pub, err := sealed.ParsePublicKey(b)
+	if err != nil {
+		return fmt.Errorf("%s %w", file, err)
+	}
+	keys, err := api.GatewayKeys(ctx)
+	if err != nil {
+		return err
+	}
+	id := sealed.KeyID(pub)
+	for _, k := range keys {
+		if k.ID == id && bytes.Equal(k.PublicKey, pub) {
+			return nil
+		}
+	}
+	return fmt.Errorf("the Machine API does not list the gateway key %s yet", id)
+}
+
+// proxyHealth is the part of mvm-proxy's GET /healthz that tells a proxy forwarding on a table
+// from one that has none, or one too old to forward on.
+type proxyHealth struct {
+	Revision int64 `json:"revision"`
+	Expired  bool  `json:"expired"`
+}
+
+// ProxyForwards returns a ProxyProbe that asks the health of the mvm-proxy at addr, and fails
+// until it forwards on a table, which hostd writes on its first pass.
+func ProxyForwards(addr string) func(ctx context.Context) error {
+	hc := &http.Client{Timeout: callTimeout}
+	return func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/healthz", nil)
+		if err != nil {
+			return err
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("mvm-proxy's health answered %s", resp.Status)
+		}
+		var h proxyHealth
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&h); err != nil {
+			return fmt.Errorf("mvm-proxy's health: %w", err)
+		}
+		switch {
+		case h.Revision == 0:
+			return errors.New("mvm-proxy has loaded no routes from hostd yet")
+		case h.Expired:
+			return fmt.Errorf("mvm-proxy's routes, revision %d, are older than its --route-max-age", h.Revision)
+		}
+		return nil
 	}
 }

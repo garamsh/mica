@@ -177,6 +177,10 @@ func (tb *table) parseRule(t *testing.T, l string) rule {
 			uid := f[i+2]
 			r.matches = append(r.matches, func(p packet) bool { return p.skuid == uid })
 			i += 2
+		case "add":
+			// "add @set { ip saddr }" counts the source in a set and matches every packet.
+			require.Equal(t, []string{"{", "ip", "saddr", "}"}, f[i+2:i+6], "the interpreter knows only add @set { ip saddr }, in %q", l)
+			i += 5
 		case "counter":
 		case "accept":
 			r.accept = true

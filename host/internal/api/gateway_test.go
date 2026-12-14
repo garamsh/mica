@@ -379,6 +379,38 @@ func TestResume_ABindingOfASecretTheHostWasNotGivenRemovesTheMicroVM(t *testing.
 	assert.Equal(t, 201, code, "control: %s", b)
 }
 
+func TestResume_AMachineWhoseSnapshotHoldsAnotherCAIsGivenTheGatewaysOwn(t *testing.T) {
+	e := start(t)
+	giveSecret(t, e)
+	c := e.as(t, ProvisionerOrganization)
+	code, b := e.do(t, c, "POST", "/v1/microvms", boundBody())
+	require.Equal(t, 201, code, string(b))
+	code, b = e.do(t, c, "POST", "/v1/microvms/web/snapshot", hostapi.SnapshotRequest{Name: "snap-1"})
+	require.Equal(t, 201, code, string(b))
+
+	g := &hostapi.Gateway{ID: "ws-web2", Hosts: []string{"api.github.com"}, Bindings: []hostapi.GatewayBinding{{Placeholder: "P", Caller: "alice", Secret: "github"}}}
+	// The restored guest holds the files of the Machine the snapshot was taken of.
+	e.rt.guest["web2"] = map[string][]byte{"/etc/mvm-egress/ca.pem": []byte(egresstest.CA("ws-web")), "/etc/mvm-egress/ca-bundle.pem": []byte("old bundle")}
+	code, b = e.do(t, c, "POST", "/v1/snapshots/snap-1/resume", hostapi.ResumeRequest{Name: "web2", Gateway: g})
+	require.Equal(t, 201, code, string(b))
+	assert.Equal(t, egresstest.CA("ws-web2"), string(e.rt.guest["web2"]["/etc/mvm-egress/ca.pem"]))
+	assert.True(t, strings.HasPrefix(string(e.rt.guest["web2"]["/etc/mvm-egress/ca-bundle.pem"]), egresstest.CA("ws-web2")))
+}
+
+func TestResume_AMachineWhoseSnapshotHoldsNoCAIsGivenNone(t *testing.T) {
+	e := start(t)
+	giveSecret(t, e)
+	c := e.as(t, ProvisionerOrganization)
+	code, b := e.do(t, c, "POST", "/v1/microvms", createBody())
+	require.Equal(t, 201, code, string(b))
+	code, b = e.do(t, c, "POST", "/v1/microvms/web/snapshot", hostapi.SnapshotRequest{Name: "snap-1"})
+	require.Equal(t, 201, code, string(b))
+	g := &hostapi.Gateway{ID: "ws-web2", Hosts: []string{"api.github.com"}, Bindings: []hostapi.GatewayBinding{{Placeholder: "P", Caller: "alice", Secret: "github"}}}
+	code, b = e.do(t, c, "POST", "/v1/snapshots/snap-1/resume", hostapi.ResumeRequest{Name: "web2", Gateway: g})
+	require.Equal(t, 201, code, string(b))
+	assert.Empty(t, e.rt.guest["web2"])
+}
+
 func TestHost_ReportsTheEgressGatewaysHealth(t *testing.T) {
 	e := start(t)
 	read := func() *hostapi.EgressStatus {

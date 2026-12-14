@@ -11,7 +11,7 @@ import (
 	"github.com/garamsh/mvmd/lib/machineapi"
 )
 
-// LLMSecrets checks a secret of the llm provider (spec release 11, MA-64): a PUT of one sealed with
+// LLMSecrets checks a secret of the llm provider (spec release 12, MA-65): a PUT of one sealed with
 // its llm takes it, and a read answers its llm as it was put, never its value or its sealed bytes;
 // the same secret again answers 200; and each llm the gateway could not serve is 422 invalid naming
 // its field, and changes nothing. What the gateway does with it is the implementation's to test.

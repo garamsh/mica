@@ -35,6 +35,7 @@ import (
 
 	hostegress "github.com/garamsh/mvmd/host/internal/egress"
 	"github.com/garamsh/mvmd/host/internal/egress/egresstest"
+	"github.com/garamsh/mvmd/host/internal/egresslimit"
 	"github.com/garamsh/mvmd/host/internal/machines"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/host/internal/signer"
@@ -154,8 +155,10 @@ func TestSingleHost_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 	})
 	require.NoError(t, err)
 	given := &givenSecrets{Gateway: gw}
+	stops, err := egresslimit.OpenStops("")
+	require.NoError(t, err)
 	hostd := New(Deps{Runtime: rt, HostFile: hostFile, InitFile: filepath.Join(dir, "init.json"), Log: log, Metrics: prometheus.NewRegistry(), SingleHost: true,
-		MachineGateway: singleGateway, Egress: gw,
+		MachineGateway: singleGateway, Egress: gw, EgressStops: stops,
 		Routes: &Routes{File: filepath.Join(dir, "routes.json"), GID: -1, RevisionFile: filepath.Join(dir, "revision")}})
 
 	sock, sg := startSigner(t)
@@ -492,6 +495,50 @@ func TestSingleHost_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		require.NoError(t, garamClient.DeleteMachine(t.Context(), "limited"))
 	})
 
+	// A Machine the host stopped for its egress stays stopped with the reason until its caller starts
+	// it (ADR 0107).
+	t.Run("HostStopIsKept", func(t *testing.T) {
+		m, _, err := garamClient.CreateMachine(t.Context(), "stopped-by-host", singleSpec())
+		require.NoError(t, err)
+		microVM := machineapi.MachinePrefix + m.ID + "-0"
+		require.Eventually(t, func() bool {
+			vm, err := hostd.Local().MicroVM(t.Context(), microVM)
+			return err == nil && vm.State == mvmd.StateRunning
+		}, 10*time.Second, 20*time.Millisecond, "the reconciler started the Machine's microVM")
+		made, err := rt.InspectMachine(t.Context(), microVM)
+		require.NoError(t, err)
+		assert.Equal(t, egresslimit.Owner{Caller: "garam", Machine: "stopped-by-host"}, MachineOwner(made), "the create names the Machine's owner")
+
+		require.NoError(t, stops.Put(microVM, egresslimit.Stop{Reason: egresslimit.ReasonEgressLimit, Detail: "too many tries", At: time.Now()}))
+		require.NoError(t, rt.StopMachine(t.Context(), microVM, 0))
+		// The reconciler passes at its start; its interval here is an hour.
+		h.stop()
+		h.start()
+		require.Eventually(t, func() bool {
+			got, err := garamClient.Machine(t.Context(), "stopped-by-host")
+			return err == nil && got.Status.StopReason == machineapi.StopEgressLimit
+		}, 10*time.Second, 20*time.Millisecond, "the Machine API reports the host's stop")
+		got, err := garamClient.Machine(t.Context(), "stopped-by-host")
+		require.NoError(t, err)
+		assert.Equal(t, machineapi.StateStopped, got.Spec.State, "its desired state is stopped")
+		assert.Equal(t, machineapi.PhaseStopped, got.Status.Phase)
+		assert.Contains(t, got.Status.Reason, "too many tries")
+		h.stop()
+		h.start()
+		assert.Never(t, func() bool {
+			vm, err := hostd.Local().MicroVM(t.Context(), microVM)
+			return err == nil && vm.State == mvmd.StateRunning
+		}, 500*time.Millisecond, 20*time.Millisecond, "the reconciler's next pass does not start it again")
+
+		_, err = garamClient.StartMachine(t.Context(), "stopped-by-host")
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			got, err := garamClient.Machine(t.Context(), "stopped-by-host")
+			return err == nil && got.Status.Phase == machineapi.PhaseRunning && got.Status.StopReason == ""
+		}, 10*time.Second, 20*time.Millisecond, "the caller's start runs it and clears the reason")
+		require.NoError(t, garamClient.DeleteMachine(t.Context(), "stopped-by-host"))
+	})
+
 	// A caller-only service is routed with the signer's caller authority and revocation list, and is
 	// left out while they cannot be read, as orch leaves it out (ADR 0082 item 4).
 	t.Run("CallerOnlyRoutes", func(t *testing.T) {
@@ -542,7 +589,28 @@ func TestSingleHost_PassesTheMachineAPIConformanceScenarios(t *testing.T) {
 		h.stop()
 		h.o.Signer = signer
 		h.start()
-		table(true)
+		f = table(true)
+		i = slices.IndexFunc(f.Routes, func(r routeapi.Route) bool { return r.Hostname == open })
+		require.Empty(t, f.Routes[i].Caller, "control: a service that is not callerOnly is any client's")
+
+		// --machine-caller-only makes every service its caller's alone, the open one too (ADR 0108).
+		h.stop()
+		h.o.CallerOnly = true
+		h.start()
+		require.Eventually(t, func() bool {
+			b, err := os.ReadFile(filepath.Join(dir, "routes.json"))
+			f = routeapi.File{}
+			if err != nil || json.Unmarshal(b, &f) != nil {
+				return false
+			}
+			i := slices.IndexFunc(f.Routes, func(r routeapi.Route) bool { return r.Hostname == open })
+			return i >= 0 && f.Routes[i].Caller == "garam"
+		}, 10*time.Second, 20*time.Millisecond, "the open service's route names the Machine's caller")
+		assert.False(t, slices.ContainsFunc(f.Routes, func(r routeapi.Route) bool { return r.Caller == "" }), "no route is any client's")
+		require.NotNil(t, f.Callers, "the table carries the caller trust its routes are checked against")
+		h.stop()
+		h.o.CallerOnly = false
+		h.start()
 	})
 
 	machineapitest.Run(t, machineapitest.Config{

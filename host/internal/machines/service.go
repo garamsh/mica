@@ -133,7 +133,7 @@ func (s *Server) setState(caller, name string, want machineapi.State, grace uint
 	m.Spec.State = want
 	m.StopGraceSeconds = grace
 	m.Status.Generation++
-	m.Status.Phase, m.Status.Reason = machineapi.PhaseStarting, ""
+	m.Status.Phase, m.Status.Reason, m.Status.StopReason = machineapi.PhaseStarting, "", ""
 	if want == machineapi.StateStopped {
 		m.Status.Phase = machineapi.PhaseStopping
 	}

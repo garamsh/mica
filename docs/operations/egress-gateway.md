@@ -16,6 +16,8 @@ Checked by reading garamsh/mvmd at commit 11342c2d6d5e33e6627001ea1cb349ca23b7ac
 
 A secret reaches the gateway sealed to a gateway key, and only the gateway opens it ([ADR 0104](../architecture/adr/0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mvm-egress-opens-it-amending-adr-0081-item-6.md)). Orch and hostd hold the sealed bytes and never the value. A cluster has one key at a time, two during a rotation. A single host is its own cluster.
 
+A host set up by `mvmctl setup single-host` needs none of the steps below: setup makes its key, `/etc/mvmd/egress-keys/single-host.pem`, in a directory of root's that mvm-egress reads by `--keys`, and gives the caller its public half as `gateway-key.pem` ([set-up-a-single-host.md](./naru/set-up-a-single-host.md), [ADR 0113](../architecture/adr/0113-mvmctl-setup-single-host-makes-the-hosts-gateway-key-in-a-directory-of-roots-that-mvm-egress-reads-and-gives-the-caller-its-public-half-amending-adr-0089-and-adr-0104-item-2.md)). An operator's own key on such a host goes in `/etc/mvmd/egress-keys`, and a rotation there is setup's: rename `single-host.pem` to another name in the directory, run setup again, have the caller seal again, then remove the old file.
+
 1. **Make the key pair** on a machine the operator trusts with it. OpenSSL 4.1.1 writes both halves in the forms mvm-egress and orch read:
 
    ```
@@ -39,7 +41,7 @@ A secret reaches the gateway sealed to a gateway key, and only the gateway opens
 
 A caller does this through the Machine API, as the caller its certificate names. Orch's API and a single host's API at `https://127.0.0.1:7600` take the same calls ([naru/machines.md](../architecture/naru/machines.md), MA-51 to MA-53). The examples use the caller's files that `mvmctl setup single-host` writes. A Go caller uses `lib/machineapi` (`PutSecret`, `CreateMachine`).
 
-1. **Seal the value and put the secret:** read the keys at `GET /machines/v1alpha1/gateway-keys`, seal the value to the key whose ID the caller was configured with, and `PUT /machines/v1alpha1/secrets/<name>` with the sealed value, its key ID and the hosts it may be put in for. A Go caller seals with `lib/machineapi` (`GatewayKeys`, `SealSecret`, then `PutSecret`); another seals with an HPKE implementation as ADR 0104 items 4 and 5 have it. The seal binds the caller, the name and every field of the secret but its value, so changing the hosts, `body`, `query` or provider needs a new seal. The body is:
+1. **Seal the value and put the secret:** read the keys at `GET /machines/v1alpha1/gateway-keys`, seal the value to the key whose ID the caller was configured with (on a single host set up by setup, the key in the caller's `gateway-key.pem`, where the list holds its ID with the same public key), and `PUT /machines/v1alpha1/secrets/<name>` with the sealed value, its key ID and the hosts it may be put in for. A Go caller seals with `lib/machineapi` (`GatewayKeys`, `SealSecret`, then `PutSecret`); another seals with an HPKE implementation as ADR 0104 items 4 and 5 have it. The seal binds the caller, the name and every field of the secret but its value, so changing the hosts, `body`, `query` or provider needs a new seal. The body is:
 
    ```
    {"sealed":"<base64 of the seal>","keyId":"<the key's ID>","hosts":["api.github.com"]}

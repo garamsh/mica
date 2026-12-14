@@ -4,8 +4,11 @@ import (
 	"context"
 	"math/bits"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,7 +40,7 @@ func TestRuleset_MachinesWithLimits(t *testing.T) {
 }
 
 var (
-	connsRule = regexp.MustCompile(`ip saddr \{ ([^}]*) \} ct state new add @conns_(\d+) \{ ip saddr ct count over (\d+) \} counter drop comment "a Machine over its connections"`)
+	connsRule = regexp.MustCompile(`ip saddr \{ ([^}]*) \} ct state new add @conns_(\d+) \{ ip saddr ct count over (\d+) \} add @connection_tries \{ ip saddr \} counter drop comment "a Machine over its connections"`)
 	rateRule  = regexp.MustCompile(`ip saddr \{ ([^}]*) \} update @rate_(\d+) \{ ip saddr limit rate over (\d+) bytes/second burst (\d+) bytes \} counter drop comment "a Machine over its bandwidth"`)
 )
 
@@ -175,4 +178,54 @@ func TestManager_AdmitsAMachineWithItsLimitsAndTakesThemFromTheListAtStart(t *te
 	require.NoError(t, m.Admit(ctx, network.Limits{BandwidthMbps: 10}, addr("10.0.0.11")))
 	_, rates = heldTo(t, parseTable(t, f.table))
 	assert.Equal(t, 1_250_000, rates["10.0.0.11"], "admitted again with other limits, it is held to those")
+}
+
+func TestRuleset_EachMachinesDroppedTriesAreCountedByItsAddress(t *testing.T) {
+	tb := parseTable(t, network.Ruleset(machinesWithLimits()))
+	for _, set := range []string{network.TriesMail, network.TriesConnections} {
+		_, ok := tb.sets[set]
+		assert.True(t, ok, "the table has the set %s", set)
+	}
+	var mail, conns int
+	for _, l := range tb.chains["machine_limits"].lines {
+		switch {
+		case strings.Contains(l, `"a Machine to a mail port"`):
+			mail++
+			assert.Contains(t, l, "add @mail_tries { ip saddr } counter drop", "a mail port's drop counts the Machine's try")
+		case strings.Contains(l, `"a Machine over its connections"`):
+			conns++
+			assert.Contains(t, l, "add @connection_tries { ip saddr } counter drop", "a connection's drop counts the Machine's try")
+		case strings.Contains(l, "@mail_tries") || strings.Contains(l, "@connection_tries"):
+			t.Errorf("only the drops of a mail port and of a connection count tries: %q", l)
+		}
+	}
+	assert.Equal(t, 1, mail)
+	assert.Equal(t, 3, conns, "one rule per number of connections in use")
+}
+
+func TestManager_ReadsEachMachinesTriesFromTheTable(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "tries.json"))
+	require.NoError(t, err)
+	f := &fakeRunner{lists: map[string][]byte{network.TriesMail: raw, network.TriesConnections: []byte(`{"nftables": [{"set": {"name": "connection_tries"}}]}`)}}
+	m := newManager(f, &fakeTunnel{}, "")
+	ctx := context.Background()
+
+	got, err := m.Tries(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, got, "before a table holds a Machine there is no set to read")
+	assert.Empty(t, f.calls, "and nft is not asked")
+
+	require.NoError(t, m.Admit(ctx, network.Limits{}, addr("10.0.0.2")))
+	got, err = m.Tries(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[netip.Addr]network.Tries{addr("10.0.0.2"): {Mail: 7}, addr("10.0.0.9"): {}}, got, "nft's own answer for a set, as nft 1.0.9 writes it")
+
+	f.lists[network.TriesConnections] = []byte(`{"nftables": [{"set": {"name": "connection_tries", "elem": [{"elem": {"val": "10.0.0.2", "counter": {"packets": 3, "bytes": 180}}}]}}]}`)
+	got, err = m.Tries(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, network.Tries{Mail: 7, Connections: 3}, got[addr("10.0.0.2")])
+
+	f.lists[network.TriesMail] = []byte(`{"nftables": [{"set": {"name": "mail_tries", "elem": [{"elem": {"val": "not an address", "counter": {"packets": 1}}}]}}]}`)
+	_, err = m.Tries(ctx)
+	assert.Error(t, err, "an element that is no address is an error, not a Machine with no tries")
 }
