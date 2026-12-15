@@ -2,6 +2,8 @@
 
 What `mvm-orchd` is: the service of the control hosts that keeps the inventory of hosts (enrolled, admitted, in a region, with labels), elects the one member that acts, and answers the API through which operators and hosts reach it. The authorities' keys are not here: they stay with the signer.
 
+Being replaced: mvmd [ADR 0118](../adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) puts the cluster on Kubernetes; scheduling is kube-scheduler's and orch's Machine API gives way to the agent-sandbox resources ([workspace.md](../workspace.md)). This document describes the code that runs until the first-version issues that replace it land.
+
 ## Current decisions
 
 - **`mvm-orchd` is a unit.** It is the module `orch/`, with one binary, `cmd/mvm-orchd`, which is the composition site. Its types and Go client are the library module `lib/orchapi`, used by mvmctl and mvm-hostd; the roles, the pairing code, the admission statement, the revocation list and the sealed box are `lib/identity`'s ([ADR 0041](./adr/0041-orch-is-a-cluster-of-members-with-an-embedded-etcd-one-elected-leader-and-an-mtls-api-that-enrolls-and-admits-hosts-and-the-signer-holds-every-key.md)).

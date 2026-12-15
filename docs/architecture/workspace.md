@@ -1,0 +1,58 @@
+# Workspace
+
+What a workspace is to its caller on a desktop and on a cluster: the standard resources it is, the extension points our sleep, wake and restore use, the node API beside them, the gateway's boundary, snapshots, and who runs where.
+
+Nothing below is built. Each part is built by a `첫 판` (first version) issue of garamsh/mvmd; the PR that builds a part states that part here as built. Until then [naru/machines.md](./naru/machines.md), [naru/orch.md](./naru/orch.md) and [naru/egress.md](./naru/egress.md) describe the code that runs.
+
+## Current decisions
+
+### The interface
+
+- A workspace is a kubernetes-sigs/agent-sandbox `Sandbox` (`agents.x-k8s.io/v1beta1`), with `SandboxTemplate`, `SandboxWarmPool` and `SandboxClaim`; its isolation is a `RuntimeClass` whose handler is mvmd's containerd shim ([ADR 0118](./adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 1).
+- The classes are `mvmd-light` (Firecracker, a cluster's default) and `mvmd-computer` (Cloud Hypervisor, a desktop's default) (item 3).
+- A desktop's node agent serves the same resources at their Kubernetes REST paths without Kubernetes; one conformance suite runs against it and against a real API server (item 5).
+- The node agent's node API serves wake, pause, exec, the terminal and files at the endpoint in a Sandbox annotation (item 4).
+
+### Under the interface
+
+| Technique | Carried by | ADR 0118 item |
+|---|---|---|
+| Sleep in memory, on the node's disk | condition `mvmd.garam.sh/Sleep`, in-place Pod resize | 2 |
+| Suspended keeps memory | the shim snapshots before the Pod ends; the next Pod restores | 2 |
+| Wake on the node | the node agent, the Pod still bound | 2 |
+| Create from a template | annotation `mvmd.garam.sh/template-snapshot`; warm pool at the disk depth | 2 |
+| Lazy memory, pre-read | userfaultfd handler over the snapshot's blobs | 2 |
+| Network slot pool | the node agent | 2 |
+
+Every technique is in the first version, merged in item 17's order, each with mvm-bench numbers.
+
+### Resources of our own
+
+- `EgressPolicy` and `SandboxSnapshot` only, each for the reason ADR 0118 §Where a resource of our own stays gives.
+
+### The gateway and secrets
+
+- `mvm-egress` is a workspace's only way out: proxy and `CONNECT`, 80 and 443 by SNI and Host, DNS; UDP, QUIC, ICMP and IPv6 dropped, DNS excepted (items 6, 7).
+- A secret binds to a host and a path prefix; run configuration holds no secret, only names the gateway substitutes (items 7, 9).
+- A cluster's gateway holds an organization's secrets, a PC's that PC's personal secrets (item 10).
+
+### Snapshots
+
+- An OCI artifact in an OCI Image Layout directory on the node or desktop; S3 when a workspace moves between nodes (item 8).
+
+### Who runs where
+
+- Personal bots on a PC only; servers and clusters run an organization's bots only (item 10).
+- A desktop mounts the PC's Claude Code login read-only; a server's workspace signs in through its terminal (item 11).
+- Nested virtualization, GPU and an Android emulator on a PC from the first version; on a cluster after measurement (item 14).
+
+## Rationale
+
+- Why standards are the interfaces and our technology goes under them, and the options weighed: [ADR 0118](./adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) §Principle, §Options considered.
+- What it amends of the gateway, the run configuration, snapshots and the Machine API: ADR 0118 §What this amends.
+
+## Open questions
+
+- Whether Cloud Hypervisor snapshots a VM with a virtiofs mount, which `mvmd-computer`'s template snapshot needs.
+- The Kubernetes version on aurora's bot nodes, for in-place Pod resize.
+- Nested virtualization, GPU and an emulator on a cluster: measured on the bot nodes before they are decided.
