@@ -10,7 +10,7 @@ Nothing below is built. Each part is built by a `첫 판` (first version) issue 
 
 - A workspace is a kubernetes-sigs/agent-sandbox `Sandbox` (`agents.x-k8s.io/v1beta1`), with `SandboxTemplate`, `SandboxWarmPool` and `SandboxClaim`; its isolation is a `RuntimeClass` whose handler is mvmd's containerd shim ([ADR 0118](./adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 1).
 - The classes are `mvmd-light` (Firecracker, a cluster's default) and `mvmd-computer` (Cloud Hypervisor, a desktop's default) (item 3).
-- A desktop's node agent serves the same resources at their Kubernetes REST paths without Kubernetes; one conformance suite runs against it and against a real API server (item 5). It is JSON over HTTPS with mutual TLS, not gRPC.
+- A desktop's node agent serves the same resources at their Kubernetes REST paths without Kubernetes, running agent-sandbox's own controller over its store; one conformance suite runs against it and against a real API server (item 5). It is JSON over HTTPS with mutual TLS, not gRPC.
 - The node agent's node API serves wake, pause, exec, the terminal and files at the endpoint in a Sandbox annotation (item 4).
 
 ### Under the interface
@@ -20,11 +20,12 @@ Nothing below is built. Each part is built by a `첫 판` (first version) issue 
 | Sleep in memory, on the node's disk | condition `mvmd.garam.sh/Sleep`, in-place Pod resize | 2 |
 | Suspended keeps memory | the shim snapshots before the Pod ends; the next Pod restores | 2 |
 | Wake on the node | the node agent, the Pod still bound | 2 |
-| Create from a template | annotation `mvmd.garam.sh/template-snapshot`; warm pool at the disk depth | 2 |
-| Lazy memory, pre-read | userfaultfd handler over the snapshot's blobs | 2 |
+| Create from a template | annotation `mvmd.garam.sh/template-snapshot`; a warm pool's Pods restored at claim | 2 |
+| Kubernetes sees a sleeper as running | the shim answers running; no Pod probes; `mvmd.garam.sh/GuestReady` | 2 |
+| Lazy memory, pre-read | our userfaultfd handler (Firecracker), Cloud Hypervisor's on-demand restore (v55) | 2, 19 |
 | Network slot pool | the node agent | 2 |
 
-Every technique is in the first version, merged in item 17's order, each with mvm-bench numbers.
+A wake grows the Pod's memory after it, on a node reserve (item 2). Every technique is in the first version, merged in item 17's order, each with mvm-bench numbers.
 
 ### Resources of our own
 
@@ -38,12 +39,13 @@ Every technique is in the first version, merged in item 17's order, each with mv
 
 ### Snapshots
 
-- An OCI artifact in an OCI Image Layout directory on the node or desktop; S3 when a workspace moves between nodes (item 8).
+- An OCI artifact in an OCI Image Layout directory on the node or desktop; S3 when a workspace moves between nodes, due at the triggers item 8 names (item 8).
+- A workspace with a VFIO device has no snapshot and sleeps only in memory (item 14).
 
 ### Who runs where
 
 - Personal bots on a PC only; servers and clusters run an organization's bots only (item 10).
-- A desktop mounts the PC's Claude Code login read-only; a server's workspace signs in through its terminal (item 11).
+- How a desktop workspace uses the PC's subscription login is being checked; a server's workspace signs in through its terminal (item 11).
 - Nested virtualization, GPU and an Android emulator on a PC from the first version; on a cluster after measurement (item 14).
 
 ## Rationale
@@ -52,6 +54,8 @@ Every technique is in the first version, merged in item 17's order, each with mv
 - What it amends of the gateway, the run configuration, snapshots and the Machine API: ADR 0118 §What this amends.
 
 ## Open questions
+
+- How a desktop workspace uses the PC's subscription login (item 11).
 
 - Whether Cloud Hypervisor snapshots a VM with a virtiofs mount, which `mvmd-computer`'s template snapshot needs.
 - Nested virtualization, GPU and an emulator on a cluster: measured on the bot nodes before they are decided.
