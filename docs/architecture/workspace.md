@@ -10,7 +10,7 @@ Nothing below is built. Each part is built by a `첫 판` (first version) issue 
 
 - A workspace is a kubernetes-sigs/agent-sandbox `Sandbox` (`agents.x-k8s.io/v1beta1`), with `SandboxTemplate`, `SandboxWarmPool` and `SandboxClaim`; its isolation is a `RuntimeClass` whose handler is mvmd's containerd shim ([ADR 0118](./adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 1).
 - The classes are `mvmd-light` (Firecracker, a cluster's default) and `mvmd-computer` (Cloud Hypervisor, a desktop's default) (item 3).
-- A desktop's node agent serves the same resources at their Kubernetes REST paths without Kubernetes; one conformance suite runs against it and against a real API server (item 5).
+- A desktop's node agent serves the same resources at their Kubernetes REST paths without Kubernetes; one conformance suite runs against it and against a real API server (item 5). It is JSON over HTTPS with mutual TLS, not gRPC.
 - The node agent's node API serves wake, pause, exec, the terminal and files at the endpoint in a Sandbox annotation (item 4).
 
 ### Under the interface
@@ -54,5 +54,4 @@ Every technique is in the first version, merged in item 17's order, each with mv
 ## Open questions
 
 - Whether Cloud Hypervisor snapshots a VM with a virtiofs mount, which `mvmd-computer`'s template snapshot needs.
-- The Kubernetes version on aurora's bot nodes, for in-place Pod resize.
 - Nested virtualization, GPU and an emulator on a cluster: measured on the bot nodes before they are decided.
