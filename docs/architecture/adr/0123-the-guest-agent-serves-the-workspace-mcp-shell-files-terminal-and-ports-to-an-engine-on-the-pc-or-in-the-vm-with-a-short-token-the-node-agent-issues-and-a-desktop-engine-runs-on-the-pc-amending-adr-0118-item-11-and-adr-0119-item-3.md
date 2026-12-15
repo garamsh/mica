@@ -1,6 +1,6 @@
 # ADR 0123: The Guest Agent serves the workspace MCP (shell, files, terminal and ports) to an engine on the PC or in the VM, with a short token the node agent issues, and a desktop engine runs on the PC, amending ADR 0118 item 11 and ADR 0119 item 3
 
-> Status: accepted
+> Status: accepted; items 1, 2, 4, 5, 6 and 8 withdrawn, and items 3 and 7 amended, by [ADR 0124](./0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md)
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
