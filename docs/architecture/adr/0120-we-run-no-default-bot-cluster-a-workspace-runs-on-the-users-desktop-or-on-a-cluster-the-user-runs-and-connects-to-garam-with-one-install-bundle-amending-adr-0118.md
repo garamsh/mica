@@ -7,11 +7,11 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-sauce decided on 2026-12-16, relayed by cupa (COO) to the lead, that the workspace structure of [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) stands and that our service offers no default bot cluster. A user runs agents by connecting a desktop, or by running a cluster with mvmd and connecting it to garam. We are the broker; the user holds the right to operate the cluster and the responsibility for its security. The reason given is that we cannot yet operate infrastructure at that scale; a cluster of ours may be offered later. This replaces the 2026-12-12 plan of a default bot cluster on aurora with run limits per plan. ADR 0118 was written with the aurora bot node pool as "the cluster". Not decided by sauce: whether a personal bot may run on a user's own cluster (until then, on a PC only, ADR 0118 item 10), and the run limits of the plans, which are garam's.
+sauce decided on 2026-12-16, relayed by cupa (COO) to the lead, that the workspace structure of [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) stands and that our service offers no default bot cluster. A user runs agents by connecting a desktop, or by running a cluster with mvmd and connecting it to garam. We are the broker; the user holds the right to operate the cluster and the responsibility for its security. The reason given is that we cannot yet operate infrastructure at that scale; a cluster of ours may be offered later. This replaces the 2026-12-12 plan of a default bot cluster on aurora with run limits per plan. ADR 0118 was written with the aurora bot node pool as "the cluster". sauce also decided the same day that a personal bot runs on one PC only and that only an organization connects a cluster, and that plans priced by bots' running time are dropped, with the pricing frame decided later on garam's side.
 
 ## Decision
 
-1. **We run no bot cluster for users.** A workspace runs on the user's desktop (ADR 0118 item 5) or on a cluster the user runs. aurora's bot nodes are our own test cluster: measurements, the conformance suite and upgrade rehearsals run there, and no user's workspace does.
+1. **We run no bot cluster for users, and only an organization connects one.** A workspace runs on the user's desktop (ADR 0118 item 5) or on a cluster the user runs. aurora's bot nodes are our own test cluster: measurements, the conformance suite and upgrade rehearsals run there, and no user's workspace does.
 2. **Who is responsible for what.**
 
    | Concern | The cluster's operator (the user) | This repository | garam |
@@ -45,7 +45,7 @@ sauce decided on 2026-12-16, relayed by cupa (COO) to the lead, that the workspa
 - ADR 0118 §Context names the aurora bot node pool as "the cluster": a cluster is now one the user runs, and aurora's bot nodes are our test cluster (item 1).
 - ADR 0118 item 17: the numbers are measured on our test cluster and on a desktop; they describe those, not a user's cluster.
 - ADR 0118 item 8's triggers for an S3 store become the operator's to judge on their cluster; the store stays an option of the bundle.
-- ADR 0118 item 10 stands: a cluster runs an organization's bots only, and the organization is the one whose user connected it.
+- ADR 0118 item 10 stands: a personal bot runs on one PC only, a cluster runs an organization's bots only, and only an organization connects a cluster.
 
 ## Consequences
 

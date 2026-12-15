@@ -58,7 +58,6 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 
 ## Open questions
 
-- Whether a personal bot may run on a user's own cluster; until sauce decides, on a PC only (ADR 0120 §Context).
 - A cluster garam cannot reach, by a connection it dials out (ADR 0120 item 3, next version).
 
 - Whether a writable share of the PC's login directory gives every desktop personal bot one PC sign-in ([ADR 0119](./adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) item 3).
