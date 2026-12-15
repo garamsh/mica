@@ -29,7 +29,7 @@ Responsibility documents:
 - [driver.md](./driver.md) — the VMM Driver contract
 - [image.md](./image.md) — image pull and conversion, MachineImage, node image cache, integrity
 - [guest.md](./guest.md) — the Guest Agent, guest boot order, guest kernel scope
-- [workspace.md](./workspace.md) — a workspace as an agent-sandbox Sandbox on an mvmd RuntimeClass on a desktop and a cluster: the extension points under it, the node API, the gateway's boundary, snapshots, who runs where
+- [workspace.md](./workspace.md) — a workspace as an agent-sandbox Sandbox on an mvmd RuntimeClass on a cluster, and the gateway alone on a desktop: the extension points under it, the node API, the gateway's boundary, snapshots, who runs where
 - [naru/README.md](./naru/README.md) — the index of naru's documents and decisions: the hosts, orch, the signer, the proxy, mvmctl and the Node image, whose units joined this repository (ADR 0077)
 
 The steps an operator runs to install, upgrade and recover mvmd, and naru's operator steps, are in [../operations/README.md](../operations/README.md); they follow these documents and decide nothing in them.
@@ -155,5 +155,6 @@ Decisions:
 - [ADR 0120](./adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) — we run no default bot cluster; a workspace runs on the user's desktop or on a cluster the user runs and connects to garam, installed from one bundle, amending ADR 0118
 - [ADR 0122](./adr/0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md) — a workspace plugin is a signed EROFS extension layer, hot-plugged as a read-only disk and merged over /usr, /opt and /etc by the Guest Agent, chosen by an annotation on the Sandbox, amending ADR 0118
 - [ADR 0123](./adr/0123-the-guest-agent-serves-the-workspace-mcp-shell-files-terminal-and-ports-to-an-engine-on-the-pc-or-in-the-vm-with-a-short-token-the-node-agent-issues-and-a-desktop-engine-runs-on-the-pc-amending-adr-0118-item-11-and-adr-0119-item-3.md) — the Guest Agent serves the workspace MCP (shell, files, terminal and ports) to an engine on the PC or in the VM, with a short token the node agent issues, and a desktop engine runs on the PC, amending ADR 0118 item 11 and ADR 0119 item 3
+- [ADR 0124](./adr/0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md) — the first version of mvmd is for clusters: a desktop bot runs in garam's OS sandbox and takes only the egress gateway from mvmd, run on its own with a Unix socket per workspace, amending ADRs 0081, 0083, 0118, 0119, 0120, 0122 and 0123
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).
