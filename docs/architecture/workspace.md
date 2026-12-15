@@ -27,9 +27,13 @@ Nothing below is built. Each part is built by a `첫 판` (first version) issue 
 
 A wake grows the Pod's memory after it, on a node reserve (item 2). Every technique is in the first version, merged in item 17's order, each with mvm-bench numbers.
 
+### Plugins
+
+- A plugin is a signed EROFS extension layer (an OCI artifact), one copy per node, hot-plugged as a read-only disk and merged over `/usr`, `/opt` and `/etc` by the Guest Agent; chosen by the annotation `mvmd.garam.sh/plugins` on a SandboxTemplate or a Sandbox, its state in `mvmd.garam.sh/plugins-status`, a restart asked by `mvmd.garam.sh/restart-requested` when a plugin needs hardware ([ADR 0122](./adr/0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md)).
+
 ### Resources of our own
 
-- `EgressPolicy` and `SandboxSnapshot` only, each for the reason ADR 0118 §Where a resource of our own stays gives.
+- `EgressPolicy`, `SandboxSnapshot` and `TrustPolicy` (ADR 0122 item 13) only, each for the reason ADR 0118 §Where a resource of our own stays gives.
 
 ### The gateway and secrets
 
