@@ -29,6 +29,7 @@ Responsibility documents:
 - [driver.md](./driver.md) — the VMM Driver contract
 - [image.md](./image.md) — image pull and conversion, MachineImage, node image cache, integrity
 - [guest.md](./guest.md) — the Guest Agent, guest boot order, guest kernel scope
+- [workspace.md](./workspace.md) — a workspace as an agent-sandbox Sandbox on an mvmd RuntimeClass on a desktop and a cluster: the extension points under it, the node API, the gateway's boundary, snapshots, who runs where
 - [naru/README.md](./naru/README.md) — the index of naru's documents and decisions: the hosts, orch, the signer, the proxy, mvmctl and the Node image, whose units joined this repository (ADR 0077)
 
 The steps an operator runs to install, upgrade and recover mvmd, and naru's operator steps, are in [../operations/README.md](../operations/README.md); they follow these documents and decide nothing in them.
@@ -149,5 +150,6 @@ Decisions:
 - [ADR 0115](./adr/0115-hostd-gives-a-resumed-machine-the-ca-its-gateway-holds-for-its-workspace-by-writing-the-two-files-through-the-guest-agent-after-the-restore-amending-adr-0098.md) — hostd gives a resumed Machine the CA its gateway holds for its workspace by writing the two files through the Guest Agent after the restore; amends 0098.
 - [ADR 0116](./adr/0116-the-release-workflow-builds-the-signed-apt-and-dnf-repositories-of-every-release-that-is-not-a-pre-release-from-the-store-and-puts-them-under-apt-of-the-release-prefix-amending-adr-0095-item-5.md) — the release workflow builds the signed apt and dnf repositories of every release that is not a pre-release from the store and puts them under `apt/` of the release prefix; amends 0095 item 5.
 - [ADR 0117](./adr/0117-orch-appends-the-records-of-each-hosts-egress-gateway-to-its-callers-event-logs-as-use-events-with-a-bound-of-their-own-and-the-cursor-in-the-same-transaction-amending-adr-0104-item-10.md) — orch appends the records of each host's egress gateway to its callers' event logs as use events, with a bound of their own and the cursor in the same transaction (it amends ADR 0104 item 10)
+- [ADR 0118](./adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) — a workspace is an agent-sandbox Sandbox on an mvmd RuntimeClass on a desktop and on a cluster, and our sleep depths, node wake and template restore go under it through its extension points from the first version
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).

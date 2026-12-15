@@ -1,6 +1,6 @@
 # ADR 0146: naru-hostd serves the Machine API itself in single-host mode, with its records in a file and its callers' certificates from the host's signer
 
-> Status: accepted
+> Status: accepted; superseded as the desktop's interface by mvmd [ADR 0118](../../adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md)
 > Date: 2026-12-11
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

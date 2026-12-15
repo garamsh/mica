@@ -1,6 +1,6 @@
 # ADR 0083: The egress gateway is a host service mvmd starts and manages, puts in a short-lived token where the provider issues one, and substitutes only in headers unless a secret opts in to the body or query, amending ADR 0081
 
-> Status: accepted
+> Status: accepted; item 1 amended by [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md)
 > Date: 2026-12-11
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
