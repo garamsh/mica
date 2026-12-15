@@ -34,7 +34,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 ### The gateway and secrets
 
 - `mvm-egress` is a workspace's only way out: proxy and `CONNECT`, 80 and 443 by SNI and Host, DNS; UDP, QUIC, ICMP and IPv6 dropped, DNS excepted (items 6, 7).
-- A secret binds to a host and a path prefix; run configuration holds no secret, only names the gateway substitutes (items 7, 9).
+- A secret binds to a host and a path prefix; run configuration holds no secret, only names the gateway substitutes, except a desktop's `mvmd.garam.sh/guest-env` Secret (items 7, 9).
 - A cluster's gateway holds an organization's secrets, a PC's that PC's personal secrets (item 10).
 
 ### Snapshots
@@ -45,7 +45,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 ### Who runs where
 
 - Personal bots on a PC only; servers and clusters run an organization's bots only (item 10).
-- How a desktop workspace uses the PC's subscription login is being checked; a server's workspace signs in through its terminal (item 11).
+- A desktop bot's Claude login is a `claude setup-token` token kept in the PC's keychain and given to the guest's environment as a `Secret` of type `mvmd.garam.sh/guest-env`, which a cluster refuses; a bot needing a login's connectors, and a server's workspace, sign in inside the VM (items 9, 11).
 - Nested virtualization, GPU and an Android emulator on a PC from the first version; on a cluster after measurement (item 14).
 
 ## Rationale
@@ -55,7 +55,6 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 
 ## Open questions
 
-- How a desktop workspace uses the PC's subscription login (item 11).
 
-- Whether Cloud Hypervisor snapshots a VM with a virtiofs mount, which `mvmd-computer`'s template snapshot needs.
+- Whether Cloud Hypervisor snapshots a VM with a virtiofs mount, for a template of `mvmd-computer` with a host directory.
 - Nested virtualization, GPU and an emulator on a cluster: measured on the bot nodes before they are decided.
