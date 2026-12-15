@@ -45,7 +45,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 ### Who runs where
 
 - Personal bots on a PC only; servers and clusters run an organization's bots only (item 10).
-- A server's workspace signs in to Claude inside the VM; how a desktop bot gets its login waits on sauce's decision, and the PC's login directory is not mounted (item 11).
+- An organization's bot uses Claude with an API key, put in by the gateway as an organization secret; a subscription only through a sign-in inside the workspace; a desktop personal bot's single PC sign-in is being checked ([ADR 0119](./adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md)).
 - Nested virtualization, GPU and an Android emulator on a PC from the first version; on a cluster after measurement (item 14).
 
 ## Rationale
@@ -55,7 +55,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 
 ## Open questions
 
-- How a desktop bot gets its Claude login: signed in inside its VM, or a `claude setup-token` token as a Secret; sauce decides (item 11).
+- Whether a writable share of the PC's login directory gives every desktop personal bot one PC sign-in ([ADR 0119](./adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) item 3).
 
 
 - Whether Cloud Hypervisor snapshots a VM with a virtiofs mount, for a template of `mvmd-computer` with a host directory.
