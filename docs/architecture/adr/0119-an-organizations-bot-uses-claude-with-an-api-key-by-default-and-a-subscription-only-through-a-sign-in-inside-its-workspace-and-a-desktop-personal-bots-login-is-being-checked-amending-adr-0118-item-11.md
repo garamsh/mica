@@ -1,6 +1,6 @@
 # ADR 0119: An organization's bot uses Claude with an API key by default and a subscription only through a sign-in inside its workspace, and a desktop personal bot's login is being checked, amending ADR 0118 item 11
 
-> Status: accepted
+> Status: accepted; item 3 closed by [ADR 0123](./0123-the-guest-agent-serves-the-workspace-mcp-shell-files-terminal-and-ports-to-an-engine-on-the-pc-or-in-the-vm-with-a-short-token-the-node-agent-issues-and-a-desktop-engine-runs-on-the-pc-amending-adr-0118-item-11-and-adr-0119-item-3.md)
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
