@@ -19,7 +19,8 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
    The issuer URL is garam's, given back when the registration is accepted, and `mvmctl cluster connect` writes it into the API server's authentication configuration.
 3. **The API server maps the token** by the structured authentication configuration `mvmctl cluster connect` writes: username `garam:<sub>`, group `garam:org:<org>`, and a validation rule that `org` is the organization the cluster was registered for. The namespace Roles of ADR 0120 item 3 are bound to that group. A service account token, ADR 0120's alternative, is bound the same way.
-4. **The registration file** is JSON with `apiVersion: mvmd.garam.sh/v1alpha1` and `kind: ClusterRegistration`, then the fields ADR 0120 item 3 lists and the cluster id. Its JSON schema is in this repository beside its Go type, and a change that breaks a reader takes a new version.
+4. **garam may manage the organization's `TrustPolicy`** ([ADR 0122](./0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md) item 13), asked for by garam's lead on 2026-12-16: `mvmctl cluster connect` binds the group `garam:org:<org>` to a ClusterRole allowing `get`, `list`, `watch`, `create` and `update` on `trustpolicies` and nothing else, since that resource is cluster-scoped and a namespace Role cannot grant it.
+5. **The registration file** is JSON with `apiVersion: mvmd.garam.sh/v1alpha1` and `kind: ClusterRegistration`, then the fields ADR 0120 item 3 lists and the cluster id. Its JSON schema is in this repository beside its Go type, and a change that breaks a reader takes a new version.
 
 ## Consequences
 
