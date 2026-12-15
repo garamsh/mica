@@ -19,4 +19,4 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 ## Consequences
 
 - The organization's model cost is metered at its gateway, per bot, as ADR 0111 counts it.
-- Until item 3 is settled, a desktop personal bot signs in inside its workspace as a server's does.
+- Until item 3 is settled, no login path for a desktop personal bot is built.
