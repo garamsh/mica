@@ -44,6 +44,9 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 
 ### Who runs where
 
+- We run no bot cluster for users: a workspace runs on the user's desktop or on a cluster the user runs and connects to garam; aurora's bot nodes are our test cluster ([ADR 0120](./adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) items 1, 2).
+- A cluster is installed from one bundle (a Helm chart and the same manifests; the shim as a Talos extension or the `mvmd-node` package), connected by `mvmctl cluster connect` and reached through the connection the cluster's `mvm-connect` dials out to garam, or directly where the operator exposes it (OIDC or a service account token, RBAC per namespace, AuthZEN at the node API), and upgraded in a fixed order within a one-minor window (ADR 0120 items 3 to 6).
+
 - Personal bots on a PC only; servers and clusters run an organization's bots only (item 10).
 - An organization's bot uses Claude with an API key, put in by the gateway as an organization secret; a subscription only through a sign-in inside the workspace; a desktop personal bot's single PC sign-in is being checked ([ADR 0119](./adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md)).
 - Nested virtualization, GPU and an Android emulator on a PC from the first version; on a cluster after measurement (item 14).
@@ -54,6 +57,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 - What it amends of the gateway, the run configuration, snapshots and the Machine API: ADR 0118 §What this amends.
 
 ## Open questions
+
 
 - Whether a writable share of the PC's login directory gives every desktop personal bot one PC sign-in ([ADR 0119](./adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) item 3).
 
