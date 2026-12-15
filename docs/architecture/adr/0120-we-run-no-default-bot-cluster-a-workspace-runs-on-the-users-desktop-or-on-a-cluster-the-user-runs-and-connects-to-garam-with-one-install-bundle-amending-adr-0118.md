@@ -1,6 +1,6 @@
 # ADR 0120: We run no default bot cluster; a workspace runs on the user's desktop or on a cluster the user runs and connects to garam, installed from one bundle, amending ADR 0118
 
-> Status: accepted
+> Status: accepted; item 4 amended by [ADR 0122](./0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md)
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
