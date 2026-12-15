@@ -9,7 +9,7 @@ Nothing below is built. Each part is built by a `첫 판` (first version) issue 
 ### The first version's scope
 
 - The first version is for clusters. On a desktop garam runs a bot in an OS sandbox of its own, the engine using the PC's login, and mvmd provides only the egress gateway, run on its own ([ADR 0124](./adr/0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md) items 1 to 4).
-- Next version: the desktop microVM with its single-host store, plugins and `TrustPolicy`; the workspace MCP; nested virtualization, GPU and an Android emulator; Cloud Hypervisor v55 (items 7, 8).
+- Next version: the desktop microVM with its single-host store, plugins and `TrustPolicy`; nested virtualization, GPU and an Android emulator; Cloud Hypervisor v55 (items 7, 8).
 
 ### The interface
 
