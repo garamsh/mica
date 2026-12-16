@@ -15,6 +15,7 @@ Nothing below is built. Each part is built by a `첫 판` (first version) issue 
 
 - A workspace is a kubernetes-sigs/agent-sandbox `Sandbox` (`agents.x-k8s.io/v1beta1`), with `SandboxTemplate`, `SandboxWarmPool` and `SandboxClaim`; its isolation is a `RuntimeClass` whose handler is mvmd's containerd shim ([ADR 0118](./adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 1).
 - The classes are `mvmd-light` (Firecracker, a cluster's default) and `mvmd-computer` (Cloud Hypervisor) (item 3).
+- Each class is a containerd runtime handler of the same name, of type `io.containerd.mvmd.v2`; the shim forwards every Task API call to the node agent over the [shim API](./shim-api.md) and runs no VM, and the node agent picks the VMM by the handler and runs a sandbox's VMM in the Pod's cgroup ([ADR 0126](./adr/0126-the-containerd-shim-forwards-each-task-api-call-to-the-node-agent-over-a-versioned-grpc-shim-api-on-a-unix-socket-and-one-runtimeclass-per-vmm-names-a-handler-of-its-own.md) items 1 to 5). A RuntimeClass's `overhead` covers the VMM and what runs beside it, and its node selector `mvmd.garam.sh/node: "true"` keeps a Pod on nodes with the shim (item 6).
 - The node agent's node API serves wake, pause, exec, the terminal and files at the endpoint in a Sandbox annotation (item 4), and restart and ports (ADR 0122 item 11, ADR 0124 item 9).
 
 ### The node API's identity and authorization
