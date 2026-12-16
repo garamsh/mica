@@ -8,7 +8,7 @@ import (
 
 // apis are the folders of the API modules: the contract one program serves, or, for the route API,
 // the table mvm-hostd writes and mvm-proxy reads.
-var apis = []string{"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi", "lib/egressapi"}
+var apis = []string{"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi", "lib/egressapi", "lib/shimapi"}
 
 // layers holds the direction the programs call each other in, runtime ← mvm-hostd ← mvm-orchd,
 // with mvm-proxy beside them on the route API alone (ADR 0079) and mvm-egress beside them on its
@@ -22,16 +22,20 @@ var apis = []string{"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchap
 // is the client of orch's enrollment, renewal and report calls, and in single-host mode serves the
 // Machine API itself (naru ADR 0146), and sets the egress gateway's table. mvm-orchd serves orch's API and
 // the Machine API and drives hosts through the host API, never the runtime API.
+// The containerd shim takes only the shim API (ADR 0126), which imports no other API, so it
+// stays thin and changes rarely with mvmd.
 var layers = map[string][]string{
 	"daemon":         {"lib/runtimeapi"},
 	"host":           {"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi", "lib/egressapi"},
 	"orch":           {"lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi"},
 	"proxy":          {"lib/routeapi"},
 	"egress":         {"lib/egressapi"},
+	"shim":           {"lib/shimapi"},
 	"lib/runtimeapi": {},
 	"lib/routeapi":   {},
 	"lib/machineapi": {},
 	"lib/egressapi":  {},
+	"lib/shimapi":    {},
 	"lib/hostapi":    {"lib/routeapi"},
 	"lib/orchapi":    {"lib/machineapi"},
 }
