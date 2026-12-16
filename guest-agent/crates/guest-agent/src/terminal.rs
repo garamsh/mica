@@ -66,7 +66,7 @@ impl Terminal {
             fchown(&secondary, Some(Uid::from_raw(uid)), None)?;
         }
         let terminal = Self {
-            primary: AsyncFd::new(primary)?,
+            primary: register(primary)?,
         };
         terminal.resize(size)?;
         Ok((terminal, secondary))
@@ -104,6 +104,17 @@ impl Terminal {
             })
             .await
     }
+}
+
+/// Register the primary side with the runtime, which reads and writes it when it is ready.
+#[expect(
+    unsafe_code,
+    reason = "tokio registers a descriptor only through an unsafe call that the caller vouches for"
+)]
+fn register(primary: PtyMaster) -> io::Result<AsyncFd<PtyMaster>> {
+    // SAFETY: `PtyMaster` owns its descriptor, closes it only when dropped and always returns the
+    // same one, and the `AsyncFd` owns the `PtyMaster` for the whole of its life.
+    unsafe { AsyncFd::register(primary) }.map_err(io::Error::from)
 }
 
 /// Give `command` the terminal's secondary side as its standard streams, and make it the

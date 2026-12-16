@@ -30,6 +30,7 @@ const (
 	GuestService_ReadExecOutput_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/ReadExecOutput"
 	GuestService_Signal_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/Signal"
 	GuestService_WriteExecInput_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/WriteExecInput"
+	GuestService_ResizeTerminal_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/ResizeTerminal"
 	GuestService_WatchProbes_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/WatchProbes"
 	GuestService_ReadFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/ReadFile"
 	GuestService_WriteFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/WriteFile"
@@ -42,7 +43,7 @@ const (
 	GuestService_GrowDisk_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/GrowDisk"
 	GuestService_OnlineVcpus_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/OnlineVcpus"
 	GuestService_Health_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/Health"
-	GuestService_Info_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Info"
+	GuestService_Hello_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Hello"
 )
 
 // GuestServiceClient is the client API for GuestService service.
@@ -56,7 +57,7 @@ type GuestServiceClient interface {
 	// agent sets the wall clock to host_unix_nanos when that is positive, and
 	// leaves it as the kernel set it when it is 0. The call returns once the
 	// entrypoint runs, or fails naming the boot step that failed; every other
-	// call except Terminate, Health, Info, FindDisk, ReleaseDisk, GrowDisk and
+	// call except Terminate, Health, Hello, FindDisk, ReleaseDisk, GrowDisk and
 	// OnlineVcpus is refused until it has succeeded. A repeat with the same
 	// description succeeds and changes nothing, whatever time it carries, and
 	// does not set the clock again; a repeat after a failure fails the same
@@ -85,6 +86,12 @@ type GuestServiceClient interface {
 	// optionally close it. A repeat of a write is safe: the bytes before the
 	// offset the agent has taken are skipped.
 	WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error)
+	// Set the window size of the terminal of a running command that was started
+	// with ExecRequest.terminal. The kernel sends the terminal's foreground
+	// process group SIGWINCH. A repeat sets the same size again. An exec the
+	// agent does not hold is NOT_FOUND; one started without a terminal, or one
+	// that has ended, is FAILED_PRECONDITION. Feature "terminal/v1".
+	ResizeTerminal(ctx context.Context, in *ResizeTerminalRequest, opts ...grpc.CallOption) (*ResizeTerminalResponse, error)
 	// Follow the results of the probes RunConfig.probes describes. On open the
 	// stream sends the current result of every probe, one message each in the
 	// order of the description, and then one message for each probe's change of
@@ -163,8 +170,13 @@ type GuestServiceClient interface {
 	OnlineVcpus(ctx context.Context, in *OnlineVcpusRequest, opts ...grpc.CallOption) (*OnlineVcpusResponse, error)
 	// Whether the agent serves.
 	Health(ctx context.Context, in *HealthRequest, opts ...grpc.CallOption) (*HealthResponse, error)
-	// The agent version and the contract versions it serves.
-	Info(ctx context.Context, in *InfoRequest, opts ...grpc.CallOption) (*InfoResponse, error)
+	// Negotiate with the client: the agent's version, the contract versions it
+	// serves, and the features both the agent and the client serve. A client
+	// calls it before it relies on a feature, on the connection it uses, and
+	// uses only the features the answer lists, so a node and a guest of
+	// different releases use what they have in common. It is served before
+	// Boot has succeeded, changes nothing, and a repeat answers the same.
+	Hello(ctx context.Context, in *HelloRequest, opts ...grpc.CallOption) (*HelloResponse, error)
 }
 
 type guestServiceClient struct {
@@ -248,6 +260,16 @@ func (c *guestServiceClient) WriteExecInput(ctx context.Context, in *WriteExecIn
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(WriteExecInputResponse)
 	err := c.cc.Invoke(ctx, GuestService_WriteExecInput_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) ResizeTerminal(ctx context.Context, in *ResizeTerminalRequest, opts ...grpc.CallOption) (*ResizeTerminalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResizeTerminalResponse)
+	err := c.cc.Invoke(ctx, GuestService_ResizeTerminal_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -413,10 +435,10 @@ func (c *guestServiceClient) Health(ctx context.Context, in *HealthRequest, opts
 	return out, nil
 }
 
-func (c *guestServiceClient) Info(ctx context.Context, in *InfoRequest, opts ...grpc.CallOption) (*InfoResponse, error) {
+func (c *guestServiceClient) Hello(ctx context.Context, in *HelloRequest, opts ...grpc.CallOption) (*HelloResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(InfoResponse)
-	err := c.cc.Invoke(ctx, GuestService_Info_FullMethodName, in, out, cOpts...)
+	out := new(HelloResponse)
+	err := c.cc.Invoke(ctx, GuestService_Hello_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +456,7 @@ type GuestServiceServer interface {
 	// agent sets the wall clock to host_unix_nanos when that is positive, and
 	// leaves it as the kernel set it when it is 0. The call returns once the
 	// entrypoint runs, or fails naming the boot step that failed; every other
-	// call except Terminate, Health, Info, FindDisk, ReleaseDisk, GrowDisk and
+	// call except Terminate, Health, Hello, FindDisk, ReleaseDisk, GrowDisk and
 	// OnlineVcpus is refused until it has succeeded. A repeat with the same
 	// description succeeds and changes nothing, whatever time it carries, and
 	// does not set the clock again; a repeat after a failure fails the same
@@ -463,6 +485,12 @@ type GuestServiceServer interface {
 	// optionally close it. A repeat of a write is safe: the bytes before the
 	// offset the agent has taken are skipped.
 	WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error)
+	// Set the window size of the terminal of a running command that was started
+	// with ExecRequest.terminal. The kernel sends the terminal's foreground
+	// process group SIGWINCH. A repeat sets the same size again. An exec the
+	// agent does not hold is NOT_FOUND; one started without a terminal, or one
+	// that has ended, is FAILED_PRECONDITION. Feature "terminal/v1".
+	ResizeTerminal(context.Context, *ResizeTerminalRequest) (*ResizeTerminalResponse, error)
 	// Follow the results of the probes RunConfig.probes describes. On open the
 	// stream sends the current result of every probe, one message each in the
 	// order of the description, and then one message for each probe's change of
@@ -541,8 +569,13 @@ type GuestServiceServer interface {
 	OnlineVcpus(context.Context, *OnlineVcpusRequest) (*OnlineVcpusResponse, error)
 	// Whether the agent serves.
 	Health(context.Context, *HealthRequest) (*HealthResponse, error)
-	// The agent version and the contract versions it serves.
-	Info(context.Context, *InfoRequest) (*InfoResponse, error)
+	// Negotiate with the client: the agent's version, the contract versions it
+	// serves, and the features both the agent and the client serve. A client
+	// calls it before it relies on a feature, on the connection it uses, and
+	// uses only the features the answer lists, so a node and a guest of
+	// different releases use what they have in common. It is served before
+	// Boot has succeeded, changes nothing, and a repeat answers the same.
+	Hello(context.Context, *HelloRequest) (*HelloResponse, error)
 	mustEmbedUnimplementedGuestServiceServer()
 }
 
@@ -573,6 +606,9 @@ func (UnimplementedGuestServiceServer) Signal(context.Context, *SignalRequest) (
 }
 func (UnimplementedGuestServiceServer) WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WriteExecInput not implemented")
+}
+func (UnimplementedGuestServiceServer) ResizeTerminal(context.Context, *ResizeTerminalRequest) (*ResizeTerminalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResizeTerminal not implemented")
 }
 func (UnimplementedGuestServiceServer) WatchProbes(*WatchProbesRequest, grpc.ServerStreamingServer[WatchProbesResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchProbes not implemented")
@@ -610,8 +646,8 @@ func (UnimplementedGuestServiceServer) OnlineVcpus(context.Context, *OnlineVcpus
 func (UnimplementedGuestServiceServer) Health(context.Context, *HealthRequest) (*HealthResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Health not implemented")
 }
-func (UnimplementedGuestServiceServer) Info(context.Context, *InfoRequest) (*InfoResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method Info not implemented")
+func (UnimplementedGuestServiceServer) Hello(context.Context, *HelloRequest) (*HelloResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Hello not implemented")
 }
 func (UnimplementedGuestServiceServer) mustEmbedUnimplementedGuestServiceServer() {}
 func (UnimplementedGuestServiceServer) testEmbeddedByValue()                      {}
@@ -749,6 +785,24 @@ func _GuestService_WriteExecInput_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GuestServiceServer).WriteExecInput(ctx, req.(*WriteExecInputRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_ResizeTerminal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResizeTerminalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).ResizeTerminal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_ResizeTerminal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).ResizeTerminal(ctx, req.(*ResizeTerminalRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -930,20 +984,20 @@ func _GuestService_Health_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
-func _GuestService_Info_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(InfoRequest)
+func _GuestService_Hello_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HelloRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(GuestServiceServer).Info(ctx, in)
+		return srv.(GuestServiceServer).Hello(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: GuestService_Info_FullMethodName,
+		FullMethod: GuestService_Hello_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(GuestServiceServer).Info(ctx, req.(*InfoRequest))
+		return srv.(GuestServiceServer).Hello(ctx, req.(*HelloRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -980,6 +1034,10 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _GuestService_WriteExecInput_Handler,
 		},
 		{
+			MethodName: "ResizeTerminal",
+			Handler:    _GuestService_ResizeTerminal_Handler,
+		},
+		{
 			MethodName: "PatchFile",
 			Handler:    _GuestService_PatchFile_Handler,
 		},
@@ -1008,8 +1066,8 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _GuestService_Health_Handler,
 		},
 		{
-			MethodName: "Info",
-			Handler:    _GuestService_Info_Handler,
+			MethodName: "Hello",
+			Handler:    _GuestService_Hello_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -45,7 +45,7 @@ type state struct {
 	// fail is the status a method answers with, by method name.
 	fail map[string]error
 
-	// apiVersions are the contract versions Info reports, "v1alpha1" alone
+	// apiVersions are the contract versions Hello reports, "v1alpha1" alone
 	// when it is unset.
 	apiVersions []string
 
@@ -175,14 +175,14 @@ func (a *agent) Health(context.Context, *guestv1alpha1.HealthRequest) (*guestv1a
 	return &guestv1alpha1.HealthResponse{}, a.failure("Health")
 }
 
-func (a *agent) Info(context.Context, *guestv1alpha1.InfoRequest) (*guestv1alpha1.InfoResponse, error) {
+func (a *agent) Hello(context.Context, *guestv1alpha1.HelloRequest) (*guestv1alpha1.HelloResponse, error) {
 	a.mu.Lock()
 	versions := a.apiVersions
 	a.mu.Unlock()
 	if versions == nil {
 		versions = []string{"v1alpha1"}
 	}
-	return &guestv1alpha1.InfoResponse{AgentVersion: "9.9.9", ApiVersions: versions}, a.failure("Info")
+	return &guestv1alpha1.HelloResponse{AgentVersion: "9.9.9", ApiVersions: versions}, a.failure("Hello")
 }
 
 func (a *agent) Boot(_ context.Context, r *guestv1alpha1.BootRequest) (*guestv1alpha1.BootResponse, error) {
