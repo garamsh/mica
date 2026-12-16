@@ -412,3 +412,46 @@ func TestGuestAPI_WriteExecInput(t *testing.T) {
 	assert.True(t, last.GetTimedOut())
 	assert.Equal(t, int32(9), last.GetTermSignal())
 }
+
+// Through the runtime API: a Machine reports its Guest Agent, a terminal exec
+// and its resize reach the guest, a size that is not one is rejected, and a
+// Machine whose agent serves no terminal refuses both.
+func TestGuestAPI_Terminal(t *testing.T) {
+	ctx := context.Background()
+	n := running(t)
+	g := n.app.Substitutes.Guest
+	c := n.client
+
+	m, err := c.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: "m"})
+	require.NoError(t, err)
+	assert.Equal(t, memory.AgentVersion, m.GetMachine().GetGuestAgent().GetVersion())
+	assert.Equal(t, []string{machine.FeatureTerminal}, m.GetMachine().GetGuestAgent().GetFeatures())
+
+	req := execRequest()
+	req.Terminal = &v1alpha2.TerminalSize{Rows: 24, Columns: 80}
+	_, err = c.Exec(ctx, req)
+	require.NoError(t, err)
+	_, err = c.ResizeTerminal(ctx, &v1alpha2.ResizeTerminalRequest{MachineId: "m", ExecId: "x", Size: &v1alpha2.TerminalSize{Rows: 50, Columns: 132}})
+	require.NoError(t, err)
+	assert.Equal(t, []machine.TerminalSize{{Rows: 24, Columns: 80}, {Rows: 50, Columns: 132}}, g.TerminalSizes("x"))
+
+	// The client refuses a size that is not one before it is sent.
+	_, err = c.ResizeTerminal(ctx, &v1alpha2.ResizeTerminalRequest{MachineId: "m", ExecId: "x", Size: &v1alpha2.TerminalSize{Rows: 0, Columns: 132}})
+	require.Equal(t, rejected, v1alpha2.KindOf(err), "%v", err)
+	_, err = c.ResizeTerminal(ctx, &v1alpha2.ResizeTerminalRequest{MachineId: "m", ExecId: "other", Size: &v1alpha2.TerminalSize{Rows: 1, Columns: 1}})
+	requireKind(t, err, notFound)
+
+	// A Machine started on an agent that names no feature.
+	g.SetAgent(machine.GuestAgent{Version: "0.0.1"})
+	_, err = c.StopMachine(ctx, &v1alpha2.StopMachineRequest{MachineId: "m"})
+	require.NoError(t, err)
+	_, err = c.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: "m"})
+	require.NoError(t, err)
+	old := execRequest()
+	old.ExecId, old.RequestId, old.Terminal = "y", "ry", &v1alpha2.TerminalSize{Rows: 24, Columns: 80}
+	_, err = c.Exec(ctx, old)
+	requireKind(t, err, precondition)
+	old.Terminal = nil
+	_, err = c.Exec(ctx, old)
+	require.NoError(t, err, "control: the same agent runs a command on pipes")
+}

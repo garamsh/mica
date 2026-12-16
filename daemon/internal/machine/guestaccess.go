@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 )
@@ -46,6 +47,27 @@ func (s *service) requireOwnerAgent(id MachineID, owner *IDs) error {
 	s.mu.Unlock()
 	if !reported {
 		return fail(ErrPreconditionFailed, "Machine %q's guest agent reported no entrypoint user, so it may ignore an owner; stop and start the Machine to name one", id)
+	}
+	return nil
+}
+
+// requireFeature refuses a call that needs a feature of the Guest Agent on a
+// Machine whose agent did not name it at the Machine's boot: an agent without
+// it ignores what the feature adds (ADR 0118 item 12).
+func (s *service) requireFeature(id MachineID, feature, call string) error {
+	rec, err := s.machine(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	agent := rec.Machine.Agent.clone()
+	s.mu.Unlock()
+	if !agent.Serves(feature) {
+		version := "an agent that said nothing of itself"
+		if agent != nil {
+			version = fmt.Sprintf("agent version %q", agent.Version)
+		}
+		return fail(ErrPreconditionFailed, "Machine %q's guest has %s, which does not serve %q, so %s is refused", id, version, feature, call)
 	}
 	return nil
 }
@@ -126,8 +148,21 @@ func (s *service) Exec(ctx context.Context, id MachineID, exec ExecID, request R
 	if exec == entrypointExec {
 		return ExecRecord{}, fail(ErrInvalid, "the exec identifier %q belongs to the guest's entrypoint", exec)
 	}
+	if spec.Terminal != nil {
+		if err := spec.Terminal.check(); err != nil {
+			return ExecRecord{}, err
+		}
+	}
 	defer s.lock(id)()
-	return s.execs.start(ctx, id, exec, request, spec, func() error { return s.requireRunning(id, "exec") })
+	return s.execs.start(ctx, id, exec, request, spec, func() error {
+		if err := s.requireRunning(id, "exec"); err != nil {
+			return err
+		}
+		if spec.Terminal != nil {
+			return s.requireFeature(id, FeatureTerminal, "an exec on a terminal")
+		}
+		return nil
+	})
 }
 
 func (s *service) ReadExecOutput(ctx context.Context, id MachineID, exec ExecID, after, tail uint64, send func(OutputChunk) error) (ExecRecord, error) {
@@ -191,6 +226,35 @@ func (s *service) WriteExecInput(ctx context.Context, id MachineID, exec ExecID,
 		return ExecInput{}, guestFailure(err, "write exec input")
 	}
 	return taken, nil
+}
+
+func (s *service) ResizeTerminal(ctx context.Context, id MachineID, exec ExecID, size TerminalSize) error {
+	switch {
+	case exec == "":
+		return fail(ErrInvalid, "the exec identifier is empty")
+	case exec == entrypointExec:
+		return fail(ErrInvalid, "the guest's entrypoint runs on no terminal")
+	}
+	if err := size.check(); err != nil {
+		return err
+	}
+	if err := s.requireRunning(id, "resize terminal"); err != nil {
+		return err
+	}
+	if err := s.requireFeature(id, FeatureTerminal, "a terminal resize"); err != nil {
+		return err
+	}
+	held, err := s.execs.entryOf(id, exec)
+	if err != nil {
+		return err
+	}
+	if held.Spec.Terminal == nil {
+		return fail(ErrPreconditionFailed, "exec %q was started with no terminal", exec)
+	}
+	if err := s.guest.ResizeTerminal(ctx, id, exec, size); err != nil {
+		return guestFailure(err, "resize terminal")
+	}
+	return nil
 }
 
 func (s *service) ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error {

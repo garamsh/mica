@@ -38,6 +38,9 @@ func (s *Server) Exec(ctx context.Context, req *v1alpha2.ExecRequest) (*v1alpha2
 		return nil, err
 	}
 	spec := machine.ExecSpec{Command: req.GetCommand(), Env: req.GetEnv(), WorkingDir: req.GetWorkingDir(), User: req.GetUser(), Stdin: req.GetStdin(), TimeoutSeconds: req.GetTimeoutSeconds()}
+	if t := req.GetTerminal(); t != nil {
+		spec.Terminal = &machine.TerminalSize{Rows: t.GetRows(), Columns: t.GetColumns()}
+	}
 	record, err := s.machines.Exec(ctx, id, machine.ExecID(req.GetExecId()), machine.RequestID(req.GetRequestId()), spec)
 	if err != nil {
 		return nil, status(err)
@@ -92,6 +95,18 @@ func (s *Server) WriteExecInput(ctx context.Context, req *v1alpha2.WriteExecInpu
 		return nil, status(err)
 	}
 	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: taken.Accepted, Closed: taken.Closed}, nil
+}
+
+func (s *Server) ResizeTerminal(ctx context.Context, req *v1alpha2.ResizeTerminalRequest) (*v1alpha2.ResizeTerminalResponse, error) {
+	id, err := target(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	size := machine.TerminalSize{Rows: req.GetSize().GetRows(), Columns: req.GetSize().GetColumns()}
+	if err := s.machines.ResizeTerminal(ctx, id, machine.ExecID(req.GetExecId()), size); err != nil {
+		return nil, status(err)
+	}
+	return &v1alpha2.ResizeTerminalResponse{}, nil
 }
 
 func (s *Server) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadFileResponse]) error {

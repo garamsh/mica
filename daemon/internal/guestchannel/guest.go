@@ -31,6 +31,11 @@ import (
 // version of the generated client it calls through.
 const apiVersion = "v1alpha1"
 
+// features are the Guest Agent features this adapter serves, which Boot names
+// in its Hello: the agent answers those it serves too, and the Machine records
+// them (guest.md §Hello).
+var features = []string{machine.FeatureTerminal}
+
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
 type Connector interface {
@@ -70,6 +75,7 @@ const (
 	opPatch
 	opDisk
 	opProbes
+	opResize
 )
 
 // errCut is a stream that ended before its last message: the connection
@@ -228,7 +234,7 @@ func mapError(op operation, err error) error {
 		}
 	case codes.NotFound:
 		switch op {
-		case opExec, opSignal, opInput:
+		case opExec, opSignal, opInput, opResize:
 			return fmt.Errorf("%w: %s", machine.ErrExecAbsent, msg)
 		case opFile, opSearch, opPatch:
 			return fmt.Errorf("%w: %s", machine.ErrFileAbsent, msg)
@@ -240,7 +246,7 @@ func mapError(op operation, err error) error {
 			switch op {
 			case opPatch:
 				return fmt.Errorf("%w: %s", machine.ErrPatchPrecondition, msg)
-			case opSignal, opInput:
+			case opSignal, opInput, opResize:
 				return fmt.Errorf("%w: %s", machine.ErrExecNotRunning, msg)
 			}
 		}
@@ -332,10 +338,11 @@ func (g *Guest) Health(ctx context.Context, id machine.MachineID) error {
 	})
 }
 
-// Boot implements machine.Guest. It first says Hello, naming no feature since
-// the daemon uses none, and sends nothing to an agent that does not serve
-// apiVersion. A boot step that failed is a *machine.BootStepError.
-func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.GuestBoot) (*machine.IDs, error) {
+// Boot implements machine.Guest. It first says Hello, naming the features the
+// adapter serves, and sends nothing to an agent that does not serve
+// apiVersion. An agent from before a feature answers without it, and the
+// Machine records that. A boot step that failed is a *machine.BootStepError.
+func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.GuestBoot) (machine.GuestBooted, error) {
 	req := &guestv1alpha1.BootRequest{
 		ImageUuid:    boot.ImageUUID,
 		RootDiskUuid: boot.RootDiskUUID,
@@ -352,9 +359,9 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 	if d := boot.HostDirectory; d != nil {
 		req.HostDirectory = &guestv1alpha1.HostDirectory{Tag: machine.HostDirectoryTag, MountPath: d.MountPath}
 	}
-	var entrypoint *machine.IDs
+	var booted machine.GuestBooted
 	err := g.run(ctx, id, opBoot, func(c guestv1alpha1.GuestServiceClient) error {
-		hello, err := c.Hello(ctx, &guestv1alpha1.HelloRequest{}, grpc.WaitForReady(true))
+		hello, err := c.Hello(ctx, &guestv1alpha1.HelloRequest{Features: features}, grpc.WaitForReady(true))
 		if err != nil {
 			return err
 		}
@@ -362,6 +369,7 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 			return fmt.Errorf("the Guest Agent %q serves the API versions %q and not %q, the version this daemon speaks",
 				hello.GetAgentVersion(), hello.GetApiVersions(), apiVersion)
 		}
+		booted.Agent = machine.GuestAgent{Version: hello.GetAgentVersion(), Features: commonFeatures(hello.GetFeatures())}
 		// The time is read here, after the agent has answered: the agent
 		// listens some time after the VMM starts.
 		req.HostUnixNanos = hostUnixNanos(boot.Clock)
@@ -369,10 +377,23 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		if err != nil {
 			return err
 		}
-		entrypoint = idsFromWire(resp.GetEntrypointUser())
+		booted.Entrypoint = idsFromWire(resp.GetEntrypointUser())
 		return nil
 	})
-	return entrypoint, err
+	return booted, err
+}
+
+// commonFeatures is what the agent answered of the features the adapter named,
+// in the agent's order. A name the adapter did not ask for is dropped: the
+// adapter could not use it, and an agent that answers one is wrong.
+func commonFeatures(answered []string) []string {
+	var common []string
+	for _, f := range answered {
+		if slices.Contains(features, f) && !slices.Contains(common, f) {
+			common = append(common, f)
+		}
+	}
+	return common
 }
 
 // idsFromWire is what the agent's ids are, nil for none.
@@ -435,6 +456,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 			User:           spec.User,
 			Stdin:          spec.Stdin,
 			TimeoutSeconds: spec.TimeoutSeconds,
+			Terminal:       terminalSize(spec.Terminal),
 		})
 		if err != nil {
 			return err
@@ -443,6 +465,23 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 		return err
 	})
 	return rec, err
+}
+
+// terminalSize is the size as the agent takes it, nil for none.
+func terminalSize(t *machine.TerminalSize) *guestv1alpha1.TerminalSize {
+	if t == nil {
+		return nil
+	}
+	return &guestv1alpha1.TerminalSize{Rows: t.Rows, Columns: t.Columns}
+}
+
+// ResizeTerminal implements machine.Guest. A repeat sets the same size, so run
+// may repeat it.
+func (g *Guest) ResizeTerminal(ctx context.Context, id machine.MachineID, exec machine.ExecID, size machine.TerminalSize) error {
+	return g.run(ctx, id, opResize, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.ResizeTerminal(ctx, &guestv1alpha1.ResizeTerminalRequest{ExecId: string(exec), Size: terminalSize(&size)})
+		return err
+	})
 }
 
 // ReadExecOutput implements machine.Guest. A stream that breaks is resumed

@@ -116,7 +116,7 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 		Command: cloneNonEmpty(m.Command), Args: cloneNonEmpty(m.Args), Env: cloneNonEmpty(m.Env), User: m.Spec.User, Files: cloneFiles(m.Files), WorkingDir: m.WorkingDir, Probes: cloneProbes(m.Probes), Annotations: cloneAnnotations(m.Annotations),
 	}
 	record := Snapshot{
-		ID: snapshot, Machine: m.ID, Request: request, Spec: spec, RootDiskUUID: m.RootDiskUUID, MAC: m.Network.MAC, Entrypoint: m.Entrypoint,
+		ID: snapshot, Machine: m.ID, Request: request, Spec: spec, RootDiskUUID: m.RootDiskUUID, MAC: m.Network.MAC, Entrypoint: m.Entrypoint, Agent: m.Agent.clone(),
 		Compat:    SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
 		Disks:     disks,
 		CreatedAt: s.clock.Now(),
@@ -279,7 +279,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	}
 	t.given = disks
 	spec.Disks = attachments(held.Disks)
-	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: root, RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, Entrypoint: held.Entrypoint, User: User{UID: uid, GID: uid}, Network: identity}
+	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: root, RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
 
 	res := s.bringUp(ctx, s.restorePlan(m, request, files))
 	if res.failure != nil {

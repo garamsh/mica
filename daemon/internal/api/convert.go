@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/garamsh/mvmd/daemon/internal/fencing"
@@ -216,6 +217,9 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 	}
 	if e := m.Entrypoint; e != nil {
 		out.EntrypointUid, out.EntrypointGid = &e.UID, &e.GID
+	}
+	if a := m.Agent; a != nil {
+		out.GuestAgent = &v1alpha2.GuestAgent{Version: a.Version, Features: slices.Clone(a.Features)}
 	}
 	for _, d := range m.Disks {
 		out.Disks = append(out.Disks, &v1alpha2.DiskAttachment{DiskId: string(d.Disk), ReadOnly: d.ReadOnly, MountPath: d.MountPath})

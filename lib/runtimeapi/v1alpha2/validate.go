@@ -130,9 +130,40 @@ func (r *RestoreMachineRequest) Validate() error {
 	return nil
 }
 
-// Validate refuses a creating call without its identifier or request ID.
+// Validate refuses a creating call without its identifier or request ID, or
+// with a terminal of a size that is not one.
 func (r *ExecRequest) Validate() error {
-	return requireIDs(map[string]string{"exec_id": r.GetExecId(), "request_id": r.GetRequestId()})
+	if err := requireIDs(map[string]string{"exec_id": r.GetExecId(), "request_id": r.GetRequestId()}); err != nil {
+		return err
+	}
+	if t := r.GetTerminal(); t != nil {
+		return t.Validate()
+	}
+	return nil
+}
+
+// maxTerminalCells is the most rows or columns a terminal has: the kernel's
+// window size holds each in 16 bits.
+const maxTerminalCells = 1<<16 - 1
+
+// Validate refuses a size with a dimension of zero or above 65535.
+func (t *TerminalSize) Validate() error {
+	if t.GetRows() < 1 || t.GetRows() > maxTerminalCells || t.GetColumns() < 1 || t.GetColumns() > maxTerminalCells {
+		return fmt.Errorf("the terminal size %dx%d is not 1 to %d rows and columns", t.GetRows(), t.GetColumns(), maxTerminalCells)
+	}
+	return nil
+}
+
+// Validate refuses a resize without its exec or its size, or with a size that
+// is not one.
+func (r *ResizeTerminalRequest) Validate() error {
+	if r.GetExecId() == "" {
+		return fmt.Errorf("exec_id is empty")
+	}
+	if r.GetSize() == nil {
+		return fmt.Errorf("size is unset")
+	}
+	return r.GetSize().Validate()
 }
 
 // Validate refuses an image reference that is not a sha256 digest.

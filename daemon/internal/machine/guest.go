@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -27,6 +28,57 @@ type ExecSpec struct {
 	// TimeoutSeconds, when non-zero, has the guest end the command with SIGKILL
 	// that many seconds after it started.
 	TimeoutSeconds uint32
+	// Terminal, when set, runs the command on a new pseudo-terminal of this
+	// size in place of pipes: its output is OutputStdout alone and its input is
+	// written with WriteExecInput, whatever Stdin says. It needs a guest whose
+	// agent serves FeatureTerminal.
+	Terminal *TerminalSize
+}
+
+// TerminalSize is a terminal's window size in character cells, each 1 to
+// MaxTerminalCells.
+type TerminalSize struct {
+	Rows    uint32
+	Columns uint32
+}
+
+// MaxTerminalCells is the most rows or columns a terminal has: the kernel's
+// window size holds each in 16 bits.
+const MaxTerminalCells = math.MaxUint16
+
+// check refuses a size with a dimension of zero or above MaxTerminalCells.
+func (t TerminalSize) check() error {
+	if t.Rows < 1 || t.Rows > MaxTerminalCells || t.Columns < 1 || t.Columns > MaxTerminalCells {
+		return fail(ErrInvalid, "the terminal size %dx%d is not 1 to %d rows and columns", t.Rows, t.Columns, MaxTerminalCells)
+	}
+	return nil
+}
+
+// FeatureTerminal is the Guest Agent's feature of a terminal exec and its
+// resize (guest.md §Hello). An agent that does not serve it ignores
+// ExecSpec.Terminal and runs the command on pipes, so a terminal is asked
+// only of a guest that named it at its boot.
+const FeatureTerminal = "terminal/v1"
+
+// GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
+// boot: its version, and the features both it and the daemon serve.
+type GuestAgent struct {
+	Version  string
+	Features []string
+}
+
+// Serves reports whether the agent named the feature.
+func (a *GuestAgent) Serves(feature string) bool {
+	return a != nil && slices.Contains(a.Features, feature)
+}
+
+// GuestBooted is what a guest answered to Boot.
+type GuestBooted struct {
+	// Entrypoint is the uid and gid the guest resolved the entrypoint's user
+	// to, nil when the guest did not report them.
+	Entrypoint *IDs
+	// Agent is what the agent said of itself before the boot.
+	Agent GuestAgent
 }
 
 // ExecStatus is where an exec record is.
@@ -261,11 +313,11 @@ type GuestSize struct {
 type Guest interface {
 	// Health returns nil when the agent answers.
 	Health(ctx context.Context, id MachineID) error
-	// Boot sends the boot description and returns when the entrypoint runs,
-	// with the uid and gid the guest resolved the entrypoint's user to, or nil
-	// when the guest did not report them. Repeating it is safe, and a repeat
-	// does not move the guest's clock again.
-	Boot(ctx context.Context, id MachineID, boot GuestBoot) (*IDs, error)
+	// Boot learns the agent's version and the features both serve, sends the
+	// boot description and returns when the entrypoint runs, with the uid and
+	// gid the guest resolved the entrypoint's user to. Repeating it is safe,
+	// and a repeat does not move the guest's clock again.
+	Boot(ctx context.Context, id MachineID, boot GuestBoot) (GuestBooted, error)
 	// CatchUp brings a restored guest up to date and returns when it has caught
 	// up. Repeating it with the same restore ID is safe (ADR 0016).
 	CatchUp(ctx context.Context, id MachineID, catchUp CatchUp) error
@@ -301,6 +353,12 @@ type Guest interface {
 	// or has its input closed, and ErrInputInvalid for an offset past what the
 	// guest has taken.
 	WriteExecInput(ctx context.Context, id MachineID, exec ExecID, offset uint64, data []byte, closeInput bool) (ExecInput, error)
+	// ResizeTerminal sets the window size of the terminal of a command started
+	// with ExecSpec.Terminal; the guest's kernel tells the command's
+	// foreground process group. A repeat sets the same size again. It returns
+	// ErrExecAbsent for an exec the guest does not hold and ErrExecNotRunning
+	// for a command that has ended or was started with no terminal.
+	ResizeTerminal(ctx context.Context, id MachineID, exec ExecID, size TerminalSize) error
 	// ReadFile sends the file's content in chunks.
 	ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error
 	// WriteFile replaces the file with what content yields until io.EOF. Any

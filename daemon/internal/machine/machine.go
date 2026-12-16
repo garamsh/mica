@@ -228,6 +228,12 @@ type Machine struct {
 	// an OS-form Machine, a guest that did not report it, and a record written
 	// before it existed.
 	Entrypoint *IDs
+	// Agent is what the Machine's Guest Agent said of itself at its last start,
+	// its version and the features both it and the daemon serve, or what the
+	// snapshot it was restored from recorded. It is nil for a Machine that has
+	// never booted, an OS-form Machine and a record written before it existed,
+	// and a call that needs a feature is refused while it is (ADR 0118 item 12).
+	Agent *GuestAgent
 	// Network is the identity mvmd assigned for the Machine's life.
 	Network NetworkIdentity
 	// FailureReason is the reason for the last failure, empty if none.
@@ -321,7 +327,16 @@ func (m Machine) clone() Machine {
 		entrypoint := *m.Entrypoint
 		m.Entrypoint = &entrypoint
 	}
+	m.Agent = m.Agent.clone()
 	return m
+}
+
+// clone is a copy of the agent that shares nothing with it, nil for nil.
+func (a *GuestAgent) clone() *GuestAgent {
+	if a == nil {
+		return nil
+	}
+	return &GuestAgent{Version: a.Version, Features: slices.Clone(a.Features)}
 }
 
 func (s Spec) clone() Spec {

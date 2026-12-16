@@ -524,3 +524,76 @@ func TestRealAgent_StatusesMapToThePortsErrors(t *testing.T) {
 		assert.Equal(t, gone.Earliest, chunks[0].Offset)
 	})
 }
+
+// A command on a terminal sees its size, takes input written to the terminal,
+// sees a resize, and ends; its output is stdout alone. The real agent's
+// refusals of a resize map to the port's errors, each with its control.
+func TestRealAgent_Terminal(t *testing.T) {
+	ctx := context.Background()
+	g, _ := realAgent(t)
+	script := `stty size; read line; printf 'got %s\n' "$line"; read again; stty size; exit 4`
+	spec := machine.ExecSpec{Command: []string{"/bin/sh", "-c", script}, Terminal: &machine.TerminalSize{Rows: 24, Columns: 80}}
+	_, err := g.Exec(ctx, "m", "tty", spec)
+	require.NoError(t, err)
+
+	// The agent follows a running command's output, so one reader follows it
+	// to its end while the test writes and resizes.
+	var mu sync.Mutex
+	var out strings.Builder
+	var streams []machine.OutputStream
+	type ended struct {
+		rec machine.ExecRecord
+		err error
+	}
+	done := make(chan ended, 1)
+	go func() {
+		rec, err := g.ReadExecOutput(ctx, "m", "tty", 0, 0, func(c machine.OutputChunk) error {
+			mu.Lock()
+			defer mu.Unlock()
+			out.Write(c.Data)
+			streams = append(streams, c.Stream)
+			return nil
+		})
+		done <- ended{rec, err}
+	}()
+	text := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return out.String()
+	}
+	seen := func(want string) func() bool { return func() bool { return strings.Contains(text(), want) } }
+
+	require.Eventually(t, seen("24 80"), 10*time.Second, 20*time.Millisecond, "the size it started with")
+	_, err = g.WriteExecInput(ctx, "m", "tty", 0, []byte("hello\n"), false)
+	require.NoError(t, err, "a terminal takes input though stdin was not asked for")
+	require.Eventually(t, seen("got hello"), 10*time.Second, 20*time.Millisecond)
+
+	require.NoError(t, g.ResizeTerminal(ctx, "m", "tty", machine.TerminalSize{Rows: 50, Columns: 132}))
+	_, err = g.WriteExecInput(ctx, "m", "tty", 6, []byte("\n"), false)
+	require.NoError(t, err)
+
+	var end ended
+	select {
+	case end = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the command did not end; its output: %q", text())
+	}
+	require.NoError(t, end.err)
+	assert.Equal(t, machine.ExecExited, end.rec.Status)
+	assert.Equal(t, int32(4), end.rec.ExitCode)
+	assert.Contains(t, text(), "50 132", "the size after the resize")
+	for _, s := range streams {
+		assert.Equal(t, machine.OutputStdout, s, "a terminal's output is stdout alone")
+	}
+
+	err = g.ResizeTerminal(ctx, "m", "tty", machine.TerminalSize{Rows: 10, Columns: 10})
+	require.ErrorIs(t, err, machine.ErrExecNotRunning, "a terminal whose command ended")
+	err = g.ResizeTerminal(ctx, "m", "never-started", machine.TerminalSize{Rows: 10, Columns: 10})
+	require.ErrorIs(t, err, machine.ErrExecAbsent)
+
+	_, err = g.Exec(ctx, "m", "pipes", machine.ExecSpec{Command: []string{"/bin/sleep", "60"}})
+	require.NoError(t, err)
+	err = g.ResizeTerminal(ctx, "m", "pipes", machine.TerminalSize{Rows: 10, Columns: 10})
+	require.ErrorIs(t, err, machine.ErrExecNotRunning, "a command on pipes has no terminal")
+	require.NoError(t, g.Signal(ctx, "m", "pipes", 9), "control: the same command runs")
+}
