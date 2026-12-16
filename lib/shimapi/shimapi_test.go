@@ -2,11 +2,16 @@ package shimapi_test
 
 import (
 	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -40,9 +45,32 @@ func TestDial_RefusesMissingSocket(t *testing.T) {
 	require.Error(t, err)
 }
 
+// countingServer counts the creates that reach it.
+type countingServer struct {
+	*shimapifake.Fake
+	creates atomic.Int32
+}
+
+func (s *countingServer) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alpha1.CreateResponse, error) {
+	s.creates.Add(1)
+	return s.Fake.Create(ctx, req)
+}
+
 func TestDial_RefusesInvalidRequestBeforeSending(t *testing.T) {
-	fake := shimapifake.New()
-	conn, err := shimapi.Dial(dialContext(t), shimapifake.Serve(t, fake))
+	// A Unix socket path is at most 107 bytes, which t.TempDir can exceed.
+	dir, err := os.MkdirTemp("", "shimapi")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "shim.sock")
+	lis, err := net.Listen("unix", path)
+	require.NoError(t, err)
+	server := &countingServer{Fake: shimapifake.New()}
+	srv := grpc.NewServer()
+	v1alpha1.RegisterShimServiceServer(srv, server)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	conn, err := shimapi.Dial(dialContext(t), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	_, err = v1alpha1.NewShimServiceClient(conn).Create(t.Context(), &v1alpha1.CreateRequest{
@@ -50,6 +78,5 @@ func TestDial_RefusesInvalidRequestBeforeSending(t *testing.T) {
 		Bundle: "relative/bundle", RuntimeHandler: "mvmd-light", Spec: []byte("{}"),
 	})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
-	_, held := fake.Created("c1")
-	assert.False(t, held, "the request never reached the node agent")
+	assert.Zero(t, server.creates.Load(), "the request never reached the node agent")
 }

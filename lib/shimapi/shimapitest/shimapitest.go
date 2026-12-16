@@ -5,6 +5,7 @@
 package shimapitest
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 	"syscall"
@@ -76,6 +77,17 @@ func sandboxRequest(t *testing.T, c Config, id string) *v1alpha1.CreateRequest {
 	}
 }
 
+// waitTimeout bounds a wait for an exit the scenario caused, so a process an
+// implementation fails to end fails the scenario instead of hanging it.
+const waitTimeout = 30 * time.Second
+
+func wait(t *testing.T, api v1alpha1.ShimServiceClient, containerID, execID string) (*v1alpha1.WaitResponse, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
+	defer cancel()
+	return api.Wait(ctx, &v1alpha1.WaitRequest{ContainerId: containerID, ExecId: execID})
+}
+
 func requireCode(t *testing.T, want codes.Code, err error, msgAndArgs ...any) {
 	t.Helper()
 	require.Error(t, err, msgAndArgs...)
@@ -139,7 +151,7 @@ func Lifecycle(t *testing.T, c Config) {
 
 	_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: id, Signal: uint32(syscall.SIGKILL)})
 	require.NoError(t, err)
-	waited, err := api.Wait(ctx, &v1alpha1.WaitRequest{ContainerId: id})
+	waited, err := wait(t, api, id, "")
 	require.NoError(t, err)
 	assert.Equal(t, uint32(137), waited.GetExit().GetStatus())
 	assert.NotNil(t, waited.GetExit().GetExitedAt())
@@ -185,7 +197,7 @@ func Exec(t *testing.T, c Config) {
 
 	_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: id, ExecId: "exec-1", Signal: uint32(syscall.SIGKILL)})
 	require.NoError(t, err)
-	waited, err := api.Wait(ctx, &v1alpha1.WaitRequest{ContainerId: id, ExecId: "exec-1"})
+	waited, err := wait(t, api, id, "exec-1")
 	require.NoError(t, err)
 	assert.Equal(t, uint32(137), waited.GetExit().GetStatus())
 	state, err = api.State(ctx, &v1alpha1.StateRequest{ContainerId: id})
@@ -228,7 +240,7 @@ func KillAll(t *testing.T, c Config) {
 	_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: id, Signal: uint32(syscall.SIGKILL), All: true})
 	require.NoError(t, err)
 	for _, execID := range []string{"", "exec-1"} {
-		waited, err := api.Wait(ctx, &v1alpha1.WaitRequest{ContainerId: id, ExecId: execID})
+		waited, err := wait(t, api, id, execID)
 		require.NoError(t, err, "wait for %q", execID)
 		assert.Equal(t, uint32(137), waited.GetExit().GetStatus(), "exit of %q", execID)
 	}
@@ -251,7 +263,7 @@ func Refusals(t *testing.T, c Config) {
 	requireCode(t, codes.NotFound, err, "start of an unknown container")
 	_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: missing, Signal: uint32(syscall.SIGKILL)})
 	requireCode(t, codes.NotFound, err, "kill of an unknown container")
-	_, err = api.Wait(ctx, &v1alpha1.WaitRequest{ContainerId: missing})
+	_, err = wait(t, api, missing, "")
 	requireCode(t, codes.NotFound, err, "wait of an unknown container")
 	_, err = api.State(ctx, &v1alpha1.StateRequest{ContainerId: missing})
 	requireCode(t, codes.NotFound, err, "state of an unknown container")
@@ -288,7 +300,7 @@ func Refusals(t *testing.T, c Config) {
 
 	_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: id, Signal: uint32(syscall.SIGKILL)})
 	require.NoError(t, err)
-	_, err = api.Wait(ctx, &v1alpha1.WaitRequest{ContainerId: id})
+	_, err = wait(t, api, id, "")
 	require.NoError(t, err)
 	_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: id, Signal: uint32(syscall.SIGKILL)})
 	requireCode(t, codes.NotFound, err, "kill of a finished process")
