@@ -19,7 +19,7 @@ type snapshotter struct {
 	listed  []machine.Snapshot
 	sizes   map[machine.SnapshotID]uint64
 	err     error
-	deleted []machine.SnapshotID
+	deleted []machine.SnapshotRef
 }
 
 func (s *snapshotter) ListSnapshots(context.Context) ([]machine.SnapshotInfo, error) {
@@ -30,8 +30,8 @@ func (s *snapshotter) ListSnapshots(context.Context) ([]machine.SnapshotInfo, er
 	return out, s.err
 }
 
-func (s *snapshotter) DeleteSnapshot(_ context.Context, id machine.SnapshotID) error {
-	s.deleted = append(s.deleted, id)
+func (s *snapshotter) DeleteSnapshotRef(_ context.Context, ref machine.SnapshotRef) error {
+	s.deleted = append(s.deleted, ref)
 	return s.err
 }
 
@@ -84,7 +84,7 @@ func TestDeleteSnapshot_PassesTheIdentifierAndMapsTheUseCaseOutcome(t *testing.T
 			_, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).DeleteSnapshot(context.Background(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: "snap"})
 
 			assert.Equal(t, tt.kind, v1alpha2.KindOf(err))
-			assert.Equal(t, []machine.SnapshotID{"snap"}, m.deleted)
+			assert.Equal(t, []machine.SnapshotRef{{ID: "snap"}}, m.deleted)
 		})
 	}
 }
@@ -99,7 +99,9 @@ func TestDeleteSnapshot_RejectsAnEmptyIdentifierBeforeTheUseCase(t *testing.T) {
 
 	_, err = server.DeleteSnapshot(context.Background(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: "snap"}) // control
 	assert.NoError(t, err)
-	assert.Equal(t, []machine.SnapshotID{"snap"}, m.deleted)
+	_, err = server.DeleteSnapshot(context.Background(), &v1alpha2.DeleteSnapshotRequest{SnapshotDigest: "sha256:ab"})
+	assert.NoError(t, err, "a digest alone names the snapshot")
+	assert.Equal(t, []machine.SnapshotRef{{ID: "snap"}, {Digest: "sha256:ab"}}, m.deleted)
 }
 
 func TestListSnapshots_ReportsTheKernelDigest(t *testing.T) {

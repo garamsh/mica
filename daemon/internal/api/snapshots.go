@@ -20,10 +20,10 @@ func (s *Server) ListSnapshots(ctx context.Context, _ *v1alpha2.ListSnapshotsReq
 }
 
 func (s *Server) DeleteSnapshot(ctx context.Context, req *v1alpha2.DeleteSnapshotRequest) (*v1alpha2.DeleteSnapshotResponse, error) {
-	if req.GetSnapshotId() == "" {
-		return nil, rejected("snapshot_id is empty")
+	if req.GetSnapshotId() == "" && req.GetSnapshotDigest() == "" {
+		return nil, rejected("snapshot_id and snapshot_digest are empty")
 	}
-	if err := s.machines.DeleteSnapshot(ctx, machine.SnapshotID(req.GetSnapshotId())); err != nil {
+	if err := s.machines.DeleteSnapshotRef(ctx, machine.SnapshotRef{ID: machine.SnapshotID(req.GetSnapshotId()), Digest: req.GetSnapshotDigest()}); err != nil {
 		return nil, status(err)
 	}
 	return &v1alpha2.DeleteSnapshotResponse{}, nil
@@ -46,5 +46,6 @@ func snapshotToWire(snapshot machine.SnapshotInfo) *v1alpha2.Snapshot {
 		Disks:         disks,
 		SizeBytes:     snapshot.SizeBytes,
 		CreatedAt:     timeToWire(snapshot.CreatedAt),
+		Digest:        snapshot.Digest,
 	}
 }

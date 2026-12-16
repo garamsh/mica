@@ -1,6 +1,6 @@
 # ADR 0031: The Snapshot Store publishes a snapshot's state files owned by mvmd and read-only
 
-> Status: accepted
+> Status: accepted; amended by [ADR 0150](./0150-a-machine-snapshot-is-stored-as-an-oci-artifact-of-4-mib-chunks-in-the-nodes-image-layout-unpacked-once-for-a-restore-and-named-to-clients-by-its-manifest-digest.md) (state files are unpacked from blobs)
 > Date: 2026-11-10
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

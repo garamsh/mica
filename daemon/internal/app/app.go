@@ -238,7 +238,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	var snapshots machine.SnapshotStore = sub.Snapshots
 	var diskSnapshots machine.DiskSnapshotStore = sub.DiskSnapshots
 	if cfg.Disk != nil {
-		disks, snapshots, diskSnapshots, err = realStorage(cfg, runDirs)
+		disks, snapshots, diskSnapshots, err = realStorage(cfg)
 		if err != nil {
 			return nil, err
 		}

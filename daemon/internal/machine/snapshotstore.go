@@ -3,6 +3,8 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -94,13 +96,34 @@ type Snapshot struct {
 	// CreatedAt is when the snapshot was stored, written into its record by
 	// Put. It is the zero time in a record written before it existed.
 	CreatedAt time.Time
+	// Digest is the digest of the snapshot's OCI manifest, its reference to a
+	// client (ADR 0118 item 8). The store sets it; Put ignores it.
+	Digest string
+}
+
+// SnapshotRef names a snapshot by its identifier, by the digest of its
+// manifest, or by both, which must name the same snapshot.
+type SnapshotRef struct {
+	ID     SnapshotID
+	Digest string
+}
+
+// CheckSnapshotDigest refuses a digest that is not an OCI SHA-256 digest in
+// lower-case hex.
+func CheckSnapshotDigest(digest string) error {
+	h, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok || len(h) != 64 || strings.Trim(h, "0123456789abcdef") != "" {
+		return fmt.Errorf("%q is not a sha256 digest", digest)
+	}
+	return nil
 }
 
 // SnapshotInfo is a snapshot's record and what the store holds of it.
 type SnapshotInfo struct {
 	Snapshot
 	// SizeBytes is the disk space the store's files for the snapshot occupy:
-	// allocated blocks, summed over every file in its directory.
+	// allocated blocks, summed over the blobs it holds, each once, a blob it
+	// shares with another snapshot included, and its unpacked files.
 	SizeBytes uint64
 }
 
@@ -128,6 +151,12 @@ type SnapshotStore interface {
 	// Get returns the snapshot and where its files are now, or
 	// ErrSnapshotAbsent.
 	Get(ctx context.Context, id SnapshotID) (Snapshot, SnapshotFiles, error)
+	// Record returns the snapshot without making its files readable, or
+	// ErrSnapshotAbsent.
+	Record(ctx context.Context, id SnapshotID) (Snapshot, error)
+	// Resolve returns the identifier of the snapshot whose manifest has the
+	// digest, or ErrSnapshotAbsent.
+	Resolve(ctx context.Context, digest string) (SnapshotID, error)
 	// List returns every snapshot the store holds, ordered by identifier. A
 	// snapshot being put or removed at the time is either in it or not.
 	List(ctx context.Context) ([]SnapshotInfo, error)
