@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/garamsh/mvmd/lib/sealed"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // GatewayKey is a public key of the server's egress gateways that a secret's value is sealed to

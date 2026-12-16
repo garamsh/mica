@@ -288,9 +288,7 @@ test-e2e: guest-initrd converter-initrd
 # go.work's help fails here. Its output goes to /dev/null: a module of one main package would
 # otherwise leave the binary in its folder. naru-init (both), mvm-signer and mvm-orchd are static: each is
 # carried by an initramfs with no libc. mvmctl is static too: an operator runs it on any Linux amd64
-# host. mvm-egress also runs on its own on macOS (ADR 0124 item 4), so it is built for darwin/arm64
-# and darwin/amd64 without cgo, and its module is vetted once with GOOS=darwin, where the files that
-# build on Linux alone are left out.
+# host.
 build: rebuild-erofs-utils
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/host/naru-init ./host/cmd/naru-init
@@ -301,11 +299,6 @@ build: rebuild-erofs-utils
 	@for b in host/naru-init node/naru-init host/mvm-signer orch/mvm-orchd mvmctl; do \
 	  echo "build: $(BIN)/$$b: $$(file -b $(BIN)/$$b | cut -d, -f1-4)"; \
 	done
-	@set -e; for arch in arm64 amd64; do \
-	  (cd egress && CGO_ENABLED=0 GOOS=darwin GOARCH=$$arch go build -trimpath -o /dev/null ./cmd/mvm-egress); \
-	  echo "build: mvm-egress builds for darwin/$$arch"; \
-	done
-	cd egress && GOOS=darwin go vet ./...
 	$(call each_rust, $(count_members); $(CARGO) build --workspace --locked; \
 	  for pair in $(RUST_BINARIES); do \
 	    if [ "$${pair%%:*}" = "$$ws" ]; then \
@@ -393,6 +386,11 @@ guest-kernel:
 # by hand takes the address of the project's store.
 RELEASES_URL ?= https://dl.garam.sh/mvmd
 
+# SLUICE_VERSION is the release of sluice, the egress gateway, that mvmd pins (ADR 0151): the tag
+# go.work selects for sluice's control API module, which mvm-hostd links. The go.mod files move it,
+# and with it the sluice package mvm-hostd depends on and the release the install bundles carry.
+SLUICE_VERSION = $(shell go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)
+
 # packages builds the .deb, the .rpm and the Arch package (.pkg.tar.zst) of each package of
 # packaging/nfpm (ADR 0080, ADR 0086) into $(PACKAGES_DIR) for VERSION, a tag such as v0.1.0, and
 # checks them with mvm-pkgcheck: each package's files, modes and owners, its dependencies, licence
@@ -400,12 +398,13 @@ RELEASES_URL ?= https://dl.garam.sh/mvmd
 # over the users. The programs are built as release builds; the guest files are the two initrds and
 # guest-kernel's kernel; the VMMs are the Firecracker and Cloud Hypervisor binaries and licence
 # notices that tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh download into
-# $(VMM_FETCH), which is kept between runs, and verify against their pins (ADR 0090). The packages
-# are amd64 only.
+# $(VMM_FETCH), which is kept between runs, and verify against their pins (ADR 0090). mvm-hostd
+# depends on the sluice package at SLUICE_VERSION exactly, which this repository does not build
+# (ADR 0151). The packages are amd64 only.
 PACKAGES_DIR := $(BUILD)/packages
 PACKAGE_INPUTS := $(BUILD)/package-inputs
 VMM_FETCH := $(BUILD)/vmm
-PACKAGE_PROGRAMS := daemon:mvmd daemon:mvmd-supervisor host:mvm-hostd host:mvm-signer orch:mvm-orchd proxy:mvm-proxy egress:mvm-egress mvmctl:mvmctl
+PACKAGE_PROGRAMS := daemon:mvmd daemon:mvmd-supervisor host:mvm-hostd host:mvm-signer orch:mvm-orchd proxy:mvm-proxy mvmctl:mvmctl
 packages: guest-initrd converter-initrd guest-kernel
 	@set -e; \
 	if [ "$(RELEASE_ARCH)" != amd64 ]; then echo "$@: the packages are amd64 only, not $(RELEASE_ARCH)" >&2; exit 1; fi; \
@@ -425,8 +424,8 @@ packages: guest-initrd converter-initrd guest-kernel
 	echo "$$MVMD_FIRECRACKER_VERSION" >$(PACKAGE_INPUTS)/vmm/firecracker/version; \
 	cp "$$MVMD_CLOUD_HYPERVISOR" $(VMM_FETCH)/cloud-hypervisor/cloud-hypervisor-notices/* $(PACKAGE_INPUTS)/vmm/cloud_hypervisor/; \
 	echo "$$MVMD_CLOUD_HYPERVISOR_VERSION" >$(PACKAGE_INPUTS)/vmm/cloud_hypervisor/version; \
-	RELEASES_URL="$(RELEASES_URL)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
-	cd tooling/packages && go run ./cmd/mvm-pkgcheck $(PACKAGES_DIR) "$(VERSION)"
+	RELEASES_URL="$(RELEASES_URL)" SLUICE_VERSION="$(SLUICE_VERSION)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
+	cd tooling/packages && go run ./cmd/mvm-pkgcheck $(PACKAGES_DIR) "$(VERSION)" "$(SLUICE_VERSION)"
 
 # repository builds the signed package repositories of $(PACKAGES_DIR) into $(REPOSITORY_DIR) with
 # packaging/repository.sh: an apt repository under deb/ and a dnf repository under rpm/, signed with
@@ -440,11 +439,7 @@ repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
 # release builds the assets of a release into build/release, for the architecture of the machine
-# running it: mvmd and mvmd-supervisor, a tarball of mvm-egress for each of linux and darwin on amd64
-# and arm64, which a PC runs on its own (ADR 0124 item 4), holding the binary, packaging/egress/NOTICE
-# and the Go licence in a directory of the tarball's name, staged in $(EGRESS_STAGE) (it fails if the
-# binary holds a module other than this repository's, which the notice would not name), the Guest
-# Agent's and the converter's initrds, which the two initrd targets build twice and compare, the .deb, .rpm and .pkg.tar.zst files of packages (ADR
+# running it: mvmd and mvmd-supervisor, the Guest Agent's and the converter's initrds, which the two initrd targets build twice and compare, the .deb, .rpm and .pkg.tar.zst files of packages (ADR
 # 0086, ADR 0090), and what the GPLv2 asks of the guest kernel the mvm-guest package carries (ADR 0080): the
 # kernel's source tarball, fetched from its pin and checked against its SHA-256, the .config it was
 # built with, and the scripts and configuration that build it, a git archive of HEAD. Every file is
@@ -454,7 +449,6 @@ repository:
 # the package files and SHA256SUMS, and the release workflow signs SHA256SUMS with cosign too. VERSION
 # is the tag the release is cut for and has no default.
 RELEASE_DIR := build/release
-EGRESS_STAGE := build/egress-release
 RELEASE_ARCH := $(if $(filter x86_64,$(shell uname -m)),amd64,$(if $(filter aarch64 arm64,$(shell uname -m)),arm64,$(error release: no architecture for $(shell uname -m))))
 GUEST_KERNEL_SCRIPTS := image/build.env image/builder image/pkgs/build.sh image/pkgs/docker-bake.hcl image/pkgs/fetch.sh image/pkgs/kernel
 .PHONY: release
@@ -466,15 +460,6 @@ release: packages
 	for bin in mvmd mvmd-supervisor; do \
 	  (cd daemon && CGO_ENABLED=0 GOOS=linux GOARCH=$(RELEASE_ARCH) go build -trimpath -buildvcs=false -o $(CURDIR)/$(RELEASE_DIR)/$$bin-$(VERSION)-linux-$(RELEASE_ARCH) ./cmd/$$bin); \
 	done; \
-	epoch=$$(git log -1 --format=%ct); \
-	for os in linux darwin; do for arch in amd64 arm64; do \
-	  name=mvm-egress-$(VERSION)-$$os-$$arch; mkdir -p $(EGRESS_STAGE)/$$name; \
-	  (cd egress && CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -buildvcs=false -o $(CURDIR)/$(EGRESS_STAGE)/$$name/mvm-egress ./cmd/mvm-egress); \
-	  others=$$(go version -m $(EGRESS_STAGE)/$$name/mvm-egress | awk '$$1 == "dep" && $$2 !~ /^github.com\/garamsh\/mvmd\//'); \
-	  if [ -n "$$others" ]; then echo "$@: mvm-egress holds a third-party module packaging/egress/NOTICE does not name: $$others" >&2; exit 1; fi; \
-	  cp packaging/egress/NOTICE $(EGRESS_STAGE)/$$name/NOTICE; cp "$$(go env GOROOT)/LICENSE" $(EGRESS_STAGE)/$$name/LICENSE-go; \
-	  tar --sort=name --owner=0 --group=0 --numeric-owner --mode=u+w,go-w --mtime=@$$epoch -C $(EGRESS_STAGE) -cf - $$name | gzip -n >$(RELEASE_DIR)/$$name.tar.gz; \
-	done; done; \
 	cp guest-agent/target/initrd.cpio $(RELEASE_DIR)/guest-agent-initrd-$(VERSION)-linux-$(RELEASE_ARCH).cpio; \
 	cp converter/target/initrd.cpio $(RELEASE_DIR)/converter-initrd-$(VERSION)-linux-$(RELEASE_ARCH).cpio; \
 	cp $(PACKAGES_DIR)/*.deb $(PACKAGES_DIR)/*.rpm $(PACKAGES_DIR)/*.pkg.tar.zst $(RELEASE_DIR)/; \
@@ -485,7 +470,7 @@ release: packages
 	(cd $(RELEASE_DIR) && sha256sum -- * >../SHA256SUMS && mv ../SHA256SUMS SHA256SUMS); \
 	n=$$(wc -l <$(RELEASE_DIR)/SHA256SUMS); \
 	echo "$@: $$n asset(s) for $(VERSION) linux/$(RELEASE_ARCH), selected by listing $(RELEASE_DIR) after the build"; \
-	if [ "$$n" -ne 41 ]; then echo "$@: expected 41 assets: 2 programs, 4 mvm-egress tarballs, 2 initrds, 30 package files, and the guest kernel's source, .config and build scripts" >&2; exit 1; fi; \
+	if [ "$$n" -ne 34 ]; then echo "$@: expected 34 assets: 2 programs, 2 initrds, 27 package files, and the guest kernel's source, .config and build scripts" >&2; exit 1; fi; \
 	cat $(RELEASE_DIR)/SHA256SUMS
 
 # sign-release signs the package files and SHA256SUMS of $(RELEASE_DIR), as make release wrote them,
@@ -676,16 +661,20 @@ test-qemu:
 # of the Debian 13 cloud image tooling/debian/fetch.sh pins, which installs the packages `make
 # packages` builds, at FLEET_VERSION, with cloud-init (naru ADR 0142, ADR 0080); no host boots the
 # naru image. It needs /dev/kvm with nested virtualization, qemu-system-x86_64, qemu-img and
-# mkfs.ext4, has a timeout of its own and the same count check as test-qemu.
+# mkfs.ext4, has a timeout of its own and the same count check as test-qemu. The hosts install the
+# sluice package mvm-hostd depends on from SLUICE_PACKAGES_DIR, which holds sluice's .deb of
+# SLUICE_VERSION for amd64, from its release or sluice's own make packages at that tag (ADR 0151).
 FLEET_VERSION := v0.0.0-fleet.1
 FLEET_INPUTS := $(BUILD)/fleet
 test-fleet:
 	@set -e; \
+	if [ -z "$(SLUICE_PACKAGES_DIR)" ]; then echo "$@: SLUICE_PACKAGES_DIR is not set; it holds sluice's .deb of $(SLUICE_VERSION)" >&2; exit 2; fi; \
+	ls "$(SLUICE_PACKAGES_DIR)"/sluice_$$(echo "$(SLUICE_VERSION)" | sed 's/^v//; s/-/~/')_amd64.deb >/dev/null; \
 	$(MAKE) --no-print-directory packages VERSION=$(FLEET_VERSION); \
 	tooling/debian/fetch.sh $(FLEET_INPUTS)/debian; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	if ! (set -a; . $(FLEET_INPUTS)/debian/inputs.env; . $(VMM_FETCH)/firecracker/inputs.env; set +a; \
-	  cd tooling/qemu && MVM_ROOT=$(CURDIR) MVM_PACKAGES_DIR=$(PACKAGES_DIR) go test -tags qemu_real -count=1 -v -timeout 180m -run '^TestFleet_' ./fleet) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	  cd tooling/qemu && MVM_ROOT=$(CURDIR) MVM_PACKAGES_DIR=$(PACKAGES_DIR) MVM_SLUICE_PACKAGES_DIR=$(SLUICE_PACKAGES_DIR) go test -tags qemu_real -count=1 -v -timeout 180m -run '^TestFleet_' ./fleet) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
 	$(MAKE) --no-print-directory test-count TARGET=$@ LOG="$$log" PATTERN='TestFleet_'
 

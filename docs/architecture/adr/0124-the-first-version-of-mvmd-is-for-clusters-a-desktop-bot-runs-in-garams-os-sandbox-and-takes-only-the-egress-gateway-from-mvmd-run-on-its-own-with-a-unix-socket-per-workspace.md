@@ -1,6 +1,6 @@
 # ADR 0124: The first version of mvmd is for clusters; a desktop bot runs in garam's OS sandbox and takes only the egress gateway from mvmd, run on its own with a Unix socket per workspace, amending ADRs 0118, 0119, 0120, 0122 and 0123
 
-> Status: accepted
+> Status: accepted; items 4 to 6, and the gateway as a part of mvmd, superseded by [ADR 0151](./0151-the-egress-gateway-is-sluice-a-program-of-another-repository-mvmd-pins-one-sluice-release-by-the-tag-of-its-modules-and-mvm-hostd-depends-on-its-package-superseding-adr-0124-items-4-to-6.md)
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

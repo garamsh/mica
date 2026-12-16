@@ -39,13 +39,13 @@ import (
 	"github.com/garamsh/mvmd/host/internal/machines"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/host/internal/signer"
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/machineapi"
 	"github.com/garamsh/mvmd/lib/machineapi/machineapitest"
 	"github.com/garamsh/mvmd/lib/routeapi"
-	"github.com/garamsh/mvmd/lib/sealed"
+	"github.com/garamsh/sluice/egressapi"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // The zone of the single host's stable names, and the domains outside it hostd's configuration

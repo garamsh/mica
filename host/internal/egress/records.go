@@ -11,7 +11,7 @@ import (
 	"slices"
 
 	"github.com/garamsh/mvmd/lib/atomicfile"
-	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // maxHeld bounds the records the host keeps for orch to read: past it the oldest are dropped, so

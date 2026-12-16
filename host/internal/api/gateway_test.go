@@ -19,8 +19,8 @@ import (
 	hostegress "github.com/garamsh/mvmd/host/internal/egress"
 	"github.com/garamsh/mvmd/host/internal/egress/egresstest"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // secretValue is the sealed value of the secret the tests bind, which no answer and no log may hold

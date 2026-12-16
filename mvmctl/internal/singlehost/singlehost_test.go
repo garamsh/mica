@@ -108,7 +108,7 @@ func newHost(t *testing.T) *host {
 	for _, c := range []string{"Linux 6.12 or later", hostcheck.KVM, hostcheck.ImageCacheCondition(hostcheck.DefaultStateDir)} {
 		h.conditions = append(h.conditions, hostcheck.Result{Condition: c})
 	}
-	for _, f := range []string{"/usr/bin/mvmd", "/usr/lib/mvmd/guest/guest.json", "/usr/bin/mvm-hostd", "/usr/bin/mvm-signer", "/usr/bin/mvm-egress", "/usr/bin/mvm-proxy"} {
+	for _, f := range []string{"/usr/bin/mvmd", "/usr/lib/mvmd/guest/guest.json", "/usr/bin/mvm-hostd", "/usr/bin/mvm-signer", "/usr/bin/sluice", "/usr/bin/mvm-proxy"} {
 		h.write(f, "packaged", 0o755)
 	}
 	h.write(singlehost.ShippedTemplate, shippedTemplate, 0o644)
@@ -340,7 +340,7 @@ func TestSetup_SetsAFreshHostUpAndIssuesTheCallerACertificate(t *testing.T) {
 	assert.Equal(t, [][]string{
 		{"daemon-reload"},
 		{"enable", "--now", "mvm-signer.service"}, {"restart", "mvm-signer.service"},
-		{"enable", "--now", "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"}, {"restart", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"},
+		{"enable", "--now", "mvmd.service", "sluice.service", "mvm-hostd.service", "mvm-proxy.service"}, {"restart", "sluice.service", "mvm-hostd.service", "mvm-proxy.service"},
 	}, h.ran("systemctl"), "the signer runs before hostd, which reads it at its start")
 	assert.Equal(t, []singlehost.Caller{out.Caller}, h.probed, "setup ends once the Machine API answers the caller")
 	assert.Equal(t, 1, h.proxyProbed, "and mvm-proxy forwards on hostd's routes")
@@ -440,7 +440,7 @@ func TestSetup_MakesTheZoneAuthorityAgainWithinItsLastThirtyDays(t *testing.T) {
 	roots.AddCert(ca)
 	_, err = cert.Verify(x509.VerifyOptions{Roots: roots, DNSName: "m-a1b2c3.garam.run", KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 	require.NoError(t, err, "the zone's certificate is the new authority's")
-	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"})
+	assert.Contains(t, h.ran("systemctl"), []string{"restart", "sluice.service", "mvm-hostd.service", "mvm-proxy.service"})
 
 	// Control: 31 days before its end the authority and its certificate are kept.
 	h2 := newHost(t)
@@ -552,7 +552,7 @@ func TestSetup_RunAgainKeepsWhatIsThereAndRestartsNothing(t *testing.T) {
 	}
 	assert.Len(t, h.issued, 1, "the caller's certificate is not issued again")
 	assert.Empty(t, h.ran("runuser"), "the signer is not initialised again")
-	assert.Equal(t, [][]string{{"daemon-reload"}, {"enable", "--now", "mvm-signer.service"}, {"enable", "--now", "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"}}, h.ran("systemctl"))
+	assert.Equal(t, [][]string{{"daemon-reload"}, {"enable", "--now", "mvm-signer.service"}, {"enable", "--now", "mvmd.service", "sluice.service", "mvm-hostd.service", "mvm-proxy.service"}}, h.ran("systemctl"))
 	assert.Contains(t, log, "kept root's person file")
 	assert.Contains(t, log, "kept the zone's certificate")
 	assert.Contains(t, log, "kept garam's certificate")
@@ -666,7 +666,7 @@ func TestSetup_RefusesAUnitsFileItDidNotWrite(t *testing.T) {
 	_, _, err = h.setup()
 	require.NoError(t, err)
 	assert.Contains(t, h.read(singlehost.HostdEnv), "--machine-zone=garam.run")
-	assert.Contains(t, h.ran("systemctl"), []string{"restart", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"},
+	assert.Contains(t, h.ran("systemctl"), []string{"restart", "sluice.service", "mvm-hostd.service", "mvm-proxy.service"},
 		"hostd, and the proxy and the gateway the refused run never configured")
 }
 

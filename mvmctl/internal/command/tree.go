@@ -66,7 +66,7 @@ installed with a VMM, and sets it up as a single host (ADR 0089, docs/operations
 It checks the conditions naru runs under first, and where the image cache's is the one unmet, does what host
 image-cache does. It writes mvmd's template where there is none, makes the signer's authorities and root's
 person file in /var/lib/mvmctl/single-host, writes the flags of mvm-signer and mvm-hostd, enables and starts
-mvm-signer, mvmd, mvm-egress and mvm-hostd in single-host mode with the Machine API on 127.0.0.1:7600, issues
+mvm-signer, mvmd, sluice and mvm-hostd in single-host mode with the Machine API on 127.0.0.1:7600, issues
 --caller a certificate under /var/lib/mvmctl/callers/<caller>, given to --user, and waits until the Machine
 API answers it. A step already done is kept, so it is safe to run again; a caller's certificate is issued
 again within its last 30 days.

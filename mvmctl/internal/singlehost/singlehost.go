@@ -81,10 +81,11 @@ const (
 	// ZoneAuthority is the authority the zone's certificate chains to, which the caller is given;
 	// its key is beside it, root's alone.
 	ZoneAuthority = Dir + "/zone-ca.crt"
-	// EgressEnv is mvm-egress's flags, which setup writes.
-	EgressEnv = "/etc/mvmd/mvm-egress.env"
-	// GatewayKeysDir is the directory of the private keys mvm-egress opens sealed secrets with, which
-	// setup gives mvm-egress as its -keys: root's, in mvm-egress's group (ADR 0113).
+	// EgressEnv is the egress gateway's flags, which setup writes: SLUICE_ARGS of the sluice
+	// package's environment file (ADR 0151).
+	EgressEnv = "/etc/sluice/sluice.env"
+	// GatewayKeysDir is the directory of the private keys sluice opens sealed secrets with, which
+	// setup gives sluice as its --keys: root's, in sluice's group (ADR 0113).
 	GatewayKeysDir = "/etc/mvmd/egress-keys"
 	// GatewayKey is setup's gateway key in GatewayKeysDir, whose public half the caller seals to.
 	GatewayKey = GatewayKeysDir + "/single-host.pem"
@@ -119,7 +120,7 @@ const (
 // packaged are the files the packages install that setup needs, each with the package that does.
 var packaged = []struct{ file, pkg string }{
 	{"/usr/bin/mvmd", "mvmd"}, {ShippedTemplate, "mvmd"}, {"/usr/lib/mvmd/guest/guest.json", "mvm-guest"},
-	{"/usr/bin/mvm-hostd", "mvm-hostd"}, {"/usr/bin/mvm-signer", "mvm-signer"}, {"/usr/bin/mvm-egress", "mvm-egress"},
+	{"/usr/bin/mvm-hostd", "mvm-hostd"}, {"/usr/bin/mvm-signer", "mvm-signer"}, {"/usr/bin/sluice", "sluice"},
 	{"/usr/bin/mvm-proxy", "mvm-proxy"},
 }
 
@@ -256,7 +257,7 @@ func (h Host) Setup(ctx context.Context, o Options) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	if err := h.start(ctx, changed, "mvmd.service", "mvm-egress.service", "mvm-hostd.service", "mvm-proxy.service"); err != nil {
+	if err := h.start(ctx, changed, "mvmd.service", "sluice.service", "mvm-hostd.service", "mvm-proxy.service"); err != nil {
 		return Outcome{}, err
 	}
 	caller, err := h.caller(ctx, o, auth, zoneCA, gatewayKey)
@@ -620,7 +621,7 @@ func (h Host) unitFiles(gateway netip.Addr) (map[string]bool, error) {
 		{HostdEnv, "MVM_HOSTD_ARGS=" + strings.Join(hostd, " ") + "\n", "mvm-hostd.service"},
 		{HostdDropIn, "[Unit]\nWants=mvm-signer.service\nAfter=mvm-signer.service\n", "mvm-hostd.service"},
 		{ProxyEnv, "MVM_PROXY_ARGS=" + strings.Join(proxy, " ") + "\n", "mvm-proxy.service"},
-		{EgressEnv, "MVM_EGRESS_ARGS=--keys=" + GatewayKeysDir + "\n", "mvm-egress.service"},
+		{EgressEnv, "SLUICE_ARGS=--keys=" + GatewayKeysDir + "\n", "sluice.service"},
 	}
 	changed := map[string]bool{}
 	if wrote, err := h.create(HostFile, "{\"labels\":{}}\n"); err != nil {

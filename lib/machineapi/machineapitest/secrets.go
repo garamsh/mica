@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
-	"github.com/garamsh/mvmd/lib/sealed"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // SecretMarker begins every secret value GatewaySecrets seals, so an implementation's own test can

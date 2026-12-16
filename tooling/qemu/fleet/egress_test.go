@@ -30,8 +30,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
-	"github.com/garamsh/mvmd/lib/sealed"
 	"github.com/garamsh/mvmd/tooling/qemu/internal/distro"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // The egress scenarios (#945, ADR 0081, ADR 0083): a Machine of the clients image runs curl and git
@@ -97,12 +97,12 @@ type egressScenario struct {
 	keyID string
 }
 
-// gatewayKeyDir is mvm-egress's key directory, gateway.DefaultKeyDir, where the operator puts the
+// gatewayKeyDir is sluice's key directory, --keys by default, where the operator puts the
 // private half of each gateway key.
-const gatewayKeyDir = "/var/lib/mvm-egress/keys"
+const gatewayKeyDir = "/var/lib/sluice/keys"
 
 // placeGatewayKey makes a gateway key, puts its private half on the host as the operator does
-// (docs/operations/egress-gateway.md), mode 0600 and owned by mvm-egress, and returns its public
+// (docs/operations/egress-gateway.md), mode 0600 and owned by sluice, and returns its public
 // half, PEM as openssl pkey -pubout writes it.
 func (e *egressScenario) placeGatewayKey() string {
 	t := e.t
@@ -113,8 +113,8 @@ func (e *egressScenario) placeGatewayKey() string {
 	pub, err := x509.MarshalPKIXPublicKey(k.PublicKey())
 	require.NoError(t, err)
 	e.keyID = sealed.KeyID(k.PublicKey().Bytes())
-	e.sh(e.host, "install -d -m 0700 -o mvm-egress -g mvm-egress "+gatewayKeyDir)
-	e.put(e.host, gatewayKeyDir+"/"+e.keyID[:16]+".pem", 0o600, "mvm-egress:mvm-egress", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: priv})))
+	e.sh(e.host, "install -d -m 0700 -o sluice -g sluice "+gatewayKeyDir)
+	e.put(e.host, gatewayKeyDir+"/"+e.keyID[:16]+".pem", 0o600, "sluice:sluice", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: priv})))
 	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub}))
 }
 
@@ -147,7 +147,7 @@ func TestFleet_AMachineReachesItsHostsThroughTheEgressGatewayWithItsSecretsOnASi
 		"-w", "%{http_connect}", "http://"+net.JoinHostPort(peerHost, probePort)+"/")
 	assert.Equal(t, "403", strings.TrimSpace(string(r.Stdout)), "the gateway refuses the CONNECT to the neighbour: %s", r.Stderr)
 	assert.Regexp(t, regexp.MustCompile(`egress refused .*host=`+regexp.QuoteMeta(peerHost)+` .*status=403 reason="the destination resolves only to addresses a workspace may not reach"`),
-		e.journal(host, "mvm-egress.service"), "and records the refusal, for the neighbour's address")
+		e.journal(host, "sluice.service"), "and records the refusal, for the neighbour's address")
 	assert.Equal(t, entryAnswer, e.hostGet(net.JoinHostPort(nip, probePort)), "the control: the neighbour's service admits the gateway's address")
 }
 
@@ -462,20 +462,20 @@ func (e *egressScenario) reachesItsHostsThroughTheGateway(m machineapi.Machine) 
 
 	// With the gateway stopped, nothing leaves: it fails closed. Started again, hostd gives it its
 	// table and the Machine reaches the host again.
-	e.sh(e.host, "systemctl stop mvm-egress.service")
+	e.sh(e.host, "systemctl stop sluice.service")
 	got = e.curl(egressMachine, echoHost, "stopped")
 	assert.NotZero(t, got.exit, "with the gateway stopped the Machine reaches nothing: %+v", got)
 	got = e.curl(egressMachine, echoHost, "stopped", direct...)
 	assert.NotZero(t, got.exit, "not even directly: %+v", got)
 	assert.False(t, e.echoed(echoHost, "/echo", "stopped"))
-	e.sh(e.host, "systemctl start mvm-egress.service")
+	e.sh(e.host, "systemctl start sluice.service")
 	eventually(t, "the Machine reaches "+echoHost+" once the gateway runs again", func() bool {
 		return e.curl(egressMachine, echoHost, tokenPlaceholder).status == "200"
 	})
 
 	// The gateway's journal records each request with the Machine's id and the secrets' names, and
 	// no journal of the host holds a value.
-	journal := e.journal(e.host, "mvm-egress.service")
+	journal := e.journal(e.host, "sluice.service")
 	forwarded := regexp.MustCompile(`egress request .*workspace=` + regexp.QuoteMeta(m.ID) + ` .*host=` + regexp.QuoteMeta(echoHost) + ` .*outcome=forwarded status=200 secrets=\[` + regexp.QuoteMeta(egressCaller+"/"+tokenSecret) + `\]`)
 	assert.Regexp(t, forwarded, journal, "the gateway records the request with the Machine's id and the secret's name")
 	assert.Regexp(t, regexp.MustCompile(`egress refused .*workspace=`+regexp.QuoteMeta(m.ID)+` .*host=`+regexp.QuoteMeta(otherHost)+` .*status=403`), journal, "and the refusal")
@@ -485,7 +485,7 @@ func (e *egressScenario) reachesItsHostsThroughTheGateway(m machineapi.Machine) 
 	for _, v := range []string{e.token, e.other} {
 		assert.NotContains(t, all, v, "the host's journal holds no value")
 	}
-	e.storesNoValue(e.host, "/var/lib/mvm-hostd", "/var/lib/mvm-egress")
+	e.storesNoValue(e.host, "/var/lib/mvm-hostd", "/var/lib/sluice")
 	e.callsAModelAPIThroughTheLLMListener(m)
 }
 
@@ -532,7 +532,7 @@ func (e *egressScenario) callsAModelAPIThroughTheLLMListener(m machineapi.Machin
 	usage := regexp.MustCompile(`egress llm usage workspace=` + regexp.QuoteMeta(m.ID) + ` secret=` + regexp.QuoteMeta(egressCaller+"/"+llmSecret) +
 		` model=` + llmModel + ` minute=\S+ requests=1 inputTokens=11 outputTokens=13 `)
 	eventually(t, "the gateway logs the minute's usage of the llm secret", func() bool {
-		return usage.MatchString(e.journal(e.host, "mvm-egress.service"))
+		return usage.MatchString(e.journal(e.host, "sluice.service"))
 	})
 	all := e.node(e.host).Journal(t.Context())
 	for _, v := range []string{e.llmKey, "naru945-prompt"} {

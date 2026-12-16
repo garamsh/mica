@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
-	"github.com/garamsh/mvmd/lib/sealed"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // Secret is a secret as orch stores it, under /naru/orch/secrets/<caller>/<name>: its value, which

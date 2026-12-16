@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/garamsh/mvmd/lib/orchapi"
-	"github.com/garamsh/mvmd/lib/sealed"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // maxKeyFile bounds what gatewayKeyAdd reads: a PUBLIC KEY block of an X25519 key is under 200

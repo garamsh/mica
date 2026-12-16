@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/sealed"
 	"github.com/garamsh/mvmd/mvmctl/internal/singlehost"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // x25519PEM is a new X25519 private key in PKCS #8 PEM, as openssl genpkey writes it.
@@ -33,15 +33,15 @@ func TestSetup_MakesTheGatewayKeyAndGivesTheCallerItsPublicHalf(t *testing.T) {
 	require.NoError(t, err, log)
 
 	key, err := sealed.ParsePrivateKey([]byte(h.read(singlehost.GatewayKey)))
-	require.NoError(t, err, "the gateway key is an X25519 private key in PKCS #8 PEM, as mvm-egress reads one")
+	require.NoError(t, err, "the gateway key is an X25519 private key in PKCS #8 PEM, as sluice reads one")
 	info, err := os.Stat(h.path(singlehost.GatewayKey))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	assert.Contains(t, h.ran("install"), []string{"-d", "-o", "root", "-g", "mvm-egress", "-m", "0750", h.path(singlehost.GatewayKeysDir)},
-		"the key directory is root's, so mvm-egress reads it and swaps none of its entries")
-	assert.Contains(t, h.ran("chown"), []string{"mvm-egress:mvm-egress", h.path(singlehost.GatewayKey)}, "the key is mvm-egress's, as it takes one")
+	assert.Contains(t, h.ran("install"), []string{"-d", "-o", "root", "-g", "sluice", "-m", "0750", h.path(singlehost.GatewayKeysDir)},
+		"the key directory is root's, so sluice reads it and swaps none of its entries")
+	assert.Contains(t, h.ran("chown"), []string{"sluice:sluice", h.path(singlehost.GatewayKey)}, "the key is sluice's, as it takes one")
 	assert.Equal(t, "# Written by mvmctl setup single-host (ADR 0089), which replaces this file each time it runs.\n"+
-		"MVM_EGRESS_ARGS=--keys=/etc/mvmd/egress-keys\n", h.read(singlehost.EgressEnv))
+		"SLUICE_ARGS=--keys=/etc/mvmd/egress-keys\n", h.read(singlehost.EgressEnv))
 
 	pub, err := sealed.ParsePublicKey([]byte(h.read(out.Caller.GatewayKey)))
 	require.NoError(t, err, "the caller's file is the public half, PEM as openssl pkey -pubout writes it")
@@ -68,7 +68,7 @@ func TestSetup_KeepsAGatewayKeyThatIsThere(t *testing.T) {
 	assert.Equal(t, kept, h.read(singlehost.GatewayKey), "the key is kept")
 	info, err := os.Stat(h.path(singlehost.GatewayKey))
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "and given the mode mvm-egress takes a key file with")
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "and given the mode sluice takes a key file with")
 	pub, err := sealed.ParsePublicKey([]byte(h.read(out.Caller.GatewayKey)))
 	require.NoError(t, err)
 	assert.Equal(t, key.PublicKey().Bytes(), pub, "the caller is given the kept key's public half")

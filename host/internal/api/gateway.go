@@ -15,9 +15,9 @@ import (
 
 	hostegress "github.com/garamsh/mvmd/host/internal/egress"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/wire"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // The guest paths of the gateway's CA (naru ADR 0081 item 13): the CA alone, and the bundle of the CA

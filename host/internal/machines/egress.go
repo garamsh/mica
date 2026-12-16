@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/machineapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // Egress is hostd's egress component, which gives the host's egress gateway its table (ADR 0081

@@ -2,9 +2,7 @@ go 1.26.0
 
 use (
 	./daemon
-	./egress
 	./host
-	./lib/egressapi
 	./lib/hostapi
 	./lib/machineapi
 	./lib/orchapi

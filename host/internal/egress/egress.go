@@ -1,4 +1,4 @@
-// Package egress is mvm-hostd's side of the host's egress gateway, mvm-egress (naru ADR 0081,
+// Package egress is mvm-hostd's side of the host's egress gateway, sluice (naru ADR 0081, ADR 0151,
 // docs/architecture/naru/egress.md): it keeps the workspace of each Machine of the host and the
 // secrets the host's callers give it, sets the gateway's whole table on each change and again after
 // the gateway restarts, reads a workspace's CA and reports the gateway's health.
@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/garamsh/mvmd/lib/atomicfile"
-	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // callTimeout bounds one call of the control API.

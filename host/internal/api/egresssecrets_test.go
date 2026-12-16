@@ -10,10 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/hostapi/hostapitest"
 	"github.com/garamsh/mvmd/lib/wire"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // clientSecretValue is the OAuth client's sealed secret of the tests' oauthRefresh secret, held as

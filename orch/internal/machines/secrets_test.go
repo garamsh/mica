@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
-	"github.com/garamsh/mvmd/lib/sealed"
 	"github.com/garamsh/mvmd/orch/internal/machines"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // testKey is the gateway key the tests' secrets are sealed to, testKeyID its ID, and rotated a

@@ -148,6 +148,16 @@ func TestRuleset_NoMachineReachesAMailPort(t *testing.T) {
 	}
 }
 
+func TestRuleset_HoldsTheGatewayUserTheHostGaveToNoMailPort(t *testing.T) {
+	c := machinesWithLimits()
+	c.GatewayUID = 991
+	tb := parseTable(t, network.Ruleset(c))
+	assert.Equal(t, verdict{false, "the gateway to a mail port"}, tb.judge("output", packet{src: "192.168.0.5", dst: "1.1.1.1", dport: 25, skuid: "991"}),
+		"the ID the host gave the gateway's user is the one held, whatever it is (ADR 0151)")
+	assert.Equal(t, verdict{true, "policy accept"}, tb.judge("output", packet{src: "192.168.0.5", dst: "1.1.1.1", dport: 25, skuid: "6004"}),
+		"control: another ID, the one mvm-egress had, is not")
+}
+
 func TestRuleset_AHostWithNoGatewayHasNoOutputChain(t *testing.T) {
 	c := machinesWithLimits()
 	c.Gateway = netip.Addr{}

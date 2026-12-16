@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/machineapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // heldRecords is hostd's egress component as takeRecords sees it: the records the gateway made, of

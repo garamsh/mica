@@ -20,7 +20,7 @@ import (
 
 	"github.com/garamsh/mvmd/host/internal/egress"
 	"github.com/garamsh/mvmd/host/internal/egress/egresstest"
-	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // marker is a secret's sealed value, which neither the state file nor the log may hold (naru ADR

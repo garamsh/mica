@@ -719,7 +719,7 @@ func selfSigned(t *testing.T, name string) (cert, key string) {
 }
 
 // enroll configures host i as an operator does with the install guide and starts mvmd and mvm-hostd,
-// which starts the egress gateway it wants, mvm-egress.service, and enrolls with the enrollment key.
+// which starts the egress gateway it wants, sluice.service, and enrolls with the enrollment key.
 // It returns the pairing code hostd's journal shows. A member of a cluster serves the pair its own
 // signer issued and takes the flags mvmctl gen cluster-host renders.
 func (f *fleet) enroll(i int, key string) string {
@@ -739,7 +739,7 @@ func (f *fleet) enroll(i int, key string) string {
 	}
 	f.put(i, "/etc/systemd/system/naru-registry.service", 0o644, "root", registryUnit)
 	f.sh(i, "systemctl daemon-reload && systemctl enable --now naru-registry.service mvmd.service mvm-hostd.service")
-	require.Equal(f.t, "active", strings.TrimSpace(f.sh(i, "systemctl is-active mvm-egress.service")), "mvm-egress on %s", hostName(i))
+	require.Equal(f.t, "active", strings.TrimSpace(f.sh(i, "systemctl is-active sluice.service")), "sluice on %s", hostName(i))
 	if f.runsProxy(i) {
 		f.startProxy(i)
 	}
