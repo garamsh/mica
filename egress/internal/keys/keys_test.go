@@ -131,3 +131,38 @@ func TestLoad_RefusesAKeyFileAnotherUserOwns(t *testing.T) {
 	assert.Contains(t, errs[0].Error(), "not owned by the gateway's user")
 	assert.False(t, errors.Is(errs[0], os.ErrNotExist))
 }
+
+func TestCreate_MakesAKeyLoadTakesOnlyWhenTheDirectoryHoldsNone(t *testing.T) {
+	dir := t.TempDir()
+	made, err := keys.Create(dir)
+	require.NoError(t, err)
+	require.NotEmpty(t, made)
+	path := filepath.Join(dir, keys.CreatedKey)
+	fi, err := os.Lstat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	held, refused := keys.Load(dir)
+	assert.Empty(t, refused)
+	assert.Equal(t, []string{made}, keys.IDs(held), "the key made is the one Load takes, by its ID")
+
+	again, err := keys.Create(dir)
+	require.NoError(t, err)
+	assert.Empty(t, again, "a directory that holds a key gets none made")
+	held, _ = keys.Load(dir)
+	assert.Equal(t, []string{made}, keys.IDs(held), "and keeps the one it has")
+}
+
+func TestCreate_KeepsAFileItCannotTakeAndMakesNothingOverIt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, keys.CreatedKey)
+	_, b := newKey(t)
+	write(t, path, b, 0o644) // Load refuses a key another user may read
+	_, err := keys.Create(dir)
+	require.Error(t, err)
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, b, got, "the file is kept as it was")
+
+	_, err = keys.Create("")
+	assert.Error(t, err, "no directory, no key")
+}

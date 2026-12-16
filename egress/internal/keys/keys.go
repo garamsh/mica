@@ -4,15 +4,20 @@ package keys
 
 import (
 	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/garamsh/mvmd/lib/atomicfile"
 	"github.com/garamsh/mvmd/lib/sealed"
 )
 
@@ -84,6 +89,45 @@ func load(path string) (*ecdh.PrivateKey, error) {
 		return nil, fmt.Errorf("is above %d bytes", maxFile)
 	}
 	return sealed.ParsePrivateKey(b)
+}
+
+// CreatedKey is the name of the key file Create makes.
+const CreatedKey = "gateway.pem"
+
+// Create makes an X25519 private key in dir, as the file CreatedKey in PKCS#8 PEM, mode 0600, the
+// form Load takes and mvmctl's setup single-host writes, when Load finds no key in dir, so that a
+// gateway run on its own on a PC has a key to seal secrets to (ADR 0124 item 6). It returns the ID
+// of the key it made, or "" when dir holds a key already. It makes no directory, since dir is its
+// caller's, mode 0700, and refuses to replace a file at CreatedKey that Load refused.
+func Create(dir string) (string, error) {
+	if dir == "" {
+		return "", errors.New("no key directory to make a key in")
+	}
+	if held, _ := Load(dir); len(held) > 0 {
+		return "", nil
+	}
+	path := filepath.Join(dir, CreatedKey)
+	switch _, err := os.Lstat(path); {
+	case err == nil:
+		return "", fmt.Errorf("the key file %s exists and is not a key the gateway takes, so no key is made over it", path)
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", err
+	}
+	k, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		return "", err
+	}
+	defer clear(der)
+	b := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	defer clear(b)
+	if err := atomicfile.Write(path, b, 0o600); err != nil {
+		return "", err
+	}
+	return sealed.KeyID(k.PublicKey().Bytes()), nil
 }
 
 // IDs returns the IDs of keys, sorted.

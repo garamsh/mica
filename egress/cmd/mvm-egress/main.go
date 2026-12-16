@@ -1,6 +1,7 @@
 // Command mvm-egress is the egress gateway: it carries the CONNECT tunnels of the workspaces
-// mvm-hostd gives it, by their source addresses, to the destination hosts each may reach, and
-// serves its control API on a unix socket (docs/architecture/naru/egress.md).
+// mvm-hostd gives it, by their source addresses, or a PC's desktop bots, by their own unix sockets,
+// to the destination hosts each may reach, and serves its control API on a unix socket
+// (docs/architecture/naru/egress.md).
 package main
 
 import (
@@ -8,6 +9,7 @@ import (
 	"crypto/ecdh"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -32,11 +34,21 @@ func run() error {
 	control := flag.String("control", wire.EgressControlSocket, "the unix socket the control API is served on")
 	state := flag.String("state", gateway.DefaultStateDir, "the directory, mode 0700, that keeps each workspace's CA")
 	keyDir := flag.String("keys", gateway.DefaultKeyDir, "the directory of the private keys secrets are sealed to, one PKCS#8 PEM file each, mode 0600")
+	createKey := flag.Bool("create-key", false, "make an X25519 key in the --keys directory, PKCS#8 PEM, mode 0600, when it holds none, as a gateway run on its own on a PC needs")
 	flag.Parse()
 	log := slog.Default()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if *createKey {
+		id, err := keys.Create(*keyDir)
+		if err != nil {
+			return fmt.Errorf("make a key: %w", err)
+		}
+		if id != "" {
+			log.Info("made a key", "dir", *keyDir, "id", id)
+		}
+	}
 	l, err := gateway.ListenUnix(*control)
 	if err != nil {
 		return err

@@ -288,7 +288,9 @@ test-e2e: guest-initrd converter-initrd
 # go.work's help fails here. Its output goes to /dev/null: a module of one main package would
 # otherwise leave the binary in its folder. naru-init (both), mvm-signer and mvm-orchd are static: each is
 # carried by an initramfs with no libc. mvmctl is static too: an operator runs it on any Linux amd64
-# host.
+# host. mvm-egress also runs on its own on macOS (ADR 0124 item 4), so it is built for darwin/arm64
+# and darwin/amd64 without cgo, and its module is vetted once with GOOS=darwin, where the files that
+# build on Linux alone are left out.
 build: rebuild-erofs-utils
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/host/naru-init ./host/cmd/naru-init
@@ -299,6 +301,11 @@ build: rebuild-erofs-utils
 	@for b in host/naru-init node/naru-init host/mvm-signer orch/mvm-orchd mvmctl; do \
 	  echo "build: $(BIN)/$$b: $$(file -b $(BIN)/$$b | cut -d, -f1-4)"; \
 	done
+	@set -e; for arch in arm64 amd64; do \
+	  (cd egress && CGO_ENABLED=0 GOOS=darwin GOARCH=$$arch go build -trimpath -o /dev/null ./cmd/mvm-egress); \
+	  echo "build: mvm-egress builds for darwin/$$arch"; \
+	done
+	cd egress && GOOS=darwin go vet ./...
 	$(call each_rust, $(count_members); $(CARGO) build --workspace --locked; \
 	  for pair in $(RUST_BINARIES); do \
 	    if [ "$${pair%%:*}" = "$$ws" ]; then \
