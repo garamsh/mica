@@ -48,7 +48,10 @@ var llmHeaders = []string{"X-Api-Key", "Authorization"}
 func (g *Gateway) serveLLM(w http.ResponseWriter, r *http.Request) {
 	now := g.conf.Now()
 	rec := llmRecord{record: record{method: r.Method, port: llmPort}}
-	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+	tag, onSocket := socketOfRequest(r)
+	if onSocket {
+		rec.socket, rec.port = tag.path, 0
+	} else if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
 		rec.source = ap.Addr().Unmap()
 	}
 	st := g.state.Load()
@@ -56,9 +59,13 @@ func (g *Gateway) serveLLM(w http.ResponseWriter, r *http.Request) {
 		g.refuseLLM(w, rec, refusal{http.StatusServiceUnavailable, "the gateway holds no table"})
 		return
 	}
-	ws, ok := st.Lookup(rec.source)
+	var at *socketTag
+	if onSocket {
+		at = &tag
+	}
+	ws, reason, ok := st.workspaceOf(rec.source, at)
 	if !ok {
-		g.refuseLLM(w, rec, refusal{http.StatusForbidden, "the source address is no workspace's"})
+		g.refuseLLM(w, rec, refusal{http.StatusForbidden, reason})
 		return
 	}
 	rec.workspace = ws.ID

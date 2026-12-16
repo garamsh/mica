@@ -1,5 +1,6 @@
 // Package gateway is the egress gateway: an HTTP forward proxy that knows a workspace by the
-// source address of its connection, carries a CONNECT tunnel only to a destination host the
+// source address of its connection, or by the workspace's own unix socket it came in on (ADR 0124
+// item 5), carries a CONNECT tunnel only to a destination host the
 // workspace may reach and only to an address it checked, and records each tunnel and refusal
 // (ADR 0081 items 3, 4, 8, 9 and 14; ADR 0083 items 1 and 2).
 package gateway
@@ -16,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -56,6 +58,10 @@ type Config struct {
 	// UsageTick is when the gateway logs the LLM usage of each minute that ended: every minute
 	// when nil.
 	UsageTick <-chan time.Time
+	// ListenSocket opens a workspace's socket, the proxy's or the LLM listener's: ListenUnix.
+	ListenSocket func(path string) (net.Listener, error)
+	// ControlSocket is the path of the control API's socket, which no workspace's socket may be.
+	ControlSocket string
 }
 
 // DefaultStateDir is the gateway's state directory, which systemd makes for mvm-egress.service,
@@ -88,9 +94,17 @@ type Gateway struct {
 	// records are what the host reads: counts of use, seals that did not open, LLM counts.
 	records *records
 
-	mu          sync.Mutex // held while a table is set; guards listener and llmListener
+	mu          sync.Mutex // held while a table is set; guards listener, llmListener and sockets
 	listener    net.Listener
 	llmListener net.Listener
+	// sockets are the listeners of the workspaces' sockets, by path.
+	sockets map[string]openSocket
+}
+
+// openSocket is the listener of a workspace's socket and the tag it was opened with.
+type openSocket struct {
+	tag socketTag
+	l   net.Listener
 }
 
 // state is a table that checked and the CA of each of its workspaces that has one.
@@ -126,8 +140,11 @@ func New(conf Config) *Gateway {
 	if conf.Now == nil {
 		conf.Now = time.Now
 	}
+	if conf.ListenSocket == nil {
+		conf.ListenSocket = ListenUnix
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &Gateway{conf: conf, ctx: ctx, cancel: cancel, meter: newMeter(), records: newRecords()}
+	g := &Gateway{conf: conf, ctx: ctx, cancel: cancel, meter: newMeter(), records: newRecords(), sockets: map[string]openSocket{}}
 	// An answer that redirects is the provider's answer, not a place to send a key or a token to.
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	transport := func() *http.Transport {
@@ -142,7 +159,7 @@ func New(conf Config) *Gateway {
 	llmTransport.ResponseHeaderTimeout = 5 * time.Minute
 	g.llmClient = &http.Client{CheckRedirect: noRedirect, Transport: llmTransport}
 	g.llm = &http.Server{Handler: http.HandlerFunc(g.serveLLM), ReadHeaderTimeout: requestTimeout,
-		BaseContext: func(net.Listener) context.Context { return ctx }}
+		BaseContext: func(net.Listener) context.Context { return ctx }, ConnContext: socketContext}
 	tick := conf.UsageTick
 	if tick == nil {
 		t := time.NewTicker(time.Minute)
@@ -174,10 +191,18 @@ func (g *Gateway) dialChecked(_ context.Context, _, addr string) (net.Conn, erro
 }
 
 // SetTable replaces the gateway's whole table. A table that does not check is refused with
-// ErrInvalid, and one whose listen address cannot be opened, or whose CAs cannot be read or made,
-// with that error; either way the gateway keeps the table and the listener it had. A table with a
-// new listen address opens the new listener before it closes the old one. A tunnel already carried
-// goes on under the table it was checked against.
+// ErrInvalid, and one whose listen address or sockets cannot be opened, or whose CAs cannot be read
+// or made, with that error; either way the gateway keeps the table and the listeners it had. A
+// table with a new listen address opens the new listener before it closes the old one, and one
+// with no listen address closes it. A tunnel already carried goes on under the table it was
+// checked against.
+//
+// Each workspace known by its sockets has its two sockets opened, mode 0600 (ADR 0124 item 5): a
+// table opens the sockets it adds before it is taken, keeps open the ones the table before held
+// for the same workspace, and closes the ones it drops once it is taken. A socket the table before
+// gave to another workspace, or to the same workspace's other listener, is refused with
+// ErrInvalid, so that a connection already accepted on it never becomes another's; so is a socket
+// at the control API's path.
 //
 // A workspace keeps the CA it has for as long as tables hold it, and a table that no longer holds
 // it removes its CA. A workspace that has none gets one when a table first gives it a destination
@@ -223,35 +248,56 @@ func (g *Gateway) SetTable(t egressapi.Table) error {
 	} else {
 		had = old.authorities
 	}
+	want, err := g.wantSockets(rules)
+	if err != nil {
+		return err
+	}
 	authorities, err := g.authorities(rules, had)
 	if err != nil {
 		return err
 	}
-	if old == nil || old.Listen() != rules.Listen() {
-		l, err := g.conf.Listen(rules.Listen())
-		if err != nil {
-			return fmt.Errorf("listen at %v: %w", rules.Listen(), err)
+	opened, err := g.openSockets(want)
+	if err != nil {
+		return err
+	}
+	var oldListen netip.Addr
+	if old != nil {
+		oldListen = old.Listen()
+	}
+	moved := rules.Listen() != oldListen
+	var l, ll net.Listener
+	if moved && rules.Listen().IsValid() {
+		if l, ll, err = g.listenTCP(rules.Listen()); err != nil {
+			closeSockets(opened)
+			return err
 		}
-		ll, err := g.conf.ListenLLM(rules.Listen())
-		if err != nil {
-			_ = l.Close()
-			return fmt.Errorf("listen for the LLM listener at %v: %w", rules.Listen(), err)
+	}
+	g.state.Store(&state{Rules: rules, authorities: authorities})
+	for path, s := range g.sockets {
+		if _, kept := want[path]; !kept {
+			_ = s.l.Close()
+			delete(g.sockets, path)
 		}
+	}
+	for path, s := range opened {
+		g.sockets[path] = s
+		if s.tag.llm {
+			g.serveLLMListener(s.l, path)
+		} else {
+			g.conns.Go(func() { g.accept(s.l, &s.tag) })
+		}
+	}
+	if moved {
 		if g.listener != nil {
 			_ = g.listener.Close()
 			_ = g.llmListener.Close()
 		}
 		g.listener, g.llmListener = l, ll
-		g.conns.Go(func() { g.accept(l) })
-		g.conns.Go(func() {
-			// A listener closed by a move or by Close ends Serve; anything else leaves the LLM
-			// listener closed, so it is logged.
-			if err := g.llm.Serve(ll); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
-				g.conf.Log.Error("egress llm listener stopped", "listen", ll.Addr().String(), "err", err)
-			}
-		})
+		if l != nil {
+			g.conns.Go(func() { g.accept(l, nil) })
+			g.serveLLMListener(ll, ll.Addr().String())
+		}
 	}
-	g.state.Store(&state{Rules: rules, authorities: authorities})
 	g.records.seals(g.conf.Now(), lacking)
 	g.tokens.Forget(func(ref egressapi.SecretRef) bool {
 		for a := range rules.All() {
@@ -273,6 +319,82 @@ func (g *Gateway) SetTable(t egressapi.Table) error {
 		}
 	}
 	return nil
+}
+
+// listenTCP opens the proxy's and the LLM listener's TCP listeners at addr, or neither.
+func (g *Gateway) listenTCP(addr netip.Addr) (net.Listener, net.Listener, error) {
+	l, err := g.conf.Listen(addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen at %v: %w", addr, err)
+	}
+	ll, err := g.conf.ListenLLM(addr)
+	if err != nil {
+		_ = l.Close()
+		return nil, nil, fmt.Errorf("listen for the LLM listener at %v: %w", addr, err)
+	}
+	return l, ll, nil
+}
+
+// serveLLMListener serves the LLM listener on l, which is at where, until l is closed.
+func (g *Gateway) serveLLMListener(l net.Listener, where string) {
+	g.conns.Go(func() {
+		// A listener closed by a move, by a table that drops it or by Close ends Serve; anything
+		// else leaves the LLM listener closed, so it is logged.
+		if err := g.llm.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+			g.conf.Log.Error("egress llm listener stopped", "listen", where, "err", err)
+		}
+	})
+}
+
+// wantSockets returns the tag of each socket of rules's workspaces, by path, or refuses with
+// ErrInvalid a socket at the control API's path or one the gateway holds open with another tag.
+// It is called with g.mu held.
+func (g *Gateway) wantSockets(rules egressapi.Rules) (map[string]socketTag, error) {
+	want := map[string]socketTag{}
+	for a := range rules.All() {
+		if a.Socket == "" {
+			continue
+		}
+		for _, t := range []socketTag{socketOf(a, false), socketOf(a, true)} {
+			if g.conf.ControlSocket != "" && t.path == filepath.Clean(g.conf.ControlSocket) {
+				return nil, fmt.Errorf("%w: workspace %s: the socket %s is the control API's", ErrInvalid, a.ID, t.path)
+			}
+			if s, ok := g.sockets[t.path]; ok && s.tag != t {
+				return nil, fmt.Errorf("%w: workspace %s: the socket %s is workspace %s's in the table before, and a connection on it may still be open",
+					ErrInvalid, a.ID, t.path, s.tag.workspace)
+			}
+			want[t.path] = t
+		}
+	}
+	return want, nil
+}
+
+// openSockets opens each socket of want the gateway does not hold open, or none: on a failure it
+// closes those it opened. It is called with g.mu held.
+func (g *Gateway) openSockets(want map[string]socketTag) (map[string]openSocket, error) {
+	opened := map[string]openSocket{}
+	for path, t := range want {
+		if _, ok := g.sockets[path]; ok {
+			continue
+		}
+		l, err := g.conf.ListenSocket(path)
+		if err != nil {
+			closeSockets(opened)
+			return nil, fmt.Errorf("listen on the socket %s of workspace %s: %w", path, t.workspace, err)
+		}
+		if t.llm {
+			l = socketListener{Listener: l, tag: t}
+		}
+		opened[path] = openSocket{tag: t, l: l}
+	}
+	return opened, nil
+}
+
+// closeSockets closes each listener of s, which removes its socket.
+func closeSockets(s map[string]openSocket) {
+	for _, o := range s {
+		_ = o.l.Close()
+	}
 }
 
 // keys returns the private keys Config.Keys reads, logging each file it refused.
@@ -375,19 +497,33 @@ func (g *Gateway) Health() egressapi.Health {
 		return egressapi.Health{}
 	}
 	h := egressapi.Health{Table: true, Workspaces: r.Workspaces()}
+	if g.listener == nil {
+		return h
+	}
 	if ap, err := netip.ParseAddrPort(g.listener.Addr().String()); err == nil {
 		h.Listen = ap
 	}
 	return h
 }
 
-// Close stops listening, ends every connection the gateway holds and waits for them.
+// Close stops listening, removes the workspaces' sockets, ends every connection the gateway holds
+// and waits for them.
 func (g *Gateway) Close() error {
 	g.mu.Lock()
 	g.cancel()
+	// Closing the LLM server closes the LLM listeners it serves, the sockets' among them.
 	err := g.llm.Close()
 	if g.listener != nil {
 		err = errors.Join(err, g.listener.Close())
+	}
+	for path, s := range g.sockets {
+		if s.tag.llm {
+			// Serve may not have taken it yet, so the LLM server may not have closed it.
+			_ = s.l.Close()
+		} else {
+			err = errors.Join(err, s.l.Close())
+		}
+		delete(g.sockets, path)
 	}
 	g.mu.Unlock()
 	g.conns.Wait()
@@ -397,8 +533,9 @@ func (g *Gateway) Close() error {
 // acceptRetry is how long the gateway waits after an accept that failed before it accepts again.
 const acceptRetry = 100 * time.Millisecond
 
-// accept serves each connection l accepts until l is closed.
-func (g *Gateway) accept(l net.Listener) {
+// accept serves each connection l accepts until l is closed: l is the socket tag names, or the TCP
+// listener when tag is nil.
+func (g *Gateway) accept(l net.Listener, tag *socketTag) {
 	for {
 		c, err := l.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -410,6 +547,6 @@ func (g *Gateway) accept(l net.Listener) {
 			time.Sleep(acceptRetry)
 			continue
 		}
-		g.conns.Go(func() { g.serve(c) })
+		g.conns.Go(func() { g.serve(c, tag) })
 	}
 }
