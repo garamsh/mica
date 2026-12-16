@@ -15,7 +15,7 @@ service GuestService {
   // agent sets the wall clock to host_unix_nanos when that is positive, and
   // leaves it as the kernel set it when it is 0. The call returns once the
   // entrypoint runs, or fails naming the boot step that failed; every other
-  // call except Terminate, Health, Info, FindDisk, ReleaseDisk, GrowDisk and
+  // call except Terminate, Health, Hello, FindDisk, ReleaseDisk, GrowDisk and
   // OnlineVcpus is refused until it has succeeded. A repeat with the same
   // description succeeds and changes nothing, whatever time it carries, and
   // does not set the clock again; a repeat after a failure fails the same
@@ -46,6 +46,12 @@ service GuestService {
   // optionally close it. A repeat of a write is safe: the bytes before the
   // offset the agent has taken are skipped.
   rpc WriteExecInput(WriteExecInputRequest) returns (WriteExecInputResponse);
+  // Set the window size of the terminal of a running command that was started
+  // with ExecRequest.terminal. The kernel sends the terminal's foreground
+  // process group SIGWINCH. A repeat sets the same size again. An exec the
+  // agent does not hold is NOT_FOUND; one started without a terminal, or one
+  // that has ended, is FAILED_PRECONDITION. Feature "terminal/v1".
+  rpc ResizeTerminal(ResizeTerminalRequest) returns (ResizeTerminalResponse);
 
   // Follow the results of the probes RunConfig.probes describes. On open the
   // stream sends the current result of every probe, one message each in the
@@ -133,8 +139,13 @@ service GuestService {
 
   // Whether the agent serves.
   rpc Health(HealthRequest) returns (HealthResponse);
-  // The agent version and the contract versions it serves.
-  rpc Info(InfoRequest) returns (InfoResponse);
+  // Negotiate with the client: the agent's version, the contract versions it
+  // serves, and the features both the agent and the client serve. A client
+  // calls it before it relies on a feature, on the connection it uses, and
+  // uses only the features the answer lists, so a node and a guest of
+  // different releases use what they have in common. It is served before
+  // Boot has succeeded, changes nothing, and a repeat answers the same.
+  rpc Hello(HelloRequest) returns (HelloResponse);
 }
 
 message BootRequest {
@@ -419,6 +430,21 @@ message ExecRequest {
   // When non-zero, the agent ends the command with SIGKILL this many seconds
   // after it started, whether or not a client is reading. Zero sets no limit.
   uint32 timeout_seconds = 7;
+  // Run the command on a new pseudo-terminal of this window size, in place of
+  // pipes: the terminal is its standard input, output and error and its
+  // controlling terminal, in a session of its own, owned by the command's
+  // user. Its output is read as OUTPUT_STREAM_STDOUT alone, and its input is
+  // written with WriteExecInput, whatever stdin says. Closing that input stops
+  // the writes and leaves the terminal open; a client that wants the command
+  // to read end of file writes the terminal's end-of-file character. The agent
+  // sets no TERM: the client gives one in env. Feature "terminal/v1".
+  TerminalSize terminal = 8;
+}
+
+// The window size of a terminal, in character cells. Each is 1 to 65535.
+message TerminalSize {
+  uint32 rows = 1;
+  uint32 columns = 2;
 }
 
 message ExecResponse {
@@ -489,6 +515,13 @@ message WriteExecInputResponse {
   // The input is closed.
   bool closed = 2;
 }
+
+message ResizeTerminalRequest {
+  string exec_id = 1;
+  TerminalSize size = 2;
+}
+
+message ResizeTerminalResponse {}
 
 message ReadFileRequest {
   // An absolute path.
@@ -650,13 +683,24 @@ message HealthRequest {}
 
 message HealthResponse {}
 
-message InfoRequest {}
+message HelloRequest {
+  // The client's version. The agent acts on the features alone.
+  string client_version = 1;
+  // The features the client serves, by name.
+  repeated string features = 2;
+}
 
-message InfoResponse {
+message HelloResponse {
   // The agent's version.
   string agent_version = 1;
   // The contract versions the agent serves, for example "v1alpha1".
   repeated string api_versions = 2;
+  // The features both serve: those of the agent that the request lists, in
+  // the agent's order. A feature is a name and a major version, such as
+  // "terminal/v1"; a change a client could not detect otherwise, a call or a
+  // field an older agent would ignore, is announced as one. The features of
+  // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal.
+  repeated string features = 3;
 }
 
 // Status details. An error a client must act on carries one of these messages

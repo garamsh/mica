@@ -21,9 +21,11 @@ use tokio::sync::watch;
 use crate::boot::ENTRYPOINT;
 use crate::error::Error;
 use crate::reap::zombie_children;
+use crate::terminal::{self, Terminal};
 use crate::user::{Identity, UserSpec, Users};
 use crate::v1alpha1::{
-    ExecRecord, ExecRequest, ExecStatus, OutputChunk, OutputStream, WriteExecInputResponse,
+    ExecRecord, ExecRequest, ExecStatus, OutputChunk, OutputStream, TerminalSize,
+    WriteExecInputResponse,
 };
 
 /// How long the output pipes may stay open after the command exited. A background process the
@@ -56,6 +58,9 @@ struct Exec {
     changed: watch::Sender<()>,
     /// The command's standard input, which writers take one at a time.
     input: tokio::sync::Mutex<Input>,
+    /// The pseudo-terminal of a command that runs on one, from its start until its record is
+    /// final, when the agent lets the terminal go.
+    terminal: Mutex<Option<Arc<Terminal>>>,
 }
 
 /// The most commands that run at once, with an input or without. The Machine's entrypoint is not
@@ -65,12 +70,29 @@ pub(crate) const MAX_RUNNING: usize = 16;
 /// The standard input of a command started with one.
 #[derive(Default)]
 struct Input {
-    /// The pipe, until the input is closed; none for a command started without an input.
-    pipe: Option<ChildStdin>,
+    /// Where the input goes, until it is closed; none for a command started without an input.
+    pipe: Option<Writer>,
     /// Whether the command was started with an input at all.
     opened: bool,
     /// How many bytes of the input the pipe has taken.
     accepted: u64,
+}
+
+/// Where a command's input is written.
+enum Writer {
+    /// Its standard input, a pipe.
+    Pipe(ChildStdin),
+    /// Its pseudo-terminal, which its output is also read from.
+    Terminal(Arc<Terminal>),
+}
+
+impl Writer {
+    async fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Pipe(pipe) => pipe.write(data).await,
+            Self::Terminal(terminal) => terminal.write(data).await,
+        }
+    }
 }
 
 struct State {
@@ -171,6 +193,11 @@ impl Execs {
         let Some((program, args)) = request.argv.split_first() else {
             return Err(Error::Invalid("argv is empty".into()));
         };
+        let window = request
+            .terminal
+            .as_ref()
+            .map(terminal::window)
+            .transpose()?;
 
         // The table stays locked across the spawn, so two starts of one ID cannot both run.
         let mut table = lock(&self.table);
@@ -191,18 +218,41 @@ impl Execs {
         };
 
         let mut command = self.command(program, args, &request.env, &request.working_dir, identity);
-        command
-            .stdin(if request.stdin {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        match command.spawn() {
-            Ok(mut child) => {
-                let streams = (child.stdout.take(), child.stderr.take());
-                if let Some(pipe) = child.stdin.take() {
+        let opened = match &window {
+            Some(window) => Terminal::open(window, identity.map(|identity| identity.uid)).and_then(
+                |(terminal, secondary)| {
+                    terminal::attach(&mut command, &secondary)?;
+                    Ok(Some(Arc::new(terminal)))
+                },
+            ),
+            None => {
+                command
+                    .stdin(if request.stdin {
+                        Stdio::piped()
+                    } else {
+                        Stdio::null()
+                    })
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped());
+                Ok(None)
+            }
+        };
+        // The command holds the terminal's secondary side until it is dropped after the spawn, so
+        // the terminal's output ends when the command and what it started have closed it.
+        match opened.and_then(|terminal| Ok((command.spawn()?, terminal))) {
+            Ok((mut child, terminal)) => {
+                let streams = match &terminal {
+                    Some(terminal) => Streams::Terminal(terminal.clone()),
+                    None => Streams::Pipes(child.stdout.take(), child.stderr.take()),
+                };
+                let writer = match terminal {
+                    Some(terminal) => {
+                        *lock(&exec.terminal) = Some(terminal.clone());
+                        Some(Writer::Terminal(terminal))
+                    }
+                    None => child.stdin.take().map(Writer::Pipe),
+                };
+                if let Some(pipe) = writer {
                     // Nobody else holds the exec yet, so the lock is free; a writer that took it
                     // first would find no pipe and refuse as an exec with no input.
                     if let Ok(mut input) = exec.input.try_lock() {
@@ -327,6 +377,26 @@ impl Execs {
         })
     }
 
+    /// Set the window size of a running command's terminal.
+    pub(crate) fn resize(&self, exec_id: &str, size: &TerminalSize) -> Result<(), Error> {
+        let window = terminal::window(size)?;
+        let exec = self.find(exec_id)?;
+        if lock(&exec.state).pid.is_none() {
+            return Err(Error::PreconditionFailed(format!(
+                "exec {exec_id} is not running"
+            )));
+        }
+        let Some(terminal) = lock(&exec.terminal).clone() else {
+            return Err(Error::PreconditionFailed(format!(
+                "exec {exec_id} was started with no terminal"
+            )));
+        };
+        terminal.resize(&window).map_err(|source| Error::Io {
+            context: format!("resize the terminal of exec {exec_id}"),
+            source,
+        })
+    }
+
     /// Write to a running command's input at `offset` of the input as one sequence, and close it
     /// when `close` is set. The bytes before what the pipe has taken are skipped, so a repeat
     /// writes nothing twice. A command that does not read within [`INPUT_WAIT`] leaves the rest
@@ -448,6 +518,7 @@ impl Exec {
             }),
             changed: watch::Sender::new(()),
             input: tokio::sync::Mutex::default(),
+            terminal: Mutex::default(),
         }
     }
 
@@ -575,23 +646,37 @@ fn chunks_after(chunks: &VecDeque<OutputChunk>, after: u64) -> Vec<OutputChunk> 
         .collect()
 }
 
+/// Where a command's output is read from.
+enum Streams {
+    Pipes(
+        Option<tokio::process::ChildStdout>,
+        Option<tokio::process::ChildStderr>,
+    ),
+    /// The command's terminal, whose output is read as stdout.
+    Terminal(Arc<Terminal>),
+}
+
 /// Own the child until it ends: collect its output, then record how it ended.
 async fn supervise(
     exec: Arc<Exec>,
     retention: u64,
     timeout: Option<Duration>,
     mut child: tokio::process::Child,
-    (stdout, stderr): (
-        Option<tokio::process::ChildStdout>,
-        Option<tokio::process::ChildStderr>,
-    ),
+    streams: Streams,
 ) {
     let mut pumps = tokio::task::JoinSet::new();
-    if let Some(stdout) = stdout {
-        pumps.spawn(pump(exec.clone(), retention, OutputStream::Stdout, stdout));
-    }
-    if let Some(stderr) = stderr {
-        pumps.spawn(pump(exec.clone(), retention, OutputStream::Stderr, stderr));
+    match streams {
+        Streams::Pipes(stdout, stderr) => {
+            if let Some(stdout) = stdout {
+                pumps.spawn(pump(exec.clone(), retention, OutputStream::Stdout, stdout));
+            }
+            if let Some(stderr) = stderr {
+                pumps.spawn(pump(exec.clone(), retention, OutputStream::Stderr, stderr));
+            }
+        }
+        Streams::Terminal(terminal) => {
+            pumps.spawn(pump_terminal(exec.clone(), retention, terminal));
+        }
     }
     // The process ID is out of reach of a signal from here on, whatever the pipes still hold.
     let waited = match timeout {
@@ -620,6 +705,11 @@ async fn supervise(
         pumps.abort_all();
     }
     exec.finish();
+    // A terminal is closed once its command has ended, so the agent holds no descriptor for a
+    // record that is final; its input then answers as closed.
+    if lock(&exec.terminal).take().is_some() {
+        exec.input.lock().await.pipe = None;
+    }
 }
 
 async fn pump(
@@ -635,5 +725,16 @@ async fn pump(
             break;
         }
         exec.append(retention, stream, &buf[..n]);
+    }
+}
+
+async fn pump_terminal(exec: Arc<Exec>, retention: u64, terminal: Arc<Terminal>) {
+    let mut buf = vec![0; READ_SIZE];
+    // A read error ends the output like end of file; the command's own end is still recorded.
+    while let Ok(n) = terminal.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        exec.append(retention, OutputStream::Stdout, &buf[..n]);
     }
 }

@@ -22,18 +22,31 @@ use crate::v1alpha1::{
     BootFailed, BootRequest, BootResponse, BootState, BootStep as ProtoStep, CatchUpRequest,
     CatchUpResponse, DiskInUse, EntryKind, ExecOutputGone, ExecRequest, ExecResponse, FileEntry,
     FindDiskRequest, FindDiskResponse, GrowDiskRequest, GrowDiskResponse, HealthRequest,
-    HealthResponse, Ids, InfoRequest, InfoResponse, ListFilesRequest, ListFilesResponse, NotBooted,
-    OnlineVcpusRequest, OnlineVcpusResponse, PatchFileRequest, PatchFileResponse,
+    HealthResponse, HelloRequest, HelloResponse, Ids, ListFilesRequest, ListFilesResponse,
+    NotBooted, OnlineVcpusRequest, OnlineVcpusResponse, PatchFileRequest, PatchFileResponse,
     ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, ReadFileResponse,
-    ReleaseDiskRequest, ReleaseDiskResponse, SearchFilesRequest, SearchFilesResponse,
-    SignalRequest, SignalResponse, TerminateRequest, TerminateResponse, UpdateNetworkRequest,
-    UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse, WriteExecInputRequest,
-    WriteExecInputResponse, WriteFileRequest, WriteFileResponse, WrongFileKind,
-    read_exec_output_response, write_file_request,
+    ReleaseDiskRequest, ReleaseDiskResponse, ResizeTerminalRequest, ResizeTerminalResponse,
+    SearchFilesRequest, SearchFilesResponse, SignalRequest, SignalResponse, TerminateRequest,
+    TerminateResponse, UpdateNetworkRequest, UpdateNetworkResponse, WatchProbesRequest,
+    WatchProbesResponse, WriteExecInputRequest, WriteExecInputResponse, WriteFileRequest,
+    WriteFileResponse, WrongFileKind, read_exec_output_response, write_file_request,
 };
 
 /// The contract versions the agent serves.
 const API_VERSIONS: [&str; 1] = ["v1alpha1"];
+
+/// The features the agent serves, each a name and a major version, which `Hello` answers with
+/// those the client also serves.
+const FEATURES: [&str; 1] = ["terminal/v1"];
+
+/// The features of `FEATURES` that the client lists, in the agent's order.
+fn common_features(client: &[String]) -> Vec<String> {
+    FEATURES
+        .iter()
+        .filter(|feature| client.iter().any(|named| named == *feature))
+        .map(|feature| (*feature).to_owned())
+        .collect()
+}
 
 /// Messages buffered between a producing task and its stream.
 const STREAM_DEPTH: usize = 16;
@@ -334,6 +347,19 @@ impl GuestService for Guest {
 
     type WatchProbesStream = ReceiverStream<Result<WatchProbesResponse, Status>>;
 
+    async fn resize_terminal(
+        &self,
+        request: Request<ResizeTerminalRequest>,
+    ) -> Result<Response<ResizeTerminalResponse>, Status> {
+        self.boot.ready()?;
+        let request = request.into_inner();
+        let size = request
+            .size
+            .ok_or_else(|| Error::Invalid("size is missing".into()))?;
+        self.execs.resize(&request.exec_id, &size)?;
+        Ok(Response::new(ResizeTerminalResponse {}))
+    }
+
     async fn watch_probes(
         &self,
         _request: Request<WatchProbesRequest>,
@@ -573,10 +599,14 @@ impl GuestService for Guest {
         Ok(Response::new(HealthResponse {}))
     }
 
-    async fn info(&self, _request: Request<InfoRequest>) -> Result<Response<InfoResponse>, Status> {
-        Ok(Response::new(InfoResponse {
+    async fn hello(
+        &self,
+        request: Request<HelloRequest>,
+    ) -> Result<Response<HelloResponse>, Status> {
+        Ok(Response::new(HelloResponse {
             agent_version: env!("CARGO_PKG_VERSION").to_owned(),
             api_versions: API_VERSIONS.map(str::to_owned).to_vec(),
+            features: common_features(&request.into_inner().features),
         }))
     }
 }

@@ -19,7 +19,7 @@ use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
     BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest, DiskInUse,
     ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest, GrowDiskRequest,
-    HealthRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
+    HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
     NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest,
     ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig, SearchFilesRequest,
     SignalRequest, TerminateRequest, UpdateNetworkRequest, WatchProbesRequest, WatchProbesResponse,
@@ -1306,10 +1306,11 @@ fn exec_request(id: &str, program: &str) -> ExecRequest {
 }
 
 #[tokio::test]
-async fn the_guest_is_served_only_once_it_has_booted_except_health_and_info() -> Result {
+async fn the_guest_is_served_only_once_it_has_booted_except_health_and_hello() -> Result {
     let mut agent = Agent::start().await?;
 
     agent.client.health(HealthRequest {}).await?;
+    agent.client.hello(HelloRequest::default()).await?;
     let refused = [
         agent
             .client
