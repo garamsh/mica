@@ -3135,8 +3135,12 @@ func (x *SnapshotMachineRequest) GetMachineId() string {
 }
 
 type SnapshotMachineResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SnapshotId    string                 `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	SnapshotId string                 `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	// The digest of the snapshot's OCI manifest, "sha256:" and 64 lower-case hex
+	// digits (ADR 0118 item 8): the snapshot's reference, which Restore and
+	// Delete snapshot take in place of snapshot_id. A repeat returns the same.
+	Digest        string `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3178,16 +3182,32 @@ func (x *SnapshotMachineResponse) GetSnapshotId() string {
 	return ""
 }
 
+func (x *SnapshotMachineResponse) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
+}
+
 type RestoreMachineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The new Machine's identifier, chosen by the client.
-	MachineId     string         `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	RequestId     string         `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	RequestId string `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// The snapshot, by its identifier, by its digest (snapshot_digest) or by
+	// both; at least one is set.
 	SnapshotId    string         `protobuf:"bytes,3,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
 	NetworkPolicy *NetworkPolicy `protobuf:"bytes,4,opt,name=network_policy,json=networkPolicy,proto3" json:"network_policy,omitempty"`
 	// Optional. The new Machine's routed prefixes, under the rules of
 	// CreateMachineRequest.routed_prefixes. A snapshot carries none.
 	RoutedPrefixes []string `protobuf:"bytes,5,rep,name=routed_prefixes,json=routedPrefixes,proto3" json:"routed_prefixes,omitempty"`
+	// The digest of the snapshot's manifest, as SnapshotMachineResponse.digest
+	// gives it. Alone, it names the snapshot whose manifest has it, and one no
+	// snapshot has is not found; with snapshot_id, a snapshot of another digest
+	// is a failed precondition. A digest of another form is rejected. It is
+	// resolved to the identifier when the call is made, so a repeat after the
+	// snapshot is deleted is answered by snapshot_id alone.
+	SnapshotDigest string `protobuf:"bytes,6,opt,name=snapshot_digest,json=snapshotDigest,proto3" json:"snapshot_digest,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -3255,6 +3275,13 @@ func (x *RestoreMachineRequest) GetRoutedPrefixes() []string {
 		return x.RoutedPrefixes
 	}
 	return nil
+}
+
+func (x *RestoreMachineRequest) GetSnapshotDigest() string {
+	if x != nil {
+		return x.SnapshotDigest
+	}
+	return ""
 }
 
 type RestoreMachineResponse struct {
@@ -8487,12 +8514,15 @@ type Snapshot struct {
 	// or one whose file was written since.
 	Disks []*SnapshotDisk `protobuf:"bytes,8,rep,name=disks,proto3" json:"disks,omitempty"`
 	// The disk space the node's files for the snapshot occupy: allocated blocks,
-	// not apparent size, summed over every file in its directory, the root disk
-	// copy included.
+	// not apparent size, summed over the blobs it holds, each once, and the files
+	// a restore unpacked from them. A blob two snapshots share is counted in
+	// each, so the sum over snapshots may exceed what the node holds.
 	SizeBytes uint64 `protobuf:"varint,10,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	// When the node stored the snapshot. Unset for a snapshot stored before the
 	// node recorded it.
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// The digest of the snapshot's OCI manifest, its reference.
+	Digest        string `protobuf:"bytes,12,opt,name=digest,proto3" json:"digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8602,6 +8632,13 @@ func (x *Snapshot) GetCreatedAt() *timestamppb.Timestamp {
 		return x.CreatedAt
 	}
 	return nil
+}
+
+func (x *Snapshot) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
 }
 
 type SnapshotDisk struct {
@@ -8756,10 +8793,17 @@ func (x *ListSnapshotsResponse) GetSnapshots() []*Snapshot {
 }
 
 type DeleteSnapshotRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SnapshotId    string                 `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The snapshot, by its identifier, by its digest or by both; at least one is
+	// set.
+	SnapshotId string `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	// The digest of the snapshot's manifest. Alone, a digest no snapshot has is
+	// an absent snapshot, whose delete succeeds; with snapshot_id, a snapshot of
+	// another digest is a failed precondition and is not deleted. A digest of
+	// another form is rejected.
+	SnapshotDigest string `protobuf:"bytes,2,opt,name=snapshot_digest,json=snapshotDigest,proto3" json:"snapshot_digest,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DeleteSnapshotRequest) Reset() {
@@ -8795,6 +8839,13 @@ func (*DeleteSnapshotRequest) Descriptor() ([]byte, []int) {
 func (x *DeleteSnapshotRequest) GetSnapshotId() string {
 	if x != nil {
 		return x.SnapshotId
+	}
+	return ""
+}
+
+func (x *DeleteSnapshotRequest) GetSnapshotDigest() string {
+	if x != nil {
+		return x.SnapshotDigest
 	}
 	return ""
 }
@@ -9291,10 +9342,11 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\x12\x1d\n" +
 	"\n" +
-	"machine_id\x18\x03 \x01(\tR\tmachineId\":\n" +
+	"machine_id\x18\x03 \x01(\tR\tmachineId\"R\n" +
 	"\x17SnapshotMachineResponse\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
-	"snapshotId\"\xec\x01\n" +
+	"snapshotId\x12\x16\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"\x95\x02\n" +
 	"\x15RestoreMachineRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x1d\n" +
@@ -9303,7 +9355,8 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\vsnapshot_id\x18\x03 \x01(\tR\n" +
 	"snapshotId\x12K\n" +
 	"\x0enetwork_policy\x18\x04 \x01(\v2$.mvmd.runtime.v1alpha2.NetworkPolicyR\rnetworkPolicy\x12'\n" +
-	"\x0frouted_prefixes\x18\x05 \x03(\tR\x0eroutedPrefixes\"R\n" +
+	"\x0frouted_prefixes\x18\x05 \x03(\tR\x0eroutedPrefixes\x12'\n" +
+	"\x0fsnapshot_digest\x18\x06 \x01(\tR\x0esnapshotDigest\"R\n" +
 	"\x16RestoreMachineResponse\x128\n" +
 	"\amachine\x18\x01 \x01(\v2\x1e.mvmd.runtime.v1alpha2.MachineR\amachine\"5\n" +
 	"\x14DeleteMachineRequest\x12\x1d\n" +
@@ -9642,7 +9695,7 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x06images\x18\x01 \x03(\v2\x1c.mvmd.runtime.v1alpha2.ImageR\x06images\",\n" +
 	"\x12RemoveImageRequest\x12\x16\n" +
 	"\x06digest\x18\x01 \x01(\tR\x06digest\"\x15\n" +
-	"\x13RemoveImageResponse\"\xaa\x03\n" +
+	"\x13RemoveImageResponse\"\xc2\x03\n" +
 	"\bSnapshot\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -9658,7 +9711,8 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"size_bytes\x18\n" +
 	" \x01(\x04R\tsizeBytes\x129\n" +
 	"\n" +
-	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\x82\x01\n" +
+	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x16\n" +
+	"\x06digest\x18\f \x01(\tR\x06digest\"\x82\x01\n" +
 	"\fSnapshotDisk\x12\x17\n" +
 	"\adisk_id\x18\x01 \x01(\tR\x06diskId\x12\x1b\n" +
 	"\tread_only\x18\x02 \x01(\bR\breadOnly\x12\x1d\n" +
@@ -9668,10 +9722,11 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"mount_path\x18\x04 \x01(\tR\tmountPath\"\x16\n" +
 	"\x14ListSnapshotsRequest\"V\n" +
 	"\x15ListSnapshotsResponse\x12=\n" +
-	"\tsnapshots\x18\x01 \x03(\v2\x1f.mvmd.runtime.v1alpha2.SnapshotR\tsnapshots\"8\n" +
+	"\tsnapshots\x18\x01 \x03(\v2\x1f.mvmd.runtime.v1alpha2.SnapshotR\tsnapshots\"a\n" +
 	"\x15DeleteSnapshotRequest\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
-	"snapshotId\"\x18\n" +
+	"snapshotId\x12'\n" +
+	"\x0fsnapshot_digest\x18\x02 \x01(\tR\x0esnapshotDigest\"\x18\n" +
 	"\x16DeleteSnapshotResponse\"\xe8\x01\n" +
 	"\x0eDeadlineStatus\x12:\n" +
 	"\x05phase\x18\x01 \x01(\x0e2$.mvmd.runtime.v1alpha2.DeadlinePhaseR\x05phase\x121\n" +

@@ -76,12 +76,12 @@ func TestStorage_ANodeWhoseStorageCannotBeOpenedDoesNotStart(t *testing.T) {
 	})
 }
 
-func TestStorage_ANodeWhoseRunDirectoriesAreOnAnotherFileSystemDoesNotStart(t *testing.T) {
+// A Put reads the Driver's state files and does not rename them (ADR 0150), so
+// the run directories may be on another file system than the snapshots.
+func TestStorage_ANodeWhoseRunDirectoriesAreOnAnotherFileSystemStarts(t *testing.T) {
 	nstest.Run(t, func(t *testing.T) {
 		cfg := firecrackerConfig(t)
 		require.NoError(t, os.MkdirAll(cfg.StateDir, 0o700))
-		// /dev/shm is a tmpfs, so a rename out of it into the state directory
-		// fails with EXDEV, as it does between any two file systems.
 		other, err := os.MkdirTemp("/dev/shm", "mvmd-runs-")
 		require.NoError(t, err, "this test needs a second file system, and /dev/shm is it")
 		t.Cleanup(func() { _ = os.RemoveAll(other) })
@@ -89,24 +89,8 @@ func TestStorage_ANodeWhoseRunDirectoriesAreOnAnotherFileSystemDoesNotStart(t *t
 		cfg.Supervision.Dir = other
 
 		_, err = app.New(cfg)
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "is not on the file system of the supervision directory")
-		assert.ErrorContains(t, err, other)
-		assert.ErrorContains(t, err, filepath.Join(cfg.StateDir, "snapshots", "staging"))
-		entries, err := os.ReadDir(other)
 		require.NoError(t, err)
-		assert.Empty(t, entries, "the probe leaves nothing in the run directories")
-
-		// The control: the same node with its run directories under the state
-		// directory starts, and the probe leaves nothing there either.
-		cfg.Supervision.Dir = filepath.Join(cfg.StateDir, "machines")
-		_, err = app.New(cfg)
-		require.NoError(t, err)
-		for _, dir := range []string{cfg.Supervision.Dir, filepath.Join(cfg.StateDir, "snapshots", "staging")} {
-			entries, err := os.ReadDir(dir)
-			require.NoError(t, err)
-			assert.Empty(t, entries, dir)
-		}
+		assert.FileExists(t, filepath.Join(cfg.StateDir, "snapshots", "oci-layout"), "the snapshots are an OCI Image Layout")
 	})
 }
 

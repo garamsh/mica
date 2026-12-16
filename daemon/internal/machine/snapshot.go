@@ -28,7 +28,7 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	// while the guest is still paused, and not if the call then fails.
 	defer s.snapLocks.Lock(snapshot, true)()
 
-	switch held, _, err := s.snapshots.Get(ctx, snapshot); {
+	switch held, err := s.snapshots.Record(ctx, snapshot); {
 	case err == nil:
 		if held.Request == request && held.Machine == id {
 			return nil
@@ -145,9 +145,17 @@ func (s *service) describeDisks(ctx context.Context, attached []DiskAttachment) 
 }
 
 func (s *service) RestoreSnapshot(ctx context.Context, id MachineID, request RequestID, snapshot SnapshotID, policy NetworkPolicy, routed ...netip.Prefix) error {
+	return s.RestoreSnapshotRef(ctx, id, request, SnapshotRef{ID: snapshot}, policy, routed...)
+}
+
+func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, policy NetworkPolicy, routed ...netip.Prefix) error {
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
+	snapshot, err := s.resolve(ctx, ref)
+	if err != nil {
+		return err
+	}
 	asked := Request{ID: request, Snapshot: snapshot, Spec: Spec{Policy: policy.clone(), RoutedPrefixes: cloneNonEmpty(routed)}}
 
 	if rec, ok := s.lookup(id); ok {
@@ -195,6 +203,8 @@ func (s *service) RestoreSnapshot(ctx context.Context, id MachineID, request Req
 		return fail(ErrNotFound, "snapshot %q is not held by the node", snapshot)
 	case err != nil:
 		return fail(ErrFailed, "look up snapshot %q: %v", snapshot, err)
+	case ref.Digest != "" && held.Digest != ref.Digest:
+		return fail(ErrPreconditionFailed, "snapshot %q is not of digest %s", snapshot, ref.Digest)
 	}
 	info := s.driver.Info()
 	if want := (SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel}); !held.Compat.compatible(want) {
@@ -439,9 +449,56 @@ func (s *service) ListSnapshots(ctx context.Context) ([]SnapshotInfo, error) {
 	return all, nil
 }
 
+// resolve returns the identifier a reference names: its own, or that of the
+// snapshot whose manifest has its digest. A digest no snapshot has is not
+// found. Whether an identifier and a digest given together agree is checked
+// where the snapshot is read, under its lock.
+func (s *service) resolve(ctx context.Context, ref SnapshotRef) (SnapshotID, error) {
+	if ref.Digest != "" {
+		if err := CheckSnapshotDigest(ref.Digest); err != nil {
+			return "", fail(ErrInvalid, "the snapshot digest: %v", err)
+		}
+	}
+	if ref.ID != "" || ref.Digest == "" {
+		return ref.ID, nil
+	}
+	id, err := s.snapshots.Resolve(ctx, ref.Digest)
+	switch {
+	case errors.Is(err, ErrSnapshotAbsent):
+		return "", fail(ErrNotFound, "no snapshot of digest %s is held by the node", ref.Digest)
+	case err != nil:
+		return "", fail(ErrFailed, "look up the snapshot of digest %s: %v", ref.Digest, err)
+	}
+	return id, nil
+}
+
+func (s *service) SnapshotDigest(ctx context.Context, snapshot SnapshotID) (string, error) {
+	held, err := s.snapshots.Record(ctx, snapshot)
+	switch {
+	case errors.Is(err, ErrSnapshotAbsent):
+		return "", fail(ErrNotFound, "snapshot %q is not held by the node", snapshot)
+	case err != nil:
+		return "", fail(ErrFailed, "look up snapshot %q: %v", snapshot, err)
+	}
+	return held.Digest, nil
+}
+
 func (s *service) DeleteSnapshot(ctx context.Context, snapshot SnapshotID) error {
-	if snapshot == "" {
+	return s.DeleteSnapshotRef(ctx, SnapshotRef{ID: snapshot})
+}
+
+func (s *service) DeleteSnapshotRef(ctx context.Context, ref SnapshotRef) error {
+	if ref.ID == "" && ref.Digest == "" {
 		return fail(ErrInvalid, "the snapshot identifier is empty")
+	}
+	snapshot, err := s.resolve(ctx, ref)
+	if errors.Is(err, ErrNotFound) {
+		// A digest no snapshot has names an absent snapshot, whose delete
+		// succeeds.
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 	// A Snapshot call holds the lock exclusively and a restore holds it shared,
 	// so a delete that cannot take it now is beside a call using the snapshot.
@@ -453,6 +510,16 @@ func (s *service) DeleteSnapshot(ctx context.Context, snapshot SnapshotID) error
 	defer unlock()
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
+	if ref.Digest != "" {
+		switch held, err := s.snapshots.Record(ctx, snapshot); {
+		case errors.Is(err, ErrSnapshotAbsent):
+			return nil
+		case err != nil:
+			return fail(ErrFailed, "look up snapshot %q: %v", snapshot, err)
+		case held.Digest != ref.Digest:
+			return fail(ErrPreconditionFailed, "snapshot %q is not of digest %s", snapshot, ref.Digest)
+		}
+	}
 	if err := s.snapshots.Remove(ctx, snapshot); err != nil {
 		return fail(ErrFailed, "remove snapshot %q: %v", snapshot, err)
 	}

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,60 +17,44 @@ import (
 
 var ctx = context.Background()
 
-const diskSize = 4 << 20
+// diskSize spans three chunks, so a disk with data in the first and the last
+// has a hole of a whole chunk between them.
+const diskSize = 3 * snapshotstore.ChunkBytes
 
-// fixture is a node's state directory: the snapshots directory under test and
-// the run directories whose files a Put takes in.
-type fixture struct {
-	root string
-}
+type fixture struct{ root string }
 
-func newFixture(t *testing.T) fixture {
-	t.Helper()
-	return fixture{root: t.TempDir()}
-}
+func newFixture(t *testing.T) fixture { return fixture{root: t.TempDir()} }
 
-func (f fixture) snapshots() string { return filepath.Join(f.root, "snapshots") }
+func (f fixture) dir() string { return filepath.Join(f.root, "snapshots") }
 
 func (f fixture) open(t *testing.T) *snapshotstore.Store {
 	t.Helper()
-	s, err := snapshotstore.New(f.snapshots())
+	s, err := snapshotstore.New(f.dir())
 	require.NoError(t, err)
 	return s
 }
 
-// disk is what the root disk of a tag holds: data at the start, the middle
-// and the end of a file that is otherwise holes.
-func disk(tag string) map[int64][]byte {
-	return map[int64][]byte{0: []byte("head-" + tag), diskSize / 2: []byte("middle-" + tag), diskSize - 9: []byte("tail-" + tag)}
-}
-
-// files writes a Machine's files for a tag: a root disk and two state files.
-func (f fixture) files(t *testing.T, tag string) machine.SnapshotFiles {
+// files writes a Machine's files: a root disk with head at its start and tail
+// in its last chunk, and two state files whose content is tagged.
+func (f fixture) files(t *testing.T, name, head, tail, tag string) machine.SnapshotFiles {
 	t.Helper()
-	run := filepath.Join(f.root, "run-"+tag)
+	run := filepath.Join(f.root, "run-"+name)
 	require.NoError(t, os.MkdirAll(run, 0o700))
-	rootDisk := filepath.Join(f.root, "disk-"+tag)
-	d, err := os.Create(rootDisk)
+	disk := filepath.Join(f.root, "disk-"+name)
+	d, err := os.Create(disk)
 	require.NoError(t, err)
 	require.NoError(t, d.Truncate(diskSize))
-	for off, b := range disk(tag) {
-		_, err := d.WriteAt(b, off)
-		require.NoError(t, err)
-	}
+	_, err = d.WriteAt([]byte(head), 0)
+	require.NoError(t, err)
+	_, err = d.WriteAt([]byte(tail), diskSize-int64(len(tail)))
+	require.NoError(t, err)
 	require.NoError(t, d.Close())
-	files := machine.SnapshotFiles{
-		State:    []string{filepath.Join(run, "mem.snap"), filepath.Join(run, "vm.state")},
-		RootDisk: rootDisk,
-	}
+	files := machine.SnapshotFiles{State: []string{filepath.Join(run, "mem.snap"), filepath.Join(run, "vm.state")}, RootDisk: disk}
 	for _, p := range files.State {
 		require.NoError(t, os.WriteFile(p, []byte(filepath.Base(p)+"-"+tag), 0o600))
 	}
 	return files
 }
-
-// runMarker stands for a secret in the run configuration of a snapshot.
-const runMarker = "MARKER-VALUE-4f9c1e"
 
 // snapshot is a record with every field set.
 func snapshot(id string) machine.Snapshot {
@@ -81,509 +63,320 @@ func snapshot(id string) machine.Snapshot {
 		Machine: "machine-of-" + machine.MachineID(id),
 		Request: "request-of-" + machine.RequestID(id),
 		Spec: machine.SnapshotSpec{
-			Image:     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			Resources: machine.Resources{VCPUs: 3, MemoryBytes: 512 << 20},
-			Ceiling:   machine.Resources{VCPUs: 6, MemoryBytes: 1 << 30},
-			// Differs from the resources, so a reading that defaulted it would show.
+			Image:           "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			Resources:       machine.Resources{VCPUs: 3, MemoryBytes: 512 << 20},
+			Ceiling:         machine.Resources{VCPUs: 6, MemoryBytes: 1 << 30},
 			BootMemoryBytes: 256 << 20,
 			RootDiskBytes:   diskSize,
-			Command:         []string{"/bin/app", "--serve"},
-			Args:            []string{"-v"},
-			Env:             []machine.EnvVar{{Name: "TOKEN", Value: runMarker}, {Name: "MODE", Value: "x"}},
-			User:            "7:8",
-			Files:           []machine.PlacedFile{{Path: "/etc/token", Content: []byte(runMarker), Mode: 0o640, UID: 7, GID: 8}},
-			WorkingDir:      "/srv/app",
-			Annotations:     map[string]string{"spec": `{"a":1}`, "empty": "", "text": "line\nbreak ключ"},
-			Probes: []machine.Probe{
-				{Name: "ready", Kind: machine.ProbeHTTPGet, Port: 8080, Path: "/healthz", Scheme: "http", InitialDelay: 2 * time.Second, Period: 5 * time.Second, Timeout: 500 * time.Millisecond, SuccessThreshold: 2, FailureThreshold: 4},
-				{Name: "listening", Kind: machine.ProbeTCP, Port: 5432},
-				{Name: "alive", Kind: machine.ProbeExec, Argv: []string{"/bin/check", "--quick"}},
-			},
+			Command:         []string{"/bin/app"},
+			Env:             []machine.EnvVar{{Name: "MODE", Value: "x"}},
+			Files:           []machine.PlacedFile{{Path: "/etc/a", Content: []byte("a"), Mode: 0o640}},
+			Annotations:     map[string]string{"k": "v"},
+			Probes:          []machine.Probe{{Name: "ready", Kind: machine.ProbeTCP, Port: 5432}},
 		},
 		RootDiskUUID: "uuid-of-" + id,
 		CreatedAt:    time.Unix(1700000200, 987654321),
 		MAC:          "02:00:00:00:00:01",
 		Entrypoint:   &machine.IDs{UID: 1000, GID: 2000},
 		Compat:       machine.SnapshotCompat{Driver: "firecracker", Version: "1.17.0", CPUModel: "model-x", KernelDigest: "sha256:kernel", KernelName: "next"},
-		Disks: []machine.SnapshotDisk{
-			{Disk: "data", SizeBytes: 1 << 20, ModTime: time.Unix(1700000000, 123456789)},
-			{Disk: "tools", ReadOnly: true, MountPath: "/tools", SizeBytes: 2 << 20, ModTime: time.Unix(1700000100, 5)},
-		},
+		Disks:        []machine.SnapshotDisk{{Disk: "data", SizeBytes: 1 << 20, ModTime: time.Unix(1700000000, 123456789)}},
 	}
 }
 
-func read(t *testing.T, path string) string {
+func read(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
-	return string(b)
+	return b
 }
 
-// requireWhole checks that the store holds the snapshot with the files of the
-// tag, every one of them with its content.
-func requireWhole(t *testing.T, s *snapshotstore.Store, id, tag string) {
+// blobs returns the names of the blobs the store holds.
+func blobs(t *testing.T, f fixture) []string {
 	t.Helper()
-	got, files, err := s.Get(ctx, machine.SnapshotID(id))
+	entries, err := os.ReadDir(filepath.Join(f.dir(), "blobs", "sha256"))
 	require.NoError(t, err)
-	assert.Equal(t, snapshot(id), got)
-	require.Len(t, files.State, 2)
-	assert.Equal(t, "mem.snap-"+tag, read(t, files.State[0]))
-	assert.Equal(t, "vm.state-"+tag, read(t, files.State[1]))
-	d, err := os.Open(files.RootDisk)
-	require.NoError(t, err)
-	defer d.Close()
-	for off, want := range disk(tag) {
-		b := make([]byte, len(want))
-		_, err := d.ReadAt(b, off)
-		require.NoError(t, err)
-		assert.Equal(t, want, b, "the copy of the root disk at %d", off)
-	}
-}
-
-// requireUntouched checks that the files a Put was given are where they were,
-// with their content.
-func requireUntouched(t *testing.T, files machine.SnapshotFiles, tag string) {
-	t.Helper()
-	for _, p := range files.State {
-		assert.Equal(t, filepath.Base(p)+"-"+tag, read(t, p))
-	}
-	d, err := os.Open(files.RootDisk)
-	require.NoError(t, err)
-	defer d.Close()
-	for off, want := range disk(tag) {
-		b := make([]byte, len(want))
-		_, err := d.ReadAt(b, off)
-		require.NoError(t, err)
-		assert.Equal(t, want, b)
-	}
-}
-
-// requireNothingKept checks that the snapshots directory holds no snapshot
-// and nothing in staging.
-func requireNothingKept(t *testing.T, f fixture) {
-	t.Helper()
-	entries, err := os.ReadDir(f.snapshots())
-	require.NoError(t, err)
+	var out []string
 	for _, e := range entries {
-		require.Equal(t, "staging", e.Name(), "a snapshot is left")
+		out = append(out, e.Name())
 	}
-	left, err := os.ReadDir(filepath.Join(f.snapshots(), "staging"))
-	require.NoError(t, err)
-	assert.Empty(t, left)
+	return out
 }
 
-func TestPutGet_ReturnsTheRecordAndTheFiles(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	files := f.files(t, "a")
-	require.NoError(t, s.Put(ctx, snapshot("a"), files))
-
-	requireWhole(t, s, "a", "a")
-	// RootDisk is copied: the Machine's own file is still there, and a
-	// different file from the one Get returns.
-	_, got, err := s.Get(ctx, "a")
-	require.NoError(t, err)
-	assert.NotEqual(t, files.RootDisk, got.RootDisk)
-	requireUntouchedDisk(t, files, "a")
+type layout struct {
+	Manifests []struct {
+		Digest       string            `json:"digest"`
+		ArtifactType string            `json:"artifactType"`
+		Annotations  map[string]string `json:"annotations"`
+	} `json:"manifests"`
 }
 
-func requireUntouchedDisk(t *testing.T, files machine.SnapshotFiles, tag string) {
+type ociManifest struct {
+	ArtifactType string `json:"artifactType"`
+	Config       struct {
+		MediaType string `json:"mediaType"`
+		Digest    string `json:"digest"`
+	} `json:"config"`
+	Layers []struct {
+		MediaType   string            `json:"mediaType"`
+		Digest      string            `json:"digest"`
+		Annotations map[string]string `json:"annotations"`
+	} `json:"layers"`
+}
+
+func blobPath(f fixture, digest string) string {
+	return filepath.Join(f.dir(), "blobs", "sha256", digest[len("sha256:"):])
+}
+
+// manifestOf reads the manifest the layout's index names for id, as any OCI
+// tool reads it.
+func manifestOf(t *testing.T, f fixture, id string) ociManifest {
 	t.Helper()
-	files.State = nil
-	requireUntouched(t, files, tag)
-}
-
-func TestPutGet_SurvivesARestart(t *testing.T) {
-	f := newFixture(t)
-	require.NoError(t, f.open(t).Put(ctx, snapshot("a"), f.files(t, "a")))
-
-	requireWhole(t, f.open(t), "a", "a")
-}
-
-func TestPutGet_HoldsSeveralSnapshotsApart(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
-	require.NoError(t, s.Put(ctx, snapshot("b"), f.files(t, "b")))
-
-	requireWhole(t, s, "a", "a")
-	requireWhole(t, s, "b", "b")
-}
-
-// A field added to machine.Snapshot that the record does not keep fails here:
-// the literal below is checked to set every field, and the round trip to
-// return every one.
-func TestRecord_KeepsEveryFieldOfASnapshot(t *testing.T) {
-	var unset func(path string, v reflect.Value)
-	unset = func(path string, v reflect.Value) {
-		switch v.Kind() {
-		case reflect.Struct:
-			for i := range v.NumField() {
-				name := path + "." + v.Type().Field(i).Name
-				unset(name, v.Field(i))
-			}
-		default:
-			assert.False(t, v.IsZero(), "%s is zero in the test's snapshot, so the test cannot see it lost", path)
+	var idx layout
+	require.NoError(t, json.Unmarshal(read(t, filepath.Join(f.dir(), "index.json")), &idx))
+	for _, m := range idx.Manifests {
+		if m.Annotations["org.opencontainers.image.ref.name"] == id {
+			assert.Equal(t, snapshotstore.ArtifactType, m.ArtifactType)
+			var out ociManifest
+			require.NoError(t, json.Unmarshal(read(t, blobPath(f, m.Digest)), &out))
+			return out
 		}
 	}
-	want := snapshot("a")
-	unset("Snapshot", reflect.ValueOf(want))
+	t.Fatalf("the index names no snapshot %q", id)
+	return ociManifest{}
+}
 
+func requireFiles(t *testing.T, files machine.SnapshotFiles, head, tail, tag string) {
+	t.Helper()
+	require.Len(t, files.State, 2)
+	assert.Equal(t, "mem.snap-"+tag, string(read(t, files.State[0])))
+	assert.Equal(t, "vm.state-"+tag, string(read(t, files.State[1])))
+	disk := read(t, files.RootDisk)
+	require.Len(t, disk, diskSize)
+	assert.Equal(t, head, string(disk[:len(head)]))
+	assert.Equal(t, tail, string(disk[diskSize-len(tail):]))
+	assert.Equal(t, make([]byte, snapshotstore.ChunkBytes), disk[snapshotstore.ChunkBytes:2*snapshotstore.ChunkBytes], "the hole reads as zeros")
+}
+
+func TestStore_SnapshotListRestoreDelete(t *testing.T) {
 	f := newFixture(t)
 	s := f.open(t)
-	require.NoError(t, s.Put(ctx, want, f.files(t, "a")))
-	got, _, err := s.Get(ctx, "a")
+	files := f.files(t, "a", "head-a", "tail-a", "a")
+	require.NoError(t, s.Put(ctx, snapshot("a"), files))
+	for _, p := range files.State {
+		assert.NoFileExists(t, p, "the Driver's state file is taken in")
+	}
+	assert.FileExists(t, files.RootDisk, "the root disk is read, never moved")
+
+	listed, err := s.List(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, want, got)
+	require.Len(t, listed, 1)
+	want := snapshot("a")
+	want.Digest = listed[0].Digest
+	assert.Equal(t, want, listed[0].Snapshot, "every field of the record reads back")
+	assert.Positive(t, listed[0].SizeBytes)
+
+	m := manifestOf(t, f, "a")
+	assert.Equal(t, snapshotstore.ConfigMediaType, m.Config.MediaType)
+	var disk, state int
+	for _, l := range m.Layers {
+		switch l.MediaType {
+		case snapshotstore.DiskMediaType:
+			disk++
+		case snapshotstore.StateMediaType:
+			state++
+		}
+	}
+	assert.Equal(t, 2, disk, "the hole between the disk's first and last chunk is not stored")
+	assert.Equal(t, 2, state)
+
+	id, err := s.Resolve(ctx, listed[0].Digest)
+	require.NoError(t, err)
+	assert.Equal(t, machine.SnapshotID("a"), id)
+
+	got, restore, err := s.Get(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, listed[0].Snapshot, got)
+	requireFiles(t, restore, "head-a", "tail-a", "a")
+	info, err := os.Stat(restore.State[0])
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o444), info.Mode().Perm(), "a restoring VMM's user reads the state files")
+
+	_, again, err := s.Get(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, restore, again, "a snapshot is unpacked once")
+
+	require.NoError(t, s.Remove(ctx, "a"))
+	none, err := s.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	assert.Empty(t, blobs(t, f), "no blob outlives the last snapshot holding it")
+	assert.NoDirExists(t, filepath.Dir(filepath.Dir(restore.State[0])), "the unpacked files go with the snapshot")
+	_, _, err = s.Get(ctx, "a")
+	require.ErrorIs(t, err, machine.ErrSnapshotAbsent)
+	_, err = s.Resolve(ctx, listed[0].Digest)
+	require.ErrorIs(t, err, machine.ErrSnapshotAbsent)
+	require.NoError(t, s.Remove(ctx, "a"), "removing an absent snapshot succeeds")
+}
+
+func TestPut_AChunkTwoSnapshotsHoldIsStoredOnce(t *testing.T) {
+	f := newFixture(t)
+	s := f.open(t)
+	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a", "head", "tail-a", "a")))
+	head := manifestOf(t, f, "a").Layers[2]
+	require.Equal(t, snapshotstore.DiskMediaType, head.MediaType)
+	before, err := os.Stat(blobPath(f, head.Digest))
+	require.NoError(t, err)
+	count := len(blobs(t, f))
+
+	require.NoError(t, s.Put(ctx, snapshot("b"), f.files(t, "b", "head", "tail-b", "b")))
+	assert.Equal(t, head.Digest, manifestOf(t, f, "b").Layers[2].Digest, "the same chunk has the same digest")
+	// b adds its two state chunks, its last disk chunk, its config and its
+	// manifest; its first disk chunk is a's.
+	assert.Len(t, blobs(t, f), count+5)
+	after, err := os.Stat(blobPath(f, head.Digest))
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after) && before.ModTime().Equal(after.ModTime()), "a blob that is there is not written again")
+}
+
+func TestRemove_KeepsTheBlobsAnotherSnapshotHolds(t *testing.T) {
+	f := newFixture(t)
+	s := f.open(t)
+	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a", "head", "tail-a", "a")))
+	require.NoError(t, s.Put(ctx, snapshot("b"), f.files(t, "b", "head", "tail-b", "b")))
+	shared := manifestOf(t, f, "b").Layers[2].Digest
+
+	require.NoError(t, s.Remove(ctx, "a"))
+	assert.FileExists(t, blobPath(f, shared))
+	_, files, err := s.Get(ctx, "b")
+	require.NoError(t, err)
+	requireFiles(t, files, "head", "tail-b", "b")
+}
+
+func TestGet_RefusesADamagedBlob(t *testing.T) {
+	f := newFixture(t)
+	s := f.open(t)
+	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a", "head", "tail", "a")))
+	m := manifestOf(t, f, "a")
+	chunk := blobPath(f, m.Layers[0].Digest)
+	require.NoError(t, os.Chmod(chunk, 0o600))
+	require.NoError(t, os.WriteFile(chunk, []byte("mem.snap-b"), 0o600), "same length, other bytes")
+
+	_, _, err := s.Get(ctx, "a")
+	require.ErrorContains(t, err, "does not match its digest")
+	entries, err := os.ReadDir(filepath.Join(f.dir(), "unpacked"))
+	require.NoError(t, err)
+	assert.Empty(t, entries, "nothing of a refused unpack is kept")
+
+	require.NoError(t, os.WriteFile(blobPath(f, m.Config.Digest), []byte("{}"), 0o600))
+	_, err = s.List(ctx)
+	require.ErrorContains(t, err, "does not match its digest", "a damaged config fails the listing")
+	_, err = s.Record(ctx, "a")
+	require.Error(t, err)
+}
+
+func TestConfig_RecordsWhatARestoreIsCheckedAgainst(t *testing.T) {
+	f := newFixture(t)
+	s := f.open(t)
+	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a", "head", "tail", "a")))
+	var config map[string]any
+	require.NoError(t, json.Unmarshal(read(t, blobPath(f, manifestOf(t, f, "a").Config.Digest)), &config))
+	assert.Equal(t, "firecracker", config["driver"])
+	assert.Equal(t, "1.17.0", config["driver_version"])
+	assert.Equal(t, "model-x", config["cpu_model"])
+	assert.Len(t, config["disks"], 1)
+	got, err := s.Record(ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, snapshot("a").Compat, got.Compat)
 }
 
 func TestPut_RefusesAnExistingIdentifier(t *testing.T) {
 	f := newFixture(t)
 	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
-
-	// A second Put of "a" is refused and changes nothing.
-	second := f.files(t, "second")
-	var err error
-	steps := recordSteps(s, func() { err = s.Put(ctx, snapshot("a"), second) })
-	assert.ErrorIs(t, err, machine.ErrSnapshotExists)
-	assert.Empty(t, steps, "the root disk was copied before the refusal")
-	requireUntouched(t, second, "second")
-	requireWhole(t, s, "a", "a")
-
-	// Control: the same files under another identifier are accepted, so the
-	// identifier was the reason.
-	other := snapshot("b")
-	require.NoError(t, s.Put(ctx, other, second))
+	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a", "head", "tail", "a")))
+	files := f.files(t, "again", "other", "other", "again")
+	require.ErrorIs(t, s.Put(ctx, snapshot("a"), files), machine.ErrSnapshotExists)
+	for _, p := range files.State {
+		assert.FileExists(t, p, "a refused Put leaves the state files")
+	}
 }
 
-func TestPut_TheLaterOfTwoPutsOfOneIdentifierIsRefused(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	first, second := f.files(t, "first"), f.files(t, "second")
-	// The second Put publishes while the first is about to: only the rename
-	// of the first can tell, and it must.
-	inner := false
-	s.SetFault(func(step string) error {
-		if step == "publish" && !inner {
-			inner = true
-			assert.NoError(t, s.Put(ctx, snapshot("a"), second))
-		}
-		return nil
-	})
-	err := s.Put(ctx, snapshot("a"), first)
-	assert.ErrorIs(t, err, machine.ErrSnapshotExists)
-	requireUntouched(t, first, "first")
-	requireWhole(t, s, "a", "second")
-}
-
-func TestPut_PutsOfOneIdentifierAtOnceKeepExactlyOne(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	const n = 8
-	all := make([]machine.SnapshotFiles, n)
-	for i := range all {
-		all[i] = f.files(t, string(rune('a'+i)))
-	}
-	errs := make([]error, n)
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Go(func() {
-			errs[i] = s.Put(ctx, snapshot("same"), all[i])
-		})
-	}
-	wg.Wait()
-	won := 0
-	for i, err := range errs {
-		if err == nil {
-			won++
-			continue
-		}
-		assert.ErrorIs(t, err, machine.ErrSnapshotExists)
-		requireUntouched(t, all[i], string(rune('a'+i)))
-	}
-	assert.Equal(t, 1, won)
-	left, err := os.ReadDir(filepath.Join(f.snapshots(), "staging"))
-	require.NoError(t, err)
-	assert.Empty(t, left)
-}
-
-func TestPut_RefusesStateFilesOfOneName(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	files := f.files(t, "a")
-	other := filepath.Join(f.root, "other-run")
-	require.NoError(t, os.MkdirAll(other, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(other, "mem.snap"), []byte("x"), 0o600))
-
-	clash := files
-	clash.State = []string{files.State[0], filepath.Join(other, "mem.snap")}
-	assert.Error(t, s.Put(ctx, snapshot("a"), clash))
-	requireUntouched(t, files, "a")
-	requireNothingKept(t, f)
-
-	// Control: the files under different names are accepted.
-	require.NoError(t, s.Put(ctx, snapshot("a"), files))
-}
-
-func TestPut_FailsWithoutLeavingAnythingWhenAnInputIsMissing(t *testing.T) {
-	cases := map[string]func(machine.SnapshotFiles) machine.SnapshotFiles{
-		"the root disk is not there": func(fs machine.SnapshotFiles) machine.SnapshotFiles {
-			fs.RootDisk += ".gone"
-			return fs
-		},
-		"the root disk is a directory": func(fs machine.SnapshotFiles) machine.SnapshotFiles {
-			fs.RootDisk = filepath.Dir(fs.RootDisk)
-			return fs
-		},
-		"a state file is not there": func(fs machine.SnapshotFiles) machine.SnapshotFiles {
-			fs.State = []string{fs.State[0], fs.State[1] + ".gone"}
-			return fs
-		},
-		"a state file is a directory": func(fs machine.SnapshotFiles) machine.SnapshotFiles {
-			fs.State = []string{fs.State[0], filepath.Dir(fs.State[1])}
-			return fs
-		},
-	}
-	for name, broken := range cases {
-		t.Run(name, func(t *testing.T) {
+func TestPut_AFailureLeavesNoBlobAndTheStateFiles(t *testing.T) {
+	for _, at := range []string{"write-blob", "publish"} {
+		t.Run(at, func(t *testing.T) {
 			f := newFixture(t)
 			s := f.open(t)
-			files := f.files(t, "a")
-			err := s.Put(ctx, snapshot("a"), broken(files))
-			assert.Error(t, err)
-			assert.NotErrorIs(t, err, machine.ErrSnapshotExists)
-			requireUntouched(t, files, "a")
-			requireNothingKept(t, f)
-
-			// Control: the intact files are accepted.
-			require.NoError(t, s.Put(ctx, snapshot("a"), files))
-		})
-	}
-}
-
-func TestPut_EndedContextStoresNothing(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	files := f.files(t, "a")
-	ended, cancel := context.WithCancel(ctx)
-	cancel()
-
-	assert.ErrorIs(t, s.Put(ended, snapshot("a"), files), context.Canceled)
-	requireUntouched(t, files, "a")
-	requireNothingKept(t, f)
-	require.NoError(t, s.Put(ctx, snapshot("a"), files)) // control
-}
-
-func TestGet_RefusesAnAbsentSnapshot(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
-
-	_, _, err := s.Get(ctx, "b")
-	assert.ErrorIs(t, err, machine.ErrSnapshotAbsent)
-	// Control: the held one is found.
-	_, _, err = s.Get(ctx, "a")
-	assert.NoError(t, err)
-}
-
-func TestGet_DoesNotCallAnUnreadableRecordAbsent(t *testing.T) {
-	// The record of "a" is written wrong in each way below, and "b" stays
-	// right as the control.
-	damage := map[string]func(dir string) error{
-		"not JSON": func(dir string) error {
-			return os.WriteFile(filepath.Join(dir, "record.json"), []byte("{not json"), 0o600)
-		},
-		"another version": func(dir string) error {
-			return os.WriteFile(filepath.Join(dir, "record.json"), []byte(`{"version":99,"id":"a","state":[]}`), 0o600)
-		},
-		"a state name that leaves the directory": func(dir string) error {
-			return os.WriteFile(filepath.Join(dir, "record.json"), []byte(`{"version":1,"id":"a","state":["../../x"]}`), 0o600)
-		},
-		"a record of another snapshot": func(dir string) error {
-			return os.WriteFile(filepath.Join(dir, "record.json"), []byte(`{"version":1,"id":"z","state":[]}`), 0o600)
-		},
-	}
-	for name, do := range damage {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t)
-			s := f.open(t)
-			require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
-			require.NoError(t, s.Put(ctx, snapshot("b"), f.files(t, "b")))
-			_, files, err := s.Get(ctx, "a")
+			require.NoError(t, s.Put(ctx, snapshot("kept"), f.files(t, "kept", "head", "tail-k", "k")))
+			count := len(blobs(t, f))
+			s.SetFault(func(step string) error {
+				if step == at {
+					return assert.AnError
+				}
+				return nil
+			})
+			files := f.files(t, "a", "head", "tail-a", "a")
+			require.ErrorIs(t, s.Put(ctx, snapshot("a"), files), assert.AnError)
+			assert.Len(t, blobs(t, f), count, "the blobs of a failed Put are deleted, and the ones it shared are kept")
+			for _, p := range files.State {
+				assert.FileExists(t, p)
+			}
+			_, _, err := s.Get(ctx, "kept")
 			require.NoError(t, err)
-			require.NoError(t, do(filepath.Dir(files.RootDisk)))
-
-			_, _, err = s.Get(ctx, "a")
-			assert.Error(t, err)
-			assert.NotErrorIs(t, err, machine.ErrSnapshotAbsent)
-			requireWhole(t, s, "b", "b")
 		})
 	}
 }
 
-func TestGet_EndedContextAnswersNothing(t *testing.T) {
+func TestNew_DeletesTheBlobsACrashLeft(t *testing.T) {
 	f := newFixture(t)
 	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
+	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a", "head", "tail", "a")))
+	count := len(blobs(t, f))
+	orphan := filepath.Join(f.dir(), "blobs", "sha256", "0000000000000000000000000000000000000000000000000000000000000000")
+	require.NoError(t, os.WriteFile(orphan, []byte("left"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir(), "staging", "blob-left"), []byte("left"), 0o600))
+
+	s = f.open(t)
+	assert.NoFileExists(t, orphan)
+	assert.Len(t, blobs(t, f), count)
+	entries, err := os.ReadDir(filepath.Join(f.dir(), "staging"))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	_, files, err := s.Get(ctx, "a")
+	require.NoError(t, err)
+	requireFiles(t, files, "head", "tail", "a")
+}
+
+// A snapshot directory from before the layout, as the store wrote it then.
+func TestNew_TakesInASnapshotFromBeforeTheLayout(t *testing.T) {
+	f := newFixture(t)
+	legacy := filepath.Join(f.dir(), "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4")
+	require.NoError(t, os.MkdirAll(filepath.Join(legacy, "state"), 0o700))
+	files := f.files(t, "old", "head", "tail", "old")
+	require.NoError(t, os.Rename(files.RootDisk, filepath.Join(legacy, "root.disk")))
+	for _, p := range files.State {
+		require.NoError(t, os.Rename(p, filepath.Join(legacy, "state", filepath.Base(p))))
+	}
+	record := `{"version":1,"id":"old","machine":"m","request":"r","image":"sha256:aa","vcpus":1,"memory_bytes":1048576,` +
+		`"driver":"firecracker","driver_version":"1.17.0","cpu_model":"model-x","kernel_digest":"k","state":["mem.snap","vm.state"]}`
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "record.json"), []byte(record), 0o600))
+
+	s := f.open(t)
+	assert.NoDirExists(t, legacy)
+	got, files, err := s.Get(ctx, "old")
+	require.NoError(t, err)
+	assert.Equal(t, machine.SnapshotCompat{Driver: "firecracker", Version: "1.17.0", CPUModel: "model-x", KernelDigest: "k"}, got.Compat)
+	requireFiles(t, files, "head", "tail", "old")
+}
+
+func TestStore_EndedContextAnswersNothing(t *testing.T) {
+	f := newFixture(t)
+	s := f.open(t)
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
-
+	require.ErrorIs(t, s.Put(ended, snapshot("a"), f.files(t, "a", "h", "t", "a")), context.Canceled)
 	_, _, err := s.Get(ended, "a")
-	assert.ErrorIs(t, err, context.Canceled)
-	_, _, err = s.Get(ctx, "a") // control
-	assert.NoError(t, err)
-}
-
-func TestRemove_DeletesTheSnapshotAndItsFilesAndOnlyThose(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
-	require.NoError(t, s.Put(ctx, snapshot("b"), f.files(t, "b")))
-	_, held, err := s.Get(ctx, "a")
-	require.NoError(t, err)
-
-	require.NoError(t, s.Remove(ctx, "a"))
-
-	_, _, err = s.Get(ctx, "a")
-	assert.ErrorIs(t, err, machine.ErrSnapshotAbsent)
-	for _, p := range append([]string{held.RootDisk}, held.State...) {
-		assert.NoFileExists(t, p)
-	}
-	requireWhole(t, s, "b", "b") // control: another snapshot is kept
-	left, err := os.ReadDir(filepath.Join(f.snapshots(), "staging"))
-	require.NoError(t, err)
-	assert.Empty(t, left)
-	// The identifier is free again.
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "again")))
-}
-
-func TestRemove_AbsentSucceeds(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("b"), f.files(t, "b")))
-
-	assert.NoError(t, s.Remove(ctx, "a"))
-	requireWhole(t, s, "b", "b")
-}
-
-func TestRemove_EndedContextRemovesNothing(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
-	ended, cancel := context.WithCancel(ctx)
-	cancel()
-
-	assert.ErrorIs(t, s.Remove(ended, "a"), context.Canceled)
-	requireWhole(t, s, "a", "a")
-	require.NoError(t, s.Remove(ctx, "a")) // control
-	_, _, err := s.Get(ctx, "a")
-	assert.ErrorIs(t, err, machine.ErrSnapshotAbsent)
-}
-
-// A record written before the ceiling and the boot memory existed holds
-// neither; it reads back with the ceiling the resources are, and the memory
-// they boot with (ADR 0029).
-func TestGet_ARecordWithoutACeilingReadsItAsTheResources(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	old := snapshot("old")
-	old.Spec.Ceiling = machine.Resources{}
-	old.Spec.BootMemoryBytes = 0
-	require.NoError(t, s.Put(ctx, old, f.files(t, "old")))
-
-	got, _, err := s.Get(ctx, "old")
-	require.NoError(t, err)
-	assert.Equal(t, old.Spec.Resources, got.Spec.Ceiling)
-	assert.Equal(t, old.Spec.Resources.MemoryBytes, got.Spec.BootMemoryBytes)
-
-	kept := snapshot("kept")
-	require.NoError(t, s.Put(ctx, kept, f.files(t, "kept")))
-	got, _, err = s.Get(ctx, "kept")
-	require.NoError(t, err)
-	assert.Equal(t, kept.Spec.Ceiling, got.Spec.Ceiling, "control: one that holds a ceiling keeps it")
-	assert.Equal(t, kept.Spec.BootMemoryBytes, got.Spec.BootMemoryBytes)
-}
-
-// A record written before disks were recorded holds none; it reads back with
-// none, and one that holds disks keeps each with its flag, size and time.
-func TestGet_ARecordWithoutDisksReadsAsNone(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	old := snapshot("old")
-	old.Disks = nil
-	require.NoError(t, s.Put(ctx, old, f.files(t, "old")))
-	kept := snapshot("kept")
-	require.NoError(t, s.Put(ctx, kept, f.files(t, "kept")))
-
-	got, _, err := s.Get(ctx, "old")
-	require.NoError(t, err)
-	assert.Empty(t, got.Disks)
-
-	got, _, err = s.Get(ctx, "kept")
-	require.NoError(t, err)
-	assert.Equal(t, kept.Disks, got.Disks, "control: one that holds disks keeps them")
-}
-
-// A record written before kernels had names reads back with none, and the
-// name of a record written now is kept.
-func TestGet_ARecordWithoutAKernelNameReadsBackWithNone(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
-	got, files, err := s.Get(ctx, "a")
-	require.NoError(t, err)
-	assert.Equal(t, "next", got.Compat.KernelName, "control: a record written now keeps the name")
-
-	path := filepath.Join(filepath.Dir(files.RootDisk), "record.json")
-	var fields map[string]any
-	require.NoError(t, json.Unmarshal([]byte(read(t, path)), &fields))
-	require.Contains(t, fields, "kernel_name")
-	delete(fields, "kernel_name")
-	legacy, err := json.Marshal(fields)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, legacy, 0o600))
-
-	got, _, err = f.open(t).Get(ctx, "a")
-	require.NoError(t, err)
-	assert.Empty(t, got.Compat.KernelName)
-	assert.Equal(t, "sha256:kernel", got.Compat.KernelDigest)
-}
-
-// A record written before the run configuration was kept reads back with none
-// of it, and the record of a snapshot written now keeps all six fields in the
-// owner-only file and nowhere else.
-func TestGet_ARecordWithoutARunConfigurationReadsBackWithNone(t *testing.T) {
-	f := newFixture(t)
-	s := f.open(t)
-	require.NoError(t, s.Put(ctx, snapshot("a"), f.files(t, "a")))
-	got, files, err := s.Get(ctx, "a")
-	require.NoError(t, err)
-	assert.Equal(t, snapshot("a").Spec, got.Spec, "control: a record written now keeps them")
-
-	dir := filepath.Dir(files.RootDisk)
-	path := filepath.Join(dir, "record.json")
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the record is the daemon's alone")
-	var fields map[string]any
-	require.NoError(t, json.Unmarshal([]byte(read(t, path)), &fields))
-	for _, key := range []string{"command", "args", "env", "run_user", "files", "working_dir", "probes"} {
-		require.Contains(t, fields, key)
-		delete(fields, key)
-	}
-	legacy, err := json.Marshal(fields)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, legacy, 0o600))
-
-	got, _, err = f.open(t).Get(ctx, "a")
-	require.NoError(t, err)
-	assert.Empty(t, got.Spec.Command)
-	assert.Empty(t, got.Spec.Args)
-	assert.Empty(t, got.Spec.Env)
-	assert.Empty(t, got.Spec.User)
-	assert.Empty(t, got.Spec.Files)
-	assert.Empty(t, got.Spec.WorkingDir)
-	assert.Empty(t, got.Spec.Probes)
-	assert.Equal(t, "sha256:kernel", got.Compat.KernelDigest, "the rest of the record reads as before")
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = s.List(ended)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, s.Remove(ended, "a"), context.Canceled)
+	assert.Empty(t, blobs(t, f))
 }

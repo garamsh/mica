@@ -9,8 +9,14 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
-// recordVersion is the form of record.json this package writes and reads.
-const recordVersion = 1
+// recordVersion is the form of the record this package writes, as a
+// snapshot's config blob. legacyRecordVersion is the record.json of a snapshot
+// directory from before snapshots were OCI artifacts, which New reads once to
+// take the snapshot into the layout.
+const (
+	recordVersion       = 2
+	legacyRecordVersion = 1
+)
 
 // record is the form a snapshot's record takes on disk. It is this package's:
 // every field is named by a tag, so a change in package machine cannot change
@@ -65,6 +71,17 @@ type record struct {
 	// Entrypoint is absent from a record written before it existed (ADR 0075),
 	// and from one whose Machine's guest had not reported it.
 	Entrypoint *recordIDs `json:"entrypoint,omitempty"`
+	// Contents are the files the snapshot's chunks make up, absent from a
+	// legacy record.
+	Contents []recordContent `json:"contents,omitempty"`
+}
+
+// recordContent is a file of the snapshot: a state file by its name, or the
+// root disk, and its length.
+type recordContent struct {
+	Name      string `json:"name"`
+	MediaType string `json:"media_type"`
+	SizeBytes int64  `json:"size_bytes"`
 }
 
 // recordIDs is a uid and a gid as the record holds them.
@@ -144,7 +161,7 @@ type recordDisk struct {
 	ModUnixNano int64  `json:"mod_unix_nano"`
 }
 
-func encodeRecord(s machine.Snapshot, state []string) ([]byte, error) {
+func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) ([]byte, error) {
 	var disks []recordDisk
 	for _, d := range s.Disks {
 		disks = append(disks, recordDisk{ID: string(d.Disk), ReadOnly: d.ReadOnly, MountPath: d.MountPath, SizeBytes: d.SizeBytes, ModUnixNano: d.ModTime.UnixNano()})
@@ -204,22 +221,29 @@ func encodeRecord(s machine.Snapshot, state []string) ([]byte, error) {
 		Probes:             probes,
 		Annotations:        s.Spec.Annotations,
 		Entrypoint:         entrypoint,
+		Contents:           contents,
 	})
 }
 
-// decodeRecord parses record.json. The names of the state files are checked
-// to be plain file names, so no record leads a path out of its directory.
-func decodeRecord(raw []byte) (machine.Snapshot, []string, error) {
+// decodeRecord parses a record of the version given. The names of the state
+// files and contents are checked to be plain file names, so no record leads a
+// path out of its directory.
+func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 	var r record
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return machine.Snapshot{}, nil, err
+		return machine.Snapshot{}, record{}, err
 	}
-	if r.Version != recordVersion {
-		return machine.Snapshot{}, nil, fmt.Errorf("record version %d, this store reads %d", r.Version, recordVersion)
+	if r.Version != version {
+		return machine.Snapshot{}, record{}, fmt.Errorf("record version %d, this store reads %d", r.Version, version)
 	}
 	for _, name := range r.State {
 		if err := checkName(name); err != nil {
-			return machine.Snapshot{}, nil, err
+			return machine.Snapshot{}, record{}, err
+		}
+	}
+	for _, c := range r.Contents {
+		if err := checkName(c.Name); err != nil {
+			return machine.Snapshot{}, record{}, err
 		}
 	}
 	var entrypoint *machine.IDs
@@ -247,7 +271,7 @@ func decodeRecord(raw []byte) (machine.Snapshot, []string, error) {
 	for _, rp := range r.Probes {
 		probe, err := decodeProbe(rp)
 		if err != nil {
-			return machine.Snapshot{}, nil, err
+			return machine.Snapshot{}, record{}, err
 		}
 		probes = append(probes, probe)
 	}
@@ -282,7 +306,7 @@ func decodeRecord(raw []byte) (machine.Snapshot, []string, error) {
 			Driver: r.Driver, Version: r.DriverVersion, CPUModel: r.CPUModel, KernelDigest: r.KernelDigest, KernelName: r.KernelName,
 		},
 		Disks: disks,
-	}, r.State, nil
+	}, r, nil
 }
 
 // checkName rejects a name that is not one file name inside a directory.
