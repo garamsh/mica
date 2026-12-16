@@ -1,6 +1,6 @@
 # Secrets through the egress gateway
 
-What a host needs for its Machines to reach their hosts through the egress gateway, how a caller puts a secret and binds it, which clients work with what hostd puts in a Machine, and what to do for a client that does not. Why the gateway behaves as it does is [naru/egress.md](../architecture/naru/egress.md), [ADR 0081](../architecture/adr/0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md) and [ADR 0104](../architecture/adr/0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mvm-egress-opens-it-amending-adr-0081-item-6.md).
+What a host needs for its Machines to reach their hosts through the egress gateway, how a caller puts a secret and binds it, which clients work with what hostd puts in a Machine, what to do for a client that does not, and how to run the gateway on its own on a PC. Why the gateway behaves as it does is [naru/egress.md](../architecture/naru/egress.md), [ADR 0081](../architecture/adr/0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md) and [ADR 0104](../architecture/adr/0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mvm-egress-opens-it-amending-adr-0081-item-6.md).
 
 Checked by reading garamsh/mvmd at commit 11342c2d6d5e33e6627001ea1cb349ca23b7ac3b with the changes of the pull request for #1026. The fleet scenarios in `tooling/qemu/fleet/egress_test.go` run these steps on Debian 13 package hosts, one on a single host and one under orch, but no run is recorded yet (#945, #1026).
 
@@ -97,6 +97,57 @@ An `llm` secret holds a model API's key, which the gateway puts in at its LLM li
 3. **Point the client at the gateway.** Its base URL is `http://<machine gateway>:8090/llm/<secret>/`, and its API key is the placeholder. hostd sets `NO_PROXY` and `no_proxy` to the gateway's address, so a client that reads the proxy variables reaches the listener directly.
 
 The listener answers 401 for another token, 404 for a secret the Machine does not bind, 400 for a body that holds a top-level key twice or `model` in another case, 403 for a model the secret does not allow or a request with no model (such as `GET /v1/models`, so models cannot be listed through the listener), 429 with `Retry-After` past a limit, and 503 when the gateway cannot open the key. The limits are counted per Machine and per host's gateway, in memory: a restart of `mvm-egress` starts them again.
+
+
+## Run the gateway on its own
+
+On a PC there is no hostd: garam starts `mvm-egress` as the user's process and sets its table itself, each desktop bot known by its own two Unix sockets instead of a source address ([naru/egress.md](../architecture/naru/egress.md) §The gateway run on its own, [ADR 0124](../architecture/adr/0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md) items 4 to 6). Checked by the tests of `lib/egressapi` and `egress/` and the macOS cross-builds of `mvm-egress` at the pull request for #1142, and the steps below by reading that code; no PC or Mac has run them yet.
+
+1. **Take the binary** from the release, `mvm-egress-<version>-<os>-<arch>.tar.gz` for `linux` or `darwin` on `amd64` or `arm64`. It holds `mvm-egress`, its `NOTICE` and Go's licence, `LICENSE-go`. Take `lib/egressapi` from the same release: the control API is internal to one release.
+2. **Make its directories,** each the user's and mode 0700, since a socket's mode alone does not keep another of the user's processes out of it: one for the control socket and the bots' sockets, one for state (the workspaces' CAs) and one for keys. Keep each path short: a socket path is at most 103 bytes.
+
+   ```
+   install -d -m 0700 ~/.local/state/egress ~/.local/state/egress/keys ~/.local/state/egress/sock
+   ```
+
+3. **Start it:**
+
+   ```
+   mvm-egress --control ~/.local/state/egress/sock/control \
+     --state ~/.local/state/egress --keys ~/.local/state/egress/keys --create-key
+   ```
+
+   `--create-key` makes `gateway.pem` in the key directory, an X25519 key in PKCS #8 PEM, mode 0600, when the directory holds no key the gateway takes, and logs `made a key` with its ID; it refuses to start when a `gateway.pem` it does not take is already there. The process listens on the control socket alone until a table gives it sockets, and no TCP address at all while every workspace has sockets.
+4. **Seal secrets to its key.** `GET /v1/keys` answers the public halves the gateway holds, with their IDs; seal each value to one with `lib/sealed`, as [The gateway key](#the-gateway-key) describes for a host.
+
+   ```
+   curl --unix-socket ~/.local/state/egress/sock/control http://egress/v1/keys
+   ```
+
+5. **Set the table,** whole, each time a bot is added or removed. A workspace names `socket` and `llmSocket`, absolute and different from every other socket's and from the control socket; it names no `source`, and the table no `listen`:
+
+   ```
+   curl --unix-socket ~/.local/state/egress/sock/control -X PUT http://egress/v1/table --data-binary @- <<'EOF'
+   {"forbidden":["192.168.0.0/16"],
+    "workspaces":[
+     {"id":"bot-a","socket":"/home/u/.local/state/egress/sock/a.proxy","llmSocket":"/home/u/.local/state/egress/sock/a.llm",
+      "hosts":["api.github.com"],"bindings":[{"placeholder":"GH_TOKEN_a81f","secret":{"caller":"u","name":"github"}}]},
+     {"id":"bot-b","socket":"/home/u/.local/state/egress/sock/b.proxy","llmSocket":"/home/u/.local/state/egress/sock/b.llm",
+      "hosts":["github.com"]}],
+    "secrets":[{"caller":"u","name":"github","sealed":"...","keyId":"...","hosts":["api.github.com"]}]}
+   EOF
+   ```
+
+   It answers 204 once it has made each new socket, mode 0600, and closed the sockets of bots the table no longer holds; 400 for a table that does not check, such as a workspace with both a source and a socket or one socket alone, or a socket path the table before gave another bot; and 503 when a socket cannot be made, keeping the table it had. `forbidden` lists the prefixes no destination may resolve into, such as the PC's LAN; loopback and the PC's own addresses are refused anyway.
+6. **Give each bot its CA and its sockets.** `GET /v1/workspaces/{id}/ca` answers, in PEM, the CA of a bot that binds a secret, which the bot trusts for the hosts the gateway opens TLS for:
+
+   ```
+   curl --unix-socket ~/.local/state/egress/sock/control http://egress/v1/workspaces/bot-a/ca
+   ```
+
+   The bot's proxy is its `socket`, and its model API's base URL `http://egress/llm/<secret>/` over its `llmSocket` ([Call a model API with an API key](#call-a-model-api-with-an-api-key)). The sandbox around the bot lets it reach its own two sockets and nothing else of these directories, which is garam's to do (ADR 0124 item 6).
+
+The gateway logs to its standard error, one line per tunnel, request and refusal as [below](#read-what-the-gateway-did), with `socket=<path>` in place of the source address.
 
 ## Read what the gateway did
 

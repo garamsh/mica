@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"syscall"
 
 	"github.com/garamsh/mvmd/lib/wire"
 )
@@ -91,16 +90,9 @@ var egressPort = func() uint16 {
 
 // ListenFreebind listens for TCP at the IPv4 address ap with IP_FREEBIND, so that it binds the
 // host's machine gateway before any tap holds that address and the gateway starts before the
-// first Machine.
+// first Machine. On an OS that has no IP_FREEBIND, as on macOS where the gateway runs on its own
+// with sockets alone (ADR 0124 item 5), it listens with no option.
 func ListenFreebind(ap netip.AddrPort) (net.Listener, error) {
-	lc := net.ListenConfig{Control: func(_, _ string, rc syscall.RawConn) error {
-		var serr error
-		if err := rc.Control(func(fd uintptr) {
-			serr = syscall.SetsockoptInt(int(fd), syscall.SOL_IP, syscall.IP_FREEBIND, 1)
-		}); err != nil {
-			return err
-		}
-		return serr
-	}}
+	lc := net.ListenConfig{Control: freebind}
 	return lc.Listen(context.Background(), "tcp4", ap.String())
 }

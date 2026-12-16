@@ -29,7 +29,9 @@ const (
 // record is what one log line of the gateway holds: never a header value, a path or a query, since
 // a workspace's request may carry credentials of its own there (ADR 0081 item 8).
 type record struct {
-	source    netip.Addr
+	source netip.Addr
+	// socket is the path of the workspace's socket the connection came in on, in place of source.
+	socket    string
 	workspace string
 	method    string
 	host      string
@@ -37,7 +39,11 @@ type record struct {
 }
 
 func (r record) attrs() []any {
-	a := []any{"source", r.source.String(), "workspace", r.workspace, "method", r.method, "host", r.host}
+	a := []any{"source", r.source.String()}
+	if r.socket != "" {
+		a = []any{"socket", r.socket}
+	}
+	a = append(a, "workspace", r.workspace, "method", r.method, "host", r.host)
 	if r.port != 0 {
 		a = append(a, "port", r.port)
 	}
@@ -59,12 +65,19 @@ func (g *Gateway) refuse(c io.Writer, rec record, r refusal) {
 }
 
 // serve answers one connection: one request, and for a CONNECT it carries, the tunnel after it.
-func (g *Gateway) serve(c net.Conn) {
+// The connection's workspace is the one of the socket tag names, or when tag is nil the one of its
+// source address.
+func (g *Gateway) serve(c net.Conn, tag *socketTag) {
 	defer func() { _ = c.Close() }()
 	stop := context.AfterFunc(g.ctx, func() { _ = c.Close() })
 	defer stop()
 
-	rec := record{source: addrOf(c.RemoteAddr())}
+	rec := record{}
+	if tag != nil {
+		rec.socket = tag.path
+	} else {
+		rec.source = addrOf(c.RemoteAddr())
+	}
 	_ = c.SetReadDeadline(time.Now().Add(requestTimeout))
 	limited := &io.LimitedReader{R: c, N: maxRequestHeader}
 	br := bufio.NewReader(limited)
@@ -80,10 +93,10 @@ func (g *Gateway) serve(c net.Conn) {
 		g.refuse(c, rec, refusal{http.StatusServiceUnavailable, "the gateway holds no table"})
 		return
 	}
-	ws, ok := st.Lookup(rec.source)
+	ws, reason, ok := st.workspaceOf(rec.source, tag)
 	if !ok {
 		rec.host = hostOf(req)
-		g.refuse(c, rec, refusal{http.StatusForbidden, "the source address is no workspace's"})
+		g.refuse(c, rec, refusal{http.StatusForbidden, reason})
 		return
 	}
 	rec.workspace = ws.ID

@@ -1,0 +1,8 @@
+mvm-egress, the egress gateway of mvmd (https://github.com/garamsh/mvmd)
+
+mvm-egress is declared LicenseRef-Proprietary: All rights reserved. No licence
+to use, copy, modify or distribute this software is granted.
+
+The binary is built with Go and holds its runtime and standard library, which
+are licensed BSD-3-Clause. Their licence is LICENSE-go, beside this file. The
+binary holds no other third-party module.
