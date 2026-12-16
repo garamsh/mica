@@ -19,6 +19,7 @@ mod resources;
 mod restore;
 mod service;
 mod system;
+mod terminal;
 mod user;
 mod uuid;
 

@@ -8,11 +8,11 @@ use std::time::SystemTime;
 
 use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
-    EntryKind, ExecOutputGone, ExecRecord, ExecRequest, ExecStatus, FileEntry, HealthRequest, Ids,
-    InfoRequest, ListFilesRequest, OutputChunk, OutputStream, PatchFileRequest, PatchOutcome,
-    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, SearchFilesRequest,
-    SignalRequest, WriteExecInputRequest, WriteFileEnd, WriteFileRequest, WriteFileStart,
-    WrongFileKind, read_exec_output_response, write_file_request,
+    EntryKind, ExecOutputGone, ExecRecord, ExecRequest, ExecStatus, FileEntry, HealthRequest,
+    HelloRequest, Ids, ListFilesRequest, OutputChunk, OutputStream, PatchFileRequest, PatchOutcome,
+    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, ResizeTerminalRequest,
+    SearchFilesRequest, SignalRequest, TerminalSize, WriteExecInputRequest, WriteFileEnd,
+    WriteFileRequest, WriteFileStart, WrongFileKind, read_exec_output_response, write_file_request,
 };
 use hyper_util::rt::TokioIo;
 use sha2::{Digest, Sha256};
@@ -2006,13 +2006,202 @@ async fn search_files_matches_a_glob_against_paths_below_the_directory() -> Resu
 }
 
 #[tokio::test]
-async fn health_answers_and_info_names_the_version_and_the_contracts_served() -> Result {
+async fn health_answers_and_hello_names_the_version_the_contracts_and_the_common_features() -> Result
+{
     let mut h = Harness::start().await?;
 
     h.client.health(HealthRequest {}).await?;
-    let info = h.client.info(InfoRequest {}).await?.into_inner();
+    let hello = h
+        .client
+        .hello(HelloRequest {
+            client_version: "0.0.0-test".into(),
+            features: vec!["plugins/v1".into(), "terminal/v1".into()],
+        })
+        .await?
+        .into_inner();
 
-    assert_eq!(info.agent_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(info.api_versions, ["v1alpha1"]);
+    assert_eq!(hello.agent_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(hello.api_versions, ["v1alpha1"]);
+    // Only what both serve: the agent does not serve plugins/v1.
+    assert_eq!(hello.features, ["terminal/v1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn hello_to_a_client_that_serves_no_feature_of_the_agent_lists_none() -> Result {
+    let mut h = Harness::start().await?;
+
+    let hello = h
+        .client
+        .hello(HelloRequest {
+            client_version: "0.0.0-old".into(),
+            features: vec!["terminal/v2".into()],
+        })
+        .await?
+        .into_inner();
+
+    assert!(hello.features.is_empty(), "{:?}", hello.features);
+    assert_eq!(hello.api_versions, ["v1alpha1"]);
+    Ok(())
+}
+
+async fn start_on_terminal(
+    h: &mut Harness,
+    id: &str,
+    script: &str,
+    rows: u32,
+    columns: u32,
+) -> Result {
+    h.client
+        .exec(ExecRequest {
+            exec_id: id.into(),
+            argv: vec![SH.into(), "-c".into(), script.into()],
+            terminal: Some(TerminalSize { rows, columns }),
+            ..ExecRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+async fn resize(
+    h: &mut Harness,
+    id: &str,
+    rows: u32,
+    columns: u32,
+) -> std::result::Result<(), tonic::Status> {
+    h.client
+        .resize_terminal(ResizeTerminalRequest {
+            exec_id: id.into(),
+            size: Some(TerminalSize { rows, columns }),
+        })
+        .await?;
+    Ok(())
+}
+
+/// Read the stream until its output so far contains `text`, and return that output.
+async fn read_until(stream: &mut Streaming<ReadExecOutputResponse>, text: &str) -> Result<String> {
+    let mut seen = Vec::new();
+    while !String::from_utf8_lossy(&seen).contains(text) {
+        match stream.message().await?.ok_or("the stream ended")?.part {
+            Some(read_exec_output_response::Part::Chunk(chunk)) => {
+                assert_eq!(
+                    chunk.stream(),
+                    OutputStream::Stdout,
+                    "a terminal's output is stdout"
+                );
+                seen.extend(chunk.data);
+            }
+            _ => {
+                return Err(format!(
+                    "the command ended before {text:?}: {:?}",
+                    String::from_utf8_lossy(&seen)
+                )
+                .into());
+            }
+        }
+    }
+    Ok(String::from_utf8_lossy(&seen).into_owned())
+}
+
+#[tokio::test]
+async fn a_command_on_a_terminal_reads_its_size_takes_input_and_sees_a_resize() -> Result {
+    let mut h = Harness::start().await?;
+    start_on_terminal(
+        &mut h,
+        "t1",
+        "[ -t 0 ] && [ -t 1 ] && echo on-a-terminal; stty size; read line; stty size; echo got-$line",
+        24,
+        80,
+    )
+    .await?;
+    let mut stream = h.output_from_the_start("t1").await?;
+    let first = read_until(&mut stream, "24 80").await?;
+    assert!(first.contains("on-a-terminal"), "{first:?}");
+
+    resize(&mut h, "t1", 40, 100).await?;
+    let taken = write_input(&mut h, "t1", 0, b"hello\n", false).await?;
+    assert_eq!(taken.accepted_offset, 6);
+
+    let (chunks, record) = collect_output(&mut stream).await?;
+    let rest = String::from_utf8_lossy(&stream_bytes(&chunks, OutputStream::Stdout)).into_owned();
+    assert!(rest.contains("40 100"), "{rest:?}");
+    assert!(rest.contains("got-hello"), "{rest:?}");
+    assert!(stream_bytes(&chunks, OutputStream::Stderr).is_empty());
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert_eq!(record.exit_code, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_terminal_session_ends_with_its_command_and_then_takes_no_resize_or_input() -> Result {
+    let mut h = Harness::start().await?;
+    start_on_terminal(&mut h, "t1", "echo ready; sleep 30", 24, 80).await?;
+    let mut stream = h.output_from_the_start("t1").await?;
+    read_until(&mut stream, "ready").await?;
+
+    // The terminal's hangup ends the shell, as closing a terminal window does.
+    h.client
+        .signal(SignalRequest {
+            exec_id: "t1".into(),
+            signal: 1,
+        })
+        .await?;
+    let (_, record) = collect_output(&mut stream).await?;
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert_eq!(record.term_signal, 1);
+
+    let late = resize(&mut h, "t1", 30, 90)
+        .await
+        .err()
+        .ok_or("a resize of an ended terminal was accepted")?;
+    assert_eq!(late.code(), Code::FailedPrecondition);
+    let input = write_input(&mut h, "t1", 0, b"x", false)
+        .await
+        .err()
+        .ok_or("input to an ended terminal was accepted")?;
+    assert_eq!(input.code(), Code::FailedPrecondition);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_needs_a_running_terminal_exec_and_a_size_of_one_to_65535() -> Result {
+    let mut h = Harness::start().await?;
+    start_with_input(&mut h, "piped", &["/bin/cat"], 0).await?;
+    start_on_terminal(&mut h, "t1", "sleep 30", 24, 80).await?;
+
+    let piped = resize(&mut h, "piped", 24, 80)
+        .await
+        .err()
+        .ok_or("a resize of an exec with no terminal was accepted")?;
+    assert_eq!(piped.code(), Code::FailedPrecondition);
+    let unknown = resize(&mut h, "absent", 24, 80)
+        .await
+        .err()
+        .ok_or("a resize of an unknown exec was accepted")?;
+    assert_eq!(unknown.code(), Code::NotFound);
+    for (rows, columns) in [(0, 80), (24, 65536)] {
+        let wrong = resize(&mut h, "t1", rows, columns)
+            .await
+            .err()
+            .ok_or("a resize to a size out of range was accepted")?;
+        assert_eq!(wrong.code(), Code::InvalidArgument);
+    }
+    let start = h
+        .client
+        .exec(ExecRequest {
+            exec_id: "t2".into(),
+            argv: vec!["/bin/true".into()],
+            terminal: Some(TerminalSize {
+                rows: 0,
+                columns: 80,
+            }),
+            ..ExecRequest::default()
+        })
+        .await
+        .err()
+        .ok_or("a terminal with no rows was started")?;
+    assert_eq!(start.code(), Code::InvalidArgument);
+    // The control: a size in range is taken.
+    resize(&mut h, "t1", 1, 65535).await?;
     Ok(())
 }

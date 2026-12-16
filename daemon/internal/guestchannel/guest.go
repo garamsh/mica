@@ -332,9 +332,9 @@ func (g *Guest) Health(ctx context.Context, id machine.MachineID) error {
 	})
 }
 
-// Boot implements machine.Guest. It first reads the agent's Info and sends
-// nothing to an agent that does not serve apiVersion. A boot step that failed
-// is a *machine.BootStepError.
+// Boot implements machine.Guest. It first says Hello, naming no feature since
+// the daemon uses none, and sends nothing to an agent that does not serve
+// apiVersion. A boot step that failed is a *machine.BootStepError.
 func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.GuestBoot) (*machine.IDs, error) {
 	req := &guestv1alpha1.BootRequest{
 		ImageUuid:    boot.ImageUUID,
@@ -354,13 +354,13 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 	}
 	var entrypoint *machine.IDs
 	err := g.run(ctx, id, opBoot, func(c guestv1alpha1.GuestServiceClient) error {
-		info, err := c.Info(ctx, &guestv1alpha1.InfoRequest{}, grpc.WaitForReady(true))
+		hello, err := c.Hello(ctx, &guestv1alpha1.HelloRequest{}, grpc.WaitForReady(true))
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(info.GetApiVersions(), apiVersion) {
+		if !slices.Contains(hello.GetApiVersions(), apiVersion) {
 			return fmt.Errorf("the Guest Agent %q serves the API versions %q and not %q, the version this daemon speaks",
-				info.GetAgentVersion(), info.GetApiVersions(), apiVersion)
+				hello.GetAgentVersion(), hello.GetApiVersions(), apiVersion)
 		}
 		// The time is read here, after the agent has answered: the agent
 		// listens some time after the VMM starts.

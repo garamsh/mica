@@ -377,6 +377,7 @@ impl Boot {
                     user: String::new(),
                     stdin: false,
                     timeout_seconds: 0,
+                    terminal: None,
                 },
                 identity.as_ref(),
             )
