@@ -24,6 +24,11 @@ const FILES: &str = "/run/mvmd/files";
 /// share takes effect, and it can be executed from, since a workspace holds the
 /// programs built in it (ADR 0110 item 6).
 const HOST_DIRECTORY_FLAGS: MsFlags = MsFlags::MS_NODEV.union(MsFlags::MS_NOSUID);
+/// Where the pseudo-terminals are, mounted inside /dev so they move with it into the new root.
+const DEVPTS: &str = "/dev/pts";
+/// A terminal's secondary side is readable and writable by its owner and writable by the tty
+/// group, and anyone may open the multiplexer.
+const DEVPTS_OPTIONS: &str = "mode=0620,gid=5,ptmxmode=0666";
 const OVERLAY_OPTIONS: &str = "lowerdir=/mnt/image,upperdir=/mnt/disk/upper,workdir=/mnt/disk/work";
 
 /// Mounts through the `mount` system call.
@@ -113,6 +118,15 @@ impl Mounts for LinuxMounts {
         )?;
         mount_at(Some("proc"), Path::new("/proc"), Some("proc"), none, None)?;
         mount_at(Some("sysfs"), Path::new("/sys"), Some("sysfs"), none, None)?;
+        // A terminal of an exec is a pseudo-terminal of this instance; devtmpfs's /dev/ptmx reaches
+        // it too, for a workload that opens its own. Group 5 is tty by the convention images follow.
+        mount_at(
+            Some("devpts"),
+            Path::new(DEVPTS),
+            Some("devpts"),
+            MsFlags::MS_NOSUID | MsFlags::MS_NOEXEC,
+            Some(DEVPTS_OPTIONS),
+        )?;
         // Current kernels attach /dev/console to init before it runs; attaching it again through
         // devtmpfs covers a kernel that did not. With no console configured it cannot be
         // opened, and the agent then has no stream to report on.

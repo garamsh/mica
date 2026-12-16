@@ -15,8 +15,8 @@ use crate::uuid::{Filesystem, Uuid};
 
 /// The mounts of the boot. Where each filesystem is mounted is the implementation's.
 pub trait Mounts: Send + Sync {
-    /// Mount the pseudo filesystems the agent needs (devices, process information, kernel
-    /// information) and attach the console to the agent's standard streams.
+    /// Mount the pseudo filesystems the agent needs (devices, pseudo-terminals, process
+    /// information, kernel information) and attach the console to the agent's standard streams.
     fn prepare(&self) -> io::Result<()>;
 
     /// The block device whose `filesystem` carries `uuid`; an error when none or several do.
