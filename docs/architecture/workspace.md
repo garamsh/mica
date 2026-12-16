@@ -59,7 +59,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 
 ### The gateway and secrets
 
-- `mvm-egress` is a workspace's only way out: proxy and `CONNECT`, 80 and 443 by SNI and Host, DNS; UDP, QUIC, ICMP and IPv6 dropped, DNS excepted (items 6, 7).
+- The egress gateway, `sluice` (garamsh/sluice, ADR 0151), is a workspace's only way out: proxy and `CONNECT`, 80 and 443 by SNI and Host, DNS; UDP, QUIC, ICMP and IPv6 dropped, DNS excepted (items 6, 7).
 - On a desktop the gateway runs as the user's own process and knows a workspace by the Unix socket its connection came in on, not by a source address; garam's sandbox shows a bot its own sockets only ([ADR 0124](./adr/0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md) items 4 to 6).
 - A secret binds to a host and a path prefix; run configuration holds no secret, only names the gateway substitutes (items 7, 9).
 - A cluster's gateway holds an organization's secrets, a PC's that PC's personal secrets (item 10).

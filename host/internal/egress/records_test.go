@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 func use(count int64) egressapi.Record {

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/garamsh/mvmd/lib/sealed"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // SecretRequest is the body of PUT .../secrets/{name}: the value, sealed to a gateway key of the

@@ -24,8 +24,8 @@ import (
 
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/machineapi"
-	"github.com/garamsh/mvmd/lib/sealed"
 	"github.com/garamsh/mvmd/mvmctl/internal/singlehost"
+	"github.com/garamsh/sluice/sealed"
 )
 
 func TestSocketSigner_ReadsTheAuthoritiesAndSendsRootsRequestOnTheSocket(t *testing.T) {

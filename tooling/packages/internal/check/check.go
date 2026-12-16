@@ -1,7 +1,8 @@
 // Package check reads the packages packaging/build.sh wrote for a release, a .deb, an .rpm and an
 // Arch package of each (ADR 0080, ADR 0086), and fails unless each installs what those ADRs say it
 // does: its files with their modes, owned by root, and in an Arch package the .deb's contents; its
-// dependencies on the release's other packages, at the release's version; the .rpm's and the Arch
+// dependencies on the release's other packages, at the release's version, and on sluice, at the
+// version of the sluice release mvmd pins (ADR 0151); the .rpm's and the Arch
 // package's licence, which ADR 0085 names; maintainer scripts that parse, are the same in every
 // format, with an Arch package's post-upgrade script its post-install script, and, for a package
 // with a unit, restart that unit on an upgrade, for mvmd apply its sysctl.d file (ADR 0087), and
@@ -43,6 +44,9 @@ type spec struct {
 	// release names the packages of the same release it depends on, at that exact version, and
 	// other the distribution's, by name alone.
 	release, other []string
+	// sluice is true for a package that depends on the sluice package at the version of the
+	// sluice release mvmd pins (ADR 0151).
+	sluice bool
 	// units are the units its scripts restart on an upgrade and stop on a removal.
 	units []string
 	// restarts are other packages' units its scripts restart on an upgrade and leave on a removal:
@@ -89,8 +93,8 @@ var specs = []spec{
 			"/usr/bin/mvmd": exe, "/usr/libexec/mvmd/mvmd-supervisor": exe, unit + "mvmd.service": data,
 			unit + "var-lib-mvmd-images.mount": data, sysctld + "60-mvmd.conf": data,
 			"/usr/share/mvmd/mvmd.json.tmpl": data}},
-	{name: "mvm-hostd", scripts: true, release: []string{"mvmctl", "mvmd", "mvm-egress"}, other: []string{"nftables"}, units: []string{"mvm-hostd.service"},
-		files: map[string]fs.FileMode{"/usr/bin/mvm-hostd": exe, unit + "mvm-hostd.service": data}},
+	{name: "mvm-hostd", scripts: true, release: []string{"mvmctl", "mvmd"}, sluice: true, other: []string{"nftables"}, units: []string{"mvm-hostd.service"},
+		files: map[string]fs.FileMode{"/usr/bin/mvm-hostd": exe, unit + "mvm-hostd.service": data, unit + "sluice.service.d/mvmd.conf": data}},
 	{name: "mvm-signer", scripts: true, release: []string{"mvmctl"}, units: []string{"mvm-signer.service"},
 		files: map[string]fs.FileMode{"/usr/bin/mvm-signer": exe, unit + "mvm-signer.service": data,
 			sysusers + "mvm-signer.conf": data}},
@@ -100,9 +104,6 @@ var specs = []spec{
 	{name: "mvm-proxy", scripts: true, release: []string{"mvmctl"}, units: []string{"mvm-proxy.service"},
 		ids: map[string]uint32{"mvm-proxy": wire.ProxyUID}, files: map[string]fs.FileMode{"/usr/bin/mvm-proxy": exe,
 			unit + "mvm-proxy.service": data, sysusers + "mvm-proxy.conf": data}},
-	{name: "mvm-egress", scripts: true, release: []string{"mvmctl"}, units: []string{"mvm-egress.service"},
-		ids: map[string]uint32{"mvm-egress": wire.EgressUID}, files: map[string]fs.FileMode{"/usr/bin/mvm-egress": exe,
-			unit + "mvm-egress.service": data, sysusers + "mvm-egress.conf": data}},
 	{name: "mvm-vmm-firecracker", scripts: true, license: upstreamVMM, restarts: []string{"mvmd.service"},
 		files: map[string]fs.FileMode{vmmDir + "firecracker/firecracker": exe, vmmDir + "firecracker/vmm.json": data,
 			"/usr/share/doc/mvm-vmm-firecracker/LICENSE": data, "/usr/share/doc/mvm-vmm-firecracker/NOTICE": data,
@@ -129,9 +130,11 @@ func rpmFile(name, version string) string  { return name + "-" + version + ".x86
 func archFile(name, version string) string { return name + "-" + version + "-x86_64" + pkgfile.ArchExt }
 
 // Dir checks the packages of the release tag in dir, which must hold those and nothing else, and
-// returns one line for each package it checked.
-func Dir(dir, tag string) ([]string, error) {
+// returns one line for each package it checked. sluiceTag is the tag of the sluice release mvmd
+// pins, which a package that depends on sluice names exactly.
+func Dir(dir, tag, sluiceTag string) ([]string, error) {
 	debV, rpmV, archV := Versions(tag)
+	sDebV, sRPMV, sArchV := Versions(sluiceTag)
 	want := map[string]bool{}
 	for _, s := range specs {
 		want[debFile(s.name, debV)] = true
@@ -169,10 +172,15 @@ func Dir(dir, tag string) ([]string, error) {
 	if out, err := exec.Command("cp", "-a", hostUnits+"/.", filepath.Join(root, unit)).CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("copy %s: %v: %s", hostUnits, err, out)
 	}
-	var lines, units []string
+	var lines, units, dropIns []string
 	for _, s := range specs {
 		for path := range s.files {
-			if after, ok := strings.CutPrefix(path, unit); ok {
+			// A drop-in, under a unit's .d directory, is no unit of its own: systemd-analyze verify
+			// reads it with the unit it is for.
+			after, ok := strings.CutPrefix(path, unit)
+			if d, _, isDropIn := strings.Cut(after, ".d/"); ok && isDropIn {
+				dropIns = append(dropIns, d)
+			} else if ok {
 				units = append(units, after)
 			}
 		}
@@ -188,9 +196,9 @@ func Dir(dir, tag string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		errs = append(errs, s.check(deb, debV, func(n string) string { return n + " (= " + debV + ")" })...)
-		errs = append(errs, s.check(rpm, rpmV, func(n string) string { return n + " = " + rpmV })...)
-		errs = append(errs, s.check(arch, archV, func(n string) string { return n + "=" + archV })...)
+		errs = append(errs, s.check(deb, debV, func(n string) string { return n + " (= " + debV + ")" }, "sluice (= "+sDebV+")")...)
+		errs = append(errs, s.check(rpm, rpmV, func(n string) string { return n + " = " + rpmV }, "sluice = "+sRPMV)...)
+		errs = append(errs, s.check(arch, archV, func(n string) string { return n + "=" + archV }, "sluice="+sArchV)...)
 		errs = append(errs, s.checkIDs(deb)...)
 		want := cmp.Or(s.license, proprietary)
 		if rpm.License != want {
@@ -209,12 +217,24 @@ func Dir(dir, tag string) ([]string, error) {
 		lines = append(lines, fmt.Sprintf("%s %s: %d file(s), %d script(s), %d unit(s) restarted on an upgrade, in the .deb, the .rpm and the Arch package",
 			s.name, debV, len(deb.Files), len(deb.Scripts), len(s.units)+len(s.restarts)))
 	}
+	// A drop-in for a unit another release installs, sluice.service, is read with a stand-in of that
+	// unit, so systemd-analyze verify reads the drop-in too.
+	for _, d := range dropIns {
+		p := filepath.Join(root, unit, d)
+		if _, err := os.Stat(p); err == nil || slices.Contains(units, d) {
+			continue
+		}
+		if err := os.WriteFile(p, []byte(standInUnit), 0o644); err != nil {
+			return nil, err
+		}
+		units = append(units, d)
+	}
 	errs = append(errs, verifyRoot(root, units)...)
 	return lines, errors.Join(errs...)
 }
 
-// check compares one package file with s.
-func (s spec) check(p pkgfile.Package, version string, exact func(string) string) []error {
+// check compares one package file with s. sluice is its format's dependency on the pinned sluice.
+func (s spec) check(p pkgfile.Package, version string, exact func(string) string, sluice string) []error {
 	var errs []error
 	bad := func(format string, a ...any) {
 		errs = append(errs, fmt.Errorf("%s %s: %s", s.name, version, fmt.Sprintf(format, a...)))
@@ -241,6 +261,9 @@ func (s spec) check(p pkgfile.Package, version string, exact func(string) string
 	var depends []string
 	for _, n := range s.release {
 		depends = append(depends, exact(n))
+	}
+	if s.sluice {
+		depends = append(depends, sluice)
 	}
 	depends = append(depends, s.other...)
 	if !slices.Equal(p.Depends, depends) {
@@ -345,6 +368,10 @@ func extract(p pkgfile.Package, root string) error {
 	}
 	return nil
 }
+
+// standInUnit stands in for a unit no package of the release installs and one of them carries a
+// drop-in for; its one command is the one verifyRoot gives the root.
+const standInUnit = "[Unit]\nDescription=stand-in for another release's unit\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/mkdir -p /run/stand-in\n"
 
 // hostUnits is where this machine's systemd keeps its units.
 const hostUnits = "/usr/lib/systemd/system"

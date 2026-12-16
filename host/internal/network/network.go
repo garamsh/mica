@@ -127,6 +127,9 @@ type Config struct {
 	// wire.EgressPort (naru ADR 0081 item 1), and their model API requests on, at wire.LLMPort (ADR
 	// 0111): a Machine reaches those ports of the host and no other, and nothing else reaches them. The zero value means the host runs no gateway.
 	Gateway netip.Addr
+	// GatewayUID is the ID of the gateway's user, wire.EgressUser, as the host gave it: with a
+	// Gateway, the gateway reaches no mail port (ADR 0105, ADR 0151).
+	GatewayUID uint32
 	// LAN is the interface the host announces exposed addresses on; empty means the host exposes
 	// none.
 	LAN string

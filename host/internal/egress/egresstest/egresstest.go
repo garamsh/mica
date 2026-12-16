@@ -1,4 +1,4 @@
-// Package egresstest is a fake mvm-egress for tests: it serves lib/egressapi's control API on a
+// Package egresstest is a fake egress gateway, sluice, for tests: it serves sluice's egressapi control API on a
 // unix socket, checks each table as the gateway does (egressapi.Table.Check), keeps the last one it
 // took, answers the keys a test sets, and answers a workspace's CA, a certificate of its own text, for a workspace the table gives
 // an intercepted destination.
@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // Gateway is the fake gateway.

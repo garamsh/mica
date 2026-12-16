@@ -1,6 +1,6 @@
 # ADR 0104: A secret reaches the egress gateway sealed with HPKE to a cluster gateway key, bound to every field but its value, and only mvm-egress opens it, amending ADR 0081 item 6
 
-> Status: accepted; the provider `llm` added, and item 10 joined, by [ADR 0111](./0111-an-llm-secrets-key-is-put-in-only-at-the-gateways-llm-listener-for-a-model-it-allows-within-its-limits-and-the-gateway-counts-each-machines-usage-amending-adr-0104.md)
+> Status: accepted; the provider `llm` added, and item 10 joined, by [ADR 0111](./0111-an-llm-secrets-key-is-put-in-only-at-the-gateways-llm-listener-for-a-model-it-allows-within-its-limits-and-the-gateway-counts-each-machines-usage-amending-adr-0104.md); the gateway that opens a value, sluice, and the sealed format, `github.com/garamsh/sluice/sealed`, named by [ADR 0151](./0151-the-egress-gateway-is-sluice-a-program-of-another-repository-mvmd-pins-one-sluice-release-by-the-tag-of-its-modules-and-mvm-hostd-depends-on-its-package-superseding-adr-0124-items-4-to-6.md)
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

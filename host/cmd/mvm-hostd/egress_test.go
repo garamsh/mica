@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"os/user"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ import (
 	"github.com/garamsh/mvmd/host/internal/egress/egresstest"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/host/internal/network"
-	"github.com/garamsh/mvmd/lib/egressapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 func TestGatewayForbidden_ASingleHostForbidsItsMachinePrefixes(t *testing.T) {
@@ -127,4 +128,22 @@ func TestStartEgress_FailsWithoutMvmdsMachinePrefixes(t *testing.T) {
 
 func TestHostMesh_IsNoneOnAHostWithNoNetworkManager(t *testing.T) {
 	assert.Nil(t, hostMesh(nil), "a single host has no mesh")
+}
+
+func TestGatewayUID_IsTheIDTheHostGaveTheGatewaysUser(t *testing.T) {
+	var asked string
+	uid, err := gatewayUID(func(name string) (*user.User, error) {
+		asked = name
+		return &user.User{Username: name, Uid: "991"}, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(991), uid, "the ID the sluice package's user was given, not a fixed one (ADR 0151)")
+	assert.Equal(t, "sluice", asked)
+}
+
+func TestGatewayUID_RefusesAHostWithNoGatewayUser(t *testing.T) {
+	_, err := gatewayUID(func(name string) (*user.User, error) { return nil, user.UnknownUserError(name) })
+	require.ErrorContains(t, err, "install the sluice package")
+	_, err = gatewayUID(func(name string) (*user.User, error) { return &user.User{Username: name, Uid: "S-1-5-18"}, nil })
+	require.ErrorContains(t, err, "not a number", "control: a user found with an ID that is no number is refused too")
 }

@@ -12,11 +12,13 @@ import (
 	"os"
 
 	"github.com/garamsh/mvmd/lib/atomicfile"
-	"github.com/garamsh/mvmd/lib/sealed"
+	"github.com/garamsh/mvmd/lib/wire"
+	"github.com/garamsh/sluice/sealed"
 )
 
-// egressUser is mvm-egress's user and group, which owns the gateway key and reads its directory.
-const egressUser = "mvm-egress"
+// egressUser is the egress gateway's user and group, which owns the gateway key and reads its
+// directory.
+const egressUser = wire.EgressUser
 
 // readGatewayKey reads setup's gateway key, GatewayKey: nil where there is none, and an error
 // naming the file where it is not a regular file holding an X25519 private key in PKCS #8 PEM,
@@ -44,10 +46,10 @@ func (h Host) readGatewayKey() (*ecdh.PrivateKey, error) {
 }
 
 // gatewayKey keeps setup's gateway key, GatewayKey, and returns its public half's 32 bytes. It
-// makes GatewayKeysDir, root's in mvm-egress's group, mode 0750, so mvm-egress reads it and cannot
+// makes GatewayKeysDir, root's in sluice's group, mode 0750, so sluice reads it and cannot
 // swap the entries setup reads and gives it; makes the key where there is none; and keeps one that
-// readGatewayKey reads, which Setup has checked before it made anything. The key is mvm-egress's,
-// mode 0600, as mvm-egress takes a key file (ADR 0104 item 3). It marks mvm-egress changed when it
+// readGatewayKey reads, which Setup has checked before it made anything. The key is sluice's,
+// mode 0600, as sluice takes a key file (ADR 0104 item 3). It marks sluice changed when it
 // makes the key, so the gateway's restart lists it at once.
 func (h Host) gatewayKey(ctx context.Context, changed map[string]bool) ([]byte, error) {
 	if _, err := h.Commands.Run(ctx, "install", "-d", "-o", "root", "-g", egressUser, "-m", "0750", h.path(GatewayKeysDir)); err != nil {
@@ -61,7 +63,7 @@ func (h Host) gatewayKey(ctx context.Context, changed map[string]bool) ([]byte, 
 		if key, err = h.makeGatewayKey(); err != nil {
 			return nil, err
 		}
-		changed["mvm-egress.service"] = true
+		changed["sluice.service"] = true
 	default:
 		h.logf("kept the gateway key %s, ID %s", GatewayKey, sealed.KeyID(key.PublicKey().Bytes()))
 	}

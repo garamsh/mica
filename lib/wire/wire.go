@@ -97,21 +97,22 @@ const (
 	ProxyRedirectPort   = 80
 )
 
-// What mvm-hostd and mvm-egress share on a host that runs Machines (ADR 0081, ADR 0083).
+// Where mvm-hostd finds the egress gateway on a host that runs Machines: sluice, a program of
+// github.com/garamsh/sluice, at the defaults of the release mvmd pins (ADR 0081, ADR 0083, ADR 0151).
 const (
 	// EgressPort is the port the egress gateway takes Machines' proxy connections on, at the
-	// host's machine gateway address (ADR 0081 item 1; the port #920's plan chose).
+	// host's machine gateway address (ADR 0081 item 1), sluice's --proxy-port.
 	EgressPort = "3128"
 	// LLMPort is the port of the gateway's LLM listener, at the same address: plain HTTP, through
-	// which a Machine reaches a model API with its llm secret's key put in (ADR 0111).
+	// which a Machine reaches a model API with its llm secret's key put in (ADR 0111), sluice's
+	// --llm-port.
 	LLMPort = "8090"
-	// EgressRunDir is the gateway's own directory, and EgressControlSocket in it the unix socket
-	// of its control API (lib/egressapi), through which mvm-hostd sets its table.
-	EgressRunDir        = "/run/mvm-egress"
-	EgressControlSocket = EgressRunDir + "/control.sock"
-	// EgressUID is the user and group mvm-egress runs as, the ID after ProxyUID. The control
-	// socket is the gateway's, and mvm-hostd reaches it as root.
-	EgressUID uint32 = 6004
+	// EgressControlSocket is the unix socket of the gateway's control API (sluice's egressapi),
+	// sluice's --control, through which mvm-hostd sets its table as root.
+	EgressControlSocket = "/run/sluice/control.sock"
+	// EgressUser is the system user the gateway runs as, whose ID the host picks; mvm-hostd looks it
+	// up for the rule that holds the gateway to no mail port (ADR 0105, ADR 0151).
+	EgressUser = "sluice"
 )
 
 // ProxyMaxConns bounds the client connections mvm-proxy holds at once, and ProxyMaxPerSource

@@ -119,7 +119,7 @@ func TestCheck_ImportsAlongTheProgramsDirectionPass(t *testing.T) {
 	res := check(t, "layers")
 	assert.Empty(t, res.LayerViolations)
 	assert.Empty(t, res.Violations)
-	assert.Equal(t, 12, res.Modules)
+	assert.Equal(t, 10, res.Modules)
 }
 
 // Each case is the layers tree with one file more, which makes one import against the direction.
@@ -131,10 +131,6 @@ func TestCheck_ImportOfAnAPIAgainstTheProgramsDirectionFails(t *testing.T) {
 		{"orchd skips hostd for the runtime API", "orch", "orch", "lib/runtimeapi", "orch"},
 		{"the proxy imports the host API", "proxy", "proxy", "lib/hostapi", "proxy"},
 		{"the proxy imports the Machine API", "proxy", "proxy", "lib/machineapi", "proxy"},
-		{"the gateway imports the host API", "egress", "egress", "lib/hostapi", "egress"},
-		{"the gateway imports the route API", "egress", "egress", "lib/routeapi", "egress"},
-		{"the gateway's API imports the Machine API", "lib/egressapi", "egressapi", "lib/machineapi", "lib/egressapi"},
-		{"orchd imports the gateway's API", "orch", "orch", "lib/egressapi", "orch"},
 		{"the runtime API imports another API", "lib/runtimeapi", "runtimeapi", "lib/hostapi", "lib/runtimeapi"},
 		{"the host API imports orch's", "lib/hostapi", "hostapi", "lib/orchapi", "lib/hostapi"},
 		{"the route API imports the host API", "lib/routeapi", "routeapi", "lib/hostapi", "lib/routeapi"},

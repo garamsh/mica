@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // getEgressRecords answers the records of the host's egress gateway after the sequence the query's

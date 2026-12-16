@@ -16,11 +16,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/machineapi"
 	"github.com/garamsh/mvmd/lib/routeapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // Host is hostd's own microVM, snapshot and guest code, as the Machine API calls it in process: the

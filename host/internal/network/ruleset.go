@@ -146,7 +146,7 @@ func Ruleset(c Config) string {
 	if c.Gateway.IsValid() {
 		line("\tchain output {")
 		line("\t\ttype filter hook output priority 0; policy accept;")
-		line("\t\tmeta skuid %d tcp dport { %s } counter drop comment \"the gateway to a mail port\"", wire.EgressUID, mailPortList())
+		line("\t\tmeta skuid %d tcp dport { %s } counter drop comment \"the gateway to a mail port\"", c.GatewayUID, mailPortList())
 		line("\t}")
 	}
 	if c.TapPrefix != "" && len(machines) > 0 {

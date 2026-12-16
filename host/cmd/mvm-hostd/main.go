@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -25,11 +26,11 @@ import (
 	"github.com/garamsh/mvmd/host/internal/hardware"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/host/internal/network"
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/metrics"
 	"github.com/garamsh/mvmd/lib/wire"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // defaultTapPrefix is the name prefix mvmd gives a microVM's tap device, followed by 11 hex digits,
@@ -48,7 +49,7 @@ func main() {
 		hostFile = flag.String("host-file", "/run/mvm-hostd/host.json", "region and labels, written by init from spec.host")
 		initFile = flag.String("init-file", "/run/mvm-hostd/init.json", "the version, slot and last upgrade of the naru the host runs, written by init")
 		socket   = flag.String("mvmd-socket", "/run/mvmd.sock", "mvmd's runtime API socket")
-		gateway  = flag.String("machine-gateway", "", "gateway of the microVMs' network, mvmd's network.ipv4_gateway: written into the seed of an OS-form microVM, admitted at each service's port of a Machine in single-host mode, and the address the host's egress gateway, mvm-egress, listens on, which every image-form microVM on no network leaves through (naru ADR 0081); without it such a create or resume is refused")
+		gateway  = flag.String("machine-gateway", "", "gateway of the microVMs' network, mvmd's network.ipv4_gateway: written into the seed of an OS-form microVM, admitted at each service's port of a Machine in single-host mode, and the address the host's egress gateway, sluice, listens on, which every image-form microVM on no network leaves through (naru ADR 0081); without it such a create or resume is refused")
 		length   = flag.Duration("fence-length", 10*time.Minute, "how long each renewal arms mvmd's fencing deadline")
 		interval = flag.Duration("fence-interval", time.Minute, "how often the deadline is renewed")
 
@@ -174,6 +175,14 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	var gwUID uint32
+	if gw.IsValid() && *management != "" {
+		var err error
+		if gwUID, err = gatewayUID(user.Lookup); err != nil {
+			log.Error("cannot hold the egress gateway to no mail port", "err", err.Error())
+			os.Exit(1)
+		}
+	}
 	var nets api.Networks
 	var netMgr *network.Manager
 	var hostLimits *hostapi.MachineLimits
@@ -181,7 +190,7 @@ func main() {
 	if *management != "" {
 		m, err := networkManager(context.Background(), networkConfig{
 			management: *management, tapPrefix: *tapPrefix, egress: *egress,
-			tunnel: *tunnel, tunnelKey: *tunnelKey, tunnelPort: *tunnelPort, state: *netState, lan: *lan, proxy: proxyPorts, forbidden: forbidden, gateway: gw,
+			tunnel: *tunnel, tunnelKey: *tunnelKey, tunnelPort: *tunnelPort, state: *netState, lan: *lan, proxy: proxyPorts, forbidden: forbidden, gateway: gw, gatewayUID: gwUID,
 			limits: limitsDefault, maxLimits: limitsMax,
 		})
 		if err != nil {

@@ -6,11 +6,9 @@ toolchain go1.26.12
 use (
 	./daemon
 	./e2e
-	./egress
 	./host
 	./lib/atomicfile
 	./lib/connlimit
-	./lib/egressapi
 	./lib/hostapi
 	./lib/identity
 	./lib/init
@@ -21,7 +19,6 @@ use (
 	./lib/orchapi
 	./lib/routeapi
 	./lib/runtimeapi
-	./lib/sealed
 	./lib/shimapi
 	./lib/trust
 	./lib/wire

@@ -1,6 +1,6 @@
 # ADR 0105: A host holds each Machine's egress to no mail port, a rate and a number of open connections in its table inet naru, and keeps what a create asked for as an mvmd annotation
 
-> Status: accepted
+> Status: accepted; the gateway's user, `sluice` with the ID the host gave it, amended by [ADR 0151](./0151-the-egress-gateway-is-sluice-a-program-of-another-repository-mvmd-pins-one-sluice-release-by-the-tag-of-its-modules-and-mvm-hostd-depends-on-its-package-superseding-adr-0124-items-4-to-6.md)
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

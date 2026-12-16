@@ -15,7 +15,7 @@ Checked as [README.md](./README.md) states. The cluster file's format is what `m
 
 ## Each host
 
-A Debian or Ubuntu x86_64 VM with `/dev/kvm` (nested virtualisation on the hypervisor), cgroup v2, a kernel with `CONFIG_FS_VERITY` and Landlock ABI 6, two disks (the root disk and the state disk) and one network interface on the LAN with a static address. Every member runs the same units: `mvm-signer`, `mvm-orchd`, `mvmd`, `mvm-hostd` and `mvm-egress`, which `mvm-hostd` starts. Three members are the first cluster; the count is odd. A host that runs Machines alone, listed under `hosts` in the cluster file, runs `mvmd`, `mvm-hostd` and `mvm-egress` and takes the six packages of section 1 other than `mvm-signer` and `mvm-orchd`.
+A Debian or Ubuntu x86_64 VM with `/dev/kvm` (nested virtualisation on the hypervisor), cgroup v2, a kernel with `CONFIG_FS_VERITY` and Landlock ABI 6, two disks (the root disk and the state disk) and one network interface on the LAN with a static address. Every member runs the same units: `mvm-signer`, `mvm-orchd`, `mvmd`, `mvm-hostd` and `sluice`, the egress gateway, which `mvm-hostd` starts. Three members are the first cluster; the count is odd. A host that runs Machines alone, listed under `hosts` in the cluster file, runs `mvmd`, `mvm-hostd` and `sluice` and takes the six packages of section 1 other than `mvm-signer` and `mvm-orchd`.
 
 ## 1. The packages
 
@@ -27,15 +27,15 @@ Kept apart from everything below, so that changing where they come from changes 
 | `mvm-guest` | the guest kernel and initrds mvmd's template names |
 | `mvm-vmm-firecracker` | Firecracker and its `vmm.json`, which fills the template's VMM path and digest; `mvmd` depends on it |
 | `mvmd` | the runtime, its unit and the image cache's mount unit |
-| `mvm-egress` | the egress gateway; `mvm-hostd` depends on it |
+| `sluice` | the egress gateway, from the sluice release mvmd pins, `https://dl.garam.sh/sluice/<sluice tag>/`; `mvm-hostd` depends on it at exactly that version |
 | `mvm-hostd` | the host API |
 | `mvm-signer` | the member's signer |
 | `mvm-orchd` | the member's orch |
 
-All eight come from one release: each depends on the others at that exact version.
+The seven of mvmd come from one release: each depends on the others at that exact version. `sluice` comes from the sluice release that one pins ([ADR 0151](../architecture/adr/0151-the-egress-gateway-is-sluice-a-program-of-another-repository-mvmd-pins-one-sluice-release-by-the-tag-of-its-modules-and-mvm-hostd-depends-on-its-package-superseding-adr-0124-items-4-to-6.md)).
 
-- **Now (temporary):** each package file is a release asset, given as its URL and its SHA-256 from the release's `SHA256SUMS`. The provisioning downloads each, checks it with `sha256sum --check`, and installs them together: `apt install ./mvmctl_<version>_amd64.deb ./mvm-guest_<version>_amd64.deb ./mvm-vmm-firecracker_<version>_amd64.deb ./mvmd_<version>_amd64.deb ./mvm-egress_<version>_amd64.deb ./mvm-hostd_<version>_amd64.deb ./mvm-signer_<version>_amd64.deb ./mvm-orchd_<version>_amd64.deb`. A file whose SHA-256 differs is not installed, and the provisioning stops.
-- **Later:** the packages come from the repository under garam.sh, verified by the signing key (#952, #953): the provisioning adds the repository and its key, and runs `apt install mvmctl mvm-guest mvm-vmm-firecracker mvmd mvm-egress mvm-hostd mvm-signer mvm-orchd`. The rest of this input stays as it is.
+- **Now (temporary):** each package file is a release asset, given as its URL and its SHA-256 from the release's `SHA256SUMS`. The provisioning downloads each, checks it with `sha256sum --check`, and installs them together: `apt install ./mvmctl_<version>_amd64.deb ./mvm-guest_<version>_amd64.deb ./mvm-vmm-firecracker_<version>_amd64.deb ./mvmd_<version>_amd64.deb ./sluice_<sluice version>_amd64.deb ./mvm-hostd_<version>_amd64.deb ./mvm-signer_<version>_amd64.deb ./mvm-orchd_<version>_amd64.deb`. A file whose SHA-256 differs is not installed, and the provisioning stops.
+- **Later:** the packages come from the repository under garam.sh, verified by the signing key (#952, #953): the provisioning adds the repository and its key, and runs `apt install mvmctl mvm-guest mvm-vmm-firecracker mvmd mvm-hostd mvm-signer mvm-orchd`, with `sluice` installed from its own release first. The rest of this input stays as it is.
 
 Installing starts and enables nothing ([install.md](./install.md)).
 

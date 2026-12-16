@@ -33,10 +33,11 @@ import (
 // each condition a scenario polls.
 const bootTimeout = 5 * time.Minute
 
-// packages are the packages every host installs: the eight of ADR 0080 and ADR 0083 (mvm-egress),
-// and the Firecracker of ADR 0090, which mvmd depends on. Their units are not enabled at install, so
-// a host runs only what the harness enables for its role.
-var packages = []string{"mvmctl", "mvm-guest", "mvmd", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy", "mvm-egress", "mvm-vmm-firecracker"}
+// packages are the packages every host installs: the seven of ADR 0080, the Firecracker of ADR
+// 0090, which mvmd depends on, and sluice, the egress gateway mvm-hostd depends on, at the release
+// mvmd pins, from MVM_SLUICE_PACKAGES_DIR (ADR 0151). Their units are not enabled at install, so a
+// host runs only what the harness enables for its role.
+var packages = []string{"mvmctl", "mvm-guest", "mvmd", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy", "mvm-vmm-firecracker", "sluice"}
 
 // debianPackages are the packages of the Debian archive the image lacks and mvm-hostd needs (nft), which
 // tooling/debian/fetch.sh fetches and the hosts install with the mvmd packages: the harness network has
@@ -97,7 +98,7 @@ func run(m *testing.M) int {
 // writes the inputs disk.
 func stage(dir string) error {
 	env := map[string]string{}
-	for _, k := range []string{"MVM_ROOT", "MVM_PACKAGES_DIR", "MVM_DEBIAN_IMAGE", "MVM_DEBIAN_IMAGE_SHA256", "MVM_DEBIAN_DEBS_DIR", "MVMD_FIRECRACKER_SHA256"} {
+	for _, k := range []string{"MVM_ROOT", "MVM_PACKAGES_DIR", "MVM_SLUICE_PACKAGES_DIR", "MVM_DEBIAN_IMAGE", "MVM_DEBIAN_IMAGE_SHA256", "MVM_DEBIAN_DEBS_DIR", "MVMD_FIRECRACKER_SHA256"} {
 		if env[k] = os.Getenv(k); env[k] == "" {
 			return fmt.Errorf("%s is required; make test-fleet sets it", k)
 		}
@@ -133,15 +134,18 @@ func stage(dir string) error {
 	}
 	for _, name := range append(slices.Clone(packages), debianPackages...) {
 		dir := env["MVM_PACKAGES_DIR"]
-		if slices.Contains(debianPackages, name) {
+		switch {
+		case slices.Contains(debianPackages, name):
 			dir = env["MVM_DEBIAN_DEBS_DIR"]
+		case name == "sluice":
+			dir = env["MVM_SLUICE_PACKAGES_DIR"]
 		}
 		found, err := filepath.Glob(filepath.Join(dir, name+"_*_amd64.deb"))
 		if err != nil {
 			return err
 		}
 		if len(found) != 1 {
-			return fmt.Errorf("%s holds %d packages of %s, not one: run make packages", env["MVM_PACKAGES_DIR"], len(found), name)
+			return fmt.Errorf("%s holds %d packages of %s, not one: run make packages, and give the sluice release mvmd pins", dir, len(found), name)
 		}
 		if err := copyChecked(found[0], filepath.Join(debs, name+".deb"), "", 0o644); err != nil {
 			return err

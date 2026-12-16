@@ -6,12 +6,15 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"os/user"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/garamsh/mvmd/host/internal/egress"
 	"github.com/garamsh/mvmd/host/internal/mvmd"
 	"github.com/garamsh/mvmd/host/internal/network"
+	"github.com/garamsh/mvmd/lib/wire"
 )
 
 // egressCheckInterval is how often hostd checks the egress gateway's health, and sets its table
@@ -30,6 +33,22 @@ func hostRoots() string {
 		}
 	}
 	return ""
+}
+
+// gatewayUID returns the ID of the egress gateway's user, wire.EgressUser, as lookup finds it: the
+// sluice package makes the user with an ID the host picks, and the rule that holds the gateway to
+// no mail port names that ID (ADR 0105, ADR 0151). It fails when the host has no such user, which
+// is a host whose gateway is not installed.
+func gatewayUID(lookup func(string) (*user.User, error)) (uint32, error) {
+	u, err := lookup(wire.EgressUser)
+	if err != nil {
+		return 0, fmt.Errorf("the egress gateway's user %s: %w; install the sluice package mvm-hostd depends on", wire.EgressUser, err)
+	}
+	id, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("the egress gateway's user %s has the ID %q, not a number", wire.EgressUser, u.Uid)
+	}
+	return uint32(id), nil
 }
 
 // egressStart is what startEgress makes hostd's side of the egress gateway from.

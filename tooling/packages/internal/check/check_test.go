@@ -55,10 +55,10 @@ func write(t *testing.T, name, content string, mode os.FileMode) {
 }
 
 func TestDir_AcceptsEveryPackageTheBuildWrites(t *testing.T) {
-	lines, err := check.Dir(build(t), tag)
+	lines, err := check.Dir(build(t), tag, standin.SluiceTag)
 	require.NoError(t, err)
-	require.Len(t, lines, 10)
-	for i, name := range []string{"mvmctl", "mvm-guest", "mvmd", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy", "mvm-egress",
+	require.Len(t, lines, 9)
+	for i, name := range []string{"mvmctl", "mvm-guest", "mvmd", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy",
 		"mvm-vmm-firecracker", "mvm-vmm-cloud-hypervisor"} {
 		require.True(t, strings.HasPrefix(lines[i], name+" 0.1.0~rc.1: "), lines[i])
 		require.True(t, strings.HasSuffix(lines[i], ", in the .deb, the .rpm and the Arch package"), lines[i])
@@ -69,7 +69,7 @@ func TestBuild_WritesAReleaseInEveryFormatAndRefusesAPreReleasePacmanWouldSortAf
 	// A release's packages pass the check too: every format writes the version with no pre-release.
 	out, b, err := buildTag(t, "v1.2.3")
 	require.NoError(t, err, "%s", b)
-	_, err = check.Dir(out, "v1.2.3")
+	_, err = check.Dir(out, "v1.2.3", standin.SluiceTag)
 	require.NoError(t, err)
 	for _, name := range []string{"mvmd_1.2.3_amd64.deb", "mvmd-1.2.3-1.x86_64.rpm", "mvmd-1.2.3-1-x86_64.pkg.tar.zst"} {
 		require.FileExists(t, filepath.Join(out, name))
@@ -85,33 +85,54 @@ func TestBuild_WritesAReleaseInEveryFormatAndRefusesAPreReleasePacmanWouldSortAf
 func TestDir_RefusesAUnitSystemdWarnsAbout(t *testing.T) {
 	built := build(t)
 	// The control: the same packages, unchanged, pass.
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
 	require.NoError(t, err)
 
 	deb := filepath.Join(built, "mvm-proxy_0.1.0~rc.1_amd64.deb")
 	rewriteDebFile(t, deb, "./usr/lib/systemd/system/mvm-proxy.service", func(s string) string { return s + "Bogus=1\n" })
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, standin.SluiceTag)
 	require.ErrorContains(t, err, "systemd-analyze verify mvm-proxy.service")
 	require.ErrorContains(t, err, "Unknown key name 'Bogus'")
 }
 
+func TestDir_RefusesTheDropInForSluiceWhenSystemdWarnsAboutIt(t *testing.T) {
+	built := build(t)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
+	require.NoError(t, err, "the control: the drop-in as built is read with sluice.service and passes")
+
+	deb := filepath.Join(built, "mvm-hostd_0.1.0~rc.1_amd64.deb")
+	rewriteDebFile(t, deb, "./usr/lib/systemd/system/sluice.service.d/mvmd.conf", func(s string) string { return s + "Bogus=1\n" })
+	_, err = check.Dir(built, tag, standin.SluiceTag)
+	require.ErrorContains(t, err, "systemd-analyze verify sluice.service")
+	require.ErrorContains(t, err, "Unknown key name 'Bogus'")
+}
+
+func TestDir_RefusesAHostdThatDependsOnAnotherSluice(t *testing.T) {
+	built := build(t)
+	_, err := check.Dir(built, tag, "v0.1.0-dev.3")
+	require.ErrorContains(t, err, `mvm-hostd 0.1.0~rc.1: depends on ["mvmctl (= 0.1.0~rc.1)" "mvmd (= 0.1.0~rc.1)" "sluice (= 0.1.0~dev.2)" "nftables"], not ["mvmctl (= 0.1.0~rc.1)" "mvmd (= 0.1.0~rc.1)" "sluice (= 0.1.0~dev.3)" "nftables"]`,
+		"the packages name the sluice they were built for, and the check the one mvmd pins")
+	require.ErrorContains(t, err, `"sluice = 0.1.0~dev.3-1"`)
+	require.ErrorContains(t, err, `"sluice=0.1.0dev.3-1"`)
+}
+
 func TestDir_RefusesASystemUserWhoseIDIsNotTheOneWireNames(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
 	require.NoError(t, err, "the control: the packages as built")
 
-	deb := filepath.Join(built, "mvm-egress_0.1.0~rc.1_amd64.deb")
-	rewriteDebFile(t, deb, "./usr/lib/sysusers.d/mvm-egress.conf", func(s string) string {
-		return strings.Replace(s, "u mvm-egress 6004 ", "u mvm-egress 6005 ", 1)
+	deb := filepath.Join(built, "mvm-proxy_0.1.0~rc.1_amd64.deb")
+	rewriteDebFile(t, deb, "./usr/lib/sysusers.d/mvm-proxy.conf", func(s string) string {
+		return strings.Replace(s, "u mvm-proxy 6003 ", "u mvm-proxy 6005 ", 1)
 	})
-	_, err = check.Dir(built, tag)
-	require.EqualError(t, err, "mvm-egress: /usr/lib/sysusers.d/mvm-egress.conf does not make the user mvm-egress with the ID 6004\n"+
-		"mvm-egress: the Arch package's /usr/lib/sysusers.d/mvm-egress.conf is not the .deb's")
+	_, err = check.Dir(built, tag, standin.SluiceTag)
+	require.EqualError(t, err, "mvm-proxy: /usr/lib/sysusers.d/mvm-proxy.conf does not make the user mvm-proxy with the ID 6003\n"+
+		"mvm-proxy: the Arch package's /usr/lib/sysusers.d/mvm-proxy.conf is not the .deb's")
 }
 
 func TestDir_RefusesAnRPMWhoseLicenceIsNotTheOneADR0085Names(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
 	require.NoError(t, err, "the control: the packages as built")
 
 	// The License tag's string, replaced in place by one of the same length, so the header's
@@ -123,16 +144,16 @@ func TestDir_RefusesAnRPMWhoseLicenceIsNotTheOneADR0085Names(t *testing.T) {
 	require.Equal(t, 1, bytes.Count(b, old), "the .rpm holds the licence once")
 	other := append([]byte("Apache-2.0"), make([]byte, len(old)-len("Apache-2.0"))...)
 	require.NoError(t, os.WriteFile(rpm, bytes.Replace(b, old, other, 1), 0o644))
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, standin.SluiceTag)
 	require.EqualError(t, err, `mvmd 0.1.0~rc.1-1: the .rpm's licence is "Apache-2.0", not "LicenseRef-Proprietary"`)
 }
 
 func TestDir_RefusesADirectoryWithoutEveryPackage(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
 	require.NoError(t, err, "the control: the directory as built")
 	require.NoError(t, os.Remove(filepath.Join(built, "mvm-guest-0.1.0~rc.1-1.x86_64.rpm")))
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, standin.SluiceTag)
 	require.EqualError(t, err, "mvm-guest-0.1.0~rc.1-1.x86_64.rpm is missing")
 }
 
@@ -200,7 +221,7 @@ func rewriteTar(t *testing.T, gz []byte, member string, edit func(string) string
 
 func TestDir_RefusesAnArchPackageThatIsNotTheDebInAnotherFormat(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
 	require.NoError(t, err, "the control: the packages as built")
 
 	const mvmd = "mvmd-0.1.0rc.1-1-x86_64.pkg.tar.zst"
@@ -228,7 +249,7 @@ func TestDir_RefusesAnArchPackageThatIsNotTheDebInAnotherFormat(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, exec.Command("cp", "-a", built+"/.", dir).Run())
 		rewriteArch(t, filepath.Join(dir, mvmd), c.member, c.edit)
-		_, err := check.Dir(dir, tag)
+		_, err := check.Dir(dir, tag, standin.SluiceTag)
 		require.EqualError(t, err, c.want, "%s edited", c.member)
 	}
 }
@@ -237,7 +258,7 @@ func TestDir_RefusesAnArchPackageThatIsNotTheDebInAnotherFormat(t *testing.T) {
 // package's licence is the upstream one (ADR 0090). The control is the packages as built.
 func TestDir_RefusesAVMMPackageWhoseManifestOrLicenceIsNotItsVMMs(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
 	require.NoError(t, err, "the control: the packages as built")
 
 	const fc = "mvm-vmm-firecracker_0.1.0~rc.1_amd64.deb"
@@ -261,7 +282,7 @@ func TestDir_RefusesAVMMPackageWhoseManifestOrLicenceIsNotItsVMMs(t *testing.T) 
 		dir := t.TempDir()
 		require.NoError(t, exec.Command("cp", "-a", built+"/.", dir).Run())
 		rewriteDebFile(t, filepath.Join(dir, fc), manifest, c.edit)
-		_, err := check.Dir(dir, tag)
+		_, err := check.Dir(dir, tag, standin.SluiceTag)
 		require.ErrorContains(t, err, c.want)
 	}
 
@@ -270,7 +291,7 @@ func TestDir_RefusesAVMMPackageWhoseManifestOrLicenceIsNotItsVMMs(t *testing.T) 
 	rewriteArch(t, filepath.Join(dir, "mvm-vmm-cloud-hypervisor-0.1.0rc.1-1-x86_64.pkg.tar.zst"), ".PKGINFO", func(s string) string {
 		return strings.Replace(s, "license = Apache-2.0 AND BSD-3-Clause\n", "license = LicenseRef-Proprietary\n", 1)
 	})
-	_, err = check.Dir(dir, tag)
+	_, err = check.Dir(dir, tag, standin.SluiceTag)
 	require.EqualError(t, err, `mvm-vmm-cloud-hypervisor 0.1.0rc.1-1: the Arch package's licence is "LicenseRef-Proprietary", not "Apache-2.0 AND BSD-3-Clause"`)
 
 	// A VMM package whose upgrade would not restart mvmd leaves mvmd's configuration naming the
@@ -280,7 +301,7 @@ func TestDir_RefusesAVMMPackageWhoseManifestOrLicenceIsNotItsVMMs(t *testing.T) 
 	rewriteArch(t, filepath.Join(dir, "mvm-vmm-firecracker-0.1.0rc.1-1-x86_64.pkg.tar.zst"), ".INSTALL", func(s string) string {
 		return strings.Replace(s, "restarts='mvmd.service'\n", "restarts=''\n", 1)
 	})
-	_, err = check.Dir(dir, tag)
+	_, err = check.Dir(dir, tag, standin.SluiceTag)
 	require.ErrorContains(t, err, `the post-install script does not restart the other units ["mvmd.service"]`)
 }
 
@@ -293,10 +314,10 @@ func TestBuild_RefusesAVMMVersionThatIsNotATag(t *testing.T) {
 
 func TestDir_RefusesADirectoryWithoutAnArchPackage(t *testing.T) {
 	built := build(t)
-	_, err := check.Dir(built, tag)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
 	require.NoError(t, err, "the control: the directory as built")
 	require.NoError(t, os.Remove(filepath.Join(built, "mvm-proxy-0.1.0rc.1-1-x86_64.pkg.tar.zst")))
-	_, err = check.Dir(built, tag)
+	_, err = check.Dir(built, tag, standin.SluiceTag)
 	require.EqualError(t, err, "mvm-proxy-0.1.0rc.1-1-x86_64.pkg.tar.zst is missing")
 }
 

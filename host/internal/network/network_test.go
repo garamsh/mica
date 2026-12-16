@@ -923,6 +923,7 @@ func machinesWithGateway() network.Config {
 	c := machinesWithForbidden()
 	c.Forbidden = nil
 	c.Gateway = addr("10.0.0.1")
+	c.GatewayUID = 6004
 	return c
 }
 

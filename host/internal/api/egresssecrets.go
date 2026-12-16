@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/garamsh/mvmd/lib/egressapi"
 	"github.com/garamsh/mvmd/lib/hostapi"
+	"github.com/garamsh/sluice/egressapi"
 )
 
 // maxSecretsBody bounds a set of secrets: every secret the Machines of a host bind, each sealed

@@ -18,7 +18,7 @@ import (
 
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/machineapi"
-	"github.com/garamsh/mvmd/lib/sealed"
+	"github.com/garamsh/sluice/sealed"
 )
 
 // callTimeout bounds one call to the signer or the Machine API.
@@ -81,7 +81,7 @@ func (s SocketSigner) call(ctx context.Context, method, path string, body []byte
 // MachineAPIAnswers returns a Probe that lists the caller's Machines with its credential, whose
 // files are under root, and trusts only the authority in its CA file. Where the caller has a
 // gateway key, it also fails until GET .../gateway-keys lists that key, which the host's
-// mvm-egress holds once it has read its key directory.
+// sluice holds once it has read its key directory.
 func MachineAPIAnswers(root string) func(ctx context.Context, c Caller) error {
 	return func(ctx context.Context, c Caller) error {
 		pair, err := tls.LoadX509KeyPair(filepath.Join(root, c.Certificate), filepath.Join(root, c.Key))

@@ -28,11 +28,11 @@ import (
 	"github.com/garamsh/mvmd/lib/machineapi"
 	"github.com/garamsh/mvmd/lib/machineapi/machineapitest"
 	"github.com/garamsh/mvmd/lib/orchapi"
-	"github.com/garamsh/mvmd/lib/sealed"
 	"github.com/garamsh/mvmd/orch/internal/inventory"
 	"github.com/garamsh/mvmd/orch/internal/machines"
 	machinesetcd "github.com/garamsh/mvmd/orch/internal/machines/etcd"
 	"github.com/garamsh/mvmd/orch/internal/orchtest"
+	"github.com/garamsh/sluice/sealed"
 )
 
 const machineZone = "m.example.test"

@@ -179,7 +179,7 @@ For each member:
     systemctl enable --now mvmd mvm-hostd
     ```
 
-    On a member other than the first, copy `<dir>/revocation.pub` to `/etc/mvmd/hostd/revocation.pub` instead. `test -s` succeeds once the member's signer has issued its host the pair hostd serves (steps 3 and 10). `gen cluster-host` prints `wrote /etc/mvmd/mvm-hostd.env` and `wrote /etc/mvmd/hostd/host.json`. hostd serves the signer's pair with `--signer-pair`, reads it again when the signer renews it (ADR 0091 item 4), enrolls with the member's own orch under the member's name, and starts `mvm-egress`; `systemctl is-active mvm-egress` prints `active`. `journalctl -u mvm-hostd` shows `mvm-hostd: host <name> waits for admission, pairing code <code>`.
+    On a member other than the first, copy `<dir>/revocation.pub` to `/etc/mvmd/hostd/revocation.pub` instead. `test -s` succeeds once the member's signer has issued its host the pair hostd serves (steps 3 and 10). `gen cluster-host` prints `wrote /etc/mvmd/mvm-hostd.env` and `wrote /etc/mvmd/hostd/host.json`. hostd serves the signer's pair with `--signer-pair`, reads it again when the signer renews it (ADR 0091 item 4), enrolls with the member's own orch under the member's name, and starts `sluice`; `systemctl is-active sluice` prints `active`. `journalctl -u mvm-hostd` shows `mvm-hostd: host <name> waits for admission, pairing code <code>`.
 17. **On the workstation**, admit it with the code its journal shows, in the cluster file's region and with its labels:
 
     ```
@@ -201,7 +201,7 @@ Then stop the SSH forward of step 6. Keep `<dir>`: root's person file, the recov
 
 ## A host that runs Machines alone
 
-A host that runs only `mvmd`, `mvm-hostd` and `mvm-egress`, with no signer and no orch member, joins the cluster with an enrollment key and its pairing code and holds no pair before its admission: its host API refuses every handshake until then, and afterwards serves the certificate the admission had the first member's signer issue for the host's own key ([ADR 0092](../architecture/adr/0092-a-package-host-that-runs-no-signer-holds-no-pair-before-its-admission-and-serves-the-certificate-its-admission-had-the-signer-issue-from-the-next-handshake-on.md)). It is listed under `hosts` in the cluster file ([cluster-input.md](./cluster-input.md) §4), provisioned as it says without the `mvm-signer` and `mvm-orchd` packages, and joins after the cluster of "Check the cluster" answers. `<name>` and `<address>` are its entry's. Steps 18 and 21 run on the workstation, with the files of "Root's person file and the signer from the workstation".
+A host that runs only `mvmd`, `mvm-hostd` and `sluice`, with no signer and no orch member, joins the cluster with an enrollment key and its pairing code and holds no pair before its admission: its host API refuses every handshake until then, and afterwards serves the certificate the admission had the first member's signer issue for the host's own key ([ADR 0092](../architecture/adr/0092-a-package-host-that-runs-no-signer-holds-no-pair-before-its-admission-and-serves-the-certificate-its-admission-had-the-signer-issue-from-the-next-handshake-on.md)). It is listed under `hosts` in the cluster file ([cluster-input.md](./cluster-input.md) §4), provisioned as it says without the `mvm-signer` and `mvm-orchd` packages, and joins after the cluster of "Check the cluster" answers. `<name>` and `<address>` are its entry's. Steps 18 and 21 run on the workstation, with the files of "Root's person file and the signer from the workstation".
 
 18. **An enrollment key** for it:
 
@@ -223,7 +223,7 @@ A host that runs only `mvmd`, `mvm-hostd` and `mvm-egress`, with no signer and n
 
     ```
     systemctl enable --now mvmd mvm-hostd
-    systemctl is-active mvm-egress
+    systemctl is-active sluice
     ```
 
     `is-active` prints `active`, and `journalctl -u mvm-hostd` shows `mvm-hostd: host <name> waits for admission, pairing code <code>`. Until step 21 a client that dials `<address>:7443` is refused at the handshake.
@@ -247,7 +247,7 @@ A host that runs only `mvmd`, `mvm-hostd` and `mvm-egress`, with no signer and n
 The bootstrap writes state a second run does not overwrite: a signer that holds authorities refuses `init` and `join`, and an etcd member keeps its data directory. To start the new cluster again from nothing (no Machine runs yet), on every member:
 
 ```
-systemctl disable --now mvm-hostd mvmd mvm-egress mvm-orchd mvm-signer
+systemctl disable --now mvm-hostd mvmd sluice mvm-orchd mvm-signer
 rm -rf /var/lib/mvm-signer /var/lib/mvm-signer-setup /var/lib/mvm-orchd /var/lib/mvm-hostd /etc/mvmd/signer /etc/mvmd/orch /etc/mvmd/hostd /etc/mvmd/mvm-*.env
 ```
 
