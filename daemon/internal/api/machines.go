@@ -119,12 +119,16 @@ func (s *Server) SnapshotMachine(ctx context.Context, req *v1alpha2.SnapshotMach
 	if err := s.machines.Snapshot(ctx, id, snapshot, machine.RequestID(req.GetRequestId())); err != nil {
 		return nil, status(err)
 	}
-	return &v1alpha2.SnapshotMachineResponse{SnapshotId: string(snapshot)}, nil
+	digest, err := s.machines.SnapshotDigest(ctx, snapshot)
+	if err != nil {
+		return nil, status(err)
+	}
+	return &v1alpha2.SnapshotMachineResponse{SnapshotId: string(snapshot), Digest: digest}, nil
 }
 
 func (s *Server) RestoreMachine(ctx context.Context, req *v1alpha2.RestoreMachineRequest) (*v1alpha2.RestoreMachineResponse, error) {
-	if req.GetSnapshotId() == "" {
-		return nil, rejected("snapshot_id is empty")
+	if req.GetSnapshotId() == "" && req.GetSnapshotDigest() == "" {
+		return nil, rejected("snapshot_id and snapshot_digest are empty")
 	}
 	var policy machine.NetworkPolicy
 	var err error
@@ -139,7 +143,8 @@ func (s *Server) RestoreMachine(ctx context.Context, req *v1alpha2.RestoreMachin
 		return nil, rejected("%v", err)
 	}
 	id := machine.MachineID(req.GetMachineId())
-	if err := s.machines.RestoreSnapshot(ctx, id, machine.RequestID(req.GetRequestId()), machine.SnapshotID(req.GetSnapshotId()), policy, routed...); err != nil {
+	ref := machine.SnapshotRef{ID: machine.SnapshotID(req.GetSnapshotId()), Digest: req.GetSnapshotDigest()}
+	if err := s.machines.RestoreSnapshotRef(ctx, id, machine.RequestID(req.GetRequestId()), ref, policy, routed...); err != nil {
 		return nil, status(err)
 	}
 	m, err := s.view(ctx, id)

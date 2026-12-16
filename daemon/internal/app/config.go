@@ -57,8 +57,8 @@ type Config struct {
 	// "cloud-hypervisor". A real Driver replaces the Driver, the Guest, the
 	// Image Store, the Disk and the Snapshot Store with the real adapters, so a
 	// Machine can be created, started, snapshotted and restored on the node. Root disks are
-	// then in "disks" under StateDir and snapshots in "snapshots", which must
-	// be on the same file system as the Machines' run directories.
+	// then in "disks" under StateDir and snapshots in "snapshots", an OCI Image
+	// Layout (ADR 0150).
 	Driver string `json:"driver"`
 	// Disk names what the Disk adapter needs. It is required by a real Driver
 	// and refused with the memory one.

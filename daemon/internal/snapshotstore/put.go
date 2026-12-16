@@ -1,36 +1,31 @@
 package snapshotstore
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/sparsecopy"
 )
 
-// moved is a state file taken into the snapshot: where the Driver wrote it,
-// and its name there. was is its owner and mode as the Driver left them, once
-// the store has set its own.
-type moved struct {
-	from, name string
-	was        *fileState
-}
-
-// fileState is an owner and a mode.
-type fileState struct {
-	uid, gid int
-	mode     os.FileMode
-}
-
-// Put implements machine.SnapshotStore. The snapshot is built in a directory
-// of staging and published by renaming it to the snapshot's own name, so a
-// crash leaves the whole snapshot or none, and what it leaves in staging is
-// reclaimed by New. A failure that is not a crash undoes what was done,
-// including moving the state files back.
+// Put implements machine.SnapshotStore. Each file is cut into chunks of
+// ChunkBytes, a chunk that is all zeros is left out, and a chunk is written as
+// a blob only when no blob of its digest is there. The config and the manifest
+// follow, and the snapshot becomes visible by one write of the index, so a
+// crash leaves the whole snapshot or none, and New deletes the blobs it left.
+// After the index is written the state files are deleted from where the Driver
+// wrote them; a failure leaves them there.
 func (s *Store) Put(ctx context.Context, snapshot machine.Snapshot, files machine.SnapshotFiles) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -39,216 +34,248 @@ func (s *Store) Put(ctx context.Context, snapshot machine.Snapshot, files machin
 	if err != nil {
 		return err
 	}
-	final := s.snapshotPath(snapshot.ID)
-	// A cheap answer before the disk is copied; the rename below is the one
+	// A cheap answer before the disk is read; the write of the index is the one
 	// that decides.
-	if _, err := os.Lstat(final); err == nil {
+	if _, err := s.lookup(snapshot.ID); err == nil {
 		return machine.ErrSnapshotExists
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, machine.ErrSnapshotAbsent) {
 		return err
 	}
-	content, err := encodeRecord(snapshot, names)
+	p := &put{store: s, ctx: ctx}
+	err = p.build(snapshot, files, names)
+	s.mu.Lock()
+	for _, d := range p.held {
+		if s.pending[d]--; s.pending[d] == 0 {
+			delete(s.pending, d)
+		}
+	}
+	if err != nil {
+		err = errors.Join(err, s.collect())
+	}
+	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-
-	stage, err := s.newStagingPath("put-")
-	if err != nil {
-		return err
-	}
-	p := &put{store: s, stage: stage, final: final}
-	if err := p.build(files, names, content); err != nil {
-		return errors.Join(err, p.undo())
+	for _, path := range files.State {
+		// A file left here is written over by the Machine's next Snapshot and
+		// removed with its run directory.
+		_ = os.Remove(path)
 	}
 	return nil
 }
 
 // put is one Put in progress.
 type put struct {
-	store        *Store
-	stage, final string
-	taken        []moved
-	published    bool
+	store *Store
+	ctx   context.Context
+	// held is every blob digest the Put has counted in the store's pending.
+	held []string
 }
 
-func (p *put) build(files machine.SnapshotFiles, names []string, content []byte) error {
+func (p *put) build(snapshot machine.Snapshot, files machine.SnapshotFiles, names []string) error {
 	s := p.store
-	stateDir := filepath.Join(p.stage, stateName)
-	if err := s.step("stage"); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		return err
-	}
-	if err := s.step("copy-disk"); err != nil {
-		return err
-	}
-	if err := copyRootDisk(files.RootDisk, filepath.Join(p.stage, diskName)); err != nil {
-		return fmt.Errorf("copy the root disk: %w", err)
-	}
-	if err := s.step("write-record"); err != nil {
-		return err
-	}
-	if err := writeFileSync(filepath.Join(p.stage, recordName), content); err != nil {
-		return err
-	}
-	for i, from := range files.State {
-		if err := s.step("move-state"); err != nil {
-			return err
+	var layers []descriptor
+	var contents []recordContent
+	for i, path := range files.State {
+		size, chunks, err := p.chunks(path, StateMediaType, names[i])
+		if err != nil {
+			return fmt.Errorf("take in the state file %s: %w", names[i], err)
 		}
-		to := filepath.Join(stateDir, names[i])
-		if err := os.Rename(from, to); err != nil {
-			return fmt.Errorf("take in the state file: %w", err)
-		}
-		p.taken = append(p.taken, moved{from: from, name: names[i]})
-		if info, err := os.Lstat(to); err != nil {
-			return err
-		} else if !info.Mode().IsRegular() {
-			return fmt.Errorf("state file %s is not a regular file", from)
-		}
+		layers = append(layers, chunks...)
+		contents = append(contents, recordContent{Name: names[i], MediaType: StateMediaType, SizeBytes: size})
 	}
-	if err := s.step("own-state"); err != nil {
+	size, chunks, err := p.chunks(files.RootDisk, DiskMediaType, diskName)
+	if err != nil {
+		return fmt.Errorf("take in the root disk: %w", err)
+	}
+	layers = append(layers, chunks...)
+	contents = append(contents, recordContent{Name: diskName, MediaType: DiskMediaType, SizeBytes: size})
+
+	config, err := encodeRecord(snapshot, names, contents)
+	if err != nil {
 		return err
 	}
-	for i, name := range names {
-		if err := p.ownState(i, filepath.Join(stateDir, name)); err != nil {
-			return fmt.Errorf("give the state file %s to the store: %w", name, err)
-		}
-	}
-	if err := s.step("sync-state"); err != nil {
+	configDesc, err := p.blob(ConfigMediaType, config)
+	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		if err := syncFile(filepath.Join(stateDir, name)); err != nil {
-			return err
-		}
-	}
-	if err := syncDir(stateDir); err != nil {
+	raw, err := json.Marshal(manifest{SchemaVersion: 2, MediaType: manifestMediaType, ArtifactType: ArtifactType, Config: configDesc, Layers: layers})
+	if err != nil {
 		return err
 	}
-	if err := syncDir(p.stage); err != nil {
+	manifestDesc, err := p.blob(manifestMediaType, raw)
+	if err != nil {
+		return err
+	}
+	if err := syncDir(s.blobsDir()); err != nil {
 		return err
 	}
 	if err := s.step("publish"); err != nil {
 		return err
 	}
-	// A directory is replaced only when empty, and a published one never is,
-	// so the later of two Puts of one identifier fails here.
-	switch err := os.Rename(p.stage, p.final); {
-	case errors.Is(err, syscall.ENOTEMPTY), errors.Is(err, syscall.EEXIST):
+	manifestDesc.ArtifactType = ArtifactType
+	manifestDesc.Annotations = map[string]string{annotationRefName: string(snapshot.ID)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, err := s.readIndex()
+	if err != nil {
+		return err
+	}
+	if _, ok := find(idx, snapshot.ID); ok {
 		return machine.ErrSnapshotExists
-	case err != nil:
-		return err
 	}
-	p.published = true
-	if err := s.step("sync-dir"); err != nil {
-		return err
-	}
-	return syncDir(s.dir)
+	idx.Manifests = append(idx.Manifests, manifestDesc)
+	return s.writeIndex(idx)
 }
 
-// undo takes a failed Put back: it hides a published snapshot, returns the
-// state files to where the Driver wrote them, with the owner and mode it gave
-// them, and removes what was built. The
-// build is left to the next New when a state file could not be returned,
-// since deleting it would delete the Driver's file.
-func (p *put) undo() error {
-	dir := p.stage
-	if p.published {
-		if err := os.Rename(p.final, p.stage); err != nil {
-			return fmt.Errorf("hide the snapshot of a failed Put: %w", err)
-		}
-	}
-	var errs []error
-	for i := len(p.taken) - 1; i >= 0; i-- {
-		t := p.taken[i]
-		renameErr := os.Rename(filepath.Join(dir, stateName, t.name), t.from)
-		errs = append(errs, renameErr)
-		if renameErr == nil && t.was != nil {
-			errs = append(errs, setState(t.from, *t.was))
-		}
-	}
-	if err := errors.Join(errs...); err != nil {
-		return fmt.Errorf("return the state files of a failed Put: %w", err)
-	}
-	return os.RemoveAll(dir)
-}
-
-// stateMode is the mode of a published state file: a restoring Machine's VMM
-// runs as a user of its own and has to read it (ADR 0031), and a published
-// snapshot is never written again.
-const stateMode = 0o444
-
-// ownState makes the state file at path, the i-th taken, the store's: owned by
-// this process's user and group, mode stateMode. It notes the owner and mode
-// the Driver left, which undo returns. The origin Machine's user, who wrote
-// the file, no longer owns it afterwards.
-func (p *put) ownState(i int, path string) error {
-	info, err := os.Lstat(path)
+// chunks cuts the regular file at path into chunks and stores each that holds a
+// non-zero byte. Only the data extents the file reports (SEEK_DATA) are read,
+// so a sparse disk's holes cost nothing.
+func (p *put) chunks(path, mediaType, name string) (int64, []descriptor, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fmt.Errorf("the owner of %s is not readable", path)
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, nil, err
 	}
-	p.taken[i].was = &fileState{int(st.Uid), int(st.Gid), info.Mode().Perm()}
-	return setState(path, fileState{os.Geteuid(), os.Getegid(), stateMode})
+	if !info.Mode().IsRegular() {
+		return 0, nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	size := info.Size()
+	buf := make([]byte, ChunkBytes)
+	var out []descriptor
+	for off := int64(0); off < size; {
+		if err := p.ctx.Err(); err != nil {
+			return 0, nil, err
+		}
+		data, err := f.Seek(off, unix.SEEK_DATA)
+		if errors.Is(err, syscall.ENXIO) {
+			break
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		start := data - data%ChunkBytes
+		n, err := f.ReadAt(buf[:min(ChunkBytes, size-start)], start)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return 0, nil, err
+		}
+		chunk := buf[:n]
+		off = start + ChunkBytes
+		if isZero(chunk) {
+			continue
+		}
+		d, err := p.blob(mediaType, chunk)
+		if err != nil {
+			return 0, nil, err
+		}
+		d.Annotations = map[string]string{annotationFile: name, annotationOffset: strconv.FormatInt(start, 10)}
+		out = append(out, d)
+	}
+	return size, out, nil
 }
 
-// setState gives the file at path the owner and mode, without following a
-// link.
-func setState(path string, to fileState) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+// blob stores content as the blob of its digest unless that blob is there,
+// counting the digest in the store's pending first so no Remove collects it
+// before the manifest that holds it is indexed.
+func (p *put) blob(mediaType string, content []byte) (descriptor, error) {
+	s := p.store
+	d := descriptor{MediaType: mediaType, Digest: digestOf(content), Size: int64(len(content))}
+	path, err := s.blobPath(d.Digest)
 	if err != nil {
-		return err
+		return descriptor{}, err
 	}
-	if err := f.Chown(to.uid, to.gid); err != nil {
-		return errors.Join(err, f.Close())
+	s.mu.Lock()
+	s.pending[d.Digest]++
+	p.held = append(p.held, d.Digest)
+	_, statErr := os.Lstat(path)
+	s.mu.Unlock()
+	if statErr == nil {
+		return d, nil
 	}
-	return errors.Join(f.Chmod(to.mode), f.Close())
+	if !errors.Is(statErr, os.ErrNotExist) {
+		return descriptor{}, statErr
+	}
+	if err := s.step("write-blob"); err != nil {
+		return descriptor{}, err
+	}
+	tmp, err := s.newStagingPath("blob-")
+	if err != nil {
+		return descriptor{}, err
+	}
+	if err := writeFileSync(tmp, content, 0o600); err != nil {
+		return descriptor{}, errors.Join(err, os.Remove(tmp))
+	}
+	// Two Puts that write one blob at once write the same bytes, so the later
+	// rename replaces it with itself.
+	if err := os.Rename(tmp, path); err != nil {
+		return descriptor{}, errors.Join(err, os.Remove(tmp))
+	}
+	return d, nil
+}
+
+func isZero(b []byte) bool {
+	return len(bytes.TrimLeft(b, "\x00")) == 0
 }
 
 // stateNames returns the name each state file takes inside the snapshot, its
 // own, and refuses two files of one name.
 func stateNames(paths []string) ([]string, error) {
-	seen := make(map[string]bool, len(paths))
 	names := make([]string, 0, len(paths))
 	for _, path := range paths {
 		name := filepath.Base(path)
 		if err := checkName(name); err != nil {
 			return nil, err
 		}
-		if seen[name] {
+		if slices.Contains(names, name) {
 			return nil, fmt.Errorf("two state files are named %q", name)
 		}
-		seen[name] = true
 		names = append(names, name)
 	}
 	return names, nil
 }
 
-// copyRootDisk copies the file at from to a new file at to, sparse, and syncs
-// it. It reads from and never changes the source, and removes nothing on
-// failure: the caller removes the staging directory.
-func copyRootDisk(from, to string) error {
-	src, err := os.Open(from)
+// legacyDir is the name of a snapshot directory from before the layout: the
+// SHA-256 of the identifier, in hex.
+var legacyDir = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// migrate takes each snapshot directory from before the layout into it, by a
+// Put of its record and files, and deletes the directory. A directory whose
+// snapshot the index already holds was taken in before a crash.
+func (s *Store) migrate(ctx context.Context) error {
+	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return err
 	}
-	info, err := src.Stat()
-	if err != nil {
-		return errors.Join(err, src.Close())
+	for _, e := range entries {
+		if !e.IsDir() || !legacyDir.MatchString(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(s.dir, e.Name())
+		raw, err := os.ReadFile(filepath.Join(dir, legacyRecordName))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		snapshot, rec, err := decodeRecord(raw, legacyRecordVersion)
+		if err != nil {
+			return fmt.Errorf("read the record in %s: %w", e.Name(), err)
+		}
+		files := machine.SnapshotFiles{RootDisk: filepath.Join(dir, diskName)}
+		for _, name := range rec.State {
+			files.State = append(files.State, filepath.Join(dir, stateName, name))
+		}
+		if err := s.Put(ctx, snapshot, files); err != nil && !errors.Is(err, machine.ErrSnapshotExists) {
+			return fmt.Errorf("take in snapshot %q: %w", snapshot.ID, err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
 	}
-	if !info.Mode().IsRegular() {
-		return errors.Join(fmt.Errorf("%s is not a regular file", from), src.Close())
-	}
-	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return errors.Join(err, src.Close())
-	}
-	if err := sparsecopy.Copy(dst, src); err != nil {
-		return errors.Join(err, src.Close(), dst.Close())
-	}
-	return errors.Join(dst.Sync(), src.Close(), dst.Close())
+	return syncDir(s.dir)
 }
