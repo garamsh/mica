@@ -244,9 +244,9 @@ jobs:
           name: release-signed
           path: release
 
-      # The assets and their SHA256SUMS and nothing else: signed, 37 assets, the 10 Arch packages'
+      # The assets and their SHA256SUMS and nothing else: signed, 41 assets, the 10 Arch packages'
       # .sig files and mvmd.asc, with SHA256SUMS.asc beside SHA256SUMS; unsigned (a pre-release
-      # without the key), the 37 assets. The cosign bundle is added below, and is not in SHA256SUMS
+      # without the key), the 41 assets. The cosign bundle is added below, and is not in SHA256SUMS
       # because it signs it.
       - name: Check the assets against SHA256SUMS
         working-directory: release
@@ -256,14 +256,14 @@ jobs:
           listed=$(wc -l <SHA256SUMS)
           echo "release: $n file(s), SHA256SUMS lists $listed"
           if [ -e SHA256SUMS.asc ]; then
-            [ "$n" -eq 50 ] && [ "$listed" -eq 48 ] \
-              || { echo "release: expected 37 assets, 10 .sig files, mvmd.asc, SHA256SUMS and SHA256SUMS.asc" >&2; exit 1; }
+            [ "$n" -eq 54 ] && [ "$listed" -eq 52 ] \
+              || { echo "release: expected 41 assets, 10 .sig files, mvmd.asc, SHA256SUMS and SHA256SUMS.asc" >&2; exit 1; }
           else
             case "$TAG" in
               *-*) ;;
               *) echo "release: $TAG is not a pre-release and its files are not signed" >&2; exit 1 ;;
             esac
-            [ "$n" -eq 38 ] && [ "$listed" -eq 37 ] || { echo "release: expected 37 assets and SHA256SUMS" >&2; exit 1; }
+            [ "$n" -eq 42 ] && [ "$listed" -eq 41 ] || { echo "release: expected 41 assets and SHA256SUMS" >&2; exit 1; }
           fi
 
       # A tag publishes once. SHA256SUMS is the last file a publication puts, so a tag with one is
