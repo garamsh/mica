@@ -22,11 +22,13 @@ use (
 	./lib/routeapi
 	./lib/runtimeapi
 	./lib/sealed
+	./lib/shimapi
 	./lib/wire
 	./mvmctl
 	./node
 	./orch
 	./proxy
+	./shim
 	./tooling/disk
 	./tooling/importcheck
 	./tooling/packages

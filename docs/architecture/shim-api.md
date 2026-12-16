@@ -1,0 +1,33 @@
+# Shim API
+
+What containerd's shim for mvmd, `containerd-shim-mvmd-v2`, asks the node agent on its node, the rules every call follows, and the version this contract carries ([ADR 0126](./adr/0126-the-containerd-shim-forwards-each-task-api-call-to-the-node-agent-over-a-versioned-grpc-shim-api-on-a-unix-socket-and-one-runtimeclass-per-vmm-names-a-handler-of-its-own.md)). The encoding is `lib/shimapi/proto/mvmd/shim/v1alpha1/shim.proto`; a requirement's `[SA-<n>]` tag is what `lib/shimapi/conformance.md` maps to the scenario that checks it.
+
+## Scope and version
+
+- **The shim forwards; the node agent decides.** Each Task API call the shim serves is one request here, and its answer is the call's. The shim keeps no record and runs no VM (ADR 0126 item 1).
+- **Version `v1alpha1`**, a gRPC service on the node agent's Unix socket `/run/mvmd/node/shim.sock`, reachable by root alone; the socket's permissions are the authentication (ADR 0126 item 2).
+- **[SA-1] Versions in service.** `Info` answers every version the node agent serves, and the shim refuses one that does not list its own. Adding a call, a field or an enum value keeps the version; removing or renaming anything, or changing what a call means, is a new version. A node agent serves every version a shim of the previous minor speaks (ADR 0126 item 7).
+
+## Calls
+
+A container is named by containerd's id, `^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$` and at most 76 bytes; a process of it by an exec id of the same form, empty for the container's own process.
+
+- **[SA-2] Create** holds a new container, created and not started, and answers its pid. It carries the bundle directory (absolute), the kind (`SANDBOX` or `CONTAINER`), the sandbox it belongs to (a sandbox names itself), the containerd runtime handler, the Pod's cgroup as the bundle's `linux.cgroupsPath` states it, the bundle's `config.json` whole, the root filesystem mounts and the stdio paths. The node agent chooses the VMM by the handler (`mvmd-light` Firecracker, `mvmd-computer` Cloud Hypervisor), creates the Pod's VM for a sandbox with its VMM in that cgroup, and runs a container inside its sandbox's VM (ADR 0126 items 3 and 4).
+- **[SA-3] Start** runs a created process and answers its pid: the container's own, or a registered exec process once its container runs.
+- **[SA-4] Exec** registers a process in a running container, from the OCI process object as JSON and its stdio paths; Start runs it.
+- **[SA-5] Kill** delivers a signal to a created or running process; `all` also delivers it to every exec process of the container. A process a signal ends exits with 128 plus the signal.
+- **[SA-6] Wait** answers once the process has exited, with its exit status and time.
+- **[SA-7] State** answers a process's status (`CREATED`, `RUNNING`, `STOPPED`, `PAUSED`), pid, exit once stopped, stdio and the container's bundle. A VM that sleeps under its Pod is answered `RUNNING` ([ADR 0118](./adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 2).
+- **[SA-8] Delete** removes a process that is not running and answers its pid and exit; a container goes with its exec processes, and a sandbox only once no container names it.
+- **[SA-9] Streams go by path.** The node agent opens the stdio paths containerd made and relays the guest's streams (ADR 0126 item 5).
+
+## Outcomes
+
+- **[SA-10]** A request that breaks a rule above (a malformed id, a relative bundle, no kind, a sandbox naming another, no handler or spec, an exec without an id or process, a signal outside 1 to 64) is `INVALID_ARGUMENT` and changes nothing. The Go client refuses it before sending.
+- **[SA-11]** An unknown container or process is `NOT_FOUND`, and so is a kill of a process that has exited.
+- **[SA-12]** A create or exec of an id held is `ALREADY_EXISTS`.
+- **[SA-13]** A call the state does not allow is `FAILED_PRECONDITION`: a container whose sandbox is not held, a start of a process that is not created, an exec in a container that does not run, a delete of a running process or of a sandbox a container still names.
+
+## Open questions
+
+- The Task API calls this version does not carry (pids, stats, pause, resume, a terminal resize, closing stdin, update, checkpoint) are added as calls of their own under SA-1; until then the shim answers them as not implemented.

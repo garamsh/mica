@@ -1,0 +1,29 @@
+# mvmd's two RuntimeClasses (ADR 0118 item 3, ADR 0126 item 6). Each handler is a
+# containerd runtime handler of type io.containerd.mvmd.v2 of the same name, placed
+# on a node with the shim; the overhead covers what runs beside the guest's memory
+# in the Pod's cgroup, and the node selector keeps a Pod off nodes without the shim.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: mvmd-light
+handler: mvmd-light
+overhead:
+  podFixed:
+    cpu: 100m
+    memory: 64Mi
+scheduling:
+  nodeSelector:
+    mvmd.garam.sh/node: "true"
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: mvmd-computer
+handler: mvmd-computer
+overhead:
+  podFixed:
+    cpu: 250m
+    memory: 128Mi
+scheduling:
+  nodeSelector:
+    mvmd.garam.sh/node: "true"
