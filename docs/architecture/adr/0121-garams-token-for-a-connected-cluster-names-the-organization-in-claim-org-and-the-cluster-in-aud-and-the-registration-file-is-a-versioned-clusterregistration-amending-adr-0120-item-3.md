@@ -1,6 +1,6 @@
 # ADR 0121: garam's token for a connected cluster names the organization in claim `org` and the cluster in `aud`, and the registration file is a versioned `ClusterRegistration`, amending ADR 0120 item 3
 
-> Status: accepted
+> Status: superseded by [ADR 0125](./0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md)
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
