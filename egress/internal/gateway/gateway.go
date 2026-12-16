@@ -369,11 +369,12 @@ func (g *Gateway) wantSockets(rules egressapi.Rules) (map[string]socketTag, erro
 	return want, nil
 }
 
-// openSockets opens each socket of want the gateway does not hold open, or none: on a failure it
-// closes those it opened. It is called with g.mu held.
+// openSockets opens each socket of want the gateway does not hold open, in the order of their
+// paths, or none: on a failure it closes those it opened. It is called with g.mu held.
 func (g *Gateway) openSockets(want map[string]socketTag) (map[string]openSocket, error) {
 	opened := map[string]openSocket{}
-	for path, t := range want {
+	for _, path := range slices.Sorted(maps.Keys(want)) {
+		t := want[path]
 		if _, ok := g.sockets[path]; ok {
 			continue
 		}

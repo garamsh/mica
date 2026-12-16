@@ -198,6 +198,7 @@ func TestSockets_ATableMixingSourcesAndSocketsServesBoth(t *testing.T) {
 	require.NoError(t, f.gw.SetTable(socketTable(table.Workspaces[1])))
 	_, err := net.DialTimeout("tcp", f.gatewayAddr(), time.Second)
 	assert.Error(t, err, "a table with no listen address closes the TCP listener")
+	assert.Len(t, f.listens, 1, "and opens no other")
 	assert.Equal(t, http.StatusOK, connectOn(t, table.Workspaces[1].Socket, "github.com:443"), "control: the socket goes on")
 }
 
@@ -279,12 +280,15 @@ func TestSockets_KeepTheTableAndListenersWhenASocketCannotBeOpened(t *testing.T)
 	require.NoError(t, f.gw.SetTable(socketTable(a)))
 
 	b := socketWorkspace(dir, wsB, "api.example.com")
-	b.Socket = filepath.Join(dir, "missing", "b.proxy") // no such directory
+	// No such directory; the gateway opens sockets in the order of their paths, so b's LLM socket,
+	// whose path sorts before this one, is opened before this one fails.
+	b.Socket = filepath.Join(dir, "missing", "b.proxy")
+	require.Less(t, b.LLMSocket, b.Socket, "setup: b's LLM socket is opened first")
 	err := f.gw.SetTable(socketTable(a, b))
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, gateway.ErrInvalid, "the table checked; its socket could not be opened")
 	_, err = os.Lstat(b.LLMSocket)
-	assert.ErrorIs(t, err, fs.ErrNotExist, "b's other socket, if it was opened, is closed again")
+	assert.ErrorIs(t, err, fs.ErrNotExist, "b's LLM socket, opened before the failure, is closed again")
 	assert.Equal(t, 1, f.gw.Health().Workspaces, "the table before is kept")
 	assert.Equal(t, http.StatusOK, connectOn(t, a.Socket, "api.example.com:443"), "and a's socket with it")
 
