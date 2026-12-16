@@ -23,7 +23,9 @@ use (
 	./lib/runtimeapi
 	./lib/sealed
 	./lib/shimapi
+	./lib/trust
 	./lib/wire
+	./lib/workspaceapi
 	./mvmctl
 	./node
 	./orch
