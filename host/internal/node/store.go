@@ -98,6 +98,10 @@ type container struct {
 	// StaleSnapshots are snapshots of the VM no longer needed and not yet
 	// deleted on mvmd.
 	StaleSnapshots []snapshotRef `json:"staleSnapshots,omitempty"`
+	// FromSnapshot is the SandboxSnapshot's snapshot the VM is restored
+	// from at its start instead of booted (ADR 0169 item 5). The snapshot
+	// is the SandboxSnapshot's, never deleted with the container.
+	FromSnapshot *snapshotRef `json:"fromSnapshot,omitempty"`
 }
 
 // snapshotRef names a snapshot on mvmd by its identifier and digest.

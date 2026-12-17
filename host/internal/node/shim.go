@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/shimapi"
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
@@ -89,6 +90,9 @@ type Shim struct {
 	deepen chan struct{}
 	// metrics holds the wake and pause histograms once Instrument made them.
 	metrics atomic.Pointer[shimMetrics]
+	// restores answers the snapshot a new Pod's VM is restored from; nil
+	// outside a cluster, where every VM boots.
+	restores restoreSource
 }
 
 type procKey struct{ container, exec string }
@@ -275,6 +279,16 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
+	from, err := s.restoredSnapshot(ctx, c, digest)
+	if err != nil {
+		return nil, err
+	}
+	if from != nil {
+		// The VM is restored at the start, which makes it running; until
+		// then the record alone is held.
+		c.FromSnapshot = from
+		return s.hold(c)
+	}
 	// The record is held before the VM is made, so a second create of the id
 	// or a second container of the Pod is refused while the image is pulled.
 	if _, err := s.hold(c); err != nil {
@@ -289,6 +303,23 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 		return nil, errors.Join(err, saveErr)
 	}
 	return &v1alpha1.CreateResponse{Pid: c.Proc.PID}, nil
+}
+
+// restoredSnapshot answers the snapshot a new container's VM is restored from,
+// by the annotation on its Pod's Sandbox, or nil when it is booted.
+func (s *Shim) restoredSnapshot(ctx context.Context, c *container, imageDigest string) (*snapshotRef, error) {
+	s.mu.Lock()
+	restores := s.restores
+	sandbox, ok := s.recs.Containers[c.SandboxID]
+	var p pod
+	if ok {
+		p = sandbox.Pod
+	}
+	s.mu.Unlock()
+	if restores == nil || p.Namespace == "" || p.Name == "" {
+		return nil, nil
+	}
+	return restores.snapshotToRestore(ctx, nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}, c.Handler, imageDigest)
 }
 
 // hold records a new container, refusing an id held, a container whose
@@ -380,6 +411,11 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 		if err := s.startExec(ctx, c, req.GetExecId(), p); err != nil {
 			return nil, err
 		}
+	case c.Kind == kindContainer && c.FromSnapshot != nil:
+		if _, err := s.restoreFrom(ctx, s.runtimes[c.Handler], diskSleep{Snapshot: *c.FromSnapshot, Restoring: c.MachineID}, c.Handler, c.CgroupPath); err != nil {
+			return nil, runtimeError("restore machine "+c.MachineID+" from snapshot "+c.FromSnapshot.ID, err)
+		}
+		s.watch(c.ID)
 	case c.Kind == kindContainer:
 		if _, err := s.runtimes[c.Handler].StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: c.MachineID}); err != nil {
 			return nil, runtimeError("start machine "+c.MachineID, err)

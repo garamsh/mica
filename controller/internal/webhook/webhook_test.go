@@ -108,11 +108,12 @@ func (c fixedCounter) CountSandboxes(context.Context) (int, error) {
 }
 
 func sandboxRequest(operation admissionv1.Operation) admission.Request {
-	return admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{UID: "uid-2", Operation: operation}}
+	raw := runtime.RawExtension{Raw: []byte(`{"metadata":{"name":"bot","namespace":"team-a"}}`)}
+	return admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{UID: "uid-2", Operation: operation, Namespace: "team-a", Object: raw, OldObject: raw}}
 }
 
 func TestSandboxHandler_RefusesACreateAtTheLimitWith429MachineLimit(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 2}))
+	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 2}), noSnapshots())
 
 	response := handler.Handle(context.Background(), sandboxRequest(admissionv1.Create))
 
@@ -123,19 +124,19 @@ func TestSandboxHandler_RefusesACreateAtTheLimitWith429MachineLimit(t *testing.T
 }
 
 func TestSandboxHandler_AllowsACreateUnderTheLimit(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 1}))
+	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 1}), noSnapshots())
 
 	assert.True(t, handler.Handle(context.Background(), sandboxRequest(admissionv1.Create)).Allowed)
 }
 
 func TestSandboxHandler_AllowsEveryCreateWithNoLimit(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(0, fixedCounter{count: 100}))
+	handler := webhook.NewSandboxHandler(sandboxlimit.New(0, fixedCounter{count: 100}), noSnapshots())
 
 	assert.True(t, handler.Handle(context.Background(), sandboxRequest(admissionv1.Create)).Allowed)
 }
 
 func TestSandboxHandler_AllowsAnUpdateOverTheLimit(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 5}))
+	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 5}), noSnapshots())
 
 	for _, operation := range []admissionv1.Operation{admissionv1.Update, admissionv1.Delete} {
 		assert.True(t, handler.Handle(context.Background(), sandboxRequest(operation)).Allowed, operation)
@@ -143,7 +144,7 @@ func TestSandboxHandler_AllowsAnUpdateOverTheLimit(t *testing.T) {
 }
 
 func TestSandboxHandler_AnswersInternalErrorWhenItCannotCount(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{err: errors.New("the API server is unreachable")}))
+	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{err: errors.New("the API server is unreachable")}), noSnapshots())
 
 	response := handler.Handle(context.Background(), sandboxRequest(admissionv1.Create))
 
