@@ -44,8 +44,8 @@ func collected(t *testing.T, reader *sdkmetric.ManualReader) (map[string]int64, 
 	return counts, histograms
 }
 
-// A pause, a move to the node's disk and a wake from it are counted by state, and the pause and
-// the wake are measured, the wake at the depth it woke from.
+// A pause, a move to the node's disk and a wake from it are counted by state, and each is
+// measured: the move at the depth it moved to, the wake at the depth it woke from.
 func TestInstrument_CountsAndMeasuresAPauseAndAWakeFromTheDisk(t *testing.T) {
 	srv, _, _, shim := newNodeAPIWith(t, cleanPods())
 	reader := sdkmetric.NewManualReader()
@@ -60,11 +60,27 @@ func TestInstrument_CountsAndMeasuresAPauseAndAWakeFromTheDisk(t *testing.T) {
 	assert.Equal(t, int64(0), counts[stateRunning])
 	assert.Equal(t, uint64(1), histograms[PauseDuration][*attribute.EmptySet()])
 
-	_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := shim.sleepToDisk(canceled, "ctr-1", "test")
+	require.Error(t, err)
+	_, histograms = collected(t, reader)
+	assert.Equal(t, map[attribute.Set]uint64{
+		attribute.NewSet(SleepDepth.String(ReasonNodeSnapshot), ErrorType.String("canceled")): 1,
+	}, histograms[SleepDuration], "a failed move carries error.type")
+
+	_, err = shim.sleepToDisk(t.Context(), "ctr-1", "test")
 	require.NoError(t, err)
-	counts, _ = collected(t, reader)
+	counts, histograms = collected(t, reader)
 	assert.Equal(t, int64(1), counts[ReasonNodeSnapshot])
 	assert.Equal(t, int64(0), counts[ReasonPaused])
+	assert.Equal(t, uint64(1), histograms[SleepDuration][attribute.NewSet(SleepDepth.String(ReasonNodeSnapshot))])
+
+	_, err = shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	require.ErrorIs(t, err, errNotAsleep)
+	_, histograms = collected(t, reader)
+	assert.Len(t, histograms[SleepDuration], 2, "a VM already on the disk is no move")
+	assert.Equal(t, uint64(1), histograms[SleepDuration][attribute.NewSet(SleepDepth.String(ReasonNodeSnapshot))], "a VM already on the disk is no move")
 
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
 	counts, histograms = collected(t, reader)

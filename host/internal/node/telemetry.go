@@ -28,6 +28,9 @@ const (
 	WakeDuration = "mvmd.node.wake.duration"
 	// PauseDuration is how long a pause of a running VM in memory took.
 	PauseDuration = "mvmd.node.pause.duration"
+	// SleepDuration is how long a move of a VM paused in memory to a deeper
+	// depth took, by that depth.
+	SleepDuration = "mvmd.node.sleep.duration"
 )
 
 // The instruments' attributes.
@@ -36,10 +39,11 @@ const (
 	// Running, Paused in memory, NodeSnapshot asleep on the node's disk, or
 	// Stopped.
 	SandboxState = attribute.Key("mvmd.node.sandbox.state")
-	// SleepDepth is the depth a woken VM slept at, as ConditionSleep's
-	// reason spells it: Paused or NodeSnapshot.
+	// SleepDepth is the depth a woken VM slept at, or the depth a VM was
+	// moved to, as ConditionSleep's reason spells it: Paused or
+	// NodeSnapshot.
 	SleepDepth = attribute.Key("mvmd.node.sleep.depth")
-	// ErrorType is present only on a wake or pause that failed: timeout for
+	// ErrorType is present only on a wake, pause or move that failed: timeout for
 	// a deadline that passed, canceled for a context that ended, _OTHER for
 	// any other error (OpenTelemetry's error.type).
 	ErrorType = attribute.Key("error.type")
@@ -55,19 +59,20 @@ const (
 
 var sandboxStates = []string{stateCreated, stateRunning, ReasonPaused, ReasonNodeSnapshot, stateStopped}
 
-// sleepBuckets are the bucket bounds of WakeDuration and PauseDuration, in
-// seconds: a resume or a pause takes milliseconds, a restore from the
-// node's disk seconds.
+// sleepBuckets are the bucket bounds of WakeDuration, PauseDuration and
+// SleepDuration, in seconds: a resume or a pause takes milliseconds, a
+// snapshot to or a restore from the node's disk seconds.
 var sleepBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
 
-// shimMetrics are the histograms a Shim records its wakes and pauses on.
+// shimMetrics are the histograms a Shim records its wakes, pauses and moves
+// to the node's disk on.
 type shimMetrics struct {
-	wake, pause metric.Float64Histogram
+	wake, pause, sleep metric.Float64Histogram
 }
 
 // Instrument makes the node agent's own instruments on meter: SandboxCount,
-// read from s's records at each collection, and WakeDuration and
-// PauseDuration, which s records from then on.
+// read from s's records at each collection, and WakeDuration, PauseDuration
+// and SleepDuration, which s records from then on.
 func (s *Shim) Instrument(meter metric.Meter) error {
 	wake, err := meter.Float64Histogram(WakeDuration,
 		metric.WithDescription("How long a wake of a VM asleep in memory or on the node's disk took; a failed one carries error.type."),
@@ -78,6 +83,13 @@ func (s *Shim) Instrument(meter metric.Meter) error {
 	}
 	pause, err := meter.Float64Histogram(PauseDuration,
 		metric.WithDescription("How long a pause of a running VM in memory took; a failed one carries error.type."),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(sleepBuckets...))
+	if err != nil {
+		return err
+	}
+	sleep, err := meter.Float64Histogram(SleepDuration,
+		metric.WithDescription("How long a move of a VM paused in memory to the node's disk took; a failed one carries error.type."),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(sleepBuckets...))
 	if err != nil {
@@ -96,7 +108,7 @@ func (s *Shim) Instrument(meter metric.Meter) error {
 	if err != nil {
 		return err
 	}
-	s.metrics.Store(&shimMetrics{wake: wake, pause: pause})
+	s.metrics.Store(&shimMetrics{wake: wake, pause: pause, sleep: sleep})
 	return nil
 }
 
@@ -155,6 +167,14 @@ func (s *Shim) recordWake(ctx context.Context, depth string, start time.Time, er
 func (s *Shim) recordPause(ctx context.Context, start time.Time, err error) {
 	if m := s.instruments(); m != nil {
 		recordDuration(ctx, m.pause, start, err)
+	}
+}
+
+// recordSleep records a move of a VM paused in memory to depth that started
+// at start and ended with err.
+func (s *Shim) recordSleep(ctx context.Context, depth string, start time.Time, err error) {
+	if m := s.instruments(); m != nil {
+		recordDuration(ctx, m.sleep, start, err, SleepDepth.String(depth))
 	}
 }
 

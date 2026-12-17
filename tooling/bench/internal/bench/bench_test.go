@@ -106,12 +106,12 @@ func TestRunResume(t *testing.T) {
 
 // stubBackend is a Backend that records its calls and fails the operations a test names.
 type stubBackend struct {
-	created    []string
-	deleted    []string
-	stops      int
-	failFirst  string // the name whose FirstResponse fails
-	failCreate string // the name whose Create fails
-	failStopAt int    // the 1-based Stop call that fails, 0 for none
+	created     []string
+	deleted     []string
+	sleeps      int
+	failFirst   string // the name whose FirstResponse fails
+	failCreate  string // the name whose Create fails
+	failSleepAt int    // the 1-based Sleep call that fails, 0 for none
 }
 
 func (s *stubBackend) Create(_ context.Context, name string, _ Spec) error {
@@ -129,10 +129,10 @@ func (s *stubBackend) FirstResponse(_ context.Context, name string) error {
 	return nil
 }
 
-func (s *stubBackend) Stop(_ context.Context, _ string) error {
-	s.stops++
-	if s.failStopAt == s.stops {
-		return errors.New("stop refused")
+func (s *stubBackend) Sleep(_ context.Context, _ string) error {
+	s.sleeps++
+	if s.failSleepAt == s.sleeps {
+		return errors.New("sleep refused")
 	}
 	return nil
 }
@@ -159,7 +159,7 @@ func TestRunColdCountsAFailedRun(t *testing.T) {
 }
 
 func TestRunResumeContinuesAfterAFailedRound(t *testing.T) {
-	b := &stubBackend{failStopAt: 1}
+	b := &stubBackend{failSleepAt: 1}
 
 	sc := RunResume(context.Background(), b, testSpec(), 3)
 
@@ -167,7 +167,7 @@ func TestRunResumeContinuesAfterAFailedRound(t *testing.T) {
 	require.Equal(t, 1, sc.Failed)
 	require.Len(t, sc.RunMS, 2)
 	require.Len(t, sc.Errors, 1)
-	require.Contains(t, sc.Errors[0], "stop")
+	require.Contains(t, sc.Errors[0], "sleep")
 	require.Equal(t, []string{resumeName}, b.created)
 	require.Equal(t, []string{resumeName}, b.deleted)
 }
