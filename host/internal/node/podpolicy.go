@@ -15,8 +15,9 @@ import (
 
 // Pod is what the node agent reads of a Pod from the API server.
 type Pod struct {
-	UID  string
-	Spec corev1.PodSpec
+	UID         string
+	Annotations map[string]string
+	Spec        corev1.PodSpec
 }
 
 // ErrPodNotFound is a Pod the API server does not hold.

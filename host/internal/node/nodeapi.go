@@ -100,11 +100,12 @@ type served struct {
 }
 
 // callTarget is what a call acts on once it is allowed: the VM, the guest
-// path the call names, and the request id.
+// path the call names, the request id and who called.
 type callTarget struct {
 	*vm
-	path nodeapi.GuestPath
-	id   string
+	path   nodeapi.GuestPath
+	id     string
+	caller string
 }
 
 // NewNodeAPI answers the node API's handler over shim's VMs. pods reads a
@@ -135,10 +136,11 @@ func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReade
 // ServeHTTP serves the node API.
 func (a *NodeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.mux.ServeHTTP(w, r) }
 
-// vm is the Sandbox's VM a call acts on.
+// vm is the Sandbox's VM a call acts on, and the book of its use and sleep.
 type vm struct {
 	runtime   v1alpha2.RuntimeServiceClient
 	machineID string
+	sleep     *sleepBook
 }
 
 // newID answers a request id, the problem's instance and the runtime exec
@@ -151,8 +153,9 @@ func newID() string {
 
 // guard authenticates, authorizes the call's action, with its guest path,
 // on the path's Sandbox, finds its VM, checks the Pod's spec for a call that
-// runs in the guest and hands over to h. A Sandbox the node does not run is
-// answered not found only to a caller allowed the action (ADR 0125 item 6).
+// runs in the guest and hands over to h, the call being a use of the VM
+// until h returns. A Sandbox the node does not run is answered not found only
+// to a caller allowed the action (ADR 0125 item 6).
 func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := newID()
@@ -212,7 +215,8 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 				return
 			}
 		}
-		h.serve(w, r, &callTarget{vm: target, path: guestPath, id: id})
+		defer target.sleep.use(target.machineID)()
+		h.serve(w, r, &callTarget{vm: target, path: guestPath, id: id, caller: caller.Name})
 	})
 }
 
@@ -225,7 +229,7 @@ func (s *Shim) vmOf(sandbox nodeapi.Sandbox) (*vm, string) {
 	if c == nil || c.Proc.Status != statusRunning {
 		return nil, ""
 	}
-	return &vm{runtime: s.runtimes[c.Handler], machineID: c.MachineID}, s.recs.Containers[c.SandboxID].Pod.UID
+	return &vm{runtime: s.runtimes[c.Handler], machineID: c.MachineID, sleep: s.sleep}, s.recs.Containers[c.SandboxID].Pod.UID
 }
 
 // runtimeProblem writes the problem a runtime API failure answers.
@@ -259,23 +263,21 @@ func writeJSON(w http.ResponseWriter, v any) {
 // ensureRunning resumes a paused VM and answers whether it now runs; a VM
 // stopped or faulted is answered sandbox-not-running.
 func ensureRunning(ctx context.Context, w http.ResponseWriter, target *vm, id string) bool {
-	m, err := target.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: target.machineID})
+	_, err := wakeVM(ctx, target)
 	if err != nil {
-		runtimeProblem(w, id, "inspect", err)
-		return false
+		writeSleepProblem(w, id, err)
 	}
-	switch m.GetMachine().GetState() {
-	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
-		return true
-	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
-		if _, err := target.runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: target.machineID}); err != nil {
-			runtimeProblem(w, id, "resume", err)
-			return false
-		}
-		return true
+	return err == nil
+}
+
+// writeSleepProblem writes the problem a failed wake or pause answers.
+func writeSleepProblem(w http.ResponseWriter, id string, err error) {
+	var call *runtimeCallError
+	if errors.As(err, &call) {
+		runtimeProblem(w, id, call.op, call.err)
+		return
 	}
-	nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemSandboxNotRunning, "the VM is "+m.GetMachine().GetState().String(), id), false)
-	return false
+	nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemSandboxNotRunning, err.Error(), id), false)
 }
 
 // wake brings a sleeping VM back to running; a running one is left as it is.
@@ -285,23 +287,11 @@ func (a *NodeAPI) wake(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	}
 }
 
-// pause holds a running VM in memory; a paused one is left as it is.
+// pause holds a running VM in memory, recording the caller as what put it
+// to sleep; a paused one is left as it is.
 func (a *NodeAPI) pause(w http.ResponseWriter, r *http.Request, t *callTarget) {
-	target, id := t.vm, t.id
-	m, err := target.runtime.InspectMachine(r.Context(), &v1alpha2.InspectMachineRequest{MachineId: target.machineID})
-	if err != nil {
-		runtimeProblem(w, id, "inspect", err)
-		return
-	}
-	switch m.GetMachine().GetState() {
-	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
-	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
-		if _, err := target.runtime.PauseMachine(r.Context(), &v1alpha2.PauseMachineRequest{MachineId: target.machineID}); err != nil {
-			runtimeProblem(w, id, "pause", err)
-			return
-		}
-	default:
-		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemSandboxNotRunning, "the VM is "+m.GetMachine().GetState().String(), id), false)
+	if _, err := pauseVM(r.Context(), t.vm, "paused through the node API by "+t.caller); err != nil {
+		writeSleepProblem(w, t.id, err)
 		return
 	}
 	writeJSON(w, nodeapi.StateResponse{State: nodeapi.StatePaused})

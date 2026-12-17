@@ -180,7 +180,7 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	}
 	m := &v1alpha2.Machine{Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()]}
 	if extra, ok := f.inspect[req.GetMachineId()]; ok {
-		m.GuestAgent, m.Probes = extra.GetGuestAgent(), extra.GetProbes()
+		m.GuestAgent, m.Probes, m.Addresses = extra.GetGuestAgent(), extra.GetProbes(), extra.GetAddresses()
 	}
 	return &v1alpha2.InspectMachineResponse{Machine: m}, nil
 }

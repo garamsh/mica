@@ -67,6 +67,8 @@ func run() error {
 		configPath = flag.String("node-api-config", "", "the node agent's configuration file, whose nodeAPI section sets the node API's TLS, authentication and authorization; without it the node API is not served")
 		apiAddress = flag.String("node-api-address", ":7443", "the TCP address the node API is served on")
 		nodeName   = flag.String("node-name", os.Getenv("NODE_NAME"), "the node's name, in each authorization decision's context")
+		idleAfter  = flag.Duration("idle-after", 0, "pause a VM in memory once it has had no node API call, wake-port connection or exec for this long; 0 never pauses one for being idle")
+		wakeHost   = flag.String("wake-host", "", "the address the node ports a Pod's "+node.AnnotationWakePorts+" annotation names are served on; empty is every address of the node")
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -149,6 +151,11 @@ func run() error {
 	if api != nil {
 		reporter := node.NewReporter(shim, api, apiEndpoint, 0, log)
 		go reporter.Run(ctx)
+		wake := node.NewWakeProxy(shim, api, *wakeHost, 0, log)
+		go wake.Run(ctx)
+	}
+	if *idleAfter > 0 {
+		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)
 	}
 	servers := 1
 	if nodeAPI != nil {

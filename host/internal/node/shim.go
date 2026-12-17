@@ -76,6 +76,9 @@ type Shim struct {
 	// done holds, per held process not yet stopped, a channel closed when it
 	// stops.
 	done map[procKey]chan struct{}
+
+	// sleep keeps each VM's use and sleep, which has a lock of its own.
+	sleep *sleepBook
 }
 
 type procKey struct{ container, exec string }
@@ -93,7 +96,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}}
+	s := &Shim{path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, sleep: newSleepBook(time.Now)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range recs.Containers {
@@ -364,16 +367,9 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 // wake resumes a container's VM that sleeps under its Pod, which the shim
 // API answers as running (ADR 0118 item 2). The caller holds s.mu.
 func (s *Shim) wake(ctx context.Context, c *container) error {
-	runtime := s.runtimes[c.Handler]
-	m, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: c.MachineID})
-	if err != nil {
-		return runtimeError("inspect machine "+c.MachineID, err)
-	}
-	if m.GetMachine().GetState() != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
-		return nil
-	}
-	if _, err := runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: c.MachineID}); err != nil {
-		return runtimeError("resume machine "+c.MachineID, err)
+	_, err := wakeVM(ctx, &vm{runtime: s.runtimes[c.Handler], machineID: c.MachineID, sleep: s.sleep})
+	if err != nil && !errors.Is(err, errNotAwake) {
+		return runtimeError("wake machine "+c.MachineID, err)
 	}
 	return nil
 }
