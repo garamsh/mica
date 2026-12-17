@@ -1,0 +1,99 @@
+package nodeauth
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const minimalConfig = `
+nodeAPI:
+  tls: {certFile: /etc/mvm-node/tls.crt, keyFile: /etc/mvm-node/tls.key}
+`
+
+func TestParse_AppliesTheDefaults(t *testing.T) {
+	c, err := Parse([]byte(minimalConfig))
+	require.NoError(t, err)
+	assert.True(t, c.Authentication.ServiceAccount.On())
+	assert.Equal(t, []string{"mvmd-node-api"}, c.Authentication.ServiceAccount.Audiences)
+	assert.Equal(t, time.Hour, c.Authentication.ServiceAccount.MaxTokenLifetime)
+	assert.Equal(t, 5*time.Second, *c.Authorization.Cache.AllowTTL)
+	assert.Equal(t, 5*time.Second, *c.Authorization.Cache.DenyTTL)
+	assert.Equal(t, defaultCacheSize, c.Authorization.Cache.Size)
+	assert.Empty(t, c.Authorization.AuthZEN.URL, "no decision server leaves the built-in rule")
+}
+
+func TestParse_ReadsEveryKey(t *testing.T) {
+	c, err := Parse([]byte(`
+nodeAPI:
+  tls: {certFile: /c, keyFile: /k}
+  authentication:
+    serviceAccount: {enabled: false}
+    jwt:
+      - issuer: {url: "https://idp.example.com", audiences: [node], certificateAuthority: /ca}
+        claimMappings:
+          username: {claim: email, prefix: "idp:"}
+          groups: {claim: roles, prefix: "idp:"}
+          extra: [{key: example.com/team, claim: team}]
+        maxTokenLifetime: 15m
+    x509:
+      - {name: corp, certificateAuthority: /corp.pem, username: {from: commonName, prefix: "corp:"}}
+    spiffe:
+      - {trustDomain: example.org, workloadAPISocket: /run/spire/agent.sock}
+  authorization:
+    authzen:
+      url: https://pdp.example.com
+      timeout: 100ms
+      client: {oauth2: {tokenURL: "https://idp.example.com/token", clientID: mvm-node, clientSecretFile: /s, scopes: [authzen]}}
+    cache: {allowTTL: 0s, denyTTL: 30s, size: 10}
+`))
+	require.NoError(t, err)
+	assert.False(t, c.Authentication.ServiceAccount.On())
+	assert.Equal(t, 15*time.Minute, c.Authentication.JWT[0].MaxTokenLifetime)
+	assert.Equal(t, "idp:", *c.Authentication.JWT[0].ClaimMappings.Groups.Prefix)
+	assert.Equal(t, FromCommonName, c.Authentication.X509[0].Username.From)
+	assert.Equal(t, 100*time.Millisecond, c.Authorization.AuthZEN.Timeout)
+	assert.Equal(t, time.Duration(0), *c.Authorization.Cache.AllowTTL, "an explicit 0 is no caching")
+	assert.Equal(t, 30*time.Second, *c.Authorization.Cache.DenyTTL)
+}
+
+func TestParse_Refusals(t *testing.T) {
+	for _, tc := range []struct{ name, yaml string }{
+		{"no serving pair", "nodeAPI: {}"},
+		{"unknown key", minimalConfig + "  surprise: 1\n"},
+		{"username prefix not set", minimalConfig + `  authentication:
+    jwt: [{issuer: {url: "https://idp.example.com", audiences: [a]}, claimMappings: {username: {claim: sub}}}]
+`},
+		{"issuer not https", minimalConfig + `  authentication:
+    jwt: [{issuer: {url: "http://idp.example.com", audiences: [a]}, claimMappings: {username: {prefix: ""}}}]
+`},
+		{"no audience", minimalConfig + `  authentication:
+    jwt: [{issuer: {url: "https://idp.example.com"}, claimMappings: {username: {prefix: ""}}}]
+`},
+		{"x509 prefix not set", minimalConfig + `  authentication:
+    x509: [{name: corp, certificateAuthority: /c, username: {from: commonName}}]
+`},
+		{"spiffe with two bundle sources", minimalConfig + `  authentication:
+    spiffe: [{trustDomain: example.org, bundleFile: /b, workloadAPISocket: /s}]
+`},
+		{"nothing accepted", minimalConfig + `  authentication:
+    serviceAccount: {enabled: false}
+`},
+		{"two decision server clients", minimalConfig + `  authorization:
+    authzen: {url: "https://pdp", client: {tls: {certFile: /c, keyFile: /k}, serviceAccountToken: {audience: pdp}}}
+`},
+		{"no decision server client", minimalConfig + `  authorization:
+    authzen: {url: "https://pdp"}
+`},
+		{"TTL above 60s", minimalConfig + `  authorization:
+    cache: {allowTTL: 61s}
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml))
+			assert.Error(t, err)
+		})
+	}
+}

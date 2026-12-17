@@ -50,10 +50,21 @@ type Resource struct {
 	PodUID string
 }
 
-// Authorizer decides whether caller may take action on resource. An error is
-// no decision, which refuses the call (ADR 0125 item 8).
+// Access is one question put to an Authorizer: may Caller take Action on
+// Resource. RequestID and RemoteAddress are the call's, for a decision
+// server's context (ADR 0125 item 6).
+type Access struct {
+	Caller        Caller
+	Action        nodeapi.Action
+	Resource      Resource
+	RequestID     string
+	RemoteAddress string
+}
+
+// Authorizer decides an Access. An error is no decision, which refuses the
+// call (ADR 0125 item 8).
 type Authorizer interface {
-	Authorize(ctx context.Context, caller Caller, action nodeapi.Action, resource Resource) (bool, error)
+	Authorize(ctx context.Context, access Access) (bool, error)
 }
 
 // NodeAPI serves the node API's calls (lib/nodeapi) on the VMs a Shim holds:
@@ -127,7 +138,13 @@ func (a *NodeAPI) guard(action nodeapi.Action, h func(http.ResponseWriter, *http
 			return
 		}
 		target, podUID := a.shim.vmOf(sandbox)
-		allowed, err := a.authz.Authorize(r.Context(), caller, action, Resource{Sandbox: sandbox, PodUID: podUID})
+		allowed, err := a.authz.Authorize(r.Context(), Access{
+			Caller:        caller,
+			Action:        action,
+			Resource:      Resource{Sandbox: sandbox, PodUID: podUID},
+			RequestID:     id,
+			RemoteAddress: r.RemoteAddr,
+		})
 		switch {
 		case err != nil:
 			a.log.Warn("node API authorization failed", "request_id", id, "action", action, "error", err)

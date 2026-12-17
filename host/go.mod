@@ -9,15 +9,17 @@ require (
 	github.com/garamsh/mvmd/lib/shimapi v0.0.0-00010101000000-000000000000
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.85.1
 	google.golang.org/protobuf v1.36.12
 )
 
 require golang.org/x/crypto v0.60.0 // indirect
 
 require (
+	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/prometheus/client_model v0.6.3 // indirect
@@ -31,7 +33,7 @@ require (
 	github.com/garamsh/mvmd/lib/iso9660 v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/metrics v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/orchapi v0.0.0-00010101000000-000000000000
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0 // indirect
@@ -55,6 +57,8 @@ require (
 	github.com/garamsh/mvmd/lib/machineapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/routeapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/sluice/sealed v0.1.0-dev.2
+	github.com/go-jose/go-jose/v4 v4.1.9
+	github.com/spiffe/go-spiffe/v2 v2.11.0
 	github.com/ti-mo/conntrack v0.6.0
 	github.com/ti-mo/netfilter v0.5.3
 	github.com/vishvananda/netlink v1.3.1
