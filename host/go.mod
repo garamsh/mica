@@ -7,6 +7,7 @@ require (
 	github.com/garamsh/mvmd/lib/nodeapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
 	github.com/garamsh/mvmd/lib/shimapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mvmd/lib/workspaceapi v0.0.0-00010101000000-000000000000
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.85.1
@@ -148,3 +149,5 @@ replace github.com/garamsh/mvmd/lib/shimapi => ../lib/shimapi
 replace github.com/garamsh/mvmd/lib/podpolicy => ../lib/podpolicy
 
 replace github.com/garamsh/mvmd/lib/telemetry => ../lib/telemetry
+
+replace github.com/garamsh/mvmd/lib/workspaceapi => ../lib/workspaceapi

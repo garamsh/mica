@@ -1,11 +1,12 @@
 // Package webhook serves mvm-controller's admission webhooks: the Pod checks of podcheck, the
-// cluster's Sandbox limit of sandboxlimit, and the image pinning and signature check of
-// imagecheck. It is the one place that turns their answers into admission responses, patches and
+// cluster's Sandbox limit of sandboxlimit, the image pinning and signature check of imagecheck,
+// and the SandboxSnapshot references of snapshotref. It is the one place that turns their answers into admission responses, patches and
 // HTTP codes.
 package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,12 +19,15 @@ import (
 
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
+	"github.com/garamsh/mvmd/controller/internal/snapshotref"
 )
 
 // The paths the webhooks are served at, which the registration's clientConfig names.
 const (
-	PodPath     = "/validate-pod"
-	SandboxPath = "/validate-sandbox"
+	PodPath             = "/validate-pod"
+	SandboxPath         = "/validate-sandbox"
+	SandboxSnapshotPath = "/validate-sandboxsnapshot"
+	SnapshotPinPath     = "/mutate-pod-snapshot-node"
 )
 
 // ReasonMachineLimit is the reason of the refusal of a Sandbox over the cluster's limit, which
@@ -61,22 +65,56 @@ func (h *podHandler) Handle(_ context.Context, req admission.Request) admission.
 	return admission.Denied(strings.Join(parts, "; "))
 }
 
-// NewSandboxHandler returns the handler that refuses a Sandbox's create with HTTP 429 and reason
-// machine-limit when the cluster already holds limit's maximum. Every other operation is allowed,
-// so a Sandbox that already exists can always be changed.
-func NewSandboxHandler(limit sandboxlimit.Limit) admission.Handler {
-	return &sandboxHandler{limit: limit}
+// NewSandboxHandler returns the handler that refuses a Sandbox whose annotation
+// mvmd.garam.sh/from-snapshot names no ready SandboxSnapshot of its own namespace at its create, or
+// changes after it, and refuses a Sandbox's create with HTTP 429 and reason machine-limit when the
+// cluster already holds limit's maximum. Any other change of a Sandbox that exists is allowed.
+func NewSandboxHandler(limit sandboxlimit.Limit, snapshots snapshotref.Checker) admission.Handler {
+	return &sandboxHandler{limit: limit, snapshots: snapshots}
 }
 
 type sandboxHandler struct {
-	limit sandboxlimit.Limit
+	limit     sandboxlimit.Limit
+	snapshots snapshotref.Checker
+}
+
+// annotationsOf decodes the annotations of an admitted object, of any kind.
+func annotationsOf(raw []byte) (map[string]string, error) {
+	var obj metav1.PartialObjectMetadata
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	if obj.Annotations == nil {
+		return map[string]string{}, nil
+	}
+	return obj.Annotations, nil
 }
 
 func (h *sandboxHandler) Handle(ctx context.Context, req admission.Request) admission.Response {
+	if req.Operation != admissionv1.Create && req.Operation != admissionv1.Update {
+		return admission.Allowed("")
+	}
+	annotations, err := annotationsOf(req.Object.Raw)
+	if err != nil {
+		return admission.Errored(http.StatusBadRequest, fmt.Errorf("decode sandbox: %w", err))
+	}
+	var old map[string]string
+	if req.Operation == admissionv1.Update {
+		if old, err = annotationsOf(req.OldObject.Raw); err != nil {
+			return admission.Errored(http.StatusBadRequest, fmt.Errorf("decode the old sandbox: %w", err))
+		}
+	}
+	refusal, err := h.snapshots.CheckSandbox(ctx, req.Namespace, annotations, old)
+	if err != nil {
+		return admission.Errored(http.StatusServiceUnavailable, fmt.Errorf("read the SandboxSnapshot: %w", err))
+	}
+	if refusal != "" {
+		return admission.Denied(refusal)
+	}
 	if req.Operation != admissionv1.Create {
 		return admission.Allowed("")
 	}
-	err := h.limit.AllowCreate(ctx)
+	err = h.limit.AllowCreate(ctx)
 	if err == nil {
 		return admission.Allowed("")
 	}

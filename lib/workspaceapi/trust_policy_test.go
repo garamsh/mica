@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/garamsh/mvmd/lib/workspaceapi"
@@ -39,9 +40,9 @@ type crd struct {
 	} `json:"spec"`
 }
 
-func readCRD(t *testing.T) crd {
+func readCRD(t *testing.T, file string) crd {
 	t.Helper()
-	b, err := os.ReadFile("trustpolicies.yaml")
+	b, err := os.ReadFile(file)
 	require.NoError(t, err)
 	var c crd
 	require.NoError(t, yaml.Unmarshal(b, &c))
@@ -63,7 +64,14 @@ func fieldsOf(t reflect.Type) map[string]reflect.Type {
 }
 
 func schemaType(t reflect.Type) string {
+	if t == reflect.TypeFor[metav1.Time]() {
+		return "string"
+	}
 	switch t.Kind() {
+	case reflect.Pointer:
+		return schemaType(t.Elem())
+	case reflect.Int64:
+		return "integer"
 	case reflect.Bool:
 		return "boolean"
 	case reflect.String:
@@ -82,6 +90,12 @@ func schemaType(t reflect.Type) string {
 func compare(t *testing.T, path string, goType reflect.Type, s schema) {
 	t.Helper()
 	require.Equal(t, schemaType(goType), s.Type, path)
+	if goType.Kind() == reflect.Pointer {
+		goType = goType.Elem()
+	}
+	if goType == reflect.TypeFor[metav1.Time]() {
+		return
+	}
 	switch goType.Kind() {
 	case reflect.Slice:
 		require.NotNil(t, s.Items, path)
@@ -98,7 +112,7 @@ func compare(t *testing.T, path string, goType reflect.Type, s schema) {
 }
 
 func TestTrustPolicyCRD_NamesTheGoTypesGroupVersionAndKinds(t *testing.T) {
-	c := readCRD(t)
+	c := readCRD(t, "trustpolicies.yaml")
 	assert.Equal(t, workspaceapi.GroupVersion.Group, c.Spec.Group)
 	assert.Equal(t, workspaceapi.GroupVersion.Version, c.Spec.Versions[0].Name)
 	assert.Equal(t, "Cluster", c.Spec.Scope)
@@ -107,7 +121,7 @@ func TestTrustPolicyCRD_NamesTheGoTypesGroupVersionAndKinds(t *testing.T) {
 }
 
 func TestTrustPolicyCRD_SpecSchemaHasExactlyTheGoTypesFields(t *testing.T) {
-	root := readCRD(t).Spec.Versions[0].Schema.OpenAPIV3Schema
+	root := readCRD(t, "trustpolicies.yaml").Spec.Versions[0].Schema.OpenAPIV3Schema
 	spec, ok := root.Properties["spec"]
 	require.True(t, ok, "the schema has no spec")
 	compare(t, "spec", reflect.TypeFor[workspaceapi.TrustPolicySpec](), spec)

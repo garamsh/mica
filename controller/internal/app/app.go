@@ -28,6 +28,8 @@ import (
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit/kube"
+	"github.com/garamsh/mvmd/controller/internal/snapshotref"
+	snapshotkube "github.com/garamsh/mvmd/controller/internal/snapshotref/kube"
 	"github.com/garamsh/mvmd/controller/internal/webhook"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
@@ -131,7 +133,10 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	images := imagecheck.NewChecker(reader, reader, oci.New(registryClient), cfg.ImageCheckTimeout, time.Now)
 	register(webhook.ImagePinPath, &ctrlwebhook.Admission{Handler: webhook.NewImagePinHandler(classes, images, decoder)})
 	register(webhook.ImagePath, &ctrlwebhook.Admission{Handler: webhook.NewImageHandler(classes, images, decoder)})
-	register(webhook.SandboxPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxHandler(limit)})
+	snapshots := snapshotref.NewChecker(snapshotkube.NewReader(mgr.GetAPIReader()))
+	register(webhook.SandboxPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxHandler(limit, snapshots)})
+	register(webhook.SandboxSnapshotPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxSnapshotHandler(snapshots)})
+	register(webhook.SnapshotPinPath, &ctrlwebhook.Admission{Handler: webhook.NewSnapshotPinHandler(classes, snapshots, decoder)})
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		return fmt.Errorf("healthz: %w", err)
 	}

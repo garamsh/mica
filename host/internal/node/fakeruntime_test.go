@@ -51,6 +51,8 @@ type fakeRuntime struct {
 	snapshots map[string]string
 	restores  map[string]*v1alpha2.RestoreMachineRequest
 	policies  map[string]*v1alpha2.NetworkPolicy
+	// snapshotErr, when set, answers every SnapshotMachine.
+	snapshotErr error
 }
 
 // fakeMemory is every fake machine's memory.
@@ -228,6 +230,9 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("SnapshotMachine " + req.GetMachineId() + " " + req.GetSnapshotId())
+	if f.snapshotErr != nil {
+		return nil, f.snapshotErr
+	}
 	switch f.machines[req.GetMachineId()] {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING, v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 	default:
@@ -273,6 +278,22 @@ func (f *fakeRuntime) DeleteSnapshot(_ context.Context, req *v1alpha2.DeleteSnap
 	f.record("DeleteSnapshot " + req.GetSnapshotId())
 	delete(f.snapshots, req.GetSnapshotId())
 	return &v1alpha2.DeleteSnapshotResponse{}, nil
+}
+
+// ListSnapshots lists the snapshots held, each with the image of the
+// machine it was taken from.
+func (f *fakeRuntime) ListSnapshots(context.Context, *v1alpha2.ListSnapshotsRequest) (*v1alpha2.ListSnapshotsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	resp := &v1alpha2.ListSnapshotsResponse{}
+	for _, id := range slices.Sorted(maps.Keys(f.snapshots)) {
+		machine := f.snapshots[id]
+		resp.Snapshots = append(resp.Snapshots, &v1alpha2.Snapshot{
+			Id: id, MachineId: machine, Digest: fakeDigest(id), SizeBytes: fakeMemory,
+			ImageDigest: f.created[machine].GetImageDigest(),
+		})
+	}
+	return resp, nil
 }
 
 // heldSnapshots answers the ids of the snapshots held.

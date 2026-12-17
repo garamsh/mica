@@ -158,6 +158,17 @@ func run() error {
 		log.Warn("no --node-api-config is given: the node API is not served")
 	}
 
+	var snapshots *node.Snapshotter
+	switch {
+	case api == nil:
+	case *nodeName == "":
+		log.Warn("neither --node-name nor NODE_NAME names the node: SandboxSnapshots are not taken here, and no VM is restored from one")
+	default:
+		// Made before the shim API is served, so a Pod's create already
+		// restores from the SandboxSnapshot its Sandbox names.
+		snapshots = node.NewSnapshotter(shim, api, api, api, *nodeName, 0, log)
+	}
+
 	lis, err := listenRootOnly(*shimSocket)
 	if err != nil {
 		return err
@@ -192,6 +203,9 @@ func run() error {
 		diskOpts.Pods, diskOpts.Resizer = api, api
 	}
 	go node.NewDiskSleeper(shim, diskOpts, log).Run(ctx)
+	if snapshots != nil {
+		go snapshots.Run(ctx)
+	}
 	if err := startNodeCheck(ctx, *hostRoot, *nodeName, api, log); err != nil {
 		log.Warn("the node's requirements are not written on the Node", "condition", nodecheck.ConditionType, "error", err)
 	}

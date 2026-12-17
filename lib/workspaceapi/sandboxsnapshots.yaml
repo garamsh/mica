@@ -1,0 +1,116 @@
+# The SandboxSnapshot CRD (ADR 0118 item 8, ADR 0168). mvmd's chart installs it (#1112); the Go
+# type is sandbox_snapshot.go, and sandbox_snapshot_test.go holds the two to the same fields.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: sandboxsnapshots.mvmd.garam.sh
+spec:
+  group: mvmd.garam.sh
+  scope: Namespaced
+  names:
+    kind: SandboxSnapshot
+    listKind: SandboxSnapshotList
+    plural: sandboxsnapshots
+    singular: sandboxsnapshot
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Sandbox
+          type: string
+          jsonPath: .spec.sandboxName
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Node
+          type: string
+          jsonPath: .status.node
+        - name: Size
+          type: integer
+          jsonPath: .status.sizeBytes
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: >-
+            A snapshot of a Sandbox's VM, its memory and its disks. Creating one takes the
+            snapshot on the node that runs the Sandbox, deleting one deletes the snapshot there,
+            and a Sandbox of the same namespace annotated mvmd.garam.sh/from-snapshot with its
+            name is restored from it on that node.
+          type: object
+          required: [spec]
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required: [sandboxName]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: a SandboxSnapshot's spec does not change; delete it and create another
+              properties:
+                sandboxName:
+                  description: The Sandbox, in this namespace, whose VM is snapshotted.
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+            status:
+              type: object
+              properties:
+                node:
+                  description: The node whose mvmd holds the snapshot.
+                  type: string
+                handler:
+                  description: The runtime handler, the RuntimeClass, of the mvmd that holds it.
+                  type: string
+                snapshotID:
+                  description: The snapshot's identifier on that mvmd.
+                  type: string
+                digest:
+                  description: The digest of the snapshot's OCI manifest, its reference.
+                  type: string
+                imageDigest:
+                  description: The digest of the image the snapshotted VM runs.
+                  type: string
+                sizeBytes:
+                  description: The disk space the node's files for the snapshot occupy.
+                  type: integer
+                  format: int64
+                takenAt:
+                  description: When the snapshot was stored.
+                  type: string
+                  format: date-time
+                conditions:
+                  description: >-
+                    Ready is True once the snapshot is stored and can be restored, and False
+                    with the reason when taking it failed, which is not tried again.
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                        enum: ["True", "False", "Unknown"]
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string

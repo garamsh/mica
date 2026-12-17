@@ -58,8 +58,9 @@ func serviceAt(path string) admissionregistrationv1.WebhookClientConfig {
 	}}
 }
 
-// mutatingRegistration is a MutatingWebhookConfiguration of mvm-controller's image pinning
-// webhook, called again when a later mutating webhook changes the Pod.
+// mutatingRegistration is a MutatingWebhookConfiguration of mvm-controller's two mutating
+// webhooks: the image pinning, called again when a later mutating webhook changes the Pod, and the
+// pinning of a Pod restored from a SandboxSnapshot to its node.
 func mutatingRegistration() *admissionregistrationv1.MutatingWebhookConfiguration {
 	return &admissionregistrationv1.MutatingWebhookConfiguration{
 		ObjectMeta: metav1.ObjectMeta{Name: "mvm-controller"},
@@ -72,11 +73,21 @@ func mutatingRegistration() *admissionregistrationv1.MutatingWebhookConfiguratio
 			ReinvocationPolicy:      ptr.To(admissionregistrationv1.IfNeededReinvocationPolicy),
 			TimeoutSeconds:          ptr.To[int32](10),
 			AdmissionReviewVersions: []string{"v1"},
+		}, {
+			Name:         "pod-snapshot-node.mvmd.garam.sh",
+			ClientConfig: serviceAt(webhook.SnapshotPinPath),
+			Rules: []admissionregistrationv1.RuleWithOperations{{
+				Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create},
+				Rule:       admissionregistrationv1.Rule{APIGroups: []string{""}, APIVersions: []string{"v1"}, Resources: []string{"pods"}},
+			}},
+			FailurePolicy:           ptr.To(admissionregistrationv1.Fail),
+			SideEffects:             ptr.To(admissionregistrationv1.SideEffectClassNone),
+			AdmissionReviewVersions: []string{"v1"},
 		}},
 	}
 }
 
-// registration is a ValidatingWebhookConfiguration of mvm-controller's three validating webhooks.
+// registration is a ValidatingWebhookConfiguration of mvm-controller's four validating webhooks.
 // The chart's own (#1112) is not here yet; envtest points this one's service at the local server.
 func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 	hook := func(name, path string, rule admissionregistrationv1.RuleWithOperations) admissionregistrationv1.ValidatingWebhook {
@@ -94,6 +105,14 @@ func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 		Webhooks: []admissionregistrationv1.ValidatingWebhook{
 			hook("pods.mvmd.garam.sh", webhook.PodPath, podRule),
 			hook("pod-images.mvmd.garam.sh", webhook.ImagePath, podRule),
+			hook("sandboxsnapshots.mvmd.garam.sh", webhook.SandboxSnapshotPath, admissionregistrationv1.RuleWithOperations{
+				Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create},
+				Rule: admissionregistrationv1.Rule{
+					APIGroups:   []string{workspaceapi.GroupVersion.Group},
+					APIVersions: []string{workspaceapi.GroupVersion.Version},
+					Resources:   []string{"sandboxsnapshots"},
+				},
+			}),
 			hook("sandboxes.mvmd.garam.sh", webhook.SandboxPath, admissionregistrationv1.RuleWithOperations{
 				Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update},
 				Rule: admissionregistrationv1.Rule{
@@ -114,7 +133,7 @@ func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 func startCluster(t *testing.T, maxSandboxes int, registryCAFile string) client.Client {
 	t.Helper()
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{agentSandboxCRDs(t), filepath.Join("..", "..", "lib", "workspaceapi", "trustpolicies.yaml")},
+		CRDDirectoryPaths:     []string{agentSandboxCRDs(t), filepath.Join("..", "..", "lib", "workspaceapi", "trustpolicies.yaml"), filepath.Join("..", "..", "lib", "workspaceapi", "sandboxsnapshots.yaml")},
 		ErrorIfCRDPathMissing: true,
 		WebhookInstallOptions: envtest.WebhookInstallOptions{
 			MutatingWebhooks:   []*admissionregistrationv1.MutatingWebhookConfiguration{mutatingRegistration()},

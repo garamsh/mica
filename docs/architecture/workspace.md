@@ -53,7 +53,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 ### The cluster's limit
 
 - Built: `mvm-controller` refuses a Sandbox's create with HTTP 429 and reason `machine-limit`, which garam shows as `Queued` (garam#2869), when the cluster already holds `--max-sandboxes` Sandboxes in all namespaces; 0, the default, is no limit, and a change to a Sandbox that exists is always allowed (ADR 0118 Consequences). The count is the API server's, taken before the create is allowed, so Sandboxes created at the same moment can each see it under the limit and together pass it by as many as came at once. A namespace's count is a ResourceQuota; there is no limit per caller in the first version.
-- Not yet built: the chart that installs `mvm-controller` and registers its webhooks (#1112).
+- Not yet built: the chart that installs `mvm-controller` and registers its webhooks, the `SandboxSnapshot` ones among them (#1112).
 
 ### Plugins
 
@@ -88,6 +88,8 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 
 - An OCI artifact in an OCI Image Layout directory on the node; S3 when a workspace moves between nodes, due at the triggers item 8 names (item 8).
 - A workspace with a VFIO device has no snapshot and sleeps only in memory (item 14).
+- Built: `SandboxSnapshot` (`mvmd.garam.sh/v1alpha1`, namespaced; type and CRD in `lib/workspaceapi/`) is a caller's one name for a snapshot ([ADR 0168](./adr/0168-a-sandboxsnapshot-is-taken-and-deleted-by-the-node-agent-that-runs-its-sandbox-held-by-a-finalizer-and-a-sandbox-annotated-with-one-of-its-own-namespace-is-restored-on-that-node.md)). Its `spec.sandboxName` is a Sandbox of its own namespace, which `mvm-controller` checks at create, and does not change. `mvm-node`, on the node that runs that Sandbox's Pod, takes it within 2 seconds: the finalizer `mvmd.garam.sh/snapshot`, then its node, handler and mvmd identifier `sandbox-snapshot-<uid>` in the status, then Snapshot Machine (a VM on the node's disk is woken first, one paused in memory stays paused), then the manifest digest, image digest, size and `Ready` `True` (`Taken`). A failure is `Ready` `False` with reason `SnapshotFailed` and mvmd's message, `DeviceAttached` for a Pod that requests an extended resource or has a resource claim (item 14), or `VMNotRunning`, and is not tried again. A delete has that node delete the snapshot and its blobs on mvmd before the finalizer comes off.
+- Built: a Sandbox annotated `mvmd.garam.sh/from-snapshot: <name>` is created from the SandboxSnapshot of that name in its own namespace. `mvm-controller` refuses at create a value with a namespace or one naming no ready SandboxSnapshot there, and any later change of it; its mutating webhook pins each new Pod of that Sandbox to the snapshot's node by a required node affinity on `metadata.name`, refusing the Pod while the snapshot cannot be restored. `mvm-node` restores the snapshot at the container's start instead of booting, after checking that it is ready, on this node, of the Pod's handler and of the image the Pod pins; the VM is the snapshot's, so the Pod's command, env and memory request are not applied. A restored VMM runs outside the Pod's cgroup until Restore Machine takes one (garamsh/mvmd#1195). The node agent's ServiceAccount needs `get`, `list` and `patch` on `sandboxsnapshots` and `patch` on `sandboxsnapshots/status`, `mvm-controller`'s `get` on `sandboxsnapshots` and `sandboxes` (#1112).
 
 ### Who runs where
 
