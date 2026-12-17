@@ -94,3 +94,11 @@ func TestGetRuntimeInfo_ReportsSnapshotAndConsole(t *testing.T) {
 		runtimeInfo(t, machine.CapabilityConsole))
 	assert.Empty(t, runtimeInfo(t), "a Driver with no capability reports none")
 }
+
+func TestGetRuntimeInfo_ReportsTheReleaseItServes(t *testing.T) {
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{Name: "a", Version: "1"}, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
+	resp, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, v1alpha2.Release, resp.GetRelease())
+	assert.NotZero(t, resp.GetRelease(), "zero is a node built before releases were numbered")
+}

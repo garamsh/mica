@@ -415,8 +415,10 @@ func (d *Driver) DriveSize(id machine.MachineID, disk machine.DiskID) uint64 {
 	return d.driveSizes[id][disk]
 }
 
-// KernelDigest is the digest of the one kernel Kernels offers.
-const KernelDigest = "sha256:memory-kernel"
+// KernelDigest is the digest of the one kernel Kernels offers, the SHA-256 in
+// hex that a node's configuration pins a kernel by: that of the bytes
+// "memory-kernel".
+const KernelDigest = "d75ccd07c4b61eb7c3e74769fd7057a5e1941b25e9fbbc8da2a7e0f3c33c1cc5"
 
 // Kernels is a node that offers one kernel, named "default", for the lifecycle
 // to run over this Driver.

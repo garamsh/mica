@@ -5863,8 +5863,14 @@ type GetRuntimeInfoResponse struct {
 	// its VMM, and it leaves this list when it has ended. Empty when there is
 	// none.
 	OrphanedSupervisors []*OrphanedSupervisor `protobuf:"bytes,7,rep,name=orphaned_supervisors,json=orphanedSupervisors,proto3" json:"orphaned_supervisors,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// The release of v1alpha2 the node serves (runtime-api.md, Scope and
+	// version): each addition to the version is the next release, so a caller
+	// uses an element only once the release it was added in is at most this
+	// figure. Zero is a node built before releases were numbered, which a caller
+	// takes as older than release 1.
+	Release       uint32 `protobuf:"varint,8,opt,name=release,proto3" json:"release,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetRuntimeInfoResponse) Reset() {
@@ -5944,6 +5950,13 @@ func (x *GetRuntimeInfoResponse) GetOrphanedSupervisors() []*OrphanedSupervisor 
 		return x.OrphanedSupervisors
 	}
 	return nil
+}
+
+func (x *GetRuntimeInfoResponse) GetRelease() uint32 {
+	if x != nil {
+		return x.Release
+	}
+	return 0
 }
 
 // OrphanedSupervisor is a supervisor, and with it a VMM, that runs under a
@@ -9765,7 +9778,7 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\bboot_set\x18\x01 \x01(\v2\x1e.mvmd.runtime.v1alpha2.BootSetR\abootSet\"*\n" +
 	"\x14RemoveBootSetRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"\x17\n" +
-	"\x15RemoveBootSetResponse\"\xbc\x03\n" +
+	"\x15RemoveBootSetResponse\"\xd6\x03\n" +
 	"\x16GetRuntimeInfoResponse\x12!\n" +
 	"\fapi_versions\x18\x01 \x03(\tR\vapiVersions\x12;\n" +
 	"\adrivers\x18\x02 \x03(\v2!.mvmd.runtime.v1alpha2.DriverInfoR\adrivers\x12?\n" +
@@ -9773,7 +9786,8 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\akernels\x18\x04 \x03(\v2!.mvmd.runtime.v1alpha2.NodeKernelR\akernels\x12)\n" +
 	"\x10machine_prefixes\x18\x05 \x03(\tR\x0fmachinePrefixes\x12;\n" +
 	"\tboot_sets\x18\x06 \x03(\v2\x1e.mvmd.runtime.v1alpha2.BootSetR\bbootSets\x12\\\n" +
-	"\x14orphaned_supervisors\x18\a \x03(\v2).mvmd.runtime.v1alpha2.OrphanedSupervisorR\x13orphanedSupervisors\"3\n" +
+	"\x14orphaned_supervisors\x18\a \x03(\v2).mvmd.runtime.v1alpha2.OrphanedSupervisorR\x13orphanedSupervisors\x12\x18\n" +
+	"\arelease\x18\b \x01(\rR\arelease\"3\n" +
 	"\x12OrphanedSupervisor\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\"6\n" +
