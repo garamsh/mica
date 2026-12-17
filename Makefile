@@ -17,9 +17,9 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e and the QEMU targets. vet, go fix and govulncheck read the files
-# behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,qemu_real
+# test-cloud-hypervisor, test-e2e, test-controller and the QEMU targets. vet, go fix and govulncheck
+# read the files behind them in a pass of their own.
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,qemu_real,envtest_real
 
 # Where build puts the static binaries of naru's units.
 BIN := $(CURDIR)/bin
@@ -237,6 +237,22 @@ test-cloud-hypervisor: guest-initrd
 	cat "$$log"; \
 	n=$$(grep -c '^--- PASS: TestReal_' "$$log" || true); \
 	echo "$@: $$n test(s) passed, selected by -run '^TestReal_' under the cloud_hypervisor_real tag"; \
+	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
+
+# test-controller runs mvm-controller's webhooks, wired as the binary wires them, against the API
+# server and etcd of envtest, with agent-sandbox's CRDs from the module controller/go.mod pins. It
+# needs the envtest binaries of a Kubernetes minor version where in-place Pod resize is GA, named
+# by KUBEBUILDER_ASSETS (`setup-envtest use 1.36.x -p path` prints such a directory). Like
+# test-firecracker it is not part of ci, and a missing KUBEBUILDER_ASSETS fails it and never skips.
+.PHONY: test-controller
+test-controller:
+	@set -e; \
+	if [ -z "$$KUBEBUILDER_ASSETS" ]; then echo "$@: KUBEBUILDER_ASSETS names no envtest binaries" >&2; exit 1; fi; \
+	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	if ! (cd controller && go test -tags envtest_real -count=1 -v -run '^TestWebhooks_' ./tests/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	cat "$$log"; \
+	n=$$(grep -c '^--- PASS: TestWebhooks_' "$$log" || true); \
+	echo "$@: $$n test(s) passed, selected by -run '^TestWebhooks_' under the envtest_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
 # test-e2e runs the end-to-end tests of e2e/: the built mvmd and mvmd-supervisor on the pinned
