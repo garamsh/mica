@@ -14,12 +14,16 @@ import (
 	taskapi "github.com/containerd/containerd/api/runtime/task/v3"
 	"github.com/containerd/containerd/api/types/runtimeoptions/v1"
 	"github.com/containerd/containerd/v2/pkg/shim"
+	"github.com/containerd/otelttrpc"
 	"github.com/containerd/ttrpc"
 	"github.com/containerd/typeurl/v2"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
 
+	"github.com/garamsh/mvmd/lib/telemetry"
 	"github.com/garamsh/mvmd/shim/internal/forward"
 )
 
@@ -27,15 +31,22 @@ import (
 // configuration it was created with, for `containerd-shim-mvmd-v2 delete`.
 const BundleConfig = "mvmd-shim.json"
 
-var _ shim.TTRPCService = (*Service)(nil)
+var (
+	_ shim.TTRPCService             = (*Service)(nil)
+	_ shim.TTRPCServerUnaryOptioner = (*Service)(nil)
+)
 
 // Service is one shim process's Task API. It connects to the node agent on
 // the first create, from the handler's options, and keeps the ids of the
 // containers it serves only to know when it may exit (ADR 0154 item 3).
+// Each Task API call is a span, and each shim API call it makes a span
+// within it whose W3C trace context goes to the node agent (shim-api.md
+// §Telemetry).
 type Service struct {
 	ctx       context.Context
 	publisher Publisher
 	shutdown  func()
+	telemetry *telemetry.Telemetry
 
 	mu         sync.Mutex
 	fwd        *forward.Forwarder
@@ -46,9 +57,21 @@ type Service struct {
 // New returns a Service whose events go to publisher and which calls shutdown
 // once containerd asks it to exit and it serves no container. ctx carries the
 // containerd namespace the events are published in, and its end stops the
-// watches of running processes.
-func New(ctx context.Context, publisher Publisher, shutdown func()) *Service {
-	return &Service{ctx: ctx, publisher: publisher, shutdown: shutdown, containers: map[string]struct{}{}}
+// watches of running processes. tel's tracer provider and propagator trace
+// each call.
+func New(ctx context.Context, publisher Publisher, shutdown func(), tel *telemetry.Telemetry) *Service {
+	return &Service{ctx: ctx, publisher: publisher, shutdown: shutdown, telemetry: tel, containers: map[string]struct{}{}}
+}
+
+// UnaryServerInterceptor makes each Task API call a server span that
+// continues the trace context containerd sends; containerd's shim library
+// puts it on the ttrpc server s is registered on.
+func (s *Service) UnaryServerInterceptor() ttrpc.UnaryServerInterceptor {
+	return otelttrpc.UnaryServerInterceptor(
+		otelttrpc.WithTracerProvider(s.telemetry.Tracers),
+		otelttrpc.WithPropagators(s.telemetry.Propagator),
+		otelttrpc.WithMeterProvider(s.telemetry.Meters),
+	)
 }
 
 // RegisterTTRPC serves s on server.
@@ -73,7 +96,11 @@ func (s *Service) connect(ctx context.Context, options *anypb.Any) (*forward.For
 		}
 		return s.fwd, nil
 	}
-	fwd, err := forward.Connect(ctx, cfg)
+	fwd, err := forward.Connect(ctx, cfg, grpc.WithStatsHandler(otelgrpc.NewClientHandler(
+		otelgrpc.WithTracerProvider(s.telemetry.Tracers),
+		otelgrpc.WithPropagators(s.telemetry.Propagator),
+		otelgrpc.WithMeterProvider(s.telemetry.Meters),
+	)))
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, err.Error())
 	}

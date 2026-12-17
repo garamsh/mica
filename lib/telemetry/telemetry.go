@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -44,9 +45,10 @@ type Config struct {
 	Service string
 	// Version is the program's version, the resource's service.version; empty leaves it out.
 	Version string
-	// Registry is the Prometheus registry the program serves; every instrument of the meter
-	// provider is exposed in it.
-	Registry *prometheus.Registry
+	// Registry is the Prometheus registry the program serves, its lib/metrics registry or the one
+	// its framework serves, such as controller-runtime's; every instrument of the meter provider is
+	// exposed in it.
+	Registry prometheus.Registerer
 }
 
 // Telemetry is a program's providers. A program makes it once, at its composition site, passes the
@@ -71,16 +73,10 @@ func New(ctx context.Context, cfg Config) (*Telemetry, error) {
 	if cfg.Service == "" || cfg.Registry == nil {
 		return nil, errors.New("telemetry: a service name and a registry are required")
 	}
-	attrs := []attribute.KeyValue{attribute.String("service.name", cfg.Service)}
-	if cfg.Version != "" {
-		attrs = append(attrs, attribute.String("service.version", cfg.Version))
-	}
-	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithTelemetrySDK(), resource.WithAttributes(attrs...))
+	res, err := newResource(ctx, cfg.Service, cfg.Version)
 	if err != nil {
-		return nil, fmt.Errorf("telemetry: resource: %w", err)
+		return nil, err
 	}
-	t := &Telemetry{Propagator: propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})}
-
 	prom, err := otelprom.New(otelprom.WithRegisterer(cfg.Registry))
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: Prometheus exporter: %w", err)
@@ -97,19 +93,65 @@ func New(ctx context.Context, cfg Config) (*Telemetry, error) {
 		readers = append(readers, sdkmetric.WithReader(r))
 	}
 	meters := sdkmetric.NewMeterProvider(readers...)
+	t := newTelemetry()
 	t.Meters, t.shutdown = meters, append(t.shutdown, meters.Shutdown)
+	if err := t.trace(ctx, res); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
 
+// NewTracing builds the providers of a program that serves no metrics: its spans are recorded and
+// exported as New's are, and Meters is a provider whose instruments record nothing, whatever
+// OTEL_METRICS_EXPORTER says. The shim is such a program (ADR 0161, the note of 2026-12-17).
+func NewTracing(ctx context.Context, service, version string) (*Telemetry, error) {
+	if service == "" {
+		return nil, errors.New("telemetry: a service name is required")
+	}
+	res, err := newResource(ctx, service, version)
+	if err != nil {
+		return nil, err
+	}
+	t := newTelemetry()
+	t.Meters = metricnoop.NewMeterProvider()
+	if err := t.trace(ctx, res); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func newTelemetry() *Telemetry {
+	return &Telemetry{Propagator: propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{})}
+}
+
+// newResource is the resource of every export: the service, its version when given, the SDK, and
+// what OTEL_RESOURCE_ATTRIBUTES adds.
+func newResource(ctx context.Context, service, version string) (*resource.Resource, error) {
+	attrs := []attribute.KeyValue{attribute.String("service.name", service)}
+	if version != "" {
+		attrs = append(attrs, attribute.String("service.version", version))
+	}
+	res, err := resource.New(ctx, resource.WithFromEnv(), resource.WithTelemetrySDK(), resource.WithAttributes(attrs...))
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: resource: %w", err)
+	}
+	return res, nil
+}
+
+// trace sets t's tracer provider: one that records nothing unless OTEL_TRACES_EXPORTER names an
+// exporter. On an error it shuts down what t already holds.
+func (t *Telemetry) trace(ctx context.Context, res *resource.Resource) error {
 	t.Tracers = tracenoop.NewTracerProvider()
 	if traced := os.Getenv(TracesExporter); traced != "" && traced != "none" {
 		e, err := autoexport.NewSpanExporter(ctx)
 		if err != nil {
 			_ = t.Shutdown(ctx)
-			return nil, fmt.Errorf("telemetry: %s: %w", TracesExporter, err)
+			return fmt.Errorf("telemetry: %s: %w", TracesExporter, err)
 		}
 		tracers := sdktrace.NewTracerProvider(sdktrace.WithResource(res), sdktrace.WithBatcher(e))
 		t.Tracers, t.shutdown = tracers, append(t.shutdown, tracers.Shutdown)
 	}
-	return t, nil
+	return nil
 }
 
 // Shutdown flushes what the exporters hold and stops them. The registry keeps the collector the

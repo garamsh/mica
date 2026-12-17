@@ -25,6 +25,7 @@ import (
 
 	"github.com/garamsh/mvmd/lib/shimapi/shimapifake"
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mvmd/lib/telemetry"
 	"github.com/garamsh/mvmd/shim/internal/forward"
 	"github.com/garamsh/mvmd/shim/internal/task"
 )
@@ -90,11 +91,13 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{fake: shimapifake.New(), events: &recorder{}}
 	h.socket = shimapifake.Serve(t, h.fake)
+	tel, err := telemetry.NewTracing(t.Context(), task.ServiceName, "")
+	require.NoError(t, err)
 	h.svc = task.New(t.Context(), h.events, func() {
 		h.mu.Lock()
 		h.shutdowns++
 		h.mu.Unlock()
-	})
+	}, tel)
 	return h
 }
 

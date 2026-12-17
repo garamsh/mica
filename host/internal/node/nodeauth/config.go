@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -28,10 +29,17 @@ const (
 	defaultCacheSize        = 4096
 )
 
-// File is the node agent's configuration file; only its nodeAPI section is
-// read here.
+// File is the node agent's configuration file: its nodeAPI section, read
+// again when the file changes, and the address its metrics are served on,
+// read once at start.
 type File struct {
-	NodeAPI Config `yaml:"nodeAPI"`
+	// MetricsAddress, when set, is the host:port mvm-node serves its metrics
+	// on, at /metrics over plain HTTP in the Prometheus exposition
+	// (workspace.md §The node agent's telemetry). It carries no
+	// authentication, so it names an address only the scraper reaches. Empty
+	// serves none; a change takes a restart.
+	MetricsAddress string `yaml:"metricsAddress"`
+	NodeAPI        Config `yaml:"nodeAPI"`
 }
 
 // Config is the nodeAPI section (ADR 0125 item 10). Load answers it with its
@@ -202,17 +210,46 @@ func Load(path string) (Config, error) {
 // Parse answers the nodeAPI section of a configuration file's contents, with
 // defaults applied, refusing an unknown key or a broken rule.
 func Parse(data []byte) (Config, error) {
-	var f File
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&f); err != nil {
-		return Config{}, fmt.Errorf("parse the node agent's configuration: %w", err)
+	f, err := parseFile(data)
+	if err != nil {
+		return Config{}, err
 	}
 	c := f.NodeAPI
 	if err := c.complete(); err != nil {
 		return Config{}, fmt.Errorf("nodeAPI: %w", err)
 	}
 	return c, nil
+}
+
+// LoadMetricsAddress reads the configuration file at path and answers its
+// metricsAddress, refusing one that is not a host and a port.
+func LoadMetricsAddress(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read the node agent's configuration: %w", err)
+	}
+	f, err := parseFile(data)
+	if err != nil {
+		return "", err
+	}
+	if f.MetricsAddress != "" {
+		if _, _, err := net.SplitHostPort(f.MetricsAddress); err != nil {
+			return "", fmt.Errorf("metricsAddress %q is not a host:port: %w", f.MetricsAddress, err)
+		}
+	}
+	return f.MetricsAddress, nil
+}
+
+// parseFile decodes a configuration file's contents, refusing an unknown
+// key.
+func parseFile(data []byte) (File, error) {
+	var f File
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil {
+		return File{}, fmt.Errorf("parse the node agent's configuration: %w", err)
+	}
+	return f, nil
 }
 
 // complete applies defaults and checks every rule of ADR 0125 item 10.

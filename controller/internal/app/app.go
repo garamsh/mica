@@ -84,7 +84,8 @@ func (c Config) validate() error {
 	return errors.Join(errs...)
 }
 
-// Run serves the webhooks against the cluster restConfig reaches until ctx ends.
+// Run serves the webhooks against the cluster restConfig reaches until ctx ends. Each webhook call
+// is measured and traced as ADR 0161 says; workspace.md §mvm-controller's telemetry catalogues it.
 func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	if err := cfg.validate(); err != nil {
 		return fmt.Errorf("configuration: %w", err)
@@ -100,6 +101,11 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("registry client: %w", err)
 	}
+	tel, err := newTelemetry(ctx)
+	if err != nil {
+		return err
+	}
+	defer shutdownTelemetry(ctx, tel)
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: cfg.MetricsAddress},
@@ -116,15 +122,16 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 		return fmt.Errorf("manager: %w", err)
 	}
 	server := mgr.GetWebhookServer()
+	register := func(path string, hook http.Handler) { server.Register(path, instrumentHook(tel, path, hook)) }
 	limit := sandboxlimit.New(cfg.MaxSandboxes, kube.NewCounter(mgr.GetAPIReader()))
 	classes := podcheck.NewChecker(cfg.RuntimeClasses)
 	decoder := admission.NewDecoder(scheme)
-	server.Register(webhook.PodPath, &ctrlwebhook.Admission{Handler: webhook.NewPodHandler(classes, decoder)})
+	register(webhook.PodPath, &ctrlwebhook.Admission{Handler: webhook.NewPodHandler(classes, decoder)})
 	reader := imagekube.NewReader(mgr.GetAPIReader())
 	images := imagecheck.NewChecker(reader, reader, oci.New(registryClient), cfg.ImageCheckTimeout, time.Now)
-	server.Register(webhook.ImagePinPath, &ctrlwebhook.Admission{Handler: webhook.NewImagePinHandler(classes, images, decoder)})
-	server.Register(webhook.ImagePath, &ctrlwebhook.Admission{Handler: webhook.NewImageHandler(classes, images, decoder)})
-	server.Register(webhook.SandboxPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxHandler(limit)})
+	register(webhook.ImagePinPath, &ctrlwebhook.Admission{Handler: webhook.NewImagePinHandler(classes, images, decoder)})
+	register(webhook.ImagePath, &ctrlwebhook.Admission{Handler: webhook.NewImageHandler(classes, images, decoder)})
+	register(webhook.SandboxPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxHandler(limit)})
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		return fmt.Errorf("healthz: %w", err)
 	}

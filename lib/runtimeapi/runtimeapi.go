@@ -21,8 +21,10 @@ type validator interface{ Validate() error }
 // Dial connects to the runtime API on the Unix socket at path and returns
 // once the connection is established. A request that fails its own Validate
 // is refused with an InvalidArgument status before it is sent. Authentication is the
-// socket's filesystem permissions; no credentials are sent.
-func Dial(ctx context.Context, path string) (*grpc.ClientConn, error) {
+// socket's filesystem permissions; no credentials are sent. opts come after
+// Dial's own options, such as a stats handler that measures and traces each
+// call.
+func Dial(ctx context.Context, path string, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
 	var (
 		mu      sync.Mutex
 		dialErr error
@@ -34,11 +36,11 @@ func Dial(ctx context.Context, path string) (*grpc.ClientConn, error) {
 		mu.Unlock()
 		return conn, err
 	}
-	conn, err := grpc.NewClient("passthrough:///"+path,
+	conn, err := grpc.NewClient("passthrough:///"+path, append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(dialer),
 		grpc.WithUnaryInterceptor(validateRequest),
-	)
+	}, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", path, err)
 	}

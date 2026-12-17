@@ -90,3 +90,28 @@ func TestNew_Refuses(t *testing.T) {
 	_, err = telemetry.New(context.Background(), telemetry.Config{Service: "s"})
 	require.Error(t, err)
 }
+
+func TestNewTracing_RecordsSpansAsNewDoesAndNoMetric(t *testing.T) {
+	t.Setenv(telemetry.MetricsExporter, "console")
+	t.Setenv(telemetry.TracesExporter, "")
+	tel, err := telemetry.NewTracing(context.Background(), "shim-test", "")
+	require.NoError(t, err)
+	_, span := tel.Tracers.Tracer("test").Start(context.Background(), "op")
+	assert.False(t, span.IsRecording())
+	span.End()
+	calls, err := tel.Meters.Meter("test").Int64Counter("mvmd.test.calls")
+	require.NoError(t, err)
+	assert.False(t, calls.Enabled(context.Background()))
+	require.NoError(t, tel.Shutdown(context.Background()))
+
+	t.Setenv(telemetry.TracesExporter, "console")
+	tel, err = telemetry.NewTracing(context.Background(), "shim-test", "")
+	require.NoError(t, err)
+	_, span = tel.Tracers.Tracer("test").Start(context.Background(), "op")
+	assert.True(t, span.IsRecording())
+	span.End()
+	require.NoError(t, tel.Shutdown(context.Background()))
+
+	_, err = telemetry.NewTracing(context.Background(), "", "")
+	require.Error(t, err)
+}
