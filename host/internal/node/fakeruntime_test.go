@@ -3,6 +3,8 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"maps"
@@ -43,7 +45,15 @@ type fakeRuntime struct {
 	patches     []*v1alpha2.PatchFileRequest
 	resizes     []*v1alpha2.TerminalSize
 	calls       []string
+	// snapshots holds each snapshot's machine by id; restores the requests
+	// that restored a machine, by its id.
+	snapshots map[string]string
+	restores  map[string]*v1alpha2.RestoreMachineRequest
+	policies  map[string]*v1alpha2.NetworkPolicy
 }
+
+// fakeMemory is every fake machine's memory.
+const fakeMemory = 512 << 20
 
 type fakeExec struct {
 	req    *v1alpha2.ExecRequest
@@ -58,6 +68,7 @@ func newFakeRuntime() *fakeRuntime {
 		created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{},
 		inspect: map[string]*v1alpha2.Machine{}, execs: map[string]*fakeExec{}, files: map[string][]byte{},
 		entrypoints: map[string]*fakeExec{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
+		snapshots: map[string]string{}, restores: map[string]*v1alpha2.RestoreMachineRequest{}, policies: map[string]*v1alpha2.NetworkPolicy{},
 	}
 }
 
@@ -178,7 +189,10 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	if !ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+req.GetMachineId())
 	}
-	m := &v1alpha2.Machine{Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()]}
+	m := &v1alpha2.Machine{
+		Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()],
+		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
+	}
 	if extra, ok := f.inspect[req.GetMachineId()]; ok {
 		m.GuestAgent, m.Probes, m.Addresses = extra.GetGuestAgent(), extra.GetProbes(), extra.GetAddresses()
 	}
@@ -201,6 +215,78 @@ func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachi
 	}
 	delete(f.machines, req.GetMachineId())
 	return &v1alpha2.DeleteMachineResponse{}, nil
+}
+
+// fakeDigest is a snapshot's manifest digest, made of its id.
+func fakeDigest(snapshotID string) string {
+	sum := sha256.Sum256([]byte(snapshotID))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachineRequest) (*v1alpha2.SnapshotMachineResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("SnapshotMachine " + req.GetMachineId() + " " + req.GetSnapshotId())
+	switch f.machines[req.GetMachineId()] {
+	case v1alpha2.MachineState_MACHINE_STATE_RUNNING, v1alpha2.MachineState_MACHINE_STATE_PAUSED:
+	default:
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running or paused")
+	}
+	f.snapshots[req.GetSnapshotId()] = req.GetMachineId()
+	return &v1alpha2.SnapshotMachineResponse{SnapshotId: req.GetSnapshotId(), Digest: fakeDigest(req.GetSnapshotId())}, nil
+}
+
+// RestoreMachine makes a running machine of a held snapshot, its entrypoint
+// the snapshotted machine's, with the output it had, and answers it with the
+// addresses Inspect would.
+func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineRequest) (*v1alpha2.RestoreMachineResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("RestoreMachine " + req.GetMachineId() + " " + req.GetSnapshotId())
+	from, ok := f.snapshots[req.GetSnapshotId()]
+	if !ok || req.GetSnapshotDigest() != fakeDigest(req.GetSnapshotId()) {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "snapshot "+req.GetSnapshotId())
+	}
+	if _, ok := f.machines[req.GetMachineId()]; ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
+	}
+	id := req.GetMachineId()
+	f.restores[id] = req
+	f.policies[id] = req.GetNetworkPolicy()
+	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_RUNNING
+	e := &fakeExec{req: &v1alpha2.ExecRequest{MachineId: id, ExecId: entrypointExec}, done: make(chan struct{})}
+	if old, ok := f.entrypoints[from]; ok {
+		e.output = old.output
+	}
+	f.entrypoints[id] = e
+	m := &v1alpha2.Machine{Id: id, State: v1alpha2.MachineState_MACHINE_STATE_RUNNING}
+	if extra, ok := f.inspect[id]; ok {
+		m.Addresses = extra.GetAddresses()
+	}
+	return &v1alpha2.RestoreMachineResponse{Machine: m}, nil
+}
+
+func (f *fakeRuntime) DeleteSnapshot(_ context.Context, req *v1alpha2.DeleteSnapshotRequest) (*v1alpha2.DeleteSnapshotResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("DeleteSnapshot " + req.GetSnapshotId())
+	delete(f.snapshots, req.GetSnapshotId())
+	return &v1alpha2.DeleteSnapshotResponse{}, nil
+}
+
+// heldSnapshots answers the ids of the snapshots held.
+func (f *fakeRuntime) heldSnapshots() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(maps.Keys(f.snapshots))
+}
+
+// exists answers whether a machine id is held.
+func (f *fakeRuntime) exists(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.machines[id]
+	return ok
 }
 
 func (e *fakeExec) finish(r *v1alpha2.ExecRecord) {
