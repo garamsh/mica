@@ -4,9 +4,13 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,9 +65,10 @@ func TestE2E_AMachineIsSnapshottedAndRestoredAsANewMachineOnTheRealStores(t *tes
 
 	_, err = n.client.SnapshotMachine(ctx, &v1alpha2.SnapshotMachineRequest{SnapshotId: "snap", RequestId: "snapshot-snap", MachineId: "origin"})
 	require.NoError(t, err)
-	snapshotDisks, err := filepath.Glob(filepath.Join(n.stateDir, "snapshots", "*", "root.disk"))
-	require.NoError(t, err)
-	assert.Len(t, snapshotDisks, 1, "the snapshot is a directory under <state_dir>/snapshots holding a copy of the root disk")
+	assert.Equal(t, []string{"snap"}, n.snapshots(t), "the snapshot is in the OCI Image Layout of <state_dir>/snapshots")
+	assert.True(t, slices.ContainsFunc(n.snapshotLayers(t, "snap"), func(layer ociDescriptor) bool {
+		return layer.MediaType == snapshotDiskMediaType
+	}), "the snapshot holds the root disk's chunks")
 	snapshots := n.listedSnapshots(t, ctx)
 	require.Len(t, snapshots, 1, "List snapshots lists the snapshot the call took")
 	listed := snapshots[0]
@@ -136,17 +141,59 @@ func (n *node) entries(t *testing.T, name string) []string {
 	return names
 }
 
-// snapshots lists the snapshots of the Snapshot Store in the state directory, which are its
-// directories but for the one it builds them in.
+// snapshotDiskMediaType is the media type of a chunk of a snapshot's root disk (ADR 0118 item 8).
+const snapshotDiskMediaType = "application/vnd.garam.mvmd.snapshot.disk.chunk.v1"
+
+// ociDescriptor is what the tests read of an OCI content descriptor.
+type ociDescriptor struct {
+	MediaType   string            `json:"mediaType"`
+	Digest      string            `json:"digest"`
+	Annotations map[string]string `json:"annotations"`
+}
+
+// snapshotIndex is the manifests the index of the Snapshot Store's OCI Image Layout lists, none
+// before the store has written its index.
+func (n *node) snapshotIndex(t *testing.T) []ociDescriptor {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(n.stateDir, "snapshots", "index.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	require.NoError(t, err)
+	var index struct {
+		Manifests []ociDescriptor `json:"manifests"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &index))
+	return index.Manifests
+}
+
+// snapshots lists the identifiers of the snapshots in the Snapshot Store of the state directory,
+// each a manifest its OCI Image Layout's index names.
 func (n *node) snapshots(t *testing.T) []string {
 	t.Helper()
 	var names []string
-	for _, name := range n.entries(t, "snapshots") {
-		if name != "staging" {
-			names = append(names, name)
-		}
+	for _, manifest := range n.snapshotIndex(t) {
+		names = append(names, manifest.Annotations["org.opencontainers.image.ref.name"])
 	}
 	return names
+}
+
+// snapshotLayers is the layers of the manifest of the snapshot id in the Snapshot Store.
+func (n *node) snapshotLayers(t *testing.T, id string) []ociDescriptor {
+	t.Helper()
+	i := slices.IndexFunc(n.snapshotIndex(t), func(manifest ociDescriptor) bool {
+		return manifest.Annotations["org.opencontainers.image.ref.name"] == id
+	})
+	require.GreaterOrEqual(t, i, 0, "the index names the snapshot %s", id)
+	algorithm, hex, ok := strings.Cut(n.snapshotIndex(t)[i].Digest, ":")
+	require.True(t, ok, "the manifest's digest names its algorithm")
+	raw, err := os.ReadFile(filepath.Join(n.stateDir, "snapshots", "blobs", algorithm, hex))
+	require.NoError(t, err)
+	var manifest struct {
+		Layers []ociDescriptor `json:"layers"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &manifest))
+	return manifest.Layers
 }
 
 // exec runs the command in the Machine, reads its output until it has ended, and returns the
