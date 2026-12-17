@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/vishvananda/netlink"
-	"golang.org/x/sys/unix"
 )
 
 // addrGenModeNone is addr_gen_mode 1, with which ADR 0011 creates the tap so
@@ -57,20 +56,17 @@ func createTap(m machineNet) (netlink.Link, error) {
 // up, or the kernel refuses the route.
 func route(link netlink.Link, m machineNet) error {
 	index := link.Attrs().Index
+	// A slot's tap holds the gateways already (slots.go).
+	if err := addGateways(link, m.ip4.IsValid(), m.ip6.IsValid(), m.gw4); err != nil {
+		return err
+	}
 	if m.ip4.IsValid() {
-		if err := netlink.AddrAdd(link, &netlink.Addr{IPNet: hostNet(m.gw4)}); err != nil {
-			return fmt.Errorf("add the IPv4 gateway %s to %s: %w", m.gw4, m.tap, err)
-		}
 		err := netlink.RouteAdd(&netlink.Route{LinkIndex: index, Scope: netlink.SCOPE_LINK, Dst: hostNet(m.ip4)})
 		if err != nil {
 			return fmt.Errorf("route %s to %s: %w", m.ip4, m.tap, err)
 		}
 	}
 	if m.ip6.IsValid() {
-		gateway := &netlink.Addr{IPNet: &net.IPNet{IP: linkLocalGateway.AsSlice(), Mask: net.CIDRMask(64, 128)}, Flags: unix.IFA_F_NODAD}
-		if err := netlink.AddrAdd(link, gateway); err != nil {
-			return fmt.Errorf("add %s to %s: %w", linkLocalGateway, m.tap, err)
-		}
 		if err := netlink.RouteAdd(&netlink.Route{LinkIndex: index, Dst: hostNet(m.ip6)}); err != nil {
 			return fmt.Errorf("route %s to %s: %w", m.ip6, m.tap, err)
 		}

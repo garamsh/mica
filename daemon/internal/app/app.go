@@ -90,6 +90,9 @@ type App struct {
 	images      images
 	server      *api.Server
 	Substitutes *Substitutes
+	// closeNetwork stops the host network adapter's background work; nil
+	// when the node has no network configured.
+	closeNetwork func()
 
 	ready chan struct{}
 	// beforeReconcile, when set, runs before the reconciliation. Tests use it
@@ -156,6 +159,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		Capacity:      capacitymemory.NewReader(nodecapacity.Capacity{CPUs: 4, MemoryBytes: 8<<30 + 1, StateTotalBytes: 100<<30 + 1, StateAvailableBytes: 60<<30 + 1}),
 	}
 	var network machine.Network = sub.Network
+	var closeNetwork func()
 	machineLimit := cfg.VMMUIDRange.Count
 	var prefixes []netip.Prefix
 	if n := cfg.Network; n != nil {
@@ -164,7 +168,9 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 			err = hc.CheckForwarding(os.ReadFile)
 		}
 		if err == nil {
-			network, err = hostnet.New(hc)
+			var hn *hostnet.Network
+			hn, err = hostnet.New(hc)
+			network, closeNetwork = hn, hn.Close
 			machineLimit = min(machineLimit, hc.MachineAddresses())
 			for _, p := range []netip.Prefix{hc.IPv4Prefix, hc.IPv6Prefix} {
 				if p.IsValid() {
@@ -263,15 +269,16 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	}
 	built = true
 	return &App{
-		cfg:         cfg,
-		db:          db,
-		machines:    machines,
-		deadline:    deadline,
-		supervisors: supervisors,
-		images:      imgs,
-		server:      api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
-		Substitutes: sub,
-		ready:       make(chan struct{}),
+		cfg:          cfg,
+		db:           db,
+		machines:     machines,
+		deadline:     deadline,
+		supervisors:  supervisors,
+		images:       imgs,
+		server:       api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
+		Substitutes:  sub,
+		closeNetwork: closeNetwork,
+		ready:        make(chan struct{}),
 	}, nil
 }
 
@@ -288,6 +295,9 @@ func (a *App) Ready() <-chan struct{} { return a.ready }
 // then. It closes the database before it returns.
 func (a *App) Serve(ctx context.Context) error {
 	defer a.db.Close()
+	if a.closeNetwork != nil {
+		defer a.closeNetwork()
+	}
 	if a.beforeReconcile != nil {
 		a.beforeReconcile()
 	}

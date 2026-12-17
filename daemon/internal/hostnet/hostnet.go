@@ -41,6 +41,9 @@ type Config struct {
 	// ranges that a Machine's new connections may still reach (ADR 0114).
 	// Empty by default.
 	AllowPrefixes []netip.Prefix
+	// PoolSize is how many network slots the adapter keeps prepared for
+	// Machines that ask for no address (ADR 0118 item 2). Zero keeps none.
+	PoolSize int
 }
 
 // Network implements machine.Network on the host it runs on.
@@ -51,6 +54,14 @@ type Network struct {
 	// that must not interleave with another's.
 	mu   sync.Mutex
 	held map[machine.MachineID]machine.NetworkIdentity
+	// free are the slots ready to be taken, the next one first, and taken the
+	// slot each Machine took (slots.go).
+	free  []slot
+	taken map[machine.MachineID]slot
+	// filling is whether a background fill runs, closed whether Close was
+	// called, and fillers counts the fills Close waits for.
+	filling, closed bool
+	fillers         sync.WaitGroup
 }
 
 var _ machine.Network = (*Network)(nil)
@@ -61,7 +72,7 @@ func New(cfg Config) (*Network, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return &Network{cfg: cfg, held: make(map[machine.MachineID]machine.NetworkIdentity)}, nil
+	return &Network{cfg: cfg, held: make(map[machine.MachineID]machine.NetworkIdentity), taken: make(map[machine.MachineID]slot)}, nil
 }
 
 // Validate refuses a configuration no node can serve.
@@ -113,6 +124,9 @@ func (c Config) Validate() error {
 			return errors.New("an allowed prefix is invalid")
 		}
 	}
+	if c.PoolSize < 0 || uint64(c.PoolSize) > uint64(c.MachineAddresses()) {
+		return fmt.Errorf("a pool of %d network slots does not fit the %d addresses the prefixes hold", c.PoolSize, c.MachineAddresses())
+	}
 	return c.VMMUIDRange.Validate()
 }
 
@@ -148,7 +162,7 @@ func (n *Network) Allocate(ctx context.Context, id machine.MachineID, want machi
 	if err := n.checkRouted(id, routed); err != nil {
 		return machine.NetworkIdentity{}, err
 	}
-	identity, err := n.allocate(want)
+	identity, err := n.allocate(id, want)
 	if err != nil {
 		return machine.NetworkIdentity{}, err
 	}
@@ -175,23 +189,62 @@ func (n *Network) Apply(ctx context.Context, id machine.MachineID, user machine.
 	return m.tap, nil
 }
 
-// Withdraw implements machine.Network.
+// Withdraw implements machine.Network. The tap of a Machine that took a slot
+// goes back to being the slot's, still held by the Machine.
 func (n *Network) Withdraw(ctx context.Context, id machine.MachineID) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if err := n.withdraw(tapName(id)); err != nil {
+	if err := n.withdrawMachine(id); err != nil {
 		return fmt.Errorf("withdraw the network of Machine %q: %w", id, err)
 	}
 	return nil
 }
 
-// Release implements machine.Network.
+// Release implements machine.Network. A slot the Machine took goes back to the
+// pool, its rules gone, to be taken again.
 func (n *Network) Release(ctx context.Context, id machine.MachineID) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if err := n.withdraw(tapName(id)); err != nil {
+	if err := n.withdrawMachine(id); err != nil {
 		return fmt.Errorf("release the network of Machine %q: %w", id, err)
 	}
 	delete(n.held, id)
+	if err := n.giveBack(id); err != nil {
+		return fmt.Errorf("return the network slot of Machine %q: %w", id, err)
+	}
 	return nil
+}
+
+// withdrawMachine withdraws the Machine's tap and records the name a slot's
+// tap took back. A slot whose tap is gone, deleted because it could not be
+// returned to the slot's state, is no longer the Machine's: its addresses are
+// then the Machine's alone, freed at its Release. Callers hold n.mu.
+func (n *Network) withdrawMachine(id machine.MachineID) error {
+	name, err := n.withdraw(tapName(id))
+	s, ok := n.taken[id]
+	switch {
+	case !ok:
+	case name != "":
+		s.tap = name
+		n.taken[id] = s
+	default:
+		link, lerr := linkOf(s.tap)
+		if lerr != nil {
+			return errors.Join(err, lerr)
+		}
+		if link == nil {
+			delete(n.taken, id)
+		}
+	}
+	return err
+}
+
+// Close stops filling the pool and waits for a fill in progress to end. The
+// slots stay in the kernel for the next start to find; every other call still
+// works.
+func (n *Network) Close() {
+	n.mu.Lock()
+	n.closed = true
+	n.mu.Unlock()
+	n.fillers.Wait()
 }

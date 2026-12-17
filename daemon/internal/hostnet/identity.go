@@ -32,10 +32,12 @@ func tapName(id machine.MachineID) string {
 // linkLocalGateway is the host's only IPv6 address on a tap (ADR 0011).
 var linkLocalGateway = netip.MustParseAddr("fe80::1")
 
-// allocate chooses the identity of a Machine that holds none. A MAC of want is
-// kept, and so is an address of it, which takes the place of the one the node
-// would choose for its family. Callers hold n.mu.
-func (n *Network) allocate(want machine.Want) (machine.NetworkIdentity, error) {
+// allocate chooses the identity of the Machine id, which holds none. A MAC of
+// want is kept, and so is an address of it, which takes the place of the one
+// the node would choose for its family; a free slot that holds such an address
+// is dissolved first. A Machine that asks for no address takes a free slot's
+// addresses when the pool has one. Callers hold n.mu.
+func (n *Network) allocate(id machine.MachineID, want machine.Want) (machine.NetworkIdentity, error) {
 	asked, err := n.checkRequested(want.Addresses)
 	if err != nil {
 		return machine.NetworkIdentity{}, err
@@ -45,6 +47,21 @@ func (n *Network) allocate(want machine.Want) (machine.NetworkIdentity, error) {
 		return machine.NetworkIdentity{}, err
 	}
 	identity := machine.NetworkIdentity{MAC: hw.String(), Resolvers: slices.Clone(n.cfg.Resolvers)}
+	if len(asked) == 0 {
+		if s, ok := n.takeSlot(id); ok {
+			for _, a := range s.addrs {
+				identity.Addresses = append(identity.Addresses, a)
+				if a.Is4() {
+					identity.Gateways = append(identity.Gateways, n.cfg.IPv4Gateway)
+				} else {
+					identity.Gateways = append(identity.Gateways, linkLocalGateway)
+				}
+			}
+			return identity, nil
+		}
+	} else if err := n.dissolve(want.Addresses); err != nil {
+		return machine.NetworkIdentity{}, err
+	}
 	if p := n.cfg.IPv4Prefix; p.IsValid() {
 		a, err := n.addressIn(p, asked[4])
 		if err != nil {
@@ -184,7 +201,8 @@ func (n *Network) chooseMAC(mac string) (net.HardwareAddr, error) {
 }
 
 // freeAddress is the lowest address of the prefix that no held identity has and
-// that is not the network or broadcast address, a gateway or a resolver.
+// that is not the network or broadcast address, a gateway, a resolver or a free
+// slot's.
 func (n *Network) freeAddress(p netip.Prefix) (netip.Addr, error) {
 	taken := map[netip.Addr]bool{n.cfg.IPv4Gateway: true, linkLocalGateway: true}
 	for _, r := range n.cfg.Resolvers {
@@ -192,6 +210,11 @@ func (n *Network) freeAddress(p netip.Prefix) (netip.Addr, error) {
 	}
 	for _, held := range n.held {
 		for _, a := range held.Addresses {
+			taken[a] = true
+		}
+	}
+	for _, s := range n.free {
+		for _, a := range s.addrs {
 			taken[a] = true
 		}
 	}
@@ -251,6 +274,7 @@ func (c Config) assignable(p netip.Prefix) uint32 {
 
 // machineNet is what the rules and the tap of one Machine are made from.
 type machineNet struct {
+	id   machine.MachineID
 	tap  string
 	mac  net.HardwareAddr
 	user machine.User
@@ -274,7 +298,7 @@ func (n *Network) machineNet(id machine.MachineID, identity machine.NetworkIdent
 	if err != nil || len(hw) != 6 {
 		return machineNet{}, fmt.Errorf("Machine %q holds the MAC %q", id, identity.MAC)
 	}
-	m := machineNet{tap: tapName(id), mac: hw, user: user, policy: policy, routed: slices.Clone(identity.RoutedPrefixes), node4: n.cfg.IPv4Prefix, node6: n.cfg.IPv6Prefix}
+	m := machineNet{id: id, tap: tapName(id), mac: hw, user: user, policy: policy, routed: slices.Clone(identity.RoutedPrefixes), node4: n.cfg.IPv4Prefix, node6: n.cfg.IPv6Prefix}
 	for _, a := range identity.Addresses {
 		if a.Is4() {
 			m.ip4 = a
