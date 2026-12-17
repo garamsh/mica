@@ -108,13 +108,7 @@ pub(crate) fn merge_tree(
     }
     let work = on_disk.join("work").join(tree).join(generation.to_string());
     create_parents(&work)?;
-    let lowerdir: Vec<String> = layers.iter().map(|dir| dir.display().to_string()).collect();
-    let options = format!(
-        "lowerdir={},upperdir={},workdir={}",
-        lowerdir.join(":"),
-        upper.display(),
-        work.display()
-    );
+    let options = tree_options(&layers, &upper, &work);
     let overlay = |at: &Path| {
         mount(
             Some("overlay"),
@@ -136,6 +130,22 @@ pub(crate) fn merge_tree(
         return Err(error);
     }
     umount2(&target, MntFlags::MNT_DETACH).map_err(io::Error::from)
+}
+
+/// The options of a tree's overlay over `lowers` (the highest first), with `upper` and `work`.
+///
+/// `index=off`: the upper is a directory inside the upper of the root's overlay, and while a change
+/// is merged the old and the new overlay of the tree share it. A kernel built with
+/// `CONFIG_OVERLAY_FS_INDEX`, as the guest's is, refuses such an upper with `EBUSY` unless the mount
+/// turns the inodes index off; with it off the kernel only logs the sharing (garamsh/mvmd#1205).
+fn tree_options(lowers: &[&Path], upper: &Path, work: &Path) -> String {
+    let lowerdir: Vec<String> = lowers.iter().map(|dir| dir.display().to_string()).collect();
+    format!(
+        "lowerdir={},upperdir={},workdir={},index=off",
+        lowerdir.join(":"),
+        upper.display(),
+        work.display()
+    )
 }
 
 /// Create the upper directory of a tree with the mode and owner of the image's, so the tree looks
@@ -368,6 +378,23 @@ mod tests {
         fn drop(&mut self) {
             self.unmount_all();
         }
+    }
+
+    #[test]
+    fn a_trees_overlay_turns_the_index_off_since_its_upper_is_shared() {
+        let options = tree_options(
+            &[
+                Path::new("/run/mvmd/plugins/a/usr"),
+                Path::new("/mnt/image/usr"),
+            ],
+            Path::new("/mnt/disk/upper/usr"),
+            Path::new("/mnt/disk/plugins/work/usr/0"),
+        );
+        assert_eq!(
+            options,
+            "lowerdir=/run/mvmd/plugins/a/usr:/mnt/image/usr,upperdir=/mnt/disk/upper/usr,\
+             workdir=/mnt/disk/plugins/work/usr/0,index=off"
+        );
     }
 
     #[test]
