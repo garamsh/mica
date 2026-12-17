@@ -196,8 +196,16 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 		Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()],
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
 	}
+	// A probe the guest has sent no result for is UNKNOWN, as mvmd reports it
+	// (RA-42).
+	for _, p := range f.created[req.GetMachineId()].GetProbes() {
+		m.Probes = append(m.Probes, &v1alpha2.ProbeResult{Name: p.GetName(), Status: v1alpha2.ProbeStatus_PROBE_STATUS_UNKNOWN})
+	}
 	if extra, ok := f.inspect[req.GetMachineId()]; ok {
-		m.GuestAgent, m.Probes, m.Addresses = extra.GetGuestAgent(), extra.GetProbes(), extra.GetAddresses()
+		m.GuestAgent, m.Addresses = extra.GetGuestAgent(), extra.GetAddresses()
+		if extra.GetProbes() != nil {
+			m.Probes = extra.GetProbes()
+		}
 	}
 	return &v1alpha2.InspectMachineResponse{Machine: m}, nil
 }

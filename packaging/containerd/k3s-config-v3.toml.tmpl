@@ -4,18 +4,21 @@ k3s renders its containerd's configuration from a template of its own, so the mv
 installs this template in /usr/share/mvmd-node/k3s/, and the operator copies it to
 /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl, or adds the runtimes below to a
 template of their own, and restarts k3s. It is k3s's own configuration and mvmd's two runtime
-handlers, which /etc/containerd/conf.d/20-mvmd.toml of the package also names.
+handlers, which /etc/containerd/conf.d/20-mvmd.toml of the package also names, each passing a Pod's
+annotation mvmd.garam.sh/probes into its container's spec (ADR 0170).
 */ -}}
 {{ template "base" . }}
 
 [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light]
   runtime_type = "io.containerd.mvmd.v2"
   runtime_path = "/usr/bin/containerd-shim-mvmd-v2"
+  pod_annotations = ["mvmd.garam.sh/probes"]
   [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light.options]
     ConfigPath = "/usr/share/mvmd-node/shim/mvmd-light.json"
 
 [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-computer]
   runtime_type = "io.containerd.mvmd.v2"
   runtime_path = "/usr/bin/containerd-shim-mvmd-v2"
+  pod_annotations = ["mvmd.garam.sh/probes"]
   [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-computer.options]
     ConfigPath = "/usr/share/mvmd-node/shim/mvmd-computer.json"

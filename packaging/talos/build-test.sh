@@ -31,6 +31,9 @@ for handler in mvmd-light mvmd-computer; do
     || fail "$handler.json does not name its handler"
   grep -q "ConfigPath = \"/usr/local/share/mvmd/shim/$handler.json\"" "$work/layer/rootfs/etc/cri/conf.d/20-mvmd.part" \
     || fail "the containerd handler $handler does not name its configuration"
+  sed -n "/runtimes.$handler]/,/runtimes.$handler.options]/p" "$work/layer/rootfs/etc/cri/conf.d/20-mvmd.part" \
+    | grep -qx '  pod_annotations = \["mvmd.garam.sh/probes"\]' \
+    || fail "the containerd handler $handler does not pass the Pod's probes annotation"
 done
 [ -x "$work/layer/rootfs/usr/local/bin/containerd-shim-mvmd-v2" ] || fail "the shim is not executable in the image"
 cmp "$work/containerd-shim-mvmd-v2" "$work/layer/rootfs/usr/local/bin/containerd-shim-mvmd-v2" || fail "the shim in the image is not the one given"
