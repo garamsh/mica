@@ -68,9 +68,16 @@ func (s *Shim) onDisk(target *vm) (sleepCause, bool) {
 // sleepToDisk moves a container's VM that is paused in memory to the
 // node's disk: a snapshot of its Machine, recorded before the Machine is
 // stopped and deleted, so the VMM's memory is freed and the container is not
-// taken as ended. It answers the memory the VM held.
-func (s *Shim) sleepToDisk(ctx context.Context, key, cause string) (uint64, error) {
+// taken as ended. It answers the memory the VM held. Each move is measured
+// on SleepDuration; a VM not paused in memory is no move and is not.
+func (s *Shim) sleepToDisk(ctx context.Context, key, cause string) (_ uint64, err error) {
 	defer s.sleep.turning(key)()
+	start := time.Now()
+	defer func() {
+		if !errors.Is(err, errNotAsleep) {
+			s.recordSleep(ctx, ReasonNodeSnapshot, start, err)
+		}
+	}()
 	s.mu.Lock()
 	c, ok := s.recs.Containers[key]
 	if !ok || c.Kind != kindContainer || c.Proc.Status != statusRunning || c.Disk != nil {

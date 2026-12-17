@@ -100,8 +100,8 @@ func owned(family string) bool {
 	return strings.HasPrefix(family, "mvmd_node_") || strings.HasPrefix(family, "rpc_") || strings.HasPrefix(family, "http_")
 }
 
-// fakeRuntime is an mvmd that holds Machines by state and answers only what a wake and a pause
-// ask: inspect, pause and resume.
+// fakeRuntime is an mvmd that holds Machines by state and answers only what a wake, a pause and a
+// move to the node's disk ask: inspect, pause, resume, snapshot, stop and delete.
 type fakeRuntime struct {
 	v1alpha2.UnimplementedRuntimeServiceServer
 	mu     sync.Mutex
@@ -136,6 +136,40 @@ func (f *fakeRuntime) ResumeMachine(_ context.Context, req *v1alpha2.ResumeMachi
 	return &v1alpha2.ResumeMachineResponse{}, f.set(req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_PAUSED, v1alpha2.MachineState_MACHINE_STATE_RUNNING)
 }
 
+func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachineRequest) (*v1alpha2.SnapshotMachineResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.states[req.GetMachineId()] != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the Machine is not paused")
+	}
+	return &v1alpha2.SnapshotMachineResponse{SnapshotId: req.GetSnapshotId(), Digest: "sha256:" + strings.Repeat("0", 64)}, nil
+}
+
+func (f *fakeRuntime) StopMachine(_ context.Context, req *v1alpha2.StopMachineRequest) (*v1alpha2.StopMachineResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.states[req.GetMachineId()]; !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "no such Machine")
+	}
+	f.states[req.GetMachineId()] = v1alpha2.MachineState_MACHINE_STATE_STOPPED
+	return &v1alpha2.StopMachineResponse{}, nil
+}
+
+func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachineRequest) (*v1alpha2.DeleteMachineResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.states, req.GetMachineId())
+	return &v1alpha2.DeleteMachineResponse{}, nil
+}
+
+// gone reports whether the Machine id was deleted.
+func (f *fakeRuntime) gone(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.states[id]
+	return !ok
+}
+
 // serveUnix serves srv on a Unix socket in a directory of its own and answers the socket's path.
 func serveUnix(t *testing.T, srv *grpc.Server) string {
 	t.Helper()
@@ -165,9 +199,9 @@ func (allowAll) Authenticate(*http.Request) (node.Caller, error) {
 
 func (allowAll) Authorize(context.Context, node.Access) (bool, error) { return true, nil }
 
-// The node agent wired as run wires it serves, after a node API pause and wake, a shim API call and
-// the runtime API calls they make, exactly the families workspace.md §The node agent's telemetry
-// catalogues.
+// The node agent wired as run wires it serves, after a node API pause and wake, a second pause
+// and the VM's move to the node's disk, a shim API call and the runtime API calls they make,
+// exactly the families workspace.md §The node agent's telemetry catalogues.
 func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	ctx := context.Background()
 	registry := metrics.New()
@@ -200,7 +234,7 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 
 	api := httptest.NewServer(nodeAPIMiddleware(tel)(node.NewNodeAPI(shim, allowAll{}, allowAll{}, nil, node.PortOptions{}, log)))
 	t.Cleanup(api.Close)
-	for _, call := range []string{"pause", "wake"} {
+	for _, call := range []string{"pause", "wake", "pause"} {
 		resp, err := http.Post(api.URL+"/v1/namespaces/ns/sandboxes/workspace/"+call, "application/json", nil)
 		require.NoError(t, err)
 		var answer map[string]any
@@ -209,6 +243,16 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %v", call, answer)
 	}
 
+	sleeperCtx, stopSleeper := context.WithCancel(ctx)
+	sleeperDone := make(chan struct{})
+	go func() {
+		defer close(sleeperDone)
+		node.NewDiskSleeper(shim, node.DiskSleeperOptions{After: time.Nanosecond, Interval: 10 * time.Millisecond}, log).Run(sleeperCtx)
+	}()
+	require.Eventually(t, func() bool { return mvmd.gone("m") }, 5*time.Second, 10*time.Millisecond, "the paused VM moves to the node's disk")
+	stopSleeper()
+	<-sleeperDone
+
 	addr := freeAddr(t)
 	serveCtx, cancel := context.WithCancel(ctx)
 	t.Cleanup(cancel)
@@ -216,7 +260,7 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	got := scrape(t, addr)
 
 	cat := catalogue(t)
-	for _, name := range []string{node.SandboxCount, node.WakeDuration, node.PauseDuration} {
+	for _, name := range []string{node.SandboxCount, node.WakeDuration, node.PauseDuration, node.SleepDuration} {
 		assert.Contains(t, cat, name)
 	}
 	var served, catalogued []string
@@ -233,10 +277,11 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	assert.Equal(t, catalogued, served)
 
 	scope := `otel_scope_name="` + node.TelemetryScope + `",otel_scope_schema_url="",otel_scope_version=""`
-	assert.Contains(t, got["mvmd_node_sandbox_count"], `mvmd_node_sandbox_count{mvmd_node_sandbox_state="Running",`+scope+`} 1`)
-	assert.Contains(t, got["mvmd_node_sandbox_count"], `mvmd_node_sandbox_count{mvmd_node_sandbox_state="NodeSnapshot",`+scope+`} 0`)
-	assert.Contains(t, got["mvmd_node_pause_duration_seconds"], `mvmd_node_pause_duration_seconds_count{`+scope+`} 1`)
+	assert.Contains(t, got["mvmd_node_sandbox_count"], `mvmd_node_sandbox_count{mvmd_node_sandbox_state="Running",`+scope+`} 0`)
+	assert.Contains(t, got["mvmd_node_sandbox_count"], `mvmd_node_sandbox_count{mvmd_node_sandbox_state="NodeSnapshot",`+scope+`} 1`)
+	assert.Contains(t, got["mvmd_node_pause_duration_seconds"], `mvmd_node_pause_duration_seconds_count{`+scope+`} 2`)
 	assert.Contains(t, got["mvmd_node_wake_duration_seconds"], `mvmd_node_wake_duration_seconds_count{mvmd_node_sleep_depth="Paused",`+scope+`} 1`)
+	assert.Contains(t, got["mvmd_node_sleep_duration_seconds"], `mvmd_node_sleep_duration_seconds_count{mvmd_node_sleep_depth="NodeSnapshot",`+scope+`} 1`)
 	has := func(family string, parts ...string) {
 		t.Helper()
 		assert.True(t, slices.ContainsFunc(got[family], func(l string) bool {
