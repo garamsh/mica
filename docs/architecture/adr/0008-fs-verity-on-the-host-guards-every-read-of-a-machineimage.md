@@ -1,6 +1,6 @@
 # ADR 0008: fs-verity on the host guards every read of a MachineImage
 
-> Status: accepted
+> Status: accepted; amended by [ADR 0171](./0171-an-operator-may-choose-an-image-cache-checked-by-a-digest-taken-at-pull-on-a-node-whose-kernel-has-no-fs-verity-amending-adr-0008.md) (an operator-chosen mode checked by a digest at pull)
 > Date: 2026-11-08
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
