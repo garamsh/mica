@@ -172,6 +172,16 @@ jobs:
       - uses: ./.github/actions/kvm
       - name: Pull images through the converter microVM and check the cache, on Firecracker
         run: make test-e2e E2E_DRIVER=firecracker
+      # A Cloud Hypervisor node shares a Machine's host directory through the host's virtiofsd at
+      # /usr/libexec/virtiofsd (ADR 0110), which the runner image lacks: the distribution's package,
+      # whose version is recorded.
+      - name: Install the host's virtiofsd
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends virtiofsd
+          dpkg-query -W virtiofsd
+          test -x /usr/libexec/virtiofsd
       # The same tests, on the Cloud Hypervisor Driver. It runs even when the Firecracker run
       # failed, so that one run shows both verdicts.
       - name: Pull images through the converter microVM and check the cache, on Cloud Hypervisor

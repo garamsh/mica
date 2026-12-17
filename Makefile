@@ -260,8 +260,9 @@ test-controller:
 # its pinned VMM binary, with the Guest Agent's and the converter's initrds, against a registry the
 # tests serve themselves. The tests pull images through the runtime API, read what the converter
 # microVM made, and check the pre-boot check of the cache. They run as root, and under passwordless
-# sudo when this user is not; they need read and write access to /dev/kvm and a Linux with
-# fs-verity on ext4 and loop mounts. Like test-firecracker, it is not part of ci and a missing
+# sudo when this user is not; they need read and write access to /dev/kvm, under Cloud Hypervisor
+# the host's virtiofsd at /usr/libexec/virtiofsd, and a Linux with fs-verity on ext4 and loop
+# mounts. Like test-firecracker, it is not part of ci and a missing
 # input fails the tests and never skips them. E2E_DRIVER is the one selection input: the tests are
 # the same under both Drivers, and a name that is neither fails the run.
 E2E_DRIVER ?= firecracker
