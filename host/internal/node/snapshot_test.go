@@ -182,7 +182,13 @@ func (f *snapshotFixture) sandboxFrom(name, from string) {
 // container of Pod team-a/name, answering the container's create's error.
 func (f *snapshotFixture) createPod(t *testing.T, sandbox, id, name, uid string) error {
 	t.Helper()
-	spec := []byte(strings.NewReplacer(`"ws-1"`, `"`+name+`"`, `"uid-1"`, `"`+uid+`"`).Replace(testSpec))
+	return f.createPodFromSpec(t, sandbox, id, []byte(strings.NewReplacer(`"ws-1"`, `"`+name+`"`, `"uid-1"`, `"`+uid+`"`).Replace(testSpec)))
+}
+
+// createPodFromSpec creates and starts, through the shim API, the sandbox and
+// container of the Pod spec names, answering the container's create's error.
+func (f *snapshotFixture) createPodFromSpec(t *testing.T, sandbox, id string, spec []byte) error {
+	t.Helper()
 	ctx := t.Context()
 	_, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: sandbox, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec})
 	require.NoError(t, err)
@@ -270,6 +276,32 @@ func TestARestoreFromASnapshotRunsInThePodsCgroup(t *testing.T) {
 			assert.Equal(t, c.want, restore.GetCgroup())
 		})
 	}
+}
+
+// The Pod's probes annotation is checked before the restore, so a malformed
+// one is refused as on a booted VM, and a restored VM keeps the probes its
+// snapshot recorded, since a restore takes none.
+func TestARestoreChecksThePodsProbesFirst(t *testing.T) {
+	f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"))
+	require.NoError(t, f.sn.pass(t.Context()))
+	f.sandboxFrom("ws-2", "snap")
+	podSpec := func(probes string) []byte {
+		return []byte(strings.NewReplacer(`"ws-1"`, `"ws-2"`, `"uid-1"`, `"uid-2"`).Replace(string(specWithProbes(t, probes))))
+	}
+
+	err := f.createPodFromSpec(t, "pod-2", "ctr-2", podSpec(`[{"name":"http","httpGet":{"port":8080,"path":"healthz"}}]`))
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "a malformed annotation on a restore: %v", err)
+	assert.ErrorContains(t, err, AnnotationProbes)
+	_, err = f.client.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "ctr-2"})
+	assert.Equal(t, codes.NotFound, status.Code(err), "a refused create holds nothing")
+	assert.Empty(t, f.rt.restores, "and restores nothing")
+
+	require.NoError(t, f.createPodFromSpec(t, "pod-3", "ctr-3", podSpec(testProbes)))
+	f.rt.mu.Lock()
+	restore := f.rt.restores["ctr-3"]
+	f.rt.mu.Unlock()
+	require.NotNil(t, restore, "a well-formed annotation restores the VM")
+	assert.NotContains(t, f.rt.created, "ctr-3", "and does not boot it")
 }
 
 func TestARestoreNamesOnlyASnapshotOfTheSandboxsOwnNamespace(t *testing.T) {
