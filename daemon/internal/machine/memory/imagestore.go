@@ -15,9 +15,18 @@ import (
 type ImageStore struct {
 	Failures
 
-	mu     sync.Mutex
-	images map[machine.ImageDigest]machine.LocatedImage
-	facts  map[machine.ImageDigest]machine.ImageInfo
+	mu       sync.Mutex
+	images   map[machine.ImageDigest]machine.LocatedImage
+	facts    map[machine.ImageDigest]machine.ImageInfo
+	onRemove func(machine.ImageDigest)
+}
+
+// OnRemove makes the store call f with the digest of each image it removes,
+// once it no longer holds it.
+func (s *ImageStore) OnRemove(f func(machine.ImageDigest)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onRemove = f
 }
 
 // NewImageStore returns an ImageStore that holds no image.
@@ -95,8 +104,12 @@ func (s *ImageStore) Remove(_ context.Context, image machine.ImageDigest) error 
 		return err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.images, image)
 	delete(s.facts, image)
+	onRemove := s.onRemove
+	s.mu.Unlock()
+	if onRemove != nil {
+		onRemove(image)
+	}
 	return nil
 }

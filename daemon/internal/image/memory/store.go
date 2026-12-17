@@ -37,6 +37,7 @@ type Store struct {
 	publishing int
 	overlapped bool
 	onReclaim  func(image.Staging)
+	onPublish  func(machine.ImageInfo)
 }
 
 type stage struct {
@@ -190,6 +191,15 @@ func (s *Store) OnReclaim(f func(image.Staging)) {
 	s.onReclaim = f
 }
 
+// OnPublish makes the Store call f with what it lists of each image it
+// publishes, once the image is listed, so a test can make the image one a
+// Machine's start locates.
+func (s *Store) OnPublish(f func(machine.ImageInfo)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onPublish = f
+}
+
 // Lent returns the user the output of the staging area is lent to, and
 // whether it is lent.
 func (s *Store) Lent(staging image.Staging) (machine.User, bool) {
@@ -304,7 +314,11 @@ func (s *Store) Publish(_ context.Context, staging image.Staging) error {
 	s.listed[st.image] = record
 	s.facts[st.image] = info
 	s.reached[st.image] = names
+	onPublish := s.onPublish
 	s.mu.Unlock()
+	if onPublish != nil {
+		onPublish(info)
+	}
 	// The image is listed; an error from here on is a Publish that failed
 	// with the image visible.
 	return s.Enter("publish-sync")

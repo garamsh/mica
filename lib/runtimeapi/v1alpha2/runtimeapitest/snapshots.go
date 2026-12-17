@@ -59,6 +59,8 @@ func Snapshots(t *testing.T, cfg Config) {
 	i := slices.IndexFunc(list.GetSnapshots(), func(s *v1alpha2.Snapshot) bool { return s.GetId() == snap })
 	require.GreaterOrEqual(t, i, 0, "List snapshots reports the snapshot")
 	assert.Equal(t, source, list.GetSnapshots()[i].GetMachineId())
+	driver := r.info().GetDrivers()[0]
+	assert.Equal(t, driver.GetCpuModel(), list.GetSnapshots()[i].GetCpuModel(), "a snapshot taken on the node records the CPU model its Driver reports (RA-95)")
 	assert.Equal(t, cfg.ImageDigest, list.GetSnapshots()[i].GetImageDigest())
 	assert.NotNil(t, list.GetSnapshots()[i].GetCreatedAt(), "a snapshot reports when it was taken")
 

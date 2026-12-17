@@ -3,17 +3,19 @@
 // docs/architecture/runtime-api.md says and whose answers runtimeapitest checks. It counts as the
 // API's second implementation only while the version is below v1 (docs/convention/interfaces.md).
 //
-// It serves runtime info, the Machine lifecycle (create, start, stop, pause, resume, snapshot,
-// restore, delete), inspect and list, the event stream, the deadline and each Machine's own fence,
-// the disks a client creates with their attach, detach, resize and disk snapshots, Set resources,
-// the snapshots, the list of the images it was given and their removal, Set network policy, and
-// the file calls (read, write, patch, list, search) over an in-memory filesystem each Machine has
-// while Running, and exec with its companions (read output, write input, signal, resize terminal)
-// running the four programs of exec.go in place of a command. It holds the latest
-// DefaultEventRetention events, or as many as WithEventRetention says. A Machine runs no
-// entrypoint, so it reports no addresses and every probe as UNKNOWN. Every other call, the
-// console, pulls, boot sets and the disk streams, is answered UNIMPLEMENTED, as the generated
-// server answers a method it lacks.
+// It serves every call of the version: runtime info, the Machine lifecycle (create, start, stop,
+// pause, resume, snapshot, restore, delete) in the image form and the OS form, inspect and list,
+// the event stream, the deadline and each Machine's own fence, the disks a client creates with
+// their attach, detach, resize, disk snapshots, reads as a stream and creation from one, Set
+// resources, the snapshots, pulls of the images WithPullable offers, the list of the images it
+// holds and their removal, the boot sets a client adds, Set network policy, the file calls (read,
+// write, patch, list, search) over an in-memory filesystem each Machine has while Running, exec
+// with its companions (read output, write input, signal, resize terminal) running the four
+// programs of exec.go in place of a command, and a console that writes back what a session sends,
+// as a terminal's echo does. It holds the latest DefaultEventRetention events, or as many as
+// WithEventRetention says. A Machine runs no entrypoint, so it reports no addresses and every
+// probe as UNKNOWN; the node has no network, so it states no Machine prefix and refuses a request
+// for an address or a routed prefix.
 package runtimeapifake
 
 import (
@@ -42,6 +44,17 @@ const (
 	cpuModel      = "runtimeapifake"
 )
 
+// MaxVCPUs is the most vCPUs the fake's Driver accepts for a Machine, its one limit.
+const MaxVCPUs = 32
+
+// The host the fake stands for, as runtime info reports its capacity: the state directory's
+// filesystem has StateBytes, less the sizes of the disks the node holds.
+const (
+	HostCPUs        = 8
+	HostMemoryBytes = 32 << 30
+	StateBytes      = 1 << 40
+)
+
 // KernelName is the one kernel the fake offers, its default.
 const KernelName = "default"
 
@@ -65,7 +78,11 @@ type Server struct {
 	disks         map[string]*disk
 	snapshots     map[string]*snapshot
 	diskSnapshots map[string]*diskSnapshot
-	deadline      fence
+	// pullable are the images a pull fetches, by digest, with their size.
+	pullable map[string]uint64
+	// bootSets are the boot sets a client added, by name, with the Creates resolving each.
+	bootSets map[string]*bootSet
+	deadline fence
 	// events are the latest eventRetention events, oldest first, after the dropped ones.
 	events         []*v1alpha2.WatchEventsResponse
 	dropped        uint64
@@ -80,7 +97,7 @@ type Server struct {
 type Option func(*Server)
 
 // WithCapabilities sets the Driver's capabilities. Without it the Driver has the snapshot, the
-// disk hotplug, and the CPU, memory and disk resize capabilities.
+// disk hotplug, the CPU, memory and disk resize, and the console capabilities.
 func WithCapabilities(capabilities ...v1alpha2.Capability) Option {
 	return func(s *Server) { s.capabilities = slices.Clone(capabilities) }
 }
@@ -100,7 +117,7 @@ func New(options ...Option) *Server {
 	s := &Server{
 		capabilities: []v1alpha2.Capability{
 			v1alpha2.Capability_CAPABILITY_SNAPSHOT, v1alpha2.Capability_CAPABILITY_DISK_HOTPLUG, v1alpha2.Capability_CAPABILITY_CPU_RESIZE,
-			v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE, v1alpha2.Capability_CAPABILITY_DISK_RESIZE,
+			v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE, v1alpha2.Capability_CAPABILITY_DISK_RESIZE, v1alpha2.Capability_CAPABILITY_CONSOLE,
 		},
 		now:            time.Now,
 		images:         map[string]*v1alpha2.Image{},
@@ -108,6 +125,8 @@ func New(options ...Option) *Server {
 		disks:          map[string]*disk{},
 		snapshots:      map[string]*snapshot{},
 		diskSnapshots:  map[string]*diskSnapshot{},
+		pullable:       map[string]uint64{},
+		bootSets:       map[string]*bootSet{},
 		appended:       make(chan struct{}),
 		stopped:        make(chan struct{}),
 		eventRetention: DefaultEventRetention,
@@ -124,6 +143,12 @@ func (s *Server) Provide(digest string, sizeBytes uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.images[digest] = &v1alpha2.Image{Digest: digest, SizeBytes: sizeBytes, CreatedAt: timestamppb.New(s.now())}
+}
+
+// WithPullable makes the image of the digest, of the size, one a pull of any repository fetches.
+// A pull of another digest fails as a registry that does not hold it does.
+func WithPullable(digest string, sizeBytes uint64) Option {
+	return func(s *Server) { s.pullable[digest] = sizeBytes }
 }
 
 // Stop ends every event stream, as a node that stops does, and every timer of a deadline.
@@ -147,6 +172,14 @@ func (s *Server) capable(c v1alpha2.Capability) bool { return slices.Contains(s.
 func (s *Server) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest) (*v1alpha2.GetRuntimeInfoResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var used uint64
+	for _, d := range s.disks {
+		used += d.pb.GetSizeBytes()
+	}
+	sets := make([]*v1alpha2.BootSet, 0, len(s.bootSets))
+	for _, b := range sortedValues(s.bootSets) {
+		sets = append(sets, proto.CloneOf(b.pb))
+	}
 	return &v1alpha2.GetRuntimeInfoResponse{
 		ApiVersions:    []string{Version},
 		Release:        v1alpha2.Release,
@@ -155,9 +188,14 @@ func (s *Server) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest
 			Driver:       &v1alpha2.Driver{Name: DriverName, Version: DriverVersion},
 			Capabilities: slices.Clone(s.capabilities),
 			CpuModel:     cpuModel,
+			Limits:       &v1alpha2.DriverLimits{MaxVcpus: MaxVCPUs},
 		}},
-		Capacity: &v1alpha2.NodeCapacity{Machines: uint32(len(s.machines))},
+		Capacity: &v1alpha2.NodeCapacity{
+			Cpus: HostCPUs, MemoryBytes: HostMemoryBytes, StateTotalBytes: StateBytes, StateAvailableBytes: StateBytes - min(used, StateBytes),
+			Machines: uint32(len(s.machines)),
+		},
 		Kernels:  []*v1alpha2.NodeKernel{{Name: KernelName, Digest: KernelDigest, IsDefault: true}},
+		BootSets: sets,
 	}, nil
 }
 

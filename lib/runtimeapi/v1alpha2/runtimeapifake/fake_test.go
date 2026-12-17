@@ -15,7 +15,10 @@ import (
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2/runtimeapitest"
 )
 
-const image = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const (
+	image    = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	pullable = "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+)
 
 // The fake passes the conformance test with the snapshot and hotplug capabilities, and with none,
 // where the scenarios check that the calls those capabilities gate are refused as unsupported.
@@ -27,9 +30,14 @@ func TestConformance(t *testing.T) {
 		"a short event retention": {runtimeapifake.WithEventRetention(16)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fake := runtimeapifake.New(options...)
+			fake := runtimeapifake.New(append(options, runtimeapifake.WithPullable(pullable, 32<<20))...)
 			fake.Provide(image, 64<<20)
-			runtimeapitest.Run(t, runtimeapitest.Config{Conn: fake.Dial(t), ImageDigest: image})
+			runtimeapitest.Run(t, runtimeapitest.Config{
+				Conn: fake.Dial(t), ImageDigest: image,
+				PullImage:     &v1alpha2.ImageRef{Repository: "registry.example/conformance", Digest: pullable},
+				BootSet:       &runtimeapitest.BootSetFiles{Kernel: []byte("a kernel"), Initrd: []byte("an initrd")},
+				ConsoleEchoes: true,
+			})
 		})
 	}
 }

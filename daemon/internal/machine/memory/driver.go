@@ -43,8 +43,10 @@ type Driver struct {
 	report           func(machine.DriverEvent)
 	guests           map[guestPort]func(net.Conn)
 	consoles         map[machine.MachineID]func(io.ReadWriteCloser)
-	noConsole        bool
-	logs             map[machine.MachineID]string
+	// echoes makes the console of a Machine nothing serves write back its input (EchoConsoles).
+	echoes    bool
+	noConsole bool
+	logs      map[machine.MachineID]string
 }
 
 // Observe implements machine.Driver.
@@ -147,8 +149,24 @@ func (d *Driver) ServeConsole(id machine.MachineID, serve func(io.ReadWriteClose
 	d.consoles[id] = serve
 }
 
+// EchoConsoles makes the console of every Machine that ServeConsole names no function for write
+// back each byte a session sends, to that session alone, as a terminal's echo does, so a session is
+// given nothing written before it opened. It stands in for a guest whose console echoes, for a
+// test that opens consoles of Machines it does not name in advance.
+func (d *Driver) EchoConsoles() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.echoes = true
+}
+
+// echo writes back what it reads until either end closes.
+func echo(c io.ReadWriteCloser) {
+	defer c.Close()
+	_, _ = io.Copy(c, c)
+}
+
 // Console implements machine.Driver. Its step is "console". A Machine nothing
-// serves is machine.ErrConsoleUnavailable; an injected failure is returned as
+// serves, while EchoConsoles was not called, is machine.ErrConsoleUnavailable; an injected failure is returned as
 // it was told, so a test names machine.ErrConsoleUnavailable to inject that one.
 func (d *Driver) Console(ctx context.Context, id machine.MachineID) (io.ReadWriteCloser, error) {
 	if err := d.Enter("console"); err != nil {
@@ -159,6 +177,9 @@ func (d *Driver) Console(ctx context.Context, id machine.MachineID) (io.ReadWrit
 	}
 	d.mu.Lock()
 	serve, ok := d.consoles[id]
+	if !ok && d.echoes {
+		serve, ok = echo, true
+	}
 	d.mu.Unlock()
 	if !ok {
 		return nil, machine.ErrConsoleUnavailable

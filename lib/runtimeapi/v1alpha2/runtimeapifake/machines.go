@@ -19,7 +19,12 @@ type machine struct {
 	pb      *v1alpha2.Machine
 	created proto.Message
 	request string
-	fence   *fence
+	// console is closed when the Machine's VMM ends, which ends its console sessions; nil while
+	// no session has opened since the VMM started.
+	console chan struct{}
+	// user is the user the entrypoint runs as, in the form Create Machine takes it.
+	user  string
+	fence *fence
 	// files is the guest's filesystem, which the file calls reach while the Machine is Running.
 	files *guestFiles
 	// execs are the commands the guest was asked to run, by exec identifier.
@@ -40,12 +45,16 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 	m.pb.State = state
 	switch state {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
-		if m.pb.GetGuestAgent() == nil {
+		if m.pb.GetGuestAgent() == nil && m.pb.GetOsBoot() == nil {
 			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal}}
 		}
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 	default:
 		m.cutShort("the Machine left Running")
+		if m.console != nil {
+			close(m.console)
+			m.console = nil
+		}
 	}
 	s.emitState(m.pb.GetId(), state)
 }
@@ -102,7 +111,12 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 		}
 		return &v1alpha2.CreateMachineResponse{Machine: pb}, nil
 	}
-	if _, ok := s.images[req.GetImageDigest()]; !ok {
+	osForm := req.GetOsBoot() != nil
+	if osForm {
+		if _, ok := s.bootSets[req.GetOsBoot().GetBootSet()]; !ok {
+			return nil, invalid("the node offers no boot set " + req.GetOsBoot().GetBootSet())
+		}
+	} else if _, ok := s.images[req.GetImageDigest()]; !ok {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "image "+req.GetImageDigest()+" is not on the node")
 	}
 	if len(req.GetDisks()) > 0 && !s.capable(v1alpha2.Capability_CAPABILITY_DISK_HOTPLUG) {
@@ -116,13 +130,18 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 		if err := s.attachable(req.GetMachineId(), a.GetDiskId()); err != nil {
 			return nil, err
 		}
+		if a.GetMountPath() != "" && s.disks[a.GetDiskId()].pb.GetFilesystem() != v1alpha2.Filesystem_FILESYSTEM_EXT4 {
+			return nil, invalid("disk " + a.GetDiskId() + " has no ext4 to mount at " + a.GetMountPath())
+		}
 	}
-	m := &machine{pb: describe(req), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
+	m := &machine{pb: describe(req), user: req.GetUser(), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
 	if req.GetFenced() {
 		m.fence = &fence{machineID: req.GetMachineId()}
 	}
 	s.machines[req.GetMachineId()] = m
-	s.disks[root] = &disk{pb: &v1alpha2.Disk{Id: root, SizeBytes: req.GetRootDiskBytes(), HolderMachineId: req.GetMachineId(), Filesystem: v1alpha2.Filesystem_FILESYSTEM_EXT4}}
+	if !osForm {
+		s.disks[root] = &disk{pb: &v1alpha2.Disk{Id: root, SizeBytes: req.GetRootDiskBytes(), HolderMachineId: req.GetMachineId(), Filesystem: v1alpha2.Filesystem_FILESYSTEM_EXT4}}
+	}
 	for _, a := range req.GetDisks() {
 		s.disks[a.GetDiskId()].pb.HolderMachineId = req.GetMachineId()
 	}
@@ -132,15 +151,23 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 
 // validateSpec refuses what this node cannot give a Machine before anything is taken.
 func validateSpec(req *v1alpha2.CreateMachineRequest) error {
+	if req.GetOsBoot() != nil {
+		if err := validateOSForm(req); err != nil {
+			return err
+		}
+	} else {
+		switch {
+		case req.GetImageDigest() == "":
+			return invalid("the image digest is empty")
+		case req.GetRootDiskBytes() == 0:
+			return invalid("the root disk size is zero")
+		}
+	}
 	switch {
-	case req.GetOsBoot() != nil:
-		return invalid("the node offers no boot set")
-	case req.GetImageDigest() == "":
-		return invalid("the image digest is empty")
 	case req.GetResources().GetCpuCount() == 0 || req.GetResources().GetMemoryBytes() == 0:
 		return invalid("the Machine needs at least one vCPU and some memory")
-	case req.GetRootDiskBytes() == 0:
-		return invalid("the root disk size is zero")
+	case req.GetResources().GetCpuCount() > MaxVCPUs || req.GetResourceCeiling().GetCpuCount() > MaxVCPUs:
+		return invalid(fmt.Sprintf("the Driver accepts at most %d vCPUs", MaxVCPUs))
 	case req.GetKernel() != "" && req.GetKernel() != KernelName:
 		return invalid("the node offers no kernel " + req.GetKernel())
 	case req.GetRequestedIpv4() != "" || req.GetRequestedIpv6() != "" || len(req.GetRoutedPrefixes()) > 0:
@@ -168,7 +195,13 @@ func validateSpec(req *v1alpha2.CreateMachineRequest) error {
 		}
 		names[e.GetName()] = true
 	}
-	return nil
+	if err := validateFiles(req.GetFiles()); err != nil {
+		return err
+	}
+	if w := req.GetWorkingDir(); w != "" && !cleanAbsolute(w) {
+		return invalid(fmt.Sprintf("working_dir %q is not absolute and clean", w))
+	}
+	return validateProbes(req.GetProbes())
 }
 
 // describe is the Machine a create request makes, in Created. Its values and file contents are
@@ -193,6 +226,10 @@ func describe(req *v1alpha2.CreateMachineRequest) *v1alpha2.Machine {
 	}
 	if pb.NetworkPolicy == nil {
 		pb.NetworkPolicy = &v1alpha2.NetworkPolicy{}
+	}
+	if req.GetOsBoot() != nil {
+		pb.OsBoot = proto.CloneOf(req.GetOsBoot())
+		pb.Kernel = ""
 	}
 	for _, e := range req.GetEnv() {
 		pb.EnvNames = append(pb.EnvNames, e.GetName())
@@ -246,7 +283,14 @@ func (s *Server) StartMachine(_ context.Context, req *v1alpha2.StartMachineReque
 			m.pb.Files = append(m.pb.Files, &v1alpha2.FileInfo{Path: f.GetPath(), Mode: f.GetMode(), Uid: f.GetUid(), Gid: f.GetGid(), SizeBytes: uint64(len(f.GetContent()))})
 		}
 	}
-	m.pb.KernelDigest = KernelDigest
+	if m.pb.GetOsBoot() == nil {
+		m.pb.KernelDigest = KernelDigest
+		uid, gid, err := resolveUser(m.user)
+		if err != nil {
+			return nil, err
+		}
+		m.pb.EntrypointUid, m.pb.EntrypointGid = &uid, &gid
+	}
 	m.pb.LastFailureReason = ""
 	m.pb.FenceLapsedAt = nil
 	m.pb.EntrypointEnd = nil

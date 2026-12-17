@@ -32,7 +32,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-24 | Machine states: Paused | `Lifecycle` | That memory is held |
 | RA-25 | Machine states: Stopped | `Lifecycle` | A start that failed; the VMM's own end |
 | RA-26 | Machine states: Faulted | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-27 | Machine lifecycle: Create Machine | `CreateRepeat`, `MachineIdentifier`, `Resources` (the ceiling a Machine created with none has), `MachineFence` (`fenced`) | The OS form, disks, the kernel name, command, args, env, user, files, probes, policy, routed prefixes, requested addresses, annotations, `restart_on_boot` |
+| RA-27 | Machine lifecycle: Create Machine | `CreateRepeat`, `MachineIdentifier`, `Resources` (the ceiling a Machine created with none has), `MachineFence` (`fenced`), `CreateFields`, `Probes`, `BootSets` (the OS form) | The kernel name, args, policy |
 | RA-28 | Machine lifecycle: Start | `Deadline` (refused while not armed), `Lifecycle` | A run update; the OS form; a boot that fails and its reason; `boot_timeout`; a Machine's own fence |
 | RA-29 | Machine lifecycle: Stop | `Lifecycle` | The grace period and the guest's part; Faulted |
 | RA-30 | Machine lifecycle: Pause | `Lifecycle` | None found |
@@ -45,19 +45,19 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-37 | Machine lifecycle: Stop forces the guest down after a grace period the client names | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-38 | Machine lifecycle: A graceful stop asks the guest through its agent | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-39 | Machine lifecycle: Start and restore are the two ways to Running | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-40 | Machine lifecycle: Create Machine sets the entrypoint's command, environment, user and files, and the Machine keeps them | none | All of it: the suite does not reach it yet (#1192) |
-| RA-41 | Machine lifecycle: Create Machine takes an OS form instead of an image, and the Machine has no agent | none | All of it: the suite does not reach it yet (#1192) |
-| RA-42 | Machine lifecycle: Create Machine takes probes, and Inspect and List report their results | none | All of it: the suite does not reach it yet (#1192) |
+| RA-40 | Machine lifecycle: Create Machine sets the entrypoint's command, environment, user and files, and the Machine keeps them | `CreateFields` | That the guest runs the command with the env, user and files; args; the env applied over the image's |
+| RA-41 | Machine lifecycle: Create Machine takes an OS form instead of an image, and the Machine has no agent | `BootSets` | The command line's length bound; that the guest boots the set's files with the line; Attach, Detach and Resize disk of its disks; Read exec output, Signal exec, the file API and Set resources refused |
+| RA-42 | Machine lifecycle: Create Machine takes probes, and Inspect and List report their results | `Probes` | Results a guest sends (`PASSING`, `FAILING`) and their events; a Paused Machine's held results; a probe kept by a snapshot and a restore |
 | RA-43 | Machine lifecycle: Start waits for the guest's `Boot` | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-44 | Machine lifecycle: Snapshot holds the guest paused for its duration | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-45 | Machine lifecycle: Delete | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-46 | Machine lifecycle: Machine creation does not boot | `CreateRepeat` (a created Machine is Created) | That nothing boots |
-| RA-47 | Host directory: A Machine may share one directory of its node's host | none | All of it: the suite does not reach it yet (#1192) |
+| RA-47 | Host directory: A Machine may share one directory of its node's host | none | All of it: the suite does not reach it yet (#1199) |
 | RA-48 | Disks and resources: Create disk | `Disks` | `contents`; that an ext4 disk holds a filesystem |
 | RA-49 | Disks and resources: List disks | `Disks` | Each disk's filesystem |
 | RA-50 | Disks and resources: Delete disk | `Disks` | None found |
-| RA-51 | Disks and resources: Read disk | none | All of it: the suite does not reach it yet (#1192) |
-| RA-52 | Disks and resources: Create disk from a stream | none | All of it: the suite does not reach it yet (#1192) |
+| RA-51 | Disks and resources: Read disk | `DiskStreams` | A disk snapshot read and its hold; the idle timeout; a disk being deleted, resized, snapshotted or read |
+| RA-52 | Disks and resources: Create disk from a stream | `DiskStreams` | A second start, a message after the digest, the 16 TiB bound; the identifier under other parameters |
 | RA-53 | Disks and resources: Snapshot disk | `DiskSnapshots` | A disk a Machine holds; a Faulted holder; the copy's content |
 | RA-54 | Disks and resources: List disk snapshots | `DiskSnapshots` | The bytes each snapshot's file occupies |
 | RA-55 | Disks and resources: Delete disk snapshot | `DiskSnapshots` | A snapshot a call is using |
@@ -65,15 +65,15 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-57 | Disks and resources: Attach disk | `Disks` (a Created Machine), or unsupported without the hotplug capability | A Running Machine and the guest's find; read-only; a mount path; the OS form; a Paused Machine |
 | RA-58 | Disks and resources: Detach disk | `Disks` (a Created Machine) | A Running Machine and the guest's release; a Paused Machine |
 | RA-59 | Disks and resources: Set resources | `Resources` | That the guest brings the vCPUs online; a live CPU change; the Driver's limits; the OS form |
-| RA-60 | Disks and resources: A disk made by Create disk is attached like any disk the node holds | none | All of it: the suite does not reach it yet (#1192) |
-| RA-61 | Disks and resources: A disk has a filesystem, and an attachment may name where it is mounted | none | All of it: the suite does not reach it yet (#1192) |
+| RA-60 | Disks and resources: A disk made by Create disk is attached like any disk the node holds | `CreateFields` (with the disk hotplug capability) | Restore; a root disk name a client's disk already has |
+| RA-61 | Disks and resources: A disk has a filesystem, and an attachment may name where it is mounted | `CreateFields` (with the disk hotplug capability: the mount path kept, and refused on a disk with no ext4) | That the guest mounts the disk, and read-only |
 | RA-62 | Disks and resources: A disk has at most one holder on this node, readers included | `Disks` (another Machine's attach refused) | Readers |
-| RA-63 | Disks and resources: A disk is read, and made from a stream, by extents and a digest | none | All of it: the suite does not reach it yet (#1192) |
+| RA-63 | Disks and resources: A disk is read, and made from a stream, by extents and a digest | `DiskStreams` | That a hole in the file reads as zeros, apart from the digest |
 | RA-64 | Disks and resources: A disk snapshot is a file beside the disks, and a disk made from one is a copy of it | `DiskSnapshots` (a disk made from a snapshot has its filesystem and outlives it) | That the file is a reflink or a sparse copy beside the disks |
 | RA-65 | Disks and resources: A disk only grows, and the guest grows its filesystem | `DiskResize` | That the guest grows the filesystem |
 | RA-66 | Disks and resources: A disk file belongs to the Machine that holds it | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-67 | Disks and resources: On a Running Machine the guest takes part in both | none | All of it: the suite does not reach it yet (#1192) |
-| RA-68 | Disks and resources: A snapshot and a restore carry the Machine's disks | none | All of it: the suite does not reach it yet (#1192) |
+| RA-67 | Disks and resources: On a Running Machine the guest takes part in both | none | All of it: the suite does not reach it yet (#1199) |
+| RA-68 | Disks and resources: A snapshot and a restore carry the Machine's disks | none | All of it: the suite does not reach it yet (#1199) |
 | RA-69 | Disks and resources: A restart does not leave a half-done attach reported as attached | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-70 | Disks and resources: Resize names a target, not a delta | `DiskResize`, `Resources` (the same size or target again) | None found |
 | RA-71 | Disks and resources: A failed live resize can leave the VMM ahead of the record | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
@@ -84,29 +84,29 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-76 | Network policy: Two Machines on one node | none | All of it: a call cannot see what a Machine's tap passes, so the daemon's own tests (`daemon/internal/hostnet`) and `e2e/` check it |
 | RA-77 | Network policy: Invalid is rejected | `NetworkPolicy` (ports on an ICMP rule) | Every other invalid policy |
 | RA-78 | Network policy: Both families | none | All of it: a call cannot see what a Machine's tap passes, so the daemon's own tests (`daemon/internal/hostnet`) and `e2e/` check it |
-| RA-79 | Network policy: A Machine created with `restart_on_boot` is started again at the first arming in a new boot | none | All of it: the suite does not reach it yet (#1192) |
-| RA-80 | Network policy: A Machine carries the annotations its client sets at create | none | All of it: the suite does not reach it yet (#1192) |
-| RA-81 | Network policy: A Machine can be created with the addresses it asks for | none | All of it: the suite does not reach it yet (#1192) |
-| RA-82 | Network policy: A Machine owns up to four routed prefixes besides its addresses | none | All of it: the suite does not reach it yet (#1192) |
+| RA-79 | Network policy: A Machine created with `restart_on_boot` is started again at the first arming in a new boot | `CreateFields` (reported by Inspect and List) | The restart at the first arming in a new boot: a call cannot make it happen, so the daemon's own tests and `e2e/` check it |
+| RA-80 | Network policy: A Machine carries the annotations its client sets at create | `CreateFields` | The 16 KiB bound; a snapshot and a restore carrying them; a repeat with other annotations |
+| RA-81 | Network policy: A Machine can be created with the addresses it asks for | `CreateFields` (a bad form on any node; an address given, and the network address refused, inside a node's Machine prefix for IPv4) | IPv6; the broadcast address; conflicts; a node that serves no family |
+| RA-82 | Network policy: A Machine owns up to four routed prefixes besides its addresses | `CreateFields` (host bits set refused on any node; a prefix kept inside a node's Machine prefix for IPv4) | The length bounds, overlaps and conflicts; IPv6; the routing itself |
 | RA-83 | Network policy: Neighbour discovery is not policy | none | All of it: a call cannot see what a Machine's tap passes, so the daemon's own tests (`daemon/internal/hostnet`) and `e2e/` check it |
-| RA-84 | Network policy: DNS | none | All of it: the suite does not reach it yet (#1192) |
-| RA-85 | Network policy: A snapshot carries no policy | none | All of it: the suite does not reach it yet (#1192) |
+| RA-84 | Network policy: DNS | none | All of it: the suite does not reach it yet (#1199) |
+| RA-85 | Network policy: A snapshot carries no policy | none | All of it: the suite does not reach it yet (#1199) |
 | RA-86 | Network policy: Adding to it | `NetworkPolicy` (an operation that replaces a policy) | Name-based rules and a client-chosen address, which do not exist yet |
 | RA-87 | Observation: Runtime info | `Info`, `EventRetention` (the event retention) | The CPU model, the limits, the boot sets, the Machine prefixes, the orphaned supervisors and the capacity's four totals |
 | RA-88 | Observation: Inspect | `Lifecycle`, `MachineFence` (`fenced`) | `fence_lapsed_at`, the addresses and the policy |
 | RA-89 | Observation: List | `Lifecycle`, `MachineIdentifier` | The order |
 | RA-90 | Observation: Events | `Events` | Probe, deadline, Driver and orphaned supervisor events |
-| RA-91 | Observation: The capacity is four totals the node measures at each call | none | All of it: the suite does not reach it yet (#1192) |
+| RA-91 | Observation: The capacity is four totals the node measures at each call | `RuntimeFigures` | That the figures are measured at each call and are the host's |
 | RA-92 | Observation: The capacity also states a bound the configuration sets | `Info` (`machines`) | `machine_limit`, and the refusal once it is reached |
-| RA-93 | Observation: The Machine prefixes are the ones the node assigns addresses from | none | All of it: the suite does not reach it yet (#1192) |
-| RA-94 | Observation: A Driver's limits are the most of a Machine it accepts | none | All of it: the suite does not reach it yet (#1192) |
-| RA-95 | Observation: A Driver's CPU model is the value Restore compares a snapshot's CPU model with | none | All of it: the suite does not reach it yet (#1192) |
+| RA-93 | Observation: The Machine prefixes are the ones the node assigns addresses from | `RuntimeFigures` | That they are the network section's |
+| RA-94 | Observation: A Driver's limits are the most of a Machine it accepts | `RuntimeFigures` (Create Machine's resources and ceiling, when the Driver states a limit) | Set resources; Restore; that a refusal is not remembered under the request ID |
+| RA-95 | Observation: A Driver's CPU model is the value Restore compares a snapshot's CPU model with | `RuntimeFigures` (stated), `Snapshots` (a snapshot records it) | A Restore refused for another CPU model |
 | RA-96 | Observation: A supervisor no record holds is reported and left running | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-97 | Observation: A Machine reports the user its entrypoint runs as | none | All of it: the suite does not reach it yet (#1192) |
+| RA-97 | Observation: A Machine reports the user its entrypoint runs as | `CreateFields` (unset before the first start, root's 0 and 0 after it, kept by Stop) | A user other than root; a restore; a daemon restart |
 | RA-98 | Observation: Events are resumable and not the source of truth | `Events`, `EventRetention` | Events the node no longer holds on the daemon, whose 1024 the suite does not emit past; the fake's tests check it with a short retention |
 | RA-99 | Observation: One ordered sequence | `Events` | A reader too slow for what is held; a sequence equal to the latest waiting for the next event |
 | RA-100 | Observation: What is emitted | `Events` (state changes and a deletion) | Deadline, probe and Driver events; that a repeated delete emits nothing |
-| RA-101 | Guest access: Exec | `Exec` | The environment, working directory and user (#1192); the 16-command bound |
+| RA-101 | Guest access: Exec | `Exec` | The environment, working directory and user (#1199); the 16-command bound |
 | RA-102 | Guest access: Read exec output | `Exec` (after an offset, `tail_bytes`, an exec with no record) | An offset no longer held; a Stopped Machine answering from a final record |
 | RA-103 | Guest access: Read file | `Files` | A link at any component; a path that is not a regular file |
 | RA-104 | Guest access: Write file | `Files` | A link at the final component; a component that is no directory; a stream that breaks |
@@ -116,10 +116,10 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-108 | Guest access: Write exec input | `Exec` (input by offset, a write past the length taken, a repeated close, a closed input, an exec started with none) | The 1 MiB bound; a stream to a command that has ended |
 | RA-109 | Guest access: Resize terminal | `Exec` (a terminal resized, a size of 0, the `entrypoint`, an exec with no record, a command that has ended) | That the foreground process group is told |
 | RA-110 | Guest access: Signal | `Exec` (SIGTERM ends a command, a number that is no signal, an exec with no record, a command that has ended) | A signal to the `entrypoint` |
-| RA-111 | Guest access: Console | none | All of it: the suite does not reach it yet (#1192) |
-| RA-112 | Guest access: The console is a bidirectional byte stream, and a session is not an accepted call | none | All of it: the suite does not reach it yet (#1192) |
-| RA-113 | Guest access: Output of the console before a session opened is not replayed | none | All of it: the suite does not reach it yet (#1192) |
-| RA-114 | Guest access: An exec runs a command as the Machine's entrypoint is run | none | All of it: the layering of the environment, working directory and user (#1192) |
+| RA-111 | Guest access: Console | `Console`, or unsupported without the capability | None found |
+| RA-112 | Guest access: The console is a bidirectional byte stream, and a session is not an accepted call | `Console` (refusals, two sessions at once, Pause and Resume not held off, a clean end; with `Config.ConsoleEchoes` the bytes each way) | A later message naming a Machine ignored; the end when the VMM ends the console; a failure of either side |
+| RA-113 | Guest access: Output of the console before a session opened is not replayed | `Console`, with `Config.ConsoleEchoes` | On a node whose console does not echo, all of it |
+| RA-114 | Guest access: An exec runs a command as the Machine's entrypoint is run | none | All of it: the layering of the environment, working directory and user (#1199) |
 | RA-115 | Guest access: An exec may ask for an input and a time limit | `Exec` (an input, a time limit ending a command with SIGKILL) | The 16 commands at once and the 17th refused as exhausted |
 | RA-116 | Guest access: An exec may run on a terminal, and a Machine reports what its Guest Agent serves | `Exec` (a command on a terminal where the agent serves `terminal/v1`, refused where it does not) | `TERM`, which the request gives in `env` |
 | RA-117 | Guest access: Exec is at most once per request ID | `Exec` (a repeat of a request runs the command once) | A command cut short when its Machine stops |
@@ -131,21 +131,21 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-123 | Guest access: File content moves in chunks | `Files` (a write in chunks, a read returned whole) | A stream that breaks |
 | RA-124 | Guest access: A write and a patch may name the owner of what they create | `Files` (the owner 4294967295 refused) | An owner given and applied; the refusal on a Machine that reports no entrypoint user |
 | RA-125 | Guest access: Patch carries a precondition and a postcondition | `Files` (a file at the base digest patched, at the expected digest unchanged, at neither refused) | None found |
-| RA-126 | Images: Pull image | none | All of it: the suite does not reach it yet (#1192) |
+| RA-126 | Images: Pull image | `PullImage` | The conversion |
 | RA-127 | Images: List images | `Images` | None found |
 | RA-128 | Images: Remove image | `RemoveImage` | An image unlisted and its files reclaimed: the suite keeps the one image it is given |
 | RA-129 | Images: An image reports its size and the time it was stored | `Images` | None found |
-| RA-130 | Images: A pull takes an OCI image or a Docker v2 schema 2 one | none | All of it: the suite does not reach it yet (#1192) |
-| RA-131 | Images: A reference names a digest, never a tag | none | All of it: the suite does not reach it yet (#1192) |
-| RA-132 | Images: An image becomes visible only after conversion and integrity verification finish | none | All of it: the suite does not reach it yet (#1192) |
+| RA-130 | Images: A pull takes an OCI image or a Docker v2 schema 2 one | none | All of it: the suite does not reach it yet (#1199) |
+| RA-131 | Images: A reference names a digest, never a tag | `PullImage` | None found |
+| RA-132 | Images: An image becomes visible only after conversion and integrity verification finish | `PullImage` (a failed pull lists nothing) | A failure after conversion; integrity verification |
 | RA-133 | Images: Remove identifies an image by its digest | `RemoveImage` (an empty digest, a digest the node does not hold) | None found |
 | RA-134 | Images: Remove refuses an image in use, with precondition failed | `RemoveImage` (a Machine referencing it) | A snapshot referencing it; a Create in flight |
-| RA-135 | Images: Remove unlists, then reclaims only what no listed image reaches | none | All of it: the suite does not reach it yet (#1192) |
-| RA-136 | Images: A boot checks the image | none | All of it: the suite does not reach it yet (#1192) |
-| RA-137 | Boot sets: Add boot set | none | All of it: the suite does not reach it yet (#1192) |
-| RA-138 | Boot sets: Remove boot set | none | All of it: the suite does not reach it yet (#1192) |
-| RA-139 | Boot sets: The files are streamed, kept read-only and checked at each Start | none | All of it: the suite does not reach it yet (#1192) |
-| RA-140 | Boot sets: Remove is refused while a record names the set, and a Create resolving the name holds Remove off | none | All of it: the suite does not reach it yet (#1192) |
+| RA-135 | Images: Remove unlists, then reclaims only what no listed image reaches | `PullImage` (Remove unlists) | Reclaiming what no listed image reaches |
+| RA-136 | Images: A boot checks the image | none | All of it: a call cannot change an image the node holds, so the daemon's own tests and `e2e/` check it |
+| RA-137 | Boot sets: Add boot set | `BootSets` | Kept across a restart |
+| RA-138 | Boot sets: Remove boot set | `BootSets` | That the files are deleted |
+| RA-139 | Boot sets: The files are streamed, kept read-only and checked at each Start | `BootSets` (a file not its digest refused, an added set an OS form names) | Kept read-only; the check of both files at each Start |
+| RA-140 | Boot sets: Remove is refused while a record names the set, and a Create resolving the name holds Remove off | `BootSets` (a record in Created and Stopped) | A Create resolving the name holding Remove off |
 | RA-141 | Snapshots: List snapshots | `Snapshots` | The Driver, the CPU model, the kernel, the disks, the size and the time |
 | RA-142 | Snapshots: Delete snapshot | `Snapshots` | A delete by digest; a snapshot a call is using |
 | RA-143 | Snapshots: A snapshot is a public resource, listed for reconciliation | `Snapshots` (List snapshots reports the snapshot taken) | None found |

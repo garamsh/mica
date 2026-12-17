@@ -5,12 +5,14 @@ package e2e_test
 import (
 	"context"
 	"net"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2/runtimeapitest"
 )
 
@@ -28,5 +30,15 @@ func TestE2E_RuntimeAPIConformance(t *testing.T) {
 		}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	runtimeapitest.Run(t, runtimeapitest.Config{Conn: conn, ImageDigest: image.Digest, ExecPrefix: []string{"/bin/entry"}})
+	// An image the node has not pulled, published to the fixture registry, for the pull scenario;
+	// the node's pinned kernel and the OS-form initrd whose init runs until the Machine stops, for
+	// the boot set scenario. The guest's console is not asked to echo.
+	pull := n.registry.publish("conformance-pull", []string{"/bin/hello"}, layer(dir("srv")))
+	kernel, err := os.ReadFile(os.Getenv(envKernel))
+	require.NoError(t, err)
+	runtimeapitest.Run(t, runtimeapitest.Config{
+		Conn: conn, ImageDigest: image.Digest, ExecPrefix: []string{"/bin/entry"},
+		PullImage: &v1alpha2.ImageRef{Repository: pull.Repository, Digest: pull.Digest},
+		BootSet:   &runtimeapitest.BootSetFiles{Kernel: kernel, Initrd: osFormInitrd(t)},
+	})
 }

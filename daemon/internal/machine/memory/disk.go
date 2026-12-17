@@ -159,6 +159,9 @@ func (d *Disk) CreateWithContents(_ context.Context, entry machine.DiskEntry, co
 	d.request[entry.ID] = entry.Request
 	d.filesystem[entry.ID] = entry.Filesystem
 	d.contents[entry.ID] = machine.ContentsDigest(contents)
+	data := make([]byte, entry.SizeBytes)
+	copy(data, contents)
+	d.files["/disks/"+string(entry.ID)] = data
 	return nil
 }
 
