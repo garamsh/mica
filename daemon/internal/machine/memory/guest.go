@@ -21,7 +21,7 @@ import (
 // Guest is an in-memory machine.Guest: one guest per Machine, holding files
 // and commands. It does not model a VMM, so it answers whether or not the
 // Machine runs; the lifecycle is what refuses a call. Its steps are "health",
-// "boot", "catch-up", "exec", "read-exec-output", "signal", "write-exec-input",
+// "boot", "catch-up", "exec", "read-exec-output", "signal", "write-exec-input", "resize-terminal",
 // "read-file", "write-file", "patch-file", "list-files", "search-files", "terminate", "find-disk", "watch-probes",
 // "release-disk" and "online-vcpus"; a failing step
 // answers machine.ErrGuestUnreachable unless told another error.
@@ -52,6 +52,7 @@ type Guest struct {
 	devSize    map[machine.MachineID]map[machine.DiskID]uint64
 	grows      map[machine.MachineID][]machine.DiskID
 	probeFeeds map[machine.MachineID]*probeFeed
+	agent      machine.GuestAgent
 }
 
 type guestExec struct {
@@ -64,6 +65,9 @@ type guestExec struct {
 	stdin  bool
 	input  []byte
 	closed bool
+	// sizes are the window sizes of the command's terminal, the one it was
+	// started with first, and none for a command on pipes.
+	sizes []machine.TerminalSize
 }
 
 // NewGuest returns a Guest with no files and no commands, holding the newest
@@ -90,7 +94,20 @@ func NewGuest(retention int) *Guest {
 		grows:      make(map[machine.MachineID][]machine.DiskID),
 		probeFeeds: make(map[machine.MachineID]*probeFeed),
 		retention:  retention,
+		agent:      machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal}},
 	}
+}
+
+// AgentVersion is the version the substitute's agent says it is, unless told
+// another with SetAgent.
+const AgentVersion = "memory"
+
+// SetAgent makes every later Boot answer that the agent is this one: a
+// version, and the features it and the daemon both serve.
+func (g *Guest) SetAgent(agent machine.GuestAgent) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.agent = machine.GuestAgent{Version: agent.Version, Features: slices.Clone(agent.Features)}
 }
 
 // Retain makes the guest hold the newest n bytes of each command's output from
@@ -122,19 +139,20 @@ func (g *Guest) Health(_ context.Context, _ machine.MachineID) error { return g.
 
 // Boot implements machine.Guest. A step failed with a *machine.BootStepError
 // is the agent answering that a boot step failed, and is returned as it is.
-// It reports the entrypoint's user as resolvedUser resolves it.
-func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.GuestBoot) (*machine.IDs, error) {
+// It reports the entrypoint's user as resolvedUser resolves it, and the agent
+// SetAgent last set.
+func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.GuestBoot) (machine.GuestBooted, error) {
 	if err := g.Enter("boot"); err != nil {
 		var step *machine.BootStepError
 		if errors.As(err, &step) {
-			return nil, err
+			return machine.GuestBooted{}, err
 		}
-		return nil, errors.Join(machine.ErrGuestUnreachable, err)
+		return machine.GuestBooted{}, errors.Join(machine.ErrGuestUnreachable, err)
 	}
 	// A call whose context has ended did not reach the guest, as the real
 	// channel's would not.
 	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(machine.ErrGuestUnreachable, err)
+		return machine.GuestBooted{}, errors.Join(machine.ErrGuestUnreachable, err)
 	}
 	g.mu.Lock()
 	g.boots[id] = append(g.boots[id], boot)
@@ -143,8 +161,9 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		sent = boot.Clock.Now().UnixNano()
 	}
 	g.bootTimes[id] = append(g.bootTimes[id], sent)
+	agent := machine.GuestAgent{Version: g.agent.Version, Features: slices.Clone(g.agent.Features)}
 	g.mu.Unlock()
-	return resolvedUser(boot.User), nil
+	return machine.GuestBooted{Entrypoint: resolvedUser(boot.User), Agent: agent}, nil
 }
 
 // resolvedUser is the user the substitute reports for an entrypoint user: 0:0
@@ -231,6 +250,9 @@ func (g *Guest) Exec(_ context.Context, _ machine.MachineID, exec machine.ExecID
 	e, ok := g.execs[exec]
 	if !ok {
 		e = &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}, stdin: spec.Stdin}
+		if spec.Terminal != nil {
+			e.sizes = []machine.TerminalSize{*spec.Terminal}
+		}
 		g.execs[exec] = e
 	}
 	if g.loseExec {
@@ -324,7 +346,8 @@ func (g *Guest) WriteExecInput(_ context.Context, _ machine.MachineID, exec mach
 	switch {
 	case !ok:
 		return machine.ExecInput{}, machine.ErrExecAbsent
-	case !e.stdin || e.record.Status != machine.ExecStarted:
+	case !e.stdin && e.sizes == nil, e.record.Status != machine.ExecStarted:
+		// A command on a terminal takes input whatever stdin says.
 		return machine.ExecInput{}, machine.ErrExecNotRunning
 	case offset > uint64(len(e.input)):
 		return machine.ExecInput{}, machine.ErrInputInvalid
@@ -336,6 +359,34 @@ func (g *Guest) WriteExecInput(_ context.Context, _ machine.MachineID, exec mach
 	e.input = append(e.input, fresh...)
 	e.closed = e.closed || closeInput
 	return machine.ExecInput{Accepted: uint64(len(e.input)), Closed: e.closed}, nil
+}
+
+// ResizeTerminal implements machine.Guest: a running command on a terminal
+// takes the size, which TerminalSizes reports, and any other command refuses
+// it.
+func (g *Guest) ResizeTerminal(_ context.Context, _ machine.MachineID, exec machine.ExecID, size machine.TerminalSize) error {
+	if err := g.enter("resize-terminal"); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e, ok := g.execs[exec]
+	switch {
+	case !ok:
+		return machine.ErrExecAbsent
+	case e.sizes == nil, e.record.Status != machine.ExecStarted:
+		return machine.ErrExecNotRunning
+	}
+	e.sizes = append(e.sizes, size)
+	return nil
+}
+
+// TerminalSizes returns the window sizes the command's terminal was given, the
+// one it started with first, or nil for a command on pipes.
+func (g *Guest) TerminalSizes(exec machine.ExecID) []machine.TerminalSize {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.execs[exec].sizes)
 }
 
 // Input returns what the command was given and whether its input is closed.

@@ -47,6 +47,9 @@ type storedMachine struct {
 	// Entrypoint is absent from a record written before it existed (ADR 0075),
 	// and from one whose Machine's guest has not reported it.
 	Entrypoint *storedUser `json:"Entrypoint,omitempty"`
+	// Agent is absent from a record written before it existed, and from one
+	// whose Machine's agent has not said what it serves (ADR 0118 item 12).
+	Agent *storedAgent `json:"Agent,omitempty"`
 }
 
 type storedSpec struct {
@@ -205,6 +208,18 @@ type failureJSON struct {
 	Reason string `json:"Reason"`
 }
 
+// storedAgent is what a Machine's Guest Agent said of itself at its boot.
+type storedAgent struct {
+	Version  string   `json:"Version"`
+	Features []string `json:"Features,omitempty"`
+}
+
+// storedTerminal is a terminal's window size.
+type storedTerminal struct {
+	Rows    uint32 `json:"Rows"`
+	Columns uint32 `json:"Columns"`
+}
+
 type storedExec struct {
 	Machine  machine.MachineID `json:"Machine"`
 	ID       machine.ExecID    `json:"ID"`
@@ -223,6 +238,9 @@ type storedExecSpec struct {
 	// as a command with no input and no time limit, as it was.
 	Stdin          bool   `json:"Stdin,omitempty"`
 	TimeoutSeconds uint32 `json:"TimeoutSeconds,omitempty"`
+	// Terminal is absent from an entry written before it existed, and from one
+	// whose command ran on pipes.
+	Terminal *storedTerminal `json:"Terminal,omitempty"`
 }
 
 type storedExecRecord struct {
@@ -527,7 +545,40 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending,
 		FenceLapsedAt: m.FenceLapsedAt,
 		Entrypoint:    storeIDs(m.Entrypoint),
+		Agent:         storeAgent(m.Agent),
 	}, nil
+}
+
+// storeAgent is the stored form of the agent, nil for none.
+func storeAgent(a *machine.GuestAgent) *storedAgent {
+	if a == nil {
+		return nil
+	}
+	return &storedAgent{Version: a.Version, Features: a.Features}
+}
+
+// agent is what the stored agent is, nil for none.
+func (a *storedAgent) agent() *machine.GuestAgent {
+	if a == nil {
+		return nil
+	}
+	return &machine.GuestAgent{Version: a.Version, Features: a.Features}
+}
+
+// storeTerminal is the stored form of the size, nil for none.
+func storeTerminal(t *machine.TerminalSize) *storedTerminal {
+	if t == nil {
+		return nil
+	}
+	return &storedTerminal{Rows: t.Rows, Columns: t.Columns}
+}
+
+// size is what the stored size is, nil for none.
+func (t *storedTerminal) size() *machine.TerminalSize {
+	if t == nil {
+		return nil
+	}
+	return &machine.TerminalSize{Rows: t.Rows, Columns: t.Columns}
 }
 
 // storeIDs is the stored form of ids, nil for none.
@@ -568,6 +619,7 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending,
 		FenceLapsedAt: s.FenceLapsedAt,
 		Entrypoint:    s.Entrypoint.ids(),
+		Agent:         s.Agent.agent(),
 	}, nil
 }
 
@@ -586,7 +638,7 @@ func storeExec(e machine.ExecEntry) (storedExec, error) {
 	}
 	return storedExec{
 		Machine: e.Machine, ID: e.ID, Request: e.Request, Answered: e.Answered,
-		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds},
+		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal)},
 		Record: storedExecRecord{ID: e.Record.ID, Status: status, Reason: e.Record.Reason, ExitCode: e.Record.ExitCode, TermSignal: e.Record.TermSignal, EndedAt: e.Record.EndedAt, TimedOut: e.Record.TimedOut},
 	}, nil
 }
@@ -598,7 +650,7 @@ func (s storedExec) load() (machine.ExecEntry, error) {
 	}
 	return machine.ExecEntry{
 		Machine: s.Machine, ID: s.ID, Request: s.Request, Answered: s.Answered,
-		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds},
+		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size()},
 		Record: machine.ExecRecord{ID: s.Record.ID, Status: status, Reason: s.Record.Reason, ExitCode: s.Record.ExitCode, TermSignal: s.Record.TermSignal, EndedAt: s.Record.EndedAt.UTC(), TimedOut: s.Record.TimedOut},
 	}, nil
 }

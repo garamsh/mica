@@ -78,6 +78,7 @@ func snapshot(id string) machine.Snapshot {
 		CreatedAt:    time.Unix(1700000200, 987654321),
 		MAC:          "02:00:00:00:00:01",
 		Entrypoint:   &machine.IDs{UID: 1000, GID: 2000},
+		Agent:        &machine.GuestAgent{Version: "0.1.0-dev.3", Features: []string{machine.FeatureTerminal}},
 		Compat:       machine.SnapshotCompat{Driver: "firecracker", Version: "1.17.0", CPUModel: "model-x", KernelDigest: "sha256:kernel", KernelName: "next"},
 		Disks:        []machine.SnapshotDisk{{Disk: "data", SizeBytes: 1 << 20, ModTime: time.Unix(1700000000, 123456789)}},
 	}
@@ -284,9 +285,23 @@ func TestConfig_RecordsWhatARestoreIsCheckedAgainst(t *testing.T) {
 	assert.Equal(t, "1.17.0", config["driver_version"])
 	assert.Equal(t, "model-x", config["cpu_model"])
 	assert.Len(t, config["disks"], 1)
+	assert.Equal(t, map[string]any{"version": "0.1.0-dev.3", "features": []any{"terminal/v1"}}, config["guest_agent"], "ADR 0150: the Guest Agent's version and its features")
 	got, err := s.Record(ctx, "a")
 	require.NoError(t, err)
 	assert.Equal(t, snapshot("a").Compat, got.Compat)
+	assert.Equal(t, snapshot("a").Agent, got.Agent)
+
+	// Control: a snapshot of a Machine whose agent said nothing records none,
+	// and reads back none.
+	none := snapshot("b")
+	none.Agent = nil
+	require.NoError(t, s.Put(ctx, none, f.files(t, "b", "head", "tail", "b")))
+	config = nil
+	require.NoError(t, json.Unmarshal(read(t, blobPath(f, manifestOf(t, f, "b").Config.Digest)), &config))
+	assert.NotContains(t, config, "guest_agent")
+	got, err = s.Record(ctx, "b")
+	require.NoError(t, err)
+	assert.Nil(t, got.Agent)
 }
 
 func TestPut_RefusesAnExistingIdentifier(t *testing.T) {

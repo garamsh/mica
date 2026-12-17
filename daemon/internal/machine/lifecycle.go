@@ -370,8 +370,9 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 		}
 		m = next
 	}
-	// The guest reports the user it resolved, which the Machine records.
-	var entrypoint *IDs
+	// The guest reports the user it resolved and what its agent serves, which
+	// the Machine records.
+	var booted GuestBooted
 	plan := bootPlan{
 		machine: m,
 		kernel:  kernel,
@@ -401,11 +402,11 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 				return err
 			}
 			description := GuestBoot{ImageUUID: image.UUID, RootDiskUUID: m.RootDiskUUID, Run: run, User: user, Files: m.Files, Probes: m.Probes, Network: m.Network.guestNetwork(), HostDirectory: m.HostDirectory, Clock: s.clock}
-			resolved, err := s.guest.Boot(ctx, id, description)
+			answer, err := s.guest.Boot(ctx, id, description)
 			if err != nil {
 				return fmt.Errorf("send the boot description to the guest: %w", err)
 			}
-			entrypoint = resolved
+			booted = answer
 			// The agent has mounted the disks. A disk grown while the Machine was
 			// not running has a device larger than its filesystem, and the guest
 			// grows the filesystem to the device (ADR 0055); one already that size
@@ -445,7 +446,11 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 	next.State = StateRunning
 	next.BootMemoryBytes = m.Resources.MemoryBytes
 	next.KernelDigest = res.kernelDigest
-	next.Entrypoint = entrypoint
+	next.Entrypoint = booted.Entrypoint
+	if m.OS == nil {
+		// An OS-form Machine has no agent to answer.
+		next.Agent = booted.Agent.clone()
+	}
 	next.FailureReason = ""
 	next.FenceLapsedAt = time.Time{}
 	if err := s.commit(ctx, rec, next); err != nil {

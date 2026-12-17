@@ -31,7 +31,7 @@ import (
 var errBoom = errors.New("injected failure")
 
 // booted is the error of a Boot, whose user these tests do not read.
-func booted(_ *machine.IDs, err error) error { return err }
+func booted(_ machine.GuestBooted, err error) error { return err }
 
 // state is what one Machine's fake Guest Agent holds and was sent. Its
 // connections are numbered from one, in the order the adapter opened them.
@@ -48,6 +48,10 @@ type state struct {
 	// apiVersions are the contract versions Hello reports, "v1alpha1" alone
 	// when it is unset.
 	apiVersions []string
+	// features are what Hello answers it serves in common with the client, as
+	// they are: an agent older than every feature answers none.
+	features []string
+	hello    *guestv1alpha1.HelloRequest
 
 	boot       *guestv1alpha1.BootRequest
 	entrypoint *guestv1alpha1.Ids // the user Boot answers it resolved, none when nil
@@ -68,6 +72,7 @@ type state struct {
 	entries    []*guestv1alpha1.FileEntry
 	signals    []*guestv1alpha1.SignalRequest
 	inputs     []*guestv1alpha1.WriteExecInputRequest
+	resizes    []*guestv1alpha1.ResizeTerminalRequest
 
 	// output is the exec's bytes, sent in chunks of 100 bytes, and the
 	// connection numbered 1 stops after holdAfter chunks until it is closed.
@@ -175,14 +180,15 @@ func (a *agent) Health(context.Context, *guestv1alpha1.HealthRequest) (*guestv1a
 	return &guestv1alpha1.HealthResponse{}, a.failure("Health")
 }
 
-func (a *agent) Hello(context.Context, *guestv1alpha1.HelloRequest) (*guestv1alpha1.HelloResponse, error) {
+func (a *agent) Hello(_ context.Context, r *guestv1alpha1.HelloRequest) (*guestv1alpha1.HelloResponse, error) {
 	a.mu.Lock()
-	versions := a.apiVersions
+	a.hello = r
+	versions, features := a.apiVersions, a.features
 	a.mu.Unlock()
 	if versions == nil {
 		versions = []string{"v1alpha1"}
 	}
-	return &guestv1alpha1.HelloResponse{AgentVersion: "9.9.9", ApiVersions: versions}, a.failure("Hello")
+	return &guestv1alpha1.HelloResponse{AgentVersion: "9.9.9", ApiVersions: versions, Features: features}, a.failure("Hello")
 }
 
 func (a *agent) Boot(_ context.Context, r *guestv1alpha1.BootRequest) (*guestv1alpha1.BootResponse, error) {
@@ -424,6 +430,16 @@ func (a *agent) WriteExecInput(_ context.Context, r *guestv1alpha1.WriteExecInpu
 		return nil, err
 	}
 	return &guestv1alpha1.WriteExecInputResponse{AcceptedOffset: r.GetOffset() + uint64(len(r.GetData())), Closed: r.GetClose()}, nil
+}
+
+func (a *agent) ResizeTerminal(_ context.Context, r *guestv1alpha1.ResizeTerminalRequest) (*guestv1alpha1.ResizeTerminalResponse, error) {
+	a.mu.Lock()
+	a.resizes = append(a.resizes, r)
+	a.mu.Unlock()
+	if err := a.failure("ResizeTerminal"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.ResizeTerminalResponse{}, nil
 }
 
 func (a *agent) Signal(_ context.Context, r *guestv1alpha1.SignalRequest) (*guestv1alpha1.SignalResponse, error) {
@@ -718,13 +734,74 @@ func TestBoot_ReturnsTheUserTheAgentReports(t *testing.T) {
 
 	got, err := h.guest.Boot(context.Background(), "a", machine.GuestBoot{})
 	require.NoError(t, err)
-	assert.Equal(t, &machine.IDs{UID: 1000, GID: 2000}, got)
+	assert.Equal(t, &machine.IDs{UID: 1000, GID: 2000}, got.Entrypoint)
 
 	// Control: an agent that reports no user, as one older than the field.
 	h.agentOf(t, "b")
 	got, err = h.guest.Boot(context.Background(), "b", machine.GuestBoot{})
 	require.NoError(t, err)
-	assert.Nil(t, got, "an agent that reports no user gives none, not root")
+	assert.Nil(t, got.Entrypoint, "an agent that reports no user gives none, not root")
+}
+
+// ADR 0118 item 12: Boot's Hello names the features the daemon serves, and
+// Boot returns the agent's version and the features it answered, keeping only
+// those the daemon asked for. An agent older than every feature answers none.
+func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		answered []string
+		want     []string
+	}{
+		{"an agent that serves the terminal", []string{"terminal/v1"}, []string{"terminal/v1"}},
+		{"an agent that answers a feature it was not asked for", []string{"display/v1", "terminal/v1"}, []string{"terminal/v1"}},
+		{"an agent older than every feature", nil, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.agentOf(t, "m")
+			a.features = tt.answered
+
+			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
+			require.NoError(t, err)
+			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
+			assert.Equal(t, []string{"terminal/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+		})
+	}
+}
+
+// An exec on a terminal carries its size to the agent, and one on pipes none.
+func TestExec_SendsTheTerminal(t *testing.T) {
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+
+	_, err := h.guest.Exec(context.Background(), "m", "t", machine.ExecSpec{Command: []string{"sh"}, Terminal: &machine.TerminalSize{Rows: 24, Columns: 80}})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(24), a.exec.GetTerminal().GetRows())
+	assert.Equal(t, uint32(80), a.exec.GetTerminal().GetColumns())
+
+	// Control: a command on pipes sends no terminal.
+	_, err = h.guest.Exec(context.Background(), "m", "p", machine.ExecSpec{Command: []string{"sh"}})
+	require.NoError(t, err)
+	assert.Nil(t, a.exec.GetTerminal())
+}
+
+// A resize carries the exec and the size, and the agent's refusals map as for
+// the other exec calls: an exec it does not hold is absent, and one that ended
+// or runs on no terminal is not running.
+func TestResizeTerminal_SendsTheSizeAndMapsTheAgentsAnswer(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+	require.NoError(t, h.guest.ResizeTerminal(ctx, "m", "x", machine.TerminalSize{Rows: 50, Columns: 132}))
+	require.Len(t, a.resizes, 1)
+	assert.Equal(t, "x", a.resizes[0].GetExecId())
+	assert.Equal(t, uint32(50), a.resizes[0].GetSize().GetRows())
+	assert.Equal(t, uint32(132), a.resizes[0].GetSize().GetColumns())
+
+	a.fail["ResizeTerminal"] = status.Error(codes.NotFound, "no such exec")
+	require.ErrorIs(t, h.guest.ResizeTerminal(ctx, "m", "x", machine.TerminalSize{Rows: 1, Columns: 1}), machine.ErrExecAbsent)
+	a.fail["ResizeTerminal"] = status.Error(codes.FailedPrecondition, "no terminal")
+	require.ErrorIs(t, h.guest.ResizeTerminal(ctx, "m", "x", machine.TerminalSize{Rows: 1, Columns: 1}), machine.ErrExecNotRunning)
 }
 
 // ADR 0075: a write and a patch carry the owner they were given, and none

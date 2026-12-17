@@ -89,7 +89,11 @@ type Snapshot struct {
 	// restored Machine reports (ADR 0075). It is nil when the Machine had none,
 	// and in a record written before it existed.
 	Entrypoint *IDs
-	Compat     SnapshotCompat
+	// Agent is what the Machine's Guest Agent said of itself at its boot, which
+	// a restored Machine keeps, since its memory holds the same agent. It is nil
+	// when the Machine had none, and in a record written before it existed.
+	Agent  *GuestAgent
+	Compat SnapshotCompat
 	// Disks are the disks the Machine had attached, in the order it listed
 	// them. A snapshot made before they were recorded has none.
 	Disks []SnapshotDisk

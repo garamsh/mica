@@ -244,3 +244,34 @@ func TestRestoreMachineRequest_Validate_RefusesInvalidPolicy(t *testing.T) {
 	}
 	assert.Error(t, invalid.Validate())
 }
+
+// A terminal's size is 1 to 65535 rows and columns, at an exec and at a
+// resize, and a resize names its exec and a size.
+func TestTerminalSize_Validate(t *testing.T) {
+	for _, tc := range []struct {
+		rows, columns uint32
+		valid         bool
+	}{
+		{24, 80, true},
+		{1, 1, true},
+		{65535, 65535, true},
+		{0, 80, false},
+		{24, 0, false},
+		{65536, 80, false},
+		{24, 65536, false},
+	} {
+		size := &v1alpha2.TerminalSize{Rows: tc.rows, Columns: tc.columns}
+		exec := (&v1alpha2.ExecRequest{ExecId: "x", RequestId: "r", Terminal: size}).Validate()
+		resize := (&v1alpha2.ResizeTerminalRequest{ExecId: "x", Size: size}).Validate()
+		if tc.valid {
+			assert.NoError(t, exec, "%dx%d", tc.rows, tc.columns)
+			assert.NoError(t, resize, "%dx%d", tc.rows, tc.columns)
+		} else {
+			assert.Error(t, exec, "%dx%d", tc.rows, tc.columns)
+			assert.Error(t, resize, "%dx%d", tc.rows, tc.columns)
+		}
+	}
+	assert.NoError(t, (&v1alpha2.ExecRequest{ExecId: "x", RequestId: "r"}).Validate(), "an exec on pipes names no terminal")
+	assert.Error(t, (&v1alpha2.ResizeTerminalRequest{ExecId: "x"}).Validate(), "a resize names a size")
+	assert.Error(t, (&v1alpha2.ResizeTerminalRequest{Size: &v1alpha2.TerminalSize{Rows: 1, Columns: 1}}).Validate(), "a resize names an exec")
+}

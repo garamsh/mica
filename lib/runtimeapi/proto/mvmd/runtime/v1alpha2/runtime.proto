@@ -48,6 +48,7 @@ service RuntimeService {
   rpc ReadExecOutput(ReadExecOutputRequest) returns (stream ReadExecOutputResponse);
   rpc SignalExec(SignalExecRequest) returns (SignalExecResponse);
   rpc WriteExecInput(WriteExecInputRequest) returns (WriteExecInputResponse);
+  rpc ResizeTerminal(ResizeTerminalRequest) returns (ResizeTerminalResponse);
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
   rpc WriteFile(stream WriteFileRequest) returns (WriteFileResponse);
   rpc PatchFile(PatchFileRequest) returns (PatchFileResponse);
@@ -272,6 +273,21 @@ message Machine {
   // The host directory the Machine was created with (ADR 0110), absent when it
   // has none.
   HostDirectory host_directory = 26;
+  // What the Machine's Guest Agent said of itself at the Machine's last start,
+  // or what the snapshot a restored Machine came from recorded (ADR 0118 item
+  // 12). Kept through Stop and a restart of the daemon. Unset for a Machine
+  // that has never booted, an OS-form Machine, and one recorded before it
+  // existed.
+  GuestAgent guest_agent = 27;
+}
+
+// GuestAgent is a Guest Agent's version and the features it and the node both
+// serve, by name and major version, such as "terminal/v1" (runtime-api.md
+// §Guest access). A call that needs a feature the Machine's agent does not
+// serve is PRECONDITION_FAILED.
+message GuestAgent {
+  string version = 1;
+  repeated string features = 2;
 }
 
 // A host directory shared with a Machine's guest (ADR 0110). At Create only
@@ -1137,6 +1153,23 @@ message ExecRequest {
   // seconds after it started, whether or not a client reads its output. Zero
   // sets no limit. Part of the request's repeat key.
   uint32 timeout_seconds = 9;
+  // When set, run the command on a new pseudo-terminal of this size in place
+  // of pipes: the terminal is its input, output and error and its controlling
+  // terminal, in a session of its own. Its output is OUTPUT_STREAM_STDOUT
+  // alone and its input is written with WriteExecInput whatever stdin says;
+  // closing the input leaves the terminal open, so a client that wants the
+  // command to read end of file writes the terminal's end-of-file character.
+  // No TERM is set: give one in env. It needs the feature "terminal/v1" of the
+  // Machine's Guest Agent, and is PRECONDITION_FAILED on a Machine whose
+  // agent does not serve it. Part of the request's repeat key.
+  TerminalSize terminal = 10;
+}
+
+// TerminalSize is a terminal's window size in character cells, each 1 to
+// 65535.
+message TerminalSize {
+  uint32 rows = 1;
+  uint32 columns = 2;
 }
 
 message ExecResponse {
@@ -1190,9 +1223,9 @@ message SignalExecRequest {
 message SignalExecResponse {}
 
 // WriteExecInputRequest writes to the input of a command that was started
-// with ExecRequest.stdin, at a byte offset of the input as one sequence, and
-// optionally closes it. A repeat is safe: the bytes before the offset mvmd has
-// taken are skipped.
+// with ExecRequest.stdin or ExecRequest.terminal, at a byte offset of the
+// input as one sequence, and optionally closes it. A repeat is safe: the bytes
+// before the offset mvmd has taken are skipped.
 message WriteExecInputRequest {
   string machine_id = 1;
   string exec_id = 2;
@@ -1203,6 +1236,20 @@ message WriteExecInputRequest {
   // Close the input once data is taken, so the command reads end of file.
   bool close = 5;
 }
+
+// ResizeTerminalRequest sets the window size of the terminal of a running
+// command started with ExecRequest.terminal; the command's foreground process
+// group is told by the guest's kernel. A repeat sets the same size again. An
+// exec the node does not hold is NOT_FOUND; one that has ended or runs on no
+// terminal, and a Machine whose Guest Agent does not serve "terminal/v1", are
+// PRECONDITION_FAILED.
+message ResizeTerminalRequest {
+  string machine_id = 1;
+  string exec_id = 2;
+  TerminalSize size = 3;
+}
+
+message ResizeTerminalResponse {}
 
 message WriteExecInputResponse {
   // The length of the input taken. Less than offset plus the length of data

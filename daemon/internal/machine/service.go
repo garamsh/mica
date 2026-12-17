@@ -86,7 +86,10 @@ type Service interface {
 	// ErrPreconditionFailed otherwise.
 	//
 	// Exec starts a command under the exec identifier, at most once per request
-	// ID, and returns its record.
+	// ID, and returns its record. A command on a terminal is refused with
+	// ErrPreconditionFailed on a Machine whose agent did not name
+	// FeatureTerminal at its boot, since an agent without it would run the
+	// command on pipes.
 	Exec(ctx context.Context, id MachineID, exec ExecID, request RequestID, spec ExecSpec) (ExecRecord, error)
 	// ReadExecOutput sends the output after the offset, or from tail bytes
 	// before the end of the output the guest holds when tail is non-zero (with a
@@ -106,6 +109,12 @@ type Service interface {
 	// writes nothing. An exec that has ended, has no input or has it closed is
 	// ErrPreconditionFailed, and an offset past what was taken ErrInvalid.
 	WriteExecInput(ctx context.Context, id MachineID, exec ExecID, offset uint64, data []byte, closeInput bool) (ExecInput, error)
+	// ResizeTerminal sets the window size of the terminal of a command started
+	// with ExecSpec.Terminal. A size with a dimension of zero or above
+	// MaxTerminalCells is ErrInvalid; a Machine whose agent did not name
+	// FeatureTerminal at its boot, and an exec that has ended or runs on no
+	// terminal, are ErrPreconditionFailed.
+	ResizeTerminal(ctx context.Context, id MachineID, exec ExecID, size TerminalSize) error
 	ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error
 	// WriteFile commits the whole content or leaves the old. A non-nil owner
 	// is given the file, and one that names math.MaxUint32 is ErrInvalid.

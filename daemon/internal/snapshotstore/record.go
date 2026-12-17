@@ -71,6 +71,9 @@ type record struct {
 	// Entrypoint is absent from a record written before it existed (ADR 0075),
 	// and from one whose Machine's guest had not reported it.
 	Entrypoint *recordIDs `json:"entrypoint,omitempty"`
+	// GuestAgent is absent from a record written before it existed, and from
+	// one whose Machine's agent had not said what it serves (ADR 0118 item 12).
+	GuestAgent *recordAgent `json:"guest_agent,omitempty"`
 	// Contents are the files the snapshot's chunks make up, absent from a
 	// legacy record.
 	Contents []recordContent `json:"contents,omitempty"`
@@ -85,6 +88,12 @@ type recordContent struct {
 }
 
 // recordIDs is a uid and a gid as the record holds them.
+// recordAgent is what a Machine's Guest Agent said of itself at its boot.
+type recordAgent struct {
+	Version  string   `json:"version"`
+	Features []string `json:"features,omitempty"`
+}
+
 type recordIDs struct {
 	UID uint32 `json:"uid"`
 	GID uint32 `json:"gid"`
@@ -178,6 +187,10 @@ func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) 
 	if e := s.Entrypoint; e != nil {
 		entrypoint = &recordIDs{UID: e.UID, GID: e.GID}
 	}
+	var agent *recordAgent
+	if a := s.Agent; a != nil {
+		agent = &recordAgent{Version: a.Version, Features: a.Features}
+	}
 	var probes []recordProbe
 	for _, p := range s.Spec.Probes {
 		probe, err := encodeProbe(p)
@@ -221,6 +234,7 @@ func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) 
 		Probes:             probes,
 		Annotations:        s.Spec.Annotations,
 		Entrypoint:         entrypoint,
+		GuestAgent:         agent,
 		Contents:           contents,
 	})
 }
@@ -249,6 +263,10 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 	var entrypoint *machine.IDs
 	if e := r.Entrypoint; e != nil {
 		entrypoint = &machine.IDs{UID: e.UID, GID: e.GID}
+	}
+	var agent *machine.GuestAgent
+	if a := r.GuestAgent; a != nil {
+		agent = &machine.GuestAgent{Version: a.Version, Features: a.Features}
 	}
 	resources := machine.Resources{VCPUs: r.VCPUs, MemoryBytes: r.MemoryBytes}
 	ceiling := machine.Resources{VCPUs: r.CeilingVCPUs, MemoryBytes: r.CeilingMemoryBytes}.OrElse(resources)
@@ -302,6 +320,7 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 		RootDiskUUID: r.RootDiskUUID,
 		MAC:          r.MAC,
 		Entrypoint:   entrypoint,
+		Agent:        agent,
 		Compat: machine.SnapshotCompat{
 			Driver: r.Driver, Version: r.DriverVersion, CPUModel: r.CPUModel, KernelDigest: r.KernelDigest, KernelName: r.KernelName,
 		},

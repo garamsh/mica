@@ -34,3 +34,7 @@ The memory written twice by a restore, or the time to unpack it, is more than te
 - **The identifier as the only reference.** Kept beside the digest, not alone: a digest names content and lets a caller check what it restores, which ADR 0118 asks for.
 - **Unpack for each restore and delete after.** Rejected: the VMM's files are bound into its root for its life, and a template restore would unpack the same memory each time.
 - **Chunks compressed.** Left to garamsh/mvmd#1106, as the issue says.
+
+## Notes
+
+- 2026-12-16 (garamsh/mvmd#1153): the version negotiation of ADR 0118 item 12 now records the Guest Agent, so the config holds it as `guest_agent`, its version and the features it and the daemon both serve, and a restored Machine keeps it, since the snapshot's memory holds that agent. A config written before has none, and its restored Machine reports no agent.
