@@ -1,0 +1,10 @@
+version: v1alpha1
+metadata:
+  name: mvmd-shim
+  version: "@VERSION@"
+  author: garam
+  description: |
+    mvmd's containerd shim v2, containerd-shim-mvmd-v2, and the containerd runtime handlers mvmd-light and mvmd-computer of mvmd's RuntimeClasses. The shim forwards each Pod to mvmd's node agent on the node.
+  compatibility:
+    talos:
+      version: ">= v1.9.0"
