@@ -37,7 +37,7 @@ Nothing below is built. Each part is built by a `첫 판` (first version) issue 
 | Create from a template | annotation `mvmd.garam.sh/template-snapshot`; a warm pool's Pods restored at claim | 2 |
 | Kubernetes sees a sleeper as running | the shim answers running; no Pod probes; `mvmd.garam.sh/GuestReady` | 2 |
 | Lazy memory, pre-read | our userfaultfd handler (Firecracker) | 2 |
-| Network slot pool | the node agent | 2 |
+| Network slot pool | mvmd's network adapter, `network.slot_pool` ([ADR 0153](./adr/0153-mvmds-network-adapter-keeps-a-pool-of-prepared-taps-each-with-addresses-of-its-own-renamed-to-a-machines-tap-at-apply-and-back-at-withdraw-amending-adr-0011-and-adr-0012.md)) | 2 |
 
 A wake grows the Pod's memory after it, on a node reserve (item 2). Every technique is in the first version, merged in item 17's order, each with mvm-bench numbers.
 
