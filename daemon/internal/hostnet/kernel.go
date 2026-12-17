@@ -89,6 +89,40 @@ func (n *Network) apply(_ context.Context, m machineNet) error {
 	return nil
 }
 
+// replacePolicy makes the rules of the tap's egress and ingress chains those
+// of the policy, in one transaction. Chains that are absent are an error: the
+// Machine's network was never applied or was withdrawn, and there is nothing
+// to replace.
+func replacePolicy(_ context.Context, tap string, policy machine.NetworkPolicy) error {
+	t := newTables()
+	eg := &nftables.Chain{Table: t.inet, Name: egressChain(tap)}
+	in := &nftables.Chain{Table: t.inet, Name: ingressChain(tap)}
+	plan := &machinePlan{}
+	if err := plan.policyRules(t, eg, in, policy); err != nil {
+		return err
+	}
+	c, err := nftables.New()
+	if err != nil {
+		return fmt.Errorf("open nftables: %w", err)
+	}
+	have, err := view(c)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(have.inet, eg.Name) || !slices.Contains(have.inet, in.Name) {
+		return fmt.Errorf("the tap %s has no policy chains to replace", tap)
+	}
+	c.FlushChain(eg)
+	c.FlushChain(in)
+	for _, r := range plan.rules {
+		c.AddRule(r)
+	}
+	if err := c.Flush(); err != nil {
+		return fmt.Errorf("commit the policy of %s: %w", tap, err)
+	}
+	return nil
+}
+
 func (n *Network) build(c *nftables.Conn, t tables, plan *machinePlan, have kernelView, m machineNet) error {
 	link, err := n.tapFor(m)
 	if err != nil {

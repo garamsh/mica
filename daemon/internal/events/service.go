@@ -18,6 +18,8 @@ type Service interface {
 	// starts at the oldest event held. A sequence equal to the latest one is
 	// caught up and waits for the next event.
 	Watch(after uint64) Watcher
+	// Retention is how many of the latest events the log holds (ADR 0164).
+	Retention() int
 }
 
 // Watcher reads the log from where it started. One goroutine uses it, and
@@ -48,6 +50,8 @@ type service struct {
 func NewService(keep int) Service {
 	return &service{keep: max(keep, 0), changed: make(chan struct{})}
 }
+
+func (s *service) Retention() int { return s.keep }
 
 // oldest is the sequence of the oldest event held, or the next one when none
 // is. The caller holds mu.

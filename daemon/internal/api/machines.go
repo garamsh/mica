@@ -130,12 +130,8 @@ func (s *Server) RestoreMachine(ctx context.Context, req *v1alpha2.RestoreMachin
 	if req.GetSnapshotId() == "" && req.GetSnapshotDigest() == "" {
 		return nil, rejected("snapshot_id and snapshot_digest are empty")
 	}
-	var policy machine.NetworkPolicy
-	var err error
-	if policy.Egress, err = rulesOf(req.GetNetworkPolicy().GetEgress()); err != nil {
-		return nil, rejected("%v", err)
-	}
-	if policy.Ingress, err = rulesOf(req.GetNetworkPolicy().GetIngress()); err != nil {
+	policy, err := policyOf(req.GetNetworkPolicy())
+	if err != nil {
 		return nil, rejected("%v", err)
 	}
 	routed, err := routedOf(req.GetRoutedPrefixes())
@@ -198,6 +194,35 @@ func (s *Server) SetResources(ctx context.Context, req *v1alpha2.SetResourcesReq
 		return nil, err
 	}
 	return &v1alpha2.SetResourcesResponse{Resources: m.GetResources(), ResourceCeiling: m.GetResourceCeiling()}, nil
+}
+
+func (s *Server) SetNetworkPolicy(ctx context.Context, req *v1alpha2.SetNetworkPolicyRequest) (*v1alpha2.SetNetworkPolicyResponse, error) {
+	id, err := target(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	policy, err := policyOf(req.GetPolicy())
+	if err != nil {
+		return nil, rejected("%v", err)
+	}
+	if err := s.machines.SetNetworkPolicy(ctx, id, policy); err != nil {
+		return nil, status(err)
+	}
+	m, err := s.view(ctx, id)
+	return &v1alpha2.SetNetworkPolicyResponse{Machine: m}, err
+}
+
+// policyOf is the wire policy as the inside holds it; a nil one is closed.
+func policyOf(p *v1alpha2.NetworkPolicy) (machine.NetworkPolicy, error) {
+	var policy machine.NetworkPolicy
+	var err error
+	if policy.Egress, err = rulesOf(p.GetEgress()); err != nil {
+		return machine.NetworkPolicy{}, err
+	}
+	if policy.Ingress, err = rulesOf(p.GetIngress()); err != nil {
+		return machine.NetworkPolicy{}, err
+	}
+	return policy, nil
 }
 
 func (s *Server) InspectMachine(ctx context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {

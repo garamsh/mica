@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/daemon/internal/api"
+	"github.com/garamsh/mvmd/daemon/internal/events"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
 	capacitymemory "github.com/garamsh/mvmd/daemon/internal/nodecapacity/memory"
@@ -101,4 +102,13 @@ func TestGetRuntimeInfo_ReportsTheReleaseItServes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, v1alpha2.Release, resp.GetRelease())
 	assert.NotZero(t, resp.GetRelease(), "zero is a node built before releases were numbered")
+}
+
+// Runtime info states how many of its latest events the node's log holds
+// (ADR 0164).
+func TestGetRuntimeInfo_ReportsTheEventRetention(t *testing.T) {
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{Name: "a", Version: "1"}, capacitymemory.NewReader(nodecapacity.Capacity{}), events.NewService(37))
+	resp, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(37), resp.GetEventRetention())
 }

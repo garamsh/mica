@@ -182,6 +182,9 @@ func (s *Server) GetRuntimeInfo(ctx context.Context, _ *v1alpha2.GetRuntimeInfoR
 			MachineLimit: have.MachineLimit, Machines: have.Machines,
 		},
 	}
+	if s.events != nil {
+		resp.EventRetention = uint32(s.events.Retention())
+	}
 	for _, p := range s.prefixes {
 		resp.MachinePrefixes = append(resp.MachinePrefixes, p.Masked().String())
 	}

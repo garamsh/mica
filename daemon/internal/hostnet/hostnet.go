@@ -189,6 +189,23 @@ func (n *Network) Apply(ctx context.Context, id machine.MachineID, user machine.
 	return m.tap, nil
 }
 
+// Replace implements machine.Network: the Machine's egress and ingress chains
+// are flushed and given the policy's rules in one nftables transaction, so a
+// packet meets either the old policy or the new one, and a failed commit
+// leaves the old (ADR 0163). Its tap, its addresses and the connections the
+// old policy opened are left as they are.
+func (n *Network) Replace(ctx context.Context, id machine.MachineID, policy machine.NetworkPolicy) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, ok := n.held[id]; !ok {
+		return fmt.Errorf("Machine %q holds no network identity on this node", id)
+	}
+	if err := replacePolicy(ctx, tapName(id), policy); err != nil {
+		return fmt.Errorf("replace the network policy of Machine %q: %w", id, err)
+	}
+	return nil
+}
+
 // Withdraw implements machine.Network. The tap of a Machine that took a slot
 // goes back to being the slot's, still held by the Machine.
 func (n *Network) Withdraw(ctx context.Context, id machine.MachineID) error {

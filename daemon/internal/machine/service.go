@@ -81,6 +81,12 @@ type Service interface {
 	// given: a ceiling figure of zero is left as the Machine holds it
 	// (ADR 0029).
 	SetResources(ctx context.Context, id MachineID, target, ceiling Resources) error
+	// SetNetworkPolicy replaces the Machine's network policy (ADR 0163). A
+	// Running or Paused Machine's tap takes it before its record does; a
+	// Created or Stopped Machine's record takes it for the next start. A
+	// policy equal to the one in effect succeeds and changes nothing, and a
+	// failure leaves the one in effect.
+	SetNetworkPolicy(ctx context.Context, id MachineID, policy NetworkPolicy) error
 
 	// The guest access calls need the Machine Running and fail with
 	// ErrPreconditionFailed otherwise.
@@ -207,6 +213,9 @@ type service struct {
 	clock      WallClock
 	store      StateStore
 	permitter  StartPermitter
+	// failedKept is how many failed attempts that left no Machine the node
+	// remembers under their request IDs (ADR 0164).
+	failedKept int
 	// fences is nil where the node keeps no fences of Machines.
 	fences Fences
 	uids   *UIDs
@@ -325,6 +334,16 @@ func WithCallTimeout(d time.Duration) Option {
 	}
 }
 
+// WithFailedAttemptsKept sets how many failed attempts that left no Machine
+// the node remembers (ADR 0164). A figure that is not positive is ignored.
+func WithFailedAttemptsKept(n int) Option {
+	return func(s *service) {
+		if n > 0 {
+			s.failedKept = n
+		}
+	}
+}
+
 // WithResizeTimeout bounds how long SetResources waits for the guest to bring
 // the target's vCPUs online after the Driver has resized, whatever the caller's
 // context says. A bound that is not positive is ignored.
@@ -429,6 +448,7 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		held:          make(map[DiskID]MachineID),
 		following:     make(map[MachineID]*probeFollow),
 		probeRetry:    DefaultProbeRetry,
+		failedKept:    DefaultFailedAttemptsKept,
 	}
 	for _, o := range options {
 		o(s)
