@@ -136,12 +136,22 @@ func (t tables) plan(m machineNet) (*machinePlan, error) {
 	p.chains = []*nftables.Chain{tapChain, eg, in}
 
 	p.tapRules(t, tapChain, m)
+	if err := p.policyRules(t, eg, in, m.policy); err != nil {
+		return nil, err
+	}
+	p.baseRules(t, m)
+	return p, nil
+}
 
+// policyRules are the rules of the Machine's egress and ingress chains, which
+// hold its policy and nothing else, so that a replaced policy is these chains'
+// rules made again (ADR 0163).
+func (p *machinePlan) policyRules(t tables, eg, in *nftables.Chain, policy machine.NetworkPolicy) error {
 	for _, side := range []struct {
 		chain  *nftables.Chain
 		rules  []machine.NetworkRule
 		egress bool
-	}{{eg, m.policy.Egress, true}, {in, m.policy.Ingress, false}} {
+	}{{eg, policy.Egress, true}, {in, policy.Ingress, false}} {
 		// A packet the policy allows leaves the chain and the jump that
 		// reached it, so the other Machine's chain in the forward chain is
 		// still looked at whichever jump comes first; the base chains accept it.
@@ -151,7 +161,7 @@ func (t tables) plan(m machineNet) (*machinePlan, error) {
 		for _, r := range side.rules {
 			matches, err := ruleMatches(r, side.egress)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			for _, match := range matches {
 				p.rule(t.inet, side.chain, "", join(match, matched))
@@ -159,9 +169,7 @@ func (t tables) plan(m machineNet) (*machinePlan, error) {
 		}
 		p.rule(t.inet, side.chain, "", verdict(expr.VerdictDrop))
 	}
-
-	p.baseRules(t, m)
-	return p, nil
+	return nil
 }
 
 // tapRules is the check at the tap (ADR 0012): the Machine's frames, by family

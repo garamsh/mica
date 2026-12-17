@@ -73,3 +73,27 @@ func Deadline(t *testing.T, cfg Config) {
 	r.start(id)
 	r.state(id, v1alpha2.MachineState_MACHINE_STATE_RUNNING, "a start once armed")
 }
+
+// DeadlineLength checks that a length longer than the node can count is taken and keeps the
+// deadline armed (RA-168): renewed for a thousand years, the deadline is armed with more than two
+// hundred years remaining, and a later renewal brings it back to armedFor. It leaves the deadline
+// armed for armedFor.
+func DeadlineLength(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	r.arm()
+	got, err := r.c.InspectDeadline(r.ctx(), &v1alpha2.InspectDeadlineRequest{})
+	require.NoError(t, err)
+	number := got.GetStatus().GetLastRenewalNumber()
+
+	const year = 365 * 24 * time.Hour
+	long, err := r.c.RenewDeadline(r.ctx(), &v1alpha2.RenewDeadlineRequest{
+		Length: &durationpb.Duration{Seconds: 1000 * int64(year/time.Second)}, RenewalNumber: number + 1,
+	})
+	require.NoError(t, err, "renew for a thousand years")
+	assert.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED.String(), long.GetStatus().GetPhase().String(), "armed, not wrapped to an expiry already passed")
+	assert.Greater(t, long.GetStatus().GetRemaining().AsDuration(), 200*year, "the furthest expiry the node can count")
+
+	back, err := r.c.RenewDeadline(r.ctx(), &v1alpha2.RenewDeadlineRequest{Length: durationpb.New(armedFor), RenewalNumber: number + 2})
+	require.NoError(t, err, "renew for a shorter length")
+	assert.LessOrEqual(t, back.GetStatus().GetRemaining().AsDuration(), armedFor, "a shorter length is taken")
+}

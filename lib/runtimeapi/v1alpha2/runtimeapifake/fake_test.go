@@ -23,6 +23,8 @@ func TestConformance(t *testing.T) {
 	for name, options := range map[string][]runtimeapifake.Option{
 		"default":         nil,
 		"no capabilities": {runtimeapifake.WithCapabilities()},
+		// A log shorter than the scenarios' events, so streams resume past dropped ones.
+		"a short event retention": {runtimeapifake.WithEventRetention(16)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := runtimeapifake.New(options...)
@@ -101,4 +103,37 @@ func TestPatchFile_AppliesAUnifiedDiff(t *testing.T) {
 	got, err := read.Recv()
 	require.NoError(t, err)
 	assert.Equal(t, "a\nB\nc\n", string(got.GetChunk()))
+}
+
+// The fake holds the latest events its retention says, reports it, and answers a stream resumed
+// after a dropped one with "resync required".
+func TestWithEventRetention_DropsTheOldestAndResyncsAStreamBehindIt(t *testing.T) {
+	fake := runtimeapifake.New(runtimeapifake.WithEventRetention(2))
+	ctx := t.Context()
+	info, err := fake.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(2), info.GetEventRetention())
+	for n := uint64(1); n <= 4; n++ {
+		_, err := fake.RenewDeadline(ctx, &v1alpha2.RenewDeadlineRequest{Length: durationpb.New(time.Minute), RenewalNumber: n})
+		require.NoError(t, err, "each renewal is an event")
+	}
+	c := v1alpha2.NewRuntimeServiceClient(fake.Dial(t))
+
+	oldest, err := c.WatchEvents(ctx, &v1alpha2.WatchEventsRequest{})
+	require.NoError(t, err)
+	ev, err := oldest.Recv()
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3), ev.GetSequence(), "zero starts at the oldest held, the third")
+
+	behind, err := c.WatchEvents(ctx, &v1alpha2.WatchEventsRequest{AfterSequence: 1})
+	require.NoError(t, err)
+	ev, err = behind.Recv()
+	require.NoError(t, err)
+	assert.NotNil(t, ev.GetResyncRequired(), "the second is no longer held: %v", ev)
+
+	held, err := c.WatchEvents(ctx, &v1alpha2.WatchEventsRequest{AfterSequence: 2})
+	require.NoError(t, err)
+	ev, err = held.Recv()
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3), ev.GetSequence(), "after the second comes the third, which is held")
 }

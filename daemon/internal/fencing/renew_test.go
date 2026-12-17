@@ -2,6 +2,7 @@ package fencing_test
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -73,6 +74,23 @@ func TestRenew_AnyLength(t *testing.T) {
 		requireKind(t, err, machine.ErrInvalid)
 	}
 	assert.Equal(t, uint64(3), e.status(t).Renewal, "an invalid renewal changes nothing")
+}
+
+// A length longer than the boot clock can count from now is held as the latest
+// expiry it can count, so the deadline stays armed and a standalone client
+// renews it once (ADR 0162).
+func TestRenew_ALengthPastTheClocksEndIsHeldAsItsEnd(t *testing.T) {
+	e := newEnv(t)
+	e.clock.Advance(time.Hour)
+
+	st := e.renew(t, time.Duration(math.MaxInt64), 1)
+	assert.Equal(t, fencing.PhaseArmed, st.Phase, "not wrapped to an expiry already passed")
+	assert.Equal(t, fencing.BootTime(math.MaxInt64).Sub(e.clock.Now()), st.Remaining, "up to the clock's end")
+	rec, ok := e.store.Recorded()
+	require.True(t, ok)
+	assert.Equal(t, fencing.BootTime(math.MaxInt64), rec.Expiry)
+	e.running(t, "a")
+	e.requireSupervisorsAt(t)
 }
 
 // Renew deadline: "Renewal is acknowledged only after it is durably recorded."

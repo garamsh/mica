@@ -149,6 +149,8 @@ func (s *service) RestoreSnapshot(ctx context.Context, id MachineID, request Req
 }
 
 func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, policy NetworkPolicy, routed ...netip.Prefix) error {
+	// After the Machine's lock is let go, as at Create.
+	defer s.forgetFailedAttempts(ctx)
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
@@ -425,6 +427,7 @@ func (s *service) failRestore(ctx context.Context, id MachineID, asked Request, 
 	ctx, cancel := s.compensating(ctx)
 	defer cancel()
 	asked.Failure = failure
+	asked.FailedAt = s.clock.Now()
 	rec := &Record{ID: id, Request: asked}
 	s.mu.Lock()
 	s.records[id] = rec

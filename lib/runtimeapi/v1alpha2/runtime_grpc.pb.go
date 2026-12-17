@@ -42,6 +42,7 @@ const (
 	RuntimeService_AttachDisk_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/AttachDisk"
 	RuntimeService_DetachDisk_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/DetachDisk"
 	RuntimeService_SetResources_FullMethodName         = "/mvmd.runtime.v1alpha2.RuntimeService/SetResources"
+	RuntimeService_SetNetworkPolicy_FullMethodName     = "/mvmd.runtime.v1alpha2.RuntimeService/SetNetworkPolicy"
 	RuntimeService_GetRuntimeInfo_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/GetRuntimeInfo"
 	RuntimeService_InspectMachine_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/InspectMachine"
 	RuntimeService_ListMachines_FullMethodName         = "/mvmd.runtime.v1alpha2.RuntimeService/ListMachines"
@@ -98,6 +99,8 @@ type RuntimeServiceClient interface {
 	AttachDisk(ctx context.Context, in *AttachDiskRequest, opts ...grpc.CallOption) (*AttachDiskResponse, error)
 	DetachDisk(ctx context.Context, in *DetachDiskRequest, opts ...grpc.CallOption) (*DetachDiskResponse, error)
 	SetResources(ctx context.Context, in *SetResourcesRequest, opts ...grpc.CallOption) (*SetResourcesResponse, error)
+	// Network policy (release 3).
+	SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
 	GetRuntimeInfo(ctx context.Context, in *GetRuntimeInfoRequest, opts ...grpc.CallOption) (*GetRuntimeInfoResponse, error)
 	InspectMachine(ctx context.Context, in *InspectMachineRequest, opts ...grpc.CallOption) (*InspectMachineResponse, error)
@@ -344,6 +347,16 @@ func (c *runtimeServiceClient) SetResources(ctx context.Context, in *SetResource
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetResourcesResponse)
 	err := c.cc.Invoke(ctx, RuntimeService_SetResources_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetNetworkPolicyResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_SetNetworkPolicy_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -674,6 +687,8 @@ type RuntimeServiceServer interface {
 	AttachDisk(context.Context, *AttachDiskRequest) (*AttachDiskResponse, error)
 	DetachDisk(context.Context, *DetachDiskRequest) (*DetachDiskResponse, error)
 	SetResources(context.Context, *SetResourcesRequest) (*SetResourcesResponse, error)
+	// Network policy (release 3).
+	SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
 	GetRuntimeInfo(context.Context, *GetRuntimeInfoRequest) (*GetRuntimeInfoResponse, error)
 	InspectMachine(context.Context, *InspectMachineRequest) (*InspectMachineResponse, error)
@@ -773,6 +788,9 @@ func (UnimplementedRuntimeServiceServer) DetachDisk(context.Context, *DetachDisk
 }
 func (UnimplementedRuntimeServiceServer) SetResources(context.Context, *SetResourcesRequest) (*SetResourcesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetResources not implemented")
+}
+func (UnimplementedRuntimeServiceServer) SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetNetworkPolicy not implemented")
 }
 func (UnimplementedRuntimeServiceServer) GetRuntimeInfo(context.Context, *GetRuntimeInfoRequest) (*GetRuntimeInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRuntimeInfo not implemented")
@@ -1205,6 +1223,24 @@ func _RuntimeService_SetResources_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RuntimeServiceServer).SetResources(ctx, req.(*SetResourcesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_SetNetworkPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetNetworkPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).SetNetworkPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_SetNetworkPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).SetNetworkPolicy(ctx, req.(*SetNetworkPolicyRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1651,6 +1687,10 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetResources",
 			Handler:    _RuntimeService_SetResources_Handler,
+		},
+		{
+			MethodName: "SetNetworkPolicy",
+			Handler:    _RuntimeService_SetNetworkPolicy_Handler,
 		},
 		{
 			MethodName: "GetRuntimeInfo",

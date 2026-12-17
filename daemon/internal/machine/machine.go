@@ -277,6 +277,10 @@ type Request struct {
 	Spec     Spec
 	// Failure is the original outcome when the call failed, nil on success.
 	Failure *Error
+	// FailedAt is when a failure that left no Machine was recorded, which
+	// orders the failed attempts the node forgets first (ADR 0164). It is zero
+	// on success and on a record written before it was kept.
+	FailedAt time.Time
 }
 
 // Record is mvmd's durable record of one identifier: the Machine, if one

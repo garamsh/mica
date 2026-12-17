@@ -10,6 +10,9 @@ import (
 )
 
 func (s *service) Create(ctx context.Context, id MachineID, request RequestID, spec Spec) error {
+	// After the Machine's lock is let go, since it takes the lock of each
+	// identifier it forgets.
+	defer s.forgetFailedAttempts(ctx)
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
@@ -262,7 +265,7 @@ func validateCreate(id MachineID, request RequestID, spec Spec, limits DriverLim
 func (s *service) failCreate(ctx context.Context, id MachineID, request RequestID, spec Spec, failure *Error) error {
 	ctx, cancel := s.compensating(ctx)
 	defer cancel()
-	rec := &Record{ID: id, Request: Request{ID: request, Spec: spec, Failure: failure}}
+	rec := &Record{ID: id, Request: Request{ID: request, Spec: spec, Failure: failure, FailedAt: s.clock.Now()}}
 	s.mu.Lock()
 	s.records[id] = rec
 	s.mu.Unlock()

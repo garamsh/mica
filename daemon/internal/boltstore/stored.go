@@ -208,6 +208,10 @@ type storedRequest struct {
 	Snapshot machine.SnapshotID `json:"Snapshot"`
 	Spec     storedSpec         `json:"Spec"`
 	Failure  *failureJSON       `json:"Failure"`
+	// FailedAt is the Unix time in nanoseconds a failure that left no Machine
+	// was recorded at, absent on success and from a record written before it
+	// was kept (ADR 0164).
+	FailedAt int64 `json:"FailedAt,omitempty"`
 }
 
 type failureJSON struct {

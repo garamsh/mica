@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 2, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 3, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -91,8 +91,8 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-83 | Network policy: Neighbour discovery is not policy | none | All of it: the suite does not reach it yet (#1183) |
 | RA-84 | Network policy: DNS | none | All of it: the suite does not reach it yet (#1183) |
 | RA-85 | Network policy: A snapshot carries no policy | none | All of it: the suite does not reach it yet (#1183) |
-| RA-86 | Network policy: Adding to it | none | All of it: the suite does not reach it yet (#1183) |
-| RA-87 | Observation: Runtime info | `Info` | The CPU model, the limits, the boot sets, the Machine prefixes, the orphaned supervisors and the capacity's four totals |
+| RA-86 | Network policy: Adding to it | `NetworkPolicy` (an operation that replaces a policy) | Name-based rules and a client-chosen address, which do not exist yet |
+| RA-87 | Observation: Runtime info | `Info`, `EventRetention` (the event retention) | The CPU model, the limits, the boot sets, the Machine prefixes, the orphaned supervisors and the capacity's four totals |
 | RA-88 | Observation: Inspect | `Lifecycle`, `MachineFence` (`fenced`) | `fence_lapsed_at`, the addresses and the policy |
 | RA-89 | Observation: List | `Lifecycle`, `MachineIdentifier` | The order |
 | RA-90 | Observation: Events | `Events` | Probe, deadline, Driver and orphaned supervisor events |
@@ -103,7 +103,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-95 | Observation: A Driver's CPU model is the value Restore compares a snapshot's CPU model with | none | All of it: the suite does not reach it yet (#1183) |
 | RA-96 | Observation: A supervisor no record holds is reported and left running | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-97 | Observation: A Machine reports the user its entrypoint runs as | none | All of it: the suite does not reach it yet (#1183) |
-| RA-98 | Observation: Events are resumable and not the source of truth | `Events` | Events the node no longer holds |
+| RA-98 | Observation: Events are resumable and not the source of truth | `Events`, `EventRetention` | Events the node no longer holds on the daemon, whose 1024 the suite does not emit past; the fake's tests check it with a short retention |
 | RA-99 | Observation: One ordered sequence | `Events` | A reader too slow for what is held; a sequence equal to the latest waiting for the next event |
 | RA-100 | Observation: What is emitted | `Events` (state changes and a deletion) | Deadline, probe and Driver events; that a repeated delete emits nothing |
 | RA-101 | Guest access: Exec | none | All of it: the suite does not reach it yet (#1183) |
@@ -168,9 +168,15 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-160 | Fencing deadline: Across an mvmd restart, a passed deadline is never extended | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-161 | Machine lifecycle: Create Machine may name the cgroup the Machine's VMM and supervisor run in | `Cgroup` | That the supervisor and the VMM run in it and it is removed: a call cannot see it, so the daemon's own tests (`daemon/internal/supervision`) and `e2e/` check it |
 | RA-162 | Machine lifecycle: A Machine records its entrypoint's end | `Cgroup` (none before a start) | A recorded end: a call cannot end the entrypoint, so the daemon's own tests (`daemon/internal/machine`) check it |
+| RA-163 | Network policy: Set network policy replaces a Machine's policy | `NetworkPolicy` | A Paused and a Faulted Machine's, and the state after failure: a call cannot make a step fail, so the daemon's own tests (`daemon/internal/machine`) check them, and what the tap passes (`daemon/internal/hostnet`) |
+| RA-164 | Network policy: A replaced policy is the Machine's from then on | `NetworkPolicy` (Inspect, List, the creating call's repeat) | A restart of the daemon and the connections already open: a call cannot see them, so the daemon's own tests check them |
+| RA-165 | Observation: The node holds the latest `event_retention` events of its current run | `EventRetention` | A stream resumed before them on the daemon, whose 1024 the suite does not emit past; the fake's tests check it with a short retention |
+| RA-166 | Calling rules: A failed attempt is remembered within a bound | none | All of it: a call cannot make a create fail, so the daemon's own tests (`daemon/internal/machine`) check it |
+| RA-167 | Scope and version: From `v1beta1` on, two versions are served at once | none | All of it: one version is served until `v1beta1` |
+| RA-168 | Fencing deadline: There is no mode without the deadline; a long length stands in for one | `DeadlineLength` | That a reboot unarms it: a call cannot reboot the host |
 
 ## What an implementation supplies
 
 `Config` in `lib/runtimeapi/v1alpha2/runtimeapitest` is what the scenarios need beside the API, and its fields' comments say what each is: a connection that checks nothing on the client's side, and an image the node holds whose entrypoint runs until it is stopped, with a Guest Agent the file calls of `Files` reach under `/tmp`. A scenario fails when a field it needs is not set, and none is skipped, since a skipped scenario still lets `go test` pass and an implementation would then pass with its requirement unchecked. `Run` needs a node whose deadline was never armed, since `Deadline` checks what such a node refuses.
 
-The suite runs against `runtimeapifake` (`lib/runtimeapi/v1alpha2/runtimeapifake`, with its default capabilities and with none), against the daemon in process over its memory Driver (`daemon/internal/app`), and against the built daemon over Firecracker and over Cloud Hypervisor (`e2e/`, `make test-e2e`).
+The suite runs against `runtimeapifake` (`lib/runtimeapi/v1alpha2/runtimeapifake`, with its default capabilities, with none and with a short event retention), against the daemon in process over its memory Driver (`daemon/internal/app`), and against the built daemon over Firecracker and over Cloud Hypervisor (`e2e/`, `make test-e2e`).

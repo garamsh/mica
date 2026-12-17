@@ -79,3 +79,46 @@ func Events(t *testing.T, cfg Config) {
 	_, err = ahead.Recv()
 	assert.True(t, errors.Is(err, io.EOF), "the stream ends after resync required: %v", err)
 }
+
+// EventRetention checks the retention runtime info states (RA-165, release 3): it is at least
+// one, and a stream from the oldest event held starts no later than the retention allows, so a
+// stream resumed after any of the latest event_retention sequences is served without "resync
+// required".
+func EventRetention(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	info := r.info()
+	require.GreaterOrEqual(t, info.GetRelease(), uint32(3), "event_retention is release 3")
+	retention := uint64(info.GetEventRetention())
+	require.NotZero(t, retention, "a node of release 3 states its retention")
+	r.arm()
+	id := r.name("rat-retention")
+	r.create(id)
+
+	oldest, err := r.c.WatchEvents(r.ctx(), &v1alpha2.WatchEventsRequest{})
+	require.NoError(t, err, "watch from the oldest event held")
+	var first, latest uint64
+	for {
+		ev, err := oldest.Recv()
+		require.NoError(t, err, "read until the Machine's creation")
+		require.Nil(t, ev.GetResyncRequired(), "a stream from the oldest event held is not cut")
+		if first == 0 {
+			first = ev.GetSequence()
+		}
+		if ev.GetMachineId() == id && ev.GetStateChanged().GetState() == v1alpha2.MachineState_MACHINE_STATE_CREATED {
+			latest = ev.GetSequence()
+			break
+		}
+	}
+	floor := uint64(1)
+	if latest > retention {
+		floor = latest - retention + 1
+	}
+	assert.LessOrEqual(t, first, floor, "the node holds at least the latest %d of the %d events it emitted", retention, latest)
+
+	resumed, err := r.c.WatchEvents(r.ctx(), &v1alpha2.WatchEventsRequest{AfterSequence: floor - 1})
+	require.NoError(t, err, "watch after the oldest sequence the retention covers")
+	ev, err := resumed.Recv()
+	require.NoError(t, err)
+	assert.Nil(t, ev.GetResyncRequired(), "a sequence within the retention is served")
+	assert.Equal(t, floor, ev.GetSequence(), "from the event after it")
+}

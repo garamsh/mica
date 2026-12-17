@@ -48,8 +48,8 @@ import (
 	"github.com/garamsh/mvmd/lib/telemetry"
 )
 
-// eventsKept is how many events the node holds for a client that resumes.
-// runtime-api.md leaves how long events are kept open.
+// eventsKept is how many events the node holds for a client that resumes,
+// which runtime info reports (ADR 0164).
 const eventsKept = 1024
 
 // wallClock is the host's wall clock, which a restored guest is set to.

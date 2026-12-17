@@ -63,6 +63,12 @@ type Network interface {
 	// the policy at it, fail-closed, returning the tap's name. Repeating it
 	// changes nothing.
 	Apply(ctx context.Context, id MachineID, user User, policy NetworkPolicy) (tap string, err error)
+	// Replace makes the policy the one enforced at the Machine's tap, in one
+	// step: a packet meets the old policy or the new one, never neither, and a
+	// failure leaves the old one in force (ADR 0163). It is called only while
+	// the Machine's tap exists, between Apply and Withdraw, and leaves the
+	// connections the old policy opened as they are.
+	Replace(ctx context.Context, id MachineID, policy NetworkPolicy) error
 	// Withdraw removes the tap and its rules, keeping the addresses. It is
 	// called once the Machine's VMM process has ended or never began.
 	// Withdrawing a Machine with no tap succeeds.

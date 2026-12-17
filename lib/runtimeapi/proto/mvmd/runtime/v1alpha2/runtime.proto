@@ -37,6 +37,9 @@ service RuntimeService {
   rpc DetachDisk(DetachDiskRequest) returns (DetachDiskResponse);
   rpc SetResources(SetResourcesRequest) returns (SetResourcesResponse);
 
+  // Network policy (release 3).
+  rpc SetNetworkPolicy(SetNetworkPolicyRequest) returns (SetNetworkPolicyResponse);
+
   // Observation. These change nothing and can be repeated freely.
   rpc GetRuntimeInfo(GetRuntimeInfoRequest) returns (GetRuntimeInfoResponse);
   rpc InspectMachine(InspectMachineRequest) returns (InspectMachineResponse);
@@ -910,6 +913,23 @@ message SetResourcesResponse {
   Resources resource_ceiling = 2;
 }
 
+// SetNetworkPolicyRequest replaces a Machine's network policy (release 3,
+// ADR 0163). It names a target state, so a repeat is safe: a policy equal to
+// the one in effect succeeds and changes nothing. A Running or Paused
+// Machine's tap takes the policy in one step before the record does; a
+// Created or Stopped Machine's record takes it for its next start. A Faulted
+// Machine is PRECONDITION_FAILED, and a policy that is not valid is REJECTED,
+// as at Create Machine. A FAILED call leaves the policy that was in effect.
+message SetNetworkPolicyRequest {
+  string machine_id = 1;
+  // The whole policy; empty is closed, as at Create Machine.
+  NetworkPolicy policy = 2;
+}
+
+message SetNetworkPolicyResponse {
+  Machine machine = 1;
+}
+
 message GetRuntimeInfoRequest {}
 
 message DriverInfo {
@@ -1046,6 +1066,12 @@ message GetRuntimeInfoResponse {
   // figure. Zero is a node built before releases were numbered, which a caller
   // takes as older than release 1.
   uint32 release = 8;
+  // How many of its latest events the node holds for a watcher that resumes
+  // (release 3, ADR 0164): a WatchEvents after any of the latest
+  // event_retention sequences this run of mvmd emitted is served without
+  // resync_required, unless the watcher reads too slowly. Zero is a node
+  // older than release 3, which states none.
+  uint32 event_retention = 9;
 }
 
 // OrphanedSupervisor is a supervisor, and with it a VMM, that runs under a
