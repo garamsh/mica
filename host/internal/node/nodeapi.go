@@ -44,10 +44,13 @@ type Authenticator interface {
 }
 
 // Resource is the Sandbox a call acts on, as the node knows it. PodUID is
-// empty for a Sandbox the node does not run.
+// empty for a Sandbox the node does not run. Labels are the Sandbox's own,
+// which the node API does not know: an Authorizer that decides by them reads
+// them, and leaves them empty for a Sandbox the node does not run.
 type Resource struct {
 	nodeapi.Sandbox
 	PodUID string
+	Labels map[string]string
 }
 
 // Access is one question put to an Authorizer: may Caller take Action on

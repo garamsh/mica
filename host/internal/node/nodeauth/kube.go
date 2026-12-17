@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -75,6 +76,11 @@ func NewAPIServer(base, caFile, tokenFile, namespace string) (*APIServer, error)
 // JSON answer into out. The token file is read at every call, since kubelet
 // rotates it.
 func (a *APIServer) do(ctx context.Context, method, path string, in, out any) error {
+	return a.doAccepting(ctx, method, path, "application/json", in, out)
+}
+
+// doAccepting is do with the Accept header given.
+func (a *APIServer) doAccepting(ctx context.Context, method, path, accept string, in, out any) error {
 	token, err := os.ReadFile(a.tokenFile)
 	if err != nil {
 		return fmt.Errorf("the node agent's ServiceAccount token: %w", err)
@@ -92,15 +98,23 @@ func (a *APIServer) do(ctx context.Context, method, path string, in, out any) er
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	return doJSON(a.client, req, out)
 }
 
+// statusError is an answer that is not 2xx: its status, not its body.
+type statusError struct {
+	method, url, status string
+	code                int
+}
+
+func (e *statusError) Error() string { return e.method + " " + e.url + " answered " + e.status }
+
 // doJSON sends req and decodes a 2xx JSON answer into out; anything else is
-// an error that carries the status but not the body.
+// a *statusError.
 func doJSON(client *http.Client, req *http.Request, out any) error {
 	resp, err := client.Do(req)
 	if err != nil {
@@ -109,7 +123,7 @@ func doJSON(client *http.Client, req *http.Request, out any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAPIBody))
-		return fmt.Errorf("%s %s answered %s", req.Method, req.URL.Redacted(), resp.Status)
+		return &statusError{method: req.Method, url: req.URL.Redacted(), status: resp.Status, code: resp.StatusCode}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIBody)).Decode(out); err != nil {
 		return fmt.Errorf("%s %s: the answer is not the JSON expected: %w", req.Method, req.URL.Redacted(), err)
@@ -170,4 +184,31 @@ func (a *APIServer) serviceAccountName() (string, error) {
 		return "", fmt.Errorf("the node agent's ServiceAccount token names %q, not a ServiceAccount of %s", sub, a.namespace)
 	}
 	return name, nil
+}
+
+// partialMetadata asks the API server for an object's metadata alone, as a
+// PartialObjectMetadata; a server that cannot answers the whole object.
+const partialMetadata = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1,application/json"
+
+// SandboxLabels answers the labels of the Sandbox namespace/name, empty when
+// the cluster has no such Sandbox. It is read from the API server's cache
+// (resourceVersion 0), so it lags a change by as much as that cache does.
+func (a *APIServer) SandboxLabels(ctx context.Context, namespace, name string) (map[string]string, error) {
+	var out struct {
+		Metadata struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	path := "/apis/" + sandboxGroup + "/" + sandboxVersion + "/namespaces/" + url.PathEscape(namespace) + "/" + sandboxResource + "/" + url.PathEscape(name) + "?resourceVersion=0"
+	err := a.doAccepting(ctx, http.MethodGet, path, partialMetadata, nil, &out)
+	if status, ok := errors.AsType[*statusError](err); ok && status.code == http.StatusNotFound {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the Sandbox's labels: %w", err)
+	}
+	if out.Metadata.Labels == nil {
+		return map[string]string{}, nil
+	}
+	return out.Metadata.Labels, nil
 }

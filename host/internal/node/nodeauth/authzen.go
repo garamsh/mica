@@ -129,12 +129,16 @@ func (z *authZEN) evaluationOf(a node.Access, now time.Time) evaluation {
 	if attributes == nil {
 		attributes = map[string][]string{}
 	}
+	labels := a.Resource.Labels
+	if labels == nil {
+		labels = map[string]string{}
+	}
 	return evaluation{
 		Subject: entity{Type: "caller", ID: a.Caller.Name, Properties: map[string]any{
 			"source": a.Caller.Source, "issuer": a.Caller.Issuer, "groups": groups, "attributes": attributes,
 		}},
 		Resource: entity{Type: "sandbox", ID: a.Resource.Namespace + "/" + a.Resource.Name, Properties: map[string]any{
-			"namespace": a.Resource.Namespace, "name": a.Resource.Name, "uid": a.Resource.PodUID,
+			"namespace": a.Resource.Namespace, "name": a.Resource.Name, "uid": a.Resource.PodUID, "labels": labels,
 		}},
 		Action: action{Name: string(a.Action)},
 		Context: map[string]any{
