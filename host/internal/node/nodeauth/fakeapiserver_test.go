@@ -14,8 +14,9 @@ import (
 )
 
 // fakeAPIServer is the parts of a Kubernetes API server the node agent
-// calls: the ServiceAccount issuer's discovery and keys, SubjectAccessReview
-// and TokenRequest. It answers only the node agent's own token.
+// calls: the ServiceAccount issuer's discovery and keys, SubjectAccessReview,
+// TokenRequest and a Sandbox's metadata. It answers only the node agent's
+// own token.
 type fakeAPIServer struct {
 	srv    *httptest.Server
 	issuer string
@@ -27,12 +28,17 @@ type fakeAPIServer struct {
 	tokenAuds []string
 	// nodeToken is the node agent's own token, the only one answered.
 	nodeToken string
-	mu        sync.Mutex
+	// sandboxes holds each Sandbox's labels by namespace/name; one not held
+	// is answered 404. sandboxStatus, when set, answers every read instead.
+	sandboxes     map[string]map[string]string
+	sandboxStatus int
+	sandboxReads  []*http.Request
+	mu            sync.Mutex
 }
 
 func newFakeAPIServer(t *testing.T, issuer string, keys ...jose.JSONWebKey) (*fakeAPIServer, *APIServer) {
 	t.Helper()
-	f := &fakeAPIServer{issuer: issuer, keys: jose.JSONWebKeySet{Keys: keys}}
+	f := &fakeAPIServer{issuer: issuer, keys: jose.JSONWebKeySet{Keys: keys}, sandboxes: map[string]map[string]string{}}
 	// The node agent's own token names its ServiceAccount; the fake only
 	// compares it, so it is signed by a key of its own.
 	f.nodeToken = newSigner(t, "self").sign(t, stdClaims(issuer, "system:serviceaccount:mvmd:mvm-node", "https://kubernetes.default.svc", time.Hour), nil)
@@ -82,6 +88,24 @@ func newFakeAPIServer(t *testing.T, issuer string, keys ...jose.JSONWebKey) (*fa
 		req.Status.ExpirationTimestamp = time.Now().Add(10 * time.Minute)
 		_ = json.NewEncoder(w).Encode(req)
 	})
+	mux.HandleFunc("GET /apis/agents.x-k8s.io/v1beta1/namespaces/{namespace}/sandboxes/{name}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.sandboxReads = append(f.sandboxReads, r)
+		labels, ok := f.sandboxes[r.PathValue("namespace")+"/"+r.PathValue("name")]
+		status := f.sandboxStatus
+		f.mu.Unlock()
+		switch {
+		case status != 0:
+			http.Error(w, http.StatusText(status), status)
+		case !ok:
+			http.Error(w, `{"kind":"Status","reason":"NotFound"}`, http.StatusNotFound)
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"kind": "PartialObjectMetadata", "apiVersion": "meta.k8s.io/v1",
+				"metadata": map[string]any{"name": r.PathValue("name"), "namespace": r.PathValue("namespace"), "labels": labels},
+			})
+		}
+	})
 	dir := t.TempDir()
 	ca := writeFile(t, dir, "ca.crt", certPEM(f.srv.Certificate()))
 	tokenFile := writeFile(t, dir, "token", []byte(f.nodeToken+"\n"))
@@ -94,4 +118,29 @@ func (f *fakeAPIServer) setAllow(allow func(sarBody) bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.allow = allow
+}
+
+// setSandbox sets the labels of the Sandbox namespace/name; nil removes it.
+func (f *fakeAPIServer) setSandbox(namespace, name string, labels map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if labels == nil {
+		delete(f.sandboxes, namespace+"/"+name)
+		return
+	}
+	f.sandboxes[namespace+"/"+name] = labels
+}
+
+// setSandboxStatus makes every Sandbox read answer status; 0 undoes it.
+func (f *fakeAPIServer) setSandboxStatus(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sandboxStatus = status
+}
+
+// sandboxReadCount answers how many Sandbox reads were made.
+func (f *fakeAPIServer) sandboxReadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.sandboxReads)
 }

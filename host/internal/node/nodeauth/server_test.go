@@ -40,6 +40,7 @@ func newServerSetup(t *testing.T) *serverSetup {
 	t.Helper()
 	dir := t.TempDir()
 	s := &serverSetup{pdp: newFakePDP(t), servingCA: newTestCA(t, "serving"), corp: newTestCA(t, "corp")}
+	_, api := newFakeAPIServer(t, "https://kubernetes.default.svc")
 	s.certFile, s.keyFile = filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
 	s.issueServing(t)
 	secret := writeFile(t, dir, "secret", []byte("s3cret"))
@@ -66,7 +67,7 @@ func newServerSetup(t *testing.T) *serverSetup {
 		ConfigPath: s.configPath,
 		NodeName:   "node-1",
 		Shim:       shim,
-		APIServer:  func() (*APIServer, error) { return nil, fmt.Errorf("not in a cluster") },
+		APIServer:  func() (*APIServer, error) { return api, nil },
 		Log:        log,
 	})
 	require.NoError(t, err)

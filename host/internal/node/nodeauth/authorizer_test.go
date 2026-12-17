@@ -34,7 +34,7 @@ func cacheConfig(allow, deny time.Duration, size int) DecisionCache {
 func TestSubjectAccessReview_AsksTheVerbOnTheActionsSubresource(t *testing.T) {
 	fake, api := newFakeAPIServer(t, "https://kubernetes.default.svc")
 	fake.setAllow(func(r sarBody) bool { return r.Spec.User == "alice" })
-	authz := newAuthorizer(&subjectAccessReview{api: api}, time.Second, cacheConfig(0, 0, 10))
+	authz := newAuthorizer(&subjectAccessReview{api: api}, nil, time.Second, cacheConfig(0, 0, 10))
 
 	for _, tc := range []struct {
 		action           nodeapi.Action
@@ -62,7 +62,7 @@ func TestSubjectAccessReview_AsksTheVerbOnTheActionsSubresource(t *testing.T) {
 
 func TestAuthorizer_CachesAllowAndDenyButNotFailure(t *testing.T) {
 	fake, api := newFakeAPIServer(t, "https://kubernetes.default.svc")
-	authz := newAuthorizer(&subjectAccessReview{api: api}, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	authz := newAuthorizer(&subjectAccessReview{api: api}, nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
 
 	_, err := authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
 	require.Error(t, err, "a failed review refuses")
@@ -119,13 +119,13 @@ func (s slowDecider) decide(ctx context.Context, _ node.Access) (bool, error) {
 }
 
 func TestAuthorizer_TimeBudgetRefuses(t *testing.T) {
-	authz := newAuthorizer(slowDecider{delay: time.Second}, 50*time.Millisecond, cacheConfig(time.Minute, time.Minute, 10))
+	authz := newAuthorizer(slowDecider{delay: time.Second}, nil, 50*time.Millisecond, cacheConfig(time.Minute, time.Minute, 10))
 	start := time.Now()
 	_, err := authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
 	assert.Error(t, err)
 	assert.Less(t, time.Since(start), 500*time.Millisecond)
 
-	fast := newAuthorizer(slowDecider{delay: time.Millisecond}, 50*time.Millisecond, cacheConfig(time.Minute, time.Minute, 10))
+	fast := newAuthorizer(slowDecider{delay: time.Millisecond}, nil, 50*time.Millisecond, cacheConfig(time.Minute, time.Minute, 10))
 	allowed, err := fast.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
 	require.NoError(t, err, "the control answers within the budget")
 	assert.True(t, allowed)
@@ -204,7 +204,7 @@ func TestAuthZEN_SendsTheAccessEvaluationOfADR0125(t *testing.T) {
 	assert.Equal(t, "caller", e.Subject.Type)
 	assert.Equal(t, "alice", e.Subject.ID)
 	assert.Equal(t, map[string]any{"source": "oidc", "issuer": "https://idp", "groups": []any{"ops"}, "attributes": map[string]any{"team": []any{"infra"}}}, e.Subject.Properties)
-	assert.Equal(t, entity{Type: "sandbox", ID: "team-a/ws-1", Properties: map[string]any{"namespace": "team-a", "name": "ws-1", "uid": "uid-1"}}, e.Resource)
+	assert.Equal(t, entity{Type: "sandbox", ID: "team-a/ws-1", Properties: map[string]any{"namespace": "team-a", "name": "ws-1", "uid": "uid-1", "labels": map[string]any{}}}, e.Resource)
 	assert.Equal(t, action{Name: "sandbox.exec"}, e.Action)
 	assert.Equal(t, "req-1", e.Context["request_id"])
 	assert.Equal(t, "10.0.0.9:5555", e.Context["remote_address"])
@@ -246,4 +246,95 @@ func TestAuthZEN_ServiceAccountTokenIsRequestedForTheAudience(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Bearer requested-for-pdp.example.com", p.lastToken.Load())
 	assert.Equal(t, []string{"pdp.example.com"}, fake.tokenAuds)
+}
+
+// labelsSetup is an authorizer that asks a fake decision server and reads
+// labels from a fake API server, as the node agent does with AuthZEN set.
+type labelsSetup struct {
+	pdp   *fakePDP
+	api   *fakeAPIServer
+	authz *Authorizer
+}
+
+func newLabelsSetup(t *testing.T) *labelsSetup {
+	t.Helper()
+	s := &labelsSetup{pdp: newFakePDP(t)}
+	var api *APIServer
+	s.api, api = newFakeAPIServer(t, "https://kubernetes.default.svc")
+	s.authz = newAuthorizer(newTestAuthZEN(t, s.pdp), api, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	return s
+}
+
+func TestAuthorizer_SendsTheSandboxsLabelsToTheDecisionServer(t *testing.T) {
+	s := newLabelsSetup(t)
+	s.api.setSandbox("team-a", "ws-1", map[string]string{"garam.sh/org": "acme", "tier": "gold"})
+
+	allowed, err := s.authz.Authorize(t.Context(), access("alice", nodeapi.ActionExec))
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	require.Len(t, s.pdp.asked, 1)
+	assert.Equal(t, map[string]any{"garam.sh/org": "acme", "tier": "gold"}, s.pdp.asked[0].Resource.Properties["labels"])
+
+	require.Equal(t, 1, s.api.sandboxReadCount())
+	read := s.api.sandboxReads[0]
+	assert.Equal(t, "0", read.URL.Query().Get("resourceVersion"), "the read is served from the API server's cache")
+	assert.Contains(t, read.Header.Get("Accept"), "as=PartialObjectMetadata", "only the metadata is asked for")
+}
+
+func TestAuthorizer_ADecisionOnChangedLabelsIsNotReused(t *testing.T) {
+	s := newLabelsSetup(t)
+	s.api.setSandbox("team-a", "ws-1", map[string]string{"tier": "gold"})
+
+	for range 2 {
+		_, err := s.authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+		require.NoError(t, err)
+	}
+	require.Len(t, s.pdp.asked, 1, "the same labels reuse the decision")
+
+	s.api.setSandbox("team-a", "ws-1", map[string]string{"tier": "bronze"})
+	s.pdp.decision.Store(`false`)
+	allowed, err := s.authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+	require.NoError(t, err)
+	assert.False(t, allowed, "the decision made on the old labels is not used")
+	require.Len(t, s.pdp.asked, 2)
+	assert.Equal(t, map[string]any{"tier": "bronze"}, s.pdp.asked[1].Resource.Properties["labels"])
+	assert.Equal(t, 3, s.api.sandboxReadCount(), "the labels are read at every call")
+}
+
+func TestAuthorizer_ASandboxTheNodeDoesNotRunHasNoLabels(t *testing.T) {
+	s := newLabelsSetup(t)
+	s.api.setSandbox("team-a", "ws-1", map[string]string{"tier": "gold"})
+	notRun := access("alice", nodeapi.ActionWake)
+	notRun.Resource.PodUID = ""
+
+	_, err := s.authz.Authorize(t.Context(), notRun)
+	require.NoError(t, err)
+	require.Len(t, s.pdp.asked, 1)
+	assert.Equal(t, map[string]any{}, s.pdp.asked[0].Resource.Properties["labels"])
+	assert.Zero(t, s.api.sandboxReadCount(), "nothing is read for a Sandbox the node does not run")
+}
+
+func TestAuthorizer_ASandboxTheClusterDoesNotHoldHasNoLabels(t *testing.T) {
+	s := newLabelsSetup(t)
+
+	_, err := s.authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+	require.NoError(t, err)
+	require.Len(t, s.pdp.asked, 1)
+	assert.Equal(t, map[string]any{}, s.pdp.asked[0].Resource.Properties["labels"])
+}
+
+func TestAuthorizer_ALabelReadThatFailsRefuses(t *testing.T) {
+	s := newLabelsSetup(t)
+	s.api.setSandbox("team-a", "ws-1", map[string]string{"tier": "gold"})
+	s.api.setSandboxStatus(http.StatusForbidden)
+
+	_, err := s.authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "403")
+	assert.Empty(t, s.pdp.asked, "no decision is asked without the labels")
+
+	s.api.setSandboxStatus(0)
+	allowed, err := s.authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+	require.NoError(t, err)
+	assert.True(t, allowed, "the failure was not cached")
 }

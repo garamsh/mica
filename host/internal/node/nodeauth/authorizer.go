@@ -3,6 +3,7 @@ package nodeauth
 import (
 	"container/list"
 	"context"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -14,30 +15,46 @@ type decider interface {
 	decide(ctx context.Context, access node.Access) (bool, error)
 }
 
+// labelReader answers a Sandbox's labels, empty when the cluster has none
+// of that name.
+type labelReader interface {
+	SandboxLabels(ctx context.Context, namespace, name string) (map[string]string, error)
+}
+
 // Authorizer decides each node API call by a decider, an AuthZEN decision
 // server or a SubjectAccessReview, within a time budget, keeping decisions
-// in a bounded cache; every failure refuses (ADR 0125 item 8).
+// in a bounded cache; every failure refuses (ADR 0125 item 8). Given a
+// labelReader it reads the labels of each Sandbox the node runs first, and
+// a decision is cached by them (ADR 0159).
 type Authorizer struct {
 	decider decider
+	labels  labelReader
 	timeout time.Duration
 	cache   *decisionCache
 }
 
 var _ node.Authorizer = (*Authorizer)(nil)
 
-func newAuthorizer(d decider, timeout time.Duration, cfg DecisionCache) *Authorizer {
-	return &Authorizer{decider: d, timeout: timeout, cache: newDecisionCache(*cfg.AllowTTL, *cfg.DenyTTL, cfg.Size)}
+func newAuthorizer(d decider, labels labelReader, timeout time.Duration, cfg DecisionCache) *Authorizer {
+	return &Authorizer{decider: d, labels: labels, timeout: timeout, cache: newDecisionCache(*cfg.AllowTTL, *cfg.DenyTTL, cfg.Size)}
 }
 
 // Authorize answers whether access is allowed; an error refuses it as
 // unavailable. A failure is not cached.
 func (a *Authorizer) Authorize(ctx context.Context, access node.Access) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	defer cancel()
+	if a.labels != nil {
+		labels, err := a.labelsOf(ctx, access.Resource)
+		if err != nil {
+			return false, err
+		}
+		access.Resource.Labels = labels
+	}
 	key := keyOf(access)
 	if allowed, ok := a.cache.get(key); ok {
 		return allowed, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, a.timeout)
-	defer cancel()
 	allowed, err := a.decider.decide(ctx, access)
 	if err != nil {
 		return false, err
@@ -46,17 +63,31 @@ func (a *Authorizer) Authorize(ctx context.Context, access node.Access) (bool, e
 	return allowed, nil
 }
 
+// labelsOf answers the labels of the Sandbox r, empty for one the node does
+// not run (ADR 0159).
+func (a *Authorizer) labelsOf(ctx context.Context, r node.Resource) (map[string]string, error) {
+	if r.PodUID == "" {
+		return map[string]string{}, nil
+	}
+	return a.labels.SandboxLabels(ctx, r.Namespace, r.Name)
+}
+
 // decisionKey is what a decision is cached by: the caller's source, issuer
-// and name, the action, and the Sandbox, by uid where the node runs it.
+// and name, the action, and the Sandbox, by uid where the node runs it and
+// by its labels, so a decision made on labels since changed is not reused.
 type decisionKey struct {
 	source, issuer, name string
 	action               string
 	namespace, sandbox   string
 	uid                  string
+	labels               string
 }
 
 func keyOf(a node.Access) decisionKey {
+	// A map of strings always encodes, its keys sorted.
+	labels, _ := json.Marshal(a.Resource.Labels)
 	return decisionKey{
+		labels:    string(labels),
 		source:    a.Caller.Source,
 		issuer:    a.Caller.Issuer,
 		name:      a.Caller.Name,

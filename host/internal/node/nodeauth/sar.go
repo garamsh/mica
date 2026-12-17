@@ -9,10 +9,12 @@ import (
 	"github.com/garamsh/mvmd/lib/nodeapi"
 )
 
-// The virtual subresources of sandboxes RBAC grants node API calls by (ADR
+// The Sandbox resource, whose labels are read for a decision server (ADR
+// 0159) and whose virtual subresources RBAC grants node API calls by (ADR
 // 0125 item 7).
 const (
 	sandboxGroup    = "agents.x-k8s.io"
+	sandboxVersion  = "v1beta1"
 	sandboxResource = "sandboxes"
 )
 

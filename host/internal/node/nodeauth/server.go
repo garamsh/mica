@@ -34,8 +34,8 @@ type Options struct {
 	NodeName string
 	// Shim holds the VMs the node API acts on.
 	Shim *node.Shim
-	// APIServer answers the cluster's API server; it is called only when
-	// the configuration needs it.
+	// APIServer answers the cluster's API server, which every configuration
+	// needs; it is called at the first configuration that loads.
 	APIServer func() (*APIServer, error)
 	Log       *slog.Logger
 }
@@ -93,18 +93,19 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("nodeAPI.tls: %w", err)
 	}
-	var api *APIServer
-	z := cfg.Authorization.AuthZEN
-	if cfg.Authentication.ServiceAccount.On() || z.URL == "" || z.Client.ServiceAccountToken != nil {
-		if api, err = s.apiServer(); err != nil {
-			return nil, fmt.Errorf("the configuration needs the cluster's API server: %w", err)
-		}
+	// The built-in rule asks the API server, and a decision server is sent
+	// the Sandbox's labels, which are read from it (ADR 0159).
+	api, err := s.apiServer()
+	if err != nil {
+		return nil, fmt.Errorf("the node API needs the cluster's API server: %w", err)
 	}
+	z := cfg.Authorization.AuthZEN
 	authn, err := NewAuthenticator(ctx, cfg.Authentication, api, s.opts.Log)
 	if err != nil {
 		return nil, err
 	}
 	var d decider = &subjectAccessReview{api: api}
+	var labels labelReader
 	timeout := defaultDecisionTimeout
 	if z.URL != "" {
 		zen, err := newAuthZEN(z, api, s.opts.NodeName, s.opts.Log)
@@ -113,9 +114,9 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 			return nil, err
 		}
 		zen.prepare(ctx)
-		d, timeout = zen, z.Timeout
+		d, labels, timeout = zen, api, z.Timeout
 	}
-	authz := newAuthorizer(d, timeout, cfg.Authorization.Cache)
+	authz := newAuthorizer(d, labels, timeout, cfg.Authorization.Cache)
 	return &generation{
 		stamp:   stamp,
 		pair:    pair,
