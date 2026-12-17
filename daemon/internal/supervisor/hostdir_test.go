@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -177,8 +178,9 @@ func TestStartVirtiofsd_RefusesADirectoryOfAnotherOwner(t *testing.T) {
 	assert.Contains(t, err.Error(), "not the")
 }
 
-// serve runs serveMain in a mount namespace of its own, as root, as the
-// supervisor's child does: the directory is opened beneath the root, then
+// serve runs serveMain in a mount namespace other than the one the directory
+// was opened and cloned in, as root, as the supervisor's child does: the
+// directory is opened beneath the root, then
 // replaced by a link to another, and what virtiofsd, a stand-in, finds at the
 // mount point is the directory that was opened.
 func init() {
@@ -208,9 +210,19 @@ func init() {
 		if err := os.Mkdir(mountPoint, 0o700); err != nil {
 			return nil, err
 		}
-		// serveMain finds the directory as descriptor 4, as the supervisor's child
-		// is given it.
-		if err := unix.Dup3(int(dir.Fd()), directoryFD, 0); err != nil {
+		// The supervisor clones the directory's mount in its own namespace and its
+		// child serves it from a namespace of its own: serveMain finds the clone as
+		// descriptor 4 and runs on a thread that has left the namespace the
+		// directory was opened in, as the child does.
+		tree, err := cloneDirectory(dir)
+		if err != nil {
+			return nil, err
+		}
+		if err := unix.Dup3(int(tree.Fd()), directoryFD, 0); err != nil {
+			return nil, err
+		}
+		runtime.LockOSThread()
+		if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
 			return nil, err
 		}
 		os.Exit(serveMain([]string{mountPoint, a.Fake, mountPoint}))
