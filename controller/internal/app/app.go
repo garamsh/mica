@@ -5,8 +5,13 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
+	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -17,18 +22,28 @@ import (
 	ctrlwebhook "sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	"github.com/garamsh/mvmd/controller/internal/imagecheck"
+	imagekube "github.com/garamsh/mvmd/controller/internal/imagecheck/kube"
+	"github.com/garamsh/mvmd/controller/internal/imagecheck/oci"
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit/kube"
 	"github.com/garamsh/mvmd/controller/internal/webhook"
+	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
 // Config is what the operator sets on mvm-controller.
 type Config struct {
 	// MaxSandboxes is the cluster's limit on Sandboxes, 0 for none.
 	MaxSandboxes int
-	// RuntimeClasses names the RuntimeClasses whose Pods the Pod webhook judges.
+	// RuntimeClasses names the RuntimeClasses whose Pods the Pod and image webhooks judge.
 	RuntimeClasses []string
+	// ImageCheckTimeout bounds the registry calls of one Pod's image check; it stays below the
+	// image webhooks' timeoutSeconds.
+	ImageCheckTimeout time.Duration
+	// RegistryCAFile, when set, names a PEM file of certificate authorities trusted for registries
+	// beside the system's.
+	RegistryCAFile string
 	// WebhookHost and WebhookPort are where the webhook server listens; an empty host is every
 	// address.
 	WebhookHost string
@@ -57,6 +72,9 @@ func (c Config) validate() error {
 			errs = append(errs, errors.New("a RuntimeClass name is empty"))
 		}
 	}
+	if c.ImageCheckTimeout <= 0 {
+		errs = append(errs, fmt.Errorf("the image check's timeout %s is not above 0", c.ImageCheckTimeout))
+	}
 	if c.WebhookPort < 1 || c.WebhookPort > 65535 {
 		errs = append(errs, fmt.Errorf("the webhook port %d is not a TCP port", c.WebhookPort))
 	}
@@ -75,6 +93,13 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
 		return fmt.Errorf("scheme: %w", err)
 	}
+	if err := workspaceapi.AddToScheme(scheme); err != nil {
+		return fmt.Errorf("scheme: %w", err)
+	}
+	registryClient, err := newRegistryClient(cfg.RegistryCAFile)
+	if err != nil {
+		return fmt.Errorf("registry client: %w", err)
+	}
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: cfg.MetricsAddress},
@@ -92,9 +117,13 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	}
 	server := mgr.GetWebhookServer()
 	limit := sandboxlimit.New(cfg.MaxSandboxes, kube.NewCounter(mgr.GetAPIReader()))
-	server.Register(webhook.PodPath, &ctrlwebhook.Admission{
-		Handler: webhook.NewPodHandler(podcheck.NewChecker(cfg.RuntimeClasses), admission.NewDecoder(scheme)),
-	})
+	classes := podcheck.NewChecker(cfg.RuntimeClasses)
+	decoder := admission.NewDecoder(scheme)
+	server.Register(webhook.PodPath, &ctrlwebhook.Admission{Handler: webhook.NewPodHandler(classes, decoder)})
+	reader := imagekube.NewReader(mgr.GetAPIReader())
+	images := imagecheck.NewChecker(reader, reader, oci.New(registryClient), cfg.ImageCheckTimeout, time.Now)
+	server.Register(webhook.ImagePinPath, &ctrlwebhook.Admission{Handler: webhook.NewImagePinHandler(classes, images, decoder)})
+	server.Register(webhook.ImagePath, &ctrlwebhook.Admission{Handler: webhook.NewImageHandler(classes, images, decoder)})
 	server.Register(webhook.SandboxPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxHandler(limit)})
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		return fmt.Errorf("healthz: %w", err)
@@ -103,4 +132,25 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 		return fmt.Errorf("readyz: %w", err)
 	}
 	return mgr.Start(ctx)
+}
+
+// newRegistryClient is the HTTP client registries are reached with: the system's certificate
+// authorities, and those of caFile when it is named.
+func newRegistryClient(caFile string) (*http.Client, error) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if caFile != "" {
+		roots, err := x509.SystemCertPool()
+		if err != nil {
+			return nil, fmt.Errorf("system certificate authorities: %w", err)
+		}
+		pemData, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, err
+		}
+		if !roots.AppendCertsFromPEM(pemData) {
+			return nil, fmt.Errorf("%s holds no PEM certificate", caFile)
+		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
+	return &http.Client{Transport: transport}, nil
 }

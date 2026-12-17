@@ -30,6 +30,7 @@ import (
 
 	"github.com/garamsh/mvmd/controller/internal/app"
 	"github.com/garamsh/mvmd/controller/internal/webhook"
+	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
 // agentSandboxCRDs is the CRD directory of the agent-sandbox module this module requires, so the
@@ -41,17 +42,47 @@ func agentSandboxCRDs(t *testing.T) string {
 	return filepath.Join(strings.TrimSpace(string(out)), "k8s", "crds")
 }
 
-// registration is a ValidatingWebhookConfiguration of mvm-controller's two webhooks. The chart's
-// own (#1112) is not here yet; envtest points this one's service at the local server.
+// podRule is the rule of the webhooks on a Pod's create and update.
+var podRule = admissionregistrationv1.RuleWithOperations{
+	Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update},
+	Rule:       admissionregistrationv1.Rule{APIGroups: []string{""}, APIVersions: []string{"v1"}, Resources: []string{"pods"}},
+}
+
+// serviceAt is the clientConfig of the webhook served at path, which envtest points at the local
+// server.
+func serviceAt(path string) admissionregistrationv1.WebhookClientConfig {
+	return admissionregistrationv1.WebhookClientConfig{Service: &admissionregistrationv1.ServiceReference{
+		Namespace: "mvmd-system",
+		Name:      "mvm-controller",
+		Path:      new(path),
+	}}
+}
+
+// mutatingRegistration is a MutatingWebhookConfiguration of mvm-controller's image pinning
+// webhook, called again when a later mutating webhook changes the Pod.
+func mutatingRegistration() *admissionregistrationv1.MutatingWebhookConfiguration {
+	return &admissionregistrationv1.MutatingWebhookConfiguration{
+		ObjectMeta: metav1.ObjectMeta{Name: "mvm-controller"},
+		Webhooks: []admissionregistrationv1.MutatingWebhook{{
+			Name:                    "pod-images.mvmd.garam.sh",
+			ClientConfig:            serviceAt(webhook.ImagePinPath),
+			Rules:                   []admissionregistrationv1.RuleWithOperations{podRule},
+			FailurePolicy:           ptr.To(admissionregistrationv1.Fail),
+			SideEffects:             ptr.To(admissionregistrationv1.SideEffectClassNone),
+			ReinvocationPolicy:      ptr.To(admissionregistrationv1.IfNeededReinvocationPolicy),
+			TimeoutSeconds:          ptr.To[int32](10),
+			AdmissionReviewVersions: []string{"v1"},
+		}},
+	}
+}
+
+// registration is a ValidatingWebhookConfiguration of mvm-controller's three validating webhooks.
+// The chart's own (#1112) is not here yet; envtest points this one's service at the local server.
 func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 	hook := func(name, path string, rule admissionregistrationv1.RuleWithOperations) admissionregistrationv1.ValidatingWebhook {
 		return admissionregistrationv1.ValidatingWebhook{
-			Name: name,
-			ClientConfig: admissionregistrationv1.WebhookClientConfig{Service: &admissionregistrationv1.ServiceReference{
-				Namespace: "mvmd-system",
-				Name:      "mvm-controller",
-				Path:      new(path),
-			}},
+			Name:                    name,
+			ClientConfig:            serviceAt(path),
 			Rules:                   []admissionregistrationv1.RuleWithOperations{rule},
 			FailurePolicy:           ptr.To(admissionregistrationv1.Fail),
 			SideEffects:             ptr.To(admissionregistrationv1.SideEffectClassNone),
@@ -61,10 +92,8 @@ func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 	return &admissionregistrationv1.ValidatingWebhookConfiguration{
 		ObjectMeta: metav1.ObjectMeta{Name: "mvm-controller"},
 		Webhooks: []admissionregistrationv1.ValidatingWebhook{
-			hook("pods.mvmd.garam.sh", webhook.PodPath, admissionregistrationv1.RuleWithOperations{
-				Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update},
-				Rule:       admissionregistrationv1.Rule{APIGroups: []string{""}, APIVersions: []string{"v1"}, Resources: []string{"pods"}},
-			}),
+			hook("pods.mvmd.garam.sh", webhook.PodPath, podRule),
+			hook("pod-images.mvmd.garam.sh", webhook.ImagePath, podRule),
 			hook("sandboxes.mvmd.garam.sh", webhook.SandboxPath, admissionregistrationv1.RuleWithOperations{
 				Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update},
 				Rule: admissionregistrationv1.Rule{
@@ -77,16 +106,18 @@ func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 	}
 }
 
-// startCluster starts an API server with agent-sandbox's CRDs and the webhooks registered, runs
-// mvm-controller with the Sandbox limit maxSandboxes until the test ends, and returns a client of
-// that API server with the RuntimeClasses mvmd-light, mvmd-computer and runc and the namespaces
-// team-a and team-b in place.
-func startCluster(t *testing.T, maxSandboxes int) client.Client {
+// startCluster starts an API server with agent-sandbox's CRDs, the TrustPolicy CRD and the
+// webhooks registered, runs mvm-controller with the Sandbox limit maxSandboxes, trusting the
+// registry certificate authorities of the PEM file registryCAFile when it is named, until the test
+// ends, and returns a client of that API server with the RuntimeClasses mvmd-light, mvmd-computer
+// and runc and the namespaces team-a and team-b in place.
+func startCluster(t *testing.T, maxSandboxes int, registryCAFile string) client.Client {
 	t.Helper()
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{agentSandboxCRDs(t)},
+		CRDDirectoryPaths:     []string{agentSandboxCRDs(t), filepath.Join("..", "..", "lib", "workspaceapi", "trustpolicies.yaml")},
 		ErrorIfCRDPathMissing: true,
 		WebhookInstallOptions: envtest.WebhookInstallOptions{
+			MutatingWebhooks:   []*admissionregistrationv1.MutatingWebhookConfiguration{mutatingRegistration()},
 			ValidatingWebhooks: []*admissionregistrationv1.ValidatingWebhookConfiguration{registration()},
 		},
 	}
@@ -99,15 +130,17 @@ func startCluster(t *testing.T, maxSandboxes int) client.Client {
 	done := make(chan error, 1)
 	go func() {
 		done <- app.Run(ctx, restConfig, app.Config{
-			MaxSandboxes:   maxSandboxes,
-			RuntimeClasses: []string{"mvmd-light", "mvmd-computer"},
-			WebhookHost:    webhooks.LocalServingHost,
-			WebhookPort:    webhooks.LocalServingPort,
-			CertDir:        webhooks.LocalServingCertDir,
-			CertName:       "tls.crt",
-			KeyName:        "tls.key",
-			MetricsAddress: "0",
-			HealthAddress:  "0",
+			MaxSandboxes:      maxSandboxes,
+			RuntimeClasses:    []string{"mvmd-light", "mvmd-computer"},
+			ImageCheckTimeout: 3 * time.Second,
+			RegistryCAFile:    registryCAFile,
+			WebhookHost:       webhooks.LocalServingHost,
+			WebhookPort:       webhooks.LocalServingPort,
+			CertDir:           webhooks.LocalServingCertDir,
+			CertName:          "tls.crt",
+			KeyName:           "tls.key",
+			MetricsAddress:    "0",
+			HealthAddress:     "0",
 		})
 	}()
 	t.Cleanup(func() {
@@ -119,6 +152,7 @@ func startCluster(t *testing.T, maxSandboxes int) client.Client {
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	require.NoError(t, sandboxv1beta1.AddToScheme(scheme))
+	require.NoError(t, workspaceapi.AddToScheme(scheme))
 	c, err := client.New(restConfig, client.Options{Scheme: scheme})
 	require.NoError(t, err)
 	for _, name := range []string{"mvmd-light", "mvmd-computer", "runc"} {
@@ -221,7 +255,7 @@ func sandbox(namespace, name string) *sandboxv1beta1.Sandbox {
 }
 
 func TestWebhooks_PodsOfAnMvmdRuntimeClass(t *testing.T) {
-	c := startCluster(t, 0)
+	c := startCluster(t, 0, "")
 	ctx := context.Background()
 
 	refused := []struct {
@@ -259,7 +293,7 @@ func TestWebhooks_PodsOfAnMvmdRuntimeClass(t *testing.T) {
 }
 
 func TestWebhooks_NoSandboxLimit(t *testing.T) {
-	c := startCluster(t, 0)
+	c := startCluster(t, 0, "")
 
 	for i := range 5 {
 		require.NoError(t, c.Create(context.Background(), sandbox("team-a", "sandbox-"+strconv.Itoa(i))))
@@ -267,7 +301,7 @@ func TestWebhooks_NoSandboxLimit(t *testing.T) {
 }
 
 func TestWebhooks_SandboxLimit(t *testing.T) {
-	c := startCluster(t, 2)
+	c := startCluster(t, 2, "")
 	ctx := context.Background()
 
 	first := sandbox("team-a", "first")
