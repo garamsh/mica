@@ -71,9 +71,10 @@ const DefaultReportInterval = 5 * time.Second
 const reportResync = 5 * time.Minute
 
 // Reporter writes, on the Sandbox of each Pod whose VM the node runs, the
-// node API's endpoint in AnnotationNodeEndpoint and the VM's guest health in
-// ConditionGuestReady, and takes both off a Sandbox whose Pod has left the
-// node unless another node's endpoint is there.
+// node API's endpoint in AnnotationNodeEndpoint, the VM's guest health in
+// ConditionGuestReady and, while the VM sleeps, ConditionSleep, and takes
+// them off a Sandbox whose Pod has left the node unless another node's
+// endpoint is there.
 type Reporter struct {
 	shim      *Shim
 	sandboxes SandboxWriter
@@ -86,17 +87,20 @@ type Reporter struct {
 	written map[nodeapi.Sandbox]report
 }
 
-// report is what the Reporter writes on one Sandbox.
+// report is what the Reporter writes on one Sandbox; asleep is nil for a VM
+// that does not sleep.
 type report struct {
 	endpoint string
 	status   metav1.ConditionStatus
 	reason   string
 	message  string
+	asleep   *sleepCause
 	at       time.Time
 }
 
 func (r report) same(o report) bool {
-	return r.endpoint == o.endpoint && r.status == o.status && r.reason == o.reason && r.message == o.message
+	return r.endpoint == o.endpoint && r.status == o.status && r.reason == o.reason && r.message == o.message &&
+		(r.asleep == nil) == (o.asleep == nil) && (r.asleep == nil || *r.asleep == *o.asleep)
 }
 
 // NewReporter answers a Reporter over shim's VMs. endpoint is the node API's
@@ -123,11 +127,17 @@ func (r *Reporter) Run(ctx context.Context) {
 	}
 }
 
-// heldVM is a Pod's VM as the records hold it.
+// heldVM is a Pod's VM as the records hold it, with the Pod's uid.
 type heldVM struct {
 	runtime   v1alpha2.RuntimeServiceClient
 	machineID string
+	podUID    string
 	stopped   bool
+}
+
+// vm answers the VM a call acts on, with book as its use and sleep.
+func (h heldVM) vm(book *sleepBook) *vm {
+	return &vm{runtime: h.runtime, machineID: h.machineID, sleep: book}
 }
 
 // heldVMs answers the VM of each Pod the node holds, by its Sandbox.
@@ -144,7 +154,7 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 			continue
 		}
 		held[nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}] = heldVM{
-			runtime: s.runtimes[vmc.Handler], machineID: vmc.MachineID, stopped: vmc.Proc.Status == statusStopped,
+			runtime: s.runtimes[vmc.Handler], machineID: vmc.MachineID, podUID: c.Pod.UID, stopped: vmc.Proc.Status == statusStopped,
 		}
 	}
 	return held
@@ -201,6 +211,12 @@ func (r *Reporter) wanted(ctx context.Context, h heldVM) (report, bool) {
 		return report{}, false
 	}
 	want.status, want.reason, want.message = guestReady(m.GetMachine())
+	if m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+		asleep := r.shim.sleep.paused(h.machineID, causeUnknown)
+		want.asleep = &asleep
+	} else {
+		r.shim.sleep.notAsleep(h.machineID)
+	}
 	return want, true
 }
 
@@ -236,8 +252,9 @@ func guestReady(m *v1alpha2.Machine) (metav1.ConditionStatus, string, string) {
 }
 
 // write puts want on the Sandbox: the endpoint when the node serves the node
-// API, and the condition, keeping its transition time while its status
-// stands. A Sandbox the API server does not hold is left alone.
+// API, ConditionGuestReady, keeping its transition time while its status
+// stands, and ConditionSleep while the VM sleeps, its transition time when it
+// fell asleep. A Sandbox the API server does not hold is left alone.
 func (r *Reporter) write(ctx context.Context, sandbox nodeapi.Sandbox, want report) error {
 	obj, err := r.sandboxes.Sandbox(ctx, sandbox)
 	if errors.Is(err, ErrSandboxNotFound) {
@@ -252,24 +269,47 @@ func (r *Reporter) write(ctx context.Context, sandbox nodeapi.Sandbox, want repo
 			return fmt.Errorf("set %s: %w", AnnotationNodeEndpoint, err)
 		}
 	}
-	cur := meta.FindStatusCondition(obj.Conditions, ConditionGuestReady)
-	if cur != nil && cur.Status == want.status && cur.Reason == want.reason && cur.Message == want.message {
-		return nil
-	}
 	conditions := slices.Clone(obj.Conditions)
-	meta.SetStatusCondition(&conditions, metav1.Condition{
+	changed := meta.SetStatusCondition(&conditions, metav1.Condition{
 		Type: ConditionGuestReady, Status: want.status, Reason: want.reason, Message: want.message,
 		LastTransitionTime: metav1.NewTime(r.now()),
 	})
+	if setSleep(&conditions, want.asleep) {
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
 	if _, err := r.sandboxes.SetConditions(ctx, sandbox, rv, conditions); err != nil {
-		return fmt.Errorf("set %s: %w", ConditionGuestReady, err)
+		return fmt.Errorf("set %s and %s: %w", ConditionGuestReady, ConditionSleep, err)
 	}
 	return nil
 }
 
-// withdraw takes the endpoint and the condition off the Sandbox of a Pod
+// setSleep makes conditions carry ConditionSleep as asleep states it, none
+// when it is nil, and answers whether they changed.
+func setSleep(conditions *[]metav1.Condition, asleep *sleepCause) bool {
+	cur := meta.FindStatusCondition(*conditions, ConditionSleep)
+	if asleep == nil {
+		return meta.RemoveStatusCondition(conditions, ConditionSleep)
+	}
+	want := metav1.Condition{
+		Type: ConditionSleep, Status: metav1.ConditionTrue, Reason: ReasonPaused, Message: asleep.cause,
+		LastTransitionTime: metav1.NewTime(asleep.since),
+	}
+	if cur != nil && cur.Status == want.Status && cur.Reason == want.Reason && cur.Message == want.Message && cur.LastTransitionTime.Equal(&want.LastTransitionTime) {
+		return false
+	}
+	// A VM that woke and fell asleep again between two reports has a new
+	// transition time, which SetStatusCondition keeps while the status stands.
+	meta.RemoveStatusCondition(conditions, ConditionSleep)
+	meta.SetStatusCondition(conditions, want)
+	return true
+}
+
+// withdraw takes the endpoint and the conditions off the Sandbox of a Pod
 // that left the node, unless another node's endpoint is on it, which the
-// condition is then that node's.
+// conditions are then that node's.
 func (r *Reporter) withdraw(ctx context.Context, sandbox nodeapi.Sandbox) error {
 	obj, err := r.sandboxes.Sandbox(ctx, sandbox)
 	if errors.Is(err, ErrSandboxNotFound) {
@@ -288,13 +328,14 @@ func (r *Reporter) withdraw(ctx context.Context, sandbox nodeapi.Sandbox) error 
 			return fmt.Errorf("remove %s: %w", AnnotationNodeEndpoint, err)
 		}
 	}
-	if meta.FindStatusCondition(obj.Conditions, ConditionGuestReady) == nil {
+	conditions := slices.Clone(obj.Conditions)
+	removedGuest := meta.RemoveStatusCondition(&conditions, ConditionGuestReady)
+	removedSleep := meta.RemoveStatusCondition(&conditions, ConditionSleep)
+	if !removedGuest && !removedSleep {
 		return nil
 	}
-	conditions := slices.Clone(obj.Conditions)
-	meta.RemoveStatusCondition(&conditions, ConditionGuestReady)
 	if _, err := r.sandboxes.SetConditions(ctx, sandbox, rv, conditions); err != nil {
-		return fmt.Errorf("remove %s: %w", ConditionGuestReady, err)
+		return fmt.Errorf("remove %s and %s: %w", ConditionGuestReady, ConditionSleep, err)
 	}
 	return nil
 }

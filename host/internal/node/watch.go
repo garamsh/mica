@@ -167,8 +167,8 @@ func (s *Shim) setRelayed(containerID, execID string, offset uint64) error {
 
 // relay copies a running exec's input from its stdin path to mvmd and its
 // output from mvmd to its stdout and stderr paths, from where an earlier
-// relay stopped, and records its exit once mvmd answers it. The caller holds
-// s.mu.
+// relay stopped, and records its exit once mvmd answers it. The exec is a
+// use of its VM while it is relayed. The caller holds s.mu.
 func (s *Shim) relay(containerID, execID string) {
 	c := s.recs.Containers[containerID]
 	p := c.Execs[execID]
@@ -176,6 +176,7 @@ func (s *Shim) relay(containerID, execID string) {
 	streams := p.Stdio
 	after, inputAt := p.Relayed, p.InputWritten
 	ctx, cancel := context.WithCancel(s.ctx)
+	used := s.sleep.use(machineID)
 	if streams.Stdin != "" {
 		s.wg.Go(func() {
 			s.relayInput(ctx, runtime, containerID, execID, machineID, runtimeExecID, streams.Stdin, inputAt)
@@ -183,6 +184,7 @@ func (s *Shim) relay(containerID, execID string) {
 	}
 	s.wg.Go(func() {
 		defer cancel()
+		defer used()
 		record, err := s.relayOutput(ctx, runtime, containerID, execID, machineID, runtimeExecID, streams, after)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {

@@ -62,14 +62,14 @@ func translate(err error, notFound error) error {
 	return err
 }
 
-// Pod reads a Pod's uid and spec.
+// Pod reads a Pod's uid, annotations and spec.
 func (a *APIServer) Pod(ctx context.Context, namespace, name string) (node.Pod, error) {
 	var pod corev1.Pod
 	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/pods/" + url.PathEscape(name)
 	if err := a.call(ctx, http.MethodGet, path, "", nil, &pod); err != nil {
 		return node.Pod{}, translate(err, node.ErrPodNotFound)
 	}
-	return node.Pod{UID: string(pod.UID), Spec: pod.Spec}, nil
+	return node.Pod{UID: string(pod.UID), Annotations: pod.Annotations, Spec: pod.Spec}, nil
 }
 
 // sandboxDocument is the part of a Sandbox the node agent reads and writes.
