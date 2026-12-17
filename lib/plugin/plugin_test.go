@@ -1,0 +1,60 @@
+package plugin_test
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mvmd/lib/plugin"
+)
+
+// jsonNames is the JSON names of t's fields.
+func jsonNames(t reflect.Type) []string {
+	var names []string
+	for f := range t.Fields() {
+		names = append(names, strings.Split(f.Tag.Get("json"), ",")[0])
+	}
+	slices.Sort(names)
+	return names
+}
+
+func keys(m map[string]any) []string {
+	var ks []string
+	for k := range m {
+		ks = append(ks, k)
+	}
+	slices.Sort(ks)
+	return ks
+}
+
+func TestSchema_NamesEveryFieldOfTheGoTypes(t *testing.T) {
+	var s struct {
+		Required   []string       `json:"required"`
+		Properties map[string]any `json:"properties"`
+		Defs       map[string]struct {
+			Required   []string       `json:"required"`
+			Properties map[string]any `json:"properties"`
+		} `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal(plugin.Schema, &s))
+	assert.Equal(t, jsonNames(reflect.TypeFor[plugin.Config]()), keys(s.Properties))
+	assert.Equal(t, jsonNames(reflect.TypeFor[plugin.Base]()), keys(s.Defs["base"].Properties))
+	assert.Equal(t, jsonNames(reflect.TypeFor[plugin.Requirements]()), keys(s.Defs["requires"].Properties))
+	assert.Equal(t, jsonNames(reflect.TypeFor[plugin.Feature]()), keys(s.Defs["feature"].Properties))
+	for _, r := range s.Required {
+		assert.Contains(t, s.Properties, r)
+	}
+}
+
+func TestTag(t *testing.T) {
+	b := plugin.Base{OSID: "debian", OSVersionID: "12", Architecture: "amd64"}
+	assert.Equal(t, "1.6.3-debian-12-amd64", plugin.Tag("1.6.3", b))
+	b.OSVersionID = "24.04 LTS"
+	assert.Equal(t, "1.0.0-debian-24.04_LTS-amd64", plugin.Tag("1.0.0", b))
+	assert.Equal(t, "_x-ubuntu--arm64", plugin.Tag("+x", plugin.Base{OSID: "ubuntu", Architecture: "arm64"}))
+}

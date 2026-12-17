@@ -17,6 +17,7 @@ use (
 	./lib/machineapi
 	./lib/metrics
 	./lib/orchapi
+	./lib/plugin
 	./lib/routeapi
 	./lib/runtimeapi
 	./lib/shimapi
