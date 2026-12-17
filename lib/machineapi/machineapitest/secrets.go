@@ -158,6 +158,12 @@ func GatewaySecrets(t *testing.T, c Config) {
 	good := seal(caller, name, machineapi.SecretRequest{Hosts: hosts[:1]}, changed, "")
 	raw, err := base64.StdEncoding.DecodeString(good.Sealed)
 	require.NoError(t, err)
+	// base64url differs from standard base64 only where a 6-bit group is 62 or 63, and a seal's
+	// bytes are pseudorandom, so its base64url spelling equals its standard one unless a group
+	// happens to be 62 or 63. 0xFB makes the first group 62, so urlRaw always encodes to a
+	// base64url value CheckSealed refuses.
+	urlRaw := slices.Clone(raw)
+	urlRaw[0] = 0xFB
 	with := func(change func(*machineapi.SecretRequest)) machineapi.SecretRequest {
 		r := good.Clone()
 		change(&r)
@@ -168,7 +174,7 @@ func GatewaySecrets(t *testing.T, c Config) {
 		"a plaintext value alone":   {Value: value, Hosts: hosts},
 		"no sealed value":           with(func(r *machineapi.SecretRequest) { r.Sealed = "" }),
 		"a sealed value not base64": with(func(r *machineapi.SecretRequest) { r.Sealed = "not base64!" }),
-		"a sealed value base64url":  with(func(r *machineapi.SecretRequest) { r.Sealed = base64.URLEncoding.EncodeToString(raw) }),
+		"a sealed value base64url":  with(func(r *machineapi.SecretRequest) { r.Sealed = base64.URLEncoding.EncodeToString(urlRaw) }),
 		"a sealed value unpadded":   with(func(r *machineapi.SecretRequest) { r.Sealed = base64.RawStdEncoding.EncodeToString(raw) }),
 		"a seal of nothing":         with(func(r *machineapi.SecretRequest) { r.Sealed = base64.StdEncoding.EncodeToString(raw[:sealed.Overhead]) }),
 		"a seal above 8192 bytes": with(func(r *machineapi.SecretRequest) {
