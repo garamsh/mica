@@ -17,7 +17,13 @@ import (
 // Machines the scenario creates later.
 func (r *run) createDisk(id string, size uint64) *v1alpha2.Disk {
 	r.t.Helper()
-	resp, err := r.c.CreateDisk(r.ctx(), &v1alpha2.CreateDiskRequest{DiskId: id, RequestId: "req-" + id, SizeBytes: size, Filesystem: v1alpha2.Filesystem_FILESYSTEM_EXT4})
+	return r.createDiskOf(id, size, v1alpha2.Filesystem_FILESYSTEM_EXT4)
+}
+
+// createDiskOf creates a disk of the size and filesystem and deletes it when the scenario ends.
+func (r *run) createDiskOf(id string, size uint64, filesystem v1alpha2.Filesystem) *v1alpha2.Disk {
+	r.t.Helper()
+	resp, err := r.c.CreateDisk(r.ctx(), &v1alpha2.CreateDiskRequest{DiskId: id, RequestId: "req-" + id, SizeBytes: size, Filesystem: filesystem})
 	require.NoError(r.t, err, "create disk %s", id)
 	r.t.Cleanup(func() {
 		if _, err := r.c.DeleteDisk(r.ctx(), &v1alpha2.DeleteDiskRequest{DiskId: id}); err != nil {

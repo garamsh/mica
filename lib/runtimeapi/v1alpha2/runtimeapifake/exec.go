@@ -100,6 +100,9 @@ func (s *Server) runningGuest(id string) (*machine, error) {
 	if err != nil {
 		return nil, err
 	}
+	if m.pb.GetOsBoot() != nil {
+		return nil, osFormRefusal(m)
+	}
 	if m.pb.GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+id+" is not Running")
 	}

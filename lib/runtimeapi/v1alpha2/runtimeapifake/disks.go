@@ -1,6 +1,7 @@
 package runtimeapifake
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -16,6 +17,10 @@ type disk struct {
 	pb      *v1alpha2.Disk
 	created proto.Message
 	request string
+	// data is the disk's bytes from offset 0; every byte past it, up to the size, is zero.
+	data []byte
+	// digest is the SHA-256 in hex a disk made from a stream was made with, empty for any other.
+	digest string
 }
 
 // maxContents is the most bytes Create disk writes from a request's contents.
@@ -80,7 +85,10 @@ func (s *Server) CreateDisk(_ context.Context, req *v1alpha2.CreateDiskRequest) 
 		}
 		fs = snap.pb.GetFilesystem()
 	}
-	d := &disk{pb: &v1alpha2.Disk{Id: req.GetDiskId(), SizeBytes: size, Filesystem: fs}, created: proto.CloneOf(req), request: req.GetRequestId()}
+	d := &disk{pb: &v1alpha2.Disk{Id: req.GetDiskId(), SizeBytes: size, Filesystem: fs}, created: proto.CloneOf(req), request: req.GetRequestId(), data: bytes.Clone(req.GetContents())}
+	if id := req.GetFromSnapshotId(); id != "" {
+		d.data = bytes.Clone(s.diskSnapshots[id].data)
+	}
 	s.disks[req.GetDiskId()] = d
 	return &v1alpha2.CreateDiskResponse{Disk: proto.CloneOf(d.pb)}, nil
 }

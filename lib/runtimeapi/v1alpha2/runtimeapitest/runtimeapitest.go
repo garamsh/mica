@@ -44,9 +44,26 @@ type Config struct {
 	// it reads on stdin to stdout and exits 0 at the end of its input, and "wait" runs until a
 	// signal ends it. Each ends by the default action of SIGTERM and SIGKILL.
 	ExecPrefix []string
+	// PullImage is an image the node can pull from its registry and does not hold, which
+	// PullImage pulls and removes.
+	PullImage *v1alpha2.ImageRef
+	// BootSet is the files of a boot set the node does not offer, which BootSets adds, boots an
+	// OS-form Machine from and removes: a kernel and an initrd whose init runs until the Machine
+	// is stopped.
+	BootSet *BootSetFiles
+	// ConsoleEchoes states that the console of a Running Machine of ImageDigest writes back what
+	// a session sends it, as a terminal's echo does; Console then checks the bytes each way and
+	// that a session is not given what was written before it opened. Without it Console checks
+	// only the sessions, their refusals and their ends.
+	ConsoleEchoes bool
 	// Timeout bounds each call and each wait for an event; zero is 5 minutes, room for a boot of
 	// a real guest.
 	Timeout time.Duration
+}
+
+// BootSetFiles are a boot set's kernel and initrd.
+type BootSetFiles struct {
+	Kernel, Initrd []byte
 }
 
 // Run runs every scenario against the node cfg.Conn reaches. It needs a node whose deadline has
@@ -75,6 +92,13 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Files", func(t *testing.T) { Files(t, cfg) })
 	t.Run("RemoveFile", func(t *testing.T) { RemoveFile(t, cfg) })
 	t.Run("Exec", func(t *testing.T) { Exec(t, cfg) })
+	t.Run("RuntimeFigures", func(t *testing.T) { RuntimeFigures(t, cfg) })
+	t.Run("CreateFields", func(t *testing.T) { CreateFields(t, cfg) })
+	t.Run("Probes", func(t *testing.T) { Probes(t, cfg) })
+	t.Run("DiskStreams", func(t *testing.T) { DiskStreams(t, cfg) })
+	t.Run("Console", func(t *testing.T) { Console(t, cfg) })
+	t.Run("PullImage", func(t *testing.T) { PullImage(t, cfg) })
+	t.Run("BootSets", func(t *testing.T) { BootSets(t, cfg) })
 }
 
 // armedFor is the length the scenarios renew the deadline to: longer than any run of them.

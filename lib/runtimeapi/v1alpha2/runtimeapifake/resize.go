@@ -1,6 +1,7 @@
 package runtimeapifake
 
 import (
+	"bytes"
 	"context"
 
 	"google.golang.org/protobuf/proto"
@@ -12,10 +13,12 @@ import (
 type diskSnapshot struct {
 	pb      *v1alpha2.DiskSnapshot
 	request string
+	// data is the disk's bytes when it was snapshotted, as disk.data holds them.
+	data []byte
 }
 
-// SnapshotDisk implements v1alpha2.RuntimeServiceServer. The fake holds no disk content, so a
-// snapshot is the disk's size and filesystem.
+// SnapshotDisk implements v1alpha2.RuntimeServiceServer. A snapshot is the disk's size, filesystem
+// and bytes.
 func (s *Server) SnapshotDisk(_ context.Context, req *v1alpha2.SnapshotDiskRequest) (*v1alpha2.SnapshotDiskResponse, error) {
 	if err := req.Validate(); err != nil {
 		return nil, invalid(err.Error())
@@ -44,6 +47,7 @@ func (s *Server) SnapshotDisk(_ context.Context, req *v1alpha2.SnapshotDiskReque
 			Filesystem: d.pb.GetFilesystem(), CreatedAt: timestampOf(s.now()),
 		},
 		request: req.GetRequestId(),
+		data:    bytes.Clone(d.data),
 	}
 	s.diskSnapshots[req.GetSnapshotId()] = snap
 	return &v1alpha2.SnapshotDiskResponse{DiskSnapshot: proto.CloneOf(snap.pb)}, nil

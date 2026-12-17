@@ -15,6 +15,8 @@ import (
 type snapshot struct {
 	pb      *v1alpha2.Snapshot
 	machine *v1alpha2.Machine
+	// user is the source Machine's user, which a Machine restored from the snapshot runs as.
+	user    string
 	created proto.Message
 	request string
 }
@@ -40,6 +42,9 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 	if err != nil {
 		return nil, err
 	}
+	if m.pb.GetOsBoot() != nil {
+		return nil, osFormRefusal(m)
+	}
 	if !m.running() {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" is "+m.pb.GetState().String()+", not Running or Paused")
 	}
@@ -62,7 +67,7 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 	sum := sha256.Sum256(append(manifest, state...))
 	pb.Digest = "sha256:" + hex.EncodeToString(sum[:])
 	pb.SizeBytes = uint64(len(state))
-	s.snapshots[pb.GetId()] = &snapshot{pb: pb, machine: proto.CloneOf(m.pb), created: proto.CloneOf(req), request: req.GetRequestId()}
+	s.snapshots[pb.GetId()] = &snapshot{pb: pb, machine: proto.CloneOf(m.pb), user: m.user, created: proto.CloneOf(req), request: req.GetRequestId()}
 	return &v1alpha2.SnapshotMachineResponse{SnapshotId: pb.GetId(), Digest: pb.GetDigest()}, nil
 }
 
@@ -126,7 +131,7 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	pb.Fenced = false
 	pb.FenceLapsedAt = nil
 	pb.LastFailureReason = ""
-	m := &machine{pb: pb, created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
+	m := &machine{pb: pb, user: snap.user, created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
 	s.machines[pb.GetId()] = m
 	s.disks[root] = &disk{pb: &v1alpha2.Disk{Id: root, SizeBytes: pb.GetRootDiskBytes(), HolderMachineId: pb.GetId(), Filesystem: v1alpha2.Filesystem_FILESYSTEM_EXT4}}
 	for _, a := range pb.GetDisks() {
