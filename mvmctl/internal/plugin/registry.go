@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/sigstore/sigstore-go/pkg/sign"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
@@ -75,7 +74,7 @@ type Pushed struct {
 
 // Push copies every tagged plugin of the layout at dir to target, a repository, and, with a key,
 // pushes a cosign signature of each manifest as a referrer of it (ADR 0152 item 5).
-func Push(ctx context.Context, dir string, target oras.Target, key sign.Keypair) ([]Pushed, error) {
+func Push(ctx context.Context, dir string, target oras.Target, key *Key) ([]Pushed, error) {
 	store, err := oci.New(dir)
 	if err != nil {
 		return nil, err
@@ -110,7 +109,7 @@ func Push(ctx context.Context, dir string, target oras.Target, key sign.Keypair)
 
 // pushSignature signs the manifest desc and pushes the bundle as a referrer manifest, as cosign
 // stores a Sigstore bundle.
-func pushSignature(ctx context.Context, store content.Fetcher, target oras.Target, desc ocispec.Descriptor, key sign.Keypair) (string, error) {
+func pushSignature(ctx context.Context, store content.Fetcher, target oras.Target, desc ocispec.Descriptor, key *Key) (string, error) {
 	raw, err := content.FetchAll(ctx, store, desc)
 	if err != nil {
 		return "", err

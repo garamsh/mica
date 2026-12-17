@@ -2,7 +2,8 @@ package plugin
 
 import (
 	"context"
-	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,10 +15,9 @@ import (
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	protocommon "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
-	"github.com/sigstore/sigstore-go/pkg/sign"
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
-	"github.com/sigstore/sigstore/pkg/signature"
 	"google.golang.org/protobuf/encoding/protojson"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
@@ -102,65 +102,47 @@ func AddToLayout(ctx context.Context, dir string, cfg libplugin.Config, layers [
 	return desc, store.Tag(ctx, desc, tag)
 }
 
-// keypair signs with a key the caller holds; sigstore-go's own keypair makes a key of its own.
-type keypair struct {
-	signer  crypto.Signer
-	details signature.AlgorithmDetails
-}
+// Key is a cosign signing key: an ECDSA P-256 private key.
+type Key struct{ priv *ecdsa.PrivateKey }
 
-// LoadKey reads an unencrypted PEM private key, ECDSA P-256 or Ed25519, as a cosign keypair.
-func LoadKey(p []byte) (sign.Keypair, error) {
+// LoadKey reads an unencrypted PEM private key, which must be ECDSA P-256, the key cosign makes.
+func LoadKey(p []byte) (*Key, error) {
 	priv, err := cryptoutils.UnmarshalPEMToPrivateKey(p, cryptoutils.SkipPassword)
 	if err != nil {
 		return nil, fmt.Errorf("the signing key: %w", err)
 	}
-	s, ok := priv.(crypto.Signer)
-	if !ok {
-		return nil, errors.New("the signing key cannot sign")
+	k, ok := priv.(*ecdsa.PrivateKey)
+	if !ok || k.Curve != elliptic.P256() {
+		return nil, errors.New("the signing key is not an ECDSA P-256 key")
 	}
-	details, err := signature.GetDefaultAlgorithmDetails(s.Public())
-	if err != nil {
-		return nil, fmt.Errorf("the signing key: %w", err)
-	}
-	return keypair{signer: s, details: details}, nil
-}
-
-func (k keypair) GetHashAlgorithm() protocommon.HashAlgorithm { return k.details.GetProtoHashType() }
-func (k keypair) GetSigningAlgorithm() protocommon.PublicKeyDetails {
-	return k.details.GetSignatureAlgorithm()
-}
-func (k keypair) GetHint() []byte {
-	der, err := cryptoutils.MarshalPublicKeyToDER(k.signer.Public())
-	if err != nil {
-		return nil
-	}
-	sum := sha256.Sum256(der)
-	return []byte(base64.StdEncoding.EncodeToString(sum[:]))
-}
-func (k keypair) GetKeyAlgorithm() string        { return "" }
-func (k keypair) GetPublicKey() crypto.PublicKey { return k.signer.Public() }
-func (k keypair) GetPublicKeyPem() (string, error) {
-	b, err := cryptoutils.MarshalPublicKeyToPEM(k.signer.Public())
-	return string(b), err
-}
-func (k keypair) SignData(_ context.Context, data []byte) ([]byte, []byte, error) {
-	h := k.details.GetHashType()
-	toSign := data
-	if h != crypto.Hash(0) {
-		hh := h.New()
-		hh.Write(data)
-		toSign = hh.Sum(nil)
-	}
-	sig, err := k.signer.Sign(rand.Reader, toSign, h)
-	return sig, toSign, err
+	return &Key{priv: k}, nil
 }
 
 // SignManifest is a cosign signature of the manifest raw: a Sigstore bundle whose message digest is
-// the manifest's digest, the form lib/trust checks against a trusted key (ADR 0149 item 3).
-func SignManifest(raw []byte, k sign.Keypair) (trust.Signature, error) {
-	b, err := sign.Bundle(&sign.PlainData{Data: raw}, k, sign.BundleOptions{})
+// the manifest's digest, signed with k, the form lib/trust checks against a trusted key (ADR 0149
+// item 3). It is built from the bundle's own types, as sigstore-go's signer builds one for a key.
+func SignManifest(raw []byte, k *Key) (trust.Signature, error) {
+	sum := sha256.Sum256(raw)
+	sig, err := ecdsa.SignASN1(rand.Reader, k.priv, sum[:])
 	if err != nil {
 		return trust.Signature{}, err
+	}
+	der, err := cryptoutils.MarshalPublicKeyToDER(k.priv.Public())
+	if err != nil {
+		return trust.Signature{}, err
+	}
+	hint := sha256.Sum256(der)
+	b := &protobundle.Bundle{
+		MediaType: trust.MediaTypeSigstoreBundle,
+		VerificationMaterial: &protobundle.VerificationMaterial{
+			Content: &protobundle.VerificationMaterial_PublicKey{PublicKey: &protocommon.PublicKeyIdentifier{
+				Hint: base64.StdEncoding.EncodeToString(hint[:]),
+			}},
+		},
+		Content: &protobundle.Bundle_MessageSignature{MessageSignature: &protocommon.MessageSignature{
+			MessageDigest: &protocommon.HashOutput{Algorithm: protocommon.HashAlgorithm_SHA2_256, Digest: sum[:]},
+			Signature:     sig,
+		}},
 	}
 	j, err := protojson.Marshal(b)
 	if err != nil {

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sigstore/sigstore-go/pkg/sign"
 	"github.com/spf13/pflag"
 
 	"github.com/garamsh/mvmd/lib/machineapi"
@@ -134,7 +133,7 @@ func machineClient(url, cert, key, ca string) (*machineapi.Client, error) {
 
 const pluginPushLong = `push copies every tagged plugin of the OCI image layout <layout>, as plugin build wrote it, to
 <repository> under the same tags, with the credentials of the Docker configuration (docker login).
-With --sign-key, an unencrypted PEM private key (ECDSA P-256 or Ed25519), it also pushes a cosign
+With --sign-key, an unencrypted PEM ECDSA P-256 private key, the kind cosign makes, it also pushes a cosign
 signature of each manifest, a Sigstore bundle referring to it, which a TrustPolicy trusting the
 public key verifies (ADR 0149 item 3). Without it the plugins are unsigned; cosign sign can sign
 them afterwards.`
@@ -146,7 +145,7 @@ func pluginPush(fs *pflag.FlagSet) runner {
 		if err := positional(args, 2); err != nil {
 			return err
 		}
-		var key sign.Keypair
+		var key *plugin.Key
 		if *keyFile != "" {
 			p, err := os.ReadFile(*keyFile)
 			if err != nil {
