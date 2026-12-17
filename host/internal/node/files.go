@@ -105,21 +105,12 @@ func (a *NodeAPI) writeFile(w http.ResponseWriter, r *http.Request, t *callTarge
 	body := http.MaxBytesReader(w, r.Body, nodeapi.MaxFileBytes)
 	buf := make([]byte, fileChunkBytes)
 	for {
-		n, readErr := io.ReadFull(body, buf)
-		if n > 0 {
-			chunk := &v1alpha2.WriteFileRequest{Part: &v1alpha2.WriteFileRequest_Chunk{Chunk: append([]byte(nil), buf[:n]...)}}
-			if err := stream.Send(chunk); err != nil {
-				_, err = stream.CloseAndRecv()
-				fileProblem(w, t, "write", err)
-				return
-			}
-		}
-		if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
-			break
-		}
-		if readErr != nil {
-			// Ending the call before the stream is closed leaves the old
-			// content.
+		n, readErr := fillChunk(body, buf)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			// Only io.EOF ends the body cleanly: net/http answers
+			// io.ErrUnexpectedEOF for a body cut short of its Content-Length
+			// or its last chunk. Ending the call before the stream is closed
+			// leaves the old content.
 			cancel()
 			var tooLarge *http.MaxBytesError
 			if errors.As(readErr, &tooLarge) {
@@ -129,12 +120,38 @@ func (a *NodeAPI) writeFile(w http.ResponseWriter, r *http.Request, t *callTarge
 			nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, "the body broke off: "+readErr.Error(), t.id), false)
 			return
 		}
+		if n > 0 {
+			chunk := &v1alpha2.WriteFileRequest{Part: &v1alpha2.WriteFileRequest_Chunk{Chunk: append([]byte(nil), buf[:n]...)}}
+			if err := stream.Send(chunk); err != nil {
+				_, err = stream.CloseAndRecv()
+				fileProblem(w, t, "write", err)
+				return
+			}
+		}
+		if readErr != nil {
+			break
+		}
 	}
 	if _, err := stream.CloseAndRecv(); err != nil {
 		fileProblem(w, t, "write", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// fillChunk reads r into buf until buf is full or r fails, answering the
+// bytes read and r's own error: unlike io.ReadFull it never turns a clean
+// io.EOF into io.ErrUnexpectedEOF, so the two stay apart.
+func fillChunk(r io.Reader, buf []byte) (int, error) {
+	n := 0
+	for n < len(buf) {
+		m, err := r.Read(buf[n:])
+		n += m
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // patchFile applies a patch to the file, waking the VM first.

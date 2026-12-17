@@ -1,10 +1,12 @@
 package node
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -31,6 +33,31 @@ func TestNodeAPIFileWriteThenRead(t *testing.T) {
 	got, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Equal(t, content, string(got))
+}
+
+func TestNodeAPIFileWriteCutShortKeepsTheFile(t *testing.T) {
+	srv, _, _ := newNodeAPI(t)
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt", "whole").StatusCode)
+
+	// An HTTP/1.1 body that ends 93 bytes short of its Content-Length: its
+	// reader answers io.ErrUnexpectedEOF, as net/http's does for a cut-off
+	// upload. The request's context stays live, so nothing else stops the
+	// write.
+	raw := "PUT " + sandboxPath + "/file?path=/work/a.txt HTTP/1.1\r\nHost: node\r\nAuthorization: Bearer alice\r\nContent-Length: 100\r\n\r\npartial"
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	require.NoError(t, err)
+	req = req.WithContext(t.Context())
+	rec := httptest.NewRecorder()
+	srv.Config.Handler.ServeHTTP(rec, req)
+	resp := rec.Result()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemInvalidRequest.TypeURI(), problemOf(t, resp).Type)
+
+	resp = send(t, srv, http.MethodGet, "alice", sandboxPath+"/file?path=/work/a.txt", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "whole", string(got), "a cut-off body leaves the old content")
 }
 
 func TestNodeAPIFileListSearchAndPatch(t *testing.T) {
