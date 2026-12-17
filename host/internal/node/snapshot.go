@@ -29,7 +29,7 @@ var ErrSnapshotNotFound = errors.New("the SandboxSnapshot is not found")
 var ErrSnapshotConflict = errors.New("the SandboxSnapshot changed since it was read")
 
 // SnapshotResources reads and writes SandboxSnapshots as the node agent's
-// own ServiceAccount (ADR 0168 item 2). Each write is made against the
+// own ServiceAccount (ADR 0169 item 2). Each write is made against the
 // resource version of the object it is given, and answers the new one.
 type SnapshotResources interface {
 	// SandboxSnapshots lists the SandboxSnapshots of every namespace.
@@ -51,7 +51,7 @@ const DefaultSnapshotInterval = 2 * time.Second
 // in the status; deletes the snapshot of each SandboxSnapshot being deleted
 // whose snapshot this node holds, before it lets the SandboxSnapshot go; and
 // answers which snapshot a new Sandbox's VM is restored from (ADR 0118 item
-// 8, ADR 0168).
+// 8, ADR 0169).
 type Snapshotter struct {
 	shim      *Shim
 	snapshots SnapshotResources

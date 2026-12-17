@@ -1,6 +1,6 @@
 // Package snapshotref judges the references to a SandboxSnapshot that admission sees: a
 // SandboxSnapshot's own Sandbox, a Sandbox's annotation naming the SandboxSnapshot it is created
-// from, and the node a Pod restored from one has to run on (ADR 0118 item 8, ADR 0168).
+// from, and the node a Pod restored from one has to run on (ADR 0118 item 8, ADR 0169).
 package snapshotref
 
 import (

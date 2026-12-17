@@ -8,12 +8,12 @@ import (
 )
 
 // AnnotationFromSnapshot, on a Sandbox, names a SandboxSnapshot of the Sandbox's own namespace
-// that its VM is restored from instead of booted (ADR 0118 item 8, ADR 0168 item 5). It is a
+// that its VM is restored from instead of booted (ADR 0118 item 8, ADR 0169 item 5). It is a
 // name, never a namespace and a name.
 const AnnotationFromSnapshot = "mvmd.garam.sh/from-snapshot"
 
 // SnapshotFinalizer holds a SandboxSnapshot until the node that holds its snapshot has deleted
-// it, blobs and all (ADR 0168 item 4).
+// it, blobs and all (ADR 0169 item 4).
 const SnapshotFinalizer = "mvmd.garam.sh/snapshot"
 
 // ConditionReady is a SandboxSnapshot's condition: True once its snapshot is stored on a node and

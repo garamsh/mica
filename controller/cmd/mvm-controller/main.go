@@ -2,7 +2,7 @@
 // cluster's Sandbox limit and the refusal of a Pod of an mvmd RuntimeClass that carries a
 // probe, a hostPath volume or a secret reference (ADR 0118, #1079), and the check of its images'
 // signatures against the cluster's TrustPolicy (ADR 0118 item 15, #1072), and the checks of a
-// SandboxSnapshot's references and the pinning of a Pod restored from one to its node (ADR 0168).
+// SandboxSnapshot's references and the pinning of a Pod restored from one to its node (ADR 0169).
 package main
 
 import (

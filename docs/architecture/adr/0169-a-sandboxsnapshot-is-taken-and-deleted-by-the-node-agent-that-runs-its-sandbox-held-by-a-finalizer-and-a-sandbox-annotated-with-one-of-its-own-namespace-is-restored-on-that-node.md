@@ -1,4 +1,4 @@
-# ADR 0168: A SandboxSnapshot is taken and deleted by the node agent that runs its Sandbox, held by a finalizer, and a Sandbox annotated with one of its own namespace is restored on that node
+# ADR 0169: A SandboxSnapshot is taken and deleted by the node agent that runs its Sandbox, held by a finalizer, and a Sandbox annotated with one of its own namespace is restored on that node
 
 > Status: proposed
 > Date: 2026-12-17
