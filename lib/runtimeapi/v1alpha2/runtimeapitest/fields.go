@@ -54,8 +54,10 @@ func RuntimeFigures(t *testing.T, cfg Config) {
 		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "create a Machine whose ceiling is above the Driver's limit")
 		r.absent(ceiling.GetMachineId(), "a create refused by the Driver's limit")
 
-		// Control: the limit itself is accepted.
+		// Control: the limit itself is accepted. The vCPUs are the ceiling's, so a Driver that
+		// cannot resize them takes it too.
 		at := r.request(r.name("conf-limit"))
+		at.Resources = &v1alpha2.Resources{CpuCount: limit, MemoryBytes: at.GetResources().GetMemoryBytes()}
 		at.ResourceCeiling = &v1alpha2.Resources{CpuCount: limit}
 		_, err = r.c.CreateMachine(r.ctx(), at)
 		require.NoError(t, err, "create a Machine whose ceiling is the Driver's limit")

@@ -1,6 +1,7 @@
 package runtimeapitest
 
 import (
+	"context"
 	"errors"
 	"io"
 	"slices"
@@ -178,10 +179,8 @@ func Exec(t *testing.T, cfg Config) {
 		r.kind(resize(r.name("unknown"), 30, 100), v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a resize of an exec the Machine has no record of")
 		_, err = r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: id, ExecId: req.GetExecId(), Data: []byte("typed\n")})
 		require.NoError(t, err, "a command on a terminal takes input")
-		require.Eventually(t, func() bool {
-			out, _ := r.readExecFrom(id, req.GetExecId(), 0, 0)
-			return strings.Contains(string(out), "typed")
-		}, r.timeout(), 50*time.Millisecond, "what was typed comes back on the terminal")
+		assert.Contains(t, string(r.readExecUntil(id, req.GetExecId(), "typed")), "typed",
+			"what was typed comes back on the terminal")
 		_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: id, ExecId: req.GetExecId(), Signal: 9})
 		require.NoError(t, err)
 		_, _, record := r.readExec(id, req.GetExecId())
@@ -210,6 +209,26 @@ func (r *run) timeout() time.Duration {
 func (r *run) readExecFrom(id, exec string, after, tail uint64) ([]byte, error) {
 	out, _, _, err := r.readExecOnce(id, exec, after, tail)
 	return out, err
+}
+
+// readExecUntil follows a running exec's output from its start until it holds want, the command
+// ends or the timeout passes, and answers what it read. The stream of a running command does not
+// end, so a read of it that waits for the end never returns while the command runs.
+func (r *run) readExecUntil(id, exec, want string) []byte {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), r.timeout())
+	defer cancel()
+	stream, err := r.c.ReadExecOutput(ctx, &v1alpha2.ReadExecOutputRequest{MachineId: id, ExecId: exec})
+	require.NoError(r.t, err, "follow the output of %s", exec)
+	var out []byte
+	for !strings.Contains(string(out), want) {
+		msg, err := stream.Recv()
+		if err != nil {
+			break
+		}
+		out = append(out, msg.GetChunk().GetData()...)
+	}
+	return out
 }
 
 // readExecOnce reads what the node holds of an exec's output after the offset, or of its tail,
