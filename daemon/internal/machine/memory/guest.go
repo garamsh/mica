@@ -53,6 +53,8 @@ type Guest struct {
 	grows      map[machine.MachineID][]machine.DiskID
 	probeFeeds map[machine.MachineID]*probeFeed
 	agent      machine.GuestAgent
+	// programs is whether Exec runs its command as one of programs.go's.
+	programs bool
 }
 
 type guestExec struct {
@@ -68,6 +70,10 @@ type guestExec struct {
 	// sizes are the window sizes of the command's terminal, the one it was
 	// started with first, and none for a command on pipes.
 	sizes []machine.TerminalSize
+	// program is the program of programs.go that runs as the command, and
+	// timer what ends it at its time limit; both are unset otherwise.
+	program string
+	timer   *time.Timer
 }
 
 // NewGuest returns a Guest with no files and no commands, holding the newest
@@ -253,6 +259,11 @@ func (g *Guest) Exec(_ context.Context, _ machine.MachineID, exec machine.ExecID
 		if spec.Terminal != nil {
 			e.sizes = []machine.TerminalSize{*spec.Terminal}
 		}
+		if g.programs {
+			if reason := g.startProgram(e, spec); reason != "" {
+				e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
+			}
+		}
 		g.execs[exec] = e
 	}
 	if g.loseExec {
@@ -278,7 +289,11 @@ func (g *Guest) Started(exec machine.ExecID) int {
 func (g *Guest) Emit(exec machine.ExecID, stream machine.OutputStream, data string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	e := g.execs[exec]
+	g.emit(g.execs[exec], stream, data)
+}
+
+// emit appends the data to the command's output. g.mu is held.
+func (g *Guest) emit(e *guestExec, stream machine.OutputStream, data string) {
 	e.output = append(e.output, machine.OutputChunk{Stream: stream, Offset: e.next, Data: []byte(data)})
 	e.next += uint64(len(data))
 	e.held += len(data)
@@ -330,6 +345,9 @@ func (g *Guest) Signal(_ context.Context, _ machine.MachineID, exec machine.Exec
 		return machine.ErrExecNotRunning
 	}
 	g.signals[exec] = append(g.signals[exec], signal)
+	if e.program != "" && endsProgram(signal) {
+		endProgram(e, signal)
+	}
 	return nil
 }
 
@@ -358,6 +376,7 @@ func (g *Guest) WriteExecInput(_ context.Context, _ machine.MachineID, exec mach
 	}
 	e.input = append(e.input, fresh...)
 	e.closed = e.closed || closeInput
+	g.takeInput(e, fresh)
 	return machine.ExecInput{Accepted: uint64(len(e.input)), Closed: e.closed}, nil
 }
 
@@ -548,8 +567,10 @@ func (g *Guest) WriteFile(_ context.Context, id machine.MachineID, path string, 
 	return nil
 }
 
-// PatchFile implements machine.Guest. A patch is the new content, which keeps
-// the substitute from modelling a patch format.
+// PatchFile implements machine.Guest. The patch is a unified diff, applied as
+// the Guest Agent applies one; a diff that does not apply to the file, or that
+// does not bring it to the expected digest, leaves the file as it was and is
+// machine.ErrPatchPrecondition.
 func (g *Guest) PatchFile(_ context.Context, id machine.MachineID, path, base, expected string, owner *machine.IDs, patch []byte) (machine.PatchOutcome, error) {
 	if err := g.enter("patch-file"); err != nil {
 		return 0, err
@@ -564,7 +585,14 @@ func (g *Guest) PatchFile(_ context.Context, id machine.MachineID, path, base, e
 	case expected:
 		return machine.PatchAlreadyApplied, nil
 	case base:
-		g.files[id][path] = slices.Clone(patch)
+		patched, err := applyUnifiedDiff(current, patch)
+		if err != nil {
+			return 0, fmt.Errorf("%w: the patch does not apply: %v", machine.ErrPatchPrecondition, err)
+		}
+		if Digest(patched) != expected {
+			return 0, fmt.Errorf("%w: the patched file is not at the expected digest", machine.ErrPatchPrecondition)
+		}
+		g.files[id][path] = patched
 		g.own(id, path, owner)
 		return machine.PatchApplied, nil
 	}
@@ -633,7 +661,8 @@ func (g *Guest) list(id machine.MachineID, path string) ([]machine.FileEntry, er
 // SearchFiles implements machine.Guest: the files under path whose path
 // relative to it matches the pattern, in runs of entriesPerMessage. The
 // pattern is the Guest Agent's glob (glob.go). Unlike the agent it finds files
-// only, never a directory.
+// only, never a directory. A path that names a file is machine.ErrNotDirectory,
+// and one with nothing under it is machine.ErrFileAbsent, as ListFiles answers.
 func (g *Guest) SearchFiles(_ context.Context, id machine.MachineID, path, pattern string, send func([]string) error) error {
 	if err := g.enter("search-files"); err != nil {
 		return err
@@ -644,13 +673,23 @@ func (g *Guest) SearchFiles(_ context.Context, id machine.MachineID, path, patte
 	}
 	dir := strings.TrimSuffix(path, "/") + "/"
 	g.mu.Lock()
+	_, isFile := g.files[id][path]
 	var out []string
+	found := false
 	for p := range g.files[id] {
-		if rest, under := strings.CutPrefix(p, dir); under && matchGlob(re, rest) {
+		rest, under := strings.CutPrefix(p, dir)
+		found = found || under
+		if under && matchGlob(re, rest) {
 			out = append(out, p)
 		}
 	}
 	g.mu.Unlock()
+	switch {
+	case isFile:
+		return machine.ErrNotDirectory
+	case !found:
+		return machine.ErrFileAbsent
+	}
 	sort.Strings(out)
 	for len(out) > 0 {
 		n := min(entriesPerMessage, len(out))

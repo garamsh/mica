@@ -93,7 +93,7 @@ func TestWriteFileAndPatchFile_Owner(t *testing.T) {
 		assert.Equal(t, *owner, got)
 
 		e.guest.PutFile("m", "/p", "old")
-		require.NoError(t, e.svc.PatchFile(ctx, "m", "/p", base, expected, owner, []byte("new")))
+		require.NoError(t, e.svc.PatchFile(ctx, "m", "/p", base, expected, owner, memory.Rewrite("old", "new")))
 		got, ok = e.guest.Owner("m", "/p")
 		require.True(t, ok, "the patch named an owner")
 		assert.Equal(t, *owner, got)
@@ -110,12 +110,12 @@ func TestWriteFileAndPatchFile_Owner(t *testing.T) {
 		e.guest.PutFile("m", "/f", "old")
 
 		requireKind(t, e.svc.WriteFile(ctx, "m", "/f", owner, bytes.NewReader([]byte("new"))), machine.ErrPreconditionFailed)
-		requireKind(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, owner, []byte("new")), machine.ErrPreconditionFailed)
+		requireKind(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, owner, memory.Rewrite("old", "new")), machine.ErrPreconditionFailed)
 		got, _ := e.guest.File("m", "/f")
 		assert.Equal(t, "old", got)
 
 		// Control: the same calls naming no owner are taken.
-		require.NoError(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, []byte("new")))
+		require.NoError(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, memory.Rewrite("old", "new")))
 		require.NoError(t, e.svc.WriteFile(ctx, "m", "/f", nil, bytes.NewReader([]byte("new"))))
 	})
 
@@ -129,7 +129,7 @@ func TestWriteFileAndPatchFile_Owner(t *testing.T) {
 			e.guest.PutFile("m", "/f", "old")
 
 			requireKind(t, e.svc.WriteFile(ctx, "m", "/f", refused, bytes.NewReader([]byte("new"))), machine.ErrInvalid)
-			requireKind(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, refused, []byte("new")), machine.ErrInvalid)
+			requireKind(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, refused, memory.Rewrite("old", "new")), machine.ErrInvalid)
 			got, _ := e.guest.File("m", "/f")
 			assert.Equal(t, "old", got)
 			_, ok := e.guest.Owner("m", "/f")

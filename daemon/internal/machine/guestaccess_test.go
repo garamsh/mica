@@ -436,7 +436,7 @@ func TestWriteFile(t *testing.T) {
 func TestPatchFile(t *testing.T) {
 	ctx := context.Background()
 	refusedUnlessRunning(t, func(e *env) error {
-		return e.svc.PatchFile(ctx, "m", "/f", memory.Digest([]byte("old")), memory.Digest([]byte("new")), nil, []byte("new"))
+		return e.svc.PatchFile(ctx, "m", "/f", memory.Digest([]byte("old")), memory.Digest([]byte("new")), nil, memory.Rewrite("old", "new"))
 	})
 
 	base, expected := memory.Digest([]byte("old")), memory.Digest([]byte("new"))
@@ -444,7 +444,7 @@ func TestPatchFile(t *testing.T) {
 	e.inState(t, "m", machine.StateRunning)
 	e.guest.PutFile("m", "/f", "old")
 
-	require.NoError(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, []byte("new")), "at the base digest: applied")
+	require.NoError(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, memory.Rewrite("old", "new")), "at the base digest: applied")
 	got, _ := e.guest.File("m", "/f")
 	assert.Equal(t, "new", got)
 
@@ -455,7 +455,7 @@ func TestPatchFile(t *testing.T) {
 	assert.Equal(t, before+1, e.guest.Calls("patch-file"))
 
 	e.guest.PutFile("m", "/f", "elsewhere")
-	requireKind(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, []byte("new")), machine.ErrPreconditionFailed)
+	requireKind(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, memory.Rewrite("old", "new")), machine.ErrPreconditionFailed)
 	got, _ = e.guest.File("m", "/f")
 	assert.Equal(t, "elsewhere", got, "the old content")
 
@@ -584,7 +584,7 @@ func TestGuestFileOperations_RejectAPathThatIsNotAbsolute(t *testing.T) {
 			return e.svc.WriteFile(ctx, "m", path, nil, bytes.NewReader([]byte("new")))
 		},
 		"patch file": func(e *env, path string) error {
-			return e.svc.PatchFile(ctx, "m", path, base, expected, nil, []byte("new"))
+			return e.svc.PatchFile(ctx, "m", path, base, expected, nil, memory.Rewrite("old", "new"))
 		},
 		"list files": func(e *env, path string) error { _, err := listEntries(ctx, e.svc, path); return err },
 		"search files": func(e *env, path string) error {
@@ -630,7 +630,7 @@ func TestReadWriteAndPatch_RejectAPathThatNamesNoFile(t *testing.T) {
 			return e.svc.WriteFile(ctx, "m", path, nil, bytes.NewReader([]byte("new")))
 		},
 		"patch file": func(e *env, path string) error {
-			return e.svc.PatchFile(ctx, "m", path, base, expected, nil, []byte("new"))
+			return e.svc.PatchFile(ctx, "m", path, base, expected, nil, memory.Rewrite("old", "new"))
 		},
 	}
 	for name, op := range ops {
