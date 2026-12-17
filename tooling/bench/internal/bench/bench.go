@@ -1,8 +1,10 @@
-// Package bench measures the latency of the Machine API by the basis fast-sandbox and other
-// sandboxes are measured by: from a caller's call until its first answer comes back. The cold
-// scenario measures a Machine's whole life from its create call until its first exec answer; the
-// resume scenario measures waking a stopped Machine, from its start call until its first exec
-// answer. The results are a Report of per-scenario statistics, by the nearest-rank method.
+// Package bench measures the latency of the Machine API, and of a Sandbox through the node API, by
+// the basis fast-sandbox and other sandboxes are measured by: from a caller's call until its first
+// answer comes back. The cold scenario measures a Machine's whole life from its create call until
+// its first exec answer; the resume scenario measures waking a sleeping Machine, from its wake call
+// until its first exec answer. A Sandbox adds two: the disk scenario wakes it from the node's disk,
+// and the traffic scenario wakes it by a connection to its wake port, until the guest's first byte.
+// The results are a Report of per-scenario statistics, by the nearest-rank method.
 package bench
 
 import (
@@ -14,8 +16,10 @@ import (
 
 // The scenarios mvm-bench runs.
 const (
-	ScenarioCold   = "cold"
-	ScenarioResume = "resume"
+	ScenarioCold    = "cold"
+	ScenarioResume  = "resume"
+	ScenarioDisk    = "disk"
+	ScenarioTraffic = "traffic"
 )
 
 // Spec is what a benchmark Machine is asked to be: the fields of a create the scenarios take from
@@ -25,31 +29,58 @@ type Spec struct {
 	CPU           uint32
 	MemoryBytes   uint64
 	RootDiskBytes uint64
+	// WakePort is the node port and guest port, nodePort:guestPort, a Sandbox is woken through by
+	// a connection; empty is none. The traffic scenario's Sandbox alone is given one.
+	WakePort string
 }
 
-// Backend is the Machine API the scenarios run through: create a Machine, wait for its first
-// answer, stop it and wait until it is stopped, wake it, delete it. The waits belong to the
-// operations that need them, so a backend answers the phase a wait watches itself. A backend of
-// another API, as #1088 adds, satisfies this interface.
+// Backend is the API the scenarios run through: create a Machine, wait for its first answer, put
+// it to sleep and wait until it sleeps, wake it, delete it. The waits belong to the operations
+// that need them, so a backend answers the phase a wait watches itself.
 type Backend interface {
 	// Create makes the Machine name of spec.
 	Create(ctx context.Context, name string, spec Spec) error
 	// FirstResponse waits until the Machine name answers an exec, and returns when it does.
 	FirstResponse(ctx context.Context, name string) error
-	// Stop stops the Machine name and returns once it is stopped.
-	Stop(ctx context.Context, name string) error
-	// Wake starts the stopped Machine name.
+	// Sleep puts the Machine name to sleep and returns once it sleeps: the Machine API stops it,
+	// a Sandbox is paused in memory.
+	Sleep(ctx context.Context, name string) error
+	// Wake wakes the sleeping Machine name.
 	Wake(ctx context.Context, name string) error
 	// Delete removes the Machine name.
 	Delete(ctx context.Context, name string) error
 }
 
-// Report is a whole benchmark: the server's info and the result of each scenario that ran, a
-// scenario that did not run being absent.
+// DiskBackend is a Backend whose sleep deepens from memory to the node's disk, as a Sandbox's does
+// after the node agent's --disk-after (ADR 0167).
+type DiskBackend interface {
+	Backend
+	// OnDisk waits until the sleeping name sleeps on the node's disk, and returns when it does.
+	OnDisk(ctx context.Context, name string) error
+	// MemoryRestored waits until the woken name's Pod holds the memory request it was created
+	// with again, no resize pending or in progress, and returns an error saying what it holds
+	// when that does not come.
+	MemoryRestored(ctx context.Context, name string) error
+}
+
+// TrafficBackend is a Backend whose sleeping Machine wakes on a connection to its wake port, as a
+// Sandbox with the annotation mvmd.garam.sh/wake-ports does.
+type TrafficBackend interface {
+	Backend
+	// FirstByte connects to the wake port of name, made with Spec.WakePort, asks the guest port
+	// for an answer and returns once its first byte comes back.
+	FirstByte(ctx context.Context, name string) error
+}
+
+// Report is a whole benchmark: the backend that ran it, the Machine API server's info and the
+// result of each scenario that ran, a scenario that did not run being absent.
 type Report struct {
-	Info   *Info     `json:"info,omitempty"`
-	Cold   *Scenario `json:"cold,omitempty"`
-	Resume *Scenario `json:"resume,omitempty"`
+	Backend string        `json:"backend"`
+	Info    *Info         `json:"info,omitempty"`
+	Cold    *Scenario     `json:"cold,omitempty"`
+	Resume  *Scenario     `json:"resume,omitempty"`
+	Disk    *DiskScenario `json:"disk,omitempty"`
+	Traffic *Scenario     `json:"traffic,omitempty"`
 }
 
 // Info is what the server's GET info answers of itself: the version it speaks and the release of
@@ -72,18 +103,22 @@ type Scenario struct {
 	Errors []string  `json:"errors,omitempty"`
 }
 
+// DiskScenario is the result of the disk scenario: its times, and after how many of its timed
+// rounds the Pod's memory request came back, with what it held after the others.
+type DiskScenario struct {
+	Scenario
+	MemoryRestored int      `json:"memory_restored"`
+	MemoryErrors   []string `json:"memory_errors,omitempty"`
+}
+
 // RunCold runs the cold scenario n times: a Machine named bench-1, bench-2, ..., each timed from
 // its create call until its first exec answer comes back, each deleted after its run, failed or
 // not. A run that fails is counted with its error and left out of the statistics.
 func RunCold(ctx context.Context, b Backend, spec Spec, n int) *Scenario {
 	sc := &Scenario{}
-	record := func(ms float64) {
-		sc.Runs++
-		sc.RunMS = append(sc.RunMS, ms)
-	}
 	for i := range n {
 		name := fmt.Sprintf("bench-%d", i+1)
-		err := func() error {
+		ms, err := func() (float64, error) {
 			created := false
 			defer func() {
 				if created {
@@ -94,76 +129,148 @@ func RunCold(ctx context.Context, b Backend, spec Spec, n int) *Scenario {
 			}()
 			start := time.Now()
 			if err := b.Create(ctx, name, spec); err != nil {
-				return fmt.Errorf("create %s: %w", name, err)
+				return 0, fmt.Errorf("create %s: %w", name, err)
 			}
 			created = true
 			if err := b.FirstResponse(ctx, name); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+				return 0, fmt.Errorf("%s: %w", name, err)
 			}
-			record(float64(time.Since(start).Microseconds()) / 1000)
-			return nil
+			return since(start), nil
 		}()
-		if err != nil {
-			sc.Failed++
-			sc.Errors = append(sc.Errors, err.Error())
-		}
+		sc.add(ms, err)
 	}
 	finalize(sc)
 	return sc
 }
 
-// resumeName is the one Machine the resume scenario runs on.
-const resumeName = "bench-resume"
+// The one Machine each scenario of rounds runs on.
+const (
+	resumeName  = "bench-resume"
+	diskName    = "bench-disk"
+	trafficName = "bench-traffic"
+)
 
 // RunResume runs the resume scenario n times on one Machine: it is created and answers an exec
-// once, then every round stops it and waits until it is stopped, which is not timed, and times
-// the round from its wake call until its first exec answer comes back. A round that fails is
-// counted with its error and left out of the statistics; the Machine is deleted at the end,
-// failed rounds included.
+// once, then every round puts it to sleep and waits until it sleeps, which is not timed, and
+// times the round from its wake call until its first exec answer comes back.
 func RunResume(ctx context.Context, b Backend, spec Spec, n int) *Scenario {
 	sc := &Scenario{}
-	if err := func() error {
-		if err := b.Create(ctx, resumeName, spec); err != nil {
-			return fmt.Errorf("create %s: %w", resumeName, err)
+	runRounds(ctx, b, resumeName, spec, n, sc, func() (float64, error) {
+		if err := sleep(ctx, b, resumeName); err != nil {
+			return 0, err
 		}
-		defer func() { _ = b.Delete(context.WithoutCancel(ctx), resumeName) }()
-		if err := b.FirstResponse(ctx, resumeName); err != nil {
-			return fmt.Errorf("%s: %w", resumeName, err)
+		return wakeToFirstResponse(ctx, b, resumeName)
+	})
+	finalize(sc)
+	return sc
+}
+
+// RunDisk runs the disk scenario n times on one Sandbox: it is created and answers an exec once,
+// then every round puts it to sleep in memory and waits until it sleeps on the node's disk, which
+// is not timed, times the round from its wake call until its first exec answer comes back, and
+// then waits, untimed, for its Pod's memory request to come back.
+func RunDisk(ctx context.Context, b DiskBackend, spec Spec, n int) *DiskScenario {
+	sc := &DiskScenario{}
+	runRounds(ctx, b, diskName, spec, n, &sc.Scenario, func() (float64, error) {
+		if err := sleep(ctx, b, diskName); err != nil {
+			return 0, err
+		}
+		if err := b.OnDisk(ctx, diskName); err != nil {
+			return 0, fmt.Errorf("%s on the node's disk: %w", diskName, err)
+		}
+		ms, err := wakeToFirstResponse(ctx, b, diskName)
+		if err != nil {
+			return 0, err
+		}
+		if err := b.MemoryRestored(ctx, diskName); err != nil {
+			sc.MemoryErrors = append(sc.MemoryErrors, fmt.Sprintf("%s: %v", diskName, err))
+		} else {
+			sc.MemoryRestored++
+		}
+		return ms, nil
+	})
+	finalize(&sc.Scenario)
+	return sc
+}
+
+// RunTraffic runs the traffic scenario n times on one Sandbox made with spec's wake port: it is
+// created and answers an exec once, then every round puts it to sleep in memory and waits until it
+// sleeps, which is not timed, and times the round from its connection to the wake port until the
+// guest's first byte comes back.
+func RunTraffic(ctx context.Context, b TrafficBackend, spec Spec, n int) *Scenario {
+	sc := &Scenario{}
+	runRounds(ctx, b, trafficName, spec, n, sc, func() (float64, error) {
+		if err := sleep(ctx, b, trafficName); err != nil {
+			return 0, err
+		}
+		start := time.Now()
+		if err := b.FirstByte(ctx, trafficName); err != nil {
+			return 0, fmt.Errorf("%s: the first byte: %w", trafficName, err)
+		}
+		return since(start), nil
+	})
+	finalize(sc)
+	return sc
+}
+
+// runRounds creates the Machine name of spec and waits for its first exec answer, then runs round
+// n times, recording each in sc. A round that fails is counted with its error and left out of the
+// statistics; the Machine is deleted at the end, failed rounds and a cancel included.
+func runRounds(ctx context.Context, b Backend, name string, spec Spec, n int, sc *Scenario, round func() (float64, error)) {
+	err := func() error {
+		if err := b.Create(ctx, name, spec); err != nil {
+			return fmt.Errorf("create %s: %w", name, err)
+		}
+		defer func() { _ = b.Delete(context.WithoutCancel(ctx), name) }()
+		if err := b.FirstResponse(ctx, name); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
 		for range n {
-			ms, err := resumeRound(ctx, b)
-			if err != nil {
-				sc.Failed++
-				sc.Errors = append(sc.Errors, err.Error())
-				continue
-			}
-			sc.Runs++
-			sc.RunMS = append(sc.RunMS, ms)
+			sc.add(round())
 		}
 		return nil
-	}(); err != nil {
+	}()
+	if err != nil {
 		sc.Failed++
 		sc.Errors = append(sc.Errors, err.Error())
 	}
-	finalize(sc)
-	return sc
 }
 
-// resumeRound runs one round of the resume scenario: it stops the Machine and returns once it is
-// stopped, which is not timed, and times the round from its wake call until its first exec answer
-// comes back.
-func resumeRound(ctx context.Context, b Backend) (float64, error) {
-	if err := b.Stop(ctx, resumeName); err != nil {
-		return 0, fmt.Errorf("stop %s: %w", resumeName, err)
+// sleep puts the Machine name to sleep and returns once it sleeps.
+func sleep(ctx context.Context, b Backend, name string) error {
+	if err := b.Sleep(ctx, name); err != nil {
+		return fmt.Errorf("sleep %s: %w", name, err)
 	}
+	return nil
+}
+
+// wakeToFirstResponse times the sleeping Machine name from its wake call until its first exec
+// answer comes back.
+func wakeToFirstResponse(ctx context.Context, b Backend, name string) (float64, error) {
 	start := time.Now()
-	if err := b.Wake(ctx, resumeName); err != nil {
-		return 0, fmt.Errorf("wake %s: %w", resumeName, err)
+	if err := b.Wake(ctx, name); err != nil {
+		return 0, fmt.Errorf("wake %s: %w", name, err)
 	}
-	if err := b.FirstResponse(ctx, resumeName); err != nil {
-		return 0, fmt.Errorf("%s: %w", resumeName, err)
+	if err := b.FirstResponse(ctx, name); err != nil {
+		return 0, fmt.Errorf("%s: %w", name, err)
 	}
-	return float64(time.Since(start).Microseconds()) / 1000, nil
+	return since(start), nil
+}
+
+// since answers the milliseconds since start, to the microsecond.
+func since(start time.Time) float64 {
+	return float64(time.Since(start).Microseconds()) / 1000
+}
+
+// add records a run that took ms, or failed with err.
+func (sc *Scenario) add(ms float64, err error) {
+	if err != nil {
+		sc.Failed++
+		sc.Errors = append(sc.Errors, err.Error())
+		return
+	}
+	sc.Runs++
+	sc.RunMS = append(sc.RunMS, ms)
 }
 
 // finalize fills a Scenario's statistics from the times of its successful runs.

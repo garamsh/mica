@@ -8,10 +8,11 @@ import (
 	"github.com/garamsh/mvmd/lib/machineapi"
 )
 
-// The waits of the Machine API backend: a condition is polled every retryWait until it holds or
-// waitCap passes, the cap a scenario waits for at most.
+// The waits of the backends: a condition is polled every retryWait, or watchWait for one the API
+// server reports, until it holds or waitCap passes, the cap a scenario waits for at most.
 const (
 	retryWait = 50 * time.Millisecond
+	watchWait = 250 * time.Millisecond
 	waitCap   = 120 * time.Second
 )
 
@@ -41,7 +42,7 @@ func (b *MachineAPI) Create(ctx context.Context, name string, spec Spec) error {
 // Machine's start: a server answers an exec to a Machine that is not running with an error, and
 // the wait retries it until the exec succeeds or waitCap passes.
 func (b *MachineAPI) FirstResponse(ctx context.Context, name string) error {
-	if err := until(ctx, waitCap, func() (bool, error) {
+	if err := until(ctx, retryWait, waitCap, func() (bool, error) {
 		_, err := b.client.Exec(ctx, name, machineapi.ExecRequest{Command: []string{"true"}})
 		return err == nil, err
 	}); err != nil {
@@ -50,13 +51,13 @@ func (b *MachineAPI) FirstResponse(ctx context.Context, name string) error {
 	return nil
 }
 
-// Stop stops the Machine name with no grace and returns once it reports stopped, or waitCap
+// Sleep stops the Machine name with no grace and returns once it reports stopped, or waitCap
 // passes.
-func (b *MachineAPI) Stop(ctx context.Context, name string) error {
+func (b *MachineAPI) Sleep(ctx context.Context, name string) error {
 	if _, err := b.client.StopMachine(ctx, name, machineapi.StopRequest{}); err != nil {
 		return err
 	}
-	if err := until(ctx, waitCap, func() (bool, error) {
+	if err := until(ctx, retryWait, waitCap, func() (bool, error) {
 		m, err := b.client.Machine(ctx, name)
 		if err != nil {
 			return false, err
@@ -79,22 +80,27 @@ func (b *MachineAPI) Delete(ctx context.Context, name string) error {
 	return b.client.DeleteMachine(ctx, name)
 }
 
-// until calls cond every retryWait until it reports done, until ctx ends or cap passes. An error
+// until calls cond every interval until it reports done, until ctx ends or cap passes. An error
 // cond answers is a sign that the condition is not met yet, so it is retried. A ctx that ends
-// returns its own error; when cap passes until returns an error saying it timed out.
-func until(ctx context.Context, cap time.Duration, cond func() (bool, error)) error {
+// returns its own error; when cap passes until returns an error saying it timed out, with the
+// error cond answered last.
+func until(ctx context.Context, interval, cap time.Duration, cond func() (bool, error)) error {
 	deadline := time.Now().Add(cap)
 	for {
-		if done, _ := cond(); done {
+		done, err := cond()
+		if done {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
+			if err != nil {
+				return fmt.Errorf("timed out after %s: %w", cap, err)
+			}
 			return fmt.Errorf("timed out after %s", cap)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(retryWait):
+		case <-time.After(interval):
 		}
 	}
 }
