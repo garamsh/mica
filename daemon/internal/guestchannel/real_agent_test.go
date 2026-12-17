@@ -342,6 +342,22 @@ func TestRealAgent_FileCalls(t *testing.T) {
 	assert.Equal(t, []string{filepath.Join(dir, "g.log")}, found)
 }
 
+func TestRealAgent_RemoveFile(t *testing.T) {
+	ctx := context.Background()
+	g, _ := realAgent(t)
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	require.NoError(t, os.Mkdir(sub, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "f"), []byte("x"), 0o600))
+
+	assert.ErrorIs(t, g.RemoveFile(ctx, "m", sub), machine.ErrDirectoryNotEmpty)
+	assert.FileExists(t, filepath.Join(sub, "f"), "a refused removal removes nothing")
+	require.NoError(t, g.RemoveFile(ctx, "m", filepath.Join(sub, "f")))
+	require.NoError(t, g.RemoveFile(ctx, "m", sub), "an empty directory is removed")
+	assert.NoDirExists(t, sub)
+	assert.ErrorIs(t, g.RemoveFile(ctx, "m", sub), machine.ErrFileAbsent)
+}
+
 func TestRealAgent_ListFiles(t *testing.T) {
 	ctx := context.Background()
 	g, _ := realAgent(t)

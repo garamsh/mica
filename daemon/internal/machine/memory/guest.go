@@ -22,7 +22,7 @@ import (
 // and commands. It does not model a VMM, so it answers whether or not the
 // Machine runs; the lifecycle is what refuses a call. Its steps are "health",
 // "boot", "catch-up", "exec", "read-exec-output", "signal", "write-exec-input", "resize-terminal",
-// "read-file", "write-file", "patch-file", "list-files", "search-files", "terminate", "find-disk", "watch-probes",
+// "read-file", "write-file", "patch-file", "remove-file", "list-files", "search-files", "terminate", "find-disk", "watch-probes",
 // "release-disk" and "online-vcpus"; a failing step
 // answers machine.ErrGuestUnreachable unless told another error.
 type Guest struct {
@@ -100,7 +100,7 @@ func NewGuest(retention int) *Guest {
 		grows:      make(map[machine.MachineID][]machine.DiskID),
 		probeFeeds: make(map[machine.MachineID]*probeFeed),
 		retention:  retention,
-		agent:      machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal}},
+		agent:      machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile}},
 	}
 }
 
@@ -597,6 +597,35 @@ func (g *Guest) PatchFile(_ context.Context, id machine.MachineID, path, base, e
 		return machine.PatchApplied, nil
 	}
 	return 0, machine.ErrPatchPrecondition
+}
+
+// RemoveFile implements machine.Guest. The substitute holds no directory of
+// its own: a path with files under it is a directory that is not empty, one
+// with none names nothing, and one below a file is below no directory.
+func (g *Guest) RemoveFile(_ context.Context, id machine.MachineID, path string) error {
+	if err := g.enter("remove-file"); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for p := range g.files[id] {
+		if strings.HasPrefix(path, p+"/") {
+			return fmt.Errorf("%w: %s", machine.ErrNotDirectory, p)
+		}
+	}
+	if _, isFile := g.files[id][path]; isFile || g.special[id][path] {
+		delete(g.files[id], path)
+		delete(g.owners[id], path)
+		delete(g.special[id], path)
+		return nil
+	}
+	dir := strings.TrimSuffix(path, "/") + "/"
+	for p := range g.files[id] {
+		if strings.HasPrefix(p, dir) {
+			return machine.ErrDirectoryNotEmpty
+		}
+	}
+	return machine.ErrFileAbsent
 }
 
 // entriesPerMessage is how many entries a run holds, as the Guest Agent's

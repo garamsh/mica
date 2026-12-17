@@ -55,6 +55,7 @@ const (
 	RuntimeService_ReadFile_FullMethodName             = "/mvmd.runtime.v1alpha2.RuntimeService/ReadFile"
 	RuntimeService_WriteFile_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/WriteFile"
 	RuntimeService_PatchFile_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/PatchFile"
+	RuntimeService_RemoveFile_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/RemoveFile"
 	RuntimeService_ListFiles_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/ListFiles"
 	RuntimeService_SearchFiles_FullMethodName          = "/mvmd.runtime.v1alpha2.RuntimeService/SearchFiles"
 	RuntimeService_Console_FullMethodName              = "/mvmd.runtime.v1alpha2.RuntimeService/Console"
@@ -115,6 +116,7 @@ type RuntimeServiceClient interface {
 	ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadFileResponse], error)
 	WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileRequest, WriteFileResponse], error)
 	PatchFile(ctx context.Context, in *PatchFileRequest, opts ...grpc.CallOption) (*PatchFileResponse, error)
+	RemoveFile(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*RemoveFileResponse, error)
 	ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListFilesResponse], error)
 	SearchFiles(ctx context.Context, in *SearchFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SearchFilesResponse], error)
 	Console(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ConsoleRequest, ConsoleResponse], error)
@@ -513,6 +515,16 @@ func (c *runtimeServiceClient) PatchFile(ctx context.Context, in *PatchFileReque
 	return out, nil
 }
 
+func (c *runtimeServiceClient) RemoveFile(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*RemoveFileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveFileResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_RemoveFile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeServiceClient) ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListFilesResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &RuntimeService_ServiceDesc.Streams[6], RuntimeService_ListFiles_FullMethodName, cOpts...)
@@ -703,6 +715,7 @@ type RuntimeServiceServer interface {
 	ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[ReadFileResponse]) error
 	WriteFile(grpc.ClientStreamingServer[WriteFileRequest, WriteFileResponse]) error
 	PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error)
+	RemoveFile(context.Context, *RemoveFileRequest) (*RemoveFileResponse, error)
 	ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error
 	SearchFiles(*SearchFilesRequest, grpc.ServerStreamingServer[SearchFilesResponse]) error
 	Console(grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]) error
@@ -827,6 +840,9 @@ func (UnimplementedRuntimeServiceServer) WriteFile(grpc.ClientStreamingServer[Wr
 }
 func (UnimplementedRuntimeServiceServer) PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PatchFile not implemented")
+}
+func (UnimplementedRuntimeServiceServer) RemoveFile(context.Context, *RemoveFileRequest) (*RemoveFileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveFile not implemented")
 }
 func (UnimplementedRuntimeServiceServer) ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error {
 	return status.Error(codes.Unimplemented, "method ListFiles not implemented")
@@ -1429,6 +1445,24 @@ func _RuntimeService_PatchFile_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_RemoveFile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveFileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).RemoveFile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_RemoveFile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).RemoveFile(ctx, req.(*RemoveFileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_ListFiles_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ListFilesRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1723,6 +1757,10 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PatchFile",
 			Handler:    _RuntimeService_PatchFile_Handler,
+		},
+		{
+			MethodName: "RemoveFile",
+			Handler:    _RuntimeService_RemoveFile_Handler,
 		},
 		{
 			MethodName: "PullImage",

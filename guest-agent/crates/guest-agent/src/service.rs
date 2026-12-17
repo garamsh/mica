@@ -27,11 +27,12 @@ use crate::v1alpha1::{
     ListFilesRequest, ListFilesResponse, NotBooted, OnlineVcpusRequest, OnlineVcpusResponse,
     PatchFileRequest, PatchFileResponse, PluginRefused, ReadExecOutputRequest,
     ReadExecOutputResponse, ReadFileRequest, ReadFileResponse, ReleaseDiskRequest,
-    ReleaseDiskResponse, ResizeTerminalRequest, ResizeTerminalResponse, SearchFilesRequest,
-    SearchFilesResponse, SignalRequest, SignalResponse, TerminateRequest, TerminateResponse,
-    UpdateNetworkRequest, UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse,
-    WriteExecInputRequest, WriteExecInputResponse, WriteFileRequest, WriteFileResponse,
-    WrongFileKind, read_exec_output_response, write_file_request,
+    ReleaseDiskResponse, RemoveFileRequest, RemoveFileResponse, ResizeTerminalRequest,
+    ResizeTerminalResponse, SearchFilesRequest, SearchFilesResponse, SignalRequest, SignalResponse,
+    TerminateRequest, TerminateResponse, UpdateNetworkRequest, UpdateNetworkResponse,
+    WatchProbesRequest, WatchProbesResponse, WriteExecInputRequest, WriteExecInputResponse,
+    WriteFileRequest, WriteFileResponse, WrongFileKind, read_exec_output_response,
+    write_file_request,
 };
 
 /// The contract versions the agent serves.
@@ -39,7 +40,7 @@ const API_VERSIONS: [&str; 1] = ["v1alpha1"];
 
 /// The features the agent serves, each a name and a major version, which `Hello` answers with
 /// those the client also serves.
-const FEATURES: [&str; 2] = ["terminal/v1", "plugins/v1"];
+const FEATURES: [&str; 3] = ["terminal/v1", "plugins/v1", "remove-file/v1"];
 
 /// The features of `FEATURES` that the client lists, in the agent's order.
 fn common_features(client: &[String]) -> Vec<String> {
@@ -467,6 +468,15 @@ impl GuestService for Guest {
         Ok(Response::new(PatchFileResponse {
             outcome: outcome.into(),
         }))
+    }
+
+    async fn remove_file(
+        &self,
+        request: Request<RemoveFileRequest>,
+    ) -> Result<Response<RemoveFileResponse>, Status> {
+        self.boot.ready()?;
+        files::remove(&self.locks, &request.into_inner().path).await?;
+        Ok(Response::new(RemoveFileResponse {}))
     }
 
     type ListFilesStream = Batches<ListFilesResponse>;

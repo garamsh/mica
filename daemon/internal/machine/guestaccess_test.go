@@ -462,6 +462,53 @@ func TestPatchFile(t *testing.T) {
 	requireKind(t, e.svc.PatchFile(ctx, "m", "/missing", base, expected, nil, nil), machine.ErrNotFound)
 }
 
+// Row "Remove file".
+func TestRemoveFile(t *testing.T) {
+	ctx := context.Background()
+	refusedUnlessRunning(t, func(e *env) error { return e.svc.RemoveFile(ctx, "m", "/f") })
+
+	e := newEnv()
+	e.inState(t, "m", machine.StateRunning)
+	e.guest.PutFile("m", "/f", "x")
+	e.guest.PutFile("m", "/d/g", "y")
+
+	require.NoError(t, e.svc.RemoveFile(ctx, "m", "/f"))
+	_, held := e.guest.File("m", "/f")
+	assert.False(t, held, "the file is removed")
+	require.NoError(t, e.svc.RemoveFile(ctx, "m", "/f"), "a path that names nothing: success, as a repeat")
+
+	requireKind(t, e.svc.RemoveFile(ctx, "m", "/d"), machine.ErrPreconditionFailed)
+	_, held = e.guest.File("m", "/d/g")
+	assert.True(t, held, "a directory that is not empty keeps what it holds")
+
+	for _, p := range []string{"", "f", "/", "/d/../f"} {
+		requireKind(t, e.svc.RemoveFile(ctx, "m", p), machine.ErrInvalid)
+	}
+	assert.Equal(t, 3, e.guest.Calls("remove-file"), "a refused path reaches no guest")
+}
+
+// An agent that did not name the removal at its boot is not asked to remove.
+func TestRemoveFile_RefusedOnAnAgentWithoutTheFeature(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	e.guest.SetAgent(machine.GuestAgent{Version: "0.0.1", Features: []string{machine.FeatureTerminal}})
+	e.inState(t, "m", machine.StateRunning)
+	e.guest.PutFile("m", "/f", "x")
+
+	requireKind(t, e.svc.RemoveFile(ctx, "m", "/f"), machine.ErrPreconditionFailed)
+	_, held := e.guest.File("m", "/f")
+	assert.True(t, held)
+	assert.Zero(t, e.guest.Calls("remove-file"))
+
+	// Control: the agent of the next boot names it, and the same call removes.
+	require.NoError(t, e.svc.Stop(ctx, "m", 0))
+	e.guest.SetAgent(machine.GuestAgent{Version: "memory", Features: []string{machine.FeatureRemoveFile}})
+	require.NoError(t, e.svc.Start(ctx, "m"))
+	require.NoError(t, e.svc.RemoveFile(ctx, "m", "/f"))
+	_, held = e.guest.File("m", "/f")
+	assert.False(t, held)
+}
+
 // Row "Search".
 func TestSearchFiles(t *testing.T) {
 	ctx := context.Background()

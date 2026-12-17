@@ -98,6 +98,49 @@ func Files(t *testing.T, cfg Config) {
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "list on a Stopped Machine")
 }
 
+// RemoveFile checks Remove file (RA-169, release 4) on a Running Machine's guest: a file is
+// removed and a repeat succeeds; a directory that is not empty is refused and keeps what it holds,
+// and once empty is removed, so a file can take its name; a path below a file, one that names no file and one that is not
+// absolute are refused; and a Machine that is not Running refuses it.
+func RemoveFile(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(4), "Remove file is release 4")
+	r.arm()
+	id := r.name("conf-remove")
+	r.create(id)
+	dir := "/tmp/" + r.name("conformance")
+	r.kind(r.removeFile(id, dir+"/a.txt"), v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "remove a file on a Created Machine")
+	r.start(id)
+
+	for _, p := range []string{"", "tmp/a.txt", "/", dir + "/../a.txt"} {
+		r.kind(r.removeFile(id, p), v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "remove the path "+p)
+	}
+	require.NoError(t, r.writeFile(id, dir+"/a.txt", []byte("a"), nil))
+	require.NoError(t, r.writeFile(id, dir+"/sub/b.txt", []byte("b"), nil))
+
+	require.NoError(t, r.removeFile(id, dir+"/a.txt"), "remove a file")
+	_, err := r.readFile(id, dir+"/a.txt")
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "read a removed file")
+	require.NoError(t, r.removeFile(id, dir+"/a.txt"), "a repeat finds nothing and succeeds")
+	r.kind(r.removeFile(id, dir+"/sub/b.txt/c"), v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "remove a path below a file")
+
+	r.kind(r.removeFile(id, dir+"/sub"), v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "remove a directory that is not empty")
+	got, err := r.readFile(id, dir+"/sub/b.txt")
+	require.NoError(t, err, "a refused removal removes nothing")
+	assert.Equal(t, []byte("b"), got)
+	require.NoError(t, r.removeFile(id, dir+"/sub/b.txt"))
+	require.NoError(t, r.removeFile(id, dir+"/sub"), "remove the directory once it is empty")
+	require.NoError(t, r.writeFile(id, dir+"/sub", []byte("s"), nil), "a file is written where the directory was")
+
+	r.stop(id)
+	r.kind(r.removeFile(id, dir), v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "remove on a Stopped Machine")
+}
+
+func (r *run) removeFile(id, path string) error {
+	_, err := r.c.RemoveFile(r.ctx(), &v1alpha2.RemoveFileRequest{MachineId: id, Path: path})
+	return err
+}
+
 // contentDigest is a content digest as Patch file names one.
 func contentDigest(content []byte) string {
 	sum := sha256.Sum256(content)

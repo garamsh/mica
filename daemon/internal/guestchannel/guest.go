@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -73,6 +73,7 @@ const (
 	opFile
 	opSearch
 	opPatch
+	opRemove
 	opDisk
 	opProbes
 	opResize
@@ -236,7 +237,7 @@ func mapError(op operation, err error) error {
 		switch op {
 		case opExec, opSignal, opInput, opResize:
 			return fmt.Errorf("%w: %s", machine.ErrExecAbsent, msg)
-		case opFile, opSearch, opPatch:
+		case opFile, opSearch, opPatch, opRemove:
 			return fmt.Errorf("%w: %s", machine.ErrFileAbsent, msg)
 		case opDisk:
 			return fmt.Errorf("%w: %s", machine.ErrDiskUnknown, msg)
@@ -246,6 +247,8 @@ func mapError(op operation, err error) error {
 			switch op {
 			case opPatch:
 				return fmt.Errorf("%w: %s", machine.ErrPatchPrecondition, msg)
+			case opRemove:
+				return fmt.Errorf("%w: %s", machine.ErrDirectoryNotEmpty, msg)
 			case opSignal, opInput, opResize:
 				return fmt.Errorf("%w: %s", machine.ErrExecNotRunning, msg)
 			}
@@ -655,6 +658,14 @@ func (g *Guest) PatchFile(ctx context.Context, id machine.MachineID, path, baseD
 		return nil
 	})
 	return outcome, err
+}
+
+// RemoveFile implements machine.Guest.
+func (g *Guest) RemoveFile(ctx context.Context, id machine.MachineID, path string) error {
+	return g.run(ctx, id, opRemove, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.RemoveFile(ctx, &guestv1alpha1.RemoveFileRequest{Path: path})
+		return err
+	})
 }
 
 // Terminate implements machine.Guest. The request carries no signal (ADR 0018).

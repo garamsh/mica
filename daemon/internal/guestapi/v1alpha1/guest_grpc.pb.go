@@ -35,6 +35,7 @@ const (
 	GuestService_ReadFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/ReadFile"
 	GuestService_WriteFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/WriteFile"
 	GuestService_PatchFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/PatchFile"
+	GuestService_RemoveFile_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/RemoveFile"
 	GuestService_ListFiles_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/ListFiles"
 	GuestService_SearchFiles_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/SearchFiles"
 	GuestService_Terminate_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/Terminate"
@@ -111,6 +112,13 @@ type GuestServiceClient interface {
 	WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileRequest, WriteFileResponse], error)
 	// Patch a file, guarded by a base and an expected digest.
 	PatchFile(ctx context.Context, in *PatchFileRequest, opts ...grpc.CallOption) (*PatchFileResponse, error)
+	// Remove the file, link or other entry at a path, or the directory there
+	// when it is empty. No link is followed at any component: a link at the
+	// last is removed itself, and one at another is INVALID_ARGUMENT with a
+	// WrongFileKind detail naming a directory. A path that names nothing is
+	// NOT_FOUND, and a directory that is not empty FAILED_PRECONDITION. Feature
+	// "remove-file/v1".
+	RemoveFile(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*RemoveFileResponse, error)
 	// List a directory. The entries come sorted by path across the messages
 	// of the stream, so no listing is bounded by one message.
 	ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListFilesResponse], error)
@@ -353,6 +361,16 @@ func (c *guestServiceClient) PatchFile(ctx context.Context, in *PatchFileRequest
 	return out, nil
 }
 
+func (c *guestServiceClient) RemoveFile(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*RemoveFileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveFileResponse)
+	err := c.cc.Invoke(ctx, GuestService_RemoveFile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestServiceClient) ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListFilesResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &GuestService_ServiceDesc.Streams[4], GuestService_ListFiles_FullMethodName, cOpts...)
@@ -535,6 +553,13 @@ type GuestServiceServer interface {
 	WriteFile(grpc.ClientStreamingServer[WriteFileRequest, WriteFileResponse]) error
 	// Patch a file, guarded by a base and an expected digest.
 	PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error)
+	// Remove the file, link or other entry at a path, or the directory there
+	// when it is empty. No link is followed at any component: a link at the
+	// last is removed itself, and one at another is INVALID_ARGUMENT with a
+	// WrongFileKind detail naming a directory. A path that names nothing is
+	// NOT_FOUND, and a directory that is not empty FAILED_PRECONDITION. Feature
+	// "remove-file/v1".
+	RemoveFile(context.Context, *RemoveFileRequest) (*RemoveFileResponse, error)
 	// List a directory. The entries come sorted by path across the messages
 	// of the stream, so no listing is bounded by one message.
 	ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error
@@ -662,6 +687,9 @@ func (UnimplementedGuestServiceServer) WriteFile(grpc.ClientStreamingServer[Writ
 }
 func (UnimplementedGuestServiceServer) PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PatchFile not implemented")
+}
+func (UnimplementedGuestServiceServer) RemoveFile(context.Context, *RemoveFileRequest) (*RemoveFileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveFile not implemented")
 }
 func (UnimplementedGuestServiceServer) ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error {
 	return status.Error(codes.Unimplemented, "method ListFiles not implemented")
@@ -898,6 +926,24 @@ func _GuestService_PatchFile_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GuestService_RemoveFile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveFileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).RemoveFile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_RemoveFile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).RemoveFile(ctx, req.(*RemoveFileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GuestService_ListFiles_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ListFilesRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1102,6 +1148,10 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PatchFile",
 			Handler:    _GuestService_PatchFile_Handler,
+		},
+		{
+			MethodName: "RemoveFile",
+			Handler:    _GuestService_RemoveFile_Handler,
 		},
 		{
 			MethodName: "Terminate",

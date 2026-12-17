@@ -10,9 +10,10 @@ use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
     EntryKind, ExecOutputGone, ExecRecord, ExecRequest, ExecStatus, FileEntry, HealthRequest,
     HelloRequest, Ids, ListFilesRequest, OutputChunk, OutputStream, PatchFileRequest, PatchOutcome,
-    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, ResizeTerminalRequest,
-    SearchFilesRequest, SignalRequest, TerminalSize, WriteExecInputRequest, WriteFileEnd,
-    WriteFileRequest, WriteFileStart, WrongFileKind, read_exec_output_response, write_file_request,
+    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, RemoveFileRequest,
+    ResizeTerminalRequest, SearchFilesRequest, SignalRequest, TerminalSize, WriteExecInputRequest,
+    WriteFileEnd, WriteFileRequest, WriteFileStart, WrongFileKind, read_exec_output_response,
+    write_file_request,
 };
 use hyper_util::rt::TokioIo;
 use sha2::{Digest, Sha256};
@@ -209,6 +210,15 @@ impl Harness {
             })
             .await?;
         Ok(response.into_inner().outcome())
+    }
+
+    async fn remove(&mut self, path: &Path) -> std::result::Result<(), tonic::Status> {
+        self.client
+            .remove_file(RemoveFileRequest {
+                path: path.to_str().unwrap_or_default().into(),
+            })
+            .await?;
+        Ok(())
     }
 
     /// The messages of a listing, each as its run of entries.
@@ -2016,6 +2026,7 @@ async fn health_answers_and_hello_names_the_version_the_contracts_and_the_common
         .hello(HelloRequest {
             client_version: "0.0.0-test".into(),
             features: vec![
+                "remove-file/v1".into(),
                 "plugins/v1".into(),
                 "display/v1".into(),
                 "terminal/v1".into(),
@@ -2027,7 +2038,10 @@ async fn health_answers_and_hello_names_the_version_the_contracts_and_the_common
     assert_eq!(hello.agent_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(hello.api_versions, ["v1alpha1"]);
     // Only what both serve, in the agent's order: the agent does not serve display/v1.
-    assert_eq!(hello.features, ["terminal/v1", "plugins/v1"]);
+    assert_eq!(
+        hello.features,
+        ["terminal/v1", "plugins/v1", "remove-file/v1"]
+    );
     Ok(())
 }
 
@@ -2207,5 +2221,152 @@ async fn a_resize_needs_a_running_terminal_exec_and_a_size_of_one_to_65535() -> 
     assert_eq!(start.code(), Code::InvalidArgument);
     // The control: a size in range is taken.
     resize(&mut h, "t1", 1, 65535).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_takes_a_file_a_link_and_an_empty_directory_and_not_a_links_target() -> Result {
+    let mut h = Harness::start().await?;
+    let real = h.path("real");
+    let link = h.path("link");
+    let empty = h.path("empty");
+    let file = h.path("file");
+    std::fs::write(&real, BEFORE)?;
+    std::fs::write(&file, BEFORE)?;
+    std::os::unix::fs::symlink(&real, &link)?;
+    std::fs::create_dir(&empty)?;
+    assert_eq!(
+        tree(h.dir.path())?,
+        ["empty", "file", "link", "real"]
+            .map(PathBuf::from)
+            .to_vec()
+    );
+
+    h.remove(&file).await?;
+    h.remove(&link).await?;
+    h.remove(&empty).await?;
+
+    assert_eq!(
+        tree(h.dir.path())?,
+        vec![PathBuf::from("real")],
+        "the file, the link and the empty directory are gone"
+    );
+    assert_eq!(
+        std::fs::read(&real)?,
+        BEFORE,
+        "the link's target is untouched"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_of_a_path_that_names_nothing_is_not_found_and_a_repeat_the_same() -> Result {
+    let mut h = Harness::start().await?;
+    let file = h.path("file");
+    std::fs::write(&file, BEFORE)?;
+    h.remove(&file).await?;
+
+    let again = h
+        .remove(&file)
+        .await
+        .err()
+        .ok_or("a second remove succeeded")?;
+    assert_eq!(again.code(), Code::NotFound);
+    let deeper = h
+        .remove(&h.path("missing/file"))
+        .await
+        .err()
+        .ok_or("a remove under a missing directory succeeded")?;
+    assert_eq!(deeper.code(), Code::NotFound);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_refuses_a_directory_that_is_not_empty_and_removes_nothing() -> Result {
+    let mut h = Harness::start().await?;
+    let dir = h.path("dir");
+    std::fs::create_dir(&dir)?;
+    std::fs::write(dir.join("f"), BEFORE)?;
+
+    let refused = h
+        .remove(&dir)
+        .await
+        .err()
+        .ok_or("a directory that is not empty was removed")?;
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+    assert_eq!(
+        tree(h.dir.path())?,
+        ["dir", "dir/f"].map(PathBuf::from).to_vec()
+    );
+    // Control: once it is empty the same remove takes it.
+    h.remove(&dir.join("f")).await?;
+    h.remove(&dir).await?;
+    assert!(tree(h.dir.path())?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_through_a_link_at_an_inner_component_removes_nothing() -> Result {
+    let mut h = Harness::start().await?;
+    let outside = tempfile::tempdir()?;
+    std::fs::write(outside.path().join("f"), BEFORE)?;
+    let inner = h.path("inner");
+    std::os::unix::fs::symlink(outside.path(), &inner)?;
+    assert!(std::fs::symlink_metadata(&inner)?.is_symlink());
+
+    let refused = h
+        .remove(&inner.join("f"))
+        .await
+        .err()
+        .ok_or("a remove through a link was accepted")?;
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    assert_eq!(expected_kind(&refused)?, EntryKind::Directory);
+    let named = h
+        .remove(&h.path("file/f"))
+        .await
+        .err()
+        .ok_or("a remove under a regular file was accepted")?;
+    assert_eq!(
+        named.code(),
+        Code::NotFound,
+        "no file is there to be a component"
+    );
+    std::fs::write(h.path("file"), BEFORE)?;
+    let under_file = h
+        .remove(&h.path("file/f"))
+        .await
+        .err()
+        .ok_or("a remove under a regular file was accepted")?;
+    assert_eq!(expected_kind(&under_file)?, EntryKind::Directory);
+
+    assert_eq!(std::fs::read(outside.path().join("f"))?, BEFORE);
+    // Control: the same remove at the directory the link names is accepted.
+    h.remove(&outside.path().join("f")).await?;
+    assert!(tree(outside.path())?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_refuses_a_path_with_a_parent_component_or_naming_only_the_root() -> Result {
+    let mut h = Harness::start().await?;
+    let file = h.path("file");
+    std::fs::write(&file, BEFORE)?;
+    for path in [
+        h.dir
+            .path()
+            .join("..")
+            .join(h.dir.path().file_name().ok_or("no name")?)
+            .join("file"),
+        PathBuf::from("/"),
+        PathBuf::from("relative"),
+    ] {
+        let refused = h
+            .remove(&path)
+            .await
+            .err()
+            .ok_or_else(|| format!("{} was accepted", path.display()))?;
+        assert_eq!(refused.code(), Code::InvalidArgument, "{}", path.display());
+    }
+    assert_eq!(std::fs::read(&file)?, BEFORE);
     Ok(())
 }

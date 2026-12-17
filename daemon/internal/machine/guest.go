@@ -60,6 +60,11 @@ func (t TerminalSize) check() error {
 // only of a guest that named it at its boot.
 const FeatureTerminal = "terminal/v1"
 
+// FeatureRemoveFile is the Guest Agent's feature of RemoveFile (guest.md
+// §Hello). An agent that does not serve it refuses the call as one it does
+// not know, so a removal is asked only of a guest that named it at its boot.
+const FeatureRemoveFile = "remove-file/v1"
+
 // GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
 // boot: its version, and the features both it and the daemon serve.
 type GuestAgent struct {
@@ -220,6 +225,8 @@ var (
 	// ErrPatchPrecondition is a patch whose file is at neither the base nor the
 	// expected digest.
 	ErrPatchPrecondition = errors.New("the file is at neither the base nor the expected digest")
+	// ErrDirectoryNotEmpty is a removal of a directory that holds anything.
+	ErrDirectoryNotEmpty = errors.New("the directory is not empty")
 	// ErrDiskInUse is a disk whose device the guest has mounted or holds, so
 	// it is not released.
 	ErrDiskInUse = errors.New("the guest is using the disk")
@@ -369,6 +376,12 @@ type Guest interface {
 	// non-nil owner, and leaves a file at the expected digest as it is. Any
 	// other digest is ErrPatchPrecondition.
 	PatchFile(ctx context.Context, id MachineID, path, baseDigest, expectedDigest string, owner *IDs, patch []byte) (PatchOutcome, error)
+	// RemoveFile removes the file, link or other entry at path, or the
+	// directory there when it is empty, following no link at any component.
+	// A path that names nothing is ErrFileAbsent, a directory that is not
+	// empty ErrDirectoryNotEmpty, and a link or a non-directory at a
+	// component other than the last ErrNotDirectory.
+	RemoveFile(ctx context.Context, id MachineID, path string) error
 	// ListFiles sends the entries of the directory in runs, one run to a
 	// message of the guest's, sorted by path across the runs. send is not
 	// called with an empty run.

@@ -126,6 +126,11 @@ type Service interface {
 	// is given the file, and one that names math.MaxUint32 is ErrInvalid.
 	WriteFile(ctx context.Context, id MachineID, path string, owner *IDs, content io.Reader) error
 	PatchFile(ctx context.Context, id MachineID, path, baseDigest, expectedDigest string, owner *IDs, patch []byte) error
+	// RemoveFile removes the file, link or other entry at path, or the
+	// directory there when it is empty. A path that names nothing succeeds;
+	// a directory that is not empty, and a Machine whose agent did not name
+	// FeatureRemoveFile at its boot, are ErrPreconditionFailed.
+	RemoveFile(ctx context.Context, id MachineID, path string) error
 	// ListFiles and SearchFiles send their result in runs as the guest sends
 	// them and hold none of it, so no result is bounded by a message.
 	ListFiles(ctx context.Context, id MachineID, path string, send func(entries []FileEntry) error) error

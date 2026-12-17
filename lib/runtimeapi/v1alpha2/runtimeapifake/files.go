@@ -234,6 +234,37 @@ func (s *Server) PatchFile(_ context.Context, req *v1alpha2.PatchFileRequest) (*
 	return &v1alpha2.PatchFileResponse{}, nil
 }
 
+// RemoveFile implements v1alpha2.RuntimeServiceServer: a file is removed, and a directory only
+// when nothing is below it. A path that names nothing succeeds, and one below a file is refused, as
+// a component that is no directory.
+func (s *Server) RemoveFile(_ context.Context, req *v1alpha2.RemoveFileRequest) (*v1alpha2.RemoveFileResponse, error) {
+	p, err := guestPath(req.GetPath(), true)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, err := s.guest(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	for dir := path.Dir(p); dir != "/"; dir = path.Dir(dir) {
+		if _, isFile := g.files[dir]; isFile {
+			return nil, invalid(dir + " is not a directory")
+		}
+	}
+	switch {
+	case g.dirs[p]:
+		if len(g.under(p)) > 0 {
+			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, p+" is a directory that is not empty")
+		}
+		delete(g.dirs, p)
+	default:
+		delete(g.files, p)
+	}
+	return &v1alpha2.RemoveFileResponse{}, nil
+}
+
 // ListFiles implements v1alpha2.RuntimeServiceServer.
 func (s *Server) ListFiles(req *v1alpha2.ListFilesRequest, stream grpc.ServerStreamingServer[v1alpha2.ListFilesResponse]) error {
 	dir, err := guestPath(req.GetPath(), false)

@@ -15,7 +15,7 @@ var terminal = machine.ExecSpec{Command: []string{"sh"}, Terminal: &machine.Term
 
 // agentOfTheBoot is what the memory guest's agent says of itself unless told
 // otherwise.
-var agentOfTheBoot = &machine.GuestAgent{Version: "memory", Features: []string{machine.FeatureTerminal}}
+var agentOfTheBoot = &machine.GuestAgent{Version: "memory", Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile}}
 
 // oldAgent is an agent from before every feature: it names none.
 var oldAgent = machine.GuestAgent{Version: "0.0.1"}
