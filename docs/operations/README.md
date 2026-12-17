@@ -15,6 +15,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mvmd,
 | [new-cluster.md](./new-cluster.md) | Bootstrapping a new cluster of three package hosts with no init: the signers, orch, and each host's enrollment and admission, and a host that runs Machines alone |
 | [proxy-hosts.md](./proxy-hosts.md) | On a cluster of package hosts: each host's LAN interface, the proxy hosts' `mvm-proxy` and flags, the proxy role, the mesh pool and the proxy exposures |
 | [egress-gateway.md](./egress-gateway.md) | What a host needs for its Machines' egress gateway, how a caller puts a secret and binds it, which clients honour the proxy variables and the CA, and a direct exception for one that does not |
+| [bench.md](./bench.md) | Measuring a Machine API's latency with `mvm-bench`: building and running it, what the cold and resume scenarios time, and the JSON report |
 
 These are the steps. Why mvmd behaves as it does is in `docs/architecture/`, which each step names.
 

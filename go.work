@@ -29,6 +29,7 @@ use (
 	./orch
 	./proxy
 	./shim
+	./tooling/bench
 	./tooling/disk
 	./tooling/importcheck
 	./tooling/packages
