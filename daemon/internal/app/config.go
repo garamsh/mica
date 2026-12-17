@@ -500,11 +500,15 @@ type NetworkConfig struct {
 	// ranges that a Machine's new connections may still reach (ADR 0114).
 	// Empty by default, which keeps those ranges closed.
 	AllowPrefixes []string `json:"allow_prefixes"`
+	// SlotPool is how many network slots the node keeps prepared, each a tap
+	// with its addresses, so a Machine that asks for no address starts
+	// without making them (ADR 0118 item 2). Zero, the default, keeps none.
+	SlotPool int `json:"slot_pool"`
 }
 
 // toHostnet parses the node's network into the adapter's configuration.
 func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error) {
-	out := hostnet.Config{VMMUIDRange: uids.ToUIDRange()}
+	out := hostnet.Config{VMMUIDRange: uids.ToUIDRange(), PoolSize: c.SlotPool}
 	var err error
 	if c.IPv4Prefix != "" {
 		if out.IPv4Prefix, err = netip.ParsePrefix(c.IPv4Prefix); err != nil {
