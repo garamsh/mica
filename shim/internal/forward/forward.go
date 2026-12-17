@@ -1,7 +1,7 @@
-// Package shim is the core of containerd-shim-mvmd-v2: it turns containerd's
+// Package forward is the core of containerd-shim-mvmd-v2: it turns containerd's
 // Task API calls into shim API requests to the node agent on the same node and
 // does no VM work of its own (ADR 0126).
-package shim
+package forward
 
 import (
 	"context"

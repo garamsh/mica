@@ -1,4 +1,4 @@
-package shim_test
+package forward_test
 
 import (
 	"context"
@@ -14,14 +14,14 @@ import (
 
 	"github.com/garamsh/mvmd/lib/shimapi/shimapifake"
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/shim"
+	"github.com/garamsh/mvmd/shim/internal/forward"
 )
 
-func connect(t *testing.T, fake *shimapifake.Fake) *shim.Forwarder {
+func connect(t *testing.T, fake *shimapifake.Fake) *forward.Forwarder {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	f, err := shim.Connect(ctx, shim.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, fake)})
+	f, err := forward.Connect(ctx, forward.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, fake)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 	return f
@@ -46,13 +46,13 @@ func writeBundle(t *testing.T, annotations map[string]string, cgroupsPath string
 
 const podCgroup = "kubepods-besteffort-pod0a1b.slice:cri-containerd:pod-1"
 
-func createSandbox(t *testing.T, f *shim.Forwarder, id string) string {
+func createSandbox(t *testing.T, f *forward.Forwarder, id string) string {
 	t.Helper()
 	dir := writeBundle(t, map[string]string{
 		"io.kubernetes.cri.container-type": "sandbox",
 		"io.kubernetes.cri.sandbox-id":     id,
 	}, podCgroup)
-	_, err := f.Create(t.Context(), shim.CreateTask{ID: id, Bundle: dir})
+	_, err := f.Create(t.Context(), forward.CreateTask{ID: id, Bundle: dir})
 	require.NoError(t, err)
 	return dir
 }
@@ -64,11 +64,11 @@ func TestCreate_SandboxCarriesBundleCgroupAndHandler(t *testing.T) {
 		"io.kubernetes.cri.container-type": "sandbox",
 		"io.kubernetes.cri.sandbox-id":     "pod-1",
 	}, podCgroup)
-	_, err := f.Create(t.Context(), shim.CreateTask{
+	_, err := f.Create(t.Context(), forward.CreateTask{
 		ID:     "pod-1",
 		Bundle: dir,
-		Rootfs: []shim.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},
-		Stdio:  shim.Stdio{Stdout: "/run/fifo/out", Stderr: "/run/fifo/err"},
+		Rootfs: []forward.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},
+		Stdio:  forward.Stdio{Stdout: "/run/fifo/out", Stderr: "/run/fifo/err"},
 	})
 	require.NoError(t, err)
 
@@ -97,7 +97,7 @@ func TestCreate_ContainerNamesItsSandbox(t *testing.T) {
 		"io.kubernetes.cri.container-type": "container",
 		"io.kubernetes.cri.sandbox-id":     "pod-1",
 	}, "kubepods-besteffort-pod0a1b.slice:cri-containerd:app-1")
-	_, err := f.Create(t.Context(), shim.CreateTask{ID: "app-1", Bundle: dir})
+	_, err := f.Create(t.Context(), forward.CreateTask{ID: "app-1", Bundle: dir})
 	require.NoError(t, err)
 
 	req, ok := fake.Created("app-1")
@@ -109,7 +109,7 @@ func TestCreate_ContainerNamesItsSandbox(t *testing.T) {
 func TestCreate_UnannotatedBundleIsItsOwnSandbox(t *testing.T) {
 	fake := shimapifake.New()
 	f := connect(t, fake)
-	_, err := f.Create(t.Context(), shim.CreateTask{ID: "ctr-run", Bundle: writeBundle(t, nil, "")})
+	_, err := f.Create(t.Context(), forward.CreateTask{ID: "ctr-run", Bundle: writeBundle(t, nil, "")})
 	require.NoError(t, err)
 	req, ok := fake.Created("ctr-run")
 	require.True(t, ok)
@@ -129,8 +129,8 @@ func TestCreate_RefusesBundle(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := shimapifake.New()
 			f := connect(t, fake)
-			_, err := f.Create(t.Context(), shim.CreateTask{ID: "c1", Bundle: writeBundle(t, tt.annotations, "")})
-			require.ErrorIs(t, err, shim.ErrInvalid)
+			_, err := f.Create(t.Context(), forward.CreateTask{ID: "c1", Bundle: writeBundle(t, tt.annotations, "")})
+			require.ErrorIs(t, err, forward.ErrInvalid)
 			_, held := fake.Created("c1")
 			assert.False(t, held)
 		})
@@ -140,8 +140,8 @@ func TestCreate_RefusesBundle(t *testing.T) {
 func TestCreate_RefusesMalformedConfig(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0o600))
-	_, err := connect(t, shimapifake.New()).Create(t.Context(), shim.CreateTask{ID: "c1", Bundle: dir})
-	require.ErrorIs(t, err, shim.ErrInvalid)
+	_, err := connect(t, shimapifake.New()).Create(t.Context(), forward.CreateTask{ID: "c1", Bundle: dir})
+	require.ErrorIs(t, err, forward.ErrInvalid)
 }
 
 func TestLifecycle_ForwardsEachCall(t *testing.T) {
@@ -150,18 +150,18 @@ func TestLifecycle_ForwardsEachCall(t *testing.T) {
 	createSandbox(t, f, "pod-1")
 	state, err := f.State(ctx, "pod-1", "")
 	require.NoError(t, err)
-	assert.Equal(t, shim.StatusCreated, state.Status)
+	assert.Equal(t, forward.StatusCreated, state.Status)
 
 	pid, err := f.Start(ctx, "pod-1", "")
 	require.NoError(t, err)
 	assert.NotZero(t, pid)
 
-	require.NoError(t, f.Exec(ctx, shim.ExecProcess{ContainerID: "pod-1", ExecID: "e1", Spec: []byte(`{"args":["sh"]}`), Stdio: shim.Stdio{Terminal: true}}))
+	require.NoError(t, f.Exec(ctx, forward.ExecProcess{ContainerID: "pod-1", ExecID: "e1", Spec: []byte(`{"args":["sh"]}`), Stdio: forward.Stdio{Terminal: true}}))
 	execPID, err := f.Start(ctx, "pod-1", "e1")
 	require.NoError(t, err)
 	state, err = f.State(ctx, "pod-1", "e1")
 	require.NoError(t, err)
-	assert.Equal(t, shim.StatusRunning, state.Status)
+	assert.Equal(t, forward.StatusRunning, state.Status)
 	assert.Equal(t, execPID, state.Pid)
 	assert.True(t, state.Stdio.Terminal)
 
@@ -173,7 +173,7 @@ func TestLifecycle_ForwardsEachCall(t *testing.T) {
 
 	state, err = f.State(ctx, "pod-1", "")
 	require.NoError(t, err)
-	assert.Equal(t, shim.StatusStopped, state.Status)
+	assert.Equal(t, forward.StatusStopped, state.Status)
 	require.NotNil(t, state.Exit)
 	assert.Equal(t, uint32(137), state.Exit.Status)
 
@@ -190,9 +190,9 @@ func TestExec_ForwardsProcessAndStdio(t *testing.T) {
 	createSandbox(t, f, "pod-1")
 	_, err := f.Start(t.Context(), "pod-1", "")
 	require.NoError(t, err)
-	require.NoError(t, f.Exec(t.Context(), shim.ExecProcess{
+	require.NoError(t, f.Exec(t.Context(), forward.ExecProcess{
 		ContainerID: "pod-1", ExecID: "e1", Spec: []byte(`{"args":["sh"]}`),
-		Stdio: shim.Stdio{Stdin: "/run/fifo/in", Terminal: true},
+		Stdio: forward.Stdio{Stdin: "/run/fifo/in", Terminal: true},
 	}))
 	req, ok := fake.Registered("pod-1", "e1")
 	require.True(t, ok)
@@ -205,24 +205,24 @@ func TestErrors_TranslateNodeAgentCodes(t *testing.T) {
 	f := connect(t, shimapifake.New())
 	ctx := t.Context()
 	_, err := f.State(ctx, "absent", "")
-	require.ErrorIs(t, err, shim.ErrNotFound)
+	require.ErrorIs(t, err, forward.ErrNotFound)
 
 	dir := createSandbox(t, f, "pod-1")
-	_, err = f.Create(ctx, shim.CreateTask{ID: "pod-1", Bundle: dir})
-	require.ErrorIs(t, err, shim.ErrAlreadyExists)
+	_, err = f.Create(ctx, forward.CreateTask{ID: "pod-1", Bundle: dir})
+	require.ErrorIs(t, err, forward.ErrAlreadyExists)
 
 	_, err = f.Start(ctx, "pod-1", "")
 	require.NoError(t, err)
 	_, err = f.Start(ctx, "pod-1", "")
-	require.ErrorIs(t, err, shim.ErrFailedPrecondition)
+	require.ErrorIs(t, err, forward.ErrFailedPrecondition)
 
 	err = f.Kill(ctx, "pod-1", "", 0, false)
-	require.ErrorIs(t, err, shim.ErrInvalid)
+	require.ErrorIs(t, err, forward.ErrInvalid)
 }
 
 func TestConnect_RefusesNodeAgentWithoutVersion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err := shim.Connect(ctx, shim.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, shimapifake.NewServing("v1alpha2"))})
+	_, err := forward.Connect(ctx, forward.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, shimapifake.NewServing("v1alpha2"))})
 	require.Error(t, err)
 }

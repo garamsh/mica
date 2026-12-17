@@ -1,4 +1,4 @@
-package shim
+package forward
 
 import (
 	"bytes"
@@ -45,4 +45,19 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("shim configuration %s: socket %q is not absolute", path, cfg.Socket)
 	}
 	return cfg, nil
+}
+
+// SaveConfig writes cfg to path as LoadConfig reads it, readable by root
+// alone: the shim keeps it in a container's bundle so that a later
+// `containerd-shim-mvmd-v2 delete`, which containerd runs without the
+// handler's options, finds the node agent the container was created on.
+func SaveConfig(path string, cfg Config) error {
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("encode shim configuration: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return fmt.Errorf("write shim configuration: %w", err)
+	}
+	return nil
 }

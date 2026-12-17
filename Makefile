@@ -177,6 +177,7 @@ test: erofs-utils
 	packaging/release-index-test.sh
 	packaging/repository-inputs-test.sh
 	packaging/postinstall-test.sh
+	packaging/talos/build-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
 	$(call each_module, $(count_packages))
@@ -400,15 +401,18 @@ SLUICE_VERSION = $(shell go list -m -f '{{.Version}}' github.com/garamsh/sluice/
 # notices that tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh download into
 # $(VMM_FETCH), which is kept between runs, and verify against their pins (ADR 0090). mvm-hostd
 # depends on the sluice package at SLUICE_VERSION exactly, which this repository does not build
-# (ADR 0151). The packages are amd64 only.
+# (ADR 0151). It also builds containerd-shim-mvmd-v2 and, with packaging/talos/build.sh, the Talos
+# system extension that carries it and its two runtime handlers into $(TALOS_EXTENSION_DIR), an
+# OCI image layout tar (ADR 0154). The packages are amd64 only.
 PACKAGES_DIR := $(BUILD)/packages
+TALOS_EXTENSION_DIR := $(BUILD)/talos-extension
 PACKAGE_INPUTS := $(BUILD)/package-inputs
 VMM_FETCH := $(BUILD)/vmm
-PACKAGE_PROGRAMS := daemon:mvmd daemon:mvmd-supervisor host:mvm-hostd host:mvm-signer orch:mvm-orchd proxy:mvm-proxy mvmctl:mvmctl
+PACKAGE_PROGRAMS := daemon:mvmd daemon:mvmd-supervisor host:mvm-hostd host:mvm-signer orch:mvm-orchd proxy:mvm-proxy mvmctl:mvmctl shim:containerd-shim-mvmd-v2
 packages: guest-initrd converter-initrd guest-kernel
 	@set -e; \
 	if [ "$(RELEASE_ARCH)" != amd64 ]; then echo "$@: the packages are amd64 only, not $(RELEASE_ARCH)" >&2; exit 1; fi; \
-	rm -rf $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
+	rm -rf $(PACKAGE_INPUTS) $(PACKAGES_DIR) $(TALOS_EXTENSION_DIR); \
 	mkdir -p $(PACKAGE_INPUTS)/bin $(PACKAGE_INPUTS)/guest; \
 	for prog in $(PACKAGE_PROGRAMS); do \
 	  (cd $${prog%%:*} && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(PACKAGE_INPUTS)/bin/$${prog#*:} ./cmd/$${prog#*:}); \
@@ -425,6 +429,7 @@ packages: guest-initrd converter-initrd guest-kernel
 	cp "$$MVMD_CLOUD_HYPERVISOR" $(VMM_FETCH)/cloud-hypervisor/cloud-hypervisor-notices/* $(PACKAGE_INPUTS)/vmm/cloud_hypervisor/; \
 	echo "$$MVMD_CLOUD_HYPERVISOR_VERSION" >$(PACKAGE_INPUTS)/vmm/cloud_hypervisor/version; \
 	RELEASES_URL="$(RELEASES_URL)" SLUICE_VERSION="$(SLUICE_VERSION)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
+	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(PACKAGE_INPUTS)/bin/containerd-shim-mvmd-v2 $(TALOS_EXTENSION_DIR); \
 	cd tooling/packages && go run ./cmd/mvm-pkgcheck $(PACKAGES_DIR) "$(VERSION)" "$(SLUICE_VERSION)"
 
 # repository builds the signed package repositories of $(PACKAGES_DIR) into $(REPOSITORY_DIR) with
