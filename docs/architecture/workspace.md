@@ -41,6 +41,11 @@ Nothing below is built. Each part is built by a `첫 판` (first version) issue 
 
 A wake grows the Pod's memory after it, on a node reserve (item 2). Every technique is in the first version, merged in item 17's order, each with mvm-bench numbers.
 
+### The cluster's limit
+
+- Built: `mvm-controller` refuses a Sandbox's create with HTTP 429 and reason `machine-limit`, which garam shows as `Queued` (garam#2869), when the cluster already holds `--max-sandboxes` Sandboxes in all namespaces; 0, the default, is no limit, and a change to a Sandbox that exists is always allowed (ADR 0118 Consequences). The count is the API server's, taken before the create is allowed, so Sandboxes created at the same moment can each see it under the limit and together pass it by as many as came at once. A namespace's count is a ResourceQuota; there is no limit per caller in the first version.
+- Not yet built: the chart that installs `mvm-controller` and registers its webhooks (#1112).
+
 ### Plugins
 
 - A plugin is a signed EROFS extension layer (an OCI artifact), one copy per node, hot-plugged as a read-only disk and merged over `/usr`, `/opt` and `/etc` by the Guest Agent; chosen by the annotation `mvmd.garam.sh/plugins` on a SandboxTemplate or a Sandbox, its state in `mvmd.garam.sh/plugins-status`, a restart asked by `mvmd.garam.sh/restart-requested` when a plugin needs hardware ([ADR 0122](./adr/0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md)).
@@ -65,6 +70,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 - On a desktop the gateway runs as the user's own process and knows a workspace by the Unix socket its connection came in on, not by a source address; garam's sandbox shows a bot its own sockets only ([ADR 0124](./adr/0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md) items 4 to 6).
 - A secret binds to a host and a path prefix; run configuration holds no secret, only names the gateway substitutes (items 7, 9).
 - Built: `lib/podpolicy` refuses a guest's pod spec that holds a secret — a `secretKeyRef` env, an `envFrom` secret, a secret volume, a projected secret source, in every container and init container; `imagePullSecrets`, ConfigMap references and plain env values are allowed ([ADR 0119](./adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) item 4, no exception).
+- Built: `mvm-controller`'s admission webhook refuses a Pod of an mvmd RuntimeClass (by default `mvmd-light` and `mvmd-computer`, set by `--runtime-classes`) that holds a secret reference as `lib/podpolicy` judges it, a liveness, readiness or startup probe (ADR 0118 item 2), or a `hostPath` volume (item 11), naming each field and no value; a Pod of any other RuntimeClass, or of none, is not looked at.
 - A cluster's gateway holds an organization's secrets, a PC's that PC's personal secrets (item 10).
 
 ### Snapshots
