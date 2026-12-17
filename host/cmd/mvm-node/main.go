@@ -23,6 +23,7 @@ import (
 
 	"github.com/garamsh/mvmd/host/internal/node"
 	"github.com/garamsh/mvmd/host/internal/node/nodeauth"
+	"github.com/garamsh/mvmd/host/internal/nodecheck"
 	"github.com/garamsh/mvmd/lib/runtimeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/shimapi"
@@ -70,6 +71,7 @@ func run() error {
 		idleAfter  = flag.Duration("idle-after", 0, "pause a VM in memory once it has had no node API call, wake-port connection or exec for this long; 0 never pauses one for being idle")
 		wakeHost   = flag.String("wake-host", "", "the address the node ports a Pod's "+node.AnnotationWakePorts+" annotation names are served on; empty is every address of the node")
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
+		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
 	flag.Parse()
@@ -157,6 +159,9 @@ func run() error {
 	if *idleAfter > 0 {
 		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)
 	}
+	if err := startNodeCheck(ctx, *hostRoot, *nodeName, api, log); err != nil {
+		log.Warn("the node's requirements are not written on the Node", "condition", nodecheck.ConditionType, "error", err)
+	}
 	servers := 1
 	if nodeAPI != nil {
 		servers++
@@ -170,6 +175,49 @@ func run() error {
 		cancel()
 	}
 	return first
+}
+
+// startNodeCheck checks the node's requirements now and every
+// nodecheck.DefaultInterval after, and writes them on the Node as
+// nodecheck.ConditionType (ADR 0120 item 5). Outside a cluster, or without
+// the node's name, the check runs once and only its log says what is
+// missing.
+func startNodeCheck(ctx context.Context, root, nodeName string, api *nodeauth.APIServer, log *slog.Logger) error {
+	machine, err := unameMachine()
+	if err != nil {
+		return err
+	}
+	host := nodecheck.Host{Root: os.DirFS(root), Machine: machine}
+	if api == nil || nodeName == "" {
+		report := nodecheck.Check(host, nil)
+		for _, res := range report.Results {
+			if !res.Met() {
+				log.Warn("the node does not meet a requirement of mvmd", "requirement", res.Requirement, "missing", res.Missing)
+			}
+		}
+		if api == nil {
+			return errors.New("the node agent reaches no API server")
+		}
+		return errors.New("neither --node-name nor NODE_NAME names the node")
+	}
+	go nodecheck.NewReporter(host, api, nodeName, 0, log).Run(ctx)
+	return nil
+}
+
+// unameMachine answers the kernel's machine name, uname -m.
+func unameMachine() (string, error) {
+	var u syscall.Utsname
+	if err := syscall.Uname(&u); err != nil {
+		return "", fmt.Errorf("uname: %w", err)
+	}
+	b := make([]byte, 0, len(u.Machine))
+	for _, c := range u.Machine {
+		if c == 0 {
+			break
+		}
+		b = append(b, byte(c))
+	}
+	return string(b), nil
 }
 
 // nodeAPIEndpoint answers the node API's address as callers reach it: given

@@ -1,0 +1,67 @@
+# Preparing a Kubernetes node for mvmd
+
+What the operator puts on each node of their cluster before mvmd's RuntimeClasses run there: the node's requirements, the shim and its runtime handlers on Talos and on Debian 13 with kubeadm or k3s, and how the node agent reports the node on its Node ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) items 4 and 5). The cluster is the operator's; this document says what mvmd needs of it.
+
+Checked against the files this document names in the repository, by reading them and running the tests of `host/internal/nodecheck/` and `tooling/packages/`; no step was run on a node, and a step marked "read" rests on reading alone.
+
+## Contents
+- The node's requirements
+- Talos
+- Debian 13 with kubeadm
+- Debian 13 with k3s
+- The NodeReady condition
+
+## The node's requirements
+
+The node agent checks each of these and names on the Node the ones the node does not meet (The NodeReady condition below).
+
+| Requirement | What meets it |
+|---|---|
+| x86_64 | the node's machine, `uname -m`; mvmd's packages and VMMs are built for amd64 alone |
+| `/dev/kvm` | a CPU with VT-x or AMD-V and kvm_intel or kvm_amd loaded; a virtual machine with nested virtualization meets it, and its VMs are slower |
+| the kernel modules kvm, tun, vhost_vsock and nf_tables | each loaded, built in, or installed under `/lib/modules/<release>/` for the running kernel |
+| cgroup v2 | `/sys/fs/cgroup` is the unified hierarchy; boot with `systemd.unified_cgroup_hierarchy=1` where it is not |
+| containerd 2 | the kubelet's container runtime, as the Node's `status.nodeInfo.containerRuntimeVersion` reports it, is containerd of major version 2 or later; check the version of a distribution's `containerd` package before relying on it, or run containerd from its upstream release or from k3s |
+| the runtime handlers `mvmd-light` and `mvmd-computer` | checked only where the kubelet reports runtime handlers in the Node's `status.runtimeHandlers`; the Talos extension or the `mvmd-node` package below adds them |
+
+Label each node that meets them `mvmd.garam.sh/node=true`: the RuntimeClasses' node selector keeps mvmd's Pods on such nodes (`packaging/kubernetes/runtimeclasses.yaml`).
+
+## Talos
+
+Add the system extension `mvmd-shim` of the release to the node's schematic and upgrade the node to it. The extension carries the shim and adds both handlers to containerd ([ADR 0154](../architecture/adr/0154-the-shim-is-built-on-containerds-shim-library-of-the-2-2-line-so-it-starts-under-every-containerd-2-raises-the-task-events-itself-and-ships-to-talos-as-a-system-extension-image-make-packages-builds.md) item 5). (read)
+
+## Debian 13 with kubeadm
+
+1. Add the release's apt repository and its key as [install.md](./install.md) §Install the packages says, then install the package: `sudo apt install mvmd-node`. A dnf node installs it the same way from the dnf repository.
+2. The package installs:
+
+   | Path | What it is |
+   |---|---|
+   | `/usr/bin/containerd-shim-mvmd-v2` | the shim containerd runs for both handlers |
+   | `/usr/share/mvmd-node/shim/mvmd-light.json`, `mvmd-computer.json` | each handler's shim configuration, which names the handler the shim passes to the node agent |
+   | `/etc/containerd/conf.d/20-mvmd.toml` | the containerd 2 drop-in that adds both handlers; an upgrade keeps a change made to it |
+   | `/usr/share/mvmd-node/k3s/config-v3.toml.tmpl` | the k3s template of the next section |
+
+3. containerd reads `/etc/containerd/conf.d/*.toml` only where the `imports` of its configuration file `/etc/containerd/config.toml` names that pattern, and a containerd started without that file reads no drop-in (`cmd/containerd/command/main.go` and `cmd/containerd/server/config/config.go` `LoadConfig` of containerd v2.2.10, read). `containerd config default` of containerd v2.2.10 writes the pattern in `imports` (`cmd/containerd/command/config.go` there, read). So where the node has no such file, write one with `containerd config default | sudo tee /etc/containerd/config.toml`, and where its `imports` line lacks the pattern, add `"/etc/containerd/conf.d/*.toml"` to it.
+4. Restart containerd, which reads the handlers at start: `sudo systemctl restart containerd`. The package runs no script and restarts nothing.
+5. Check that containerd serves both handlers: `sudo crictl info | grep -A3 mvmd-light`.
+
+## Debian 13 with k3s
+
+k3s renders its containerd's configuration from a template of its own under `/var/lib/rancher/k3s/agent/etc/containerd/` (k3s's documentation, "Configuring containerd"), so the handlers go in that template, not in `/etc/containerd/conf.d`. Install the package as for kubeadm, then:
+
+1. Copy the template into k3s's containerd directory: `sudo cp /usr/share/mvmd-node/k3s/config-v3.toml.tmpl /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`. It is k3s's own configuration, `{{ template "base" . }}`, followed by both handlers. Where the node already has a template of its own, add the two `runtimes` tables of the package's template to it instead.
+2. Restart k3s (`k3s` on a server, `k3s-agent` on an agent), which renders the template into its containerd's configuration and restarts its containerd. (read)
+
+The template is for a k3s release whose containerd is 2, which reads `config-v3.toml.tmpl`; a k3s whose containerd is 1.7 does not meet the containerd 2 requirement.
+
+## The NodeReady condition
+
+The node agent `mvm-node`, which the install bundle runs on each labelled node, checks the requirements at start and every 5 minutes after, and writes the Node condition `mvmd.garam.sh/NodeReady`:
+
+| Status | Reason | Message |
+|---|---|---|
+| `True` | `RequirementsMet` | whether the node runs its VMs on bare metal or on nested virtualization |
+| `False` | `RequirementsNotMet` | each requirement not met, with what is missing and what meets it, separated by `; ` |
+
+`kubectl get node <name> -o jsonpath='{.status.conditions[?(@.type=="mvmd.garam.sh/NodeReady")]}'` reads it. A change made on the node, such as containerd restarted with the handlers, shows within 5 minutes without restarting the node agent. The node agent reads the host's `/dev`, `/proc`, `/sys` and `/lib/modules` under its `--host-root` flag, so a Pod that runs it mounts the host's `/` there and passes that path, and its ServiceAccount needs `get` on `nodes` and `patch` on `nodes/status`. Where it cannot read or write the Node, its log says why and names each requirement not met. ([workspace.md](../architecture/workspace.md) §Who runs where, `host/internal/nodecheck/`)

@@ -1,0 +1,97 @@
+package nodeauth
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/garamsh/mvmd/host/internal/nodecheck"
+)
+
+func TestNodeStateReadsTheRuntimeAndTheCondition(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/nodes/node-1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"status":{"nodeInfo":{"containerRuntimeVersion":"containerd://2.1.4"},
+			"runtimeHandlers":[{"name":"runc"},{"name":"mvmd-light"}],
+			"conditions":[{"type":"Ready","status":"True"},{"type":"mvmd.garam.sh/NodeReady","status":"False","reason":"RequirementsNotMet","lastTransitionTime":"2026-12-17T09:00:00Z"}]}}`)
+	})
+	api := newNodeAPI(t, mux)
+
+	state, err := api.NodeState(context.Background(), "node-1", nodecheck.ConditionType)
+
+	require.NoError(t, err)
+	assert.Equal(t, nodecheck.Runtime{Version: "containerd://2.1.4", Handlers: []string{"runc", "mvmd-light"}}, state.Runtime)
+	require.NotNil(t, state.Condition)
+	assert.Equal(t, corev1.ConditionFalse, state.Condition.Status)
+	assert.Equal(t, time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC), state.Condition.LastTransitionTime.UTC())
+}
+
+func TestNodeStateAnswersNoConditionTheNodeDoesNotHold(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/nodes/node-1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"status":{"nodeInfo":{"containerRuntimeVersion":"containerd://2.1.4"},"conditions":[{"type":"Ready","status":"True"}]}}`)
+	})
+	api := newNodeAPI(t, mux)
+
+	state, err := api.NodeState(context.Background(), "node-1", nodecheck.ConditionType)
+
+	require.NoError(t, err)
+	assert.Nil(t, state.Condition)
+	assert.Empty(t, state.Runtime.Handlers)
+}
+
+func TestSetNodeConditionPatchesTheStatusByStrategicMerge(t *testing.T) {
+	var contentType string
+	var body map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("PATCH /api/v1/nodes/node-1/status", func(w http.ResponseWriter, r *http.Request) {
+		contentType = r.Header.Get("Content-Type")
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		_, _ = io.WriteString(w, `{}`)
+	})
+	api := newNodeAPI(t, mux)
+	at := metav1.NewTime(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
+
+	err := api.SetNodeCondition(context.Background(), "node-1", corev1.NodeCondition{
+		Type: nodecheck.ConditionType, Status: corev1.ConditionTrue, Reason: nodecheck.ReasonMet,
+		Message: "met", LastHeartbeatTime: at, LastTransitionTime: at,
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, "application/strategic-merge-patch+json", contentType)
+	assert.Equal(t, map[string]any{"status": map[string]any{"conditions": []any{map[string]any{
+		"type": "mvmd.garam.sh/NodeReady", "status": "True", "reason": "RequirementsMet", "message": "met",
+		"lastHeartbeatTime": "2026-12-17T09:00:00Z", "lastTransitionTime": "2026-12-17T09:00:00Z",
+	}}}}, body)
+}
+
+func TestSetNodeConditionReturnsARefusal(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("PATCH /api/v1/nodes/node-1/status", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	})
+	api := newNodeAPI(t, mux)
+
+	err := api.SetNodeCondition(context.Background(), "node-1", corev1.NodeCondition{Type: nodecheck.ConditionType})
+
+	require.ErrorContains(t, err, "403")
+}
+
+func newNodeAPI(t *testing.T, mux *http.ServeMux) *APIServer {
+	t.Helper()
+	srv := httptest.NewTLSServer(mux)
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	api, err := NewAPIServer(srv.URL, writeFile(t, dir, "ca.crt", certPEM(srv.Certificate())), writeFile(t, dir, "token", []byte("node-token\n")), "mvmd")
+	require.NoError(t, err)
+	return api
+}

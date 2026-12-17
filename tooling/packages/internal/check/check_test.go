@@ -57,9 +57,9 @@ func write(t *testing.T, name, content string, mode os.FileMode) {
 func TestDir_AcceptsEveryPackageTheBuildWrites(t *testing.T) {
 	lines, err := check.Dir(build(t), tag, standin.SluiceTag)
 	require.NoError(t, err)
-	require.Len(t, lines, 9)
+	require.Len(t, lines, 10)
 	for i, name := range []string{"mvmctl", "mvm-guest", "mvmd", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy",
-		"mvm-vmm-firecracker", "mvm-vmm-cloud-hypervisor"} {
+		"mvm-vmm-firecracker", "mvm-vmm-cloud-hypervisor", "mvmd-node"} {
 		require.True(t, strings.HasPrefix(lines[i], name+" 0.1.0~rc.1: "), lines[i])
 		require.True(t, strings.HasSuffix(lines[i], ", in the .deb, the .rpm and the Arch package"), lines[i])
 	}
@@ -93,6 +93,20 @@ func TestDir_RefusesAUnitSystemdWarnsAbout(t *testing.T) {
 	_, err = check.Dir(built, tag, standin.SluiceTag)
 	require.ErrorContains(t, err, "systemd-analyze verify mvm-proxy.service")
 	require.ErrorContains(t, err, "Unknown key name 'Bogus'")
+}
+
+func TestDir_RefusesAContainerdDropInThatRunsAnotherShimForAHandler(t *testing.T) {
+	built := build(t)
+	_, err := check.Dir(built, tag, standin.SluiceTag)
+	require.NoError(t, err, "the control: the drop-in as built names the package's shim for both handlers")
+
+	deb := filepath.Join(built, "mvmd-node_0.1.0~rc.1_amd64.deb")
+	rewriteDebFile(t, deb, "./etc/containerd/conf.d/20-mvmd.toml", func(s string) string {
+		return strings.Replace(s, `runtime_path = "/usr/bin/containerd-shim-mvmd-v2"`, `runtime_path = "/usr/local/bin/containerd-shim-mvmd-v2"`, 1)
+	})
+	_, err = check.Dir(built, tag, standin.SluiceTag)
+	require.ErrorContains(t, err, `mvmd-node: /etc/containerd/conf.d/20-mvmd.toml has no line runtime_path = "/usr/bin/containerd-shim-mvmd-v2" in [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light]`)
+	require.NotContains(t, err.Error(), "runtimes.mvmd-computer]", "the other handler's lines are as built")
 }
 
 func TestDir_RefusesTheDropInForSluiceWhenSystemdWarnsAboutIt(t *testing.T) {

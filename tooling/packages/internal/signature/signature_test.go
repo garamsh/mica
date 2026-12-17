@@ -119,8 +119,8 @@ func TestRelease_AcceptsTheReleaseSignedByTheKeyAndNoOtherKey(t *testing.T) {
 	dir := release(t)
 	lines, err := signature.Release(dir, publicKey(t, signer))
 	require.NoError(t, err)
-	// SHA256SUMS.asc, then each of the 9 .rpm files and 9 Arch packages.
-	require.Len(t, lines, 19)
+	// SHA256SUMS.asc, then each of the 10 .rpm files and 10 Arch packages.
+	require.Len(t, lines, 21)
 	require.Contains(t, lines[0], signer.Fingerprint)
 
 	_, err = signature.Release(dir, publicKey(t, other))

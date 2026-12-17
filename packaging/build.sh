@@ -2,7 +2,8 @@
 # Builds the .deb, the .rpm and the Arch package (.pkg.tar.zst) of every package of packaging/nfpm
 # with the nfpm that tooling/nfpm pins (ADR 0080, ADR 0086), from the programs and the guest files
 # in <inputs>, into <out>. <inputs> holds
-# bin/ (mvmd, mvmd-supervisor, mvm-hostd, mvm-signer, mvm-orchd, mvm-proxy, mvmctl),
+# bin/ (mvmd, mvmd-supervisor, mvm-hostd, mvm-signer, mvm-orchd, mvm-proxy, mvmctl,
+# containerd-shim-mvmd-v2),
 # guest/ (vmlinux, kernel.config, guest-initrd.cpio, converter-initrd.cpio) and the VMMs as
 # tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh verified them against their
 # pins (ADR 0090): vmm/firecracker/ (firecracker, LICENSE, NOTICE, THIRD-PARTY and version, the
@@ -68,6 +69,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/in/bin" "$work/in/guest" "$work/in/vmm/firecracker" "$work/in/vmm/cloud_hypervisor"
 for f in bin/mvmd bin/mvmd-supervisor bin/mvm-hostd bin/mvm-signer bin/mvm-orchd bin/mvm-proxy bin/mvmctl \
+  bin/containerd-shim-mvmd-v2 \
   guest/vmlinux guest/kernel.config guest/guest-initrd.cpio guest/converter-initrd.cpio \
   vmm/firecracker/firecracker vmm/firecracker/LICENSE vmm/firecracker/NOTICE vmm/firecracker/THIRD-PARTY \
   vmm/firecracker/version vmm/cloud_hypervisor/cloud-hypervisor vmm/cloud_hypervisor/Apache-2.0.txt \
@@ -136,6 +138,7 @@ packages=(
   "mvm-proxy|mvm-proxy.service|mvm-proxy.conf|mvm-proxy:6003|||"
   "mvm-vmm-firecracker|||||mvmd.service|"
   "mvm-vmm-cloud-hypervisor|||||mvmd.service|"
+  "mvmd-node||||||"
 )
 all_moves=
 for p in "${packages[@]}"; do

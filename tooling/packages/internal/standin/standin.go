@@ -20,7 +20,8 @@ import (
 func Inputs(in string) error {
 	files := map[string]string{}
 	modes := map[string]os.FileMode{}
-	for _, b := range []string{"mvmd", "mvmd-supervisor", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy", "mvmctl"} {
+	for _, b := range []string{"mvmd", "mvmd-supervisor", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy", "mvmctl",
+		"containerd-shim-mvmd-v2"} {
 		files["bin/"+b], modes["bin/"+b] = "#!/bin/sh\necho "+b+"\n", 0o755
 	}
 	for _, g := range []string{"vmlinux", "kernel.config", "guest-initrd.cpio", "converter-initrd.cpio"} {
