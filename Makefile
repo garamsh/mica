@@ -403,7 +403,7 @@ SLUICE_VERSION = $(shell go list -m -f '{{.Version}}' github.com/garamsh/sluice/
 # depends on the sluice package at SLUICE_VERSION exactly, which this repository does not build
 # (ADR 0151). It also builds containerd-shim-mvmd-v2 and, with packaging/talos/build.sh, the Talos
 # system extension that carries it and its two runtime handlers into $(TALOS_EXTENSION_DIR), an
-# OCI image layout tar (ADR 0153). The packages are amd64 only.
+# OCI image layout tar (ADR 0154). The packages are amd64 only.
 PACKAGES_DIR := $(BUILD)/packages
 TALOS_EXTENSION_DIR := $(BUILD)/talos-extension
 PACKAGE_INPUTS := $(BUILD)/package-inputs

@@ -1,7 +1,7 @@
 // Package task serves containerd's Task API (version 3) over ttrpc by
 // forwarding each call to the node agent through the forward package, raising
 // the task events containerd's CRI plugin follows a container by (ADR 0126,
-// ADR 0153).
+// ADR 0154).
 package task
 
 import (
@@ -31,7 +31,7 @@ var _ shim.TTRPCService = (*Service)(nil)
 
 // Service is one shim process's Task API. It connects to the node agent on
 // the first create, from the handler's options, and keeps the ids of the
-// containers it serves only to know when it may exit (ADR 0153 item 3).
+// containers it serves only to know when it may exit (ADR 0154 item 3).
 type Service struct {
 	ctx       context.Context
 	publisher Publisher

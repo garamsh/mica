@@ -1,6 +1,6 @@
 // Package ociimage writes an OCI image of one layer, a directory tree as it
 // stands, as an OCI image layout in a tar file (an "oci-archive"): what the
-// Talos system extension of the shim is shipped as (ADR 0153 item 5). Every
+// Talos system extension of the shim is shipped as (ADR 0154 item 5). Every
 // entry is owned by root and dated by the caller, so the same tree gives the
 // same image byte for byte.
 package ociimage

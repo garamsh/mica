@@ -1,5 +1,5 @@
 # The containerd runtime handlers of the RuntimeClasses mvmd-light and mvmd-computer (ADR 0126 item
-# 3, ADR 0153 item 5): both run containerd-shim-mvmd-v2, and each names the shim's configuration
+# 3, ADR 0154 item 5): both run containerd-shim-mvmd-v2, and each names the shim's configuration
 # file of its own, whose runtimeHandler the shim passes to the node agent in every create.
 [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light]
   runtime_type = "io.containerd.mvmd.v2"

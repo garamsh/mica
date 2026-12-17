@@ -1,7 +1,7 @@
 // Package manager is the part of containerd-shim-mvmd-v2 containerd runs as a
 // short command: `start` launches the long-running shim process for a Pod and
 // answers its socket, `delete` cleans a container up after its shim process
-// is gone, and `-info` answers what the runtime is (ADR 0153).
+// is gone, and `-info` answers what the runtime is (ADR 0154).
 package manager
 
 import (

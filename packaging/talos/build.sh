@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the Talos system extension of mvmd's containerd shim (ADR 0118, ADR 0153 item 5) as an OCI
+# Builds the Talos system extension of mvmd's containerd shim (ADR 0118, ADR 0154 item 5) as an OCI
 # image in an OCI image layout tar, <out>/mvmd-shim-talos-extension-<version>-linux-<arch>.oci.tar,
 # whose index names the image <version>. The image holds what Talos reads from an extension:
 # manifest.yaml, from manifest.yaml.tmpl with the version, and rootfs/, which is rootfs/ here with

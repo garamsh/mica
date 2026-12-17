@@ -1,4 +1,4 @@
-# ADR 0153: The shim is built on containerd's shim library of the 2.2 line so it starts under every containerd 2, raises the task events itself, and ships to Talos as a system extension image `make packages` builds
+# ADR 0154: The shim is built on containerd's shim library of the 2.2 line so it starts under every containerd 2, raises the task events itself, and ships to Talos as a system extension image `make packages` builds
 
 > Status: proposed
 > Date: 2026-12-17

@@ -2,7 +2,7 @@
 // layer for linux/<arch>, in an OCI image layout tar at <out> whose index
 // names the image <ref>; every entry is dated SOURCE_DATE_EPOCH, which the
 // environment must set. packaging/talos/build.sh runs it to ship the shim's
-// Talos system extension (ADR 0153 item 5). It prints the manifest's digest.
+// Talos system extension (ADR 0154 item 5). It prints the manifest's digest.
 //
 // Usage: mvm-ociimage <root> <ref> <arch> <out>
 package main

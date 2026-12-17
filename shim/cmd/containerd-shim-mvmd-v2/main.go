@@ -1,7 +1,7 @@
 // Command containerd-shim-mvmd-v2 is mvmd's containerd shim v2, the runtime
 // type io.containerd.mvmd.v2 of the RuntimeClasses mvmd-light and
 // mvmd-computer: containerd's shim library runs it, and each Task API call it
-// serves goes to the node agent on the same node (ADR 0126, ADR 0153).
+// serves goes to the node agent on the same node (ADR 0126, ADR 0154).
 package main
 
 import (
