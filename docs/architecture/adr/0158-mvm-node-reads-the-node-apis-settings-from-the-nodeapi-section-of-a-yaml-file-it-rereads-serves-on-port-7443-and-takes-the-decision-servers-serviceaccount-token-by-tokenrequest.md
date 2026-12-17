@@ -1,4 +1,4 @@
-# ADR 0157: mvm-node reads the node API's settings from the nodeAPI section of a YAML file it rereads, serves on port 7443, and takes the decision server's ServiceAccount token by TokenRequest
+# ADR 0158: mvm-node reads the node API's settings from the nodeAPI section of a YAML file it rereads, serves on port 7443, and takes the decision server's ServiceAccount token by TokenRequest
 
 > Status: accepted
 > Date: 2026-12-17
