@@ -61,11 +61,12 @@ func checkHostDirectory(req *pb.StartRequest) error {
 // host directory: a child of the supervisor in a mount namespace of its own,
 // which mounts the directory the supervisor opened and execs virtiofsd on it.
 // It is given the mount point and the virtiofsd command line as arguments, the
-// listening socket as descriptor 3 and the directory as descriptor 4.
+// listening socket as descriptor 3 and the detached clone of the directory's mount as descriptor 4.
 const serveCommand = "serve-host-directory"
 
 const (
-	// socketFD and directoryFD are the descriptors serveCommand is given.
+	// socketFD and directoryFD are the descriptors serveCommand is given: the
+	// listening socket and the detached clone of the directory's mount.
 	socketFD    = 3
 	directoryFD = 4
 	// mountPointName is the directory in the supervisor's state directory the
@@ -196,13 +197,18 @@ func startVirtiofsd(stateDir string, req *pb.StartRequest) (int, error) {
 		return 0, fmt.Errorf("pass the virtiofsd socket: %w", err)
 	}
 	defer f.Close()
+	tree, err := cloneDirectory(dir)
+	if err != nil {
+		return 0, err
+	}
+	defer tree.Close()
 	args := append([]string{serveCommand, mountPoint, d.GetVirtiofsd()}, virtiofsdArgs(d, mountPoint)...)
 	cmd := exec.Command(self, args...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	// Nothing of the supervisor's environment reaches virtiofsd, which serves a guest's
 	// requests as the owner of files.
 	cmd.Env = []string{}
-	cmd.ExtraFiles = []*os.File{f, dir}
+	cmd.ExtraFiles = []*os.File{f, tree}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS, UseCgroupFD: true, CgroupFD: int(cgroup.Fd())}
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start virtiofsd: %w", err)
@@ -210,13 +216,27 @@ func startVirtiofsd(stateDir string, req *pb.StartRequest) (int, error) {
 	return cmd.Process.Pid, nil
 }
 
+// cloneDirectory clones the mount of the directory dir, opened beneath the root,
+// into a detached mount, with open_tree. It is done in the supervisor's mount
+// namespace, the one dir was opened in: the kernel refuses (EINVAL) to clone a
+// mount of another namespace, which the namespace of the serving child is, and
+// lets a detached mount be attached in any. The clone is not recursive, so a
+// submount of the host below the directory is not part of it.
+func cloneDirectory(dir *os.File) (*os.File, error) {
+	tree, err := unix.OpenTree(int(dir.Fd()), "", unix.OPEN_TREE_CLONE|unix.AT_EMPTY_PATH|unix.O_CLOEXEC)
+	if err != nil {
+		return nil, fmt.Errorf("clone the mount of the host directory %s: %w", dir.Name(), err)
+	}
+	return os.NewFile(uintptr(tree), dir.Name()), nil
+}
+
 // serveMain is the process serveCommand names. In its own mount namespace, which
-// shares nothing back, it mounts a clone of the directory it was given as
-// descriptor 4 at the mount point and execs virtiofsd, whose --shared-dir names
-// that mount point: whatever virtiofsd opens by that name is the directory that
-// was opened beneath the root, and what is mounted below it, a submount of the
-// host, is not part of the clone, so the guest sees the directory without it. It
-// returns only on a failure.
+// shares nothing back, it attaches the detached clone of the directory it was
+// given as descriptor 4 (see cloneDirectory) at the mount point and execs
+// virtiofsd, whose --shared-dir names that mount point: whatever virtiofsd opens
+// by that name is the directory that was opened beneath the root, and what is
+// mounted below it, a submount of the host, is not part of the clone, so the
+// guest sees the directory without it. It returns only on a failure.
 func serveMain(args []string) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(os.Stderr, "mvmd-supervisor: serve the host directory: "+format+"\n", a...)
@@ -229,13 +249,7 @@ func serveMain(args []string) int {
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fail("make the mounts private: %v", err)
 	}
-	tree, err := unix.OpenTree(directoryFD, "", unix.OPEN_TREE_CLONE|unix.AT_EMPTY_PATH|unix.O_CLOEXEC)
-	if err != nil {
-		return fail("clone the mount of the directory: %v", err)
-	}
-	err = unix.MoveMount(tree, "", unix.AT_FDCWD, mountPoint, unix.MOVE_MOUNT_F_EMPTY_PATH)
-	unix.Close(tree)
-	if err != nil {
+	if err := unix.MoveMount(directoryFD, "", unix.AT_FDCWD, mountPoint, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
 		return fail("mount the directory at %s: %v", mountPoint, err)
 	}
 	if err := unix.Mount("", mountPoint, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_NOSUID|unix.MS_NODEV, ""); err != nil {
@@ -244,6 +258,6 @@ func serveMain(args []string) int {
 	if err := unix.Close(directoryFD); err != nil {
 		return fail("close the directory: %v", err)
 	}
-	err = syscall.Exec(virtiofsd, append([]string{virtiofsd}, rest...), []string{})
+	err := syscall.Exec(virtiofsd, append([]string{virtiofsd}, rest...), []string{})
 	return fail("exec %s: %v", virtiofsd, err)
 }

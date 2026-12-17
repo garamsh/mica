@@ -2,6 +2,7 @@ package machine_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,8 +113,31 @@ func TestBringUp_AVMMThatEndedBeforeItsVMRunsIsReported(t *testing.T) {
 	requireAnswer(t, func() error { out = machine.BringUp(context.Background(), svc, m, plan); return nil })
 	require.NotNil(t, out.Failure)
 	assert.Contains(t, out.Reason, "the VMM ended before its VM reached Running")
+	assert.NotContains(t, out.Reason, "the VMM's log", "a VMM that wrote nothing adds nothing")
 	assert.True(t, out.VMM)
 	requireUnwound(t, e, "m")
+}
+
+// The reason of a VMM that ended before its VM ran ends with the last lines it
+// wrote, where it says why, and not the whole of its log.
+func TestBringUp_AVMMThatEndedBeforeItsVMRunsIsReportedWithTheEndOfItsLog(t *testing.T) {
+	e, m := pipelineEnv(t)
+	svc := e.waitEnv(exitsAtStart{e.sup})
+	plan := e.pipelinePlan("m")
+	plan.VMM = func(ctx context.Context, _ machine.BootSpec) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	early := "the first line of a long console\n"
+	e.driver.WriteConsoleLog("m", early+strings.Repeat("guest console output\n", 200)+"Error booting VM: the virtio-mem region is not aligned\n")
+
+	var out machine.BootOutcome
+	requireAnswer(t, func() error { out = machine.BringUp(context.Background(), svc, m, plan); return nil })
+	require.NotNil(t, out.Failure)
+	assert.Contains(t, out.Reason, "the VMM ended before its VM reached Running; the VMM's log ends with:\n")
+	assert.True(t, strings.HasSuffix(out.Reason, "guest console output\nError booting VM: the virtio-mem region is not aligned"), out.Reason)
+	assert.NotContains(t, out.Reason, early, "only the end of the log")
+	assert.Less(t, len(out.Reason), 1200, "the reason carries at most the log's last KiB")
 }
 
 // A VMM that cannot be ended is reported, and it keeps the network it holds,

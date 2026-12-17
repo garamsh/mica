@@ -173,10 +173,18 @@ func cpusArg(spec machine.BootSpec, goarch string) string {
 	return a
 }
 
+// virtioMemAlign is what v54.0 requires of a virtio-mem region's size: a
+// multiple of 128 MiB, the memory block of Linux. A region of any other size
+// fails the device's creation, and the VMM ends before its VM runs
+// (virtio-devices/src/mem.rs, VIRTIO_MEM_ALIGN_SIZE, v54.0).
+const virtioMemAlign = 128 * vmmboot.MiB
+
 // memoryArg is the --memory value: the memory at boot and, when a resize is
-// possible and the ceiling is above it, a virtio-mem region the size of the
-// difference, which a resize plugs into and out of. A ceiling equal to the
-// resources adds no device.
+// possible and the ceiling is above it, a virtio-mem region at least the size
+// of the difference, which a resize plugs into and out of. The region is the
+// difference rounded up to virtioMemAlign: the lifecycle refuses a target above
+// the ceiling, so the rest of the region is never plugged (ADR 0029, Errata). A
+// ceiling equal to the resources adds no device.
 func memoryArg(spec machine.BootSpec, goarch string) string {
 	a := fmt.Sprintf("size=%dM", spec.Resources.MemoryBytes/vmmboot.MiB)
 	if spec.HostDirectory != nil {
@@ -185,7 +193,8 @@ func memoryArg(spec machine.BootSpec, goarch string) string {
 		a += ",shared=on"
 	}
 	if extra := ceiling(spec).MemoryBytes - spec.Resources.MemoryBytes; extra > 0 && resizeCapable(goarch) {
-		a += fmt.Sprintf(",hotplug_method=virtio-mem,hotplug_size=%dM", extra/vmmboot.MiB)
+		region := (extra + virtioMemAlign - 1) / virtioMemAlign * virtioMemAlign
+		a += fmt.Sprintf(",hotplug_method=virtio-mem,hotplug_size=%dM", region/vmmboot.MiB)
 	}
 	return a
 }

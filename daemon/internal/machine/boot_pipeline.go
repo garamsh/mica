@@ -1,10 +1,13 @@
 package machine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -112,7 +115,7 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	}
 	up.vmm = true
 	if err := s.awaitVMM(ctx, id, func(ctx context.Context) error { return p.vmm(ctx, boot) }); err != nil {
-		return stopped(fail(ErrFailed, "%v", err))
+		return stopped(fail(ErrFailed, "%v%s", err, s.vmmOutput(ctx, id)))
 	}
 	if p.guest != nil {
 		if err := s.awaitGuest(ctx, p.guestWhile, func(ctx context.Context) error { return p.guest(ctx, image) }); err != nil {
@@ -120,6 +123,56 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 		}
 	}
 	return bootResult{begun: up, kernelDigest: kernelDigest(process)}
+}
+
+// vmmOutputTail bounds how much of the VMM's log a failed boot's reason
+// carries: the last lines, where a VMM that ends says why.
+const vmmOutputTail = 1024
+
+// vmmOutput is the end of what the Machine's VMM wrote, which the reason of a
+// boot whose VM did not reach Running carries: a VMM that ends writes why to its
+// standard error, which the Driver's console log holds with the guest's
+// console. It is empty when the log cannot be read or holds nothing, and the
+// reason is then the step's alone.
+func (s *service) vmmOutput(ctx context.Context, id MachineID) string {
+	log, err := s.driver.ConsoleLog(ctx, id)
+	if err != nil {
+		return ""
+	}
+	defer log.Close()
+	end, err := lastBytes(log, vmmOutputTail)
+	if err != nil {
+		return ""
+	}
+	if text := strings.TrimSpace(strings.ToValidUTF8(string(end), "?")); text != "" {
+		return "; the VMM's log ends with:\n" + text
+	}
+	return ""
+}
+
+// lastBytes reads r to its end and returns at most its last n bytes, from the
+// start of a line when it cut the text.
+func lastBytes(r io.Reader, n int) ([]byte, error) {
+	buf := make([]byte, 0, 2*n)
+	chunk := make([]byte, 32<<10)
+	cut := false
+	for {
+		k, err := r.Read(chunk)
+		buf = append(buf, chunk[:k]...)
+		if len(buf) > n {
+			buf, cut = append(buf[:0], buf[len(buf)-n:]...), true
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if i := bytes.IndexByte(buf, '\n'); cut && i >= 0 {
+		buf = buf[i+1:]
+	}
+	return buf, nil
 }
 
 // asFailure is err as the failure a bring-up reports.

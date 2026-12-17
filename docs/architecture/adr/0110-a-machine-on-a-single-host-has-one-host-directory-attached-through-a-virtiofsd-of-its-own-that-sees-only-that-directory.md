@@ -49,3 +49,7 @@ Drafted for garamsh/mvmd#1037, which carries out garamsh/garam#2481 (comment 765
 - Callers ask to share one directory between Machines more than rarely, or to keep a snapshot of a Machine that has one.
 - The translation shows files to the guest with an owner that confuses tools there, so that the mapping should show the entrypoint's user instead.
 - Owners ask for a directory outside the one root of a host, so that the root should be a list.
+
+## Errata
+
+- 2026-12-17. The decision stands. Item 4 has the open directory cloned with `open_tree` in virtiofsd's mount namespace, and that holds only for a mount of the namespace that clones it: the kernel refuses (`EINVAL`) to clone a mount of another namespace, and the directory was opened in the supervisor's, so every Machine with a host directory failed to start with `clone the mount of the directory: invalid argument` (#1211, the e2e scenario `HostDirectory` on Cloud Hypervisor). The supervisor now clones the directory's mount in its own namespace, a detached mount that is not recursive, and passes that descriptor to the child, which attaches it at the mount point with `move_mount` in its namespace. What is served is unchanged: the directory that was opened beneath the root, without the host's submounts.
