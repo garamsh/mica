@@ -1,8 +1,14 @@
 package node
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
+	"maps"
 	"net"
+	"path"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,8 +21,10 @@ import (
 )
 
 // fakeRuntime is an in-memory runtime API: machines change state as asked,
-// and an exec of "echo" writes its arguments and exits 0 while any other
-// exec runs until it is signalled.
+// an exec of "echo" writes its arguments and exits 0, an exec on a terminal
+// echoes its input and exits 0 at the end-of-file character, and any other
+// exec runs until it is signalled. Files are held by path, one filesystem
+// for every machine.
 type fakeRuntime struct {
 	v1alpha2.UnimplementedRuntimeServiceServer
 
@@ -24,12 +32,16 @@ type fakeRuntime struct {
 	pulled   []*v1alpha2.ImageRef
 	created  map[string]*v1alpha2.CreateMachineRequest
 	machines map[string]v1alpha2.MachineState
+	inspect  map[string]*v1alpha2.Machine
 	execs    map[string]*fakeExec
 	// entrypoints is each machine's entrypoint, as an exec its runtime ID
 	// "entrypoint" reads, and ends the entrypoint end Inspect reports.
 	entrypoints map[string]*fakeExec
 	ends        map[string]*v1alpha2.ExecRecord
 	release     uint32
+	files       map[string][]byte
+	patches     []*v1alpha2.PatchFileRequest
+	resizes     []*v1alpha2.TerminalSize
 	calls       []string
 }
 
@@ -42,7 +54,11 @@ type fakeExec struct {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{}, execs: map[string]*fakeExec{}, entrypoints: map[string]*fakeExec{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release}
+	return &fakeRuntime{
+		created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{},
+		inspect: map[string]*v1alpha2.Machine{}, execs: map[string]*fakeExec{}, files: map[string][]byte{},
+		entrypoints: map[string]*fakeExec{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
+	}
 }
 
 // serve serves f in-process and answers a client of it.
@@ -162,7 +178,18 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	if !ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+req.GetMachineId())
 	}
-	return &v1alpha2.InspectMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()]}}, nil
+	m := &v1alpha2.Machine{Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()]}
+	if extra, ok := f.inspect[req.GetMachineId()]; ok {
+		m.GuestAgent, m.Probes = extra.GetGuestAgent(), extra.GetProbes()
+	}
+	return &v1alpha2.InspectMachineResponse{Machine: m}, nil
+}
+
+// setGuest sets what Inspect answers of a machine's Guest Agent and probes.
+func (f *fakeRuntime) setGuest(id string, agent *v1alpha2.GuestAgent, probes ...*v1alpha2.ProbeResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.inspect[id] = &v1alpha2.Machine{GuestAgent: agent, Probes: probes}
 }
 
 func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachineRequest) (*v1alpha2.DeleteMachineResponse, error) {
@@ -190,7 +217,7 @@ func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alp
 	}
 	e := &fakeExec{req: req, done: make(chan struct{})}
 	f.execs[req.GetExecId()] = e
-	if req.GetCommand()[0] == "echo" {
+	if req.GetCommand()[0] == "echo" && req.GetTerminal() == nil {
 		e.output = []byte(strings.Join(req.GetCommand()[1:], " ") + "\n")
 		e.finish(&v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED})
 	}
@@ -242,8 +269,123 @@ func (f *fakeRuntime) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecI
 	}
 	if req.GetOffset() == uint64(len(e.input)) {
 		e.input = append(e.input, req.GetData()...)
+		if e.req.GetTerminal() != nil && e.record == nil {
+			e.output = append(e.output, req.GetData()...)
+			if bytes.IndexByte(req.GetData(), 0x04) >= 0 {
+				e.finish(&v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED})
+			}
+		}
 	}
-	return &v1alpha2.WriteExecInputResponse{}, nil
+	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: uint64(len(e.input)), Closed: req.GetClose()}, nil
+}
+
+func (f *fakeRuntime) ResizeTerminal(_ context.Context, req *v1alpha2.ResizeTerminalRequest) (*v1alpha2.ResizeTerminalResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.execs[req.GetExecId()]; !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
+	}
+	f.resizes = append(f.resizes, req.GetSize())
+	return &v1alpha2.ResizeTerminalResponse{}, nil
+}
+
+func (f *fakeRuntime) running(id string) error {
+	if f.machines[id] != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running")
+	}
+	return nil
+}
+
+func (f *fakeRuntime) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadFileResponse]) error {
+	f.mu.Lock()
+	err := f.running(req.GetMachineId())
+	data, ok := f.files[req.GetPath()]
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "no file "+req.GetPath())
+	}
+	for len(data) > 0 {
+		n := min(len(data), 3)
+		if err := stream.Send(&v1alpha2.ReadFileResponse{Chunk: data[:n]}); err != nil {
+			return err
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
+func (f *fakeRuntime) WriteFile(stream grpc.ClientStreamingServer[v1alpha2.WriteFileRequest, v1alpha2.WriteFileResponse]) error {
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	start := first.GetStart()
+	var data []byte
+	for {
+		part, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		data = append(data, part.GetChunk()...)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.running(start.GetMachineId()); err != nil {
+		return err
+	}
+	f.files[start.GetPath()] = data
+	return stream.SendAndClose(&v1alpha2.WriteFileResponse{})
+}
+
+func (f *fakeRuntime) PatchFile(_ context.Context, req *v1alpha2.PatchFileRequest) (*v1alpha2.PatchFileResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.running(req.GetMachineId()); err != nil {
+		return nil, err
+	}
+	if _, ok := f.files[req.GetPath()]; !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "no file "+req.GetPath())
+	}
+	f.patches = append(f.patches, req)
+	return &v1alpha2.PatchFileResponse{}, nil
+}
+
+func (f *fakeRuntime) ListFiles(req *v1alpha2.ListFilesRequest, stream grpc.ServerStreamingServer[v1alpha2.ListFilesResponse]) error {
+	f.mu.Lock()
+	var entries []*v1alpha2.FileEntry
+	for _, p := range slices.Sorted(maps.Keys(f.files)) {
+		if path.Dir(p) == req.GetPath() {
+			entries = append(entries, &v1alpha2.FileEntry{Path: p, Kind: v1alpha2.EntryKind_ENTRY_KIND_FILE, Size: uint64(len(f.files[p]))})
+		}
+	}
+	f.mu.Unlock()
+	for _, e := range entries {
+		if err := stream.Send(&v1alpha2.ListFilesResponse{Entries: []*v1alpha2.FileEntry{e}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *fakeRuntime) SearchFiles(req *v1alpha2.SearchFilesRequest, stream grpc.ServerStreamingServer[v1alpha2.SearchFilesResponse]) error {
+	f.mu.Lock()
+	var matches []string
+	for _, p := range slices.Sorted(maps.Keys(f.files)) {
+		rel, ok := strings.CutPrefix(p, req.GetPath()+"/")
+		if ok {
+			if m, _ := path.Match(req.GetPattern(), rel); m {
+				matches = append(matches, rel)
+			}
+		}
+	}
+	f.mu.Unlock()
+	return stream.Send(&v1alpha2.SearchFilesResponse{Matches: matches})
 }
 
 func (f *fakeRuntime) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest) (*v1alpha2.GetRuntimeInfoResponse, error) {

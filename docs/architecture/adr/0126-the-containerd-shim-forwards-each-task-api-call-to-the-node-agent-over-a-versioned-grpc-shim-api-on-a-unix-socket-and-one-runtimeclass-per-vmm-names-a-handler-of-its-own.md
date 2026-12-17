@@ -1,6 +1,6 @@
 # ADR 0126: The containerd shim forwards each Task API call to the node agent over a versioned gRPC shim API on a Unix socket, and one RuntimeClass per VMM names a handler of its own
 
-> Status: accepted
+> Status: accepted; item 4, that a sandbox's create makes the Pod's VM, amended by [ADR 0155](./0155-the-node-agent-runs-a-pods-one-container-as-its-vm-on-the-runtime-api-of-the-handlers-mvmd-keeps-its-records-in-a-file-and-serves-wake-pause-and-exec-at-the-node-api.md) item 3, under which the Pod's one container is its VM
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

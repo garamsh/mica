@@ -53,15 +53,18 @@ type Resource struct {
 	Labels map[string]string
 }
 
-// Access is one question put to an Authorizer: may Caller take Action on
-// Resource. RequestID and RemoteAddress are the call's, for a decision
-// server's context (ADR 0125 item 6).
+// Access is one question put to an Authorizer: may Caller take Action, with
+// its ActionProperties, on Resource. ActionProperties hold the guest path of
+// a file call (nodeapi.PropertyPath) and are empty otherwise. RequestID and
+// RemoteAddress are the call's, for a decision server's context (ADR 0125
+// item 6).
 type Access struct {
-	Caller        Caller
-	Action        nodeapi.Action
-	Resource      Resource
-	RequestID     string
-	RemoteAddress string
+	Caller           Caller
+	Action           nodeapi.Action
+	ActionProperties map[string]string
+	Resource         Resource
+	RequestID        string
+	RemoteAddress    string
 }
 
 // Authorizer decides an Access. An error is no decision, which refuses the
@@ -72,28 +75,56 @@ type Authorizer interface {
 
 // NodeAPI serves the node API's calls (lib/nodeapi) on the VMs a Shim holds:
 // every call is authenticated, then authorized as its one action, then
-// answered, every error as an RFC 9457 problem.
+// answered, every error as an RFC 9457 problem. A call that runs in the guest
+// (exec, a file call, a terminal) is refused while the Sandbox's Pod refers
+// to a secret.
 type NodeAPI struct {
-	shim  *Shim
-	authn Authenticator
-	authz Authorizer
-	log   *slog.Logger
-	mux   *http.ServeMux
+	shim   *Shim
+	authn  Authenticator
+	authz  Authorizer
+	policy *podPolicy
+	log    *slog.Logger
+	mux    *http.ServeMux
 }
 
-// maxBodyBytes bounds a request body.
+// maxBodyBytes bounds a request body other than a file's.
 const maxBodyBytes = 1 << 20
 
-// NewNodeAPI answers the node API's handler over shim's VMs.
-func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, log *slog.Logger) *NodeAPI {
-	a := &NodeAPI{shim: shim, authn: authn, authz: authz, log: log, mux: http.NewServeMux()}
-	handlers := map[nodeapi.Action]func(http.ResponseWriter, *http.Request, *vm, string){
-		nodeapi.ActionWake:  a.wake,
-		nodeapi.ActionPause: a.pause,
-		nodeapi.ActionExec:  a.exec,
+// served is how the node API serves one call: the rule its guest path
+// follows (nil for a call that takes none), whether it runs in the guest and
+// so checks the Pod's spec first, and its handler.
+type served struct {
+	path    func(string) (nodeapi.GuestPath, error)
+	inGuest bool
+	serve   func(http.ResponseWriter, *http.Request, *callTarget)
+}
+
+// callTarget is what a call acts on once it is allowed: the VM, the guest
+// path the call names, and the request id.
+type callTarget struct {
+	*vm
+	path nodeapi.GuestPath
+	id   string
+}
+
+// NewNodeAPI answers the node API's handler over shim's VMs. pods reads a
+// Sandbox's Pod for the secret check; nil refuses every call that runs in
+// the guest as pod-policy-unavailable.
+func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReader, log *slog.Logger) *NodeAPI {
+	a := &NodeAPI{shim: shim, authn: authn, authz: authz, policy: newPodPolicy(pods), log: log, mux: http.NewServeMux()}
+	handlers := map[nodeapi.Call]served{
+		nodeapi.CallWake:       {serve: a.wake},
+		nodeapi.CallPause:      {serve: a.pause},
+		nodeapi.CallExec:       {inGuest: true, serve: a.exec},
+		nodeapi.CallFileRead:   {path: nodeapi.ParseFilePath, inGuest: true, serve: a.readFile},
+		nodeapi.CallFileWrite:  {path: nodeapi.ParseFilePath, inGuest: true, serve: a.writeFile},
+		nodeapi.CallFilePatch:  {path: nodeapi.ParseFilePath, inGuest: true, serve: a.patchFile},
+		nodeapi.CallFileList:   {path: nodeapi.ParseGuestPath, inGuest: true, serve: a.listFiles},
+		nodeapi.CallFileSearch: {path: nodeapi.ParseGuestPath, inGuest: true, serve: a.searchFiles},
+		nodeapi.CallTerminal:   {inGuest: true, serve: a.terminal},
 	}
 	for _, call := range nodeapi.Calls() {
-		a.mux.Handle(call.Method+" "+call.Pattern, a.guard(call.Action, handlers[call.Action]))
+		a.mux.Handle(call.Method+" "+call.Pattern, a.guard(call.Action, handlers[call]))
 	}
 	a.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, "no node API call is served at "+r.Method+" "+r.URL.Path, newID()), false)
@@ -118,10 +149,11 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-// guard authenticates, authorizes the call's action on the path's Sandbox,
-// finds its VM and hands over to h. A Sandbox the node does not run is
+// guard authenticates, authorizes the call's action, with its guest path,
+// on the path's Sandbox, finds its VM, checks the Pod's spec for a call that
+// runs in the guest and hands over to h. A Sandbox the node does not run is
 // answered not found only to a caller allowed the action (ADR 0125 item 6).
-func (a *NodeAPI) guard(action nodeapi.Action, h func(http.ResponseWriter, *http.Request, *vm, string)) http.Handler {
+func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := newID()
 		problem := func(name nodeapi.ProblemName, detail string) {
@@ -140,13 +172,23 @@ func (a *NodeAPI) guard(action nodeapi.Action, h func(http.ResponseWriter, *http
 			problem(nodeapi.ProblemInvalidRequest, err.Error())
 			return
 		}
+		var guestPath nodeapi.GuestPath
+		var properties map[string]string
+		if h.path != nil {
+			if guestPath, err = h.path(r.URL.Query().Get(nodeapi.QueryPath)); err != nil {
+				problem(nodeapi.ProblemInvalidRequest, err.Error())
+				return
+			}
+			properties = map[string]string{nodeapi.PropertyPath: string(guestPath)}
+		}
 		target, podUID := a.shim.vmOf(sandbox)
 		allowed, err := a.authz.Authorize(r.Context(), Access{
-			Caller:        caller,
-			Action:        action,
-			Resource:      Resource{Sandbox: sandbox, PodUID: podUID},
-			RequestID:     id,
-			RemoteAddress: r.RemoteAddr,
+			Caller:           caller,
+			Action:           action,
+			ActionProperties: properties,
+			Resource:         Resource{Sandbox: sandbox, PodUID: podUID},
+			RequestID:        id,
+			RemoteAddress:    r.RemoteAddr,
 		})
 		switch {
 		case err != nil:
@@ -161,7 +203,16 @@ func (a *NodeAPI) guard(action nodeapi.Action, h func(http.ResponseWriter, *http
 			problem(nodeapi.ProblemSandboxNotFound, fmt.Sprintf("this node runs no VM for %s/%s", sandbox.Namespace, sandbox.Name))
 			return
 		}
-		h(w, r, target, id)
+		if h.inGuest {
+			if name, detail := a.policy.check(r.Context(), sandbox, podUID); name != "" {
+				if name == nodeapi.ProblemPodPolicyUnavailable {
+					a.log.Warn("node API pod policy check", "request_id", id, "detail", detail)
+				}
+				problem(name, detail)
+				return
+			}
+		}
+		h.serve(w, r, &callTarget{vm: target, path: guestPath, id: id})
 	})
 }
 
@@ -179,12 +230,21 @@ func (s *Shim) vmOf(sandbox nodeapi.Sandbox) (*vm, string) {
 
 // runtimeProblem writes the problem a runtime API failure answers.
 func runtimeProblem(w http.ResponseWriter, id, op string, err error) {
+	writeRuntimeProblem(w, id, op, err, nodeapi.ProblemSandboxNotFound)
+}
+
+// writeRuntimeProblem writes the problem a runtime API failure answers, a
+// not found one as notFound: the Sandbox for a call on the VM, the file for
+// a file call, whose VM was found just before.
+func writeRuntimeProblem(w http.ResponseWriter, id, op string, err error, notFound nodeapi.ProblemName) {
 	name := nodeapi.ProblemRuntimeFailed
 	switch {
 	case status.Code(err) == codes.Unavailable || status.Code(err) == codes.DeadlineExceeded:
 		name = nodeapi.ProblemRuntimeUnavailable
 	case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
-		name = nodeapi.ProblemSandboxNotFound
+		name = notFound
+	case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED:
+		name = nodeapi.ProblemInvalidRequest
 	case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED:
 		name = nodeapi.ProblemSandboxNotRunning
 	}
@@ -219,14 +279,15 @@ func ensureRunning(ctx context.Context, w http.ResponseWriter, target *vm, id st
 }
 
 // wake brings a sleeping VM back to running; a running one is left as it is.
-func (a *NodeAPI) wake(w http.ResponseWriter, r *http.Request, target *vm, id string) {
-	if ensureRunning(r.Context(), w, target, id) {
+func (a *NodeAPI) wake(w http.ResponseWriter, r *http.Request, t *callTarget) {
+	if ensureRunning(r.Context(), w, t.vm, t.id) {
 		writeJSON(w, nodeapi.StateResponse{State: nodeapi.StateRunning})
 	}
 }
 
 // pause holds a running VM in memory; a paused one is left as it is.
-func (a *NodeAPI) pause(w http.ResponseWriter, r *http.Request, target *vm, id string) {
+func (a *NodeAPI) pause(w http.ResponseWriter, r *http.Request, t *callTarget) {
+	target, id := t.vm, t.id
 	m, err := target.runtime.InspectMachine(r.Context(), &v1alpha2.InspectMachineRequest{MachineId: target.machineID})
 	if err != nil {
 		runtimeProblem(w, id, "inspect", err)
@@ -249,7 +310,8 @@ func (a *NodeAPI) pause(w http.ResponseWriter, r *http.Request, target *vm, id s
 // exec runs a command in the VM, waking it first, and streams its output as
 // one ExecEvent per line until the line that carries its exit. Once the
 // stream has begun an error ends it without an exit line.
-func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, target *vm, id string) {
+func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
+	target, id := t.vm, t.id
 	var req nodeapi.ExecRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()

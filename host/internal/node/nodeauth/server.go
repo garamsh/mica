@@ -37,7 +37,10 @@ type Options struct {
 	// APIServer answers the cluster's API server, which every configuration
 	// needs; it is called at the first configuration that loads.
 	APIServer func() (*APIServer, error)
-	Log       *slog.Logger
+	// Pods reads a Sandbox's Pod for the check of its spec for secret
+	// references; nil refuses every call that runs in the guest.
+	Pods node.PodReader
+	Log  *slog.Logger
 }
 
 // Server serves the node API over TLS 1.3 by its configuration (ADR 0125
@@ -120,7 +123,7 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 	return &generation{
 		stamp:   stamp,
 		pair:    pair,
-		handler: node.NewNodeAPI(s.opts.Shim, authn, authz, s.opts.Log),
+		handler: node.NewNodeAPI(s.opts.Shim, authn, authz, s.opts.Pods, s.opts.Log),
 		authn:   authn,
 	}, nil
 }

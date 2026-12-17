@@ -1,7 +1,8 @@
 // Command mvm-node is the node agent of a cluster node (ADR 0155): it serves
 // the shim API containerd's shim calls (ADR 0126), keeps each Pod's VM on
-// the mvmd of the Pod's runtime handler, and serves the node API on those VMs
-// over TLS 1.3 (ADR 0125).
+// the mvmd of the Pod's runtime handler, serves the node API on those VMs
+// over TLS 1.3 (ADR 0125), and writes on each VM's Sandbox the node API's
+// endpoint and the guest's health (ADR 0118 items 2 and 4).
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -65,6 +67,7 @@ func run() error {
 		configPath = flag.String("node-api-config", "", "the node agent's configuration file, whose nodeAPI section sets the node API's TLS, authentication and authorization; without it the node API is not served")
 		apiAddress = flag.String("node-api-address", ":7443", "the TCP address the node API is served on")
 		nodeName   = flag.String("node-name", os.Getenv("NODE_NAME"), "the node's name, in each authorization decision's context")
+		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
 	flag.Parse()
@@ -93,18 +96,30 @@ func run() error {
 	}
 	defer shim.Close()
 
+	api, apiErr := nodeauth.InCluster()
+	var pods node.PodReader
+	if apiErr != nil {
+		log.Warn("the node agent reaches no API server: it writes nothing on Sandboxes, and the node API refuses exec, files and the terminal", "error", apiErr)
+	} else {
+		pods = api
+	}
 	var nodeAPI *nodeauth.Server
+	apiEndpoint := ""
 	if *configPath != "" {
 		nodeAPI, err = nodeauth.NewServer(ctx, nodeauth.Options{
 			ConfigPath: *configPath,
 			Address:    *apiAddress,
 			NodeName:   *nodeName,
 			Shim:       shim,
-			APIServer:  nodeauth.InCluster,
+			APIServer:  func() (*nodeauth.APIServer, error) { return api, apiErr },
+			Pods:       pods,
 			Log:        log,
 		})
 		if err != nil {
 			return fmt.Errorf("the node API: %w", err)
+		}
+		if apiEndpoint, err = nodeAPIEndpoint(*endpoint, *apiAddress, os.Getenv("NODE_IP")); err != nil {
+			log.Warn("the node API's endpoint is not written on Sandboxes", "error", err)
 		}
 	} else {
 		log.Warn("no --node-api-config is given: the node API is not served")
@@ -131,6 +146,10 @@ func run() error {
 		}
 		errs <- nil
 	}()
+	if api != nil {
+		reporter := node.NewReporter(shim, api, apiEndpoint, 0, log)
+		go reporter.Run(ctx)
+	}
 	servers := 1
 	if nodeAPI != nil {
 		servers++
@@ -144,6 +163,27 @@ func run() error {
 		cancel()
 	}
 	return first
+}
+
+// nodeAPIEndpoint answers the node API's address as callers reach it: given
+// whole, or https:// and the node's IP with the port the node API listens
+// on.
+func nodeAPIEndpoint(given, address, nodeIP string) (string, error) {
+	if given != "" {
+		u, err := url.Parse(given)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+			return "", fmt.Errorf("--node-api-endpoint %q is not https://host:port", given)
+		}
+		return given, nil
+	}
+	if net.ParseIP(nodeIP) == nil {
+		return "", fmt.Errorf("neither --node-api-endpoint nor NODE_IP (%q) gives the node's address", nodeIP)
+	}
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", fmt.Errorf("--node-api-address %q: %w", address, err)
+	}
+	return "https://" + net.JoinHostPort(nodeIP, port), nil
 }
 
 // listenRootOnly listens on a Unix socket at path that only its owner, root,

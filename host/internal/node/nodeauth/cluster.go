@@ -1,0 +1,141 @@
+package nodeauth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mvmd/lib/nodeapi"
+)
+
+// mergePatch is a JSON merge patch's media type (RFC 7386).
+const mergePatch = "application/merge-patch+json"
+
+var (
+	_ node.PodReader     = (*APIServer)(nil)
+	_ node.SandboxWriter = (*APIServer)(nil)
+)
+
+// call sends a request and decodes a 2xx JSON answer into out; any other
+// answer is a *statusError, its body not read beyond a bound.
+func (a *APIServer) call(ctx context.Context, method, path, contentType string, in, out any) error {
+	req, err := a.request(ctx, method, path, "application/json", contentType, in)
+	if err != nil {
+		return err
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAPIBody))
+		return &statusError{method: req.Method, url: req.URL.Redacted(), status: resp.Status, code: resp.StatusCode}
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIBody)).Decode(out); err != nil {
+		return fmt.Errorf("%s %s: the answer is not the JSON expected: %w", method, path, err)
+	}
+	return nil
+}
+
+// translate turns a not found or conflict answer into the sentinel the
+// caller branches on.
+func translate(err error, notFound error) error {
+	var se *statusError
+	if !errors.As(err, &se) {
+		return err
+	}
+	switch se.code {
+	case http.StatusNotFound:
+		return fmt.Errorf("%w: %v", notFound, err)
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %v", node.ErrSandboxConflict, err)
+	}
+	return err
+}
+
+// Pod reads a Pod's uid and spec.
+func (a *APIServer) Pod(ctx context.Context, namespace, name string) (node.Pod, error) {
+	var pod corev1.Pod
+	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/pods/" + url.PathEscape(name)
+	if err := a.call(ctx, http.MethodGet, path, "", nil, &pod); err != nil {
+		return node.Pod{}, translate(err, node.ErrPodNotFound)
+	}
+	return node.Pod{UID: string(pod.UID), Spec: pod.Spec}, nil
+}
+
+// sandboxDocument is the part of a Sandbox the node agent reads and writes.
+type sandboxDocument struct {
+	Metadata struct {
+		ResourceVersion string             `json:"resourceVersion"`
+		Annotations     map[string]*string `json:"annotations,omitempty"`
+	} `json:"metadata"`
+	Status *struct {
+		Conditions []metav1.Condition `json:"conditions"`
+	} `json:"status,omitempty"`
+}
+
+func sandboxPath(ref nodeapi.Sandbox) string {
+	return "/apis/" + sandboxGroup + "/" + sandboxVersion + "/namespaces/" + url.PathEscape(ref.Namespace) + "/" + sandboxResource + "/" + url.PathEscape(ref.Name)
+}
+
+// Sandbox reads a Sandbox's resource version, annotations and conditions.
+func (a *APIServer) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (node.SandboxObject, error) {
+	var doc sandboxDocument
+	if err := a.call(ctx, http.MethodGet, sandboxPath(ref), "", nil, &doc); err != nil {
+		return node.SandboxObject{}, translate(err, node.ErrSandboxNotFound)
+	}
+	obj := node.SandboxObject{ResourceVersion: doc.Metadata.ResourceVersion, Annotations: map[string]string{}}
+	for k, v := range doc.Metadata.Annotations {
+		if v != nil {
+			obj.Annotations[k] = *v
+		}
+	}
+	if doc.Status != nil {
+		obj.Conditions = doc.Status.Conditions
+	}
+	return obj, nil
+}
+
+// SetAnnotation sets or removes one annotation by a merge patch made against
+// resourceVersion, which the API server refuses as a conflict once the
+// Sandbox has changed.
+func (a *APIServer) SetAnnotation(ctx context.Context, ref nodeapi.Sandbox, resourceVersion, key string, value *string) (string, error) {
+	var patch sandboxDocument
+	patch.Metadata.ResourceVersion = resourceVersion
+	patch.Metadata.Annotations = map[string]*string{key: value}
+	var out sandboxDocument
+	if err := a.call(ctx, http.MethodPatch, sandboxPath(ref), mergePatch, patch, &out); err != nil {
+		return "", translate(err, node.ErrSandboxNotFound)
+	}
+	return out.Metadata.ResourceVersion, nil
+}
+
+// SetConditions replaces the status's conditions by a merge patch on the
+// status subresource made against resourceVersion. Conditions are one list
+// to a merge patch, so the version keeps a writer from dropping another's.
+func (a *APIServer) SetConditions(ctx context.Context, ref nodeapi.Sandbox, resourceVersion string, conditions []metav1.Condition) (string, error) {
+	type status struct {
+		Conditions []metav1.Condition `json:"conditions"`
+	}
+	patch := struct {
+		Metadata struct {
+			ResourceVersion string `json:"resourceVersion"`
+		} `json:"metadata"`
+		Status status `json:"status"`
+	}{Status: status{Conditions: conditions}}
+	patch.Metadata.ResourceVersion = resourceVersion
+	var out sandboxDocument
+	if err := a.call(ctx, http.MethodPatch, sandboxPath(ref)+"/status", mergePatch, patch, &out); err != nil {
+		return "", translate(err, node.ErrSandboxNotFound)
+	}
+	return out.Metadata.ResourceVersion, nil
+}

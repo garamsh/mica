@@ -1,0 +1,138 @@
+package node
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+)
+
+func TestNodeAPIFileWriteThenRead(t *testing.T) {
+	srv, rt, authz := newNodeAPI(t)
+	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	content := strings.Repeat("x", fileChunkBytes+10)
+	resp := send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt&owner=1000:100", content)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"), "a file call wakes the VM")
+	assert.Equal(t, map[string]string{nodeapi.PropertyPath: "/work/a.txt"}, authz.properties[len(authz.properties)-1], "the path is the action's property")
+
+	resp = send(t, srv, http.MethodGet, "bob", sandboxPath+"/file?path=/work/a.txt", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, nodeapi.FileContentType, resp.Header.Get("Content-Type"))
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, content, string(got))
+}
+
+func TestNodeAPIFileListSearchAndPatch(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	for _, p := range []string{"/work/a.go", "/work/b.txt"} {
+		require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path="+p, "data").StatusCode)
+	}
+
+	resp := send(t, srv, http.MethodGet, "alice", sandboxPath+"/files?path=/work", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var list nodeapi.FileListResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&list))
+	assert.Equal(t, []nodeapi.FileEntry{{Path: "/work/a.go", Kind: nodeapi.EntryFile, Size: 4}, {Path: "/work/b.txt", Kind: nodeapi.EntryFile, Size: 4}}, list.Entries)
+
+	resp = send(t, srv, http.MethodGet, "alice", sandboxPath+"/files/search?path=/work&pattern=*.go", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var found nodeapi.FileSearchResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&found))
+	assert.Equal(t, []string{"a.go"}, found.Matches)
+
+	digest := "sha256:" + strings.Repeat("0", 64)
+	body := `{"baseDigest":"` + digest + `","expectedDigest":"` + digest + `","patch":"cGF0Y2g=","owner":{"uid":1,"gid":2}}`
+	resp = send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	require.Len(t, rt.patches, 1)
+	assert.Equal(t, "/work/a.go", rt.patches[0].GetPath())
+	assert.Equal(t, []byte("patch"), rt.patches[0].GetPatch())
+	assert.Equal(t, uint32(2), rt.patches[0].GetOwner().GetGid())
+}
+
+func TestNodeAPIFileProblems(t *testing.T) {
+	srv, _, _ := newNodeAPI(t)
+	for _, tc := range []struct {
+		name, method, caller, path, body string
+		want                             nodeapi.ProblemName
+	}{
+		{"missing file", http.MethodGet, "alice", sandboxPath + "/file?path=/nope", "", nodeapi.ProblemFileNotFound},
+		{"no path", http.MethodGet, "alice", sandboxPath + "/file", "", nodeapi.ProblemInvalidRequest},
+		{"relative path", http.MethodGet, "alice", sandboxPath + "/files?path=work", "", nodeapi.ProblemInvalidRequest},
+		{"unclean path", http.MethodPut, "alice", sandboxPath + "/file?path=/work/../etc/x", "x", nodeapi.ProblemInvalidRequest},
+		{"root as file", http.MethodPut, "alice", sandboxPath + "/file?path=/", "x", nodeapi.ProblemInvalidRequest},
+		{"bad owner", http.MethodPut, "alice", sandboxPath + "/file?path=/a&owner=root", "x", nodeapi.ProblemInvalidRequest},
+		{"write is not read", http.MethodPut, "bob", sandboxPath + "/file?path=/a", "x", nodeapi.ProblemForbidden},
+		{"search without pattern", http.MethodGet, "alice", sandboxPath + "/files/search?path=/work", "", nodeapi.ProblemInvalidRequest},
+		{"patch with bad digest", http.MethodPatch, "alice", sandboxPath + "/file?path=/a", `{"baseDigest":"x","expectedDigest":"y","patch":"cA=="}`, nodeapi.ProblemInvalidRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := send(t, srv, tc.method, tc.caller, tc.path, tc.body)
+			assert.Equal(t, tc.want.Status(), resp.StatusCode)
+			assert.Equal(t, tc.want.TypeURI(), problemOf(t, resp).Type)
+		})
+	}
+}
+
+func TestNodeAPIRefusesAGuestCallWhileThePodRefersToASecret(t *testing.T) {
+	pods := cleanPods()
+	secretPod := pods.pods["team-a/ws-1"]
+	secretPod.Spec.Containers[0].Env = append(secretPod.Spec.Containers[0].Env, corev1.EnvVar{
+		Name: "TOKEN", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "s"}, Key: "k"}},
+	})
+	pods.pods["team-a/ws-1"] = secretPod
+	srv, _, _, _ := newNodeAPIWith(t, pods)
+
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodPost, sandboxPath + "/exec", `{"command":["echo","x"]}`},
+		{http.MethodGet, sandboxPath + "/file?path=/etc/hosts", ""},
+		{http.MethodPut, sandboxPath + "/file?path=/a", "x"},
+		{http.MethodPost, sandboxPath + "/terminal", `{"command":["sh"],"size":{"rows":24,"columns":80}}`},
+	} {
+		resp := send(t, srv, c.method, "alice", c.path, c.body)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, c.path)
+		p := problemOf(t, resp)
+		assert.Equal(t, nodeapi.ProblemSecretReference.TypeURI(), p.Type)
+		assert.Contains(t, p.Detail, "spec.containers[0].env[1]")
+		assert.NotContains(t, p.Detail, `"s"`, "the detail names no secret")
+	}
+	assert.Equal(t, 1, pods.reads, "a Pod is read once, by uid")
+
+	// Control: wake runs nothing in the guest and is not checked.
+	assert.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
+}
+
+func TestNodeAPIRefusesAGuestCallWhenThePodCannotBeRead(t *testing.T) {
+	for name, pods := range map[string]PodReader{
+		"no API server":    nil,
+		"API server fails": &fakePods{err: errors.New("connection refused")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, _, _, _ := newNodeAPIWith(t, pods)
+			resp := call(t, srv, "alice", sandboxPath+"/exec", `{"command":["echo","x"]}`)
+			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+			assert.Equal(t, "1", resp.Header.Get("Retry-After"))
+			assert.Equal(t, nodeapi.ProblemPodPolicyUnavailable.TypeURI(), problemOf(t, resp).Type)
+		})
+	}
+	t.Run("another Pod of the same name", func(t *testing.T) {
+		pods := cleanPods()
+		p := pods.pods["team-a/ws-1"]
+		p.UID = "uid-2"
+		pods.pods["team-a/ws-1"] = p
+		srv, _, _, _ := newNodeAPIWith(t, pods)
+		resp := call(t, srv, "alice", sandboxPath+"/exec", `{"command":["echo","x"]}`)
+		assert.Equal(t, nodeapi.ProblemSandboxNotFound.TypeURI(), problemOf(t, resp).Type)
+	})
+}

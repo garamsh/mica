@@ -218,6 +218,38 @@ func TestAuthZEN_SendsTheAccessEvaluationOfADR0125(t *testing.T) {
 	assert.Equal(t, int32(1), p.tokens.Load(), "the access token is reused while it lasts")
 }
 
+func TestAuthZEN_FileActionCarriesItsPath(t *testing.T) {
+	p := newFakePDP(t)
+	z := newTestAuthZEN(t, p)
+	a := access("alice", nodeapi.ActionFileWrite)
+	a.ActionProperties = map[string]string{nodeapi.PropertyPath: "/work/a.txt"}
+	_, err := z.decide(t.Context(), a)
+	require.NoError(t, err)
+	require.Len(t, p.asked, 1)
+	assert.Equal(t, action{Name: "sandbox.file.write", Properties: map[string]any{"path": "/work/a.txt"}}, p.asked[0].Action)
+}
+
+func TestAuthorizer_CachesAFileDecisionByItsPath(t *testing.T) {
+	var asked atomic.Int32
+	authz := newAuthorizer(deciderFunc(func(_ context.Context, a node.Access) (bool, error) {
+		asked.Add(1)
+		return a.ActionProperties[nodeapi.PropertyPath] == "/work/ok", nil
+	}), nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	at := func(path string) node.Access {
+		a := access("alice", nodeapi.ActionFileRead)
+		a.ActionProperties = map[string]string{nodeapi.PropertyPath: path}
+		return a
+	}
+	allowed, err := authz.Authorize(t.Context(), at("/work/ok"))
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	allowed, err = authz.Authorize(t.Context(), at("/etc/shadow"))
+	require.NoError(t, err)
+	assert.False(t, allowed, "an allow for one path is not reused for another")
+	_, _ = authz.Authorize(t.Context(), at("/work/ok"))
+	assert.Equal(t, int32(2), asked.Load())
+}
+
 func TestAuthZEN_OnlyABooleanTrueAllows(t *testing.T) {
 	p := newFakePDP(t)
 	z := newTestAuthZEN(t, p)
@@ -338,3 +370,8 @@ func TestAuthorizer_ALabelReadThatFailsRefuses(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, allowed, "the failure was not cached")
 }
+
+// deciderFunc is a decider of a function, for the test.
+type deciderFunc func(context.Context, node.Access) (bool, error)
+
+func (f deciderFunc) decide(ctx context.Context, a node.Access) (bool, error) { return f(ctx, a) }
