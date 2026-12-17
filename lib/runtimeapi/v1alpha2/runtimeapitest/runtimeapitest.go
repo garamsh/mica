@@ -51,6 +51,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Deadline", func(t *testing.T) { Deadline(t, cfg) })
 	t.Run("MachineIdentifier", func(t *testing.T) { MachineIdentifier(t, cfg) })
 	t.Run("CreateRepeat", func(t *testing.T) { CreateRepeat(t, cfg) })
+	t.Run("Cgroup", func(t *testing.T) { Cgroup(t, cfg) })
 	t.Run("Lifecycle", func(t *testing.T) { Lifecycle(t, cfg) })
 	t.Run("Events", func(t *testing.T) { Events(t, cfg) })
 	t.Run("Disks", func(t *testing.T) { Disks(t, cfg) })

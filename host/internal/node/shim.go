@@ -42,15 +42,19 @@ const StopGrace = 30 * time.Second
 // see whether it stopped by itself.
 const DefaultWatchInterval = time.Second
 
-// The exit statuses of a container whose VM stopped by itself, or an exec
-// that did not run to its end (ADR 0155 item 4).
+// The exit statuses of a container whose VM ended with no exit of its
+// workload to give, or an exec that did not run to its end (ADR 0155 item 4,
+// ADR 0160).
 const (
-	exitVMStopped    = 0
 	exitVMFaulted    = 255
 	exitNotStarted   = 127
 	exitCutShort     = 128 + sigKill
 	signalExitOffset = 128
 )
+
+// cgroupRelease is the release of the runtime API that added a Machine's
+// cgroup and its entrypoint's end (runtime-api.md, RA-161 and RA-162).
+const cgroupRelease = 2
 
 // Shim serves the shim API (ADR 0126) on the node's mvmd: a Pod's sandbox is
 // a record of the node agent's, and the Pod's one container is a VM on the
@@ -300,6 +304,20 @@ func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServic
 		User:        proc.user(),
 		WorkingDir:  proc.Cwd,
 		Annotations: map[string]string{"mvmd.garam.sh/sandbox-id": c.SandboxID},
+	}
+	if c.CgroupPath != "" {
+		// A node of a release before the cgroup drops the field, so it is
+		// sent only to one that takes it; an older one runs the VMM in its own
+		// parents, as before the field, and says so in the log.
+		info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+		if err != nil {
+			return runtimeError("read runtime info", err)
+		}
+		if info.GetRelease() >= cgroupRelease {
+			req.Cgroup = c.CgroupPath
+		} else {
+			s.log.Warn("the VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before the cgroup", "handler", c.Handler, "release", info.GetRelease(), "needs", cgroupRelease)
+		}
 	}
 	if _, err := runtime.CreateMachine(ctx, req); err != nil {
 		return runtimeError("create machine "+c.MachineID, err)

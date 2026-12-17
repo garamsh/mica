@@ -39,6 +39,9 @@ const (
 	// DefaultVMMCgroup is the parent of the VMMs' cgroups when Config names
 	// none: a child of the cgroup v2 root, outside mvmd's own cgroup.
 	DefaultVMMCgroup = "/sys/fs/cgroup/mvmd-vmm"
+	// DefaultCgroupRoot is where the cgroup v2 hierarchy is mounted when Config
+	// names no other.
+	DefaultCgroupRoot = "/sys/fs/cgroup"
 
 	rpcTimeout   = 5 * time.Second
 	startTimeout = 10 * time.Second
@@ -61,6 +64,10 @@ type Config struct {
 	// VMM has ended (ADR 0015). It must be outside mvmd's cgroup. Empty means
 	// DefaultVMMCgroup.
 	VMMCgroup string
+	// CgroupRoot is the mount point of the cgroup v2 hierarchy, which the
+	// cgroup a Machine was created with is a path below (runtime-api.md,
+	// RA-161). Empty means DefaultCgroupRoot.
+	CgroupRoot string
 }
 
 // Adapter is a fencing.Supervisors over mvmd-supervisor processes.
@@ -90,12 +97,17 @@ func New(cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("supervisor cgroup %q is not an absolute path", cfg.Cgroup)
 	case cfg.VMMCgroup != "" && !filepath.IsAbs(cfg.VMMCgroup):
 		return nil, fmt.Errorf("VMM cgroup %q is not an absolute path", cfg.VMMCgroup)
+	case cfg.CgroupRoot != "" && (!filepath.IsAbs(cfg.CgroupRoot) || filepath.Clean(cfg.CgroupRoot) != cfg.CgroupRoot || cfg.CgroupRoot == "/"):
+		return nil, fmt.Errorf("cgroup root %q is not a clean absolute path below /", cfg.CgroupRoot)
 	}
 	if err := supervisor.CheckHost(); err != nil {
 		return nil, err
 	}
 	if cfg.VMMCgroup == "" {
 		cfg.VMMCgroup = DefaultVMMCgroup
+	}
+	if cfg.CgroupRoot == "" {
+		cfg.CgroupRoot = DefaultCgroupRoot
 	}
 	return &Adapter{cfg: cfg, starting: map[machine.MachineID]int{}}, nil
 }
@@ -203,17 +215,17 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			return err
 		}
 	}
-	vmmCgroup, err := a.createVMMCgroup(id)
-	if err != nil {
-		return err
-	}
-	// The VMM cgroup is released on every path out that is not a start.
+	// The cgroups are released on every path out that is not a start.
 	started := false
 	defer func() {
 		if !started {
 			a.removeVMMCgroup(id)
 		}
 	}()
+	cgroups, err := a.placeCgroups(id, dir, process.Cgroup)
+	if err != nil {
+		return err
+	}
 
 	logFile, err := os.OpenFile(statedir.SupervisorLog(dir), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -235,8 +247,8 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			fmt.Sprintf("--expiry-boottime-ns=%d", int64(expiry)))
 		cmd.Stdout, cmd.Stderr = logFile, logFile
 		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID, Setpgid: true}
-		if a.cfg.Cgroup != "" {
-			fd, err := os.Open(a.cfg.Cgroup)
+		if cgroups.supervisor != "" {
+			fd, err := os.Open(cgroups.supervisor)
 			if err != nil {
 				return nil, fmt.Errorf("open the supervisor cgroup: %w", err)
 			}
@@ -264,13 +276,13 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 		select {
 		case <-c.exited:
 			var ee *exec.ExitError
-			if a.cfg.Cgroup != "" && !retried && errors.As(c.err, &ee) && ee.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL {
+			if cgroups.supervisor != "" && !retried && errors.As(c.err, &ee) && ee.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL {
 				// The kernel ends every process created into, or cloning
 				// into another cgroup from, a cgroup that cgroup.kill was
 				// written to (#745). The cgroup is made again if nothing is
 				// in it; a supervisor killed again is reported as it ended.
 				retried = true
-				if err := recreateCgroup(a.cfg.Cgroup); err != nil {
+				if err := recreateCgroup(cgroups.supervisor); err != nil {
 					return fmt.Errorf("the supervisor was killed before it was ready, and its cgroup is not made again: %w", err)
 				}
 				if c, err = begin(); err != nil {
@@ -299,7 +311,7 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			GuestVcpus:       process.Guest.VCPUs,
 			RunDir:           runDir,
 			RunDirInPath:     machine.InRunDir,
-			Cgroup:           vmmCgroup,
+			Cgroup:           cgroups.vmm,
 			HostDirectory:    toHostDirectory(process, runDir),
 		})
 		return err

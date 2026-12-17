@@ -136,6 +136,11 @@ func validateSpec(req *v1alpha2.CreateMachineRequest) error {
 	case req.GetHostDirectory() != nil:
 		return fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the Driver cannot give a Machine a host directory")
 	}
+	if req.GetCgroup() != "" {
+		if _, err := v1alpha2.CgroupPath(req.GetCgroup()); err != nil {
+			return invalid("cgroup: " + err.Error())
+		}
+	}
 	if c := req.GetResourceCeiling(); c != nil {
 		if (c.GetCpuCount() != 0 && c.GetCpuCount() < req.GetResources().GetCpuCount()) || (c.GetMemoryBytes() != 0 && c.GetMemoryBytes() < req.GetResources().GetMemoryBytes()) {
 			return invalid("the resources are above the resource ceiling")
@@ -172,6 +177,7 @@ func describe(req *v1alpha2.CreateMachineRequest) *v1alpha2.Machine {
 		RestartOnBoot:   req.GetRestartOnBoot(),
 		Fenced:          req.GetFenced(),
 		Annotations:     req.GetAnnotations(),
+		Cgroup:          req.GetCgroup(),
 	}
 	if pb.NetworkPolicy == nil {
 		pb.NetworkPolicy = &v1alpha2.NetworkPolicy{}
@@ -231,6 +237,7 @@ func (s *Server) StartMachine(_ context.Context, req *v1alpha2.StartMachineReque
 	m.pb.KernelDigest = KernelDigest
 	m.pb.LastFailureReason = ""
 	m.pb.FenceLapsedAt = nil
+	m.pb.EntrypointEnd = nil
 	s.setState(m, v1alpha2.MachineState_MACHINE_STATE_RUNNING)
 	return &v1alpha2.StartMachineResponse{Machine: proto.CloneOf(m.pb)}, nil
 }
@@ -342,4 +349,38 @@ func (s *Server) ListMachines(context.Context, *v1alpha2.ListMachinesRequest) (*
 	}
 	slices.SortFunc(resp.Machines, byID)
 	return resp, nil
+}
+
+// EndEntrypoint ends the entrypoint of a Running or Paused Machine as its Guest Agent would, the
+// VMM ending with it and no call asking it to: the Machine becomes Stopped with the reason a node
+// gives and reports end as its entrypoint_end. end is an exec record of status EXITED, NOT_STARTED
+// or CUT_SHORT; its exec_id is set to "entrypoint". It is false when the Machine does not exist
+// or is in another state.
+func (s *Server) EndEntrypoint(machineID string, end *v1alpha2.ExecRecord) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.machines[machineID]
+	if !ok {
+		return false
+	}
+	switch m.pb.GetState() {
+	case v1alpha2.MachineState_MACHINE_STATE_RUNNING, v1alpha2.MachineState_MACHINE_STATE_PAUSED:
+	default:
+		return false
+	}
+	end = proto.CloneOf(end)
+	end.ExecId = "entrypoint"
+	cause := "the entrypoint ended: " + end.GetReason()
+	switch {
+	case end.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_EXITED && end.GetTermSignal() != 0:
+		cause = fmt.Sprintf("the entrypoint was ended by signal %d", end.GetTermSignal())
+	case end.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_EXITED:
+		cause = fmt.Sprintf("the entrypoint exited with code %d", end.GetExitCode())
+	case end.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED:
+		cause = "the entrypoint did not start: " + end.GetReason()
+	}
+	m.pb.LastFailureReason = "the VMM ended with no call asking it to: " + cause
+	m.pb.EntrypointEnd = end
+	s.setState(m, v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	return true
 }

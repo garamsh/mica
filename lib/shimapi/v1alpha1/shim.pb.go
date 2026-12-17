@@ -426,8 +426,9 @@ type CreateRequest struct {
 	SandboxId string `protobuf:"bytes,4,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	// The containerd runtime handler the Pod runs under, such as "mvmd-light".
 	RuntimeHandler string `protobuf:"bytes,5,opt,name=runtime_handler,json=runtimeHandler,proto3" json:"runtime_handler,omitempty"`
-	// The cgroup the Pod's processes are accounted in, as the bundle's
-	// linux.cgroupsPath states it; the VMM of a sandbox runs in it.
+	// The cgroup the container's processes are accounted in, below the Pod's,
+	// as the bundle's linux.cgroupsPath states it; the node agent runs the VMM
+	// of the container's VM in it (ADR 0160 item 4).
 	CgroupPath string `protobuf:"bytes,6,opt,name=cgroup_path,json=cgroupPath,proto3" json:"cgroup_path,omitempty"`
 	// The bundle's config.json, the OCI runtime specification, as read.
 	Spec          []byte   `protobuf:"bytes,7,opt,name=spec,proto3" json:"spec,omitempty"`

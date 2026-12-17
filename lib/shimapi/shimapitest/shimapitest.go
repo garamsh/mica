@@ -113,6 +113,26 @@ func cleanup(t *testing.T, api v1alpha1.ShimServiceClient, id string) {
 	_, _ = api.Delete(ctx, &v1alpha1.DeleteRequest{ContainerId: id})
 }
 
+// startContainer creates and starts a container of the sandbox, and kills and
+// deletes it when the test ends.
+func startContainer(t *testing.T, c Config, api v1alpha1.ShimServiceClient, sandbox string) string {
+	t.Helper()
+	id := unique("container")
+	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{
+		ContainerId:    id,
+		SandboxId:      sandbox,
+		Kind:           v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER,
+		Bundle:         c.Bundle(t),
+		RuntimeHandler: c.RuntimeHandler,
+		Spec:           c.Spec,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanup(t, api, id) })
+	_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: id})
+	require.NoError(t, err)
+	return id
+}
+
 // Info checks that the node agent answers the version this library speaks.
 func Info(t *testing.T, c Config) {
 	info, err := client(t, c).Info(t.Context(), &v1alpha1.InfoRequest{})
@@ -169,12 +189,13 @@ func Lifecycle(t *testing.T, c Config) {
 	requireCode(t, codes.NotFound, err, "state after delete")
 }
 
-// Exec checks an exec process from register to delete, and that an exec id
-// is held once per container.
+// Exec checks an exec process in a container of a Pod from register to
+// delete, and that an exec id is held once per container. It runs in a
+// container and not in its sandbox, which runs no process of its own.
 func Exec(t *testing.T, c Config) {
 	api := client(t, c)
 	ctx := t.Context()
-	id := startSandbox(t, c, api)
+	id := startContainer(t, c, api, startSandbox(t, c, api))
 	exec := &v1alpha1.ExecRequest{ContainerId: id, ExecId: "exec-1", Process: c.Process}
 	_, err := api.Exec(ctx, exec)
 	require.NoError(t, err)
@@ -216,20 +237,8 @@ func KillAll(t *testing.T, c Config) {
 	api := client(t, c)
 	ctx := t.Context()
 	sandbox := startSandbox(t, c, api)
-	id := unique("container")
-	_, err := api.Create(ctx, &v1alpha1.CreateRequest{
-		ContainerId:    id,
-		SandboxId:      sandbox,
-		Kind:           v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER,
-		Bundle:         c.Bundle(t),
-		RuntimeHandler: c.RuntimeHandler,
-		Spec:           c.Spec,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { cleanup(t, api, id) })
-	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: id})
-	require.NoError(t, err)
-	_, err = api.Exec(ctx, &v1alpha1.ExecRequest{ContainerId: id, ExecId: "exec-1", Process: c.Process})
+	id := startContainer(t, c, api, sandbox)
+	_, err := api.Exec(ctx, &v1alpha1.ExecRequest{ContainerId: id, ExecId: "exec-1", Process: c.Process})
 	require.NoError(t, err)
 	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: id, ExecId: "exec-1"})
 	require.NoError(t, err)

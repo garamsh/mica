@@ -25,7 +25,12 @@ type fakeRuntime struct {
 	created  map[string]*v1alpha2.CreateMachineRequest
 	machines map[string]v1alpha2.MachineState
 	execs    map[string]*fakeExec
-	calls    []string
+	// entrypoints is each machine's entrypoint, as an exec its runtime ID
+	// "entrypoint" reads, and ends the entrypoint end Inspect reports.
+	entrypoints map[string]*fakeExec
+	ends        map[string]*v1alpha2.ExecRecord
+	release     uint32
+	calls       []string
 }
 
 type fakeExec struct {
@@ -37,7 +42,7 @@ type fakeExec struct {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{}, execs: map[string]*fakeExec{}}
+	return &fakeRuntime{created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{}, execs: map[string]*fakeExec{}, entrypoints: map[string]*fakeExec{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release}
 }
 
 // serve serves f in-process and answers a client of it.
@@ -71,6 +76,9 @@ func (f *fakeRuntime) setState(id string, s v1alpha2.MachineState) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.machines[id] = s
+	if e, ok := f.entrypoints[id]; ok && e.record == nil && s != v1alpha2.MachineState_MACHINE_STATE_RUNNING && s != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+		e.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT})
+	}
 }
 
 func (f *fakeRuntime) callsMade() []string {
@@ -108,7 +116,16 @@ func (f *fakeRuntime) transition(call, id string, state v1alpha2.MachineState) (
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+id)
 	}
 	f.machines[id] = state
+	if state == v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		if e, ok := f.entrypoints[id]; !ok || e.record != nil {
+			f.entrypoints[id] = &fakeExec{req: &v1alpha2.ExecRequest{MachineId: id, ExecId: entrypointExec}, done: make(chan struct{})}
+		}
+		delete(f.ends, id)
+	}
 	if state == v1alpha2.MachineState_MACHINE_STATE_STOPPED {
+		if e, ok := f.entrypoints[id]; ok && e.record == nil {
+			e.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT})
+		}
 		for _, e := range f.execs {
 			if e.req.GetMachineId() == id && e.record == nil {
 				e.finish(&v1alpha2.ExecRecord{ExecId: e.req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT})
@@ -145,7 +162,7 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	if !ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+req.GetMachineId())
 	}
-	return &v1alpha2.InspectMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: s}}, nil
+	return &v1alpha2.InspectMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()]}}, nil
 }
 
 func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachineRequest) (*v1alpha2.DeleteMachineResponse, error) {
@@ -183,6 +200,9 @@ func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alp
 func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadExecOutputResponse]) error {
 	f.mu.Lock()
 	e, ok := f.execs[req.GetExecId()]
+	if req.GetExecId() == entrypointExec {
+		e, ok = f.entrypoints[req.GetMachineId()]
+	}
 	f.mu.Unlock()
 	if !ok {
 		return v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
@@ -224,4 +244,23 @@ func (f *fakeRuntime) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecI
 		e.input = append(e.input, req.GetData()...)
 	}
 	return &v1alpha2.WriteExecInputResponse{}, nil
+}
+
+func (f *fakeRuntime) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest) (*v1alpha2.GetRuntimeInfoResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &v1alpha2.GetRuntimeInfoResponse{Release: f.release}, nil
+}
+
+// endEntrypoint ends a running machine's entrypoint as its guest would, with
+// output written before it: the machine stops on its own and reports end.
+func (f *fakeRuntime) endEntrypoint(id string, output string, end *v1alpha2.ExecRecord) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.entrypoints[id]
+	e.output = []byte(output)
+	end.ExecId = entrypointExec
+	e.finish(end)
+	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_STOPPED
+	f.ends[id] = end
 }

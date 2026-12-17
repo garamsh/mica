@@ -10,13 +10,25 @@ import (
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
 
-// watch looks at a running container's VM every s.watchInterval until it is
-// stopped, faulted or gone, and then records the container's process as
-// stopped. The caller holds s.mu.
+// entrypointExec is the runtime API's exec identifier of a Machine's
+// entrypoint, a container's own process (runtime-api.md, RA-119).
+const entrypointExec = "entrypoint"
+
+// relayGrace bounds how long a container's exit waits, once its VM is seen
+// stopped, for the relay of its output to reach the end mvmd holds, so the
+// output is in its stdio paths before the exit is answered.
+const relayGrace = 5 * time.Second
+
+// watch relays a running container's own output to its stdio paths and looks
+// at its VM every s.watchInterval until it is stopped, faulted or gone, and
+// then records the container's process as ended with the exit mvmd recorded
+// for its entrypoint. The caller holds s.mu.
 func (s *Shim) watch(containerID string) {
 	c := s.recs.Containers[containerID]
 	runtime, machineID := s.runtimes[c.Handler], c.MachineID
 	done := s.done[procKey{containerID, ""}]
+	relayed := make(chan struct{})
+	s.relayEntrypoint(containerID, done, relayed)
 	s.wg.Go(func() {
 		ticker := time.NewTicker(s.watchInterval)
 		defer ticker.Stop()
@@ -37,11 +49,17 @@ func (s *Shim) watch(containerID string) {
 				// mvmd is away; the VM is looked at again on the next tick.
 				continue
 			case m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_STOPPED:
-				exitStatus = exitVMStopped
+				exitStatus = stoppedExitStatus(m.GetMachine())
 			case m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_FAULTED:
 				exitStatus = exitVMFaulted
 			default:
 				continue
+			}
+			select {
+			case <-relayed:
+			case <-time.After(relayGrace):
+			case <-s.ctx.Done():
+				return
 			}
 			s.mu.Lock()
 			if cur, ok := s.recs.Containers[containerID]; ok && cur.Proc.Status == statusRunning {
@@ -57,6 +75,94 @@ func (s *Shim) watch(containerID string) {
 			return
 		}
 	})
+}
+
+// stoppedExitStatus answers the shim API's exit status of a container whose
+// VM is stopped: its entrypoint's, as mvmd recorded it when the VM ended on
+// its own (runtime-api.md, RA-162). A VM stopped with no such record, which
+// was killed, crashed or stopped by a call this node agent did not make, is
+// exitVMFaulted, since nothing says the workload succeeded.
+func stoppedExitStatus(m *v1alpha2.Machine) uint32 {
+	end := m.GetEntrypointEnd()
+	switch {
+	case end == nil:
+		return exitVMFaulted
+	case end.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
+		return exitVMFaulted
+	default:
+		return execExitStatus(end)
+	}
+}
+
+// relayEntrypoint copies a running container's own output, its VM's
+// entrypoint's, to its stdout and stderr paths from where an earlier relay
+// stopped, until mvmd answers the entrypoint's record, the VM is gone or the
+// container's process ends, and then closes relayed. A VM that is not running
+// for a while, such as one that sleeps, is read again on the next tick. The
+// caller holds s.mu.
+func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed chan<- struct{}) {
+	c := s.recs.Containers[containerID]
+	runtime, machineID, streams := s.runtimes[c.Handler], c.MachineID, c.Proc.Stdio
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.wg.Go(func() {
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		cancel()
+	})
+	s.wg.Go(func() {
+		defer close(relayed)
+		defer cancel()
+		for {
+			s.mu.Lock()
+			cur, ok := s.recs.Containers[containerID]
+			var after uint64
+			if ok {
+				after = cur.Proc.Relayed
+			}
+			s.mu.Unlock()
+			if !ok {
+				return
+			}
+			_, err := s.relayOutput(ctx, runtime, containerID, "", machineID, entrypointExec, streams, after)
+			if err == nil || ctx.Err() != nil {
+				return
+			}
+			if earliest, gone := v1alpha2.EarliestOffset(err); gone {
+				s.setRelayed(containerID, "", earliest)
+				continue
+			}
+			if v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
+				s.log.Warn("relay container output", "machine", machineID, "error", err)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(s.watchInterval):
+			}
+		}
+	})
+}
+
+// setRelayed records how much of a process's output its stdio paths hold. A
+// process that is no longer held is left as it is.
+func (s *Shim) setRelayed(containerID, execID string, offset uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.recs.Containers[containerID]
+	if !ok {
+		return nil
+	}
+	p := cur.Proc
+	if execID != "" {
+		if p, ok = cur.Execs[execID]; !ok {
+			return nil
+		}
+	}
+	p.Relayed = offset
+	return s.save()
 }
 
 // relay copies a running exec's input from its stdin path to mvmd and its
@@ -143,15 +249,7 @@ func (s *Shim) relayOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 				return err
 			}
 		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if cur, ok := s.recs.Containers[containerID]; ok {
-			if e, ok := cur.Execs[execID]; ok {
-				e.Relayed = chunk.GetOffset() + uint64(len(chunk.GetData()))
-				return s.save()
-			}
-		}
-		return nil
+		return s.setRelayed(containerID, execID, chunk.GetOffset()+uint64(len(chunk.GetData())))
 	})
 }
 

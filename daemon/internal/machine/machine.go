@@ -198,6 +198,10 @@ type Spec struct {
 	// guest (ADR 0110). Create records it as the node resolved it; fixed for the
 	// Machine's life.
 	HostDirectory *HostDirectory
+	// Cgroup is the cgroup the client named for the Machine's VMM and its
+	// supervisor, in a form CgroupPath reads, as the client gave it; empty
+	// keeps the node's own parents. Fixed for the Machine's life.
+	Cgroup string
 }
 
 // Machine is a Machine as Inspect reports it.
@@ -251,6 +255,11 @@ type Machine struct {
 	// FenceLapsedAt is when the Machine's own fence lapsed and ended its VMM,
 	// zero if it did not. A start clears it (ADR 0064).
 	FenceLapsedAt time.Time
+	// EntrypointEnd is the entrypoint's end as the console log gave it when the
+	// Machine's VMM last ended with no call asking it to; nil when it has not
+	// since the last start, or the log said nothing of the entrypoint. A start
+	// clears it.
+	EntrypointEnd *ExecRecord
 	// Driver is the Driver in service, set by Inspect.
 	Driver DriverInfo
 	// ProbeResults is one result for each of the Probes, in order, set by
@@ -328,6 +337,10 @@ func (m Machine) clone() Machine {
 		m.Entrypoint = &entrypoint
 	}
 	m.Agent = m.Agent.clone()
+	if m.EntrypointEnd != nil {
+		end := *m.EntrypointEnd
+		m.EntrypointEnd = &end
+	}
 	return m
 }
 

@@ -112,6 +112,7 @@ func specOf(req *v1alpha2.CreateMachineRequest) (machine.Spec, error) {
 	spec.RestartOnBoot = req.GetRestartOnBoot()
 	spec.Fenced = req.GetFenced()
 	spec.Annotations = req.GetAnnotations()
+	spec.Cgroup = req.GetCgroup()
 	if d := req.GetHostDirectory(); d != nil {
 		spec.HostDirectory = &machine.HostDirectory{Path: d.GetPath(), MountPath: d.GetMountPath()}
 	}
@@ -207,10 +208,14 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 		FenceLapsedAt:     timeToWire(m.FenceLapsedAt),
 		Annotations:       maps.Clone(m.Annotations),
 		HostDirectory:     hostDirectoryToWire(m.HostDirectory),
+		Cgroup:            m.Cgroup,
 		NetworkPolicy: &v1alpha2.NetworkPolicy{
 			Egress:  rulesToWire(m.Policy.Egress),
 			Ingress: rulesToWire(m.Policy.Ingress),
 		},
+	}
+	if m.EntrypointEnd != nil {
+		out.EntrypointEnd = execRecordToWire(*m.EntrypointEnd)
 	}
 	if m.OS != nil {
 		out.OsBoot = &v1alpha2.OsBoot{BootSet: m.OS.BootSet, KernelCmdline: m.OS.CommandLine}

@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 1, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 2, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -166,6 +166,8 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-158 | Fencing deadline: What the guarantee covers | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-159 | Fencing deadline: The client's margin covers δ | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-160 | Fencing deadline: Across an mvmd restart, a passed deadline is never extended | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
+| RA-161 | Machine lifecycle: Create Machine may name the cgroup the Machine's VMM and supervisor run in | `Cgroup` | That the supervisor and the VMM run in it and it is removed: a call cannot see it, so the daemon's own tests (`daemon/internal/supervision`) and `e2e/` check it |
+| RA-162 | Machine lifecycle: A Machine records its entrypoint's end | `Cgroup` (none before a start) | A recorded end: a call cannot end the entrypoint, so the daemon's own tests (`daemon/internal/machine`) check it |
 
 ## What an implementation supplies
 

@@ -148,3 +148,42 @@ func Lifecycle(t *testing.T, cfg Config) {
 	_, err = r.c.InspectMachine(r.ctx(), &v1alpha2.InspectMachineRequest{MachineId: id})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "inspect a deleted Machine")
 }
+
+// Cgroup checks the cgroup of Create Machine (RA-161): a path from the cgroup v2 root or the
+// systemd form is taken and reported back as it was given, any other text is refused as invalid
+// and makes nothing, and another cgroup under the same request ID is a conflict. A Machine
+// created with none reports none, and a Machine whose VMM has not ended on its own reports no
+// entrypoint end (RA-162). Whether the VMM runs in the cgroup is not seen through the API, so the
+// daemon's own tests and e2e/ check it.
+func Cgroup(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	for _, bad := range []string{"relative/path", "/a/../b", "/a//b", "/a/", "kubepods.slice", "kubepods:cri-containerd:c1", "a--b.slice:cri:c1", "-a.slice:cri:c1", "a.slice:cri:", "a.slice::c1:x", "/a\x00b"} {
+		id := r.name("rat-cgroup-bad")
+		req := r.request(id)
+		req.Cgroup = bad
+		_, err := r.c.CreateMachine(r.ctx(), req)
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "create with cgroup "+strconv.Quote(bad))
+		_, err = r.c.InspectMachine(r.ctx(), &v1alpha2.InspectMachineRequest{MachineId: id})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a refused create makes no Machine")
+	}
+
+	for _, good := range []string{"/kubepods/burstable/pod1234/c1", "kubepods-burstable-pod1234.slice:cri-containerd:c1"} {
+		id := r.name("rat-cgroup")
+		req := r.request(id)
+		req.Cgroup = good
+		resp, err := r.c.CreateMachine(r.ctx(), req)
+		require.NoError(t, err, "create with cgroup %q", good)
+		t.Cleanup(func() { r.remove(id) })
+		assert.Equal(t, good, resp.GetMachine().GetCgroup(), "create reports the cgroup as given")
+		assert.Equal(t, good, r.inspect(id).GetCgroup(), "inspect reports the cgroup as given")
+		assert.Nil(t, r.inspect(id).GetEntrypointEnd(), "a Machine that never ran reports no entrypoint end")
+
+		again := r.request(id)
+		again.Cgroup = good + "x"
+		_, err = r.c.CreateMachine(r.ctx(), again)
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "the same request ID with another cgroup")
+	}
+
+	plain := r.name("rat-cgroup-none")
+	assert.Empty(t, r.create(plain).GetCgroup(), "a Machine created with no cgroup reports none")
+}

@@ -61,9 +61,7 @@ func shimClient(t *testing.T, path string) v1alpha1.ShimServiceClient {
 }
 
 // TestConformance runs the shim API's conformance suite against the node
-// agent but for its Exec scenario, which execs in a sandbox: a sandbox here
-// runs no process of its own, and TestExecInContainer checks the same steps in
-// the Pod's container.
+// agent.
 func TestConformance(t *testing.T) {
 	rt := newFakeRuntime()
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
@@ -74,11 +72,7 @@ func TestConformance(t *testing.T) {
 		Spec:           []byte(testSpec),
 		Process:        []byte(sleepProcess),
 	}
-	t.Run("Info", func(t *testing.T) { shimapitest.Info(t, c) })
-	t.Run("Lifecycle", func(t *testing.T) { shimapitest.Lifecycle(t, c) })
-	t.Run("KillAll", func(t *testing.T) { shimapitest.KillAll(t, c) })
-	t.Run("Refusals", func(t *testing.T) { shimapitest.Refusals(t, c) })
-	t.Run("Invalid", func(t *testing.T) { shimapitest.Invalid(t, c) })
+	shimapitest.Run(t, c)
 }
 
 // startPod creates and starts the sandbox and its container id.
@@ -236,4 +230,85 @@ func TestVMOutlivesTheNodeAgent(t *testing.T) {
 	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
 	assert.Contains(t, rt.callsMade(), "DeleteMachine ctr-1")
+}
+
+// startContainerWith creates the sandbox pod-1 and its container ctr-1 with
+// the stdio and cgroup given, and starts both.
+func startContainerWith(t *testing.T, api v1alpha1.ShimServiceClient, stdio *v1alpha1.Stdio, cgroup string) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
+	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "pod-1"})
+	require.NoError(t, err)
+	_, err = api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "ctr-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec), Stdio: stdio, CgroupPath: cgroup})
+	require.NoError(t, err)
+	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "ctr-1"})
+	require.NoError(t, err)
+}
+
+// The container's own output is its VM's entrypoint's, written to its stdout
+// path before its exit, and its exit is the entrypoint's exit code or 128 plus
+// the signal that ended it.
+func TestContainerOutputAndExitAreItsEntrypoints(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  *v1alpha2.ExecRecord
+		want uint32
+	}{
+		"exit code":   {&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 3}, 3},
+		"exit 0":      {&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED}, 0},
+		"signal":      {&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, TermSignal: 15}, 143},
+		"not started": {&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: "no such file"}, exitNotStarted},
+		"agent ended": {&v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "the Guest Agent ended"}, exitVMFaulted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+			api := shimClient(t, path)
+			out := filepath.Join(t.TempDir(), "stdout")
+			require.NoError(t, os.WriteFile(out, nil, 0o600))
+			startContainerWith(t, api, &v1alpha1.Stdio{Stdout: out}, "")
+
+			rt.endEntrypoint("ctr-1", "hello\n", c.end)
+			assert.Equal(t, c.want, waitFor(t, api, "ctr-1", "").GetExit().GetStatus())
+			got, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.Equal(t, "hello\n", string(got), "the output is in the stdout path when the exit is answered")
+		})
+	}
+}
+
+// A VM seen stopped with no entrypoint end, as when it was killed, is not
+// answered as a success.
+func TestAVMStoppedWithNoEntrypointEndIsNotASuccess(t *testing.T) {
+	rt := newFakeRuntime()
+	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	assert.Equal(t, uint32(exitVMFaulted), waitFor(t, api, "ctr-1", "").GetExit().GetStatus())
+}
+
+// The container's cgroup is the VM's, sent to an mvmd whose release takes it
+// and left out for an older one.
+func TestCreatePassesThePodsCgroup(t *testing.T) {
+	const cgroup = "kubepods-pod1.slice:cri-containerd:ctr-1"
+	for name, c := range map[string]struct {
+		release uint32
+		want    string
+	}{
+		"current release": {v1alpha2.Release, cgroup},
+		"release 1":       {1, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			rt.release = c.release
+			path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+			api := shimClient(t, path)
+			startContainerWith(t, api, nil, cgroup)
+			req := rt.created["ctr-1"]
+			require.NotNil(t, req)
+			assert.Equal(t, c.want, req.GetCgroup())
+		})
+	}
 }
