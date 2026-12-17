@@ -1,0 +1,105 @@
+// Package plugin is the format of a workspace plugin, an extension layer published as an OCI
+// artifact (ADR 0122 item 1): its artifact and media types, its config blob's Go type and the JSON
+// schema of that blob, config.schema.json. mvmctl plugin build writes it and the node agent reads
+// it (ADR 0152).
+package plugin
+
+import (
+	_ "embed"
+	"fmt"
+	"regexp"
+)
+
+// The media types of a plugin artifact.
+const (
+	// ArtifactType is the manifest's artifactType.
+	ArtifactType = "application/vnd.garam.mvmd.plugin.v1"
+	// MediaTypeConfig is the config blob, a Config as JSON.
+	MediaTypeConfig = "application/vnd.garam.mvmd.plugin.config.v1+json"
+	// MediaTypeUsrLayer is the one EROFS holding the plugin's usr/ and opt/.
+	MediaTypeUsrLayer = "application/vnd.garam.mvmd.plugin.usr.erofs"
+	// MediaTypeEtcLayer is the EROFS holding the plugin's etc/, at most one and absent when the
+	// plugin writes nothing there and adds no environment.
+	MediaTypeEtcLayer = "application/vnd.garam.mvmd.plugin.etc.erofs"
+)
+
+// Schema is the JSON schema of the config blob.
+//
+//go:embed config.schema.json
+var Schema []byte
+
+// Config is the config blob: what the plugin is, the base it was built for, and what it adds and
+// needs.
+type Config struct {
+	// Name and Version are the plugin's, the source Feature's id and version.
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	// Base is the base the layers were built on; a workspace of another base refuses the plugin.
+	Base Base `json:"base"`
+	// Env is the environment the plugin adds, the Features' containerEnv merged in install order;
+	// the etc layer carries it as a file of /etc/profile.d too.
+	Env map[string]string `json:"env,omitempty"`
+	// Services are the services the Guest Agent starts while the plugin is on.
+	Services []string `json:"services,omitempty"`
+	// Requires is the hardware the plugin needs, which only a restart adds (ADR 0122 item 6).
+	Requires Requirements `json:"requires"`
+	// Feature is the Feature the plugin was built from.
+	Feature Feature `json:"feature"`
+	// Installed is every Feature the build installed, in install order: the dependsOn closure of
+	// Feature, ordered by dependsOn and installsAfter, and Feature last.
+	Installed []Feature `json:"installed"`
+}
+
+// Base names a base image by its os-release and architecture.
+type Base struct {
+	// OSID and OSVersionID are os-release's ID and VERSION_ID.
+	OSID        string `json:"osID"`
+	OSVersionID string `json:"osVersionID"`
+	// Architecture is the OCI name of the architecture: amd64 or arm64.
+	Architecture string `json:"architecture"`
+	// Image is the base image the build ran on, repository@sha256:<digest>.
+	Image string `json:"image"`
+}
+
+// Requirements is the hardware a plugin needs beyond what a workspace boots with.
+type Requirements struct {
+	NestedVirtualization bool `json:"nestedVirtualization,omitempty"`
+	GPU                  bool `json:"gpu,omitempty"`
+	// MemoryBytes is the least memory the workspace needs, 0 for none.
+	MemoryBytes uint64 `json:"memoryBytes,omitempty"`
+}
+
+// Feature is a devcontainer Feature as the build used it.
+type Feature struct {
+	// ID and Version are devcontainer-feature.json's.
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	// Ref is where it came from: an OCI reference, or a directory's path for a local Feature.
+	Ref string `json:"ref"`
+	// Digest is the manifest digest of an OCI Feature, empty for a local one.
+	Digest string `json:"digest,omitempty"`
+	// Options are the option values the install ran with, defaults filled in.
+	Options map[string]string `json:"options,omitempty"`
+	// OptionSchema is devcontainer-feature.json's options, as written.
+	OptionSchema map[string]any `json:"optionSchema,omitempty"`
+	// DependsOn and InstallsAfter are devcontainer-feature.json's, as written.
+	DependsOn     map[string]map[string]any `json:"dependsOn,omitempty"`
+	InstallsAfter []string                  `json:"installsAfter,omitempty"`
+}
+
+var (
+	tagPart = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+	tagHead = regexp.MustCompile(`^[.-]+`)
+)
+
+// Tag is the OCI tag a plugin built for base is published under:
+// <version>-<os ID>-<VERSION_ID>-<architecture>, so one Feature version on several bases is one
+// tag each (ADR 0122 item 5).
+func Tag(version string, base Base) string {
+	t := fmt.Sprintf("%s-%s-%s-%s", version, base.OSID, base.OSVersionID, base.Architecture)
+	t = tagHead.ReplaceAllString(tagPart.ReplaceAllString(t, "_"), "")
+	if len(t) > 128 {
+		t = t[:128]
+	}
+	return t
+}
