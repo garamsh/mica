@@ -78,8 +78,9 @@ func TestDescribe_ConfiguresEachPartOfTheVMFromTheSpec(t *testing.T) {
 }
 
 // A ceiling above the resources is the VM's maximum vCPUs and a virtio-mem
-// region the size of the difference; with no ceiling, or one equal to the
-// resources, there is no region to plug (ADR 0029).
+// region the size of the difference, rounded up to the 128 MiB the VMM takes;
+// with no ceiling, or one equal to the resources, there is no region to plug
+// (ADR 0029).
 func TestArgs_ConfigureTheCeilingAsMaxVCPUsAndAVirtioMemRegion(t *testing.T) {
 	n := newNode(t)
 	tests := []struct {
@@ -93,6 +94,10 @@ func TestArgs_ConfigureTheCeilingAsMaxVCPUsAndAVirtioMemRegion(t *testing.T) {
 		{"a ceiling above the vCPUs only", machine.Resources{VCPUs: 8}, "amd64",
 			"boot=2,max=8", "size=256M"},
 		{"a ceiling above the memory only", machine.Resources{MemoryBytes: 512 << 20}, "amd64",
+			"boot=2,max=2", "size=256M,hotplug_method=virtio-mem,hotplug_size=256M"},
+		{"a memory ceiling 64 MiB above the resources, a region of 128 MiB", machine.Resources{MemoryBytes: 320 << 20}, "amd64",
+			"boot=2,max=2", "size=256M,hotplug_method=virtio-mem,hotplug_size=128M"},
+		{"a memory ceiling 130 MiB above the resources, a region of 256 MiB", machine.Resources{MemoryBytes: 386 << 20}, "amd64",
 			"boot=2,max=2", "size=256M,hotplug_method=virtio-mem,hotplug_size=256M"},
 		{"a ceiling equal to the resources", machine.Resources{VCPUs: 2, MemoryBytes: 256 << 20}, "amd64",
 			"boot=2,max=2", "size=256M"},
