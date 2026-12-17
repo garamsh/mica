@@ -1,6 +1,7 @@
-// Package webhook serves mvm-controller's validating admission webhooks: the Pod checks of
-// podcheck and the cluster's Sandbox limit of sandboxlimit. It is the one place that turns their
-// answers into admission responses and HTTP codes.
+// Package webhook serves mvm-controller's admission webhooks: the Pod checks of podcheck, the
+// cluster's Sandbox limit of sandboxlimit, and the image pinning and signature check of
+// imagecheck. It is the one place that turns their answers into admission responses, patches and
+// HTTP codes.
 package webhook
 
 import (
