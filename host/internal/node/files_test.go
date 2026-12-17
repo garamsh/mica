@@ -88,6 +88,55 @@ func TestNodeAPIFileListSearchAndPatch(t *testing.T) {
 	assert.Equal(t, uint32(2), rt.patches[0].GetOwner().GetGid())
 }
 
+func TestNodeAPIFileRemove(t *testing.T) {
+	srv, rt, authz := newNodeAPI(t)
+	for _, p := range []string{"/work/a.txt", "/work/sub/b.txt"} {
+		require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path="+p, "data").StatusCode)
+	}
+	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+
+	resp := send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "")
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"), "a removal wakes the VM")
+	assert.Equal(t, map[string]string{nodeapi.PropertyPath: "/work/a.txt"}, authz.properties[len(authz.properties)-1], "the path is the action's property")
+	assert.Equal(t, http.StatusNotFound, send(t, srv, http.MethodGet, "alice", sandboxPath+"/file?path=/work/a.txt", "").StatusCode, "the file is gone")
+	assert.Equal(t, http.StatusNoContent, send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "").StatusCode, "a repeat succeeds")
+
+	resp = send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/sub", "")
+	assert.Equal(t, http.StatusConflict, resp.StatusCode)
+	p := problemOf(t, resp)
+	assert.Equal(t, nodeapi.ProblemFileNotRemovable.TypeURI(), p.Type)
+	assert.Contains(t, p.Detail, "not empty", "the detail carries mvmd's reason")
+	assert.Equal(t, http.StatusOK, send(t, srv, http.MethodGet, "alice", sandboxPath+"/file?path=/work/sub/b.txt", "").StatusCode, "a refused removal removes nothing")
+	assert.Equal(t, []string{"/work/a.txt", "/work/a.txt", "/work/sub"}, rt.removes)
+}
+
+// A handler whose mvmd serves a release before Remove file is not sent it,
+// and the VM is not woken for it.
+func TestNodeAPIFileRemoveNeedsTheReleaseThatAddedIt(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt", "data").StatusCode)
+	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.mu.Lock()
+	rt.release = removeFileRelease - 1
+	rt.mu.Unlock()
+
+	resp := send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "")
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	p := problemOf(t, resp)
+	assert.Equal(t, nodeapi.ProblemRuntimeFailed.TypeURI(), p.Type)
+	assert.Contains(t, p.Detail, "release 3")
+	assert.Empty(t, rt.removes, "mvmd is not asked")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-1"), "the VM is not woken")
+
+	// Control: the release that added it removes.
+	rt.mu.Lock()
+	rt.release = removeFileRelease
+	rt.mu.Unlock()
+	assert.Equal(t, http.StatusNoContent, send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "").StatusCode)
+	assert.Equal(t, []string{"/work/a.txt"}, rt.removes)
+}
+
 func TestNodeAPIFileProblems(t *testing.T) {
 	srv, _, _ := newNodeAPI(t)
 	for _, tc := range []struct {
@@ -102,6 +151,8 @@ func TestNodeAPIFileProblems(t *testing.T) {
 		{"bad owner", http.MethodPut, "alice", sandboxPath + "/file?path=/a&owner=root", "x", nodeapi.ProblemInvalidRequest},
 		{"write is not read", http.MethodPut, "bob", sandboxPath + "/file?path=/a", "x", nodeapi.ProblemForbidden},
 		{"search without pattern", http.MethodGet, "alice", sandboxPath + "/files/search?path=/work", "", nodeapi.ProblemInvalidRequest},
+		{"remove is not read", http.MethodDelete, "bob", sandboxPath + "/file?path=/a", "", nodeapi.ProblemForbidden},
+		{"remove the root", http.MethodDelete, "alice", sandboxPath + "/file?path=/", "", nodeapi.ProblemInvalidRequest},
 		{"patch with bad digest", http.MethodPatch, "alice", sandboxPath + "/file?path=/a", `{"baseDigest":"x","expectedDigest":"y","patch":"cA=="}`, nodeapi.ProblemInvalidRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,6 +176,7 @@ func TestNodeAPIRefusesAGuestCallWhileThePodRefersToASecret(t *testing.T) {
 		{http.MethodPost, sandboxPath + "/exec", `{"command":["echo","x"]}`},
 		{http.MethodGet, sandboxPath + "/file?path=/etc/hosts", ""},
 		{http.MethodPut, sandboxPath + "/file?path=/a", "x"},
+		{http.MethodDelete, sandboxPath + "/file?path=/a", ""},
 		{http.MethodPost, sandboxPath + "/terminal", `{"command":["sh"],"size":{"rows":24,"columns":80}}`},
 	} {
 		resp := send(t, srv, c.method, "alice", c.path, c.body)

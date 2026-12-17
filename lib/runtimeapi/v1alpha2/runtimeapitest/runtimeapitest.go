@@ -73,6 +73,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Resources", func(t *testing.T) { Resources(t, cfg) })
 	t.Run("MachineFence", func(t *testing.T) { MachineFence(t, cfg) })
 	t.Run("Files", func(t *testing.T) { Files(t, cfg) })
+	t.Run("RemoveFile", func(t *testing.T) { RemoveFile(t, cfg) })
 	t.Run("Exec", func(t *testing.T) { Exec(t, cfg) })
 }
 

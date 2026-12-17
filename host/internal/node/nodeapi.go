@@ -129,6 +129,7 @@ func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReade
 		nodeapi.CallFileRead:   {path: nodeapi.ParseFilePath, inGuest: true, serve: a.readFile},
 		nodeapi.CallFileWrite:  {path: nodeapi.ParseFilePath, inGuest: true, serve: a.writeFile},
 		nodeapi.CallFilePatch:  {path: nodeapi.ParseFilePath, inGuest: true, serve: a.patchFile},
+		nodeapi.CallFileRemove: {path: nodeapi.ParseFilePath, inGuest: true, serve: a.removeFile},
 		nodeapi.CallFileList:   {path: nodeapi.ParseGuestPath, inGuest: true, serve: a.listFiles},
 		nodeapi.CallFileSearch: {path: nodeapi.ParseGuestPath, inGuest: true, serve: a.searchFiles},
 		nodeapi.CallTerminal:   {inGuest: true, serve: a.terminal},

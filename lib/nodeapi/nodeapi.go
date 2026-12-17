@@ -53,6 +53,7 @@ var (
 	CallFileRead   = Call{Method: "GET", Pattern: pathSandboxPrefix + "/file", Action: ActionFileRead}
 	CallFileWrite  = Call{Method: "PUT", Pattern: pathSandboxPrefix + "/file", Action: ActionFileWrite}
 	CallFilePatch  = Call{Method: "PATCH", Pattern: pathSandboxPrefix + "/file", Action: ActionFileWrite}
+	CallFileRemove = Call{Method: "DELETE", Pattern: pathSandboxPrefix + "/file", Action: ActionFileWrite}
 	CallFileList   = Call{Method: "GET", Pattern: pathSandboxPrefix + "/files", Action: ActionFileRead}
 	CallFileSearch = Call{Method: "GET", Pattern: pathSandboxPrefix + "/files/search", Action: ActionFileRead}
 	CallTerminal   = Call{Method: "POST", Pattern: pathSandboxPrefix + "/terminal", Action: ActionTerminal}
@@ -66,7 +67,7 @@ var (
 
 // Calls answers every call this version serves.
 func Calls() []Call {
-	return []Call{CallWake, CallPause, CallExec, CallFileRead, CallFileWrite, CallFilePatch, CallFileList, CallFileSearch, CallTerminal,
+	return []Call{CallWake, CallPause, CallExec, CallFileRead, CallFileWrite, CallFilePatch, CallFileRemove, CallFileList, CallFileSearch, CallTerminal,
 		CallPortExpose, CallPortList, CallPortClose, CallPortProxy}
 }
 

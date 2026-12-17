@@ -39,6 +39,10 @@ const (
 	ProblemFileNotFound ProblemName = "file-not-found"
 	// ProblemFileTooLarge: a file write's body is above MaxFileBytes.
 	ProblemFileTooLarge ProblemName = "file-too-large"
+	// ProblemFileNotRemovable: a file removal names a directory that holds
+	// anything, or the Sandbox's guest agent does not serve the removal; the
+	// detail says which, and nothing was removed.
+	ProblemFileNotRemovable ProblemName = "file-not-removable"
 	// ProblemSecretReference: the Sandbox's Pod refers to a secret, which a
 	// guest's run configuration may not (ADR 0118 item 9, ADR 0119 item 4),
 	// so the node runs no exec, file call or terminal in it.
@@ -68,6 +72,7 @@ var problemStatus = map[ProblemName]int{
 	ProblemRuntimeFailed:            http.StatusBadGateway,
 	ProblemFileNotFound:             http.StatusNotFound,
 	ProblemFileTooLarge:             http.StatusRequestEntityTooLarge,
+	ProblemFileNotRemovable:         http.StatusConflict,
 	ProblemSecretReference:          http.StatusForbidden,
 	ProblemPodPolicyUnavailable:     http.StatusServiceUnavailable,
 	ProblemPortNotExposed:           http.StatusNotFound,
@@ -86,6 +91,7 @@ var problemTitle = map[ProblemName]string{
 	ProblemRuntimeFailed:            "The node's runtime refused or failed the call",
 	ProblemFileNotFound:             "The guest path names nothing",
 	ProblemFileTooLarge:             "The file is above the largest a write takes",
+	ProblemFileNotRemovable:         "The guest path names a directory that is not empty, or the guest cannot remove it",
 	ProblemSecretReference:          "The Sandbox's Pod refers to a secret, which a guest's run configuration may not",
 	ProblemPodPolicyUnavailable:     "The Sandbox's Pod could not be checked for secret references",
 	ProblemPortNotExposed:           "The guest port is not exposed",

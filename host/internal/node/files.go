@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+
+	"google.golang.org/grpc/status"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
@@ -13,6 +16,10 @@ import (
 
 // fileChunkBytes is the size of a chunk a file write sends mvmd.
 const fileChunkBytes = 64 << 10
+
+// removeFileRelease is the release of the runtime API that added Remove file
+// (runtime-api.md, RA-169).
+const removeFileRelease = 4
 
 // fileProblem writes the problem a runtime API failure of a file call
 // answers: a path that names nothing is file-not-found.
@@ -182,6 +189,37 @@ func (a *NodeAPI) patchFile(w http.ResponseWriter, r *http.Request, t *callTarge
 	}
 	if _, err := t.runtime.PatchFile(r.Context(), patch); err != nil {
 		fileProblem(w, t, "patch", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// removeFile removes the file, or the directory when it is empty, waking the
+// VM first. A path that names nothing is the success a repeat answers. A
+// handler whose mvmd serves a release before the call is answered
+// runtime-failed, without waking the VM.
+func (a *NodeAPI) removeFile(w http.ResponseWriter, r *http.Request, t *callTarget) {
+	info, err := t.runtime.GetRuntimeInfo(r.Context(), &v1alpha2.GetRuntimeInfoRequest{})
+	if err != nil {
+		writeRuntimeProblem(w, t.id, "read runtime info", err, nodeapi.ProblemRuntimeFailed)
+		return
+	}
+	if info.GetRelease() < removeFileRelease {
+		detail := fmt.Sprintf("the handler's mvmd serves release %d of the runtime API, and removing a file needs release %d", info.GetRelease(), removeFileRelease)
+		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemRuntimeFailed, detail, t.id), false)
+		return
+	}
+	if !ensureRunning(r.Context(), w, t.vm, t.id) {
+		return
+	}
+	_, err = t.runtime.RemoveFile(r.Context(), &v1alpha2.RemoveFileRequest{MachineId: t.machineID, Path: string(t.path)})
+	if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
+		detail := "remove " + string(t.path) + ": " + status.Convert(err).Message()
+		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemFileNotRemovable, detail, t.id), false)
+		return
+	}
+	if err != nil {
+		fileProblem(w, t, "remove", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

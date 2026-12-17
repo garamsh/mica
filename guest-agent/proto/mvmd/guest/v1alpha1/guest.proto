@@ -72,6 +72,13 @@ service GuestService {
   rpc WriteFile(stream WriteFileRequest) returns (WriteFileResponse);
   // Patch a file, guarded by a base and an expected digest.
   rpc PatchFile(PatchFileRequest) returns (PatchFileResponse);
+  // Remove the file, link or other entry at a path, or the directory there
+  // when it is empty. No link is followed at any component: a link at the
+  // last is removed itself, and one at another is INVALID_ARGUMENT with a
+  // WrongFileKind detail naming a directory. A path that names nothing is
+  // NOT_FOUND, and a directory that is not empty FAILED_PRECONDITION. Feature
+  // "remove-file/v1".
+  rpc RemoveFile(RemoveFileRequest) returns (RemoveFileResponse);
 
   // List a directory. The entries come sorted by path across the messages
   // of the stream, so no listing is bounded by one message.
@@ -599,6 +606,13 @@ message PatchFileResponse {
   PatchOutcome outcome = 1;
 }
 
+message RemoveFileRequest {
+  // An absolute path.
+  string path = 1;
+}
+
+message RemoveFileResponse {}
+
 message ListFilesRequest {
   // An absolute directory path.
   string path = 1;
@@ -772,7 +786,7 @@ message HelloResponse {
   // "terminal/v1"; a change a client could not detect otherwise, a call or a
   // field an older agent would ignore, is announced as one. The features of
   // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal;
-  // and "plugins/v1": ApplyPlugins.
+  // "plugins/v1": ApplyPlugins; and "remove-file/v1": RemoveFile.
   repeated string features = 3;
 }
 

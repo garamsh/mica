@@ -546,6 +546,41 @@ pub(crate) async fn patch(
     Ok(PatchOutcome::Applied)
 }
 
+/// Remove what `path` names: a file, a link, any other entry, or a directory that is empty. A link
+/// at the name is removed itself, never followed, and one at another component is refused as the
+/// walk refuses it. Nothing there is not found; a directory that holds anything is a failed
+/// precondition and stays.
+pub(crate) async fn remove(locks: &Locks, path: &str) -> Result<(), Error> {
+    let path = path.to_owned();
+    let target = blocking(move || place(&path, Parents::Existing)).await?;
+    // Held so a write or a patch of the same path does not interleave with the removal.
+    let _held = locks.acquire(&target.path).await;
+    blocking(move || {
+        let (dir, name, path) = (target.dir.as_ref(), target.name.as_os_str(), &target.path);
+        let removed = match nix::unistd::unlinkat(dir, name, UnlinkatFlags::NoRemoveDir) {
+            // unlink of a directory is EISDIR on Linux.
+            Err(Errno::EISDIR) => nix::unistd::unlinkat(dir, name, UnlinkatFlags::RemoveDir),
+            other => other,
+        };
+        match removed {
+            Ok(()) => {}
+            Err(Errno::ENOENT) => return Err(Error::NotFound(path.display().to_string())),
+            Err(Errno::ENOTEMPTY | Errno::EEXIST) => {
+                return Err(Error::PreconditionFailed(format!(
+                    "{} is a directory that is not empty",
+                    path.display()
+                )));
+            }
+            Err(e) => return Err(from_errno("remove", path, e)),
+        }
+        // The entry is gone. Syncing the directory only makes that durable, so a failure there
+        // is not reported as a failed removal.
+        let _ = nix::unistd::fsync(dir);
+        Ok(())
+    })
+    .await
+}
+
 /// The entries of a directory, sorted by path. An entry that vanishes while the directory is read
 /// is left out.
 pub(crate) async fn list(path: &str) -> Result<Vec<FileEntry>, Error> {

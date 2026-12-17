@@ -68,6 +68,7 @@ type state struct {
 	outTail    []uint64
 	patchOut   guestv1alpha1.PatchOutcome
 	patch      *guestv1alpha1.PatchFileRequest
+	removes    []string // the path of each RemoveFile, in the order they arrived
 	paths      []string
 	entries    []*guestv1alpha1.FileEntry
 	signals    []*guestv1alpha1.SignalRequest
@@ -375,6 +376,16 @@ func (a *agent) PatchFile(_ context.Context, r *guestv1alpha1.PatchFileRequest) 
 		return nil, err
 	}
 	return &guestv1alpha1.PatchFileResponse{Outcome: out}, nil
+}
+
+func (a *agent) RemoveFile(_ context.Context, r *guestv1alpha1.RemoveFileRequest) (*guestv1alpha1.RemoveFileResponse, error) {
+	a.mu.Lock()
+	a.removes = append(a.removes, r.GetPath())
+	a.mu.Unlock()
+	if err := a.failure("RemoveFile"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.RemoveFileResponse{}, nil
 }
 
 func (a *agent) SearchFiles(_ *guestv1alpha1.SearchFilesRequest, srv grpc.ServerStreamingServer[guestv1alpha1.SearchFilesResponse]) error {
@@ -764,7 +775,7 @@ func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
 			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
 			require.NoError(t, err)
 			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
-			assert.Equal(t, []string{"terminal/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
 		})
 	}
 }
@@ -861,6 +872,14 @@ func TestPatchFile_MapsEachOutcome(t *testing.T) {
 
 // Terminate sends one request, which carries no signal, and a connection that
 // breaks before the answer is repeated on another: the agent takes a repeat.
+func TestRemoveFile_SendsThePath(t *testing.T) {
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+
+	require.NoError(t, h.guest.RemoveFile(context.Background(), "m", "/work/a.txt"))
+	assert.Equal(t, []string{"/work/a.txt"}, a.removes)
+}
+
 func TestTerminate_SendsOneRequestAndRepeatsAfterAReset(t *testing.T) {
 	ctx := context.Background()
 
@@ -993,6 +1012,7 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 			_, err := h.guest.WriteExecInput(ctx, "m", "x", 0, []byte("a"), false)
 			return err
 		},
+		"RemoveFile": func(h *harness) error { return h.guest.RemoveFile(ctx, "m", "/f") },
 		"ListFiles": func(h *harness) error {
 			return h.guest.ListFiles(ctx, "m", "/", func([]machine.FileEntry) error { return nil })
 		},
@@ -1000,7 +1020,7 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 			return h.guest.SearchFiles(ctx, "m", "/", "*", func([]string) error { return nil })
 		},
 	}
-	sentinels := []error{machine.ErrExecAbsent, machine.ErrFileAbsent, machine.ErrNotRegular, machine.ErrPatchPrecondition, machine.ErrGuestUnreachable, machine.ErrDiskInUse, machine.ErrDiskUnknown, machine.ErrExecNotRunning, machine.ErrSignalInvalid, machine.ErrInputInvalid, machine.ErrNotDirectory, machine.ErrPatternInvalid, machine.ErrExecLimit}
+	sentinels := []error{machine.ErrExecAbsent, machine.ErrFileAbsent, machine.ErrNotRegular, machine.ErrPatchPrecondition, machine.ErrGuestUnreachable, machine.ErrDiskInUse, machine.ErrDiskUnknown, machine.ErrExecNotRunning, machine.ErrSignalInvalid, machine.ErrInputInvalid, machine.ErrNotDirectory, machine.ErrPatternInvalid, machine.ErrExecLimit, machine.ErrDirectoryNotEmpty}
 	tests := []struct {
 		name   string
 		call   string
@@ -1041,6 +1061,10 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		{name: "invalid input is not a missing file", call: "ReadFile", answer: st(codes.InvalidArgument, "invalid request: path f is not absolute")},
 		// Patch: a precondition with no detail is the digests' by its code and
 		// call, whatever its message says; one with NotBooted is not.
+		{name: "a path that names nothing, removed", call: "RemoveFile", answer: st(codes.NotFound, "not found: /f"), want: machine.ErrFileAbsent},
+		{name: "a directory that is not empty, removed", call: "RemoveFile", answer: st(codes.FailedPrecondition, "precondition failed: /f is a directory that is not empty"), want: machine.ErrDirectoryNotEmpty},
+		{name: "a removal to a guest that has not booted", call: "RemoveFile", answer: detailed(codes.FailedPrecondition, "x", &guestv1alpha1.NotBooted{State: guestv1alpha1.BootState_BOOT_STATE_PENDING})},
+		{name: "a link at an inner component, removed", call: "RemoveFile", answer: detailed(codes.InvalidArgument, "x", &guestv1alpha1.WrongFileKind{Path: "/l", Expected: guestv1alpha1.EntryKind_ENTRY_KIND_DIRECTORY}), want: machine.ErrNotDirectory},
 		{name: "a patch whose file is at neither digest", call: "PatchFile", answer: st(codes.FailedPrecondition, "x"), want: machine.ErrPatchPrecondition},
 		{name: "a patch precondition whose message talks of booting", call: "PatchFile", answer: st(codes.FailedPrecondition, "the guest has not booted"), want: machine.ErrPatchPrecondition},
 		{name: "a patch to a guest that has not booted", call: "PatchFile", answer: detailed(codes.FailedPrecondition, "x", &guestv1alpha1.NotBooted{State: guestv1alpha1.BootState_BOOT_STATE_PENDING})},

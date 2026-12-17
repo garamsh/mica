@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 3, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 4, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -25,7 +25,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-17 | Calling rules: An unknown outcome is not an API result | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-18 | Calling rules: An accepted call runs to its end, within a bound | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-19 | Calling rules: A repeat while the first call runs waits | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-20 | Calling rules: A guest file path is absolute | `Files` (empty, relative, `/` and `..` paths to write and read, a relative path to list) | Patch file's and Search's paths |
+| RA-20 | Calling rules: A guest file path is absolute | `Files` (empty, relative, `/` and `..` paths to write and read, a relative path to list), `RemoveFile` (the same four to remove) | Patch file's and Search's paths |
 | RA-21 | Calling rules: Reads are never state | `Lifecycle` (an inspect repeated) | That List and the events change nothing |
 | RA-22 | Machine states: Created | `CreateRepeat`, `Lifecycle` | None found |
 | RA-23 | Machine states: Running | `Lifecycle` | That the guest executes; a Running Machine whose VMM ends on its own |
@@ -174,6 +174,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-166 | Calling rules: A failed attempt is remembered within a bound | none | All of it: a call cannot make a create fail, so the daemon's own tests (`daemon/internal/machine`) check it |
 | RA-167 | Scope and version: From `v1beta1` on, two versions are served at once | none | All of it: one version is served until `v1beta1` |
 | RA-168 | Fencing deadline: There is no mode without the deadline; a long length stands in for one | `DeadlineLength` | That a reboot unarms it: a call cannot reboot the host |
+| RA-169 | Guest access: Remove file | `RemoveFile` | A link at the final component or at another; an empty directory that is removed, beyond the name a write then takes; an agent without `remove-file/v1`: the guest's own tests (`guest-agent`) and the daemon's (`daemon/internal/machine`, `daemon/internal/guestchannel`) check them |
 
 ## What an implementation supplies
 

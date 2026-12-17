@@ -55,6 +55,7 @@ service RuntimeService {
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
   rpc WriteFile(stream WriteFileRequest) returns (WriteFileResponse);
   rpc PatchFile(PatchFileRequest) returns (PatchFileResponse);
+  rpc RemoveFile(RemoveFileRequest) returns (RemoveFileResponse);
   rpc ListFiles(ListFilesRequest) returns (stream ListFilesResponse);
   rpc SearchFiles(SearchFilesRequest) returns (stream SearchFilesResponse);
   rpc Console(stream ConsoleRequest) returns (stream ConsoleResponse);
@@ -1375,6 +1376,21 @@ message PatchFileRequest {
 }
 
 message PatchFileResponse {}
+
+// RemoveFileRequest removes the file, link or other entry at a path in a
+// Running Machine's guest, or the directory there when it is empty (release
+// 4). No link is followed at any component: a link at the last is removed
+// itself, and one at another, or a component that is no directory, is
+// REJECTED. It names a target state, so a path that names nothing succeeds. A
+// directory that is not empty, and a guest whose agent does not serve the
+// removal, are PRECONDITION_FAILED, and nothing is removed.
+message RemoveFileRequest {
+  string machine_id = 1;
+  // An absolute path that names more than the root, with no ".." component.
+  string path = 2;
+}
+
+message RemoveFileResponse {}
 
 message ListFilesRequest {
   string machine_id = 1;

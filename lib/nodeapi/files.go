@@ -39,8 +39,8 @@ func ParseGuestPath(p string) (GuestPath, error) {
 	return GuestPath(p), nil
 }
 
-// ParseFilePath answers p as the path of a file to read, write or patch: a
-// guest path that names more than the root.
+// ParseFilePath answers p as the path of a file to read, write, patch or
+// remove: a guest path that names more than the root.
 func ParseFilePath(p string) (GuestPath, error) {
 	g, err := ParseGuestPath(p)
 	if err != nil {

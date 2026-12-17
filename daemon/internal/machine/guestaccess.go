@@ -98,7 +98,7 @@ func requireGuestPath(path string) error {
 }
 
 // requireFilePath refuses, besides what requireGuestPath refuses, a path a
-// read, a write or a patch names no file at, as the Guest Agent does: one with a ".."
+// read, a write, a patch or a removal names no file at, as the Guest Agent does: one with a ".."
 // component, or one with no component but the root, such as "/".
 func requireFilePath(path string) error {
 	if err := requireGuestPath(path); err != nil {
@@ -129,7 +129,7 @@ func guestFailure(err error, call string) *Error {
 		return fail(ErrInvalid, "%s: %v", call, err)
 	case errors.Is(err, ErrExecLimit):
 		return fail(ErrExhausted, "%s: %v", call, err)
-	case errors.Is(err, ErrPatchPrecondition), errors.Is(err, ErrExecNotRunning):
+	case errors.Is(err, ErrPatchPrecondition), errors.Is(err, ErrExecNotRunning), errors.Is(err, ErrDirectoryNotEmpty):
 		return fail(ErrPreconditionFailed, "%s: %v", call, err)
 	default:
 		return fail(ErrFailed, "%s: %v", call, err)
@@ -304,6 +304,24 @@ func (s *service) PatchFile(ctx context.Context, id MachineID, path, baseDigest,
 	}
 	if _, err := s.guest.PatchFile(ctx, id, path, baseDigest, expectedDigest, owner, patch); err != nil {
 		return guestFailure(err, "patch file")
+	}
+	return nil
+}
+
+// RemoveFile names a target state, so a path the guest finds nothing at is
+// the success a repeat answers.
+func (s *service) RemoveFile(ctx context.Context, id MachineID, path string) error {
+	if err := requireFilePath(path); err != nil {
+		return err
+	}
+	if err := s.requireRunning(id, "remove file"); err != nil {
+		return err
+	}
+	if err := s.requireFeature(id, FeatureRemoveFile, "remove file"); err != nil {
+		return err
+	}
+	if err := s.guest.RemoveFile(ctx, id, path); err != nil && !errors.Is(err, ErrFileAbsent) {
+		return guestFailure(err, "remove file")
 	}
 	return nil
 }

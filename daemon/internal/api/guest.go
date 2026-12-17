@@ -256,6 +256,17 @@ func (s *Server) PatchFile(ctx context.Context, req *v1alpha2.PatchFileRequest) 
 	return &v1alpha2.PatchFileResponse{}, nil
 }
 
+func (s *Server) RemoveFile(ctx context.Context, req *v1alpha2.RemoveFileRequest) (*v1alpha2.RemoveFileResponse, error) {
+	id, err := target(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.machines.RemoveFile(ctx, id, req.GetPath()); err != nil {
+		return nil, status(err)
+	}
+	return &v1alpha2.RemoveFileResponse{}, nil
+}
+
 // ownerFromWire is the owner a write names, nil for none.
 func ownerFromWire(owner *v1alpha2.FileOwner) *machine.IDs {
 	if owner == nil {

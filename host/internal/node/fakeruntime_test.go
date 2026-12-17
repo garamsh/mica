@@ -41,6 +41,7 @@ type fakeRuntime struct {
 	release     uint32
 	files       map[string][]byte
 	patches     []*v1alpha2.PatchFileRequest
+	removes     []string
 	resizes     []*v1alpha2.TerminalSize
 	calls       []string
 }
@@ -354,6 +355,24 @@ func (f *fakeRuntime) PatchFile(_ context.Context, req *v1alpha2.PatchFileReques
 	}
 	f.patches = append(f.patches, req)
 	return &v1alpha2.PatchFileResponse{}, nil
+}
+
+// RemoveFile removes a file, and refuses a path with files below it as a
+// directory that is not empty; a path that names nothing succeeds.
+func (f *fakeRuntime) RemoveFile(_ context.Context, req *v1alpha2.RemoveFileRequest) (*v1alpha2.RemoveFileResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.running(req.GetMachineId()); err != nil {
+		return nil, err
+	}
+	f.removes = append(f.removes, req.GetPath())
+	for p := range f.files {
+		if strings.HasPrefix(p, req.GetPath()+"/") {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, req.GetPath()+" is a directory that is not empty")
+		}
+	}
+	delete(f.files, req.GetPath())
+	return &v1alpha2.RemoveFileResponse{}, nil
 }
 
 func (f *fakeRuntime) ListFiles(req *v1alpha2.ListFilesRequest, stream grpc.ServerStreamingServer[v1alpha2.ListFilesResponse]) error {
