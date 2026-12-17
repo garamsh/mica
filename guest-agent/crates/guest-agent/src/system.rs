@@ -45,6 +45,37 @@ pub trait Mounts: Send + Sync {
     fn mount_host_directory(&self, tag: &str, path: &str) -> io::Result<()>;
 }
 
+/// The trees of the booted root a plugin's layers are merged over, by the name of the root's
+/// directory, in the order they are merged.
+pub const MERGED_TREES: [&str; 3] = ["usr", "opt", "etc"];
+
+/// The plugin layers of a running guest and the overlays of `MERGED_TREES` they are merged in
+/// (ADR 0122 item 4). The boot mounts each tree's overlay over the image's own tree alone; this
+/// changes what is merged afterwards.
+pub trait Layers: Send + Sync {
+    /// Mount the EROFS that carries `uuid` read-only, and return the directory it is mounted at.
+    /// A layer already mounted is returned as it is, not mounted twice.
+    fn mount(&self, uuid: &Uuid) -> io::Result<PathBuf>;
+
+    /// Detach the layer mounted for `uuid` lazily: an overlay or a process that still uses it
+    /// keeps it until it is done. A layer not mounted is left as it is.
+    fn unmount(&self, uuid: &Uuid) -> io::Result<()>;
+
+    /// The text of the image's own `os-release`, as the image holds it under `etc` or `usr/lib`.
+    fn image_os_release(&self) -> io::Result<String>;
+
+    /// The text of the file at `relative` under the mounted layer `layer`, or `None` when it has
+    /// none.
+    fn read(&self, layer: &Path, relative: &str) -> io::Result<Option<String>>;
+
+    /// Make `tree`, one of `MERGED_TREES`, the overlay of `lowers` (each the directory to merge,
+    /// the highest first; one that does not exist is left out) over the image's own tree, with
+    /// the root disk's directory as its upper. The new overlay is mounted beneath the one there
+    /// and the old one detached lazily, so the tree is never unmounted and a process keeps the
+    /// files it has open.
+    fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()>;
+}
+
 /// The Machine's network, as the boot and a restore configure it.
 pub trait Network: Send + Sync {
     /// Make `config` the interface's whole configuration: what an earlier call applied is
@@ -205,6 +236,8 @@ pub struct System {
     pub disks: Arc<dyn Disks>,
     /// The guest's vCPUs and memory.
     pub resources: Arc<dyn Resources>,
+    /// The plugin layers and the overlays they are merged in.
+    pub layers: Arc<dyn Layers>,
     /// The kernel command line.
     pub command_line: Arc<dyn KernelCommandLine>,
     /// The guest's accounts, and how a command takes on a user.

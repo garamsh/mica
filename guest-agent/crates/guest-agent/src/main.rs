@@ -51,6 +51,7 @@ fn main() {
         clock: Arc::new(guest_agent::LinuxClock),
         disks: Arc::new(guest_agent::LinuxDisks::default()),
         resources: Arc::new(guest_agent::LinuxResources::default()),
+        layers: Arc::new(guest_agent::LinuxLayers::default()),
         command_line: Arc::new(guest_agent::LinuxCommandLine),
         users: Arc::new(guest_agent::LinuxUsers),
         end_method: Arc::default(),

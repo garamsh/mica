@@ -42,6 +42,7 @@ const (
 	GuestService_ReleaseDisk_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/ReleaseDisk"
 	GuestService_GrowDisk_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/GrowDisk"
 	GuestService_OnlineVcpus_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/OnlineVcpus"
+	GuestService_ApplyPlugins_FullMethodName   = "/mvmd.guest.v1alpha1.GuestService/ApplyPlugins"
 	GuestService_Health_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/Health"
 	GuestService_Hello_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Hello"
 )
@@ -168,6 +169,21 @@ type GuestServiceClient interface {
 	// the message names it. A repeat returns the same counts. It is served
 	// before Boot has succeeded.
 	OnlineVcpus(ctx context.Context, in *OnlineVcpusRequest, opts ...grpc.CallOption) (*OnlineVcpusResponse, error)
+	// Make the plugins listed the ones merged over /usr, /opt and /etc, in the
+	// order given, the first lowest (ADR 0122 item 4). The agent mounts each
+	// layer's EROFS, found by its filesystem UUID among the block devices, which
+	// mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+	// for another base, by the request's base and by the extension-release file
+	// the layer may carry, with a PluginRefused detail and nothing changed. It
+	// stops the services of the plugins that leave, mounts each tree's new
+	// overlay beneath the old one and detaches the old one lazily, so a process
+	// keeps the files it has open, detaches the layers no plugin names, and
+	// starts the services of the plugins that arrive. Writes under the three
+	// trees stay in the root disk whatever is merged. A repeat of the list
+	// applied changes nothing; an empty list unmerges every plugin. It is refused
+	// until Boot has succeeded, and the calls are serialised. Feature
+	// "plugins/v1".
+	ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error)
 	// Whether the agent serves.
 	Health(ctx context.Context, in *HealthRequest, opts ...grpc.CallOption) (*HealthResponse, error)
 	// Negotiate with the client: the agent's version, the contract versions it
@@ -425,6 +441,16 @@ func (c *guestServiceClient) OnlineVcpus(ctx context.Context, in *OnlineVcpusReq
 	return out, nil
 }
 
+func (c *guestServiceClient) ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApplyPluginsResponse)
+	err := c.cc.Invoke(ctx, GuestService_ApplyPlugins_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestServiceClient) Health(ctx context.Context, in *HealthRequest, opts ...grpc.CallOption) (*HealthResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HealthResponse)
@@ -567,6 +593,21 @@ type GuestServiceServer interface {
 	// the message names it. A repeat returns the same counts. It is served
 	// before Boot has succeeded.
 	OnlineVcpus(context.Context, *OnlineVcpusRequest) (*OnlineVcpusResponse, error)
+	// Make the plugins listed the ones merged over /usr, /opt and /etc, in the
+	// order given, the first lowest (ADR 0122 item 4). The agent mounts each
+	// layer's EROFS, found by its filesystem UUID among the block devices, which
+	// mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+	// for another base, by the request's base and by the extension-release file
+	// the layer may carry, with a PluginRefused detail and nothing changed. It
+	// stops the services of the plugins that leave, mounts each tree's new
+	// overlay beneath the old one and detaches the old one lazily, so a process
+	// keeps the files it has open, detaches the layers no plugin names, and
+	// starts the services of the plugins that arrive. Writes under the three
+	// trees stay in the root disk whatever is merged. A repeat of the list
+	// applied changes nothing; an empty list unmerges every plugin. It is refused
+	// until Boot has succeeded, and the calls are serialised. Feature
+	// "plugins/v1".
+	ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error)
 	// Whether the agent serves.
 	Health(context.Context, *HealthRequest) (*HealthResponse, error)
 	// Negotiate with the client: the agent's version, the contract versions it
@@ -642,6 +683,9 @@ func (UnimplementedGuestServiceServer) GrowDisk(context.Context, *GrowDiskReques
 }
 func (UnimplementedGuestServiceServer) OnlineVcpus(context.Context, *OnlineVcpusRequest) (*OnlineVcpusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OnlineVcpus not implemented")
+}
+func (UnimplementedGuestServiceServer) ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApplyPlugins not implemented")
 }
 func (UnimplementedGuestServiceServer) Health(context.Context, *HealthRequest) (*HealthResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Health not implemented")
@@ -966,6 +1010,24 @@ func _GuestService_OnlineVcpus_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GuestService_ApplyPlugins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApplyPluginsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).ApplyPlugins(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_ApplyPlugins_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).ApplyPlugins(ctx, req.(*ApplyPluginsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GuestService_Health_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(HealthRequest)
 	if err := dec(in); err != nil {
@@ -1060,6 +1122,10 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OnlineVcpus",
 			Handler:    _GuestService_OnlineVcpus_Handler,
+		},
+		{
+			MethodName: "ApplyPlugins",
+			Handler:    _GuestService_ApplyPlugins_Handler,
 		},
 		{
 			MethodName: "Health",

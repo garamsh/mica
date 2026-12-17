@@ -11,8 +11,10 @@ mod error;
 mod exec;
 mod files;
 mod init;
+mod layers;
 mod mounts;
 mod network;
+mod plugins;
 mod probes;
 mod reap;
 mod resources;
@@ -41,13 +43,14 @@ pub use disks::LinuxDisks;
 pub use end_method::{EndMethod, EndMethodCell, LinuxCommandLine};
 pub use error::{BootStep, Error};
 pub use init::{end_on_panic, fail, run};
+pub use layers::LinuxLayers;
 pub use mounts::LinuxMounts;
 pub use network::LinuxNetwork;
 pub use resources::LinuxResources;
 pub use restore::{LinuxClock, LinuxEntropy};
 pub use system::{
     Clock, Console, DiskDevice, DiskError, DiskMount, Disks, Entropy, GuestSize, KernelCommandLine,
-    LinuxConsole, LinuxPower, Mounts, Network, Power, Resources, System,
+    Layers, LinuxConsole, LinuxPower, MERGED_TREES, Mounts, Network, Power, Resources, System,
 };
 pub use user::{Accounts, Identity, LinuxUsers, Users};
 pub use uuid::{Filesystem, Uuid};

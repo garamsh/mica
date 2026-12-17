@@ -20,6 +20,7 @@ use tokio::sync::watch;
 
 use crate::boot::ENTRYPOINT;
 use crate::error::Error;
+use crate::plugins::SERVICE_PREFIX;
 use crate::reap::zombie_children;
 use crate::terminal::{self, Terminal};
 use crate::user::{Identity, UserSpec, Users};
@@ -63,8 +64,8 @@ struct Exec {
     terminal: Mutex<Option<Arc<Terminal>>>,
 }
 
-/// The most commands that run at once, with an input or without. The Machine's entrypoint is not
-/// one of them: only the commands an exec started count.
+/// The most commands that run at once, with an input or without. The Machine's entrypoint and the
+/// plugins' services are not among them: only the commands an exec started count.
 pub(crate) const MAX_RUNNING: usize = 16;
 
 /// The standard input of a command started with one.
@@ -130,6 +131,12 @@ pub(crate) struct Follower {
     after: u64,
     /// Set once the final record has been delivered.
     done: bool,
+}
+
+/// Whether a running command counts towards `MAX_RUNNING`: the entrypoint and the plugins'
+/// services do not, since the client starts neither.
+fn counted(exec_id: &str) -> bool {
+    exec_id != ENTRYPOINT && !exec_id.starts_with(SERVICE_PREFIX)
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -204,7 +211,7 @@ impl Execs {
         if !table.contains_key(&request.exec_id) {
             let running = table
                 .iter()
-                .filter(|(id, exec)| id.as_str() != ENTRYPOINT && lock(&exec.state).pid.is_some())
+                .filter(|(id, exec)| counted(id) && lock(&exec.state).pid.is_some())
                 .count();
             if running >= MAX_RUNNING {
                 return Err(Error::Exhausted(format!(

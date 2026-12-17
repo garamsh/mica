@@ -2015,15 +2015,19 @@ async fn health_answers_and_hello_names_the_version_the_contracts_and_the_common
         .client
         .hello(HelloRequest {
             client_version: "0.0.0-test".into(),
-            features: vec!["plugins/v1".into(), "terminal/v1".into()],
+            features: vec![
+                "plugins/v1".into(),
+                "display/v1".into(),
+                "terminal/v1".into(),
+            ],
         })
         .await?
         .into_inner();
 
     assert_eq!(hello.agent_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(hello.api_versions, ["v1alpha1"]);
-    // Only what both serve: the agent does not serve plugins/v1.
-    assert_eq!(hello.features, ["terminal/v1"]);
+    // Only what both serve, in the agent's order: the agent does not serve display/v1.
+    assert_eq!(hello.features, ["terminal/v1", "plugins/v1"]);
     Ok(())
 }
 

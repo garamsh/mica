@@ -69,6 +69,15 @@ pub enum Error {
         mount: Option<String>,
     },
 
+    /// A plugin was built for another base than the guest's, and nothing changed.
+    #[error("precondition failed: plugin {plugin} is refused: {reason}")]
+    PluginRefused {
+        /// The plugin's name.
+        plugin: String,
+        /// Why, as text for people.
+        reason: String,
+    },
+
     /// Content received does not match the digest that came with it.
     #[error("digest mismatch: {0}")]
     DigestMismatch(String),

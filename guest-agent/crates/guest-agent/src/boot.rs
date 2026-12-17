@@ -9,10 +9,11 @@ use tokio::sync::watch;
 use crate::description::{BootDescription, CatchUp, NetworkConfig, RunConfig};
 use crate::error::{BootStep, Error, Unbooted};
 use crate::exec::Execs;
+use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, Probes};
 use crate::system::{Disks, Resources, System};
 use crate::uuid::Filesystem;
-use crate::v1alpha1::{ExecRequest, ExecStatus};
+use crate::v1alpha1::{ExecRequest, ExecStatus, RunningService};
 
 /// The exec ID the entrypoint runs under.
 pub const ENTRYPOINT: &str = "entrypoint";
@@ -76,6 +77,8 @@ pub(crate) struct Boot {
     last_restore: tokio::sync::Mutex<Option<String>>,
     /// The workload's probes, set by the boot step that starts the entrypoint.
     probes: OnceLock<Arc<Probes>>,
+    /// The plugins merged now. It is held while a change runs, so changes take turns.
+    plugins: tokio::sync::Mutex<Applied>,
 }
 
 impl Boot {
@@ -87,6 +90,7 @@ impl Boot {
             execs,
             last_restore: tokio::sync::Mutex::new(None),
             probes: OnceLock::new(),
+            plugins: tokio::sync::Mutex::default(),
         }
     }
 
@@ -98,6 +102,7 @@ impl Boot {
             execs,
             last_restore: tokio::sync::Mutex::new(None),
             probes: OnceLock::new(),
+            plugins: tokio::sync::Mutex::default(),
         }
     }
 
@@ -254,6 +259,33 @@ impl Boot {
         }
         let network = system.network.clone();
         Ok(blocking(BootStep::Network, move || network.apply(&config)).await?)
+    }
+
+    /// Make `wanted` the plugins merged over the booted root, once the guest has booted, and
+    /// answer the services that run for them.
+    pub(crate) async fn apply_plugins(
+        &self,
+        wanted: Vec<Plugin>,
+    ) -> Result<Vec<RunningService>, Error> {
+        let Some(system) = &self.system else {
+            return Err(Error::PreconditionFailed(
+                "this agent does not boot the guest".into(),
+            ));
+        };
+        if let Some(refusal) =
+            self.unbooted("plugins are merged into a booted root, and Boot has not succeeded")
+        {
+            return Err(refusal);
+        }
+        let run = self.run_config();
+        let context = plugins::Context {
+            layers: system.layers.clone(),
+            execs: self.execs.clone(),
+            env: run.as_ref().map(|run| run.env.clone()).unwrap_or_default(),
+            working_dir: run.map(|run| run.working_dir).unwrap_or_default(),
+            architecture: plugins::guest_architecture().to_owned(),
+        };
+        self.plugins.lock().await.apply(&context, wanted).await
     }
 
     /// Catch a restored guest up: entropy, then the clock, then the network. A call with the
