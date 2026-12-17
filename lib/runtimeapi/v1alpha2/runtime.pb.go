@@ -1298,8 +1298,8 @@ type Machine struct {
 	// that has never booted, an OS-form Machine, and one recorded before it
 	// existed.
 	GuestAgent *GuestAgent `protobuf:"bytes,27,opt,name=guest_agent,json=guestAgent,proto3" json:"guest_agent,omitempty"`
-	// The cgroup the request set (release 2), as it set it; empty when it set
-	// none.
+	// The cgroup the request set (release 2; a restore's, release 5), as it set
+	// it; empty when it set none.
 	Cgroup string `protobuf:"bytes,28,opt,name=cgroup,proto3" json:"cgroup,omitempty"`
 	// The entrypoint's end as the Guest Agent wrote it to the console when the
 	// Machine's VMM last ended with no call asking it to (release 2): the
@@ -3327,8 +3327,16 @@ type RestoreMachineRequest struct {
 	// resolved to the identifier when the call is made, so a repeat after the
 	// snapshot is deleted is answered by snapshot_id alone.
 	SnapshotDigest string `protobuf:"bytes,6,opt,name=snapshot_digest,json=snapshotDigest,proto3" json:"snapshot_digest,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Optional (release 5). The cgroup v2 the new Machine's VMM and its
+	// supervisor run in, under the rules of CreateMachineRequest.cgroup: the
+	// same two forms, the same refusal of other text, made below a parent that
+	// must exist, with "vmm" and "supervisor" below it, and removed once the VMM
+	// has ended. A snapshot carries none. A parent that is gone fails the
+	// restore, and no Machine exists. Empty keeps the node's own parents. A
+	// repeat of the request with another cgroup is CONFLICT.
+	Cgroup        string `protobuf:"bytes,7,opt,name=cgroup,proto3" json:"cgroup,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RestoreMachineRequest) Reset() {
@@ -3399,6 +3407,13 @@ func (x *RestoreMachineRequest) GetRoutedPrefixes() []string {
 func (x *RestoreMachineRequest) GetSnapshotDigest() string {
 	if x != nil {
 		return x.SnapshotDigest
+	}
+	return ""
+}
+
+func (x *RestoreMachineRequest) GetCgroup() string {
+	if x != nil {
+		return x.Cgroup
 	}
 	return ""
 }
@@ -9872,7 +9887,7 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x17SnapshotMachineResponse\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\tR\x06digest\"\x95\x02\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xad\x02\n" +
 	"\x15RestoreMachineRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x1d\n" +
@@ -9882,7 +9897,8 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"snapshotId\x12K\n" +
 	"\x0enetwork_policy\x18\x04 \x01(\v2$.mvmd.runtime.v1alpha2.NetworkPolicyR\rnetworkPolicy\x12'\n" +
 	"\x0frouted_prefixes\x18\x05 \x03(\tR\x0eroutedPrefixes\x12'\n" +
-	"\x0fsnapshot_digest\x18\x06 \x01(\tR\x0esnapshotDigest\"R\n" +
+	"\x0fsnapshot_digest\x18\x06 \x01(\tR\x0esnapshotDigest\x12\x16\n" +
+	"\x06cgroup\x18\a \x01(\tR\x06cgroup\"R\n" +
 	"\x16RestoreMachineResponse\x128\n" +
 	"\amachine\x18\x01 \x01(\v2\x1e.mvmd.runtime.v1alpha2.MachineR\amachine\"5\n" +
 	"\x14DeleteMachineRequest\x12\x1d\n" +

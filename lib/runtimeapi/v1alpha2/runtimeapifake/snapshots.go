@@ -67,7 +67,7 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 }
 
 // RestoreMachine implements v1alpha2.RuntimeServiceServer: a new Machine, Running, with the
-// snapshot's spec and annotations, the request's network policy, and exactly the snapshot's
+// snapshot's spec and annotations, the request's network policy and cgroup, and exactly the snapshot's
 // disks, each held by no Machine and of the size the snapshot recorded.
 func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineRequest) (*v1alpha2.RestoreMachineResponse, error) {
 	if err := req.Validate(); err != nil {
@@ -81,6 +81,11 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	}
 	if err := req.GetNetworkPolicy().Validate(); err != nil {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, err.Error())
+	}
+	if req.GetCgroup() != "" {
+		if _, err := v1alpha2.CgroupPath(req.GetCgroup()); err != nil {
+			return nil, invalid("cgroup: " + err.Error())
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,6 +128,7 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	if pb.NetworkPolicy == nil {
 		pb.NetworkPolicy = &v1alpha2.NetworkPolicy{}
 	}
+	pb.Cgroup = req.GetCgroup()
 	pb.Fenced = false
 	pb.FenceLapsedAt = nil
 	pb.LastFailureReason = ""

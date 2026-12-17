@@ -159,8 +159,10 @@ type Service interface {
 	DeleteSnapshot(ctx context.Context, snapshot SnapshotID) error
 	// RestoreSnapshotRef is RestoreSnapshot of the snapshot a reference names:
 	// a digest no snapshot has is not found, and an identifier and a digest
-	// that name two snapshots, or none, are a failed precondition.
-	RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, policy NetworkPolicy, routed ...netip.Prefix) error
+	// that name two snapshots, or none, are a failed precondition. The cgroup,
+	// in a form CgroupPath reads, is the restored Machine's as Create's is its
+	// Machine's; empty is none, and a snapshot carries none.
+	RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, cgroup string, policy NetworkPolicy, routed ...netip.Prefix) error
 	// DeleteSnapshotRef is DeleteSnapshot of the snapshot a reference names. A
 	// digest no snapshot has names an absent snapshot; an identifier whose
 	// snapshot has another digest is a failed precondition.

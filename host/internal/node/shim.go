@@ -53,8 +53,12 @@ const (
 )
 
 // cgroupRelease is the release of the runtime API that added a Machine's
-// cgroup and its entrypoint's end (runtime-api.md, RA-161 and RA-162).
-const cgroupRelease = 2
+// cgroup and its entrypoint's end (runtime-api.md, RA-161 and RA-162), and
+// restoreCgroupRelease the one that added a restore's cgroup (RA-170).
+const (
+	cgroupRelease        = 2
+	restoreCgroupRelease = 5
+)
 
 // Shim serves the shim API (ADR 0126) on the node's mvmd: a Pod's sandbox is
 // a record of the node agent's, and the Pod's one container is a VM on the
@@ -171,6 +175,26 @@ func (s *Shim) find(containerID, execID string) (*container, *process, error) {
 		return nil, nil, notFound(containerID, execID)
 	}
 	return c, p, nil
+}
+
+// podCgroup answers the cgroup a call that needs release needs of the runtime
+// API names for the Machine of a container whose cgroup is path: path, to the
+// handler's node of that release or later, and none to an older one, which
+// drops the field and runs the VMM in its own parents, as before the field,
+// saying so in the log as unplaced.
+func (s *Shim) podCgroup(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, handler, path string, needs uint32, unplaced string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+	if err != nil {
+		return "", err
+	}
+	if info.GetRelease() < needs {
+		s.log.Warn(unplaced, "handler", handler, "release", info.GetRelease(), "needs", needs)
+		return "", nil
+	}
+	return path, nil
 }
 
 // stop records that a process ended with status and releases its waiters. The
@@ -311,20 +335,11 @@ func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServic
 		WorkingDir:  proc.Cwd,
 		Annotations: map[string]string{"mvmd.garam.sh/sandbox-id": c.SandboxID},
 	}
-	if c.CgroupPath != "" {
-		// A node of a release before the cgroup drops the field, so it is
-		// sent only to one that takes it; an older one runs the VMM in its own
-		// parents, as before the field, and says so in the log.
-		info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
-		if err != nil {
-			return runtimeError("read runtime info", err)
-		}
-		if info.GetRelease() >= cgroupRelease {
-			req.Cgroup = c.CgroupPath
-		} else {
-			s.log.Warn("the VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before the cgroup", "handler", c.Handler, "release", info.GetRelease(), "needs", cgroupRelease)
-		}
+	cgroup, err := s.podCgroup(ctx, runtime, c.Handler, c.CgroupPath, cgroupRelease, "the VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before the cgroup")
+	if err != nil {
+		return runtimeError("read runtime info", err)
 	}
+	req.Cgroup = cgroup
 	if _, err := runtime.CreateMachine(ctx, req); err != nil {
 		return runtimeError("create machine "+c.MachineID, err)
 	}

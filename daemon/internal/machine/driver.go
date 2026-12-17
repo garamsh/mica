@@ -145,8 +145,9 @@ type BootSpec struct {
 	// HostDirectoryRoot is the root the node allows host directories below, which
 	// the supervisor opens HostDirectory beneath (ADR 0110 item 4).
 	HostDirectoryRoot string
-	// Cgroup is the cgroup the Machine was created with, empty for none: the
-	// supervisor and the VMM run below the path CgroupPath gives for it.
+	// Cgroup is the cgroup the Machine was created or restored with, empty for
+	// none: the supervisor and the VMM run below the path CgroupPath gives for
+	// it.
 	Cgroup string
 }
 
