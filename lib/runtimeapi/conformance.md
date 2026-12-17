@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 4, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 5, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -175,6 +175,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-167 | Scope and version: From `v1beta1` on, two versions are served at once | none | All of it: one version is served until `v1beta1` |
 | RA-168 | Fencing deadline: There is no mode without the deadline; a long length stands in for one | `DeadlineLength` | That a reboot unarms it: a call cannot reboot the host |
 | RA-169 | Guest access: Remove file | `RemoveFile` | A link at the final component or at another; an empty directory that is removed, beyond the name a write then takes; an agent without `remove-file/v1`: the guest's own tests (`guest-agent`) and the daemon's (`daemon/internal/machine`, `daemon/internal/guestchannel`) check them |
+| RA-170 | Machine lifecycle: Restore Machine may name the cgroup the restored Machine's VMM and supervisor run in | `RestoreCgroup` | That the supervisor and the VMM run in it and it is removed, and a restore whose parent is gone: a call cannot see where a process runs, so the daemon's own tests (`daemon/internal/machine`, `daemon/internal/supervision`) and `e2e/` check it |
 
 ## What an implementation supplies
 

@@ -46,6 +46,46 @@ func TestStart_PassesTheCgroupToTheSupervisor(t *testing.T) {
 	assert.Equal(t, "/kubepods/pod1/c1", process.Cgroup)
 }
 
+// Restore takes a cgroup as Create does, and its VMM and supervisor start below
+// it; a snapshot carries none, so a restore that names none has none, whatever
+// its origin had. Text of neither form is refused as invalid and makes nothing,
+// and the same request with another cgroup is a conflict (RA-170).
+func TestRestore_Cgroup(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(snapshotCaps...)
+	spec := baseSpec()
+	spec.Cgroup = "/kubepods/pod0/c0"
+	require.NoError(t, e.svc.Create(ctx, "src", "r-src", spec))
+	require.NoError(t, e.svc.Start(ctx, "src"))
+	require.NoError(t, e.svc.Snapshot(ctx, "src", "snap", "r-snap"))
+	ref := machine.SnapshotRef{ID: "snap"}
+
+	for _, bad := range []string{"relative", "/a/../b", "a.slice", "a--b.slice:p:n", "a.slice:p:"} {
+		err := e.svc.RestoreSnapshotRef(ctx, "bad", "r-bad", ref, bad, narrowPolicy)
+		require.ErrorIs(t, err, machine.ErrInvalid, bad)
+		assert.Contains(t, err.Error(), "cgroup", bad)
+		e.requireNoMachine(t, "bad")
+	}
+
+	require.NoError(t, e.svc.RestoreSnapshotRef(ctx, "m", "r", ref, "kubepods-pod1.slice:cri-containerd:c1", narrowPolicy))
+	assert.Equal(t, "kubepods-pod1.slice:cri-containerd:c1", e.requireState(t, "m", machine.StateRunning).Cgroup)
+	rec, ok := e.store.Record("m")
+	require.True(t, ok)
+	assert.Equal(t, "kubepods-pod1.slice:cri-containerd:c1", rec.Machine.Cgroup, "the record keeps the cgroup")
+	process, running := e.sup.Running("m")
+	require.True(t, running)
+	assert.Equal(t, "kubepods-pod1.slice:cri-containerd:c1", process.Cgroup, "the restored VMM starts below the cgroup")
+
+	require.NoError(t, e.svc.RestoreSnapshotRef(ctx, "m", "r", ref, "kubepods-pod1.slice:cri-containerd:c1", narrowPolicy), "the same request again")
+	require.ErrorIs(t, e.svc.RestoreSnapshotRef(ctx, "m", "r", ref, "/kubepods/pod1/c1", narrowPolicy), machine.ErrConflict, "the same request with another cgroup")
+
+	require.NoError(t, e.svc.RestoreSnapshotRef(ctx, "plain", "r-plain", ref, "", narrowPolicy))
+	assert.Empty(t, e.requireState(t, "plain", machine.StateRunning).Cgroup, "a snapshot carries no cgroup")
+	process, running = e.sup.Running("plain")
+	require.True(t, running)
+	assert.Empty(t, process.Cgroup, "a restore with no cgroup keeps the node's parents")
+}
+
 // A VMM that ends on its own records the entrypoint's end the console log
 // gives, kept in the State Store, and the next start clears it (RA-162).
 func TestVMMEnd_RecordsTheEntrypointsEnd(t *testing.T) {

@@ -283,8 +283,8 @@ message Machine {
   // that has never booted, an OS-form Machine, and one recorded before it
   // existed.
   GuestAgent guest_agent = 27;
-  // The cgroup the request set (release 2), as it set it; empty when it set
-  // none.
+  // The cgroup the request set (release 2; a restore's, release 5), as it set
+  // it; empty when it set none.
   string cgroup = 28;
   // The entrypoint's end as the Guest Agent wrote it to the console when the
   // Machine's VMM last ended with no call asking it to (release 2): the
@@ -668,6 +668,14 @@ message RestoreMachineRequest {
   // resolved to the identifier when the call is made, so a repeat after the
   // snapshot is deleted is answered by snapshot_id alone.
   string snapshot_digest = 6;
+  // Optional (release 5). The cgroup v2 the new Machine's VMM and its
+  // supervisor run in, under the rules of CreateMachineRequest.cgroup: the
+  // same two forms, the same refusal of other text, made below a parent that
+  // must exist, with "vmm" and "supervisor" below it, and removed once the VMM
+  // has ended. A snapshot carries none. A parent that is gone fails the
+  // restore, and no Machine exists. Empty keeps the node's own parents. A
+  // repeat of the request with another cgroup is CONFLICT.
+  string cgroup = 7;
 }
 
 message RestoreMachineResponse {

@@ -145,10 +145,10 @@ func (s *service) describeDisks(ctx context.Context, attached []DiskAttachment) 
 }
 
 func (s *service) RestoreSnapshot(ctx context.Context, id MachineID, request RequestID, snapshot SnapshotID, policy NetworkPolicy, routed ...netip.Prefix) error {
-	return s.RestoreSnapshotRef(ctx, id, request, SnapshotRef{ID: snapshot}, policy, routed...)
+	return s.RestoreSnapshotRef(ctx, id, request, SnapshotRef{ID: snapshot}, "", policy, routed...)
 }
 
-func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, policy NetworkPolicy, routed ...netip.Prefix) error {
+func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, cgroup string, policy NetworkPolicy, routed ...netip.Prefix) error {
 	// After the Machine's lock is let go, as at Create.
 	defer s.forgetFailedAttempts(ctx)
 	defer s.lock(id)()
@@ -158,7 +158,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	if err != nil {
 		return err
 	}
-	asked := Request{ID: request, Snapshot: snapshot, Spec: Spec{Policy: policy.clone(), RoutedPrefixes: cloneNonEmpty(routed)}}
+	asked := Request{ID: request, Snapshot: snapshot, Spec: Spec{Policy: policy.clone(), RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup}}
 
 	if rec, ok := s.lookup(id); ok {
 		if rec.Request.ID == request && rec.Request.Snapshot == snapshot && rec.Request.Spec.equal(asked.Spec) {
@@ -183,6 +183,11 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return fail(ErrInvalid, "the request ID is empty")
 	case snapshot == "":
 		return fail(ErrInvalid, "the snapshot identifier is empty")
+	}
+	if cgroup != "" {
+		if _, err := CgroupPath(cgroup); err != nil {
+			return fail(ErrInvalid, "cgroup: %v", err)
+		}
 	}
 	if err := s.refuseOrphan(ctx, id); err != nil {
 		return err
@@ -261,7 +266,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	spec := Spec{
 		Image: held.Spec.Image, Resources: held.Spec.Resources, Ceiling: held.Spec.Ceiling, RootDiskBytes: held.Spec.RootDiskBytes, Kernel: kernel, Policy: policy.clone(),
 		Command: cloneNonEmpty(held.Spec.Command), Args: cloneNonEmpty(held.Spec.Args), Env: cloneNonEmpty(held.Spec.Env), User: held.Spec.User, Files: cloneFiles(held.Spec.Files), WorkingDir: held.Spec.WorkingDir, Probes: cloneProbes(held.Spec.Probes), Annotations: cloneAnnotations(held.Spec.Annotations),
-		RoutedPrefixes: cloneNonEmpty(routed),
+		RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup,
 	}
 	// The root disk's name is held before its file is published, so Delete
 	// disk cannot remove it between the two.

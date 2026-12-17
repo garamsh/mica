@@ -197,6 +197,7 @@ func (s *Shim) wakeFromDisk(ctx context.Context, target *vm) (*v1alpha2.Machine,
 		}
 	}
 	runtime, snapshotted, disk := s.runtimes[c.Handler], c.MachineID, *c.Disk
+	handler, cgroup := c.Handler, c.CgroupPath
 	s.mu.Unlock()
 
 	if !disk.Ended {
@@ -208,7 +209,7 @@ func (s *Shim) wakeFromDisk(ctx context.Context, target *vm) (*v1alpha2.Machine,
 			return m, err
 		}
 	}
-	m, err := restoreFrom(ctx, runtime, disk)
+	m, err := s.restoreFrom(ctx, runtime, disk, handler, cgroup)
 	if err != nil {
 		return nil, err
 	}
@@ -240,8 +241,10 @@ func (s *Shim) resumeSnapshotted(ctx context.Context, runtime v1alpha2.RuntimeSe
 }
 
 // restoreFrom restores the VM of disk into the Machine disk.Restoring names,
-// adopting that Machine when a restore the records lost made it.
-func restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, disk diskSleep) (*v1alpha2.Machine, error) {
+// adopting that Machine when a restore the records lost made it. The restored
+// Machine runs in the container's cgroup, as the one it was created as did
+// (ADR 0168 item 3), when the handler's mvmd takes a restore's cgroup.
+func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, disk diskSleep, handler, cgroupPath string) (*v1alpha2.Machine, error) {
 	id := disk.Restoring
 	resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: id})
 	switch {
@@ -267,6 +270,11 @@ func restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, dis
 		MachineId: id, RequestId: attemptID("restore-" + id),
 		SnapshotId: disk.Snapshot.ID, SnapshotDigest: disk.Snapshot.Digest,
 	}
+	cgroup, err := s.podCgroup(ctx, runtime, handler, cgroupPath, restoreCgroupRelease, "the restored VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before a restore's cgroup")
+	if err != nil {
+		return nil, &runtimeCallError{"read runtime info", err}
+	}
+	req.Cgroup = cgroup
 	if len(disk.NetworkPolicy) > 0 {
 		req.NetworkPolicy = &v1alpha2.NetworkPolicy{}
 		if err := protojson.Unmarshal(disk.NetworkPolicy, req.NetworkPolicy); err != nil {

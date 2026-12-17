@@ -329,6 +329,38 @@ func TestAWakeAdoptsARestoreTheRecordsLost(t *testing.T) {
 	assert.Equal(t, "ctr-1-r1", record(t, shim, "ctr-1").MachineID)
 }
 
+// TestAWakeRestoresIntoTheContainersCgroup wakes a VM from the disk: the
+// restore names the container's cgroup, as its create did, to an mvmd whose
+// release takes a restore's cgroup, and none to an older one.
+func TestAWakeRestoresIntoTheContainersCgroup(t *testing.T) {
+	const cgroup = "kubepods-pod1.slice:cri-containerd:ctr-1"
+	for name, c := range map[string]struct {
+		release uint32
+		want    string
+	}{
+		"current release": {v1alpha2.Release, cgroup},
+		"release 4":       {restoreCgroupRelease - 1, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
+			shim.update("ctr-1", func(c *container) { c.CgroupPath = cgroup })
+			rt.mu.Lock()
+			rt.release = c.release
+			rt.mu.Unlock()
+			require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
+			_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+			require.NoError(t, err)
+
+			require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
+			rt.mu.Lock()
+			restore := rt.restores["ctr-1-r1"]
+			rt.mu.Unlock()
+			require.NotNil(t, restore, "the wake restores the VM")
+			assert.Equal(t, c.want, restore.GetCgroup())
+		})
+	}
+}
+
 // TestAContainerOnTheDiskIsKilledAndDeletedWithItsSnapshot kills a container
 // whose VM sleeps on the disk: it ends with the signal at once, and its
 // delete deletes the snapshot.

@@ -21,14 +21,14 @@ func TestSnapshotRef_TheDigestNamesTheSnapshot(t *testing.T) {
 	require.NoError(t, machine.CheckSnapshotDigest(digest))
 	other := "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
-	requireKind(t, e.svc.RestoreSnapshotRef(ctx, "bad", "r-bad", machine.SnapshotRef{Digest: "sha256:XYZ"}, narrowPolicy), machine.ErrInvalid)
-	requireKind(t, e.svc.RestoreSnapshotRef(ctx, "none", "r-none", machine.SnapshotRef{Digest: other}, narrowPolicy), machine.ErrNotFound)
-	requireKind(t, e.svc.RestoreSnapshotRef(ctx, "mixed", "r-mixed", machine.SnapshotRef{ID: "snap", Digest: other}, narrowPolicy), machine.ErrPreconditionFailed)
+	requireKind(t, e.svc.RestoreSnapshotRef(ctx, "bad", "r-bad", machine.SnapshotRef{Digest: "sha256:XYZ"}, "", narrowPolicy), machine.ErrInvalid)
+	requireKind(t, e.svc.RestoreSnapshotRef(ctx, "none", "r-none", machine.SnapshotRef{Digest: other}, "", narrowPolicy), machine.ErrNotFound)
+	requireKind(t, e.svc.RestoreSnapshotRef(ctx, "mixed", "r-mixed", machine.SnapshotRef{ID: "snap", Digest: other}, "", narrowPolicy), machine.ErrPreconditionFailed)
 	e.requireNoMachine(t, "mixed")
 
-	require.NoError(t, e.svc.RestoreSnapshotRef(ctx, "by-digest", "r-1", machine.SnapshotRef{Digest: digest}, narrowPolicy))
+	require.NoError(t, e.svc.RestoreSnapshotRef(ctx, "by-digest", "r-1", machine.SnapshotRef{Digest: digest}, "", narrowPolicy))
 	e.requireState(t, "by-digest", machine.StateRunning)
-	require.NoError(t, e.svc.RestoreSnapshotRef(ctx, "by-both", "r-2", machine.SnapshotRef{ID: "snap", Digest: digest}, narrowPolicy))
+	require.NoError(t, e.svc.RestoreSnapshotRef(ctx, "by-both", "r-2", machine.SnapshotRef{ID: "snap", Digest: digest}, "", narrowPolicy))
 	e.requireState(t, "by-both", machine.StateRunning)
 
 	listed, err := e.svc.ListSnapshots(ctx)
