@@ -150,6 +150,8 @@ type snapshotFixture struct {
 	sandboxes *fakeSandboxes
 	cluster   *fakeCluster
 	sn        *Snapshotter
+	// cgroup is the cgroup path createPod gives a container.
+	cgroup string
 }
 
 // newSnapshotFixture runs Pod team-a/ws-1 as pod-1 and ctr-1 on a node
@@ -186,7 +188,7 @@ func (f *snapshotFixture) createPod(t *testing.T, sandbox, id, name, uid string)
 	require.NoError(t, err)
 	_, err = f.client.Start(ctx, &v1alpha1.StartRequest{ContainerId: sandbox})
 	require.NoError(t, err)
-	if _, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: id, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec}); err != nil {
+	if _, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: id, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec, CgroupPath: f.cgroup}); err != nil {
 		return err
 	}
 	_, err = f.client.Start(ctx, &v1alpha1.StartRequest{ContainerId: id})
@@ -241,6 +243,35 @@ func TestASandboxSnapshotIsTakenRestoredIntoANewSandboxAndDeleted(t *testing.T) 
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("ctr-2"), "a VM restored from it runs on")
 }
 
+// A VM restored from a SandboxSnapshot runs in its Pod's cgroup, as a booted
+// one does, when the handler's mvmd takes a restore's cgroup.
+func TestARestoreFromASnapshotRunsInThePodsCgroup(t *testing.T) {
+	const cgroup = "kubepods-pod2.slice:cri-containerd:ctr-2"
+	for name, c := range map[string]struct {
+		release uint32
+		want    string
+	}{
+		"current release": {v1alpha2.Release, cgroup},
+		"release 4":       {restoreCgroupRelease - 1, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"))
+			require.NoError(t, f.sn.pass(t.Context()))
+			f.rt.mu.Lock()
+			f.rt.release = c.release
+			f.rt.mu.Unlock()
+			f.cgroup = cgroup
+			f.sandboxFrom("ws-2", "snap")
+			require.NoError(t, f.createPod(t, "pod-2", "ctr-2", "ws-2", "uid-2"))
+			f.rt.mu.Lock()
+			restore := f.rt.restores["ctr-2"]
+			f.rt.mu.Unlock()
+			require.NotNil(t, restore)
+			assert.Equal(t, c.want, restore.GetCgroup())
+		})
+	}
+}
+
 func TestARestoreNamesOnlyASnapshotOfTheSandboxsOwnNamespace(t *testing.T) {
 	f := newSnapshotFixture(t, sandboxSnapshot("team-b", "snap", "ws-9", "u9"))
 	other := f.snapshots.get(t, "team-b", "snap")
@@ -277,6 +308,25 @@ func TestARestoreWaitsForAReadySnapshotOfThisNodeAndImage(t *testing.T) {
 	err = f.createPod(t, "pod-4", "ctr-4", "ws-2", "uid-4")
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "of another image: %v", err)
 	assert.Empty(t, f.rt.restores)
+}
+
+func TestASnapshotNamedByAnotherIDIsNeitherRestoredNorDeleted(t *testing.T) {
+	f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"), sandboxSnapshot("team-a", "mine", "ws-1", "u2"))
+	require.NoError(t, f.sn.pass(t.Context()))
+	require.ElementsMatch(t, []string{"sandbox-snapshot-u1", "sandbox-snapshot-u2"}, f.rt.heldSnapshots())
+
+	mine := f.snapshots.get(t, "team-a", "mine")
+	mine.Status.SnapshotID, mine.Status.Digest = "sandbox-snapshot-u1", fakeDigest("sandbox-snapshot-u1")
+	f.snapshots.add(mine)
+	f.sandboxFrom("ws-2", "mine")
+	err := f.createPod(t, "pod-2", "ctr-2", "ws-2", "uid-2")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a status naming another snapshot is not restored: %v", err)
+	assert.Empty(t, f.rt.restores)
+
+	f.snapshots.delete("team-a", "mine")
+	require.NoError(t, f.sn.pass(t.Context()))
+	assert.False(t, f.snapshots.has("team-a", "mine"))
+	assert.Equal(t, []string{"sandbox-snapshot-u1"}, f.rt.heldSnapshots(), "only its own snapshot is deleted, not the one its status names")
 }
 
 func TestAFailedSnapshotStaysInTheConditionAndIsNotTriedAgain(t *testing.T) {

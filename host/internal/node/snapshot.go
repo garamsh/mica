@@ -217,7 +217,9 @@ func (s *Snapshotter) fail(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 
 // release deletes the snapshot a SandboxSnapshot being deleted names on
 // this node's mvmd, blobs and all, and only then takes its finalizer off. A
-// SandboxSnapshot no node took holds nothing, and any node lets it go.
+// SandboxSnapshot no node took holds nothing, and any node lets it go. Only
+// the snapshot of its own uid is deleted: a status naming another, which
+// may be another namespace's, has its own deleted by identifier alone.
 func (s *Snapshotter) release(ctx context.Context, snap *workspaceapi.SandboxSnapshot) error {
 	if snap.Status.Node != "" && snap.Status.Node != s.node {
 		return nil
@@ -227,9 +229,14 @@ func (s *Snapshotter) release(ctx context.Context, snap *workspaceapi.SandboxSna
 		if !ok {
 			return fmt.Errorf("its snapshot is on handler %q, which this node does not serve", snap.Status.Handler)
 		}
-		_, err := runtime.DeleteSnapshot(ctx, &v1alpha2.DeleteSnapshotRequest{SnapshotId: snap.Status.SnapshotID, SnapshotDigest: snap.Status.Digest})
+		id, digest := snapshotIDOf(snap), snap.Status.Digest
+		if snap.Status.SnapshotID != id {
+			s.log.Warn("a SandboxSnapshot's status names a snapshot not its own; deleting only its own", "namespace", snap.Namespace, "name", snap.Name, "named", snap.Status.SnapshotID, "own", id)
+			digest = ""
+		}
+		_, err := runtime.DeleteSnapshot(ctx, &v1alpha2.DeleteSnapshotRequest{SnapshotId: id, SnapshotDigest: digest})
 		if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
-			return runtimeError("delete snapshot "+snap.Status.SnapshotID, err)
+			return runtimeError("delete snapshot "+id, err)
 		}
 	}
 	finalizers := slices.DeleteFunc(slices.Clone(snap.Finalizers), func(f string) bool { return f == workspaceapi.SnapshotFinalizer })
@@ -301,9 +308,9 @@ func heldSnapshot(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id
 // snapshotToRestore answers the snapshot the Sandbox of a new Pod is
 // restored from, by the SandboxSnapshot its annotation names in its own
 // namespace, or nil when it names none. A SandboxSnapshot that is not ready,
-// is held on another node or handler, or is of another image is refused as
-// a failed precondition, and an API server that cannot be read as
-// unavailable, so the kubelet tries again.
+// names a snapshot not of its own uid, is held on another node or handler,
+// or is of another image is refused as a failed precondition, and an API
+// server that cannot be read as unavailable, so the kubelet tries again.
 func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler, imageDigest string) (*snapshotRef, error) {
 	obj, err := s.sandboxes.Sandbox(ctx, sandbox)
 	if errors.Is(err, ErrSandboxNotFound) {
@@ -331,6 +338,8 @@ func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.San
 		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s is being deleted", sandbox.Namespace, name)
 	case !snap.Ready():
 		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s is not ready", sandbox.Namespace, name)
+	case snap.Status.SnapshotID != snapshotIDOf(&snap):
+		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s names snapshot %s, not its own %s", sandbox.Namespace, name, snap.Status.SnapshotID, snapshotIDOf(&snap))
 	case snap.Status.Node != s.node:
 		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s is stored on node %s, not %s", sandbox.Namespace, name, snap.Status.Node, s.node)
 	case snap.Status.Handler != handler:
