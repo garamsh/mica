@@ -17,18 +17,19 @@ use std::time::{Duration, SystemTime};
 
 use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
-    BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest, DiskInUse,
-    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest, GrowDiskRequest,
-    HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
-    NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest,
-    ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig, SearchFilesRequest,
-    SignalRequest, TerminateRequest, UpdateNetworkRequest, WatchProbesRequest, WatchProbesResponse,
-    WriteFileRequest, WriteFileStart, read_exec_output_response, write_file_request,
+    ApplyPluginsRequest, BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest,
+    DiskInUse, ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest,
+    GrowDiskRequest, HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
+    NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest, Plugin,
+    PluginBase, PluginRefused, PluginService, ReadExecOutputRequest, ReadFileRequest,
+    ReleaseDiskRequest, RunConfig, SearchFilesRequest, SignalRequest, TerminateRequest,
+    UpdateNetworkRequest, WatchProbesRequest, WatchProbesResponse, WriteFileRequest,
+    WriteFileStart, read_exec_output_response, write_file_request,
 };
 use guest_agent::{
     Accounts, BootFile, BootStep, Clock, Console, DiskDevice, DiskError, DiskMount, Disks, Entropy,
-    Filesystem, GuestSize, Identity, KernelCommandLine, Mounts, Network, NetworkConfig, Power,
-    Resources, System, Users, Uuid,
+    Filesystem, GuestSize, Identity, KernelCommandLine, Layers, Mounts, Network, NetworkConfig,
+    Power, Resources, System, Users, Uuid,
 };
 use hyper_util::rt::TokioIo;
 use nix::sys::signal::Signal;
@@ -53,6 +54,15 @@ const IMAGE_UUID: &str = "11111111-1111-1111-1111-111111111111";
 const DISK_UUID: &str = "22222222-2222-2222-2222-222222222222";
 const IMAGE_DEVICE: &str = "/dev/vda";
 const DISK_DEVICE: &str = "/dev/vdb";
+/// The os-release of the image the plugin tests boot, which Debian links from /etc.
+const DEBIAN_12: &str =
+    "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nID=debian\nVERSION_ID=\"12\"\n";
+/// The OCI name of the architecture the tests run on, which is the agent's.
+const ARCH: &str = if cfg!(target_arch = "aarch64") {
+    "arm64"
+} else {
+    "amd64"
+};
 
 /// A running agent reaps every exited child its process has that no command of its own holds, and
 /// this process holds the commands of every agent a test runs. So the tests take turns.
@@ -450,6 +460,60 @@ impl Resources for TestResources {
     }
 }
 
+/// Plugin layers that mount each in a directory of their own and log every call, as
+/// `layers <call> <what>`, with the image's os-release given.
+struct TestLayers {
+    log: Log,
+    os_release: &'static str,
+    /// Where the layers are "mounted": a directory each, holding an extension-release when
+    /// `releases` names the layer.
+    dir: PathBuf,
+    releases: Mutex<HashMap<String, String>>,
+}
+
+impl Layers for TestLayers {
+    fn mount(&self, uuid: &Uuid) -> io::Result<PathBuf> {
+        self.log.push(format!("layers mount {uuid}"));
+        Ok(self.dir.join(uuid.to_string()))
+    }
+
+    fn unmount(&self, uuid: &Uuid) -> io::Result<()> {
+        self.log.push(format!("layers unmount {uuid}"));
+        Ok(())
+    }
+
+    fn image_os_release(&self) -> io::Result<String> {
+        Ok(self.os_release.to_owned())
+    }
+
+    fn read(&self, layer: &Path, relative: &str) -> io::Result<Option<String>> {
+        let name = layer
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(lock(&self.releases)
+            .get(&name)
+            .filter(|_| relative.contains("extension-release."))
+            .cloned())
+    }
+
+    fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()> {
+        let names: Vec<String> = lowers
+            .iter()
+            .map(|lower| {
+                lower
+                    .strip_prefix(&self.dir)
+                    .unwrap_or(lower)
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        self.log
+            .push(format!("layers merge {tree} [{}]", names.join(" ")));
+        Ok(())
+    }
+}
+
 /// A console that keeps its lines in the log, as `console: <line>`.
 struct TestConsole(Log);
 
@@ -479,6 +543,8 @@ struct Setup {
     config: guest_agent::Config,
     /// Disks in place of the test ones.
     disks: Option<Arc<dyn Disks>>,
+    /// The image's os-release; Debian 12's when empty.
+    os_release: &'static str,
 }
 
 struct Agent {
@@ -494,6 +560,7 @@ struct Agent {
     resources: Arc<TestResources>,
     mounts: Arc<TestMounts>,
     users: Arc<TestUsers>,
+    layers: Arc<TestLayers>,
     /// Whether the agent has been asked to listen.
     listened: Arc<AtomicBool>,
     terminate: mpsc::Sender<Signal>,
@@ -560,6 +627,16 @@ impl Agent {
             group: setup.group,
             ran_as: Mutex::default(),
         });
+        let layers = Arc::new(TestLayers {
+            log: log.clone(),
+            os_release: if setup.os_release.is_empty() {
+                DEBIAN_12
+            } else {
+                setup.os_release
+            },
+            dir: dir.path().join("layers"),
+            releases: Mutex::default(),
+        });
         let system = System {
             mounts: mounts.clone(),
             users: users.clone(),
@@ -576,6 +653,7 @@ impl Agent {
             clock: clock.clone(),
             disks: setup.disks.unwrap_or_else(|| disks.clone()),
             resources: resources.clone(),
+            layers: layers.clone(),
             command_line: Arc::new(TestCommandLine(
                 (!setup.unreadable_command_line)
                     .then_some(setup.command_line.unwrap_or(POWER_OFF_COMMAND_LINE)),
@@ -616,6 +694,7 @@ impl Agent {
             resources,
             mounts,
             users,
+            layers,
             listened,
             terminate,
             powered_off,
@@ -4004,4 +4083,266 @@ mod probe_tests {
         boot_with(&mut agent, "sleep 30", vec![tcp_probe("a", 80)]).await?;
         Ok(())
     }
+}
+
+/// A plugin built for Debian 12 on this architecture, with layers numbered `n`: its usr layer's
+/// UUID ends in `n`1 and its etc layer's in `n`2, and the services given.
+fn plugin(name: &str, n: u8, services: &[(&str, &str)]) -> Plugin {
+    Plugin {
+        name: name.into(),
+        usr_layer_uuid: format!("{n}{n}{n}{n}{n}{n}{n}{n}-0000-0000-0000-0000000000{n}1"),
+        etc_layer_uuid: format!("{n}{n}{n}{n}{n}{n}{n}{n}-0000-0000-0000-0000000000{n}2"),
+        base: Some(PluginBase {
+            os_id: "debian".into(),
+            os_version_id: "12".into(),
+            architecture: ARCH.into(),
+        }),
+        services: services
+            .iter()
+            .map(|(service, script)| PluginService {
+                name: (*service).into(),
+                argv: vec![SH.into(), "-c".into(), (*script).into()],
+            })
+            .collect(),
+    }
+}
+
+fn plugins(list: Vec<Plugin>) -> ApplyPluginsRequest {
+    ApplyPluginsRequest { plugins: list }
+}
+
+impl Agent {
+    /// The calls on the plugin layers, in order.
+    fn layer_calls(&self) -> Vec<String> {
+        self.log
+            .entries()
+            .into_iter()
+            .filter(|entry| entry.starts_with("layers "))
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn plugins_are_refused_until_the_boot_has_succeeded() -> Result {
+    let mut agent = Agent::start().await?;
+
+    let refusal = agent
+        .client
+        .apply_plugins(plugins(vec![plugin("node", 1, &[])]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(refusal.code(), Code::FailedPrecondition);
+    let not_booted: NotBooted = details::detail(&refusal).ok_or("no NotBooted detail")?;
+    assert_eq!(not_booted.state(), BootState::Pending);
+    assert!(agent.layer_calls().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_mounts_merges_each_tree_the_last_plugin_highest_and_starts_the_services() -> Result
+{
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let node = plugin("node", 1, &[("daemon", "sleep 30")]);
+
+    let first = agent
+        .client
+        .apply_plugins(plugins(vec![node.clone()]))
+        .await?
+        .into_inner();
+
+    let (usr1, etc1) = (&node.usr_layer_uuid, &node.etc_layer_uuid);
+    assert_eq!(
+        agent.layer_calls(),
+        [
+            format!("layers mount {usr1}"),
+            format!("layers mount {etc1}"),
+            format!("layers merge usr [{usr1}/usr]"),
+            format!("layers merge opt [{usr1}/opt]"),
+            format!("layers merge etc [{etc1}/etc]"),
+        ]
+    );
+    let [service] = first.services.as_slice() else {
+        return Err(format!("{:?}", first.services).into());
+    };
+    assert_eq!(
+        (
+            service.plugin.as_str(),
+            service.service.as_str(),
+            service.exec_id.as_str()
+        ),
+        ("node", "daemon", "service/node/daemon/1")
+    );
+
+    // A second plugin goes on top: only its layers are mounted, and the first keeps its service.
+    let go = plugin("go", 2, &[("other", "sleep 30")]);
+    let second = agent
+        .client
+        .apply_plugins(plugins(vec![node.clone(), go.clone()]))
+        .await?
+        .into_inner();
+    let (usr2, etc2) = (&go.usr_layer_uuid, &go.etc_layer_uuid);
+    assert_eq!(
+        agent.layer_calls()[5..],
+        [
+            format!("layers mount {usr2}"),
+            format!("layers mount {etc2}"),
+            format!("layers merge usr [{usr2}/usr {usr1}/usr]"),
+            format!("layers merge opt [{usr2}/opt {usr1}/opt]"),
+            format!("layers merge etc [{etc2}/etc {etc1}/etc]"),
+        ]
+    );
+    let ids: Vec<&str> = second
+        .services
+        .iter()
+        .map(|service| service.exec_id.as_str())
+        .collect();
+    assert_eq!(ids, ["service/node/daemon/1", "service/go/other/2"]);
+
+    // The services run as exec records, which the exec calls read.
+    let record = agent
+        .client
+        .exec(exec_request("service/go/other/2", "true"))
+        .await
+        .unwrap_err();
+    // A client may not start one under a service's ID.
+    assert_eq!(record.code(), Code::InvalidArgument);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeat_of_the_list_applied_changes_nothing() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let request = plugins(vec![plugin("node", 1, &[("daemon", "sleep 30")])]);
+    let first = agent
+        .client
+        .apply_plugins(request.clone())
+        .await?
+        .into_inner();
+    let calls = agent.layer_calls().len();
+
+    let repeat = agent.client.apply_plugins(request).await?.into_inner();
+
+    assert_eq!(repeat, first);
+    assert_eq!(agent.layer_calls().len(), calls);
+    // The control: the first call did act on the layers.
+    assert_eq!(calls, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn removing_a_plugin_stops_its_services_before_its_layers_are_unmerged_and_detached() -> Result
+{
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let node = plugin("node", 1, &[("daemon", "sleep 30")]);
+    agent
+        .client
+        .apply_plugins(plugins(vec![node.clone()]))
+        .await?;
+
+    let after = agent
+        .client
+        .apply_plugins(plugins(vec![]))
+        .await?
+        .into_inner();
+
+    assert!(after.services.is_empty());
+    let mut stream = agent
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: "service/node/daemon/1".into(),
+            after_offset: 0,
+            ..ReadExecOutputRequest::default()
+        })
+        .await?
+        .into_inner();
+    let (_, record) = within(read_to_record(&mut stream, None)).await??;
+    let record = record.ok_or("the stream ended without the record")?;
+    // SIGTERM ended it, and it had ended when the call answered.
+    assert_eq!(record.term_signal, Signal::SIGTERM as i32);
+    let (usr1, etc1) = (&node.usr_layer_uuid, &node.etc_layer_uuid);
+    assert_eq!(
+        agent.layer_calls()[5..],
+        [
+            "layers merge usr []".to_owned(),
+            "layers merge opt []".to_owned(),
+            "layers merge etc []".to_owned(),
+            format!("layers unmount {usr1}"),
+            format!("layers unmount {etc1}"),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plugin_built_for_another_base_is_refused_naming_it_and_nothing_is_merged() -> Result {
+    let mut agent = Agent::start_with(Setup {
+        os_release: "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+        ..Setup::default()
+    })
+    .await?;
+    agent.boot("sleep 30").await?;
+    let node = plugin("node", 1, &[("daemon", "sleep 30")]);
+
+    let refusal = agent
+        .client
+        .apply_plugins(plugins(vec![node.clone()]))
+        .await
+        .unwrap_err();
+
+    assert_eq!(refusal.code(), Code::FailedPrecondition);
+    let refused: PluginRefused = details::detail(&refusal).ok_or("no PluginRefused detail")?;
+    assert_eq!(refused.plugin, "node");
+    assert!(refused.reason.contains("debian 12"), "{}", refused.reason);
+    // What the call mounted is detached again, and no tree was merged or service started.
+    let (usr1, etc1) = (&node.usr_layer_uuid, &node.etc_layer_uuid);
+    let mut detached = agent.layer_calls()[2..].to_vec();
+    detached.sort();
+    assert_eq!(
+        detached,
+        [
+            format!("layers unmount {usr1}"),
+            format!("layers unmount {etc1}")
+        ]
+    );
+    let exec = agent
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: "service/node/daemon/1".into(),
+            after_offset: 0,
+            ..ReadExecOutputRequest::default()
+        })
+        .await;
+    assert_eq!(exec.err().map(|status| status.code()), Some(Code::NotFound));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_layer_whose_extension_release_names_another_base_is_refused() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let node = plugin("node", 1, &[]);
+    lock(&agent.layers.releases).insert(
+        node.usr_layer_uuid.clone(),
+        "ID=debian\nVERSION_ID=11\n".into(),
+    );
+
+    let refusal = agent
+        .client
+        .apply_plugins(plugins(vec![node]))
+        .await
+        .unwrap_err();
+
+    let refused: PluginRefused = details::detail(&refusal).ok_or("no PluginRefused detail")?;
+    assert!(refused.reason.contains("VERSION_ID"), "{}", refused.reason);
+    assert!(
+        !agent
+            .layer_calls()
+            .iter()
+            .any(|call| call.starts_with("layers merge"))
+    );
+    Ok(())
 }

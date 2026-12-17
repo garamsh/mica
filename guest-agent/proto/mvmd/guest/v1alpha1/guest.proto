@@ -137,6 +137,22 @@ service GuestService {
   // before Boot has succeeded.
   rpc OnlineVcpus(OnlineVcpusRequest) returns (OnlineVcpusResponse);
 
+  // Make the plugins listed the ones merged over /usr, /opt and /etc, in the
+  // order given, the first lowest (ADR 0122 item 4). The agent mounts each
+  // layer's EROFS, found by its filesystem UUID among the block devices, which
+  // mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+  // for another base, by the request's base and by the extension-release file
+  // the layer may carry, with a PluginRefused detail and nothing changed. It
+  // stops the services of the plugins that leave, mounts each tree's new
+  // overlay beneath the old one and detaches the old one lazily, so a process
+  // keeps the files it has open, detaches the layers no plugin names, and
+  // starts the services of the plugins that arrive. Writes under the three
+  // trees stay in the root disk whatever is merged. A repeat of the list
+  // applied changes nothing; an empty list unmerges every plugin. It is refused
+  // until Boot has succeeded, and the calls are serialised. Feature
+  // "plugins/v1".
+  rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
+
   // Whether the agent serves.
   rpc Health(HealthRequest) returns (HealthResponse);
   // Negotiate with the client: the agent's version, the contract versions it
@@ -679,6 +695,62 @@ message OnlineVcpusResponse {
   uint64 memory_bytes = 2;
 }
 
+message ApplyPluginsRequest {
+  // The plugins to have merged, at most 32, the first lowest. Each name is
+  // given once.
+  repeated Plugin plugins = 1;
+}
+
+// A plugin as the agent merges it: its layers, the base it was built for and
+// the services it starts.
+message Plugin {
+  // 1 to 63 bytes of letters, digits, "_", "." and "-".
+  string name = 1;
+  // The filesystem UUID of the EROFS holding the plugin's usr/ and opt/, in
+  // the 8-4-4-4-12 form.
+  string usr_layer_uuid = 2;
+  // The filesystem UUID of the EROFS holding its etc/; empty when it has none.
+  string etc_layer_uuid = 3;
+  // The base the layers were built for; the agent compares it with the
+  // os-release of the image's own tree and its architecture.
+  PluginBase base = 4;
+  // The services the agent runs while the plugin is merged, at most 8.
+  repeated PluginService services = 5;
+}
+
+message PluginBase {
+  // os-release's ID and VERSION_ID.
+  string os_id = 1;
+  string os_version_id = 2;
+  // The OCI name of the architecture: amd64 or arm64.
+  string architecture = 3;
+}
+
+// A command the agent starts as root, after the plugin's layers are merged,
+// with the run configuration's environment and working directory, and stops
+// with SIGTERM, then SIGKILL after ten seconds, before they are unmerged. It
+// runs as an exec record, read with the exec calls; the agent does not restart
+// it when it ends.
+message PluginService {
+  // 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
+  string name = 1;
+  // The program and its arguments; the first element is the program.
+  repeated string argv = 2;
+}
+
+message ApplyPluginsResponse {
+  // The service of each merged plugin and the exec ID it runs under, in the
+  // order of the request: "service/<plugin>/<service>/<n>", n counting the
+  // starts. The agent refuses an Exec whose ID starts with "service/".
+  repeated RunningService services = 1;
+}
+
+message RunningService {
+  string plugin = 1;
+  string service = 2;
+  string exec_id = 3;
+}
+
 message HealthRequest {}
 
 message HealthResponse {}
@@ -699,7 +771,8 @@ message HelloResponse {
   // the agent's order. A feature is a name and a major version, such as
   // "terminal/v1"; a change a client could not detect otherwise, a call or a
   // field an older agent would ignore, is announced as one. The features of
-  // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal.
+  // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal;
+  // and "plugins/v1": ApplyPlugins.
   repeated string features = 3;
 }
 
@@ -779,4 +852,13 @@ message NotBooted {
 message DiskInUse {
   // The disk_id the call named.
   string disk_id = 1;
+}
+
+// The detail of a FAILED_PRECONDITION status from ApplyPlugins: a plugin was
+// built for another base than the guest's, and nothing was changed.
+message PluginRefused {
+  // The plugin's name, as the request gave it.
+  string plugin = 1;
+  // Why, as text for people.
+  string reason = 2;
 }

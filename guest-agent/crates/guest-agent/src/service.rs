@@ -15,21 +15,23 @@ use crate::description::{BootDescription, CatchUp, NetworkConfig, boot_time};
 use crate::error::{BootStep, Error, Expected, Unbooted};
 use crate::exec::Execs;
 use crate::files::{self, Locks, Owner, Reader, Upload};
+use crate::plugins::{self, SERVICE_PREFIX};
 use crate::system::{DiskError, DiskMount};
 use crate::user::UserSpec;
 use crate::v1alpha1::guest_service_server::GuestService;
 use crate::v1alpha1::{
-    BootFailed, BootRequest, BootResponse, BootState, BootStep as ProtoStep, CatchUpRequest,
-    CatchUpResponse, DiskInUse, EntryKind, ExecOutputGone, ExecRequest, ExecResponse, FileEntry,
-    FindDiskRequest, FindDiskResponse, GrowDiskRequest, GrowDiskResponse, HealthRequest,
-    HealthResponse, HelloRequest, HelloResponse, Ids, ListFilesRequest, ListFilesResponse,
-    NotBooted, OnlineVcpusRequest, OnlineVcpusResponse, PatchFileRequest, PatchFileResponse,
-    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, ReadFileResponse,
-    ReleaseDiskRequest, ReleaseDiskResponse, ResizeTerminalRequest, ResizeTerminalResponse,
-    SearchFilesRequest, SearchFilesResponse, SignalRequest, SignalResponse, TerminateRequest,
-    TerminateResponse, UpdateNetworkRequest, UpdateNetworkResponse, WatchProbesRequest,
-    WatchProbesResponse, WriteExecInputRequest, WriteExecInputResponse, WriteFileRequest,
-    WriteFileResponse, WrongFileKind, read_exec_output_response, write_file_request,
+    ApplyPluginsRequest, ApplyPluginsResponse, BootFailed, BootRequest, BootResponse, BootState,
+    BootStep as ProtoStep, CatchUpRequest, CatchUpResponse, DiskInUse, EntryKind, ExecOutputGone,
+    ExecRequest, ExecResponse, FileEntry, FindDiskRequest, FindDiskResponse, GrowDiskRequest,
+    GrowDiskResponse, HealthRequest, HealthResponse, HelloRequest, HelloResponse, Ids,
+    ListFilesRequest, ListFilesResponse, NotBooted, OnlineVcpusRequest, OnlineVcpusResponse,
+    PatchFileRequest, PatchFileResponse, PluginRefused, ReadExecOutputRequest,
+    ReadExecOutputResponse, ReadFileRequest, ReadFileResponse, ReleaseDiskRequest,
+    ReleaseDiskResponse, ResizeTerminalRequest, ResizeTerminalResponse, SearchFilesRequest,
+    SearchFilesResponse, SignalRequest, SignalResponse, TerminateRequest, TerminateResponse,
+    UpdateNetworkRequest, UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse,
+    WriteExecInputRequest, WriteExecInputResponse, WriteFileRequest, WriteFileResponse,
+    WrongFileKind, read_exec_output_response, write_file_request,
 };
 
 /// The contract versions the agent serves.
@@ -37,7 +39,7 @@ const API_VERSIONS: [&str; 1] = ["v1alpha1"];
 
 /// The features the agent serves, each a name and a major version, which `Hello` answers with
 /// those the client also serves.
-const FEATURES: [&str; 1] = ["terminal/v1"];
+const FEATURES: [&str; 2] = ["terminal/v1", "plugins/v1"];
 
 /// The features of `FEATURES` that the client lists, in the agent's order.
 fn common_features(client: &[String]) -> Vec<String> {
@@ -175,6 +177,10 @@ impl From<Error> for Status {
             Error::DiskInUse { disk_id, .. } => {
                 with_detail(Status::failed_precondition(message), &DiskInUse { disk_id })
             }
+            Error::PluginRefused { plugin, reason } => with_detail(
+                Status::failed_precondition(message),
+                &PluginRefused { plugin, reason },
+            ),
             Error::DigestMismatch(_) => Status::data_loss(message),
             Error::Boot { step, detail } => with_detail(
                 Status::internal(message),
@@ -239,6 +245,12 @@ impl GuestService for Guest {
     async fn exec(&self, request: Request<ExecRequest>) -> Result<Response<ExecResponse>, Status> {
         self.boot.ready()?;
         let mut request = request.into_inner();
+        if request.exec_id.starts_with(SERVICE_PREFIX) {
+            return Err(Error::Invalid(format!(
+                "exec IDs starting {SERVICE_PREFIX:?} are the plugins' services'"
+            ))
+            .into());
+        }
         // A command starts as the entrypoint does: the run configuration's environment under the
         // request's, and its working directory and user where the request names none.
         let mut user = UserSpec::parse(&request.user)?;
@@ -590,6 +602,15 @@ impl GuestService for Guest {
             vcpus: size.vcpus,
             memory_bytes: size.memory_bytes,
         }))
+    }
+
+    async fn apply_plugins(
+        &self,
+        request: Request<ApplyPluginsRequest>,
+    ) -> Result<Response<ApplyPluginsResponse>, Status> {
+        let wanted = plugins::parse(request.into_inner())?;
+        let services = self.boot.apply_plugins(wanted).await?;
+        Ok(Response::new(ApplyPluginsResponse { services }))
     }
 
     async fn health(

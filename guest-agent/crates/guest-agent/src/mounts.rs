@@ -10,6 +10,7 @@ use nix::mount::{MsFlags, mount};
 use nix::unistd::{chdir, chroot, dup2_stderr, dup2_stdin, dup2_stdout};
 
 use crate::description::{BootFile, is_reserved};
+use crate::layers::{DISK_IN_ROOT, IMAGE_IN_ROOT, Paths, merge_at_boot};
 use crate::system::Mounts;
 use crate::uuid::{Filesystem, SUPERBLOCK_PROBE_BYTES, Uuid};
 
@@ -87,6 +88,33 @@ fn delete_within(dir: &Path, device: u64) -> io::Result<()> {
     Ok(())
 }
 
+/// The block device whose `filesystem` carries `uuid`, found by reading each device's superblock;
+/// an error when none or several do.
+pub(crate) fn find_block_device(filesystem: Filesystem, uuid: &Uuid) -> io::Result<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir("/sys/class/block")? {
+        let device = Path::new("/dev").join(entry?.file_name());
+        let mut head = [0u8; SUPERBLOCK_PROBE_BYTES];
+        // A device that cannot be read, or is smaller than the probe, holds no filesystem
+        // of ours.
+        let probed = File::open(&device).and_then(|mut file| file.read_exact(&mut head));
+        if probed.is_ok() && filesystem.uuid_in(&head) == Some(*uuid) {
+            found.push(device);
+        }
+    }
+    match found.as_slice() {
+        [device] => Ok(device.clone()),
+        [] => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no block device carries a {filesystem:?} with UUID {uuid}"),
+        )),
+        several => Err(io::Error::other(format!(
+            "{} block devices carry a {filesystem:?} with UUID {uuid}",
+            several.len()
+        ))),
+    }
+}
+
 impl Mounts for LinuxMounts {
     fn mount_host_directory(&self, tag: &str, path: &str) -> io::Result<()> {
         let target = resolve_target(Path::new("/"), path)?;
@@ -139,28 +167,7 @@ impl Mounts for LinuxMounts {
     }
 
     fn find_device(&self, filesystem: Filesystem, uuid: &Uuid) -> io::Result<PathBuf> {
-        let mut found = Vec::new();
-        for entry in fs::read_dir("/sys/class/block")? {
-            let device = Path::new("/dev").join(entry?.file_name());
-            let mut head = [0u8; SUPERBLOCK_PROBE_BYTES];
-            // A device that cannot be read, or is smaller than the probe, holds no filesystem
-            // of ours.
-            let probed = File::open(&device).and_then(|mut file| file.read_exact(&mut head));
-            if probed.is_ok() && filesystem.uuid_in(&head) == Some(*uuid) {
-                found.push(device);
-            }
-        }
-        match found.as_slice() {
-            [device] => Ok(device.clone()),
-            [] => Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("no block device carries a {filesystem:?} with UUID {uuid}"),
-            )),
-            several => Err(io::Error::other(format!(
-                "{} block devices carry a {filesystem:?} with UUID {uuid}",
-                several.len()
-            ))),
-        }
+        find_block_device(filesystem, uuid)
     }
 
     fn mount_image(&self, device: &Path) -> io::Result<()> {
@@ -192,10 +199,34 @@ impl Mounts for LinuxMounts {
             Some("overlay"),
             MsFlags::empty(),
             Some(OVERLAY_OPTIONS),
-        )
+        )?;
+        // /usr, /opt and /etc are overlays of their own from the first boot, so a plugin's layers
+        // can be merged in and out of them while the guest runs (ADR 0122 item 4).
+        merge_at_boot(&Paths {
+            image: IMAGE.into(),
+            disk: DISK.into(),
+            root: ROOT.into(),
+        })
     }
 
     fn switch_root(&self) -> io::Result<()> {
+        // The image and the root disk move into the directory of the new root that only the agent
+        // uses, where merging a plugin's layers reaches them after the switch.
+        let agent = Path::new(ROOT).join("run/mvmd");
+        create_parents(&agent)?;
+        fs::set_permissions(&agent, fs::Permissions::from_mode(0o700))?;
+        for (from, to) in [(IMAGE, IMAGE_IN_ROOT), (DISK, DISK_IN_ROOT)] {
+            let target = Path::new(ROOT).join(to.trim_start_matches('/'));
+            fs::create_dir_all(&target)?;
+            mount(
+                Some(from),
+                &target,
+                None::<&str>,
+                MsFlags::MS_MOVE,
+                None::<&str>,
+            )
+            .map_err(io::Error::from)?;
+        }
         // The pseudo filesystems move into the new root, which creates their mount points in the
         // overlay's upper layer when the image has none.
         for name in ["dev", "proc", "sys"] {

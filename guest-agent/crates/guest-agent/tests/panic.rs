@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use guest_agent::{
     Accounts, BootFile, Clock, Console, DiskDevice, DiskError, DiskMount, Disks, EndMethod,
-    Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Mounts, Network, NetworkConfig,
-    Power, Resources, System, Users, Uuid,
+    Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers, Mounts, Network,
+    NetworkConfig, Power, Resources, System, Users, Uuid,
 };
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -142,6 +142,28 @@ impl Resources for Unused {
     }
 }
 
+impl Layers for Unused {
+    fn mount(&self, _: &Uuid) -> io::Result<PathBuf> {
+        Err(io::Error::other("unused"))
+    }
+
+    fn unmount(&self, _: &Uuid) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn image_os_release(&self) -> io::Result<String> {
+        Ok(String::new())
+    }
+
+    fn read(&self, _: &Path, _: &str) -> io::Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn merge(&self, _: &str, _: &[PathBuf]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 fn system(log: &Log) -> System {
     System {
         mounts: Arc::new(Unused),
@@ -152,6 +174,7 @@ fn system(log: &Log) -> System {
         clock: Arc::new(Unused),
         disks: Arc::new(Unused),
         resources: Arc::new(Unused),
+        layers: Arc::new(Unused),
         command_line: Arc::new(Unused),
         users: Arc::new(Unused),
         end_method: Arc::default(),
