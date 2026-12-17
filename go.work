@@ -24,6 +24,7 @@ use (
 	./lib/routeapi
 	./lib/runtimeapi
 	./lib/shimapi
+	./lib/telemetry
 	./lib/trust
 	./lib/wire
 	./lib/workspaceapi
