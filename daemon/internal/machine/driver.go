@@ -145,6 +145,9 @@ type BootSpec struct {
 	// HostDirectoryRoot is the root the node allows host directories below, which
 	// the supervisor opens HostDirectory beneath (ADR 0110 item 4).
 	HostDirectoryRoot string
+	// Cgroup is the cgroup the Machine was created with, empty for none: the
+	// supervisor and the VMM run below the path CgroupPath gives for it.
+	Cgroup string
 }
 
 // HostDirectorySocket is the name in the run directory of the socket of the
@@ -283,6 +286,9 @@ type ProcessDescription struct {
 	// HostDirectoryRoot is the root HostDirectory lies strictly below, which the
 	// supervisor opens it beneath.
 	HostDirectoryRoot string
+	// Cgroup is the boot's: the cgroup, in a form CgroupPath reads, the
+	// supervisor and the VMM run below in place of the node's own parents.
+	Cgroup string
 }
 
 // RunFile is a host file the supervisor hard links into the Machine's run
@@ -299,6 +305,7 @@ type RunFile struct {
 func (p ProcessDescription) For(boot BootSpec) ProcessDescription {
 	p.Tap, p.Guest, p.RunDir = boot.Network.Tap, boot.Ceiling.OrElse(boot.Resources), boot.RunDir
 	p.HostDirectory, p.Virtiofsd, p.HostDirectoryRoot = boot.HostDirectory, boot.Virtiofsd, boot.HostDirectoryRoot
+	p.Cgroup = boot.Cgroup
 	return p
 }
 

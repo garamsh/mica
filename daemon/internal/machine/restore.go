@@ -92,14 +92,15 @@ func (s *service) Restore(ctx context.Context) error {
 		case m.State == StateRunning || m.State == StatePaused:
 			switch {
 			case liveErr != nil:
-				err = s.settleRestored(ctx, stored, StateFaulted, fmt.Sprintf("the supervisors could not be listed: %v", liveErr), false)
+				err = s.settleRestored(ctx, stored, StateFaulted, fmt.Sprintf("the supervisors could not be listed: %v", liveErr), nil, false)
 			case !live[rec.ID]:
 				// Only a Running Machine is restarted: a Paused one was asked to pause.
 				if reason, at, lapsed := s.fenceLapse(ctx, *m); lapsed {
 					err = s.settleLapsed(ctx, stored, reason, at)
 					break
 				}
-				err = s.settleRestored(ctx, stored, StateStopped, reasonVMMEnded+": "+s.endCause(ctx, rec.ID), m.State == StateRunning && s.bootChanged(*m))
+				cause, end := s.endCause(ctx, rec.ID)
+				err = s.settleRestored(ctx, stored, StateStopped, reasonVMMEnded+": "+cause, end, m.State == StateRunning && s.bootChanged(*m))
 			}
 		case m.StartedInBoot != "" && (m.State == StateCreated || m.State == StateStopped):
 			err = s.settleInterruptedStart(ctx, stored)
@@ -420,9 +421,9 @@ func (s *service) settleLapsed(ctx context.Context, rec *Record, reason string, 
 // has ended no longer holds its tap, so it goes with the state change. A
 // Machine that ends Stopped with restart set is marked for the restart ADR 0062
 // describes.
-func (s *service) settleRestored(ctx context.Context, rec *Record, state State, reason string, restart bool) error {
+func (s *service) settleRestored(ctx context.Context, rec *Record, state State, reason string, end *ExecRecord, restart bool) error {
 	next := rec.Machine.clone()
-	next.State, next.FailureReason = state, reason
+	next.State, next.FailureReason, next.EntrypointEnd = state, reason, end
 	if state == StateStopped {
 		if err := s.network.Withdraw(ctx, rec.ID); err != nil {
 			next.State = StateFaulted

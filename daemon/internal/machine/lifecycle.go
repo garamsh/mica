@@ -223,6 +223,11 @@ func validateCreate(id MachineID, request RequestID, spec Spec, limits DriverLim
 	if err := spec.checkHostDirectory(); err != nil {
 		return err
 	}
+	if spec.Cgroup != "" {
+		if _, err := CgroupPath(spec.Cgroup); err != nil {
+			return fail(ErrInvalid, "cgroup: %v", err)
+		}
+	}
 	seen := make(map[DiskID]bool)
 	mounts := make(map[string]bool)
 	for _, a := range spec.Disks {
@@ -453,6 +458,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 	}
 	next.FailureReason = ""
 	next.FenceLapsedAt = time.Time{}
+	next.EntrypointEnd = nil
 	if err := s.commit(ctx, rec, next); err != nil {
 		return s.unrecorded(rec, err)
 	}
@@ -548,6 +554,7 @@ func (s *service) bootFailed(ctx context.Context, rec *Record, boot bootResult) 
 	next := rec.Machine.clone()
 	next.State = StateStopped
 	next.FailureReason = "boot failed: " + boot.reason()
+	next.EntrypointEnd = nil
 	if boot.endErr != nil || boot.withdrawErr != nil {
 		next.State = StateFaulted
 	}

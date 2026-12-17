@@ -91,8 +91,9 @@ message CreateRequest {
   string sandbox_id = 4;
   // The containerd runtime handler the Pod runs under, such as "mvmd-light".
   string runtime_handler = 5;
-  // The cgroup the Pod's processes are accounted in, as the bundle's
-  // linux.cgroupsPath states it; the VMM of a sandbox runs in it.
+  // The cgroup the container's processes are accounted in, below the Pod's,
+  // as the bundle's linux.cgroupsPath states it; the node agent runs the VMM
+  // of the container's VM in it (ADR 0160 item 4).
   string cgroup_path = 6;
   // The bundle's config.json, the OCI runtime specification, as read.
   bytes spec = 7;

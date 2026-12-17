@@ -279,6 +279,19 @@ message Machine {
   // that has never booted, an OS-form Machine, and one recorded before it
   // existed.
   GuestAgent guest_agent = 27;
+  // The cgroup the request set (release 2), as it set it; empty when it set
+  // none.
+  string cgroup = 28;
+  // The entrypoint's end as the Guest Agent wrote it to the console when the
+  // Machine's VMM last ended with no call asking it to (release 2): the
+  // record that a read of the exec output "entrypoint" ends with, its status
+  // EXITED with exit_code or term_signal, NOT_STARTED or CUT_SHORT with the
+  // reason. Kept through a restart of the daemon and cleared when the Machine
+  // starts again. Unset for a Machine whose VMM has not ended on its own since
+  // its last start, one ended by a call (Stop, the fencing deadline, a lapsed
+  // fence), one whose console said nothing of the entrypoint, and an OS-form
+  // Machine.
+  ExecRecord entrypoint_end = 29;
 }
 
 // GuestAgent is a Guest Agent's version and the features it and the node both
@@ -545,6 +558,22 @@ message CreateMachineRequest {
   // the request with another directory is CONFLICT, as with any changed
   // parameter.
   HostDirectory host_directory = 24;
+  // Optional (release 2). The cgroup v2 the Machine's VMM and its supervisor
+  // run in, in place of the node's own parents, so that what they use is
+  // accounted and limited where the client's other processes are. It takes
+  // the two forms an OCI runtime specification's linux.cgroupsPath does: a
+  // path from the cgroup v2 root, absolute and clean ("/kubepods/pod<uid>/<id>"),
+  // or the systemd form "<slice>:<prefix>:<name>", which names the cgroup
+  // "<prefix>-<name>.scope" under the slice's path ("a-b.slice" is
+  // "/a.slice/a-b.slice"). Any other text, and a systemd form whose slice is
+  // not a slice name, is REJECTED, naming the field. The cgroup's parent must
+  // exist when the Machine starts; mvmd makes the cgroup itself at each start,
+  // with "vmm" and "supervisor" below it, and removes the three once the VMM
+  // has ended. A start whose parent is gone fails and leaves the Machine
+  // Stopped. Empty keeps the node's own parents. Both forms of Machine accept
+  // it. A repeat of the request with another cgroup is CONFLICT, as with any
+  // changed parameter.
+  string cgroup = 25;
 }
 
 message CreateMachineResponse {

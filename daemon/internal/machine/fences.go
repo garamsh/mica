@@ -41,5 +41,6 @@ func (s *service) fenceLapse(ctx context.Context, m Machine) (reason string, at 
 	if err != nil || !ok {
 		return "", time.Time{}, false
 	}
-	return reasonFenceLapsed + ": " + s.endCause(ctx, m.ID), s.clock.Now().Add(-ago), true
+	cause, _ := s.endCause(ctx, m.ID)
+	return reasonFenceLapsed + ": " + cause, s.clock.Now().Add(-ago), true
 }
