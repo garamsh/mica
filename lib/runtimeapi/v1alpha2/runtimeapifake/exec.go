@@ -1,7 +1,10 @@
 package runtimeapifake
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +17,10 @@ import (
 
 // The programs a Machine of the fake runs, by the first element of an exec's command: the ones
 // runtimeapitest's Config.ExecPrefix reaches by name. Any other command does not start, and its
-// record says so.
+// record says so. A program runs as the Machine's entrypoint would: in the environment of the
+// image's config, the Machine's and the request's, later layers winning by name, in the request's
+// working directory or else the Machine's, the image's or /, and as the request's user or else
+// the Machine's, the image's or root.
 const (
 	// ProgramEcho prints its arguments joined by spaces and a newline on stdout, then exits 0.
 	ProgramEcho = "echo"
@@ -24,6 +30,13 @@ const (
 	ProgramCopy = "copy"
 	// ProgramWait runs until a signal or its time limit ends it.
 	ProgramWait = "wait"
+	// ProgramGetenv prints the value of the environment variable its one argument names and a
+	// newline, and exits 0; it exits 1 printing nothing where the variable is not set.
+	ProgramGetenv = "getenv"
+	// ProgramCwd prints the working directory and a newline, and exits 0.
+	ProgramCwd = "cwd"
+	// ProgramID prints "uid=U gid=G" and a newline, the user and group it runs as, and exits 0.
+	ProgramID = "id"
 )
 
 // AgentVersion is the Guest Agent version a Running Machine of the fake reports.
@@ -42,6 +55,8 @@ const maxInputBytes = 1 << 20
 type guestExec struct {
 	record  *v1alpha2.ExecRecord
 	request string
+	// asked is the request that started it, which a repeat must equal.
+	asked   *v1alpha2.ExecRequest
 	program string
 	output  []byte
 	chunks  []*v1alpha2.OutputChunk
@@ -138,25 +153,62 @@ func (s *Server) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.E
 		return nil, err
 	}
 	if e, ok := m.execs[req.GetExecId()]; ok {
-		if e.request != req.GetRequestId() {
-			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "exec "+req.GetExecId()+" exists with another request ID")
+		if e.request != req.GetRequestId() || !proto.Equal(e.asked, req) {
+			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "exec "+req.GetExecId()+" exists with another request ID or other parameters")
 		}
 		return &v1alpha2.ExecResponse{Record: proto.CloneOf(e.record)}, nil
 	}
 	e := &guestExec{
 		record:  &v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_STARTED},
-		request: req.GetRequestId(), stdin: req.GetStdin(), tty: req.GetTerminal() != nil,
+		request: req.GetRequestId(), asked: proto.CloneOf(req), stdin: req.GetStdin(), tty: req.GetTerminal() != nil,
 	}
-	if reason := s.startProgram(e, req); reason != "" {
+	run, err := s.execRun(m, req)
+	if err != nil {
+		return nil, err
+	}
+	if reason := s.startProgram(e, req, run); reason != "" {
 		e.record = &v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: reason}
 	}
 	m.execs[req.GetExecId()] = e
 	return &v1alpha2.ExecResponse{Record: proto.CloneOf(e.record)}, nil
 }
 
+// execRun is how a command of the Machine runs: its environment, working directory and user, as
+// the guest layers them. A user that does not resolve is not found. s.mu is held.
+type execRun struct {
+	env        map[string]string
+	workingDir string
+	uid, gid   uint32
+}
+
+func (s *Server) execRun(m *machine, req *v1alpha2.ExecRequest) (execRun, error) {
+	image := s.imageConfigs[m.pb.GetImageDigest()]
+	env := maps.Clone(image.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	maps.Copy(env, m.env)
+	maps.Copy(env, req.GetEnv())
+	user := cmp.Or(req.GetUser(), m.user, image.User)
+	uid, gid, err := resolveUser(user)
+	if err != nil {
+		return execRun{}, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "the user "+strconv.Quote(user)+" does not resolve in the guest")
+	}
+	return execRun{env: env, workingDir: cmp.Or(req.GetWorkingDir(), m.pb.GetWorkingDir(), image.WorkingDir, "/"), uid: uid, gid: gid}, nil
+}
+
+// envOf is an environment as a map, later entries winning.
+func envOf(vars []*v1alpha2.EnvVar) map[string]string {
+	env := make(map[string]string, len(vars))
+	for _, v := range vars {
+		env[v.GetName()] = v.GetValue()
+	}
+	return env
+}
+
 // startProgram starts the program the command names, or answers why it does not start. s.mu is
 // held.
-func (s *Server) startProgram(e *guestExec, req *v1alpha2.ExecRequest) string {
+func (s *Server) startProgram(e *guestExec, req *v1alpha2.ExecRequest, run execRun) string {
 	name, args := req.GetCommand()[0], req.GetCommand()[1:]
 	switch name {
 	case ProgramEcho:
@@ -171,6 +223,23 @@ func (s *Server) startProgram(e *guestExec, req *v1alpha2.ExecRequest) string {
 			return "exit: " + err.Error()
 		}
 		e.end(int32(code), 0, false)
+	case ProgramGetenv:
+		if len(args) != 1 {
+			return "getenv takes one argument, the variable's name"
+		}
+		value, ok := run.env[args[0]]
+		if !ok {
+			e.end(1, 0, false)
+			break
+		}
+		e.emit(v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, []byte(value+"\n"))
+		e.end(0, 0, false)
+	case ProgramCwd:
+		e.emit(v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, []byte(run.workingDir+"\n"))
+		e.end(0, 0, false)
+	case ProgramID:
+		e.emit(v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, fmt.Appendf(nil, "uid=%d gid=%d\n", run.uid, run.gid))
+		e.end(0, 0, false)
 	case ProgramCopy, ProgramWait:
 		e.program = name
 		if limit := req.GetTimeoutSeconds(); limit > 0 {

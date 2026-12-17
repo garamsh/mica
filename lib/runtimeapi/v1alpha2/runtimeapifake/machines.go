@@ -23,7 +23,9 @@ type machine struct {
 	// no session has opened since the VMM started.
 	console chan struct{}
 	// user is the user the entrypoint runs as, in the form Create Machine takes it.
-	user  string
+	user string
+	// env is the Machine's environment as Create Machine recorded it or the last Start gave it.
+	env   map[string]string
 	fence *fence
 	// files is the guest's filesystem, which the file calls reach while the Machine is Running.
 	files *guestFiles
@@ -111,6 +113,9 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 		}
 		return &v1alpha2.CreateMachineResponse{Machine: pb}, nil
 	}
+	if err := s.checkHostDirectory(req); err != nil {
+		return nil, err
+	}
 	osForm := req.GetOsBoot() != nil
 	if osForm {
 		if _, ok := s.bootSets[req.GetOsBoot().GetBootSet()]; !ok {
@@ -134,7 +139,10 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 			return nil, invalid("disk " + a.GetDiskId() + " has no ext4 to mount at " + a.GetMountPath())
 		}
 	}
-	m := &machine{pb: describe(req), user: req.GetUser(), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
+	m := &machine{pb: describe(req), user: req.GetUser(), env: envOf(req.GetEnv()), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
+	if h := req.GetHostDirectory(); h != nil {
+		m.pb.HostDirectory = &v1alpha2.HostDirectory{Path: h.GetPath(), MountPath: h.GetMountPath(), Uid: s.hostOwner[0], Gid: s.hostOwner[1]}
+	}
 	if req.GetFenced() {
 		m.fence = &fence{machineID: req.GetMachineId()}
 	}
@@ -172,8 +180,6 @@ func validateSpec(req *v1alpha2.CreateMachineRequest) error {
 		return invalid("the node offers no kernel " + req.GetKernel())
 	case req.GetRequestedIpv4() != "" || req.GetRequestedIpv6() != "" || len(req.GetRoutedPrefixes()) > 0:
 		return invalid("the node assigns no addresses: it has no network")
-	case req.GetHostDirectory() != nil:
-		return fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the Driver cannot give a Machine a host directory")
 	}
 	if req.GetCgroup() != "" {
 		if _, err := v1alpha2.CgroupPath(req.GetCgroup()); err != nil {
@@ -275,6 +281,7 @@ func (s *Server) StartMachine(_ context.Context, req *v1alpha2.StartMachineReque
 	}
 	if u := req.GetRunUpdate(); u != nil {
 		m.pb.EnvNames = nil
+		m.env = envOf(u.GetEnv())
 		for _, e := range u.GetEnv() {
 			m.pb.EnvNames = append(m.pb.EnvNames, e.GetName())
 		}

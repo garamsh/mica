@@ -235,32 +235,87 @@ func (r *registry) publishAs(name, user string, entrypoint []string, layers ...[
 
 // publishConfigured is publishAs for an image whose configuration also names a working directory.
 func (r *registry) publishConfigured(name, user, workingDir string, entrypoint []string, layers ...[]byte) ref {
+	return r.publishImage(name, imageConfig{Entrypoint: entrypoint, User: user, WorkingDir: workingDir}, layers...)
+}
+
+// The Docker image manifest v2 schema 2 media types of a manifest, a config and a gzip-compressed
+// layer, and the media type of a Docker image manifest schema 1, which a pull refuses (ADR 0078).
+const (
+	dockerManifestType = "application/vnd.docker.distribution.manifest.v2+json"
+	dockerConfigType   = "application/vnd.docker.container.image.v1+json"
+	dockerGzipLayer    = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+	schema1Type        = "application/vnd.docker.distribution.manifest.v1+prettyjws"
+)
+
+// imageConfig is what an image's configuration sets, and whether the registry serves the image
+// as a Docker image manifest v2 schema 2 in place of an OCI one.
+type imageConfig struct {
+	Entrypoint []string
+	User       string
+	WorkingDir string
+	// Env is the configuration's environment, each entry NAME=value.
+	Env    []string
+	Docker bool
+}
+
+// publishImage serves an image of the layers, given as uncompressed tar archives lowest first,
+// with the configuration, in the repository named by name, each layer gzip-compressed, and
+// returns the reference to pull.
+func (r *registry) publishImage(name string, config imageConfig, layers ...[]byte) ref {
+	mType, cType, lType := manifestType, configType, gzipLayer
+	if config.Docker {
+		mType, cType, lType = dockerManifestType, dockerConfigType, dockerGzipLayer
+	}
 	var manifestLayers []descriptor
 	var diffIDs []string
 	for _, tarball := range layers {
 		diffIDs = append(diffIDs, sha256Digest(tarball))
-		digest, size := r.put(gzipLayer, gzipped(tarball))
-		manifestLayers = append(manifestLayers, descriptor{MediaType: gzipLayer, Digest: digest, Size: size})
+		digest, size := r.put(lType, gzipped(tarball))
+		manifestLayers = append(manifestLayers, descriptor{MediaType: lType, Digest: digest, Size: size})
+	}
+	run := map[string]any{"Entrypoint": config.Entrypoint, "User": config.User, "WorkingDir": config.WorkingDir}
+	if len(config.Env) > 0 {
+		run["Env"] = config.Env
 	}
 	cfg, err := json.Marshal(map[string]any{
 		"architecture": goArch(),
 		"os":           "linux",
-		"config":       map[string]any{"Entrypoint": entrypoint, "User": user, "WorkingDir": workingDir},
+		"config":       run,
 		"rootfs":       map[string]any{"type": "layers", "diff_ids": diffIDs},
 	})
 	if err != nil {
 		panic(fmt.Sprintf("marshal a literal: %v", err))
 	}
-	cfgDigest, cfgSize := r.put(configType, cfg)
+	cfgDigest, cfgSize := r.put(cType, cfg)
 	manifest, err := json.Marshal(map[string]any{
 		"schemaVersion": 2,
-		"mediaType":     manifestType,
-		"config":        descriptor{MediaType: configType, Digest: cfgDigest, Size: cfgSize},
+		"mediaType":     mType,
+		"config":        descriptor{MediaType: cType, Digest: cfgDigest, Size: cfgSize},
 		"layers":        manifestLayers,
 	})
 	if err != nil {
 		panic(fmt.Sprintf("marshal a literal: %v", err))
 	}
-	digest, _ := r.put(manifestType, manifest)
+	digest, _ := r.put(mType, manifest)
 	return ref{Repository: r.host + "/e2e/" + name, Digest: digest}
+}
+
+// publishSchema1 serves a Docker image manifest schema 1 in the repository named by name, as a
+// registry that still holds one does, and returns the reference to pull. Its one layer is the
+// tar archive, gzip-compressed.
+func (r *registry) publishSchema1(name string, tarball []byte) ref {
+	digest, _ := r.put(dockerGzipLayer, gzipped(tarball))
+	manifest, err := json.Marshal(map[string]any{
+		"schemaVersion": 1,
+		"name":          "e2e/" + name,
+		"tag":           "latest",
+		"architecture":  goArch(),
+		"fsLayers":      []map[string]string{{"blobSum": digest}},
+		"history":       []map[string]string{{"v1Compatibility": `{"id":"e2e"}`}},
+	})
+	if err != nil {
+		panic(fmt.Sprintf("marshal a literal: %v", err))
+	}
+	manifestDigest, _ := r.put(schema1Type, manifest)
+	return ref{Repository: r.host + "/e2e/" + name, Digest: manifestDigest}
 }

@@ -244,7 +244,7 @@ func (g *Guest) RefuseExec(exec machine.ExecID, reason string) {
 }
 
 // Exec implements machine.Guest: the command starts and runs until Finish.
-func (g *Guest) Exec(_ context.Context, _ machine.MachineID, exec machine.ExecID, spec machine.ExecSpec) (machine.ExecRecord, error) {
+func (g *Guest) Exec(_ context.Context, id machine.MachineID, exec machine.ExecID, spec machine.ExecSpec) (machine.ExecRecord, error) {
 	if err := g.enter("exec"); err != nil {
 		return machine.ExecRecord{}, err
 	}
@@ -260,7 +260,11 @@ func (g *Guest) Exec(_ context.Context, _ machine.MachineID, exec machine.ExecID
 			e.sizes = []machine.TerminalSize{*spec.Terminal}
 		}
 		if g.programs {
-			if reason := g.startProgram(e, spec); reason != "" {
+			run, err := g.runOf(id, spec)
+			if err != nil {
+				return machine.ExecRecord{}, err
+			}
+			if reason := g.startProgram(e, spec, run); reason != "" {
 				e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
 			}
 		}

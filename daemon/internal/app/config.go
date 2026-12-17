@@ -95,8 +95,10 @@ type Config struct {
 	VMMUIDRange VMMUIDRangeConfig `json:"vmm_uid_range"`
 	// HostDirectory, when set, lets a Machine share one directory below its root
 	// with its guest (ADR 0110). It needs the Cloud Hypervisor driver, the only
-	// one that reports the capability. Without it a create that names a host
-	// directory is refused.
+	// VMM Driver that reports the capability, or the memory Driver, which
+	// reports it so that the daemon in process serves the directory as a
+	// Machine's record, resolving it on the host as a real node does. Without
+	// it a create that names a host directory is refused.
 	HostDirectory *HostDirectoryConfig `json:"host_directory,omitempty"`
 	// Supervision, when set, starts a real mvmd-supervisor per Machine in place
 	// of the in-memory substitute.
@@ -664,8 +666,8 @@ func (c Config) check() error {
 		return fmt.Errorf("the disk section is for a real driver, not %q", c.Driver)
 	case c.Driver == DriverMemory && c.Conversion != nil:
 		return fmt.Errorf("the conversion section is for a real driver, not %q", c.Driver)
-	case c.HostDirectory != nil && c.Driver != DriverCloudHypervisor:
-		return fmt.Errorf("the host_directory section is for driver %q, whose VMM has virtio-fs, not %q", DriverCloudHypervisor, c.Driver)
+	case c.HostDirectory != nil && c.Driver != DriverCloudHypervisor && c.Driver != DriverMemory:
+		return fmt.Errorf("the host_directory section is for driver %q, whose VMM has virtio-fs, or %q, not %q", DriverCloudHypervisor, DriverMemory, c.Driver)
 	case c.HostDirectory != nil && (!filepath.IsAbs(c.HostDirectory.Root) || filepath.Clean(c.HostDirectory.Root) != c.HostDirectory.Root || c.HostDirectory.Root == "/"):
 		return fmt.Errorf("host_directory.root %q is not an absolute, clean path other than /", c.HostDirectory.Root)
 	case c.HostDirectory != nil && !filepath.IsAbs(c.HostDirectory.Virtiofsd):

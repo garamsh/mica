@@ -38,15 +38,34 @@ type Config struct {
 	Resources *v1alpha2.Resources
 	// RootDiskBytes is each Machine's root disk size; zero is 256 MiB.
 	RootDiskBytes uint64
-	// ExecPrefix is what comes before a program's name in each command Exec runs, nothing when
-	// the programs are found by name. Exec runs four: "echo WORDS..." prints the words joined by
-	// spaces and a newline on stdout and exits 0, "exit N" exits with code N, "copy" writes what
-	// it reads on stdin to stdout and exits 0 at the end of its input, and "wait" runs until a
-	// signal ends it. Each ends by the default action of SIGTERM and SIGKILL.
+	// ExecPrefix is what comes before a program's name in each command Exec and ExecDefaults
+	// run, nothing when the programs are found by name. They run seven: "echo WORDS..." prints
+	// the words joined by spaces and a newline on stdout and exits 0, "exit N" exits with code N,
+	// "copy" writes what it reads on stdin to stdout and exits 0 at the end of its input, "wait"
+	// runs until a signal ends it, "getenv NAME" prints the value of the environment variable
+	// and a newline and exits 0, or exits 1 printing nothing where it is not set, "cwd" prints
+	// the working directory and a newline and exits 0, and "id" prints "uid=U gid=G" and a
+	// newline, its real user and group IDs, and exits 0. Each ends by the default action of
+	// SIGTERM and SIGKILL.
 	ExecPrefix []string
+	// ImageEnv is environment variables the config of ImageDigest sets, by name, at least one,
+	// which ExecDefaults checks an exec has under the Machine's and the request's.
+	ImageEnv map[string]string
 	// PullImage is an image the node can pull from its registry and does not hold, which
 	// PullImage pulls and removes.
 	PullImage *v1alpha2.ImageRef
+	// PullDockerImage is an image the node can pull from its registry and does not hold, whose
+	// manifest, config and layers carry the Docker image manifest v2 schema 2 media types, which
+	// PullDockerImage pulls and removes.
+	PullDockerImage *v1alpha2.ImageRef
+	// PullSchema1Image is a reference the node's registry answers with a Docker image manifest
+	// schema 1, whose pull PullDockerImage checks fails.
+	PullSchema1Image *v1alpha2.ImageRef
+	// HostDirectory is a directory of the node's host below the root its host_directory section
+	// names, owned by a user other than root, with no link in its path and that no Machine holds,
+	// which HostDirectory gives a Machine. A node that reports no CAPABILITY_HOST_DIRECTORY needs
+	// none: HostDirectory then checks that a Create naming one is refused.
+	HostDirectory string
 	// BootSet is the files of a boot set the node does not offer, which BootSets adds, boots an
 	// OS-form Machine from and removes: a kernel and an initrd whose init runs until the Machine
 	// is stopped.
@@ -93,12 +112,18 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Files", func(t *testing.T) { Files(t, cfg) })
 	t.Run("RemoveFile", func(t *testing.T) { RemoveFile(t, cfg) })
 	t.Run("Exec", func(t *testing.T) { Exec(t, cfg) })
+	t.Run("ExecDefaults", func(t *testing.T) { ExecDefaults(t, cfg) })
 	t.Run("RuntimeFigures", func(t *testing.T) { RuntimeFigures(t, cfg) })
 	t.Run("CreateFields", func(t *testing.T) { CreateFields(t, cfg) })
 	t.Run("Probes", func(t *testing.T) { Probes(t, cfg) })
 	t.Run("DiskStreams", func(t *testing.T) { DiskStreams(t, cfg) })
 	t.Run("Console", func(t *testing.T) { Console(t, cfg) })
 	t.Run("PullImage", func(t *testing.T) { PullImage(t, cfg) })
+	t.Run("PullDockerImage", func(t *testing.T) { PullDockerImage(t, cfg) })
+	t.Run("RunningDisks", func(t *testing.T) { RunningDisks(t, cfg) })
+	t.Run("SnapshotDisks", func(t *testing.T) { SnapshotDisks(t, cfg) })
+	t.Run("RestorePolicy", func(t *testing.T) { RestorePolicy(t, cfg) })
+	t.Run("HostDirectory", func(t *testing.T) { HostDirectory(t, cfg) })
 	t.Run("BootSets", func(t *testing.T) { BootSets(t, cfg) })
 }
 

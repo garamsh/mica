@@ -18,25 +18,32 @@ import (
 const (
 	image    = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	pullable = "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	docker   = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	schema1  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 )
 
-// The fake passes the conformance test with the snapshot and hotplug capabilities, and with none,
-// where the scenarios check that the calls those capabilities gate are refused as unsupported.
+// The fake passes the conformance test with the snapshot, hotplug and host directory capabilities,
+// and with none, where the scenarios check that the calls those capabilities gate are refused.
 func TestConformance(t *testing.T) {
 	for name, options := range map[string][]runtimeapifake.Option{
-		"default":         nil,
+		"default":         {runtimeapifake.WithHostDirectoryRoot("/srv/share", 1000, 1000)},
 		"no capabilities": {runtimeapifake.WithCapabilities()},
 		// A log shorter than the scenarios' events, so streams resume past dropped ones.
 		"a short event retention": {runtimeapifake.WithEventRetention(16)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fake := runtimeapifake.New(append(options, runtimeapifake.WithPullable(pullable, 32<<20))...)
-			fake.Provide(image, 64<<20)
+			fake := runtimeapifake.New(append(options, runtimeapifake.WithPullable(pullable, 32<<20),
+				runtimeapifake.WithPullableManifest(docker, 16<<20, runtimeapifake.MediaTypeDockerManifest),
+				runtimeapifake.WithPullableManifest(schema1, 16<<20, runtimeapifake.MediaTypeDockerSchema1))...)
+			fake.ProvideConfigured(image, 64<<20, runtimeapifake.ImageConfig{Env: map[string]string{"IMAGE": "conformance"}, WorkingDir: "/srv"})
 			runtimeapitest.Run(t, runtimeapitest.Config{
-				Conn: fake.Dial(t), ImageDigest: image,
-				PullImage:     &v1alpha2.ImageRef{Repository: "registry.example/conformance", Digest: pullable},
-				BootSet:       &runtimeapitest.BootSetFiles{Kernel: []byte("a kernel"), Initrd: []byte("an initrd")},
-				ConsoleEchoes: true,
+				Conn: fake.Dial(t), ImageDigest: image, ImageEnv: map[string]string{"IMAGE": "conformance"},
+				PullImage:        &v1alpha2.ImageRef{Repository: "registry.example/conformance", Digest: pullable},
+				PullDockerImage:  &v1alpha2.ImageRef{Repository: "registry.example/conformance-docker", Digest: docker},
+				PullSchema1Image: &v1alpha2.ImageRef{Repository: "registry.example/conformance-schema1", Digest: schema1},
+				HostDirectory:    "/srv/share/conformance",
+				BootSet:          &runtimeapitest.BootSetFiles{Kernel: []byte("a kernel"), Initrd: []byte("an initrd")},
+				ConsoleEchoes:    true,
 			})
 		})
 	}

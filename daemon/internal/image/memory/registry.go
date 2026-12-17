@@ -30,6 +30,39 @@ type Image struct {
 	Platform image.Platform
 	Config   image.Config
 	Layers   []Layer
+	// Docker serves the image as a Docker image manifest v2 schema 2: its
+	// manifest and config carry the Docker media types, and a layer's Docker
+	// media type is kept as given. Manifest reads them as the OCI ones, as the
+	// node's registry client does (ADR 0078).
+	Docker bool
+}
+
+// The manifest media types the Registry serves.
+const (
+	ociManifest    = "application/vnd.oci.image.manifest.v1+json"
+	dockerManifest = "application/vnd.docker.distribution.manifest.v2+json"
+	// Schema1Manifest is the media type of a Docker image manifest schema 1,
+	// which a pull refuses.
+	Schema1Manifest = "application/vnd.docker.distribution.manifest.v1+prettyjws"
+)
+
+// dockerTypes maps each Docker image manifest v2 schema 2 media type of a
+// config or a layer to the OCI media type it is read as, one for one, as the
+// node's registry client does (ADR 0078).
+var dockerTypes = map[string]string{
+	"application/vnd.docker.container.image.v1+json":            "application/vnd.oci.image.config.v1+json",
+	"application/vnd.docker.image.rootfs.diff.tar":              "application/vnd.oci.image.layer.v1.tar",
+	"application/vnd.docker.image.rootfs.diff.tar.gzip":         "application/vnd.oci.image.layer.v1.tar+gzip",
+	"application/vnd.docker.image.rootfs.foreign.diff.tar":      "application/vnd.oci.image.layer.nondistributable.v1.tar",
+	"application/vnd.docker.image.rootfs.foreign.diff.tar.gzip": "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip",
+}
+
+// ociType is the OCI media type a descriptor's media type is read as.
+func ociType(mediaType string) string {
+	if oci, ok := dockerTypes[mediaType]; ok {
+		return oci
+	}
+	return mediaType
 }
 
 // Registry is an in-memory image.Registry. Its steps are "manifest", "config"
@@ -45,8 +78,11 @@ type Registry struct {
 
 type stored struct {
 	platform image.Platform
-	manifest image.Manifest
-	config   image.Config
+	// mediaType is the media type of the manifest as served, and manifest its
+	// descriptors with the media types they are served with.
+	mediaType string
+	manifest  image.Manifest
+	config    image.Config
 }
 
 // NewRegistry returns a Registry that holds no image.
@@ -61,9 +97,13 @@ func (r *Registry) Add(repository string, img Image) image.Reference {
 	defer r.mu.Unlock()
 	config := img.Config
 	encoded := fmt.Appendf(nil, "%#v", config)
-	manifest := image.Manifest{Config: image.Descriptor{MediaType: "application/vnd.oci.image.config.v1+json", Digest: digestOf(encoded), Size: int64(len(encoded))}}
+	mediaType, configType := ociManifest, "application/vnd.oci.image.config.v1+json"
+	if img.Docker {
+		mediaType, configType = dockerManifest, "application/vnd.docker.container.image.v1+json"
+	}
+	manifest := image.Manifest{Config: image.Descriptor{MediaType: configType, Digest: digestOf(encoded), Size: int64(len(encoded))}}
 	id := sha256.New()
-	fmt.Fprintf(id, "%v|%s|", img.Platform, manifest.Config.Digest)
+	fmt.Fprintf(id, "%s|%v|%s|", mediaType, img.Platform, manifest.Config.Digest)
 	for _, l := range img.Layers {
 		d := image.Descriptor{MediaType: l.MediaType, Digest: digestOf(l.Content), Size: int64(len(l.Content))}
 		manifest.Layers = append(manifest.Layers, d)
@@ -71,7 +111,21 @@ func (r *Registry) Add(repository string, img Image) image.Reference {
 		fmt.Fprintf(id, "%s,", d.Digest)
 	}
 	digest := "sha256:" + hex.EncodeToString(id.Sum(nil))
-	r.images[repository+"@"+digest] = stored{platform: img.Platform, manifest: manifest, config: config}
+	r.images[repository+"@"+digest] = stored{platform: img.Platform, mediaType: mediaType, manifest: manifest, config: config}
+	return image.Reference{Repository: repository, Digest: machine.ImageDigest(digest)}
+}
+
+// AddSchema1 makes the repository hold a Docker image manifest schema 1 for
+// the platform and returns the reference that names it. Manifest refuses it,
+// as the node's registry client refuses any manifest that is not an OCI or a
+// Docker v2 one (ADR 0078).
+func (r *Registry) AddSchema1(repository string, platform image.Platform) image.Reference {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id := sha256.New()
+	fmt.Fprintf(id, "%s|%v|%s", Schema1Manifest, platform, repository)
+	digest := "sha256:" + hex.EncodeToString(id.Sum(nil))
+	r.images[repository+"@"+digest] = stored{platform: platform, mediaType: Schema1Manifest}
 	return image.Reference{Repository: repository, Digest: machine.ImageDigest(digest)}
 }
 
@@ -94,12 +148,29 @@ func (r *Registry) Manifest(_ context.Context, ref image.Reference, platform ima
 	if !ok {
 		return image.Manifest{}, fmt.Errorf("%s@%s is not in the registry", ref.Repository, ref.Digest)
 	}
+	if s.mediaType != ociManifest && s.mediaType != dockerManifest {
+		return image.Manifest{}, fmt.Errorf("manifest %s has media type %q, which is not an OCI or Docker v2 image manifest or index", ref.Digest, s.mediaType)
+	}
 	if s.platform != platform {
 		return image.Manifest{}, fmt.Errorf("no manifest for platform %v", platform)
 	}
+	return s.read(), nil
+}
+
+// read is the stored manifest, a Docker one with each descriptor's media type
+// as the OCI one it is read as. An OCI manifest's descriptors are read as
+// served.
+func (s stored) read() image.Manifest {
 	m := s.manifest
 	m.Layers = slices.Clone(m.Layers)
-	return m, nil
+	if s.mediaType != dockerManifest {
+		return m
+	}
+	m.Config.MediaType = ociType(m.Config.MediaType)
+	for i := range m.Layers {
+		m.Layers[i].MediaType = ociType(m.Layers[i].MediaType)
+	}
+	return m
 }
 
 // Config implements image.Registry.
@@ -110,7 +181,7 @@ func (r *Registry) Config(_ context.Context, ref image.Reference, config image.D
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.images[ref.Repository+"@"+string(ref.Digest)]
-	if !ok || s.manifest.Config != config {
+	if !ok || s.read().Config != config {
 		return image.Config{}, fmt.Errorf("config %s is not in the registry", config.Digest)
 	}
 	c := s.config
