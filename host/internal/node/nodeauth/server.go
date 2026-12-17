@@ -53,6 +53,8 @@ type Server struct {
 	apiOnce sync.Once
 	api     *APIServer
 	apiErr  error
+	// ports outlives a reload: the exposed ports it has read stay known.
+	ports *node.PortBook
 
 	current atomic.Pointer[generation]
 }
@@ -78,7 +80,12 @@ func NewServer(ctx context.Context, opts Options) (*Server, error) {
 }
 
 func (s *Server) apiServer() (*APIServer, error) {
-	s.apiOnce.Do(func() { s.api, s.apiErr = s.opts.APIServer() })
+	s.apiOnce.Do(func() {
+		s.api, s.apiErr = s.opts.APIServer()
+		if s.apiErr == nil {
+			s.ports = node.NewPortBook(s.api)
+		}
+	})
 	return s.api, s.apiErr
 }
 
@@ -123,7 +130,7 @@ func (s *Server) build(ctx context.Context) (*generation, error) {
 	return &generation{
 		stamp:   stamp,
 		pair:    pair,
-		handler: node.NewNodeAPI(s.opts.Shim, authn, authz, s.opts.Pods, s.opts.Log),
+		handler: node.NewNodeAPI(s.opts.Shim, authn, authz, s.opts.Pods, node.PortOptions{Book: s.ports, URLs: cfg.Preview.URLs}, s.opts.Log),
 		authn:   authn,
 	}, nil
 }

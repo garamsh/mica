@@ -75,6 +75,7 @@ func (a *APIServer) Pod(ctx context.Context, namespace, name string) (node.Pod, 
 // sandboxDocument is the part of a Sandbox the node agent reads and writes.
 type sandboxDocument struct {
 	Metadata struct {
+		UID             string             `json:"uid,omitempty"`
 		ResourceVersion string             `json:"resourceVersion"`
 		Annotations     map[string]*string `json:"annotations,omitempty"`
 	} `json:"metadata"`
@@ -87,13 +88,14 @@ func sandboxPath(ref nodeapi.Sandbox) string {
 	return "/apis/" + sandboxGroup + "/" + sandboxVersion + "/namespaces/" + url.PathEscape(ref.Namespace) + "/" + sandboxResource + "/" + url.PathEscape(ref.Name)
 }
 
-// Sandbox reads a Sandbox's resource version, annotations and conditions.
+// Sandbox reads a Sandbox's uid, resource version, annotations and
+// conditions.
 func (a *APIServer) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (node.SandboxObject, error) {
 	var doc sandboxDocument
 	if err := a.call(ctx, http.MethodGet, sandboxPath(ref), "", nil, &doc); err != nil {
 		return node.SandboxObject{}, translate(err, node.ErrSandboxNotFound)
 	}
-	obj := node.SandboxObject{ResourceVersion: doc.Metadata.ResourceVersion, Annotations: map[string]string{}}
+	obj := node.SandboxObject{UID: doc.Metadata.UID, ResourceVersion: doc.Metadata.ResourceVersion, Annotations: map[string]string{}}
 	for k, v := range doc.Metadata.Annotations {
 		if v != nil {
 			obj.Annotations[k] = *v

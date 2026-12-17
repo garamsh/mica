@@ -37,6 +37,7 @@ const (
 
 // SandboxObject is what the node agent reads of a Sandbox.
 type SandboxObject struct {
+	UID             string
 	ResourceVersion string
 	Annotations     map[string]string
 	Conditions      []metav1.Condition

@@ -74,13 +74,13 @@ func (a *Authorizer) labelsOf(ctx context.Context, r node.Resource) (map[string]
 }
 
 // decisionKey is what a decision is cached by: the caller's source, issuer
-// and name, the action and its guest path, and the Sandbox, by uid where the
+// and name, the action and its guest path or port, and the Sandbox, by uid where the
 // node runs it and by its labels, so a decision made on labels since changed
 // is not reused (ADR 0125 item 8, ADR 0159).
 type decisionKey struct {
 	source, issuer, name string
 	action               string
-	path                 string
+	path, port           string
 	namespace, sandbox   string
 	uid                  string
 	labels               string
@@ -96,6 +96,7 @@ func keyOf(a node.Access) decisionKey {
 		name:      a.Caller.Name,
 		action:    string(a.Action),
 		path:      a.ActionProperties[nodeapi.PropertyPath],
+		port:      a.ActionProperties[nodeapi.PropertyPort],
 		namespace: a.Resource.Namespace,
 		sandbox:   a.Resource.Name,
 		uid:       a.Resource.PodUID,

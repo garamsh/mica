@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -83,6 +84,8 @@ type NodeAPI struct {
 	authn  Authenticator
 	authz  Authorizer
 	policy *podPolicy
+	ports  PortOptions
+	guest  *http.Transport
 	log    *slog.Logger
 	mux    *http.ServeMux
 }
@@ -91,28 +94,34 @@ type NodeAPI struct {
 const maxBodyBytes = 1 << 20
 
 // served is how the node API serves one call: the rule its guest path
-// follows (nil for a call that takes none), whether it runs in the guest and
-// so checks the Pod's spec first, and its handler.
+// follows (nil for a call that takes none), whether it names a guest port in
+// its path, whether it runs in the guest and so checks the Pod's spec first,
+// and its handler.
 type served struct {
 	path    func(string) (nodeapi.GuestPath, error)
+	port    bool
 	inGuest bool
 	serve   func(http.ResponseWriter, *http.Request, *callTarget)
 }
 
-// callTarget is what a call acts on once it is allowed: the VM, the guest
-// path the call names, the request id and who called.
+// callTarget is what a call acts on once it is allowed: the VM, the Sandbox
+// and its Pod's uid, the guest path or port the call names, the request id
+// and who called.
 type callTarget struct {
 	*vm
-	path   nodeapi.GuestPath
-	id     string
-	caller string
+	sandbox nodeapi.Sandbox
+	podUID  string
+	path    nodeapi.GuestPath
+	port    int
+	id      string
+	caller  string
 }
 
 // NewNodeAPI answers the node API's handler over shim's VMs. pods reads a
 // Sandbox's Pod for the secret check; nil refuses every call that runs in
-// the guest as pod-policy-unavailable.
-func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReader, log *slog.Logger) *NodeAPI {
-	a := &NodeAPI{shim: shim, authn: authn, authz: authz, policy: newPodPolicy(pods), log: log, mux: http.NewServeMux()}
+// the guest as pod-policy-unavailable. ports serves the port calls.
+func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReader, ports PortOptions, log *slog.Logger) *NodeAPI {
+	a := &NodeAPI{shim: shim, authn: authn, authz: authz, policy: newPodPolicy(pods), ports: ports, guest: newGuestTransport(), log: log, mux: http.NewServeMux()}
 	handlers := map[nodeapi.Call]served{
 		nodeapi.CallWake:       {serve: a.wake},
 		nodeapi.CallPause:      {serve: a.pause},
@@ -123,9 +132,17 @@ func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReade
 		nodeapi.CallFileList:   {path: nodeapi.ParseGuestPath, inGuest: true, serve: a.listFiles},
 		nodeapi.CallFileSearch: {path: nodeapi.ParseGuestPath, inGuest: true, serve: a.searchFiles},
 		nodeapi.CallTerminal:   {inGuest: true, serve: a.terminal},
+		nodeapi.CallPortExpose: {port: true, serve: a.exposePort},
+		nodeapi.CallPortList:   {serve: a.listPorts},
+		nodeapi.CallPortClose:  {port: true, serve: a.closePort},
+		nodeapi.CallPortProxy:  {port: true, serve: a.proxyPort},
 	}
 	for _, call := range nodeapi.Calls() {
-		a.mux.Handle(call.Method+" "+call.Pattern, a.guard(call.Action, handlers[call]))
+		pattern := call.Pattern
+		if call.Method != "" {
+			pattern = call.Method + " " + pattern
+		}
+		a.mux.Handle(pattern, a.guard(call.Action, handlers[call]))
 	}
 	a.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemInvalidRequest, "no node API call is served at "+r.Method+" "+r.URL.Path, newID()), false)
@@ -151,9 +168,9 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-// guard authenticates, authorizes the call's action, with its guest path,
-// on the path's Sandbox, finds its VM, checks the Pod's spec for a call that
-// runs in the guest and hands over to h, the call being a use of the VM
+// guard authenticates, authorizes the call's action, with its guest path or
+// port, on the path's Sandbox, finds its VM, checks the Pod's spec for a call
+// that runs in the guest and hands over to h, the call being a use of the VM
 // until h returns. A Sandbox the node does not run is answered not found only
 // to a caller allowed the action (ADR 0125 item 6).
 func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
@@ -183,6 +200,14 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 				return
 			}
 			properties = map[string]string{nodeapi.PropertyPath: string(guestPath)}
+		}
+		var port int
+		if h.port {
+			if port, err = nodeapi.ParsePort(r.PathValue("port")); err != nil {
+				problem(nodeapi.ProblemInvalidRequest, err.Error())
+				return
+			}
+			properties = map[string]string{nodeapi.PropertyPort: strconv.Itoa(port)}
 		}
 		target, podUID := a.shim.vmOf(sandbox)
 		allowed, err := a.authz.Authorize(r.Context(), Access{
@@ -216,7 +241,7 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 			}
 		}
 		defer target.sleep.use(target.machineID)()
-		h.serve(w, r, &callTarget{vm: target, path: guestPath, id: id, caller: caller.Name})
+		h.serve(w, r, &callTarget{vm: target, sandbox: sandbox, podUID: podUID, path: guestPath, port: port, id: id, caller: caller.Name})
 	})
 }
 

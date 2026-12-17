@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/garamsh/mvmd/lib/nodeapi"
 )
 
 // Defaults of ADR 0125 items 3 and 8.
@@ -38,6 +40,17 @@ type Config struct {
 	TLS            KeyPair        `yaml:"tls"`
 	Authentication Authentication `yaml:"authentication"`
 	Authorization  Authorization  `yaml:"authorization"`
+	Preview        Preview        `yaml:"preview"`
+}
+
+// Preview sets how an exposed port's preview URL is made (ADR 0166).
+type Preview struct {
+	// URLTemplate is the URL with the placeholders {port} and {sandbox},
+	// such as https://{port}-{sandbox}.preview.example.com/; empty answers
+	// exposed ports without a URL.
+	URLTemplate string `yaml:"urlTemplate"`
+	// URLs is URLTemplate parsed, which Load fills.
+	URLs nodeapi.URLTemplate `yaml:"-"`
 }
 
 // KeyPair is a certificate and its key, PEM files.
@@ -252,6 +265,11 @@ func (c *Config) complete() error {
 	if err := c.Authorization.AuthZEN.complete(); err != nil {
 		return fmt.Errorf("authorization.authzen: %w", err)
 	}
+	urls, err := nodeapi.ParseURLTemplate(c.Preview.URLTemplate)
+	if err != nil {
+		return fmt.Errorf("preview.urlTemplate: %w", err)
+	}
+	c.Preview.URLs = urls
 	return c.Authorization.Cache.complete()
 }
 
