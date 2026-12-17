@@ -68,8 +68,17 @@ func (s *Server) CreateDisk(_ context.Context, req *v1alpha2.CreateDiskRequest) 
 		}
 		return &v1alpha2.CreateDiskResponse{Disk: proto.CloneOf(d.pb)}, nil
 	}
-	if req.GetFromSnapshotId() != "" {
-		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "the node holds no disk snapshot "+req.GetFromSnapshotId())
+	if id := req.GetFromSnapshotId(); id != "" {
+		snap, ok := s.diskSnapshots[id]
+		switch {
+		case !ok:
+			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "the node holds no disk snapshot "+id)
+		case req.GetFilesystem() != v1alpha2.Filesystem_FILESYSTEM_UNSPECIFIED && req.GetFilesystem() != snap.pb.GetFilesystem():
+			return nil, invalid("the filesystem is not the disk snapshot's")
+		case size < snap.pb.GetSizeBytes():
+			return nil, invalid("the size is below the disk snapshot's")
+		}
+		fs = snap.pb.GetFilesystem()
 	}
 	d := &disk{pb: &v1alpha2.Disk{Id: req.GetDiskId(), SizeBytes: size, Filesystem: fs}, created: proto.CloneOf(req), request: req.GetRequestId()}
 	s.disks[req.GetDiskId()] = d

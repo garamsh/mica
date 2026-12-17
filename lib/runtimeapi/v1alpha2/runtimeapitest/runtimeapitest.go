@@ -31,7 +31,8 @@ type Config struct {
 	// would refuse before sending, so Conn must not check requests on the client's side.
 	Conn grpc.ClientConnInterface
 	// ImageDigest is the digest of an image the node holds whose entrypoint runs until the
-	// Machine is stopped, such as one running "sleep infinity".
+	// Machine is stopped, such as one running "sleep infinity", booted with a Guest Agent that
+	// serves the file calls, which Files sends under /tmp.
 	ImageDigest string
 	// Resources are what each Machine the scenarios create is given; zero is 1 vCPU and 256 MiB.
 	Resources *v1alpha2.Resources
@@ -57,6 +58,12 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Disks", func(t *testing.T) { Disks(t, cfg) })
 	t.Run("Snapshots", func(t *testing.T) { Snapshots(t, cfg) })
 	t.Run("Images", func(t *testing.T) { Images(t, cfg) })
+	t.Run("RemoveImage", func(t *testing.T) { RemoveImage(t, cfg) })
+	t.Run("DiskSnapshots", func(t *testing.T) { DiskSnapshots(t, cfg) })
+	t.Run("DiskResize", func(t *testing.T) { DiskResize(t, cfg) })
+	t.Run("Resources", func(t *testing.T) { Resources(t, cfg) })
+	t.Run("MachineFence", func(t *testing.T) { MachineFence(t, cfg) })
+	t.Run("Files", func(t *testing.T) { Files(t, cfg) })
 }
 
 // armedFor is the length the scenarios renew the deadline to: longer than any run of them.

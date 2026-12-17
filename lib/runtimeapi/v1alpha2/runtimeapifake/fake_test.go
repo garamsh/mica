@@ -1,6 +1,8 @@
 package runtimeapifake_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -66,4 +68,37 @@ func TestEndEntrypoint_StopsTheMachineWithItsRecord(t *testing.T) {
 	m, err = fake.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: "m1"})
 	require.NoError(t, err)
 	assert.Nil(t, m.GetMachine().GetEntrypointEnd(), "a start clears the entrypoint's end")
+}
+
+// A patch at its base digest applies its unified diff, and one whose diff leaves the file
+// elsewhere than the expected digest changes nothing.
+func TestPatchFile_AppliesAUnifiedDiff(t *testing.T) {
+	fake := runtimeapifake.New()
+	fake.Provide(image, 64<<20)
+	conn := v1alpha2.NewRuntimeServiceClient(fake.Dial(t))
+	ctx := t.Context()
+	_, err := conn.RenewDeadline(ctx, &v1alpha2.RenewDeadlineRequest{Length: durationpb.New(time.Minute), RenewalNumber: 1})
+	require.NoError(t, err)
+	_, err = conn.CreateMachine(ctx, &v1alpha2.CreateMachineRequest{MachineId: "m1", RequestId: "q1", ImageDigest: image, Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 28}, RootDiskBytes: 1 << 28})
+	require.NoError(t, err)
+	_, err = conn.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: "m1"})
+	require.NoError(t, err)
+	write, err := conn.WriteFile(ctx)
+	require.NoError(t, err)
+	require.NoError(t, write.Send(&v1alpha2.WriteFileRequest{Part: &v1alpha2.WriteFileRequest_Start{Start: &v1alpha2.WriteFileStart{MachineId: "m1", Path: "/etc/conf"}}}))
+	require.NoError(t, write.Send(&v1alpha2.WriteFileRequest{Part: &v1alpha2.WriteFileRequest_Chunk{Chunk: []byte("a\nb\nc\n")}}))
+	_, err = write.CloseAndRecv()
+	require.NoError(t, err)
+
+	digest := func(s string) string { sum := sha256.Sum256([]byte(s)); return "sha256:" + hex.EncodeToString(sum[:]) }
+	diff := "--- a/conf\n+++ b/conf\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n"
+	_, err = conn.PatchFile(ctx, &v1alpha2.PatchFileRequest{MachineId: "m1", Path: "/etc/conf", BaseDigest: digest("a\nb\nc\n"), ExpectedDigest: digest("a\nX\nc\n"), Patch: []byte(diff)})
+	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, v1alpha2.KindOf(err), "a diff that does not reach the expected digest")
+	_, err = conn.PatchFile(ctx, &v1alpha2.PatchFileRequest{MachineId: "m1", Path: "/etc/conf", BaseDigest: digest("a\nb\nc\n"), ExpectedDigest: digest("a\nB\nc\n"), Patch: []byte(diff)})
+	require.NoError(t, err)
+	read, err := conn.ReadFile(ctx, &v1alpha2.ReadFileRequest{MachineId: "m1", Path: "/etc/conf"})
+	require.NoError(t, err)
+	got, err := read.Recv()
+	require.NoError(t, err)
+	assert.Equal(t, "a\nB\nc\n", string(got.GetChunk()))
 }

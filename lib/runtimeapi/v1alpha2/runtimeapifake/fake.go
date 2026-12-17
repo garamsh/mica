@@ -5,9 +5,11 @@
 //
 // It serves runtime info, the Machine lifecycle (create, start, stop, pause, resume, snapshot,
 // restore, delete), inspect and list, the event stream, the deadline and each Machine's own fence,
-// the disks a client creates with their attach and detach, the snapshots, and the list of the
-// images it was given. A Machine has no guest, so it reports no addresses and every probe as
-// UNKNOWN. Every other call, those that reach a guest or move bytes among them, is answered
+// the disks a client creates with their attach, detach, resize and disk snapshots, Set resources,
+// the snapshots, the list of the images it was given and their removal, and the file calls (read,
+// write, patch, list, search) over an in-memory filesystem each Machine has while Running. A
+// Machine runs no command, so it reports no addresses and every probe as UNKNOWN. Every other
+// call, exec and its companions, the console, pulls, boot sets and the disk streams, is answered
 // UNIMPLEMENTED, as the generated server answers a method it lacks.
 package runtimeapifake
 
@@ -54,13 +56,14 @@ type Server struct {
 	capabilities []v1alpha2.Capability
 	now          func() time.Time
 
-	mu        sync.Mutex
-	images    map[string]*v1alpha2.Image
-	machines  map[string]*machine
-	disks     map[string]*disk
-	snapshots map[string]*snapshot
-	deadline  fence
-	events    []*v1alpha2.WatchEventsResponse
+	mu            sync.Mutex
+	images        map[string]*v1alpha2.Image
+	machines      map[string]*machine
+	disks         map[string]*disk
+	snapshots     map[string]*snapshot
+	diskSnapshots map[string]*diskSnapshot
+	deadline      fence
+	events        []*v1alpha2.WatchEventsResponse
 	// appended is closed and replaced each time an event is appended, waking every stream.
 	appended chan struct{}
 	stopped  chan struct{}
@@ -70,8 +73,8 @@ type Server struct {
 // Option sets what the fake node offers.
 type Option func(*Server)
 
-// WithCapabilities sets the Driver's capabilities. Without it the Driver has the snapshot and
-// the disk hotplug capabilities.
+// WithCapabilities sets the Driver's capabilities. Without it the Driver has the snapshot, the
+// disk hotplug, and the CPU, memory and disk resize capabilities.
 func WithCapabilities(capabilities ...v1alpha2.Capability) Option {
 	return func(s *Server) { s.capabilities = slices.Clone(capabilities) }
 }
@@ -79,14 +82,18 @@ func WithCapabilities(capabilities ...v1alpha2.Capability) Option {
 // New returns a fake node holding no image, Machine, disk or snapshot, its deadline not armed.
 func New(options ...Option) *Server {
 	s := &Server{
-		capabilities: []v1alpha2.Capability{v1alpha2.Capability_CAPABILITY_SNAPSHOT, v1alpha2.Capability_CAPABILITY_DISK_HOTPLUG},
-		now:          time.Now,
-		images:       map[string]*v1alpha2.Image{},
-		machines:     map[string]*machine{},
-		disks:        map[string]*disk{},
-		snapshots:    map[string]*snapshot{},
-		appended:     make(chan struct{}),
-		stopped:      make(chan struct{}),
+		capabilities: []v1alpha2.Capability{
+			v1alpha2.Capability_CAPABILITY_SNAPSHOT, v1alpha2.Capability_CAPABILITY_DISK_HOTPLUG, v1alpha2.Capability_CAPABILITY_CPU_RESIZE,
+			v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE, v1alpha2.Capability_CAPABILITY_DISK_RESIZE,
+		},
+		now:           time.Now,
+		images:        map[string]*v1alpha2.Image{},
+		machines:      map[string]*machine{},
+		disks:         map[string]*disk{},
+		snapshots:     map[string]*snapshot{},
+		diskSnapshots: map[string]*diskSnapshot{},
+		appended:      make(chan struct{}),
+		stopped:       make(chan struct{}),
 	}
 	s.deadline.machineID = ""
 	for _, o := range options {
@@ -159,3 +166,6 @@ func sortedValues[V any](m map[string]V) []V {
 func byID[T interface{ GetId() string }](a, b T) int { return cmp.Compare(a.GetId(), b.GetId()) }
 
 func fail(kind v1alpha2.OutcomeKind, format string) error { return v1alpha2.NewError(kind, format) }
+
+// invalid is the refusal of a request the node rejects as not valid.
+func invalid(reason string) error { return fail(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, reason) }

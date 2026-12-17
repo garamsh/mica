@@ -20,6 +20,8 @@ type machine struct {
 	created proto.Message
 	request string
 	fence   *fence
+	// files is the guest's filesystem, which the file calls reach while the Machine is Running.
+	files *guestFiles
 }
 
 func (m *machine) running() bool {
@@ -104,7 +106,7 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 			return nil, err
 		}
 	}
-	m := &machine{pb: describe(req), created: proto.CloneOf(req), request: req.GetRequestId()}
+	m := &machine{pb: describe(req), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles()}
 	if req.GetFenced() {
 		m.fence = &fence{machineID: req.GetMachineId()}
 	}
@@ -119,7 +121,6 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 
 // validateSpec refuses what this node cannot give a Machine before anything is taken.
 func validateSpec(req *v1alpha2.CreateMachineRequest) error {
-	invalid := func(reason string) error { return fail(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, reason) }
 	switch {
 	case req.GetOsBoot() != nil:
 		return invalid("the node offers no boot set")
@@ -170,7 +171,7 @@ func describe(req *v1alpha2.CreateMachineRequest) *v1alpha2.Machine {
 		Resources:       proto.CloneOf(req.GetResources()),
 		RootDiskBytes:   req.GetRootDiskBytes(),
 		NetworkPolicy:   proto.CloneOf(req.GetNetworkPolicy()),
-		ResourceCeiling: proto.CloneOf(req.GetResourceCeiling()),
+		ResourceCeiling: ceilingOf(req.GetResources(), req.GetResourceCeiling()),
 		Kernel:          KernelName,
 		ImageDigest:     req.GetImageDigest(),
 		WorkingDir:      req.GetWorkingDir(),
