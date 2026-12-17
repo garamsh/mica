@@ -1,0 +1,7 @@
+# podpolicy
+
+The rule that a guest's pod spec holds no secret ([ADR 0118](../../docs/architecture/adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 9, [ADR 0119](../../docs/architecture/adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) item 4, no exception): the run configuration refers to a secret by name only, and the gateway substitutes it.
+
+- `CheckSecrets(spec corev1.PodSpec) []Refusal` refuses the four secret references a pod spec can hold, in every container and init container: `env[].valueFrom.secretKeyRef`, `envFrom[].secretRef`, `volumes[].secret` and `volumes[].projected.sources[].secret`. `imagePullSecrets`, ConfigMap references and plain env values are allowed.
+- A `Refusal` names the spec's field path and the reason; it holds no secret's value, nor the secret's name or key.
+- The image webhook (#1079) and the node agent (#1085) call it; each issue wires its own caller.

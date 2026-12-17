@@ -64,6 +64,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 - The egress gateway, `sluice` (garamsh/sluice, ADR 0151), is a workspace's only way out: proxy and `CONNECT`, 80 and 443 by SNI and Host, DNS; UDP, QUIC, ICMP and IPv6 dropped, DNS excepted (items 6, 7).
 - On a desktop the gateway runs as the user's own process and knows a workspace by the Unix socket its connection came in on, not by a source address; garam's sandbox shows a bot its own sockets only ([ADR 0124](./adr/0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md) items 4 to 6).
 - A secret binds to a host and a path prefix; run configuration holds no secret, only names the gateway substitutes (items 7, 9).
+- Built: `lib/podpolicy` refuses a guest's pod spec that holds a secret — a `secretKeyRef` env, an `envFrom` secret, a secret volume, a projected secret source, in every container and init container; `imagePullSecrets`, ConfigMap references and plain env values are allowed ([ADR 0119](./adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) item 4, no exception).
 - A cluster's gateway holds an organization's secrets, a PC's that PC's personal secrets (item 10).
 
 ### Snapshots
