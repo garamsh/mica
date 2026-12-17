@@ -1,4 +1,4 @@
-# ADR 0155: The runtime API numbers its requirements, has releases within a version reported by runtime info, and retires a deprecated element only in a new version
+# ADR 0156: The runtime API numbers its requirements, has releases within a version reported by runtime info, and retires a deprecated element only in a new version
 
 > Status: proposed
 > Date: 2026-12-17
