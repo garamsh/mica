@@ -18,6 +18,7 @@ use (
 	./lib/metrics
 	./lib/orchapi
 	./lib/plugin
+	./lib/podpolicy
 	./lib/routeapi
 	./lib/runtimeapi
 	./lib/shimapi
