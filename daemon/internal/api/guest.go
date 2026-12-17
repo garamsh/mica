@@ -74,10 +74,16 @@ func (s *Server) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc
 	return stream.Send(&v1alpha2.ReadExecOutputResponse{Part: &v1alpha2.ReadExecOutputResponse_Record{Record: execRecordToWire(record)}})
 }
 
+// maxSignal is the highest Linux signal number, SIGRTMAX.
+const maxSignal = 64
+
 func (s *Server) SignalExec(ctx context.Context, req *v1alpha2.SignalExecRequest) (*v1alpha2.SignalExecResponse, error) {
 	id, err := target(req.GetMachineId())
 	if err != nil {
 		return nil, err
+	}
+	if sig := req.GetSignal(); sig < 1 || sig > maxSignal {
+		return nil, rejected("signal %d is not a Linux signal, 1 to %d", sig, maxSignal)
 	}
 	if err := s.machines.SignalExec(ctx, id, machine.ExecID(req.GetExecId()), req.GetSignal()); err != nil {
 		return nil, status(err)

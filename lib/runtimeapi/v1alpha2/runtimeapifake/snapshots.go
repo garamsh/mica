@@ -126,7 +126,7 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	pb.Fenced = false
 	pb.FenceLapsedAt = nil
 	pb.LastFailureReason = ""
-	m := &machine{pb: pb, created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles()}
+	m := &machine{pb: pb, created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
 	s.machines[pb.GetId()] = m
 	s.disks[root] = &disk{pb: &v1alpha2.Disk{Id: root, SizeBytes: pb.GetRootDiskBytes(), HolderMachineId: pb.GetId(), Filesystem: v1alpha2.Filesystem_FILESYSTEM_EXT4}}
 	for _, a := range pb.GetDisks() {

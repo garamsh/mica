@@ -1,0 +1,265 @@
+package runtimeapitest
+
+import (
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+)
+
+// terminalFeature is the Guest Agent feature a command on a terminal needs.
+const terminalFeature = "terminal/v1"
+
+// Exec checks exec and its companions on a Running Machine, with the programs Config.ExecPrefix
+// reaches: a command's output is read apart from its start, by offset and by tail_bytes, with its
+// final record once it ends; a repeated request ID runs nothing twice; an input is written by
+// offset and closed; a signal ends a command and is refused once it has ended; a time limit ends
+// one with SIGKILL; a command that cannot start says so in its record; on a Machine whose agent
+// serves terminal/v1 a command runs on a terminal that a resize reaches; an empty exec identifier
+// is rejected; and a Created Machine refuses an exec.
+func Exec(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	r.arm()
+	id := r.name("conf-exec")
+	r.create(id)
+	_, err := r.c.Exec(r.ctx(), r.execRequest(id, "on-created", r.program("echo", "x")))
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "exec on a Created Machine")
+	running := r.start(id)
+	_, err = r.c.Exec(r.ctx(), r.execRequest(id, "", r.program("echo", "x")))
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "exec with an empty exec identifier")
+
+	t.Run("output", func(t *testing.T) {
+		req := r.execRequest(id, r.name("echo"), r.program("echo", "hello", "conformance"))
+		first, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err, "exec")
+		assert.Equal(t, req.GetExecId(), first.GetRecord().GetExecId(), "the record names the exec")
+		assert.Contains(t, []v1alpha2.ExecStatus{v1alpha2.ExecStatus_EXEC_STATUS_STARTED, v1alpha2.ExecStatus_EXEC_STATUS_EXITED}, first.GetRecord().GetStatus(), "a command that starts")
+		out, chunks, record := r.readExec(id, req.GetExecId())
+		assert.Equal(t, "hello conformance\n", string(out), "the output, once")
+		assert.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED.String(), record.GetStatus().String())
+		assert.Zero(t, record.GetExitCode())
+		var at uint64
+		for _, c := range chunks {
+			assert.Equal(t, at, c.GetOffset(), "each chunk's offset is where it starts in the output")
+			assert.Equal(t, v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT.String(), c.GetStream().String())
+			at += uint64(len(c.GetData()))
+		}
+
+		again, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err, "the same request again")
+		assert.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED.String(), again.GetRecord().GetStatus().String(), "the same exec record, now final")
+		out, _, _ = r.readExec(id, req.GetExecId())
+		assert.Equal(t, "hello conformance\n", string(out), "a repeat runs the command no second time")
+
+		out, _ = r.readExecFrom(id, req.GetExecId(), 6, 0)
+		assert.Equal(t, "conformance\n", string(out), "a read after an offset")
+		out, _ = r.readExecFrom(id, req.GetExecId(), 0, 5)
+		assert.Equal(t, "ance\n", string(out), "a read of the last 5 bytes")
+		_, err = r.readExecFrom(id, req.GetExecId(), 6, 5)
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "a read with an offset and tail_bytes")
+		_, err = r.readExecFrom(id, r.name("unknown"), 0, 0)
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a read of an exec the Machine has no record of")
+
+		_, err = r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: id, ExecId: req.GetExecId(), Data: []byte("x")})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "input to an exec started with none")
+		_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: id, ExecId: req.GetExecId(), Signal: 15})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a signal to a command that has ended")
+	})
+
+	t.Run("exit code", func(t *testing.T) {
+		req := r.execRequest(id, r.name("exit"), r.program("exit", "3"))
+		_, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err)
+		_, _, record := r.readExec(id, req.GetExecId())
+		assert.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED.String(), record.GetStatus().String())
+		assert.Equal(t, int32(3), record.GetExitCode())
+	})
+
+	t.Run("not started", func(t *testing.T) {
+		req := r.execRequest(id, r.name("missing"), []string{"/conformance-no-such-program"})
+		resp, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err, "a command that cannot start is an exec record, not a refusal")
+		assert.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED.String(), resp.GetRecord().GetStatus().String())
+		assert.NotEmpty(t, resp.GetRecord().GetReason(), "the record says why")
+	})
+
+	t.Run("input", func(t *testing.T) {
+		req := r.execRequest(id, r.name("copy"), r.program("copy"))
+		req.Stdin = true
+		_, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err)
+		write := func(offset uint64, data string, closeInput bool) (*v1alpha2.WriteExecInputResponse, error) {
+			return r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: id, ExecId: req.GetExecId(), Offset: offset, Data: []byte(data), Close: closeInput})
+		}
+		got, err := write(0, "abc", false)
+		require.NoError(t, err)
+		assert.Equal(t, uint64(3), got.GetAcceptedOffset())
+		got, err = write(0, "abcdef", false)
+		require.NoError(t, err, "a write from an offset already taken")
+		assert.Equal(t, uint64(6), got.GetAcceptedOffset(), "the bytes below the length taken are taken once")
+		_, err = write(10, "x", false)
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "a write past the length taken")
+		got, err = write(6, "", true)
+		require.NoError(t, err, "close the input")
+		assert.True(t, got.GetClosed())
+		out, _, record := r.readExec(id, req.GetExecId())
+		assert.Equal(t, "abcdef", string(out), "the command took each byte once")
+		assert.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED.String(), record.GetStatus().String(), "the command ended at the end of its input")
+
+		waiting := r.execRequest(id, r.name("wait-input"), r.program("wait"))
+		waiting.Stdin = true
+		_, err = r.c.Exec(r.ctx(), waiting)
+		require.NoError(t, err)
+		closeInput := &v1alpha2.WriteExecInputRequest{MachineId: id, ExecId: waiting.GetExecId(), Data: []byte("z"), Close: true}
+		first, err := r.c.WriteExecInput(r.ctx(), closeInput)
+		require.NoError(t, err, "write and close")
+		again, err := r.c.WriteExecInput(r.ctx(), closeInput)
+		require.NoError(t, err, "the same write and close again")
+		assert.Equal(t, first.GetAcceptedOffset(), again.GetAcceptedOffset(), "a repeat of the close is the same answer")
+		assert.True(t, again.GetClosed())
+		_, err = r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: id, ExecId: waiting.GetExecId(), Offset: 1, Data: []byte("more")})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a write to a closed input")
+		_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: id, ExecId: waiting.GetExecId(), Signal: 9})
+		require.NoError(t, err)
+	})
+
+	t.Run("signal", func(t *testing.T) {
+		req := r.execRequest(id, r.name("wait"), r.program("wait"))
+		_, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err)
+		_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: id, ExecId: req.GetExecId(), Signal: 999})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "a number that is not a signal")
+		_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: id, ExecId: r.name("unknown"), Signal: 15})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a signal to an exec the Machine has no record of")
+		_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: id, ExecId: req.GetExecId(), Signal: 15})
+		require.NoError(t, err, "SIGTERM")
+		_, _, record := r.readExec(id, req.GetExecId())
+		assert.Equal(t, int32(15), record.GetTermSignal(), "the command ended by the signal")
+		assert.False(t, record.GetTimedOut())
+	})
+
+	t.Run("time limit", func(t *testing.T) {
+		req := r.execRequest(id, r.name("limit"), r.program("wait"))
+		req.TimeoutSeconds = 1
+		_, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err)
+		_, _, record := r.readExec(id, req.GetExecId())
+		assert.True(t, record.GetTimedOut(), "the record says the limit ended it")
+		assert.Equal(t, int32(9), record.GetTermSignal(), "ended with SIGKILL")
+	})
+
+	t.Run("terminal", func(t *testing.T) {
+		if !slices.Contains(running.GetGuestAgent().GetFeatures(), terminalFeature) {
+			req := r.execRequest(id, r.name("tty"), r.program("wait"))
+			req.Terminal = &v1alpha2.TerminalSize{Rows: 24, Columns: 80}
+			_, err := r.c.Exec(r.ctx(), req)
+			r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a terminal from an agent without terminal/v1")
+			return
+		}
+		req := r.execRequest(id, r.name("tty"), r.program("copy"))
+		req.Terminal = &v1alpha2.TerminalSize{Rows: 24, Columns: 80}
+		_, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err)
+		resize := func(exec string, rows, columns uint32) error {
+			_, err := r.c.ResizeTerminal(r.ctx(), &v1alpha2.ResizeTerminalRequest{MachineId: id, ExecId: exec, Size: &v1alpha2.TerminalSize{Rows: rows, Columns: columns}})
+			return err
+		}
+		require.NoError(t, resize(req.GetExecId(), 30, 100), "resize the terminal")
+		require.NoError(t, resize(req.GetExecId(), 30, 100), "the same size again")
+		r.kind(resize(req.GetExecId(), 0, 100), v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "a size of 0 rows")
+		r.kind(resize("entrypoint", 30, 100), v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "a resize of the entrypoint")
+		r.kind(resize(r.name("unknown"), 30, 100), v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a resize of an exec the Machine has no record of")
+		_, err = r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: id, ExecId: req.GetExecId(), Data: []byte("typed\n")})
+		require.NoError(t, err, "a command on a terminal takes input")
+		require.Eventually(t, func() bool {
+			out, _ := r.readExecFrom(id, req.GetExecId(), 0, 0)
+			return strings.Contains(string(out), "typed")
+		}, r.timeout(), 50*time.Millisecond, "what was typed comes back on the terminal")
+		_, err = r.c.SignalExec(r.ctx(), &v1alpha2.SignalExecRequest{MachineId: id, ExecId: req.GetExecId(), Signal: 9})
+		require.NoError(t, err)
+		_, _, record := r.readExec(id, req.GetExecId())
+		assert.Equal(t, int32(9), record.GetTermSignal())
+		r.kind(resize(req.GetExecId(), 30, 100), v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a resize of a command that has ended")
+	})
+}
+
+// program is a command of the program Config.ExecPrefix reaches by name.
+func (r *run) program(name string, args ...string) []string {
+	return append(append(slices.Clone(r.cfg.ExecPrefix), name), args...)
+}
+
+func (r *run) execRequest(id, exec string, command []string) *v1alpha2.ExecRequest {
+	return &v1alpha2.ExecRequest{MachineId: id, ExecId: exec, RequestId: "req-" + exec, Command: command}
+}
+
+func (r *run) timeout() time.Duration {
+	if r.cfg.Timeout == 0 {
+		return 5 * time.Minute
+	}
+	return r.cfg.Timeout
+}
+
+// readExecFrom reads an exec's output once, from the offset or the tail, and answers the bytes.
+func (r *run) readExecFrom(id, exec string, after, tail uint64) ([]byte, error) {
+	out, _, _, err := r.readExecOnce(id, exec, after, tail)
+	return out, err
+}
+
+// readExecOnce reads what the node holds of an exec's output after the offset, or of its tail,
+// and the final record if the command has ended.
+func (r *run) readExecOnce(id, exec string, after, tail uint64) ([]byte, []*v1alpha2.OutputChunk, *v1alpha2.ExecRecord, error) {
+	stream, err := r.c.ReadExecOutput(r.ctx(), &v1alpha2.ReadExecOutputRequest{MachineId: id, ExecId: exec, AfterOffset: after, TailBytes: tail})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var out []byte
+	var chunks []*v1alpha2.OutputChunk
+	for {
+		msg, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return out, chunks, nil, nil
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if c := msg.GetChunk(); c != nil {
+			// A chunk may start before the offset: what it holds from the offset on is new.
+			data := c.GetData()
+			if c.GetOffset() < after {
+				data = data[min(after-c.GetOffset(), uint64(len(data))):]
+			}
+			out = append(out, data...)
+			chunks = append(chunks, c)
+		}
+		if rec := msg.GetRecord(); rec != nil {
+			return out, chunks, rec, nil
+		}
+	}
+}
+
+// readExec reads an exec's whole output, resuming after the last offset read until the read ends
+// with the final record.
+func (r *run) readExec(id, exec string) ([]byte, []*v1alpha2.OutputChunk, *v1alpha2.ExecRecord) {
+	r.t.Helper()
+	var out []byte
+	var chunks []*v1alpha2.OutputChunk
+	deadline := time.Now().Add(r.timeout())
+	for {
+		got, more, record, err := r.readExecOnce(id, exec, uint64(len(out)), 0)
+		require.NoError(r.t, err, "read the output of %s", exec)
+		out = append(out, got...)
+		chunks = append(chunks, more...)
+		if record != nil {
+			return out, chunks, record
+		}
+		require.True(r.t, time.Now().Before(deadline), "the command %s ends", exec)
+		time.Sleep(50 * time.Millisecond)
+	}
+}

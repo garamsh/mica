@@ -276,7 +276,7 @@ func TestGuestAPI_Files(t *testing.T) {
 	assert.Equal(t, "new content", string(read))
 
 	_, err = c.PatchFile(ctx, &v1alpha2.PatchFileRequest{MachineId: "m", Path: "/etc/motd",
-		BaseDigest: memory.Digest([]byte("new content")), ExpectedDigest: memory.Digest([]byte("patched")), Patch: []byte("patched")})
+		BaseDigest: memory.Digest([]byte("new content")), ExpectedDigest: memory.Digest([]byte("patched")), Patch: memory.Rewrite("new content", "patched")})
 	require.NoError(t, err)
 	_, err = c.PatchFile(ctx, &v1alpha2.PatchFileRequest{MachineId: "m", Path: "/etc/motd",
 		BaseDigest: "sha256:0", ExpectedDigest: "sha256:1", Patch: []byte("x")})

@@ -16,8 +16,9 @@
 // "mount-check PATH" prints one line saying whether PATH is a mount, whether it holds an ext4
 // filesystem and whether a file written there reads back, and stays running, as "mount-check-once
 // PATH" does not, "disk-size PATH" prints the size of the filesystem under PATH and of the block
-// device it is on, in bytes, and "pwd" prints the working directory the program runs in and stays
-// running.
+// device it is on, in bytes, "pwd" prints the working directory the program runs in and stays
+// running, "copy" writes its stdin to its stdout until the stdin ends, and "wait" stays running
+// until a signal ends it.
 package main
 
 import (
@@ -51,6 +52,15 @@ func command(name string, args []string) {
 		fmt.Println(strings.Join(args, " "))
 	case "now":
 		fmt.Println(time.Now().UnixNano())
+	case "copy":
+		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	case "wait":
+		for {
+			time.Sleep(time.Hour)
+		}
 	case "exit":
 		code, err := strconv.Atoi(args[0])
 		if err != nil {

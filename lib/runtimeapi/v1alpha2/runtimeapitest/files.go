@@ -18,7 +18,8 @@ import (
 // Files checks the file calls on a Running Machine's guest: a path that is not absolute, or that
 // names no file to write, is refused; a write moves its content in chunks and a read returns it
 // whole; a repeated write succeeds; an owner chown reads as no change is refused; a patch answers
-// by its digests; a listing and a search are sorted streams; and a Machine that is not Running
+// by its digests and applies its diff at the base digest; a listing and a search are sorted streams,
+// and a path that names nothing is not found; and a Machine that is not Running
 // refuses them.
 func Files(t *testing.T, cfg Config) {
 	r := begin(t, cfg)
@@ -56,6 +57,13 @@ func Files(t *testing.T, cfg Config) {
 	assert.Equal(t, a, got, "a patch that finds the file at its expected digest changes nothing")
 	_, err = r.c.PatchFile(r.ctx(), &v1alpha2.PatchFileRequest{MachineId: id, Path: dir + "/a.txt", BaseDigest: contentDigest([]byte("x")), ExpectedDigest: contentDigest([]byte("y")), Patch: []byte("@@ -1 +1 @@\n-x\n+y\n")})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "patch a file at neither digest")
+	p, before, after := dir+".patch", []byte("one\ntwo\nthree\n"), []byte("one\n2\nthree\n")
+	require.NoError(t, r.writeFile(id, p, before, nil))
+	_, err = r.c.PatchFile(r.ctx(), &v1alpha2.PatchFileRequest{MachineId: id, Path: p, BaseDigest: contentDigest(before), ExpectedDigest: contentDigest(after), Patch: []byte("@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n")})
+	require.NoError(t, err, "a patch that finds the file at its base digest succeeds")
+	got, err = r.readFile(id, p)
+	require.NoError(t, err)
+	assert.Equal(t, string(after), string(got), "the diff applied")
 
 	entries, err := r.listFiles(id, dir)
 	require.NoError(t, err)
@@ -80,6 +88,8 @@ func Files(t *testing.T, cfg Config) {
 		require.NoError(t, err, "search %s", pattern)
 		assert.Equal(t, want, got, "the paths under the directory that match %s, sorted", pattern)
 	}
+	_, err = r.searchFiles(id, dir+"/missing", "*")
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "search a path that names nothing")
 	_, err = r.searchFiles(id, dir, "{a")
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "search with a pattern that is not a glob")
 

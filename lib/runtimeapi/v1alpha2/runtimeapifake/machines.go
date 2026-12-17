@@ -22,6 +22,8 @@ type machine struct {
 	fence   *fence
 	// files is the guest's filesystem, which the file calls reach while the Machine is Running.
 	files *guestFiles
+	// execs are the commands the guest was asked to run, by exec identifier.
+	execs map[string]*guestExec
 }
 
 func (m *machine) running() bool {
@@ -36,6 +38,15 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 		return
 	}
 	m.pb.State = state
+	switch state {
+	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
+		if m.pb.GetGuestAgent() == nil {
+			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal}}
+		}
+	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
+	default:
+		m.cutShort("the Machine left Running")
+	}
 	s.emitState(m.pb.GetId(), state)
 }
 
@@ -106,7 +117,7 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 			return nil, err
 		}
 	}
-	m := &machine{pb: describe(req), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles()}
+	m := &machine{pb: describe(req), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
 	if req.GetFenced() {
 		m.fence = &fence{machineID: req.GetMachineId()}
 	}

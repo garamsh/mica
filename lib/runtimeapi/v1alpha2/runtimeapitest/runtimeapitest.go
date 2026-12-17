@@ -38,6 +38,12 @@ type Config struct {
 	Resources *v1alpha2.Resources
 	// RootDiskBytes is each Machine's root disk size; zero is 256 MiB.
 	RootDiskBytes uint64
+	// ExecPrefix is what comes before a program's name in each command Exec runs, nothing when
+	// the programs are found by name. Exec runs four: "echo WORDS..." prints the words joined by
+	// spaces and a newline on stdout and exits 0, "exit N" exits with code N, "copy" writes what
+	// it reads on stdin to stdout and exits 0 at the end of its input, and "wait" runs until a
+	// signal ends it. Each ends by the default action of SIGTERM and SIGKILL.
+	ExecPrefix []string
 	// Timeout bounds each call and each wait for an event; zero is 5 minutes, room for a boot of
 	// a real guest.
 	Timeout time.Duration
@@ -67,6 +73,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Resources", func(t *testing.T) { Resources(t, cfg) })
 	t.Run("MachineFence", func(t *testing.T) { MachineFence(t, cfg) })
 	t.Run("Files", func(t *testing.T) { Files(t, cfg) })
+	t.Run("Exec", func(t *testing.T) { Exec(t, cfg) })
 }
 
 // armedFor is the length the scenarios renew the deadline to: longer than any run of them.

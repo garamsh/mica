@@ -1,0 +1,330 @@
+package runtimeapifake
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+)
+
+// The programs a Machine of the fake runs, by the first element of an exec's command: the ones
+// runtimeapitest's Config.ExecPrefix reaches by name. Any other command does not start, and its
+// record says so.
+const (
+	// ProgramEcho prints its arguments joined by spaces and a newline on stdout, then exits 0.
+	ProgramEcho = "echo"
+	// ProgramExit exits with its one argument as the code.
+	ProgramExit = "exit"
+	// ProgramCopy writes what it takes on its input to stdout, and exits 0 once the input closes.
+	ProgramCopy = "copy"
+	// ProgramWait runs until a signal or its time limit ends it.
+	ProgramWait = "wait"
+)
+
+// AgentVersion is the Guest Agent version a Running Machine of the fake reports.
+const AgentVersion = "runtimeapifake"
+
+// featureTerminal is the Guest Agent feature a command on a terminal needs; the fake serves it.
+const featureTerminal = "terminal/v1"
+
+// entrypointExec is the exec identifier of a Machine's own entrypoint.
+const entrypointExec = "entrypoint"
+
+// maxInputBytes is the most one Write exec input carries.
+const maxInputBytes = 1 << 20
+
+// guestExec is one command a Machine's guest was asked to run.
+type guestExec struct {
+	record  *v1alpha2.ExecRecord
+	request string
+	program string
+	output  []byte
+	chunks  []*v1alpha2.OutputChunk
+	stdin   bool
+	input   uint64
+	closed  bool
+	tty     bool
+	timer   *time.Timer
+}
+
+func (e *guestExec) running() bool {
+	return e.record.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_STARTED
+}
+
+func (e *guestExec) emit(stream v1alpha2.OutputStream, data []byte) {
+	if e.tty {
+		stream = v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT
+	}
+	e.chunks = append(e.chunks, &v1alpha2.OutputChunk{Stream: stream, Offset: uint64(len(e.output)), Data: data})
+	e.output = append(e.output, data...)
+}
+
+// end records the command's end. A running timer stops.
+func (e *guestExec) end(exitCode, signal int32, timedOut bool) {
+	if e.timer != nil {
+		e.timer.Stop()
+	}
+	e.record.Status = v1alpha2.ExecStatus_EXEC_STATUS_EXITED
+	e.record.ExitCode, e.record.TermSignal, e.record.TimedOut = exitCode, signal, timedOut
+	e.record.EndedAt = timestampOf(time.Now())
+}
+
+// cutShort ends every command of the Machine that still runs, as a Machine that stops does.
+// s.mu is held.
+func (m *machine) cutShort(reason string) {
+	for _, e := range m.execs {
+		if e.running() {
+			if e.timer != nil {
+				e.timer.Stop()
+			}
+			e.record.Status, e.record.Reason = v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, reason
+		}
+	}
+}
+
+func checkTerminal(size *v1alpha2.TerminalSize) error {
+	if size.GetRows() < 1 || size.GetRows() > 65535 || size.GetColumns() < 1 || size.GetColumns() > 65535 {
+		return invalid("a terminal size is 1 to 65535 rows and columns")
+	}
+	return nil
+}
+
+// runningGuest returns a Running Machine. s.mu is held.
+func (s *Server) runningGuest(id string) (*machine, error) {
+	m, err := s.lookup(id)
+	if err != nil {
+		return nil, err
+	}
+	if m.pb.GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+id+" is not Running")
+	}
+	return m, nil
+}
+
+// execOf returns the exec record of a Machine. s.mu is held.
+func execOf(m *machine, exec string) (*guestExec, error) {
+	e, ok := m.execs[exec]
+	if !ok {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "Machine "+m.pb.GetId()+" has no exec "+exec)
+	}
+	return e, nil
+}
+
+// Exec implements v1alpha2.RuntimeServiceServer.
+func (s *Server) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.ExecResponse, error) {
+	switch {
+	case req.GetExecId() == "" || req.GetExecId() == entrypointExec:
+		return nil, invalid("the exec identifier is empty or entrypoint")
+	case len(req.GetCommand()) == 0:
+		return nil, invalid("the command is empty")
+	}
+	if req.GetTerminal() != nil {
+		if err := checkTerminal(req.GetTerminal()); err != nil {
+			return nil, err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.runningGuest(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	if e, ok := m.execs[req.GetExecId()]; ok {
+		if e.request != req.GetRequestId() {
+			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "exec "+req.GetExecId()+" exists with another request ID")
+		}
+		return &v1alpha2.ExecResponse{Record: proto.CloneOf(e.record)}, nil
+	}
+	e := &guestExec{
+		record:  &v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_STARTED},
+		request: req.GetRequestId(), stdin: req.GetStdin(), tty: req.GetTerminal() != nil,
+	}
+	if reason := s.startProgram(e, req); reason != "" {
+		e.record = &v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: reason}
+	}
+	m.execs[req.GetExecId()] = e
+	return &v1alpha2.ExecResponse{Record: proto.CloneOf(e.record)}, nil
+}
+
+// startProgram starts the program the command names, or answers why it does not start. s.mu is
+// held.
+func (s *Server) startProgram(e *guestExec, req *v1alpha2.ExecRequest) string {
+	name, args := req.GetCommand()[0], req.GetCommand()[1:]
+	switch name {
+	case ProgramEcho:
+		e.emit(v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, []byte(strings.Join(args, " ")+"\n"))
+		e.end(0, 0, false)
+	case ProgramExit:
+		if len(args) != 1 {
+			return "exit takes one argument, the code"
+		}
+		code, err := strconv.ParseInt(args[0], 10, 32)
+		if err != nil {
+			return "exit: " + err.Error()
+		}
+		e.end(int32(code), 0, false)
+	case ProgramCopy, ProgramWait:
+		e.program = name
+		if limit := req.GetTimeoutSeconds(); limit > 0 {
+			e.timer = time.AfterFunc(time.Duration(limit)*time.Second, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if e.running() {
+					e.end(0, 9, true)
+				}
+			})
+		}
+	default:
+		return "no program " + strconv.Quote(name) + " in the guest"
+	}
+	return ""
+}
+
+// ReadExecOutput implements v1alpha2.RuntimeServiceServer: what the command printed after the
+// offset, or its last tail_bytes, then its final record once it has ended. A read of a command
+// that runs ends at what it has printed so far, and the client reads again from there.
+func (s *Server) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadExecOutputResponse]) error {
+	switch {
+	case req.GetExecId() == "":
+		return invalid("the exec identifier is empty")
+	case req.GetTailBytes() != 0 && req.GetAfterOffset() != 0:
+		return invalid("tail_bytes and a non-zero after_offset are both set")
+	}
+	s.mu.Lock()
+	m, err := s.lookup(req.GetMachineId())
+	var e *guestExec
+	if err == nil {
+		e, err = execOf(m, req.GetExecId())
+	}
+	if err == nil && e.running() && m.pb.GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		err = fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+req.GetMachineId()+" is not Running")
+	}
+	var parts []*v1alpha2.ReadExecOutputResponse
+	if err == nil {
+		after := req.GetAfterOffset()
+		if tail := req.GetTailBytes(); tail > 0 {
+			after = uint64(len(e.output)) - min(tail, uint64(len(e.output)))
+		}
+		for _, c := range e.chunks {
+			end := c.GetOffset() + uint64(len(c.GetData()))
+			if end <= after {
+				continue
+			}
+			c = proto.CloneOf(c)
+			if c.GetOffset() < after {
+				c.Data, c.Offset = c.GetData()[after-c.GetOffset():], after
+			}
+			parts = append(parts, &v1alpha2.ReadExecOutputResponse{Part: &v1alpha2.ReadExecOutputResponse_Chunk{Chunk: c}})
+		}
+		if !e.running() {
+			parts = append(parts, &v1alpha2.ReadExecOutputResponse{Part: &v1alpha2.ReadExecOutputResponse_Record{Record: proto.CloneOf(e.record)}})
+		}
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, p := range parts {
+		if err := stream.Send(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SignalExec implements v1alpha2.RuntimeServiceServer. SIGHUP, SIGINT, SIGQUIT, SIGKILL and
+// SIGTERM end a program that runs; another signal is delivered and changes nothing. The
+// entrypoint, which the fake runs no program for, takes any signal and changes nothing.
+func (s *Server) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequest) (*v1alpha2.SignalExecResponse, error) {
+	if req.GetSignal() < 1 || req.GetSignal() > 64 {
+		return nil, invalid("the signal " + strconv.Itoa(int(req.GetSignal())) + " is not a Linux signal")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.runningGuest(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	if req.GetExecId() == entrypointExec {
+		return &v1alpha2.SignalExecResponse{}, nil
+	}
+	e, err := execOf(m, req.GetExecId())
+	if err != nil {
+		return nil, err
+	}
+	if !e.running() {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "exec "+req.GetExecId()+" has ended")
+	}
+	switch req.GetSignal() {
+	case 1, 2, 3, 9, 15:
+		e.end(0, req.GetSignal(), false)
+	}
+	return &v1alpha2.SignalExecResponse{}, nil
+}
+
+// WriteExecInput implements v1alpha2.RuntimeServiceServer.
+func (s *Server) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecInputRequest) (*v1alpha2.WriteExecInputResponse, error) {
+	if len(req.GetData()) > maxInputBytes {
+		return nil, invalid("a write of exec input carries at most 1 MiB")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.runningGuest(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	e, err := execOf(m, req.GetExecId())
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case !e.stdin && !e.tty, !e.running():
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "exec "+req.GetExecId()+" takes no input or has ended")
+	case req.GetOffset() > e.input:
+		return nil, invalid("the offset is past the length taken")
+	}
+	fresh := req.GetData()[min(e.input-req.GetOffset(), uint64(len(req.GetData()))):]
+	if e.closed && len(fresh) > 0 {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the input of exec "+req.GetExecId()+" is closed")
+	}
+	e.input += uint64(len(fresh))
+	e.closed = e.closed || req.GetClose()
+	if e.program == ProgramCopy {
+		if len(fresh) > 0 {
+			e.emit(v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, append([]byte(nil), fresh...))
+		}
+		if e.closed && !e.tty {
+			e.end(0, 0, false)
+		}
+	}
+	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: e.input, Closed: e.closed}, nil
+}
+
+// ResizeTerminal implements v1alpha2.RuntimeServiceServer.
+func (s *Server) ResizeTerminal(_ context.Context, req *v1alpha2.ResizeTerminalRequest) (*v1alpha2.ResizeTerminalResponse, error) {
+	if req.GetExecId() == entrypointExec {
+		return nil, invalid("the entrypoint has no terminal to resize")
+	}
+	if err := checkTerminal(req.GetSize()); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.runningGuest(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	e, err := execOf(m, req.GetExecId())
+	if err != nil {
+		return nil, err
+	}
+	if !e.tty || !e.running() {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "exec "+req.GetExecId()+" runs on no terminal or has ended")
+	}
+	return &v1alpha2.ResizeTerminalResponse{}, nil
+}

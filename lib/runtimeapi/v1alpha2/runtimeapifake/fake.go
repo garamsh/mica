@@ -8,10 +8,12 @@
 // the disks a client creates with their attach, detach, resize and disk snapshots, Set resources,
 // the snapshots, the list of the images it was given and their removal, Set network policy, and
 // the file calls (read, write, patch, list, search) over an in-memory filesystem each Machine has
-// while Running. It holds the latest DefaultEventRetention events, or as many as
-// WithEventRetention says. A Machine runs no command, so it reports no addresses and every probe as UNKNOWN. Every other
-// call, exec and its companions, the console, pulls, boot sets and the disk streams, is answered
-// UNIMPLEMENTED, as the generated server answers a method it lacks.
+// while Running, and exec with its companions (read output, write input, signal, resize terminal)
+// running the four programs of exec.go in place of a command. It holds the latest
+// DefaultEventRetention events, or as many as WithEventRetention says. A Machine runs no
+// entrypoint, so it reports no addresses and every probe as UNKNOWN. Every other call, the
+// console, pulls, boot sets and the disk streams, is answered UNIMPLEMENTED, as the generated
+// server answers a method it lacks.
 package runtimeapifake
 
 import (
