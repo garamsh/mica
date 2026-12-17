@@ -8,7 +8,7 @@ import (
 
 // apis are the folders of the API modules: the contract one program serves, or, for the route API,
 // the table mvm-hostd writes and mvm-proxy reads.
-var apis = []string{"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi", "lib/shimapi"}
+var apis = []string{"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi", "lib/shimapi", "lib/nodeapi"}
 
 // layers holds the direction the programs call each other in, runtime ← mvm-hostd ← mvm-orchd,
 // with mvm-proxy beside them on the route API alone (ADR 0079). Each key is a unit or a module
@@ -21,12 +21,13 @@ var apis = []string{"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchap
 // is the client of orch's enrollment, renewal and report calls, and in single-host mode serves the
 // Machine API itself (naru ADR 0146). It also sets the egress gateway's table through sluice's
 // egressapi, a module of another repository, which the table does not bound (ADR 0151). mvm-orchd serves orch's API and
-// the Machine API and drives hosts through the host API, never the runtime API.
+// the Machine API and drives hosts through the host API, never the runtime API. The node agent,
+// mvm-node in host/, serves the shim API and the node API over the runtime API (ADR 0155).
 // The containerd shim takes only the shim API (ADR 0126), which imports no other API, so it
 // stays thin and changes rarely with mvmd.
 var layers = map[string][]string{
 	"daemon":         {"lib/runtimeapi"},
-	"host":           {"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi"},
+	"host":           {"lib/runtimeapi", "lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi", "lib/shimapi", "lib/nodeapi"},
 	"orch":           {"lib/hostapi", "lib/routeapi", "lib/orchapi", "lib/machineapi"},
 	"proxy":          {"lib/routeapi"},
 	"shim":           {"lib/shimapi"},
@@ -34,6 +35,7 @@ var layers = map[string][]string{
 	"lib/routeapi":   {},
 	"lib/machineapi": {},
 	"lib/shimapi":    {},
+	"lib/nodeapi":    {},
 	"lib/hostapi":    {"lib/routeapi"},
 	"lib/orchapi":    {"lib/machineapi"},
 }

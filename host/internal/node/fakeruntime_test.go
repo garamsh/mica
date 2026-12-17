@@ -1,0 +1,227 @@
+package node
+
+import (
+	"context"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/test/bufconn"
+
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+)
+
+// fakeRuntime is an in-memory runtime API: machines change state as asked,
+// and an exec of "echo" writes its arguments and exits 0 while any other
+// exec runs until it is signalled.
+type fakeRuntime struct {
+	v1alpha2.UnimplementedRuntimeServiceServer
+
+	mu       sync.Mutex
+	pulled   []*v1alpha2.ImageRef
+	created  map[string]*v1alpha2.CreateMachineRequest
+	machines map[string]v1alpha2.MachineState
+	execs    map[string]*fakeExec
+	calls    []string
+}
+
+type fakeExec struct {
+	req    *v1alpha2.ExecRequest
+	output []byte
+	input  []byte
+	record *v1alpha2.ExecRecord
+	done   chan struct{}
+}
+
+func newFakeRuntime() *fakeRuntime {
+	return &fakeRuntime{created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{}, execs: map[string]*fakeExec{}}
+}
+
+// serve serves f in-process and answers a client of it.
+func (f *fakeRuntime) serve(t *testing.T) v1alpha2.RuntimeServiceClient {
+	t.Helper()
+	lis := bufconn.Listen(1 << 20)
+	srv := grpc.NewServer()
+	v1alpha2.RegisterRuntimeServiceServer(srv, f)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	conn, err := grpc.NewClient("passthrough:///fake", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	if err != nil {
+		t.Fatalf("dial fake runtime: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return v1alpha2.NewRuntimeServiceClient(conn)
+}
+
+func (f *fakeRuntime) record(call string) {
+	f.calls = append(f.calls, call)
+}
+
+func (f *fakeRuntime) state(id string) v1alpha2.MachineState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.machines[id]
+}
+
+func (f *fakeRuntime) setState(id string, s v1alpha2.MachineState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.machines[id] = s
+}
+
+func (f *fakeRuntime) callsMade() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("PullImage " + req.GetImage().GetRepository() + "@" + req.GetImage().GetDigest())
+	f.pulled = append(f.pulled, req.GetImage())
+	return &v1alpha2.PullImageResponse{}, nil
+}
+
+func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineRequest) (*v1alpha2.CreateMachineResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("CreateMachine " + req.GetMachineId())
+	if _, ok := f.machines[req.GetMachineId()]; ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
+	}
+	f.created[req.GetMachineId()] = req
+	f.machines[req.GetMachineId()] = v1alpha2.MachineState_MACHINE_STATE_CREATED
+	return &v1alpha2.CreateMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: v1alpha2.MachineState_MACHINE_STATE_CREATED}}, nil
+}
+
+// transition moves a held machine to state, recording the call.
+func (f *fakeRuntime) transition(call, id string, state v1alpha2.MachineState) (*v1alpha2.Machine, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record(call + " " + id)
+	if _, ok := f.machines[id]; !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+id)
+	}
+	f.machines[id] = state
+	if state == v1alpha2.MachineState_MACHINE_STATE_STOPPED {
+		for _, e := range f.execs {
+			if e.req.GetMachineId() == id && e.record == nil {
+				e.finish(&v1alpha2.ExecRecord{ExecId: e.req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT})
+			}
+		}
+	}
+	return &v1alpha2.Machine{Id: id, State: state}, nil
+}
+
+func (f *fakeRuntime) StartMachine(_ context.Context, req *v1alpha2.StartMachineRequest) (*v1alpha2.StartMachineResponse, error) {
+	m, err := f.transition("StartMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_RUNNING)
+	return &v1alpha2.StartMachineResponse{Machine: m}, err
+}
+
+func (f *fakeRuntime) StopMachine(_ context.Context, req *v1alpha2.StopMachineRequest) (*v1alpha2.StopMachineResponse, error) {
+	m, err := f.transition("StopMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	return &v1alpha2.StopMachineResponse{Machine: m}, err
+}
+
+func (f *fakeRuntime) PauseMachine(_ context.Context, req *v1alpha2.PauseMachineRequest) (*v1alpha2.PauseMachineResponse, error) {
+	m, err := f.transition("PauseMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	return &v1alpha2.PauseMachineResponse{Machine: m}, err
+}
+
+func (f *fakeRuntime) ResumeMachine(_ context.Context, req *v1alpha2.ResumeMachineRequest) (*v1alpha2.ResumeMachineResponse, error) {
+	m, err := f.transition("ResumeMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_RUNNING)
+	return &v1alpha2.ResumeMachineResponse{Machine: m}, err
+}
+
+func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.machines[req.GetMachineId()]
+	if !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+req.GetMachineId())
+	}
+	return &v1alpha2.InspectMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: s}}, nil
+}
+
+func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachineRequest) (*v1alpha2.DeleteMachineResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("DeleteMachine " + req.GetMachineId())
+	if _, ok := f.machines[req.GetMachineId()]; !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+req.GetMachineId())
+	}
+	delete(f.machines, req.GetMachineId())
+	return &v1alpha2.DeleteMachineResponse{}, nil
+}
+
+func (e *fakeExec) finish(r *v1alpha2.ExecRecord) {
+	e.record = r
+	close(e.done)
+}
+
+func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.ExecResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Exec " + req.GetMachineId() + " " + strings.Join(req.GetCommand(), " "))
+	if f.machines[req.GetMachineId()] != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running")
+	}
+	e := &fakeExec{req: req, done: make(chan struct{})}
+	f.execs[req.GetExecId()] = e
+	if req.GetCommand()[0] == "echo" {
+		e.output = []byte(strings.Join(req.GetCommand()[1:], " ") + "\n")
+		e.finish(&v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED})
+	}
+	return &v1alpha2.ExecResponse{Record: &v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_STARTED}}, nil
+}
+
+func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadExecOutputResponse]) error {
+	f.mu.Lock()
+	e, ok := f.execs[req.GetExecId()]
+	f.mu.Unlock()
+	if !ok {
+		return v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
+	}
+	select {
+	case <-e.done:
+	case <-stream.Context().Done():
+		return stream.Context().Err()
+	}
+	if after := req.GetAfterOffset(); after < uint64(len(e.output)) {
+		chunk := &v1alpha2.OutputChunk{Stream: v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, Offset: after, Data: e.output[after:]}
+		if err := stream.Send(&v1alpha2.ReadExecOutputResponse{Part: &v1alpha2.ReadExecOutputResponse_Chunk{Chunk: chunk}}); err != nil {
+			return err
+		}
+	}
+	return stream.Send(&v1alpha2.ReadExecOutputResponse{Part: &v1alpha2.ReadExecOutputResponse_Record{Record: e.record}})
+}
+
+func (f *fakeRuntime) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequest) (*v1alpha2.SignalExecResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("SignalExec " + req.GetExecId())
+	e, ok := f.execs[req.GetExecId()]
+	if !ok || e.record != nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
+	}
+	e.finish(&v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, TermSignal: req.GetSignal()})
+	return &v1alpha2.SignalExecResponse{}, nil
+}
+
+func (f *fakeRuntime) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecInputRequest) (*v1alpha2.WriteExecInputResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.execs[req.GetExecId()]
+	if !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
+	}
+	if req.GetOffset() == uint64(len(e.input)) {
+		e.input = append(e.input, req.GetData()...)
+	}
+	return &v1alpha2.WriteExecInputResponse{}, nil
+}
