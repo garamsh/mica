@@ -154,10 +154,16 @@ func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReade
 func (a *NodeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.mux.ServeHTTP(w, r) }
 
 // vm is the Sandbox's VM a call acts on, and the book of its use and sleep.
+// key is its container's id, which the book and the records know it by;
+// machineID is its Machine's, which a wake from the node's disk changes.
+// shim, when set, is the Shim whose records hold it, which a wake from the
+// node's disk reads and writes.
 type vm struct {
 	runtime   v1alpha2.RuntimeServiceClient
+	key       string
 	machineID string
 	sleep     *sleepBook
+	shim      *Shim
 }
 
 // newID answers a request id, the problem's instance and the runtime exec
@@ -240,7 +246,7 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 				return
 			}
 		}
-		defer target.sleep.use(target.machineID)()
+		defer target.sleep.use(target.key)()
 		h.serve(w, r, &callTarget{vm: target, sandbox: sandbox, podUID: podUID, path: guestPath, port: port, id: id, caller: caller.Name})
 	})
 }
@@ -254,7 +260,7 @@ func (s *Shim) vmOf(sandbox nodeapi.Sandbox) (*vm, string) {
 	if c == nil || c.Proc.Status != statusRunning {
 		return nil, ""
 	}
-	return &vm{runtime: s.runtimes[c.Handler], machineID: c.MachineID, sleep: s.sleep}, s.recs.Containers[c.SandboxID].Pod.UID
+	return s.vmLocked(c), s.recs.Containers[c.SandboxID].Pod.UID
 }
 
 // runtimeProblem writes the problem a runtime API failure answers.

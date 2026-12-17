@@ -204,7 +204,7 @@ func (p *WakeProxy) pass(ctx context.Context, conn net.Conn, target wakeTarget) 
 	if v == nil || uid != target.uid {
 		return
 	}
-	defer v.sleep.use(v.machineID)()
+	defer v.sleep.use(v.key)()
 	wakeCtx, cancel := context.WithTimeout(ctx, wakeTimeout)
 	defer cancel()
 	m, err := wakeVM(wakeCtx, v)

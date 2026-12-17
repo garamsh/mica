@@ -116,3 +116,66 @@ func TestWakeProxyClosesThePortOfAPodThatLeft(t *testing.T) {
 	require.NoError(t, err, "the port is free again")
 	_ = lis.Close()
 }
+
+// openUses answers how many uses of the VM the sleep book holds open under
+// key, and whether it holds key at all.
+func openUses(shim *Shim, key string) (int, bool) {
+	shim.sleep.mu.Lock()
+	defer shim.sleep.mu.Unlock()
+	u, ok := shim.sleep.vms[key]
+	if !ok {
+		return 0, false
+	}
+	return u.open, true
+}
+
+// sendToDisk pauses ctr-1's VM and moves it to the node's disk, its restore
+// to come, ctr-1-r1, answering Inspect with a loopback address.
+func sendToDisk(t *testing.T, rt *fakeRuntime, shim *Shim) {
+	t.Helper()
+	rt.mu.Lock()
+	rt.inspect["ctr-1"] = &v1alpha2.Machine{Addresses: []string{"127.0.0.1/8"}}
+	rt.inspect["ctr-1-r1"] = &v1alpha2.Machine{Addresses: []string{"127.0.0.1/8"}}
+	rt.mu.Unlock()
+	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	shim.sleep.paused("ctr-1", "no use for 10m0s")
+	_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	require.NoError(t, err)
+	require.False(t, rt.exists("ctr-1"), "control: the VM sleeps on the disk, its Machine ended")
+}
+
+// TestWakeProxyReachesAVMRestoredFromTheDisk passes connections to a VM that
+// slept on the node's disk: the first restores it as a new Machine, and each
+// is a use of the VM under its container's id, the key the sleep book keeps
+// whatever Machine the VM runs as.
+func TestWakeProxyReachesAVMRestoredFromTheDisk(t *testing.T) {
+	guestPort, nodePort := echoGuest(t), freePort(t)
+	p, rt, shim := newWakeProxy(t, strconv.Itoa(nodePort)+":"+strconv.Itoa(guestPort))
+	sendToDisk(t, rt, shim)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { p.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	for i := range 2 {
+		var conn net.Conn
+		require.Eventually(t, func() bool {
+			var err error
+			conn, err = net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(nodePort)))
+			return err == nil
+		}, 5*time.Second, 10*time.Millisecond, "the node port is served")
+		_, err := io.WriteString(conn, "hello\n")
+		require.NoError(t, err)
+		reply, err := bufio.NewReader(conn).ReadString('\n')
+		require.NoError(t, err)
+		assert.Equal(t, "echo hello\n", reply, "connection %d reaches the guest port", i)
+		open, _ := openUses(shim, "ctr-1")
+		assert.Equal(t, 1, open, "connection %d is a use of the VM under its container's id", i)
+		_, held := openUses(shim, "ctr-1-r1")
+		assert.False(t, held, "the book knows the VM by no Machine's id")
+		_ = conn.Close()
+		require.Eventually(t, func() bool { n, _ := openUses(shim, "ctr-1"); return n == 0 }, 5*time.Second, 10*time.Millisecond, "the use ends with the connection")
+	}
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1-r1"), "the first connection restored the VM")
+	assert.Equal(t, "ctr-1-r1", record(t, shim, "ctr-1").MachineID)
+}

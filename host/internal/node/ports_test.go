@@ -256,6 +256,31 @@ func TestNodeAPIProxyWakesTheVMAndKeepsTheTokenFromTheGuest(t *testing.T) {
 	assert.Equal(t, nodeapi.ProblemPortNotExposed.TypeURI(), problemOf(t, resp).Type, "a closed port is passed no more")
 }
 
+// TestNodeAPIProxyReachesAVMRestoredFromTheDisk passes requests to a VM that
+// slept on the node's disk: the first restores it as a new Machine, and
+// each, the next sent to that Machine, is a use of the VM under its
+// container's id, as the idle pauser and the DiskSleeper read it.
+func TestNodeAPIProxyReachesAVMRestoredFromTheDisk(t *testing.T) {
+	p := newPortAPI(t)
+	clock := newTestClock()
+	p.shim.sleep.now = clock.now
+	port := previewGuest(t)
+	require.Equal(t, http.StatusOK, send(t, p.srv, http.MethodPut, "alice", sandboxPath+"/ports/"+strconv.Itoa(port), "").StatusCode)
+	sendToDisk(t, p.rt, p.shim)
+
+	for i := range 2 {
+		clock.advance(10 * time.Minute)
+		resp := send(t, p.srv, http.MethodGet, "alice", sandboxPath+"/ports/"+strconv.Itoa(port)+"/proxy/app", "")
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "/app", decode[map[string]string](t, resp)["path"], "request %d reaches the guest port", i)
+		assert.Equal(t, time.Duration(0), p.shim.sleep.idleFor("ctr-1"), "request %d is a use of the VM under its container's id", i)
+		_, held := openUses(p.shim, "ctr-1-r1")
+		assert.False(t, held, "the book knows the VM by no Machine's id")
+	}
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, p.rt.state("ctr-1-r1"), "the first request restored the VM")
+	assert.Equal(t, "ctr-1-r1", record(t, p.shim, "ctr-1").MachineID)
+}
+
 func TestNodeAPIProxyToAPortNothingListensOn(t *testing.T) {
 	p := newPortAPI(t)
 	port := freePort(t)

@@ -18,6 +18,7 @@ type Pod struct {
 	UID         string
 	Annotations map[string]string
 	Spec        corev1.PodSpec
+	Status      corev1.PodStatus
 }
 
 // ErrPodNotFound is a Pod the API server does not hold.

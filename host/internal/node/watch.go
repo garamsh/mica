@@ -22,10 +22,12 @@ const relayGrace = 5 * time.Second
 // watch relays a running container's own output to its stdio paths and looks
 // at its VM every s.watchInterval until it is stopped, faulted or gone, and
 // then records the container's process as ended with the exit mvmd recorded
-// for its entrypoint. The caller holds s.mu.
+// for its entrypoint. A VM that sleeps on the node's disk, or whose Machine
+// was ended for it, has not ended: the VM is looked at again under the
+// Machine the records name. The caller holds s.mu.
 func (s *Shim) watch(containerID string) {
 	c := s.recs.Containers[containerID]
-	runtime, machineID := s.runtimes[c.Handler], c.MachineID
+	runtime := s.runtimes[c.Handler]
 	done := s.done[procKey{containerID, ""}]
 	relayed := make(chan struct{})
 	s.relayEntrypoint(containerID, done, relayed)
@@ -39,6 +41,10 @@ func (s *Shim) watch(containerID string) {
 			case <-done:
 				return
 			case <-ticker.C:
+			}
+			machineID, awake := s.awakeMachine(containerID)
+			if !awake {
+				continue
 			}
 			m, err := runtime.InspectMachine(s.ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID})
 			var exitStatus uint32
@@ -55,6 +61,9 @@ func (s *Shim) watch(containerID string) {
 			default:
 				continue
 			}
+			if s.movedOn(containerID, machineID) {
+				continue
+			}
 			select {
 			case <-relayed:
 			case <-time.After(relayGrace):
@@ -62,7 +71,7 @@ func (s *Shim) watch(containerID string) {
 				return
 			}
 			s.mu.Lock()
-			if cur, ok := s.recs.Containers[containerID]; ok && cur.Proc.Status == statusRunning {
+			if cur, ok := s.recs.Containers[containerID]; ok && cur.Proc.Status == statusRunning && cur.Disk == nil && cur.MachineID == machineID {
 				if cur.Proc.Signalled != 0 {
 					exitStatus = signalExitOffset + cur.Proc.Signalled
 				}
@@ -75,6 +84,29 @@ func (s *Shim) watch(containerID string) {
 			return
 		}
 	})
+}
+
+// awakeMachine answers the Machine the records name for a container's VM,
+// and false while the VM sleeps on the node's disk or the container is gone.
+func (s *Shim) awakeMachine(containerID string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.recs.Containers[containerID]
+	if !ok || c.Disk != nil {
+		return "", false
+	}
+	return c.MachineID, true
+}
+
+// movedOn answers whether a container's VM is no longer machineID's: it
+// sleeps on the node's disk, or a restore made it another Machine. A
+// Machine ended for the disk depth is such a one, and its end is not the
+// container's.
+func (s *Shim) movedOn(containerID, machineID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.recs.Containers[containerID]
+	return ok && (c.Disk != nil || c.MachineID != machineID)
 }
 
 // stoppedExitStatus answers the shim API's exit status of a container whose
@@ -98,11 +130,12 @@ func stoppedExitStatus(m *v1alpha2.Machine) uint32 {
 // entrypoint's, to its stdout and stderr paths from where an earlier relay
 // stopped, until mvmd answers the entrypoint's record, the VM is gone or the
 // container's process ends, and then closes relayed. A VM that is not running
-// for a while, such as one that sleeps, is read again on the next tick. The
-// caller holds s.mu.
+// for a while, such as one that sleeps, is read again on the next tick; one
+// restored from the node's disk is read under its new Machine, from the
+// same offset, since its guest keeps the output. The caller holds s.mu.
 func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed chan<- struct{}) {
 	c := s.recs.Containers[containerID]
-	runtime, machineID, streams := s.runtimes[c.Handler], c.MachineID, c.Proc.Stdio
+	runtime, streams := s.runtimes[c.Handler], c.Proc.Stdio
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.wg.Go(func() {
 		select {
@@ -118,24 +151,34 @@ func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed
 			s.mu.Lock()
 			cur, ok := s.recs.Containers[containerID]
 			var after uint64
+			var machineID string
+			onDisk := false
 			if ok {
-				after = cur.Proc.Relayed
+				after, machineID, onDisk = cur.Proc.Relayed, cur.MachineID, cur.Disk != nil
 			}
 			s.mu.Unlock()
 			if !ok {
 				return
 			}
-			_, err := s.relayOutput(ctx, runtime, containerID, "", machineID, entrypointExec, streams, after)
-			if err == nil || ctx.Err() != nil {
-				return
-			}
-			if earliest, gone := v1alpha2.EarliestOffset(err); gone {
-				s.setRelayed(containerID, "", earliest)
-				continue
-			}
-			if v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
-				s.log.Warn("relay container output", "machine", machineID, "error", err)
-				return
+			var err error
+			if !onDisk {
+				_, err = s.relayOutput(ctx, runtime, containerID, "", machineID, entrypointExec, streams, after)
+				if ctx.Err() != nil {
+					return
+				}
+				if earliest, gone := v1alpha2.EarliestOffset(err); gone {
+					s.setRelayed(containerID, "", earliest)
+					continue
+				}
+				if !s.movedOn(containerID, machineID) {
+					if err == nil {
+						return
+					}
+					if v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
+						s.log.Warn("relay container output", "machine", machineID, "error", err)
+						return
+					}
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -176,7 +219,7 @@ func (s *Shim) relay(containerID, execID string) {
 	streams := p.Stdio
 	after, inputAt := p.Relayed, p.InputWritten
 	ctx, cancel := context.WithCancel(s.ctx)
-	used := s.sleep.use(machineID)
+	used := s.sleep.use(containerID)
 	if streams.Stdin != "" {
 		s.wg.Go(func() {
 			s.relayInput(ctx, runtime, containerID, execID, machineID, runtimeExecID, streams.Stdin, inputAt)

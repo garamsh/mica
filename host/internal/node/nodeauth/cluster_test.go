@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/garamsh/mvmd/host/internal/node"
@@ -17,7 +19,9 @@ import (
 )
 
 // fakeCluster answers a Pod and a Sandbox, and records each patch with its
-// media type; a patch whose resourceVersion is not "7" is a conflict.
+// media type; a metadata patch whose resourceVersion is not "7" is a
+// conflict, and a resize of ws-2 is refused as a resize the kubelet cannot
+// take in place.
 type fakeCluster struct {
 	mu      sync.Mutex
 	patches []recordedPatch
@@ -33,7 +37,7 @@ func newClusterAPI(t *testing.T) (*fakeCluster, *APIServer) {
 	f := &fakeCluster{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/namespaces/team-a/pods/ws-1", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"metadata":{"uid":"uid-1"},"spec":{"containers":[{"name":"ws","envFrom":[{"secretRef":{"name":"s"}}]}]}}`)
+		_, _ = io.WriteString(w, `{"metadata":{"uid":"uid-1"},"spec":{"containers":[{"name":"ws","envFrom":[{"secretRef":{"name":"s"}}]}]},"status":{"conditions":[{"type":"PodResizePending","status":"True","reason":"Deferred"}]}}`)
 	})
 	mux.HandleFunc("GET /apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-1", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"7","annotations":{"a":"b"}},"status":{"conditions":[{"type":"Ready","status":"True","reason":"R","message":"","lastTransitionTime":"2026-12-17T00:00:00Z"}]}}`)
@@ -44,7 +48,7 @@ func newClusterAPI(t *testing.T) (*fakeCluster, *APIServer) {
 		f.mu.Lock()
 		f.patches = append(f.patches, recordedPatch{path: r.URL.Path, contentType: r.Header.Get("Content-Type"), body: body})
 		f.mu.Unlock()
-		if body["metadata"].(map[string]any)["resourceVersion"] != "7" {
+		if metadata, ok := body["metadata"].(map[string]any); ok && metadata["resourceVersion"] != "7" {
 			http.Error(w, "conflict", http.StatusConflict)
 			return
 		}
@@ -52,6 +56,10 @@ func newClusterAPI(t *testing.T) (*fakeCluster, *APIServer) {
 	}
 	mux.HandleFunc("PATCH /apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-1", patch)
 	mux.HandleFunc("PATCH /apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-1/status", patch)
+	mux.HandleFunc("PATCH /api/v1/namespaces/team-a/pods/ws-1/resize", patch)
+	mux.HandleFunc("PATCH /api/v1/namespaces/team-a/pods/ws-2/resize", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "pod updates may not change fields other than resources", http.StatusUnprocessableEntity)
+	})
 	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
@@ -69,6 +77,8 @@ func TestAPIServer_ReadsAPodAndASandbox(t *testing.T) {
 	assert.Equal(t, "uid-1", pod.UID)
 	require.Len(t, pod.Spec.Containers, 1)
 	assert.Equal(t, "s", pod.Spec.Containers[0].EnvFrom[0].SecretRef.Name)
+	require.Len(t, pod.Status.Conditions, 1)
+	assert.Equal(t, corev1.PodReasonDeferred, pod.Status.Conditions[0].Reason, "a resize's progress is read from the Pod's status")
 
 	_, err = api.Pod(t.Context(), "team-a", "other")
 	assert.ErrorIs(t, err, node.ErrPodNotFound)
@@ -106,4 +116,34 @@ func TestAPIServer_WritesByMergePatchAgainstTheVersionRead(t *testing.T) {
 	assert.Equal(t, "/apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-1/status", f.patches[2].path)
 	conditions := f.patches[2].body["status"].(map[string]any)["conditions"].([]any)
 	assert.Equal(t, node.ConditionGuestReady, conditions[0].(map[string]any)["type"])
+}
+
+func TestAPIServer_ResizesAPodsMemoryInPlace(t *testing.T) {
+	f, api := newClusterAPI(t)
+	require.NoError(t, api.ResizeMemory(t.Context(), "team-a", "ws-1", "ws", resource.MustParse("16Mi")))
+	require.Len(t, f.patches, 1)
+	p := f.patches[0]
+	assert.Equal(t, "/api/v1/namespaces/team-a/pods/ws-1/resize", p.path)
+	assert.Equal(t, "application/strategic-merge-patch+json", p.contentType, "the container list merges by name")
+	assert.Equal(t, map[string]any{"containers": []any{map[string]any{
+		"name":      "ws",
+		"resources": map[string]any{"requests": map[string]any{"memory": "16Mi"}},
+	}}}, p.body["spec"])
+
+	err := api.ResizeMemory(t.Context(), "team-a", "ws-2", "ws", resource.MustParse("16Mi"))
+	assert.ErrorIs(t, err, node.ErrResizeRefused)
+	err = api.ResizeMemory(t.Context(), "team-a", "other", "ws", resource.MustParse("16Mi"))
+	assert.ErrorIs(t, err, node.ErrPodNotFound)
+}
+
+func TestAPIServer_SuspendsASandbox(t *testing.T) {
+	f, api := newClusterAPI(t)
+	require.NoError(t, api.SuspendSandbox(t.Context(), ws1))
+	require.Len(t, f.patches, 1)
+	assert.Equal(t, "/apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-1", f.patches[0].path)
+	assert.Equal(t, "application/merge-patch+json", f.patches[0].contentType)
+	assert.Equal(t, map[string]any{"operatingMode": "Suspended"}, f.patches[0].body["spec"])
+
+	err := api.SuspendSandbox(t.Context(), nodeapi.Sandbox{Namespace: "team-a", Name: "other"})
+	assert.ErrorIs(t, err, node.ErrSandboxNotFound)
 }

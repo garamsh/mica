@@ -87,6 +87,70 @@ type container struct {
 	MachineID  string              `json:"machineId,omitempty"`
 	Proc       *process            `json:"process"`
 	Execs      map[string]*process `json:"execs,omitempty"`
+	// Disk is set while the container's VM sleeps on the node's disk.
+	Disk *diskSleep `json:"diskSleep,omitempty"`
+	// Restores counts the restores asked for the VM, which name each
+	// restored Machine and its snapshots.
+	Restores int `json:"restores,omitempty"`
+	// Memory is set while the Pod's memory request is not what its spec
+	// asked for at the create, or a change of it is being asked.
+	Memory *podMemory `json:"podMemory,omitempty"`
+	// StaleSnapshots are snapshots of the VM no longer needed and not yet
+	// deleted on mvmd.
+	StaleSnapshots []snapshotRef `json:"staleSnapshots,omitempty"`
+}
+
+// snapshotRef names a snapshot on mvmd by its identifier and digest.
+type snapshotRef struct {
+	ID     string `json:"id"`
+	Digest string `json:"digest"`
+}
+
+// diskSleep is a container's VM asleep on the node's disk (ADR 0118 item 2,
+// ADR 0167): a snapshot of its Machine, whose VMM is ended.
+type diskSleep struct {
+	Snapshot snapshotRef `json:"snapshot"`
+	// Since is when the VM went to sleep, in memory or on the disk, and
+	// Cause what put it there.
+	Since time.Time `json:"since"`
+	Cause string    `json:"cause"`
+	// MemoryBytes is the VM's memory, which its restore takes from the
+	// node's wake reserve.
+	MemoryBytes uint64 `json:"memoryBytes"`
+	// NetworkPolicy is the Machine's policy as protojson, which the restore
+	// applies to the restored Machine.
+	NetworkPolicy json.RawMessage `json:"networkPolicy,omitempty"`
+	// Ended says the snapshotted Machine is stopped and deleted; until it
+	// is, a wake resumes that Machine instead of restoring.
+	Ended bool `json:"ended,omitempty"`
+	// Restoring is the Machine a restore was asked to make and that the
+	// records do not hold yet, so a wake after a restart adopts it.
+	Restoring string `json:"restoring,omitempty"`
+}
+
+// podMemory is the node agent's change to the memory request of a Pod's
+// container by in-place resize (ADR 0167 items 3 to 5).
+type podMemory struct {
+	// Container is the Pod's container whose request changes.
+	Container string `json:"container"`
+	// Request is the container's memory request before the shrink, which a
+	// wake grows it back to.
+	Request string `json:"request"`
+	// Shrunk says the API server took the shrink.
+	Shrunk bool `json:"shrunk,omitempty"`
+	// Refused is why the request is left as it is: the API server refused
+	// the shrink, or the Pod's spec does not allow one.
+	Refused string `json:"refused,omitempty"`
+	// Reserve is the memory the VM runs on from the node's wake reserve
+	// since its restore, until the grow is in effect; zero when it runs on
+	// none.
+	Reserve uint64 `json:"reserve,omitempty"`
+	// Covered says VMs moved to the disk freed memory for this one, so it
+	// counts against the reserve no more.
+	Covered bool `json:"covered,omitempty"`
+	// Suspended says the grow was answered Infeasible and the Sandbox was
+	// made Suspended.
+	Suspended bool `json:"suspended,omitempty"`
 }
 
 // records is everything the node agent keeps, as written to its state file.

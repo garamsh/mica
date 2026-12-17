@@ -89,18 +89,21 @@ type Reporter struct {
 }
 
 // report is what the Reporter writes on one Sandbox; asleep is nil for a VM
-// that does not sleep.
+// that does not sleep. keepGuest leaves ConditionGuestReady as the Sandbox
+// holds it, for a VM on the node's disk, whose guest is what it was when it
+// was snapshotted and answers nothing until it wakes.
 type report struct {
-	endpoint string
-	status   metav1.ConditionStatus
-	reason   string
-	message  string
-	asleep   *sleepCause
-	at       time.Time
+	endpoint  string
+	status    metav1.ConditionStatus
+	reason    string
+	message   string
+	keepGuest bool
+	asleep    *sleepCause
+	at        time.Time
 }
 
 func (r report) same(o report) bool {
-	return r.endpoint == o.endpoint && r.status == o.status && r.reason == o.reason && r.message == o.message &&
+	return r.endpoint == o.endpoint && r.status == o.status && r.reason == o.reason && r.message == o.message && r.keepGuest == o.keepGuest &&
 		(r.asleep == nil) == (o.asleep == nil) && (r.asleep == nil || *r.asleep == *o.asleep)
 }
 
@@ -128,17 +131,28 @@ func (r *Reporter) Run(ctx context.Context) {
 	}
 }
 
-// heldVM is a Pod's VM as the records hold it, with the Pod's uid.
+// heldVM is a Pod's VM as the records hold it, with the Pod's uid: key is
+// its container's id, and disk and memory are copies of its records'.
 type heldVM struct {
 	runtime   v1alpha2.RuntimeServiceClient
+	key       string
 	machineID string
 	podUID    string
 	stopped   bool
+	disk      *diskSleep
+	memory    *podMemory
+	stale     []snapshotRef
 }
 
-// vm answers the VM a call acts on, with book as its use and sleep.
-func (h heldVM) vm(book *sleepBook) *vm {
-	return &vm{runtime: h.runtime, machineID: h.machineID, sleep: book}
+// vm answers the VM a call acts on, kept in s's records.
+func (h heldVM) vm(s *Shim) *vm {
+	return &vm{runtime: h.runtime, key: h.key, machineID: h.machineID, sleep: s.sleep, shim: s}
+}
+
+// vmLocked answers the VM of a container, kept in s's records. The caller
+// holds s.mu.
+func (s *Shim) vmLocked(c *container) *vm {
+	return &vm{runtime: s.runtimes[c.Handler], key: c.ID, machineID: c.MachineID, sleep: s.sleep, shim: s}
 }
 
 // heldVMs answers the VM of each Pod the node holds, by its Sandbox.
@@ -154,9 +168,19 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 		if vmc == nil || vmc.MachineID == "" {
 			continue
 		}
-		held[nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}] = heldVM{
-			runtime: s.runtimes[vmc.Handler], machineID: vmc.MachineID, podUID: c.Pod.UID, stopped: vmc.Proc.Status == statusStopped,
+		h := heldVM{
+			runtime: s.runtimes[vmc.Handler], key: vmc.ID, machineID: vmc.MachineID, podUID: c.Pod.UID, stopped: vmc.Proc.Status == statusStopped,
+			stale: slices.Clone(vmc.StaleSnapshots),
 		}
+		if vmc.Disk != nil {
+			d := *vmc.Disk
+			h.disk = &d
+		}
+		if vmc.Memory != nil {
+			m := *vmc.Memory
+			h.memory = &m
+		}
+		held[nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}] = h
 	}
 	return held
 }
@@ -203,6 +227,11 @@ func (r *Reporter) wanted(ctx context.Context, h heldVM) (report, bool) {
 		want.status, want.reason, want.message = metav1.ConditionFalse, ReasonVMNotRunning, "the VM is stopped"
 		return want, true
 	}
+	if h.disk != nil {
+		want.keepGuest = true
+		want.asleep = &sleepCause{since: h.disk.Since, cause: h.disk.Cause, reason: ReasonNodeSnapshot}
+		return want, true
+	}
 	m, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: h.machineID})
 	switch {
 	case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
@@ -213,10 +242,10 @@ func (r *Reporter) wanted(ctx context.Context, h heldVM) (report, bool) {
 	}
 	want.status, want.reason, want.message = guestReady(m.GetMachine())
 	if m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_PAUSED {
-		asleep := r.shim.sleep.paused(h.machineID, causeUnknown)
+		asleep := r.shim.sleep.paused(h.key, causeUnknown)
 		want.asleep = &asleep
 	} else {
-		r.shim.sleep.notAsleep(h.machineID)
+		r.shim.sleep.notAsleep(h.key)
 	}
 	return want, true
 }
@@ -253,9 +282,10 @@ func guestReady(m *v1alpha2.Machine) (metav1.ConditionStatus, string, string) {
 }
 
 // write puts want on the Sandbox: the endpoint when the node serves the node
-// API, ConditionGuestReady, keeping its transition time while its status
-// stands, and ConditionSleep while the VM sleeps, its transition time when it
-// fell asleep. A Sandbox the API server does not hold is left alone.
+// API, ConditionGuestReady unless want keeps it, keeping its transition time
+// while its status stands, and ConditionSleep while the VM sleeps, its
+// transition time when it fell asleep. A Sandbox the API server does not hold
+// is left alone.
 func (r *Reporter) write(ctx context.Context, sandbox nodeapi.Sandbox, want report) error {
 	obj, err := r.sandboxes.Sandbox(ctx, sandbox)
 	if errors.Is(err, ErrSandboxNotFound) {
@@ -271,7 +301,7 @@ func (r *Reporter) write(ctx context.Context, sandbox nodeapi.Sandbox, want repo
 		}
 	}
 	conditions := slices.Clone(obj.Conditions)
-	changed := meta.SetStatusCondition(&conditions, metav1.Condition{
+	changed := !want.keepGuest && meta.SetStatusCondition(&conditions, metav1.Condition{
 		Type: ConditionGuestReady, Status: want.status, Reason: want.reason, Message: want.message,
 		LastTransitionTime: metav1.NewTime(r.now()),
 	})
@@ -294,8 +324,12 @@ func setSleep(conditions *[]metav1.Condition, asleep *sleepCause) bool {
 	if asleep == nil {
 		return meta.RemoveStatusCondition(conditions, ConditionSleep)
 	}
+	reason := asleep.reason
+	if reason == "" {
+		reason = ReasonPaused
+	}
 	want := metav1.Condition{
-		Type: ConditionSleep, Status: metav1.ConditionTrue, Reason: ReasonPaused, Message: asleep.cause,
+		Type: ConditionSleep, Status: metav1.ConditionTrue, Reason: reason, Message: asleep.cause,
 		LastTransitionTime: metav1.NewTime(asleep.since),
 	}
 	if cur != nil && cur.Status == want.Status && cur.Reason == want.Reason && cur.Message == want.Message && cur.LastTransitionTime.Equal(&want.LastTransitionTime) {
