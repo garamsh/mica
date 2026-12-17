@@ -1,0 +1,21 @@
+{{- /*
+The containerd configuration template of a k3s node whose containerd is 2 (ADR 0120 items 4 and 5).
+k3s renders its containerd's configuration from a template of its own, so the mvmd-node package
+installs this template in /usr/share/mvmd-node/k3s/, and the operator copies it to
+/var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl, or adds the runtimes below to a
+template of their own, and restarts k3s. It is k3s's own configuration and mvmd's two runtime
+handlers, which /etc/containerd/conf.d/20-mvmd.toml of the package also names.
+*/ -}}
+{{ template "base" . }}
+
+[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light]
+  runtime_type = "io.containerd.mvmd.v2"
+  runtime_path = "/usr/bin/containerd-shim-mvmd-v2"
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light.options]
+    ConfigPath = "/usr/share/mvmd-node/shim/mvmd-light.json"
+
+[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-computer]
+  runtime_type = "io.containerd.mvmd.v2"
+  runtime_path = "/usr/bin/containerd-shim-mvmd-v2"
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-computer.options]
+    ConfigPath = "/usr/share/mvmd-node/shim/mvmd-computer.json"

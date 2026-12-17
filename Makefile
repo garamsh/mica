@@ -417,9 +417,10 @@ SLUICE_VERSION = $(shell go list -m -f '{{.Version}}' github.com/garamsh/sluice/
 # notices that tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh download into
 # $(VMM_FETCH), which is kept between runs, and verify against their pins (ADR 0090). mvm-hostd
 # depends on the sluice package at SLUICE_VERSION exactly, which this repository does not build
-# (ADR 0151). It also builds containerd-shim-mvmd-v2 and, with packaging/talos/build.sh, the Talos
-# system extension that carries it and its two runtime handlers into $(TALOS_EXTENSION_DIR), an
-# OCI image layout tar (ADR 0154). The packages are amd64 only.
+# (ADR 0151). It also builds containerd-shim-mvmd-v2, which the package mvmd-node carries with the
+# containerd drop-in and the k3s template of its two runtime handlers (ADR 0120 item 4), and, with
+# packaging/talos/build.sh, the Talos system extension that carries it and the same handlers into
+# $(TALOS_EXTENSION_DIR), an OCI image layout tar (ADR 0154). The packages are amd64 only.
 PACKAGES_DIR := $(BUILD)/packages
 TALOS_EXTENSION_DIR := $(BUILD)/talos-extension
 PACKAGE_INPUTS := $(BUILD)/package-inputs

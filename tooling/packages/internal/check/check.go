@@ -11,7 +11,9 @@
 // that give each system user with a fixed ID the one lib/wire names, which the post-install script
 // requires; a guest.json that names each guest file of mvm-guest by its SHA-256; and a vmm.json in
 // each VMM package that names its binary by its path and SHA-256, the upstream licence of each VMM
-// package and its licence notices.
+// package and its licence notices; and, in mvmd-node, a containerd drop-in and a k3s template that
+// add each runtime handler of mvmd's RuntimeClasses with the package's shim and that handler's
+// configuration.
 package check
 
 import (
@@ -78,7 +80,16 @@ const (
 	guestLicences = "GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND Unlicense AND Zlib"
 	// upstreamVMM is the licence of both VMMs as their upstream releases state it (ADR 0090).
 	upstreamVMM = "Apache-2.0 AND BSD-3-Clause"
+	// The shim, its handlers' configurations, the containerd drop-in and the k3s template
+	// mvmd-node installs (ADR 0120 item 4).
+	shimBinary       = "/usr/bin/containerd-shim-mvmd-v2"
+	nodeShare        = "/usr/share/mvmd-node/"
+	containerdDropIn = "/etc/containerd/conf.d/20-mvmd.toml"
+	k3sTemplate      = nodeShare + "k3s/config-v3.toml.tmpl"
 )
+
+// runtimeHandlers are the containerd runtime handlers of mvmd's RuntimeClasses.
+var runtimeHandlers = []string{"mvmd-light", "mvmd-computer"}
 
 // specs is every package of a release.
 var specs = []spec{
@@ -113,6 +124,9 @@ var specs = []spec{
 			vmmDir + "cloud_hypervisor/cloud-hypervisor": exe, vmmDir + "cloud_hypervisor/vmm.json": data,
 			"/usr/share/doc/mvm-vmm-cloud-hypervisor/Apache-2.0.txt":   data,
 			"/usr/share/doc/mvm-vmm-cloud-hypervisor/BSD-3-Clause.txt": data}},
+	{name: "mvmd-node", files: map[string]fs.FileMode{
+		shimBinary: exe, nodeShare + "shim/mvmd-light.json": data, nodeShare + "shim/mvmd-computer.json": data,
+		containerdDropIn: data, k3sTemplate: data}},
 }
 
 // Versions returns the versions the three formats give a release's tag, as packaging/build.sh
@@ -417,7 +431,68 @@ func verifyRoot(root string, units []string) []error {
 		errs = append(errs, fmt.Errorf("systemd-sysusers: %v: %s", err, out))
 	}
 	errs = append(errs, checkGuest(root)...)
+	errs = append(errs, checkNode(root)...)
 	return append(errs, checkVMMs(root)...)
+}
+
+// checkNode reads what mvmd-node installs and fails unless each runtime handler's shim
+// configuration names that handler, and the containerd drop-in and the k3s template each add every
+// handler of type io.containerd.mvmd.v2 that runs the package's shim with its own configuration.
+func checkNode(root string) []error {
+	var errs []error
+	for _, h := range runtimeHandlers {
+		path := nodeShare + "shim/" + h + ".json"
+		b, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		var c struct {
+			RuntimeHandler string `json:"runtimeHandler"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&c); err != nil {
+			errs = append(errs, fmt.Errorf("mvmd-node: %s: %w", path, err))
+		} else if c.RuntimeHandler != h {
+			errs = append(errs, fmt.Errorf("mvmd-node: %s names the handler %q, not %q", path, c.RuntimeHandler, h))
+		}
+	}
+	for _, path := range []string{containerdDropIn, k3sTemplate} {
+		b, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		// Each line by the table it is in, the lines before the first table under "".
+		tables := map[string]map[string]bool{}
+		table := ""
+		for line := range strings.Lines(string(b)) {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+				table = strings.Trim(line, "[]")
+				continue
+			}
+			if tables[table] == nil {
+				tables[table] = map[string]bool{}
+			}
+			tables[table][line] = true
+		}
+		for _, h := range runtimeHandlers {
+			runtime := `plugins."io.containerd.cri.v1.runtime".containerd.runtimes.` + h
+			for table, want := range map[string][]string{
+				runtime:              {`runtime_type = "io.containerd.mvmd.v2"`, `runtime_path = "` + shimBinary + `"`},
+				runtime + ".options": {`ConfigPath = "` + nodeShare + "shim/" + h + `.json"`},
+			} {
+				for _, line := range want {
+					if !tables[table][line] {
+						errs = append(errs, fmt.Errorf("mvmd-node: %s has no line %s in [%s]", path, line, table))
+					}
+				}
+			}
+		}
+	}
+	return errs
 }
 
 // checkGuest reads the guest.json mvm-guest installs and fails unless each file it names is one the
