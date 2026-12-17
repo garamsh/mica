@@ -1,0 +1,150 @@
+package runtimeapitest
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+)
+
+// MachineIdentifier checks the form of a Machine identifier (RA-12): Create Machine refuses as
+// invalid one that is empty, "." or "..", holds a "/" or a NUL, makes a root disk name that is
+// not a disk identifier, or is longer than 250 bytes, and makes nothing; 250 bytes are accepted.
+func MachineIdentifier(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	bad := []string{"", ".", "..", "a/b", "/a", "a\x00b", "tmp", "tmp-" + r.name("x"), strings.Repeat("m", 251)}
+	for _, id := range bad {
+		_, err := r.c.CreateMachine(r.ctx(), r.request(id))
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "create "+quote(id))
+	}
+	list, err := r.c.ListMachines(r.ctx(), &v1alpha2.ListMachinesRequest{})
+	require.NoError(t, err)
+	for _, m := range list.GetMachines() {
+		assert.NotContains(t, bad, m.GetId(), "a refused create makes no Machine")
+	}
+
+	longest := r.name("rat-id")
+	longest += strings.Repeat("m", 250-len(longest))
+	r.create(longest)
+	r.state(longest, v1alpha2.MachineState_MACHINE_STATE_CREATED, "a create of 250 bytes")
+}
+
+func quote(id string) string {
+	if len(id) > 20 {
+		return fmt.Sprintf("an identifier of %d bytes", len(id))
+	}
+	return strconv.Quote(id)
+}
+
+// CreateRepeat checks the request ID of Create Machine (RA-11, RA-14, RA-27): a repeat with the
+// same identifier, request ID and parameters returns the original outcome, and the identifier
+// under another request ID or other parameters is a conflict that changes nothing. A Machine is
+// created Created and not booted (RA-22, RA-46).
+func CreateRepeat(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	id := r.name("rat-repeat")
+	created := r.create(id)
+	assert.Equal(t, id, created.GetId())
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_CREATED.String(), created.GetState().String())
+	assert.Equal(t, cfg.ImageDigest, created.GetImageDigest())
+
+	again, err := r.c.CreateMachine(r.ctx(), r.request(id))
+	require.NoError(t, err, "the same request again")
+	assert.Equal(t, id, again.GetMachine().GetId())
+	assert.Equal(t, created.GetRootDiskBytes(), again.GetMachine().GetRootDiskBytes())
+
+	other := r.request(id)
+	other.RequestId = "other-" + id
+	_, err = r.c.CreateMachine(r.ctx(), other)
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "the identifier under another request ID")
+
+	bigger := r.request(id)
+	bigger.RootDiskBytes *= 2
+	_, err = r.c.CreateMachine(r.ctx(), bigger)
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "the same request ID with another root disk size")
+
+	now := r.inspect(id)
+	assert.Equal(t, created.GetRootDiskBytes(), now.GetRootDiskBytes(), "a conflict changes nothing")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_CREATED.String(), now.GetState().String())
+}
+
+// Lifecycle checks the state-targeting calls (RA-15) through the Machine states (RA-22 to RA-25):
+// Start (RA-28), Pause (RA-30), Resume (RA-31), Stop (RA-29) and Delete Machine (RA-34), each
+// refused as a failed precondition from a state it does not apply to and a success with no change
+// when repeated; a call on an absent Machine is not found; Inspect and List report the Machine with
+// its image and the Driver in service (RA-88, RA-89), and reading changes nothing (RA-21).
+func Lifecycle(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	r.arm()
+	id := r.name("rat-life")
+	r.create(id)
+	driver := r.info().GetDrivers()[0].GetDriver()
+
+	absent := r.name("rat-absent")
+	_, err := r.c.StartMachine(r.ctx(), &v1alpha2.StartMachineRequest{MachineId: absent})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "start an absent Machine")
+	_, err = r.c.InspectMachine(r.ctx(), &v1alpha2.InspectMachineRequest{MachineId: absent})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "inspect an absent Machine")
+	_, err = r.c.PauseMachine(r.ctx(), &v1alpha2.PauseMachineRequest{MachineId: absent})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "pause an absent Machine")
+
+	stopped := r.stop(id)
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_CREATED.String(), stopped.GetState().String(), "a stop of a Created Machine succeeds and changes nothing")
+	_, err = r.c.PauseMachine(r.ctx(), &v1alpha2.PauseMachineRequest{MachineId: id})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "pause a Created Machine")
+	_, err = r.c.ResumeMachine(r.ctx(), &v1alpha2.ResumeMachineRequest{MachineId: id})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "resume a Created Machine")
+	r.state(id, v1alpha2.MachineState_MACHINE_STATE_CREATED, "refused calls")
+
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), r.start(id).GetState().String(), "start")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), r.start(id).GetState().String(), "a repeated start succeeds")
+	running := r.inspect(id)
+	assert.Equal(t, cfg.ImageDigest, running.GetImageDigest())
+	assert.Equal(t, driver.GetName(), running.GetDriver().GetName(), "the Driver in service")
+	assert.Equal(t, driver.GetVersion(), running.GetDriver().GetVersion(), "the Driver in service")
+	assert.Regexp(t, sha256Hex, running.GetKernelDigest(), "the digest of the kernel the guest booted")
+	assert.True(t, proto.Equal(running, r.inspect(id)), "a read changes nothing")
+
+	_, err = r.c.DeleteMachine(r.ctx(), &v1alpha2.DeleteMachineRequest{MachineId: id})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "delete a Running Machine")
+	_, err = r.c.ResumeMachine(r.ctx(), &v1alpha2.ResumeMachineRequest{MachineId: id})
+	require.NoError(t, err, "a resume of a Running Machine succeeds")
+
+	for range 2 {
+		resp, err := r.c.PauseMachine(r.ctx(), &v1alpha2.PauseMachineRequest{MachineId: id})
+		require.NoError(t, err, "pause, and pause again")
+		assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED.String(), resp.GetMachine().GetState().String())
+	}
+	_, err = r.c.DeleteMachine(r.ctx(), &v1alpha2.DeleteMachineRequest{MachineId: id})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "delete a Paused Machine")
+	r.state(id, v1alpha2.MachineState_MACHINE_STATE_PAUSED, "a refused delete")
+	resumed, err := r.c.ResumeMachine(r.ctx(), &v1alpha2.ResumeMachineRequest{MachineId: id})
+	require.NoError(t, err, "resume")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), resumed.GetMachine().GetState().String())
+
+	list, err := r.c.ListMachines(r.ctx(), &v1alpha2.ListMachinesRequest{})
+	require.NoError(t, err)
+	i := slices.IndexFunc(list.GetMachines(), func(m *v1alpha2.Machine) bool { return m.GetId() == id })
+	require.GreaterOrEqual(t, i, 0, "List reports the Machine")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), list.GetMachines()[i].GetState().String())
+	assert.Equal(t, cfg.ImageDigest, list.GetMachines()[i].GetImageDigest())
+
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED.String(), r.stop(id).GetState().String(), "stop")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED.String(), r.stop(id).GetState().String(), "a repeated stop succeeds")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), r.start(id).GetState().String(), "a start from Stopped")
+	r.stop(id)
+
+	for range 2 {
+		_, err = r.c.DeleteMachine(r.ctx(), &v1alpha2.DeleteMachineRequest{MachineId: id})
+		require.NoError(t, err, "delete, and delete again")
+	}
+	_, err = r.c.InspectMachine(r.ctx(), &v1alpha2.InspectMachineRequest{MachineId: id})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "inspect a deleted Machine")
+}

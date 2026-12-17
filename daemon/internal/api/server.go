@@ -175,6 +175,7 @@ func (s *Server) GetRuntimeInfo(ctx context.Context, _ *v1alpha2.GetRuntimeInfoR
 	}
 	resp := &v1alpha2.GetRuntimeInfoResponse{
 		ApiVersions: []string{Version},
+		Release:     v1alpha2.Release,
 		Capacity: &v1alpha2.NodeCapacity{
 			Cpus: have.CPUs, MemoryBytes: have.MemoryBytes,
 			StateTotalBytes: have.StateTotalBytes, StateAvailableBytes: have.StateAvailableBytes,

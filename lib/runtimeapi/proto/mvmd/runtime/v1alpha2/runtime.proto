@@ -1011,6 +1011,12 @@ message GetRuntimeInfoResponse {
   // its VMM, and it leaves this list when it has ended. Empty when there is
   // none.
   repeated OrphanedSupervisor orphaned_supervisors = 7;
+  // The release of v1alpha2 the node serves (runtime-api.md, Scope and
+  // version): each addition to the version is the next release, so a caller
+  // uses an element only once the release it was added in is at most this
+  // figure. Zero is a node built before releases were numbered, which a caller
+  // takes as older than release 1.
+  uint32 release = 8;
 }
 
 // OrphanedSupervisor is a supervisor, and with it a VMM, that runs under a
