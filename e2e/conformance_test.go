@@ -47,7 +47,7 @@ func TestE2E_RuntimeAPIConformance(t *testing.T) {
 	program, err := entryProgram()
 	require.NoError(t, err)
 	image := n.registry.publishImage("conformance", imageConfig{Entrypoint: []string{"/bin/entry"}, Env: []string{"CONF_IMAGE=from-image"}},
-		layer(dir("bin"), executable("bin/entry", string(program))))
+		layer(dir("bin"), executable("bin/entry", string(program)), dir("tmp")))
 	pullCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	_, err = n.client.PullImage(pullCtx, &v1alpha2.PullImageRequest{Image: &v1alpha2.ImageRef{Repository: image.Repository, Digest: image.Digest}})

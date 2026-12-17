@@ -32,7 +32,8 @@ type Config struct {
 	Conn grpc.ClientConnInterface
 	// ImageDigest is the digest of an image the node holds whose entrypoint runs until the
 	// Machine is stopped, such as one running "sleep infinity", booted with a Guest Agent that
-	// serves the file calls, which Files sends under /tmp.
+	// serves the file calls, which Files sends under /tmp. The image holds the directory /tmp,
+	// which ExecDefaults and CreateFields start a Machine in as its working directory.
 	ImageDigest string
 	// Resources are what each Machine the scenarios create is given; zero is 1 vCPU and 256 MiB.
 	Resources *v1alpha2.Resources
