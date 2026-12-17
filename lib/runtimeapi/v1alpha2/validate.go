@@ -5,6 +5,9 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"time"
+
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 var digestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -238,6 +241,96 @@ func (p *NetworkPolicy) Validate() error {
 	for i, rule := range p.GetIngress() {
 		if err := rule.Validate(); err != nil {
 			return fmt.Errorf("ingress rule %d: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// The bounds Create Machine holds its probes to (runtime-api.md, RA-42).
+const (
+	maxProbes        = 8
+	maxProbePath     = 2048
+	maxProbeDuration = 24 * time.Hour
+)
+
+var probeNameForm = regexp.MustCompile(`^[A-Za-z0-9._-]{1,63}$`)
+
+// ValidateProbes refuses the probes Create Machine refuses as invalid, which
+// are those the Guest Agent would refuse (ADR 0054, RA-42): more than 8, a
+// name that is not 1 to 63 letters, digits, '-', '_' and '.' or is given
+// twice, a probe with no kind, an exec with no program, a port outside 1 to
+// 65535, an http_get path that does not begin with '/', is over 2048 bytes or
+// holds a space, a control or a non-ASCII character, a scheme other than
+// http, and an initial delay outside 0 to 24 h or a period or timeout outside
+// 1 ms to 24 h. A refusal names the probe.
+func ValidateProbes(probes []*Probe) error {
+	if len(probes) > maxProbes {
+		return fmt.Errorf("probes: %d probes, at most %d", len(probes), maxProbes)
+	}
+	seen := make(map[string]bool, len(probes))
+	for _, p := range probes {
+		if err := p.validate(); err != nil {
+			return fmt.Errorf("probe %q: %w", p.GetName(), err)
+		}
+		if seen[p.GetName()] {
+			return fmt.Errorf("probe %q: the name is given twice", p.GetName())
+		}
+		seen[p.GetName()] = true
+	}
+	return nil
+}
+
+func (p *Probe) validate() error {
+	if !probeNameForm.MatchString(p.GetName()) {
+		return fmt.Errorf("the name is not 1 to 63 letters, digits, '-', '_' and '.'")
+	}
+	port := func(port uint32) error {
+		if port == 0 || port > 65535 {
+			return fmt.Errorf("port %d is not from 1 to 65535", port)
+		}
+		return nil
+	}
+	switch k := p.GetKind().(type) {
+	case *Probe_Exec:
+		if argv := k.Exec.GetArgv(); len(argv) == 0 || argv[0] == "" {
+			return fmt.Errorf("the exec has no program")
+		}
+	case *Probe_Tcp:
+		if err := port(k.Tcp.GetPort()); err != nil {
+			return err
+		}
+	case *Probe_HttpGet:
+		g := k.HttpGet
+		if err := port(g.GetPort()); err != nil {
+			return err
+		}
+		path := g.GetPath()
+		if !strings.HasPrefix(path, "/") || len(path) > maxProbePath || strings.ContainsFunc(path, func(r rune) bool { return r <= ' ' || r >= 0x7f }) {
+			return fmt.Errorf("the path does not begin with '/', is over %d bytes, or holds a space, a control or a non-ASCII character", maxProbePath)
+		}
+		if g.GetScheme() != "" && g.GetScheme() != "http" {
+			return fmt.Errorf("scheme %q is not http", g.GetScheme())
+		}
+	default:
+		return fmt.Errorf("it has no kind")
+	}
+	for _, d := range []struct {
+		field string
+		value *durationpb.Duration
+		least time.Duration
+	}{
+		{"initial_delay", p.GetInitialDelay(), 0},
+		{"period", p.GetPeriod(), time.Millisecond},
+		{"timeout", p.GetTimeout(), time.Millisecond},
+	} {
+		if d.value == nil {
+			continue
+		}
+		if err := d.value.CheckValid(); err != nil {
+			return fmt.Errorf("%s: %w", d.field, err)
+		}
+		if v := d.value.AsDuration(); v < d.least || v > maxProbeDuration {
+			return fmt.Errorf("%s %v is not from %v to %v", d.field, v, d.least, maxProbeDuration)
 		}
 	}
 	return nil

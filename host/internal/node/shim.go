@@ -279,6 +279,14 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
+	// The probes annotation is checked before the restore branch, so a
+	// malformed one is refused the same way whether the VM is booted or
+	// restored. A restored Machine keeps the probes its snapshot recorded:
+	// RestoreMachineRequest takes none.
+	probes, err := spec.probes()
+	if err != nil {
+		return nil, invalid(err)
+	}
 	from, err := s.restoredSnapshot(ctx, c, digest)
 	if err != nil {
 		return nil, err
@@ -294,7 +302,7 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 	if _, err := s.hold(c); err != nil {
 		return nil, err
 	}
-	if err := s.createMachine(ctx, runtime, c, spec.Process, env, repository, digest); err != nil {
+	if err := s.createMachine(ctx, runtime, c, spec.Process, env, probes, repository, digest); err != nil {
 		s.mu.Lock()
 		delete(s.recs.Containers, c.ID)
 		delete(s.done, procKey{c.ID, ""})
@@ -351,7 +359,7 @@ func (s *Shim) hold(c *container) (*v1alpha1.CreateResponse, error) {
 	return &v1alpha1.CreateResponse{Pid: c.Proc.PID}, nil
 }
 
-func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, proc *ociProcess, env map[string]string, repository, digest string) error {
+func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, proc *ociProcess, env map[string]string, probes []*v1alpha2.Probe, repository, digest string) error {
 	if _, err := runtime.PullImage(ctx, &v1alpha2.PullImageRequest{Image: &v1alpha2.ImageRef{Repository: repository, Digest: digest}}); err != nil {
 		return runtimeError("pull image "+repository+"@"+digest, err)
 	}
@@ -367,6 +375,7 @@ func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServic
 		Env:         envVars,
 		User:        proc.user(),
 		WorkingDir:  proc.Cwd,
+		Probes:      probes,
 		Annotations: map[string]string{"mvmd.garam.sh/sandbox-id": c.SandboxID},
 	}
 	cgroup, err := s.podCgroup(ctx, runtime, c.Handler, c.CgroupPath, cgroupRelease, "the VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before the cgroup")

@@ -3,8 +3,10 @@ package v1alpha2_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
@@ -274,4 +276,62 @@ func TestTerminalSize_Validate(t *testing.T) {
 	assert.NoError(t, (&v1alpha2.ExecRequest{ExecId: "x", RequestId: "r"}).Validate(), "an exec on pipes names no terminal")
 	assert.Error(t, (&v1alpha2.ResizeTerminalRequest{ExecId: "x"}).Validate(), "a resize names a size")
 	assert.Error(t, (&v1alpha2.ResizeTerminalRequest{Size: &v1alpha2.TerminalSize{Rows: 1, Columns: 1}}).Validate(), "a resize names an exec")
+}
+
+func TestValidateProbes(t *testing.T) {
+	http := func() *v1alpha2.Probe {
+		return &v1alpha2.Probe{Name: "http", Kind: &v1alpha2.Probe_HttpGet{HttpGet: &v1alpha2.HttpGetProbe{Port: 8080, Path: "/healthz"}}}
+	}
+	with := func(change func(*v1alpha2.Probe)) []*v1alpha2.Probe {
+		p := http()
+		change(p)
+		return []*v1alpha2.Probe{p}
+	}
+	nine := make([]*v1alpha2.Probe, 9)
+	for i := range nine {
+		nine[i] = &v1alpha2.Probe{Name: "p" + string(rune('0'+i)), Kind: &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{Port: 22}}}
+	}
+	tests := []struct {
+		name   string
+		probes []*v1alpha2.Probe
+		refuse string
+	}{
+		{"none", nil, ""},
+		{"one of each kind with every field", []*v1alpha2.Probe{
+			{Name: "cli.ok", Kind: &v1alpha2.Probe_Exec{Exec: &v1alpha2.ExecProbe{Argv: []string{"/bin/true"}}}},
+			{Name: "ssh_port", Kind: &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{Port: 65535}}},
+			{Name: "http-ready", Kind: &v1alpha2.Probe_HttpGet{HttpGet: &v1alpha2.HttpGetProbe{Port: 1, Path: "/a?b=c", Scheme: "http"}},
+				InitialDelay: durationpb.New(0), Period: durationpb.New(time.Millisecond), Timeout: durationpb.New(24 * time.Hour), SuccessThreshold: 2, FailureThreshold: 5},
+		}, ""},
+		{"eight", nine[:8], ""},
+		{"nine", nine, "at most 8"},
+		{"an empty name", with(func(p *v1alpha2.Probe) { p.Name = "" }), "the name"},
+		{"a name of 64 bytes", with(func(p *v1alpha2.Probe) { p.Name = strings.Repeat("a", 64) }), "the name"},
+		{"a name with a space", with(func(p *v1alpha2.Probe) { p.Name = "a b" }), "the name"},
+		{"a name twice", append(with(func(*v1alpha2.Probe) {}), http()), "given twice"},
+		{"no kind", with(func(p *v1alpha2.Probe) { p.Kind = nil }), "no kind"},
+		{"an exec with no program", with(func(p *v1alpha2.Probe) { p.Kind = &v1alpha2.Probe_Exec{Exec: &v1alpha2.ExecProbe{Argv: []string{""}}} }), "no program"},
+		{"a tcp port of 0", with(func(p *v1alpha2.Probe) { p.Kind = &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{}} }), "port 0"},
+		{"an http port above 65535", with(func(p *v1alpha2.Probe) { p.GetHttpGet().Port = 65536 }), "port 65536"},
+		{"a relative path", with(func(p *v1alpha2.Probe) { p.GetHttpGet().Path = "healthz" }), "the path"},
+		{"a path with a space", with(func(p *v1alpha2.Probe) { p.GetHttpGet().Path = "/a b" }), "the path"},
+		{"a path over 2048 bytes", with(func(p *v1alpha2.Probe) { p.GetHttpGet().Path = "/" + strings.Repeat("a", 2048) }), "the path"},
+		{"https", with(func(p *v1alpha2.Probe) { p.GetHttpGet().Scheme = "https" }), "scheme"},
+		{"a negative initial delay", with(func(p *v1alpha2.Probe) { p.InitialDelay = durationpb.New(-time.Second) }), "initial_delay"},
+		{"a zero period", with(func(p *v1alpha2.Probe) { p.Period = durationpb.New(0) }), "period"},
+		{"a timeout over 24 h", with(func(p *v1alpha2.Probe) { p.Timeout = durationpb.New(25 * time.Hour) }), "timeout"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := v1alpha2.ValidateProbes(tc.probes)
+			if tc.refuse == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tc.refuse)
+			if len(tc.probes) <= 8 {
+				assert.ErrorContains(t, err, `probe "`, "a refusal names the probe")
+			}
+		})
+	}
 }

@@ -40,7 +40,7 @@ Add the system extension `mvmd-shim` of the release to the node's schematic and 
    |---|---|
    | `/usr/bin/containerd-shim-mvmd-v2` | the shim containerd runs for both handlers |
    | `/usr/share/mvmd-node/shim/mvmd-light.json`, `mvmd-computer.json` | each handler's shim configuration, which names the handler the shim passes to the node agent |
-   | `/etc/containerd/conf.d/20-mvmd.toml` | the containerd 2 drop-in that adds both handlers; an upgrade keeps a change made to it |
+   | `/etc/containerd/conf.d/20-mvmd.toml` | the containerd 2 drop-in that adds both handlers, each passing a Pod's annotation `mvmd.garam.sh/probes` into its container's spec, where the node agent reads the VM's probes ([ADR 0170](../architecture/adr/0170-a-workspaces-probes-are-the-pod-annotation-mvmd-garam-sh-probes-which-containerd-passes-into-the-containers-spec-and-the-node-agent-gives-the-pods-machine-amending-adr-0155-item-3.md)); an upgrade keeps a change made to it |
    | `/usr/share/mvmd-node/k3s/config-v3.toml.tmpl` | the k3s template of the next section |
 
 3. containerd reads `/etc/containerd/conf.d/*.toml` only where the `imports` of its configuration file `/etc/containerd/config.toml` names that pattern, and a containerd started without that file reads no drop-in (`cmd/containerd/command/main.go` and `cmd/containerd/server/config/config.go` `LoadConfig` of containerd v2.2.10, read). `containerd config default` of containerd v2.2.10 writes the pattern in `imports` (`cmd/containerd/command/config.go` there, read). So where the node has no such file, write one with `containerd config default | sudo tee /etc/containerd/config.toml`, and where its `imports` line lacks the pattern, add `"/etc/containerd/conf.d/*.toml"` to it.
@@ -51,7 +51,7 @@ Add the system extension `mvmd-shim` of the release to the node's schematic and 
 
 k3s renders its containerd's configuration from a template of its own under `/var/lib/rancher/k3s/agent/etc/containerd/` (k3s's documentation, "Configuring containerd"), so the handlers go in that template, not in `/etc/containerd/conf.d`. Install the package as for kubeadm, then:
 
-1. Copy the template into k3s's containerd directory: `sudo cp /usr/share/mvmd-node/k3s/config-v3.toml.tmpl /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`. It is k3s's own configuration, `{{ template "base" . }}`, followed by both handlers. Where the node already has a template of its own, add the two `runtimes` tables of the package's template to it instead.
+1. Copy the template into k3s's containerd directory: `sudo cp /usr/share/mvmd-node/k3s/config-v3.toml.tmpl /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`. It is k3s's own configuration, `{{ template "base" . }}`, followed by both handlers. Where the node already has a template of its own, add the two `runtimes` tables of the package's template to it instead, their `pod_annotations` lines included: without them the VMs get no probes.
 2. Restart k3s (`k3s` on a server, `k3s-agent` on an agent), which renders the template into its containerd's configuration and restarts its containerd. (read)
 
 The template is for a k3s release whose containerd is 2, which reads `config-v3.toml.tmpl`; a k3s whose containerd is 1.7 does not meet the containerd 2 requirement.
