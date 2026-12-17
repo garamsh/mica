@@ -5,6 +5,8 @@
 # container cannot reach. It fails unless the stage-0 builder the packages start from has the config
 # digest of builder.env, the same one image/builder/run.sh checks. NARU_PKGS_NO_CACHE=1 builds
 # every stage anew, which make image-repro sets so that its two builds share nothing.
+# MVMD_COMMIT is the mvmd commit the image carries; unset, it is this repository's HEAD.
+# NARU_PKGS_BUILDER names the buildx builder to build in; unset, a builder of the pinned BUILDKIT_IMAGE is created under a name derived from that image and reused.
 #
 # Usage: build.sh <out-dir> [<group>...]
 # The groups are those of the bake file: default (what make image needs), upgrade (the two
@@ -29,10 +31,10 @@ groups=("${@:-default}")
 # The version the image is built for (the Makefile's IMAGE_VERSION): naru-init reports it and the
 # naru-orch extension names it.
 : "${NARU_VERSION:?pkgs: NARU_VERSION is the version the image is built for}"
-# The mvmd commit the image carries is the one the Go modules pin, which naru-release resolves (the
-# release's component list resolves it the same way), so the daemon and the client hostd is compiled
-# against are one version.
-MVMD_COMMIT=$(cd "$here/../../tooling/qemu" && go run ./cmd/naru-release commit -root "$here/../.." mvmd)
+# The mvmd commit the image carries is this repository's HEAD; a dirty tree does not fail it, for
+# the image labels name the commit built, not the exact tree state. The mvmd module is pinned with a
+# replace directive in the merged repository, so naru-release cannot resolve it as a version.
+MVMD_COMMIT=${MVMD_COMMIT:-$(git -C "$here/../.." rev-parse HEAD)}
 export MVMD_COMMIT
 docker=${DOCKER:-docker}
 if ! "$docker" version >/dev/null 2>&1; then
@@ -40,9 +42,15 @@ if ! "$docker" version >/dev/null 2>&1; then
   exit 1
 fi
 # The BuildKit container run.sh creates; see there for why it is not the daemon's own BuildKit.
-bk=naru-buildkit-${BUILDKIT_IMAGE##*:}
+# NARU_PKGS_BUILDER names an existing builder to build in; unset, the builder of the pinned
+# BUILDKIT_IMAGE is created under a name derived from that image when absent.
+bk=${NARU_PKGS_BUILDER:-naru-buildkit-${BUILDKIT_IMAGE##*:}}
 bk=${bk:0:30}
 if ! "$docker" buildx inspect "$bk" >/dev/null 2>&1; then
+  if [ -n "${NARU_PKGS_BUILDER:-}" ]; then
+    echo "builder $NARU_PKGS_BUILDER does not exist" >&2
+    exit 1
+  fi
   "$docker" buildx create --name "$bk" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" >&2
 fi
 
