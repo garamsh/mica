@@ -10,6 +10,7 @@ import (
 	"net/url"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/garamsh/mvmd/host/internal/node"
@@ -22,6 +23,7 @@ const mergePatch = "application/merge-patch+json"
 var (
 	_ node.PodReader     = (*APIServer)(nil)
 	_ node.SandboxWriter = (*APIServer)(nil)
+	_ node.PodResizer    = (*APIServer)(nil)
 )
 
 // call sends a request and decodes a 2xx JSON answer into out; any other
@@ -62,14 +64,17 @@ func translate(err error, notFound error) error {
 	return err
 }
 
-// Pod reads a Pod's uid, annotations and spec.
+func podPath(namespace, name string) string {
+	return "/api/v1/namespaces/" + url.PathEscape(namespace) + "/pods/" + url.PathEscape(name)
+}
+
+// Pod reads a Pod's uid, annotations, spec and status.
 func (a *APIServer) Pod(ctx context.Context, namespace, name string) (node.Pod, error) {
 	var pod corev1.Pod
-	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/pods/" + url.PathEscape(name)
-	if err := a.call(ctx, http.MethodGet, path, "", nil, &pod); err != nil {
+	if err := a.call(ctx, http.MethodGet, podPath(namespace, name), "", nil, &pod); err != nil {
 		return node.Pod{}, translate(err, node.ErrPodNotFound)
 	}
-	return node.Pod{UID: string(pod.UID), Annotations: pod.Annotations, Spec: pod.Spec}, nil
+	return node.Pod{UID: string(pod.UID), Annotations: pod.Annotations, Spec: pod.Spec, Status: pod.Status}, nil
 }
 
 // sandboxDocument is the part of a Sandbox the node agent reads and writes.
@@ -140,4 +145,35 @@ func (a *APIServer) SetConditions(ctx context.Context, ref nodeapi.Sandbox, reso
 		return "", translate(err, node.ErrSandboxNotFound)
 	}
 	return out.Metadata.ResourceVersion, nil
+}
+
+// ResizeMemory sets the memory request of a Pod's container by a strategic
+// merge patch of the Pod's resize subresource, which changes the container's
+// resources and nothing else. An answer of 422, a resize the API server finds
+// invalid, is node.ErrResizeRefused.
+func (a *APIServer) ResizeMemory(ctx context.Context, namespace, name, container string, request resource.Quantity) error {
+	type containerPatch struct {
+		Name      string `json:"name"`
+		Resources struct {
+			Requests corev1.ResourceList `json:"requests"`
+		} `json:"resources"`
+	}
+	c := containerPatch{Name: container}
+	c.Resources.Requests = corev1.ResourceList{corev1.ResourceMemory: request}
+	patch := map[string]any{"spec": map[string]any{"containers": []containerPatch{c}}}
+	var out corev1.Pod
+	err := a.call(ctx, http.MethodPatch, podPath(namespace, name)+"/resize", strategicMergePatch, patch, &out)
+	var se *statusError
+	if errors.As(err, &se) && se.code == http.StatusUnprocessableEntity {
+		return fmt.Errorf("%w: %v", node.ErrResizeRefused, err)
+	}
+	return translate(err, node.ErrPodNotFound)
+}
+
+// SuspendSandbox sets a Sandbox's spec.operatingMode to Suspended by a merge
+// patch, which agent-sandbox answers by ending its Pod.
+func (a *APIServer) SuspendSandbox(ctx context.Context, ref nodeapi.Sandbox) error {
+	patch := map[string]any{"spec": map[string]any{"operatingMode": "Suspended"}}
+	var out sandboxDocument
+	return translate(a.call(ctx, http.MethodPatch, sandboxPath(ref), mergePatch, patch, &out), node.ErrSandboxNotFound)
 }

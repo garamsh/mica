@@ -20,8 +20,14 @@ import (
 // VM's Sandbox carries none.
 const ConditionSleep = "mvmd.garam.sh/Sleep"
 
-// ReasonPaused is ConditionSleep's reason for a VM paused in memory.
-const ReasonPaused = "Paused"
+// ConditionSleep's reasons, the depth a VM sleeps at.
+const (
+	// ReasonPaused is a VM paused in memory.
+	ReasonPaused = "Paused"
+	// ReasonNodeSnapshot is a VM snapshotted to the node's disk, its VMM
+	// ended (ADR 0167).
+	ReasonNodeSnapshot = "NodeSnapshot"
+)
 
 // causeUnknown is what put a VM to sleep when the node agent finds it paused
 // without having paused it, such as before a restart of its own.
@@ -41,9 +47,11 @@ func (e *runtimeCallError) Error() string { return e.op + ": " + e.err.Error() }
 func (e *runtimeCallError) Unwrap() error { return e.err }
 
 // sleepBook keeps, per VM, when it was last used, how many uses are open on
-// it now, and, while it sleeps, since when and what put it to sleep. It is
-// held in memory: a node agent started again treats each VM as just used,
-// and a paused one as paused by an unknown cause.
+// it now, and, while it sleeps in memory, since when and what put it to
+// sleep. A VM is keyed by its container's id, which a restore from the
+// node's disk keeps while the Machine's id changes. It is held in memory: a
+// node agent started again treats each VM as just used, and a paused one as
+// paused by an unknown cause.
 type sleepBook struct {
 	now func() time.Time
 
@@ -51,54 +59,56 @@ type sleepBook struct {
 	vms map[string]*vmUse
 }
 
-// vmUse is one VM's entry in the sleepBook, by machine id.
+// vmUse is one VM's entry in the sleepBook, by container id.
 type vmUse struct {
 	lastUsed time.Time
 	open     int
 	// asleep is set while the VM is paused.
 	asleep *sleepCause
-	// turning is held while the VM is woken or paused, so two connections
-	// arriving together resume it once.
+	// turning is held while the VM is woken, paused or moved to the disk,
+	// so two connections arriving together resume it once.
 	turning sync.Mutex
 }
 
-// sleepCause is what put a VM to sleep, and when.
+// sleepCause is what put a VM to sleep, and when; reason is the depth,
+// ReasonPaused when empty.
 type sleepCause struct {
-	since time.Time
-	cause string
+	since  time.Time
+	cause  string
+	reason string
 }
 
 func newSleepBook(now func() time.Time) *sleepBook {
 	return &sleepBook{now: now, vms: map[string]*vmUse{}}
 }
 
-// entry answers machineID's entry, made as just used when it is new. The
+// entry answers key's entry, made as just used when it is new. The
 // caller holds b.mu.
-func (b *sleepBook) entry(machineID string) *vmUse {
-	u, ok := b.vms[machineID]
+func (b *sleepBook) entry(key string) *vmUse {
+	u, ok := b.vms[key]
 	if !ok {
 		u = &vmUse{lastUsed: b.now()}
-		b.vms[machineID] = u
+		b.vms[key] = u
 	}
 	return u
 }
 
-// turning locks machineID against another wake or pause until the answered
+// turning locks key against another wake or pause until the answered
 // func unlocks it.
-func (b *sleepBook) turning(machineID string) (unlock func()) {
+func (b *sleepBook) turning(key string) (unlock func()) {
 	b.mu.Lock()
-	u := b.entry(machineID)
+	u := b.entry(key)
 	b.mu.Unlock()
 	u.turning.Lock()
 	return u.turning.Unlock
 }
 
-// use opens a use of machineID, which keeps it from counting as idle until
+// use opens a use of key, which keeps it from counting as idle until
 // the answered func closes it.
-func (b *sleepBook) use(machineID string) (done func()) {
+func (b *sleepBook) use(key string) (done func()) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	u := b.entry(machineID)
+	u := b.entry(key)
 	u.open++
 	u.lastUsed = b.now()
 	var once sync.Once
@@ -106,48 +116,60 @@ func (b *sleepBook) use(machineID string) (done func()) {
 		once.Do(func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			u := b.entry(machineID)
+			u := b.entry(key)
 			u.open--
 			u.lastUsed = b.now()
 		})
 	}
 }
 
-// paused records machineID put to sleep by cause, unless it is recorded
+// paused records key put to sleep by cause, unless it is recorded
 // asleep already, and answers what is recorded.
-func (b *sleepBook) paused(machineID, cause string) sleepCause {
+func (b *sleepBook) paused(key, cause string) sleepCause {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	u := b.entry(machineID)
+	u := b.entry(key)
 	if u.asleep == nil {
 		u.asleep = &sleepCause{since: b.now(), cause: cause}
 	}
 	return *u.asleep
 }
 
-// woke records machineID awake and just used.
-func (b *sleepBook) woke(machineID string) {
+// asleep answers since when and why key sleeps in memory, and whether
+// it does, with whether a use is open on it.
+func (b *sleepBook) asleep(key string) (sleepCause, bool, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	u := b.entry(machineID)
+	u := b.entry(key)
+	if u.asleep == nil {
+		return sleepCause{}, false, u.open > 0
+	}
+	return *u.asleep, true, u.open > 0
+}
+
+// woke records key awake and just used.
+func (b *sleepBook) woke(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	u := b.entry(key)
 	u.asleep = nil
 	u.lastUsed = b.now()
 }
 
-// notAsleep records machineID awake without counting it as used, for a VM
+// notAsleep records key awake without counting it as used, for a VM
 // found running.
-func (b *sleepBook) notAsleep(machineID string) {
+func (b *sleepBook) notAsleep(key string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.entry(machineID).asleep = nil
+	b.entry(key).asleep = nil
 }
 
-// idleFor answers how long machineID has had no open use and no use begun or
+// idleFor answers how long key has had no open use and no use begun or
 // ended; zero while a use is open.
-func (b *sleepBook) idleFor(machineID string) time.Duration {
+func (b *sleepBook) idleFor(key string) time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	u := b.entry(machineID)
+	u := b.entry(key)
 	if u.open > 0 {
 		return 0
 	}
@@ -155,16 +177,23 @@ func (b *sleepBook) idleFor(machineID string) time.Duration {
 }
 
 // forget drops the entries of VMs not in held.
-func (b *sleepBook) forget(held func(machineID string) bool) {
+func (b *sleepBook) forget(held func(key string) bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	maps.DeleteFunc(b.vms, func(id string, _ *vmUse) bool { return !held(id) })
 }
 
-// wakeVM resumes target's VM when it is paused and answers the Machine as it
-// runs; a VM in any other state than running or paused is errNotAwake.
+// wakeVM resumes target's VM when it is paused, restores it when it sleeps
+// on the node's disk, and answers the Machine as it runs; a VM in any other
+// state than running or paused is errNotAwake.
 func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
-	defer target.sleep.turning(target.machineID)()
+	defer target.sleep.turning(target.key)()
+	if target.shim != nil {
+		m, err := target.shim.wakeFromDisk(ctx, target)
+		if err != nil || m != nil {
+			return m, err
+		}
+	}
 	resp, err := target.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: target.machineID})
 	if err != nil {
 		return nil, &runtimeCallError{"inspect", err}
@@ -177,7 +206,7 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 		if _, err := target.runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: target.machineID}); err != nil {
 			return nil, &runtimeCallError{"resume", err}
 		}
-		target.sleep.woke(target.machineID)
+		target.sleep.woke(target.key)
 		m.State = v1alpha2.MachineState_MACHINE_STATE_RUNNING
 		return m, nil
 	}
@@ -185,21 +214,27 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 }
 
 // pauseVM pauses target's VM when it runs, recording cause, and answers
-// what put it to sleep; a VM paused already keeps its cause.
+// what put it to sleep; a VM asleep already, in memory or on the node's
+// disk, keeps its cause.
 func pauseVM(ctx context.Context, target *vm, cause string) (sleepCause, error) {
-	defer target.sleep.turning(target.machineID)()
+	defer target.sleep.turning(target.key)()
+	if target.shim != nil {
+		if asleep, onDisk := target.shim.onDisk(target); onDisk {
+			return asleep, nil
+		}
+	}
 	resp, err := target.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: target.machineID})
 	if err != nil {
 		return sleepCause{}, &runtimeCallError{"inspect", err}
 	}
 	switch s := resp.GetMachine().GetState(); s {
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
-		return target.sleep.paused(target.machineID, causeUnknown), nil
+		return target.sleep.paused(target.key, causeUnknown), nil
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		if _, err := target.runtime.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: target.machineID}); err != nil {
 			return sleepCause{}, &runtimeCallError{"pause", err}
 		}
-		return target.sleep.paused(target.machineID, cause), nil
+		return target.sleep.paused(target.key, cause), nil
 	default:
 		return sleepCause{}, fmt.Errorf("%w: it is %s", errNotAwake, stateWord(s))
 	}
@@ -250,18 +285,18 @@ func (p *IdlePauser) Run(ctx context.Context) {
 // pass pauses each held VM idle for the idle time.
 func (p *IdlePauser) pass(ctx context.Context) {
 	held := p.shim.heldVMs()
-	machines := map[string]bool{}
+	keys := map[string]bool{}
 	for _, h := range held {
-		machines[h.machineID] = true
+		keys[h.key] = true
 	}
-	p.shim.sleep.forget(func(id string) bool { return machines[id] })
+	p.shim.sleep.forget(func(key string) bool { return keys[key] })
 	cause := "no use for " + p.after.String()
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
 		h := held[sandbox]
-		if h.stopped || p.shim.sleep.idleFor(h.machineID) < p.after {
+		if h.stopped || h.disk != nil || p.shim.sleep.idleFor(h.key) < p.after {
 			continue
 		}
-		if _, err := pauseVM(ctx, h.vm(p.shim.sleep), cause); err != nil && !errors.Is(err, errNotAwake) {
+		if _, err := pauseVM(ctx, h.vm(p.shim), cause); err != nil && !errors.Is(err, errNotAwake) {
 			p.log.Warn("pause an idle VM", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 		}
 	}

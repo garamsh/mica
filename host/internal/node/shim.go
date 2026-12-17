@@ -79,6 +79,9 @@ type Shim struct {
 
 	// sleep keeps each VM's use and sleep, which has a lock of its own.
 	sleep *sleepBook
+	// deepen asks the DiskSleeper for a pass, after a wake from the node's
+	// disk took memory from the wake reserve.
+	deepen chan struct{}
 }
 
 type procKey struct{ container, exec string }
@@ -96,7 +99,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, sleep: newSleepBook(time.Now)}
+	s := &Shim{path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range recs.Containers {
@@ -334,6 +337,14 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 	if err := req.Validate(); err != nil {
 		return nil, invalid(err)
 	}
+	if req.GetExecId() != "" {
+		// The start is a use of the VM, so it is not put to sleep between
+		// its wake and the exec.
+		defer s.sleep.use(req.GetContainerId())()
+		if err := s.wakeFor(ctx, req.GetContainerId()); err != nil {
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, p, err := s.find(req.GetContainerId(), req.GetExecId())
@@ -364,12 +375,21 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 	return &v1alpha1.StartResponse{Pid: p.PID}, nil
 }
 
-// wake resumes a container's VM that sleeps under its Pod, which the shim
-// API answers as running (ADR 0118 item 2). The caller holds s.mu.
-func (s *Shim) wake(ctx context.Context, c *container) error {
-	_, err := wakeVM(ctx, &vm{runtime: s.runtimes[c.Handler], machineID: c.MachineID, sleep: s.sleep})
-	if err != nil && !errors.Is(err, errNotAwake) {
-		return runtimeError("wake machine "+c.MachineID, err)
+// wakeFor wakes the VM of a running container that sleeps under its Pod,
+// which the shim API answers as running (ADR 0118 item 2). It takes s.mu
+// only to read the records, since a wake from the node's disk writes them; a
+// container that is not a running one is left to the caller's checks.
+func (s *Shim) wakeFor(ctx context.Context, containerID string) error {
+	s.mu.Lock()
+	c, ok := s.recs.Containers[containerID]
+	if !ok || c.Kind != kindContainer || c.Proc.Status != statusRunning {
+		s.mu.Unlock()
+		return nil
+	}
+	target := s.vmLocked(c)
+	s.mu.Unlock()
+	if _, err := wakeVM(ctx, target); err != nil && !errors.Is(err, errNotAwake) {
+		return runtimeError("wake machine "+target.machineID, err)
 	}
 	return nil
 }
@@ -385,9 +405,6 @@ func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *pr
 	env, err := proc.envMap()
 	if err != nil {
 		return invalid(err)
-	}
-	if err := s.wake(ctx, c); err != nil {
-		return err
 	}
 	// The runtime's exec id is new for each start, so an exec id containerd
 	// uses again after a delete is a new command on mvmd too.
@@ -494,6 +511,12 @@ func (s *Shim) kill(ctx context.Context, c *container, execID string, p *process
 		return nil
 	}
 	p.Signalled = signal
+	if c.Disk != nil {
+		// A VM on the node's disk has no VMM to stop: it ends here, and
+		// Delete removes its snapshot.
+		s.stop(c.ID, "", p, signalExitOffset+signal)
+		return nil
+	}
 	grace := StopGrace
 	if signal == sigKill {
 		grace = 0
@@ -594,6 +617,9 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 		}
 	}
 	if c.Kind == kindContainer {
+		if err := s.dropDiskSleep(ctx, c); err != nil {
+			return nil, err
+		}
 		_, err := s.runtimes[c.Handler].DeleteMachine(ctx, &v1alpha2.DeleteMachineRequest{MachineId: c.MachineID})
 		if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
 			return nil, runtimeError("delete machine "+c.MachineID, err)

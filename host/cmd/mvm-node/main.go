@@ -1,8 +1,9 @@
 // Command mvm-node is the node agent of a cluster node (ADR 0155): it serves
 // the shim API containerd's shim calls (ADR 0126), keeps each Pod's VM on
 // the mvmd of the Pod's runtime handler, serves the node API on those VMs
-// over TLS 1.3 (ADR 0125), and writes on each VM's Sandbox the node API's
-// endpoint and the guest's health (ADR 0118 items 2 and 4).
+// over TLS 1.3 (ADR 0125), writes on each VM's Sandbox the node API's
+// endpoint and the guest's health (ADR 0118 items 2 and 4), and sleeps an
+// idle VM in memory or on the node's disk (ADR 0167).
 package main
 
 import (
@@ -18,8 +19,10 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"google.golang.org/grpc"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/garamsh/mvmd/host/internal/node"
 	"github.com/garamsh/mvmd/host/internal/node/nodeauth"
@@ -69,6 +72,9 @@ func run() error {
 		apiAddress = flag.String("node-api-address", ":7443", "the TCP address the node API is served on")
 		nodeName   = flag.String("node-name", os.Getenv("NODE_NAME"), "the node's name, in each authorization decision's context")
 		idleAfter  = flag.Duration("idle-after", 0, "pause a VM in memory once it has had no node API call, wake-port connection or exec for this long; 0 never pauses one for being idle")
+		diskAfter  = flag.Duration("disk-after", 0, "move a VM paused in memory this long to the node's disk, ending its VMM; 0 moves one only when the wake reserve runs short")
+		reserve    = flag.String("wake-reserve", "0", "the memory, as a Kubernetes quantity such as 4Gi, that kubelet's reserved memory holds back for VMs woken from the node's disk until their Pod's memory request grows back")
+		sleepMem   = flag.String("disk-sleep-memory", "16Mi", "the memory request, as a Kubernetes quantity, a Pod's container is shrunk to while its VM sleeps on the node's disk")
 		wakeHost   = flag.String("wake-host", "", "the address the node ports a Pod's "+node.AnnotationWakePorts+" annotation names are served on; empty is every address of the node")
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
@@ -77,6 +83,10 @@ func run() error {
 	flag.Parse()
 	if len(runtimes) == 0 {
 		return errors.New("no --runtime is given: the node serves no handler")
+	}
+	diskOpts, err := diskSleeperOptions(*diskAfter, *reserve, *sleepMem)
+	if err != nil {
+		return err
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -159,6 +169,10 @@ func run() error {
 	if *idleAfter > 0 {
 		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)
 	}
+	if api != nil {
+		diskOpts.Pods, diskOpts.Resizer = api, api
+	}
+	go node.NewDiskSleeper(shim, diskOpts, log).Run(ctx)
 	if err := startNodeCheck(ctx, *hostRoot, *nodeName, api, log); err != nil {
 		log.Warn("the node's requirements are not written on the Node", "condition", nodecheck.ConditionType, "error", err)
 	}
@@ -175,6 +189,22 @@ func run() error {
 		cancel()
 	}
 	return first
+}
+
+// diskSleeperOptions answers the node-disk depth's settings from its flags.
+func diskSleeperOptions(after time.Duration, reserve, sleepMemory string) (node.DiskSleeperOptions, error) {
+	if after < 0 {
+		return node.DiskSleeperOptions{}, fmt.Errorf("--disk-after %s is negative", after)
+	}
+	r, err := resource.ParseQuantity(reserve)
+	if err != nil || r.Sign() < 0 {
+		return node.DiskSleeperOptions{}, fmt.Errorf("--wake-reserve %q is not a quantity of at least 0", reserve)
+	}
+	m, err := resource.ParseQuantity(sleepMemory)
+	if err != nil || m.Sign() < 0 {
+		return node.DiskSleeperOptions{}, fmt.Errorf("--disk-sleep-memory %q is not a quantity of at least 0", sleepMemory)
+	}
+	return node.DiskSleeperOptions{After: after, Reserve: uint64(r.Value()), SleepRequest: m}, nil
 }
 
 // startNodeCheck checks the node's requirements now and every
