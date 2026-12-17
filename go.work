@@ -17,6 +17,7 @@ use (
 	./lib/layout
 	./lib/machineapi
 	./lib/metrics
+	./lib/nodeapi
 	./lib/orchapi
 	./lib/plugin
 	./lib/podpolicy

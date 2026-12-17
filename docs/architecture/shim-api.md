@@ -30,4 +30,5 @@ A container is named by containerd's id, `^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$` an
 
 ## Open questions
 
+- The Exec scenario of `lib/shimapi/shimapitest` execs in a sandbox, which the node agent refuses because a sandbox runs no process of its own ([ADR 0155](./adr/0155-the-node-agent-runs-a-pods-one-container-as-its-vm-on-the-runtime-api-of-the-handlers-mvmd-keeps-its-records-in-a-file-and-serves-wake-pause-and-exec-at-the-node-api.md) item 3); the node agent runs the other scenarios.
 - The Task API calls this version does not carry (pids, stats, pause, resume, a terminal resize, closing stdin, update, checkpoint) are added as calls of their own under SA-1; until then the shim answers them as not implemented.

@@ -1,0 +1,591 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mvmd/lib/shimapi"
+	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+)
+
+// Runtimes maps each containerd runtime handler the node serves, such as
+// mvmd-light, to the runtime API of the mvmd that runs its VMM (ADR 0155
+// item 2).
+type Runtimes map[string]v1alpha2.RuntimeServiceClient
+
+// Version is the node agent's version, answered by Info for a reader.
+var Version = "dev"
+
+// The signals the shim API's Kill takes that mean "end now".
+const (
+	sigKill = 9
+	sigTerm = 15
+)
+
+// StopGrace is how long a VM is given to stop after a signal other than
+// SIGKILL before mvmd ends its VMM.
+const StopGrace = 30 * time.Second
+
+// DefaultWatchInterval is how often a running container's VM is looked at to
+// see whether it stopped by itself.
+const DefaultWatchInterval = time.Second
+
+// The exit statuses of a container whose VM stopped by itself, or an exec
+// that did not run to its end (ADR 0155 item 4).
+const (
+	exitVMStopped    = 0
+	exitVMFaulted    = 255
+	exitNotStarted   = 127
+	exitCutShort     = 128 + sigKill
+	signalExitOffset = 128
+)
+
+// Shim serves the shim API (ADR 0126) on the node's mvmd: a Pod's sandbox is
+// a record of the node agent's, and the Pod's one container is a VM on the
+// mvmd its handler names (ADR 0155).
+type Shim struct {
+	v1alpha1.UnimplementedShimServiceServer
+
+	path          string
+	runtimes      Runtimes
+	log           *slog.Logger
+	watchInterval time.Duration
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu   sync.Mutex
+	recs *records
+	// done holds, per held process not yet stopped, a channel closed when it
+	// stops.
+	done map[procKey]chan struct{}
+}
+
+type procKey struct{ container, exec string }
+
+// NewShim reads the records at statePath and serves them: a running
+// container's VM is watched again and a running exec's output is relayed
+// again from where it stopped, so the node agent's restart changes nothing a
+// shim sees. watchInterval zero is DefaultWatchInterval.
+func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterval time.Duration) (*Shim, error) {
+	recs, err := loadRecords(statePath)
+	if err != nil {
+		return nil, err
+	}
+	if watchInterval == 0 {
+		watchInterval = DefaultWatchInterval
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Shim{path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range recs.Containers {
+		if c.Proc.Status != statusStopped {
+			s.done[procKey{c.ID, ""}] = make(chan struct{})
+			if c.Kind == kindContainer && c.Proc.Status == statusRunning {
+				s.watch(c.ID)
+			}
+		}
+		for id, p := range c.Execs {
+			if p.Status == statusStopped {
+				continue
+			}
+			s.done[procKey{c.ID, id}] = make(chan struct{})
+			if p.Status == statusRunning {
+				s.relay(c.ID, id)
+			}
+		}
+	}
+	return s, nil
+}
+
+// Close stops the watches and relays. The VMs and the processes in them run
+// on; a node agent started again on the same state file takes them up.
+func (s *Shim) Close() {
+	s.cancel()
+	s.wg.Wait()
+}
+
+func invalid(err error) error { return status.Error(codes.InvalidArgument, err.Error()) }
+
+func notFound(containerID, execID string) error {
+	if execID == "" {
+		return status.Errorf(codes.NotFound, "container %q not found", containerID)
+	}
+	return status.Errorf(codes.NotFound, "process %q of container %q not found", execID, containerID)
+}
+
+// runtimeError answers a runtime API failure with its own code, so a caller
+// tells a refusal from an outage.
+func runtimeError(op string, err error) error {
+	code := status.Code(err)
+	if code == codes.Unknown || code == codes.OK {
+		code = codes.Internal
+	}
+	return status.Errorf(code, "%s: %v", op, err)
+}
+
+// save writes the records. The caller holds s.mu.
+func (s *Shim) save() error {
+	if err := s.recs.save(s.path); err != nil {
+		return status.Error(codes.Internal, err.Error())
+	}
+	return nil
+}
+
+// find answers the container and process an id pair names. The caller holds
+// s.mu.
+func (s *Shim) find(containerID, execID string) (*container, *process, error) {
+	c, ok := s.recs.Containers[containerID]
+	if !ok {
+		return nil, nil, notFound(containerID, "")
+	}
+	if execID == "" {
+		return c, c.Proc, nil
+	}
+	p, ok := c.Execs[execID]
+	if !ok {
+		return nil, nil, notFound(containerID, execID)
+	}
+	return c, p, nil
+}
+
+// stop records that a process ended with status and releases its waiters. The
+// caller holds s.mu and saves.
+func (s *Shim) stop(containerID, execID string, p *process, exitStatus uint32) {
+	if p.Status == statusStopped {
+		return
+	}
+	p.Status = statusStopped
+	p.Exit = &exit{Status: exitStatus, ExitedAt: time.Now().UTC()}
+	k := procKey{containerID, execID}
+	if ch, ok := s.done[k]; ok {
+		close(ch)
+		delete(s.done, k)
+	}
+}
+
+func protoStdio(io stdio) *v1alpha1.Stdio {
+	return &v1alpha1.Stdio{Stdin: io.Stdin, Stdout: io.Stdout, Stderr: io.Stderr, Terminal: io.Terminal}
+}
+
+func fromProtoStdio(io *v1alpha1.Stdio) stdio {
+	return stdio{Stdin: io.GetStdin(), Stdout: io.GetStdout(), Stderr: io.GetStderr(), Terminal: io.GetTerminal()}
+}
+
+func protoExit(e *exit) *v1alpha1.Exit {
+	if e == nil {
+		return nil
+	}
+	return &v1alpha1.Exit{Status: e.Status, ExitedAt: timestamppb.New(e.ExitedAt)}
+}
+
+// Info answers the shim API version the node agent serves.
+func (s *Shim) Info(context.Context, *v1alpha1.InfoRequest) (*v1alpha1.InfoResponse, error) {
+	return &v1alpha1.InfoResponse{ApiVersions: []string{shimapi.Version}, NodeAgentVersion: Version}, nil
+}
+
+// Create holds a sandbox as a record, or creates a container's VM on the mvmd
+// of its handler from the image its spec names, not started.
+func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alpha1.CreateResponse, error) {
+	if err := req.Validate(); err != nil {
+		return nil, invalid(err)
+	}
+	spec, err := parseSpec(req.GetSpec())
+	if err != nil {
+		return nil, invalid(err)
+	}
+	runtime, ok := s.runtimes[req.GetRuntimeHandler()]
+	if !ok {
+		return nil, status.Errorf(codes.FailedPrecondition, "runtime handler %q is not served on this node", req.GetRuntimeHandler())
+	}
+	c := &container{
+		ID:         req.GetContainerId(),
+		SandboxID:  req.GetSandboxId(),
+		Handler:    req.GetRuntimeHandler(),
+		Bundle:     req.GetBundle(),
+		CgroupPath: req.GetCgroupPath(),
+		Proc:       &process{Status: statusCreated, Stdio: fromProtoStdio(req.GetStdio())},
+	}
+	if req.GetKind() == v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX {
+		c.Kind = kindSandbox
+		c.Pod = spec.pod()
+		return s.hold(c)
+	}
+	c.Kind = kindContainer
+	c.MachineID = c.ID
+	if spec.Process == nil || len(spec.Process.Args) == 0 {
+		return nil, invalid(errors.New("the spec has no process args"))
+	}
+	env, err := spec.Process.envMap()
+	if err != nil {
+		return nil, invalid(err)
+	}
+	repository, digest, err := spec.imageRef()
+	if err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	// The record is held before the VM is made, so a second create of the id
+	// or a second container of the Pod is refused while the image is pulled.
+	if _, err := s.hold(c); err != nil {
+		return nil, err
+	}
+	if err := s.createMachine(ctx, runtime, c, spec.Process, env, repository, digest); err != nil {
+		s.mu.Lock()
+		delete(s.recs.Containers, c.ID)
+		delete(s.done, procKey{c.ID, ""})
+		saveErr := s.save()
+		s.mu.Unlock()
+		return nil, errors.Join(err, saveErr)
+	}
+	return &v1alpha1.CreateResponse{Pid: c.Proc.PID}, nil
+}
+
+// hold records a new container, refusing an id held, a container whose
+// sandbox is not held, and a second container of one Pod.
+func (s *Shim) hold(c *container) (*v1alpha1.CreateResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.recs.Containers[c.ID]; ok {
+		return nil, status.Errorf(codes.AlreadyExists, "container %q exists", c.ID)
+	}
+	if c.Kind == kindContainer {
+		sandbox, ok := s.recs.Containers[c.SandboxID]
+		if !ok || sandbox.Kind != kindSandbox {
+			return nil, status.Errorf(codes.FailedPrecondition, "sandbox %q is not held", c.SandboxID)
+		}
+		if other := s.recs.sandboxContainer(c.SandboxID); other != nil {
+			return nil, status.Errorf(codes.FailedPrecondition, "the Pod of sandbox %q already runs container %q in its VM, and a Pod runs one", c.SandboxID, other.ID)
+		}
+		if sandbox.Handler != c.Handler {
+			return nil, status.Errorf(codes.FailedPrecondition, "container %q runs under handler %q, its sandbox under %q", c.ID, c.Handler, sandbox.Handler)
+		}
+	}
+	c.Proc.PID = s.recs.newPID()
+	s.recs.Containers[c.ID] = c
+	s.done[procKey{c.ID, ""}] = make(chan struct{})
+	if err := s.save(); err != nil {
+		return nil, err
+	}
+	return &v1alpha1.CreateResponse{Pid: c.Proc.PID}, nil
+}
+
+func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, proc *ociProcess, env map[string]string, repository, digest string) error {
+	if _, err := runtime.PullImage(ctx, &v1alpha2.PullImageRequest{Image: &v1alpha2.ImageRef{Repository: repository, Digest: digest}}); err != nil {
+		return runtimeError("pull image "+repository+"@"+digest, err)
+	}
+	envVars := make([]*v1alpha2.EnvVar, 0, len(env))
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		envVars = append(envVars, &v1alpha2.EnvVar{Name: name, Value: env[name]})
+	}
+	req := &v1alpha2.CreateMachineRequest{
+		MachineId:   c.MachineID,
+		RequestId:   "create-" + c.ID,
+		ImageDigest: digest,
+		Command:     proc.Args,
+		Env:         envVars,
+		User:        proc.user(),
+		WorkingDir:  proc.Cwd,
+		Annotations: map[string]string{"mvmd.garam.sh/sandbox-id": c.SandboxID},
+	}
+	if _, err := runtime.CreateMachine(ctx, req); err != nil {
+		return runtimeError("create machine "+c.MachineID, err)
+	}
+	return nil
+}
+
+// Start runs a created sandbox, a created container's VM, or a registered
+// exec in its container's VM, waking a VM that sleeps first.
+func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1.StartResponse, error) {
+	if err := req.Validate(); err != nil {
+		return nil, invalid(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, p, err := s.find(req.GetContainerId(), req.GetExecId())
+	if err != nil {
+		return nil, err
+	}
+	if req.GetExecId() != "" && c.Proc.Status != statusRunning {
+		return nil, status.Errorf(codes.FailedPrecondition, "container %q is %s", c.ID, c.Proc.Status)
+	}
+	if p.Status != statusCreated {
+		return nil, status.Errorf(codes.FailedPrecondition, "process is %s, not created", p.Status)
+	}
+	switch {
+	case req.GetExecId() != "":
+		if err := s.startExec(ctx, c, req.GetExecId(), p); err != nil {
+			return nil, err
+		}
+	case c.Kind == kindContainer:
+		if _, err := s.runtimes[c.Handler].StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: c.MachineID}); err != nil {
+			return nil, runtimeError("start machine "+c.MachineID, err)
+		}
+		s.watch(c.ID)
+	}
+	p.Status = statusRunning
+	if err := s.save(); err != nil {
+		return nil, err
+	}
+	return &v1alpha1.StartResponse{Pid: p.PID}, nil
+}
+
+// wake resumes a container's VM that sleeps under its Pod, which the shim
+// API answers as running (ADR 0118 item 2). The caller holds s.mu.
+func (s *Shim) wake(ctx context.Context, c *container) error {
+	runtime := s.runtimes[c.Handler]
+	m, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: c.MachineID})
+	if err != nil {
+		return runtimeError("inspect machine "+c.MachineID, err)
+	}
+	if m.GetMachine().GetState() != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+		return nil
+	}
+	if _, err := runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: c.MachineID}); err != nil {
+		return runtimeError("resume machine "+c.MachineID, err)
+	}
+	return nil
+}
+
+func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *process) error {
+	if c.Kind != kindContainer {
+		return status.Errorf(codes.FailedPrecondition, "container %q is a sandbox, which runs no process of its own", c.ID)
+	}
+	proc, err := parseProcess(p.Process)
+	if err != nil {
+		return invalid(err)
+	}
+	env, err := proc.envMap()
+	if err != nil {
+		return invalid(err)
+	}
+	if err := s.wake(ctx, c); err != nil {
+		return err
+	}
+	// The runtime's exec id is new for each start, so an exec id containerd
+	// uses again after a delete is a new command on mvmd too.
+	p.RuntimeExecID = fmt.Sprintf("%s-%d", execID, p.PID)
+	req := &v1alpha2.ExecRequest{
+		ExecId:     p.RuntimeExecID,
+		RequestId:  p.RuntimeExecID,
+		MachineId:  c.MachineID,
+		Command:    proc.Args,
+		Env:        env,
+		WorkingDir: proc.Cwd,
+		User:       proc.user(),
+		Stdin:      p.Stdio.Stdin != "",
+	}
+	if proc.Terminal {
+		size := &v1alpha2.TerminalSize{Rows: 24, Columns: 80}
+		if cs := proc.ConsoleSize; cs != nil && cs.Height > 0 && cs.Width > 0 {
+			size = &v1alpha2.TerminalSize{Rows: cs.Height, Columns: cs.Width}
+		}
+		req.Terminal = size
+	}
+	if _, err := s.runtimes[c.Handler].Exec(ctx, req); err != nil {
+		return runtimeError("exec in machine "+c.MachineID, err)
+	}
+	s.relay(c.ID, execID)
+	return nil
+}
+
+// Exec registers a process to run in a running container's VM.
+func (s *Shim) Exec(_ context.Context, req *v1alpha1.ExecRequest) (*v1alpha1.ExecResponse, error) {
+	if err := req.Validate(); err != nil {
+		return nil, invalid(err)
+	}
+	if _, err := parseProcess(req.GetProcess()); err != nil {
+		return nil, invalid(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, _, err := s.find(req.GetContainerId(), "")
+	if err != nil {
+		return nil, err
+	}
+	if c.Proc.Status != statusRunning {
+		return nil, status.Errorf(codes.FailedPrecondition, "container %q is %s", c.ID, c.Proc.Status)
+	}
+	if _, ok := c.Execs[req.GetExecId()]; ok {
+		return nil, status.Errorf(codes.AlreadyExists, "process %q of container %q exists", req.GetExecId(), c.ID)
+	}
+	if c.Execs == nil {
+		c.Execs = map[string]*process{}
+	}
+	c.Execs[req.GetExecId()] = &process{PID: s.recs.newPID(), Status: statusCreated, Stdio: fromProtoStdio(req.GetStdio()), Process: append([]byte(nil), req.GetProcess()...)}
+	s.done[procKey{c.ID, req.GetExecId()}] = make(chan struct{})
+	if err := s.save(); err != nil {
+		return nil, err
+	}
+	return &v1alpha1.ExecResponse{}, nil
+}
+
+// Kill delivers a signal: a sandbox and a created process end with 128 plus
+// it, a container's VM is stopped, an exec is signalled in the VM.
+func (s *Shim) Kill(ctx context.Context, req *v1alpha1.KillRequest) (*v1alpha1.KillResponse, error) {
+	if err := req.Validate(); err != nil {
+		return nil, invalid(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, p, err := s.find(req.GetContainerId(), req.GetExecId())
+	if err != nil {
+		return nil, err
+	}
+	if p.Status == statusStopped {
+		return nil, status.Errorf(codes.NotFound, "process already finished")
+	}
+	if req.GetAll() {
+		for id, e := range c.Execs {
+			if err := s.kill(ctx, c, id, e, req.GetSignal()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := s.kill(ctx, c, req.GetExecId(), p, req.GetSignal()); err != nil {
+		return nil, err
+	}
+	if err := s.save(); err != nil {
+		return nil, err
+	}
+	return &v1alpha1.KillResponse{}, nil
+}
+
+// kill delivers signal to one process. The caller holds s.mu and saves.
+func (s *Shim) kill(ctx context.Context, c *container, execID string, p *process, signal uint32) error {
+	switch {
+	case p.Status == statusStopped:
+		return nil
+	case p.Status == statusCreated || c.Kind == kindSandbox:
+		s.stop(c.ID, execID, p, signalExitOffset+signal)
+		return nil
+	case execID != "":
+		_, err := s.runtimes[c.Handler].SignalExec(ctx, &v1alpha2.SignalExecRequest{MachineId: c.MachineID, ExecId: p.RuntimeExecID, Signal: int32(signal)})
+		if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+			return runtimeError("signal exec "+p.RuntimeExecID, err)
+		}
+		return nil
+	}
+	p.Signalled = signal
+	grace := StopGrace
+	if signal == sigKill {
+		grace = 0
+	}
+	// The stop runs beside the call: a graceful one takes as long as the
+	// guest needs, and Wait answers once it ends.
+	s.wg.Go(func() {
+		_, err := s.runtimes[c.Handler].StopMachine(s.ctx, &v1alpha2.StopMachineRequest{MachineId: c.MachineID, GracePeriod: durationpb.New(grace)})
+		if err != nil {
+			s.log.Warn("stop machine", "machine", c.MachineID, "signal", signal, "error", err)
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if cur, ok := s.recs.Containers[c.ID]; ok {
+			s.stop(c.ID, "", cur.Proc, signalExitOffset+signal)
+			if err := s.save(); err != nil {
+				s.log.Warn("save records", "error", err)
+			}
+		}
+	})
+	return nil
+}
+
+// Wait answers once the process has exited.
+func (s *Shim) Wait(ctx context.Context, req *v1alpha1.WaitRequest) (*v1alpha1.WaitResponse, error) {
+	if err := req.Validate(); err != nil {
+		return nil, invalid(err)
+	}
+	s.mu.Lock()
+	_, p, err := s.find(req.GetContainerId(), req.GetExecId())
+	ch := s.done[procKey{req.GetContainerId(), req.GetExecId()}]
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &v1alpha1.WaitResponse{Exit: protoExit(p.Exit)}, nil
+}
+
+var protoStatus = map[procStatus]v1alpha1.Status{
+	statusCreated: v1alpha1.Status_STATUS_CREATED,
+	statusRunning: v1alpha1.Status_STATUS_RUNNING,
+	statusStopped: v1alpha1.Status_STATUS_STOPPED,
+}
+
+// State answers a process's status. A VM that sleeps is answered running.
+func (s *Shim) State(_ context.Context, req *v1alpha1.StateRequest) (*v1alpha1.StateResponse, error) {
+	if err := req.Validate(); err != nil {
+		return nil, invalid(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, p, err := s.find(req.GetContainerId(), req.GetExecId())
+	if err != nil {
+		return nil, err
+	}
+	return &v1alpha1.StateResponse{Status: protoStatus[p.Status], Pid: p.PID, Exit: protoExit(p.Exit), Stdio: protoStdio(p.Stdio), Bundle: c.Bundle}, nil
+}
+
+// Delete removes a process that is not running; a container goes with its
+// exec processes and its VM, and a sandbox only once no container names it.
+func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alpha1.DeleteResponse, error) {
+	if err := req.Validate(); err != nil {
+		return nil, invalid(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, p, err := s.find(req.GetContainerId(), req.GetExecId())
+	if err != nil {
+		return nil, err
+	}
+	if p.Status == statusRunning {
+		return nil, status.Errorf(codes.FailedPrecondition, "process is running")
+	}
+	resp := &v1alpha1.DeleteResponse{Pid: p.PID, Exit: protoExit(p.Exit)}
+	if req.GetExecId() != "" {
+		delete(c.Execs, req.GetExecId())
+		delete(s.done, procKey{c.ID, req.GetExecId()})
+		return resp, s.save()
+	}
+	for id, other := range s.recs.Containers {
+		if id != c.ID && other.SandboxID == c.ID {
+			return nil, status.Errorf(codes.FailedPrecondition, "container %q still names sandbox %q", id, c.ID)
+		}
+	}
+	for _, e := range c.Execs {
+		if e.Status == statusRunning {
+			return nil, status.Errorf(codes.FailedPrecondition, "an exec process of container %q is running", c.ID)
+		}
+	}
+	if c.Kind == kindContainer {
+		_, err := s.runtimes[c.Handler].DeleteMachine(ctx, &v1alpha2.DeleteMachineRequest{MachineId: c.MachineID})
+		if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+			return nil, runtimeError("delete machine "+c.MachineID, err)
+		}
+	}
+	delete(s.recs.Containers, c.ID)
+	delete(s.done, procKey{c.ID, ""})
+	return resp, s.save()
+}
