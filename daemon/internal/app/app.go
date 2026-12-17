@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 
 	"github.com/garamsh/mvmd/daemon/internal/api"
@@ -35,12 +37,15 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/hostdir"
 	"github.com/garamsh/mvmd/daemon/internal/hostnet"
 	imagememory "github.com/garamsh/mvmd/daemon/internal/image/memory"
+	"github.com/garamsh/mvmd/daemon/internal/instrument"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
 	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
 	"github.com/garamsh/mvmd/daemon/internal/nodecapacity/held"
 	capacitymemory "github.com/garamsh/mvmd/daemon/internal/nodecapacity/memory"
 	"github.com/garamsh/mvmd/daemon/internal/supervision"
+	"github.com/garamsh/mvmd/lib/metrics"
+	"github.com/garamsh/mvmd/lib/telemetry"
 )
 
 // eventsKept is how many events the node holds for a client that resumes.
@@ -89,6 +94,10 @@ type App struct {
 	supervisors fencing.Supervisors
 	images      images
 	server      *api.Server
+	// registry is what the metrics address serves, and telemetry the
+	// providers that feed it and export to OTLP when the environment says so.
+	registry    *prometheus.Registry
+	telemetry   *telemetry.Telemetry
 	Substitutes *Substitutes
 	// closeNetwork stops the host network adapter's background work; nil
 	// when the node has no network configured.
@@ -135,12 +144,20 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The database stays open only for an App that is returned, so every exit
-	// below closes it without saying so.
+	registry := metrics.New()
+	tel, err := telemetry.New(context.Background(), telemetry.Config{Service: "mvmd", Registry: registry})
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	meter := tel.Meters.Meter(instrument.Scope)
+	// The database and the telemetry stay open only for an App that is
+	// returned, so every exit below closes them without saying so.
 	built := false
 	defer func() {
 		if !built {
 			_ = db.Close()
+			_ = tel.Shutdown(context.Background())
 		}
 	}()
 
@@ -220,6 +237,9 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		sub.Driver, sub.Guest = nil, nil
 		capacity, sub.Capacity = hostcapacity.New(cfg.StateDir), nil
 	}
+	if driver, err = instrument.Driver(driver, meter); err != nil {
+		return nil, err
+	}
 	// The one allocator of VMM users: the lifecycle's Machines and the
 	// conversions of pulls draw from it, so they never share a user.
 	uids := machine.NewUIDs(cfg.VMMUIDRange.ToUIDRange())
@@ -263,6 +283,9 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	nodeCatalog := catalog.NewService(located, snapshots, db.Machines(), catalog.WithCallTimeout(callTimeout), catalog.WithBootSets(bootSets), catalog.WithAddedBootSets(addedSets), catalog.WithDiskSnapshots(diskSnapshots))
 	machines := machine.NewService(driver, deadline, network, disks, located, snapshots, guest, wallClock{}, db.Machines(), deadline, uids, log, append(machineOpts, machine.WithBootTimeout(bootTimeout), machine.WithCatalog(nodeCatalog), machine.WithCallTimeout(callTimeout), machine.WithKernels(kernels), machine.WithBootFiles(bootFiles), machine.WithDiskSnapshots(diskSnapshots), machine.WithBootIdentity(clock), machine.WithFences(deadline))...)
 
+	if err := instrument.Machines(meter, machines); err != nil {
+		return nil, err
+	}
 	machinesHeld := func() (uint32, error) {
 		all, err := machines.List(context.Background())
 		return uint32(len(all)), err
@@ -276,6 +299,8 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		supervisors:  supervisors,
 		images:       imgs,
 		server:       api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
+		registry:     registry,
+		telemetry:    tel,
 		Substitutes:  sub,
 		closeNetwork: closeNetwork,
 		ready:        make(chan struct{}),
@@ -295,6 +320,12 @@ func (a *App) Ready() <-chan struct{} { return a.ready }
 // then. It closes the database before it returns.
 func (a *App) Serve(ctx context.Context) error {
 	defer a.db.Close()
+	defer func() {
+		// Flushes what an OTLP exporter holds; the serving context has ended.
+		flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = a.telemetry.Shutdown(flush)
+	}()
 	if a.closeNetwork != nil {
 		defer a.closeNetwork()
 	}
@@ -335,13 +366,26 @@ func (a *App) Serve(ctx context.Context) error {
 	g := grpc.NewServer(
 		grpc.UnaryInterceptor(api.Interceptor),
 		grpc.StreamInterceptor(api.StreamInterceptor),
+		grpc.StatsHandler(otelgrpc.NewServerHandler(
+			otelgrpc.WithMeterProvider(a.telemetry.Meters),
+			otelgrpc.WithTracerProvider(a.telemetry.Tracers),
+			otelgrpc.WithPropagators(a.telemetry.Propagator),
+		)),
 	)
 	a.server.Register(g)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	var wg sync.WaitGroup
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
+	if addr := a.cfg.MetricsAddress; addr != "" {
+		wg.Go(func() {
+			if err := metrics.Serve(ctx, addr, a.registry); err != nil {
+				errs <- fmt.Errorf("serve metrics on %s: %w", addr, err)
+				cancel()
+			}
+		})
+	}
 	wg.Add(3)
 	go func() {
 		defer wg.Done()

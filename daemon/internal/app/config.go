@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -115,6 +116,11 @@ type Config struct {
 	// machine.DefaultCallTimeout (10m); it must be positive and at most
 	// MaxCallTimeout.
 	CallTimeout string `json:"call_timeout,omitempty"`
+	// MetricsAddress, when set, is the host:port mvmd serves its metrics on,
+	// at /metrics over plain HTTP in the Prometheus exposition
+	// (runtime-api.md §Telemetry). It carries no authentication, so it names
+	// an address only the scraper reaches. Empty serves none.
+	MetricsAddress string `json:"metrics_address,omitempty"`
 }
 
 // MaxBootTimeout is the longest boot timeout a node can name.
@@ -626,6 +632,11 @@ func ParseConfig(raw []byte) (Config, error) {
 }
 
 func (c Config) check() error {
+	if c.MetricsAddress != "" {
+		if _, _, err := net.SplitHostPort(c.MetricsAddress); err != nil {
+			return fmt.Errorf("metrics_address %q is not a host:port: %w", c.MetricsAddress, err)
+		}
+	}
 	switch {
 	case !filepath.IsAbs(c.Socket.Path):
 		return fmt.Errorf("socket.path %q is not an absolute path", c.Socket.Path)

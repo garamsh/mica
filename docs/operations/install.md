@@ -209,6 +209,7 @@ What each section decides:
 | `host_directory` | Optional, and only with the `cloud-hypervisor` driver: `root`, an absolute clean path other than `/`, below which a Machine may be given one directory of the host, and `virtiofsd`, the absolute path of the host's `virtiofsd` (the distribution's package; `/usr/lib/virtiofsd` or `/usr/libexec/virtiofsd`). Without it a create that names a host directory is refused. The guest kernel needs `CONFIG_FUSE_FS` and `CONFIG_VIRTIO_FS`, which the packaged one has ([ADR 0110](../architecture/adr/0110-a-machine-on-a-single-host-has-one-host-directory-attached-through-a-virtiofsd-of-its-own-that-sees-only-that-directory.md)). |
 | `registry` | Optional: a credentials file, credential helpers and a CA bundle. They are read at each pull, so a change reaches the next pull without a restart (`docs/architecture/runtime.md` §Registry access). |
 | `boot_timeout`, `call_timeout`, `pull_timeout` | Optional Go durations. |
+| `metrics_address` | Optional host and port, such as `127.0.0.1:9464`, where mvmd serves `/metrics` over plain HTTP; empty serves none. It has no authentication, so bind it where only the scraper reaches. Pushing metrics and spans over OTLP is set by the unit's `OTEL_METRICS_EXPORTER` and `OTEL_TRACES_EXPORTER` environment, off unless set. What is served is in `docs/architecture/runtime-api.md` §Telemetry. |
 
 A change to the configuration takes a restart. See [upgrade.md](./upgrade.md).
 
