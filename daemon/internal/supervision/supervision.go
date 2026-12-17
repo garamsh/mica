@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -32,6 +33,7 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/supervisor"
 	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
 	"github.com/garamsh/mvmd/daemon/internal/unixsock"
+	"github.com/garamsh/mvmd/daemon/internal/vmconsole"
 	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
 )
 
@@ -322,7 +324,9 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 		var h *attached
 		if h, err = attach(ctx, sock); err == nil {
 			if h.vmmFD < 0 {
-				err = errors.New("the supervisor reported no VMM process after its start")
+				// The VMM, or the virtiofsd before it, ended at once, and its
+				// supervisor with it: what they wrote says why.
+				err = fmt.Errorf("the supervisor reported no VMM process after its start: %s", endedTail(ctx, dir, runDir))
 			}
 			h.close()
 		}
@@ -589,13 +593,44 @@ func exitReason(err error) string {
 
 // logTail returns what the supervisor wrote to its log, for an error.
 func logTail(dir string) string {
+	return supervisorLogTail(dir, 512)
+}
+
+// supervisorLogTail is at most the last n bytes of the supervisor's log, which
+// holds what a virtiofsd it started wrote, or the error reading it.
+func supervisorLogTail(dir string, n int) string {
 	raw, err := os.ReadFile(statedir.SupervisorLog(dir))
 	if err != nil {
 		return err.Error()
 	}
-	s := strings.TrimSpace(string(raw))
-	if len(s) > 512 {
-		s = s[len(s)-512:]
+	return tail(raw, n)
+}
+
+// endedTail is what a supervisor whose VMM was gone after its start, and the
+// VMM, wrote: the end of the supervisor's log, which says how the VMM or the
+// virtiofsd ended and holds what the virtiofsd wrote, and the end of the VMM's
+// log, which holds the VMM's standard error. The VMM's log is opened as the
+// console log is, since the run directory is the VMM user's.
+func endedTail(ctx context.Context, dir, runDir string) string {
+	var vmm string
+	if log, err := vmconsole.OpenLog(ctx, runDir); err != nil {
+		vmm = err.Error()
+	} else {
+		raw, err := io.ReadAll(log)
+		_ = log.Close()
+		vmm = tail(raw, 1024)
+		if err != nil {
+			vmm = err.Error()
+		}
+	}
+	return fmt.Sprintf("the supervisor's log ends with:\n%s\nthe VMM's log ends with:\n%s", supervisorLogTail(dir, 1536), vmm)
+}
+
+// tail is at most the last n bytes of raw, without the space around them.
+func tail(raw []byte, n int) string {
+	s := strings.TrimSpace(strings.ToValidUTF8(string(raw), "?"))
+	if len(s) > n {
+		s = s[len(s)-n:]
 	}
 	return s
 }
