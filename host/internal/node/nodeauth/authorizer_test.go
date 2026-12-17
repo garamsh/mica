@@ -46,6 +46,7 @@ func TestSubjectAccessReview_AsksTheVerbOnTheActionsSubresource(t *testing.T) {
 		{nodeapi.ActionFileWrite, "update", "files"},
 		{nodeapi.ActionPortList, "get", "ports"},
 		{nodeapi.ActionPortClose, "delete", "ports"},
+		{nodeapi.ActionPortProxy, "create", "proxy"},
 	} {
 		allowed, err := authz.Authorize(t.Context(), access("alice", tc.action))
 		require.NoError(t, err)
@@ -247,6 +248,27 @@ func TestAuthorizer_CachesAFileDecisionByItsPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, allowed, "an allow for one path is not reused for another")
 	_, _ = authz.Authorize(t.Context(), at("/work/ok"))
+	assert.Equal(t, int32(2), asked.Load())
+}
+
+func TestAuthorizer_CachesAPortDecisionByItsPort(t *testing.T) {
+	var asked atomic.Int32
+	authz := newAuthorizer(deciderFunc(func(_ context.Context, a node.Access) (bool, error) {
+		asked.Add(1)
+		return a.ActionProperties[nodeapi.PropertyPort] == "5173", nil
+	}), nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	at := func(port string) node.Access {
+		a := access("alice", nodeapi.ActionPortProxy)
+		a.ActionProperties = map[string]string{nodeapi.PropertyPort: port}
+		return a
+	}
+	allowed, err := authz.Authorize(t.Context(), at("5173"))
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	allowed, err = authz.Authorize(t.Context(), at("22"))
+	require.NoError(t, err)
+	assert.False(t, allowed, "an allow for one port is not reused for another")
+	_, _ = authz.Authorize(t.Context(), at("5173"))
 	assert.Equal(t, int32(2), asked.Load())
 }
 

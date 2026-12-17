@@ -149,7 +149,8 @@ func (z *authZEN) evaluationOf(a node.Access, now time.Time) evaluation {
 }
 
 // actionProperties answers an action's properties as the request carries
-// them: the guest path of a file action, none for any other.
+// them: the guest path of a file action, the guest port of a port action
+// but the listing, none for any other.
 func actionProperties(p map[string]string) map[string]any {
 	if len(p) == 0 {
 		return nil

@@ -46,6 +46,15 @@ const (
 	// ProblemPodPolicyUnavailable: the Sandbox's Pod could not be read to
 	// check it for secret references; the call was refused.
 	ProblemPodPolicyUnavailable ProblemName = "pod-policy-unavailable"
+	// ProblemPortNotExposed: the guest port a proxied request names is not
+	// exposed.
+	ProblemPortNotExposed ProblemName = "port-not-exposed"
+	// ProblemPortUnreachable: the guest port did not take the request, or the
+	// VM has no address to reach it at.
+	ProblemPortUnreachable ProblemName = "port-unreachable"
+	// ProblemPortsUnavailable: the Sandbox's exposed ports could not be read
+	// or written at the API server.
+	ProblemPortsUnavailable ProblemName = "ports-unavailable"
 )
 
 var problemStatus = map[ProblemName]int{
@@ -61,6 +70,9 @@ var problemStatus = map[ProblemName]int{
 	ProblemFileTooLarge:             http.StatusRequestEntityTooLarge,
 	ProblemSecretReference:          http.StatusForbidden,
 	ProblemPodPolicyUnavailable:     http.StatusServiceUnavailable,
+	ProblemPortNotExposed:           http.StatusNotFound,
+	ProblemPortUnreachable:          http.StatusBadGateway,
+	ProblemPortsUnavailable:         http.StatusServiceUnavailable,
 }
 
 var problemTitle = map[ProblemName]string{
@@ -76,6 +88,9 @@ var problemTitle = map[ProblemName]string{
 	ProblemFileTooLarge:             "The file is above the largest a write takes",
 	ProblemSecretReference:          "The Sandbox's Pod refers to a secret, which a guest's run configuration may not",
 	ProblemPodPolicyUnavailable:     "The Sandbox's Pod could not be checked for secret references",
+	ProblemPortNotExposed:           "The guest port is not exposed",
+	ProblemPortUnreachable:          "The guest port could not be reached",
+	ProblemPortsUnavailable:         "The Sandbox's exposed ports could not be read or written",
 }
 
 // Problem is an RFC 9457 problem document.
@@ -103,7 +118,7 @@ func NewProblem(name ProblemName, detail, requestID string) Problem {
 // WriteProblem answers the problem with its status and the headers its name
 // carries: WWW-Authenticate on unauthenticated (with error="invalid_token"
 // when tokenGiven), Retry-After on authorization-unavailable,
-// runtime-unavailable and pod-policy-unavailable.
+// runtime-unavailable, pod-policy-unavailable and ports-unavailable.
 func WriteProblem(w http.ResponseWriter, p Problem, tokenGiven bool) {
 	h := w.Header()
 	switch p.Type {
@@ -113,7 +128,7 @@ func WriteProblem(w http.ResponseWriter, p Problem, tokenGiven bool) {
 			challenge += `, error="invalid_token"`
 		}
 		h.Set("WWW-Authenticate", challenge)
-	case ProblemAuthorizationUnavailable.TypeURI(), ProblemRuntimeUnavailable.TypeURI(), ProblemPodPolicyUnavailable.TypeURI():
+	case ProblemAuthorizationUnavailable.TypeURI(), ProblemRuntimeUnavailable.TypeURI(), ProblemPodPolicyUnavailable.TypeURI(), ProblemPortsUnavailable.TypeURI():
 		h.Set("Retry-After", strconv.Itoa(1))
 	}
 	h.Set("Content-Type", ProblemContentType)

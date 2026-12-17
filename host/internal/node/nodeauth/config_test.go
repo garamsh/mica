@@ -97,3 +97,16 @@ func TestParse_Refusals(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_PreviewURLTemplate(t *testing.T) {
+	c, err := Parse([]byte(minimalConfig))
+	require.NoError(t, err)
+	assert.True(t, c.Preview.URLs.IsZero(), "no template answers ports without a URL")
+
+	c, err = Parse([]byte(minimalConfig + "  preview: {urlTemplate: \"https://{port}-{sandbox}.preview.example.com/\"}\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "https://8080-0123456789abcdef0123456789abcdef.preview.example.com/", c.Preview.URLs.URL(8080, "01234567-89ab-cdef-0123-456789abcdef"))
+
+	_, err = Parse([]byte(minimalConfig + "  preview: {urlTemplate: \"https://{port}-{name}.preview.example.com/\"}\n"))
+	assert.ErrorContains(t, err, "preview.urlTemplate")
+}

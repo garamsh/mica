@@ -25,6 +25,7 @@ const (
 	ActionPortExpose Action = "sandbox.port.expose"
 	ActionPortList   Action = "sandbox.port.list"
 	ActionPortClose  Action = "sandbox.port.close"
+	ActionPortProxy  Action = "sandbox.port.proxy"
 )
 
 // pathSandboxPrefix is the path every call on one Sandbox starts with.
@@ -32,7 +33,7 @@ const pathSandboxPrefix = "/v1/namespaces/{namespace}/sandboxes/{name}"
 
 // Call is one call the node API serves.
 type Call struct {
-	// Method is the HTTP method.
+	// Method is the HTTP method; empty is every method.
 	Method string
 	// Pattern is the path, in net/http's pattern form.
 	Pattern string
@@ -42,7 +43,9 @@ type Call struct {
 
 // The calls this version serves. A file call names its guest path in the
 // query parameter "path" (QueryPath); its action carries the path as the
-// property "path" (PropertyPath).
+// property "path" (PropertyPath). A port call but the listing names its guest
+// port in the path, and its action carries it as the property "port"
+// (PropertyPort).
 var (
 	CallWake       = Call{Method: "POST", Pattern: pathSandboxPrefix + "/wake", Action: ActionWake}
 	CallPause      = Call{Method: "POST", Pattern: pathSandboxPrefix + "/pause", Action: ActionPause}
@@ -53,11 +56,18 @@ var (
 	CallFileList   = Call{Method: "GET", Pattern: pathSandboxPrefix + "/files", Action: ActionFileRead}
 	CallFileSearch = Call{Method: "GET", Pattern: pathSandboxPrefix + "/files/search", Action: ActionFileRead}
 	CallTerminal   = Call{Method: "POST", Pattern: pathSandboxPrefix + "/terminal", Action: ActionTerminal}
+	CallPortExpose = Call{Method: "PUT", Pattern: pathSandboxPrefix + "/ports/{port}", Action: ActionPortExpose}
+	CallPortList   = Call{Method: "GET", Pattern: pathSandboxPrefix + "/ports", Action: ActionPortList}
+	CallPortClose  = Call{Method: "DELETE", Pattern: pathSandboxPrefix + "/ports/{port}", Action: ActionPortClose}
+	// CallPortProxy passes a request of any method, a WebSocket's upgrade
+	// included, to the guest port as the path after "proxy" (ADR 0166).
+	CallPortProxy = Call{Pattern: pathSandboxPrefix + "/ports/{port}/proxy/{path...}", Action: ActionPortProxy}
 )
 
 // Calls answers every call this version serves.
 func Calls() []Call {
-	return []Call{CallWake, CallPause, CallExec, CallFileRead, CallFileWrite, CallFilePatch, CallFileList, CallFileSearch, CallTerminal}
+	return []Call{CallWake, CallPause, CallExec, CallFileRead, CallFileWrite, CallFilePatch, CallFileList, CallFileSearch, CallTerminal,
+		CallPortExpose, CallPortList, CallPortClose, CallPortProxy}
 }
 
 // Sandbox names the Sandbox a call acts on.

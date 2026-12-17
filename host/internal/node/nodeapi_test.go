@@ -94,7 +94,7 @@ func newNodeAPIWith(t *testing.T, pods PodReader) (*httptest.Server, *fakeRuntim
 		"bob":   {nodeapi.ActionWake, nodeapi.ActionFileRead},
 	}}
 	// HTTP/2 over TLS, as the node API is served: a terminal is full duplex.
-	srv := httptest.NewUnstartedServer(NewNodeAPI(shim, bearerAuthn{}, authz, pods, slog.New(slog.DiscardHandler)))
+	srv := httptest.NewUnstartedServer(NewNodeAPI(shim, bearerAuthn{}, authz, pods, PortOptions{}, slog.New(slog.DiscardHandler)))
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
