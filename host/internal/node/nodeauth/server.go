@@ -41,6 +41,10 @@ type Options struct {
 	// references; nil refuses every call that runs in the guest.
 	Pods node.PodReader
 	Log  *slog.Logger
+	// Middleware, when set, wraps the node API's handler for each call, as
+	// mvm-node's measure and trace of each call does; nil serves the calls
+	// as they are.
+	Middleware func(http.Handler) http.Handler
 }
 
 // Server serves the node API over TLS 1.3 by its configuration (ADR 0125
@@ -194,8 +198,12 @@ func (s *Server) Serve(ctx context.Context) error {
 
 // ServeListener serves the node API on lis until ctx ends.
 func (s *Server) ServeListener(ctx context.Context, lis net.Listener) error {
+	var h http.Handler = s
+	if s.opts.Middleware != nil {
+		h = s.opts.Middleware(h)
+	}
 	srv := &http.Server{
-		Handler:           s,
+		Handler:           h,
 		TLSConfig:         s.TLSConfig(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(s.opts.Log.Handler(), slog.LevelWarn),

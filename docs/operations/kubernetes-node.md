@@ -1,6 +1,6 @@
 # Preparing a Kubernetes node for mvmd
 
-What the operator puts on each node of their cluster before mvmd's RuntimeClasses run there: the node's requirements, the shim and its runtime handlers on Talos and on Debian 13 with kubeadm or k3s, and how the node agent reports the node on its Node ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) items 4 and 5). The cluster is the operator's; this document says what mvmd needs of it.
+What the operator puts on each node of their cluster before mvmd's RuntimeClasses run there: the node's requirements, the shim and its runtime handlers on Talos and on Debian 13 with kubeadm or k3s, how the node agent reports the node on its Node, and where the node agent, the shim and `mvm-controller` serve their metrics and send their spans ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) items 4 and 5). The cluster is the operator's; this document says what mvmd needs of it.
 
 Checked against the files this document names in the repository, by reading them and running the tests of `host/internal/nodecheck/` and `tooling/packages/`; no step was run on a node, and a step marked "read" rests on reading alone.
 
@@ -10,6 +10,7 @@ Checked against the files this document names in the repository, by reading them
 - Debian 13 with kubeadm
 - Debian 13 with k3s
 - The NodeReady condition
+- Metrics and traces
 
 ## The node's requirements
 
@@ -65,3 +66,15 @@ The node agent `mvm-node`, which the install bundle runs on each labelled node, 
 | `False` | `RequirementsNotMet` | each requirement not met, with what is missing and what meets it, separated by `; ` |
 
 `kubectl get node <name> -o jsonpath='{.status.conditions[?(@.type=="mvmd.garam.sh/NodeReady")]}'` reads it. A change made on the node, such as containerd restarted with the handlers, shows within 5 minutes without restarting the node agent. The node agent reads the host's `/dev`, `/proc`, `/sys` and `/lib/modules` under its `--host-root` flag, so a Pod that runs it mounts the host's `/` there and passes that path, and its ServiceAccount needs `get` on `nodes` and `patch` on `nodes/status`. Where it cannot read or write the Node, its log says why and names each requirement not met. ([workspace.md](../architecture/workspace.md) §Who runs where, `host/internal/nodecheck/`)
+
+## Metrics and traces
+
+Each program serves its metrics to Prometheus and sends metrics and spans over OTLP only when its `OTEL_` environment names an exporter ([ADR 0161](../architecture/adr/0161-every-program-of-mvmd-makes-its-metrics-and-spans-through-the-opentelemetry-sdk-of-lib-telemetry-serves-them-to-prometheus-and-pushes-them-over-otlp-only-when-the-otel-environment-names-an-exporter.md)). None of the addresses below carries authentication, so bind each where only the scraper reaches. (read)
+
+| Program | Prometheus | OTLP | What it serves |
+|---|---|---|---|
+| `mvm-node` | `metricsAddress: <host>:<port>` in the file `--node-api-config` names, beside its `nodeAPI` section; read at start, empty or no file serves none | the node agent Pod's `OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER` and `OTEL_EXPORTER_OTLP_*` | [workspace.md](../architecture/workspace.md) §The node agent's telemetry |
+| `containerd-shim-mvmd-v2` | none: the shim serves no metrics | spans only, by `OTEL_TRACES_EXPORTER` and `OTEL_EXPORTER_OTLP_*` in containerd's environment, which the shim inherits: a systemd drop-in's `Environment=` for `containerd.service`, or for `k3s.service` and `k3s-agent.service` on k3s | [shim-api.md](../architecture/shim-api.md) §Telemetry |
+| `mvm-controller` | `--metrics-bind-address`, `:8080` by default, `0` for none, beside controller-runtime's own families | its Pod's `OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER` and `OTEL_EXPORTER_OTLP_*` | [workspace.md](../architecture/workspace.md) §mvm-controller's telemetry |
+
+A Pod's trace runs from containerd through the shim and the node agent to mvmd when each of them exports spans: containerd's own tracing (its plugin `otlp` of type `io.containerd.tracing.processor.v1`, which reads the same `OTEL_` environment, `pkg/tracing/plugin/otlp.go` of containerd v2.2.10, read) starts it, and each program continues the W3C `traceparent` it is sent. On Talos the shim inherits the environment Talos gives containerd; that is not checked.

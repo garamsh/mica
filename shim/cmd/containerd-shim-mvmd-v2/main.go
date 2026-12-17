@@ -14,6 +14,6 @@ import (
 )
 
 func main() {
-	task.Register()
+	task.Register(manager.Version())
 	shim.Run(context.Background(), manager.Manager{})
 }

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -82,6 +83,8 @@ type Shim struct {
 	// deepen asks the DiskSleeper for a pass, after a wake from the node's
 	// disk took memory from the wake reserve.
 	deepen chan struct{}
+	// metrics holds the wake and pause histograms once Instrument made them.
+	metrics atomic.Pointer[shimMetrics]
 }
 
 type procKey struct{ container, exec string }

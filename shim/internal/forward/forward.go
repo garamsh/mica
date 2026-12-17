@@ -91,9 +91,10 @@ type Forwarder struct {
 }
 
 // Connect dials the node agent's socket that cfg names and checks that it
-// serves the shim API version this shim speaks.
-func Connect(ctx context.Context, cfg Config) (*Forwarder, error) {
-	conn, err := shimapi.Dial(ctx, cfg.Socket)
+// serves the shim API version this shim speaks. opts are added to the
+// connection's own, such as the stats handler that traces each call.
+func Connect(ctx context.Context, cfg Config, opts ...grpc.DialOption) (*Forwarder, error) {
+	conn, err := shimapi.Dial(ctx, cfg.Socket, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("connect to the node agent: %w", err)
 	}

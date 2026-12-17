@@ -1,6 +1,8 @@
 package nodeauth
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -109,4 +111,27 @@ func TestParse_PreviewURLTemplate(t *testing.T) {
 
 	_, err = Parse([]byte(minimalConfig + "  preview: {urlTemplate: \"https://{port}-{name}.preview.example.com/\"}\n"))
 	assert.ErrorContains(t, err, "preview.urlTemplate")
+}
+
+func TestLoadMetricsAddress(t *testing.T) {
+	write := func(t *testing.T, body string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "node.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	addr, err := LoadMetricsAddress(write(t, "metricsAddress: 127.0.0.1:9465\n"+minimalConfig))
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:9465", addr)
+
+	addr, err = LoadMetricsAddress(write(t, minimalConfig))
+	require.NoError(t, err)
+	assert.Empty(t, addr, "no metricsAddress serves no metrics")
+
+	_, err = LoadMetricsAddress(write(t, "metricsAddress: \"9465\"\n"+minimalConfig))
+	require.ErrorContains(t, err, "metricsAddress")
+
+	c, err := Parse([]byte("metricsAddress: 127.0.0.1:9465\n" + minimalConfig))
+	require.NoError(t, err, "the nodeAPI section reads beside metricsAddress")
+	assert.Equal(t, "/etc/mvm-node/tls.crt", c.TLS.CertFile)
 }

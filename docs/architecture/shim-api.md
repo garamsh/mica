@@ -28,6 +28,19 @@ A container is named by containerd's id, `^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$` an
 - **[SA-12]** A create or exec of an id held is `ALREADY_EXISTS`.
 - **[SA-13]** A call the state does not allow is `FAILED_PRECONDITION`: a container whose sandbox is not held, a start of a process that is not created, an exec in a container that does not run, a delete of a running process or of a sandbox a container still names.
 
+## Telemetry
+
+The shim's traces ([ADR 0161](./adr/0161-every-program-of-mvmd-makes-its-metrics-and-spans-through-the-opentelemetry-sdk-of-lib-telemetry-serves-them-to-prometheus-and-pushes-them-over-otlp-only-when-the-otel-environment-names-an-exporter.md) and its note of 2026-12-17). They describe the shim, not this API: no call carries them but the W3C trace context, the conformance test does not check them and the version rule does not bind them. A name below changes only with this table, and `shim/internal/task`'s `TestTelemetry_ATaskCallIsTracedToTheNodeAgent` fails when the spans of a traced Task API call and this table differ.
+
+- **No metrics.** The shim serves no `/metrics` and pushes no metric, whatever `OTEL_METRICS_EXPORTER` says: it is one short-lived process per Pod, and each shim API call it makes is measured where it is served, by the node agent's `rpc.server.call.duration` (workspace.md §The node agent's telemetry).
+- **Spans over OTLP, off by default.** Spans are recorded and exported only when `OTEL_TRACES_EXPORTER` is `otlp` (or `console`) in the environment containerd starts the shim with, which is containerd's own; unset or `none`, the default, none is. The endpoint, protocol, headers and sampler are the OpenTelemetry specification's `OTEL_EXPORTER_OTLP_*` and `OTEL_TRACES_SAMPLER` variables, and the resource is `service.name` `containerd-shim-mvmd-v2` with the binary's version. What a shim holds is flushed when containerd's shim library shuts it down.
+- **One trace from containerd to mvmd.** A Task API call continues the `traceparent` containerd sends in its ttrpc metadata; each shim API call within it sends its own to the node agent, whose server span continues it, and the node agent's runtime API calls carry it on to mvmd.
+
+| Span | Kind | Scope | Attributes | What it is |
+|---|---|---|---|---|
+| `containerd.task.v3.Task/<Call>` | `server` | `github.com/containerd/otelttrpc` | `rpc.system` `ttrpc`, `rpc.service` `containerd.task.v3.Task`, `rpc.method`, `rpc.grpc.status_code` | Each Task API call containerd makes to the shim. |
+| `mvmd.shim.v1alpha1.ShimService/<Call>` | `client` | `go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc` | `rpc.system.name` `grpc`, `rpc.method`, `rpc.response.status_code`, `server.address` (the node agent's socket) | Each shim API call the shim makes, `Info` at its connection among them, within the Task API call that made it. |
+
 ## Open questions
 
 - The Task API calls this version does not carry (pids, stats, pause, resume, a terminal resize, closing stdin, update, checkpoint) are added as calls of their own under SA-1; until then the shim answers them as not implemented.

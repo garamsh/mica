@@ -213,7 +213,7 @@ func stop(ctx context.Context, bundle, id string) (shim.StopStatus, error) {
 // Info answers the runtime's name, this binary's version and the handler
 // options containerd passes, as containerd's runtime introspection asks.
 func (Manager) Info(ctx context.Context, optionsR io.Reader) (*types.RuntimeInfo, error) {
-	info := &types.RuntimeInfo{Name: RuntimeType, Version: &types.RuntimeVersion{Version: version()}}
+	info := &types.RuntimeInfo{Name: RuntimeType, Version: &types.RuntimeVersion{Version: Version()}}
 	opts, err := shim.ReadRuntimeOptions[*runtimeoptions.Options](optionsR)
 	if err != nil && !errors.Is(err, errdefs.ErrNotFound) {
 		return nil, fmt.Errorf("read runtime options: %w", err)
@@ -226,9 +226,9 @@ func (Manager) Info(ctx context.Context, optionsR io.Reader) (*types.RuntimeInfo
 	return info, nil
 }
 
-// version answers the module version the binary was built from, "(devel)"
+// Version answers the module version the binary was built from, "(devel)"
 // for a build from a checkout.
-func version() string {
+func Version() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		return bi.Main.Version
 	}

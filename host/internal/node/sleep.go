@@ -188,9 +188,13 @@ func (b *sleepBook) forget(held func(key string) bool) {
 // state than running or paused is errNotAwake.
 func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 	defer target.sleep.turning(target.key)()
+	start := time.Now()
 	if target.shim != nil {
 		m, err := target.shim.wakeFromDisk(ctx, target)
 		if err != nil || m != nil {
+			if !errors.Is(err, errNotAwake) {
+				target.shim.recordWake(ctx, ReasonNodeSnapshot, start, err)
+			}
 			return m, err
 		}
 	}
@@ -203,7 +207,9 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		return m, nil
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
-		if _, err := target.runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: target.machineID}); err != nil {
+		_, err := target.runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: target.machineID})
+		target.shim.recordWake(ctx, ReasonPaused, start, err)
+		if err != nil {
 			return nil, &runtimeCallError{"resume", err}
 		}
 		target.sleep.woke(target.key)
@@ -218,6 +224,7 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 // disk, keeps its cause.
 func pauseVM(ctx context.Context, target *vm, cause string) (sleepCause, error) {
 	defer target.sleep.turning(target.key)()
+	start := time.Now()
 	if target.shim != nil {
 		if asleep, onDisk := target.shim.onDisk(target); onDisk {
 			return asleep, nil
@@ -231,7 +238,9 @@ func pauseVM(ctx context.Context, target *vm, cause string) (sleepCause, error) 
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 		return target.sleep.paused(target.key, causeUnknown), nil
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
-		if _, err := target.runtime.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: target.machineID}); err != nil {
+		_, err := target.runtime.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: target.machineID})
+		target.shim.recordPause(ctx, start, err)
+		if err != nil {
 			return sleepCause{}, &runtimeCallError{"pause", err}
 		}
 		return target.sleep.paused(target.key, cause), nil
