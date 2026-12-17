@@ -221,3 +221,36 @@ func TestE2E_AnIngressRuleAllowsItsSourceAndPortAndAnEmptyPolicyAdmitsNothing(t 
 	assert.Equal(t, "timeout", hostDial(fmt.Sprintf("%s:%d", closed, other)), "an empty policy")
 	assert.Equal(t, "timeout", hostDial(fmt.Sprintf("%s:%d", open, other)), "a second port of the allowed source, which no rule names")
 }
+
+// DNS is an address like any other (RA-84): the guest's resolver is the node's, which
+// node_test.go's network section names as the gateway, and a policy reaches it as it reaches any
+// address. Under an empty policy a TCP dial to the resolver's port 53 times out, the drop a policy
+// gives; under a rule allowing the resolver's address on UDP and TCP port 53 the same dial is
+// answered, whether by a DNS server or by the host's refusal, so the packet passed; and a rule for
+// another port of the same address leaves port 53 dropped.
+func TestE2E_APolicyReachesTheNodesResolverAsAnAddressOnPort53(t *testing.T) {
+	n := startNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	n.arm(t)
+	pulled := n.pullBootable(t, "dns")
+	dns := func(protocol v1alpha2.Protocol, port uint32) *v1alpha2.NetworkRule {
+		return &v1alpha2.NetworkRule{Prefix: gateway + "/32", Protocol: protocol, Ports: []*v1alpha2.PortRange{{First: port, Last: port}}}
+	}
+	n.policyMachine(t, ctx, "dns-closed", pulled.Digest, &v1alpha2.NetworkPolicy{})
+	n.policyMachine(t, ctx, "dns-open", pulled.Digest, &v1alpha2.NetworkPolicy{
+		Egress: []*v1alpha2.NetworkRule{dns(v1alpha2.Protocol_PROTOCOL_UDP, 53), dns(v1alpha2.Protocol_PROTOCOL_TCP, 53)},
+	})
+	n.policyMachine(t, ctx, "dns-other", pulled.Digest, &v1alpha2.NetworkPolicy{
+		Egress: []*v1alpha2.NetworkRule{dns(v1alpha2.Protocol_PROTOCOL_TCP, 54)},
+	})
+
+	resolv, code := n.exec(t, ctx, "dns-open", "resolv", "/bin/entry", "cat", "/etc/resolv.conf")
+	require.Zero(t, code, "read the guest's resolv.conf")
+	assert.Contains(t, resolv, "nameserver "+gateway, "the guest's resolver is the node's")
+
+	resolver := gateway + ":53"
+	assert.Equal(t, "timeout", n.guestDial(t, ctx, "dns-closed", "dns-closed", resolver), "an empty policy drops the resolver's port 53")
+	assert.Contains(t, []string{"connected", "refused"}, n.guestDial(t, ctx, "dns-open", "dns-open", resolver), "a rule for the resolver's address and port 53 lets the dial through")
+	assert.Equal(t, "timeout", n.guestDial(t, ctx, "dns-other", "dns-other", resolver), "a rule for another port of the resolver's address drops port 53")
+}

@@ -8,10 +8,12 @@
 // the event stream, the deadline and each Machine's own fence, the disks a client creates with
 // their attach, detach, resize, disk snapshots, reads as a stream and creation from one, Set
 // resources, the snapshots, pulls of the images WithPullable offers, the list of the images it
-// holds and their removal, the boot sets a client adds, Set network policy, the file calls (read,
+// holds and their removal, a host directory below the root WithHostDirectoryRoot names, the boot
+// sets a client adds, Set network policy, the file calls (read,
 // write, patch, list, search) over an in-memory filesystem each Machine has while Running, exec
-// with its companions (read output, write input, signal, resize terminal) running the four
-// programs of exec.go in place of a command, and a console that writes back what a session sends,
+// with its companions (read output, write input, signal, resize terminal) running the programs of
+// exec.go in place of a command, in the environment, working directory and user layered as the
+// guest layers them, and a console that writes back what a session sends,
 // as a terminal's echo does. It holds the latest DefaultEventRetention events, or as many as
 // WithEventRetention says. A Machine runs no entrypoint, so it reports no addresses and every
 // probe as UNKNOWN; the node has no network, so it states no Machine prefix and refuses a request
@@ -71,15 +73,21 @@ type Server struct {
 
 	capabilities []v1alpha2.Capability
 	now          func() time.Time
+	// hostRoot is the root WithHostDirectoryRoot names, and hostOwner the owner it gives each
+	// directory below it; hostRoot is empty on a node that allows none.
+	hostRoot  string
+	hostOwner [2]uint32
 
-	mu            sync.Mutex
-	images        map[string]*v1alpha2.Image
+	mu     sync.Mutex
+	images map[string]*v1alpha2.Image
+	// imageConfigs are the run configurations of the images ProvideConfigured gave the node.
+	imageConfigs  map[string]ImageConfig
 	machines      map[string]*machine
 	disks         map[string]*disk
 	snapshots     map[string]*snapshot
 	diskSnapshots map[string]*diskSnapshot
-	// pullable are the images a pull fetches, by digest, with their size.
-	pullable map[string]uint64
+	// pullable are the images a pull fetches, by digest.
+	pullable map[string]pullable
 	// bootSets are the boot sets a client added, by name, with the Creates resolving each.
 	bootSets map[string]*bootSet
 	deadline fence
@@ -121,11 +129,12 @@ func New(options ...Option) *Server {
 		},
 		now:            time.Now,
 		images:         map[string]*v1alpha2.Image{},
+		imageConfigs:   map[string]ImageConfig{},
 		machines:       map[string]*machine{},
 		disks:          map[string]*disk{},
 		snapshots:      map[string]*snapshot{},
 		diskSnapshots:  map[string]*diskSnapshot{},
-		pullable:       map[string]uint64{},
+		pullable:       map[string]pullable{},
 		bootSets:       map[string]*bootSet{},
 		appended:       make(chan struct{}),
 		stopped:        make(chan struct{}),
@@ -145,10 +154,65 @@ func (s *Server) Provide(digest string, sizeBytes uint64) {
 	s.images[digest] = &v1alpha2.Image{Digest: digest, SizeBytes: sizeBytes, CreatedAt: timestamppb.New(s.now())}
 }
 
-// WithPullable makes the image of the digest, of the size, one a pull of any repository fetches.
-// A pull of another digest fails as a registry that does not hold it does.
+// ImageConfig is the run part of an image's config that an exec takes its defaults from, under the
+// Machine's: the environment, the working directory and the user in the OCI form.
+type ImageConfig struct {
+	Env        map[string]string
+	WorkingDir string
+	User       string
+}
+
+// ProvideConfigured is Provide for an image whose config sets the environment, working directory
+// and user an exec on its Machines starts from.
+func (s *Server) ProvideConfigured(digest string, sizeBytes uint64, config ImageConfig) {
+	s.Provide(digest, sizeBytes)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	config.Env = maps.Clone(config.Env)
+	s.imageConfigs[digest] = config
+}
+
+// WithPullable makes the image of the digest, of the size, one a pull of any repository fetches,
+// served as an OCI image manifest. A pull of another digest fails as a registry that does not
+// hold it does.
 func WithPullable(digest string, sizeBytes uint64) Option {
-	return func(s *Server) { s.pullable[digest] = sizeBytes }
+	return WithPullableManifest(digest, sizeBytes, MediaTypeOCIManifest)
+}
+
+// The manifest media types a pull reads (runtime-api.md, Images): the OCI image manifest and
+// index, and the Docker image manifest v2 schema 2 and manifest list, which it reads as the OCI
+// ones. The Docker schema 1 types, and any other, fail the pull.
+const (
+	MediaTypeOCIManifest      = "application/vnd.oci.image.manifest.v1+json"
+	MediaTypeOCIIndex         = "application/vnd.oci.image.index.v1+json"
+	MediaTypeDockerManifest   = "application/vnd.docker.distribution.manifest.v2+json"
+	MediaTypeDockerList       = "application/vnd.docker.distribution.manifest.list.v2+json"
+	MediaTypeDockerSchema1    = "application/vnd.docker.distribution.manifest.v1+prettyjws"
+	MediaTypeDockerSchema1Raw = "application/vnd.docker.distribution.manifest.v1+json"
+)
+
+// pullable is an image a pull fetches: its size and the media type of the manifest the registry
+// serves for it.
+type pullable struct {
+	sizeBytes uint64
+	mediaType string
+}
+
+// WithPullableManifest is WithPullable for an image whose registry serves its manifest with the
+// media type, which a pull of it reads as a pull does.
+func WithPullableManifest(digest string, sizeBytes uint64, mediaType string) Option {
+	return func(s *Server) { s.pullable[digest] = pullable{sizeBytes: sizeBytes, mediaType: mediaType} }
+}
+
+// WithHostDirectoryRoot makes the node allow a Machine one directory strictly below root, as a
+// node whose configuration has a host_directory section does, and gives the Driver
+// CAPABILITY_HOST_DIRECTORY. The fake has no host filesystem: every absolute, clean path below
+// root names a directory, with no link in it, owned by uid and gid.
+func WithHostDirectoryRoot(root string, uid, gid uint32) Option {
+	return func(s *Server) {
+		s.hostRoot, s.hostOwner = root, [2]uint32{uid, gid}
+		s.capabilities = append(s.capabilities, v1alpha2.Capability_CAPABILITY_HOST_DIRECTORY)
+	}
 }
 
 // Stop ends every event stream, as a node that stops does, and every timer of a deadline.

@@ -53,6 +53,7 @@ func validateOSForm(req *v1alpha2.CreateMachineRequest) error {
 		"image_digest": req.GetImageDigest() != "", "root_disk_bytes": req.GetRootDiskBytes() != 0, "kernel": req.GetKernel() != "",
 		"command": len(req.GetCommand()) > 0, "args": len(req.GetArgs()) > 0, "env": len(req.GetEnv()) > 0, "user": req.GetUser() != "",
 		"files": len(req.GetFiles()) > 0, "working_dir": req.GetWorkingDir() != "", "probes": len(req.GetProbes()) > 0,
+		"host_directory": req.GetHostDirectory() != nil,
 	} {
 		if set {
 			return invalid("an OS-form Machine takes no " + field)

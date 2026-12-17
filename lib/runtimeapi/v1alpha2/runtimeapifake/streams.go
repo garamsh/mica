@@ -8,6 +8,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"strconv"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -249,10 +250,15 @@ func (s *Server) PullImage(_ context.Context, req *v1alpha2.PullImageRequest) (*
 	if _, ok := s.images[digest]; ok {
 		return &v1alpha2.PullImageResponse{}, nil
 	}
-	size, ok := s.pullable[digest]
+	p, ok := s.pullable[digest]
 	if !ok {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "fetch the manifest: the registry holds no "+req.GetImage().GetRepository()+"@"+digest)
 	}
-	s.images[digest] = &v1alpha2.Image{Digest: digest, SizeBytes: size, CreatedAt: timestamppb.New(s.now())}
+	switch p.mediaType {
+	case MediaTypeOCIManifest, MediaTypeOCIIndex, MediaTypeDockerManifest, MediaTypeDockerList:
+	default:
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "manifest "+digest+" has media type "+strconv.Quote(p.mediaType)+", which is not an OCI or Docker v2 image manifest or index")
+	}
+	s.images[digest] = &v1alpha2.Image{Digest: digest, SizeBytes: p.sizeBytes, CreatedAt: timestamppb.New(s.now())}
 	return &v1alpha2.PullImageResponse{}, nil
 }

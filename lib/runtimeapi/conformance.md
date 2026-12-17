@@ -37,8 +37,8 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-29 | Machine lifecycle: Stop | `Lifecycle` | The grace period and the guest's part; Faulted |
 | RA-30 | Machine lifecycle: Pause | `Lifecycle` | None found |
 | RA-31 | Machine lifecycle: Resume | `Lifecycle` | None found |
-| RA-32 | Machine lifecycle: Snapshot | `Snapshots`, or unsupported without the capability | An OS-form Machine; a Paused one; the state after a failure |
-| RA-33 | Machine lifecycle: Restore | `Snapshots`, or unsupported without the capability | The Driver, version and CPU model match; the snapshot's disks; a restore by digest; routed prefixes; `boot_timeout` |
+| RA-32 | Machine lifecycle: Snapshot | `Snapshots`, `SnapshotDisks` (a Paused Machine), `HostDirectory` (a Machine with one refused), or unsupported without the capability | An OS-form Machine; the state after a failure |
+| RA-33 | Machine lifecycle: Restore | `Snapshots`, `SnapshotDisks` (the snapshot's disks), `RestorePolicy` (the request's policy), or unsupported without the capability | The Driver, version and CPU model match; a restore by digest; routed prefixes; `boot_timeout` |
 | RA-34 | Machine lifecycle: Delete Machine | `Lifecycle`, `Disks` (the root disk removed) | Faulted; the network and the state directory |
 | RA-35 | Machine lifecycle: The VMM ends on its own | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-36 | Machine lifecycle: A VMM that ends with no call asking it to is reported, and mvmd decides nothing more | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
@@ -52,7 +52,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-44 | Machine lifecycle: Snapshot holds the guest paused for its duration | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-45 | Machine lifecycle: Delete | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-46 | Machine lifecycle: Machine creation does not boot | `CreateRepeat` (a created Machine is Created) | That nothing boots |
-| RA-47 | Host directory: A Machine may share one directory of its node's host | none | All of it: the suite does not reach it yet (#1199) |
+| RA-47 | Host directory: A Machine may share one directory of its node's host | `HostDirectory`, or a failed precondition on a node without the capability | A path whose links resolve outside the root, the root itself, a directory owned by root or held by mvmd's state, and one inside or containing another Machine's; an OS-form Machine; the check again at Start; that the guest sees the directory: the daemon's own tests (`daemon/internal/hostdir`, `daemon/internal/machine`) check these |
 | RA-48 | Disks and resources: Create disk | `Disks` | `contents`; that an ext4 disk holds a filesystem |
 | RA-49 | Disks and resources: List disks | `Disks` | Each disk's filesystem |
 | RA-50 | Disks and resources: Delete disk | `Disks` | None found |
@@ -72,8 +72,8 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-64 | Disks and resources: A disk snapshot is a file beside the disks, and a disk made from one is a copy of it | `DiskSnapshots` (a disk made from a snapshot has its filesystem and outlives it) | That the file is a reflink or a sparse copy beside the disks |
 | RA-65 | Disks and resources: A disk only grows, and the guest grows its filesystem | `DiskResize` | That the guest grows the filesystem |
 | RA-66 | Disks and resources: A disk file belongs to the Machine that holds it | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-67 | Disks and resources: On a Running Machine the guest takes part in both | none | All of it: the suite does not reach it yet (#1199) |
-| RA-68 | Disks and resources: A snapshot and a restore carry the Machine's disks | none | All of it: the suite does not reach it yet (#1199) |
+| RA-67 | Disks and resources: On a Running Machine the guest takes part in both | `RunningDisks`, or unsupported without the hotplug capability | A disk the guest has claimed, a guest that cannot find the disk or does not answer, and a detach retried after the guest released it: a call cannot make them happen, so the daemon's own tests and `e2e/` (`disk_mount_test.go`) check them |
+| RA-68 | Disks and resources: A snapshot and a restore carry the Machine's disks | `SnapshotDisks` (the disk resize part with that capability) | A disk not held by the node, and one whose modification time alone changed |
 | RA-69 | Disks and resources: A restart does not leave a half-done attach reported as attached | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-70 | Disks and resources: Resize names a target, not a delta | `DiskResize`, `Resources` (the same size or target again) | None found |
 | RA-71 | Disks and resources: A failed live resize can leave the VMM ahead of the record | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
@@ -89,8 +89,8 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-81 | Network policy: A Machine can be created with the addresses it asks for | `CreateFields` (a bad form on any node; an address given, and the network address refused, inside a node's Machine prefix for IPv4) | IPv6; the broadcast address; conflicts; a node that serves no family |
 | RA-82 | Network policy: A Machine owns up to four routed prefixes besides its addresses | `CreateFields` (host bits set refused on any node; a prefix kept inside a node's Machine prefix for IPv4) | The length bounds, overlaps and conflicts; IPv6; the routing itself |
 | RA-83 | Network policy: Neighbour discovery is not policy | none | All of it: a call cannot see what a Machine's tap passes, so the daemon's own tests (`daemon/internal/hostnet`) and `e2e/` check it |
-| RA-84 | Network policy: DNS | none | All of it: the suite does not reach it yet (#1199) |
-| RA-85 | Network policy: A snapshot carries no policy | none | All of it: the suite does not reach it yet (#1199) |
+| RA-84 | Network policy: DNS | none | All of it: a call cannot see what a Machine's tap passes, so `e2e/` (`TestE2E_APolicyReachesTheNodesResolverAsAnAddressOnPort53`) checks it |
+| RA-85 | Network policy: A snapshot carries no policy | `RestorePolicy`; without the snapshot capability `Snapshots` checks the refusal | The new address, on a node that gives Machines none (the fake) |
 | RA-86 | Network policy: Adding to it | `NetworkPolicy` (an operation that replaces a policy) | Name-based rules and a client-chosen address, which do not exist yet |
 | RA-87 | Observation: Runtime info | `Info`, `EventRetention` (the event retention) | The CPU model, the limits, the boot sets, the Machine prefixes, the orphaned supervisors and the capacity's four totals |
 | RA-88 | Observation: Inspect | `Lifecycle`, `MachineFence` (`fenced`) | `fence_lapsed_at`, the addresses and the policy |
@@ -106,7 +106,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-98 | Observation: Events are resumable and not the source of truth | `Events`, `EventRetention` | Events the node no longer holds on the daemon, whose 1024 the suite does not emit past; the fake's tests check it with a short retention |
 | RA-99 | Observation: One ordered sequence | `Events` | A reader too slow for what is held; a sequence equal to the latest waiting for the next event |
 | RA-100 | Observation: What is emitted | `Events` (state changes and a deletion) | Deadline, probe and Driver events; that a repeated delete emits nothing |
-| RA-101 | Guest access: Exec | `Exec` | The environment, working directory and user (#1199); the 16-command bound |
+| RA-101 | Guest access: Exec | `Exec`, `ExecDefaults` (the environment, working directory and user) | The 16-command bound |
 | RA-102 | Guest access: Read exec output | `Exec` (after an offset, `tail_bytes`, an exec with no record) | An offset no longer held; a Stopped Machine answering from a final record |
 | RA-103 | Guest access: Read file | `Files` | A link at any component; a path that is not a regular file |
 | RA-104 | Guest access: Write file | `Files` | A link at the final component; a component that is no directory; a stream that breaks |
@@ -119,7 +119,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-111 | Guest access: Console | `Console`, or unsupported without the capability | None found |
 | RA-112 | Guest access: The console is a bidirectional byte stream, and a session is not an accepted call | `Console` (refusals, two sessions at once, Pause and Resume not held off, a clean end; with `Config.ConsoleEchoes` the bytes each way) | A later message naming a Machine ignored; the end when the VMM ends the console; a failure of either side |
 | RA-113 | Guest access: Output of the console before a session opened is not replayed | `Console`, with `Config.ConsoleEchoes` | On a node whose console does not echo, all of it |
-| RA-114 | Guest access: An exec runs a command as the Machine's entrypoint is run | none | All of it: the layering of the environment, working directory and user (#1199) |
+| RA-114 | Guest access: An exec runs a command as the Machine's entrypoint is run | `ExecDefaults` | The image's working directory and user as the default where the Machine sets none; the Machine's environment as the last Start's run update gave it |
 | RA-115 | Guest access: An exec may ask for an input and a time limit | `Exec` (an input, a time limit ending a command with SIGKILL) | The 16 commands at once and the 17th refused as exhausted |
 | RA-116 | Guest access: An exec may run on a terminal, and a Machine reports what its Guest Agent serves | `Exec` (a command on a terminal where the agent serves `terminal/v1`, refused where it does not) | `TERM`, which the request gives in `env` |
 | RA-117 | Guest access: Exec is at most once per request ID | `Exec` (a repeat of a request runs the command once) | A command cut short when its Machine stops |
@@ -135,7 +135,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-127 | Images: List images | `Images` | None found |
 | RA-128 | Images: Remove image | `RemoveImage` | An image unlisted and its files reclaimed: the suite keeps the one image it is given |
 | RA-129 | Images: An image reports its size and the time it was stored | `Images` | None found |
-| RA-130 | Images: A pull takes an OCI image or a Docker v2 schema 2 one | none | All of it: the suite does not reach it yet (#1199) |
+| RA-130 | Images: A pull takes an OCI image or a Docker v2 schema 2 one | `PullDockerImage` | A Docker manifest list; the config's and the layers' Docker types each on their own: `daemon/internal/ociregistry` checks them |
 | RA-131 | Images: A reference names a digest, never a tag | `PullImage` | None found |
 | RA-132 | Images: An image becomes visible only after conversion and integrity verification finish | `PullImage` (a failed pull lists nothing) | A failure after conversion; integrity verification |
 | RA-133 | Images: Remove identifies an image by its digest | `RemoveImage` (an empty digest, a digest the node does not hold) | None found |
@@ -179,6 +179,6 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 
 ## What an implementation supplies
 
-`Config` in `lib/runtimeapi/v1alpha2/runtimeapitest` is what the scenarios need beside the API, and its fields' comments say what each is: a connection that checks nothing on the client's side, an image the node holds whose entrypoint runs until it is stopped, with a Guest Agent the file calls of `Files` reach under `/tmp`, and the prefix of the four programs `Exec` runs (`echo`, `exit`, `copy` and `wait`). A scenario fails when a field it needs is not set, and none is skipped, since a skipped scenario still lets `go test` pass and an implementation would then pass with its requirement unchecked. `Run` needs a node whose deadline was never armed, since `Deadline` checks what such a node refuses.
+`Config` in `lib/runtimeapi/v1alpha2/runtimeapitest` is what the scenarios need beside the API, and its fields' comments say what each is: a connection that checks nothing on the client's side, an image the node holds whose entrypoint runs until it is stopped, with a Guest Agent the file calls of `Files` reach under `/tmp`, the prefix of the seven programs `Exec` and `ExecDefaults` run (`echo`, `exit`, `copy`, `wait`, `getenv`, `cwd` and `id`), a variable the image's config sets, the images `PullImage` and `PullDockerImage` pull and the schema 1 manifest the latter refuses, and, on a node with `CAPABILITY_HOST_DIRECTORY`, the directory `HostDirectory` shares. A scenario fails when a field it needs is not set, and none is skipped, since a skipped scenario still lets `go test` pass and an implementation would then pass with its requirement unchecked. `Run` needs a node whose deadline was never armed, since `Deadline` checks what such a node refuses.
 
-The suite runs against `runtimeapifake` (`lib/runtimeapi/v1alpha2/runtimeapifake`, with its default capabilities, with none and with a short event retention), against the daemon in process over its memory Driver (`daemon/internal/app`), whose memory Guest runs the four programs by name, and against the built daemon over Firecracker and over Cloud Hypervisor (`e2e/`, `make test-e2e`).
+The suite runs against `runtimeapifake` (`lib/runtimeapi/v1alpha2/runtimeapifake`, with its default capabilities and a host directory root, with none and with a short event retention), against the daemon in process over its memory Driver (`daemon/internal/app`), whose memory Guest runs the seven programs by name and whose configuration has a `host_directory` section, and against the built daemon over Firecracker and over Cloud Hypervisor, the latter with a `host_directory` section (`e2e/`, `make test-e2e`).
