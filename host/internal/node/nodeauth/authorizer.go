@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mvmd/lib/nodeapi"
 )
 
 // decider answers one decision; an error is no decision.
@@ -73,11 +74,13 @@ func (a *Authorizer) labelsOf(ctx context.Context, r node.Resource) (map[string]
 }
 
 // decisionKey is what a decision is cached by: the caller's source, issuer
-// and name, the action, and the Sandbox, by uid where the node runs it and
-// by its labels, so a decision made on labels since changed is not reused.
+// and name, the action and its guest path, and the Sandbox, by uid where the
+// node runs it and by its labels, so a decision made on labels since changed
+// is not reused (ADR 0125 item 8, ADR 0159).
 type decisionKey struct {
 	source, issuer, name string
 	action               string
+	path                 string
 	namespace, sandbox   string
 	uid                  string
 	labels               string
@@ -92,6 +95,7 @@ func keyOf(a node.Access) decisionKey {
 		issuer:    a.Caller.Issuer,
 		name:      a.Caller.Name,
 		action:    string(a.Action),
+		path:      a.ActionProperties[nodeapi.PropertyPath],
 		namespace: a.Resource.Namespace,
 		sandbox:   a.Resource.Name,
 		uid:       a.Resource.PodUID,

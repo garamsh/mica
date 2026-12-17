@@ -1,0 +1,217 @@
+package node
+
+import (
+	"context"
+	"log/slog"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+)
+
+// fakeSandboxes holds Sandboxes in memory, each write bumping its version
+// and one against an older version refused as a conflict.
+type fakeSandboxes struct {
+	objects map[nodeapi.Sandbox]*SandboxObject
+	writes  int
+}
+
+func (f *fakeSandboxes) Sandbox(_ context.Context, ref nodeapi.Sandbox) (SandboxObject, error) {
+	o, ok := f.objects[ref]
+	if !ok {
+		return SandboxObject{}, ErrSandboxNotFound
+	}
+	out := *o
+	out.Annotations = map[string]string{}
+	for k, v := range o.Annotations {
+		out.Annotations[k] = v
+	}
+	out.Conditions = append([]metav1.Condition(nil), o.Conditions...)
+	return out, nil
+}
+
+func (f *fakeSandboxes) bump(ref nodeapi.Sandbox, rv string) (*SandboxObject, error) {
+	o, ok := f.objects[ref]
+	if !ok {
+		return nil, ErrSandboxNotFound
+	}
+	if o.ResourceVersion != rv {
+		return nil, ErrSandboxConflict
+	}
+	n, _ := strconv.Atoi(o.ResourceVersion)
+	o.ResourceVersion = strconv.Itoa(n + 1)
+	f.writes++
+	return o, nil
+}
+
+func (f *fakeSandboxes) SetAnnotation(_ context.Context, ref nodeapi.Sandbox, rv, key string, value *string) (string, error) {
+	o, err := f.bump(ref, rv)
+	if err != nil {
+		return "", err
+	}
+	if value == nil {
+		delete(o.Annotations, key)
+	} else {
+		o.Annotations[key] = *value
+	}
+	return o.ResourceVersion, nil
+}
+
+func (f *fakeSandboxes) SetConditions(_ context.Context, ref nodeapi.Sandbox, rv string, conditions []metav1.Condition) (string, error) {
+	o, err := f.bump(ref, rv)
+	if err != nil {
+		return "", err
+	}
+	o.Conditions = conditions
+	return o.ResourceVersion, nil
+}
+
+var ws1 = nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"}
+
+func newReporter(t *testing.T) (*Reporter, *fakeRuntime, *fakeSandboxes, v1alpha1.ShimServiceClient) {
+	t.Helper()
+	rt := newFakeRuntime()
+	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	client := shimClient(t, path)
+	startPod(t, client, "pod-1", "ctr-1")
+	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{ws1: {
+		ResourceVersion: "1",
+		Annotations:     map[string]string{"keep": "me"},
+		Conditions:      []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, Reason: "DependenciesReady"}},
+	}}}
+	return NewReporter(shim, sandboxes, "https://10.0.0.5:7443", time.Hour, testLog()), rt, sandboxes, client
+}
+
+func guestCondition(t *testing.T, f *fakeSandboxes) *metav1.Condition {
+	t.Helper()
+	c := meta.FindStatusCondition(f.objects[ws1].Conditions, ConditionGuestReady)
+	require.NotNil(t, c)
+	return c
+}
+
+func TestReporterWritesTheEndpointAndGuestReady(t *testing.T) {
+	r, rt, sandboxes, _ := newReporter(t)
+	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1.4.0"},
+		&v1alpha2.ProbeResult{Name: "http", Status: v1alpha2.ProbeStatus_PROBE_STATUS_PASSING})
+	r.report(t.Context())
+
+	obj := sandboxes.objects[ws1]
+	assert.Equal(t, "https://10.0.0.5:7443", obj.Annotations[AnnotationNodeEndpoint])
+	assert.Equal(t, "me", obj.Annotations["keep"], "another annotation stays")
+	assert.NotNil(t, meta.FindStatusCondition(obj.Conditions, "Ready"), "another condition stays")
+	c := guestCondition(t, sandboxes)
+	assert.Equal(t, metav1.ConditionTrue, c.Status)
+	assert.Equal(t, ReasonGuestReady, c.Reason)
+	since := c.LastTransitionTime
+
+	writes := sandboxes.writes
+	r.report(t.Context())
+	assert.Equal(t, writes, sandboxes.writes, "an unchanged report is not written again")
+
+	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1.4.0"},
+		&v1alpha2.ProbeResult{Name: "http", Status: v1alpha2.ProbeStatus_PROBE_STATUS_FAILING, LastFailure: "connection refused"})
+	r.now = func() time.Time { return time.Now().Add(time.Minute) }
+	r.report(t.Context())
+	c = guestCondition(t, sandboxes)
+	assert.Equal(t, metav1.ConditionFalse, c.Status)
+	assert.Equal(t, ReasonProbeFailing, c.Reason)
+	assert.Contains(t, c.Message, "http (connection refused)")
+	assert.True(t, c.LastTransitionTime.After(since.Time), "a changed status moves the transition time")
+}
+
+func TestGuestReady(t *testing.T) {
+	agent := &v1alpha2.GuestAgent{Version: "1"}
+	for _, tc := range []struct {
+		name   string
+		m      *v1alpha2.Machine
+		status metav1.ConditionStatus
+		reason string
+	}{
+		{"running, no probes", &v1alpha2.Machine{State: v1alpha2.MachineState_MACHINE_STATE_RUNNING, GuestAgent: agent}, metav1.ConditionTrue, ReasonGuestReady},
+		{"sleeping in memory", &v1alpha2.Machine{State: v1alpha2.MachineState_MACHINE_STATE_PAUSED, GuestAgent: agent}, metav1.ConditionTrue, ReasonGuestReady},
+		{"agent silent", &v1alpha2.Machine{State: v1alpha2.MachineState_MACHINE_STATE_RUNNING}, metav1.ConditionUnknown, ReasonGuestAgentNotAnswered},
+		{"probe pending", &v1alpha2.Machine{State: v1alpha2.MachineState_MACHINE_STATE_RUNNING, GuestAgent: agent, Probes: []*v1alpha2.ProbeResult{{Name: "p", Status: v1alpha2.ProbeStatus_PROBE_STATUS_UNKNOWN}}}, metav1.ConditionUnknown, ReasonProbePending},
+		{"stopped", &v1alpha2.Machine{State: v1alpha2.MachineState_MACHINE_STATE_STOPPED, GuestAgent: agent}, metav1.ConditionFalse, ReasonVMNotRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, reason, message := guestReady(tc.m)
+			assert.Equal(t, tc.status, status)
+			assert.Equal(t, tc.reason, reason)
+			assert.NotEmpty(t, message)
+		})
+	}
+}
+
+func TestReporterWithdrawsWhenThePodLeaves(t *testing.T) {
+	r, rt, sandboxes, client := newReporter(t)
+	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1"})
+	r.report(t.Context())
+	require.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint])
+
+	deletePod(t, client, "pod-1", "ctr-1")
+	r.report(t.Context())
+	obj := sandboxes.objects[ws1]
+	assert.NotContains(t, obj.Annotations, AnnotationNodeEndpoint)
+	assert.Nil(t, meta.FindStatusCondition(obj.Conditions, ConditionGuestReady))
+	assert.NotNil(t, meta.FindStatusCondition(obj.Conditions, "Ready"))
+}
+
+func TestReporterLeavesAnotherNodesEndpoint(t *testing.T) {
+	r, rt, sandboxes, client := newReporter(t)
+	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1"})
+	r.report(t.Context())
+	// The Pod moved: another node wrote its endpoint and condition.
+	sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint] = "https://10.0.0.6:7443"
+
+	deletePod(t, client, "pod-1", "ctr-1")
+	r.report(t.Context())
+	obj := sandboxes.objects[ws1]
+	assert.Equal(t, "https://10.0.0.6:7443", obj.Annotations[AnnotationNodeEndpoint])
+	assert.NotNil(t, meta.FindStatusCondition(obj.Conditions, ConditionGuestReady))
+}
+
+func TestReporterRetriesAfterAConflict(t *testing.T) {
+	r, rt, sandboxes, _ := newReporter(t)
+	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1"})
+	real := sandboxes.objects[ws1]
+	sandboxes.objects[ws1] = &SandboxObject{ResourceVersion: real.ResourceVersion, Annotations: real.Annotations, Conditions: real.Conditions}
+	r.sandboxes = conflictOnce{fakeSandboxes: sandboxes}
+	r.report(t.Context())
+	assert.NotContains(t, sandboxes.objects[ws1].Annotations, AnnotationNodeEndpoint, "the conflicting write did not land")
+	r.sandboxes = sandboxes
+	r.report(t.Context())
+	assert.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint], "the next pass writes it")
+}
+
+// conflictOnce refuses every annotation write as a conflict.
+type conflictOnce struct{ *fakeSandboxes }
+
+func (conflictOnce) SetAnnotation(context.Context, nodeapi.Sandbox, string, string, *string) (string, error) {
+	return "", ErrSandboxConflict
+}
+
+func testLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+// deletePod deletes the Pod's container, its VM gone, and its sandbox, as
+// containerd does when the Pod leaves the node.
+func deletePod(t *testing.T, api v1alpha1.ShimServiceClient, sandbox, id string) {
+	t.Helper()
+	ctx := t.Context()
+	for _, c := range []string{id, sandbox} {
+		_, err := api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: c, Signal: 9})
+		require.NoError(t, err)
+		_, err = api.Wait(ctx, &v1alpha1.WaitRequest{ContainerId: c})
+		require.NoError(t, err)
+		_, err = api.Delete(ctx, &v1alpha1.DeleteRequest{ContainerId: c})
+		require.NoError(t, err)
+	}
+}

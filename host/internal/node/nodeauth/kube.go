@@ -73,36 +73,46 @@ func NewAPIServer(base, caFile, tokenFile, namespace string) (*APIServer, error)
 }
 
 // do sends a request as the node agent's ServiceAccount and decodes a 2xx
-// JSON answer into out. The token file is read at every call, since kubelet
-// rotates it.
+// JSON answer into out.
 func (a *APIServer) do(ctx context.Context, method, path string, in, out any) error {
 	return a.doAccepting(ctx, method, path, "application/json", in, out)
 }
 
 // doAccepting is do with the Accept header given.
 func (a *APIServer) doAccepting(ctx context.Context, method, path, accept string, in, out any) error {
+	req, err := a.request(ctx, method, path, accept, "application/json", in)
+	if err != nil {
+		return err
+	}
+	return doJSON(a.client, req, out)
+}
+
+// request answers a request as the node agent's ServiceAccount, accepting
+// accept, its body in encoded as JSON and sent as contentType. The token
+// file is read at every call, since kubelet rotates it.
+func (a *APIServer) request(ctx context.Context, method, path, accept, contentType string, in any) (*http.Request, error) {
 	token, err := os.ReadFile(a.tokenFile)
 	if err != nil {
-		return fmt.Errorf("the node agent's ServiceAccount token: %w", err)
+		return nil, fmt.Errorf("the node agent's ServiceAccount token: %w", err)
 	}
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, a.base+path, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	req.Header.Set("Accept", accept)
 	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
-	return doJSON(a.client, req, out)
+	return req, nil
 }
 
 // statusError is an answer that is not 2xx: its status, not its body.

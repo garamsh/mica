@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
@@ -36,12 +37,14 @@ func (bearerAuthn) Authenticate(r *http.Request) (Caller, error) {
 
 // tableAuthz allows what its table holds, and fails for the caller "broken".
 type tableAuthz struct {
-	allowed map[string][]nodeapi.Action
-	asked   []Resource
+	allowed    map[string][]nodeapi.Action
+	asked      []Resource
+	properties []map[string]string
 }
 
 func (a *tableAuthz) Authorize(_ context.Context, access Access) (bool, error) {
 	a.asked = append(a.asked, access.Resource)
+	a.properties = append(a.properties, access.ActionProperties)
 	if access.Caller.Name == "broken" {
 		return false, errors.New("decision server timed out")
 	}
@@ -51,23 +54,61 @@ func (a *tableAuthz) Authorize(_ context.Context, access Access) (bool, error) {
 	return false, nil
 }
 
+// fakePods holds Pods by namespace/name, and fails a read while err is set.
+type fakePods struct {
+	pods  map[string]Pod
+	err   error
+	reads int
+}
+
+func (f *fakePods) Pod(_ context.Context, namespace, name string) (Pod, error) {
+	f.reads++
+	if f.err != nil {
+		return Pod{}, f.err
+	}
+	p, ok := f.pods[namespace+"/"+name]
+	if !ok {
+		return Pod{}, ErrPodNotFound
+	}
+	return p, nil
+}
+
+// cleanPods holds the test Pod, which refers to no secret.
+func cleanPods() *fakePods {
+	return &fakePods{pods: map[string]Pod{"team-a/ws-1": {UID: "uid-1", Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "ws", Env: []corev1.EnvVar{{Name: "A", Value: "b"}}}}}}}}
+}
+
 func newNodeAPI(t *testing.T) (*httptest.Server, *fakeRuntime, *tableAuthz) {
+	t.Helper()
+	srv, rt, authz, _ := newNodeAPIWith(t, cleanPods())
+	return srv, rt, authz
+}
+
+func newNodeAPIWith(t *testing.T, pods PodReader) (*httptest.Server, *fakeRuntime, *tableAuthz, *Shim) {
 	t.Helper()
 	rt := newFakeRuntime()
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	startPod(t, shimClient(t, path), "pod-1", "ctr-1")
 	authz := &tableAuthz{allowed: map[string][]nodeapi.Action{
-		"alice": {nodeapi.ActionWake, nodeapi.ActionPause, nodeapi.ActionExec},
-		"bob":   {nodeapi.ActionWake},
+		"alice": {nodeapi.ActionWake, nodeapi.ActionPause, nodeapi.ActionExec, nodeapi.ActionFileRead, nodeapi.ActionFileWrite, nodeapi.ActionTerminal},
+		"bob":   {nodeapi.ActionWake, nodeapi.ActionFileRead},
 	}}
-	srv := httptest.NewServer(NewNodeAPI(shim, bearerAuthn{}, authz, slog.New(slog.DiscardHandler)))
+	// HTTP/2 over TLS, as the node API is served: a terminal is full duplex.
+	srv := httptest.NewUnstartedServer(NewNodeAPI(shim, bearerAuthn{}, authz, pods, slog.New(slog.DiscardHandler)))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return srv, rt, authz
+	return srv, rt, authz, shim
 }
 
 func call(t *testing.T, srv *httptest.Server, caller, path, body string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+path, strings.NewReader(body))
+	return send(t, srv, http.MethodPost, caller, path, body)
+}
+
+func send(t *testing.T, srv *httptest.Server, method, caller, path, body string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
 	require.NoError(t, err)
 	if caller != "" {
 		req.Header.Set("Authorization", "Bearer "+caller)

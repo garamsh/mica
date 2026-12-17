@@ -40,15 +40,25 @@ type Call struct {
 	Action Action
 }
 
-// The calls this version serves.
+// The calls this version serves. A file call names its guest path in the
+// query parameter "path" (QueryPath); its action carries the path as the
+// property "path" (PropertyPath).
 var (
-	CallWake  = Call{Method: "POST", Pattern: pathSandboxPrefix + "/wake", Action: ActionWake}
-	CallPause = Call{Method: "POST", Pattern: pathSandboxPrefix + "/pause", Action: ActionPause}
-	CallExec  = Call{Method: "POST", Pattern: pathSandboxPrefix + "/exec", Action: ActionExec}
+	CallWake       = Call{Method: "POST", Pattern: pathSandboxPrefix + "/wake", Action: ActionWake}
+	CallPause      = Call{Method: "POST", Pattern: pathSandboxPrefix + "/pause", Action: ActionPause}
+	CallExec       = Call{Method: "POST", Pattern: pathSandboxPrefix + "/exec", Action: ActionExec}
+	CallFileRead   = Call{Method: "GET", Pattern: pathSandboxPrefix + "/file", Action: ActionFileRead}
+	CallFileWrite  = Call{Method: "PUT", Pattern: pathSandboxPrefix + "/file", Action: ActionFileWrite}
+	CallFilePatch  = Call{Method: "PATCH", Pattern: pathSandboxPrefix + "/file", Action: ActionFileWrite}
+	CallFileList   = Call{Method: "GET", Pattern: pathSandboxPrefix + "/files", Action: ActionFileRead}
+	CallFileSearch = Call{Method: "GET", Pattern: pathSandboxPrefix + "/files/search", Action: ActionFileRead}
+	CallTerminal   = Call{Method: "POST", Pattern: pathSandboxPrefix + "/terminal", Action: ActionTerminal}
 )
 
 // Calls answers every call this version serves.
-func Calls() []Call { return []Call{CallWake, CallPause, CallExec} }
+func Calls() []Call {
+	return []Call{CallWake, CallPause, CallExec, CallFileRead, CallFileWrite, CallFilePatch, CallFileList, CallFileSearch, CallTerminal}
+}
 
 // Sandbox names the Sandbox a call acts on.
 type Sandbox struct {

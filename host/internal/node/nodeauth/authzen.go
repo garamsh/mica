@@ -140,12 +140,25 @@ func (z *authZEN) evaluationOf(a node.Access, now time.Time) evaluation {
 		Resource: entity{Type: "sandbox", ID: a.Resource.Namespace + "/" + a.Resource.Name, Properties: map[string]any{
 			"namespace": a.Resource.Namespace, "name": a.Resource.Name, "uid": a.Resource.PodUID, "labels": labels,
 		}},
-		Action: action{Name: string(a.Action)},
+		Action: action{Name: string(a.Action), Properties: actionProperties(a.ActionProperties)},
 		Context: map[string]any{
 			"time": now.UTC().Format(time.RFC3339), "request_id": a.RequestID,
 			"remote_address": a.RemoteAddress, "node": z.node,
 		},
 	}
+}
+
+// actionProperties answers an action's properties as the request carries
+// them: the guest path of a file action, none for any other.
+func actionProperties(p map[string]string) map[string]any {
+	if len(p) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(p))
+	for k, v := range p {
+		out[k] = v
+	}
+	return out
 }
 
 func (z *authZEN) decide(ctx context.Context, a node.Access) (bool, error) {

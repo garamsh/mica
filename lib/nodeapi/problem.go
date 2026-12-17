@@ -35,6 +35,17 @@ const (
 	ProblemRuntimeUnavailable ProblemName = "runtime-unavailable"
 	// ProblemRuntimeFailed: the node's runtime refused or failed the call.
 	ProblemRuntimeFailed ProblemName = "runtime-failed"
+	// ProblemFileNotFound: the guest path a file call names does not exist.
+	ProblemFileNotFound ProblemName = "file-not-found"
+	// ProblemFileTooLarge: a file write's body is above MaxFileBytes.
+	ProblemFileTooLarge ProblemName = "file-too-large"
+	// ProblemSecretReference: the Sandbox's Pod refers to a secret, which a
+	// guest's run configuration may not (ADR 0118 item 9, ADR 0119 item 4),
+	// so the node runs no exec, file call or terminal in it.
+	ProblemSecretReference ProblemName = "secret-reference"
+	// ProblemPodPolicyUnavailable: the Sandbox's Pod could not be read to
+	// check it for secret references; the call was refused.
+	ProblemPodPolicyUnavailable ProblemName = "pod-policy-unavailable"
 )
 
 var problemStatus = map[ProblemName]int{
@@ -46,6 +57,10 @@ var problemStatus = map[ProblemName]int{
 	ProblemSandboxNotRunning:        http.StatusConflict,
 	ProblemRuntimeUnavailable:       http.StatusServiceUnavailable,
 	ProblemRuntimeFailed:            http.StatusBadGateway,
+	ProblemFileNotFound:             http.StatusNotFound,
+	ProblemFileTooLarge:             http.StatusRequestEntityTooLarge,
+	ProblemSecretReference:          http.StatusForbidden,
+	ProblemPodPolicyUnavailable:     http.StatusServiceUnavailable,
 }
 
 var problemTitle = map[ProblemName]string{
@@ -57,6 +72,10 @@ var problemTitle = map[ProblemName]string{
 	ProblemSandboxNotRunning:        "The Sandbox's VM is not in a state this call acts on",
 	ProblemRuntimeUnavailable:       "The node's runtime did not answer",
 	ProblemRuntimeFailed:            "The node's runtime refused or failed the call",
+	ProblemFileNotFound:             "The guest path names nothing",
+	ProblemFileTooLarge:             "The file is above the largest a write takes",
+	ProblemSecretReference:          "The Sandbox's Pod refers to a secret, which a guest's run configuration may not",
+	ProblemPodPolicyUnavailable:     "The Sandbox's Pod could not be checked for secret references",
 }
 
 // Problem is an RFC 9457 problem document.
@@ -83,8 +102,8 @@ func NewProblem(name ProblemName, detail, requestID string) Problem {
 
 // WriteProblem answers the problem with its status and the headers its name
 // carries: WWW-Authenticate on unauthenticated (with error="invalid_token"
-// when tokenGiven), Retry-After on authorization-unavailable and
-// runtime-unavailable.
+// when tokenGiven), Retry-After on authorization-unavailable,
+// runtime-unavailable and pod-policy-unavailable.
 func WriteProblem(w http.ResponseWriter, p Problem, tokenGiven bool) {
 	h := w.Header()
 	switch p.Type {
@@ -94,7 +113,7 @@ func WriteProblem(w http.ResponseWriter, p Problem, tokenGiven bool) {
 			challenge += `, error="invalid_token"`
 		}
 		h.Set("WWW-Authenticate", challenge)
-	case ProblemAuthorizationUnavailable.TypeURI(), ProblemRuntimeUnavailable.TypeURI():
+	case ProblemAuthorizationUnavailable.TypeURI(), ProblemRuntimeUnavailable.TypeURI(), ProblemPodPolicyUnavailable.TypeURI():
 		h.Set("Retry-After", strconv.Itoa(1))
 	}
 	h.Set("Content-Type", ProblemContentType)

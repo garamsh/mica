@@ -1,0 +1,300 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+)
+
+// AnnotationNodeEndpoint is the Sandbox annotation that holds the address of
+// the node API serving the Sandbox's VM (ADR 0118 item 4).
+const AnnotationNodeEndpoint = "mvmd.garam.sh/node-endpoint"
+
+// ConditionGuestReady is the Sandbox condition that reports the VM's Guest
+// Agent and its probes (ADR 0118 item 2, ADR 0057).
+const ConditionGuestReady = "mvmd.garam.sh/GuestReady"
+
+// The reasons ConditionGuestReady is given.
+const (
+	ReasonGuestReady            = "GuestReady"
+	ReasonGuestAgentNotAnswered = "GuestAgentNotAnswered"
+	ReasonProbePending          = "ProbePending"
+	ReasonProbeFailing          = "ProbeFailing"
+	ReasonVMNotRunning          = "VMNotRunning"
+	ReasonVMGone                = "VMGone"
+)
+
+// SandboxObject is what the node agent reads of a Sandbox.
+type SandboxObject struct {
+	ResourceVersion string
+	Annotations     map[string]string
+	Conditions      []metav1.Condition
+}
+
+// ErrSandboxNotFound is a Sandbox the API server does not hold, such as the
+// Sandbox of a Pod no Sandbox owns.
+var ErrSandboxNotFound = errors.New("sandbox not found")
+
+// ErrSandboxConflict is a write made against a resource version that is no
+// longer the Sandbox's.
+var ErrSandboxConflict = errors.New("sandbox changed since it was read")
+
+// SandboxWriter reads a Sandbox (agents.x-k8s.io) and writes the node
+// agent's annotation and condition on it, as the node agent's own
+// ServiceAccount. Each write is made against the resource version read and
+// answers the new one; one against an older version is ErrSandboxConflict,
+// so a write never undoes another's.
+type SandboxWriter interface {
+	Sandbox(ctx context.Context, ref nodeapi.Sandbox) (SandboxObject, error)
+	// SetAnnotation sets key to value, or removes it when value is nil.
+	SetAnnotation(ctx context.Context, ref nodeapi.Sandbox, resourceVersion, key string, value *string) (string, error)
+	// SetConditions replaces the status's conditions with conditions.
+	SetConditions(ctx context.Context, ref nodeapi.Sandbox, resourceVersion string, conditions []metav1.Condition) (string, error)
+}
+
+// DefaultReportInterval is how often the Reporter looks at the node's VMs.
+const DefaultReportInterval = 5 * time.Second
+
+// reportResync is how long a report the Sandbox already holds is trusted
+// before it is read and written again, in case another writer dropped it.
+const reportResync = 5 * time.Minute
+
+// Reporter writes, on the Sandbox of each Pod whose VM the node runs, the
+// node API's endpoint in AnnotationNodeEndpoint and the VM's guest health in
+// ConditionGuestReady, and takes both off a Sandbox whose Pod has left the
+// node unless another node's endpoint is there.
+type Reporter struct {
+	shim      *Shim
+	sandboxes SandboxWriter
+	endpoint  string
+	interval  time.Duration
+	log       *slog.Logger
+	now       func() time.Time
+
+	// written holds, per Sandbox, what was last written on it and when.
+	written map[nodeapi.Sandbox]report
+}
+
+// report is what the Reporter writes on one Sandbox.
+type report struct {
+	endpoint string
+	status   metav1.ConditionStatus
+	reason   string
+	message  string
+	at       time.Time
+}
+
+func (r report) same(o report) bool {
+	return r.endpoint == o.endpoint && r.status == o.status && r.reason == o.reason && r.message == o.message
+}
+
+// NewReporter answers a Reporter over shim's VMs. endpoint is the node API's
+// address, such as https://10.0.0.5:7443; empty writes no annotation, for a
+// node that serves no node API. interval zero is DefaultReportInterval.
+func NewReporter(shim *Shim, sandboxes SandboxWriter, endpoint string, interval time.Duration, log *slog.Logger) *Reporter {
+	if interval == 0 {
+		interval = DefaultReportInterval
+	}
+	return &Reporter{shim: shim, sandboxes: sandboxes, endpoint: endpoint, interval: interval, log: log, now: time.Now, written: map[nodeapi.Sandbox]report{}}
+}
+
+// Run reports every interval until ctx ends.
+func (r *Reporter) Run(ctx context.Context) {
+	tick := time.NewTicker(r.interval)
+	defer tick.Stop()
+	for {
+		r.report(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// heldVM is a Pod's VM as the records hold it.
+type heldVM struct {
+	runtime   v1alpha2.RuntimeServiceClient
+	machineID string
+	stopped   bool
+}
+
+// heldVMs answers the VM of each Pod the node holds, by its Sandbox.
+func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held := map[nodeapi.Sandbox]heldVM{}
+	for _, c := range s.recs.Containers {
+		if c.Kind != kindSandbox || c.Pod.Namespace == "" || c.Pod.Name == "" {
+			continue
+		}
+		vmc := s.recs.sandboxContainer(c.ID)
+		if vmc == nil || vmc.MachineID == "" {
+			continue
+		}
+		held[nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}] = heldVM{
+			runtime: s.runtimes[vmc.Handler], machineID: vmc.MachineID, stopped: vmc.Proc.Status == statusStopped,
+		}
+	}
+	return held
+}
+
+// report makes one pass over the node's VMs.
+func (r *Reporter) report(ctx context.Context) {
+	held := r.shim.heldVMs()
+	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
+		want, ok := r.wanted(ctx, held[sandbox])
+		if !ok {
+			continue
+		}
+		if last, done := r.written[sandbox]; done && last.same(want) && r.now().Sub(last.at) < reportResync {
+			continue
+		}
+		if err := r.write(ctx, sandbox, want); err != nil {
+			r.log.Warn("report on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			continue
+		}
+		want.at = r.now()
+		r.written[sandbox] = want
+	}
+	for _, sandbox := range slices.SortedFunc(maps.Keys(r.written), compareSandbox) {
+		if _, still := held[sandbox]; still {
+			continue
+		}
+		if err := r.withdraw(ctx, sandbox); err != nil {
+			r.log.Warn("withdraw the report on the Sandbox", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			continue
+		}
+		delete(r.written, sandbox)
+	}
+}
+
+func compareSandbox(a, b nodeapi.Sandbox) int {
+	return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)
+}
+
+// wanted answers the report a VM calls for; false when mvmd could not be
+// asked, so the last report stands.
+func (r *Reporter) wanted(ctx context.Context, h heldVM) (report, bool) {
+	want := report{endpoint: r.endpoint}
+	if h.stopped {
+		want.status, want.reason, want.message = metav1.ConditionFalse, ReasonVMNotRunning, "the VM is stopped"
+		return want, true
+	}
+	m, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: h.machineID})
+	switch {
+	case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
+		want.status, want.reason, want.message = metav1.ConditionFalse, ReasonVMGone, "the node's runtime holds no VM for the Pod"
+		return want, true
+	case err != nil:
+		return report{}, false
+	}
+	want.status, want.reason, want.message = guestReady(m.GetMachine())
+	return want, true
+}
+
+// guestReady answers ConditionGuestReady for a Machine: true when it runs or
+// sleeps in memory, its Guest Agent answered at its last start and every
+// probe it was given passes.
+func guestReady(m *v1alpha2.Machine) (metav1.ConditionStatus, string, string) {
+	switch m.GetState() {
+	case v1alpha2.MachineState_MACHINE_STATE_RUNNING, v1alpha2.MachineState_MACHINE_STATE_PAUSED:
+	default:
+		return metav1.ConditionFalse, ReasonVMNotRunning, "the VM is " + strings.ToLower(strings.TrimPrefix(m.GetState().String(), "MACHINE_STATE_"))
+	}
+	if m.GetGuestAgent() == nil {
+		return metav1.ConditionUnknown, ReasonGuestAgentNotAnswered, "the VM's Guest Agent has not answered since the VM started"
+	}
+	var failing, pending []string
+	for _, p := range m.GetProbes() {
+		switch p.GetStatus() {
+		case v1alpha2.ProbeStatus_PROBE_STATUS_PASSING:
+		case v1alpha2.ProbeStatus_PROBE_STATUS_FAILING:
+			failing = append(failing, fmt.Sprintf("%s (%s)", p.GetName(), p.GetLastFailure()))
+		default:
+			pending = append(pending, p.GetName())
+		}
+	}
+	switch {
+	case len(failing) > 0:
+		return metav1.ConditionFalse, ReasonProbeFailing, "failing: " + strings.Join(failing, ", ")
+	case len(pending) > 0:
+		return metav1.ConditionUnknown, ReasonProbePending, "no result yet: " + strings.Join(pending, ", ")
+	}
+	return metav1.ConditionTrue, ReasonGuestReady, fmt.Sprintf("the Guest Agent %s answered and %d probes pass", m.GetGuestAgent().GetVersion(), len(m.GetProbes()))
+}
+
+// write puts want on the Sandbox: the endpoint when the node serves the node
+// API, and the condition, keeping its transition time while its status
+// stands. A Sandbox the API server does not hold is left alone.
+func (r *Reporter) write(ctx context.Context, sandbox nodeapi.Sandbox, want report) error {
+	obj, err := r.sandboxes.Sandbox(ctx, sandbox)
+	if errors.Is(err, ErrSandboxNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rv := obj.ResourceVersion
+	if want.endpoint != "" && obj.Annotations[AnnotationNodeEndpoint] != want.endpoint {
+		if rv, err = r.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationNodeEndpoint, &want.endpoint); err != nil {
+			return fmt.Errorf("set %s: %w", AnnotationNodeEndpoint, err)
+		}
+	}
+	cur := meta.FindStatusCondition(obj.Conditions, ConditionGuestReady)
+	if cur != nil && cur.Status == want.status && cur.Reason == want.reason && cur.Message == want.message {
+		return nil
+	}
+	conditions := slices.Clone(obj.Conditions)
+	meta.SetStatusCondition(&conditions, metav1.Condition{
+		Type: ConditionGuestReady, Status: want.status, Reason: want.reason, Message: want.message,
+		LastTransitionTime: metav1.NewTime(r.now()),
+	})
+	if _, err := r.sandboxes.SetConditions(ctx, sandbox, rv, conditions); err != nil {
+		return fmt.Errorf("set %s: %w", ConditionGuestReady, err)
+	}
+	return nil
+}
+
+// withdraw takes the endpoint and the condition off the Sandbox of a Pod
+// that left the node, unless another node's endpoint is on it, which the
+// condition is then that node's.
+func (r *Reporter) withdraw(ctx context.Context, sandbox nodeapi.Sandbox) error {
+	obj, err := r.sandboxes.Sandbox(ctx, sandbox)
+	if errors.Is(err, ErrSandboxNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	endpoint, annotated := obj.Annotations[AnnotationNodeEndpoint]
+	if annotated && endpoint != r.endpoint {
+		return nil
+	}
+	rv := obj.ResourceVersion
+	if annotated {
+		if rv, err = r.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationNodeEndpoint, nil); err != nil {
+			return fmt.Errorf("remove %s: %w", AnnotationNodeEndpoint, err)
+		}
+	}
+	if meta.FindStatusCondition(obj.Conditions, ConditionGuestReady) == nil {
+		return nil
+	}
+	conditions := slices.Clone(obj.Conditions)
+	meta.RemoveStatusCondition(&conditions, ConditionGuestReady)
+	if _, err := r.sandboxes.SetConditions(ctx, sandbox, rv, conditions); err != nil {
+		return fmt.Errorf("remove %s: %w", ConditionGuestReady, err)
+	}
+	return nil
+}
