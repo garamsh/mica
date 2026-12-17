@@ -40,12 +40,12 @@ type tableAuthz struct {
 	asked   []Resource
 }
 
-func (a *tableAuthz) Authorize(_ context.Context, caller Caller, action nodeapi.Action, resource Resource) (bool, error) {
-	a.asked = append(a.asked, resource)
-	if caller.Name == "broken" {
+func (a *tableAuthz) Authorize(_ context.Context, access Access) (bool, error) {
+	a.asked = append(a.asked, access.Resource)
+	if access.Caller.Name == "broken" {
 		return false, errors.New("decision server timed out")
 	}
-	if slices.Contains(a.allowed[caller.Name], action) {
+	if slices.Contains(a.allowed[access.Caller.Name], access.Action) {
 		return true, nil
 	}
 	return false, nil

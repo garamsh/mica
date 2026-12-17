@@ -1,0 +1,249 @@
+package nodeauth
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mvmd/lib/nodeapi"
+)
+
+func access(caller string, action nodeapi.Action) node.Access {
+	return node.Access{
+		Caller:        node.Caller{Name: caller, Source: "oidc", Issuer: "https://idp", Groups: []string{"ops"}, Attributes: map[string][]string{"team": {"infra"}}},
+		Action:        action,
+		Resource:      node.Resource{Sandbox: nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"}, PodUID: "uid-1"},
+		RequestID:     "req-1",
+		RemoteAddress: "10.0.0.9:5555",
+	}
+}
+
+func cacheConfig(allow, deny time.Duration, size int) DecisionCache {
+	return DecisionCache{AllowTTL: &allow, DenyTTL: &deny, Size: size}
+}
+
+func TestSubjectAccessReview_AsksTheVerbOnTheActionsSubresource(t *testing.T) {
+	fake, api := newFakeAPIServer(t, "https://kubernetes.default.svc")
+	fake.setAllow(func(r sarBody) bool { return r.Spec.User == "alice" })
+	authz := newAuthorizer(&subjectAccessReview{api: api}, time.Second, cacheConfig(0, 0, 10))
+
+	for _, tc := range []struct {
+		action           nodeapi.Action
+		verb, subresorce string
+	}{
+		{nodeapi.ActionWake, "create", "wake"},
+		{nodeapi.ActionExec, "create", "exec"},
+		{nodeapi.ActionFileRead, "get", "files"},
+		{nodeapi.ActionFileWrite, "update", "files"},
+		{nodeapi.ActionPortList, "get", "ports"},
+		{nodeapi.ActionPortClose, "delete", "ports"},
+	} {
+		allowed, err := authz.Authorize(t.Context(), access("alice", tc.action))
+		require.NoError(t, err)
+		assert.True(t, allowed)
+		got := fake.reviews[len(fake.reviews)-1]
+		assert.Equal(t, &sarResource{Namespace: "team-a", Verb: tc.verb, Group: "agents.x-k8s.io", Resource: "sandboxes", Subresource: tc.subresorce, Name: "ws-1"}, got.Spec.ResourceAttributes)
+		assert.Equal(t, []string{"ops"}, got.Spec.Groups)
+		assert.Equal(t, map[string][]string{"team": {"infra"}}, got.Spec.Extra)
+	}
+	allowed, err := authz.Authorize(t.Context(), access("bob", nodeapi.ActionWake))
+	require.NoError(t, err)
+	assert.False(t, allowed)
+}
+
+func TestAuthorizer_CachesAllowAndDenyButNotFailure(t *testing.T) {
+	fake, api := newFakeAPIServer(t, "https://kubernetes.default.svc")
+	authz := newAuthorizer(&subjectAccessReview{api: api}, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+
+	_, err := authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+	require.Error(t, err, "a failed review refuses")
+	fake.setAllow(func(r sarBody) bool { return r.Spec.User == "alice" })
+	allowed, err := authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+	require.NoError(t, err)
+	assert.True(t, allowed, "the failure was not cached")
+	require.Equal(t, int32(2), fake.sarCalls.Load())
+
+	for range 3 {
+		_, _ = authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+		_, _ = authz.Authorize(t.Context(), access("bob", nodeapi.ActionWake))
+	}
+	assert.Equal(t, int32(3), fake.sarCalls.Load(), "the allow and the refusal are each asked once")
+
+	_, _ = authz.Authorize(t.Context(), access("alice", nodeapi.ActionPause))
+	assert.Equal(t, int32(4), fake.sarCalls.Load(), "another action is another decision")
+}
+
+func TestDecisionCache_ExpiresAndStaysBounded(t *testing.T) {
+	c := newDecisionCache(time.Minute, 0, 2)
+	clock := time.Now()
+	c.now = func() time.Time { return clock }
+	k := func(name string) decisionKey { return keyOf(access(name, nodeapi.ActionWake)) }
+
+	c.put(k("denied"), false)
+	_, ok := c.get(k("denied"))
+	assert.False(t, ok, "a deny TTL of 0 caches no refusal")
+
+	c.put(k("a"), true)
+	c.put(k("b"), true)
+	_, _ = c.get(k("a"))
+	c.put(k("c"), true)
+	_, ok = c.get(k("b"))
+	assert.False(t, ok, "the least recently used is dropped past the size")
+	_, ok = c.get(k("a"))
+	assert.True(t, ok)
+
+	clock = clock.Add(time.Minute)
+	_, ok = c.get(k("a"))
+	assert.False(t, ok, "an allow ends at its TTL")
+}
+
+// slowDecider answers after a delay unless its context ends first.
+type slowDecider struct{ delay time.Duration }
+
+func (s slowDecider) decide(ctx context.Context, _ node.Access) (bool, error) {
+	select {
+	case <-time.After(s.delay):
+		return true, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func TestAuthorizer_TimeBudgetRefuses(t *testing.T) {
+	authz := newAuthorizer(slowDecider{delay: time.Second}, 50*time.Millisecond, cacheConfig(time.Minute, time.Minute, 10))
+	start := time.Now()
+	_, err := authz.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+	assert.Error(t, err)
+	assert.Less(t, time.Since(start), 500*time.Millisecond)
+
+	fast := newAuthorizer(slowDecider{delay: time.Millisecond}, 50*time.Millisecond, cacheConfig(time.Minute, time.Minute, 10))
+	allowed, err := fast.Authorize(t.Context(), access("alice", nodeapi.ActionWake))
+	require.NoError(t, err, "the control answers within the budget")
+	assert.True(t, allowed)
+}
+
+// fakePDP is an AuthZEN decision server: its metadata, its evaluation
+// endpoint and an OAuth 2.0 token endpoint.
+type fakePDP struct {
+	srv       *httptest.Server
+	caFile    string
+	decision  atomic.Value
+	asked     []evaluation
+	tokens    atomic.Int32
+	lastToken atomic.Value
+}
+
+func newFakePDP(t *testing.T) *fakePDP {
+	t.Helper()
+	p := &fakePDP{}
+	p.decision.Store(`true`)
+	mux := http.NewServeMux()
+	p.srv = httptest.NewTLSServer(mux)
+	t.Cleanup(p.srv.Close)
+	mux.HandleFunc("GET /.well-known/authzen-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"policy_decision_point": p.srv.URL, "access_evaluation_endpoint": p.srv.URL + "/access/v1/evaluation"})
+	})
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		id, secret, ok := r.BasicAuth()
+		if !ok || id != "mvm-node" || secret != "s3cret" || r.FormValue("grant_type") != "client_credentials" {
+			http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
+			return
+		}
+		n := p.tokens.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at-" + string(rune('0'+n)), "token_type": "Bearer", "expires_in": 300})
+	})
+	mux.HandleFunc("POST /access/v1/evaluation", func(w http.ResponseWriter, r *http.Request) {
+		p.lastToken.Store(r.Header.Get("Authorization"))
+		var e evaluation
+		if err := json.NewDecoder(r.Body).Decode(&e); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		p.asked = append(p.asked, e)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"decision":` + p.decision.Load().(string) + `,"context":{"reason_admin":{"en":"policy 7"}}}`))
+	})
+	p.caFile = writeFile(t, t.TempDir(), "pdp-ca.pem", certPEM(p.srv.Certificate()))
+	return p
+}
+
+func newTestAuthZEN(t *testing.T, p *fakePDP) *authZEN {
+	t.Helper()
+	cfg := AuthZEN{
+		URL:                  p.srv.URL,
+		Timeout:              time.Second,
+		CertificateAuthority: p.caFile,
+		Client: AuthZENClient{OAuth2: &OAuth2Client{
+			TokenURL: p.srv.URL + "/token", ClientID: "mvm-node",
+			ClientSecretFile: writeFile(t, t.TempDir(), "secret", []byte("s3cret\n")),
+			Scopes:           []string{"authzen"},
+		}},
+	}
+	z, err := newAuthZEN(cfg, nil, "node-1", slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	return z
+}
+
+func TestAuthZEN_SendsTheAccessEvaluationOfADR0125(t *testing.T) {
+	p := newFakePDP(t)
+	z := newTestAuthZEN(t, p)
+	allowed, err := z.decide(t.Context(), access("alice", nodeapi.ActionExec))
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	require.Len(t, p.asked, 1)
+	e := p.asked[0]
+	assert.Equal(t, "caller", e.Subject.Type)
+	assert.Equal(t, "alice", e.Subject.ID)
+	assert.Equal(t, map[string]any{"source": "oidc", "issuer": "https://idp", "groups": []any{"ops"}, "attributes": map[string]any{"team": []any{"infra"}}}, e.Subject.Properties)
+	assert.Equal(t, entity{Type: "sandbox", ID: "team-a/ws-1", Properties: map[string]any{"namespace": "team-a", "name": "ws-1", "uid": "uid-1"}}, e.Resource)
+	assert.Equal(t, action{Name: "sandbox.exec"}, e.Action)
+	assert.Equal(t, "req-1", e.Context["request_id"])
+	assert.Equal(t, "10.0.0.9:5555", e.Context["remote_address"])
+	assert.Equal(t, "node-1", e.Context["node"])
+	_, err = time.Parse(time.RFC3339, e.Context["time"].(string))
+	assert.NoError(t, err)
+	assert.Equal(t, "Bearer at-1", p.lastToken.Load(), "the client credentials token is sent")
+
+	_, err = z.decide(t.Context(), access("alice", nodeapi.ActionExec))
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), p.tokens.Load(), "the access token is reused while it lasts")
+}
+
+func TestAuthZEN_OnlyABooleanTrueAllows(t *testing.T) {
+	p := newFakePDP(t)
+	z := newTestAuthZEN(t, p)
+	for body, want := range map[string]bool{`true`: true, `false`: false} {
+		p.decision.Store(body)
+		allowed, err := z.decide(t.Context(), access("alice", nodeapi.ActionWake))
+		require.NoError(t, err)
+		assert.Equal(t, want, allowed)
+	}
+	for _, body := range []string{`"true"`, `null`, `1`} {
+		p.decision.Store(body)
+		_, err := z.decide(t.Context(), access("alice", nodeapi.ActionWake))
+		assert.Error(t, err, "a malformed decision %s is no decision", body)
+	}
+}
+
+func TestAuthZEN_ServiceAccountTokenIsRequestedForTheAudience(t *testing.T) {
+	p := newFakePDP(t)
+	fake, api := newFakeAPIServer(t, "https://kubernetes.default.svc")
+	z, err := newAuthZEN(AuthZEN{
+		URL: p.srv.URL, EvaluationEndpoint: p.srv.URL + "/access/v1/evaluation", Timeout: time.Second,
+		CertificateAuthority: p.caFile, Client: AuthZENClient{ServiceAccountToken: &ServiceAccountUser{Audience: "pdp.example.com"}},
+	}, api, "node-1", slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	_, err = z.decide(t.Context(), access("alice", nodeapi.ActionWake))
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer requested-for-pdp.example.com", p.lastToken.Load())
+	assert.Equal(t, []string{"pdp.example.com"}, fake.tokenAuds)
+}
