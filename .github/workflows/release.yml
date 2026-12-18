@@ -40,6 +40,19 @@ name: release
 # release that is not a pre-release, read back from the store, and puts them under <prefix>/apt/
 # (ADR 0116). A pre-release changes none.
 #
+# The release also carries the install bundle (ADR 0120 item 4, ADR 0178), all at the tag's one
+# version: the Helm chart as mvmd-chart-<tag>.tgz, the same objects rendered as
+# mvmd-manifests-<tag>.yaml, and the Talos system extension of the shim, three of the assets above;
+# and, pushed to the registry, the OCI chart <CHART_REPOSITORY>/mvmd:<version>, which is the same
+# .tgz, and the images <IMAGE_PREFIX>/mvm-node:<tag> and <IMAGE_PREFIX>/mvm-controller:<tag>, which
+# the chart names. The gateway's image is sluice's release, which sluice's workflow pushes and the
+# chart pins; this one builds none. The images job pushes after the files are published, signs each
+# image and the chart by digest with cosign, keyless, and writes their digests into the index entry
+# of the tag. The registry, its address and the secrets REGISTRY_USERNAME and REGISTRY_PASSWORD of
+# the environment `releases` are settings, as the store's. A tag's image, once pushed, is not
+# built or pushed again, and the chart's values name the registry the release pushes to or the
+# build fails.
+#
 # Moved by (every pin below): Dependabot (.github/dependabot.yml) proposes the bump of each action
 # SHA. The cosign version is moved by the PM, in a pull request that reads cosign's current
 # release and the GitHub Advisory Database (ci.md), when an advisory is published for it and at
@@ -73,6 +86,12 @@ env:
   RELEASES_PREFIX: ${{ vars.RELEASES_PREFIX || 'mvmd' }}
   RELEASES_REGION: ${{ vars.RELEASES_REGION || 'us-east-1' }}
   RELEASES_PUBLIC_URL: ${{ vars.RELEASES_PUBLIC_URL || 'https://dl.garam.sh' }}
+  # Where the install bundle's images and OCI chart are pushed: the repository prefix of the images
+  # and the repository of the chart. The chart's values name the same prefix (deploy/helm/mvmd/
+  # values.yaml), which the build checks. The secrets are REGISTRY_USERNAME and REGISTRY_PASSWORD,
+  # which may push under the prefix.
+  IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX || 'registry.garam.sh/mvmd' }}
+  CHART_REPOSITORY: ${{ vars.CHART_REPOSITORY || format('{0}/charts', vars.IMAGE_PREFIX || 'registry.garam.sh/mvmd') }}
   # The S3 client: the region the store signs for, the checksums an operation requires and no more,
   # and no lookup of an instance's credentials.
   AWS_DEFAULT_REGION: ${{ vars.RELEASES_REGION || 'us-east-1' }}
@@ -155,10 +174,17 @@ jobs:
           TEST_TIMEOUT: 20m
         run: make ci
 
+      # The runner image's helm packages the chart and renders the manifests (make manifests).
       - name: Build the release assets
         env:
           RELEASES_URL: ${{ env.RELEASES_PUBLIC_URL }}/${{ env.RELEASES_PREFIX }}
-        run: make release VERSION="$TAG"
+        run: |
+          helm version --short
+          make release VERSION="$TAG"
+
+      # The chart and the manifests name this tag's images under the registry the images job pushes to.
+      - name: Check the install bundle names this release's images
+        run: packaging/bundle/check.sh "$TAG" build/bundle "$IMAGE_PREFIX"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -244,9 +270,9 @@ jobs:
           name: release-signed
           path: release
 
-      # The assets and their SHA256SUMS and nothing else: signed, 37 assets, the 10 Arch packages'
+      # The assets and their SHA256SUMS and nothing else: signed, 40 assets, the 10 Arch packages'
       # .sig files and mvmd.asc, with SHA256SUMS.asc beside SHA256SUMS; unsigned (a pre-release
-      # without the key), the 37 assets. The cosign bundle is added below, and is not in SHA256SUMS
+      # without the key), the 40 assets. The cosign bundle is added below, and is not in SHA256SUMS
       # because it signs it.
       - name: Check the assets against SHA256SUMS
         working-directory: release
@@ -256,14 +282,14 @@ jobs:
           listed=$(wc -l <SHA256SUMS)
           echo "release: $n file(s), SHA256SUMS lists $listed"
           if [ -e SHA256SUMS.asc ]; then
-            [ "$n" -eq 50 ] && [ "$listed" -eq 48 ] \
-              || { echo "release: expected 37 assets, 10 .sig files, mvmd.asc, SHA256SUMS and SHA256SUMS.asc" >&2; exit 1; }
+            [ "$n" -eq 53 ] && [ "$listed" -eq 51 ] \
+              || { echo "release: expected 40 assets, 10 .sig files, mvmd.asc, SHA256SUMS and SHA256SUMS.asc" >&2; exit 1; }
           else
             case "$TAG" in
               *-*) ;;
               *) echo "release: $TAG is not a pre-release and its files are not signed" >&2; exit 1 ;;
             esac
-            [ "$n" -eq 38 ] && [ "$listed" -eq 37 ] || { echo "release: expected 37 assets and SHA256SUMS" >&2; exit 1; }
+            [ "$n" -eq 41 ] && [ "$listed" -eq 40 ] || { echo "release: expected 40 assets and SHA256SUMS" >&2; exit 1; }
           fi
 
       # A tag publishes once. SHA256SUMS is the last file a publication puts, so a tag with one is
@@ -369,10 +395,102 @@ jobs:
         env:
           WORKFLOW_REF: ${{ github.ref }}
 
+  # The images and the OCI chart are pushed once the release's files are published, so a release that
+  # failed publishes no image. The registry's secrets are the environment `releases`'s. Each is
+  # signed by its digest with cosign, keyless through this workflow's OIDC identity, as SHA256SUMS is.
+  # A tag whose image is in the registry is not built or pushed again: its digest is read, and
+  # signed again, which a run that stopped before signing needs.
+  images:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: releases
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      # Go for the programs of the images; Moved by Dependabot as in .github/actions/setup.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: |
+            **/go.sum
+
+      # The packages the node image holds, as the build job built them.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: "v3.1.6"
+
+      - name: Log in to the registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          test -n "$REGISTRY_USERNAME" && test -n "$REGISTRY_PASSWORD" \
+            || { echo "release: the environment releases lacks the secrets REGISTRY_USERNAME and REGISTRY_PASSWORD" >&2; exit 1; }
+          registry=${IMAGE_PREFIX%%/*}
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$registry" --username "$REGISTRY_USERNAME" --password-stdin
+          printf '%s' "$REGISTRY_PASSWORD" | helm registry login "$registry" --username "$REGISTRY_USERNAME" --password-stdin
+          docker buildx create --name release --driver docker-container --use
+
+      - name: Build and push the images
+        run: packaging/bundle/images.sh "$TAG" release images "$IMAGE_PREFIX"
+
+      # The chart is the release's mvmd-chart-<tag>.tgz, pushed as it is, so the OCI chart and the
+      # file are one chart. helm names the artifact after the chart (mvmd) and its version.
+      - name: Push the chart
+        run: |
+          version=${TAG#v}
+          ref="$CHART_REPOSITORY/mvmd:$version"
+          if docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' >chart-digest.json 2>/dev/null; then
+            digest=$(jq -r . chart-digest.json)
+            echo "release: $ref is published already, at $digest"
+          else
+            helm push "release/mvmd-chart-$TAG.tgz" "oci://$CHART_REPOSITORY" 2>&1 | tee helm-push.out
+            digest=$(sed -n 's/^Digest: *//p' helm-push.out)
+          fi
+          case "$digest" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "release: the chart has no digest: $digest" >&2; exit 1 ;; esac
+          jq --arg ref "$ref" --arg digest "$digest" '.images += [{name: "mvmd-chart", reference: $ref, digest: $digest}]' images/images.json >images/bundle.json
+
+      - name: Sign the images and the chart
+        run: |
+          jq -r '.images[] | "\(.reference | sub(":[^:/]*$"; ""))@\(.digest)"' images/bundle.json | while read -r ref; do
+            cosign sign --yes "$ref"
+            echo "release: signed $ref"
+          done
+
+      # What a user is told to check: each digest is signed by this workflow.
+      - name: Check the signatures
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          jq -r '.images[] | "\(.reference | sub(":[^:/]*$"; ""))@\(.digest)"' images/bundle.json | while read -r ref; do
+            cosign verify \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null
+            echo "release: $ref verifies"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-images
+          path: images/bundle.json
+          if-no-files-found: error
+          retention-days: 7
+
   # The index is put after every file of the tag, and by one run at a time, so two tags never read
   # the same index and each put over the other's.
   index:
-    needs: [build, sign, publish]
+    needs: [build, sign, publish, images]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: releases
@@ -392,7 +510,12 @@ jobs:
           name: release-signed
           path: release
 
-      # <prefix>/index.json lists every release: packaging/release-index.sh adds this tag's, keeps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-images
+          path: images
+
+      # <prefix>/index.json lists every release: packaging/release-index.sh adds this tag's, with its images, keeps
       # an identical one and refuses a differing one. A missing index (404) is the first.
       - name: Add the release to the index
         env:
@@ -412,7 +535,7 @@ jobs:
               ;;
             *) echo "release: $url answered $code" >&2; exit 1 ;;
           esac
-          packaging/release-index.sh index.json "$TAG" "$COMMIT" release >index.new.json
+          packaging/release-index.sh index.json "$TAG" "$COMMIT" release images/bundle.json >index.new.json
           cat index.new.json
           aws s3api put-object --endpoint-url "$RELEASES_ENDPOINT" --bucket "$RELEASES_BUCKET" --key "$key" \
             --body index.new.json --content-type application/json --cache-control 'public, max-age=60' --output text --query ETag >/dev/null
