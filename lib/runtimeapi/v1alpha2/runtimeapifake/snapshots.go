@@ -97,6 +97,11 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 			return nil, invalid("cgroup: " + err.Error())
 		}
 	}
+	if req.GetHostname() != "" {
+		if err := v1alpha2.CheckHostname(req.GetHostname()); err != nil {
+			return nil, invalid("hostname: " + err.Error())
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.capable(v1alpha2.Capability_CAPABILITY_SNAPSHOT) {

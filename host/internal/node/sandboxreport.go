@@ -39,6 +39,7 @@ const (
 type SandboxObject struct {
 	UID             string
 	ResourceVersion string
+	Labels          map[string]string
 	Annotations     map[string]string
 	Conditions      []metav1.Condition
 }

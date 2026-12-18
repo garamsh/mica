@@ -168,6 +168,12 @@ func run() error {
 		// restores from the SandboxSnapshot its Sandbox names.
 		snapshots = node.NewSnapshotter(shim, api, api, api, *nodeName, 0, log)
 	}
+	var templates *node.Templates
+	if api != nil {
+		// Made before the shim API is served too, so a Pod's create already
+		// starts from its template's snapshot.
+		templates = node.NewTemplates(shim, api, api, 0, log)
+	}
 
 	lis, err := listenRootOnly(*shimSocket)
 	if err != nil {
@@ -205,6 +211,9 @@ func run() error {
 	go node.NewDiskSleeper(shim, diskOpts, log).Run(ctx)
 	if snapshots != nil {
 		go snapshots.Run(ctx)
+	}
+	if templates != nil {
+		go templates.Run(ctx)
 	}
 	if err := startNodeCheck(ctx, *hostRoot, *nodeName, api, log); err != nil {
 		log.Warn("the node's requirements are not written on the Node", "condition", nodecheck.ConditionType, "error", err)

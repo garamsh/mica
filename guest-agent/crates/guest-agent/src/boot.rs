@@ -288,7 +288,8 @@ impl Boot {
         self.plugins.lock().await.apply(&context, wanted).await
     }
 
-    /// Catch a restored guest up: entropy, then the clock, then the network. A call with the
+    /// Catch a restored guest up: entropy, then the clock, then a new identity when the restore
+    /// gives one, then the network. A call with the
     /// restore ID of the last one that succeeded has nothing left to do.
     ///
     /// A call dropped part-way leaves the ID unrecorded, so a repeat does every step again,
@@ -315,6 +316,13 @@ impl Boot {
         let clock = system.clock.clone();
         let nanos = request.host_unix_nanos;
         io_step("set the wall clock", move || clock.set_realtime(nanos)).await?;
+        if let Some(given) = request.identity {
+            let identity = system.identity.clone();
+            io_step("take the new identity", move || {
+                identity.take(&given.hostname, &given.machine_id)
+            })
+            .await?;
+        }
         let network = system.network.clone();
         let config = request.network;
         io_step("configure the network", move || network.apply(&config)).await?;

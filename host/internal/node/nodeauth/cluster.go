@@ -82,6 +82,7 @@ type sandboxDocument struct {
 	Metadata struct {
 		UID             string             `json:"uid,omitempty"`
 		ResourceVersion string             `json:"resourceVersion"`
+		Labels          map[string]string  `json:"labels,omitempty"`
 		Annotations     map[string]*string `json:"annotations,omitempty"`
 	} `json:"metadata"`
 	Status *struct {
@@ -100,7 +101,7 @@ func (a *APIServer) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (node.Sand
 	if err := a.call(ctx, http.MethodGet, sandboxPath(ref), "", nil, &doc); err != nil {
 		return node.SandboxObject{}, translate(err, node.ErrSandboxNotFound)
 	}
-	obj := node.SandboxObject{UID: doc.Metadata.UID, ResourceVersion: doc.Metadata.ResourceVersion, Annotations: map[string]string{}}
+	obj := node.SandboxObject{UID: doc.Metadata.UID, ResourceVersion: doc.Metadata.ResourceVersion, Labels: doc.Metadata.Labels, Annotations: map[string]string{}}
 	for k, v := range doc.Metadata.Annotations {
 		if v != nil {
 			obj.Annotations[k] = *v
@@ -176,4 +177,21 @@ func (a *APIServer) SuspendSandbox(ctx context.Context, ref nodeapi.Sandbox) err
 	patch := map[string]any{"spec": map[string]any{"operatingMode": "Suspended"}}
 	var out sandboxDocument
 	return translate(a.call(ctx, http.MethodPatch, sandboxPath(ref), mergePatch, patch, &out), node.ErrSandboxNotFound)
+}
+
+// templateGroup is the group and version of agent-sandbox's SandboxTemplate.
+const templateGroup = "extensions.agents.x-k8s.io/v1beta1"
+
+// SandboxTemplate reads a SandboxTemplate's annotations.
+func (a *APIServer) SandboxTemplate(ctx context.Context, namespace, name string) (node.TemplateObject, error) {
+	var doc struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations,omitempty"`
+		} `json:"metadata"`
+	}
+	path := "/apis/" + templateGroup + "/namespaces/" + url.PathEscape(namespace) + "/sandboxtemplates/" + url.PathEscape(name)
+	if err := a.call(ctx, http.MethodGet, path, "", nil, &doc); err != nil {
+		return node.TemplateObject{}, translate(err, node.ErrTemplateNotFound)
+	}
+	return node.TemplateObject{Annotations: doc.Metadata.Annotations}, nil
 }

@@ -441,6 +441,9 @@ func (g *Guest) CatchUp(ctx context.Context, id machine.MachineID, catchUp machi
 		HostUnixNanos: catchUp.HostTime.UnixNano(),
 		Network:       networkConfig(catchUp.Network),
 	}
+	if catchUp.Identity != nil {
+		req.Identity = &guestv1alpha1.GuestIdentity{Hostname: catchUp.Identity.Hostname, MachineId: catchUp.Identity.MachineID}
+	}
 	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
 		_, err := c.CatchUp(ctx, req)
 		return err

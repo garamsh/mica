@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -145,10 +146,21 @@ func (s *service) describeDisks(ctx context.Context, attached []DiskAttachment) 
 }
 
 func (s *service) RestoreSnapshot(ctx context.Context, id MachineID, request RequestID, snapshot SnapshotID, policy NetworkPolicy, routed ...netip.Prefix) error {
-	return s.RestoreSnapshotRef(ctx, id, request, SnapshotRef{ID: snapshot}, "", policy, routed...)
+	return s.RestoreSnapshotRef(ctx, id, request, SnapshotRef{ID: snapshot}, RestoreOptions{}, policy, routed...)
 }
 
-func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, cgroup string, policy NetworkPolicy, routed ...netip.Prefix) error {
+// RestoreOptions are the optional parts of a restore that a snapshot does not
+// carry.
+type RestoreOptions struct {
+	// Cgroup is as Spec.Cgroup; empty keeps the node's own parents.
+	Cgroup string
+	// Hostname, when set, gives the guest a new identity with that hostname
+	// and a machine ID drawn afresh (ADR 0172); empty keeps the snapshot's.
+	Hostname string
+}
+
+func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, opts RestoreOptions, policy NetworkPolicy, routed ...netip.Prefix) error {
+	cgroup := opts.Cgroup
 	// After the Machine's lock is let go, as at Create.
 	defer s.forgetFailedAttempts(ctx)
 	defer s.lock(id)()
@@ -158,7 +170,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	if err != nil {
 		return err
 	}
-	asked := Request{ID: request, Snapshot: snapshot, Spec: Spec{Policy: policy.clone(), RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup}}
+	asked := Request{ID: request, Snapshot: snapshot, Spec: Spec{Policy: policy.clone(), RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname}}
 
 	if rec, ok := s.lookup(id); ok {
 		if rec.Request.ID == request && rec.Request.Snapshot == snapshot && rec.Request.Spec.equal(asked.Spec) {
@@ -187,6 +199,11 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	if cgroup != "" {
 		if _, err := CgroupPath(cgroup); err != nil {
 			return fail(ErrInvalid, "cgroup: %v", err)
+		}
+	}
+	if opts.Hostname != "" {
+		if err := CheckHostname(opts.Hostname); err != nil {
+			return fail(ErrInvalid, "hostname: %v", err)
 		}
 	}
 	if err := s.refuseOrphan(ctx, id); err != nil {
@@ -266,7 +283,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	spec := Spec{
 		Image: held.Spec.Image, Resources: held.Spec.Resources, Ceiling: held.Spec.Ceiling, RootDiskBytes: held.Spec.RootDiskBytes, Kernel: kernel, Policy: policy.clone(),
 		Command: cloneNonEmpty(held.Spec.Command), Args: cloneNonEmpty(held.Spec.Args), Env: cloneNonEmpty(held.Spec.Env), User: held.Spec.User, Files: cloneFiles(held.Spec.Files), WorkingDir: held.Spec.WorkingDir, Probes: cloneProbes(held.Spec.Probes), Annotations: cloneAnnotations(held.Spec.Annotations),
-		RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup,
+		RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname,
 	}
 	// The root disk's name is held before its file is published, so Delete
 	// disk cannot remove it between the two.
@@ -377,6 +394,13 @@ func (s *service) restorePlan(m Machine, request RequestID, files SnapshotFiles)
 				return fmt.Errorf("draw entropy for the guest: %w", err)
 			}
 			catchUp := CatchUp{RestoreID: request, Entropy: entropy, HostTime: s.clock.Now(), Network: m.Network.guestNetwork()}
+			if m.Hostname != "" {
+				identity, err := newGuestIdentity(m.Hostname)
+				if err != nil {
+					return err
+				}
+				catchUp.Identity = identity
+			}
 			if err := s.guest.CatchUp(ctx, id, catchUp); err != nil {
 				return fmt.Errorf("catch the guest up: %w", err)
 			}
@@ -538,4 +562,32 @@ func (s *service) DeleteSnapshotRef(ctx context.Context, ref SnapshotRef) error 
 // that is on. The kernel digest is recorded and not compared.
 func (c SnapshotCompat) compatible(on SnapshotCompat) bool {
 	return c.Driver == on.Driver && c.Version == on.Version && c.CPUModel == on.CPUModel
+}
+
+// CheckHostname reports why a hostname a restore names is not a DNS label of 1
+// to 63 lower-case letters, digits and hyphens that neither starts nor ends
+// with a hyphen.
+func CheckHostname(hostname string) error {
+	if hostname == "" || len(hostname) > 63 {
+		return fmt.Errorf("%d bytes, not 1 to 63", len(hostname))
+	}
+	if hostname[0] == '-' || hostname[len(hostname)-1] == '-' {
+		return errors.New("starts or ends with a hyphen")
+	}
+	for _, c := range hostname {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return fmt.Errorf("holds %q, not a lower-case letter, a digit or a hyphen", c)
+		}
+	}
+	return nil
+}
+
+// newGuestIdentity gives a restored guest the hostname and a machine ID drawn
+// afresh, so that two Machines restored from one snapshot never share one.
+func newGuestIdentity(hostname string) (*GuestIdentity, error) {
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return nil, fmt.Errorf("draw a machine ID for the guest: %w", err)
+	}
+	return &GuestIdentity{Hostname: hostname, MachineID: hex.EncodeToString(id)}, nil
 }
