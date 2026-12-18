@@ -178,6 +178,7 @@ test: erofs-utils
 	packaging/repository-inputs-test.sh
 	packaging/postinstall-test.sh
 	packaging/talos/build-test.sh
+	packaging/bundle/bundle-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
 	$(call each_module, $(count_packages))
@@ -464,8 +465,42 @@ REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
+# bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
+# assets, into $(BUNDLE_DIR) for VERSION: the chart as mvmd-chart-<VERSION>.tgz, the same objects
+# rendered as mvmd-manifests-<VERSION>.yaml (make manifests), and the Talos system extension of the
+# shim, which packaging/talos/build.sh writes as an OCI image layout tar. The chart's version and
+# appVersion and the tag of its images are VERSION and nothing else: the chart in the repository
+# keeps 0.0.0-dev. The container images are not files; packaging/bundle/images.sh builds them.
+BUNDLE_DIR := $(BUILD)/bundle
+.PHONY: bundle
+bundle: manifests
+	@set -e; \
+	rm -rf $(BUNDLE_DIR); mkdir -p $(BUNDLE_DIR) $(BUILD)/bundle-inputs; \
+	(cd shim && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(BUILD)/bundle-inputs/containerd-shim-mvmd-v2 ./cmd/containerd-shim-mvmd-v2); \
+	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(BUILD)/bundle-inputs/containerd-shim-mvmd-v2 $(BUNDLE_DIR); \
+	cp deploy/manifests/mvmd-$(patsubst v%,%,$(VERSION)).tgz $(BUNDLE_DIR)/mvmd-chart-$(VERSION).tgz; \
+	cp deploy/manifests/mvmd-$(VERSION).yaml $(BUNDLE_DIR)/mvmd-manifests-$(VERSION).yaml; \
+	echo "$@: $$(ls $(BUNDLE_DIR) | wc -l) file(s) in $(BUNDLE_DIR), selected by listing it after the build"
+
+# release-bundle is what the release workflow does with the install bundle, run on this machine and
+# publishing nothing: make bundle, then SHA256SUMS over its files and the release index entry of
+# them (packaging/release-index.sh), printed with the checks that the chart and the manifests name
+# VERSION's images. With BUNDLE_PACKAGES, a directory of the .deb files make packages built, it also
+# builds the container images as OCI layout tars and lists them in the entry (packaging/bundle/images.sh),
+# which needs Docker.
+BUNDLE_PACKAGES ?=
+.PHONY: release-bundle
+release-bundle: bundle
+	@set -e; \
+	packaging/bundle/check.sh "$(VERSION)" $(BUNDLE_DIR); \
+	images=; \
+	if [ -n "$(BUNDLE_PACKAGES)" ]; then packaging/bundle/images.sh "$(VERSION)" "$(BUNDLE_PACKAGES)" $(BUNDLE_DIR)/images; images=$(BUNDLE_DIR)/images/images.json; fi; \
+	(cd $(BUNDLE_DIR) && sha256sum -- mvmd-* >SHA256SUMS); \
+	packaging/release-index.sh $(BUNDLE_DIR)/none.json "$(VERSION)" "$$(git rev-parse HEAD)" $(BUNDLE_DIR) $$images >$(BUNDLE_DIR)/index.json; \
+	jq -c '.releases[0] | {version, prerelease, files: [.files[].name], images}' $(BUNDLE_DIR)/index.json
+
 # release builds the assets of a release into build/release, for the architecture of the machine
-# running it: mvmd and mvmd-supervisor, the Guest Agent's and the converter's initrds, which the two initrd targets build twice and compare, the .deb, .rpm and .pkg.tar.zst files of packages (ADR
+# running it: the install bundle's chart, manifests and Talos extension (bundle), mvmd and mvmd-supervisor, the Guest Agent's and the converter's initrds, which the two initrd targets build twice and compare, the .deb, .rpm and .pkg.tar.zst files of packages (ADR
 # 0086, ADR 0090), and what the GPLv2 asks of the guest kernel the mvm-guest package carries (ADR 0080): the
 # kernel's source tarball, fetched from its pin and checked against its SHA-256, the .config it was
 # built with, and the scripts and configuration that build it, a git archive of HEAD. Every file is
@@ -478,11 +513,12 @@ RELEASE_DIR := build/release
 RELEASE_ARCH := $(if $(filter x86_64,$(shell uname -m)),amd64,$(if $(filter aarch64 arm64,$(shell uname -m)),arm64,$(error release: no architecture for $(shell uname -m))))
 GUEST_KERNEL_SCRIPTS := image/build.env image/builder image/pkgs/build.sh image/pkgs/docker-bake.hcl image/pkgs/fetch.sh image/pkgs/kernel
 .PHONY: release
-release: packages
+release: packages bundle
 	@set -e; \
 	if ! printf '%s' "$(VERSION)" | grep -Eq '^v[0-9A-Za-z][0-9A-Za-z.+-]*$$'; then \
 	  echo "$@: VERSION is \"$(VERSION)\", not a tag name starting with v" >&2; exit 1; fi; \
 	rm -rf $(RELEASE_DIR); mkdir -p $(RELEASE_DIR); \
+	cp $(BUNDLE_DIR)/* $(RELEASE_DIR)/; \
 	for bin in mvmd mvmd-supervisor; do \
 	  (cd daemon && CGO_ENABLED=0 GOOS=linux GOARCH=$(RELEASE_ARCH) go build -trimpath -buildvcs=false -o $(CURDIR)/$(RELEASE_DIR)/$$bin-$(VERSION)-linux-$(RELEASE_ARCH) ./cmd/$$bin); \
 	done; \
@@ -496,7 +532,7 @@ release: packages
 	(cd $(RELEASE_DIR) && sha256sum -- * >../SHA256SUMS && mv ../SHA256SUMS SHA256SUMS); \
 	n=$$(wc -l <$(RELEASE_DIR)/SHA256SUMS); \
 	echo "$@: $$n asset(s) for $(VERSION) linux/$(RELEASE_ARCH), selected by listing $(RELEASE_DIR) after the build"; \
-	if [ "$$n" -ne 37 ]; then echo "$@: expected 37 assets: 2 programs, 2 initrds, 30 package files, and the guest kernel's source, .config and build scripts" >&2; exit 1; fi; \
+	if [ "$$n" -ne 40 ]; then echo "$@: expected 40 assets: 2 programs, 2 initrds, 30 package files, the guest kernel's source, .config and build scripts, and the install bundle's chart, manifests and Talos extension" >&2; exit 1; fi; \
 	cat $(RELEASE_DIR)/SHA256SUMS
 
 # manifests packages the install bundle's chart, deploy/helm/mvmd, at the release's version as
