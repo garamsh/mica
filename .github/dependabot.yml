@@ -4,6 +4,7 @@ updates:
     directories:
       - /
       - /.github/actions/*
+    target-branch: dev
     schedule:
       interval: weekly
   - package-ecosystem: gomod
@@ -12,6 +13,7 @@ updates:
       - /e2e
       - /lib/runtimeapi
       - /tooling/protogen
+    target-branch: dev
     schedule:
       interval: weekly
     groups:
@@ -24,6 +26,7 @@ updates:
       - /guest-agent
       - /converter
       - /lib/initrd
+    target-branch: dev
     schedule:
       interval: weekly
   - package-ecosystem: rust-toolchain
@@ -31,5 +34,6 @@ updates:
       - /guest-agent
       - /converter
       - /lib/initrd
+    target-branch: dev
     schedule:
       interval: weekly
