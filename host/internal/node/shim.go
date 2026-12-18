@@ -62,6 +62,12 @@ const (
 	restoreCgroupRelease = 5
 )
 
+// annotationSandboxID is on every Machine the node agent creates, naming the
+// CRI sandbox of its Pod; a template's Machine carries it empty. A restored
+// Machine keeps its snapshot's annotations, so it marks the node agent's
+// Machines to the Reclaimer.
+const annotationSandboxID = "mvmd.garam.sh/sandbox-id"
+
 // Shim serves the shim API (ADR 0126) on the node's mvmd: a Pod's sandbox is
 // a record of the node agent's, and the Pod's one container is a VM on the
 // mvmd its handler names (ADR 0155).
@@ -96,6 +102,9 @@ type Shim struct {
 	// templates answers how a new Pod's VM starts from its template's
 	// snapshot; nil outside a cluster.
 	templates *Templates
+	// reclaimer is the Reclaimer of the node's disk, whose last pass the
+	// disk instruments read; nil outside a cluster.
+	reclaimer atomic.Pointer[Reclaimer]
 }
 
 type procKey struct{ container, exec string }
@@ -388,7 +397,7 @@ func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServic
 		User:        proc.user(),
 		WorkingDir:  proc.Cwd,
 		Probes:      probes,
-		Annotations: map[string]string{"mvmd.garam.sh/sandbox-id": c.SandboxID},
+		Annotations: map[string]string{annotationSandboxID: c.SandboxID},
 	}
 	cgroup, err := s.podCgroup(ctx, runtime, c.Handler, c.CgroupPath, cgroupRelease, "the VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before the cgroup")
 	if err != nil {

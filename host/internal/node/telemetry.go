@@ -31,6 +31,12 @@ const (
 	// SleepDuration is how long a move of a VM paused in memory to a deeper
 	// depth took, by that depth.
 	SleepDuration = "mvmd.node.sleep.duration"
+	// DiskUsage is the bytes the handlers' mvmd lists for the Machines'
+	// root disks and the snapshots it holds, by what holds them.
+	DiskUsage = "mvmd.node.disk.usage"
+	// Reclaimed is how many Machines, snapshots and Pods' VMs the Reclaimer
+	// deleted, by what held them.
+	Reclaimed = "mvmd.node.reclaimed"
 )
 
 // The instruments' attributes.
@@ -47,6 +53,11 @@ const (
 	// a deadline that passed, canceled for a context that ended, _OTHER for
 	// any other error (OpenTelemetry's error.type).
 	ErrorType = attribute.Key("error.type")
+	// DiskHolder is what holds a Machine's root disk or a snapshot on the
+	// node's disk: Machine, NodeSnapshot, SandboxSnapshot, Template,
+	// Unowned (waiting out the Reclaimer's grace) or Other (not the node
+	// agent's).
+	DiskHolder = attribute.Key("mvmd.node.disk.holder")
 )
 
 // The states SandboxCount reports, each one every time, so a state no VM is
@@ -71,8 +82,9 @@ type shimMetrics struct {
 }
 
 // Instrument makes the node agent's own instruments on meter: SandboxCount,
-// read from s's records at each collection, and WakeDuration, PauseDuration
-// and SleepDuration, which s records from then on.
+// read from s's records at each collection; DiskUsage and Reclaimed, read
+// from its Reclaimer's last pass; and WakeDuration, PauseDuration and
+// SleepDuration, which s records from then on.
 func (s *Shim) Instrument(meter metric.Meter) error {
 	wake, err := meter.Float64Histogram(WakeDuration,
 		metric.WithDescription("How long a wake of a VM asleep in memory or on the node's disk took; a failed one carries error.type."),
@@ -102,6 +114,32 @@ func (s *Shim) Instrument(meter metric.Meter) error {
 			counts := s.sandboxStates()
 			for _, state := range sandboxStates {
 				o.Observe(counts[state], metric.WithAttributes(SandboxState.String(state)))
+			}
+			return nil
+		}))
+	if err != nil {
+		return err
+	}
+	_, err = meter.Int64ObservableUpDownCounter(DiskUsage,
+		metric.WithDescription("The bytes the handlers' mvmd lists for the Machines' root disks and the snapshots it holds, by what holds them, at the Reclaimer's last pass."),
+		metric.WithUnit("By"),
+		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
+			usage, _ := s.reclaimer.Load().diskUsage()
+			for _, holder := range diskHolders {
+				o.Observe(usage[holder], metric.WithAttributes(DiskHolder.String(holder)))
+			}
+			return nil
+		}))
+	if err != nil {
+		return err
+	}
+	_, err = meter.Int64ObservableCounter(Reclaimed,
+		metric.WithDescription("How many Machines, snapshots and Pods' VMs the Reclaimer deleted, by what held them."),
+		metric.WithUnit("{object}"),
+		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
+			_, reclaimed := s.reclaimer.Load().diskUsage()
+			for _, holder := range reclaimedHolders {
+				o.Observe(reclaimed[holder], metric.WithAttributes(DiskHolder.String(holder)))
 			}
 			return nil
 		}))

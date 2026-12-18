@@ -5,7 +5,9 @@
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
 // VM in memory or on the node's disk (ADR 0167), gives the egress gateway
 // its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7) and
-// the EgressRoutes those name (ADR 0175), and serves its metrics and exports its spans as ADR 0161 says.
+// the EgressRoutes those name (ADR 0175), reclaims from each handler's mvmd
+// what nothing owns any more after a grace (ADR 0176), and serves its metrics
+// and exports its spans as ADR 0161 says.
 package main
 
 import (
@@ -87,6 +89,7 @@ func run() error {
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which mvmd's network.gateway.address names; required with --egress-control")
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's mvmd reports, such as the node's LAN")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
+		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's mvmd; above zero")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -101,6 +104,9 @@ func run() error {
 	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden, *secretsNS)
 	if err != nil {
 		return err
+	}
+	if *reclaimAt <= 0 {
+		return fmt.Errorf("--reclaim-after %s is not above zero: nothing is deleted without a grace", *reclaimAt)
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -181,10 +187,16 @@ func run() error {
 		snapshots = node.NewSnapshotter(shim, api, api, api, *nodeName, 0, log)
 	}
 	var templates *node.Templates
+	var reclaimer *node.Reclaimer
 	if api != nil {
 		// Made before the shim API is served too, so a Pod's create already
 		// starts from its template's snapshot.
 		templates = node.NewTemplates(shim, api, api, 0, log)
+		if reclaimer, err = node.NewReclaimer(shim, api, api, api, api, node.ReclaimOptions{Grace: *reclaimAt, Node: *nodeName}, log); err != nil {
+			return err
+		}
+	} else {
+		log.Warn("the node agent reaches no API server: nothing is reclaimed from the handlers' mvmd, since no owner can be read")
 	}
 
 	lis, err := listenRootOnly(*shimSocket)
@@ -233,6 +245,9 @@ func run() error {
 	}
 	if templates != nil {
 		go templates.Run(ctx)
+	}
+	if reclaimer != nil {
+		go reclaimer.Run(ctx)
 	}
 	if err := startNodeCheck(ctx, *hostRoot, *nodeName, api, log); err != nil {
 		log.Warn("the node's requirements are not written on the Node", "condition", nodecheck.ConditionType, "error", err)

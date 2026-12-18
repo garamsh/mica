@@ -182,16 +182,17 @@ func (a *APIServer) SuspendSandbox(ctx context.Context, ref nodeapi.Sandbox) err
 // templateGroup is the group and version of agent-sandbox's SandboxTemplate.
 const templateGroup = "extensions.agents.x-k8s.io/v1beta1"
 
-// SandboxTemplate reads a SandboxTemplate's annotations.
+// SandboxTemplate reads a SandboxTemplate's annotations and generation.
 func (a *APIServer) SandboxTemplate(ctx context.Context, namespace, name string) (node.TemplateObject, error) {
 	var doc struct {
 		Metadata struct {
 			Annotations map[string]string `json:"annotations,omitempty"`
+			Generation  int64             `json:"generation,omitempty"`
 		} `json:"metadata"`
 	}
 	path := "/apis/" + templateGroup + "/namespaces/" + url.PathEscape(namespace) + "/sandboxtemplates/" + url.PathEscape(name)
 	if err := a.call(ctx, http.MethodGet, path, "", nil, &doc); err != nil {
 		return node.TemplateObject{}, translate(err, node.ErrTemplateNotFound)
 	}
-	return node.TemplateObject{Annotations: doc.Metadata.Annotations}, nil
+	return node.TemplateObject{Annotations: doc.Metadata.Annotations, Generation: doc.Metadata.Generation}, nil
 }

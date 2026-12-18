@@ -133,6 +133,9 @@ type templateSnapshot struct {
 	// Superseded says a newer snapshot of the template was made, so this one
 	// is deleted once no container's VM is to be restored from it.
 	Superseded bool `json:"superseded,omitempty"`
+	// Generation is the SandboxTemplate's metadata.generation the snapshot
+	// was made at; zero in a record written before it was kept.
+	Generation int64 `json:"generation,omitempty"`
 }
 
 // snapshotRef names a snapshot on mvmd by its identifier and digest.

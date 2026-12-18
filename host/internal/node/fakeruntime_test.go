@@ -51,6 +51,10 @@ type fakeRuntime struct {
 	snapshots map[string]string
 	restores  map[string]*v1alpha2.RestoreMachineRequest
 	policies  map[string]*v1alpha2.NetworkPolicy
+	// annotations are each machine's and each snapshot's annotations, by
+	// "machine/" or "snapshot/" and its id: a snapshot keeps its machine's,
+	// and a restore takes its snapshot's.
+	annotations map[string]map[string]string
 	// snapshotErr, when set, answers every SnapshotMachine.
 	snapshotErr error
 	// prefixes are the Machine prefixes runtime info reports.
@@ -74,6 +78,7 @@ func newFakeRuntime() *fakeRuntime {
 		inspect: map[string]*v1alpha2.Machine{}, execs: map[string]*fakeExec{}, files: map[string][]byte{},
 		entrypoints: map[string]*fakeExec{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
 		snapshots: map[string]string{}, restores: map[string]*v1alpha2.RestoreMachineRequest{}, policies: map[string]*v1alpha2.NetworkPolicy{},
+		annotations: map[string]map[string]string{},
 	}
 }
 
@@ -135,6 +140,7 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachi
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
 	}
 	f.created[req.GetMachineId()] = req
+	f.annotations["machine/"+req.GetMachineId()] = req.GetAnnotations()
 	f.machines[req.GetMachineId()] = v1alpha2.MachineState_MACHINE_STATE_CREATED
 	return &v1alpha2.CreateMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: v1alpha2.MachineState_MACHINE_STATE_CREATED}}, nil
 }
@@ -249,6 +255,7 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running or paused")
 	}
 	f.snapshots[req.GetSnapshotId()] = req.GetMachineId()
+	f.annotations["snapshot/"+req.GetSnapshotId()] = f.annotations["machine/"+req.GetMachineId()]
 	return &v1alpha2.SnapshotMachineResponse{SnapshotId: req.GetSnapshotId(), Digest: fakeDigest(req.GetSnapshotId())}, nil
 }
 
@@ -268,6 +275,7 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 	}
 	id := req.GetMachineId()
 	f.restores[id] = req
+	f.annotations["machine/"+id] = f.annotations["snapshot/"+req.GetSnapshotId()]
 	f.policies[id] = req.GetNetworkPolicy()
 	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_RUNNING
 	e := &fakeExec{req: &v1alpha2.ExecRequest{MachineId: id, ExecId: entrypointExec}, done: make(chan struct{})}
@@ -302,6 +310,21 @@ func (f *fakeRuntime) ListSnapshots(context.Context, *v1alpha2.ListSnapshotsRequ
 			Id: id, MachineId: machine, Digest: fakeDigest(id), SizeBytes: fakeMemory,
 			ImageDigest: f.created[machine].GetImageDigest(),
 		})
+	}
+	return resp, nil
+}
+
+// fakeRootDisk is every fake machine's root disk size.
+const fakeRootDisk = 1 << 30
+
+// ListMachines lists the machines held, each with its annotations and root
+// disk.
+func (f *fakeRuntime) ListMachines(context.Context, *v1alpha2.ListMachinesRequest) (*v1alpha2.ListMachinesResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	resp := &v1alpha2.ListMachinesResponse{}
+	for _, id := range slices.Sorted(maps.Keys(f.machines)) {
+		resp.Machines = append(resp.Machines, &v1alpha2.Machine{Id: id, State: f.machines[id], Annotations: f.annotations["machine/"+id], RootDiskBytes: fakeRootDisk})
 	}
 	return resp, nil
 }

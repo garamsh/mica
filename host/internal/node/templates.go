@@ -51,6 +51,9 @@ var ErrTemplateNotFound = errors.New("sandbox template not found")
 // TemplateObject is what the node agent reads of a SandboxTemplate.
 type TemplateObject struct {
 	Annotations map[string]string
+	// Generation is the template's metadata.generation, which a change of
+	// its spec raises.
+	Generation int64
 }
 
 // TemplateReader reads a SandboxTemplate (extensions.agents.x-k8s.io).
@@ -66,6 +69,8 @@ type templateJob struct {
 	env                    map[string]string
 	probes                 []*v1alpha2.Probe
 	repository, digest     string
+	// generation is the SandboxTemplate's when the job was queued.
+	generation int64
 }
 
 // Templates restores each new Sandbox of a SandboxTemplate annotated with
@@ -162,6 +167,21 @@ func (t *Templates) pooled() []pooledVM {
 	return out
 }
 
+// making answers the identifiers of the template Machines and snapshots
+// queued or being made, which no record holds yet.
+func (t *Templates) making() map[string]bool {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ids := map[string]bool{}
+	for key := range t.pending {
+		ids[templateID(key)] = true
+	}
+	return ids
+}
+
 func (t *Templates) next() (templateJob, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -207,6 +227,7 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 		return nil, nil
 	}
 	job.template = sandbox.Namespace + "/" + name
+	job.generation = tmpl.Generation
 	job.key, err = templateKey(job, info, tmpl.Annotations[annotationPlugins])
 	if err != nil {
 		return nil, err
@@ -308,7 +329,7 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 			held.Superseded = true
 		}
 	}
-	s.recs.Templates[job.key] = &templateSnapshot{Template: job.template, Handler: job.handler, Snapshot: snapshotRef{ID: snap.GetSnapshotId(), Digest: snap.GetDigest()}, MemoryBytes: m.GetResources().GetMemoryBytes()}
+	s.recs.Templates[job.key] = &templateSnapshot{Template: job.template, Handler: job.handler, Snapshot: snapshotRef{ID: snap.GetSnapshotId(), Digest: snap.GetDigest()}, MemoryBytes: m.GetResources().GetMemoryBytes(), Generation: job.generation}
 	t.log.Info("made a template snapshot", "template", job.template, "snapshot", snap.GetSnapshotId())
 	return s.save()
 }
