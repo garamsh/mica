@@ -2,7 +2,10 @@ package node
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"errors"
+	"log/slog"
 	"net/netip"
 	"path/filepath"
 	"sync"
@@ -10,6 +13,7 @@ import (
 	"time"
 
 	"github.com/garamsh/sluice/egressapi"
+	"github.com/garamsh/sluice/sealed"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,22 +23,56 @@ import (
 )
 
 // fakeGateway holds the table it was given last, once the gateway's own check
-// takes it, and loses it when lost is called, as a restarted gateway does.
+// takes it, with its rules opened with key as the gateway opens them, and
+// loses it when lost is called, as a restarted gateway does. It answers key
+// as its one key, and none when key is nil.
 type fakeGateway struct {
-	mu   sync.Mutex
-	held *egressapi.Table
-	sets int
+	mu     sync.Mutex
+	key    *ecdh.PrivateKey
+	held   *egressapi.Table
+	opened egressapi.Rules
+	sets   int
 }
 
 func (g *fakeGateway) SetTable(_ context.Context, t egressapi.Table) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sets++
-	if _, err := t.Check(); err != nil {
+	rules, err := t.Check()
+	if err != nil {
 		return err
 	}
 	g.held = &t
+	g.opened = rules.Open(func(s egressapi.Secret) ([]byte, []byte, error) {
+		if g.key == nil || s.KeyID != sealed.KeyID(g.key.PublicKey().Bytes()) {
+			return nil, nil, errors.New("sealed to no key the gateway holds")
+		}
+		info, err := s.Fields().Info(sealed.ValueLabel)
+		if err != nil {
+			return nil, nil, err
+		}
+		v, err := sealed.Open(g.key, info, s.Sealed)
+		return v, nil, err
+	})
 	return nil
+}
+
+func (g *fakeGateway) Keys(context.Context) ([]egressapi.Key, error) {
+	if g.key == nil {
+		return nil, nil
+	}
+	pub := g.key.PublicKey().Bytes()
+	return []egressapi.Key{{ID: sealed.KeyID(pub), PublicKey: pub}}, nil
+}
+
+// workspace answers the opened rules of the workspace at source.
+func (g *fakeGateway) workspace(t *testing.T, source netip.Addr) egressapi.Allowed {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a, ok := g.opened.Lookup(source)
+	require.True(t, ok, "the gateway holds a workspace at %v", source)
+	return a
 }
 
 func (g *fakeGateway) Health(context.Context) (egressapi.Health, error) {
@@ -81,8 +119,17 @@ var (
 
 // newEgress runs the test Pod, team-a/ws-1 of uid uid-1, whose VM has
 // vmAddress, under a Pod annotated with policy (none when empty), beside the
-// EgressPolicy web of team-a and one of the same name in team-b.
+// EgressPolicy web of team-a and one of the same name in team-b. It reads no
+// EgressRoute.
 func newEgress(t *testing.T, policy string) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
+	t.Helper()
+	return newEgressWith(t, policy, nil, testLog())
+}
+
+// newEgressWith is newEgress whose Egress reads routes, with the Secrets of
+// the namespace sluice, unless routes is nil, and logs to log. Its gateway
+// holds a key.
+func newEgressWith(t *testing.T, policy string, routes *fakeRoutes, log *slog.Logger) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
 	t.Helper()
 	rt := newFakeRuntime()
 	rt.prefixes = []string{"10.77.0.0/24", "fd77::/64"}
@@ -102,9 +149,15 @@ func newEgress(t *testing.T, policy string) (*Egress, *fakeGateway, *fakePolicie
 		egressPolicy("team-b", "web", "1", "other.org"),
 		egressPolicy("team-b", "only-b", "1", "only-b.org"),
 	}}
-	gw := &fakeGateway{}
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	gw := &fakeGateway{key: key}
 	opts := EgressOptions{Listen: egressListen, Forbidden: []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")}}
-	return NewEgress(shim, pods, policies, gw, opts, time.Hour, testLog()), gw, policies, rt
+	var store EgressRouteStore
+	if routes != nil {
+		opts.SecretNamespace, store = "sluice", routes
+	}
+	return NewEgress(shim, pods, policies, store, gw, opts, time.Hour, log), gw, policies, rt
 }
 
 func TestEgress_GivesTheGatewayEachVMByItsAddressWithTheHostsOfItsPodsPolicy(t *testing.T) {

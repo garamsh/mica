@@ -59,11 +59,12 @@ spec:
                     pattern: '^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$'
                 routes:
                   description: >-
-                    The names of the model and API routes the workspace may use, each one the
-                    cluster's administrator registered.
+                    The names of the model and API routes the workspace may use, each an
+                    EgressRoute the cluster's administrator registered, whose name is a DNS label.
                   type: array
+                  maxItems: 64
                   x-kubernetes-list-type: set
                   items:
                     type: string
-                    maxLength: 253
-                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                    maxLength: 63
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
