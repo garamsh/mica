@@ -512,6 +512,24 @@ type NetworkConfig struct {
 	// with its addresses, so a Machine that asks for no address starts
 	// without making them (ADR 0118 item 2). Zero, the default, keeps none.
 	SlotPool int `json:"slot_pool"`
+	// Gateway is the egress gateway every Machine of the node leaves
+	// through (ADR 0118 item 7); absent, the node sends none there.
+	Gateway *GatewayConfig `json:"gateway"`
+}
+
+// GatewayConfig is the egress gateway's address and ports on the node.
+type GatewayConfig struct {
+	// Address is the IPv4 address of the node the gateway listens on, such
+	// as network.ipv4_gateway.
+	Address string `json:"address"`
+	// HTTPPort, TLSPort and DNSPort are the gateway's listeners a Machine's
+	// TCP 80, TCP 443 and port 53 are sent to.
+	HTTPPort uint16 `json:"http_port"`
+	TLSPort  uint16 `json:"tls_port"`
+	DNSPort  uint16 `json:"dns_port"`
+	// Ports are the gateway's other TCP ports a Machine reaches at Address:
+	// its proxy and its LLM listener.
+	Ports []uint16 `json:"ports"`
 }
 
 // toHostnet parses the node's network into the adapter's configuration.
@@ -553,6 +571,13 @@ func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error)
 			return out, fmt.Errorf("network.allow_prefixes: %w", err)
 		}
 		out.AllowPrefixes = append(out.AllowPrefixes, p)
+	}
+	if g := c.Gateway; g != nil {
+		if out.Gateway.Address, err = netip.ParseAddr(g.Address); err != nil {
+			return out, fmt.Errorf("network.gateway.address: %w", err)
+		}
+		out.Gateway.HTTPPort, out.Gateway.TLSPort, out.Gateway.DNSPort = g.HTTPPort, g.TLSPort, g.DNSPort
+		out.Gateway.Ports = g.Ports
 	}
 	return out, out.Validate()
 }
