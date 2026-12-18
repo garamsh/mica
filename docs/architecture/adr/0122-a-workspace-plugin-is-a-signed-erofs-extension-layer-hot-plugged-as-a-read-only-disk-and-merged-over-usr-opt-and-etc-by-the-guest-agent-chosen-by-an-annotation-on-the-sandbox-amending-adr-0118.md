@@ -1,6 +1,6 @@
 # ADR 0122: A workspace plugin is a signed EROFS extension layer, hot-plugged as a read-only disk and merged over /usr, /opt and /etc by the Guest Agent, chosen by an annotation on the Sandbox, amending ADR 0118
 
-> Status: accepted; items 13, 14 and 15 amended by [ADR 0124](./0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md)
+> Status: accepted; items 13, 14 and 15 amended by [ADR 0124](./0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md); item 2's path amended by [ADR 0179](./0179-a-nodes-plugin-cache-is-plugins-sha256-under-the-node-agents-state-directory-amending-adr-0122-item-2.md)
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
