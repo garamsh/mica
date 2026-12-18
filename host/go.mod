@@ -97,7 +97,7 @@ require (
 	github.com/garamsh/mvmd/lib/init v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/machineapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/routeapi v0.0.0-00010101000000-000000000000
-	github.com/garamsh/sluice/sealed v0.1.0-dev.2
+	github.com/garamsh/sluice/sealed v0.1.0-dev.3
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/spiffe/go-spiffe/v2 v2.11.0
 	github.com/ti-mo/conntrack v0.6.0
@@ -118,7 +118,7 @@ require (
 	github.com/garamsh/mvmd/lib/podpolicy v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/telemetry v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/wire v0.0.0-00010101000000-000000000000
-	github.com/garamsh/sluice/egressapi v0.1.0-dev.2
+	github.com/garamsh/sluice/egressapi v0.1.0-dev.3
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
 	github.com/mdlayher/genetlink v1.3.2 // indirect

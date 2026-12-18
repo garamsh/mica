@@ -14,10 +14,10 @@ github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeO
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/fxamacker/cbor/v2 v2.9.1 h1:2rWm8B193Ll4VdjsJY28jxs70IdDsHRWgQYAI80+rMQ=
 github.com/fxamacker/cbor/v2 v2.9.1/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
-github.com/garamsh/sluice/egressapi v0.1.0-dev.2 h1:F31nLYMEicrCg9HTFtglK18meSkvd3Qv/7luYdX3nRE=
-github.com/garamsh/sluice/egressapi v0.1.0-dev.2/go.mod h1:OpkSGWs04h6gYF1SMTCVzBoncvMJAY/AHmXntERRtqU=
-github.com/garamsh/sluice/sealed v0.1.0-dev.2 h1:xuMKrOHdx0Rt+HPcVdLa5QauqX/YT9LwLDJ4i+xRv9w=
-github.com/garamsh/sluice/sealed v0.1.0-dev.2/go.mod h1:DsK83vkTw50dTS2CkUegzcBTqu4doc37SYEYFSrPz/c=
+github.com/garamsh/sluice/egressapi v0.1.0-dev.3 h1:Y6T+fEY31v0z65btX12BEK5LiJ/ddluVZf0W40AithE=
+github.com/garamsh/sluice/egressapi v0.1.0-dev.3/go.mod h1:zaSQDxTWUwRsv9HgSV6RRF/tnKmDQosoEuGBr7Qg0nI=
+github.com/garamsh/sluice/sealed v0.1.0-dev.3 h1:xEJEfGmEodR3+X/uJKoJcROY17MsMYjEX64WFOO1oqw=
+github.com/garamsh/sluice/sealed v0.1.0-dev.3/go.mod h1:DsK83vkTw50dTS2CkUegzcBTqu4doc37SYEYFSrPz/c=
 github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW4gY=
 github.com/go-jose/go-jose/v4 v4.1.9/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=

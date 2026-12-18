@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
@@ -190,7 +192,7 @@ func TestEgress_WritesEachRoutesReadyConditionAndBindsOnlyTheReadyOnes(t *testin
 		{apiRoute("bad-value", "line-break"), workspaceapi.ReasonKeyMissing, "a value the gateway does not take"},
 		{both, workspaceapi.ReasonRejected, "both a secretRef and a connection, or neither"},
 		{neither, workspaceapi.ReasonRejected, "both a secretRef and a connection, or neither"},
-		{connection, workspaceapi.ReasonRejected, "no connection route yet"},
+		{connection, workspaceapi.ReasonAccepted, "bound"},
 		{twoHosts, workspaceapi.ReasonRejected, "other than one host"},
 		{dotted, workspaceapi.ReasonRejected, "not a DNS label"},
 	}
@@ -313,4 +315,128 @@ func TestEgress_BindsNoRouteWhenTheHostsWouldBeMoreThanTheGatewayTakes(t *testin
 			assert.Len(t, w.Hosts, n+2)
 		})
 	}
+}
+
+// fakeSandboxReader holds Sandboxes by namespace/name.
+type fakeSandboxReader struct {
+	items map[string]SandboxObject
+	err   error
+}
+
+func (f *fakeSandboxReader) Sandbox(_ context.Context, ref nodeapi.Sandbox) (SandboxObject, error) {
+	if f.err != nil {
+		return SandboxObject{}, f.err
+	}
+	o, ok := f.items[ref.Namespace+"/"+ref.Name]
+	if !ok {
+		return SandboxObject{}, ErrSandboxNotFound
+	}
+	return o, nil
+}
+
+func connectionRoute(name, connection string) workspaceapi.EgressRoute {
+	r := apiRoute(name, "")
+	r.Spec.SecretRef, r.Spec.Connection = nil, connection
+	return r
+}
+
+// newBrokerEgress is a node agent whose Pod team-a/ws-1 is owned by the Sandbox ws-1 of uid
+// sandbox-1, which carries principal when it is not empty, and whose policy web names the
+// connection route github-app and the key route github.
+func newBrokerEgress(t *testing.T, principal string) (*Egress, *fakeGateway, *fakeSandboxReader) {
+	t.Helper()
+	routes := routeFixture()
+	routes.items = []workspaceapi.EgressRoute{apiRoute("github", "github-token"), connectionRoute("github-app", "github")}
+	e, gw, policies, _ := newEgressWith(t, "web", routes, testLog())
+	policies.items[0].Spec.Routes = []string{"github", "github-app"}
+	pods := e.pods.(*fakePods)
+	pod := pods.pods["team-a/ws-1"]
+	pod.Owners = []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "ws-1", UID: "sandbox-1"}}
+	pods.pods["team-a/ws-1"] = pod
+	obj := SandboxObject{UID: "sandbox-1", Annotations: map[string]string{}}
+	if principal != "" {
+		obj.Annotations[workspaceapi.AnnotationPrincipal] = principal
+	}
+	sandboxes := &fakeSandboxReader{items: map[string]SandboxObject{"team-a/ws-1": obj}}
+	e.sandboxes = sandboxes
+	return e, gw, sandboxes
+}
+
+func TestEgress_GivesTheGatewayTheSandboxAndPrincipalAndBindsAConnectionRouteWithNoValue(t *testing.T) {
+	e, gw, _ := newBrokerEgress(t, "opaque principal")
+	require.NoError(t, e.sync(t.Context()))
+	ws := gw.table(t).Workspaces[0]
+	assert.Equal(t, &egressapi.Sandbox{Namespace: "team-a", Name: "ws-1", UID: "sandbox-1"}, ws.Sandbox)
+	assert.Equal(t, "opaque principal", ws.Principal, "the annotation as it is, with nothing read into it")
+
+	var broker *egressapi.Secret
+	for i, s := range gw.table(t).Secrets {
+		if s.Provider == egressapi.ProviderBroker {
+			broker = &gw.table(t).Secrets[i]
+		}
+	}
+	require.NotNil(t, broker, "the connection route is a broker secret of the table")
+	assert.Equal(t, "github", broker.Connection)
+	assert.Empty(t, broker.Sealed, "no value")
+	assert.Empty(t, broker.KeyID)
+	assert.Equal(t, []string{"api.github.com"}, broker.Hosts)
+	assert.Equal(t, "/repos/garamsh/", broker.PathPrefix)
+	assert.Equal(t, egressapi.SecretRef{Caller: RouteCaller, Name: "github-app"}, broker.SecretRef)
+	require.Len(t, ws.Bindings, 2, "the workspace binds the key route and the connection route")
+	assert.Equal(t, workspaceapi.RoutePlaceholder("github-app"), ws.Bindings[1].Placeholder)
+}
+
+// A workspace the caller did not make as a Sandbox with a principal gets no broker secret; the
+// key route beside it is bound as before, which is the control.
+func TestEgress_BindsNoBrokerSecretForAPodWithoutASandboxOwnerOrAPrincipal(t *testing.T) {
+	cases := map[string]func(*Egress, *fakeSandboxReader){
+		"no owner": func(e *Egress, _ *fakeSandboxReader) {
+			pods := e.pods.(*fakePods)
+			pod := pods.pods["team-a/ws-1"]
+			pod.Owners = nil
+			pods.pods["team-a/ws-1"] = pod
+		},
+		"an owner that is no Sandbox": func(e *Egress, _ *fakeSandboxReader) {
+			pods := e.pods.(*fakePods)
+			pod := pods.pods["team-a/ws-1"]
+			pod.Owners = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "ws-1", UID: "sandbox-1"}}
+			pods.pods["team-a/ws-1"] = pod
+		},
+		"a Sandbox the API server lacks": func(_ *Egress, sb *fakeSandboxReader) { sb.items = nil },
+		"a Sandbox of another uid": func(_ *Egress, sb *fakeSandboxReader) {
+			o := sb.items["team-a/ws-1"]
+			o.UID = "recreated"
+			sb.items["team-a/ws-1"] = o
+		},
+		"no principal": func(_ *Egress, sb *fakeSandboxReader) {
+			delete(sb.items["team-a/ws-1"].Annotations, workspaceapi.AnnotationPrincipal)
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			e, gw, sandboxes := newBrokerEgress(t, "p")
+			mutate(e, sandboxes)
+			require.NoError(t, e.sync(t.Context()))
+			ws := gw.table(t).Workspaces[0]
+			assert.Nil(t, ws.Sandbox)
+			assert.Empty(t, ws.Principal)
+			for _, s := range gw.table(t).Secrets {
+				assert.NotEqual(t, egressapi.ProviderBroker, s.Provider, "no broker secret is in the table")
+			}
+			require.Len(t, ws.Bindings, 1, "control: the key route is still bound")
+			assert.Equal(t, workspaceapi.RoutePlaceholder("github"), ws.Bindings[0].Placeholder)
+		})
+	}
+}
+
+// A Sandbox that cannot be read is tried again, so a failure of the API server does not leave a
+// workspace without its principal for good.
+func TestEgress_ReadsASandboxAgainAfterTheAPIServerFailed(t *testing.T) {
+	e, gw, sandboxes := newBrokerEgress(t, "p")
+	sandboxes.err = errors.New("connection refused")
+	require.NoError(t, e.sync(t.Context()))
+	assert.Empty(t, gw.table(t).Workspaces, "a workspace whose Sandbox is not read is left out of the table")
+	sandboxes.err = nil
+	require.NoError(t, e.sync(t.Context()))
+	assert.Equal(t, "p", gw.table(t).Workspaces[0].Principal)
 }

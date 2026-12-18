@@ -117,7 +117,7 @@ gateway:
   image:
     repository: registry.garam.sh/sluice
     # The sluice release mvmd pins (Makefile SLUICE_VERSION); the chart test holds the two equal.
-    tag: v0.1.0-dev.2
+    tag: v0.1.0-dev.3
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/egress-gateway.md §The gateway key). The operator makes it.

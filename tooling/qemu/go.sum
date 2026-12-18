@@ -1,7 +1,7 @@
 github.com/garamsh/mvmd/lib/runtimeapi v0.1.0-dev.3 h1:LbuPNuHCLEzMXm8AA9sMsti969dl5Ljmcdgx/GQvcS8=
 github.com/garamsh/mvmd/lib/runtimeapi v0.1.0-dev.3/go.mod h1:8t2aW3JKdSjTUh5gF7F+8riZwxdh5Zv5UMKmmT0XftU=
-github.com/garamsh/sluice/sealed v0.1.0-dev.2 h1:xuMKrOHdx0Rt+HPcVdLa5QauqX/YT9LwLDJ4i+xRv9w=
-github.com/garamsh/sluice/sealed v0.1.0-dev.2/go.mod h1:DsK83vkTw50dTS2CkUegzcBTqu4doc37SYEYFSrPz/c=
+github.com/garamsh/sluice/sealed v0.1.0-dev.3 h1:xEJEfGmEodR3+X/uJKoJcROY17MsMYjEX64WFOO1oqw=
+github.com/garamsh/sluice/sealed v0.1.0-dev.3/go.mod h1:DsK83vkTw50dTS2CkUegzcBTqu4doc37SYEYFSrPz/c=
 github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=
 github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
