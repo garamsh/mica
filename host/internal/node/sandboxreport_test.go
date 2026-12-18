@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -32,9 +33,7 @@ func (f *fakeSandboxes) Sandbox(_ context.Context, ref nodeapi.Sandbox) (Sandbox
 	}
 	out := *o
 	out.Annotations = map[string]string{}
-	for k, v := range o.Annotations {
-		out.Annotations[k] = v
-	}
+	maps.Copy(out.Annotations, o.Annotations)
 	out.Conditions = append([]metav1.Condition(nil), o.Conditions...)
 	return out, nil
 }

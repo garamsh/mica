@@ -3334,7 +3334,15 @@ type RestoreMachineRequest struct {
 	// has ended. A snapshot carries none. A parent that is gone fails the
 	// restore, and no Machine exists. Empty keeps the node's own parents. A
 	// repeat of the request with another cgroup is CONFLICT.
-	Cgroup        string `protobuf:"bytes,7,opt,name=cgroup,proto3" json:"cgroup,omitempty"`
+	Cgroup string `protobuf:"bytes,7,opt,name=cgroup,proto3" json:"cgroup,omitempty"`
+	// Optional (release 6). Gives the restored guest a new identity: this
+	// hostname, a machine ID drawn afresh, and the addresses the node assigns,
+	// so that two Machines restored from one snapshot share none of them. A DNS
+	// label of 1 to 63 lower-case letters, digits and hyphens, neither starting
+	// nor ending with a hyphen; any other text is INVALID_ARGUMENT. Empty keeps
+	// the snapshot's hostname and machine ID, as a wake from the node's disk
+	// does. A repeat of the request with another hostname is CONFLICT.
+	Hostname      string `protobuf:"bytes,8,opt,name=hostname,proto3" json:"hostname,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3414,6 +3422,13 @@ func (x *RestoreMachineRequest) GetSnapshotDigest() string {
 func (x *RestoreMachineRequest) GetCgroup() string {
 	if x != nil {
 		return x.Cgroup
+	}
+	return ""
+}
+
+func (x *RestoreMachineRequest) GetHostname() string {
+	if x != nil {
+		return x.Hostname
 	}
 	return ""
 }
@@ -9887,7 +9902,7 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x17SnapshotMachineResponse\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xad\x02\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xc9\x02\n" +
 	"\x15RestoreMachineRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x1d\n" +
@@ -9898,7 +9913,8 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x0enetwork_policy\x18\x04 \x01(\v2$.mvmd.runtime.v1alpha2.NetworkPolicyR\rnetworkPolicy\x12'\n" +
 	"\x0frouted_prefixes\x18\x05 \x03(\tR\x0eroutedPrefixes\x12'\n" +
 	"\x0fsnapshot_digest\x18\x06 \x01(\tR\x0esnapshotDigest\x12\x16\n" +
-	"\x06cgroup\x18\a \x01(\tR\x06cgroup\"R\n" +
+	"\x06cgroup\x18\a \x01(\tR\x06cgroup\x12\x1a\n" +
+	"\bhostname\x18\b \x01(\tR\bhostname\"R\n" +
 	"\x16RestoreMachineResponse\x128\n" +
 	"\amachine\x18\x01 \x01(\v2\x1e.mvmd.runtime.v1alpha2.MachineR\amachine\"5\n" +
 	"\x14DeleteMachineRequest\x12\x1d\n" +

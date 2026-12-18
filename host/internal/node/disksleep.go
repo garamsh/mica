@@ -276,6 +276,7 @@ func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 	req := &v1alpha2.RestoreMachineRequest{
 		MachineId: id, RequestId: attemptID("restore-" + id),
 		SnapshotId: disk.Snapshot.ID, SnapshotDigest: disk.Snapshot.Digest,
+		Hostname: disk.Hostname,
 	}
 	cgroup, err := s.podCgroup(ctx, runtime, handler, cgroupPath, restoreCgroupRelease, "the restored VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before a restore's cgroup")
 	if err != nil {
@@ -308,7 +309,12 @@ func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeSe
 	}
 	cur.MachineID = m.GetId()
 	cur.Disk = nil
-	cur.StaleSnapshots = append(cur.StaleSnapshots, disk.Snapshot)
+	if !disk.Template {
+		cur.StaleSnapshots = append(cur.StaleSnapshots, disk.Snapshot)
+	}
+	if cur.FromTemplate != nil {
+		cur.FromTemplate.Pooled = false
+	}
 	if cur.Memory != nil {
 		if cur.Memory.Shrunk && restored {
 			cur.Memory.Reserve, cur.Memory.Covered = disk.MemoryBytes, false
@@ -343,7 +349,9 @@ func (s *Shim) dropDiskSleep(ctx context.Context, c *container) error {
 				return runtimeError("end machine "+c.MachineID, err)
 			}
 		}
-		c.StaleSnapshots = append(c.StaleSnapshots, c.Disk.Snapshot)
+		if !c.Disk.Template {
+			c.StaleSnapshots = append(c.StaleSnapshots, c.Disk.Snapshot)
+		}
 		c.Disk = nil
 	}
 	for len(c.StaleSnapshots) > 0 {

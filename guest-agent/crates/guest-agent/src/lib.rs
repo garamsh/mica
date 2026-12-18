@@ -47,10 +47,11 @@ pub use layers::LinuxLayers;
 pub use mounts::LinuxMounts;
 pub use network::LinuxNetwork;
 pub use resources::LinuxResources;
-pub use restore::{LinuxClock, LinuxEntropy};
+pub use restore::{LinuxClock, LinuxEntropy, LinuxIdentity};
 pub use system::{
     Clock, Console, DiskDevice, DiskError, DiskMount, Disks, Entropy, GuestSize, KernelCommandLine,
-    Layers, LinuxConsole, LinuxPower, MERGED_TREES, Mounts, Network, Power, Resources, System,
+    Layers, LinuxConsole, LinuxPower, MERGED_TREES, MachineIdentity, Mounts, Network, Power,
+    Resources, System,
 };
 pub use user::{Accounts, Identity, LinuxUsers, Users};
 pub use uuid::{Filesystem, Uuid};

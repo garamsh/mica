@@ -104,6 +104,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Disks", func(t *testing.T) { Disks(t, cfg) })
 	t.Run("Snapshots", func(t *testing.T) { Snapshots(t, cfg) })
 	t.Run("RestoreCgroup", func(t *testing.T) { RestoreCgroup(t, cfg) })
+	t.Run("RestoreHostname", func(t *testing.T) { RestoreHostname(t, cfg) })
 	t.Run("Images", func(t *testing.T) { Images(t, cfg) })
 	t.Run("RemoveImage", func(t *testing.T) { RemoveImage(t, cfg) })
 	t.Run("DiskSnapshots", func(t *testing.T) { DiskSnapshots(t, cfg) })

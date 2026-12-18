@@ -3,6 +3,7 @@ package imagecheck_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,11 +96,11 @@ func newFixture(t *testing.T) fixture {
 }
 
 func repeat(s string) string {
-	out := ""
+	var out strings.Builder
 	for range 64 {
-		out += s
+		out.WriteString(s)
 	}
-	return out
+	return out.String()
 }
 
 func (f fixture) checker(policy fakePolicy, secrets fakeSecrets) imagecheck.Checker {

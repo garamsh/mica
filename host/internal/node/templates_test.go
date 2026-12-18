@@ -1,0 +1,116 @@
+package node
+
+import (
+	"context"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/workspaceapi"
+)
+
+// fakeTemplates answers one annotation set for every SandboxTemplate.
+type fakeTemplates struct{ annotations map[string]string }
+
+func (f fakeTemplates) SandboxTemplate(context.Context, string, string) (TemplateObject, error) {
+	return TemplateObject{Annotations: f.annotations}, nil
+}
+
+// A Sandbox of an annotated template boots while the node has no snapshot of
+// it, after which the node boots the template once in a Machine of its own,
+// snapshots it when ready and ends it. Later Sandboxes are restored from that
+// snapshot, each given the hostname of its own Pod, which mvmd turns into a
+// new identity; a warm pool's waits on the node's disk with no VM until its
+// claim takes the pool label off, then is restored the same way, and the
+// template snapshot outlives both (ADR 0172).
+func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
+	rt := newFakeRuntime()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	fromTemplate := map[string]string{annotationTemplateRef: "base"}
+	pool := nodeapi.Sandbox{Namespace: "team-a", Name: "ws-pool"}
+	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
+		{Namespace: "team-a", Name: "ws-1"}: {ResourceVersion: "1", Annotations: fromTemplate},
+		{Namespace: "team-a", Name: "ws-2"}: {ResourceVersion: "1", Annotations: fromTemplate},
+		pool:                                {ResourceVersion: "1", Annotations: fromTemplate, Labels: map[string]string{labelWarmPool: "h"}},
+	}}
+	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, 0, slog.New(slog.DiscardHandler))
+	ctx := t.Context()
+
+	startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
+	assert.Contains(t, rt.callsMade(), "StartMachine c-1", "the first Sandbox boots")
+	templates.pass(ctx)
+	require.Len(t, shim.recs.Templates, 1)
+	var key string
+	for k := range shim.recs.Templates {
+		key = k
+	}
+	id := templateID(key)
+	assert.Equal(t, []string{"CreateMachine " + id, "StartMachine " + id, "SnapshotMachine " + id + " " + id}, filterCalls(rt.callsMade(), id, "CreateMachine", "StartMachine", "SnapshotMachine"))
+	assert.False(t, rt.exists(id), "the template's own Machine is ended once snapshotted")
+	assert.Equal(t, rt.created["c-1"].GetCommand(), rt.created[id].GetCommand(), "the template boots as its Sandboxes do")
+
+	startPodNamed(t, shim, "sb-2", "c-2", "ws-2", "uid-2")
+	require.Contains(t, rt.restores, "c-2", "a later Sandbox is restored, not booted")
+	assert.Equal(t, id, rt.restores["c-2"].GetSnapshotId())
+	assert.Equal(t, "ws-2", rt.restores["c-2"].GetHostname(), "with its own Pod's name as its new identity's hostname")
+
+	startPodNamed(t, shim, "sb-p", "c-p", "ws-pool", "uid-p")
+	assert.NotContains(t, rt.restores, "c-p-r1", "a warm pool's VM is not started")
+	c := record(t, shim, "c-p")
+	require.NotNil(t, c.Disk)
+	assert.Equal(t, causeWarmPool, c.Disk.Cause)
+	templates.pass(ctx)
+	assert.NotContains(t, rt.restores, "c-p-r1", "nor while its Sandbox is still the pool's")
+
+	delete(sandboxes.objects[pool].Labels, labelWarmPool)
+	templates.pass(ctx)
+	require.Contains(t, rt.restores, "c-p-r1", "a claim restores it")
+	assert.Equal(t, "ws-pool", rt.restores["c-p-r1"].GetHostname())
+	c = record(t, shim, "c-p")
+	assert.Nil(t, c.Disk)
+	assert.False(t, c.FromTemplate.Pooled)
+	assert.Contains(t, rt.heldSnapshots(), id, "the template snapshot is the node's, not the woken container's")
+}
+
+// The key changes with anything a template's VM depends on, and a hostname
+// is the Pod name's first DNS label.
+func TestTemplateKeyAndHostname(t *testing.T) {
+	proc := &ociProcess{Args: []string{"sleep", "infinity"}}
+	job := templateJob{template: "ns/base", handler: testHandler, proc: proc, repository: "r", digest: "sha256:a"}
+	base, err := templateKey(job, nil, "")
+	require.NoError(t, err)
+	other := job
+	other.digest = "sha256:b"
+	changed, err := templateKey(other, nil, "")
+	require.NoError(t, err)
+	assert.NotEqual(t, base, changed, "another image")
+	withPlugins, err := templateKey(job, nil, `[{"name":"display"}]`)
+	require.NoError(t, err)
+	assert.NotEqual(t, base, withPlugins, "another plugin list")
+	again, err := templateKey(job, nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, base, again)
+
+	assert.Equal(t, "ws-1", hostnameOf("ws-1"))
+	assert.Equal(t, "a", hostnameOf("a.b.c"))
+	long := "x" + string(slices.Repeat([]byte("-"), 70))
+	assert.Equal(t, "x", hostnameOf(long), "cut to 63 bytes with no trailing hyphen")
+}
+
+// filterCalls keeps the calls of the named kinds on machine id, in order.
+func filterCalls(calls []string, id string, kinds ...string) []string {
+	var out []string
+	for _, call := range calls {
+		for _, kind := range kinds {
+			if call == kind+" "+id || len(call) > len(kind)+len(id)+1 && call[:len(kind)+len(id)+2] == kind+" "+id+" " {
+				out = append(out, call)
+			}
+		}
+	}
+	return out
+}

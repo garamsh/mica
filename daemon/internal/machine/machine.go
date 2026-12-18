@@ -202,6 +202,10 @@ type Spec struct {
 	// supervisor, in a form CgroupPath reads, as the client gave it; empty
 	// keeps the node's own parents. Fixed for the Machine's life.
 	Cgroup string
+	// Hostname is the hostname a restore gave the guest with a new identity
+	// (ADR 0172); empty for a created Machine and for a restore that kept the
+	// snapshot's identity. A snapshot carries none.
+	Hostname string
 }
 
 // Machine is a Machine as Inspect reports it.

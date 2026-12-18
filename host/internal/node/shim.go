@@ -93,6 +93,9 @@ type Shim struct {
 	// restores answers the snapshot a new Pod's VM is restored from; nil
 	// outside a cluster, where every VM boots.
 	restores restoreSource
+	// templates answers how a new Pod's VM starts from its template's
+	// snapshot; nil outside a cluster.
+	templates *Templates
 }
 
 type procKey struct{ container, exec string }
@@ -297,6 +300,15 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 		c.FromSnapshot = from
 		return s.hold(c)
 	}
+	tmpl, err := s.templateStartFor(ctx, c, templateJob{handler: c.Handler, proc: spec.Process, env: env, probes: probes, repository: repository, digest: digest})
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, err.Error())
+	}
+	if tmpl != nil {
+		// Restored, or put to wait on the node's disk, at the start.
+		c.FromTemplate = tmpl
+		return s.hold(c)
+	}
 	// The record is held before the VM is made, so a second create of the id
 	// or a second container of the Pod is refused while the image is pulled.
 	if _, err := s.hold(c); err != nil {
@@ -425,6 +437,10 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 			return nil, runtimeError("restore machine "+c.MachineID+" from snapshot "+c.FromSnapshot.ID, err)
 		}
 		s.watch(c.ID)
+	case c.Kind == kindContainer && c.FromTemplate != nil:
+		if err := s.startFromTemplate(ctx, c); err != nil {
+			return nil, err
+		}
 	case c.Kind == kindContainer:
 		if _, err := s.runtimes[c.Handler].StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: c.MachineID}); err != nil {
 			return nil, runtimeError("start machine "+c.MachineID, err)
