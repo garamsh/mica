@@ -46,7 +46,10 @@ build_program host "$work/node/mvm-node" mvm-node
 build_program controller "$work/controller/mvm-controller" mvm-controller
 for p in mvmd mvm-guest mvm-vmm-firecracker mvm-vmm-cloud-hypervisor; do
   set -- "$packages/${p}_"*.deb
-  [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "images: $packages holds no single ${p}_*.deb" >&2; exit 1; }
+  if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+    echo "images: $packages holds no single ${p}_*.deb" >&2
+    exit 1
+  fi
   cp "$1" "$work/node/debs/"
 done
 # Every file is dated at the commit, as the image's layers are.
