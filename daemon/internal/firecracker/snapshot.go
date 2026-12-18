@@ -62,8 +62,10 @@ const (
 
 // DescribeRestore implements machine.Driver. The files are the two Snapshot
 // returned, wherever the Snapshot Store holds them now, and are told apart by
-// name; on a node with userfaultfd the memory file is given as its StateIndex
-// instead (Info). The VMM sees the state file, and the memory file when it is
+// name; on a node with userfaultfd the store writes the memory file's
+// StateIndex at its path with machine.StateIndexSuffix appended in place of the
+// file (Info), and the index is read from there. The VMM sees the state file,
+// and the memory file when it is
 // given whole, read-only at their fixed paths beside the Machine's own devices
 // at theirs; it is given no kernel or initrd, since a restored guest is already
 // running one. An indexed memory file is served by a page server the
@@ -73,10 +75,6 @@ const (
 // (ADR 0042), and is not bound.
 func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec machine.BootSpec, files []string) (machine.ProcessDescription, error) {
 	lazy := d.cfg.Userfaultfd != ""
-	want := memoryName
-	if lazy {
-		want += machine.StateIndexSuffix
-	}
 	var state, memory string
 	for _, f := range files {
 		switch {
@@ -84,14 +82,14 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 			return machine.ProcessDescription{}, fmt.Errorf("the snapshot file %q is not an absolute path", f)
 		case filepath.Base(f) == stateName && state == "":
 			state = f
-		case filepath.Base(f) == want && memory == "":
+		case filepath.Base(f) == memoryName && memory == "":
 			memory = f
 		default:
-			return machine.ProcessDescription{}, fmt.Errorf("the snapshot file %q is not the one state file %s and one memory file %s a restore is given", f, stateName, want)
+			return machine.ProcessDescription{}, fmt.Errorf("the snapshot file %q is not the one state file %s and one memory file %s a restore is given", f, stateName, memoryName)
 		}
 	}
 	if state == "" || memory == "" {
-		return machine.ProcessDescription{}, fmt.Errorf("a restore is given a state file %s and a memory file %s, and %d files were given", stateName, want, len(files))
+		return machine.ProcessDescription{}, fmt.Errorf("a restore is given a state file %s and a memory file %s, and %d files were given", stateName, memoryName, len(files))
 	}
 	boot := []machine.File{{Host: state, In: inSnapshot(inStateName), ReadOnly: true}}
 	if !lazy {
@@ -103,11 +101,12 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 	}
 	p.RunFiles = append(p.RunFiles, diskdevice.RunFiles(spec.RecordedDisks)...)
 	if lazy {
-		chunks, err := indexedChunks(memory)
+		index := memory + machine.StateIndexSuffix
+		chunks, err := indexedChunks(index)
 		if err != nil {
 			return machine.ProcessDescription{}, err
 		}
-		p.PageServer = &machine.PageServer{Index: memory, Chunks: chunks}
+		p.PageServer = &machine.PageServer{Index: index, Chunks: chunks}
 		p.DeviceNodes = append(p.DeviceNodes, d.cfg.Userfaultfd)
 		p.Overhead.Tasks += pageServerTasks
 		p.Overhead.MemoryBytes += pageServerMemory

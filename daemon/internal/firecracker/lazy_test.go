@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/garamsh/mvmd/daemon/internal/firecracker"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mvmd/daemon/internal/snapshotstore"
 )
 
 // lazyNode is a node with a userfaultfd device; /dev/null stands in, as any
@@ -28,8 +30,9 @@ func lazyNode(t *testing.T) *node {
 	return n
 }
 
-// indexedFiles writes a memory file's index as the store gives it and returns
-// the state file and the index, with the host paths of the chunks.
+// indexedFiles writes a memory file's index as the store gives it, at the
+// memory file's path with the index suffix, and returns the state file and the
+// memory file, with the host paths of the chunks.
 func indexedFiles(t *testing.T) ([]string, []string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -39,9 +42,9 @@ func indexedFiles(t *testing.T) ([]string, []string) {
 		{Offset: 4 << 20, SizeBytes: 4 << 20, SHA256: strings.Repeat("b", 64), Path: chunks[1]},
 	}})
 	require.NoError(t, err)
-	index := filepath.Join(dir, "snapshot.mem"+machine.StateIndexSuffix)
-	require.NoError(t, os.WriteFile(index, raw, 0o444))
-	return []string{"/store/s1/state/snapshot.state", index}, chunks
+	memory := filepath.Join(dir, "snapshot.mem")
+	require.NoError(t, os.WriteFile(memory+machine.StateIndexSuffix, raw, 0o444))
+	return []string{"/store/s1/state/snapshot.state", memory}, chunks
 }
 
 func TestInfo_IndexesTheMemoryFileOnlyWithUserfaultfd(t *testing.T) {
@@ -68,7 +71,7 @@ func TestDescribeRestore_ServesAnIndexedMemoryFileThroughThePageServer(t *testin
 		{Host: "/images/erofs", In: machine.InDisk(0), ReadOnly: true},
 		{Host: "/disks/restored-root.img", In: machine.InDisk(1)},
 	}, p.BootFiles, "the VMM is given no memory file")
-	assert.Equal(t, &machine.PageServer{Index: files[1], Chunks: chunks}, p.PageServer)
+	assert.Equal(t, &machine.PageServer{Index: files[1] + machine.StateIndexSuffix, Chunks: chunks}, p.PageServer)
 	assert.Equal(t, []string{"/dev/kvm", "/dev/net/tun", "/dev/null"}, p.DeviceNodes, "the VMM makes its userfaultfd from the device")
 
 	whole, err := newNode(t).driver.DescribeRestore(context.Background(), "m2", spec, snapshotFiles())
@@ -78,12 +81,48 @@ func TestDescribeRestore_ServesAnIndexedMemoryFileThroughThePageServer(t *testin
 	assert.Greater(t, p.Overhead.MemoryBytes, whole.Overhead.MemoryBytes)
 }
 
-func TestDescribeRestore_RefusesTheOtherFormOfTheMemoryFile(t *testing.T) {
-	files, _ := indexedFiles(t)
+func TestDescribeRestore_RefusesAMemoryFileWithNoIndexOnANodeWithUserfaultfd(t *testing.T) {
 	_, err := lazyNode(t).driver.DescribeRestore(context.Background(), "m2", newNode(t).restoreSpec("tap-m2"), snapshotFiles())
 	assert.Error(t, err, "a node with userfaultfd restores from the index")
-	_, err = newNode(t).driver.DescribeRestore(context.Background(), "m2", newNode(t).restoreSpec("tap-m2"), files)
-	assert.Error(t, err, "a node without it is given the whole file")
+}
+
+// A restore is given the files the Snapshot Store gives for the Driver's
+// IndexedState: with userfaultfd the memory file's path, whose index the store
+// wrote beside it, and without it the whole memory file (ADR 0177).
+func TestDescribeRestore_TakesTheFilesTheSnapshotStoreGives(t *testing.T) {
+	root := t.TempDir()
+	store, err := snapshotstore.New(filepath.Join(root, "snapshots"))
+	require.NoError(t, err)
+	run := filepath.Join(root, "run")
+	require.NoError(t, os.Mkdir(run, 0o700))
+	put := machine.SnapshotFiles{State: []string{filepath.Join(run, "snapshot.state"), filepath.Join(run, "snapshot.mem")}, RootDisk: filepath.Join(root, "root.img")}
+	for _, p := range append(slices.Clone(put.State), put.RootDisk) {
+		require.NoError(t, os.WriteFile(p, []byte(filepath.Base(p)), 0o600))
+	}
+	require.NoError(t, store.Put(context.Background(), machine.Snapshot{ID: "s1", Machine: "m1", Request: "r1", CreatedAt: time.Unix(1700000000, 0)}, put))
+
+	for _, n := range []*node{lazyNode(t), newNode(t)} {
+		_, files, err := store.Get(context.Background(), "s1", n.driver.Info().IndexedState...)
+		require.NoError(t, err)
+		p, err := n.driver.DescribeRestore(context.Background(), "m2", n.restoreSpec("tap-m2"), files.State)
+		require.NoError(t, err, "the restore takes the store's layout (indexed: %v)", n.driver.Info().IndexedState)
+		if n.driver.Info().IndexedState == nil {
+			assert.Nil(t, p.PageServer)
+			assert.Contains(t, p.BootFiles, machine.File{Host: files.State[1], In: "/snapshot/memory", ReadOnly: true})
+			continue
+		}
+		require.NotNil(t, p.PageServer)
+		assert.FileExists(t, p.PageServer.Index)
+		require.Len(t, p.PageServer.Chunks, 1)
+		assert.Equal(t, []byte("snapshot.mem"), readFile(t, p.PageServer.Chunks[0]), "the page server serves the stored chunk")
+	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return b
 }
 
 func TestRestore_LoadsFromThePageServerOnceItsSocketIsThere(t *testing.T) {
