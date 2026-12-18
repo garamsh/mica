@@ -201,11 +201,11 @@ func (s *Store) Locate(ctx context.Context, digest machine.ImageDigest) (machine
 	}
 	path := s.blobPath(h)
 	if have := modeOf(layer); have != s.mode {
-		return machine.LocatedImage{}, fmt.Errorf("image %s was pulled under the integrity mode %q and this cache is in %q; pull the image again (mvmd removes nothing by itself)", digest, have, s.mode)
+		return machine.LocatedImage{}, fmt.Errorf("image %s was pulled under the integrity mode %q and this cache is in %q; remove the image and pull it again (mvmd removes nothing by itself)", digest, have, s.mode)
 	}
 	if s.mode == DigestAtPull {
 		if err := s.checkDigestAtPull(path, layer, h); err != nil {
-			return machine.LocatedImage{}, fmt.Errorf("image %s: the file %s fails the %s check: %w; pull the image again (mvmd removes nothing by itself)", digest, path, DigestAtPull, err)
+			return machine.LocatedImage{}, fmt.Errorf("image %s: the file %s fails the %s check: %w; remove the image and pull it again (mvmd removes nothing by itself)", digest, path, DigestAtPull, err)
 		}
 		return machine.LocatedImage{Path: path, UUID: c.UUID, Run: c.Run.run()}, nil
 	}

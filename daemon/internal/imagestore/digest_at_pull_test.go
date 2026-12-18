@@ -75,7 +75,7 @@ func TestDigestAtPull_LocateRefusesAFileWhoseRecordedFactsDiffer(t *testing.T) {
 			_, err = s.Locate(ctx, imageA)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), c.reason)
-			assert.Contains(t, err.Error(), "pull the image again")
+			assert.Contains(t, err.Error(), "remove the image and pull it again")
 			assert.FileExists(t, located.Path, "nothing is removed")
 		})
 	}
@@ -195,7 +195,7 @@ func TestDigestAtPull_LocateRefusesAnImagePulledUnderTheOtherMode(t *testing.T) 
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `integrity mode "digest-at-pull"`)
-		assert.Contains(t, err.Error(), "pull the image again")
+		assert.Contains(t, err.Error(), "remove the image and pull it again")
 		assert.FileExists(t, filepath.Join(dir, "index.json"), "nothing is removed")
 	})
 	t.Run("fs-verity image in a digest-at-pull cache", func(t *testing.T) {
@@ -207,7 +207,7 @@ func TestDigestAtPull_LocateRefusesAnImagePulledUnderTheOtherMode(t *testing.T) 
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `integrity mode "fs-verity"`)
-		assert.Contains(t, err.Error(), "pull the image again")
+		assert.Contains(t, err.Error(), "remove the image and pull it again")
 	})
 }
 
@@ -236,12 +236,12 @@ func asPulledUnderFSVerity(t *testing.T, dir string) {
 		Config        map[string]any   `json:"config"`
 		Layers        []map[string]any `json:"layers"`
 	}
-	read(filepath.Join(dir, "blobs", oldHex), &m)
+	read(filepath.Join(dir, "blobs", "sha256", oldHex), &m)
 	m.Layers[0]["annotations"] = map[string]string{"io.mvmd.fsverity.digest": "sha256:" + sha256Hex([]byte("v"))}
 	b, err := json.Marshal(m)
 	require.NoError(t, err)
 	newHex := sha256Hex(b)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "blobs", newHex), b, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "blobs", "sha256", newHex), b, 0o644))
 	idx.Manifests[0]["digest"] = "sha256:" + newHex
 	idx.Manifests[0]["size"] = len(b)
 	b, err = json.Marshal(idx)
@@ -252,4 +252,23 @@ func asPulledUnderFSVerity(t *testing.T, dir string) {
 func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func TestDigestAtPull_TwoImagesOfOneFileAreBothLocated(t *testing.T) {
+	s, _ := newDigestStore(t)
+	data := content("same")
+	pull(t, s, imageA, data)
+	first, err := s.Locate(ctx, imageA)
+	require.NoError(t, err)
+	// A later pull's output is written later, so its own modification time
+	// is not the kept blob's.
+	time.Sleep(10 * time.Millisecond)
+
+	pull(t, s, imageB, data)
+
+	second, err := s.Locate(ctx, imageB)
+	require.NoError(t, err, "the second record holds the time of the blob the layout kept")
+	assert.Equal(t, first.Path, second.Path)
+	_, err = s.Locate(ctx, imageA)
+	assert.NoError(t, err, "the first image's file is unchanged")
 }

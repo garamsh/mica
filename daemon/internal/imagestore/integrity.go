@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -53,7 +54,7 @@ func modeOf(layer descriptor) Integrity {
 // or can be written by another user, which digest-at-pull relies on in place
 // of the kernel (ADR 0171 item 3).
 func (s *Store) requireImagesDirs() error {
-	for _, d := range []string{s.dir, s.blobsDir()} {
+	for _, d := range []string{s.dir, filepath.Dir(s.blobsDir()), s.blobsDir()} {
 		info, err := os.Stat(d)
 		if err != nil {
 			return err
@@ -115,4 +116,24 @@ func (s *Store) checkDigestAtPull(path string, layer descriptor, hexSum string) 
 		return fmt.Errorf("has the SHA-256 %s, recorded as %s", got, hexSum)
 	}
 	return nil
+}
+
+// adoptBlobTime returns the modification time Seal records for the output
+// whose SHA-256 is hexSum. Publish keeps a blob already in the layout in place
+// of the output, so when one is there the output takes its time, and the
+// record then holds whichever of the two files ends up under the name.
+func (s *Store) adoptBlobTime(output, hexSum string) (time.Time, error) {
+	existing, err := os.Lstat(s.blobPath(hexSum))
+	switch {
+	case err == nil:
+		t := existing.ModTime()
+		return t, os.Chtimes(output, t, t)
+	case !errors.Is(err, os.ErrNotExist):
+		return time.Time{}, err
+	}
+	info, err := os.Stat(output)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return info.ModTime(), nil
 }

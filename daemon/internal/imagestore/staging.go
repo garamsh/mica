@@ -190,11 +190,10 @@ func (s *Store) Seal(ctx context.Context, staging image.Staging, length uint64) 
 	var verity string
 	var mtime time.Time
 	if s.mode == DigestAtPull {
-		info, err := os.Stat(output)
-		if err != nil {
+		if mtime, err = s.adoptBlobTime(output, sum); err != nil {
 			return "", err
 		}
-		verity, mtime = "sha256:"+sum, info.ModTime()
+		verity = "sha256:" + sum
 	} else {
 		if err := enableVerity(output); err != nil {
 			return "", err
