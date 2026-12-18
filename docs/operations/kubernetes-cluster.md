@@ -1,0 +1,64 @@
+# Installing mvmd on a Kubernetes cluster
+
+How the operator installs mvmd's install bundle on a cluster they run: what the cluster needs first, the Secrets the operator makes, the chart's values, and the plain manifests for an operator without Helm ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 4). The cluster and its nodes are the operator's; this document says what mvmd needs of them.
+
+Checked by reading `deploy/helm/mvmd/` and by `make test-controller`, which lints the chart, renders it under the default values, the test cluster's (`ci/test-cluster-values.yaml`) and every option on, and creates every rendered object on an envtest API server of Kubernetes 1.36. Nothing here was installed on a real cluster: the images the chart names are not built by a release yet, and no step below was run on a node.
+
+## Contents
+- Before the install
+- The Secrets the operator makes
+- Values
+- Install
+- Plain manifests
+
+## Before the install
+
+| Need | What meets it |
+|---|---|
+| Kubernetes 1.35 or later | in-place Pod resize is GA there; the chart refuses an older cluster by name |
+| Each workspace node prepared and labelled | [kubernetes-node.md](./kubernetes-node.md): the requirements, the shim and its runtime handlers, the label `mvmd.garam.sh/node=true` (the value `nodeSelector`) |
+| The state directory on each node | the value `node.stateDir`, an ext4 with fs-verity for the image cache, or any file system with `node.imageStore.integrity: digest-at-pull` ([ADR 0171](../architecture/adr/0171-an-operator-may-choose-an-image-cache-checked-by-a-digest-taken-at-pull-on-a-node-whose-kernel-has-no-fs-verity-amending-adr-0008.md)) |
+| cert-manager, only with `controller.webhook.certManager.enabled` | an issuer the value `controller.webhook.certManager.issuerRef` names, or none, and the chart makes a self-signed one |
+
+At install and upgrade the chart reads each selected node: one whose kubelet reports runtime handlers without `mvmd-light` and `mvmd-computer` refuses the install, naming the node. `helm template` and a dry run read no node.
+
+## The Secrets the operator makes
+
+The chart makes no Secret holding a value of the operator's.
+
+| Secret | Namespace | What it holds |
+|---|---|---|
+| `gateway.keySecretName` (`sluice-keys`) | `gateway.namespace` (`mvmd-gateway`) | the gateway's X25519 private keys, one PKCS#8 PEM per key ([egress-gateway.md](./egress-gateway.md) §The gateway key, step 1) |
+| each EgressRoute's `secretRef` | `gateway.namespace` | a route's credential, which only the node agent reads and seals to the gateway's key |
+| `node.nodeAPI.tlsSecretName` | the release's | the node API's serving pair (`kubernetes.io/tls`) from the operator's CA |
+| `gateway.events.tokenSecretName` | `gateway.namespace` | the bearer token, key `token`, sent to the CloudEvents sink |
+
+The gateway's namespace is made by the chart; a Secret in it is made after the namespace exists, before the gateway needs it.
+
+## Values
+
+`deploy/helm/mvmd/values.yaml` names every value and what it does. The ones an install usually sets:
+
+| Value | Purpose |
+|---|---|
+| `nodeSelector`, `tolerations` | the nodes mvmd runs on, and a taint the operator keeps them for workspaces with |
+| `node.stateDir`, `node.imageStore` | the state directory on the node, mounted at the same path in the Pod, and the image cache's integrity mode |
+| `node.handlers.<handler>.config` | each handler's mvmd configuration beside what the chart sets: the VMM, kernels, initrds and network |
+| `node.nodeAPI` | the node API's serving pair, authentication, authorization (an AuthZEN decision server in `authorization.authzen.url`, optional) and preview URL template |
+| `gateway.listenAddress` | the node address the gateway listens on; set, the node agent sets the gateway's table |
+| `gateway.events.sink` | the CloudEvents sink of the gateway's usage and limits |
+| `tokenBroker.address`, `tokenBroker.audience` | the app token broker the operator's caller runs, and the audience of the gateway's ServiceAccount token for it ([ADR 0174](../architecture/adr/0174-the-egress-gateway-asks-a-token-broker-its-caller-runs-for-a-short-lived-access-token-of-an-app-an-organization-connected-and-the-node-agent-gives-it-each-vms-sandbox-and-principal.md) item 8); empty, no broker is set |
+
+Our own test cluster's values are `deploy/helm/mvmd/ci/test-cluster-values.yaml`: Talos nodes with the state on a user volume at `/var/mnt/mvmd-state` without verity, and the taint `mvmd.garam.sh/bot`.
+
+## Install
+
+```
+helm install mvmd deploy/helm/mvmd --namespace mvmd-system --create-namespace --values <your values>
+```
+
+The chart installs the CRDs, the RuntimeClasses, agent-sandbox's controller, `mvm-controller` and its webhooks, the node agent DaemonSet and the gateway DaemonSet. mvmd's CRDs carry `helm.sh/resource-policy: keep`, so an uninstall leaves them and the objects of their kinds.
+
+## Plain manifests
+
+`make manifests VERSION=<tag>` packages the chart at that version and renders it into `deploy/manifests/mvmd-<tag>.yaml`, with the namespace `mvmd-system` and the webhook's pair from cert-manager, so the file holds no private key. Apply it with `kubectl apply --server-side -f`. The file is rendered without a cluster, so the node check above does not run: check `kubectl get node -o jsonpath='{.items[*].status.runtimeHandlers[*].name}'` names `mvmd-light` and `mvmd-computer` first.

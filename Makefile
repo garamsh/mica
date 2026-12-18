@@ -239,21 +239,23 @@ test-cloud-hypervisor: guest-initrd
 	echo "$@: $$n test(s) passed, selected by -run '^TestReal_' under the cloud_hypervisor_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
-# test-controller runs mvm-controller's webhooks, wired as the binary wires them, and the
-# EgressRoute reader role's refusals against the API server and etcd of envtest, with
-# agent-sandbox's CRDs from the module controller/go.mod pins. It
-# needs the envtest binaries of a Kubernetes minor version where in-place Pod resize is GA, named
-# by KUBEBUILDER_ASSETS (`setup-envtest use 1.36.x -p path` prints such a directory). Like
-# test-firecracker it is not part of ci, and a missing KUBEBUILDER_ASSETS fails it and never skips.
+# test-controller runs mvm-controller's webhooks, wired as the binary wires them, the
+# EgressRoute reader role's refusals, and the install bundle's chart (deploy/helm/mvmd: helm lint,
+# its checks' refusals, and every object it renders created on the API server, whose RBAC is then
+# asked by SubjectAccessReview) against the API server and etcd of envtest, with agent-sandbox's
+# CRDs from the module controller/go.mod pins. It needs helm on the PATH and the envtest binaries of
+# a Kubernetes minor version where in-place Pod resize is GA, named by KUBEBUILDER_ASSETS
+# (`setup-envtest use 1.36.x -p path` prints such a directory). Like test-firecracker it is not part
+# of ci, and a missing KUBEBUILDER_ASSETS or helm fails it and never skips.
 .PHONY: test-controller
 test-controller:
 	@set -e; \
 	if [ -z "$$KUBEBUILDER_ASSETS" ]; then echo "$@: KUBEBUILDER_ASSETS names no envtest binaries" >&2; exit 1; fi; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd controller && go test -tags envtest_real -count=1 -v -run '^(TestWebhooks|TestRBAC)_' ./tests/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! (cd controller && go test -tags envtest_real -count=1 -v -run '^(TestWebhooks|TestRBAC|TestChart)_' ./tests/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
-	n=$$(grep -cE '^--- PASS: (TestWebhooks|TestRBAC)_' "$$log" || true); \
-	echo "$@: $$n test(s) passed, selected by -run '^(TestWebhooks|TestRBAC)_' under the envtest_real tag"; \
+	n=$$(grep -cE '^--- PASS: (TestWebhooks|TestRBAC|TestChart)_' "$$log" || true); \
+	echo "$@: $$n test(s) passed, selected by -run '^(TestWebhooks|TestRBAC|TestChart)_' under the envtest_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
 # test-e2e runs the end-to-end tests of e2e/: the built mvmd and mvmd-supervisor on the pinned
@@ -496,6 +498,24 @@ release: packages
 	echo "$@: $$n asset(s) for $(VERSION) linux/$(RELEASE_ARCH), selected by listing $(RELEASE_DIR) after the build"; \
 	if [ "$$n" -ne 37 ]; then echo "$@: expected 37 assets: 2 programs, 2 initrds, 30 package files, and the guest kernel's source, .config and build scripts" >&2; exit 1; fi; \
 	cat $(RELEASE_DIR)/SHA256SUMS
+
+# manifests packages the install bundle's chart, deploy/helm/mvmd, at the release's version as
+# deploy/manifests/mvmd-<version>.tgz and renders that package as plain manifests (ADR 0120 item 4)
+# into deploy/manifests/mvmd-$(VERSION).yaml, both of which the repository ignores: the chart's
+# images at the release's version, the release's namespace mvmd-system made in it, agent-sandbox's
+# CRDs included, and the webhook's serving pair issued by cert-manager, so no private key is in the
+# file. VERSION is the release's tag; it needs helm.
+.PHONY: manifests
+manifests:
+	@set -e; \
+	if ! printf '%s' "$(VERSION)" | grep -Eq '^v[0-9A-Za-z][0-9A-Za-z.+-]*$$'; then \
+	  echo "$@: VERSION is \"$(VERSION)\", not a tag name starting with v" >&2; exit 1; fi; \
+	v=$$(printf '%s' "$(VERSION)" | sed 's/^v//'); out=deploy/manifests/mvmd-$(VERSION).yaml; \
+	helm package deploy/helm/mvmd --version "$$v" --app-version "$(VERSION)" --destination deploy/manifests >/dev/null; \
+	helm template mvmd "deploy/manifests/mvmd-$$v.tgz" --namespace mvmd-system --include-crds \
+	  --set createNamespace=true --set controller.webhook.certManager.enabled=true >"$$out"; \
+	if grep -q 'tls.key:' "$$out"; then echo "$@: $$out holds a private key" >&2; rm -f "$$out"; exit 1; fi; \
+	echo "$@: deploy/manifests/mvmd-$$v.tgz and $$out, $$(grep -c '^kind:' "$$out") object(s)"
 
 # sign-release signs the package files and SHA256SUMS of $(RELEASE_DIR), as make release wrote them,
 # with mvm-pkgsign (ADR 0106): a header signature in each .rpm (rpmsign), a detached <file>.sig beside
