@@ -4,9 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/garamsh/mvmd/host/internal/node"
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
 )
 
@@ -14,7 +18,10 @@ import (
 // patch, which merges a Node's conditions by their type.
 const strategicMergePatch = "application/strategic-merge-patch+json"
 
-var _ nodecheck.NodeStatusWriter = (*APIServer)(nil)
+var (
+	_ nodecheck.NodeStatusWriter = (*APIServer)(nil)
+	_ node.EventRecorder         = (*APIServer)(nil)
+)
 
 func nodePath(name string) string { return "/api/v1/nodes/" + url.PathEscape(name) }
 
@@ -49,4 +56,29 @@ func (a *APIServer) SetNodeCondition(ctx context.Context, name string, condition
 	}{Status: status{Conditions: []corev1.NodeCondition{condition}}}
 	var out struct{}
 	return a.call(ctx, http.MethodPatch, nodePath(name)+"/status", strategicMergePatch, patch, &out)
+}
+
+// eventComponent is the source component of the events the node agent
+// records.
+const eventComponent = "mvm-node"
+
+// RecordNodeEvent creates an Event of type Normal on the Node named node, in
+// the default namespace, where a Node's events are kept. Its involved
+// object's uid is the Node's name, as the kubelet's events on a Node carry,
+// which `kubectl describe node` finds.
+func (a *APIServer) RecordNodeEvent(ctx context.Context, node, reason, message string) error {
+	now := metav1.NewTime(time.Now())
+	event := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{GenerateName: node + ".", Namespace: metav1.NamespaceDefault},
+		InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: node, UID: types.UID(node)},
+		Reason:         reason,
+		Message:        message,
+		Type:           corev1.EventTypeNormal,
+		Source:         corev1.EventSource{Component: eventComponent, Host: node},
+		FirstTimestamp: now,
+		LastTimestamp:  now,
+		Count:          1,
+	}
+	var out struct{}
+	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/default/events", "application/json", event, &out)
 }

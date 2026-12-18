@@ -95,3 +95,25 @@ func newNodeAPI(t *testing.T, mux *http.ServeMux) *APIServer {
 	require.NoError(t, err)
 	return api
 }
+
+func TestRecordNodeEventCreatesANormalEventOnTheNode(t *testing.T) {
+	var body corev1.Event
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/namespaces/default/events", func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{}`)
+	})
+	api := newNodeAPI(t, mux)
+
+	err := api.RecordNodeEvent(context.Background(), "node-1", "Reclaimed", "reclaimed the Machine m")
+
+	require.NoError(t, err)
+	assert.Equal(t, "node-1.", body.GenerateName)
+	assert.Equal(t, corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: "node-1", UID: "node-1"}, body.InvolvedObject)
+	assert.Equal(t, corev1.EventTypeNormal, body.Type)
+	assert.Equal(t, "Reclaimed", body.Reason)
+	assert.Equal(t, "reclaimed the Machine m", body.Message)
+	assert.Equal(t, corev1.EventSource{Component: "mvm-node", Host: "node-1"}, body.Source)
+	assert.Equal(t, int32(1), body.Count)
+}
