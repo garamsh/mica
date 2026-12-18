@@ -4,8 +4,8 @@
 // over TLS 1.3 (ADR 0125), writes on each VM's Sandbox the node API's
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
 // VM in memory or on the node's disk (ADR 0167), gives the egress gateway
-// its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7), and
-// serves its metrics and exports its spans as ADR 0161 says.
+// its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7) and
+// the EgressRoutes those name (ADR 0175), and serves its metrics and exports its spans as ADR 0161 says.
 package main
 
 import (
@@ -27,6 +27,7 @@ import (
 	"github.com/garamsh/sluice/egressapi"
 	"google.golang.org/grpc"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/garamsh/mvmd/host/internal/node"
 	"github.com/garamsh/mvmd/host/internal/node/nodeauth"
@@ -85,6 +86,7 @@ func run() error {
 		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which mvmd's network.gateway.address names; required with --egress-control")
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's mvmd reports, such as the node's LAN")
+		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -96,7 +98,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden)
+	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden, *secretsNS)
 	if err != nil {
 		return err
 	}
@@ -217,7 +219,7 @@ func run() error {
 	case api == nil:
 		log.Warn("the node agent reaches no API server: it reads no EgressPolicy, and the egress gateway gets no table from it")
 	default:
-		go node.NewEgress(shim, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log).Run(ctx)
+		go node.NewEgress(shim, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log).Run(ctx)
 	}
 	if *idleAfter > 0 {
 		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)
@@ -278,7 +280,7 @@ func diskSleeperOptions(after time.Duration, reserve, sleepMemory string) (node.
 
 // egressOptions answers the gateway table's settings from their flags; with
 // no control socket they are not read.
-func egressOptions(control, listen, forbidden string) (node.EgressOptions, error) {
+func egressOptions(control, listen, forbidden, secretNamespace string) (node.EgressOptions, error) {
 	if control == "" {
 		return node.EgressOptions{}, nil
 	}
@@ -289,7 +291,10 @@ func egressOptions(control, listen, forbidden string) (node.EgressOptions, error
 	if err != nil || !addr.Is4() {
 		return node.EgressOptions{}, fmt.Errorf("--egress-listen %q is not an IPv4 address", listen)
 	}
-	opts := node.EgressOptions{Listen: addr}
+	if secretNamespace != "" && len(validation.IsDNS1123Label(secretNamespace)) > 0 {
+		return node.EgressOptions{}, fmt.Errorf("--egress-secret-namespace %q is not a namespace's name", secretNamespace)
+	}
+	opts := node.EgressOptions{Listen: addr, SecretNamespace: secretNamespace}
 	for s := range strings.SplitSeq(forbidden, ",") {
 		if s = strings.TrimSpace(s); s == "" {
 			continue

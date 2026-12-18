@@ -239,8 +239,9 @@ test-cloud-hypervisor: guest-initrd
 	echo "$@: $$n test(s) passed, selected by -run '^TestReal_' under the cloud_hypervisor_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
-# test-controller runs mvm-controller's webhooks, wired as the binary wires them, against the API
-# server and etcd of envtest, with agent-sandbox's CRDs from the module controller/go.mod pins. It
+# test-controller runs mvm-controller's webhooks, wired as the binary wires them, and the
+# EgressRoute reader role's refusals against the API server and etcd of envtest, with
+# agent-sandbox's CRDs from the module controller/go.mod pins. It
 # needs the envtest binaries of a Kubernetes minor version where in-place Pod resize is GA, named
 # by KUBEBUILDER_ASSETS (`setup-envtest use 1.36.x -p path` prints such a directory). Like
 # test-firecracker it is not part of ci, and a missing KUBEBUILDER_ASSETS fails it and never skips.
@@ -249,10 +250,10 @@ test-controller:
 	@set -e; \
 	if [ -z "$$KUBEBUILDER_ASSETS" ]; then echo "$@: KUBEBUILDER_ASSETS names no envtest binaries" >&2; exit 1; fi; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd controller && go test -tags envtest_real -count=1 -v -run '^TestWebhooks_' ./tests/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! (cd controller && go test -tags envtest_real -count=1 -v -run '^(TestWebhooks|TestRBAC)_' ./tests/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
-	n=$$(grep -c '^--- PASS: TestWebhooks_' "$$log" || true); \
-	echo "$@: $$n test(s) passed, selected by -run '^TestWebhooks_' under the envtest_real tag"; \
+	n=$$(grep -cE '^--- PASS: (TestWebhooks|TestRBAC)_' "$$log" || true); \
+	echo "$@: $$n test(s) passed, selected by -run '^(TestWebhooks|TestRBAC)_' under the envtest_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
 # test-e2e runs the end-to-end tests of e2e/: the built mvmd and mvmd-supervisor on the pinned

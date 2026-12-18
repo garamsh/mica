@@ -28,8 +28,7 @@ type EgressPolicySpec struct {
 	// Hosts are the destinations the workspace may reach: a lowercase DNS name, led by "*." for
 	// the names one or more labels below it, followed by ":<port>" for a port other than 443.
 	Hosts []string `json:"hosts,omitempty"`
-	// Routes are the names of the model and API routes the workspace may use, each a route
-	// the cluster's administrator registered (garamsh/mvmd#1147).
+	// Routes are the names of the EgressRoutes the workspace may use.
 	Routes []string `json:"routes,omitempty"`
 }
 

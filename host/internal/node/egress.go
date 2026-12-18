@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/netip"
+	"reflect"
 	"slices"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 )
 
 // DefaultEgressInterval is how often the Egress looks at the node's VMs and
-// the cluster's EgressPolicies for the gateway's table.
+// the cluster's EgressPolicies and EgressRoutes for the gateway's table.
 const DefaultEgressInterval = 5 * time.Second
 
 // EgressPolicyReader lists the EgressPolicies of every namespace.
@@ -29,6 +30,7 @@ type EgressPolicyReader interface {
 type GatewayTable interface {
 	SetTable(ctx context.Context, t egressapi.Table) error
 	Health(ctx context.Context) (egressapi.Health, error)
+	Keys(ctx context.Context) ([]egressapi.Key, error)
 }
 
 // EgressOptions is what the gateway's table holds besides the workspaces.
@@ -39,16 +41,22 @@ type EgressOptions struct {
 	// Forbidden are prefixes no destination may resolve into, beside the
 	// Machine prefixes each handler's mvmd reports.
 	Forbidden []netip.Prefix
+	// SecretNamespace is the gateway's namespace, which holds the Secrets
+	// the EgressRoutes name; empty, no route is read or bound.
+	SecretNamespace string
 }
 
 // Egress gives the egress gateway the node's workspaces (ADR 0118 items 6
 // and 7): each VM by its address and the Pod's uid, with the hosts of the
-// EgressPolicy its Pod's AnnotationEgressPolicy names. The gateway knows
-// nothing of Kubernetes; the table is all it is told.
+// EgressPolicy its Pod's AnnotationEgressPolicy names and the EgressRoutes
+// it names, each route's credential read from its Secret and sealed to the
+// gateway's key (ADR 0175). The gateway knows nothing of Kubernetes; the
+// table is all it is told.
 type Egress struct {
 	shim     *Shim
 	pods     PodReader
 	policies EgressPolicyReader
+	routes   EgressRouteStore
 	gateway  GatewayTable
 	opts     EgressOptions
 	interval time.Duration
@@ -62,16 +70,22 @@ type Egress struct {
 	// refused holds the policies whose hosts were refused, by namespace/name
 	// and resource version, so each is logged once.
 	refused map[string]string
+	// sealedRoutes holds the value of each ready route as it was sealed
+	// last, by route name.
+	sealedRoutes map[string]routeSealed
+	// keyless is set while the gateway answers no key, so that is logged
+	// once.
+	keyless bool
 }
 
 // NewEgress answers an Egress over shim's VMs. interval zero is
 // DefaultEgressInterval.
-func NewEgress(shim *Shim, pods PodReader, policies EgressPolicyReader, gateway GatewayTable, opts EgressOptions, interval time.Duration, log *slog.Logger) *Egress {
+func NewEgress(shim *Shim, pods PodReader, policies EgressPolicyReader, routes EgressRouteStore, gateway GatewayTable, opts EgressOptions, interval time.Duration, log *slog.Logger) *Egress {
 	if interval == 0 {
 		interval = DefaultEgressInterval
 	}
-	return &Egress{shim: shim, pods: pods, policies: policies, gateway: gateway, opts: opts, interval: interval, log: log,
-		named: map[string]string{}, refused: map[string]string{}}
+	return &Egress{shim: shim, pods: pods, policies: policies, routes: routes, gateway: gateway, opts: opts, interval: interval, log: log,
+		named: map[string]string{}, refused: map[string]string{}, sealedRoutes: map[string]routeSealed{}}
 }
 
 // Run sets the gateway's table every interval until ctx ends.
@@ -118,7 +132,14 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	if err != nil {
 		return egressapi.Table{}, fmt.Errorf("list EgressPolicies: %w", err)
 	}
+	ready := map[string]egressapi.Secret{}
+	if e.opts.SecretNamespace != "" {
+		if ready, err = e.readyRoutes(ctx); err != nil {
+			return egressapi.Table{}, err
+		}
+	}
 	hostsOf := map[string][]string{}
+	routesOf := map[string][]string{}
 	for _, p := range policies {
 		key := p.Namespace + "/" + p.Name
 		hosts, err := checkHosts(p.Spec.Hosts)
@@ -131,6 +152,7 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		}
 		delete(e.refused, key)
 		hostsOf[key] = hosts
+		routesOf[key] = p.Spec.Routes
 	}
 
 	t := egressapi.Table{Listen: e.opts.Listen, Forbidden: slices.Clone(e.opts.Forbidden), Workspaces: []egressapi.Workspace{}}
@@ -142,6 +164,7 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 
 	held := e.shim.heldVMs()
 	uids := map[string]bool{}
+	bound := map[string]bool{}
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
 		h := held[sandbox]
 		uids[h.podUID] = true
@@ -161,10 +184,44 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		if name == "" || hosts == nil {
 			hosts = []string{}
 		}
-		t.Workspaces = append(t.Workspaces, egressapi.Workspace{ID: h.podUID, Source: source, Hosts: hosts})
+		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: hosts}
+		e.bindRoutes(&w, routesOf[sandbox.Namespace+"/"+name], ready, bound)
+		t.Workspaces = append(t.Workspaces, w)
+	}
+	for _, name := range slices.Sorted(maps.Keys(bound)) {
+		t.Secrets = append(t.Secrets, ready[name])
 	}
 	maps.DeleteFunc(e.named, func(uid string, _ string) bool { return !uids[uid] })
 	return t, nil
+}
+
+// bindRoutes binds w to each ready route of names, by the route's
+// placeholder, and lets it reach the route's hosts, marking each route it
+// binds in bound. A workspace whose hosts would then be more than the
+// gateway takes binds none.
+func (e *Egress) bindRoutes(w *egressapi.Workspace, names []string, ready map[string]egressapi.Secret, bound map[string]bool) {
+	hosts := slices.Clone(w.Hosts)
+	var bindings []egressapi.Binding
+	for _, name := range names {
+		s, ok := ready[name]
+		if !ok {
+			continue
+		}
+		bindings = append(bindings, egressapi.Binding{Placeholder: workspaceapi.RoutePlaceholder(name), Secret: s.SecretRef})
+		for _, h := range s.Hosts {
+			if !slices.Contains(hosts, h) {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	if len(hosts) > egressapi.MaxHosts {
+		e.log.Warn("a workspace's hosts and its routes' hosts are more than the gateway takes: it binds no route", "workspace", w.ID, "max", egressapi.MaxHosts)
+		return
+	}
+	for _, b := range bindings {
+		bound[b.Secret.Name] = true
+	}
+	w.Hosts, w.Bindings = hosts, bindings
 }
 
 // checkHosts answers the hosts when the gateway takes every one of them.
@@ -239,9 +296,4 @@ func (e *Egress) policyOf(ctx context.Context, namespace, name, uid string) (str
 }
 
 // sameTable reports whether two tables of the node agent's are the same.
-func sameTable(a, b egressapi.Table) bool {
-	return a.Listen == b.Listen && slices.Equal(a.Forbidden, b.Forbidden) &&
-		slices.EqualFunc(a.Workspaces, b.Workspaces, func(x, y egressapi.Workspace) bool {
-			return x.ID == y.ID && x.Source == y.Source && slices.Equal(x.Hosts, y.Hosts)
-		})
-}
+func sameTable(a, b egressapi.Table) bool { return reflect.DeepEqual(a, b) }
