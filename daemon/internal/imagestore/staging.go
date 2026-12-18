@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
+	"time"
 
 	"github.com/garamsh/mvmd/daemon/internal/image"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
@@ -186,15 +187,24 @@ func (s *Store) Seal(ctx context.Context, staging image.Staging, length uint64) 
 	if err != nil {
 		return "", err
 	}
-	if err := enableVerity(output); err != nil {
-		return "", err
-	}
-	verity, err := measureVerity(output)
-	if err != nil {
-		return "", err
+	var verity string
+	var mtime time.Time
+	if s.mode == DigestAtPull {
+		info, err := os.Stat(output)
+		if err != nil {
+			return "", err
+		}
+		verity, mtime = "sha256:"+sum, info.ModTime()
+	} else {
+		if err := enableVerity(output); err != nil {
+			return "", err
+		}
+		if verity, err = measureVerity(output); err != nil {
+			return "", err
+		}
 	}
 	s.mu.Lock()
-	st.sealed = &sealed{hex: sum, size: size, verity: verity}
+	st.sealed = &sealed{hex: sum, size: size, verity: verity, mtime: mtime}
 	s.mu.Unlock()
 	return verity, nil
 }
@@ -254,6 +264,13 @@ func (s *Store) Record(ctx context.Context, staging image.Staging, record image.
 		return err
 	}
 	configHex := sha256Hex(configBytes)
+	annotations := map[string]string{verityAnnotation: st.sealed.verity}
+	if s.mode == DigestAtPull {
+		annotations = map[string]string{
+			integrityAnnotation: string(DigestAtPull),
+			mtimeAnnotation:     st.sealed.mtime.UTC().Format(time.RFC3339Nano),
+		}
+	}
 	manifestBytes, err := json.Marshal(manifest{
 		SchemaVersion: 2,
 		MediaType:     ociManifestType,
@@ -263,7 +280,7 @@ func (s *Store) Record(ctx context.Context, staging image.Staging, record image.
 			MediaType:   machineImageFilesys,
 			Digest:      "sha256:" + st.sealed.hex,
 			Size:        st.sealed.size,
-			Annotations: map[string]string{verityAnnotation: st.sealed.verity},
+			Annotations: annotations,
 		}},
 	})
 	if err != nil {
