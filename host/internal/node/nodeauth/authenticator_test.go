@@ -42,12 +42,12 @@ func oidcSetup(t *testing.T, groupsPrefix string) (*Authenticator, *fakeIssuer, 
 	key := newSigner(t, "k1")
 	issuer := newFakeIssuer(t, key.public())
 	a, err := NewAuthenticator(t.Context(), Authentication{
-		ServiceAccount: ServiceAccountIssuer{Enabled: ptr(false)},
+		ServiceAccount: ServiceAccountIssuer{Enabled: new(false)},
 		JWT: []JWTIssuer{{
 			Issuer: Issuer{URL: issuer.srv.URL, Audiences: []string{"node"}, CertificateAuthority: issuer.caFile},
 			ClaimMappings: ClaimMappings{
-				Username: PrefixedClaim{Claim: "sub", Prefix: ptr("idp:")},
-				Groups:   &PrefixedClaim{Claim: "groups", Prefix: ptr(groupsPrefix)},
+				Username: PrefixedClaim{Claim: "sub", Prefix: new("idp:")},
+				Groups:   &PrefixedClaim{Claim: "groups", Prefix: new(groupsPrefix)},
 				Extra:    []ExtraClaim{{Key: "example.com/team", Claim: "team"}},
 			},
 			MaxTokenLifetime: time.Hour,
@@ -191,11 +191,11 @@ func certSetup(t *testing.T) (*Authenticator, *testCA, *testCA) {
 	dir := t.TempDir()
 	corp, spiffe := newTestCA(t, "corp"), newTestCA(t, "spire")
 	a, err := NewAuthenticator(t.Context(), Authentication{
-		ServiceAccount: ServiceAccountIssuer{Enabled: ptr(false)},
+		ServiceAccount: ServiceAccountIssuer{Enabled: new(false)},
 		X509: []X509Source{{
 			Name:                 "corp",
 			CertificateAuthority: writeFile(t, dir, "corp.pem", certPEM(corp.cert)),
-			Username:             X509Username{From: FromCommonName, Prefix: ptr("corp:")},
+			Username:             X509Username{From: FromCommonName, Prefix: new("corp:")},
 		}},
 		SPIFFE: []SPIFFESource{{TrustDomain: "example.org", BundleFile: writeFile(t, dir, "bundle.pem", certPEM(spiffe.cert))}},
 	}, nil, slog.New(slog.DiscardHandler))

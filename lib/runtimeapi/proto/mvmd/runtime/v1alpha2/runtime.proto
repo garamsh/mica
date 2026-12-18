@@ -676,6 +676,14 @@ message RestoreMachineRequest {
   // restore, and no Machine exists. Empty keeps the node's own parents. A
   // repeat of the request with another cgroup is CONFLICT.
   string cgroup = 7;
+  // Optional (release 6). Gives the restored guest a new identity: this
+  // hostname, a machine ID drawn afresh, and the addresses the node assigns,
+  // so that two Machines restored from one snapshot share none of them. A DNS
+  // label of 1 to 63 lower-case letters, digits and hyphens, neither starting
+  // nor ending with a hyphen; any other text is INVALID_ARGUMENT. Empty keeps
+  // the snapshot's hostname and machine ID, as a wake from the node's disk
+  // does. A repeat of the request with another hostname is CONFLICT.
+  string hostname = 8;
 }
 
 message RestoreMachineResponse {

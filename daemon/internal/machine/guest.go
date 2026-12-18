@@ -254,6 +254,17 @@ type CatchUp struct {
 	// HostTime is the host's wall clock when the restore sent this.
 	HostTime time.Time
 	Network  GuestNetwork
+	// Identity, when set, is the new identity the guest takes (ADR 0172); nil
+	// keeps the snapshot's.
+	Identity *GuestIdentity
+}
+
+// GuestIdentity is the name a guest gives itself and its machine ID.
+type GuestIdentity struct {
+	// Hostname is a DNS label (CheckHostname).
+	Hostname string
+	// MachineID is 32 lower-case hex digits drawn afresh for one restore.
+	MachineID string
 }
 
 // WallClock is the host's wall clock, which a restored guest is set to.

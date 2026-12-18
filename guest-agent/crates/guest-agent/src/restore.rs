@@ -2,14 +2,16 @@
 //! wall clock, which the agent sets.
 
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 
 use nix::sys::time::{TimeSpec, TimeValLike};
 use nix::time::{ClockId, clock_settime};
 
 use crate::description::ENTROPY_BYTES;
-use crate::system::{Clock, Entropy};
+use crate::system::{Clock, Entropy, MachineIdentity};
 
 /// `RNDADDENTROPY`, `_IOW('R', 0x03, int[2])` in the kernel's `include/uapi/linux/random.h`: the
 /// size is that of the two integers that open `struct rand_pool_info`, not of what follows.
@@ -70,6 +72,38 @@ impl Entropy for LinuxEntropy {
         let random = File::options().write(true).open("/dev/urandom")?;
         ioctls(&random, &info).map_err(io::Error::from)
     }
+}
+
+/// Sets the kernel's hostname with `sethostname`, which needs `CAP_SYS_ADMIN`, and replaces
+/// `/etc/hostname` and `/etc/machine-id` of the workload's root, which the agent has entered.
+#[derive(Debug, Default)]
+pub struct LinuxIdentity;
+
+impl MachineIdentity for LinuxIdentity {
+    fn take(&self, hostname: &str, machine_id: &str) -> io::Result<()> {
+        nix::unistd::sethostname(hostname).map_err(io::Error::from)?;
+        let etc = Path::new("/etc");
+        if !etc.is_dir() {
+            return Ok(());
+        }
+        replace(&etc.join("hostname"), &format!("{hostname}\n"))?;
+        replace(&etc.join("machine-id"), &format!("{machine_id}\n"))
+    }
+}
+
+/// Writes `content` beside `path` and renames it over, so a reader sees the old file or the new
+/// one, keeping a mode of 0444 as systemd gives `/etc/machine-id`.
+fn replace(path: &Path, content: &str) -> io::Result<()> {
+    let staged = path.with_extension("mvmd-new");
+    let mut file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o444)
+        .open(&staged)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&staged, path)
 }
 
 /// Sets `CLOCK_REALTIME` with `clock_settime`, which needs `CAP_SYS_TIME`.

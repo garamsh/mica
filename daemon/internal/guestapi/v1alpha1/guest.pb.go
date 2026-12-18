@@ -1642,7 +1642,10 @@ type CatchUpRequest struct {
 	// Unix epoch. Must be positive.
 	HostUnixNanos int64 `protobuf:"varint,3,opt,name=host_unix_nanos,json=hostUnixNanos,proto3" json:"host_unix_nanos,omitempty"`
 	// The Machine's network after the restore; required.
-	Network       *NetworkConfig `protobuf:"bytes,4,opt,name=network,proto3" json:"network,omitempty"`
+	Network *NetworkConfig `protobuf:"bytes,4,opt,name=network,proto3" json:"network,omitempty"`
+	// Optional. A new identity for the guest, given by a restore that makes a
+	// new workspace from a template; absent keeps the snapshot's.
+	Identity      *GuestIdentity `protobuf:"bytes,5,opt,name=identity,proto3" json:"identity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1705,6 +1708,70 @@ func (x *CatchUpRequest) GetNetwork() *NetworkConfig {
 	return nil
 }
 
+func (x *CatchUpRequest) GetIdentity() *GuestIdentity {
+	if x != nil {
+		return x.Identity
+	}
+	return nil
+}
+
+// The name a guest gives itself and the identifier systemd and D-Bus read.
+type GuestIdentity struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A DNS label of 1 to 63 lower-case letters, digits and hyphens; the agent
+	// sets it as the kernel's hostname and writes it to /etc/hostname.
+	Hostname string `protobuf:"bytes,1,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	// 32 lower-case hex digits drawn on the host for this restore; the agent
+	// writes it to /etc/machine-id.
+	MachineId     string `protobuf:"bytes,2,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GuestIdentity) Reset() {
+	*x = GuestIdentity{}
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GuestIdentity) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GuestIdentity) ProtoMessage() {}
+
+func (x *GuestIdentity) ProtoReflect() protoreflect.Message {
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GuestIdentity.ProtoReflect.Descriptor instead.
+func (*GuestIdentity) Descriptor() ([]byte, []int) {
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GuestIdentity) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *GuestIdentity) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
 type CatchUpResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1713,7 +1780,7 @@ type CatchUpResponse struct {
 
 func (x *CatchUpResponse) Reset() {
 	*x = CatchUpResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[19]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1725,7 +1792,7 @@ func (x *CatchUpResponse) String() string {
 func (*CatchUpResponse) ProtoMessage() {}
 
 func (x *CatchUpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[19]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1738,7 +1805,7 @@ func (x *CatchUpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatchUpResponse.ProtoReflect.Descriptor instead.
 func (*CatchUpResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{19}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{20}
 }
 
 type ExecRecord struct {
@@ -1767,7 +1834,7 @@ type ExecRecord struct {
 
 func (x *ExecRecord) Reset() {
 	*x = ExecRecord{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[20]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1779,7 +1846,7 @@ func (x *ExecRecord) String() string {
 func (*ExecRecord) ProtoMessage() {}
 
 func (x *ExecRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[20]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1792,7 +1859,7 @@ func (x *ExecRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecRecord.ProtoReflect.Descriptor instead.
 func (*ExecRecord) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{20}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ExecRecord) GetExecId() string {
@@ -1889,7 +1956,7 @@ type ExecRequest struct {
 
 func (x *ExecRequest) Reset() {
 	*x = ExecRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[21]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1901,7 +1968,7 @@ func (x *ExecRequest) String() string {
 func (*ExecRequest) ProtoMessage() {}
 
 func (x *ExecRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[21]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1914,7 +1981,7 @@ func (x *ExecRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecRequest.ProtoReflect.Descriptor instead.
 func (*ExecRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{21}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ExecRequest) GetExecId() string {
@@ -1984,7 +2051,7 @@ type TerminalSize struct {
 
 func (x *TerminalSize) Reset() {
 	*x = TerminalSize{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[22]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1996,7 +2063,7 @@ func (x *TerminalSize) String() string {
 func (*TerminalSize) ProtoMessage() {}
 
 func (x *TerminalSize) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[22]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2009,7 +2076,7 @@ func (x *TerminalSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalSize.ProtoReflect.Descriptor instead.
 func (*TerminalSize) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{22}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *TerminalSize) GetRows() uint32 {
@@ -2035,7 +2102,7 @@ type ExecResponse struct {
 
 func (x *ExecResponse) Reset() {
 	*x = ExecResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[23]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2047,7 +2114,7 @@ func (x *ExecResponse) String() string {
 func (*ExecResponse) ProtoMessage() {}
 
 func (x *ExecResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[23]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2060,7 +2127,7 @@ func (x *ExecResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecResponse.ProtoReflect.Descriptor instead.
 func (*ExecResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{23}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ExecResponse) GetRecord() *ExecRecord {
@@ -2087,7 +2154,7 @@ type ReadExecOutputRequest struct {
 
 func (x *ReadExecOutputRequest) Reset() {
 	*x = ReadExecOutputRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[24]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2099,7 +2166,7 @@ func (x *ReadExecOutputRequest) String() string {
 func (*ReadExecOutputRequest) ProtoMessage() {}
 
 func (x *ReadExecOutputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[24]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2112,7 +2179,7 @@ func (x *ReadExecOutputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadExecOutputRequest.ProtoReflect.Descriptor instead.
 func (*ReadExecOutputRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{24}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ReadExecOutputRequest) GetExecId() string {
@@ -2150,7 +2217,7 @@ type OutputChunk struct {
 
 func (x *OutputChunk) Reset() {
 	*x = OutputChunk{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[25]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2162,7 +2229,7 @@ func (x *OutputChunk) String() string {
 func (*OutputChunk) ProtoMessage() {}
 
 func (x *OutputChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[25]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2175,7 +2242,7 @@ func (x *OutputChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputChunk.ProtoReflect.Descriptor instead.
 func (*OutputChunk) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{25}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *OutputChunk) GetStream() OutputStream {
@@ -2212,7 +2279,7 @@ type ReadExecOutputResponse struct {
 
 func (x *ReadExecOutputResponse) Reset() {
 	*x = ReadExecOutputResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[26]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2224,7 +2291,7 @@ func (x *ReadExecOutputResponse) String() string {
 func (*ReadExecOutputResponse) ProtoMessage() {}
 
 func (x *ReadExecOutputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[26]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2237,7 +2304,7 @@ func (x *ReadExecOutputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadExecOutputResponse.ProtoReflect.Descriptor instead.
 func (*ReadExecOutputResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{26}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ReadExecOutputResponse) GetPart() isReadExecOutputResponse_Part {
@@ -2293,7 +2360,7 @@ type SignalRequest struct {
 
 func (x *SignalRequest) Reset() {
 	*x = SignalRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[27]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2305,7 +2372,7 @@ func (x *SignalRequest) String() string {
 func (*SignalRequest) ProtoMessage() {}
 
 func (x *SignalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[27]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2318,7 +2385,7 @@ func (x *SignalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalRequest.ProtoReflect.Descriptor instead.
 func (*SignalRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{27}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SignalRequest) GetExecId() string {
@@ -2343,7 +2410,7 @@ type SignalResponse struct {
 
 func (x *SignalResponse) Reset() {
 	*x = SignalResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[28]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2355,7 +2422,7 @@ func (x *SignalResponse) String() string {
 func (*SignalResponse) ProtoMessage() {}
 
 func (x *SignalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[28]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2368,7 +2435,7 @@ func (x *SignalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalResponse.ProtoReflect.Descriptor instead.
 func (*SignalResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{28}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{29}
 }
 
 type WriteExecInputRequest struct {
@@ -2388,7 +2455,7 @@ type WriteExecInputRequest struct {
 
 func (x *WriteExecInputRequest) Reset() {
 	*x = WriteExecInputRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[29]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2400,7 +2467,7 @@ func (x *WriteExecInputRequest) String() string {
 func (*WriteExecInputRequest) ProtoMessage() {}
 
 func (x *WriteExecInputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[29]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2413,7 +2480,7 @@ func (x *WriteExecInputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteExecInputRequest.ProtoReflect.Descriptor instead.
 func (*WriteExecInputRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{29}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *WriteExecInputRequest) GetExecId() string {
@@ -2459,7 +2526,7 @@ type WriteExecInputResponse struct {
 
 func (x *WriteExecInputResponse) Reset() {
 	*x = WriteExecInputResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[30]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2471,7 +2538,7 @@ func (x *WriteExecInputResponse) String() string {
 func (*WriteExecInputResponse) ProtoMessage() {}
 
 func (x *WriteExecInputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[30]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2484,7 +2551,7 @@ func (x *WriteExecInputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteExecInputResponse.ProtoReflect.Descriptor instead.
 func (*WriteExecInputResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{30}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *WriteExecInputResponse) GetAcceptedOffset() uint64 {
@@ -2511,7 +2578,7 @@ type ResizeTerminalRequest struct {
 
 func (x *ResizeTerminalRequest) Reset() {
 	*x = ResizeTerminalRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[31]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2523,7 +2590,7 @@ func (x *ResizeTerminalRequest) String() string {
 func (*ResizeTerminalRequest) ProtoMessage() {}
 
 func (x *ResizeTerminalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[31]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2536,7 +2603,7 @@ func (x *ResizeTerminalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeTerminalRequest.ProtoReflect.Descriptor instead.
 func (*ResizeTerminalRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{31}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ResizeTerminalRequest) GetExecId() string {
@@ -2561,7 +2628,7 @@ type ResizeTerminalResponse struct {
 
 func (x *ResizeTerminalResponse) Reset() {
 	*x = ResizeTerminalResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[32]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2573,7 +2640,7 @@ func (x *ResizeTerminalResponse) String() string {
 func (*ResizeTerminalResponse) ProtoMessage() {}
 
 func (x *ResizeTerminalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[32]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2586,7 +2653,7 @@ func (x *ResizeTerminalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeTerminalResponse.ProtoReflect.Descriptor instead.
 func (*ResizeTerminalResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{32}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{33}
 }
 
 type ReadFileRequest struct {
@@ -2599,7 +2666,7 @@ type ReadFileRequest struct {
 
 func (x *ReadFileRequest) Reset() {
 	*x = ReadFileRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[33]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2611,7 +2678,7 @@ func (x *ReadFileRequest) String() string {
 func (*ReadFileRequest) ProtoMessage() {}
 
 func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[33]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2624,7 +2691,7 @@ func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileRequest.ProtoReflect.Descriptor instead.
 func (*ReadFileRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{33}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ReadFileRequest) GetPath() string {
@@ -2643,7 +2710,7 @@ type ReadFileResponse struct {
 
 func (x *ReadFileResponse) Reset() {
 	*x = ReadFileResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[34]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2655,7 +2722,7 @@ func (x *ReadFileResponse) String() string {
 func (*ReadFileResponse) ProtoMessage() {}
 
 func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[34]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2668,7 +2735,7 @@ func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileResponse.ProtoReflect.Descriptor instead.
 func (*ReadFileResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{34}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ReadFileResponse) GetChunk() []byte {
@@ -2693,7 +2760,7 @@ type WriteFileStart struct {
 
 func (x *WriteFileStart) Reset() {
 	*x = WriteFileStart{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[35]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2705,7 +2772,7 @@ func (x *WriteFileStart) String() string {
 func (*WriteFileStart) ProtoMessage() {}
 
 func (x *WriteFileStart) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[35]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2718,7 +2785,7 @@ func (x *WriteFileStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileStart.ProtoReflect.Descriptor instead.
 func (*WriteFileStart) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{35}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *WriteFileStart) GetPath() string {
@@ -2746,7 +2813,7 @@ type WriteFileEnd struct {
 
 func (x *WriteFileEnd) Reset() {
 	*x = WriteFileEnd{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[36]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2758,7 +2825,7 @@ func (x *WriteFileEnd) String() string {
 func (*WriteFileEnd) ProtoMessage() {}
 
 func (x *WriteFileEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[36]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2771,7 +2838,7 @@ func (x *WriteFileEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileEnd.ProtoReflect.Descriptor instead.
 func (*WriteFileEnd) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{36}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *WriteFileEnd) GetDigest() string {
@@ -2795,7 +2862,7 @@ type WriteFileRequest struct {
 
 func (x *WriteFileRequest) Reset() {
 	*x = WriteFileRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[37]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2807,7 +2874,7 @@ func (x *WriteFileRequest) String() string {
 func (*WriteFileRequest) ProtoMessage() {}
 
 func (x *WriteFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[37]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2820,7 +2887,7 @@ func (x *WriteFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileRequest.ProtoReflect.Descriptor instead.
 func (*WriteFileRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{37}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *WriteFileRequest) GetPart() isWriteFileRequest_Part {
@@ -2887,7 +2954,7 @@ type WriteFileResponse struct {
 
 func (x *WriteFileResponse) Reset() {
 	*x = WriteFileResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[38]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2899,7 +2966,7 @@ func (x *WriteFileResponse) String() string {
 func (*WriteFileResponse) ProtoMessage() {}
 
 func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[38]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2912,7 +2979,7 @@ func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileResponse.ProtoReflect.Descriptor instead.
 func (*WriteFileResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{38}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{39}
 }
 
 type PatchFileRequest struct {
@@ -2933,7 +3000,7 @@ type PatchFileRequest struct {
 
 func (x *PatchFileRequest) Reset() {
 	*x = PatchFileRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[39]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2945,7 +3012,7 @@ func (x *PatchFileRequest) String() string {
 func (*PatchFileRequest) ProtoMessage() {}
 
 func (x *PatchFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[39]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2958,7 +3025,7 @@ func (x *PatchFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PatchFileRequest.ProtoReflect.Descriptor instead.
 func (*PatchFileRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{39}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *PatchFileRequest) GetPath() string {
@@ -3005,7 +3072,7 @@ type PatchFileResponse struct {
 
 func (x *PatchFileResponse) Reset() {
 	*x = PatchFileResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[40]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3017,7 +3084,7 @@ func (x *PatchFileResponse) String() string {
 func (*PatchFileResponse) ProtoMessage() {}
 
 func (x *PatchFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[40]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3030,7 +3097,7 @@ func (x *PatchFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PatchFileResponse.ProtoReflect.Descriptor instead.
 func (*PatchFileResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{40}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *PatchFileResponse) GetOutcome() PatchOutcome {
@@ -3050,7 +3117,7 @@ type RemoveFileRequest struct {
 
 func (x *RemoveFileRequest) Reset() {
 	*x = RemoveFileRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[41]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3062,7 +3129,7 @@ func (x *RemoveFileRequest) String() string {
 func (*RemoveFileRequest) ProtoMessage() {}
 
 func (x *RemoveFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[41]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3075,7 +3142,7 @@ func (x *RemoveFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveFileRequest.ProtoReflect.Descriptor instead.
 func (*RemoveFileRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{41}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *RemoveFileRequest) GetPath() string {
@@ -3093,7 +3160,7 @@ type RemoveFileResponse struct {
 
 func (x *RemoveFileResponse) Reset() {
 	*x = RemoveFileResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[42]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3105,7 +3172,7 @@ func (x *RemoveFileResponse) String() string {
 func (*RemoveFileResponse) ProtoMessage() {}
 
 func (x *RemoveFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[42]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3118,7 +3185,7 @@ func (x *RemoveFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveFileResponse.ProtoReflect.Descriptor instead.
 func (*RemoveFileResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{42}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{43}
 }
 
 type ListFilesRequest struct {
@@ -3131,7 +3198,7 @@ type ListFilesRequest struct {
 
 func (x *ListFilesRequest) Reset() {
 	*x = ListFilesRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[43]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3143,7 +3210,7 @@ func (x *ListFilesRequest) String() string {
 func (*ListFilesRequest) ProtoMessage() {}
 
 func (x *ListFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[43]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3156,7 +3223,7 @@ func (x *ListFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesRequest.ProtoReflect.Descriptor instead.
 func (*ListFilesRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{43}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ListFilesRequest) GetPath() string {
@@ -3179,7 +3246,7 @@ type FileEntry struct {
 
 func (x *FileEntry) Reset() {
 	*x = FileEntry{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[44]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3191,7 +3258,7 @@ func (x *FileEntry) String() string {
 func (*FileEntry) ProtoMessage() {}
 
 func (x *FileEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[44]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3204,7 +3271,7 @@ func (x *FileEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEntry.ProtoReflect.Descriptor instead.
 func (*FileEntry) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{44}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *FileEntry) GetPath() string {
@@ -3238,7 +3305,7 @@ type ListFilesResponse struct {
 
 func (x *ListFilesResponse) Reset() {
 	*x = ListFilesResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[45]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3250,7 +3317,7 @@ func (x *ListFilesResponse) String() string {
 func (*ListFilesResponse) ProtoMessage() {}
 
 func (x *ListFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[45]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3263,7 +3330,7 @@ func (x *ListFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesResponse.ProtoReflect.Descriptor instead.
 func (*ListFilesResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{45}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ListFilesResponse) GetEntries() []*FileEntry {
@@ -3287,7 +3354,7 @@ type SearchFilesRequest struct {
 
 func (x *SearchFilesRequest) Reset() {
 	*x = SearchFilesRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[46]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3299,7 +3366,7 @@ func (x *SearchFilesRequest) String() string {
 func (*SearchFilesRequest) ProtoMessage() {}
 
 func (x *SearchFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[46]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3312,7 +3379,7 @@ func (x *SearchFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchFilesRequest.ProtoReflect.Descriptor instead.
 func (*SearchFilesRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{46}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *SearchFilesRequest) GetPath() string {
@@ -3339,7 +3406,7 @@ type SearchFilesResponse struct {
 
 func (x *SearchFilesResponse) Reset() {
 	*x = SearchFilesResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[47]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3351,7 +3418,7 @@ func (x *SearchFilesResponse) String() string {
 func (*SearchFilesResponse) ProtoMessage() {}
 
 func (x *SearchFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[47]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3364,7 +3431,7 @@ func (x *SearchFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchFilesResponse.ProtoReflect.Descriptor instead.
 func (*SearchFilesResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{47}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SearchFilesResponse) GetMatches() []*FileEntry {
@@ -3382,7 +3449,7 @@ type TerminateRequest struct {
 
 func (x *TerminateRequest) Reset() {
 	*x = TerminateRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[48]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3394,7 +3461,7 @@ func (x *TerminateRequest) String() string {
 func (*TerminateRequest) ProtoMessage() {}
 
 func (x *TerminateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[48]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3407,7 +3474,7 @@ func (x *TerminateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminateRequest.ProtoReflect.Descriptor instead.
 func (*TerminateRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{48}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{49}
 }
 
 type TerminateResponse struct {
@@ -3418,7 +3485,7 @@ type TerminateResponse struct {
 
 func (x *TerminateResponse) Reset() {
 	*x = TerminateResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[49]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3430,7 +3497,7 @@ func (x *TerminateResponse) String() string {
 func (*TerminateResponse) ProtoMessage() {}
 
 func (x *TerminateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[49]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3443,7 +3510,7 @@ func (x *TerminateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminateResponse.ProtoReflect.Descriptor instead.
 func (*TerminateResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{49}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{50}
 }
 
 type FindDiskRequest struct {
@@ -3465,7 +3532,7 @@ type FindDiskRequest struct {
 
 func (x *FindDiskRequest) Reset() {
 	*x = FindDiskRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[50]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3477,7 +3544,7 @@ func (x *FindDiskRequest) String() string {
 func (*FindDiskRequest) ProtoMessage() {}
 
 func (x *FindDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[50]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3490,7 +3557,7 @@ func (x *FindDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindDiskRequest.ProtoReflect.Descriptor instead.
 func (*FindDiskRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{50}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *FindDiskRequest) GetDiskId() string {
@@ -3528,7 +3595,7 @@ type FindDiskResponse struct {
 
 func (x *FindDiskResponse) Reset() {
 	*x = FindDiskResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[51]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3540,7 +3607,7 @@ func (x *FindDiskResponse) String() string {
 func (*FindDiskResponse) ProtoMessage() {}
 
 func (x *FindDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[51]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3553,7 +3620,7 @@ func (x *FindDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindDiskResponse.ProtoReflect.Descriptor instead.
 func (*FindDiskResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{51}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *FindDiskResponse) GetDevice() string {
@@ -3587,7 +3654,7 @@ type ReleaseDiskRequest struct {
 
 func (x *ReleaseDiskRequest) Reset() {
 	*x = ReleaseDiskRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[52]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3599,7 +3666,7 @@ func (x *ReleaseDiskRequest) String() string {
 func (*ReleaseDiskRequest) ProtoMessage() {}
 
 func (x *ReleaseDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[52]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3612,7 +3679,7 @@ func (x *ReleaseDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseDiskRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseDiskRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{52}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ReleaseDiskRequest) GetDiskId() string {
@@ -3630,7 +3697,7 @@ type ReleaseDiskResponse struct {
 
 func (x *ReleaseDiskResponse) Reset() {
 	*x = ReleaseDiskResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[53]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3642,7 +3709,7 @@ func (x *ReleaseDiskResponse) String() string {
 func (*ReleaseDiskResponse) ProtoMessage() {}
 
 func (x *ReleaseDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[53]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3655,7 +3722,7 @@ func (x *ReleaseDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseDiskResponse.ProtoReflect.Descriptor instead.
 func (*ReleaseDiskResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{53}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{54}
 }
 
 type GrowDiskRequest struct {
@@ -3668,7 +3735,7 @@ type GrowDiskRequest struct {
 
 func (x *GrowDiskRequest) Reset() {
 	*x = GrowDiskRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[54]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3680,7 +3747,7 @@ func (x *GrowDiskRequest) String() string {
 func (*GrowDiskRequest) ProtoMessage() {}
 
 func (x *GrowDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[54]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3693,7 +3760,7 @@ func (x *GrowDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrowDiskRequest.ProtoReflect.Descriptor instead.
 func (*GrowDiskRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{54}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GrowDiskRequest) GetDiskId() string {
@@ -3713,7 +3780,7 @@ type GrowDiskResponse struct {
 
 func (x *GrowDiskResponse) Reset() {
 	*x = GrowDiskResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[55]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3725,7 +3792,7 @@ func (x *GrowDiskResponse) String() string {
 func (*GrowDiskResponse) ProtoMessage() {}
 
 func (x *GrowDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[55]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3738,7 +3805,7 @@ func (x *GrowDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrowDiskResponse.ProtoReflect.Descriptor instead.
 func (*GrowDiskResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{55}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *GrowDiskResponse) GetSizeBytes() uint64 {
@@ -3758,7 +3825,7 @@ type OnlineVcpusRequest struct {
 
 func (x *OnlineVcpusRequest) Reset() {
 	*x = OnlineVcpusRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[56]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3770,7 +3837,7 @@ func (x *OnlineVcpusRequest) String() string {
 func (*OnlineVcpusRequest) ProtoMessage() {}
 
 func (x *OnlineVcpusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[56]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3783,7 +3850,7 @@ func (x *OnlineVcpusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OnlineVcpusRequest.ProtoReflect.Descriptor instead.
 func (*OnlineVcpusRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{56}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *OnlineVcpusRequest) GetVcpus() uint32 {
@@ -3805,7 +3872,7 @@ type OnlineVcpusResponse struct {
 
 func (x *OnlineVcpusResponse) Reset() {
 	*x = OnlineVcpusResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[57]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3817,7 +3884,7 @@ func (x *OnlineVcpusResponse) String() string {
 func (*OnlineVcpusResponse) ProtoMessage() {}
 
 func (x *OnlineVcpusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[57]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3830,7 +3897,7 @@ func (x *OnlineVcpusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OnlineVcpusResponse.ProtoReflect.Descriptor instead.
 func (*OnlineVcpusResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{57}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *OnlineVcpusResponse) GetVcpus() uint32 {
@@ -3858,7 +3925,7 @@ type ApplyPluginsRequest struct {
 
 func (x *ApplyPluginsRequest) Reset() {
 	*x = ApplyPluginsRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[58]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3870,7 +3937,7 @@ func (x *ApplyPluginsRequest) String() string {
 func (*ApplyPluginsRequest) ProtoMessage() {}
 
 func (x *ApplyPluginsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[58]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3883,7 +3950,7 @@ func (x *ApplyPluginsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyPluginsRequest.ProtoReflect.Descriptor instead.
 func (*ApplyPluginsRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{58}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ApplyPluginsRequest) GetPlugins() []*Plugin {
@@ -3915,7 +3982,7 @@ type Plugin struct {
 
 func (x *Plugin) Reset() {
 	*x = Plugin{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[59]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3927,7 +3994,7 @@ func (x *Plugin) String() string {
 func (*Plugin) ProtoMessage() {}
 
 func (x *Plugin) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[59]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3940,7 +4007,7 @@ func (x *Plugin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Plugin.ProtoReflect.Descriptor instead.
 func (*Plugin) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{59}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *Plugin) GetName() string {
@@ -3991,7 +4058,7 @@ type PluginBase struct {
 
 func (x *PluginBase) Reset() {
 	*x = PluginBase{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[60]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4003,7 +4070,7 @@ func (x *PluginBase) String() string {
 func (*PluginBase) ProtoMessage() {}
 
 func (x *PluginBase) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[60]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4016,7 +4083,7 @@ func (x *PluginBase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginBase.ProtoReflect.Descriptor instead.
 func (*PluginBase) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{60}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *PluginBase) GetOsId() string {
@@ -4057,7 +4124,7 @@ type PluginService struct {
 
 func (x *PluginService) Reset() {
 	*x = PluginService{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[61]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4069,7 +4136,7 @@ func (x *PluginService) String() string {
 func (*PluginService) ProtoMessage() {}
 
 func (x *PluginService) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[61]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4082,7 +4149,7 @@ func (x *PluginService) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginService.ProtoReflect.Descriptor instead.
 func (*PluginService) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{61}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *PluginService) GetName() string {
@@ -4111,7 +4178,7 @@ type ApplyPluginsResponse struct {
 
 func (x *ApplyPluginsResponse) Reset() {
 	*x = ApplyPluginsResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[62]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4123,7 +4190,7 @@ func (x *ApplyPluginsResponse) String() string {
 func (*ApplyPluginsResponse) ProtoMessage() {}
 
 func (x *ApplyPluginsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[62]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4136,7 +4203,7 @@ func (x *ApplyPluginsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyPluginsResponse.ProtoReflect.Descriptor instead.
 func (*ApplyPluginsResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{62}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ApplyPluginsResponse) GetServices() []*RunningService {
@@ -4157,7 +4224,7 @@ type RunningService struct {
 
 func (x *RunningService) Reset() {
 	*x = RunningService{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[63]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4169,7 +4236,7 @@ func (x *RunningService) String() string {
 func (*RunningService) ProtoMessage() {}
 
 func (x *RunningService) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[63]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4182,7 +4249,7 @@ func (x *RunningService) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunningService.ProtoReflect.Descriptor instead.
 func (*RunningService) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{63}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *RunningService) GetPlugin() string {
@@ -4214,7 +4281,7 @@ type HealthRequest struct {
 
 func (x *HealthRequest) Reset() {
 	*x = HealthRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[64]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4226,7 +4293,7 @@ func (x *HealthRequest) String() string {
 func (*HealthRequest) ProtoMessage() {}
 
 func (x *HealthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[64]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4239,7 +4306,7 @@ func (x *HealthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthRequest.ProtoReflect.Descriptor instead.
 func (*HealthRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{64}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{65}
 }
 
 type HealthResponse struct {
@@ -4250,7 +4317,7 @@ type HealthResponse struct {
 
 func (x *HealthResponse) Reset() {
 	*x = HealthResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[65]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4262,7 +4329,7 @@ func (x *HealthResponse) String() string {
 func (*HealthResponse) ProtoMessage() {}
 
 func (x *HealthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[65]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4275,7 +4342,7 @@ func (x *HealthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthResponse.ProtoReflect.Descriptor instead.
 func (*HealthResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{65}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{66}
 }
 
 type HelloRequest struct {
@@ -4290,7 +4357,7 @@ type HelloRequest struct {
 
 func (x *HelloRequest) Reset() {
 	*x = HelloRequest{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[66]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4302,7 +4369,7 @@ func (x *HelloRequest) String() string {
 func (*HelloRequest) ProtoMessage() {}
 
 func (x *HelloRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[66]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4315,7 +4382,7 @@ func (x *HelloRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloRequest.ProtoReflect.Descriptor instead.
 func (*HelloRequest) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{66}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *HelloRequest) GetClientVersion() string {
@@ -4351,7 +4418,7 @@ type HelloResponse struct {
 
 func (x *HelloResponse) Reset() {
 	*x = HelloResponse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[67]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4363,7 +4430,7 @@ func (x *HelloResponse) String() string {
 func (*HelloResponse) ProtoMessage() {}
 
 func (x *HelloResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[67]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4376,7 +4443,7 @@ func (x *HelloResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloResponse.ProtoReflect.Descriptor instead.
 func (*HelloResponse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{67}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *HelloResponse) GetAgentVersion() string {
@@ -4412,7 +4479,7 @@ type ExecOutputGone struct {
 
 func (x *ExecOutputGone) Reset() {
 	*x = ExecOutputGone{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[68]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4424,7 +4491,7 @@ func (x *ExecOutputGone) String() string {
 func (*ExecOutputGone) ProtoMessage() {}
 
 func (x *ExecOutputGone) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[68]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4437,7 +4504,7 @@ func (x *ExecOutputGone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecOutputGone.ProtoReflect.Descriptor instead.
 func (*ExecOutputGone) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{68}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ExecOutputGone) GetEarliestOffset() uint64 {
@@ -4460,7 +4527,7 @@ type BootFailed struct {
 
 func (x *BootFailed) Reset() {
 	*x = BootFailed{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[69]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4472,7 +4539,7 @@ func (x *BootFailed) String() string {
 func (*BootFailed) ProtoMessage() {}
 
 func (x *BootFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[69]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4485,7 +4552,7 @@ func (x *BootFailed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BootFailed.ProtoReflect.Descriptor instead.
 func (*BootFailed) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{69}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *BootFailed) GetStep() BootStep {
@@ -4516,7 +4583,7 @@ type WrongFileKind struct {
 
 func (x *WrongFileKind) Reset() {
 	*x = WrongFileKind{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[70]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4528,7 +4595,7 @@ func (x *WrongFileKind) String() string {
 func (*WrongFileKind) ProtoMessage() {}
 
 func (x *WrongFileKind) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[70]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4541,7 +4608,7 @@ func (x *WrongFileKind) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WrongFileKind.ProtoReflect.Descriptor instead.
 func (*WrongFileKind) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{70}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *WrongFileKind) GetPath() string {
@@ -4569,7 +4636,7 @@ type NotBooted struct {
 
 func (x *NotBooted) Reset() {
 	*x = NotBooted{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[71]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4581,7 +4648,7 @@ func (x *NotBooted) String() string {
 func (*NotBooted) ProtoMessage() {}
 
 func (x *NotBooted) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[71]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4594,7 +4661,7 @@ func (x *NotBooted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotBooted.ProtoReflect.Descriptor instead.
 func (*NotBooted) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{71}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *NotBooted) GetState() BootState {
@@ -4617,7 +4684,7 @@ type DiskInUse struct {
 
 func (x *DiskInUse) Reset() {
 	*x = DiskInUse{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[72]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4629,7 +4696,7 @@ func (x *DiskInUse) String() string {
 func (*DiskInUse) ProtoMessage() {}
 
 func (x *DiskInUse) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[72]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4642,7 +4709,7 @@ func (x *DiskInUse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskInUse.ProtoReflect.Descriptor instead.
 func (*DiskInUse) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{72}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *DiskInUse) GetDiskId() string {
@@ -4666,7 +4733,7 @@ type PluginRefused struct {
 
 func (x *PluginRefused) Reset() {
 	*x = PluginRefused{}
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[73]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4678,7 +4745,7 @@ func (x *PluginRefused) String() string {
 func (*PluginRefused) ProtoMessage() {}
 
 func (x *PluginRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_guest_v1alpha1_guest_proto_msgTypes[73]
+	mi := &file_guest_v1alpha1_guest_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4691,7 +4758,7 @@ func (x *PluginRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginRefused.ProtoReflect.Descriptor instead.
 func (*PluginRefused) Descriptor() ([]byte, []int) {
-	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{73}
+	return file_guest_v1alpha1_guest_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *PluginRefused) GetPlugin() string {
@@ -4793,13 +4860,18 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\agateway\x18\x02 \x01(\tR\agateway\"T\n" +
 	"\x14UpdateNetworkRequest\x12<\n" +
 	"\anetwork\x18\x01 \x01(\v2\".mvmd.guest.v1alpha1.NetworkConfigR\anetwork\"\x17\n" +
-	"\x15UpdateNetworkResponse\"\xaf\x01\n" +
+	"\x15UpdateNetworkResponse\"\xef\x01\n" +
 	"\x0eCatchUpRequest\x12\x1d\n" +
 	"\n" +
 	"restore_id\x18\x01 \x01(\tR\trestoreId\x12\x18\n" +
 	"\aentropy\x18\x02 \x01(\fR\aentropy\x12&\n" +
 	"\x0fhost_unix_nanos\x18\x03 \x01(\x03R\rhostUnixNanos\x12<\n" +
-	"\anetwork\x18\x04 \x01(\v2\".mvmd.guest.v1alpha1.NetworkConfigR\anetwork\"\x11\n" +
+	"\anetwork\x18\x04 \x01(\v2\".mvmd.guest.v1alpha1.NetworkConfigR\anetwork\x12>\n" +
+	"\bidentity\x18\x05 \x01(\v2\".mvmd.guest.v1alpha1.GuestIdentityR\bidentity\"J\n" +
+	"\rGuestIdentity\x12\x1a\n" +
+	"\bhostname\x18\x01 \x01(\tR\bhostname\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x02 \x01(\tR\tmachineId\"\x11\n" +
 	"\x0fCatchUpResponse\"\xb1\x02\n" +
 	"\n" +
 	"ExecRecord\x12\x17\n" +
@@ -5056,7 +5128,7 @@ func file_guest_v1alpha1_guest_proto_rawDescGZIP() []byte {
 }
 
 var file_guest_v1alpha1_guest_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_guest_v1alpha1_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 76)
+var file_guest_v1alpha1_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
 var file_guest_v1alpha1_guest_proto_goTypes = []any{
 	(ProbeStatus)(0),               // 0: mvmd.guest.v1alpha1.ProbeStatus
 	(ExecStatus)(0),                // 1: mvmd.guest.v1alpha1.ExecStatus
@@ -5084,162 +5156,164 @@ var file_guest_v1alpha1_guest_proto_goTypes = []any{
 	(*UpdateNetworkRequest)(nil),   // 23: mvmd.guest.v1alpha1.UpdateNetworkRequest
 	(*UpdateNetworkResponse)(nil),  // 24: mvmd.guest.v1alpha1.UpdateNetworkResponse
 	(*CatchUpRequest)(nil),         // 25: mvmd.guest.v1alpha1.CatchUpRequest
-	(*CatchUpResponse)(nil),        // 26: mvmd.guest.v1alpha1.CatchUpResponse
-	(*ExecRecord)(nil),             // 27: mvmd.guest.v1alpha1.ExecRecord
-	(*ExecRequest)(nil),            // 28: mvmd.guest.v1alpha1.ExecRequest
-	(*TerminalSize)(nil),           // 29: mvmd.guest.v1alpha1.TerminalSize
-	(*ExecResponse)(nil),           // 30: mvmd.guest.v1alpha1.ExecResponse
-	(*ReadExecOutputRequest)(nil),  // 31: mvmd.guest.v1alpha1.ReadExecOutputRequest
-	(*OutputChunk)(nil),            // 32: mvmd.guest.v1alpha1.OutputChunk
-	(*ReadExecOutputResponse)(nil), // 33: mvmd.guest.v1alpha1.ReadExecOutputResponse
-	(*SignalRequest)(nil),          // 34: mvmd.guest.v1alpha1.SignalRequest
-	(*SignalResponse)(nil),         // 35: mvmd.guest.v1alpha1.SignalResponse
-	(*WriteExecInputRequest)(nil),  // 36: mvmd.guest.v1alpha1.WriteExecInputRequest
-	(*WriteExecInputResponse)(nil), // 37: mvmd.guest.v1alpha1.WriteExecInputResponse
-	(*ResizeTerminalRequest)(nil),  // 38: mvmd.guest.v1alpha1.ResizeTerminalRequest
-	(*ResizeTerminalResponse)(nil), // 39: mvmd.guest.v1alpha1.ResizeTerminalResponse
-	(*ReadFileRequest)(nil),        // 40: mvmd.guest.v1alpha1.ReadFileRequest
-	(*ReadFileResponse)(nil),       // 41: mvmd.guest.v1alpha1.ReadFileResponse
-	(*WriteFileStart)(nil),         // 42: mvmd.guest.v1alpha1.WriteFileStart
-	(*WriteFileEnd)(nil),           // 43: mvmd.guest.v1alpha1.WriteFileEnd
-	(*WriteFileRequest)(nil),       // 44: mvmd.guest.v1alpha1.WriteFileRequest
-	(*WriteFileResponse)(nil),      // 45: mvmd.guest.v1alpha1.WriteFileResponse
-	(*PatchFileRequest)(nil),       // 46: mvmd.guest.v1alpha1.PatchFileRequest
-	(*PatchFileResponse)(nil),      // 47: mvmd.guest.v1alpha1.PatchFileResponse
-	(*RemoveFileRequest)(nil),      // 48: mvmd.guest.v1alpha1.RemoveFileRequest
-	(*RemoveFileResponse)(nil),     // 49: mvmd.guest.v1alpha1.RemoveFileResponse
-	(*ListFilesRequest)(nil),       // 50: mvmd.guest.v1alpha1.ListFilesRequest
-	(*FileEntry)(nil),              // 51: mvmd.guest.v1alpha1.FileEntry
-	(*ListFilesResponse)(nil),      // 52: mvmd.guest.v1alpha1.ListFilesResponse
-	(*SearchFilesRequest)(nil),     // 53: mvmd.guest.v1alpha1.SearchFilesRequest
-	(*SearchFilesResponse)(nil),    // 54: mvmd.guest.v1alpha1.SearchFilesResponse
-	(*TerminateRequest)(nil),       // 55: mvmd.guest.v1alpha1.TerminateRequest
-	(*TerminateResponse)(nil),      // 56: mvmd.guest.v1alpha1.TerminateResponse
-	(*FindDiskRequest)(nil),        // 57: mvmd.guest.v1alpha1.FindDiskRequest
-	(*FindDiskResponse)(nil),       // 58: mvmd.guest.v1alpha1.FindDiskResponse
-	(*ReleaseDiskRequest)(nil),     // 59: mvmd.guest.v1alpha1.ReleaseDiskRequest
-	(*ReleaseDiskResponse)(nil),    // 60: mvmd.guest.v1alpha1.ReleaseDiskResponse
-	(*GrowDiskRequest)(nil),        // 61: mvmd.guest.v1alpha1.GrowDiskRequest
-	(*GrowDiskResponse)(nil),       // 62: mvmd.guest.v1alpha1.GrowDiskResponse
-	(*OnlineVcpusRequest)(nil),     // 63: mvmd.guest.v1alpha1.OnlineVcpusRequest
-	(*OnlineVcpusResponse)(nil),    // 64: mvmd.guest.v1alpha1.OnlineVcpusResponse
-	(*ApplyPluginsRequest)(nil),    // 65: mvmd.guest.v1alpha1.ApplyPluginsRequest
-	(*Plugin)(nil),                 // 66: mvmd.guest.v1alpha1.Plugin
-	(*PluginBase)(nil),             // 67: mvmd.guest.v1alpha1.PluginBase
-	(*PluginService)(nil),          // 68: mvmd.guest.v1alpha1.PluginService
-	(*ApplyPluginsResponse)(nil),   // 69: mvmd.guest.v1alpha1.ApplyPluginsResponse
-	(*RunningService)(nil),         // 70: mvmd.guest.v1alpha1.RunningService
-	(*HealthRequest)(nil),          // 71: mvmd.guest.v1alpha1.HealthRequest
-	(*HealthResponse)(nil),         // 72: mvmd.guest.v1alpha1.HealthResponse
-	(*HelloRequest)(nil),           // 73: mvmd.guest.v1alpha1.HelloRequest
-	(*HelloResponse)(nil),          // 74: mvmd.guest.v1alpha1.HelloResponse
-	(*ExecOutputGone)(nil),         // 75: mvmd.guest.v1alpha1.ExecOutputGone
-	(*BootFailed)(nil),             // 76: mvmd.guest.v1alpha1.BootFailed
-	(*WrongFileKind)(nil),          // 77: mvmd.guest.v1alpha1.WrongFileKind
-	(*NotBooted)(nil),              // 78: mvmd.guest.v1alpha1.NotBooted
-	(*DiskInUse)(nil),              // 79: mvmd.guest.v1alpha1.DiskInUse
-	(*PluginRefused)(nil),          // 80: mvmd.guest.v1alpha1.PluginRefused
-	nil,                            // 81: mvmd.guest.v1alpha1.RunConfig.EnvEntry
-	nil,                            // 82: mvmd.guest.v1alpha1.ExecRequest.EnvEntry
-	(*durationpb.Duration)(nil),    // 83: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),  // 84: google.protobuf.Timestamp
+	(*GuestIdentity)(nil),          // 26: mvmd.guest.v1alpha1.GuestIdentity
+	(*CatchUpResponse)(nil),        // 27: mvmd.guest.v1alpha1.CatchUpResponse
+	(*ExecRecord)(nil),             // 28: mvmd.guest.v1alpha1.ExecRecord
+	(*ExecRequest)(nil),            // 29: mvmd.guest.v1alpha1.ExecRequest
+	(*TerminalSize)(nil),           // 30: mvmd.guest.v1alpha1.TerminalSize
+	(*ExecResponse)(nil),           // 31: mvmd.guest.v1alpha1.ExecResponse
+	(*ReadExecOutputRequest)(nil),  // 32: mvmd.guest.v1alpha1.ReadExecOutputRequest
+	(*OutputChunk)(nil),            // 33: mvmd.guest.v1alpha1.OutputChunk
+	(*ReadExecOutputResponse)(nil), // 34: mvmd.guest.v1alpha1.ReadExecOutputResponse
+	(*SignalRequest)(nil),          // 35: mvmd.guest.v1alpha1.SignalRequest
+	(*SignalResponse)(nil),         // 36: mvmd.guest.v1alpha1.SignalResponse
+	(*WriteExecInputRequest)(nil),  // 37: mvmd.guest.v1alpha1.WriteExecInputRequest
+	(*WriteExecInputResponse)(nil), // 38: mvmd.guest.v1alpha1.WriteExecInputResponse
+	(*ResizeTerminalRequest)(nil),  // 39: mvmd.guest.v1alpha1.ResizeTerminalRequest
+	(*ResizeTerminalResponse)(nil), // 40: mvmd.guest.v1alpha1.ResizeTerminalResponse
+	(*ReadFileRequest)(nil),        // 41: mvmd.guest.v1alpha1.ReadFileRequest
+	(*ReadFileResponse)(nil),       // 42: mvmd.guest.v1alpha1.ReadFileResponse
+	(*WriteFileStart)(nil),         // 43: mvmd.guest.v1alpha1.WriteFileStart
+	(*WriteFileEnd)(nil),           // 44: mvmd.guest.v1alpha1.WriteFileEnd
+	(*WriteFileRequest)(nil),       // 45: mvmd.guest.v1alpha1.WriteFileRequest
+	(*WriteFileResponse)(nil),      // 46: mvmd.guest.v1alpha1.WriteFileResponse
+	(*PatchFileRequest)(nil),       // 47: mvmd.guest.v1alpha1.PatchFileRequest
+	(*PatchFileResponse)(nil),      // 48: mvmd.guest.v1alpha1.PatchFileResponse
+	(*RemoveFileRequest)(nil),      // 49: mvmd.guest.v1alpha1.RemoveFileRequest
+	(*RemoveFileResponse)(nil),     // 50: mvmd.guest.v1alpha1.RemoveFileResponse
+	(*ListFilesRequest)(nil),       // 51: mvmd.guest.v1alpha1.ListFilesRequest
+	(*FileEntry)(nil),              // 52: mvmd.guest.v1alpha1.FileEntry
+	(*ListFilesResponse)(nil),      // 53: mvmd.guest.v1alpha1.ListFilesResponse
+	(*SearchFilesRequest)(nil),     // 54: mvmd.guest.v1alpha1.SearchFilesRequest
+	(*SearchFilesResponse)(nil),    // 55: mvmd.guest.v1alpha1.SearchFilesResponse
+	(*TerminateRequest)(nil),       // 56: mvmd.guest.v1alpha1.TerminateRequest
+	(*TerminateResponse)(nil),      // 57: mvmd.guest.v1alpha1.TerminateResponse
+	(*FindDiskRequest)(nil),        // 58: mvmd.guest.v1alpha1.FindDiskRequest
+	(*FindDiskResponse)(nil),       // 59: mvmd.guest.v1alpha1.FindDiskResponse
+	(*ReleaseDiskRequest)(nil),     // 60: mvmd.guest.v1alpha1.ReleaseDiskRequest
+	(*ReleaseDiskResponse)(nil),    // 61: mvmd.guest.v1alpha1.ReleaseDiskResponse
+	(*GrowDiskRequest)(nil),        // 62: mvmd.guest.v1alpha1.GrowDiskRequest
+	(*GrowDiskResponse)(nil),       // 63: mvmd.guest.v1alpha1.GrowDiskResponse
+	(*OnlineVcpusRequest)(nil),     // 64: mvmd.guest.v1alpha1.OnlineVcpusRequest
+	(*OnlineVcpusResponse)(nil),    // 65: mvmd.guest.v1alpha1.OnlineVcpusResponse
+	(*ApplyPluginsRequest)(nil),    // 66: mvmd.guest.v1alpha1.ApplyPluginsRequest
+	(*Plugin)(nil),                 // 67: mvmd.guest.v1alpha1.Plugin
+	(*PluginBase)(nil),             // 68: mvmd.guest.v1alpha1.PluginBase
+	(*PluginService)(nil),          // 69: mvmd.guest.v1alpha1.PluginService
+	(*ApplyPluginsResponse)(nil),   // 70: mvmd.guest.v1alpha1.ApplyPluginsResponse
+	(*RunningService)(nil),         // 71: mvmd.guest.v1alpha1.RunningService
+	(*HealthRequest)(nil),          // 72: mvmd.guest.v1alpha1.HealthRequest
+	(*HealthResponse)(nil),         // 73: mvmd.guest.v1alpha1.HealthResponse
+	(*HelloRequest)(nil),           // 74: mvmd.guest.v1alpha1.HelloRequest
+	(*HelloResponse)(nil),          // 75: mvmd.guest.v1alpha1.HelloResponse
+	(*ExecOutputGone)(nil),         // 76: mvmd.guest.v1alpha1.ExecOutputGone
+	(*BootFailed)(nil),             // 77: mvmd.guest.v1alpha1.BootFailed
+	(*WrongFileKind)(nil),          // 78: mvmd.guest.v1alpha1.WrongFileKind
+	(*NotBooted)(nil),              // 79: mvmd.guest.v1alpha1.NotBooted
+	(*DiskInUse)(nil),              // 80: mvmd.guest.v1alpha1.DiskInUse
+	(*PluginRefused)(nil),          // 81: mvmd.guest.v1alpha1.PluginRefused
+	nil,                            // 82: mvmd.guest.v1alpha1.RunConfig.EnvEntry
+	nil,                            // 83: mvmd.guest.v1alpha1.ExecRequest.EnvEntry
+	(*durationpb.Duration)(nil),    // 84: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),  // 85: google.protobuf.Timestamp
 }
 var file_guest_v1alpha1_guest_proto_depIdxs = []int32{
 	11, // 0: mvmd.guest.v1alpha1.BootRequest.run:type_name -> mvmd.guest.v1alpha1.RunConfig
 	20, // 1: mvmd.guest.v1alpha1.BootRequest.network:type_name -> mvmd.guest.v1alpha1.NetworkConfig
 	8,  // 2: mvmd.guest.v1alpha1.BootRequest.host_directory:type_name -> mvmd.guest.v1alpha1.HostDirectory
 	10, // 3: mvmd.guest.v1alpha1.BootResponse.entrypoint_user:type_name -> mvmd.guest.v1alpha1.Ids
-	81, // 4: mvmd.guest.v1alpha1.RunConfig.env:type_name -> mvmd.guest.v1alpha1.RunConfig.EnvEntry
+	82, // 4: mvmd.guest.v1alpha1.RunConfig.env:type_name -> mvmd.guest.v1alpha1.RunConfig.EnvEntry
 	19, // 5: mvmd.guest.v1alpha1.RunConfig.files:type_name -> mvmd.guest.v1alpha1.File
 	12, // 6: mvmd.guest.v1alpha1.RunConfig.probes:type_name -> mvmd.guest.v1alpha1.Probe
 	13, // 7: mvmd.guest.v1alpha1.Probe.exec:type_name -> mvmd.guest.v1alpha1.ExecProbe
 	14, // 8: mvmd.guest.v1alpha1.Probe.tcp:type_name -> mvmd.guest.v1alpha1.TcpProbe
 	15, // 9: mvmd.guest.v1alpha1.Probe.http_get:type_name -> mvmd.guest.v1alpha1.HttpGetProbe
-	83, // 10: mvmd.guest.v1alpha1.Probe.initial_delay:type_name -> google.protobuf.Duration
-	83, // 11: mvmd.guest.v1alpha1.Probe.period:type_name -> google.protobuf.Duration
-	83, // 12: mvmd.guest.v1alpha1.Probe.timeout:type_name -> google.protobuf.Duration
+	84, // 10: mvmd.guest.v1alpha1.Probe.initial_delay:type_name -> google.protobuf.Duration
+	84, // 11: mvmd.guest.v1alpha1.Probe.period:type_name -> google.protobuf.Duration
+	84, // 12: mvmd.guest.v1alpha1.Probe.timeout:type_name -> google.protobuf.Duration
 	0,  // 13: mvmd.guest.v1alpha1.ProbeResult.status:type_name -> mvmd.guest.v1alpha1.ProbeStatus
-	84, // 14: mvmd.guest.v1alpha1.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
+	85, // 14: mvmd.guest.v1alpha1.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
 	16, // 15: mvmd.guest.v1alpha1.WatchProbesResponse.result:type_name -> mvmd.guest.v1alpha1.ProbeResult
 	21, // 16: mvmd.guest.v1alpha1.NetworkConfig.ipv4:type_name -> mvmd.guest.v1alpha1.Ipv4Config
 	22, // 17: mvmd.guest.v1alpha1.NetworkConfig.ipv6:type_name -> mvmd.guest.v1alpha1.Ipv6Config
 	20, // 18: mvmd.guest.v1alpha1.UpdateNetworkRequest.network:type_name -> mvmd.guest.v1alpha1.NetworkConfig
 	20, // 19: mvmd.guest.v1alpha1.CatchUpRequest.network:type_name -> mvmd.guest.v1alpha1.NetworkConfig
-	1,  // 20: mvmd.guest.v1alpha1.ExecRecord.status:type_name -> mvmd.guest.v1alpha1.ExecStatus
-	84, // 21: mvmd.guest.v1alpha1.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
-	82, // 22: mvmd.guest.v1alpha1.ExecRequest.env:type_name -> mvmd.guest.v1alpha1.ExecRequest.EnvEntry
-	29, // 23: mvmd.guest.v1alpha1.ExecRequest.terminal:type_name -> mvmd.guest.v1alpha1.TerminalSize
-	27, // 24: mvmd.guest.v1alpha1.ExecResponse.record:type_name -> mvmd.guest.v1alpha1.ExecRecord
-	2,  // 25: mvmd.guest.v1alpha1.OutputChunk.stream:type_name -> mvmd.guest.v1alpha1.OutputStream
-	32, // 26: mvmd.guest.v1alpha1.ReadExecOutputResponse.chunk:type_name -> mvmd.guest.v1alpha1.OutputChunk
-	27, // 27: mvmd.guest.v1alpha1.ReadExecOutputResponse.record:type_name -> mvmd.guest.v1alpha1.ExecRecord
-	29, // 28: mvmd.guest.v1alpha1.ResizeTerminalRequest.size:type_name -> mvmd.guest.v1alpha1.TerminalSize
-	10, // 29: mvmd.guest.v1alpha1.WriteFileStart.owner:type_name -> mvmd.guest.v1alpha1.Ids
-	42, // 30: mvmd.guest.v1alpha1.WriteFileRequest.start:type_name -> mvmd.guest.v1alpha1.WriteFileStart
-	43, // 31: mvmd.guest.v1alpha1.WriteFileRequest.end:type_name -> mvmd.guest.v1alpha1.WriteFileEnd
-	10, // 32: mvmd.guest.v1alpha1.PatchFileRequest.owner:type_name -> mvmd.guest.v1alpha1.Ids
-	3,  // 33: mvmd.guest.v1alpha1.PatchFileResponse.outcome:type_name -> mvmd.guest.v1alpha1.PatchOutcome
-	4,  // 34: mvmd.guest.v1alpha1.FileEntry.kind:type_name -> mvmd.guest.v1alpha1.EntryKind
-	51, // 35: mvmd.guest.v1alpha1.ListFilesResponse.entries:type_name -> mvmd.guest.v1alpha1.FileEntry
-	51, // 36: mvmd.guest.v1alpha1.SearchFilesResponse.matches:type_name -> mvmd.guest.v1alpha1.FileEntry
-	66, // 37: mvmd.guest.v1alpha1.ApplyPluginsRequest.plugins:type_name -> mvmd.guest.v1alpha1.Plugin
-	67, // 38: mvmd.guest.v1alpha1.Plugin.base:type_name -> mvmd.guest.v1alpha1.PluginBase
-	68, // 39: mvmd.guest.v1alpha1.Plugin.services:type_name -> mvmd.guest.v1alpha1.PluginService
-	70, // 40: mvmd.guest.v1alpha1.ApplyPluginsResponse.services:type_name -> mvmd.guest.v1alpha1.RunningService
-	5,  // 41: mvmd.guest.v1alpha1.BootFailed.step:type_name -> mvmd.guest.v1alpha1.BootStep
-	4,  // 42: mvmd.guest.v1alpha1.WrongFileKind.expected:type_name -> mvmd.guest.v1alpha1.EntryKind
-	6,  // 43: mvmd.guest.v1alpha1.NotBooted.state:type_name -> mvmd.guest.v1alpha1.BootState
-	7,  // 44: mvmd.guest.v1alpha1.GuestService.Boot:input_type -> mvmd.guest.v1alpha1.BootRequest
-	23, // 45: mvmd.guest.v1alpha1.GuestService.UpdateNetwork:input_type -> mvmd.guest.v1alpha1.UpdateNetworkRequest
-	25, // 46: mvmd.guest.v1alpha1.GuestService.CatchUp:input_type -> mvmd.guest.v1alpha1.CatchUpRequest
-	28, // 47: mvmd.guest.v1alpha1.GuestService.Exec:input_type -> mvmd.guest.v1alpha1.ExecRequest
-	31, // 48: mvmd.guest.v1alpha1.GuestService.ReadExecOutput:input_type -> mvmd.guest.v1alpha1.ReadExecOutputRequest
-	34, // 49: mvmd.guest.v1alpha1.GuestService.Signal:input_type -> mvmd.guest.v1alpha1.SignalRequest
-	36, // 50: mvmd.guest.v1alpha1.GuestService.WriteExecInput:input_type -> mvmd.guest.v1alpha1.WriteExecInputRequest
-	38, // 51: mvmd.guest.v1alpha1.GuestService.ResizeTerminal:input_type -> mvmd.guest.v1alpha1.ResizeTerminalRequest
-	17, // 52: mvmd.guest.v1alpha1.GuestService.WatchProbes:input_type -> mvmd.guest.v1alpha1.WatchProbesRequest
-	40, // 53: mvmd.guest.v1alpha1.GuestService.ReadFile:input_type -> mvmd.guest.v1alpha1.ReadFileRequest
-	44, // 54: mvmd.guest.v1alpha1.GuestService.WriteFile:input_type -> mvmd.guest.v1alpha1.WriteFileRequest
-	46, // 55: mvmd.guest.v1alpha1.GuestService.PatchFile:input_type -> mvmd.guest.v1alpha1.PatchFileRequest
-	48, // 56: mvmd.guest.v1alpha1.GuestService.RemoveFile:input_type -> mvmd.guest.v1alpha1.RemoveFileRequest
-	50, // 57: mvmd.guest.v1alpha1.GuestService.ListFiles:input_type -> mvmd.guest.v1alpha1.ListFilesRequest
-	53, // 58: mvmd.guest.v1alpha1.GuestService.SearchFiles:input_type -> mvmd.guest.v1alpha1.SearchFilesRequest
-	55, // 59: mvmd.guest.v1alpha1.GuestService.Terminate:input_type -> mvmd.guest.v1alpha1.TerminateRequest
-	57, // 60: mvmd.guest.v1alpha1.GuestService.FindDisk:input_type -> mvmd.guest.v1alpha1.FindDiskRequest
-	59, // 61: mvmd.guest.v1alpha1.GuestService.ReleaseDisk:input_type -> mvmd.guest.v1alpha1.ReleaseDiskRequest
-	61, // 62: mvmd.guest.v1alpha1.GuestService.GrowDisk:input_type -> mvmd.guest.v1alpha1.GrowDiskRequest
-	63, // 63: mvmd.guest.v1alpha1.GuestService.OnlineVcpus:input_type -> mvmd.guest.v1alpha1.OnlineVcpusRequest
-	65, // 64: mvmd.guest.v1alpha1.GuestService.ApplyPlugins:input_type -> mvmd.guest.v1alpha1.ApplyPluginsRequest
-	71, // 65: mvmd.guest.v1alpha1.GuestService.Health:input_type -> mvmd.guest.v1alpha1.HealthRequest
-	73, // 66: mvmd.guest.v1alpha1.GuestService.Hello:input_type -> mvmd.guest.v1alpha1.HelloRequest
-	9,  // 67: mvmd.guest.v1alpha1.GuestService.Boot:output_type -> mvmd.guest.v1alpha1.BootResponse
-	24, // 68: mvmd.guest.v1alpha1.GuestService.UpdateNetwork:output_type -> mvmd.guest.v1alpha1.UpdateNetworkResponse
-	26, // 69: mvmd.guest.v1alpha1.GuestService.CatchUp:output_type -> mvmd.guest.v1alpha1.CatchUpResponse
-	30, // 70: mvmd.guest.v1alpha1.GuestService.Exec:output_type -> mvmd.guest.v1alpha1.ExecResponse
-	33, // 71: mvmd.guest.v1alpha1.GuestService.ReadExecOutput:output_type -> mvmd.guest.v1alpha1.ReadExecOutputResponse
-	35, // 72: mvmd.guest.v1alpha1.GuestService.Signal:output_type -> mvmd.guest.v1alpha1.SignalResponse
-	37, // 73: mvmd.guest.v1alpha1.GuestService.WriteExecInput:output_type -> mvmd.guest.v1alpha1.WriteExecInputResponse
-	39, // 74: mvmd.guest.v1alpha1.GuestService.ResizeTerminal:output_type -> mvmd.guest.v1alpha1.ResizeTerminalResponse
-	18, // 75: mvmd.guest.v1alpha1.GuestService.WatchProbes:output_type -> mvmd.guest.v1alpha1.WatchProbesResponse
-	41, // 76: mvmd.guest.v1alpha1.GuestService.ReadFile:output_type -> mvmd.guest.v1alpha1.ReadFileResponse
-	45, // 77: mvmd.guest.v1alpha1.GuestService.WriteFile:output_type -> mvmd.guest.v1alpha1.WriteFileResponse
-	47, // 78: mvmd.guest.v1alpha1.GuestService.PatchFile:output_type -> mvmd.guest.v1alpha1.PatchFileResponse
-	49, // 79: mvmd.guest.v1alpha1.GuestService.RemoveFile:output_type -> mvmd.guest.v1alpha1.RemoveFileResponse
-	52, // 80: mvmd.guest.v1alpha1.GuestService.ListFiles:output_type -> mvmd.guest.v1alpha1.ListFilesResponse
-	54, // 81: mvmd.guest.v1alpha1.GuestService.SearchFiles:output_type -> mvmd.guest.v1alpha1.SearchFilesResponse
-	56, // 82: mvmd.guest.v1alpha1.GuestService.Terminate:output_type -> mvmd.guest.v1alpha1.TerminateResponse
-	58, // 83: mvmd.guest.v1alpha1.GuestService.FindDisk:output_type -> mvmd.guest.v1alpha1.FindDiskResponse
-	60, // 84: mvmd.guest.v1alpha1.GuestService.ReleaseDisk:output_type -> mvmd.guest.v1alpha1.ReleaseDiskResponse
-	62, // 85: mvmd.guest.v1alpha1.GuestService.GrowDisk:output_type -> mvmd.guest.v1alpha1.GrowDiskResponse
-	64, // 86: mvmd.guest.v1alpha1.GuestService.OnlineVcpus:output_type -> mvmd.guest.v1alpha1.OnlineVcpusResponse
-	69, // 87: mvmd.guest.v1alpha1.GuestService.ApplyPlugins:output_type -> mvmd.guest.v1alpha1.ApplyPluginsResponse
-	72, // 88: mvmd.guest.v1alpha1.GuestService.Health:output_type -> mvmd.guest.v1alpha1.HealthResponse
-	74, // 89: mvmd.guest.v1alpha1.GuestService.Hello:output_type -> mvmd.guest.v1alpha1.HelloResponse
-	67, // [67:90] is the sub-list for method output_type
-	44, // [44:67] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	26, // 20: mvmd.guest.v1alpha1.CatchUpRequest.identity:type_name -> mvmd.guest.v1alpha1.GuestIdentity
+	1,  // 21: mvmd.guest.v1alpha1.ExecRecord.status:type_name -> mvmd.guest.v1alpha1.ExecStatus
+	85, // 22: mvmd.guest.v1alpha1.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
+	83, // 23: mvmd.guest.v1alpha1.ExecRequest.env:type_name -> mvmd.guest.v1alpha1.ExecRequest.EnvEntry
+	30, // 24: mvmd.guest.v1alpha1.ExecRequest.terminal:type_name -> mvmd.guest.v1alpha1.TerminalSize
+	28, // 25: mvmd.guest.v1alpha1.ExecResponse.record:type_name -> mvmd.guest.v1alpha1.ExecRecord
+	2,  // 26: mvmd.guest.v1alpha1.OutputChunk.stream:type_name -> mvmd.guest.v1alpha1.OutputStream
+	33, // 27: mvmd.guest.v1alpha1.ReadExecOutputResponse.chunk:type_name -> mvmd.guest.v1alpha1.OutputChunk
+	28, // 28: mvmd.guest.v1alpha1.ReadExecOutputResponse.record:type_name -> mvmd.guest.v1alpha1.ExecRecord
+	30, // 29: mvmd.guest.v1alpha1.ResizeTerminalRequest.size:type_name -> mvmd.guest.v1alpha1.TerminalSize
+	10, // 30: mvmd.guest.v1alpha1.WriteFileStart.owner:type_name -> mvmd.guest.v1alpha1.Ids
+	43, // 31: mvmd.guest.v1alpha1.WriteFileRequest.start:type_name -> mvmd.guest.v1alpha1.WriteFileStart
+	44, // 32: mvmd.guest.v1alpha1.WriteFileRequest.end:type_name -> mvmd.guest.v1alpha1.WriteFileEnd
+	10, // 33: mvmd.guest.v1alpha1.PatchFileRequest.owner:type_name -> mvmd.guest.v1alpha1.Ids
+	3,  // 34: mvmd.guest.v1alpha1.PatchFileResponse.outcome:type_name -> mvmd.guest.v1alpha1.PatchOutcome
+	4,  // 35: mvmd.guest.v1alpha1.FileEntry.kind:type_name -> mvmd.guest.v1alpha1.EntryKind
+	52, // 36: mvmd.guest.v1alpha1.ListFilesResponse.entries:type_name -> mvmd.guest.v1alpha1.FileEntry
+	52, // 37: mvmd.guest.v1alpha1.SearchFilesResponse.matches:type_name -> mvmd.guest.v1alpha1.FileEntry
+	67, // 38: mvmd.guest.v1alpha1.ApplyPluginsRequest.plugins:type_name -> mvmd.guest.v1alpha1.Plugin
+	68, // 39: mvmd.guest.v1alpha1.Plugin.base:type_name -> mvmd.guest.v1alpha1.PluginBase
+	69, // 40: mvmd.guest.v1alpha1.Plugin.services:type_name -> mvmd.guest.v1alpha1.PluginService
+	71, // 41: mvmd.guest.v1alpha1.ApplyPluginsResponse.services:type_name -> mvmd.guest.v1alpha1.RunningService
+	5,  // 42: mvmd.guest.v1alpha1.BootFailed.step:type_name -> mvmd.guest.v1alpha1.BootStep
+	4,  // 43: mvmd.guest.v1alpha1.WrongFileKind.expected:type_name -> mvmd.guest.v1alpha1.EntryKind
+	6,  // 44: mvmd.guest.v1alpha1.NotBooted.state:type_name -> mvmd.guest.v1alpha1.BootState
+	7,  // 45: mvmd.guest.v1alpha1.GuestService.Boot:input_type -> mvmd.guest.v1alpha1.BootRequest
+	23, // 46: mvmd.guest.v1alpha1.GuestService.UpdateNetwork:input_type -> mvmd.guest.v1alpha1.UpdateNetworkRequest
+	25, // 47: mvmd.guest.v1alpha1.GuestService.CatchUp:input_type -> mvmd.guest.v1alpha1.CatchUpRequest
+	29, // 48: mvmd.guest.v1alpha1.GuestService.Exec:input_type -> mvmd.guest.v1alpha1.ExecRequest
+	32, // 49: mvmd.guest.v1alpha1.GuestService.ReadExecOutput:input_type -> mvmd.guest.v1alpha1.ReadExecOutputRequest
+	35, // 50: mvmd.guest.v1alpha1.GuestService.Signal:input_type -> mvmd.guest.v1alpha1.SignalRequest
+	37, // 51: mvmd.guest.v1alpha1.GuestService.WriteExecInput:input_type -> mvmd.guest.v1alpha1.WriteExecInputRequest
+	39, // 52: mvmd.guest.v1alpha1.GuestService.ResizeTerminal:input_type -> mvmd.guest.v1alpha1.ResizeTerminalRequest
+	17, // 53: mvmd.guest.v1alpha1.GuestService.WatchProbes:input_type -> mvmd.guest.v1alpha1.WatchProbesRequest
+	41, // 54: mvmd.guest.v1alpha1.GuestService.ReadFile:input_type -> mvmd.guest.v1alpha1.ReadFileRequest
+	45, // 55: mvmd.guest.v1alpha1.GuestService.WriteFile:input_type -> mvmd.guest.v1alpha1.WriteFileRequest
+	47, // 56: mvmd.guest.v1alpha1.GuestService.PatchFile:input_type -> mvmd.guest.v1alpha1.PatchFileRequest
+	49, // 57: mvmd.guest.v1alpha1.GuestService.RemoveFile:input_type -> mvmd.guest.v1alpha1.RemoveFileRequest
+	51, // 58: mvmd.guest.v1alpha1.GuestService.ListFiles:input_type -> mvmd.guest.v1alpha1.ListFilesRequest
+	54, // 59: mvmd.guest.v1alpha1.GuestService.SearchFiles:input_type -> mvmd.guest.v1alpha1.SearchFilesRequest
+	56, // 60: mvmd.guest.v1alpha1.GuestService.Terminate:input_type -> mvmd.guest.v1alpha1.TerminateRequest
+	58, // 61: mvmd.guest.v1alpha1.GuestService.FindDisk:input_type -> mvmd.guest.v1alpha1.FindDiskRequest
+	60, // 62: mvmd.guest.v1alpha1.GuestService.ReleaseDisk:input_type -> mvmd.guest.v1alpha1.ReleaseDiskRequest
+	62, // 63: mvmd.guest.v1alpha1.GuestService.GrowDisk:input_type -> mvmd.guest.v1alpha1.GrowDiskRequest
+	64, // 64: mvmd.guest.v1alpha1.GuestService.OnlineVcpus:input_type -> mvmd.guest.v1alpha1.OnlineVcpusRequest
+	66, // 65: mvmd.guest.v1alpha1.GuestService.ApplyPlugins:input_type -> mvmd.guest.v1alpha1.ApplyPluginsRequest
+	72, // 66: mvmd.guest.v1alpha1.GuestService.Health:input_type -> mvmd.guest.v1alpha1.HealthRequest
+	74, // 67: mvmd.guest.v1alpha1.GuestService.Hello:input_type -> mvmd.guest.v1alpha1.HelloRequest
+	9,  // 68: mvmd.guest.v1alpha1.GuestService.Boot:output_type -> mvmd.guest.v1alpha1.BootResponse
+	24, // 69: mvmd.guest.v1alpha1.GuestService.UpdateNetwork:output_type -> mvmd.guest.v1alpha1.UpdateNetworkResponse
+	27, // 70: mvmd.guest.v1alpha1.GuestService.CatchUp:output_type -> mvmd.guest.v1alpha1.CatchUpResponse
+	31, // 71: mvmd.guest.v1alpha1.GuestService.Exec:output_type -> mvmd.guest.v1alpha1.ExecResponse
+	34, // 72: mvmd.guest.v1alpha1.GuestService.ReadExecOutput:output_type -> mvmd.guest.v1alpha1.ReadExecOutputResponse
+	36, // 73: mvmd.guest.v1alpha1.GuestService.Signal:output_type -> mvmd.guest.v1alpha1.SignalResponse
+	38, // 74: mvmd.guest.v1alpha1.GuestService.WriteExecInput:output_type -> mvmd.guest.v1alpha1.WriteExecInputResponse
+	40, // 75: mvmd.guest.v1alpha1.GuestService.ResizeTerminal:output_type -> mvmd.guest.v1alpha1.ResizeTerminalResponse
+	18, // 76: mvmd.guest.v1alpha1.GuestService.WatchProbes:output_type -> mvmd.guest.v1alpha1.WatchProbesResponse
+	42, // 77: mvmd.guest.v1alpha1.GuestService.ReadFile:output_type -> mvmd.guest.v1alpha1.ReadFileResponse
+	46, // 78: mvmd.guest.v1alpha1.GuestService.WriteFile:output_type -> mvmd.guest.v1alpha1.WriteFileResponse
+	48, // 79: mvmd.guest.v1alpha1.GuestService.PatchFile:output_type -> mvmd.guest.v1alpha1.PatchFileResponse
+	50, // 80: mvmd.guest.v1alpha1.GuestService.RemoveFile:output_type -> mvmd.guest.v1alpha1.RemoveFileResponse
+	53, // 81: mvmd.guest.v1alpha1.GuestService.ListFiles:output_type -> mvmd.guest.v1alpha1.ListFilesResponse
+	55, // 82: mvmd.guest.v1alpha1.GuestService.SearchFiles:output_type -> mvmd.guest.v1alpha1.SearchFilesResponse
+	57, // 83: mvmd.guest.v1alpha1.GuestService.Terminate:output_type -> mvmd.guest.v1alpha1.TerminateResponse
+	59, // 84: mvmd.guest.v1alpha1.GuestService.FindDisk:output_type -> mvmd.guest.v1alpha1.FindDiskResponse
+	61, // 85: mvmd.guest.v1alpha1.GuestService.ReleaseDisk:output_type -> mvmd.guest.v1alpha1.ReleaseDiskResponse
+	63, // 86: mvmd.guest.v1alpha1.GuestService.GrowDisk:output_type -> mvmd.guest.v1alpha1.GrowDiskResponse
+	65, // 87: mvmd.guest.v1alpha1.GuestService.OnlineVcpus:output_type -> mvmd.guest.v1alpha1.OnlineVcpusResponse
+	70, // 88: mvmd.guest.v1alpha1.GuestService.ApplyPlugins:output_type -> mvmd.guest.v1alpha1.ApplyPluginsResponse
+	73, // 89: mvmd.guest.v1alpha1.GuestService.Health:output_type -> mvmd.guest.v1alpha1.HealthResponse
+	75, // 90: mvmd.guest.v1alpha1.GuestService.Hello:output_type -> mvmd.guest.v1alpha1.HelloResponse
+	68, // [68:91] is the sub-list for method output_type
+	45, // [45:68] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_guest_v1alpha1_guest_proto_init() }
@@ -5252,11 +5326,11 @@ func file_guest_v1alpha1_guest_proto_init() {
 		(*Probe_Tcp)(nil),
 		(*Probe_HttpGet)(nil),
 	}
-	file_guest_v1alpha1_guest_proto_msgTypes[26].OneofWrappers = []any{
+	file_guest_v1alpha1_guest_proto_msgTypes[27].OneofWrappers = []any{
 		(*ReadExecOutputResponse_Chunk)(nil),
 		(*ReadExecOutputResponse_Record)(nil),
 	}
-	file_guest_v1alpha1_guest_proto_msgTypes[37].OneofWrappers = []any{
+	file_guest_v1alpha1_guest_proto_msgTypes[38].OneofWrappers = []any{
 		(*WriteFileRequest_Start)(nil),
 		(*WriteFileRequest_Chunk)(nil),
 		(*WriteFileRequest_End)(nil),
@@ -5267,7 +5341,7 @@ func file_guest_v1alpha1_guest_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_guest_v1alpha1_guest_proto_rawDesc), len(file_guest_v1alpha1_guest_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   76,
+			NumMessages:   77,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

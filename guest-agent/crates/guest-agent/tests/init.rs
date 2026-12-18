@@ -19,17 +19,17 @@ use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
     ApplyPluginsRequest, BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest,
     DiskInUse, ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest,
-    GrowDiskRequest, HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config, ListFilesRequest,
-    NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest, PatchFileRequest, Plugin,
-    PluginBase, PluginRefused, PluginService, ReadExecOutputRequest, ReadFileRequest,
-    ReleaseDiskRequest, RunConfig, SearchFilesRequest, SignalRequest, TerminateRequest,
-    UpdateNetworkRequest, WatchProbesRequest, WatchProbesResponse, WriteFileRequest,
-    WriteFileStart, read_exec_output_response, write_file_request,
+    GrowDiskRequest, GuestIdentity as WireIdentity, HealthRequest, HelloRequest, Ids, Ipv4Config,
+    Ipv6Config, ListFilesRequest, NetworkConfig as WireNetworkConfig, NotBooted,
+    OnlineVcpusRequest, PatchFileRequest, Plugin, PluginBase, PluginRefused, PluginService,
+    ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig, SearchFilesRequest,
+    SignalRequest, TerminateRequest, UpdateNetworkRequest, WatchProbesRequest, WatchProbesResponse,
+    WriteFileRequest, WriteFileStart, read_exec_output_response, write_file_request,
 };
 use guest_agent::{
     Accounts, BootFile, BootStep, Clock, Console, DiskDevice, DiskError, DiskMount, Disks, Entropy,
-    Filesystem, GuestSize, Identity, KernelCommandLine, Layers, Mounts, Network, NetworkConfig,
-    Power, Resources, System, Users, Uuid,
+    Filesystem, GuestSize, Identity, KernelCommandLine, Layers, MachineIdentity, Mounts, Network,
+    NetworkConfig, Power, Resources, System, Users, Uuid,
 };
 use hyper_util::rt::TokioIo;
 use nix::sys::signal::Signal;
@@ -325,6 +325,20 @@ impl Clock for TestClock {
     }
 }
 
+/// An identity that keeps each hostname and machine ID it is given.
+struct TestIdentity {
+    log: Log,
+    taken: Mutex<Vec<(String, String)>>,
+}
+
+impl MachineIdentity for TestIdentity {
+    fn take(&self, hostname: &str, machine_id: &str) -> io::Result<()> {
+        self.log.push("identity");
+        lock(&self.taken).push((hostname.into(), machine_id.into()));
+        Ok(())
+    }
+}
+
 /// Disks that remember what was found and mounted, refuse to release one that is in use or whose
 /// mount is busy, and log each call.
 struct TestDisks {
@@ -556,6 +570,7 @@ struct Agent {
     network: Arc<TestNetwork>,
     entropy: Arc<TestEntropy>,
     clock: Arc<TestClock>,
+    identity: Arc<TestIdentity>,
     disks: Arc<TestDisks>,
     resources: Arc<TestResources>,
     mounts: Arc<TestMounts>,
@@ -597,6 +612,10 @@ impl Agent {
             log: log.clone(),
             set: Mutex::default(),
             failing: AtomicBool::new(setup.fail_clock),
+        });
+        let identity = Arc::new(TestIdentity {
+            log: log.clone(),
+            taken: Mutex::default(),
         });
         let disks = Arc::new(TestDisks {
             log: log.clone(),
@@ -651,6 +670,7 @@ impl Agent {
             console: Arc::new(TestConsole(log.clone())),
             entropy: entropy.clone(),
             clock: clock.clone(),
+            identity: identity.clone(),
             disks: setup.disks.unwrap_or_else(|| disks.clone()),
             resources: resources.clone(),
             layers: layers.clone(),
@@ -690,6 +710,7 @@ impl Agent {
             network,
             entropy,
             clock,
+            identity,
             disks,
             resources,
             mounts,
@@ -1132,7 +1153,58 @@ fn catch_up_request(restore_id: &str) -> CatchUpRequest {
         entropy: (0..32).collect(),
         host_unix_nanos: 1_700_000_000_123_456_789,
         network: Some(network_config("10.9.9.9/32", "fd00::9/128")),
+        identity: None,
     }
+}
+
+#[tokio::test]
+async fn a_catch_up_with_a_new_identity_takes_it_after_the_clock_and_one_without_keeps_the_old()
+-> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+    let after_boot = agent.log.entries().len();
+
+    let mut fresh = catch_up_request("restore-1");
+    fresh.identity = Some(WireIdentity {
+        hostname: "ws-a".into(),
+        machine_id: "0123456789abcdef0123456789abcdef".into(),
+    });
+    agent.client.catch_up(fresh).await?;
+    let steps: Vec<String> = agent.log.entries().split_off(after_boot);
+    assert_eq!(steps, ["entropy", "clock", "identity", "network"]);
+    assert_eq!(
+        *lock(&agent.identity.taken),
+        [(
+            "ws-a".to_owned(),
+            "0123456789abcdef0123456789abcdef".to_owned()
+        )]
+    );
+
+    // A wake from the disk keeps the identity it has.
+    agent.client.catch_up(catch_up_request("restore-2")).await?;
+    assert_eq!(lock(&agent.identity.taken).len(), 1);
+
+    for (hostname, machine_id) in [
+        ("Upper", "0123456789abcdef0123456789abcdef"),
+        ("-lead", "0123456789abcdef0123456789abcdef"),
+        ("ws-b", "0123456789ABCDEF0123456789abcdef"),
+        ("ws-b", "short"),
+    ] {
+        let mut bad = catch_up_request("restore-3");
+        bad.identity = Some(WireIdentity {
+            hostname: hostname.into(),
+            machine_id: machine_id.into(),
+        });
+        let status = agent
+            .client
+            .catch_up(bad)
+            .await
+            .err()
+            .ok_or("a bad identity was taken")?;
+        assert_eq!(status.code(), tonic::Code::InvalidArgument, "{hostname}");
+    }
+    assert_eq!(lock(&agent.identity.taken).len(), 1);
+    Ok(())
 }
 
 #[tokio::test]

@@ -102,6 +102,37 @@ type container struct {
 	// from at its start instead of booted (ADR 0169 item 5). The snapshot
 	// is the SandboxSnapshot's, never deleted with the container.
 	FromSnapshot *snapshotRef `json:"fromSnapshot,omitempty"`
+	// FromTemplate is the template snapshot the VM is restored from at its
+	// start, or put to sleep on the node's disk as when it is a warm pool's
+	// (ADR 0172). The snapshot is the node's, never deleted with the
+	// container.
+	FromTemplate *templateStart `json:"fromTemplate,omitempty"`
+}
+
+// templateStart is how a container's VM starts from its template's snapshot.
+type templateStart struct {
+	Key      string      `json:"key"`
+	Snapshot snapshotRef `json:"snapshot"`
+	// Hostname is the new identity's hostname, from the Pod's name.
+	Hostname string `json:"hostname"`
+	// MemoryBytes is the template VM's memory.
+	MemoryBytes uint64 `json:"memoryBytes"`
+	// Pooled says the Sandbox was a warm pool's at the create, so its VM
+	// waits on the node's disk until the Sandbox is claimed or used.
+	Pooled bool `json:"pooled,omitempty"`
+}
+
+// templateSnapshot is a template snapshot the node holds (ADR 0172).
+type templateSnapshot struct {
+	// Template is the SandboxTemplate, as namespace/name.
+	Template string      `json:"template"`
+	Handler  string      `json:"handler"`
+	Snapshot snapshotRef `json:"snapshot"`
+	// MemoryBytes is the template VM's memory.
+	MemoryBytes uint64 `json:"memoryBytes"`
+	// Superseded says a newer snapshot of the template was made, so this one
+	// is deleted once no container's VM is to be restored from it.
+	Superseded bool `json:"superseded,omitempty"`
 }
 
 // snapshotRef names a snapshot on mvmd by its identifier and digest.
@@ -121,6 +152,11 @@ type diskSleep struct {
 	// MemoryBytes is the VM's memory, which its restore takes from the
 	// node's wake reserve.
 	MemoryBytes uint64 `json:"memoryBytes"`
+	// Template says the snapshot is a template snapshot the node shares, never
+	// deleted with the container, and Hostname the new identity its restore
+	// gives (ADR 0172).
+	Template bool   `json:"template,omitempty"`
+	Hostname string `json:"hostname,omitempty"`
 	// NetworkPolicy is the Machine's policy as protojson, which the restore
 	// applies to the restored Machine.
 	NetworkPolicy json.RawMessage `json:"networkPolicy,omitempty"`
@@ -163,6 +199,8 @@ type records struct {
 	Version    int                   `json:"version"`
 	NextPID    uint32                `json:"nextPid"`
 	Containers map[string]*container `json:"containers"`
+	// Templates are the template snapshots the node holds, by their key.
+	Templates map[string]*templateSnapshot `json:"templates,omitempty"`
 }
 
 const recordsVersion = 1
