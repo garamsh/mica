@@ -8,6 +8,7 @@
 package snapshotstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -298,8 +299,12 @@ func (s *Store) Resolve(ctx context.Context, digest string) (machine.SnapshotID,
 // Get implements machine.SnapshotStore. The files are unpacked from the blobs,
 // each checked against its digest, into a directory of unpacked named by the
 // manifest's digest, once: a later Get of the snapshot returns the same files,
-// and Remove deletes them with the snapshot.
-func (s *Store) Get(ctx context.Context, id machine.SnapshotID) (machine.Snapshot, machine.SnapshotFiles, error) {
+// and Remove deletes them with the snapshot. A state file named in indexed is
+// not unpacked: its StateIndex is written beside where it would be, and its
+// chunks are made readable to every user, since the page server reads them as
+// the Machine's user through binds of the files alone (ADR 0177). Nothing checks
+// those chunks here; the page server checks each before it serves a page of it.
+func (s *Store) Get(ctx context.Context, id machine.SnapshotID, indexed ...string) (machine.Snapshot, machine.SnapshotFiles, error) {
 	if err := ctx.Err(); err != nil {
 		return machine.Snapshot{}, machine.SnapshotFiles{}, err
 	}
@@ -316,7 +321,7 @@ func (s *Store) Get(ctx context.Context, id machine.SnapshotID) (machine.Snapsho
 		return machine.Snapshot{}, machine.SnapshotFiles{}, err
 	}
 	dir := filepath.Join(s.unpackedDir(), h)
-	if err := s.unpack(ctx, dir, m, rec); err != nil {
+	if err := s.unpack(ctx, dir, m, rec, indexed); err != nil {
 		return machine.Snapshot{}, machine.SnapshotFiles{}, fmt.Errorf("snapshot %q: unpack: %w", id, err)
 	}
 	files := machine.SnapshotFiles{RootDisk: filepath.Join(dir, diskName)}
@@ -483,93 +488,178 @@ func (s *Store) collect() error {
 	return errors.Join(syncDir(s.blobsDir()), syncDir(s.unpackedDir()))
 }
 
-// unpack writes the snapshot's files into dir, unless it exists: built in
-// staging, each chunk checked against its digest, and published by one rename.
-func (s *Store) unpack(ctx context.Context, dir string, m manifest, rec record) error {
-	if _, err := os.Lstat(dir); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+// unpack writes the snapshot's files into dir. When dir is not there it is
+// built in staging, each chunk checked against its digest, and published by one
+// rename. When it is, an entry it lacks, a file a Get with another indexed list
+// left out, is built in staging and renamed into it.
+func (s *Store) unpack(ctx context.Context, dir string, m manifest, rec record, indexed []string) error {
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return s.unpackNew(ctx, dir, m, rec, indexed)
+	} else if err != nil {
 		return err
 	}
+	for _, c := range rec.Contents {
+		path := filepath.Join(dir, entryName(c, indexed))
+		if _, err := os.Lstat(path); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		tmp, err := s.newStagingPath("entry-")
+		if err != nil {
+			return err
+		}
+		if err := s.writeEntry(ctx, tmp, m, c, slices.Contains(indexed, c.Name)); err != nil {
+			return errors.Join(err, os.Remove(tmp))
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			return errors.Join(err, os.Remove(tmp))
+		}
+		if err := syncDir(filepath.Dir(path)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) unpackNew(ctx context.Context, dir string, m manifest, rec record, indexed []string) error {
 	stage, err := s.newStagingPath("unpack-")
 	if err != nil {
 		return err
 	}
-	if err := s.build(ctx, stage, m, rec); err != nil {
+	if err := s.build(ctx, stage, m, rec, indexed); err != nil {
 		return errors.Join(err, os.RemoveAll(stage))
 	}
 	switch err := os.Rename(stage, dir); {
 	case errors.Is(err, syscall.ENOTEMPTY), errors.Is(err, syscall.EEXIST):
-		// Another Get unpacked the same snapshot first.
-		return os.RemoveAll(stage)
+		// Another Get unpacked the same snapshot first; an entry it left out
+		// is made by the next pass.
+		if err := os.RemoveAll(stage); err != nil {
+			return err
+		}
+		return s.unpack(ctx, dir, m, rec, indexed)
 	case err != nil:
 		return errors.Join(err, os.RemoveAll(stage))
 	}
 	return syncDir(s.unpackedDir())
 }
 
-// stateMode is the mode of an unpacked state file, which is never written
-// again: a restoring Machine's VMM, a user of its own, reads it through the
-// read-only bind of its root (ADR 0031). The root disk stays 0600.
+// stateMode is the mode of an unpacked state file and of a state index, which
+// are never written again: a restoring Machine's VMM, a user of its own, reads
+// them through the read-only bind of its root (ADR 0031). The root disk stays
+// 0600.
 const stateMode = 0o444
 
-// build writes each file of the record's contents into stage at its length,
-// then each chunk at its offset, leaving a hole where no chunk is stored.
-func (s *Store) build(ctx context.Context, stage string, m manifest, rec record) error {
+// entryName is where in an unpacked directory a content of the record is: the
+// root disk, a state file, or, for a state file named in indexed, its index.
+func entryName(c recordContent, indexed []string) string {
+	switch {
+	case c.MediaType == DiskMediaType:
+		return diskName
+	case slices.Contains(indexed, c.Name):
+		return filepath.Join(stateName, c.Name+machine.StateIndexSuffix)
+	}
+	return filepath.Join(stateName, c.Name)
+}
+
+// build writes every entry of the record's contents into stage.
+func (s *Store) build(ctx context.Context, stage string, m manifest, rec record, indexed []string) error {
 	if err := os.MkdirAll(filepath.Join(stage, stateName), 0o700); err != nil {
 		return err
 	}
-	files := map[string]*os.File{}
-	defer func() {
-		for _, f := range files {
-			_ = f.Close()
+	for _, l := range m.Layers {
+		if !slices.ContainsFunc(rec.Contents, func(c recordContent) bool {
+			return c.MediaType == l.MediaType && c.Name == l.Annotations[annotationFile]
+		}) {
+			return fmt.Errorf("chunk %s is of no file of the snapshot", l.Digest)
 		}
-	}()
+	}
 	for _, c := range rec.Contents {
-		path := filepath.Join(stage, stateName, c.Name)
-		if c.MediaType == DiskMediaType {
-			path = filepath.Join(stage, diskName)
-		}
-		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return err
-		}
-		files[c.MediaType+"/"+c.Name] = f
-		if err := f.Truncate(c.SizeBytes); err != nil {
+		if err := s.writeEntry(ctx, filepath.Join(stage, entryName(c, indexed)), m, c, slices.Contains(indexed, c.Name)); err != nil {
 			return err
 		}
 	}
+	return errors.Join(syncDir(filepath.Join(stage, stateName)), syncDir(stage))
+}
+
+// layersOf returns the chunks of the content c, by offset.
+func layersOf(m manifest, c recordContent) ([]descriptor, []int64, error) {
+	var layers []descriptor
+	var offsets []int64
 	for _, l := range m.Layers {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		f, ok := files[l.MediaType+"/"+l.Annotations[annotationFile]]
-		if !ok {
-			return fmt.Errorf("chunk %s is of no file of the snapshot", l.Digest)
+		if l.MediaType != c.MediaType || l.Annotations[annotationFile] != c.Name {
+			continue
 		}
 		off, err := strconv.ParseInt(l.Annotations[annotationOffset], 10, 64)
-		if err != nil || off < 0 {
-			return fmt.Errorf("chunk %s has no offset", l.Digest)
+		if err != nil || off < 0 || l.Size < 0 || off > c.SizeBytes-l.Size {
+			return nil, nil, fmt.Errorf("chunk %s has no offset inside its file", l.Digest)
+		}
+		layers, offsets = append(layers, l), append(offsets, off)
+	}
+	return layers, offsets, nil
+}
+
+// writeEntry writes the content c at path, which must not exist: the file at
+// its length with each chunk at its offset and a hole where none is stored, or,
+// when index is set, the file's StateIndex.
+func (s *Store) writeEntry(ctx context.Context, path string, m manifest, c recordContent, index bool) error {
+	layers, offsets, err := layersOf(m, c)
+	if err != nil {
+		return err
+	}
+	if index {
+		return s.writeStateIndex(path, c, layers, offsets)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Truncate(c.SizeBytes); err != nil {
+		return err
+	}
+	for i, l := range layers {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		raw, err := s.readBlob(l)
 		if err != nil {
 			return err
 		}
-		if _, err := f.WriteAt(raw, off); err != nil {
+		if _, err := f.WriteAt(raw, offsets[i]); err != nil {
 			return err
 		}
 	}
-	for key, f := range files {
-		if err := f.Sync(); err != nil {
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if c.MediaType == StateMediaType {
+		return f.Chmod(stateMode)
+	}
+	return nil
+}
+
+// writeStateIndex writes the StateIndex of the state file c at path and makes each
+// of its chunks readable to every user (see Get).
+func (s *Store) writeStateIndex(path string, c recordContent, layers []descriptor, offsets []int64) error {
+	idx := machine.StateIndex{SizeBytes: c.SizeBytes, Chunks: []machine.StateChunk{}}
+	for i, l := range layers {
+		h, err := digestHex(l.Digest)
+		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(key, StateMediaType+"/") {
-			if err := f.Chmod(stateMode); err != nil {
-				return err
-			}
+		blob := filepath.Join(s.blobsDir(), h)
+		if err := os.Chmod(blob, stateMode); err != nil {
+			return fmt.Errorf("make chunk %s readable: %w", l.Digest, err)
 		}
+		idx.Chunks = append(idx.Chunks, machine.StateChunk{Offset: offsets[i], SizeBytes: l.Size, SHA256: h, Path: blob})
 	}
-	return errors.Join(syncDir(filepath.Join(stage, stateName)), syncDir(stage))
+	slices.SortFunc(idx.Chunks, func(a, b machine.StateChunk) int { return cmp.Compare(a.Offset, b.Offset) })
+	raw, err := json.Marshal(idx)
+	if err != nil {
+		return err
+	}
+	return writeFileSync(path, raw, stateMode)
 }
 
 // writeFileSync creates the file with content and mode and syncs it. The file

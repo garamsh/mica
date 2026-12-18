@@ -221,7 +221,8 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return err
 	}
 
-	held, files, err := s.snapshots.Get(ctx, snapshot)
+	info := s.driver.Info()
+	held, files, err := s.snapshots.Get(ctx, snapshot, info.IndexedState...)
 	switch {
 	case errors.Is(err, ErrSnapshotAbsent):
 		return fail(ErrNotFound, "snapshot %q is not held by the node", snapshot)
@@ -230,7 +231,6 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	case ref.Digest != "" && held.Digest != ref.Digest:
 		return fail(ErrPreconditionFailed, "snapshot %q is not of digest %s", snapshot, ref.Digest)
 	}
-	info := s.driver.Info()
 	if want := (SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel}); !held.Compat.compatible(want) {
 		return fail(ErrPreconditionFailed, "snapshot %q was made by %s %s on %q; this node has %s %s on %q",
 			snapshot, held.Compat.Driver, held.Compat.Version, held.Compat.CPUModel, want.Driver, want.Version, want.CPUModel)
