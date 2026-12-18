@@ -94,7 +94,9 @@ func (k *fakeKernel) VerityEnables(dir string) (bool, error) {
 	return k.verity, nil
 }
 
-func (f fixture) check() []hostcheck.Result { return hostcheck.Check(f.root, f.kernel, stateDir) }
+func (f fixture) check() []hostcheck.Result {
+	return hostcheck.Check(f.root, f.kernel, stateDir, hostcheck.FSVerity)
+}
 
 // unmet is the conditions the results do not meet, each with what is missing.
 func unmet(results []hostcheck.Result) map[string]string {
@@ -327,4 +329,25 @@ func TestCheck_ReadsTheDistributionFromUsrLibWhereEtcHasNoOSRelease(t *testing.T
 	delete(f.root, "usr/lib/os-release")
 	assert.Contains(t, unmet(f.check())["Linux 6.12 or later"], "such as the default kernel of a distribution naru supports",
 		"without an os-release the check names no distribution's package")
+}
+
+func TestCheck_DigestAtPullMeetsTheImageCacheWithAWarningWhereFSVerityFails(t *testing.T) {
+	f := fit()
+	f.kernel.verity = false
+	require.Contains(t, unmet(f.check()), cacheCond, "control: the default mode fails without fs-verity")
+	f.kernel.verityDirs = nil
+
+	results := hostcheck.Check(f.root, f.kernel, stateDir, hostcheck.DigestAtPull)
+
+	assert.Len(t, results, 14)
+	assert.Empty(t, unmet(results))
+	last := results[len(results)-1]
+	assert.Equal(t, hostcheck.DigestAtPullCondition(stateDir), last.Condition)
+	assert.True(t, last.Met())
+	assert.Contains(t, last.Warning, "no check covers a read")
+	assert.Contains(t, last.Warning, "ADR 0171 item 4")
+	assert.Empty(t, f.kernel.verityDirs, "no fs-verity file is tried under digest-at-pull")
+	for _, r := range results[:len(results)-1] {
+		assert.Empty(t, r.Warning, r.Condition)
+	}
 }
