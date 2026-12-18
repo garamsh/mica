@@ -474,12 +474,14 @@ func (c VMMConfig) checkKernels() error {
 	return nil
 }
 
-// firecracker names the Firecracker Driver's files; it adds the run directories.
+// firecracker names the Firecracker Driver's files; it adds the run directories
+// and the node's userfaultfd device, where its kernel offers one (ADR 0177).
 func (c VMMConfig) firecracker(dirs firecracker.RunDirs) firecracker.Config {
 	return firecracker.Config{
 		Binary: c.Binary, BinarySHA256: c.BinarySHA256,
 		Kernels: c.kernelFiles(),
 		Initrd:  c.Initrd, InitrdSHA256: c.InitrdSHA256, Dirs: dirs,
+		Userfaultfd: firecracker.UserfaultfdDevice(),
 	}
 }
 

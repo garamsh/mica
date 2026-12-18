@@ -145,6 +145,27 @@ type SnapshotFiles struct {
 	RootDisk string
 }
 
+// StateIndexSuffix is appended to the path of a state file the store gives as
+// its StateIndex (ADR 0177).
+const StateIndexSuffix = ".chunks"
+
+// StateIndex is where the bytes of a state file are stored: SizeBytes long, of
+// Chunks in order and apart, and zero wherever no chunk covers it.
+type StateIndex struct {
+	SizeBytes int64        `json:"sizeBytes"`
+	Chunks    []StateChunk `json:"chunks"`
+}
+
+// StateChunk is SizeBytes of a state file at Offset, held from its start by the
+// host file at Path, whose SHA-256, in hex, is SHA256. Nothing has checked the
+// file against the digest when the index is given: its reader does.
+type StateChunk struct {
+	Offset    int64  `json:"offset"`
+	SizeBytes int64  `json:"sizeBytes"`
+	SHA256    string `json:"sha256"`
+	Path      string `json:"path"`
+}
+
 // SnapshotStore is the conversation with the node's snapshots: the files of
 // each and its record.
 type SnapshotStore interface {
@@ -153,8 +174,10 @@ type SnapshotStore interface {
 	// error nothing of the snapshot is left, and State is left where it was.
 	Put(ctx context.Context, snapshot Snapshot, files SnapshotFiles) error
 	// Get returns the snapshot and where its files are now, or
-	// ErrSnapshotAbsent.
-	Get(ctx context.Context, id SnapshotID) (Snapshot, SnapshotFiles, error)
+	// ErrSnapshotAbsent. A state file whose name is in indexed is not made
+	// whole: in its place, at its path with StateIndexSuffix appended, is its
+	// StateIndex, whose chunks the Machine's user can read (ADR 0177).
+	Get(ctx context.Context, id SnapshotID, indexed ...string) (Snapshot, SnapshotFiles, error)
 	// Record returns the snapshot without making its files readable, or
 	// ErrSnapshotAbsent.
 	Record(ctx context.Context, id SnapshotID) (Snapshot, error)

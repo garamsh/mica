@@ -59,6 +59,10 @@ type DriverInfo struct {
 	// Limits is the most of a Machine the Driver accepts. The Driver enforces
 	// the same figures in Describe.
 	Limits DriverLimits
+	// IndexedState names the state files a restore of this Driver reads chunk
+	// by chunk from the store, which DescribeRestore is then given as their
+	// StateIndex (ADR 0177).
+	IndexedState []string
 }
 
 // DriverLimits are the upper bounds a Driver enforces on a Machine's
@@ -154,6 +158,10 @@ type BootSpec struct {
 // HostDirectorySocket is the name in the run directory of the socket of the
 // virtiofsd of a Machine's host directory (ADR 0110).
 const HostDirectorySocket = "virtiofsd.sock"
+
+// PageServerSocket is the name in the run directory of the socket the page
+// server of a restore listens on for the VMM's userfaultfd (ADR 0177).
+const PageServerSocket = "memory.sock"
 
 // OSForm reports whether the boot is an OS-form Machine's, which names its own
 // initrd (ADR 0058).
@@ -290,6 +298,20 @@ type ProcessDescription struct {
 	// Cgroup is the boot's: the cgroup, in a form CgroupPath reads, the
 	// supervisor and the VMM run below in place of the node's own parents.
 	Cgroup string
+	// PageServer is the Driver's, for a restore whose guest memory is served
+	// through userfaultfd; nil for any other start.
+	PageServer *PageServer
+}
+
+// PageServer is what the supervisor starts before the VMM, confined as the VMM
+// is, to serve the guest's memory from a snapshot's chunks as the guest touches
+// it, listening at RunDir/PageServerSocket (ADR 0177).
+type PageServer struct {
+	// Index is the host path of the memory file's StateIndex.
+	Index string
+	// Chunks are the host paths of the chunks Index names, each a file named by
+	// its SHA-256 in hex.
+	Chunks []string
 }
 
 // RunFile is a host file the supervisor hard links into the Machine's run
