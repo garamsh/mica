@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/netip"
+	"slices"
 	"testing"
 	"time"
 )
@@ -50,6 +52,30 @@ func TestDiskSleeperOptions(t *testing.T) {
 	} {
 		if _, err := diskSleeperOptions(tc.after, tc.reserve, tc.request); err == nil {
 			t.Errorf("diskSleeperOptions(%s, %q, %q) took them; want an error", tc.after, tc.reserve, tc.request)
+		}
+	}
+}
+
+func TestEgressOptions(t *testing.T) {
+	opts, err := egressOptions("/run/sluice/control.sock", "10.77.0.1", "192.168.0.0/16, 10.0.0.5/8")
+	if err != nil {
+		t.Fatalf("egressOptions: %v", err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("10.0.0.0/8")}
+	if opts.Listen != netip.MustParseAddr("10.77.0.1") || !slices.Equal(opts.Forbidden, want) {
+		t.Errorf("egressOptions = %+v; want 10.77.0.1 and %v", opts, want)
+	}
+	if opts, err := egressOptions("", "", "not a prefix"); err != nil || opts.Listen.IsValid() {
+		t.Errorf("egressOptions with no control socket = %+v, %v; want nothing read", opts, err)
+	}
+	for _, tc := range []struct{ control, listen, forbidden string }{
+		{"sluice.sock", "10.77.0.1", ""},
+		{"/run/sluice/control.sock", "", ""},
+		{"/run/sluice/control.sock", "fd77::1", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "192.168.0.0"},
+	} {
+		if _, err := egressOptions(tc.control, tc.listen, tc.forbidden); err == nil {
+			t.Errorf("egressOptions(%q, %q, %q) took them; want an error", tc.control, tc.listen, tc.forbidden)
 		}
 	}
 }

@@ -24,6 +24,10 @@ func nodeConfig() Config {
 	}
 }
 
+func testGateway() Gateway {
+	return Gateway{Address: netip.MustParseAddr("10.77.0.1"), HTTPPort: 18080, TLSPort: 18443, DNSPort: 15353, Ports: []uint16{3128}}
+}
+
 func TestConfig_RefusesWhatNoNodeCanServe(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -74,6 +78,35 @@ func TestConfig_RefusesWhatNoNodeCanServe(t *testing.T) {
 			c.NoMasquerade = []netip.Prefix{netip.MustParsePrefix("::ffff:192.0.2.0/120")}
 		}, false},
 		{"an invalid resolver", func(c *Config) { c.Resolvers = []netip.Addr{{}} }, false},
+		{"an egress gateway", func(c *Config) { c.Gateway = testGateway() }, true},
+		{"an egress gateway at another address of the node", func(c *Config) {
+			c.Gateway = testGateway()
+			c.Gateway.Address = netip.MustParseAddr("192.0.2.1")
+		}, true},
+		{"an egress gateway at an IPv6 address", func(c *Config) {
+			c.Gateway = testGateway()
+			c.Gateway.Address = netip.MustParseAddr("fd77::1")
+		}, false},
+		{"an egress gateway on an IPv6-only node", func(c *Config) {
+			c.IPv4Prefix, c.IPv4Gateway = netip.Prefix{}, netip.Addr{}
+			c.Gateway = testGateway()
+		}, false},
+		{"an egress gateway at a loopback address", func(c *Config) {
+			c.Gateway = testGateway()
+			c.Gateway.Address = netip.MustParseAddr("127.0.0.1")
+		}, false},
+		{"an egress gateway port of 0", func(c *Config) {
+			c.Gateway = testGateway()
+			c.Gateway.DNSPort = 0
+		}, false},
+		{"an egress gateway port named twice", func(c *Config) {
+			c.Gateway = testGateway()
+			c.Gateway.Ports = []uint16{c.Gateway.TLSPort}
+		}, false},
+		{"egress gateway ports without its address", func(c *Config) {
+			c.Gateway = testGateway()
+			c.Gateway.Address = netip.Addr{}
+		}, false},
 		{"a VMM range that includes root", func(c *Config) { c.VMMUIDRange = machine.UIDRange{First: 0, Count: 10} }, false},
 	}
 	for _, tc := range tests {

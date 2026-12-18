@@ -1,0 +1,247 @@
+package node
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/garamsh/sluice/egressapi"
+
+	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mvmd/lib/workspaceapi"
+)
+
+// DefaultEgressInterval is how often the Egress looks at the node's VMs and
+// the cluster's EgressPolicies for the gateway's table.
+const DefaultEgressInterval = 5 * time.Second
+
+// EgressPolicyReader lists the EgressPolicies of every namespace.
+type EgressPolicyReader interface {
+	EgressPolicies(ctx context.Context) ([]workspaceapi.EgressPolicy, error)
+}
+
+// GatewayTable is the egress gateway's control API as the node agent uses
+// it; *egressapi.Client is one.
+type GatewayTable interface {
+	SetTable(ctx context.Context, t egressapi.Table) error
+	Health(ctx context.Context) (egressapi.Health, error)
+}
+
+// EgressOptions is what the gateway's table holds besides the workspaces.
+type EgressOptions struct {
+	// Listen is the address the gateway listens on, which mvmd's
+	// network.gateway.address names.
+	Listen netip.Addr
+	// Forbidden are prefixes no destination may resolve into, beside the
+	// Machine prefixes each handler's mvmd reports.
+	Forbidden []netip.Prefix
+}
+
+// Egress gives the egress gateway the node's workspaces (ADR 0118 items 6
+// and 7): each VM by its address and the Pod's uid, with the hosts of the
+// EgressPolicy its Pod's AnnotationEgressPolicy names. The gateway knows
+// nothing of Kubernetes; the table is all it is told.
+type Egress struct {
+	shim     *Shim
+	pods     PodReader
+	policies EgressPolicyReader
+	gateway  GatewayTable
+	opts     EgressOptions
+	interval time.Duration
+	log      *slog.Logger
+
+	// named holds, by Pod uid, the EgressPolicy its annotation names, read
+	// once.
+	named map[string]string
+	// set is the table the gateway took last; nil before it took one.
+	set *egressapi.Table
+	// refused holds the policies whose hosts were refused, by namespace/name
+	// and resource version, so each is logged once.
+	refused map[string]string
+}
+
+// NewEgress answers an Egress over shim's VMs. interval zero is
+// DefaultEgressInterval.
+func NewEgress(shim *Shim, pods PodReader, policies EgressPolicyReader, gateway GatewayTable, opts EgressOptions, interval time.Duration, log *slog.Logger) *Egress {
+	if interval == 0 {
+		interval = DefaultEgressInterval
+	}
+	return &Egress{shim: shim, pods: pods, policies: policies, gateway: gateway, opts: opts, interval: interval, log: log,
+		named: map[string]string{}, refused: map[string]string{}}
+}
+
+// Run sets the gateway's table every interval until ctx ends.
+func (e *Egress) Run(ctx context.Context) {
+	tick := time.NewTicker(e.interval)
+	defer tick.Stop()
+	for {
+		if err := e.sync(ctx); err != nil && ctx.Err() == nil {
+			e.log.Warn("the egress gateway's table is not set", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// sync sets the table the node's VMs call for, when the gateway holds
+// another or none. A table that cannot be made leaves the one the gateway
+// holds.
+func (e *Egress) sync(ctx context.Context) error {
+	t, err := e.table(ctx)
+	if err != nil {
+		return err
+	}
+	if e.set != nil && sameTable(*e.set, t) {
+		health, err := e.gateway.Health(ctx)
+		if err == nil && health.Table {
+			return nil
+		}
+	}
+	if err := e.gateway.SetTable(ctx, t); err != nil {
+		e.set = nil
+		return err
+	}
+	e.set = &t
+	return nil
+}
+
+// table makes the gateway's table from the node's VMs that run.
+func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
+	policies, err := e.policies.EgressPolicies(ctx)
+	if err != nil {
+		return egressapi.Table{}, fmt.Errorf("list EgressPolicies: %w", err)
+	}
+	hostsOf := map[string][]string{}
+	for _, p := range policies {
+		key := p.Namespace + "/" + p.Name
+		hosts, err := checkHosts(p.Spec.Hosts)
+		if err != nil {
+			if e.refused[key] != p.ResourceVersion {
+				e.log.Warn("an EgressPolicy's hosts are refused: its workspaces reach no host", "namespace", p.Namespace, "name", p.Name, "error", err)
+				e.refused[key] = p.ResourceVersion
+			}
+			continue
+		}
+		delete(e.refused, key)
+		hostsOf[key] = hosts
+	}
+
+	t := egressapi.Table{Listen: e.opts.Listen, Forbidden: slices.Clone(e.opts.Forbidden), Workspaces: []egressapi.Workspace{}}
+	prefixes, err := e.machinePrefixes(ctx)
+	if err != nil {
+		return egressapi.Table{}, err
+	}
+	t.Forbidden = append(t.Forbidden, prefixes...)
+
+	held := e.shim.heldVMs()
+	uids := map[string]bool{}
+	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
+		h := held[sandbox]
+		uids[h.podUID] = true
+		if h.stopped {
+			continue
+		}
+		source, ok := e.source(ctx, h)
+		if !ok {
+			continue
+		}
+		name, err := e.policyOf(ctx, sandbox.Namespace, sandbox.Name, h.podUID)
+		if err != nil {
+			e.log.Warn("the EgressPolicy of the Pod", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			continue
+		}
+		hosts := hostsOf[sandbox.Namespace+"/"+name]
+		if name == "" || hosts == nil {
+			hosts = []string{}
+		}
+		t.Workspaces = append(t.Workspaces, egressapi.Workspace{ID: h.podUID, Source: source, Hosts: hosts})
+	}
+	maps.DeleteFunc(e.named, func(uid string, _ string) bool { return !uids[uid] })
+	return t, nil
+}
+
+// checkHosts answers the hosts when the gateway takes every one of them.
+func checkHosts(hosts []string) ([]string, error) {
+	if len(hosts) > egressapi.MaxHosts {
+		return nil, fmt.Errorf("names more than %d hosts", egressapi.MaxHosts)
+	}
+	for _, h := range hosts {
+		if _, err := egressapi.ParseDestination(h); err != nil {
+			return nil, err
+		}
+	}
+	return slices.Clone(hosts), nil
+}
+
+// machinePrefixes are the Machine prefixes every handler's mvmd reports, which
+// no destination of the gateway's may resolve into.
+func (e *Egress) machinePrefixes(ctx context.Context) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, handler := range slices.Sorted(maps.Keys(e.shim.runtimes)) {
+		info, err := e.shim.runtimes[handler].GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+		if err != nil {
+			return nil, fmt.Errorf("runtime info of handler %s: %w", handler, err)
+		}
+		for _, s := range info.GetMachinePrefixes() {
+			p, err := netip.ParsePrefix(s)
+			if err != nil {
+				return nil, fmt.Errorf("handler %s reports the Machine prefix %q: %w", handler, s, err)
+			}
+			out = append(out, p.Masked())
+		}
+	}
+	return out, nil
+}
+
+// source answers the VM's IPv4 address, which the gateway knows its
+// connections by; false for a VM mvmd does not run now, such as one asleep on
+// the node's disk.
+func (e *Egress) source(ctx context.Context, h heldVM) (netip.Addr, bool) {
+	resp, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: h.machineID})
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	for _, a := range resp.GetMachine().GetAddresses() {
+		addr, err := netip.ParseAddr(a)
+		if prefix, perr := netip.ParsePrefix(a); perr == nil {
+			addr, err = prefix.Addr(), nil
+		}
+		if err == nil && addr.Is4() {
+			return addr, true
+		}
+	}
+	return netip.Addr{}, false
+}
+
+// policyOf answers the name the Pod's AnnotationEgressPolicy gives, empty
+// for none, reading the Pod once.
+func (e *Egress) policyOf(ctx context.Context, namespace, name, uid string) (string, error) {
+	if policy, ok := e.named[uid]; ok {
+		return policy, nil
+	}
+	pod, err := e.pods.Pod(ctx, namespace, name)
+	if err != nil {
+		return "", err
+	}
+	if pod.UID != uid {
+		return "", fmt.Errorf("the Pod's uid is %q, the VM's %q", pod.UID, uid)
+	}
+	policy := pod.Annotations[workspaceapi.AnnotationEgressPolicy]
+	e.named[uid] = policy
+	return policy, nil
+}
+
+// sameTable reports whether two tables of the node agent's are the same.
+func sameTable(a, b egressapi.Table) bool {
+	return a.Listen == b.Listen && slices.Equal(a.Forbidden, b.Forbidden) &&
+		slices.EqualFunc(a.Workspaces, b.Workspaces, func(x, y egressapi.Workspace) bool {
+			return x.ID == y.ID && x.Source == y.Source && slices.Equal(x.Hosts, y.Hosts)
+		})
+}

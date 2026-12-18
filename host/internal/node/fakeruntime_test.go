@@ -53,6 +53,8 @@ type fakeRuntime struct {
 	policies  map[string]*v1alpha2.NetworkPolicy
 	// snapshotErr, when set, answers every SnapshotMachine.
 	snapshotErr error
+	// prefixes are the Machine prefixes runtime info reports.
+	prefixes []string
 }
 
 // fakeMemory is every fake machine's memory.
@@ -525,7 +527,7 @@ func (f *fakeRuntime) SearchFiles(req *v1alpha2.SearchFilesRequest, stream grpc.
 func (f *fakeRuntime) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest) (*v1alpha2.GetRuntimeInfoResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return &v1alpha2.GetRuntimeInfoResponse{Release: f.release}, nil
+	return &v1alpha2.GetRuntimeInfoResponse{Release: f.release, MachinePrefixes: f.prefixes}, nil
 }
 
 // endEntrypoint ends a running machine's entrypoint as its guest would, with

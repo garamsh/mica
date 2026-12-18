@@ -3,8 +3,9 @@
 // the mvmd of the Pod's runtime handler, serves the node API on those VMs
 // over TLS 1.3 (ADR 0125), writes on each VM's Sandbox the node API's
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
-// VM in memory or on the node's disk (ADR 0167), and serves its metrics and
-// exports its spans as ADR 0161 says.
+// VM in memory or on the node's disk (ADR 0167), gives the egress gateway
+// its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7), and
+// serves its metrics and exports its spans as ADR 0161 says.
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -22,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/garamsh/sluice/egressapi"
 	"google.golang.org/grpc"
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -79,6 +82,9 @@ func run() error {
 		sleepMem   = flag.String("disk-sleep-memory", "16Mi", "the memory request, as a Kubernetes quantity, a Pod's container is shrunk to while its VM sleeps on the node's disk")
 		wakeHost   = flag.String("wake-host", "", "the address the node ports a Pod's "+node.AnnotationWakePorts+" annotation names are served on; empty is every address of the node")
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
+		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
+		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which mvmd's network.gateway.address names; required with --egress-control")
+		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's mvmd reports, such as the node's LAN")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -87,6 +93,10 @@ func run() error {
 		return errors.New("no --runtime is given: the node serves no handler")
 	}
 	diskOpts, err := diskSleeperOptions(*diskAfter, *reserve, *sleepMem)
+	if err != nil {
+		return err
+	}
+	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden)
 	if err != nil {
 		return err
 	}
@@ -202,6 +212,13 @@ func run() error {
 		wake := node.NewWakeProxy(shim, api, *wakeHost, 0, log)
 		go wake.Run(ctx)
 	}
+	switch {
+	case *egressCtl == "":
+	case api == nil:
+		log.Warn("the node agent reaches no API server: it reads no EgressPolicy, and the egress gateway gets no table from it")
+	default:
+		go node.NewEgress(shim, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log).Run(ctx)
+	}
 	if *idleAfter > 0 {
 		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)
 	}
@@ -257,6 +274,33 @@ func diskSleeperOptions(after time.Duration, reserve, sleepMemory string) (node.
 		return node.DiskSleeperOptions{}, fmt.Errorf("--disk-sleep-memory %q is not a quantity of at least 0", sleepMemory)
 	}
 	return node.DiskSleeperOptions{After: after, Reserve: uint64(r.Value()), SleepRequest: m}, nil
+}
+
+// egressOptions answers the gateway table's settings from their flags; with
+// no control socket they are not read.
+func egressOptions(control, listen, forbidden string) (node.EgressOptions, error) {
+	if control == "" {
+		return node.EgressOptions{}, nil
+	}
+	if !filepath.IsAbs(control) {
+		return node.EgressOptions{}, fmt.Errorf("--egress-control %q is not an absolute path", control)
+	}
+	addr, err := netip.ParseAddr(listen)
+	if err != nil || !addr.Is4() {
+		return node.EgressOptions{}, fmt.Errorf("--egress-listen %q is not an IPv4 address", listen)
+	}
+	opts := node.EgressOptions{Listen: addr}
+	for s := range strings.SplitSeq(forbidden, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return node.EgressOptions{}, fmt.Errorf("--egress-forbidden: %w", err)
+		}
+		opts.Forbidden = append(opts.Forbidden, p.Masked())
+	}
+	return opts, nil
 }
 
 // startNodeCheck checks the node's requirements now and every
