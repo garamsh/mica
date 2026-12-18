@@ -44,6 +44,12 @@ type SandboxObject struct {
 	Conditions      []metav1.Condition
 }
 
+// SandboxReader reads a Sandbox from the cluster's API server as the node agent's own
+// ServiceAccount; a Sandbox it does not hold is ErrSandboxNotFound.
+type SandboxReader interface {
+	Sandbox(ctx context.Context, ref nodeapi.Sandbox) (SandboxObject, error)
+}
+
 // ErrSandboxNotFound is a Sandbox the API server does not hold, such as the
 // Sandbox of a Pod no Sandbox owns.
 var ErrSandboxNotFound = errors.New("sandbox not found")
@@ -58,7 +64,7 @@ var ErrSandboxConflict = errors.New("sandbox changed since it was read")
 // answers the new one; one against an older version is ErrSandboxConflict,
 // so a write never undoes another's.
 type SandboxWriter interface {
-	Sandbox(ctx context.Context, ref nodeapi.Sandbox) (SandboxObject, error)
+	SandboxReader
 	// SetAnnotation sets key to value, or removes it when value is nil.
 	SetAnnotation(ctx context.Context, ref nodeapi.Sandbox, resourceVersion, key string, value *string) (string, error)
 	// SetConditions replaces the status's conditions with conditions.

@@ -231,7 +231,7 @@ func run() error {
 	case api == nil:
 		log.Warn("the node agent reaches no API server: it reads no EgressPolicy, and the egress gateway gets no table from it")
 	default:
-		go node.NewEgress(shim, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log).Run(ctx)
+		go node.NewEgress(shim, api, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log).Run(ctx)
 	}
 	if *idleAfter > 0 {
 		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)

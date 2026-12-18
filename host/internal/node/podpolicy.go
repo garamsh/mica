@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/podpolicy"
@@ -17,6 +18,7 @@ import (
 type Pod struct {
 	UID         string
 	Annotations map[string]string
+	Owners      []metav1.OwnerReference
 	Spec        corev1.PodSpec
 	Status      corev1.PodStatus
 }

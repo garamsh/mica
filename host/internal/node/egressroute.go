@@ -119,6 +119,9 @@ func (e *Egress) checkRoute(ctx context.Context, r *workspaceapi.EgressRoute, ke
 	if err != nil {
 		return routeOutcome{condition: cond(workspaceapi.ReasonRejected, err.Error()), ok: true}
 	}
+	if s.Provider == egressapi.ProviderBroker {
+		return routeOutcome{secret: s, ready: true, condition: cond(workspaceapi.ReasonAccepted, "the route is bound for the workspaces whose EgressPolicy names it and whose Sandbox has a principal"), ok: true}
+	}
 	ref := r.Spec.SecretRef
 	secret, err := e.routes.Secret(ctx, e.opts.SecretNamespace, ref.Name)
 	if errors.Is(err, ErrSecretNotFound) {
@@ -163,7 +166,7 @@ func (e *Egress) checkRoute(ctx context.Context, r *workspaceapi.EgressRoute, ke
 }
 
 // routeSecret answers r as a secret of the gateway's table, with no value, or why the gateway
-// does not take it.
+// does not take it. A route with a connection is a broker secret, which never has one.
 func routeSecret(r *workspaceapi.EgressRoute) (egressapi.Secret, error) {
 	spec := r.Spec
 	switch {
@@ -171,12 +174,13 @@ func routeSecret(r *workspaceapi.EgressRoute) (egressapi.Secret, error) {
 		return egressapi.Secret{}, errors.New("the route names both a secretRef and a connection, or neither")
 	case spec.Connection != "" && spec.LLM != nil:
 		return egressapi.Secret{}, errors.New("an llm route takes its key from a secretRef, not a connection")
-	case spec.Connection != "":
-		return egressapi.Secret{}, errors.New("this node agent binds no connection route yet (garamsh/mvmd#1228)")
-	case spec.SecretRef.Name == "" || spec.SecretRef.Key == "":
+	case spec.Connection == "" && (spec.SecretRef.Name == "" || spec.SecretRef.Key == ""):
 		return egressapi.Secret{}, errors.New("the secretRef names no Secret or no key")
 	}
 	s := egressapi.Secret{SecretRef: egressapi.SecretRef{Caller: RouteCaller, Name: r.Name}, Hosts: slices.Clone(spec.Hosts), PathPrefix: spec.PathPrefix}
+	if spec.Connection != "" {
+		s.Provider, s.Connection = egressapi.ProviderBroker, spec.Connection
+	}
 	if l := spec.LLM; l != nil {
 		s.Provider = egressapi.ProviderLLM
 		s.LLM = &egressapi.LLM{Provider: l.Provider, AllowedModels: slices.Clone(l.AllowedModels)}

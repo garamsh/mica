@@ -12,6 +12,11 @@ import (
 // reaches no host through the egress gateway.
 const AnnotationEgressPolicy = "mvmd.garam.sh/egress-policy"
 
+// AnnotationPrincipal is the Sandbox annotation that holds the principal the caller set when it
+// made the Sandbox (ADR 0174 item 2): an opaque string the node agent gives the egress gateway and
+// the caller's token broker compares with its own record. mvmd reads nothing into it.
+const AnnotationPrincipal = "mvmd.garam.sh/principal"
+
 // EgressPolicy is what a workspace may reach through the egress gateway (ADR 0118 items 6 and
 // 7): the names it allows and the routes it takes, each by name. It names no address and no
 // Secret. It is namespaced; a Pod names one of its own namespace with AnnotationEgressPolicy, and

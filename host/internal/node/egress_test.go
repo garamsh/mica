@@ -157,7 +157,7 @@ func newEgressWith(t *testing.T, policy string, routes *fakeRoutes, log *slog.Lo
 	if routes != nil {
 		opts.SecretNamespace, store = "sluice", routes
 	}
-	return NewEgress(shim, pods, policies, store, gw, opts, time.Hour, log), gw, policies, rt
+	return NewEgress(shim, pods, nil, policies, store, gw, opts, time.Hour, log), gw, policies, rt
 }
 
 func TestEgress_GivesTheGatewayEachVMByItsAddressWithTheHostsOfItsPodsPolicy(t *testing.T) {

@@ -46,7 +46,7 @@ func Inputs(in string) error {
 
 // SluiceTag is the sluice release the stand-in packages pin, as make packages gives build.sh the
 // one go.work selects.
-const SluiceTag = "v0.1.0-dev.2"
+const SluiceTag = "v0.1.0-dev.3"
 
 // Build runs packaging/build.sh for version on the inputs in in, writing the packages to out, and
 // returns what it printed.

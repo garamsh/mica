@@ -2,16 +2,20 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/garamsh/sluice/egressapi"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/garamsh/mvmd/lib/nodeapi"
 	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
@@ -24,6 +28,13 @@ const DefaultEgressInterval = 5 * time.Second
 type EgressPolicyReader interface {
 	EgressPolicies(ctx context.Context) ([]workspaceapi.EgressPolicy, error)
 }
+
+// SandboxOwnerKind and SandboxOwnerGroup name the owner reference of a Pod that a Sandbox
+// (agents.x-k8s.io) makes.
+const (
+	sandboxOwnerKind  = "Sandbox"
+	sandboxOwnerGroup = "agents.x-k8s.io"
+)
 
 // GatewayTable is the egress gateway's control API as the node agent uses
 // it; *egressapi.Client is one.
@@ -53,18 +64,19 @@ type EgressOptions struct {
 // gateway's key (ADR 0175). The gateway knows nothing of Kubernetes; the
 // table is all it is told.
 type Egress struct {
-	shim     *Shim
-	pods     PodReader
-	policies EgressPolicyReader
-	routes   EgressRouteStore
-	gateway  GatewayTable
-	opts     EgressOptions
-	interval time.Duration
-	log      *slog.Logger
+	shim      *Shim
+	pods      PodReader
+	sandboxes SandboxReader
+	policies  EgressPolicyReader
+	routes    EgressRouteStore
+	gateway   GatewayTable
+	opts      EgressOptions
+	interval  time.Duration
+	log       *slog.Logger
 
-	// named holds, by Pod uid, the EgressPolicy its annotation names, read
-	// once.
-	named map[string]string
+	// facts holds, by Pod uid, what the Pod and its Sandbox say of the
+	// workspace, read once.
+	facts map[string]podFacts
 	// set is the table the gateway took last; nil before it took one.
 	set *egressapi.Table
 	// refused holds the policies whose hosts were refused, by namespace/name
@@ -80,12 +92,12 @@ type Egress struct {
 
 // NewEgress answers an Egress over shim's VMs. interval zero is
 // DefaultEgressInterval.
-func NewEgress(shim *Shim, pods PodReader, policies EgressPolicyReader, routes EgressRouteStore, gateway GatewayTable, opts EgressOptions, interval time.Duration, log *slog.Logger) *Egress {
+func NewEgress(shim *Shim, pods PodReader, sandboxes SandboxReader, policies EgressPolicyReader, routes EgressRouteStore, gateway GatewayTable, opts EgressOptions, interval time.Duration, log *slog.Logger) *Egress {
 	if interval == 0 {
 		interval = DefaultEgressInterval
 	}
-	return &Egress{shim: shim, pods: pods, policies: policies, routes: routes, gateway: gateway, opts: opts, interval: interval, log: log,
-		named: map[string]string{}, refused: map[string]string{}, sealedRoutes: map[string]routeSealed{}}
+	return &Egress{shim: shim, pods: pods, sandboxes: sandboxes, policies: policies, routes: routes, gateway: gateway, opts: opts, interval: interval, log: log,
+		facts: map[string]podFacts{}, refused: map[string]string{}, sealedRoutes: map[string]routeSealed{}}
 }
 
 // Run sets the gateway's table every interval until ctx ends.
@@ -175,23 +187,23 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		if !ok {
 			continue
 		}
-		name, err := e.policyOf(ctx, sandbox.Namespace, sandbox.Name, h.podUID)
+		f, err := e.factsOf(ctx, sandbox.Namespace, sandbox.Name, h.podUID)
 		if err != nil {
 			e.log.Warn("the EgressPolicy of the Pod", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 			continue
 		}
-		hosts := hostsOf[sandbox.Namespace+"/"+name]
-		if name == "" || hosts == nil {
+		hosts := hostsOf[sandbox.Namespace+"/"+f.policy]
+		if f.policy == "" || hosts == nil {
 			hosts = []string{}
 		}
-		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: hosts}
-		e.bindRoutes(&w, routesOf[sandbox.Namespace+"/"+name], ready, bound)
+		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: hosts, Sandbox: f.sandbox, Principal: f.principal}
+		e.bindRoutes(&w, routesOf[sandbox.Namespace+"/"+f.policy], ready, bound)
 		t.Workspaces = append(t.Workspaces, w)
 	}
 	for _, name := range slices.Sorted(maps.Keys(bound)) {
 		t.Secrets = append(t.Secrets, ready[name])
 	}
-	maps.DeleteFunc(e.named, func(uid string, _ string) bool { return !uids[uid] })
+	maps.DeleteFunc(e.facts, func(uid string, _ podFacts) bool { return !uids[uid] })
 	return t, nil
 }
 
@@ -205,6 +217,9 @@ func (e *Egress) bindRoutes(w *egressapi.Workspace, names []string, ready map[st
 	for _, name := range names {
 		s, ok := ready[name]
 		if !ok {
+			continue
+		}
+		if s.Provider == egressapi.ProviderBroker && (w.Sandbox == nil || w.Principal == "") {
 			continue
 		}
 		bindings = append(bindings, egressapi.Binding{Placeholder: workspaceapi.RoutePlaceholder(name), Secret: s.SecretRef})
@@ -277,22 +292,57 @@ func (e *Egress) source(ctx context.Context, h heldVM) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
-// policyOf answers the name the Pod's AnnotationEgressPolicy gives, empty
-// for none, reading the Pod once.
-func (e *Egress) policyOf(ctx context.Context, namespace, name, uid string) (string, error) {
-	if policy, ok := e.named[uid]; ok {
-		return policy, nil
+// podFacts is what the node agent reads of a workspace besides its VM: the name its Pod's
+// AnnotationEgressPolicy gives, empty for none, and the Sandbox that owns the Pod with the
+// principal on it (ADR 0174 item 7), both nil and empty unless the Pod has a Sandbox owner whose
+// AnnotationPrincipal is set, so that no broker secret is bound for a workspace without them.
+type podFacts struct {
+	policy    string
+	sandbox   *egressapi.Sandbox
+	principal string
+}
+
+// factsOf answers what the Pod and its Sandbox give, reading each once. A Sandbox that cannot be
+// read leaves the facts unread, to be tried again on the next pass; one that is not there, or
+// whose uid is not the owner reference's, gives no identity.
+func (e *Egress) factsOf(ctx context.Context, namespace, name, uid string) (podFacts, error) {
+	if f, ok := e.facts[uid]; ok {
+		return f, nil
 	}
 	pod, err := e.pods.Pod(ctx, namespace, name)
 	if err != nil {
-		return "", err
+		return podFacts{}, err
 	}
 	if pod.UID != uid {
-		return "", fmt.Errorf("the Pod's uid is %q, the VM's %q", pod.UID, uid)
+		return podFacts{}, fmt.Errorf("the Pod's uid is %q, the VM's %q", pod.UID, uid)
 	}
-	policy := pod.Annotations[workspaceapi.AnnotationEgressPolicy]
-	e.named[uid] = policy
-	return policy, nil
+	f := podFacts{policy: pod.Annotations[workspaceapi.AnnotationEgressPolicy]}
+	if owner, ok := sandboxOwner(pod.Owners); ok && e.sandboxes != nil {
+		obj, err := e.sandboxes.Sandbox(ctx, nodeapi.Sandbox{Namespace: namespace, Name: owner.Name})
+		switch {
+		case errors.Is(err, ErrSandboxNotFound):
+		case err != nil:
+			return podFacts{}, fmt.Errorf("read the Sandbox %s/%s: %w", namespace, owner.Name, err)
+		case obj.UID == string(owner.UID) && obj.Annotations[workspaceapi.AnnotationPrincipal] != "":
+			f.sandbox = &egressapi.Sandbox{Namespace: namespace, Name: owner.Name, UID: obj.UID}
+			f.principal = obj.Annotations[workspaceapi.AnnotationPrincipal]
+		}
+	}
+	e.facts[uid] = f
+	return f, nil
+}
+
+// sandboxOwner answers the owner reference of a Sandbox of agent-sandbox, if the Pod has one.
+func sandboxOwner(owners []metav1.OwnerReference) (metav1.OwnerReference, bool) {
+	for _, o := range owners {
+		if o.Kind != sandboxOwnerKind {
+			continue
+		}
+		if g, _, _ := strings.Cut(o.APIVersion, "/"); g == sandboxOwnerGroup {
+			return o, true
+		}
+	}
+	return metav1.OwnerReference{}, false
 }
 
 // sameTable reports whether two tables of the node agent's are the same.

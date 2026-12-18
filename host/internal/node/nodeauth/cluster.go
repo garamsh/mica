@@ -23,6 +23,7 @@ const mergePatch = "application/merge-patch+json"
 var (
 	_ node.PodReader     = (*APIServer)(nil)
 	_ node.SandboxWriter = (*APIServer)(nil)
+	_ node.SandboxReader = (*APIServer)(nil)
 	_ node.PodResizer    = (*APIServer)(nil)
 )
 
@@ -74,7 +75,7 @@ func (a *APIServer) Pod(ctx context.Context, namespace, name string) (node.Pod, 
 	if err := a.call(ctx, http.MethodGet, podPath(namespace, name), "", nil, &pod); err != nil {
 		return node.Pod{}, translate(err, node.ErrPodNotFound)
 	}
-	return node.Pod{UID: string(pod.UID), Annotations: pod.Annotations, Spec: pod.Spec, Status: pod.Status}, nil
+	return node.Pod{UID: string(pod.UID), Annotations: pod.Annotations, Owners: pod.OwnerReferences, Spec: pod.Spec, Status: pod.Status}, nil
 }
 
 // sandboxDocument is the part of a Sandbox the node agent reads and writes.
