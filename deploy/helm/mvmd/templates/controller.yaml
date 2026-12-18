@@ -1,0 +1,285 @@
+{{- /*
+mvm-controller and its admission webhooks (ADR 0118 Consequences, ADR 0157, ADR 0169). It reads
+through the API server directly, never a cache: Sandboxes it counts, the SandboxSnapshot and Sandbox
+a create names, the TrustPolicy, and a Pod's pull Secrets.
+*/ -}}
+{{- $svc := include "mvmd.webhookService" . -}}
+{{- $secret := include "mvmd.webhookSecret" . -}}
+{{- $ns := .Release.Namespace -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mvm-controller
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mvm-controller
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes]
+    verbs: [get, list]
+  - apiGroups: [mvmd.garam.sh]
+    resources: [sandboxsnapshots, trustpolicies]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mvm-controller
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mvm-controller
+subjects:
+  - kind: ServiceAccount
+    name: mvm-controller
+    namespace: {{ $ns }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $svc }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: mvm-controller
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: webhook
+      port: 443
+      targetPort: webhook
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mvm-controller
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.controller.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mvm-controller
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mvm-controller
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      serviceAccountName: mvm-controller
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mvm-controller
+          image: {{ include "mvmd.image" (dict "image" .Values.controller.image "root" .) }}
+          imagePullPolicy: {{ .Values.controller.image.pullPolicy }}
+          args:
+            - --max-sandboxes={{ .Values.controller.maxSandboxes }}
+            - --runtime-classes={{ join "," .Values.controller.runtimeClasses }}
+            - --image-check-timeout={{ .Values.controller.imageCheckTimeout }}
+            - --webhook-port={{ .Values.controller.webhook.port }}
+            - --cert-dir=/etc/mvm-controller/tls
+            {{- if .Values.controller.registryCAConfigMap }}
+            - --registry-ca-file=/etc/mvm-controller/registry-ca/ca.crt
+            {{- end }}
+          ports:
+            - name: webhook
+              containerPort: {{ .Values.controller.webhook.port }}
+            - name: metrics
+              containerPort: 8080
+            - name: health
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          {{- with .Values.controller.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/mvm-controller/tls
+              readOnly: true
+            {{- if .Values.controller.registryCAConfigMap }}
+            - name: registry-ca
+              mountPath: /etc/mvm-controller/registry-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ $secret }}
+        {{- if .Values.controller.registryCAConfigMap }}
+        - name: registry-ca
+          configMap:
+            name: {{ .Values.controller.registryCAConfigMap }}
+        {{- end }}
+{{- /*
+The webhook's serving pair. With cert-manager, its Certificate; otherwise a CA and a pair the chart
+makes once and keeps: an upgrade reads them back from the Secret it made.
+*/}}
+{{- $caBundle := "" }}
+{{- if .Values.controller.webhook.certManager.enabled }}
+{{- $issuer := .Values.controller.webhook.certManager.issuerRef }}
+{{- if not $issuer.name }}
+{{- $issuer = dict "kind" "Issuer" "name" "mvm-controller-selfsigned" }}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: mvm-controller-selfsigned
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+{{- end }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: mvm-controller
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+spec:
+  secretName: {{ $secret }}
+  dnsNames:
+    - {{ $svc }}.{{ $ns }}.svc
+  issuerRef:
+    {{- toYaml $issuer | nindent 4 }}
+{{- else }}
+{{- $existing := lookup "v1" "Secret" $ns $secret }}
+{{- $crt := "" }}{{- $key := "" }}
+{{- if and $existing (index ($existing.data | default dict) "ca.crt") }}
+{{- $caBundle = index $existing.data "ca.crt" }}
+{{- $crt = index $existing.data "tls.crt" }}
+{{- $key = index $existing.data "tls.key" }}
+{{- else }}
+{{- $ca := genCA "mvm-controller-ca" 3650 }}
+{{- $cert := genSignedCert (printf "%s.%s.svc" $svc $ns) nil (list (printf "%s.%s.svc" $svc $ns)) 3650 $ca }}
+{{- $caBundle = $ca.Cert | b64enc }}
+{{- $crt = $cert.Cert | b64enc }}
+{{- $key = $cert.Key | b64enc }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ $caBundle }}
+  tls.crt: {{ $crt }}
+  tls.key: {{ $key }}
+{{- end }}
+{{- $client := dict "service" (dict "namespace" $ns "name" $svc) }}
+{{- if $caBundle }}{{- $_ := set $client "caBundle" $caBundle }}{{- end }}
+{{- $podRule := dict "operations" (list "CREATE" "UPDATE") "apiGroups" (list "") "apiVersions" (list "v1") "resources" (list "pods") }}
+{{- /*
+A Pod's webhooks are called only for a Pod of mvmd's RuntimeClasses, which are all they judge, so
+no other Pod, mvm-controller's own among them, waits on mvm-controller.
+*/}}
+{{- $podMatch := list (dict "name" "mvmd-runtime-class" "expression" (printf "has(object.spec.runtimeClassName) && object.spec.runtimeClassName in %s" (toJson .Values.controller.runtimeClasses))) }}
+{{- $common := dict "failurePolicy" "Fail" "sideEffects" "None" "admissionReviewVersions" (list "v1") "timeoutSeconds" (int .Values.controller.webhook.timeoutSeconds) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: mvm-controller
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+  {{- if .Values.controller.webhook.certManager.enabled }}
+  annotations:
+    cert-manager.io/inject-ca-from: {{ $ns }}/mvm-controller
+  {{- end }}
+webhooks:
+  - name: pod-images.mvmd.garam.sh
+    clientConfig:
+      {{- toYaml (merge (dict "service" (merge (dict "path" "/mutate-pod-image") $client.service)) (omit $client "service")) | nindent 6 }}
+    rules:
+      {{- toYaml (list $podRule) | nindent 6 }}
+    reinvocationPolicy: IfNeeded
+    matchConditions:
+      {{- toYaml $podMatch | nindent 6 }}
+    {{- toYaml $common | nindent 4 }}
+  - name: pod-snapshot-node.mvmd.garam.sh
+    clientConfig:
+      {{- toYaml (merge (dict "service" (merge (dict "path" "/mutate-pod-snapshot-node") $client.service)) (omit $client "service")) | nindent 6 }}
+    rules:
+      - operations: [CREATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods]
+    matchConditions:
+      {{- toYaml $podMatch | nindent 6 }}
+    {{- toYaml $common | nindent 4 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: mvm-controller
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+  {{- if .Values.controller.webhook.certManager.enabled }}
+  annotations:
+    cert-manager.io/inject-ca-from: {{ $ns }}/mvm-controller
+  {{- end }}
+webhooks:
+  {{- $hooks := list
+    (list "pods.mvmd.garam.sh" "/validate-pod" $podRule)
+    (list "pod-images.mvmd.garam.sh" "/validate-pod-image" $podRule)
+    (list "sandboxsnapshots.mvmd.garam.sh" "/validate-sandboxsnapshot" (dict "operations" (list "CREATE") "apiGroups" (list "mvmd.garam.sh") "apiVersions" (list "v1alpha1") "resources" (list "sandboxsnapshots")))
+    (list "sandboxes.mvmd.garam.sh" "/validate-sandbox" (dict "operations" (list "CREATE" "UPDATE") "apiGroups" (list "agents.x-k8s.io") "apiVersions" (list "v1beta1") "resources" (list "sandboxes")))
+  }}
+  {{- range $hooks }}
+  - name: {{ index . 0 }}
+    clientConfig:
+      {{- toYaml (merge (dict "service" (merge (dict "path" (index . 1)) $client.service)) (omit $client "service")) | nindent 6 }}
+    rules:
+      {{- toYaml (list (index . 2)) | nindent 6 }}
+    {{- if eq (index (index . 2).resources 0) "pods" }}
+    matchConditions:
+      {{- toYaml $podMatch | nindent 6 }}
+    {{- end }}
+    {{- toYaml $common | nindent 4 }}
+  {{- end }}

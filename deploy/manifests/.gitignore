@@ -1,0 +1,3 @@
+# The chart package and plain manifests of a release, which make manifests writes.
+*.tgz
+*.yaml
