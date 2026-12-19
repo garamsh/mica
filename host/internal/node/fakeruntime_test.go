@@ -66,6 +66,12 @@ type fakeRuntime struct {
 	onPull    func(repository string)
 	onStart   func(id string)
 	onRestore func(id string)
+	// onRemove, when set, is called first by each RemoveFile with its path,
+	// outside mu; removeUnsupported answers each RemoveFile unsupported.
+	onRemove          func(path string)
+	removeUnsupported bool
+	// infoCalls counts GetRuntimeInfo's calls.
+	infoCalls int
 	// onRead, when set, is called first by each ReadExecOutput with its
 	// machine, outside mu.
 	onRead func(machineID string)
@@ -608,8 +614,14 @@ func (f *fakeRuntime) PatchFile(_ context.Context, req *v1alpha2.PatchFileReques
 // RemoveFile removes a file, and refuses a path with files below it as a
 // directory that is not empty; a path that names nothing succeeds.
 func (f *fakeRuntime) RemoveFile(_ context.Context, req *v1alpha2.RemoveFileRequest) (*v1alpha2.RemoveFileResponse, error) {
+	if f.onRemove != nil {
+		f.onRemove(req.GetPath())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeUnsupported {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, "remove file")
+	}
 	if err := f.running(req.GetMachineId()); err != nil {
 		return nil, err
 	}
@@ -658,6 +670,7 @@ func (f *fakeRuntime) SearchFiles(req *v1alpha2.SearchFilesRequest, stream grpc.
 func (f *fakeRuntime) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest) (*v1alpha2.GetRuntimeInfoResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.infoCalls++
 	return &v1alpha2.GetRuntimeInfoResponse{Release: f.release, MachinePrefixes: f.prefixes}, nil
 }
 
