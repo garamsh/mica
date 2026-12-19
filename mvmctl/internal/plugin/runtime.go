@@ -24,7 +24,7 @@ const (
 // writeChunk is the most one message of a WriteFile stream carries.
 const writeChunk = 1 << 20
 
-// Runtime is a node's runtime API as a build's Machines (ADR 0183): it pulls the base, creates the
+// Runtime is a node's runtime API as a build's Machines (ADR 0185): it pulls the base, creates the
 // builder VM fenced, keeps its own fence renewed while the build runs, and runs commands and moves
 // files through the Guest Agent. The node's deadline is its client's to arm, so Create refuses a
 // node whose deadline is not armed rather than arm it.

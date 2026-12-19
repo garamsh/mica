@@ -26,7 +26,7 @@ var baseImage = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 const pluginBuildLong = `build installs a devcontainer Feature, a directory holding devcontainer-feature.json and
 install.sh or an OCI reference such as ghcr.io/devcontainers/features/node:1, with the Features it
 dependsOn, in a builder VM on each --base, through the runtime API of the mvmd whose socket
---runtime names, on the node it runs on (ADR 0183). The VM is created fenced and its own fence is
+--runtime names, on the node it runs on (ADR 0185). The VM is created fenced and its own fence is
 renewed while the build runs, so a build that ends without deleting it leaves it at most two
 minutes; the node's deadline is its client's, and a node whose deadline is not armed is refused.
 It keeps what they wrote under /usr, /opt and /etc and their containerEnv
