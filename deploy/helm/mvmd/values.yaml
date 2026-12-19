@@ -147,6 +147,15 @@ gateway:
 tokenBroker:
   address: ""
   audience: ""
+  # ca is a ConfigMap in gateway.namespace holding, under key, the PEM roots a dns:/// broker's
+  # certificate must chain to, mounted read-only and passed as --token-broker-ca-file; empty, the
+  # gateway trusts the host's roots. A Pod mounts a ConfigMap of its own namespace alone, so the
+  # ConfigMap must be in gateway.namespace: the caller's install writes it there, as garam's
+  # connector writes <release>-token-broker with key ca.crt in its connector.tokenBroker.caNamespaces,
+  # or the operator copies it there or has a tool such as trust-manager put it there.
+  ca:
+    configMap: ""
+    key: ca.crt
 
 # agent-sandbox's chart, at the version controller/go.mod pins, with its extensions on.
 agent-sandbox:

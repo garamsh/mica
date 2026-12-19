@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,12 +35,14 @@ const (
 )
 
 // allOnValues turns on every optional part of the chart: egress control with the transparent
-// listeners, the CloudEvents sink, a dns:/// token broker, the node API's configuration file.
+// listeners, the CloudEvents sink, a dns:/// token broker with its CA, the node API's configuration
+// file.
 var allOnValues = []string{
 	"--set", "gateway.listenAddress=10.77.0.1",
 	"--set", "gateway.transparent.httpPort=3180,gateway.transparent.tlsPort=3443,gateway.transparent.dnsPort=3053",
 	"--set", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token",
 	"--set", "tokenBroker.address=dns:///broker.example.test:443,tokenBroker.audience=broker.example.test",
+	"--set", "tokenBroker.ca.configMap=broker-ca",
 	"--set", "node.nodeAPI.tlsSecretName=node-api-tls,node.metricsAddress=:9090",
 	"--set", "node.nodeAPI.authorization.authzen.url=https://pdp.example.test",
 	"--set", "node.egressForbidden={192.168.0.0/16}",
@@ -120,6 +123,8 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 		{"a relative state directory", "node.stateDir=var/lib/mvmd", "node.stateDir must be an absolute path"},
 		{"a dns token broker without an audience", "tokenBroker.address=dns:///broker:443", "tokenBroker.audience must be set"},
 		{"a token audience without a broker", "tokenBroker.audience=broker", "tokenBroker.audience is set without tokenBroker.address"},
+		{"a broker CA without a broker", "tokenBroker.ca.configMap=broker-ca", "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address"},
+		{"a broker CA for a unix broker", "tokenBroker.address=unix:///run/broker.sock,tokenBroker.ca.configMap=broker-ca", "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", c.set)
@@ -225,6 +230,84 @@ func TestChart_TokenBrokerIsSetOnlyWhenNamed(t *testing.T) {
 		assert.NotContains(t, a, "--token-broker", "no broker is named")
 	}
 	assert.Nil(t, brokerToken(volumes), "no broker token is projected")
+}
+
+// TestChart_TokenBrokerCAIsMountedOnlyWhenNamed checks garamsh/mvmd#1239: with tokenBroker.ca the
+// gateway mounts that ConfigMap's key read-only and passes it as --token-broker-ca-file, and without
+// it the gateway has neither, as before.
+func TestChart_TokenBrokerCAIsMountedOnlyWhenNamed(t *testing.T) {
+	const caFile = "/etc/sluice/token-broker-ca/ca.crt"
+	gateway := func(objs []*unstructured.Unstructured) (args []string, mount, volume map[string]any) {
+		ds := find(t, objs, "DaemonSet", "sluice")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		container := containers[0].(map[string]any)
+		args, _, _ = unstructured.NestedStringSlice(container, "args")
+		mounts, _, _ := unstructured.NestedSlice(container, "volumeMounts")
+		for _, m := range mounts {
+			if m.(map[string]any)["name"] == "token-broker-ca" {
+				mount = m.(map[string]any)
+			}
+		}
+		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		for _, v := range volumes {
+			if v.(map[string]any)["name"] == "token-broker-ca" {
+				volume = v.(map[string]any)
+			}
+		}
+		return args, mount, volume
+	}
+
+	// garam's connector writes its CA as <release>-token-broker under ca.crt in the gateway's
+	// namespace (garamsh/garam#3131); another key is taken too.
+	for _, c := range []struct{ name, set, key string }{
+		{"the default key", "tokenBroker.ca.configMap=garam-token-broker", "ca.crt"},
+		{"a key named", "tokenBroker.ca.configMap=garam-token-broker,tokenBroker.ca.key=root.pem", "root.pem"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args, mount, volume := gateway(render(t, append(slices.Clone(allOnValues), "--set", c.set)...))
+			assert.Contains(t, args, "--token-broker-ca-file="+caFile)
+			require.NotNil(t, mount, "the CA is mounted")
+			assert.Equal(t, "/etc/sluice/token-broker-ca", mount["mountPath"])
+			assert.Equal(t, true, mount["readOnly"])
+			require.NotNil(t, volume, "the CA's volume is rendered")
+			name, _, _ := unstructured.NestedString(volume, "configMap", "name")
+			assert.Equal(t, "garam-token-broker", name)
+			items, _, _ := unstructured.NestedSlice(volume, "configMap", "items")
+			assert.Equal(t, []any{map[string]any{"key": c.key, "path": "ca.crt"}}, items)
+		})
+	}
+
+	// The control: a broker without a CA, and no broker, give the gateway neither.
+	for _, args := range [][]string{
+		{"--set", "tokenBroker.address=dns:///broker.example.test:443,tokenBroker.audience=broker.example.test"},
+		nil,
+	} {
+		got, mount, volume := gateway(render(t, args...))
+		for _, a := range got {
+			assert.NotContains(t, a, "--token-broker-ca-file", "no CA is named")
+		}
+		assert.Nil(t, mount, "no CA is mounted")
+		assert.Nil(t, volume, "no CA volume is rendered")
+	}
+}
+
+// TestChart_WarnsOfADNSTokenBrokerWithoutCA checks garamsh/mvmd#1239: a dns:/// broker with no CA
+// still renders, with a warning in the manifest, since a broker may hold a certificate the host
+// trusts; with a CA, or no broker, there is no warning.
+func TestChart_WarnsOfADNSTokenBrokerWithoutCA(t *testing.T) {
+	const warning = "# WARNING: tokenBroker.address is a dns:/// broker and tokenBroker.ca names no ConfigMap"
+	dnsBroker := []string{"--kube-version", kubeVersion, "--set",
+		"tokenBroker.address=dns:///broker.example.test:443,tokenBroker.audience=broker.example.test"}
+	out, err := helmTemplate(t, dnsBroker...)
+	require.NoError(t, err, "a dns:/// broker without a CA is installed: %s", out)
+	assert.Contains(t, out, warning)
+
+	out, err = helmTemplate(t, append(dnsBroker, "--set", "tokenBroker.ca.configMap=garam-token-broker")...)
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, warning, "a CA is named")
+	out, err = helmTemplate(t, "--kube-version", kubeVersion)
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, warning, "no broker is named")
 }
 
 // TestChart_APIServerAcceptsEveryObject creates every object the chart renders, under the default
