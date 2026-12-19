@@ -43,9 +43,9 @@ func newCaller(fs *pflag.FlagSet, configUsage string) caller {
 		config:     fs.String("config", "", configUsage),
 		endpoint:   fs.String("endpoint", "", "the address of the host or Node, an IP address with or without a port (default the client file's first endpoint)"),
 		serverName: serverNameFlag(fs),
-		identity:   fs.String("identity", "", "in place of --config, the person file mvmctl operator person wrote from a certificate the signer issued; needs --passphrase-file, --host-ca and --endpoint"),
+		identity:   fs.String("identity", "", "in place of --config, a person file of a certificate the signer issued; needs --passphrase-file, --host-ca and --endpoint"),
 		passfn:     fs.String("passphrase-file", "", "a file holding the passphrase of the person file"),
-		hostCA:     fs.String("host-ca", "", "with --identity, the authority the host's certificate chains to, PEM: mvmctl signer ca --authority host"),
+		hostCA:     fs.String("host-ca", "", "with --identity, the authority the host's certificate chains to, PEM"),
 	}
 }
 
