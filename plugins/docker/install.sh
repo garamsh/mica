@@ -2,12 +2,15 @@
 # Installs Docker Engine, its CLI, containerd, Buildx and Compose from Docker's apt repository for
 # a Debian or Ubuntu base, as Docker's install guide does, with the repository's key checked
 # against Docker's published fingerprint. The repository is named to apt for this install only,
-# so the layer's /etc/apt names no source the workspace's apt would read. dockerd is the plugin's
-# service; it makes /var/lib/docker on the workspace's root disk when it starts.
+# so the layer's /etc/apt names no source the workspace's apt would read. The plugin's service is
+# <prefix>/bin/mvmd-docker, which mounts the cgroup v2 hierarchy where it is missing and runs
+# dockerd; dockerd makes /var/lib/docker on the workspace's root disk when it starts. iptables and
+# ip6tables are the legacy x_tables ones, which the guest kernel carries, not the nf_tables ones.
 set -euo pipefail
 
 # Docker's release key, https://docs.docker.com/engine/install/debian/.
 fingerprint=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+prefix=${PREFIX:-/usr/local}
 
 fail() { echo "docker: $*" >&2; exit 1; }
 
@@ -80,4 +83,8 @@ done
 echo "deb [arch=$arch signed-by=$work/docker.gpg] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" >"$work/sources/docker.list"
 apt_options=(-o "Dir::Etc::sourceparts=$work/sources")
 apt_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+update-alternatives --set iptables /usr/sbin/iptables-legacy
+update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
+mkdir -p "$prefix/bin"
+install -m 0755 "$(cd "$(dirname "$0")" && pwd)/mvmd-docker" "$prefix/bin/mvmd-docker"
 echo "docker: $(dockerd --version)"
