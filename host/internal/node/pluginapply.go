@@ -99,6 +99,9 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 			set(r, PluginRestartRequired, ReasonNeedsHardware, "it needs nested virtualization, which a restart gives the VM")
 		case req.MemoryBytes > m.GetResources().GetMemoryBytes():
 			set(r, PluginFailed, ReasonNeedsMemory, "it needs %d bytes of memory and the VM has %d; give the Pod more memory", req.MemoryBytes, m.GetResources().GetMemoryBytes())
+		case p.refused[h.machineID][pluginKey(r)] != "":
+			// Offered again it is refused again, and the list merged twice.
+			set(r, PluginFailed, ReasonBaseMismatch, "%s", p.refused[h.machineID][pluginKey(r)])
 		default:
 			apply = append(apply, r)
 		}
@@ -140,6 +143,10 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		if name := refusedPlugin(err); name != "" {
 			if i := slices.IndexFunc(apply, func(r readyPlugin) bool { return r.want.Name == name }); i >= 0 {
 				set(apply[i], PluginFailed, ReasonBaseMismatch, "the VM's guest refused it: %v", err)
+				if p.refused[h.machineID] == nil {
+					p.refused[h.machineID] = map[string]string{}
+				}
+				p.refused[h.machineID][pluginKey(apply[i])] = statuses[apply[i].at].Message
 				apply = slices.Delete(apply, i, i+1)
 				continue
 			}
@@ -188,10 +195,13 @@ func appliedKey(apply []readyPlugin) string {
 	var b strings.Builder
 	b.WriteString("applied:")
 	for _, r := range apply {
-		b.WriteString(r.want.Name + "@" + r.want.Digest.String() + ";")
+		b.WriteString(pluginKey(r) + ";")
 	}
 	return b.String()
 }
+
+// pluginKey names one plugin by its name and manifest digest.
+func pluginKey(r readyPlugin) string { return r.want.Name + "@" + r.want.Digest.String() }
 
 // refusedPlugin answers the plugin a refusal of Apply plugins names as one
 // the guest refused for its base, or "".
@@ -329,6 +339,7 @@ func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h
 	}
 	// The guest booted again and merged nothing.
 	delete(p.applied, h.machineID)
+	delete(p.refused, h.machineID)
 	p.restarted[h.machineID] = requested
 	return p.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationRestartObserved, &requested)
 }

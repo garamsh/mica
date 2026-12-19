@@ -67,6 +67,10 @@ type Plugins struct {
 	// runtime refused nested virtualization.
 	applied     map[string]string
 	unsupported map[string]bool
+	// refused holds, by Machine id, the plugins the VM's guest refused for
+	// its base, by name and manifest digest, with the refusal, so each is
+	// not offered it again.
+	refused map[string]map[string]string
 	// restarted is the AnnotationRestartRequested value each VM was last
 	// restarted for, by Machine id.
 	restarted map[string]string
@@ -89,7 +93,7 @@ func NewPlugins(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, o
 	}
 	p := &Plugins{
 		shim: shim, sandboxes: sandboxes, templates: templates, endpoint: opts.Endpoint, interval: opts.Interval, log: log, now: time.Now,
-		reported: map[nodeapi.Sandbox]bool{}, applied: map[string]string{}, unsupported: map[string]bool{}, restarted: map[string]string{},
+		reported: map[nodeapi.Sandbox]bool{}, applied: map[string]string{}, unsupported: map[string]bool{}, refused: map[string]map[string]string{}, restarted: map[string]string{},
 		inUse: map[string][]string{}, known: map[string]bool{},
 	}
 	// A blob a node agent before this one kept is unused until a list or a
@@ -136,6 +140,7 @@ func (p *Plugins) pass(ctx context.Context) {
 			delete(p.inUse, machineID)
 			delete(p.applied, machineID)
 			delete(p.unsupported, machineID)
+			delete(p.refused, machineID)
 		}
 	}
 	for machineID := range p.restarted {
