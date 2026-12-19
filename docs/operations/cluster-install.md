@@ -11,6 +11,7 @@ Checked by reading `deploy/helm/mvmd/`, `.github/workflows/release.yml` and `lib
 - Values
 - Install
 - The signing policy
+- Plugins in your own registry
 - Connecting the cluster to garam
 - Plain manifests
 
@@ -139,6 +140,10 @@ spec:
 ```
 
 The fields are in `lib/workspaceapi/trustpolicies.yaml`: cosign public keys or keyless identities with an optional Sigstore trusted root, and Notation certificates with their identities. A policy holds no secret. mvmd's chart grants garam nothing on it; garam's chart may let garam write it where you turn that on in its values.
+
+## Plugins in your own registry
+
+Plugins your workspaces use come from the registry their references name. To serve them from a registry of your own, copy a build's OCI layout there with `mvmctl plugin push <layout> <repository>`. A blob over `--chunk-bytes`, 50 MiB by default, is uploaded in chunks of that size, so no request body is larger. A registry behind a proxy with a smaller body limit needs `--chunk-bytes` below it: Cloudflare's edge refuses a body over 100 MB. The registry has to take the OCI distribution's chunked upload, which zot and the CNCF distribution registry do.
 
 ## Connecting the cluster to garam
 
