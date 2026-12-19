@@ -82,6 +82,33 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `tokenBroker.address`, `tokenBroker.audience` | the app token broker the operator's caller runs, and the audience of the gateway's ServiceAccount token for it ([ADR 0174](../architecture/adr/0174-the-egress-gateway-asks-a-token-broker-its-caller-runs-for-a-short-lived-access-token-of-an-app-an-organization-connected-and-the-node-agent-gives-it-each-vms-sandbox-and-principal.md) item 8); empty, no broker is set |
 | `tokenBroker.ca.configMap`, `tokenBroker.ca.key` (`ca.crt`) | a ConfigMap in `gateway.namespace` holding the PEM roots a `dns:///` broker's certificate chains to, mounted on the gateway as `--token-broker-ca-file`; empty, the gateway trusts the host's roots (§The token broker's CA) |
 
+### Callers outside the cluster
+
+`node.nodeAPI.authentication` and `node.nodeAPI.authorization` are written as they are into the `nodeAPI` section of `mvm-node`'s configuration file ([ADR 0125](../architecture/adr/0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md) item 10), so the keys are the file's, and a key it does not know fails the node agent at start. By default the node API accepts the ServiceAccount tokens of programs in the cluster. A caller outside the cluster presents an OIDC token of an issuer you list, or a client certificate of a CA or SPIFFE trust domain you list; each listed source is accepted beside the ServiceAccount tokens unless `serviceAccount.enabled` is `false`.
+
+```yaml
+node:
+  nodeAPI:
+    tlsSecretName: mvm-node-api-tls
+    authentication:
+      jwt:
+        - issuer:
+            url: https://idp.example.com        # https only; its discovery document is read from here
+            audiences: [mvmd-node-api]
+          claimMappings:
+            username: {claim: sub, prefix: "idp:"}      # a prefix is required, if only ""
+            groups: {claim: groups, prefix: "idp:"}     # optional
+      x509:
+        - name: operators
+          certificateAuthority: /host/etc/mvm-node/client-ca.pem
+          username: {from: commonName, prefix: "x509:"}   # commonName, dnsName or uri
+```
+
+- **A file the section names is read inside the `mvm-node` Pod.** The Pod mounts the serving Secret at `/etc/mvm-node/tls`, the configuration at `/etc/mvm-node/config` and the node's root read-only at `/host`, and nothing else. A file you put on each node, such as `/etc/mvm-node/client-ca.pem` above, is at `/host/etc/mvm-node/client-ca.pem` in the Pod. This holds for `x509[].certificateAuthority`, `jwt[].issuer.certificateAuthority` (an issuer whose certificate a public CA signed needs none), `spiffe[].bundleFile` and `workloadAPISocket`, and the `authzen.client` files. The node agent reads an `x509` CA file and a SPIFFE `bundleFile` again when it changes, and keeps the last that parsed; the others it reads at start.
+- **A listed source cannot speak as a Kubernetes identity.** A token of an issuer you list, or a certificate of an `x509` CA you list, is refused when its name or one of its groups, after the prefix, begins `system:`, so a prefix such as `idp:` is what makes a name safe.
+- **Without a decision server, RBAC grants the caller.** Each call is a SubjectAccessReview of the caller's name and groups on the `sandboxes` of `agents.x-k8s.io`, by the subresource of its action (`wake`, `pause`, `restart`, `exec`, `terminal`, `files`, `ports`, `proxy`). Bind a Role or ClusterRole to `idp:alice` or to a group `idp:ops` as to any user. A decision is kept for `authorization.cache.allowTTL` and `denyTTL` (5 seconds by default, at most 60), by the caller's name, groups and attributes, so a change to a group is in effect when the TTL ends.
+- **A token of an issuer lasts no longer than `maxTokenLifetime`** (an hour by default): a token whose `exp` is further from its `iat` is refused.
+
 ### The token broker's CA
 
 A broker reached at `dns:///` is verified against the roots in `--token-broker-ca-file`. A broker that signs its own serving certificate, as garam's connector does, is trusted only through `tokenBroker.ca`. Kubernetes mounts a ConfigMap of the Pod's own namespace alone, so the ConfigMap must be in `gateway.namespace` (`mvmd-gateway`). With a `dns:///` address and no CA, the chart still installs, and warns in the rendered manifest and in the notes `helm install` prints.
