@@ -9,7 +9,7 @@ import (
 // apis are the folders of the API modules: the contract one program serves another.
 var apis = []string{"lib/runtimeapi", "lib/shimapi", "lib/nodeapi"}
 
-// layers holds the direction the programs call each other in, runtime ← mvm-node ← the containerd
+// layers holds the direction the programs call each other in (ADR 0186), runtime ← mvm-node ← the containerd
 // shim. Each key is a unit or a module folder whose imports of the APIs are bounded, and its value
 // the APIs it may import. A module imports its own packages whatever the table says, and a unit or
 // module the table does not name may import any API, as controller/, e2e/, mvmctl/ and tooling/ do.
