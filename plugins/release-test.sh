@@ -30,7 +30,7 @@ while read -r line; do
       "$here/$id/devcontainer-feature.json" "$option" || fail "$id pins the option $option, which its Feature does not declare"
   done
 done <"$work/build"
-grep -q -- '--service dockerd' "$work/build" || fail "docker's build names no dockerd service"
+grep -q -- '--service mvmd-docker' "$work/build" || fail "docker's build names no mvmd-docker service"
 [ "$(grep -oE -- '--service mvmd-display-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = \
   "mvmd-display-screen mvmd-display-wm mvmd-display-vnc mvmd-display-web " ] || fail "display's services are not the screen, wm, vnc and web in order"
 
