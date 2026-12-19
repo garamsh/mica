@@ -13,7 +13,9 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
+# A service still running after a failure is stopped; with none, kill fails, which errexit must not
+# turn into the script's exit status.
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
 
 fail() { echo "install-test: $*" >&2; exit 1; }
 
