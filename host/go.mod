@@ -167,7 +167,6 @@ replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
 
 replace github.com/garamsh/mvmd/lib/wire => ../lib/wire
 
-replace github.com/garamsh/mvmd/lib/connlimit => ../lib/connlimit
 
 replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
 

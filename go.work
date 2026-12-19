@@ -9,7 +9,6 @@ use (
 	./e2e
 	./host
 	./lib/atomicfile
-	./lib/connlimit
 	./lib/identity
 	./lib/init
 	./lib/iso9660
