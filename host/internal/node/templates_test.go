@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
@@ -50,7 +51,14 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 		key = k
 	}
 	id := templateID(key)
-	assert.Equal(t, []string{"CreateMachine " + id, "StartMachine " + id, "SnapshotMachine " + id + " " + id}, filterCalls(rt.callsMade(), id, "CreateMachine", "StartMachine", "SnapshotMachine"))
+	boot := id + bootSnapshotSuffix
+	assert.Equal(t, []string{"CreateMachine " + id, "StartMachine " + id, "SnapshotMachine " + id + " " + boot, "RestoreMachine " + id + " " + boot, "SnapshotMachine " + id + " " + id},
+		filterCalls(rt.callsMade(), id, "CreateMachine", "StartMachine", "SnapshotMachine", "RestoreMachine"),
+		"the boot's snapshot is restored once, with a new identity, and snapshotted again once ready (ADR 0181)")
+	require.Contains(t, rt.restores, id)
+	assert.Equal(t, id, rt.restores[id].GetHostname(), "a new identity, so the handler's mvmd records the pages the guest touches")
+	assert.Contains(t, rt.callsMade(), "DeleteSnapshot "+boot, "the boot's snapshot goes once the second exists")
+	assert.NotContains(t, rt.heldSnapshots(), boot)
 	assert.False(t, rt.exists(id), "the template's own Machine is ended once snapshotted")
 	assert.Equal(t, rt.created["c-1"].GetCommand(), rt.created[id].GetCommand(), "the template boots as its Sandboxes do")
 
@@ -113,4 +121,39 @@ func filterCalls(calls []string, id string, kinds ...string) []string {
 		}
 	}
 	return out
+}
+
+// A template whose restore of its boot's snapshot fails keeps that snapshot
+// as the template's, which restores without a page list (ADR 0181).
+func TestTemplateSnapshotKeepsTheBootsSnapshotWhenItsPagesCannotBeRecorded(t *testing.T) {
+	rt := newFakeRuntime()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	fromTemplate := map[string]string{annotationTemplateRef: "base"}
+	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
+		{Namespace: "team-a", Name: "ws-1"}: {ResourceVersion: "1", Annotations: fromTemplate},
+		{Namespace: "team-a", Name: "ws-2"}: {ResourceVersion: "1", Annotations: fromTemplate},
+	}}
+	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, 0, slog.New(slog.DiscardHandler))
+	startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
+	rt.mu.Lock()
+	rt.restoreErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "restore refused")
+	rt.mu.Unlock()
+	templates.pass(t.Context())
+	require.Len(t, shim.recs.Templates, 1)
+	var held *templateSnapshot
+	var key string
+	for k, v := range shim.recs.Templates {
+		key, held = k, v
+	}
+	boot := templateID(key) + bootSnapshotSuffix
+	assert.Equal(t, boot, held.Snapshot.ID)
+	assert.Contains(t, rt.heldSnapshots(), boot)
+	assert.NotContains(t, rt.callsMade(), "DeleteSnapshot "+boot)
+
+	rt.mu.Lock()
+	rt.restoreErr = nil
+	rt.mu.Unlock()
+	startPodNamed(t, shim, "sb-2", "c-2", "ws-2", "uid-2")
+	require.Contains(t, rt.restores, "c-2")
+	assert.Equal(t, boot, rt.restores["c-2"].GetSnapshotId(), "later Sandboxes are restored from it")
 }

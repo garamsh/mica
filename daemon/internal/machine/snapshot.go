@@ -386,6 +386,7 @@ func (s *service) restorePlan(m Machine, request RequestID, files SnapshotFiles)
 	return bootPlan{
 		machine:       m,
 		restoredDisks: m.Disks,
+		newIdentity:   m.Hostname != "",
 		describe: func(ctx context.Context, boot BootSpec) (ProcessDescription, error) {
 			return s.driver.DescribeRestore(ctx, id, boot, files.State)
 		},

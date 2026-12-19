@@ -47,6 +47,8 @@ func TestRestore_NewIdentity(t *testing.T) {
 	assert.NotEqual(t, a[0].Entropy, b[0].Entropy, "each restore reseeds with its own bytes")
 	assert.Nil(t, wake[0].Identity, "a restore with no hostname keeps the snapshot's identity")
 	assert.Equal(t, "ws-a", e.requireState(t, "a", machine.StateRunning).Hostname)
+	assert.True(t, e.driver.RestoredWith("a").NewIdentity, "the Driver is told the restore gives a new identity (ADR 0181)")
+	assert.False(t, e.driver.RestoredWith("wake").NewIdentity)
 
 	require.NoError(t, e.svc.RestoreSnapshotRef(ctx, "a", "r-a", ref, machine.RestoreOptions{Hostname: "ws-a"}, narrowPolicy), "the same request again")
 	require.ErrorIs(t, e.svc.RestoreSnapshotRef(ctx, "a", "r-a", ref, machine.RestoreOptions{Hostname: "ws-c"}, narrowPolicy), machine.ErrConflict)
