@@ -246,14 +246,15 @@ func (s *Store) open(d descriptor, id machine.SnapshotID) (manifest, machine.Sna
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return manifest{}, machine.Snapshot{}, record{}, fmt.Errorf("snapshot %q: read the manifest: %w", id, err)
 	}
-	if m.ArtifactType != ArtifactType || m.Config.MediaType != ConfigMediaType {
-		return manifest{}, machine.Snapshot{}, record{}, fmt.Errorf("snapshot %q: the manifest is of artifact type %q, this store reads %q", id, m.ArtifactType, ArtifactType)
+	f, err := formatOf(m)
+	if err != nil {
+		return manifest{}, machine.Snapshot{}, record{}, fmt.Errorf("snapshot %q: %w", id, err)
 	}
 	raw, err = s.readBlob(m.Config)
 	if err != nil {
 		return manifest{}, machine.Snapshot{}, record{}, fmt.Errorf("snapshot %q: read the config: %w", id, err)
 	}
-	snapshot, rec, err := decodeRecord(raw, recordVersion)
+	snapshot, rec, err := decodeRecord(raw, f.recordVersion)
 	if err != nil {
 		return manifest{}, machine.Snapshot{}, record{}, fmt.Errorf("snapshot %q: read the config: %w", id, err)
 	}
