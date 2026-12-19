@@ -6,6 +6,9 @@
 #   release.sh node-start <dir>   starts mvmd as root on this KVM host from the release's installed
 #                                 packages, its state and socket under <dir>, and arms its fencing
 #                                 deadline for the build with the grpcurl at $GRPCURL (ADR 0162).
+#   release.sh node-config <dir> <resolver>...
+#                                 writes <dir>/config.json from <dir>/template.json, the part of
+#                                 node-start that needs neither root nor KVM.
 #   release.sh node-stop <dir>    stops that mvmd.
 #   release.sh build <socket> <layouts>
 #                                 builds each plugin on every base through the runtime API at
@@ -59,6 +62,19 @@ mvmctl() {
   fi
 }
 
+# node_config writes <dir>/config.json from <dir>/template.json with the socket and state under <dir>
+# and the given resolvers. jq reads the template on stdin: after --args every argument is a
+# positional string, a file named there is not read.
+node_config() {
+  local dir=$1
+  shift
+  # The image cache is on the runner's disk, whose file system takes no fs-verity.
+  jq --arg socket "$dir/mvmd.sock" --arg state "$dir/state" --args \
+    '.socket.path = $socket | .state_dir = $state | .image_store.integrity = "digest-at-pull"
+     | .network.resolvers = $ARGS.positional' "$@" <"$dir/template.json" >"$dir/config.json"
+  [ -s "$dir/config.json" ] || fail "the mvmd configuration at $dir/config.json is empty"
+}
+
 node_start() {
   local dir=$1 upstream=()
   [ -n "${GRPCURL:-}" ] || fail "GRPCURL names no grpcurl"
@@ -71,11 +87,7 @@ node_start() {
   [ ${#upstream[@]} -gt 0 ] || fail "the host has no upstream resolver for the builder VMs"
   mvmctl gen mvmd-config --template /usr/share/mvmd/mvmd.json.tmpl --guest /usr/lib/mvmd/guest/guest.json \
     --vmm-dir /usr/lib/mvmd/vmm --out "$dir/template.json"
-  # The image cache is on the runner's disk, whose file system takes no fs-verity.
-  jq --arg socket "$dir/mvmd.sock" --arg state "$dir/state" --args \
-    '.socket.path = $socket | .state_dir = $state | .image_store.integrity = "digest-at-pull"
-     | .network.resolvers = $ARGS.positional' \
-    "$dir/template.json" "${upstream[@]}" >"$dir/config.json"
+  node_config "$dir" "${upstream[@]}"
   mvmd -config "$dir/config.json" >"$dir/mvmd.log" 2>&1 &
   echo $! >"$dir/mvmd.pid"
   for _ in $(seq 120); do
@@ -138,6 +150,7 @@ push() {
 
 case ${1:-} in
   node-start) [ $# -eq 2 ] || fail "usage: release.sh node-start <dir>"; node_start "$2" ;;
+  node-config) [ $# -ge 3 ] || fail "usage: release.sh node-config <dir> <resolver>..."; node_config "${@:2}" ;;
   node-stop) [ $# -eq 2 ] || fail "usage: release.sh node-stop <dir>"; node_stop "$2" ;;
   build) [ $# -eq 3 ] || fail "usage: release.sh build <socket> <layouts>"; build "$2" "$3" ;;
   tags) [ $# -eq 2 ] || fail "usage: release.sh tags <prefix>"; tags "$2" ;;
