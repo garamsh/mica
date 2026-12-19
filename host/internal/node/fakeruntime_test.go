@@ -60,11 +60,18 @@ type fakeRuntime struct {
 	// when set, is called with each SnapshotMachine's snapshot id first.
 	snapshotErr error
 	onSnapshot  func(id string)
-	// onPull and onStart, when set, are called first by each PullImage with
-	// its repository and each StartMachine with its machine, outside mu, so
-	// a test holds the call where it wants.
-	onPull  func(repository string)
-	onStart func(id string)
+	// onPull, onStart and onRestore, when set, are called first by each
+	// PullImage with its repository and each StartMachine and RestoreMachine
+	// with its machine, outside mu, so a test holds the call where it wants.
+	onPull    func(repository string)
+	onStart   func(id string)
+	onRestore func(id string)
+	// onRead, when set, is called first by each ReadExecOutput with its
+	// machine, outside mu.
+	onRead func(machineID string)
+	// outputGone, by machine, is the earliest offset of its entrypoint's
+	// output mvmd still holds: a read from before it is answered gone.
+	outputGone map[string]uint64
 	// layerDir is the node's layer directory, where AttachLayer finds the
 	// file of a digest; layers are each machine's attached layers and the
 	// file each was found at, hardware what its last start that named one
@@ -341,6 +348,9 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 // the snapshotted machine's, with the output it had, and answers it with the
 // addresses Inspect would.
 func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineRequest) (*v1alpha2.RestoreMachineResponse, error) {
+	if f.onRestore != nil {
+		f.onRestore(req.GetMachineId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("RestoreMachine " + req.GetMachineId() + " " + req.GetSnapshotId())
@@ -456,12 +466,20 @@ func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alp
 }
 
 func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadExecOutputResponse]) error {
+	if f.onRead != nil {
+		f.onRead(req.GetMachineId())
+	}
 	f.mu.Lock()
 	e, ok := f.execs[req.GetExecId()]
+	earliest, gone := uint64(0), false
 	if req.GetExecId() == entrypointExec {
 		e, ok = f.entrypoints[req.GetMachineId()]
+		earliest, gone = f.outputGone[req.GetMachineId()]
 	}
 	f.mu.Unlock()
+	if gone && req.GetAfterOffset() < earliest {
+		return v1alpha2.NewOutputGone("the output before it was dropped", earliest)
+	}
 	if !ok {
 		return v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
 	}

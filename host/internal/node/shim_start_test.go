@@ -157,3 +157,81 @@ func TestADeleteWhileTheImageIsPulledLeavesNoVM(t *testing.T) {
 	assert.Contains(t, rt.callsMade(), "CreateMachine ctr-1", "the setup: the VM was made after the Delete")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_UNSPECIFIED, rt.state("ctr-1"), "no VM is left without its container")
 }
+
+// A VM restored from a template snapshot holds back no other container's
+// call while it restores. The control is the held Start, which succeeds as a
+// restore once released.
+func TestARestoreFromATemplateHoldsNoOtherContainerBack(t *testing.T) {
+	rt := newFakeRuntime()
+	hook, held, release := holdCall("ctr-2")
+	rt.onRestore = hook
+	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	createContainer(t, api, "pod-2", "ctr-2")
+	rt.mu.Lock()
+	rt.snapshots["tpl"] = "ctr-1"
+	rt.mu.Unlock()
+	shim.mu.Lock()
+	shim.recs.Containers["ctr-2"].FromTemplate = &templateStart{Key: "k", Snapshot: snapshotRef{ID: "tpl", Digest: fakeDigest("tpl")}, Hostname: "ws-2"}
+	shim.mu.Unlock()
+
+	started := make(chan error, 1)
+	go func() {
+		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-2"})
+		started <- err
+	}()
+	<-held
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	st, err := api.State(ctx, &v1alpha1.StateRequest{ContainerId: "ctr-1"})
+	require.NoError(t, err, "another container's call is answered while the VM restores")
+	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, st.GetStatus())
+
+	close(release)
+	require.NoError(t, <-started, "the control: the held Start succeeds")
+	rt.mu.Lock()
+	restore := rt.restores["ctr-2"]
+	rt.mu.Unlock()
+	require.NotNil(t, restore, "the setup: the container is restored from the template")
+	assert.Equal(t, "tpl", restore.GetSnapshotId())
+	assert.Equal(t, "ws-2", restore.GetHostname())
+}
+
+// Two waiters woken by a process's exit answer that exit even when a Delete
+// takes the process before they look at it again. The control, a process a
+// Delete took before it ever ran answering not-found, is
+// TestDeleteWakesTheWaitersOfAProcessThatNeverRan.
+func TestWaitersOfAnExitedProcessGetItsExitAfterADelete(t *testing.T) {
+	rt := newFakeRuntime()
+	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+
+	type answer struct {
+		resp *v1alpha1.WaitResponse
+		err  error
+	}
+	answers := make(chan answer, 2)
+	for range 2 {
+		go func() {
+			resp, err := api.Wait(t.Context(), &v1alpha1.WaitRequest{ContainerId: "ctr-1"})
+			answers <- answer{resp, err}
+		}()
+	}
+	time.Sleep(100 * time.Millisecond) // both waiters wait on the process
+	// The exit and the Delete's taking of the process under one hold of the
+	// records' lock, so neither waiter looks between them.
+	shim.mu.Lock()
+	c := shim.recs.Containers["ctr-1"]
+	require.Equal(t, statusRunning, c.Proc.Status, "the setup: the process runs")
+	shim.stop("ctr-1", "", c.Proc, 7)
+	delete(shim.recs.Containers, "ctr-1")
+	shim.mu.Unlock()
+
+	for range 2 {
+		a := <-answers
+		require.NoError(t, a.err)
+		assert.Equal(t, uint32(7), a.resp.GetExit().GetStatus())
+	}
+}
