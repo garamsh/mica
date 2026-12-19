@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,11 @@ func failPlugin(reason, format string, args ...any) *pluginFailure {
 type pulledPlugin struct {
 	verdict trust.Verdict
 	config  plugin.Config
+	// blobs are the manifest's, the config's and the layers' digests; usr
+	// and etc are the layers', etc nil for none.
+	blobs []trust.Digest
+	usr   trust.Digest
+	etc   *trust.Digest
 }
 
 // pluginCache holds the blobs of the plugins the node pulled, one read-only
@@ -297,7 +303,17 @@ func pullPlugin(ctx context.Context, reg PluginRegistry, policies TrustPolicyRea
 	if config.Name == "" || config.Base.OSID == "" || config.Base.Architecture == "" {
 		return pulledPlugin{}, failPlugin(ReasonPluginNotAPlugin, "the config names no plugin, base ID or architecture")
 	}
-	return pulledPlugin{verdict: verdict, config: config}, nil
+	pulled := pulledPlugin{verdict: verdict, config: config, blobs: []trust.Digest{p.Digest, configBlob.Digest}}
+	for _, l := range layers {
+		pulled.blobs = append(pulled.blobs, l.Digest)
+		if l.MediaType == plugin.MediaTypeEtcLayer {
+			etc := l.Digest
+			pulled.etc = &etc
+		} else {
+			pulled.usr = l.Digest
+		}
+	}
+	return pulled, nil
 }
 
 func pullBlob(ctx context.Context, reg PluginRegistry, cache pluginCache, repository string, b PluginBlob) error {
@@ -363,3 +379,42 @@ func (pp *pluginPuller) outcome(ctx context.Context, p wantedPlugin) (pulledPlug
 
 // wait waits for the pulls running to end.
 func (pp *pluginPuller) wait() { pp.running.Wait() }
+
+// busy reports whether a pull runs.
+func (pp *pluginPuller) busy() bool {
+	pp.mu.Lock()
+	defer pp.mu.Unlock()
+	for _, pull := range pp.pulls {
+		if pull.running {
+			return true
+		}
+	}
+	return false
+}
+
+// blobs answers the blobs of p's last pull that succeeded, none when it has
+// not; it starts no pull.
+func (pp *pluginPuller) blobs(p wantedPlugin) []trust.Digest {
+	if !p.Pinned {
+		return nil
+	}
+	pp.mu.Lock()
+	defer pp.mu.Unlock()
+	pull, ok := pp.pulls[p.Repository+"@"+p.Digest.String()]
+	if !ok || !pull.done || pull.failure != nil {
+		return nil
+	}
+	return pull.pulled.blobs
+}
+
+// forget drops the outcome of each pull whose blobs hold d, which left the
+// cache, so the plugin is pulled again before it is used.
+func (pp *pluginPuller) forget(d string) {
+	pp.mu.Lock()
+	defer pp.mu.Unlock()
+	for key, pull := range pp.pulls {
+		if !pull.running && slices.ContainsFunc(pull.pulled.blobs, func(b trust.Digest) bool { return b.String() == d }) {
+			delete(pp.pulls, key)
+		}
+	}
+}

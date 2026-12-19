@@ -196,6 +196,7 @@ func TestChart_StateDirIsTheNodesPathInThePod(t *testing.T) {
 		require.NoError(t, yaml.Unmarshal([]byte(raw), &cfg), h)
 		assert.Equal(t, "/var/mnt/mvmd-state/"+h, cfg["state_dir"], h)
 		assert.Equal(t, "digest-at-pull", cfg["image_store"].(map[string]any)["integrity"], h)
+		assert.Equal(t, "/var/mnt/mvmd-state/mvm-node/plugins/sha256", cfg["layers"].(map[string]any)["directory"], h+" attaches layers from mvm-node's plugin cache")
 	}
 }
 

@@ -43,9 +43,16 @@ func (s *Server) StartMachine(ctx context.Context, req *v1alpha2.StartMachineReq
 	if err != nil {
 		return nil, err
 	}
+	var update *machine.RunUpdate
 	if u := req.GetRunUpdate(); u != nil {
-		err = s.machines.StartWith(ctx, id, machine.RunUpdate{Env: envOf(u.GetEnv()), Files: filesOf(u.GetFiles())})
-	} else {
+		update = &machine.RunUpdate{Env: envOf(u.GetEnv()), Files: filesOf(u.GetFiles())}
+	}
+	switch h := req.GetHardware(); {
+	case h != nil:
+		err = s.machines.StartWithHardware(ctx, id, update, machine.Hardware{NestedVirtualization: h.GetNestedVirtualization()})
+	case update != nil:
+		err = s.machines.StartWith(ctx, id, *update)
+	default:
 		err = s.machines.Start(ctx, id)
 	}
 	if err != nil {

@@ -46,6 +46,9 @@ const (
 	// CapabilityHostDirectory gives a Machine one directory of the host through
 	// virtio-fs (ADR 0110).
 	CapabilityHostDirectory Capability = "host-directory"
+	// CapabilityNestedVirtualization gives a Machine's guest nested
+	// virtualization when a start asks for it (ADR 0180 item 7).
+	CapabilityNestedVirtualization Capability = "nested-virtualization"
 )
 
 // DriverInfo names the Driver in service and what it supports.
@@ -153,6 +156,9 @@ type BootSpec struct {
 	// none: the supervisor and the VMM run below the path CgroupPath gives for
 	// it.
 	Cgroup string
+	// Hardware is what the Machine's starts give it beyond its resources; a
+	// Driver gives only what its capabilities report.
+	Hardware Hardware
 	// NewIdentity is set for a restore that gives the guest a new identity,
 	// the way a Machine is made from a template's snapshot (ADR 0118 item 2):
 	// a Driver that serves memory lazily records the pages such a guest

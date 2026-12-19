@@ -58,14 +58,16 @@ type identity struct {
 
 var _ machine.Layers = (*Directory)(nil)
 
-// New returns the layer directory at dir, which must be an absolute path of an
-// existing directory.
+// New returns the layer directory at dir, which must be an absolute path. It
+// may not exist yet, since the client that fills it can start after mvmd; a
+// path that exists and is not a directory is refused.
 func New(dir string) (*Directory, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("the layer directory %q is not an absolute path", dir)
 	}
 	info, err := os.Stat(dir)
 	switch {
+	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return nil, fmt.Errorf("the layer directory: %w", err)
 	case !info.IsDir():

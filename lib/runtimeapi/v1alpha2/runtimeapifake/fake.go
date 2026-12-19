@@ -108,7 +108,8 @@ type Server struct {
 type Option func(*Server)
 
 // WithCapabilities sets the Driver's capabilities. Without it the Driver has the snapshot, the
-// disk hotplug, the CPU, memory and disk resize, and the console capabilities.
+// disk hotplug, the CPU, memory and disk resize, the console and the nested virtualization
+// capabilities.
 func WithCapabilities(capabilities ...v1alpha2.Capability) Option {
 	return func(s *Server) { s.capabilities = slices.Clone(capabilities) }
 }
@@ -129,6 +130,7 @@ func New(options ...Option) *Server {
 		capabilities: []v1alpha2.Capability{
 			v1alpha2.Capability_CAPABILITY_SNAPSHOT, v1alpha2.Capability_CAPABILITY_DISK_HOTPLUG, v1alpha2.Capability_CAPABILITY_CPU_RESIZE,
 			v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE, v1alpha2.Capability_CAPABILITY_DISK_RESIZE, v1alpha2.Capability_CAPABILITY_CONSOLE,
+			v1alpha2.Capability_CAPABILITY_NESTED_VIRTUALIZATION,
 		},
 		now:            time.Now,
 		images:         map[string]*v1alpha2.Image{},

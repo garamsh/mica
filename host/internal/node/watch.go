@@ -42,7 +42,7 @@ func (s *Shim) watch(containerID string) {
 				return
 			case <-ticker.C:
 			}
-			machineID, awake := s.awakeMachine(containerID)
+			machineID, epoch, awake := s.awakeMachine(containerID)
 			if !awake {
 				continue
 			}
@@ -61,7 +61,7 @@ func (s *Shim) watch(containerID string) {
 			default:
 				continue
 			}
-			if s.movedOn(containerID, machineID) {
+			if s.movedOn(containerID, machineID, epoch) {
 				continue
 			}
 			select {
@@ -88,25 +88,27 @@ func (s *Shim) watch(containerID string) {
 
 // awakeMachine answers the Machine the records name for a container's VM,
 // and false while the VM sleeps on the node's disk or the container is gone.
-func (s *Shim) awakeMachine(containerID string) (string, bool) {
+func (s *Shim) awakeMachine(containerID string) (string, uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.recs.Containers[containerID]
 	if !ok || c.Disk != nil {
-		return "", false
+		return "", 0, false
 	}
-	return c.MachineID, true
+	epoch := s.restarts[c.MachineID]
+	return c.MachineID, epoch, epoch%2 == 0
 }
 
 // movedOn answers whether a container's VM is no longer machineID's: it
 // sleeps on the node's disk, or a restore made it another Machine. A
 // Machine ended for the disk depth is such a one, and its end is not the
-// container's.
-func (s *Shim) movedOn(containerID, machineID string) bool {
+// container's. So is a Machine the node agent restarts or restarted since
+// epoch, the count of its restarts read before it was looked at.
+func (s *Shim) movedOn(containerID, machineID string, epoch uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.recs.Containers[containerID]
-	return ok && (c.Disk != nil || c.MachineID != machineID)
+	return ok && (c.Disk != nil || c.MachineID != machineID || s.restarts[machineID] != epoch)
 }
 
 // stoppedExitStatus answers the shim API's exit status of a container whose
@@ -152,9 +154,11 @@ func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed
 			cur, ok := s.recs.Containers[containerID]
 			var after uint64
 			var machineID string
+			var epoch uint64
 			onDisk := false
 			if ok {
 				after, machineID, onDisk = cur.Proc.Relayed, cur.MachineID, cur.Disk != nil
+				epoch = s.restarts[machineID]
 			}
 			s.mu.Unlock()
 			if !ok {
@@ -170,7 +174,7 @@ func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed
 					s.setRelayed(containerID, "", earliest)
 					continue
 				}
-				if !s.movedOn(containerID, machineID) {
+				if !s.movedOn(containerID, machineID, epoch) {
 					if err == nil {
 						return
 					}

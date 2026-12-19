@@ -139,6 +139,9 @@ enum Capability {
   CAPABILITY_DISK_RESIZE = 6;
   // The Driver serves one host directory to a Machine's guest (ADR 0110).
   CAPABILITY_HOST_DIRECTORY = 7;
+  // The Driver gives a Machine's guest nested virtualization, which a start
+  // asks for in Hardware (release 8, ADR 0180 item 7).
+  CAPABILITY_NESTED_VIRTUALIZATION = 8;
 }
 
 // ImageRef locates an image to pull: the repository to fetch it from and the
@@ -304,6 +307,17 @@ message Machine {
   // The plugin layers attached to the Machine (release 7, ADR 0180), in the
   // order they were attached.
   repeated Layer layers = 30;
+  // The hardware the Machine's last start that named one gave it, kept for its
+  // later starts (release 8, ADR 0180 item 7); absent for none.
+  Hardware hardware = 31;
+}
+
+// Hardware is what a start gives a Created or Stopped Machine beyond its
+// resources (ADR 0180 item 7).
+message Hardware {
+  // Nested virtualization, on a Driver that reports
+  // CAPABILITY_NESTED_VIRTUALIZATION.
+  bool nested_virtualization = 1;
 }
 
 // A plugin layer: a read-only EROFS file of the node's layer directory, named
@@ -624,6 +638,11 @@ message StartMachineRequest {
   // user and working directory are not changed by a start. On a Machine that is
   // Running, present is accepted only when it equals what the record holds.
   RunUpdate run_update = 2;
+  // Optional (release 8). Present replaces the hardware of a Created or
+  // Stopped Machine for this start and its later ones; on a Running Machine it
+  // is PRECONDITION_FAILED unless it equals the Machine's, and hardware a
+  // Driver cannot give is UNSUPPORTED. Absent keeps the Machine's.
+  Hardware hardware = 3;
 }
 
 message StartMachineResponse {

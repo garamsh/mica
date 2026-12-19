@@ -88,6 +88,10 @@ type Shim struct {
 	// done holds, per held process not yet stopped, a channel closed when it
 	// stops.
 	done map[procKey]chan struct{}
+	// restarts counts the restarts the node agent made of each Machine, by
+	// its id: odd while one runs, so the watch takes neither its stop nor a
+	// state read across it as the container's end.
+	restarts map[string]uint64
 
 	// sleep keeps each VM's use and sleep, which has a lock of its own.
 	sleep *sleepBook
@@ -122,7 +126,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
+	s := &Shim{path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range recs.Containers {

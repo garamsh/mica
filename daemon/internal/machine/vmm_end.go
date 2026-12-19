@@ -59,7 +59,7 @@ func (s *service) restartDue(ctx context.Context, wait bool) {
 			defer started.Done()
 			defer s.restarts.Done()
 			// A refusal or a failure is recorded on the Machine by start.
-			_ = s.start(ctx, id, nil, true)
+			_ = s.start(ctx, id, nil, nil, true)
 		}()
 	}
 	if wait {
