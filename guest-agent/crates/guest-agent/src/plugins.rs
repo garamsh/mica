@@ -347,11 +347,13 @@ impl Applied {
         }
 
         let named: HashSet<Uuid> = wanted.iter().flat_map(Plugin::layers).collect();
+        // In the order the plugins applied before name them, each one's usr layer first, so the
+        // detaches come in one order and not in the map's.
         let unnamed: Vec<Uuid> = self
-            .mounted
-            .keys()
-            .filter(|layer| !named.contains(layer))
-            .copied()
+            .plugins
+            .iter()
+            .flat_map(Plugin::layers)
+            .filter(|layer| !named.contains(layer) && self.mounted.contains_key(layer))
             .collect();
         self.unmount(context, unnamed.into_iter()).await;
         dirs.retain(|layer, _| named.contains(layer));
