@@ -15,9 +15,9 @@ require (
 require (
 	github.com/garamsh/mvmd/lib/init v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/plugin v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
 	github.com/garamsh/mvmd/lib/trust v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/workspaceapi v0.0.0-00010101000000-000000000000
-	github.com/garamsh/sluice/sealed v0.1.0-dev.3
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/sigstore/protobuf-specs v0.5.1
@@ -115,13 +115,11 @@ require (
 	golang.org/x/crypto v0.60.0 // indirect
 )
 
-
 replace github.com/garamsh/mvmd/lib/identity => ../lib/identity
 
 replace github.com/garamsh/mvmd/lib/iso9660 => ../lib/iso9660
 
 replace github.com/garamsh/mvmd/lib/layout => ../lib/layout
-
 
 replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
 
@@ -129,10 +127,10 @@ replace github.com/garamsh/mvmd/lib/wire => ../lib/wire
 
 replace github.com/garamsh/mvmd/lib/init => ../lib/init
 
-
-
 replace github.com/garamsh/mvmd/lib/plugin => ../lib/plugin
 
 replace github.com/garamsh/mvmd/lib/trust => ../lib/trust
 
 replace github.com/garamsh/mvmd/lib/workspaceapi => ../lib/workspaceapi
+
+replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
