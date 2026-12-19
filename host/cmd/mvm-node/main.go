@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -33,6 +34,7 @@ import (
 
 	"github.com/garamsh/mvmd/host/internal/node"
 	"github.com/garamsh/mvmd/host/internal/node/nodeauth"
+	"github.com/garamsh/mvmd/host/internal/node/oci"
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
 	"github.com/garamsh/mvmd/lib/metrics"
 	"github.com/garamsh/mvmd/lib/runtimeapi"
@@ -225,6 +227,16 @@ func run() error {
 		go reporter.Run(ctx)
 		wake := node.NewWakeProxy(shim, api, *wakeHost, 0, log)
 		go wake.Run(ctx)
+		plugins, err := node.NewPlugins(shim, api, api, node.PluginOptions{
+			Registry: oci.New(&http.Client{}),
+			Policies: api,
+			Dir:      filepath.Join(filepath.Dir(*statePath), "plugins"),
+			Endpoint: apiEndpoint,
+		}, log)
+		if err != nil {
+			return err
+		}
+		go plugins.Run(ctx)
 	}
 	switch {
 	case *egressCtl == "":
