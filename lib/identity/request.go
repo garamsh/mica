@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/machineapi/signedrequest"
+	"github.com/garamsh/mvmd/lib/identity/internal/signedrequest"
 )
 
-// The form of a signed request is lib/machineapi/signedrequest's, which a Machine API caller
-// signs its renewal with and which needs no module of naru.
+// The form of a signed request is internal/signedrequest's, which lib/machineapi held while a
+// Machine API caller signed its renewal with it (#1148 removed the Machine API).
 var (
 	// ErrRequestAction is returned when a request was signed for another action.
 	ErrRequestAction = signedrequest.ErrAction

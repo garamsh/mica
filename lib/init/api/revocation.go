@@ -1,20 +1,20 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/garamsh/mvmd/lib/identity"
 	"github.com/garamsh/mvmd/lib/init/config"
-	"github.com/garamsh/mvmd/lib/orchapi"
 )
 
 // revocationTTL is how long the API uses a revocation list before it asks for a fresh one.
 const revocationTTL = 30 * time.Second
 
 // revocationSource returns where the Node API reads the signed revocation list from, per the
-// Node's configuration: the signer on this Node, over socket, or else orch. It is nil when the Node
-// has neither. The source is read once, when the API starts; a reload changes the key and the max
+// Node's configuration: the signer on this Node, over socket. It is nil when the Node has none. orch,
+// the other source, was removed (#1148), so a configuration that names it is refused. The source is read once, when the API starts; a reload changes the key and the max
 // age but not where the list comes from.
 func revocationSource(spec config.Spec, socket string) (identity.CRLSource, error) {
 	from, ok := spec.RevocationFrom()
@@ -24,7 +24,7 @@ func revocationSource(spec config.Spec, socket string) (identity.CRLSource, erro
 	case from.Socket != "":
 		return identity.SocketSource{Path: socket}, nil
 	}
-	return orchapi.RevocationSource(from.OrchURL, from.OrchCASHA256)
+	return nil, errors.New("spec.host.orch: orch was removed, so no revocation list can be read from it")
 }
 
 // newRevocations returns the list the API checks its clients against, and nil when a has no
