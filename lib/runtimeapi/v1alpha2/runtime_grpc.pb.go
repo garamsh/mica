@@ -42,6 +42,9 @@ const (
 	RuntimeService_AttachDisk_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/AttachDisk"
 	RuntimeService_DetachDisk_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/DetachDisk"
 	RuntimeService_SetResources_FullMethodName         = "/mvmd.runtime.v1alpha2.RuntimeService/SetResources"
+	RuntimeService_AttachLayer_FullMethodName          = "/mvmd.runtime.v1alpha2.RuntimeService/AttachLayer"
+	RuntimeService_DetachLayer_FullMethodName          = "/mvmd.runtime.v1alpha2.RuntimeService/DetachLayer"
+	RuntimeService_ApplyPlugins_FullMethodName         = "/mvmd.runtime.v1alpha2.RuntimeService/ApplyPlugins"
 	RuntimeService_SetNetworkPolicy_FullMethodName     = "/mvmd.runtime.v1alpha2.RuntimeService/SetNetworkPolicy"
 	RuntimeService_GetRuntimeInfo_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/GetRuntimeInfo"
 	RuntimeService_InspectMachine_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/InspectMachine"
@@ -100,6 +103,10 @@ type RuntimeServiceClient interface {
 	AttachDisk(ctx context.Context, in *AttachDiskRequest, opts ...grpc.CallOption) (*AttachDiskResponse, error)
 	DetachDisk(ctx context.Context, in *DetachDiskRequest, opts ...grpc.CallOption) (*DetachDiskResponse, error)
 	SetResources(ctx context.Context, in *SetResourcesRequest, opts ...grpc.CallOption) (*SetResourcesResponse, error)
+	// Plugin layers and plugins (release 7, ADR 0180).
+	AttachLayer(ctx context.Context, in *AttachLayerRequest, opts ...grpc.CallOption) (*AttachLayerResponse, error)
+	DetachLayer(ctx context.Context, in *DetachLayerRequest, opts ...grpc.CallOption) (*DetachLayerResponse, error)
+	ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error)
 	// Network policy (release 3).
 	SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
@@ -349,6 +356,36 @@ func (c *runtimeServiceClient) SetResources(ctx context.Context, in *SetResource
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetResourcesResponse)
 	err := c.cc.Invoke(ctx, RuntimeService_SetResources_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) AttachLayer(ctx context.Context, in *AttachLayerRequest, opts ...grpc.CallOption) (*AttachLayerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AttachLayerResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_AttachLayer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) DetachLayer(ctx context.Context, in *DetachLayerRequest, opts ...grpc.CallOption) (*DetachLayerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DetachLayerResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_DetachLayer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApplyPluginsResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_ApplyPlugins_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -699,6 +736,10 @@ type RuntimeServiceServer interface {
 	AttachDisk(context.Context, *AttachDiskRequest) (*AttachDiskResponse, error)
 	DetachDisk(context.Context, *DetachDiskRequest) (*DetachDiskResponse, error)
 	SetResources(context.Context, *SetResourcesRequest) (*SetResourcesResponse, error)
+	// Plugin layers and plugins (release 7, ADR 0180).
+	AttachLayer(context.Context, *AttachLayerRequest) (*AttachLayerResponse, error)
+	DetachLayer(context.Context, *DetachLayerRequest) (*DetachLayerResponse, error)
+	ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error)
 	// Network policy (release 3).
 	SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
@@ -801,6 +842,15 @@ func (UnimplementedRuntimeServiceServer) DetachDisk(context.Context, *DetachDisk
 }
 func (UnimplementedRuntimeServiceServer) SetResources(context.Context, *SetResourcesRequest) (*SetResourcesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetResources not implemented")
+}
+func (UnimplementedRuntimeServiceServer) AttachLayer(context.Context, *AttachLayerRequest) (*AttachLayerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AttachLayer not implemented")
+}
+func (UnimplementedRuntimeServiceServer) DetachLayer(context.Context, *DetachLayerRequest) (*DetachLayerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DetachLayer not implemented")
+}
+func (UnimplementedRuntimeServiceServer) ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApplyPlugins not implemented")
 }
 func (UnimplementedRuntimeServiceServer) SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetNetworkPolicy not implemented")
@@ -1239,6 +1289,60 @@ func _RuntimeService_SetResources_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RuntimeServiceServer).SetResources(ctx, req.(*SetResourcesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_AttachLayer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AttachLayerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).AttachLayer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_AttachLayer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).AttachLayer(ctx, req.(*AttachLayerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_DetachLayer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DetachLayerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).DetachLayer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_DetachLayer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).DetachLayer(ctx, req.(*DetachLayerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_ApplyPlugins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApplyPluginsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).ApplyPlugins(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_ApplyPlugins_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).ApplyPlugins(ctx, req.(*ApplyPluginsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1721,6 +1825,18 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetResources",
 			Handler:    _RuntimeService_SetResources_Handler,
+		},
+		{
+			MethodName: "AttachLayer",
+			Handler:    _RuntimeService_AttachLayer_Handler,
+		},
+		{
+			MethodName: "DetachLayer",
+			Handler:    _RuntimeService_DetachLayer_Handler,
+		},
+		{
+			MethodName: "ApplyPlugins",
+			Handler:    _RuntimeService_ApplyPlugins_Handler,
 		},
 		{
 			MethodName: "SetNetworkPolicy",

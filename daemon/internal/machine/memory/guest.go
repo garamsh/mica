@@ -52,7 +52,14 @@ type Guest struct {
 	devSize    map[machine.MachineID]map[machine.DiskID]uint64
 	grows      map[machine.MachineID][]machine.DiskID
 	probeFeeds map[machine.MachineID]*probeFeed
-	agent      machine.GuestAgent
+	// layerDisks are the disks the layers of each filesystem UUID go by, as
+	// Layer names them; plugins are each guest's merged plugins and services
+	// its running services' execs; serviceStarts counts each service's starts.
+	layerDisks    map[string]machine.DiskID
+	plugins       map[machine.MachineID][]machine.GuestPlugin
+	services      map[machine.MachineID][]machine.ExecID
+	serviceStarts map[string]int
+	agent         machine.GuestAgent
 	// programs is whether Exec runs its command as one of programs.go's.
 	programs bool
 }
@@ -80,27 +87,31 @@ type guestExec struct {
 // retention bytes of each command's output, all of it when retention is zero.
 func NewGuest(retention int) *Guest {
 	return &Guest{
-		files:      make(map[machine.MachineID]map[string][]byte),
-		owners:     make(map[machine.MachineID]map[string]machine.IDs),
-		special:    make(map[machine.MachineID]map[string]bool),
-		execs:      make(map[machine.ExecID]*guestExec),
-		signals:    make(map[machine.ExecID][]int32),
-		catchUps:   make(map[machine.MachineID][]machine.CatchUp),
-		boots:      make(map[machine.MachineID][]machine.GuestBoot),
-		bootTimes:  make(map[machine.MachineID][]int64),
-		refused:    make(map[machine.ExecID]string),
-		terms:      make(map[machine.MachineID]int),
-		found:      make(map[machine.MachineID]map[machine.DiskID]bool),
-		finds:      make(map[machine.MachineID][]machine.DiskAttachment),
-		released:   make(map[machine.MachineID]map[machine.DiskID]bool),
-		held:       make(map[machine.MachineID]map[machine.DiskID]bool),
-		present:    make(map[machine.MachineID]uint32),
-		online:     make(map[machine.MachineID]uint32),
-		devSize:    make(map[machine.MachineID]map[machine.DiskID]uint64),
-		grows:      make(map[machine.MachineID][]machine.DiskID),
-		probeFeeds: make(map[machine.MachineID]*probeFeed),
-		retention:  retention,
-		agent:      machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile}},
+		files:         make(map[machine.MachineID]map[string][]byte),
+		owners:        make(map[machine.MachineID]map[string]machine.IDs),
+		special:       make(map[machine.MachineID]map[string]bool),
+		execs:         make(map[machine.ExecID]*guestExec),
+		signals:       make(map[machine.ExecID][]int32),
+		catchUps:      make(map[machine.MachineID][]machine.CatchUp),
+		boots:         make(map[machine.MachineID][]machine.GuestBoot),
+		bootTimes:     make(map[machine.MachineID][]int64),
+		refused:       make(map[machine.ExecID]string),
+		terms:         make(map[machine.MachineID]int),
+		found:         make(map[machine.MachineID]map[machine.DiskID]bool),
+		finds:         make(map[machine.MachineID][]machine.DiskAttachment),
+		released:      make(map[machine.MachineID]map[machine.DiskID]bool),
+		held:          make(map[machine.MachineID]map[machine.DiskID]bool),
+		present:       make(map[machine.MachineID]uint32),
+		online:        make(map[machine.MachineID]uint32),
+		devSize:       make(map[machine.MachineID]map[machine.DiskID]uint64),
+		grows:         make(map[machine.MachineID][]machine.DiskID),
+		probeFeeds:    make(map[machine.MachineID]*probeFeed),
+		layerDisks:    make(map[string]machine.DiskID),
+		plugins:       make(map[machine.MachineID][]machine.GuestPlugin),
+		services:      make(map[machine.MachineID][]machine.ExecID),
+		serviceStarts: make(map[string]int),
+		retention:     retention,
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins}},
 	}
 }
 
@@ -937,4 +948,98 @@ func (g *Guest) Terminated(id machine.MachineID) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.terms[id]
+}
+
+// Layer makes the device of the disk carry an EROFS of the filesystem UUID, as
+// a layer's does, so ApplyPlugins finds the layer of that UUID among the disks
+// a guest found, and a merged layer's disk is in use.
+func (g *Guest) Layer(disk machine.DiskID, uuid string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.layerDisks[uuid] = disk
+}
+
+// Plugins returns the plugins the guest of the Machine merged last.
+func (g *Guest) Plugins(id machine.MachineID) []machine.GuestPlugin {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.plugins[id])
+}
+
+// ApplyPlugins implements machine.Guest. A plugin is refused when its base
+// names an OS other than "memory" and is not empty; each layer's UUID must be
+// one Layer named, of a disk the guest found, and a merged layer's disk is in
+// use until a later list leaves it. The services of the plugins merged before
+// end by SIGTERM, and each service of the list starts as an exec
+// "service/<plugin>/<service>/<n>", running its argv as Exec does.
+func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins []machine.GuestPlugin) ([]machine.PluginServiceExec, error) {
+	if err := g.enter("apply-plugins"); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(machine.ErrGuestUnreachable, err)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var held []machine.DiskID
+	for _, p := range plugins {
+		if p.Base.OSID != "" && p.Base.OSID != "memory" {
+			return nil, &machine.PluginRefusedError{Plugin: p.Name, Reason: fmt.Sprintf("built for %q, and the guest is memory", p.Base.OSID)}
+		}
+		for _, uuid := range []string{p.UsrUUID, p.EtcUUID} {
+			if uuid == "" {
+				continue
+			}
+			disk, ok := g.layerDisks[uuid]
+			if !ok || !g.found[id][disk] {
+				return nil, fmt.Errorf("no block device carries the filesystem UUID %s", uuid)
+			}
+			held = append(held, disk)
+		}
+	}
+	for _, exec := range g.services[id] {
+		if e := g.execs[exec]; e != nil && e.record.Status == machine.ExecStarted {
+			e.record.Status, e.record.TermSignal = machine.ExecExited, 15
+			if e.timer != nil {
+				e.timer.Stop()
+			}
+		}
+	}
+	for _, p := range g.plugins[id] {
+		for _, uuid := range []string{p.UsrUUID, p.EtcUUID} {
+			if disk, ok := g.layerDisks[uuid]; ok {
+				delete(g.held[id], disk)
+			}
+		}
+	}
+	if g.held[id] == nil {
+		g.held[id] = make(map[machine.DiskID]bool)
+	}
+	for _, disk := range held {
+		g.held[id][disk] = true
+	}
+	g.services[id] = nil
+	var execs []machine.PluginServiceExec
+	for _, p := range plugins {
+		for _, svc := range p.Services {
+			key := p.Name + "/" + svc.Name
+			g.serviceStarts[key]++
+			exec := machine.ExecID(fmt.Sprintf("service/%s/%d", key, g.serviceStarts[key]))
+			e := &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}}
+			if g.programs {
+				spec := machine.ExecSpec{Command: slices.Clone(svc.Argv)}
+				run, err := g.runOf(id, spec)
+				if err == nil {
+					if reason := g.startProgram(e, spec, run); reason != "" {
+						e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
+					}
+				}
+			}
+			g.execs[exec] = e
+			g.services[id] = append(g.services[id], exec)
+			execs = append(execs, machine.PluginServiceExec{Plugin: p.Name, Service: svc.Name, Exec: exec})
+		}
+	}
+	g.plugins[id] = slices.Clone(plugins)
+	return execs, nil
 }

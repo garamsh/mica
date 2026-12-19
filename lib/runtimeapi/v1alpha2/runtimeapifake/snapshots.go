@@ -53,6 +53,9 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 	if m.pb.GetHostDirectory() != nil {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" shares a host directory, which a snapshot cannot hold")
 	}
+	if len(m.pb.GetLayers()) > 0 {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" holds layers, which a snapshot cannot record yet")
+	}
 	pb := &v1alpha2.Snapshot{
 		Id: req.GetSnapshotId(), MachineId: m.pb.GetId(), ImageDigest: m.pb.GetImageDigest(),
 		Driver: proto.CloneOf(m.pb.GetDriver()), CpuModel: cpuModel, RootDiskBytes: m.pb.GetRootDiskBytes(),

@@ -102,6 +102,10 @@ type Config struct {
 	// Machine's record, resolving it on the host as a real node does. Without
 	// it a create that names a host directory is refused.
 	HostDirectory *HostDirectoryConfig `json:"host_directory,omitempty"`
+	// Layers, when set, names the node's layer directory, from which Machines
+	// attach plugin layers by digest (ADR 0180). Without it the layer calls
+	// and Apply plugins are refused.
+	Layers *LayersConfig `json:"layers,omitempty"`
 	// Supervision, when set, starts a real mvmd-supervisor per Machine in place
 	// of the in-memory substitute.
 	Supervision *SupervisionConfig `json:"supervision,omitempty"`
@@ -658,6 +662,15 @@ type HostDirectoryConfig struct {
 	Virtiofsd string `json:"virtiofsd"`
 }
 
+// LayersConfig is the node's layer directory (ADR 0180 item 1).
+type LayersConfig struct {
+	// Directory is the absolute, clean path of the directory where the layer
+	// of the digest sha256:<hex> is the file <hex>. It is on the filesystem of
+	// the state directory, since a Driver hard-links a layer's file into the
+	// VMM's run directory.
+	Directory string `json:"directory"`
+}
+
 // SupervisionConfig places the per-Machine supervisors (ADR 0003).
 type SupervisionConfig struct {
 	// Binary is the absolute path of mvmd-supervisor.
@@ -753,6 +766,8 @@ func (c Config) check() error {
 		return fmt.Errorf("host_directory.root %q is not an absolute, clean path other than /", c.HostDirectory.Root)
 	case c.HostDirectory != nil && !filepath.IsAbs(c.HostDirectory.Virtiofsd):
 		return fmt.Errorf("host_directory.virtiofsd %q is not an absolute path", c.HostDirectory.Virtiofsd)
+	case c.Layers != nil && (!filepath.IsAbs(c.Layers.Directory) || filepath.Clean(c.Layers.Directory) != c.Layers.Directory):
+		return fmt.Errorf("layers.directory %q is not an absolute, clean path", c.Layers.Directory)
 	case c.Driver == DriverMemory && c.Registry != nil:
 		return fmt.Errorf("the registry section is for a real driver, not %q", c.Driver)
 	case c.Driver == DriverMemory && c.ImageStore != nil:

@@ -138,6 +138,8 @@ func (s *Server) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.E
 	switch {
 	case req.GetExecId() == "" || req.GetExecId() == entrypointExec:
 		return nil, invalid("the exec identifier is empty or entrypoint")
+	case strings.HasPrefix(req.GetExecId(), "service/"):
+		return nil, invalid("an exec identifier starting service/ names a plugin's service")
 	case len(req.GetCommand()) == 0:
 		return nil, invalid("the command is empty")
 	}

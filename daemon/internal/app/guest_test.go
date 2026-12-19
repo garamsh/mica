@@ -425,7 +425,7 @@ func TestGuestAPI_Terminal(t *testing.T) {
 	m, err := c.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: "m"})
 	require.NoError(t, err)
 	assert.Equal(t, memory.AgentVersion, m.GetMachine().GetGuestAgent().GetVersion())
-	assert.Equal(t, []string{machine.FeatureTerminal, machine.FeatureRemoveFile}, m.GetMachine().GetGuestAgent().GetFeatures())
+	assert.Equal(t, []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins}, m.GetMachine().GetGuestAgent().GetFeatures())
 
 	req := execRequest()
 	req.Terminal = &v1alpha2.TerminalSize{Rows: 24, Columns: 80}

@@ -54,6 +54,16 @@ type storedMachine struct {
 	// Agent is absent from a record written before it existed, and from one
 	// whose Machine's agent has not said what it serves (ADR 0118 item 12).
 	Agent *storedAgent `json:"Agent,omitempty"`
+	// Layers is absent from a record written before it existed (ADR 0180),
+	// and from one whose Machine has attached no layer.
+	Layers []storedLayer `json:"Layers,omitempty"`
+}
+
+// storedLayer is a plugin layer a Machine has attached.
+type storedLayer struct {
+	Digest    string `json:"Digest"`
+	SizeBytes uint64 `json:"SizeBytes"`
+	UUID      string `json:"UUID"`
 }
 
 type storedSpec struct {
@@ -568,7 +578,26 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		Entrypoint:    storeIDs(m.Entrypoint),
 		EntrypointEnd: end,
 		Agent:         storeAgent(m.Agent),
+		Layers:        storeLayers(m.Layers),
 	}, nil
+}
+
+// storeLayers is the stored form of the layers, nil for none.
+func storeLayers(layers []machine.Layer) []storedLayer {
+	var out []storedLayer
+	for _, l := range layers {
+		out = append(out, storedLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	return out
+}
+
+// layersOf is what the stored layers are, nil for none.
+func layersOf(stored []storedLayer) []machine.Layer {
+	var out []machine.Layer
+	for _, l := range stored {
+		out = append(out, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	return out
 }
 
 // storeAgent is the stored form of the agent, nil for none.
@@ -651,6 +680,7 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		Entrypoint:    s.Entrypoint.ids(),
 		EntrypointEnd: end,
 		Agent:         s.Agent.agent(),
+		Layers:        layersOf(s.Layers),
 	}, nil
 }
 

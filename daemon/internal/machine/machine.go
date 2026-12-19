@@ -242,6 +242,10 @@ type Machine struct {
 	// never booted, an OS-form Machine and a record written before it existed,
 	// and a call that needs a feature is refused while it is (ADR 0118 item 12).
 	Agent *GuestAgent
+	// Layers are the plugin layers the Machine has attached, in the order it
+	// attached them (ADR 0180); a Created or Stopped Machine's are plugged at
+	// its next start, after its disks.
+	Layers []Layer
 	// Network is the identity mvmd assigned for the Machine's life.
 	Network NetworkIdentity
 	// FailureReason is the reason for the last failure, empty if none.
@@ -345,6 +349,7 @@ func (m Machine) clone() Machine {
 		m.Entrypoint = &entrypoint
 	}
 	m.Agent = m.Agent.clone()
+	m.Layers = slices.Clone(m.Layers)
 	if m.EntrypointEnd != nil {
 		end := *m.EntrypointEnd
 		m.EntrypointEnd = &end
