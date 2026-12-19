@@ -80,6 +80,7 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 	for _, l := range m.GetLayers() {
 		p.inUse[h.machineID] = append(p.inUse[h.machineID], l.GetDigest())
 	}
+	defer p.recordLayers(h)
 	if !slices.Contains(m.GetGuestAgent().GetFeatures(), featurePlugins) {
 		for _, r := range ready {
 			set(r, PluginRestartRequired, ReasonAgentLacksPlugins, "the VM's Guest Agent does not state %s; a restart boots the node's agent", featurePlugins)
@@ -160,6 +161,16 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		set(r, PluginApplied, ReasonPluginApplied, "%s %s merged", r.pulled.config.Name, r.pulled.config.Version)
 	}
 	p.detachUnused(ctx, h, &v1alpha2.Machine{Layers: layersOf(attached)}, apply)
+}
+
+// recordLayers keeps in h's records the layers its VM was seen with, when
+// they changed.
+func (p *Plugins) recordLayers(h heldVM) {
+	layers := slices.Sorted(slices.Values(p.inUse[h.machineID]))
+	if slices.Equal(layers, h.layers) {
+		return
+	}
+	p.shim.update(h.key, func(c *container) { c.PluginLayers = layers })
 }
 
 // detachUnused detaches each layer of m no plugin of apply uses. A layer the

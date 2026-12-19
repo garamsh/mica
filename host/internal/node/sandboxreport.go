@@ -159,6 +159,7 @@ type heldVM struct {
 	disk      *diskSleep
 	memory    *podMemory
 	stale     []snapshotRef
+	layers    []string
 }
 
 // vm answers the VM a call acts on, kept in s's records.
@@ -187,7 +188,7 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 		}
 		h := heldVM{
 			runtime: s.runtimes[vmc.Handler], key: vmc.ID, machineID: vmc.MachineID, podUID: c.Pod.UID, stopped: vmc.Proc.Status == statusStopped,
-			stale: slices.Clone(vmc.StaleSnapshots),
+			stale: slices.Clone(vmc.StaleSnapshots), layers: slices.Clone(vmc.PluginLayers),
 		}
 		if vmc.Disk != nil {
 			d := *vmc.Disk

@@ -153,6 +153,17 @@ func (p *Plugins) pass(ctx context.Context) {
 			used[d] = true
 		}
 	}
+	// A VM not running, as a stopped or sleeping one, is not inspected: the
+	// layers it was last seen with, which its records keep across a restart
+	// of the node agent, stay in use.
+	for _, h := range held {
+		if _, seen := p.inUse[h.machineID]; seen {
+			continue
+		}
+		for _, d := range h.layers {
+			used[d] = true
+		}
+	}
 	// A template snapshot's restore attaches the layers it baked.
 	p.shim.mu.Lock()
 	for _, held := range p.shim.recs.Templates {

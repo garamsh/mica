@@ -101,6 +101,10 @@ type container struct {
 	// StaleSnapshots are snapshots of the VM no longer needed and not yet
 	// deleted on mvmd.
 	StaleSnapshots []snapshotRef `json:"staleSnapshots,omitempty"`
+	// PluginLayers are the plugin layers the VM had attached when the node
+	// agent last saw it run, so their blobs stay in the cache while it is
+	// stopped or asleep, across a restart of the node agent too.
+	PluginLayers []string `json:"pluginLayers,omitempty"`
 	// FromSnapshot is the SandboxSnapshot's snapshot the VM is restored
 	// from at its start instead of booted (ADR 0169 item 5). The snapshot
 	// is the SandboxSnapshot's, never deleted with the container.
