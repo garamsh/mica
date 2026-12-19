@@ -150,7 +150,8 @@ subjects:
 ---
 {{- /*
 Each handler's mvmd configuration: the handler's own values, under what the chart sets. The state
-directory is the node's, at the same path in the Pod.
+directory is the node's, at the same path in the Pod. The layer directory is mvm-node's plugin
+cache, on the state directory's file system, from which a VM attaches a plugin's layers (ADR 0180).
 */}}
 apiVersion: v1
 kind: ConfigMap
@@ -166,6 +167,7 @@ data:
     "state_dir" (printf "%s/%s" $state $h)
     "driver" $handler.driver
     "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
+    "layers" (dict "directory" (printf "%s/mvm-node/plugins/sha256" $state))
   }}
   {{- $t := $.Values.gateway.transparent }}
   {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}

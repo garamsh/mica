@@ -117,3 +117,17 @@ func TestOpen_HashesAgainAFileThatChanged(t *testing.T) {
 	_, err = d.Open(ctx, digestOf(content))
 	assert.ErrorIs(t, err, machine.ErrLayerInvalid)
 }
+
+// A layer directory that does not exist yet is accepted and holds no layer; a path that is a
+// file is refused.
+func TestNew_AcceptsADirectoryNotMadeYet(t *testing.T) {
+	d, err := layerdir.New(filepath.Join(t.TempDir(), "later"))
+	require.NoError(t, err)
+	_, err = d.Open(context.Background(), digestOf(erofs(1)))
+	assert.ErrorIs(t, err, machine.ErrLayerAbsent)
+
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o644))
+	_, err = layerdir.New(file)
+	assert.Error(t, err, "the control: a file is not a layer directory")
+}
