@@ -837,6 +837,7 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 		}
 	}
 	delete(s.recs.Containers, c.ID)
+	s.sleep.drop(c.ID)
 	s.release(procKey{c.ID, ""})
 	for id := range c.Execs {
 		s.release(procKey{c.ID, id})
