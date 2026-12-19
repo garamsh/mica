@@ -1,0 +1,41 @@
+name: plugins
+
+# Builds the default plugins as the release workflow's plugins job does, on a pull request that
+# changes them or how they are built, and pushes nothing: mvmd comes from this tree's packages (make
+# packages), not a release's, and nothing is signed. A plugin that builds here builds at the next
+# tag, on the same runner label, so a change to plugins/ is proved before a tag is pushed.
+on:
+  pull_request:
+    paths:
+      - "plugins/**"
+      - ".github/actions/build-plugins/**"
+      - ".github/workflows/plugins.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plugins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Go and Rust toolchains, set up as .github/actions/setup describes.
+      - uses: ./.github/actions/setup
+        with:
+          cache-dependency-path: |
+            **/go.sum
+      # make packages signs nothing but builds the .rpm files with rpm, which check-host installs.
+      - uses: ./.github/actions/check-host
+      - uses: ./.github/actions/kvm
+      - name: Build the packages
+        run: make packages VERSION=v0.0.0
+      - uses: ./.github/actions/build-plugins
+        with:
+          packages: build/packages
