@@ -1,0 +1,100 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+)
+
+// syncBuffer is a log destination the Shim's goroutines write while a test
+// reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// An exec's stdin FIFO that no writer ever opens does not hold its relay past
+// the end of its context, so the node agent's Close does not wait on it.
+func TestExecInputWithNoWriterEndsWithItsContext(t *testing.T) {
+	rt := newFakeRuntime()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	fifo := filepath.Join(t.TempDir(), "stdin")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		shim.relayInput(ctx, nil, "ctr-1", "e1", "machine-1", "exec-1", fifo, 0)
+	}()
+	select {
+	case <-ended:
+		t.Fatal("the relay ended before its context: the FIFO open did not wait for a writer")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the relay still waits on the FIFO after its context ended")
+	}
+}
+
+// A container answered exit 255 because its VM ended with no exit of its own
+// is a warning in the node agent's log naming why; a container that exited by
+// itself is not.
+func TestAContainerEndedWithNoExitOfItsOwnIsLogged(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  func(rt *fakeRuntime)
+		want bool
+	}{
+		"stopped with no entrypoint end": {func(rt *fakeRuntime) { rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }, true},
+		"exited by itself": {func(rt *fakeRuntime) {
+			rt.endEntrypoint("ctr-1", "", &v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 3})
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+			var logged syncBuffer
+			shim.log = slog.New(slog.NewTextHandler(&logged, nil))
+			api := shimClient(t, path)
+			out := filepath.Join(t.TempDir(), "stdout")
+			require.NoError(t, os.WriteFile(out, nil, 0o600))
+			startContainerWith(t, api, &v1alpha1.Stdio{Stdout: out}, "")
+
+			c.end(rt)
+			waitFor(t, api, "ctr-1", "")
+			if c.want {
+				assert.Contains(t, logged.String(), "container ended with no exit of its own")
+				assert.Contains(t, logged.String(), "the Machine stopped with no end of its entrypoint")
+			} else {
+				assert.NotContains(t, logged.String(), "container ended with no exit of its own")
+			}
+		})
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
@@ -48,16 +49,17 @@ func (s *Shim) watch(containerID string) {
 			}
 			m, err := runtime.InspectMachine(s.ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID})
 			var exitStatus uint32
+			var faulted string
 			switch {
 			case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
-				exitStatus = exitVMFaulted
+				exitStatus, faulted = exitVMFaulted, "mvmd holds no such Machine"
 			case err != nil:
 				// mvmd is away; the VM is looked at again on the next tick.
 				continue
 			case m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_STOPPED:
-				exitStatus = stoppedExitStatus(m.GetMachine())
+				exitStatus, faulted = stoppedExit(m.GetMachine())
 			case m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_FAULTED:
-				exitStatus = exitVMFaulted
+				exitStatus, faulted = exitVMFaulted, "the Machine is faulted: "+m.GetMachine().GetLastFailureReason()
 			default:
 				continue
 			}
@@ -74,6 +76,9 @@ func (s *Shim) watch(containerID string) {
 			if cur, ok := s.recs.Containers[containerID]; ok && cur.Proc.Status == statusRunning && cur.Disk == nil && cur.MachineID == machineID {
 				if cur.Proc.Signalled != 0 {
 					exitStatus = signalExitOffset + cur.Proc.Signalled
+				} else if exitStatus == exitVMFaulted {
+					// Nothing the workload chose: the cause is only here.
+					s.log.Warn("container ended with no exit of its own", "container", containerID, "machine", machineID, "exit_status", exitStatus, "reason", faulted)
 				}
 				s.stop(containerID, "", cur.Proc, exitStatus)
 				if err := s.save(); err != nil {
@@ -111,20 +116,21 @@ func (s *Shim) movedOn(containerID, machineID string, epoch uint64) bool {
 	return ok && (c.Disk != nil || c.MachineID != machineID || s.restarts[machineID] != epoch)
 }
 
-// stoppedExitStatus answers the shim API's exit status of a container whose
-// VM is stopped: its entrypoint's, as mvmd recorded it when the VM ended on
-// its own (runtime-api.md, RA-162). A VM stopped with no such record, which
-// was killed, crashed or stopped by a call this node agent did not make, is
-// exitVMFaulted, since nothing says the workload succeeded.
-func stoppedExitStatus(m *v1alpha2.Machine) uint32 {
+// stoppedExit answers the shim API's exit status of a container whose VM is
+// stopped: its entrypoint's, as mvmd recorded it when the VM ended on its own
+// (runtime-api.md, RA-162). A VM stopped with no such record, which was
+// killed, crashed or stopped by a call this node agent did not make, is
+// exitVMFaulted, since nothing says the workload succeeded; the second value
+// then says why.
+func stoppedExit(m *v1alpha2.Machine) (uint32, string) {
 	end := m.GetEntrypointEnd()
 	switch {
 	case end == nil:
-		return exitVMFaulted
+		return exitVMFaulted, "the Machine stopped with no end of its entrypoint"
 	case end.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
-		return exitVMFaulted
+		return exitVMFaulted, "the entrypoint was cut short: " + end.GetReason()
 	default:
-		return execExitStatus(end)
+		return execExitStatus(end), ""
 	}
 }
 
@@ -171,7 +177,9 @@ func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed
 					return
 				}
 				if earliest, gone := v1alpha2.EarliestOffset(err); gone {
-					s.setRelayed(containerID, "", earliest)
+					if err := s.setRelayed(containerID, "", earliest); err != nil {
+						s.log.Warn("record the relayed output", "container", containerID, "error", err)
+					}
 					continue
 				}
 				if !s.movedOn(containerID, machineID, epoch) {
@@ -303,9 +311,11 @@ func (s *Shim) relayOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 }
 
 func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, runtimeExecID, path string, offset uint64) {
-	in, err := os.OpenFile(path, os.O_RDONLY, 0)
+	in, err := openInput(ctx, path)
 	if err != nil {
-		s.log.Warn("open exec input", "exec", runtimeExecID, "error", err)
+		if ctx.Err() == nil {
+			s.log.Warn("open exec input", "exec", runtimeExecID, "error", err)
+		}
 		return
 	}
 	defer in.Close()
@@ -345,4 +355,30 @@ func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 			return
 		}
 	}
+}
+
+// openInput opens a stdin path for reading. Opening a FIFO waits for its
+// writer, so an ended ctx opens the FIFO's write end once to end the wait, and
+// the input is answered as not opened.
+func openInput(ctx context.Context, path string) (*os.File, error) {
+	opened := make(chan struct{})
+	defer close(opened)
+	go func() {
+		select {
+		case <-opened:
+		case <-ctx.Done():
+			if w, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+				_ = w.Close()
+			}
+		}
+	}()
+	in, err := os.OpenFile(path, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		_ = in.Close()
+		return nil, ctx.Err()
+	}
+	return in, nil
 }

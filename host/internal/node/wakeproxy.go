@@ -21,7 +21,7 @@ import (
 // AnnotationWakePorts is the Pod annotation that names the node ports the
 // node agent serves for the Pod's VM, as comma-separated nodePort:guestPort
 // pairs such as "30080:8080". A connection to a node port wakes the VM if it
-// sleeps and is then passed to the guest port (ADR 0118 item 2).
+// sleeps and is then passed to the guest port (ADR 0189).
 const AnnotationWakePorts = "mvmd.garam.sh/wake-ports"
 
 // wakeTimeout bounds the wake and the dial a connection waits for.
@@ -115,6 +115,7 @@ func (p *WakeProxy) Run(ctx context.Context) {
 // sync listens on the node ports the held Pods name and closes the rest.
 func (p *WakeProxy) sync(ctx context.Context) {
 	want := map[int]wakeTarget{}
+	named := map[int][]wakeTarget{}
 	held := p.shim.heldVMs()
 	uids := map[string]bool{}
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
@@ -129,12 +130,24 @@ func (p *WakeProxy) sync(ctx context.Context) {
 			continue
 		}
 		for _, port := range ports {
-			if other, taken := want[port.node]; taken {
-				p.log.Warn("a node port is named by two Pods; the first keeps it", "port", port.node,
-					"namespace", sandbox.Namespace, "name", sandbox.Name, "kept_by", other.sandbox.Namespace+"/"+other.sandbox.Name)
-				continue
+			named[port.node] = append(named[port.node], wakeTarget{sandbox: sandbox, uid: h.podUID, guest: port.guest})
+		}
+	}
+	// A port named by two Pods stays with the one it serves while that one
+	// still names it, so a Pod come later takes no port from another;
+	// among Pods naming a port not served, the first by namespace and name
+	// takes it.
+	for port, targets := range named {
+		keeper := targets[0]
+		if l, ok := p.serving[port]; ok && slices.Contains(targets, l.target) {
+			keeper = l.target
+		}
+		want[port] = keeper
+		for _, other := range targets {
+			if other != keeper {
+				p.log.Warn("a node port is named by two Pods; the Pod it serves keeps it", "port", port,
+					"namespace", other.sandbox.Namespace, "name", other.sandbox.Name, "kept_by", keeper.sandbox.Namespace+"/"+keeper.sandbox.Name)
 			}
-			want[port.node] = wakeTarget{sandbox: sandbox, uid: h.podUID, guest: port.guest}
 		}
 	}
 	maps.DeleteFunc(p.ports, func(uid string, _ []wakePort) bool { return !uids[uid] })
