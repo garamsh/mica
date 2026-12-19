@@ -56,9 +56,30 @@ const (
 	// ReasonTrustPolicyUnreadable is a TrustPolicy the node agent could not
 	// read, so no plugin is taken.
 	ReasonTrustPolicyUnreadable = "TrustPolicyUnreadable"
-	// ReasonRuntimeUnsupported is a plugin pulled and verified that the
-	// node's runtime cannot yet attach to a running VM.
-	ReasonRuntimeUnsupported = "RuntimeUnsupported"
+	// ReasonPluginApplied is a plugin the VM's guest merged.
+	ReasonPluginApplied = "Applied"
+	// ReasonWaitingForVM is a plugin the node holds for a VM that does not
+	// run, such as one that sleeps.
+	ReasonWaitingForVM = "WaitingForVM"
+	// ReasonAgentLacksPlugins is a VM whose Guest Agent does not state
+	// plugins/v1, which a restart boots (ADR 0122 item 16).
+	ReasonAgentLacksPlugins = "AgentLacksPlugins"
+	// ReasonNeedsHardware is a plugin that needs hardware the VM was not
+	// started with (ADR 0122 item 6).
+	ReasonNeedsHardware = "NeedsHardware"
+	// ReasonHardwareUnsupported is a plugin whose hardware the node's runtime
+	// refused at the VM's restart.
+	ReasonHardwareUnsupported = "HardwareUnsupported"
+	// ReasonNeedsMemory is a plugin that needs more memory than the Pod gives
+	// the VM.
+	ReasonNeedsMemory = "NeedsMemory"
+	// ReasonAttachFailed is a layer the runtime would not attach, the slot
+	// limit's refusal among them.
+	ReasonAttachFailed = "AttachFailed"
+	// ReasonBaseMismatch is a plugin the guest refused for its base.
+	ReasonBaseMismatch = "BaseMismatch"
+	// ReasonApplyFailed is a list the runtime would not apply.
+	ReasonApplyFailed = "ApplyFailed"
 )
 
 // pluginName is a plugin's name as the Guest Agent takes it.

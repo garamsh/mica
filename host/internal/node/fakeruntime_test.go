@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -57,6 +58,21 @@ type fakeRuntime struct {
 	annotations map[string]map[string]string
 	// snapshotErr, when set, answers every SnapshotMachine.
 	snapshotErr error
+	// layerDir is the node's layer directory, where AttachLayer finds the
+	// file of a digest; layers are each machine's attached layers and the
+	// file each was found at, hardware what its last start that named one
+	// gave it, merged the plugins its guest merged last, applies how many
+	// times ApplyPlugins merged a list, and noPlugins the machines whose
+	// Guest Agent lacks plugins/v1. A plugin whose base names the OS
+	// "refuse" is refused by the guest.
+	layerDir  string
+	layers    map[string][]fakeLayer
+	hardware  map[string]*v1alpha2.Hardware
+	merged    map[string][]*v1alpha2.Plugin
+	applies   map[string]int
+	noPlugins map[string]bool
+	// noNested, when set, makes the Driver refuse nested virtualization.
+	noNested bool
 	// prefixes are the Machine prefixes runtime info reports.
 	prefixes []string
 }
@@ -79,7 +95,14 @@ func newFakeRuntime() *fakeRuntime {
 		entrypoints: map[string]*fakeExec{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
 		snapshots: map[string]string{}, restores: map[string]*v1alpha2.RestoreMachineRequest{}, policies: map[string]*v1alpha2.NetworkPolicy{},
 		annotations: map[string]map[string]string{},
+		layers:      map[string][]fakeLayer{}, hardware: map[string]*v1alpha2.Hardware{}, merged: map[string][]*v1alpha2.Plugin{},
+		applies: map[string]int{}, noPlugins: map[string]bool{},
 	}
+}
+
+// fakeLayer is a layer a machine attached and the file it was found at.
+type fakeLayer struct {
+	digest, path string
 }
 
 // serve serves f in-process and answers a client of it.
@@ -174,6 +197,17 @@ func (f *fakeRuntime) transition(call, id string, state v1alpha2.MachineState) (
 }
 
 func (f *fakeRuntime) StartMachine(_ context.Context, req *v1alpha2.StartMachineRequest) (*v1alpha2.StartMachineResponse, error) {
+	f.mu.Lock()
+	if h := req.GetHardware(); h != nil {
+		if h.GetNestedVirtualization() && f.noNested {
+			f.mu.Unlock()
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, "the Driver cannot give nested virtualization")
+		}
+		f.hardware[req.GetMachineId()] = h
+	}
+	// A boot merges nothing.
+	delete(f.merged, req.GetMachineId())
+	f.mu.Unlock()
 	m, err := f.transition("StartMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_RUNNING)
 	return &v1alpha2.StartMachineResponse{Machine: m}, err
 }
@@ -203,6 +237,16 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	m := &v1alpha2.Machine{
 		Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()],
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
+		GuestAgent: &v1alpha2.GuestAgent{Version: "fake", Features: []string{"terminal/v1"}},
+	}
+	if !f.noPlugins[req.GetMachineId()] {
+		m.GuestAgent.Features = append(m.GuestAgent.Features, "plugins/v1")
+	}
+	if h := f.hardware[req.GetMachineId()]; h.GetNestedVirtualization() {
+		m.Hardware = h
+	}
+	for _, l := range f.layers[req.GetMachineId()] {
+		m.Layers = append(m.Layers, &v1alpha2.Layer{Digest: l.digest})
 	}
 	// A probe the guest has sent no result for is UNKNOWN, as mvmd reports it
 	// (RA-42).
@@ -210,7 +254,10 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 		m.Probes = append(m.Probes, &v1alpha2.ProbeResult{Name: p.GetName(), Status: v1alpha2.ProbeStatus_PROBE_STATUS_UNKNOWN})
 	}
 	if extra, ok := f.inspect[req.GetMachineId()]; ok {
-		m.GuestAgent, m.Addresses = extra.GetGuestAgent(), extra.GetAddresses()
+		if extra.GetGuestAgent() != nil {
+			m.GuestAgent = extra.GetGuestAgent()
+		}
+		m.Addresses = extra.GetAddresses()
 		if extra.GetProbes() != nil {
 			m.Probes = extra.GetProbes()
 		}
@@ -564,4 +611,81 @@ func (f *fakeRuntime) endEntrypoint(id string, output string, end *v1alpha2.Exec
 	e.finish(end)
 	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_STOPPED
 	f.ends[id] = end
+}
+
+func (f *fakeRuntime) AttachLayer(_ context.Context, req *v1alpha2.AttachLayerRequest) (*v1alpha2.AttachLayerResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := req.GetMachineId()
+	f.record("AttachLayer " + id + " " + req.GetDigest())
+	if _, ok := f.machines[id]; !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+id)
+	}
+	if slices.ContainsFunc(f.layers[id], func(l fakeLayer) bool { return l.digest == req.GetDigest() }) {
+		return &v1alpha2.AttachLayerResponse{}, nil
+	}
+	file := path.Join(f.layerDir, strings.TrimPrefix(req.GetDigest(), "sha256:"))
+	if _, err := os.Stat(file); f.layerDir == "" || err != nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "the node's layer directory holds no layer "+req.GetDigest())
+	}
+	f.layers[id] = append(f.layers[id], fakeLayer{digest: req.GetDigest(), path: file})
+	return &v1alpha2.AttachLayerResponse{}, nil
+}
+
+func (f *fakeRuntime) DetachLayer(_ context.Context, req *v1alpha2.DetachLayerRequest) (*v1alpha2.DetachLayerResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := req.GetMachineId()
+	f.record("DetachLayer " + id + " " + req.GetDigest())
+	for _, p := range f.merged[id] {
+		if p.GetUsrLayer() == req.GetDigest() || p.GetEtcLayer() == req.GetDigest() {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the guest is using layer "+req.GetDigest())
+		}
+	}
+	f.layers[id] = slices.DeleteFunc(f.layers[id], func(l fakeLayer) bool { return l.digest == req.GetDigest() })
+	return &v1alpha2.DetachLayerResponse{}, nil
+}
+
+func (f *fakeRuntime) ApplyPlugins(_ context.Context, req *v1alpha2.ApplyPluginsRequest) (*v1alpha2.ApplyPluginsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := req.GetMachineId()
+	f.record("ApplyPlugins " + id)
+	if f.machines[id] != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine "+id+" is not running")
+	}
+	if f.noPlugins[id] {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the Guest Agent lacks plugins/v1")
+	}
+	for _, p := range req.GetPlugins() {
+		for _, d := range []string{p.GetUsrLayer(), p.GetEtcLayer()} {
+			if d != "" && !slices.ContainsFunc(f.layers[id], func(l fakeLayer) bool { return l.digest == d }) {
+				return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine "+id+" has not attached the layers "+d)
+			}
+		}
+		if p.GetBase().GetOsId() == "refuse" {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, `the guest refused plugin "`+p.GetName()+`": built for refuse`)
+		}
+	}
+	f.merged[id] = req.GetPlugins()
+	f.applies[id]++
+	resp := &v1alpha2.ApplyPluginsResponse{}
+	for _, p := range req.GetPlugins() {
+		for _, s := range p.GetServices() {
+			resp.Services = append(resp.Services, &v1alpha2.PluginServiceExec{Plugin: p.GetName(), Service: s.GetName(), ExecId: "service/" + p.GetName() + "/" + s.GetName() + "/1"})
+		}
+	}
+	return resp, nil
+}
+
+// pluginState answers a machine's attached layers, as digest and file, and its guest's merged
+// plugins by name.
+func (f *fakeRuntime) pluginState(id string) ([]fakeLayer, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var names []string
+	for _, p := range f.merged[id] {
+		names = append(names, p.GetName())
+	}
+	return slices.Clone(f.layers[id]), names
 }

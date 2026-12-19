@@ -37,6 +37,8 @@ type fakeRegistry struct {
 	fail error
 	// corrupt, while set, serves other bytes for a blob.
 	corrupt bool
+	// gate, while set, holds each read until it is closed.
+	gate chan struct{}
 }
 
 func (f *fakeRegistry) add(b []byte) string {
@@ -47,6 +49,12 @@ func (f *fakeRegistry) add(b []byte) string {
 }
 
 func (f *fakeRegistry) read(d string) ([]byte, error) {
+	f.mu.Lock()
+	gate := f.gate
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
@@ -125,6 +133,7 @@ func addPlugin(t *testing.T, reg *fakeRegistry, name, artifactType string) testP
 var ws2 = nodeapi.Sandbox{Namespace: "team-a", Name: "ws-2"}
 
 type pluginsFixture struct {
+	rt        *fakeRuntime
 	plugins   *Plugins
 	reg       *fakeRegistry
 	policy    *fakePolicy
@@ -145,6 +154,7 @@ func newPlugins(t *testing.T, ws1Annotations, ws2Annotations map[string]string) 
 	startPod(t, client, "pod-1", "ctr-1")
 	startPodNamed(t, shim, "pod-2", "ctr-2", "ws-2", "uid-2")
 	f := &pluginsFixture{
+		rt:     rt,
 		client: client,
 		reg:    &fakeRegistry{blobs: map[string][]byte{}, reads: map[string]int{}},
 		policy: &fakePolicy{},
@@ -160,7 +170,16 @@ func newPlugins(t *testing.T, ws1Annotations, ws2Annotations map[string]string) 
 	f.plugins, err = NewPlugins(shim, f.sandboxes, f.templates, PluginOptions{Registry: f.reg, Policies: f.policy, Dir: f.dir, Endpoint: "https://10.0.0.5:7443", Interval: time.Hour}, testLog())
 	require.NoError(t, err)
 	f.plugins.now = func() time.Time { return f.now }
+	rt.layerDir = filepath.Join(f.dir, "sha256")
 	return f
+}
+
+// machine answers the Machine of the Sandbox's VM.
+func (f *pluginsFixture) machine(t *testing.T, sandbox nodeapi.Sandbox) string {
+	t.Helper()
+	h, ok := f.plugins.shim.heldVMs()[sandbox]
+	require.True(t, ok, "the node holds the VM of %s", sandbox.Name)
+	return h.machineID
 }
 
 // settle makes a pass, waits for the pulls it started, and makes another.
@@ -197,9 +216,8 @@ func entry(name, ref string, enabled bool) string {
 }
 
 // Two VMs wanting one plugin are reported Pulling, then, once the node holds
-// it, Failed with RuntimeUnsupported: each blob is read from the registry
-// once and kept as one read-only file under sha256/, which is what both VMs
-// will open (ADR 0122 item 2).
+// it, Applied: each blob is read from the registry once and kept as one
+// read-only file under sha256/, which both VMs attach (ADR 0122 item 2).
 func TestPlugins_PullsAPluginTwoVMsWantOnceIntoOneFile(t *testing.T) {
 	f := newPlugins(t, nil, nil)
 	node := addPlugin(t, f.reg, "node", plugin.ArtifactType)
@@ -207,6 +225,7 @@ func TestPlugins_PullsAPluginTwoVMsWantOnceIntoOneFile(t *testing.T) {
 	f.sandboxes.objects[ws1].Annotations = listOf(entry("node", ref, true))
 	f.sandboxes.objects[ws2].Annotations = listOf(entry("node", ref, true))
 
+	f.reg.gate = make(chan struct{})
 	f.plugins.pass(t.Context())
 	for _, ws := range []nodeapi.Sandbox{ws1, ws2} {
 		s := f.statuses(t, ws)
@@ -215,6 +234,7 @@ func TestPlugins_PullsAPluginTwoVMsWantOnceIntoOneFile(t *testing.T) {
 		assert.Equal(t, node.manifest, s[0].Digest)
 		assert.Equal(t, metav1.ConditionUnknown, f.condition(t, ws).Status)
 	}
+	close(f.reg.gate)
 	f.plugins.puller.wait()
 	f.now = f.now.Add(time.Second)
 	f.plugins.pass(t.Context())
@@ -222,14 +242,26 @@ func TestPlugins_PullsAPluginTwoVMsWantOnceIntoOneFile(t *testing.T) {
 	for _, ws := range []nodeapi.Sandbox{ws1, ws2} {
 		s := f.statuses(t, ws)
 		require.Len(t, s, 1)
-		assert.Equal(t, PluginFailed, s[0].State)
-		assert.Equal(t, ReasonRuntimeUnsupported, s[0].Reason)
-		assert.Contains(t, s[0].Message, "node 1.0.0 for ubuntu 24.04 amd64 is on the node, its signature Unsigned")
+		assert.Equal(t, PluginApplied, s[0].State)
+		assert.Equal(t, ReasonPluginApplied, s[0].Reason)
+		assert.Equal(t, "node 1.0.0 merged", s[0].Message)
 		assert.True(t, s[0].Since.Time.Equal(f.now), "since moves with the state")
 		c := f.condition(t, ws)
-		assert.Equal(t, metav1.ConditionFalse, c.Status)
-		assert.Equal(t, ReasonRuntimeUnsupported, c.Reason)
+		assert.Equal(t, metav1.ConditionTrue, c.Status)
+		assert.Equal(t, ReasonPluginsApplied, c.Reason)
 	}
+	l1, merged1 := f.rt.pluginState(f.machine(t, ws1))
+	l2, merged2 := f.rt.pluginState(f.machine(t, ws2))
+	assert.Equal(t, []string{"node"}, merged1)
+	assert.Equal(t, []string{"node"}, merged2)
+	require.Len(t, l1, 1)
+	require.Len(t, l2, 1)
+	assert.Equal(t, node.usr, l1[0].digest)
+	a, err := os.Stat(l1[0].path)
+	require.NoError(t, err)
+	b, err := os.Stat(l2[0].path)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(a, b), "both VMs attached the one file of the cache: %s and %s", l1[0].path, l2[0].path)
 	assert.NotNil(t, meta.FindStatusCondition(f.sandboxes.objects[ws1].Conditions, "Ready"), "another condition stays")
 	for _, d := range []string{node.manifest, node.config, node.usr} {
 		assert.Equal(t, 1, f.reg.readsOf(d), "%s is read from the registry once", d)
@@ -301,7 +333,7 @@ func TestPlugins_RefusesAPluginTheTrustPolicyRefuses(t *testing.T) {
 	f.policy.spec.RequireSignature = false
 	f.now = f.now.Add(pluginRetry)
 	f.settle(t)
-	assert.Equal(t, ReasonRuntimeUnsupported, f.statuses(t, ws1)[0].Reason, "the control: allowed, it is pulled")
+	assert.Equal(t, ReasonPluginApplied, f.statuses(t, ws1)[0].Reason, "the control: allowed, it is pulled and applied")
 }
 
 // Each failure is the plugin's own: the others of the list go on.
@@ -318,10 +350,11 @@ func TestPlugins_ReportsEachFailureOnItsOwnPlugin(t *testing.T) {
 	f.settle(t)
 	s := f.statuses(t, ws1)
 	require.Len(t, s, 4)
-	for i, want := range []string{ReasonPluginNotPinned, ReasonPluginNotAPlugin, ReasonPluginPullFailed, ReasonRuntimeUnsupported} {
+	for i, want := range []string{ReasonPluginNotPinned, ReasonPluginNotAPlugin, ReasonPluginPullFailed} {
 		assert.Equal(t, PluginFailed, s[i].State, s[i].Name)
 		assert.Equal(t, want, s[i].Reason, s[i].Name)
 	}
+	assert.Equal(t, PluginApplied, s[3].State, "the control: the good plugin is applied")
 	c := f.condition(t, ws1)
 	assert.Equal(t, ReasonPluginNotPinned, c.Reason, "the condition names the first plugin not applied")
 	assert.True(t, strings.HasPrefix(c.Message, "tagged: "))
@@ -348,7 +381,7 @@ func TestPlugins_RefusesABlobNotItsDigestAndRetriesAFailedPull(t *testing.T) {
 	assert.Equal(t, ReasonPluginPullFailed, f.statuses(t, ws1)[0].Reason, "not retried before pluginRetry")
 	f.now = f.now.Add(time.Second)
 	f.settle(t)
-	assert.Equal(t, ReasonRuntimeUnsupported, f.statuses(t, ws1)[0].Reason)
+	assert.Equal(t, ReasonPluginApplied, f.statuses(t, ws1)[0].Reason)
 }
 
 // A Sandbox without a list takes its SandboxTemplate's; its own replaces
