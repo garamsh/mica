@@ -81,6 +81,9 @@ type Config struct {
 	// of them whose usr/ and etc/ the guest can merge. A node with no layer directory needs none:
 	// Layers then checks that an attach is refused.
 	Layers []*v1alpha2.Layer
+	// CorruptLayer is the digest of a file the node's layer directory holds whose content does
+	// not hash to it, which Layers checks an attach refuses. A node with Layers needs one.
+	CorruptLayer string
 	// Timeout bounds each call and each wait for an event; zero is 5 minutes, room for a boot of
 	// a real guest.
 	Timeout time.Duration

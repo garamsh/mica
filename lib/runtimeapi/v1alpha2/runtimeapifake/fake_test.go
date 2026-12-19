@@ -28,13 +28,16 @@ var layers = []*v1alpha2.Layer{
 	{Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", SizeBytes: 1 << 20, FilesystemUuid: "7c2e9d1a-5b4f-4e8c-a3d6-2f1b0e9c8d7a"},
 }
 
+// corruptLayer names a file of the fake's layer directory that does not hash to it.
+const corruptLayer = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
 // withLayers is the option giving the fake the layer directory that holds layers.
 func withLayers() []runtimeapifake.Option {
 	var options []runtimeapifake.Option
 	for _, l := range layers {
 		options = append(options, runtimeapifake.WithLayer(l.GetDigest(), l.GetSizeBytes(), l.GetFilesystemUuid()))
 	}
-	return options
+	return append(options, runtimeapifake.WithCorruptLayer(corruptLayer))
 }
 
 // The fake passes the conformance test with the snapshot, hotplug and host directory capabilities,
@@ -64,6 +67,7 @@ func TestConformance(t *testing.T) {
 				BootSet:          &runtimeapitest.BootSetFiles{Kernel: []byte("a kernel"), Initrd: []byte("an initrd")},
 				ConsoleEchoes:    true,
 				Layers:           tc.layers,
+				CorruptLayer:     corrupt(tc.layers),
 			})
 		})
 	}
@@ -171,4 +175,12 @@ func TestWithEventRetention_DropsTheOldestAndResyncsAStreamBehindIt(t *testing.T
 	ev, err = held.Recv()
 	require.NoError(t, err)
 	assert.Equal(t, uint64(3), ev.GetSequence(), "after the second comes the third, which is held")
+}
+
+// corrupt is the corrupt layer of a run whose fake has a layer directory, and none otherwise.
+func corrupt(layers []*v1alpha2.Layer) string {
+	if len(layers) == 0 {
+		return ""
+	}
+	return corruptLayer
 }

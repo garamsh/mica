@@ -14,8 +14,8 @@ import (
 const absentLayer = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
 // Layers checks the layer calls and Apply plugins (runtime-api.md, Plugin layers): with
-// Config.Layers empty, that a node with no layer directory refuses them; else that two Machines
-// attach one layer, that a Machine keeps its layers across a stop and start, that Apply plugins
+// Config.Layers empty, that a node with no layer directory refuses them; else that a file that
+// does not hash to its digest is refused, that two Machines attach one layer, that a Machine keeps its layers across a stop and start, that Apply plugins
 // starts each service and refuses a layer not attached, that a merged layer does not detach,
 // and that a snapshot of a Machine with layers is refused.
 func Layers(t *testing.T, cfg Config) {
@@ -30,6 +30,7 @@ func Layers(t *testing.T, cfg Config) {
 		return
 	}
 	require.Len(t, cfg.Layers, 2, "Config.Layers names two layers on a node with a layer directory")
+	require.NotEmpty(t, cfg.CorruptLayer, "Config.CorruptLayer names a corrupt layer on a node with a layer directory")
 	usr, etc := cfg.Layers[0], cfg.Layers[1]
 
 	_, err := r.c.AttachLayer(r.ctx(), &v1alpha2.AttachLayerRequest{MachineId: id, Digest: "latest"})
@@ -41,6 +42,9 @@ func Layers(t *testing.T, cfg Config) {
 	}
 	_, err = r.c.AttachLayer(r.ctx(), &v1alpha2.AttachLayerRequest{MachineId: id, Digest: absentLayer})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "attach a layer the node does not hold")
+	_, err = r.c.AttachLayer(r.ctx(), &v1alpha2.AttachLayerRequest{MachineId: id, Digest: cfg.CorruptLayer})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "attach a layer whose file does not hash to its digest")
+	assert.Empty(t, r.inspect(id).GetLayers(), "a refused attach records no layer")
 	_, err = r.c.AttachLayer(r.ctx(), &v1alpha2.AttachLayerRequest{MachineId: r.name("conf-absent"), Digest: usr.GetDigest()})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "attach a layer to no Machine")
 

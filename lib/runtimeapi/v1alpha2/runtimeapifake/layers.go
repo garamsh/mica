@@ -21,6 +21,8 @@ const maxLayers = 64
 type layerFile struct {
 	sizeBytes uint64
 	uuid      string
+	// corrupt is a file whose content does not hash to its digest.
+	corrupt bool
 }
 
 // WithLayer makes the node's layer directory hold the layer of the digest, of the size, whose
@@ -32,6 +34,17 @@ func WithLayer(digest string, sizeBytes uint64, uuid string) Option {
 			s.layers = map[string]layerFile{}
 		}
 		s.layers[digest] = layerFile{sizeBytes: sizeBytes, uuid: uuid}
+	}
+}
+
+// WithCorruptLayer makes the node's layer directory hold a file named by the digest whose content
+// does not hash to it, so its attach is precondition failed.
+func WithCorruptLayer(digest string) Option {
+	return func(s *Server) {
+		if s.layers == nil {
+			s.layers = map[string]layerFile{}
+		}
+		s.layers[digest] = layerFile{corrupt: true}
 	}
 }
 
@@ -78,6 +91,8 @@ func (s *Server) AttachLayer(_ context.Context, req *v1alpha2.AttachLayerRequest
 	switch {
 	case !ok:
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "the node's layer directory holds no layer "+req.GetDigest())
+	case f.corrupt:
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the node's layer file of "+req.GetDigest()+" does not hash to its digest")
 	case len(m.pb.GetLayers()) >= maxLayers:
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" has "+strconv.Itoa(maxLayers)+" layers, the most")
 	}

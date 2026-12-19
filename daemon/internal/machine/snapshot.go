@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 )
 
 // catchUpEntropy is the bytes of entropy a restore sends its guest, within the
@@ -49,6 +50,14 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	}
 	if m.HostDirectory != nil {
 		return fail(ErrPreconditionFailed, "Machine %q has a host directory, which a snapshot cannot hold", id)
+	}
+	if len(m.Layers) > 0 {
+		digests := make([]string, 0, len(m.Layers))
+		for _, l := range m.Layers {
+			digests = append(digests, l.Digest)
+		}
+		// A snapshot records no layer yet (ADR 0180 item 6, garamsh/mvmd#1127).
+		return fail(ErrPreconditionFailed, "Machine %q holds the layers %s, which a snapshot cannot record yet", id, strings.Join(digests, ", "))
 	}
 	info := s.driver.Info()
 	if !info.has(CapabilitySnapshot) {

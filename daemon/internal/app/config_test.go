@@ -110,6 +110,8 @@ func TestConfig_Refuses(t *testing.T) {
 		{"a supervisor directory inside the state directory named like ..runs", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v/s","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/v/s/..runs"}}`, "supervision.dir"},
 		{"a relative supervisor cgroup", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","cgroup":"c"}}`, "supervision.cgroup"},
 		{"a relative vmm cgroup", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","vmm_cgroup":"vmm"}}`, "supervision.vmm_cgroup"},
+		{"a relative layer directory", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"layers":{"directory":"layers"}}`, "layers.directory"},
+		{"a layer directory that is not clean", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"layers":{"directory":"/v/layers/"}}`, "layers.directory"},
 		{"a network that serves no family", networkConfig(`{}`), "serves neither"},
 		{"an IPv4 prefix that does not parse", networkConfig(`{"ipv4_prefix":"10.77.0.0","ipv4_gateway":"10.77.0.1"}`), "network.ipv4_prefix"},
 		{"an IPv4 prefix without a gateway", networkConfig(`{"ipv4_prefix":"10.77.0.0/24"}`), "network.ipv4_gateway"},
