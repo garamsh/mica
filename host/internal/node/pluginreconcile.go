@@ -67,6 +67,9 @@ type Plugins struct {
 	// runtime refused nested virtualization.
 	applied     map[string]string
 	unsupported map[string]bool
+	// restarted is the AnnotationRestartRequested value each VM was last
+	// restarted for, by Machine id.
+	restarted map[string]string
 	// inUse holds the layers each VM had attached when it was last
 	// inspected, by Machine id; known holds the blobs a pass found in use,
 	// which a later pass that finds them unused removes.
@@ -86,7 +89,7 @@ func NewPlugins(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, o
 	}
 	p := &Plugins{
 		shim: shim, sandboxes: sandboxes, templates: templates, endpoint: opts.Endpoint, interval: opts.Interval, log: log, now: time.Now,
-		reported: map[nodeapi.Sandbox]bool{}, applied: map[string]string{}, unsupported: map[string]bool{},
+		reported: map[nodeapi.Sandbox]bool{}, applied: map[string]string{}, unsupported: map[string]bool{}, restarted: map[string]string{},
 		inUse: map[string][]string{}, known: map[string]bool{},
 	}
 	// A blob a node agent before this one kept is unused until a list or a
@@ -133,6 +136,11 @@ func (p *Plugins) pass(ctx context.Context) {
 			delete(p.inUse, machineID)
 			delete(p.applied, machineID)
 			delete(p.unsupported, machineID)
+		}
+	}
+	for machineID := range p.restarted {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(held)), func(h heldVM) bool { return h.machineID == machineID }) {
+			delete(p.restarted, machineID)
 		}
 	}
 	for _, layers := range p.inUse {

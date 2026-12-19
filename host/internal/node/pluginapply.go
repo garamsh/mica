@@ -297,7 +297,15 @@ func (s *Shim) restartVM(ctx context.Context, h heldVM, hardware *v1alpha2.Hardw
 func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM, obj SandboxObject, ready []readyPlugin, pulling bool) (string, error) {
 	rv := obj.ResourceVersion
 	requested := obj.Annotations[AnnotationRestartRequested]
-	if requested == "" || requested == obj.Annotations[AnnotationRestartObserved] || pulling || h.stopped || h.disk != nil {
+	if requested == "" || requested == obj.Annotations[AnnotationRestartObserved] {
+		return rv, nil
+	}
+	// A restart whose write of the value failed, such as on a Sandbox
+	// changed while the VM restarted, writes it again without restarting.
+	if p.restarted[h.machineID] == requested {
+		return p.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationRestartObserved, &requested)
+	}
+	if pulling || h.stopped || h.disk != nil {
 		return rv, nil
 	}
 	if _, asleep, _ := p.shim.sleep.asleep(h.key); asleep {
@@ -321,5 +329,6 @@ func (p *Plugins) restartIfAsked(ctx context.Context, sandbox nodeapi.Sandbox, h
 	}
 	// The guest booted again and merged nothing.
 	delete(p.applied, h.machineID)
+	p.restarted[h.machineID] = requested
 	return p.sandboxes.SetAnnotation(ctx, sandbox, rv, AnnotationRestartObserved, &requested)
 }

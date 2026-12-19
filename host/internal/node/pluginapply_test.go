@@ -170,6 +170,23 @@ func TestPlugins_RestartsTheVMOncePerRequestWithTheHardwareItsPluginsNeed(t *tes
 	assert.False(t, held.stopped, "the shim did not take the restart for the container's end")
 }
 
+// A Sandbox another writer changed while the VM restarted makes the write of the value observed a
+// conflict; the next pass writes it and does not restart the VM again.
+func TestPlugins_RestartsOnceWhenTheObservedWriteConflicts(t *testing.T) {
+	f := newPlugins(t, map[string]string{}, nil)
+	m := f.machine(t, ws1)
+	f.sandboxes.objects[ws1].Annotations[AnnotationRestartRequested] = "1"
+	f.plugins.sandboxes = conflictOnce{fakeSandboxes: f.sandboxes}
+	f.plugins.pass(t.Context())
+	assert.NotContains(t, f.sandboxes.objects[ws1].Annotations, AnnotationRestartObserved, "the conflicting write did not land")
+	assert.Equal(t, 1, countCalls(f.rt.callsMade(), "StopMachine "+m))
+
+	f.plugins.sandboxes = f.sandboxes
+	f.plugins.pass(t.Context())
+	assert.Equal(t, "1", f.sandboxes.objects[ws1].Annotations[AnnotationRestartObserved], "the next pass writes it")
+	assert.Equal(t, 1, countCalls(f.rt.callsMade(), "StopMachine "+m), "one value restarts the VM once")
+}
+
 // While the node agent restarts a VM the watch does not look at it, and a state read before or
 // during the restart is not taken as the container's end; the control, a read with no restart
 // since, is.
