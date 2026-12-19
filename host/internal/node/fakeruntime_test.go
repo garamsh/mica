@@ -56,8 +56,10 @@ type fakeRuntime struct {
 	// "machine/" or "snapshot/" and its id: a snapshot keeps its machine's,
 	// and a restore takes its snapshot's.
 	annotations map[string]map[string]string
-	// snapshotErr, when set, answers every SnapshotMachine.
+	// snapshotErr, when set, answers every SnapshotMachine; onSnapshot,
+	// when set, is called with each SnapshotMachine's snapshot id first.
 	snapshotErr error
+	onSnapshot  func(id string)
 	// layerDir is the node's layer directory, where AttachLayer finds the
 	// file of a digest; layers are each machine's attached layers and the
 	// file each was found at, hardware what its last start that named one
@@ -300,6 +302,9 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("SnapshotMachine " + req.GetMachineId() + " " + req.GetSnapshotId())
+	if f.onSnapshot != nil {
+		f.onSnapshot(req.GetSnapshotId())
+	}
 	if f.snapshotErr != nil {
 		return nil, f.snapshotErr
 	}
@@ -310,6 +315,9 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	}
 	if len(f.layers[req.GetMachineId()]) > 0 && f.release < 9 {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine holds layers")
+	}
+	if _, ok := f.snapshots[req.GetSnapshotId()]; ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "snapshot "+req.GetSnapshotId()+" exists")
 	}
 	f.snapshots[req.GetSnapshotId()] = req.GetMachineId()
 	f.annotations["snapshot/"+req.GetSnapshotId()] = f.annotations["machine/"+req.GetMachineId()]

@@ -12,6 +12,8 @@ import (
 	"os"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/garamsh/mvmd/lib/atomicfile"
 )
 
@@ -238,13 +240,22 @@ type suspendSnapshot struct {
 	Handler     string      `json:"handler"`
 	Snapshot    snapshotRef `json:"snapshot"`
 	ImageDigest string      `json:"imageDigest,omitempty"`
-	// SandboxUID is the uid of the Sandbox it was taken for.
-	SandboxUID string `json:"sandboxUid,omitempty"`
+	// SandboxUID is the uid of the Sandbox it was taken for, and ContainerID
+	// the container whose VM it was taken of.
+	SandboxUID  string `json:"sandboxUid,omitempty"`
+	ContainerID string `json:"containerId,omitempty"`
 	// TakenAt is when it was taken; Annotated says the Sandbox names it and is
 	// pinned to the node, and Restored that a Pod's VM was restored from it.
+	// A record is written before the snapshot is taken, its digest empty
+	// until mvmd answers it, so a snapshot cut short by a restart is found.
 	TakenAt   time.Time `json:"takenAt"`
 	Annotated bool      `json:"annotated,omitempty"`
 	Restored  bool      `json:"restored,omitempty"`
+	// OriginalTerms are the required node affinity terms of the Sandbox's
+	// podTemplate before the pin, which taking the pin off puts back;
+	// TermsKept says they were read, and the pin may have been written.
+	OriginalTerms []corev1.NodeSelectorTerm `json:"originalTerms,omitempty"`
+	TermsKept     bool                      `json:"termsKept,omitempty"`
 }
 
 const recordsVersion = 1

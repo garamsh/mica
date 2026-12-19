@@ -586,9 +586,11 @@ func (s *Shim) Kill(ctx context.Context, req *v1alpha1.KillRequest) (*v1alpha1.K
 	// A Suspended Sandbox's VM is written to its snapshot before it stops,
 	// outside the records' lock, which the snapshot takes (ADR 0187).
 	if req.GetExecId() == "" {
-		if err := s.suspendFirst(ctx, req.GetContainerId()); err != nil {
+		release, err := s.suspendFirst(ctx, req.GetContainerId())
+		if err != nil {
 			return nil, err
 		}
+		defer release()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
