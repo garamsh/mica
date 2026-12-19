@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/atomicfile"
+	"github.com/garamsh/mvmd/lib/nodeapi"
 )
 
 // kind is what a held container is in its Pod.
@@ -233,6 +234,10 @@ type records struct {
 	// Sandbox's namespace and name, which hold them until a Pod is restored
 	// from them or the Sandbox no longer names them (ADR 0187).
 	Suspended map[string]*suspendSnapshot `json:"suspended,omitempty"`
+	// Reported are the Sandboxes the Reporter wrote its report on and has
+	// not taken it off, so a restarted node agent takes it off one whose
+	// Pod left the node meanwhile.
+	Reported []nodeapi.Sandbox `json:"reported,omitempty"`
 }
 
 // suspendSnapshot is the snapshot a Suspended Sandbox's VM was written to

@@ -214,3 +214,35 @@ func deletePod(t *testing.T, api v1alpha1.ShimServiceClient, sandbox, id string)
 		require.NoError(t, err)
 	}
 }
+
+// A node agent restarted after its Pod left the node, before it reported
+// again, takes its report off the Sandbox: the records say it reported
+// there. The control is the restart with the Pod still held, which keeps
+// the report.
+func TestReporterWithdrawsAfterARestartWhenThePodLeft(t *testing.T) {
+	for name, left := range map[string]bool{"the Pod left": true, "the Pod stays": false} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			state := filepath.Join(t.TempDir(), "state.json")
+			path, shim := serveShim(t, state, rt, rt.serve(t))
+			client := shimClient(t, path)
+			startPod(t, client, "pod-1", "ctr-1")
+			sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{ws1: {ResourceVersion: "1", Annotations: map[string]string{}}}}
+			rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1"})
+			NewReporter(shim, sandboxes, "https://10.0.0.5:7443", time.Hour, testLog()).report(t.Context())
+			require.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint], "the setup: the report is written")
+			if left {
+				deletePod(t, client, "pod-1", "ctr-1")
+			}
+
+			// The restarted node agent: its records read back, its Reporter new.
+			_, restarted := serveShim(t, state, rt, rt.serve(t))
+			NewReporter(restarted, sandboxes, "https://10.0.0.5:7443", time.Hour, testLog()).report(t.Context())
+			if left {
+				assert.NotContains(t, sandboxes.objects[ws1].Annotations, AnnotationNodeEndpoint)
+			} else {
+				assert.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint])
+			}
+		})
+	}
+}
