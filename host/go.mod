@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/garamsh/mvmd/lib/atomicfile v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/nodeapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
 	github.com/garamsh/mvmd/lib/shimapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/workspaceapi v0.0.0-00010101000000-000000000000
@@ -167,7 +168,6 @@ replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
 
 replace github.com/garamsh/mvmd/lib/wire => ../lib/wire
 
-
 replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
 
 replace github.com/garamsh/mvmd/lib/nodeapi => ../lib/nodeapi
@@ -183,3 +183,5 @@ replace github.com/garamsh/mvmd/lib/workspaceapi => ../lib/workspaceapi
 replace github.com/garamsh/mvmd/lib/plugin => ../lib/plugin
 
 replace github.com/garamsh/mvmd/lib/trust => ../lib/trust
+
+replace github.com/garamsh/mvmd/lib/release => ../lib/release

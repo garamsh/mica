@@ -44,6 +44,7 @@ spec:
       labels:
         app.kubernetes.io/name: sluice
         app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
     spec:
       serviceAccountName: sluice
       automountServiceAccountToken: false

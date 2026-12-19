@@ -9,6 +9,7 @@ Checked by reading `deploy/helm/mvmd/` and by `make test-controller`, which lint
 - The Secrets the operator makes
 - Values
 - Install
+- Upgrade
 - Plain manifests
 
 ## Before the install
@@ -83,6 +84,24 @@ helm install mvmd deploy/helm/mvmd --namespace mvmd-system --create-namespace --
 ```
 
 The chart installs the CRDs, the RuntimeClasses, agent-sandbox's controller, `mvm-controller` and its webhooks, the node agent DaemonSet and the gateway DaemonSet. mvmd's CRDs carry `helm.sh/resource-policy: keep`, so an uninstall leaves them and the objects of their kinds.
+
+## Upgrade
+
+An upgrade replaces mvmd's parts in one order: the CRDs, then `mvm-controller` and its webhook, then the gateway, then each node's agent and shim, and a node agent runs within one minor release of the controller ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 6, [ADR 0188](../architecture/adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mvmctl-checks-upgrades-and-suspends-a-rebooting-node.md)). Before replacing anything, run
+
+```
+mvmctl cluster upgrade-check --to <tag> [--kubeconfig <file>] [--context <name>]
+```
+
+It reads the cluster your kubeconfig names, prints the steps in that order with the release each part runs now, and exits 1 where the order is already broken, a node agent is more than one minor behind `<tag>`, a node's `mvmd.garam.sh/ReleaseWindow` condition is `False`, a release cannot be read, or `<tag>` is older than the CRDs. A cluster installed by a chart from before this check carries none of the labels it reads, so it is refused as not readable until that chart is upgraded once. A node whose OS is Talos is marked rebooting: its upgrade reboots it, so suspend its workspaces first. The check replaces nothing; `helm upgrade` with the new chart does, and the chart's CRDs are templates, so Helm applies them first. A node agent outside the controller's window refuses new containers, keeps the VMs it holds, and says so in that condition.
+
+Before a node reboots, for an upgrade of its OS or any other reason, run
+
+```
+mvmctl cluster suspend-node <node> [--timeout 10m]
+```
+
+It cordons the node and makes each running Sandbox whose Pod of an mvmd RuntimeClass runs there `Suspended`, so the node agent writes the VM's memory and disk to the node's disk and its Pod ends ([ADR 0187](../architecture/adr/0187-a-suspended-sandboxs-vm-is-snapshotted-by-the-node-agent-before-its-pods-kill-named-in-an-annotation-and-restored-into-the-next-pod-pinned-to-the-node-by-required-node-affinity-amending-adr-0118-item-2.md)). It exits 1 naming each Sandbox whose VM was not kept in time, with the node agent's last `SuspendSnapshotFailed` event; those Sandboxes are `Suspended` all the same and boot afresh when resumed. Reboot the node with your own tool, then run `mvmctl cluster resume-node <node>`: it sets those Sandboxes `Running` again, and each Pod returns to the node, where its VM is restored. It uncordons the node only if `suspend-node` cordoned it. A Sandbox suspended before `suspend-node` ran stays `Suspended`. Running `suspend-node` again after a failure waits again for each Sandbox it marked, and fails again for one whose VM was not kept.
 
 ## Plain manifests
 

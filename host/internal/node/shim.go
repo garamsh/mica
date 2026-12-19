@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/shimapi"
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
@@ -27,8 +29,9 @@ import (
 // item 2).
 type Runtimes map[string]v1alpha2.RuntimeServiceClient
 
-// Version is the node agent's version, answered by Info for a reader.
-var Version = "dev"
+// Version is the node agent's version, answered by Info for a reader: its
+// release, or "dev" for a build that was not stamped.
+var Version = cmp.Or(release.Version(), "dev")
 
 // The signals the shim API's Kill takes that mean "end now".
 const (
@@ -73,6 +76,9 @@ const annotationSandboxID = "mvmd.garam.sh/sandbox-id"
 // mvmd its handler names (ADR 0155).
 type Shim struct {
 	v1alpha1.UnimplementedShimServiceServer
+
+	// window is the node agent's release window (ADR 0188).
+	window *Window
 
 	path          string
 	runtimes      Runtimes
@@ -129,7 +135,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
+	s := &Shim{window: NewWindow(release.Version()), path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range recs.Containers {
@@ -253,10 +259,20 @@ func protoExit(e *exit) *v1alpha1.Exit {
 	return &v1alpha1.Exit{Status: e.Status, ExitedAt: timestamppb.New(e.ExitedAt)}
 }
 
-// Info answers the shim API version the node agent serves.
-func (s *Shim) Info(context.Context, *v1alpha1.InfoRequest) (*v1alpha1.InfoResponse, error) {
-	return &v1alpha1.InfoResponse{ApiVersions: []string{shimapi.Version}, NodeAgentVersion: Version}, nil
+// Info answers the shim API version and the release the node agent serves,
+// refusing a shim of a release more than one minor from its own (ADR 0188).
+func (s *Shim) Info(_ context.Context, req *v1alpha1.InfoRequest) (*v1alpha1.InfoResponse, error) {
+	if err := s.window.Shim(req.GetRelease()); err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "%v: the shim of %s and the node agent of %s: %v; upgrade one to the other's minor release or the one before it (ADR 0188)", shimapi.ErrOutsideWindow, req.GetRelease(), s.window.self, err)
+	}
+	return &v1alpha1.InfoResponse{ApiVersions: []string{shimapi.Version}, NodeAgentVersion: Version, Release: s.window.self}, nil
 }
+
+// SetWindow has the node agent check its release window with w: the shim's at
+// Info, and the controller's at Create. Without it the window is of the
+// node agent's own release and the controller's is not known. It is called
+// before the shim API is served.
+func (s *Shim) SetWindow(w *Window) { s.window = w }
 
 // Create holds a sandbox as a record, or creates a container's VM on the mvmd
 // of its handler from the image its spec names, not started.
@@ -271,6 +287,9 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 	runtime, ok := s.runtimes[req.GetRuntimeHandler()]
 	if !ok {
 		return nil, status.Errorf(codes.FailedPrecondition, "runtime handler %q is not served on this node", req.GetRuntimeHandler())
+	}
+	if err := s.window.Refusal(); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	c := &container{
 		ID:         req.GetContainerId(),

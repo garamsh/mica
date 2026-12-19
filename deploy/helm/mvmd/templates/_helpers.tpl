@@ -1,6 +1,10 @@
-{{/* The labels every object of the chart carries. */}}
+{{/*
+The labels every object of the chart carries. app.kubernetes.io/version is the release, which mvmctl
+cluster upgrade-check reads (ADR 0188 item 6); a selector never uses it, since it changes at each upgrade.
+*/}}
 {{- define "mvmd.labels" -}}
 app.kubernetes.io/part-of: mvmd
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}

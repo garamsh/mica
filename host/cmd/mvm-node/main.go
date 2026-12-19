@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -23,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +39,7 @@ import (
 	"github.com/garamsh/mvmd/host/internal/node/oci"
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
 	"github.com/garamsh/mvmd/lib/metrics"
+	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/lib/runtimeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/shimapi"
@@ -185,6 +188,14 @@ func run() error {
 
 	var snapshots *node.Snapshotter
 	var suspends *node.Suspender
+	// The release window (ADR 0188): the shim's is checked at its Info, the
+	// controller's read from the RuntimeClasses of the node's handlers.
+	window := node.NewWindow(release.Version())
+	shim.SetWindow(window)
+	var windows *node.WindowReporter
+	if api != nil && *nodeName != "" {
+		windows = node.NewWindowReporter(window, api, api, *nodeName, slices.Sorted(maps.Keys(clients)), 0, log)
+	}
 	switch {
 	case api == nil:
 	case *nodeName == "":
@@ -266,6 +277,9 @@ func run() error {
 	}
 	if suspends != nil {
 		go suspends.Run(ctx)
+	}
+	if windows != nil {
+		go windows.Run(ctx)
 	}
 	if templates != nil {
 		go templates.Run(ctx)

@@ -21,6 +21,7 @@ require (
 
 require (
 	github.com/evanphx/json-patch/v5 v5.9.11
+	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
 	github.com/google/go-containerregistry v0.21.7
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/sigstore/sigstore-go v1.3.0
@@ -173,3 +174,5 @@ replace github.com/garamsh/mvmd/lib/trust => ../lib/trust
 replace github.com/garamsh/mvmd/lib/workspaceapi => ../lib/workspaceapi
 
 replace github.com/garamsh/mvmd/lib/telemetry => ../lib/telemetry
+
+replace github.com/garamsh/mvmd/lib/release => ../lib/release
