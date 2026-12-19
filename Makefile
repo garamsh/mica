@@ -179,6 +179,7 @@ test: erofs-utils
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
 	plugins/engines/install-test.sh
+	plugins/display/install-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
 	$(call each_module, $(count_packages))
@@ -200,6 +201,14 @@ test-cgroup:
 	n=$$(grep -c '^--- PASS: TestCgroups_' "$$log" || true); \
 	echo "$@: $$n test(s) passed, selected by -test.run '^TestCgroups_' in a delegated cgroup"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
+
+# test-display installs the display plugin's Feature for real in a container of a Debian base, with
+# its packages from the network, starts its services and reads the VNC server's version over
+# websockify (plugins/display/display-test.sh). It needs docker and the network, so it is not part
+# of ci.
+.PHONY: test-display
+test-display:
+	plugins/display/display-test.sh
 
 # test-firecracker boots the pinned Firecracker on the pinned kernel with the Guest Agent's initrd,
 # through the Driver, as the user running it. It needs read and write access to /dev/kvm, and it is

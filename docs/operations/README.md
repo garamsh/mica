@@ -13,6 +13,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mvmd,
 | [recovery.md](./recovery.md) | After an mvmd crash, after a host reboot, and when the state directory is damaged or lost |
 | [kubernetes-node.md](./kubernetes-node.md) | A Kubernetes node of the operator's cluster: its requirements, the shim and its runtime handlers on Talos and on Debian 13 with kubeadm or k3s, and the `mvmd.garam.sh/NodeReady` condition the node agent writes |
 | [kubernetes-cluster.md](./kubernetes-cluster.md) | Installing mvmd's install bundle on the operator's Kubernetes cluster: what it needs first, the Secrets the operator makes, the chart's values, and the plain manifests |
+| [display.md](./display.md) | A workspace with a screen: the `display` plugin's services, building it, and a template that prebakes it, reached through the node API's port proxy |
 | [bench.md](./bench.md) | Measuring a Sandbox's latency with `mvm-bench`: building and running it, what each scenario times, and the JSON report |
 
 These are the steps. Why mvmd behaves as it does is in `docs/architecture/`, which each step names.
