@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/garamsh/sluice/egressapi"
 	"github.com/stretchr/testify/assert"
@@ -439,4 +440,27 @@ func TestEgress_ReadsASandboxAgainAfterTheAPIServerFailed(t *testing.T) {
 	sandboxes.err = nil
 	require.NoError(t, e.sync(t.Context()))
 	assert.Equal(t, "p", gw.table(t).Workspaces[0].Principal)
+}
+
+// A principal set on the Sandbox after its Pod's facts were read is seen once
+// they are read again, factsResync later, and a broker secret is bound then.
+// The setup checks that before that the facts are kept, the Sandbox not read
+// again.
+func TestEgress_SeesAPrincipalSetOnTheSandboxLater(t *testing.T) {
+	e, gw, sandboxes := newBrokerEgress(t, "")
+	clock := newTestClock()
+	e.now = clock.now
+	require.NoError(t, e.sync(t.Context()))
+	require.Empty(t, gw.table(t).Workspaces[0].Principal, "the setup: no principal yet")
+
+	sandboxes.items["team-a/ws-1"].Annotations[workspaceapi.AnnotationPrincipal] = "p"
+	clock.advance(factsResync - time.Second)
+	require.NoError(t, e.sync(t.Context()))
+	require.Empty(t, gw.table(t).Workspaces[0].Principal, "the setup: the facts are kept until factsResync")
+
+	clock.advance(time.Second)
+	require.NoError(t, e.sync(t.Context()))
+	ws := gw.table(t).Workspaces[0]
+	assert.Equal(t, "p", ws.Principal)
+	assert.Len(t, ws.Bindings, 2, "the connection route is bound now")
 }
