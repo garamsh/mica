@@ -136,6 +136,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("HostDirectory", func(t *testing.T) { HostDirectory(t, cfg) })
 	t.Run("BootSets", func(t *testing.T) { BootSets(t, cfg) })
 	t.Run("Layers", func(t *testing.T) { Layers(t, cfg) })
+	t.Run("Hardware", func(t *testing.T) { Hardware(t, cfg) })
 }
 
 // armedFor is the length the scenarios renew the deadline to: longer than any run of them.

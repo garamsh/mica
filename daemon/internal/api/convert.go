@@ -229,6 +229,9 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 	for _, d := range m.Disks {
 		out.Disks = append(out.Disks, &v1alpha2.DiskAttachment{DiskId: string(d.Disk), ReadOnly: d.ReadOnly, MountPath: d.MountPath})
 	}
+	if m.Hardware.NestedVirtualization {
+		out.Hardware = &v1alpha2.Hardware{NestedVirtualization: true}
+	}
 	for _, l := range m.Layers {
 		out.Layers = append(out.Layers, &v1alpha2.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, FilesystemUuid: l.UUID})
 	}

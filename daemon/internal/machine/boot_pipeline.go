@@ -76,7 +76,7 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	var up begun
 	stopped := func(failure *Error) bootResult { return s.unwind(ctx, id, up, failure) }
 
-	boot := BootSpec{Kernel: p.kernel, Resources: m.Resources, Ceiling: m.Ceiling, Cgroup: m.Cgroup}
+	boot := BootSpec{Kernel: p.kernel, Resources: m.Resources, Ceiling: m.Ceiling, Cgroup: m.Cgroup, Hardware: m.Hardware}
 	if m.OS != nil {
 		boot.Initrd, boot.CommandLine = p.initrd, m.OS.CommandLine
 	}

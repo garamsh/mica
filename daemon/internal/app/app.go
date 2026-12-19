@@ -165,7 +165,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	sub := &Substitutes{
 		Driver: machinememory.NewDriver(machine.DriverInfo{
 			Name: "memory", Version: "1", CPUModel: "memory-cpu",
-			Capabilities: []machine.Capability{machine.CapabilityDiskHotplug, machine.CapabilityCPUResize, machine.CapabilityMemoryResize, machine.CapabilitySnapshot, machine.CapabilityHostDirectory},
+			Capabilities: []machine.Capability{machine.CapabilityDiskHotplug, machine.CapabilityCPUResize, machine.CapabilityMemoryResize, machine.CapabilitySnapshot, machine.CapabilityHostDirectory, machine.CapabilityNestedVirtualization},
 		}),
 		Network:       machinememory.NewNetwork(),
 		Disks:         machinememory.NewDisk(),

@@ -246,6 +246,9 @@ type Machine struct {
 	// attached them (ADR 0180); a Created or Stopped Machine's are plugged at
 	// its next start, after its disks.
 	Layers []Layer
+	// Hardware is what the Machine's last start that named one gave it, kept
+	// for its later starts (ADR 0180 item 7).
+	Hardware Hardware
 	// Network is the identity mvmd assigned for the Machine's life.
 	Network NetworkIdentity
 	// FailureReason is the reason for the last failure, empty if none.
@@ -398,4 +401,10 @@ func (m Machine) attachment(disk DiskID) (DiskAttachment, bool) {
 		}
 	}
 	return DiskAttachment{}, false
+}
+
+// Hardware is what a start gives a Machine beyond its resources (ADR 0180
+// item 7).
+type Hardware struct {
+	NestedVirtualization bool
 }

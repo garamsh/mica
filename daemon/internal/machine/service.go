@@ -33,6 +33,12 @@ type Service interface {
 	// place of the ones it holds, validated as Create validates them and
 	// recorded before the boot (ADR 0052).
 	StartWith(ctx context.Context, id MachineID, update RunUpdate) error
+	// StartWithHardware is Start, or StartWith for a non-nil update, that
+	// gives a Created or Stopped Machine the hardware for this start and its
+	// later ones (ADR 0180 item 7). A Running Machine is ErrPreconditionFailed
+	// unless the hardware equals its own; hardware the Driver's capabilities
+	// do not report is ErrUnsupported.
+	StartWithHardware(ctx context.Context, id MachineID, update *RunUpdate, hardware Hardware) error
 	// Stop asks the guest to stop, waits up to grace, then forces the VMM down.
 	Stop(ctx context.Context, id MachineID, grace time.Duration) error
 	// ForceStop ends the Machine's VMM at once, with no request to the guest and

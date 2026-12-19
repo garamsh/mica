@@ -57,6 +57,9 @@ type storedMachine struct {
 	// Layers is absent from a record written before it existed (ADR 0180),
 	// and from one whose Machine has attached no layer.
 	Layers []storedLayer `json:"Layers,omitempty"`
+	// NestedVirtualization is absent from a record written before it existed
+	// (ADR 0180 item 7), and from one whose Machine has none.
+	NestedVirtualization bool `json:"NestedVirtualization,omitempty"`
 }
 
 // storedLayer is a plugin layer a Machine has attached.
@@ -574,11 +577,12 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		Network:       storedNetwork{MAC: m.Network.MAC, Addresses: m.Network.Addresses, Gateways: m.Network.Gateways, Resolvers: m.Network.Resolvers, RoutedPrefixes: m.Network.RoutedPrefixes},
 		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest,
 		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending,
-		FenceLapsedAt: m.FenceLapsedAt,
-		Entrypoint:    storeIDs(m.Entrypoint),
-		EntrypointEnd: end,
-		Agent:         storeAgent(m.Agent),
-		Layers:        storeLayers(m.Layers),
+		FenceLapsedAt:        m.FenceLapsedAt,
+		Entrypoint:           storeIDs(m.Entrypoint),
+		EntrypointEnd:        end,
+		Agent:                storeAgent(m.Agent),
+		Layers:               storeLayers(m.Layers),
+		NestedVirtualization: m.Hardware.NestedVirtualization,
 	}, nil
 }
 
@@ -681,6 +685,7 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		EntrypointEnd: end,
 		Agent:         s.Agent.agent(),
 		Layers:        layersOf(s.Layers),
+		Hardware:      machine.Hardware{NestedVirtualization: s.NestedVirtualization},
 	}, nil
 }
 
