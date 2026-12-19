@@ -571,3 +571,37 @@ func TestAGrowThatCannotLandIsNotAskedAgain(t *testing.T) {
 		})
 	}
 }
+
+// A grow refused once is asked again after the VM's next wake, and lands
+// when the API server takes it. The setup checks the refusal was recorded
+// and the grow not asked again before that wake.
+func TestARefusedGrowIsAskedAgainAfterTheNextWake(t *testing.T) {
+	cluster := newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})
+	srv, _, _, shim := newNodeAPIWith(t, cluster)
+	d := NewDiskSleeper(shim, DiskSleeperOptions{Reserve: 1 << 40, SleepRequest: resource.MustParse("16Mi"), Pods: cluster, Resizer: cluster, Interval: time.Hour}, testLog())
+	toDiskAndBack := func() {
+		require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
+		_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+		require.NoError(t, err)
+		d.pass(t.Context())
+		require.Equal(t, "16Mi", cluster.request("team-a/ws-1"))
+		require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
+	}
+	toDiskAndBack()
+	cluster.mu.Lock()
+	cluster.refuse = true
+	cluster.mu.Unlock()
+	d.pass(t.Context())
+	d.pass(t.Context())
+	require.NotEmpty(t, record(t, shim, "ctr-1").Memory.Refused, "the setup: the grow is refused and recorded")
+	require.Equal(t, "16Mi", cluster.request("team-a/ws-1"))
+
+	cluster.mu.Lock()
+	cluster.refuse = false
+	cluster.mu.Unlock()
+	d.pass(t.Context())
+	require.Equal(t, "16Mi", cluster.request("team-a/ws-1"), "the setup: before the next wake the grow is not asked")
+	toDiskAndBack()
+	d.pass(t.Context())
+	assert.Equal(t, "1Gi", cluster.request("team-a/ws-1"), "the grow is asked again after the wake")
+}

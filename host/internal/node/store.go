@@ -208,7 +208,8 @@ type podMemory struct {
 	Shrunk bool `json:"shrunk,omitempty"`
 	// Refused is why the request is left as it is: the API server refused
 	// the shrink, or the Pod's spec does not allow one; or, Shrunk, why the
-	// grow is not asked again: the API server refused it.
+	// grow is not asked again until the VM's next wake: the API server
+	// refused it.
 	Refused string `json:"refused,omitempty"`
 	// Reserve is the memory the VM runs on from the node's wake reserve
 	// since its restore, until the grow is in effect; zero when it runs on
