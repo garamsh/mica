@@ -117,11 +117,13 @@ const pluginPushLong = `push copies every tagged plugin of the OCI image layout 
 With --sign-key, an unencrypted PEM ECDSA P-256 private key, the kind cosign makes, it also pushes a cosign
 signature of each manifest, a Sigstore bundle referring to it, which a TrustPolicy trusting the
 public key verifies (ADR 0149 item 3). Without it the plugins are unsigned; cosign sign can sign
-them afterwards.`
+them afterwards. A blob over --chunk-bytes, 50 MiB by default, is uploaded in chunks of that size,
+so no request body exceeds it: a registry behind Cloudflare refuses a body over 100 MB.`
 
 // pluginPush is mvmctl plugin push.
 func pluginPush(fs *pflag.FlagSet) runner {
 	keyFile := fs.String("sign-key", "", "a PEM private key to sign each plugin with")
+	chunk := fs.Int64("chunk-bytes", plugin.DefaultChunkBytes, "the largest request body sent: a larger blob is uploaded in chunks of it")
 	return func(args []string, stdout, _ io.Writer) error {
 		if err := positional(args, 2); err != nil {
 			return err
@@ -140,9 +142,13 @@ func pluginPush(fs *pflag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
+		target, err := plugin.NewChunked(repo, *chunk)
+		if err != nil {
+			return fmt.Errorf("--chunk-bytes: %w", err)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), pluginTimeout)
 		defer cancel()
-		pushed, err := plugin.Push(ctx, args[0], repo, key)
+		pushed, err := plugin.Push(ctx, args[0], target, key)
 		for _, p := range pushed {
 			signed := "unsigned"
 			if p.Signature != "" {
