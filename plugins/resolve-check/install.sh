@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Resolves each name of HOSTS in the builder VM and fails at the first it cannot, naming it and the
 # VM's resolvers. A build keeps only what a Feature wrote under /usr, /opt or /etc and refuses an
-# empty one, so it writes the names it resolved to /etc/mvmd-resolve-check.
+# empty one, so it writes the names it resolved under /usr/local, where the other Features install.
 set -euo pipefail
 
 hosts=${HOSTS:-deb.debian.org}
@@ -11,4 +11,5 @@ for host in $hosts; do
     exit 1
   }
 done
-echo "$hosts" >/etc/mvmd-resolve-check
+mkdir -p /usr/local/share/mvmd-resolve-check
+echo "$hosts" >/usr/local/share/mvmd-resolve-check/hosts
