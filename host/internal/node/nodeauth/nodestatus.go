@@ -11,8 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
+	"github.com/garamsh/mvmd/lib/nodeapi"
 )
 
 // strategicMergePatch is the media type of a Kubernetes strategic merge
