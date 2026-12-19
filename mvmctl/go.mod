@@ -3,11 +3,9 @@ module github.com/garamsh/mvmd/mvmctl
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/hostapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/identity v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/iso9660 v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/layout v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/orchapi v0.0.0-00010101000000-000000000000
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
@@ -16,7 +14,6 @@ require (
 
 require (
 	github.com/garamsh/mvmd/lib/init v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/machineapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/plugin v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/trust v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/workspaceapi v0.0.0-00010101000000-000000000000
@@ -38,7 +35,6 @@ require (
 	github.com/digitorus/pkcs7 v0.0.0-20230818184609-3a137a874352 // indirect
 	github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
-	github.com/garamsh/mvmd/lib/routeapi v0.0.0-00010101000000-000000000000 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/analysis v0.26.0 // indirect
@@ -119,7 +115,6 @@ require (
 	golang.org/x/crypto v0.60.0 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/hostapi => ../lib/hostapi
 
 replace github.com/garamsh/mvmd/lib/identity => ../lib/identity
 
@@ -127,7 +122,6 @@ replace github.com/garamsh/mvmd/lib/iso9660 => ../lib/iso9660
 
 replace github.com/garamsh/mvmd/lib/layout => ../lib/layout
 
-replace github.com/garamsh/mvmd/lib/orchapi => ../lib/orchapi
 
 replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
 
@@ -135,9 +129,7 @@ replace github.com/garamsh/mvmd/lib/wire => ../lib/wire
 
 replace github.com/garamsh/mvmd/lib/init => ../lib/init
 
-replace github.com/garamsh/mvmd/lib/machineapi => ../lib/machineapi
 
-replace github.com/garamsh/mvmd/lib/routeapi => ../lib/routeapi
 
 replace github.com/garamsh/mvmd/lib/plugin => ../lib/plugin
 
