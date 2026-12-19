@@ -1,9 +1,9 @@
-// Package bench measures the latency of the Machine API, and of a Sandbox through the node API, by
-// the basis fast-sandbox and other sandboxes are measured by: from a caller's call until its first
-// answer comes back. The cold scenario measures a Machine's whole life from its create call until
-// its first exec answer; the resume scenario measures waking a sleeping Machine, from its wake call
-// until its first exec answer. A Sandbox adds two: the disk scenario wakes it from the node's disk,
-// and the traffic scenario wakes it by a connection to its wake port, until the guest's first byte.
+// Package bench measures the latency of a Sandbox through the API server and the node API, by the
+// basis fast-sandbox and other sandboxes are measured by: from a caller's call until its first
+// answer comes back. The cold scenario measures a Sandbox's whole life from its create call until
+// its first exec answer; the resume scenario measures waking a sleeping one, from its wake call
+// until its first exec answer; the disk scenario wakes it from the node's disk, and the traffic
+// scenario wakes it by a connection to its wake port, until the guest's first byte.
 // The results are a Report of per-scenario statistics, by the nearest-rank method.
 package bench
 
@@ -25,10 +25,9 @@ const (
 // Spec is what a benchmark Machine is asked to be: the fields of a create the scenarios take from
 // flags.
 type Spec struct {
-	Image         string
-	CPU           uint32
-	MemoryBytes   uint64
-	RootDiskBytes uint64
+	Image       string
+	CPU         uint32
+	MemoryBytes uint64
 	// WakePort is the node port and guest port, nodePort:guestPort, a Sandbox is woken through by
 	// a connection; empty is none. The traffic scenario's Sandbox alone is given one.
 	WakePort string
@@ -42,8 +41,8 @@ type Backend interface {
 	Create(ctx context.Context, name string, spec Spec) error
 	// FirstResponse waits until the Machine name answers an exec, and returns when it does.
 	FirstResponse(ctx context.Context, name string) error
-	// Sleep puts the Machine name to sleep and returns once it sleeps: the Machine API stops it,
-	// a Sandbox is paused in memory.
+	// Sleep puts the Machine name to sleep and returns once it sleeps: a Sandbox is paused in
+	// memory.
 	Sleep(ctx context.Context, name string) error
 	// Wake wakes the sleeping Machine name.
 	Wake(ctx context.Context, name string) error
@@ -72,22 +71,14 @@ type TrafficBackend interface {
 	FirstByte(ctx context.Context, name string) error
 }
 
-// Report is a whole benchmark: the backend that ran it, the Machine API server's info and the
-// result of each scenario that ran, a scenario that did not run being absent.
+// Report is a whole benchmark: the backend that ran it and the result of each scenario that ran, a
+// scenario that did not run being absent.
 type Report struct {
 	Backend string        `json:"backend"`
-	Info    *Info         `json:"info,omitempty"`
 	Cold    *Scenario     `json:"cold,omitempty"`
 	Resume  *Scenario     `json:"resume,omitempty"`
 	Disk    *DiskScenario `json:"disk,omitempty"`
 	Traffic *Scenario     `json:"traffic,omitempty"`
-}
-
-// Info is what the server's GET info answers of itself: the version it speaks and the release of
-// its specification.
-type Info struct {
-	Version     string `json:"version"`
-	SpecRelease uint32 `json:"specRelease"`
 }
 
 // Scenario is the result of one scenario: the runs that succeeded and the times they took, the
