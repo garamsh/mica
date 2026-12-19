@@ -42,8 +42,8 @@ func NewChunked(repo *remote.Repository, chunk int64) (*Chunked, error) {
 
 // manifestTypes are the media types repo pushes as manifests, which stay on its own path.
 var manifestTypes = map[string]bool{
-	ocispec.MediaTypeImageManifest: true,
-	ocispec.MediaTypeImageIndex:    true,
+	ocispec.MediaTypeImageManifest:                              true,
+	ocispec.MediaTypeImageIndex:                                 true,
 	"application/vnd.docker.distribution.manifest.v2+json":      true,
 	"application/vnd.docker.distribution.manifest.list.v2+json": true,
 }
