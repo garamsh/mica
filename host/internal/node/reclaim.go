@@ -376,6 +376,9 @@ func (s *Shim) heldLocked() heldIDs {
 	for _, t := range s.recs.Templates {
 		h.snapshots[heldKey(t.Handler, t.Snapshot.ID)] = true
 	}
+	for _, sp := range s.recs.Suspended {
+		h.snapshots[heldKey(sp.Handler, sp.Snapshot.ID)] = true
+	}
 	return h
 }
 

@@ -12,6 +12,8 @@ import (
 	"os"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/garamsh/mvmd/lib/atomicfile"
 )
 
@@ -102,6 +104,8 @@ type container struct {
 	// from at its start instead of booted (ADR 0169 item 5). The snapshot
 	// is the SandboxSnapshot's, never deleted with the container.
 	FromSnapshot *snapshotRef `json:"fromSnapshot,omitempty"`
+	// FromSuspend says FromSnapshot is the Sandbox's suspend snapshot.
+	FromSuspend bool `json:"fromSuspend,omitempty"`
 	// FromTemplate is the template snapshot the VM is restored from at its
 	// start, or put to sleep on the node's disk as when it is a warm pool's
 	// (ADR 0172). The snapshot is the node's, never deleted with the
@@ -224,6 +228,34 @@ type records struct {
 	Containers map[string]*container `json:"containers"`
 	// Templates are the template snapshots the node holds, by their key.
 	Templates map[string]*templateSnapshot `json:"templates,omitempty"`
+	// Suspended are the snapshots of the VMs of Suspended Sandboxes, by the
+	// Sandbox's namespace and name, which hold them until a Pod is restored
+	// from them or the Sandbox no longer names them (ADR 0187).
+	Suspended map[string]*suspendSnapshot `json:"suspended,omitempty"`
+}
+
+// suspendSnapshot is the snapshot a Suspended Sandbox's VM was written to
+// before its Pod ended.
+type suspendSnapshot struct {
+	Handler     string      `json:"handler"`
+	Snapshot    snapshotRef `json:"snapshot"`
+	ImageDigest string      `json:"imageDigest,omitempty"`
+	// SandboxUID is the uid of the Sandbox it was taken for, and ContainerID
+	// the container whose VM it was taken of.
+	SandboxUID  string `json:"sandboxUid,omitempty"`
+	ContainerID string `json:"containerId,omitempty"`
+	// TakenAt is when it was taken; Annotated says the Sandbox names it and is
+	// pinned to the node, and Restored that a Pod's VM was restored from it.
+	// A record is written before the snapshot is taken, its digest empty
+	// until mvmd answers it, so a snapshot cut short by a restart is found.
+	TakenAt   time.Time `json:"takenAt"`
+	Annotated bool      `json:"annotated,omitempty"`
+	Restored  bool      `json:"restored,omitempty"`
+	// OriginalTerms are the required node affinity terms of the Sandbox's
+	// podTemplate before the pin, which taking the pin off puts back;
+	// TermsKept says they were read, and the pin may have been written.
+	OriginalTerms []corev1.NodeSelectorTerm `json:"originalTerms,omitempty"`
+	TermsKept     bool                      `json:"termsKept,omitempty"`
 }
 
 const recordsVersion = 1

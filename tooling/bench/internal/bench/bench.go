@@ -3,7 +3,8 @@
 // answer comes back. The cold scenario measures a Sandbox's whole life from its create call until
 // its first exec answer; the resume scenario measures waking a sleeping one, from its wake call
 // until its first exec answer; the disk scenario wakes it from the node's disk, and the traffic
-// scenario wakes it by a connection to its wake port, until the guest's first byte.
+// scenario wakes it by a connection to its wake port, until the guest's first byte; the suspend
+// scenario makes it Running again after Suspended, until its first exec answer.
 // The results are a Report of per-scenario statistics, by the nearest-rank method.
 package bench
 
@@ -20,6 +21,7 @@ const (
 	ScenarioResume  = "resume"
 	ScenarioDisk    = "disk"
 	ScenarioTraffic = "traffic"
+	ScenarioSuspend = "suspend"
 )
 
 // Spec is what a benchmark Machine is asked to be: the fields of a create the scenarios take from
@@ -71,6 +73,18 @@ type TrafficBackend interface {
 	FirstByte(ctx context.Context, name string) error
 }
 
+// SuspendBackend is a Backend whose Machine can be made Suspended, its Pod ended with its VM kept
+// in a snapshot on the node, and Running again, its next Pod restored from that snapshot, as a
+// Sandbox's spec.operatingMode does (ADR 0118 item 2, ADR 0187).
+type SuspendBackend interface {
+	Backend
+	// Suspend makes name Suspended and returns once its Pod is gone and the snapshot its VM was
+	// kept in is named on it.
+	Suspend(ctx context.Context, name string) error
+	// Resume makes the Suspended name Running.
+	Resume(ctx context.Context, name string) error
+}
+
 // Report is a whole benchmark: the backend that ran it and the result of each scenario that ran, a
 // scenario that did not run being absent.
 type Report struct {
@@ -79,6 +93,7 @@ type Report struct {
 	Resume  *Scenario     `json:"resume,omitempty"`
 	Disk    *DiskScenario `json:"disk,omitempty"`
 	Traffic *Scenario     `json:"traffic,omitempty"`
+	Suspend *Scenario     `json:"suspend,omitempty"`
 }
 
 // Scenario is the result of one scenario: the runs that succeeded and the times they took, the
@@ -139,6 +154,7 @@ const (
 	resumeName  = "bench-resume"
 	diskName    = "bench-disk"
 	trafficName = "bench-traffic"
+	suspendName = "bench-suspend"
 )
 
 // RunResume runs the resume scenario n times on one Machine: it is created and answers an exec
@@ -197,6 +213,30 @@ func RunTraffic(ctx context.Context, b TrafficBackend, spec Spec, n int) *Scenar
 		start := time.Now()
 		if err := b.FirstByte(ctx, trafficName); err != nil {
 			return 0, fmt.Errorf("%s: the first byte: %w", trafficName, err)
+		}
+		return since(start), nil
+	})
+	finalize(sc)
+	return sc
+}
+
+// RunSuspend runs the suspend scenario n times on one Sandbox: it is created and answers an exec
+// once, then every round makes it Suspended and waits until its Pod is gone and its snapshot is
+// named, which is not timed, and times the round from the call that makes it Running until its
+// first exec answer comes back, which covers the new Pod's scheduling, its start and the VM's
+// restore from the snapshot.
+func RunSuspend(ctx context.Context, b SuspendBackend, spec Spec, n int) *Scenario {
+	sc := &Scenario{}
+	runRounds(ctx, b, suspendName, spec, n, sc, func() (float64, error) {
+		if err := b.Suspend(ctx, suspendName); err != nil {
+			return 0, fmt.Errorf("suspend %s: %w", suspendName, err)
+		}
+		start := time.Now()
+		if err := b.Resume(ctx, suspendName); err != nil {
+			return 0, fmt.Errorf("resume %s: %w", suspendName, err)
+		}
+		if err := b.FirstResponse(ctx, suspendName); err != nil {
+			return 0, fmt.Errorf("%s: %w", suspendName, err)
 		}
 		return since(start), nil
 	})

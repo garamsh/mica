@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 
@@ -37,6 +38,8 @@ const (
 	conditionSleep = "mvmd.garam.sh/Sleep"
 	// reasonNodeSnapshot is conditionSleep's reason for a VM asleep on the node's disk.
 	reasonNodeSnapshot = "NodeSnapshot"
+	// annotationSuspendSnapshot names the snapshot a Suspended Sandbox's VM was kept in.
+	annotationSuspendSnapshot = "mvmd.garam.sh/suspend-snapshot"
 )
 
 // containerName is the benchmark Pod's one container, the VM the node agent runs.
@@ -295,6 +298,45 @@ func (b *Sandbox) FirstByte(ctx context.Context, name string) error {
 		return fmt.Errorf("no answer from the guest port: %w", err)
 	}
 	return nil
+}
+
+// Suspend sets the Sandbox name's spec.operatingMode to Suspended and waits until its Pod is gone
+// and the node agent has named the snapshot it kept the VM in on the Sandbox.
+func (b *Sandbox) Suspend(ctx context.Context, name string) error {
+	if err := b.operatingMode(ctx, name, "Suspended"); err != nil {
+		return err
+	}
+	return until(ctx, watchWait, waitCap, func() (bool, error) {
+		if _, err := b.pods.Pods(b.namespace).Get(ctx, name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			if err != nil {
+				return false, err
+			}
+			return false, errors.New("the Pod has not ended")
+		}
+		sandbox, err := b.sandboxes.Namespace(b.namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+		if sandbox.GetAnnotations()[annotationSuspendSnapshot] == "" {
+			return false, fmt.Errorf("the Sandbox names no %s", annotationSuspendSnapshot)
+		}
+		return true, nil
+	})
+}
+
+// Resume sets the Sandbox name's spec.operatingMode to Running. Its node API endpoint is read
+// again, from the annotation the node agent writes once the new Pod runs.
+func (b *Sandbox) Resume(ctx context.Context, name string) error {
+	if h, ok := b.held[name]; ok {
+		h.endpoint = ""
+	}
+	return b.operatingMode(ctx, name, "Running")
+}
+
+func (b *Sandbox) operatingMode(ctx context.Context, name, mode string) error {
+	patch := []byte(`{"spec":{"operatingMode":"` + mode + `"}}`)
+	_, err := b.sandboxes.Namespace(b.namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
 }
 
 // Delete deletes the Sandbox name; one already gone is deleted.

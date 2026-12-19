@@ -2,7 +2,8 @@
 // cold scenario times a Sandbox's whole life from its create call until its first exec answer comes
 // back, the resume scenario times waking a sleeping one, from its wake call until its first exec
 // answer comes back, the disk scenario a wake from the node's disk the same way, and the traffic
-// scenario a wake by a connection to the Sandbox's wake port, until the guest's first byte. It writes a JSON report of the per-scenario statistics, by
+// scenario a wake by a connection to the Sandbox's wake port, until the guest's first byte, and the
+// suspend scenario its return from Suspended, until its first exec answer. It writes a JSON report of the per-scenario statistics, by
 // the nearest-rank method, to -out or to stdout.
 package main
 
@@ -35,7 +36,7 @@ import (
 const backendSandbox = "sandbox"
 
 // scenarios are the scenarios mvm-bench runs.
-var scenarios = []string{bench.ScenarioCold, bench.ScenarioResume, bench.ScenarioDisk, bench.ScenarioTraffic}
+var scenarios = []string{bench.ScenarioCold, bench.ScenarioResume, bench.ScenarioDisk, bench.ScenarioTraffic, bench.ScenarioSuspend}
 
 // imageRef is the shape of -image.
 var imageRef = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
@@ -59,7 +60,7 @@ func run(args []string, out, errOut io.Writer) int {
 	cpu := fs.Uint64("cpu", 1, "the benchmark Machine's CPUs")
 	memory := fs.Uint64("memory-bytes", 256<<20, "the benchmark Machine's memory in bytes")
 	runs := fs.Int("runs", 10, "how many runs each scenario does")
-	scenario := fs.String("scenario", "both", "the scenarios that run, comma-separated: cold, resume, disk and traffic; \"both\" is cold,resume")
+	scenario := fs.String("scenario", "both", "the scenarios that run, comma-separated: cold, resume, disk, traffic and suspend; \"both\" is cold,resume")
 	outPath := fs.String("out", "", "where the JSON report goes; left out, the report goes to stdout")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -128,6 +129,8 @@ func run(args []string, out, errOut io.Writer) int {
 			trafficSpec := benchSpec
 			trafficSpec.WakePort = *wakePort
 			report.Traffic = bench.RunTraffic(ctx, b, trafficSpec, *runs)
+		case bench.ScenarioSuspend:
+			report.Suspend = bench.RunSuspend(ctx, b, benchSpec, *runs)
 		}
 	}
 

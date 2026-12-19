@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
+	"github.com/garamsh/mvmd/lib/nodeapi"
 )
 
 func TestNodeStateReadsTheRuntimeAndTheCondition(t *testing.T) {
@@ -116,4 +117,24 @@ func TestRecordNodeEventCreatesANormalEventOnTheNode(t *testing.T) {
 	assert.Equal(t, "reclaimed the Machine m", body.Message)
 	assert.Equal(t, corev1.EventSource{Component: "mvm-node", Host: "node-1"}, body.Source)
 	assert.Equal(t, int32(1), body.Count)
+}
+
+func TestRecordSandboxEventCreatesAnEventOnTheSandboxInItsNamespace(t *testing.T) {
+	var body corev1.Event
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/namespaces/team-a/events", func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{}`)
+	})
+	api := newNodeAPI(t, mux)
+
+	err := api.RecordSandboxEvent(context.Background(), nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"}, "sb-uid", "SuspendSnapshotFailed", "the Pod is not ended", true)
+
+	require.NoError(t, err)
+	assert.Equal(t, "ws-1.", body.GenerateName)
+	assert.Equal(t, "team-a", body.Namespace)
+	assert.Equal(t, corev1.ObjectReference{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Namespace: "team-a", Name: "ws-1", UID: "sb-uid"}, body.InvolvedObject)
+	assert.Equal(t, corev1.EventTypeWarning, body.Type)
+	assert.Equal(t, "SuspendSnapshotFailed", body.Reason)
 }
