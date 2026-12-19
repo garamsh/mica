@@ -393,7 +393,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 		// The Machine's lock is held meanwhile, so a repeated Start waits for the
 		// outcome of this one.
 		guest: func(ctx context.Context, image LocatedImage) error {
-			if len(m.Disks) > 0 {
+			if len(m.Disks) > 0 || len(m.Layers) > 0 {
 				// A find reaches the agent only once it listens, which Boot
 				// waits for itself.
 				if err := s.awaitAgent(ctx, id); err != nil {
@@ -404,6 +404,9 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 				if err := s.plugAtStart(ctx, id, a); err != nil {
 					return err
 				}
+			}
+			if err := s.plugLayersAtStart(ctx, m); err != nil {
+				return err
 			}
 			run, user, err := m.Spec.runOn(m.Image, image.Run)
 			if err != nil {

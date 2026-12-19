@@ -148,6 +148,9 @@ func (s *service) Exec(ctx context.Context, id MachineID, exec ExecID, request R
 	if exec == entrypointExec {
 		return ExecRecord{}, fail(ErrInvalid, "the exec identifier %q belongs to the guest's entrypoint", exec)
 	}
+	if serviceExec(exec) {
+		return ExecRecord{}, fail(ErrInvalid, "the exec identifier %q starts %q, which names a plugin's service", exec, serviceExecPrefix)
+	}
 	if spec.Terminal != nil {
 		if err := spec.Terminal.check(); err != nil {
 			return ExecRecord{}, err
@@ -172,6 +175,16 @@ func (s *service) ReadExecOutput(ctx context.Context, id MachineID, exec ExecID,
 		}
 		return s.readEntrypoint(ctx, id, after, tail, send)
 	}
+	if serviceExec(exec) {
+		// A plugin's service is the guest's (ADR 0180 item 4): mvmd keeps no
+		// entry of it, and its output and record are the guest's while the
+		// Machine runs.
+		if err := s.requireRunning(id, "read exec output"); err != nil {
+			return ExecRecord{}, err
+		}
+		record, _, err := s.execs.readGuest(ctx, id, exec, after, tail, send)
+		return record, err
+	}
 	return s.execs.read(ctx, id, exec, after, tail, send, func() error { return s.requireRunning(id, "read exec output") })
 }
 
@@ -193,8 +206,10 @@ func (s *service) SignalExec(ctx context.Context, id MachineID, exec ExecID, sig
 		}
 		return nil
 	}
-	if err := s.execs.known(id, exec); err != nil {
-		return err
+	if !serviceExec(exec) {
+		if err := s.execs.known(id, exec); err != nil {
+			return err
+		}
 	}
 	if err := s.guest.Signal(ctx, id, exec, signal); err != nil {
 		return guestFailure(err, "signal exec")
