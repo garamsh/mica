@@ -123,7 +123,7 @@ gateway:
     tag: v0.1.0-dev.3
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
-  # PEM per key (docs/operations/kubernetes-cluster.md §The Secrets the operator makes). The operator makes it.
+  # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
   keySecretName: sluice-keys
   # The IPv4 address on each node the gateway listens on, which mvm-node gives the gateway's table
   # and each handler's mvmd sends a workspace's traffic to. Empty starts no egress control: the
