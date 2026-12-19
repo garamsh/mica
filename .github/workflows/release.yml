@@ -53,6 +53,13 @@ name: release
 # built or pushed again, and the chart's values name the registry the release pushes to or the
 # build fails.
 #
+# The plugins job builds the default plugins (ADR 0122 item 14: node, python, go, rust, docker and
+# display, plugins/release.sh), each on debian:bookworm and ubuntu:24.04 by digest, amd64 only, with
+# mvmctl plugin build against this release's own mvmd, which it installs from the release's packages
+# and starts on the runner's KVM; pushes them to <PLUGIN_PREFIX>/<id> under lib/plugin's tag
+# (ADR 0182) and signs each by its digest with cosign, keyless, as the images. A plugin whose tags
+# are all published is not built again: a change to it is a new version of its Feature.
+#
 # Moved by (every pin below): Dependabot (.github/dependabot.yml) proposes the bump of each action
 # SHA. The cosign version is moved by the PM, in a pull request that reads cosign's current
 # release and the GitHub Advisory Database (ci.md), when an advisory is published for it and at
@@ -92,6 +99,9 @@ env:
   # which may push under the prefix.
   IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX || 'registry.garam.sh/mvmd' }}
   CHART_REPOSITORY: ${{ vars.CHART_REPOSITORY || format('{0}/charts', vars.IMAGE_PREFIX || 'registry.garam.sh/mvmd') }}
+  # Where the default plugins are pushed, <PLUGIN_PREFIX>/<Feature id>: lib/plugin's
+  # DefaultRepositoryPrefix unless the setting replaces it (ADR 0182 item 2).
+  PLUGIN_PREFIX: ${{ vars.PLUGIN_PREFIX || 'registry.garam.sh/mvmd/plugins' }}
   # The S3 client: the region the store signs for, the checksums an operation requires and no more,
   # and no lookup of an instance's credentials.
   AWS_DEFAULT_REGION: ${{ vars.RELEASES_REGION || 'us-east-1' }}
@@ -484,6 +494,130 @@ jobs:
         with:
           name: release-images
           path: images/bundle.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # The default plugins are built once the release's files are published, from the release's own
+  # packages, so a release that failed publishes no plugin. The runner's KVM runs this release's
+  # mvmd; its runtime API makes each builder VM (ADR 0185). The node's fencing deadline is armed
+  # once by grpcurl, pinned by the SHA-256 of its release archive and moved by the PM with cosign.
+  plugins:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment: releases
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      # Go for the KVM action's record; Moved by Dependabot as in .github/actions/setup.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: |
+            **/go.sum
+
+      - uses: ./.github/actions/kvm
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: "v3.1.6"
+
+      - name: Log in to the registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          test -n "$REGISTRY_USERNAME" && test -n "$REGISTRY_PASSWORD" \
+            || { echo "release: the environment releases lacks the secrets REGISTRY_USERNAME and REGISTRY_PASSWORD" >&2; exit 1; }
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "${PLUGIN_PREFIX%%/*}" --username "$REGISTRY_USERNAME" --password-stdin
+
+      # A plugin is built when any of its tags is not in the registry yet.
+      - name: Find the plugins to build
+        id: wanted
+        run: |
+          ids=$(plugins/release.sh tags "$PLUGIN_PREFIX" | while read -r tag; do
+            docker buildx imagetools inspect "$tag" >/dev/null 2>&1 || basename "${tag%%:*}"
+          done | sort -u | tr '\n' ' ')
+          echo "release: plugins to build: ${ids:-none}"
+          echo "ids=$ids" >>"$GITHUB_OUTPUT"
+
+      - name: Install the release's mvmd
+        if: steps.wanted.outputs.ids != ''
+        run: |
+          set -- release/mvmctl_*.deb release/mvm-guest_*.deb release/mvm-vmm-firecracker_*.deb release/mvmd_*.deb
+          sudo apt-get install -y --no-install-recommends "${@/#/./}"
+          curl -fsSL -o grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
+          echo "97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  grpcurl.tar.gz" | sha256sum -c -
+          tar -xzf grpcurl.tar.gz grpcurl
+
+      - name: Build mkfs.erofs
+        if: steps.wanted.outputs.ids != ''
+        run: make erofs-utils
+
+      - name: Start mvmd
+        if: steps.wanted.outputs.ids != ''
+        run: sudo GRPCURL="$PWD/grpcurl" plugins/release.sh node-start "$RUNNER_TEMP/node"
+
+      - name: Build the plugins
+        if: steps.wanted.outputs.ids != ''
+        env:
+          IDS: ${{ steps.wanted.outputs.ids }}
+        run: |
+          sudo IDS="$IDS" MKFS_EROFS="$PWD/converter/target/erofs-utils/mkfs.erofs" \
+            plugins/release.sh build "$RUNNER_TEMP/node/mvmd.sock" "$RUNNER_TEMP/plugins"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/plugins"
+
+      - name: Push the plugins
+        if: steps.wanted.outputs.ids != ''
+        env:
+          IDS: ${{ steps.wanted.outputs.ids }}
+        run: plugins/release.sh push "$RUNNER_TEMP/plugins" "$PLUGIN_PREFIX"
+
+      # Every tag of the release is signed by its digest, those published by an earlier run too,
+      # which a run that stopped before signing needs.
+      - name: Sign the plugins
+        run: |
+          plugins/release.sh tags "$PLUGIN_PREFIX" | while read -r tag; do
+            digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' | jq -r .)
+            case "$digest" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "release: $tag has no digest: $digest" >&2; exit 1 ;; esac
+            echo "${tag%%:*}@$digest"
+          done >plugins.txt
+          while read -r ref; do
+            cosign sign --yes "$ref"
+            echo "release: signed $ref"
+          done <plugins.txt
+
+      - name: Check the signatures
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          while read -r ref; do
+            cosign verify \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null
+            echo "release: $ref verifies"
+          done <plugins.txt
+
+      - name: Stop mvmd
+        if: always() && steps.wanted.outputs.ids != ''
+        run: |
+          sudo plugins/release.sh node-stop "$RUNNER_TEMP/node"
+          sudo tail -n 50 "$RUNNER_TEMP/node/mvmd.log" || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-plugins
+          path: plugins.txt
           if-no-files-found: error
           retention-days: 7
 

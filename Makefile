@@ -185,6 +185,7 @@ test: erofs-utils
 	plugins/go/install-test.sh
 	plugins/rust/install-test.sh
 	plugins/docker/install-test.sh
+	plugins/release-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
 	$(call each_module, $(count_packages))
