@@ -37,6 +37,11 @@ service RuntimeService {
   rpc DetachDisk(DetachDiskRequest) returns (DetachDiskResponse);
   rpc SetResources(SetResourcesRequest) returns (SetResourcesResponse);
 
+  // Plugin layers and plugins (release 7, ADR 0180).
+  rpc AttachLayer(AttachLayerRequest) returns (AttachLayerResponse);
+  rpc DetachLayer(DetachLayerRequest) returns (DetachLayerResponse);
+  rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
+
   // Network policy (release 3).
   rpc SetNetworkPolicy(SetNetworkPolicyRequest) returns (SetNetworkPolicyResponse);
 
@@ -296,6 +301,21 @@ message Machine {
   // fence), one whose console said nothing of the entrypoint, and an OS-form
   // Machine.
   ExecRecord entrypoint_end = 29;
+  // The plugin layers attached to the Machine (release 7, ADR 0180), in the
+  // order they were attached.
+  repeated Layer layers = 30;
+}
+
+// A plugin layer: a read-only EROFS file of the node's layer directory, named
+// by the digest of its content, which any number of Machines attach (ADR
+// 0180).
+message Layer {
+  // sha256:<64 lowercase hex digits>.
+  string digest = 1;
+  uint64 size_bytes = 2;
+  // The filesystem UUID the layer's EROFS superblock holds, in the
+  // 8-4-4-4-12 form.
+  string filesystem_uuid = 3;
 }
 
 // GuestAgent is a Guest Agent's version and the features it and the node both
@@ -913,6 +933,74 @@ message DetachDiskRequest {
 
 message DetachDiskResponse {
   Machine machine = 1;
+}
+
+message AttachLayerRequest {
+  string machine_id = 1;
+  // The layer's digest, sha256:<64 lowercase hex digits>; the node finds the
+  // layer at <layers.directory>/<hex>.
+  string digest = 2;
+}
+
+message AttachLayerResponse {
+  Machine machine = 1;
+}
+
+message DetachLayerRequest {
+  string machine_id = 1;
+  string digest = 2;
+}
+
+message DetachLayerResponse {
+  Machine machine = 1;
+}
+
+message ApplyPluginsRequest {
+  string machine_id = 1;
+  // The plugins to have merged, at most 32, the first lowest; each name is
+  // given once. An empty list unmerges every plugin.
+  repeated Plugin plugins = 2;
+}
+
+// A plugin as the guest merges it, its layers named by the digests of layers
+// the Machine has attached.
+message Plugin {
+  // 1 to 63 bytes of letters, digits, "_", "." and "-".
+  string name = 1;
+  // The digest of the layer holding the plugin's usr/ and opt/.
+  string usr_layer = 2;
+  // The digest of the layer holding its etc/; empty when it has none.
+  string etc_layer = 3;
+  PluginBase base = 4;
+  // The services the guest runs while the plugin is merged, at most 8.
+  repeated PluginService services = 5;
+}
+
+message PluginBase {
+  // os-release's ID and VERSION_ID.
+  string os_id = 1;
+  string os_version_id = 2;
+  // The OCI name of the architecture: amd64 or arm64.
+  string architecture = 3;
+}
+
+message PluginService {
+  // 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
+  string name = 1;
+  // The program and its arguments; the first element is the program.
+  repeated string argv = 2;
+}
+
+message ApplyPluginsResponse {
+  // Each merged plugin's service and the exec ID it runs under, which the
+  // exec calls read.
+  repeated PluginServiceExec services = 1;
+}
+
+message PluginServiceExec {
+  string plugin = 1;
+  string service = 2;
+  string exec_id = 3;
 }
 
 message SetResourcesRequest {

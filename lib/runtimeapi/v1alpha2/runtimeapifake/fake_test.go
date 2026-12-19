@@ -22,17 +22,36 @@ const (
 	schema1  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 )
 
+// The layers the fake's layer directory holds in the conformance runs that give it one.
+var layers = []*v1alpha2.Layer{
+	{Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SizeBytes: 4 << 20, FilesystemUuid: "0b8f6a4e-3c1d-4f2a-9e7b-5d6c8a1f2e3d"},
+	{Digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", SizeBytes: 1 << 20, FilesystemUuid: "7c2e9d1a-5b4f-4e8c-a3d6-2f1b0e9c8d7a"},
+}
+
+// withLayers is the option giving the fake the layer directory that holds layers.
+func withLayers() []runtimeapifake.Option {
+	var options []runtimeapifake.Option
+	for _, l := range layers {
+		options = append(options, runtimeapifake.WithLayer(l.GetDigest(), l.GetSizeBytes(), l.GetFilesystemUuid()))
+	}
+	return options
+}
+
 // The fake passes the conformance test with the snapshot, hotplug and host directory capabilities,
-// and with none, where the scenarios check that the calls those capabilities gate are refused.
+// and with none, where the scenarios check that the calls those capabilities gate are refused; and
+// with a layer directory and without one, where Layers checks that a layer is refused.
 func TestConformance(t *testing.T) {
-	for name, options := range map[string][]runtimeapifake.Option{
-		"default":         {runtimeapifake.WithHostDirectoryRoot("/srv/share", 1000, 1000)},
-		"no capabilities": {runtimeapifake.WithCapabilities()},
+	for name, tc := range map[string]struct {
+		options []runtimeapifake.Option
+		layers  []*v1alpha2.Layer
+	}{
+		"default":         {append(withLayers(), runtimeapifake.WithHostDirectoryRoot("/srv/share", 1000, 1000)), layers},
+		"no capabilities": {append(withLayers(), runtimeapifake.WithCapabilities()), layers},
 		// A log shorter than the scenarios' events, so streams resume past dropped ones.
-		"a short event retention": {runtimeapifake.WithEventRetention(16)},
+		"a short event retention": {[]runtimeapifake.Option{runtimeapifake.WithEventRetention(16)}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fake := runtimeapifake.New(append(options, runtimeapifake.WithPullable(pullable, 32<<20),
+			fake := runtimeapifake.New(append(tc.options, runtimeapifake.WithPullable(pullable, 32<<20),
 				runtimeapifake.WithPullableManifest(docker, 16<<20, runtimeapifake.MediaTypeDockerManifest),
 				runtimeapifake.WithPullableManifest(schema1, 16<<20, runtimeapifake.MediaTypeDockerSchema1))...)
 			fake.ProvideConfigured(image, 64<<20, runtimeapifake.ImageConfig{Env: map[string]string{"IMAGE": "conformance"}, WorkingDir: "/srv"})
@@ -44,6 +63,7 @@ func TestConformance(t *testing.T) {
 				HostDirectory:    "/srv/share/conformance",
 				BootSet:          &runtimeapitest.BootSetFiles{Kernel: []byte("a kernel"), Initrd: []byte("an initrd")},
 				ConsoleEchoes:    true,
+				Layers:           tc.layers,
 			})
 		})
 	}
