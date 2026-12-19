@@ -49,7 +49,7 @@ type PluginOptions struct {
 // AnnotationRestartRequested (item 11), writes each plugin's state in
 // AnnotationPluginsStatus and ConditionPlugins, takes both off a Sandbox with
 // no list or whose Pod left the node, and removes from the cache the blobs no
-// list and no VM uses any more (item 2).
+// list, no VM and no template snapshot uses any more (item 2).
 type Plugins struct {
 	shim      *Shim
 	sandboxes SandboxWriter
@@ -148,6 +148,16 @@ func (p *Plugins) pass(ctx context.Context) {
 			used[d] = true
 		}
 	}
+	// A template snapshot's restore attaches the layers it baked.
+	p.shim.mu.Lock()
+	for _, held := range p.shim.recs.Templates {
+		for _, tp := range held.Plugins {
+			for _, d := range tp.Blobs {
+				used[d] = true
+			}
+		}
+	}
+	p.shim.mu.Unlock()
 	if complete {
 		p.reclaim(used)
 	}

@@ -1,0 +1,19 @@
+{
+  "id": "codex",
+  "version": "1.0.0",
+  "name": "Codex CLI",
+  "description": "OpenAI's Codex CLI, its official release binary installed unmodified, for an engine that runs inside a workspace VM.",
+  "documentationURL": "https://github.com/openai/codex",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "latest",
+      "description": "latest, or a release such as 0.46.0, whose GitHub release is tagged rust-v<release>."
+    },
+    "prefix": {
+      "type": "string",
+      "default": "/usr/local",
+      "description": "Where the binary is kept, under /usr or /opt, since a build refuses a write elsewhere: <prefix>/lib/codex/<release>/codex, linked from <prefix>/bin/codex."
+    }
+  }
+}

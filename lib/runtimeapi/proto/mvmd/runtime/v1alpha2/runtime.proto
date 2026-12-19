@@ -1066,6 +1066,10 @@ message DriverInfo {
   // beyond them is REJECTED; a Restore of a snapshot beyond them is
   // PRECONDITION_FAILED. Absent when the Driver reports none.
   DriverLimits limits = 4;
+  // The SHA-256 digest, in hex, of the Guest Agent initrd the node pinned for
+  // this Driver, which every Machine it boots runs (release 9). Empty from a
+  // node before release 9.
+  string guest_agent_digest = 5;
 }
 
 // DriverLimits are the upper bounds the Driver in service enforces on a

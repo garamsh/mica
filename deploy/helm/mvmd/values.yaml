@@ -61,6 +61,9 @@ node:
   wakeReserve: ""
   diskSleepMemory: ""
   reclaimAfter: ""
+  # The most disk the node's template snapshots hold together, as a quantity such as 40Gi; past
+  # it the least used is dropped (docs/architecture/workspace.md). Empty or 0 is no budget.
+  templateDiskBudget: ""
   # Prefixes no destination of the gateway's may resolve into, such as the nodes' LAN.
   egressForbidden: []
   # The address mvm-node's metrics are served on, host:port; empty serves none.

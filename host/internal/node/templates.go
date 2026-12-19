@@ -27,7 +27,8 @@ import (
 const (
 	annotationTemplateRef = "agents.x-k8s.io/sandbox-template-ref"
 	labelWarmPool         = "agents.x-k8s.io/warm-pool-sandbox"
-	// annotationPlugins is ADR 0122's plugin list, part of a template's key.
+	// annotationPlugins is ADR 0122's plugin list, whose baked plugins are
+	// part of a template's key.
 	annotationPlugins = "mvmd.garam.sh/plugins"
 )
 
@@ -62,7 +63,7 @@ type TemplateReader interface {
 }
 
 // templateJob is a template VM to boot and snapshot: the parameters every
-// Sandbox of the template would boot with.
+// Sandbox of the template would boot with, and the plugins baked into it.
 type templateJob struct {
 	key, template, handler string
 	proc                   *ociProcess
@@ -71,6 +72,21 @@ type templateJob struct {
 	repository, digest     string
 	// generation is the SandboxTemplate's when the job was queued.
 	generation int64
+	// baked are the plugins merged into the template's VM before its
+	// snapshot, in the list's order (ADR 0184).
+	baked []readyPlugin
+}
+
+// TemplateOptions is how the Templates make and keep template snapshots.
+type TemplateOptions struct {
+	// Interval zero is DefaultTemplateInterval.
+	Interval time.Duration
+	// Plugins holds the node's plugins, which a template's snapshot bakes;
+	// nil bakes none.
+	Plugins *Plugins
+	// DiskBudget is the most bytes the node's template snapshots hold
+	// together, the least used dropped first past it; zero is no budget.
+	DiskBudget uint64
 }
 
 // Templates restores each new Sandbox of a SandboxTemplate annotated with
@@ -80,22 +96,31 @@ type Templates struct {
 	shim      *Shim
 	sandboxes SandboxWriter
 	templates TemplateReader
+	plugins   *Plugins
+	budget    uint64
 	interval  time.Duration
 	log       *slog.Logger
 	now       func() time.Time
 
 	mu      sync.Mutex
 	pending map[string]templateJob
+	// asks holds when each key was asked for by a container's create in the
+	// last day; prebakes the combinations a template's mvmd.garam.sh/prebake
+	// lists that wait for their plugins' pulls.
+	asks     map[string][]time.Time
+	prebakes map[string]prebake
 }
 
 // NewTemplates answers the Templates of shim's VMs and has shim start a
-// Sandbox of an annotated template from its snapshot. interval zero is
-// DefaultTemplateInterval.
-func NewTemplates(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, interval time.Duration, log *slog.Logger) *Templates {
-	if interval == 0 {
-		interval = DefaultTemplateInterval
+// Sandbox of an annotated template from its snapshot.
+func NewTemplates(shim *Shim, sandboxes SandboxWriter, templates TemplateReader, opts TemplateOptions, log *slog.Logger) *Templates {
+	if opts.Interval == 0 {
+		opts.Interval = DefaultTemplateInterval
 	}
-	t := &Templates{shim: shim, sandboxes: sandboxes, templates: templates, interval: interval, log: log, now: time.Now, pending: map[string]templateJob{}}
+	t := &Templates{
+		shim: shim, sandboxes: sandboxes, templates: templates, plugins: opts.Plugins, budget: opts.DiskBudget, interval: opts.Interval, log: log, now: time.Now,
+		pending: map[string]templateJob{}, asks: map[string][]time.Time{}, prebakes: map[string]prebake{},
+	}
 	shim.mu.Lock()
 	shim.templates = t
 	shim.mu.Unlock()
@@ -116,8 +141,9 @@ func (t *Templates) Run(ctx context.Context) {
 	}
 }
 
-// pass wakes the claimed warm pool VMs, makes one pending template snapshot
-// and deletes the superseded ones no VM waits on.
+// pass wakes the claimed warm pool VMs, queues the prebaked combinations
+// whose plugins are pulled, makes one pending template snapshot, deletes the
+// superseded ones no VM waits on and keeps the rest within the disk budget.
 func (t *Templates) pass(ctx context.Context) {
 	for _, sandbox := range t.pooled() {
 		obj, err := t.sandboxes.Sandbox(ctx, sandbox.ref)
@@ -132,6 +158,8 @@ func (t *Templates) pass(ctx context.Context) {
 			t.log.Warn("restore a claimed Sandbox from its template snapshot", "sandbox", sandbox.ref, "error", err)
 		}
 	}
+	t.resolvePrebakes(ctx)
+	t.keepPresent(ctx)
 	if job, ok := t.next(); ok {
 		if err := t.make(ctx, job); err != nil {
 			t.log.Warn("make a template snapshot", "template", job.template, "key", job.key, "error", err)
@@ -141,6 +169,7 @@ func (t *Templates) pass(ctx context.Context) {
 		t.mu.Unlock()
 	}
 	t.dropSuperseded(ctx)
+	t.keepWithinBudget(ctx)
 }
 
 type pooledVM struct {
@@ -192,11 +221,15 @@ func (t *Templates) next() (templateJob, bool) {
 	return templateJob{}, false
 }
 
-// start answers how a new container of a Sandbox starts from its template's
+// start answers how a new container of a Sandbox starts from a template
 // snapshot, or nil when it boots: the Sandbox names no template, the template
 // is not annotated, the handler's mvmd cannot give a restore a new identity,
 // or the node has no snapshot of the template yet, which it is then asked to
-// make.
+// make. A Sandbox whose plugins bake (ADR 0184) is restored from the snapshot
+// of its combination when the node holds one; while it does not, the
+// combination is queued when the template prebakes it or it is the third ask
+// in a day, and the Sandbox is restored from the template's own snapshot, its
+// plugins attached after, as every plugin of tools only is.
 func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job templateJob) (*templateStart, error) {
 	obj, err := t.sandboxes.Sandbox(ctx, sandbox)
 	if err != nil {
@@ -229,33 +262,72 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 	}
 	job.template = sandbox.Namespace + "/" + name
 	job.generation = tmpl.Generation
-	job.key, err = templateKey(job, info, tmpl.Annotations[annotationPlugins])
-	if err != nil {
+	if job.key, err = templateKey(job, info); err != nil {
 		return nil, err
 	}
-	t.shim.mu.Lock()
-	held, ok := t.shim.recs.Templates[job.key]
-	t.shim.mu.Unlock()
+	t.notePrebakes(job, info, tmpl.Annotations)
+	base := job
+	list, ok := obj.Annotations[annotationPlugins]
 	if !ok {
-		t.mu.Lock()
-		if _, queued := t.pending[job.key]; !queued {
-			t.pending[job.key] = job
+		list, ok = tmpl.Annotations[annotationPlugins]
+	}
+	if wanted, err := parsePlugins(list); ok && err == nil {
+		if job.baked, ok = t.bakedOf(wanted, info.GetRelease()); ok && len(job.baked) > 0 {
+			if job.key, err = templateKey(job, info); err != nil {
+				return nil, err
+			}
 		}
-		t.mu.Unlock()
-		return nil, nil
 	}
 	_, pooled := obj.Labels[labelWarmPool]
-	return &templateStart{Key: job.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled}, nil
+	if held, ok := t.held(job.key); ok {
+		t.asked(job.key)
+		return &templateStart{Key: job.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled}, nil
+	}
+	if len(job.baked) > 0 && t.asked(job.key) >= bakeAsks {
+		t.queue(job)
+	}
+	held, ok := t.held(base.key)
+	if !ok {
+		t.queue(base)
+		return nil, nil
+	}
+	t.asked(base.key)
+	return &templateStart{Key: base.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled}, nil
+}
+
+// queue asks for job's template snapshot to be made, once.
+func (t *Templates) queue(job templateJob) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, queued := t.pending[job.key]; !queued {
+		t.pending[job.key] = job
+	}
+}
+
+// held answers the template snapshot of key when the node holds it with
+// every layer it baked in the plugin cache, and marks it used now.
+func (t *Templates) held(key string) (*templateSnapshot, bool) {
+	s := t.shim
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held, ok := s.recs.Templates[key]
+	if !ok || !t.present(held) {
+		return nil, false
+	}
+	held.LastUsed = t.now()
+	return held, true
 }
 
 // templateKey is the hex SHA-256 of everything a template's VM depends on:
-// the handler and its drivers' versions, the image, the run configuration and
-// probes every Sandbox of the template boots with, and the plugins it lists
-// (ADR 0122 item 7). A change to any of them is another template snapshot.
-func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse, plugins string) (string, error) {
+// the handler, its drivers' versions and the Guest Agent they boot, the
+// image, the run configuration and probes every Sandbox of the template boots
+// with, and the plugins baked into it (ADR 0122 item 7, ADR 0184). A change to
+// any of them is another template snapshot; a plugin of tools only, attached
+// after a restore, is none.
+func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string, error) {
 	var drivers []string
 	for _, d := range info.GetDrivers() {
-		drivers = append(drivers, d.GetDriver().GetName()+"@"+d.GetDriver().GetVersion()+"@"+d.GetCpuModel())
+		drivers = append(drivers, d.GetDriver().GetName()+"@"+d.GetDriver().GetVersion()+"@"+d.GetCpuModel()+"@"+d.GetGuestAgentDigest())
 	}
 	var probes []json.RawMessage
 	for _, p := range job.probes {
@@ -270,7 +342,7 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse, plugins
 		Drivers, Args                                []string
 		Env                                          map[string]string
 		Probes                                       []json.RawMessage
-	}{job.template, job.handler, job.repository + "@" + job.digest, job.proc.user(), job.proc.Cwd, plugins, drivers, job.proc.Args, job.env, probes})
+	}{job.template, job.handler, job.repository + "@" + job.digest, job.proc.user(), job.proc.Cwd, combination(job.baked), drivers, job.proc.Args, job.env, probes})
 	if err != nil {
 		return "", fmt.Errorf("encode the template's key: %w", err)
 	}
@@ -291,10 +363,11 @@ func hostnameOf(pod string) string {
 // templateID is the identifier of a template's Machine and snapshot.
 func templateID(key string) string { return "template-" + key[:16] }
 
-// make boots the template's VM, waits for its guest to be ready, snapshots it,
-// records the pages a restore of that snapshot touches into a second one
-// (recordPages), ends it and records the snapshot, superseding the template's
-// older ones.
+// make boots the template's VM, merges the plugins it bakes, waits for its
+// guest to be ready, snapshots it, records the pages a restore of that
+// snapshot touches into a second one (recordPages), ends it and records the
+// snapshot with its size, superseding the older ones of the template's same
+// combination.
 func (t *Templates) make(ctx context.Context, job templateJob) error {
 	runtime := t.shim.runtimes[job.handler]
 	id := templateID(job.key)
@@ -313,6 +386,9 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 	if _, err := runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: id}); err != nil {
 		return runtimeError("start machine "+id, err)
 	}
+	if err := bake(ctx, runtime, id, job.baked); err != nil {
+		return err
+	}
 	m, err := t.ready(ctx, runtime, id)
 	if err != nil {
 		return err
@@ -323,6 +399,7 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 		return runtimeError("snapshot machine "+id, err)
 	}
 	snap, m := t.recordPages(ctx, runtime, id, snapshotRef{ID: first.GetSnapshotId(), Digest: first.GetDigest()}, m)
+	size := snapshotSize(ctx, runtime, snap.ID)
 	s := t.shim
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,11 +407,14 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 		s.recs.Templates = map[string]*templateSnapshot{}
 	}
 	for _, held := range s.recs.Templates {
-		if held.Template == job.template {
+		if held.Template == job.template && held.Combination == combination(job.baked) {
 			held.Superseded = true
 		}
 	}
-	s.recs.Templates[job.key] = &templateSnapshot{Template: job.template, Handler: job.handler, Snapshot: snap, MemoryBytes: m.GetResources().GetMemoryBytes(), Generation: job.generation}
+	s.recs.Templates[job.key] = &templateSnapshot{
+		Template: job.template, Handler: job.handler, Snapshot: snap, MemoryBytes: m.GetResources().GetMemoryBytes(), Generation: job.generation,
+		Combination: combination(job.baked), Plugins: bakedRecords(job.baked), SizeBytes: size, LastUsed: t.now(),
+	}
 	t.log.Info("made a template snapshot", "template", job.template, "snapshot", snap.ID)
 	return s.save()
 }

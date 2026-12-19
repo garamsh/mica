@@ -65,12 +65,16 @@ type fakeRuntime struct {
 	// times ApplyPlugins merged a list, and noPlugins the machines whose
 	// Guest Agent lacks plugins/v1. A plugin whose base names the OS
 	// "refuse" is refused by the guest.
-	layerDir  string
-	layers    map[string][]fakeLayer
-	hardware  map[string]*v1alpha2.Hardware
-	merged    map[string][]*v1alpha2.Plugin
-	applies   map[string]int
-	noPlugins map[string]bool
+	layerDir string
+	layers   map[string][]fakeLayer
+	// snapLayers and snapMerged are what each snapshot recorded of its
+	// machine's layers and merged plugins; a restore takes them back.
+	snapLayers map[string][]fakeLayer
+	snapMerged map[string][]*v1alpha2.Plugin
+	hardware   map[string]*v1alpha2.Hardware
+	merged     map[string][]*v1alpha2.Plugin
+	applies    map[string]int
+	noPlugins  map[string]bool
 	// noNested, when set, makes the Driver refuse nested virtualization.
 	noNested bool
 	// restoreErr, when set, is what every RestoreMachine answers.
@@ -99,6 +103,7 @@ func newFakeRuntime() *fakeRuntime {
 		annotations: map[string]map[string]string{},
 		layers:      map[string][]fakeLayer{}, hardware: map[string]*v1alpha2.Hardware{}, merged: map[string][]*v1alpha2.Plugin{},
 		applies: map[string]int{}, noPlugins: map[string]bool{},
+		snapLayers: map[string][]fakeLayer{}, snapMerged: map[string][]*v1alpha2.Plugin{},
 	}
 }
 
@@ -303,8 +308,13 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	default:
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running or paused")
 	}
+	if len(f.layers[req.GetMachineId()]) > 0 && f.release < 9 {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine holds layers")
+	}
 	f.snapshots[req.GetSnapshotId()] = req.GetMachineId()
 	f.annotations["snapshot/"+req.GetSnapshotId()] = f.annotations["machine/"+req.GetMachineId()]
+	f.snapLayers[req.GetSnapshotId()] = slices.Clone(f.layers[req.GetMachineId()])
+	f.snapMerged[req.GetSnapshotId()] = slices.Clone(f.merged[req.GetMachineId()])
 	return &v1alpha2.SnapshotMachineResponse{SnapshotId: req.GetSnapshotId(), Digest: fakeDigest(req.GetSnapshotId())}, nil
 }
 
@@ -325,8 +335,15 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 	if _, ok := f.machines[req.GetMachineId()]; ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
 	}
+	for _, l := range f.snapLayers[req.GetSnapshotId()] {
+		if _, err := os.Stat(l.path); err != nil {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the node's layer directory holds no layer "+l.digest)
+		}
+	}
 	id := req.GetMachineId()
 	f.restores[id] = req
+	f.layers[id] = slices.Clone(f.snapLayers[req.GetSnapshotId()])
+	f.merged[id] = slices.Clone(f.snapMerged[req.GetSnapshotId()])
 	f.annotations["machine/"+id] = f.annotations["snapshot/"+req.GetSnapshotId()]
 	f.policies[id] = req.GetNetworkPolicy()
 	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_RUNNING
@@ -347,6 +364,8 @@ func (f *fakeRuntime) DeleteSnapshot(_ context.Context, req *v1alpha2.DeleteSnap
 	defer f.mu.Unlock()
 	f.record("DeleteSnapshot " + req.GetSnapshotId())
 	delete(f.snapshots, req.GetSnapshotId())
+	delete(f.snapLayers, req.GetSnapshotId())
+	delete(f.snapMerged, req.GetSnapshotId())
 	return &v1alpha2.DeleteSnapshotResponse{}, nil
 }
 

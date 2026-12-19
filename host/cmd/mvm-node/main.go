@@ -92,6 +92,7 @@ func run() error {
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's mvmd reports, such as the node's LAN")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
 		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's mvmd; above zero")
+		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -109,6 +110,10 @@ func run() error {
 	}
 	if *reclaimAt <= 0 {
 		return fmt.Errorf("--reclaim-after %s is not above zero: nothing is deleted without a grace", *reclaimAt)
+	}
+	budget, err := templateDiskBudget(*bakeBudget)
+	if err != nil {
+		return err
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -190,10 +195,19 @@ func run() error {
 	}
 	var templates *node.Templates
 	var reclaimer *node.Reclaimer
+	var plugins *node.Plugins
 	if api != nil {
+		if plugins, err = node.NewPlugins(shim, api, api, node.PluginOptions{
+			Registry: oci.New(&http.Client{}),
+			Policies: api,
+			Dir:      filepath.Join(filepath.Dir(*statePath), "plugins"),
+			Endpoint: apiEndpoint,
+		}, log); err != nil {
+			return err
+		}
 		// Made before the shim API is served too, so a Pod's create already
 		// starts from its template's snapshot.
-		templates = node.NewTemplates(shim, api, api, 0, log)
+		templates = node.NewTemplates(shim, api, api, node.TemplateOptions{Plugins: plugins, DiskBudget: budget}, log)
 		if reclaimer, err = node.NewReclaimer(shim, api, api, api, api, node.ReclaimOptions{Grace: *reclaimAt, Node: *nodeName}, log); err != nil {
 			return err
 		}
@@ -227,15 +241,6 @@ func run() error {
 		go reporter.Run(ctx)
 		wake := node.NewWakeProxy(shim, api, *wakeHost, 0, log)
 		go wake.Run(ctx)
-		plugins, err := node.NewPlugins(shim, api, api, node.PluginOptions{
-			Registry: oci.New(&http.Client{}),
-			Policies: api,
-			Dir:      filepath.Join(filepath.Dir(*statePath), "plugins"),
-			Endpoint: apiEndpoint,
-		}, log)
-		if err != nil {
-			return err
-		}
 		go plugins.Run(ctx)
 	}
 	switch {
@@ -290,6 +295,15 @@ func run() error {
 }
 
 // diskSleeperOptions answers the node-disk depth's settings from its flags.
+// templateDiskBudget reads --template-disk-budget as bytes, zero for none.
+func templateDiskBudget(value string) (uint64, error) {
+	q, err := resource.ParseQuantity(value)
+	if err != nil || q.Sign() < 0 {
+		return 0, fmt.Errorf("--template-disk-budget %q is not a quantity of at least 0", value)
+	}
+	return uint64(q.Value()), nil
+}
+
 func diskSleeperOptions(after time.Duration, reserve, sleepMemory string) (node.DiskSleeperOptions, error) {
 	if after < 0 {
 		return node.DiskSleeperOptions{}, fmt.Errorf("--disk-after %s is negative", after)

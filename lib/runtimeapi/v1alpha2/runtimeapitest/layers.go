@@ -17,10 +17,10 @@ const absentLayer = "sha256:0000000000000000000000000000000000000000000000000000
 // Config.Layers empty, that a node with no layer directory refuses them; else that a file that
 // does not hash to its digest is refused, that two Machines attach one layer, that a Machine keeps its layers across a stop and start, that Apply plugins
 // starts each service and refuses a layer not attached, that a merged layer does not detach,
-// and that a snapshot of a Machine with layers is refused.
+// and that a snapshot of a Machine with layers records them, in their slots, for its restore.
 func Layers(t *testing.T, cfg Config) {
 	r := begin(t, cfg)
-	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(7), "the layer calls are release 7")
+	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(9), "the layer calls are release 7, a snapshot's layers release 9")
 	r.arm()
 	id := r.name("conf-layers")
 	r.create(id)
@@ -65,8 +65,19 @@ func Layers(t *testing.T, cfg Config) {
 	assert.True(t, proto.Equal(etc, both.GetLayers()[1]), "the hot-plugged layer is reported: %v", both.GetLayers()[1])
 
 	if r.capable(v1alpha2.Capability_CAPABILITY_SNAPSHOT) {
-		_, err = r.c.SnapshotMachine(r.ctx(), &v1alpha2.SnapshotMachineRequest{MachineId: id, SnapshotId: r.name("conf-layers-snap"), RequestId: "req-layers-snap"})
-		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "snapshot a Machine that holds layers")
+		snap := r.name("conf-layers-snap")
+		_, err = r.c.SnapshotMachine(r.ctx(), &v1alpha2.SnapshotMachineRequest{MachineId: id, SnapshotId: snap, RequestId: "req-layers-snap"})
+		require.NoError(t, err, "snapshot a Machine that holds layers (release 9)")
+		t.Cleanup(func() { _, _ = r.c.DeleteSnapshot(r.ctx(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: snap}) })
+		restored := r.name("conf-layers-restored")
+		resp, err := r.c.RestoreMachine(r.ctx(), &v1alpha2.RestoreMachineRequest{MachineId: restored, RequestId: "req-" + restored, SnapshotId: snap})
+		require.NoError(t, err, "restore a snapshot that recorded layers")
+		t.Cleanup(func() { r.remove(restored) })
+		require.Len(t, resp.GetMachine().GetLayers(), 2, "the restored Machine has the snapshot's layers")
+		for i, want := range []*v1alpha2.Layer{usr, etc} {
+			assert.True(t, proto.Equal(want, resp.GetMachine().GetLayers()[i]), "layer %d in the slot it held: %v", i, resp.GetMachine().GetLayers()[i])
+		}
+		r.remove(restored)
 	}
 
 	plugin := &v1alpha2.Plugin{

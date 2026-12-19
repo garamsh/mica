@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mvmd/lib/trust"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
@@ -39,7 +41,7 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 		{Namespace: "team-a", Name: "ws-2"}: {ResourceVersion: "1", Annotations: fromTemplate},
 		pool:                                {ResourceVersion: "1", Annotations: fromTemplate, Labels: map[string]string{labelWarmPool: "h"}},
 	}}
-	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, 0, slog.New(slog.DiscardHandler))
+	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, TemplateOptions{}, slog.New(slog.DiscardHandler))
 	ctx := t.Context()
 
 	startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
@@ -85,22 +87,40 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 	assert.Contains(t, rt.heldSnapshots(), id, "the template snapshot is the node's, not the woken container's")
 }
 
-// The key changes with anything a template's VM depends on, and a hostname
+// The key changes with anything a template's VM depends on: the image, the
+// Guest Agent its Driver boots and the plugins baked into it, and a hostname
 // is the Pod name's first DNS label.
 func TestTemplateKeyAndHostname(t *testing.T) {
 	proc := &ociProcess{Args: []string{"sleep", "infinity"}}
 	job := templateJob{template: "ns/base", handler: testHandler, proc: proc, repository: "r", digest: "sha256:a"}
-	base, err := templateKey(job, nil, "")
+	info := &v1alpha2.GetRuntimeInfoResponse{Drivers: []*v1alpha2.DriverInfo{{Driver: &v1alpha2.Driver{Name: "firecracker", Version: "v1.17.0"}, GuestAgentDigest: "aa"}}}
+	base, err := templateKey(job, info)
 	require.NoError(t, err)
 	other := job
 	other.digest = "sha256:b"
-	changed, err := templateKey(other, nil, "")
+	changed, err := templateKey(other, info)
 	require.NoError(t, err)
 	assert.NotEqual(t, base, changed, "another image")
-	withPlugins, err := templateKey(job, nil, `[{"name":"display"}]`)
+	agent, err := templateKey(job, &v1alpha2.GetRuntimeInfoResponse{Drivers: []*v1alpha2.DriverInfo{{Driver: &v1alpha2.Driver{Name: "firecracker", Version: "v1.17.0"}, GuestAgentDigest: "bb"}}})
 	require.NoError(t, err)
-	assert.NotEqual(t, base, withPlugins, "another plugin list")
-	again, err := templateKey(job, nil, "")
+	assert.NotEqual(t, base, agent, "another Guest Agent")
+	digestOf := func(hex string) trust.Digest {
+		d, err := trust.ParseDigest("sha256:" + strings.Repeat(hex, 64))
+		require.NoError(t, err)
+		return d
+	}
+	docker := readyPlugin{want: wantedPlugin{Name: "docker", Digest: digestOf("1")}}
+	baked := job
+	baked.baked = []readyPlugin{docker}
+	withDocker, err := templateKey(baked, info)
+	require.NoError(t, err)
+	assert.NotEqual(t, base, withDocker, "a baked plugin")
+	docker.want.Digest = digestOf("2")
+	baked.baked = []readyPlugin{docker}
+	newerDocker, err := templateKey(baked, info)
+	require.NoError(t, err)
+	assert.NotEqual(t, withDocker, newerDocker, "another digest of the baked plugin")
+	again, err := templateKey(job, info)
 	require.NoError(t, err)
 	assert.Equal(t, base, again)
 
@@ -133,7 +153,7 @@ func TestTemplateSnapshotKeepsTheBootsSnapshotWhenItsPagesCannotBeRecorded(t *te
 		{Namespace: "team-a", Name: "ws-1"}: {ResourceVersion: "1", Annotations: fromTemplate},
 		{Namespace: "team-a", Name: "ws-2"}: {ResourceVersion: "1", Annotations: fromTemplate},
 	}}
-	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, 0, slog.New(slog.DiscardHandler))
+	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, TemplateOptions{}, slog.New(slog.DiscardHandler))
 	startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
 	rt.mu.Lock()
 	rt.restoreErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "restore refused")

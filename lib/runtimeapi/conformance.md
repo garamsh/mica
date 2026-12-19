@@ -92,7 +92,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-84 | Network policy: DNS | none | All of it: a call cannot see what a Machine's tap passes, so `e2e/` (`TestE2E_APolicyReachesTheNodesResolverAsAnAddressOnPort53`) checks it |
 | RA-85 | Network policy: A snapshot carries no policy | `RestorePolicy`; without the snapshot capability `Snapshots` checks the refusal | The new address, on a node that gives Machines none (the fake) |
 | RA-86 | Network policy: Adding to it | `NetworkPolicy` (an operation that replaces a policy) | Name-based rules and a client-chosen address, which do not exist yet |
-| RA-87 | Observation: Runtime info | `Info`, `EventRetention` (the event retention) | The CPU model, the limits, the boot sets, the Machine prefixes, the orphaned supervisors and the capacity's four totals |
+| RA-87 | Observation: Runtime info | `Info`, `EventRetention` (the event retention) | The CPU model, the limits, the boot sets, the Machine prefixes, the orphaned supervisors, the capacity's four totals and each Driver's Guest Agent digest |
 | RA-88 | Observation: Inspect | `Lifecycle`, `MachineFence` (`fenced`) | `fence_lapsed_at`, the addresses and the policy |
 | RA-89 | Observation: List | `Lifecycle`, `MachineIdentifier` | The order |
 | RA-90 | Observation: Events | `Events` | Probe, deadline, Driver and orphaned supervisor events |
@@ -181,7 +181,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-174 | Plugin layers: Attach layer | `Layers` (a Created and a Running Machine, a repeat, a start that keeps it, unsupported without hotplug) | A Paused or Faulted Machine; a 65th layer; a failed attach's state |
 | RA-175 | Plugin layers: Detach layer | `Layers` (a merged plugin's layer refused, a free one detached, a repeat) | A failed detach's state |
 | RA-176 | Plugin layers: Apply plugins | `Layers` (a layer not attached and a Created Machine refused, a service started and read as an exec, an empty list ending it) | An agent without `plugins/v1` and a plugin the guest refuses for its base: the daemon's own tests (`daemon/internal/machine`); Exec's refusal of the `service/` prefix |
-| RA-177 | Plugin layers: A snapshot of a Machine that holds a layer is precondition failed | `Layers`, with the snapshot capability | None found |
+| RA-177 | Plugin layers: A snapshot records its Machine's layers, and a restore attaches them | `Layers`, with the snapshot capability | None found |
 | RA-178 | Plugin layers: A restart settles a Running Machine's layers | none | All of it: a call cannot restart the daemon, so the daemon's own tests and `e2e/` check it |
 | RA-179 | Machine lifecycle: Start Machine may give a Created or Stopped Machine hardware | `Hardware` (given, kept by a plain start, taken away, a Running Machine refused other hardware, the root disk kept; unsupported without the capability) | A restored Machine's hardware |
 

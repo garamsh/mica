@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -81,6 +82,7 @@ func snapshot(id string) machine.Snapshot {
 		Agent:        &machine.GuestAgent{Version: "0.1.0-dev.3", Features: []string{machine.FeatureTerminal}},
 		Compat:       machine.SnapshotCompat{Driver: "firecracker", Version: "1.17.0", CPUModel: "model-x", KernelDigest: "sha256:kernel", KernelName: "next"},
 		Disks:        []machine.SnapshotDisk{{Disk: "data", SizeBytes: 1 << 20, ModTime: time.Unix(1700000000, 123456789)}},
+		Layers:       []machine.Layer{{Digest: "sha256:" + strings.Repeat("a", 64), SizeBytes: 4096, UUID: "0b8f6a4e-3c1d-4f2a-9e7b-5d6c8a1f2e3d"}},
 	}
 }
 
