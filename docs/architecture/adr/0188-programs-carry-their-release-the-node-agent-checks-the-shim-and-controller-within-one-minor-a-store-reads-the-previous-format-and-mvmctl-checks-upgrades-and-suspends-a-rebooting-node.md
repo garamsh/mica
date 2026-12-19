@@ -38,7 +38,7 @@ Before this, no program carried its release. The node agent answered a fixed `de
    - It cordons the node, and records that it did on the Node as `mvmd.garam.sh/cordoned-for-reboot`.
    - It finds each running Sandbox whose Pod of an mvmd RuntimeClass runs there.
    - It marks each Sandbox `mvmd.garam.sh/suspended-for-node: <node>` and sets it `Suspended`, so ADR 0187 keeps its VM on the node.
-   - It waits until each such Pod is gone and its Sandbox carries `mvmd.garam.sh/suspend-snapshot`. It reports a Sandbox that did not get there in time, with its last `SuspendSnapshotFailed` event, and exits non-zero.
+   - It waits until each such Pod is gone and its Sandbox carries `mvmd.garam.sh/suspend-snapshot`. It reports a Sandbox that did not get there in time, with its last `SuspendSnapshotFailed` event, and exits non-zero. Run again, it waits again for every Sandbox it marked for the node, whatever its mode, so a retry never passes a Sandbox whose VM was not kept.
 
    `resume-node` sets every Sandbox marked for the node back to `Running`, removes the mark, and uncordons the node only if `suspend-node` cordoned it. The pin of ADR 0187 brings each Pod back to the node, where its VM is restored from the node's disk. Neither command reboots or upgrades anything: the operator's own tool does, between them.
 

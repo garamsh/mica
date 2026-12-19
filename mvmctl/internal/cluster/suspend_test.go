@@ -165,3 +165,60 @@ func TestSuspendNode_ReportsASandboxWhoseVMWasNotKept(t *testing.T) {
 	require.Error(t, err, "a Pod that never ended and a snapshot never named fail the command")
 	assert.Contains(t, err.Error(), "Sandbox ws/a was not suspended within 50ms: SuspendSnapshotFailed: snapshot: disk full", "the last failure is the one reported")
 }
+
+// A suspend-node run again after one that timed out waits for the Sandbox it
+// already set Suspended, rather than finding nothing running and passing.
+func TestSuspendNode_RunAgainWaitsForTheSandboxesAnEarlierRunSuspended(t *testing.T) {
+	ctx := context.Background()
+	cs, dyn := world(t, false)
+	var out bytes.Buffer
+	s := Suspend{Kube: cs, Dynamic: dyn, Out: &out, Poll: 5 * time.Millisecond}
+	require.ErrorContains(t, s.SuspendNode(ctx, "n1", 30*time.Millisecond), "Sandbox ws/a was not suspended", "the first run times out: nothing keeps the VM")
+	require.Equal(t, workspaceapi.OperatingModeSuspended, modeOf(t, dyn, "a"))
+
+	out.Reset()
+	require.ErrorContains(t, s.SuspendNode(ctx, "n1", 30*time.Millisecond), "Sandbox ws/a was not suspended", "a run again with the VM still not kept fails again")
+	assert.Contains(t, out.String(), "node n1 is cordoned by an earlier suspend-node; resume-node uncordons it")
+
+	sb := getSandbox(t, dyn, "a")
+	sb.SetAnnotations(map[string]string{AnnotationSuspendedForNode: "n1", workspaceapi.AnnotationSuspendSnapshot: `{"node":"n1"}`})
+	_, err := dyn.Resource(sandboxResource).Namespace("ws").Update(ctx, sb, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.ErrorContains(t, s.SuspendNode(ctx, "n1", 30*time.Millisecond), "Sandbox ws/a was not suspended", "a snapshot named while the Pod still runs is not yet kept")
+	require.NoError(t, cs.CoreV1().Pods("ws").Delete(ctx, "a-pod", metav1.DeleteOptions{}))
+	require.NoError(t, s.SuspendNode(ctx, "n1", 5*time.Second), "the control: a run again succeeds once the Pod is gone and the VM kept")
+}
+
+// A run again after a timeout succeeds once the node agent keeps the VM.
+func TestSuspendNode_RunAgainSucceedsOnceTheVMIsKept(t *testing.T) {
+	ctx := context.Background()
+	cs, dyn := world(t, false)
+	s := Suspend{Kube: cs, Dynamic: dyn, Out: &bytes.Buffer{}, Poll: 5 * time.Millisecond}
+	require.Error(t, s.SuspendNode(ctx, "n1", 30*time.Millisecond))
+
+	done := make(chan struct{})
+	go func() { defer close(done); keepVM(t, cs, dyn, "a") }()
+	require.NoError(t, s.SuspendNode(ctx, "n1", 5*time.Second), "the control: a run again succeeds once the VM is kept")
+	<-done
+	assert.NotContains(t, getSandbox(t, dyn, "own").GetAnnotations(), AnnotationSuspendedForNode, "a Sandbox its user suspended is still not taken")
+}
+
+// A Sandbox whose Pod ended without its snapshot, as after SuspendSnapshotFailed,
+// is reported by every run again, not passed for having no Pod left.
+func TestSuspendNode_RunAgainReportsASandboxWhoseSnapshotFailed(t *testing.T) {
+	ctx := context.Background()
+	cs, dyn := world(t, false)
+	s := Suspend{Kube: cs, Dynamic: dyn, Out: &bytes.Buffer{}, Poll: 5 * time.Millisecond}
+	require.Error(t, s.SuspendNode(ctx, "n1", 30*time.Millisecond))
+	require.NoError(t, cs.CoreV1().Pods("ws").Delete(ctx, "a-pod", metav1.DeleteOptions{}))
+	_, err := cs.CoreV1().Events("ws").Create(ctx, &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "e", Namespace: "ws"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Sandbox", Name: "a", Namespace: "ws"},
+		Reason:         reasonSuspendSnapshotFailed, Message: "snapshot: disk full", LastTimestamp: metav1.NewTime(time.Unix(200, 0)),
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	err = s.SuspendNode(ctx, "n1", 30*time.Millisecond)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Sandbox ws/a was not suspended within 30ms: SuspendSnapshotFailed: snapshot: disk full")
+}

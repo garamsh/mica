@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -54,7 +55,8 @@ type Suspend struct {
 	Poll time.Duration
 }
 
-// suspending is a Sandbox suspend-node suspended and the Pod it waits on.
+// suspending is a Sandbox suspend-node suspended and the Pod it waits on, if
+// one still runs.
 type suspending struct {
 	namespace, name string
 	pod             types.UID
@@ -74,9 +76,13 @@ func (s Suspend) SuspendNode(ctx context.Context, node string, timeout time.Dura
 	if err != nil {
 		return fmt.Errorf("read node %s: %w", node, err)
 	}
-	if n.Spec.Unschedulable {
+	_, ours := n.Annotations[AnnotationCordonedForReboot]
+	switch {
+	case n.Spec.Unschedulable && ours:
+		s.say("node %s is cordoned by an earlier suspend-node; resume-node uncordons it", node)
+	case n.Spec.Unschedulable:
 		s.say("node %s was cordoned already; resume-node leaves it cordoned", node)
-	} else {
+	default:
 		patch := map[string]any{
 			"metadata": map[string]any{"annotations": map[string]any{AnnotationCordonedForReboot: "true"}},
 			"spec":     map[string]any{"unschedulable": true},
@@ -181,8 +187,10 @@ func (s Suspend) ResumeNode(ctx context.Context, node string) error {
 	return errors.Join(errs...)
 }
 
-// running finds each running Sandbox whose Pod of an mvmd RuntimeClass runs
-// on node, once each.
+// running finds, once each, the Sandboxes suspend-node waits on: each running
+// Sandbox whose Pod of an mvmd RuntimeClass runs on node, and each Sandbox an
+// earlier suspend-node marked for node, whatever its mode, so a run again
+// after a timeout or a failed snapshot waits for or reports it again.
 func (s Suspend) running(ctx context.Context, node string) ([]suspending, error) {
 	classes, err := s.Kube.NodeV1().RuntimeClasses().List(ctx, metav1.ListOptions{LabelSelector: labelPartOf + "=mvmd"})
 	if err != nil {
@@ -196,14 +204,16 @@ func (s Suspend) running(ctx context.Context, node string) ([]suspending, error)
 	if err != nil {
 		return nil, fmt.Errorf("list the Pods of node %s: %w", node, err)
 	}
-	var out []suspending
-	seen := map[string]bool{}
+	found := map[string]suspending{}
 	for _, p := range pods.Items {
 		if p.Spec.NodeName != node || p.Spec.RuntimeClassName == nil || !mvmd[*p.Spec.RuntimeClassName] || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
 			continue
 		}
 		owner := sandboxOwner(p)
-		if owner == "" || seen[p.Namespace+"/"+owner] {
+		if owner == "" {
+			continue
+		}
+		if _, ok := found[p.Namespace+"/"+owner]; ok {
 			continue
 		}
 		sb, err := s.Dynamic.Resource(sandboxResource).Namespace(p.Namespace).Get(ctx, owner, metav1.GetOptions{})
@@ -213,12 +223,23 @@ func (s Suspend) running(ctx context.Context, node string) ([]suspending, error)
 		if err != nil {
 			return nil, fmt.Errorf("read Sandbox %s/%s: %w", p.Namespace, owner, err)
 		}
-		if mode, _, _ := unstructured.NestedString(sb.Object, "spec", "operatingMode"); mode != "" && mode != operatingModeRunning {
+		mode, _, _ := unstructured.NestedString(sb.Object, "spec", "operatingMode")
+		if mode != "" && mode != operatingModeRunning && sb.GetAnnotations()[AnnotationSuspendedForNode] != node {
 			continue
 		}
-		seen[p.Namespace+"/"+owner] = true
-		out = append(out, suspending{namespace: p.Namespace, name: owner, pod: p.UID, podName: p.Name})
+		found[p.Namespace+"/"+owner] = suspending{namespace: p.Namespace, name: owner, pod: p.UID, podName: p.Name}
 	}
+	marked, err := s.Dynamic.Resource(sandboxResource).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list the Sandboxes: %w", err)
+	}
+	for _, sb := range marked.Items {
+		key := sb.GetNamespace() + "/" + sb.GetName()
+		if _, ok := found[key]; !ok && sb.GetAnnotations()[AnnotationSuspendedForNode] == node {
+			found[key] = suspending{namespace: sb.GetNamespace(), name: sb.GetName()}
+		}
+	}
+	out := slices.Collect(maps.Values(found))
 	slices.SortFunc(out, func(a, b suspending) int { return strings.Compare(a.String(), b.String()) })
 	return out, nil
 }
@@ -236,13 +257,15 @@ func sandboxOwner(p corev1.Pod) string {
 // suspended answers whether a Sandbox's Pod is gone and the Sandbox names the
 // snapshot its VM was written to.
 func (s Suspend) suspended(ctx context.Context, t suspending) (bool, error) {
-	p, err := s.Kube.CoreV1().Pods(t.namespace).Get(ctx, t.podName, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err):
-	case err != nil:
-		return false, fmt.Errorf("read Pod %s/%s: %w", t.namespace, t.podName, err)
-	case p.UID == t.pod:
-		return false, nil
+	if t.podName != "" {
+		p, err := s.Kube.CoreV1().Pods(t.namespace).Get(ctx, t.podName, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+		case err != nil:
+			return false, fmt.Errorf("read Pod %s/%s: %w", t.namespace, t.podName, err)
+		case p.UID == t.pod:
+			return false, nil
+		}
 	}
 	sb, err := s.Dynamic.Resource(sandboxResource).Namespace(t.namespace).Get(ctx, t.name, metav1.GetOptions{})
 	if err != nil {

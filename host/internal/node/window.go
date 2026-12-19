@@ -152,17 +152,23 @@ func (r *WindowReporter) Run(ctx context.Context) {
 // RuntimeClasses that names one, records it and writes the condition when it
 // changed.
 func (r *WindowReporter) pass(ctx context.Context) {
-	controller := ""
+	controller, failed := "", false
 	for _, h := range r.handlers {
 		rel, err := r.classes.ControllerRelease(ctx, h)
 		if err != nil {
 			r.log.Warn("read the controller's release", "runtime_class", h, "error", err)
+			failed = true
 			continue
 		}
 		if rel != "" {
 			controller = rel
 			break
 		}
+	}
+	if controller == "" && failed {
+		// A read that failed is not a controller without a release: the
+		// last one known, and its refusal, stand until a read answers.
+		return
 	}
 	r.window.Controller(controller)
 	status, reason, message := r.window.Condition()

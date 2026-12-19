@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,9 +65,16 @@ func TestCreateIsRefusedWhileTheControllerIsOutsideTheReleaseWindow(t *testing.T
 	startPod(t, client, "pod-2", "ctr-2")
 }
 
+// fakeReleases answers each RuntimeClass's release, and fails the read of
+// one whose release is errRead.
 type fakeReleases map[string]string
 
+const errRead = "(read fails)"
+
 func (f fakeReleases) ControllerRelease(_ context.Context, rc string) (string, error) {
+	if f[rc] == errRead {
+		return "", errors.New("the API server is not answering")
+	}
 	return f[rc], nil
 }
 
@@ -101,8 +109,15 @@ func TestWindowReporterWritesTheReleaseWindowOnTheNode(t *testing.T) {
 	assert.Equal(t, ReasonControllerOutside, nodes.written[1].Reason)
 	assert.Error(t, w.Refusal())
 
+	releases["mvmd-computer"], releases["mvmd-light"] = errRead, errRead
+	r.pass(t.Context())
+	assert.Len(t, nodes.written, 2, "a failed read leaves the condition as it was")
+	assert.Error(t, w.Refusal(), "a failed read keeps the refusal of the last release known")
+
+	releases["mvmd-light"] = ""
 	delete(releases, "mvmd-computer")
 	r.pass(t.Context())
+	require.Len(t, nodes.written, 3)
 	assert.Equal(t, corev1.ConditionUnknown, nodes.written[2].Status, "a controller that wrote no release is not checked")
 	assert.NoError(t, w.Refusal())
 }
