@@ -183,6 +183,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-176 | Plugin layers: Apply plugins | `Layers` (a layer not attached and a Created Machine refused, a service started and read as an exec, an empty list ending it) | An agent without `plugins/v1` and a plugin the guest refuses for its base: the daemon's own tests (`daemon/internal/machine`); Exec's refusal of the `service/` prefix |
 | RA-177 | Plugin layers: A snapshot of a Machine that holds a layer is precondition failed | `Layers`, with the snapshot capability | None found |
 | RA-178 | Plugin layers: A restart settles a Running Machine's layers | none | All of it: a call cannot restart the daemon, so the daemon's own tests and `e2e/` check it |
+| RA-179 | Machine lifecycle: Start Machine may give a Created or Stopped Machine hardware | `Hardware` (given, kept by a plain start, taken away, a Running Machine refused other hardware, the root disk kept; unsupported without the capability) | A restored Machine's hardware |
 
 ## What an implementation supplies
 
