@@ -180,6 +180,11 @@ test: erofs-utils
 	packaging/bundle/bundle-test.sh
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
+	plugins/node/install-test.sh
+	plugins/python/install-test.sh
+	plugins/go/install-test.sh
+	plugins/rust/install-test.sh
+	plugins/docker/install-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
 	$(call each_module, $(count_packages))
@@ -209,6 +214,14 @@ test-cgroup:
 .PHONY: test-display
 test-display:
 	plugins/display/display-test.sh
+
+# test-plugins installs the Features of the default plugins node, python, go, rust and docker for
+# real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
+# checks that each wrote nothing a plugin build refuses and runs what it installed as a user
+# (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.
+.PHONY: test-plugins
+test-plugins:
+	plugins/real-install-test.sh
 
 # test-firecracker boots the pinned Firecracker on the pinned kernel with the Guest Agent's initrd,
 # through the Driver, as the user running it. It needs read and write access to /dev/kvm, and it is
