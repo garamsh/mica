@@ -6,9 +6,7 @@ package identity
 
 import (
 	"crypto"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -118,20 +116,6 @@ func Authenticate(chains [][]*x509.Certificate, crl *CRL) (Identity, error) {
 // callerName is what a caller is called: a DNS label.
 var callerName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
-// IsCallerName reports whether name may name a caller: a DNS label.
-func IsCallerName(name string) bool {
-	return callerName.MatchString(name)
-}
-
-// CallerName returns the name of a caller identity. ok is false for any other role, or for a
-// Subject that is not a DNS label.
-func CallerName(who Identity) (name string, ok bool) {
-	if who.Role != RoleCaller || !IsCallerName(who.Subject) {
-		return "", false
-	}
-	return who.Subject, true
-}
-
 // IsPersonRole reports whether role is a person's, which the person renews from its own device and
 // root or an operator revokes by name (naru ADR 0124): root, operator, reader and automation.
 func IsPersonRole(role Role) bool {
@@ -140,14 +124,4 @@ func IsPersonRole(role Role) bool {
 		return true
 	}
 	return false
-}
-
-// KeyThumbprint is the unpadded base64url SHA-256 of pub's SubjectPublicKeyInfo, DER.
-func KeyThumbprint(pub crypto.PublicKey) (string, error) {
-	der, err := x509.MarshalPKIXPublicKey(pub)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(der)
-	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }

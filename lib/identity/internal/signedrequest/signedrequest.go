@@ -22,14 +22,6 @@ var (
 	ErrSignature = errors.New("request signature does not verify")
 )
 
-// ActionRenewCaller is signed by a caller's current certificate to renew it, with a CallerRenewal.
-const ActionRenewCaller = "renew-caller"
-
-// CallerRenewal is the body of ActionRenewCaller: the certificate request of the caller's new key.
-type CallerRenewal struct {
-	CSR []byte `json:"csr"`
-}
-
 type request struct {
 	Action    string          `json:"action"`
 	ExpiresAt time.Time       `json:"expiresAt"`
@@ -92,48 +84,4 @@ func Open(data []byte, action string, roots *x509.CertPool, now time.Time) ([][]
 		return nil, nil, ErrExpired
 	}
 	return chains, req.Body, nil
-}
-
-// Read returns the action and the body of a signed request without checking its certificate or
-// its signature, for a party that only forwards it to the one that checks them: what it reads
-// tells it whether the request is the one it means to forward, never whether it is authorised.
-func Read(data []byte) (action string, body json.RawMessage, err error) {
-	var s signed
-	if err := json.Unmarshal(data, &s); err != nil {
-		return "", nil, fmt.Errorf("parse signed request: %w", err)
-	}
-	var req request
-	if err := json.Unmarshal(s.Request, &req); err != nil {
-		return "", nil, fmt.Errorf("parse request: %w", err)
-	}
-	return req.Action, req.Body, nil
-}
-
-// Expiry returns the expiry of a signed request without checking its certificate or its
-// signature, for a party that has checked them with Open and bounds how long it was signed for.
-func Expiry(data []byte) (time.Time, error) {
-	var s signed
-	if err := json.Unmarshal(data, &s); err != nil {
-		return time.Time{}, fmt.Errorf("parse signed request: %w", err)
-	}
-	var req request
-	if err := json.Unmarshal(s.Request, &req); err != nil {
-		return time.Time{}, fmt.Errorf("parse request: %w", err)
-	}
-	return req.ExpiresAt, nil
-}
-
-// Certificate returns the certificate attached to a signed request without checking it, for a
-// party that only forwards the request: it tells that party whose request it holds, never that the
-// request is authentic.
-func Certificate(data []byte) (*x509.Certificate, error) {
-	var s signed
-	if err := json.Unmarshal(data, &s); err != nil {
-		return nil, fmt.Errorf("parse signed request: %w", err)
-	}
-	cert, err := x509.ParseCertificate(s.Certificate)
-	if err != nil {
-		return nil, fmt.Errorf("parse request certificate: %w", err)
-	}
-	return cert, nil
 }
