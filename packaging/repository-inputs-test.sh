@@ -4,6 +4,9 @@
 # content is not the index's sum, a sum SHA256SUMS does not list, a name two releases share, and a
 # store with no such release.
 set -euo pipefail
+# The output is listed by a glob, whose order is the locale's collation: C, so the expectation
+# below holds on a host in any locale, as on the runner.
+export LC_ALL=C
 
 here=$(cd "$(dirname "$0")" && pwd)
 tool=$here/repository-inputs.sh
@@ -34,7 +37,7 @@ release "$s" v0.2.0 three false
 index "$s"
 "$tool" "file://$s" "$work/out" 2>/dev/null
 got=$(cd "$work/out" && printf "%s " *)
-[ "$got" = "a_v0.1.0_amd64.deb a-v0.1.0.rpm a_v0.2.0_amd64.deb a-v0.2.0.rpm " ] \
+[ "$got" = "a-v0.1.0.rpm a-v0.2.0.rpm a_v0.1.0_amd64.deb a_v0.2.0_amd64.deb " ] \
   || fail "the packages of the two releases that are not pre-releases are not alone in the output: $got"
 
 # a file that is not the one the index lists

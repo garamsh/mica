@@ -91,7 +91,8 @@ func TestDir_RefusesAUnitSystemdWarnsAbout(t *testing.T) {
 	rewriteDebFile(t, deb, "./usr/lib/systemd/system/mvmd.service", func(s string) string { return s + "Bogus=1\n" })
 	_, err = check.Dir(built, tag)
 	require.ErrorContains(t, err, "systemd-analyze verify mvmd.service")
-	require.ErrorContains(t, err, "Unknown key name 'Bogus'")
+	// systemd 255 (Ubuntu 24.04) says "Unknown key name", later releases "Unknown key".
+	require.Regexp(t, `Unknown key (name )?'Bogus'`, err.Error())
 }
 
 func TestDir_RefusesAContainerdDropInThatRunsAnotherShimForAHandler(t *testing.T) {

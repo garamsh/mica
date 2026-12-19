@@ -28,7 +28,9 @@ type Component struct {
 }
 
 // CommitOf returns the commit that the version of module in root/host/go.mod names, which go
-// resolves from the pseudo-version. It is a variable so that a test needs no network.
+// resolves from the pseudo-version. A module host/go.mod replaces with a directory is in this
+// repository, so its commit is the repository's HEAD, the one image/pkgs/build.sh builds mvmd from.
+// It is a variable so that a test needs no network.
 var CommitOf = func(root, module string) (string, error) {
 	run := func(args ...string) ([]byte, error) {
 		cmd := exec.Command("go", append([]string{"list", "-m"}, args...)...)
@@ -39,6 +41,17 @@ var CommitOf = func(root, module string) (string, error) {
 			return nil, fmt.Errorf("go list -m %v in %s: %w", args, cmd.Dir, err)
 		}
 		return out, nil
+	}
+	replace, err := run("-f", "{{with .Replace}}{{.Path}}{{end}}", module)
+	if err != nil {
+		return "", err
+	}
+	if r := strings.TrimSpace(string(replace)); strings.HasPrefix(r, ".") || filepath.IsAbs(r) {
+		head, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+		if err != nil {
+			return "", fmt.Errorf("%s is replaced with %s, so its commit is the repository's HEAD: git rev-parse HEAD in %s: %w", module, r, root, err)
+		}
+		return strings.TrimSpace(string(head)), nil
 	}
 	version, err := run("-f", "{{.Version}}", module)
 	if err != nil {
