@@ -106,6 +106,9 @@ type Shim struct {
 	// templates answers how a new Pod's VM starts from its template's
 	// snapshot; nil outside a cluster.
 	templates *Templates
+	// suspends keeps the memory of a Suspended Sandbox's VM across its Pods;
+	// nil outside a cluster.
+	suspends *Suspender
 	// reclaimer is the Reclaimer of the node's disk, whose last pass the
 	// disk instruments read; nil outside a cluster.
 	reclaimer atomic.Pointer[Reclaimer]
@@ -342,17 +345,30 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 // by the annotation on its Pod's Sandbox, or nil when it is booted.
 func (s *Shim) restoredSnapshot(ctx context.Context, c *container, imageDigest string) (*snapshotRef, error) {
 	s.mu.Lock()
-	restores := s.restores
+	restores, suspends := s.restores, s.suspends
 	sandbox, ok := s.recs.Containers[c.SandboxID]
 	var p pod
 	if ok {
 		p = sandbox.Pod
 	}
 	s.mu.Unlock()
-	if restores == nil || p.Namespace == "" || p.Name == "" {
+	if p.Namespace == "" || p.Name == "" {
 		return nil, nil
 	}
-	return restores.snapshotToRestore(ctx, nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}, c.Handler, imageDigest)
+	ref := nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}
+	// The snapshot a Suspended Sandbox kept comes first: it is the Sandbox's
+	// own state, later than any it was created from.
+	if suspends != nil {
+		from, err := suspends.toRestore(ctx, ref, c.Handler, imageDigest)
+		if err != nil || from != nil {
+			c.FromSuspend = from != nil
+			return from, err
+		}
+	}
+	if restores == nil {
+		return nil, nil
+	}
+	return restores.snapshotToRestore(ctx, ref, c.Handler, imageDigest)
 }
 
 // hold records a new container, refusing an id held, a container whose
@@ -448,6 +464,11 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 	case c.Kind == kindContainer && c.FromSnapshot != nil:
 		if _, err := s.restoreFrom(ctx, s.runtimes[c.Handler], diskSleep{Snapshot: *c.FromSnapshot, Restoring: c.MachineID}, c.Handler, c.CgroupPath); err != nil {
 			return nil, runtimeError("restore machine "+c.MachineID+" from snapshot "+c.FromSnapshot.ID, err)
+		}
+		if c.FromSuspend {
+			// The Suspender's next pass takes the Sandbox's annotation and pin
+			// off and hands the snapshot to the container.
+			s.restoredSuspend(c)
 		}
 		s.watch(c.ID)
 	case c.Kind == kindContainer && c.FromTemplate != nil:
@@ -561,6 +582,13 @@ func (s *Shim) Exec(_ context.Context, req *v1alpha1.ExecRequest) (*v1alpha1.Exe
 func (s *Shim) Kill(ctx context.Context, req *v1alpha1.KillRequest) (*v1alpha1.KillResponse, error) {
 	if err := req.Validate(); err != nil {
 		return nil, invalid(err)
+	}
+	// A Suspended Sandbox's VM is written to its snapshot before it stops,
+	// outside the records' lock, which the snapshot takes (ADR 0187).
+	if req.GetExecId() == "" {
+		if err := s.suspendFirst(ctx, req.GetContainerId()); err != nil {
+			return nil, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

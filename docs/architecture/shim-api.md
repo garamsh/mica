@@ -26,7 +26,8 @@ A container is named by containerd's id, `^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$` an
 - **[SA-10]** A request that breaks a rule above (a malformed id, a relative bundle, no kind, a sandbox naming another, no handler or spec, an exec without an id or process, a signal outside 1 to 64) is `INVALID_ARGUMENT` and changes nothing. The Go client refuses it before sending.
 - **[SA-11]** An unknown container or process is `NOT_FOUND`, and so is a kill of a process that has exited.
 - **[SA-12]** A create or exec of an id held is `ALREADY_EXISTS`.
-- **[SA-13]** A call the state does not allow is `FAILED_PRECONDITION`: a container whose sandbox is not held, a start of a process that is not created, an exec in a container that does not run, a delete of a running process or of a sandbox a container still names.
+- **[SA-13]** A call the state does not allow is `FAILED_PRECONDITION`: a container whose sandbox is not held, a start of a process that is not created, an exec in a container that does not run, a delete of a running process or of a sandbox a container still names, a create of a container whose Sandbox names a suspend snapshot the node cannot restore it from (ADR 0187 item 6).
+- **[SA-14]** A kill of a container's own process whose Sandbox is `Suspended` is `UNAVAILABLE` while its VM's snapshot cannot be taken or recorded, and the process keeps running (ADR 0187 item 4).
 
 ## Telemetry
 

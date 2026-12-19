@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
 )
 
@@ -81,4 +82,27 @@ func (a *APIServer) RecordNodeEvent(ctx context.Context, node, reason, message s
 	}
 	var out struct{}
 	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/default/events", "application/json", event, &out)
+}
+
+// RecordSandboxEvent records an event on a Sandbox in its namespace, a
+// warning when warning is set.
+func (a *APIServer) RecordSandboxEvent(ctx context.Context, ref nodeapi.Sandbox, uid, reason, message string, warning bool) error {
+	now := metav1.NewTime(time.Now())
+	kind := corev1.EventTypeNormal
+	if warning {
+		kind = corev1.EventTypeWarning
+	}
+	event := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{GenerateName: ref.Name + ".", Namespace: ref.Namespace},
+		InvolvedObject: corev1.ObjectReference{APIVersion: sandboxGroup + "/" + sandboxVersion, Kind: "Sandbox", Namespace: ref.Namespace, Name: ref.Name, UID: types.UID(uid)},
+		Reason:         reason,
+		Message:        message,
+		Type:           kind,
+		Source:         corev1.EventSource{Component: eventComponent},
+		FirstTimestamp: now,
+		LastTimestamp:  now,
+		Count:          1,
+	}
+	var out struct{}
+	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/"+url.PathEscape(ref.Namespace)+"/events", "application/json", event, &out)
 }

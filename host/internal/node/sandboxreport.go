@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -42,6 +43,13 @@ type SandboxObject struct {
 	Labels          map[string]string
 	Annotations     map[string]string
 	Conditions      []metav1.Condition
+	// OperatingMode is spec.operatingMode, and Deleting says the Sandbox has
+	// a deletion timestamp.
+	OperatingMode string
+	Deleting      bool
+	// NodeSelectorTerms are the required node affinity terms of the Sandbox's
+	// podTemplate, which its next Pod is scheduled by.
+	NodeSelectorTerms []corev1.NodeSelectorTerm
 }
 
 // SandboxReader reads a Sandbox from the cluster's API server as the node agent's own

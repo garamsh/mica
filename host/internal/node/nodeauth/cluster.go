@@ -85,7 +85,18 @@ type sandboxDocument struct {
 		ResourceVersion string             `json:"resourceVersion"`
 		Labels          map[string]string  `json:"labels,omitempty"`
 		Annotations     map[string]*string `json:"annotations,omitempty"`
+		// DeletionTimestamp is only read.
+		DeletionTimestamp *metav1.Time `json:"deletionTimestamp,omitempty"`
 	} `json:"metadata"`
+	// Spec is only read.
+	Spec *struct {
+		OperatingMode string `json:"operatingMode"`
+		PodTemplate   struct {
+			Spec struct {
+				Affinity *corev1.Affinity `json:"affinity"`
+			} `json:"spec"`
+		} `json:"podTemplate"`
+	} `json:"spec,omitempty"`
 	Status *struct {
 		Conditions []metav1.Condition `json:"conditions"`
 	} `json:"status,omitempty"`
@@ -111,7 +122,36 @@ func (a *APIServer) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (node.Sand
 	if doc.Status != nil {
 		obj.Conditions = doc.Status.Conditions
 	}
+	obj.Deleting = doc.Metadata.DeletionTimestamp != nil
+	if doc.Spec != nil {
+		obj.OperatingMode = doc.Spec.OperatingMode
+		if a := doc.Spec.PodTemplate.Spec.Affinity; a != nil && a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+			obj.NodeSelectorTerms = a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+		}
+	}
 	return obj, nil
+}
+
+// SetNodeSelectorTerms replaces the required node affinity terms of a
+// Sandbox's podTemplate, or removes the requirement when terms is empty, by a
+// merge patch made against resourceVersion. The rest of the affinity is left
+// as it is.
+func (a *APIServer) SetNodeSelectorTerms(ctx context.Context, ref nodeapi.Sandbox, resourceVersion string, terms []corev1.NodeSelectorTerm) (string, error) {
+	var required any
+	if len(terms) > 0 {
+		required = map[string]any{"nodeSelectorTerms": terms}
+	}
+	patch := map[string]any{
+		"metadata": map[string]any{"resourceVersion": resourceVersion},
+		"spec": map[string]any{"podTemplate": map[string]any{"spec": map[string]any{"affinity": map[string]any{
+			"nodeAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": required},
+		}}}},
+	}
+	var out sandboxDocument
+	if err := a.call(ctx, http.MethodPatch, sandboxPath(ref), mergePatch, patch, &out); err != nil {
+		return "", translate(err, node.ErrSandboxNotFound)
+	}
+	return out.Metadata.ResourceVersion, nil
 }
 
 // SetAnnotation sets or removes one annotation by a merge patch made against

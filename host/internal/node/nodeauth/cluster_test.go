@@ -162,3 +162,49 @@ func TestSandboxTemplateReadsItsAnnotationsAndGeneration(t *testing.T) {
 	_, err = api.SandboxTemplate(t.Context(), "team-a", "gone")
 	assert.ErrorIs(t, err, node.ErrTemplateNotFound)
 }
+
+func TestAPIServer_ReadsASandboxsOperatingModeAndRequiredNodeTerms(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"7","deletionTimestamp":"2026-12-19T00:00:00Z"},"spec":{"operatingMode":"Suspended","podTemplate":{"spec":{"affinity":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchFields":[{"key":"metadata.name","operator":"In","values":["n1"]}]}]}}}}}}}`)
+	})
+	mux.HandleFunc("GET /apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-2", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"3"},"spec":{"podTemplate":{"spec":{}}}}`)
+	})
+	api := newNodeAPI(t, mux)
+
+	obj, err := api.Sandbox(t.Context(), ws1)
+	require.NoError(t, err)
+	assert.Equal(t, "Suspended", obj.OperatingMode)
+	assert.True(t, obj.Deleting)
+	assert.Equal(t, []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"n1"}}}}}, obj.NodeSelectorTerms)
+
+	obj, err = api.Sandbox(t.Context(), nodeapi.Sandbox{Namespace: "team-a", Name: "ws-2"})
+	require.NoError(t, err)
+	assert.Empty(t, obj.OperatingMode)
+	assert.False(t, obj.Deleting)
+	assert.Nil(t, obj.NodeSelectorTerms, "the control: a podTemplate with no affinity has no terms")
+}
+
+func TestAPIServer_SetsAndRemovesTheRequiredNodeTermsAgainstTheVersionRead(t *testing.T) {
+	f, api := newClusterAPI(t)
+	terms := []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"n1"}}}}}
+	rv, err := api.SetNodeSelectorTerms(t.Context(), ws1, "7", terms)
+	require.NoError(t, err)
+	assert.Equal(t, "8", rv)
+	_, err = api.SetNodeSelectorTerms(t.Context(), ws1, "7", nil)
+	require.NoError(t, err)
+	_, err = api.SetNodeSelectorTerms(t.Context(), ws1, "6", terms)
+	assert.ErrorIs(t, err, node.ErrSandboxConflict)
+
+	require.Len(t, f.patches, 3)
+	nodeAffinity := func(p recordedPatch) map[string]any {
+		return p.body["spec"].(map[string]any)["podTemplate"].(map[string]any)["spec"].(map[string]any)["affinity"].(map[string]any)["nodeAffinity"].(map[string]any)
+	}
+	assert.Equal(t, "application/merge-patch+json", f.patches[0].contentType)
+	assert.Equal(t, map[string]any{"nodeSelectorTerms": []any{map[string]any{"matchFields": []any{map[string]any{"key": "metadata.name", "operator": "In", "values": []any{"n1"}}}}}}, nodeAffinity(f.patches[0])["requiredDuringSchedulingIgnoredDuringExecution"])
+	required, ok := nodeAffinity(f.patches[1])["requiredDuringSchedulingIgnoredDuringExecution"]
+	assert.True(t, ok)
+	assert.Nil(t, required, "a null removes the requirement")
+	assert.Len(t, nodeAffinity(f.patches[0]), 1, "the rest of the node affinity is left alone")
+}

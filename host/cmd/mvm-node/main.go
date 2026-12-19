@@ -184,14 +184,18 @@ func run() error {
 	}
 
 	var snapshots *node.Snapshotter
+	var suspends *node.Suspender
 	switch {
 	case api == nil:
 	case *nodeName == "":
-		log.Warn("neither --node-name nor NODE_NAME names the node: SandboxSnapshots are not taken here, and no VM is restored from one")
+		log.Warn("neither --node-name nor NODE_NAME names the node: SandboxSnapshots are not taken here, no VM is restored from one, and a Suspended Sandbox's VM is not kept")
 	default:
 		// Made before the shim API is served, so a Pod's create already
 		// restores from the SandboxSnapshot its Sandbox names.
 		snapshots = node.NewSnapshotter(shim, api, api, api, *nodeName, 0, log)
+		// Made before the shim API is served too, so a Pod's create already
+		// restores from its Suspended Sandbox's snapshot (ADR 0187).
+		suspends = node.NewSuspender(shim, api, api, *nodeName, 0, log)
 	}
 	var templates *node.Templates
 	var reclaimer *node.Reclaimer
@@ -259,6 +263,9 @@ func run() error {
 	go node.NewDiskSleeper(shim, diskOpts, log).Run(ctx)
 	if snapshots != nil {
 		go snapshots.Run(ctx)
+	}
+	if suspends != nil {
+		go suspends.Run(ctx)
 	}
 	if templates != nil {
 		go templates.Run(ctx)

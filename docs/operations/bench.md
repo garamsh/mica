@@ -1,8 +1,8 @@
 # Measuring a Sandbox's latency with mvm-bench
 
-`mvm-bench`, in `tooling/bench`, measures how long a cluster takes to bring a Sandbox up and the node agent to wake it from memory, from the node's disk or by a connection, and writes a JSON report of the results. The measurement basis is the one fast-sandbox and other sandboxes are measured by: from a caller's call until its first answer comes back — here, from the create or the wake call until the Machine answers an exec of `true`. It runs the scenarios `cold`, `resume`, `disk` and `traffic` on Sandboxes through the API server and the node API. Its `machine` backend, which ran `cold` and `resume` on a Machine API, was removed with the Machine API (garamsh/mvmd#1148). Each scenario does `-runs` runs (10 by default) and reports the times by the nearest-rank method.
+`mvm-bench`, in `tooling/bench`, measures how long a cluster takes to bring a Sandbox up and the node agent to wake it from memory, from the node's disk, by a connection or from `Suspended`, and writes a JSON report of the results. The measurement basis is the one fast-sandbox and other sandboxes are measured by: from a caller's call until its first answer comes back — here, from the create or the wake call until the Machine answers an exec of `true`. It runs the scenarios `cold`, `resume`, `disk` and `traffic` on Sandboxes through the API server and the node API. Its `machine` backend, which ran `cold` and `resume` on a Machine API, was removed with the Machine API (garamsh/mvmd#1148). Each scenario does `-runs` runs (10 by default) and reports the times by the nearest-rank method.
 
-Checked by reading garamsh/mvmd at commit 48bd5fcdf227e451560f0ecdbdd74530eb6f6a7a with the changes of the pull request for #1081, and at 0342adb8 with those for #1185 and #1196. The command was built and its tests run against a fake API server and a fake node API in `tooling/bench/internal/bench`; nothing here was run against a real cluster yet, and no measurements are recorded yet — the first values are taken on aurora's bot nodes.
+Checked by reading garamsh/mvmd at commit 48bd5fcdf227e451560f0ecdbdd74530eb6f6a7a with the changes of the pull request for #1081, and at 0342adb8 with those for #1185 and #1196, and at 7e1910dc with those for #1090. The command was built and its tests run against a fake API server and a fake node API in `tooling/bench/internal/bench`; nothing here was run against a real cluster yet, and no measurements are recorded yet — the first values are taken on aurora's bot nodes.
 
 ## Build and run
 
@@ -37,7 +37,7 @@ The server must speak TLS 1.3. The node API takes a client certificate, `-cert` 
 | `-cpu` | 1 | the benchmark Machine's CPUs |
 | `-memory-bytes` | 268435456 | the benchmark Machine's memory in bytes |
 | `-runs` | 10 | how many runs each scenario does |
-| `-scenario` | both | the scenarios, comma-separated: `cold`, `resume`, `disk` and `traffic`; `both` is `cold,resume` |
+| `-scenario` | both | the scenarios, comma-separated: `cold`, `resume`, `disk`, `traffic` and `suspend`; `both` is `cold,resume` |
 | `-out` | stdout | where the JSON report goes |
 
 The command exits 0 when the report is written, 1 when setup or the kubeconfig fails, and 2 for a flag it refuses. A `SIGINT` or `SIGTERM` ends the runs in progress; every Machine or Sandbox the run created is deleted either way.
@@ -52,11 +52,13 @@ The **cold** scenario times a Sandbox's whole life: it creates a Sandbox named `
 
 The **disk** scenario creates `bench-disk` and, every round, pauses it, waits — untimed, every 250 ms for at most 120 s — until its `mvmd.garam.sh/Sleep` condition is `True` with reason `NodeSnapshot`, which the node agent writes once `--disk-after` has moved the VM to the node's disk, and times the round from the node API's `wake` until its first exec answer. After each timed round it waits, untimed and on the same poll, until the Pod's container requests `-memory-bytes` again, with no `PodResizePending` or `PodResizeInProgress` and the kubelet's status of the container, where it reports one, holding it. The **traffic** scenario creates `bench-traffic` with `-wake-port` as its Pod's `mvmd.garam.sh/wake-ports`, and every round pauses it, untimed, then times a connection to the node port at the node API endpoint's host, an HTTP/1.1 request for `/` and the first byte of any answer, which the node agent's wake proxy holds while it resumes the VM.
 
+The **suspend** scenario creates `bench-suspend` and, every round, sets its `spec.operatingMode` to `Suspended` and waits — untimed, every 250 ms for at most 120 s — until its Pod is gone and the Sandbox carries the annotation `mvmd.garam.sh/suspend-snapshot`, which the node agent writes once the VM's snapshot is taken ([ADR 0187](../architecture/adr/0187-a-suspended-sandboxs-vm-is-snapshotted-by-the-node-agent-before-its-pods-kill-named-in-an-annotation-and-restored-into-the-next-pod-pinned-to-the-node-by-required-node-affinity-amending-adr-0118-item-2.md)), then times the round from setting `spec.operatingMode` back to `Running` until its first exec answer, on the cold scenario's poll, which covers the controller's new Pod, scheduling to the pinned node and the restore.
+
 A run that fails is counted with its error and left out of the statistics; the report says how many failed.
 
 ## The report
 
-The report is JSON. `backend` is the backend that ran, `sandbox`; `cold`, `resume`, `disk` and `traffic` hold the scenario that ran, a scenario chosen out being absent:
+The report is JSON. `backend` is the backend that ran, `sandbox`; `cold`, `resume`, `disk`, `traffic` and `suspend` hold the scenario that ran, a scenario chosen out being absent:
 
 | Field | What it is |
 |---|---|
