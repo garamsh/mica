@@ -11,6 +11,7 @@
 package release
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -20,6 +21,11 @@ import (
 // each of its RuntimeClasses, its release, which every node agent reads to
 // check its window (ADR 0188).
 const AnnotationControllerRelease = "mvmd.garam.sh/controller-release"
+
+// ConditionReleaseWindow is the Node condition each node agent writes: whether
+// it, its shim and the controller are within their window, naming the three
+// releases, which mvmctl cluster upgrade-check reads (ADR 0188).
+const ConditionReleaseWindow = "mvmd.garam.sh/ReleaseWindow"
 
 // version is the release tag, such as v0.2.0, that the build stamped.
 var version string
@@ -114,4 +120,50 @@ func Beside(a, b string) error {
 		return fmt.Errorf("%s and %s are more than one minor release apart", a, b)
 	}
 	return nil
+}
+
+// Compare orders two parsed releases as semantic versioning does: by major,
+// minor and patch, then a release after each of its pre-releases, and two
+// pre-releases by their dot-separated identifiers, numbers numerically and
+// before words. It answers -1, 0 or +1 as a is before, the same as or after b.
+func Compare(a, b Parsed) int {
+	if c := cmp.Compare(a.Major, b.Major); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Minor, b.Minor); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Patch, b.Patch); c != 0 {
+		return c
+	}
+	switch {
+	case a.Pre == b.Pre:
+		return 0
+	case a.Pre == "":
+		return 1
+	case b.Pre == "":
+		return -1
+	}
+	as, bs := strings.Split(a.Pre, "."), strings.Split(b.Pre, ".")
+	for i := range min(len(as), len(bs)) {
+		if c := comparePre(as[i], bs[i]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(as), len(bs))
+}
+
+// comparePre orders two identifiers of a pre-release.
+func comparePre(a, b string) int {
+	na, errA := strconv.Atoi(a)
+	nb, errB := strconv.Atoi(b)
+	switch {
+	case errA == nil && errB == nil:
+		return cmp.Compare(na, nb)
+	case errA == nil:
+		return -1
+	case errB == nil:
+		return 1
+	}
+	return strings.Compare(a, b)
 }

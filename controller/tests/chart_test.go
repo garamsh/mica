@@ -134,6 +134,52 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 	}
 }
 
+// TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors holds ADR 0188 item 6: every object of
+// mvmd's, its CRDs and its Pod templates carry app.kubernetes.io/version, the chart's appVersion,
+// which mvmctl cluster upgrade-check reads, and no selector uses it, since it changes at each upgrade.
+func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(chartDir, "Chart.yaml"))
+	require.NoError(t, err)
+	var chart struct {
+		AppVersion string `json:"appVersion"`
+	}
+	require.NoError(t, utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096).Decode(&chart))
+	require.NotEmpty(t, chart.AppVersion)
+
+	objs := render(t, allOnValues...)
+	mine, crds := 0, 0
+	for _, o := range objs {
+		group, _, _ := unstructured.NestedString(o.Object, "spec", "group")
+		isCRD := o.GetKind() == "CustomResourceDefinition" && group == "mvmd.garam.sh"
+		if o.GetLabels()["app.kubernetes.io/part-of"] != "mvmd" && !isCRD {
+			continue
+		}
+		mine++
+		if isCRD {
+			crds++
+		}
+		assert.Equal(t, chart.AppVersion, o.GetLabels()["app.kubernetes.io/version"], "%s %s", o.GetKind(), o.GetName())
+		if _, ok, _ := unstructured.NestedMap(o.Object, "spec", "template"); ok {
+			v, _, _ := unstructured.NestedString(o.Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/version")
+			assert.Equal(t, chart.AppVersion, v, "the Pod template of %s %s", o.GetKind(), o.GetName())
+			selector, _, _ := unstructured.NestedStringMap(o.Object, "spec", "selector", "matchLabels")
+			assert.NotContains(t, selector, "app.kubernetes.io/version", "the selector of %s %s", o.GetKind(), o.GetName())
+		}
+		if o.GetKind() == "Service" {
+			selector, _, _ := unstructured.NestedStringMap(o.Object, "spec", "selector")
+			assert.NotContains(t, selector, "app.kubernetes.io/version", "the selector of Service %s", o.GetName())
+		}
+	}
+	assert.Equal(t, 4, crds, "mvmd's four CRDs")
+	assert.Greater(t, mine, 20)
+	for _, name := range []string{"mvm-node", "sluice"} {
+		v, _, _ := unstructured.NestedString(find(t, objs, "DaemonSet", name).Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/version")
+		assert.Equal(t, chart.AppVersion, v, "the Pods of %s", name)
+	}
+	v, _, _ := unstructured.NestedString(find(t, objs, "Deployment", "mvm-controller").Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/version")
+	assert.Equal(t, chart.AppVersion, v, "the Pods of mvm-controller")
+}
+
 // TestChart_RuntimeClassesAreThePackagedOnes holds the default render of the RuntimeClasses to
 // packaging/kubernetes/runtimeclasses.yaml, the chart adding its labels alone.
 func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {

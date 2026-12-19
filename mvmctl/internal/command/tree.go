@@ -49,6 +49,7 @@ func newRoot() *cobra.Command {
 		leaf("reboot", "stop the Node's services and reboot it", reboot),
 		leaf("upgrade", "send a host upgrade bundle, or print the boot slot and how the last upgrade ended", upgradeCmd),
 		hostCommands(),
+		clusterCommands(),
 		parent("plugin", "build a workspace plugin from a devcontainer Feature and push it to a registry",
 			described(leaf("build <feature>", "build a plugin on each base image into an OCI image layout", pluginBuild), pluginBuildLong, ""),
 			described(leaf("push <layout> <repository>", "push a layout's plugins to a registry, signed with --sign-key", pluginPush), pluginPushLong, "")),

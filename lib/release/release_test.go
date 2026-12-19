@@ -1,6 +1,7 @@
 package release
 
 import (
+	"cmp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -47,4 +48,22 @@ func TestBeside_OneMinorEitherWay(t *testing.T) {
 
 func TestVersion_EmptyUnlessStamped(t *testing.T) {
 	assert.Equal(t, version, Version())
+}
+
+// Releases order as semantic versioning does, so v0.1.0-dev.10 is after
+// v0.1.0-dev.9 and v0.1.0 after both.
+func TestCompare_OrdersAsSemanticVersioning(t *testing.T) {
+	order := []string{"v0.1.0-dev.2", "v0.1.0-dev.9", "v0.1.0-dev.10", "v0.1.0-rc.1", "v0.1.0", "v0.1.1", "v0.2.0-dev.1", "v0.2.0", "v1.0.0"}
+	for i := range order {
+		for j := range order {
+			a, err := Parse(order[i])
+			require.NoError(t, err)
+			b, err := Parse(order[j])
+			require.NoError(t, err)
+			assert.Equal(t, cmp.Compare(i, j), Compare(a, b), "%s against %s", order[i], order[j])
+		}
+	}
+	a, _ := Parse("0.1.0-dev.6")
+	b, _ := Parse("v0.1.0-dev.6")
+	assert.Zero(t, Compare(a, b), "the leading v does not count")
 }

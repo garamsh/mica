@@ -7,6 +7,7 @@ uninstall. agent-sandbox's CRDs are its chart's crds/.
 ---
 {{ $crd := $.Files.Get $path | fromYaml -}}
 {{- $_ := set $crd.metadata "annotations" (merge ($crd.metadata.annotations | default dict) (dict "helm.sh/resource-policy" "keep")) -}}
+{{- $_ := set $crd.metadata "labels" (merge ($crd.metadata.labels | default dict) (include "mvmd.labels" $ | fromYaml)) -}}
 {{ toYaml $crd }}
 {{- end }}
 ---

@@ -87,6 +87,7 @@ spec:
       labels:
         app.kubernetes.io/name: mvm-controller
         app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
     spec:
       serviceAccountName: mvm-controller
       {{- with .Values.imagePullSecrets }}

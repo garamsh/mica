@@ -222,6 +222,7 @@ spec:
       labels:
         app.kubernetes.io/name: mvm-node
         app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
     spec:
       serviceAccountName: mvm-node
       hostNetwork: true

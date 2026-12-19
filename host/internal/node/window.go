@@ -15,7 +15,7 @@ import (
 
 // WindowConditionType is the Node condition the node agent writes on its
 // release window with the shim and the controller (ADR 0188).
-const WindowConditionType corev1.NodeConditionType = "mvmd.garam.sh/ReleaseWindow"
+const WindowConditionType = corev1.NodeConditionType(release.ConditionReleaseWindow)
 
 // The reasons of WindowConditionType.
 const (
