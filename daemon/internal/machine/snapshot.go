@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"strings"
+	"slices"
 )
 
 // catchUpEntropy is the bytes of entropy a restore sends its guest, within the
@@ -50,14 +50,6 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	}
 	if m.HostDirectory != nil {
 		return fail(ErrPreconditionFailed, "Machine %q has a host directory, which a snapshot cannot hold", id)
-	}
-	if len(m.Layers) > 0 {
-		digests := make([]string, 0, len(m.Layers))
-		for _, l := range m.Layers {
-			digests = append(digests, l.Digest)
-		}
-		// A snapshot records no layer yet (ADR 0180 item 6, garamsh/mvmd#1127).
-		return fail(ErrPreconditionFailed, "Machine %q holds the layers %s, which a snapshot cannot record yet", id, strings.Join(digests, ", "))
 	}
 	info := s.driver.Info()
 	if !info.has(CapabilitySnapshot) {
@@ -129,6 +121,7 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 		ID: snapshot, Machine: m.ID, Request: request, Spec: spec, RootDiskUUID: m.RootDiskUUID, MAC: m.Network.MAC, Entrypoint: m.Entrypoint, Agent: m.Agent.clone(),
 		Compat:    SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
 		Disks:     disks,
+		Layers:    slices.Clone(m.Layers),
 		CreatedAt: s.clock.Now(),
 	}
 	switch err := s.snapshots.Put(ctx, record, SnapshotFiles{State: taken.Files, RootDisk: disk}); {
@@ -257,6 +250,11 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return locateFailure(err, ErrImageAbsent, "image %s", held.Spec.Image)
 	}
 
+	layers, err := s.restoredLayers(ctx, snapshot, held.Layers)
+	if err != nil {
+		return err
+	}
+
 	if err := s.permitter.PermitStart(ctx, id); err != nil {
 		return fail(ErrPreconditionFailed, "restoring is not permitted: %v", err)
 	}
@@ -314,7 +312,10 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	spec.Disks = attachments(held.Disks)
 	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: root, RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
 
-	res := s.bringUp(ctx, s.restorePlan(m, request, files))
+	m.Layers = slices.Clone(held.Layers)
+	plan := s.restorePlan(m, request, files)
+	plan.restoredLayers = layers
+	res := s.bringUp(ctx, plan)
 	if res.failure != nil {
 		return s.restoreFailed(ctx, m, t, asked, res)
 	}
@@ -358,6 +359,33 @@ func (s *service) takeDisks(ctx context.Context, id MachineID, recorded []Snapsh
 		}
 	}
 	return disks, nil
+}
+
+// restoredLayers opens each layer a snapshot recorded in the node's layer
+// directory, as the devices its restored VMM is given (ADR 0183). A layer the
+// directory does not hold, or a node with none, is precondition failed: the
+// node's files, not the request, are at fault.
+func (s *service) restoredLayers(ctx context.Context, snapshot SnapshotID, recorded []Layer) ([]BlockDevice, error) {
+	if len(recorded) == 0 {
+		return nil, nil
+	}
+	if s.layers == nil {
+		return nil, fail(ErrPreconditionFailed, "snapshot %q recorded plugin layers and the node has no layer directory; its configuration names no layers.directory", snapshot)
+	}
+	devices := make([]BlockDevice, 0, len(recorded))
+	for _, l := range recorded {
+		f, err := s.layers.Open(ctx, l.Digest)
+		switch {
+		case errors.Is(err, ErrLayerAbsent):
+			return nil, fail(ErrPreconditionFailed, "snapshot %q recorded the layer %s, which the node's layer directory does not hold", snapshot, l.Digest)
+		case errors.Is(err, ErrLayerInvalid):
+			return nil, fail(ErrPreconditionFailed, "snapshot %q recorded the layer %s: %v", snapshot, l.Digest, err)
+		case err != nil:
+			return nil, fail(ErrFailed, "open layer %s: %v", l.Digest, err)
+		}
+		devices = append(devices, layerDevice(f))
+	}
+	return devices, nil
 }
 
 // attachments lists the recorded disks as attached.

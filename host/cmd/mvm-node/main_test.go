@@ -3,6 +3,7 @@ package main
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,6 +78,20 @@ func TestEgressOptions(t *testing.T) {
 	} {
 		if _, err := egressOptions(tc.control, tc.listen, tc.forbidden, tc.namespace); err == nil {
 			t.Errorf("egressOptions(%q, %q, %q, %q) took them; want an error", tc.control, tc.listen, tc.forbidden, tc.namespace)
+		}
+	}
+}
+
+func TestTemplateDiskBudget(t *testing.T) {
+	if budget, err := templateDiskBudget("40Gi"); err != nil || budget != 40<<30 {
+		t.Fatalf("40Gi: %d, %v", budget, err)
+	}
+	if budget, err := templateDiskBudget("0"); err != nil || budget != 0 {
+		t.Fatalf("0, no budget: %d, %v", budget, err)
+	}
+	for _, bad := range []string{"-1Gi", "lots"} {
+		if _, err := templateDiskBudget(bad); err == nil || !strings.Contains(err.Error(), "--template-disk-budget") {
+			t.Errorf("%s: %v", bad, err)
 		}
 	}
 }

@@ -115,3 +115,17 @@ func TestRestoreMachine_RefusesASnapshotAboveTheReportedLimitAsPreconditionFaile
 	_, err = same.RestoreMachine(ctx, &v1alpha2.RestoreMachineRequest{MachineId: "copy", RequestId: "r-copy", SnapshotId: "snap"})
 	require.NoError(t, err, "control: a Driver whose limit holds the snapshot's ceiling restores it")
 }
+
+// Runtime info reports the digest of the Guest Agent initrd each Driver pins, and none for a
+// Driver that pins none (ADR 0183).
+func TestGetRuntimeInfo_ReportsTheGuestAgentDigest(t *testing.T) {
+	for name, digest := range map[string]string{"pinned": "4f2a9e7b5d6c8a1f2e3d0b8f6a4e3c1d4f2a9e7b5d6c8a1f2e3d0b8f6a4e3c1d", "none": ""} {
+		t.Run(name, func(t *testing.T) {
+			info := machine.DriverInfo{Name: "inmem", Version: "1", GuestAgentDigest: digest}
+			resp, err := api.New(nil, emptyCatalog(), nil, nil, info, capacitymemory.NewReader(nodecapacity.Capacity{}), nil).GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
+			require.NoError(t, err)
+			require.Len(t, resp.GetDrivers(), 1)
+			assert.Equal(t, digest, resp.GetDrivers()[0].GetGuestAgentDigest())
+		})
+	}
+}

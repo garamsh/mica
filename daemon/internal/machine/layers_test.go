@@ -30,6 +30,16 @@ func (layerDir) Open(_ context.Context, digest string) (machine.LayerFile, error
 	return machine.LayerFile{}, machine.ErrLayerAbsent
 }
 
+// leavingLayerDir is layerDir until gone is set, after which it holds no layer.
+type leavingLayerDir struct{ gone bool }
+
+func (d *leavingLayerDir) Open(ctx context.Context, digest string) (machine.LayerFile, error) {
+	if d.gone {
+		return machine.LayerFile{}, machine.ErrLayerAbsent
+	}
+	return layerDir{}.Open(ctx, digest)
+}
+
 func layerEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnvWith(hotplugAndResize, machine.WithLayers(layerDir{}))
@@ -102,13 +112,32 @@ func TestApplyPlugins_APluginTheGuestRefusesIsPreconditionFailed(t *testing.T) {
 	assert.Empty(t, e.guest.Plugins("m"))
 }
 
-// A Machine that holds a layer is not snapshotted until a snapshot records layers.
-func TestSnapshot_RefusedForAMachineThatHoldsALayer(t *testing.T) {
-	e := newEnvWith(append(hotplugAndResize, machine.CapabilitySnapshot), machine.WithLayers(layerDir{}))
+// A snapshot records the layers its Machine holds, and a restore gives its VMM the same layer
+// files beside its disks and reports them on the Machine; a layer the node's directory no longer
+// holds refuses the restore, naming it (ADR 0183).
+func TestSnapshot_RecordsTheLayersAndARestoreAttachesThem(t *testing.T) {
+	ctx := context.Background()
+	dir := &leavingLayerDir{}
+	e := newEnvWith(append(hotplugAndResize, machine.CapabilitySnapshot), machine.WithLayers(dir))
 	e.guest.Layer(machine.DiskID("layer/"+usrLayer), usrUUID)
 	e.inState(t, "m", machine.StateRunning)
-	require.NoError(t, e.svc.AttachLayer(context.Background(), "m", usrLayer))
-	err := e.svc.Snapshot(context.Background(), "m", "snap", "req")
+	require.NoError(t, e.svc.AttachLayer(ctx, "m", usrLayer))
+	require.NoError(t, e.svc.Snapshot(ctx, "m", "snap", "req"))
+	held, err := e.snaps.Record(ctx, "snap")
+	require.NoError(t, err)
+	assert.Equal(t, []machine.Layer{{Digest: usrLayer, SizeBytes: 4096, UUID: usrUUID}}, held.Layers, "the snapshot records the slot's layer")
+
+	require.NoError(t, e.svc.RestoreSnapshot(ctx, "r", "req-r", "snap", machine.NetworkPolicy{}))
+	m, err := e.svc.Inspect(ctx, "r")
+	require.NoError(t, err)
+	assert.Equal(t, []machine.Layer{{Digest: usrLayer, SizeBytes: 4096, UUID: usrUUID}}, m.Layers)
+	assert.Equal(t, []machine.BlockDevice{{Disk: machine.DiskID("layer/" + usrLayer), Path: "/layers/a", ReadOnly: true}}, e.driver.BootSpec("r").RecordedDisks,
+		"the restored VMM is given the layer's file as a recorded device, read-only")
+
+	dir.gone = true
+	err = e.svc.RestoreSnapshot(ctx, "r2", "req-r2", "snap", machine.NetworkPolicy{})
 	requireKind(t, err, machine.ErrPreconditionFailed)
 	assert.ErrorContains(t, err, usrLayer)
+	_, err = e.svc.Inspect(ctx, "r2")
+	requireKind(t, err, machine.ErrNotFound)
 }

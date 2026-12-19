@@ -377,6 +377,18 @@ func (pp *pluginPuller) outcome(ctx context.Context, p wantedPlugin) (pulledPlug
 	return pull.pulled, pull.failure, pull.done
 }
 
+// last answers the outcome of p's last pull that ended, done false while none
+// has; it starts no pull.
+func (pp *pluginPuller) last(p wantedPlugin) (pulledPlugin, *pluginFailure, bool) {
+	pp.mu.Lock()
+	defer pp.mu.Unlock()
+	pull, ok := pp.pulls[p.Repository+"@"+p.Digest.String()]
+	if !ok {
+		return pulledPlugin{}, nil, false
+	}
+	return pull.pulled, pull.failure, pull.done
+}
+
 // wait waits for the pulls running to end.
 func (pp *pluginPuller) wait() { pp.running.Wait() }
 

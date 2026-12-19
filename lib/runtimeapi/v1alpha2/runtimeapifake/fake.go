@@ -43,7 +43,9 @@ const Version = "mvmd.runtime.v1alpha2"
 const (
 	DriverName    = "runtimeapifake"
 	DriverVersion = "1"
-	cpuModel      = "runtimeapifake"
+	// GuestAgentDigest is the Guest Agent initrd digest the fake's Driver reports pinned.
+	GuestAgentDigest = "6a4e3c1d4f2a9e7b5d6c8a1f2e3d0b8f6a4e3c1d4f2a9e7b5d6c8a1f2e3d0b8f"
+	cpuModel         = "runtimeapifake"
 )
 
 // MaxVCPUs is the most vCPUs the fake's Driver accepts for a Machine, its one limit.
@@ -254,10 +256,11 @@ func (s *Server) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest
 		Release:        v1alpha2.Release,
 		EventRetention: uint32(s.eventRetention),
 		Drivers: []*v1alpha2.DriverInfo{{
-			Driver:       &v1alpha2.Driver{Name: DriverName, Version: DriverVersion},
-			Capabilities: slices.Clone(s.capabilities),
-			CpuModel:     cpuModel,
-			Limits:       &v1alpha2.DriverLimits{MaxVcpus: MaxVCPUs},
+			Driver:           &v1alpha2.Driver{Name: DriverName, Version: DriverVersion},
+			Capabilities:     slices.Clone(s.capabilities),
+			CpuModel:         cpuModel,
+			Limits:           &v1alpha2.DriverLimits{MaxVcpus: MaxVCPUs},
+			GuestAgentDigest: GuestAgentDigest,
 		}},
 		Capacity: &v1alpha2.NodeCapacity{
 			Cpus: HostCPUs, MemoryBytes: HostMemoryBytes, StateTotalBytes: StateBytes, StateAvailableBytes: StateBytes - min(used, StateBytes),

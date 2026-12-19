@@ -6091,9 +6091,13 @@ type DriverInfo struct {
 	// The most of a Machine the Driver accepts. A Create machine or Set resources
 	// beyond them is REJECTED; a Restore of a snapshot beyond them is
 	// PRECONDITION_FAILED. Absent when the Driver reports none.
-	Limits        *DriverLimits `protobuf:"bytes,4,opt,name=limits,proto3" json:"limits,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Limits *DriverLimits `protobuf:"bytes,4,opt,name=limits,proto3" json:"limits,omitempty"`
+	// The SHA-256 digest, in hex, of the Guest Agent initrd the node pinned for
+	// this Driver, which every Machine it boots runs (release 9). Empty from a
+	// node before release 9.
+	GuestAgentDigest string `protobuf:"bytes,5,opt,name=guest_agent_digest,json=guestAgentDigest,proto3" json:"guest_agent_digest,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DriverInfo) Reset() {
@@ -6152,6 +6156,13 @@ func (x *DriverInfo) GetLimits() *DriverLimits {
 		return x.Limits
 	}
 	return nil
+}
+
+func (x *DriverInfo) GetGuestAgentDigest() string {
+	if x != nil {
+		return x.GuestAgentDigest
+	}
+	return ""
 }
 
 // DriverLimits are the upper bounds the Driver in service enforces on a
@@ -10791,13 +10802,14 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x06policy\x18\x02 \x01(\v2$.mvmd.runtime.v1alpha2.NetworkPolicyR\x06policy\"T\n" +
 	"\x18SetNetworkPolicyResponse\x128\n" +
 	"\amachine\x18\x01 \x01(\v2\x1e.mvmd.runtime.v1alpha2.MachineR\amachine\"\x17\n" +
-	"\x15GetRuntimeInfoRequest\"\xe4\x01\n" +
+	"\x15GetRuntimeInfoRequest\"\x92\x02\n" +
 	"\n" +
 	"DriverInfo\x125\n" +
 	"\x06driver\x18\x01 \x01(\v2\x1d.mvmd.runtime.v1alpha2.DriverR\x06driver\x12E\n" +
 	"\fcapabilities\x18\x02 \x03(\x0e2!.mvmd.runtime.v1alpha2.CapabilityR\fcapabilities\x12\x1b\n" +
 	"\tcpu_model\x18\x03 \x01(\tR\bcpuModel\x12;\n" +
-	"\x06limits\x18\x04 \x01(\v2#.mvmd.runtime.v1alpha2.DriverLimitsR\x06limits\"+\n" +
+	"\x06limits\x18\x04 \x01(\v2#.mvmd.runtime.v1alpha2.DriverLimitsR\x06limits\x12,\n" +
+	"\x12guest_agent_digest\x18\x05 \x01(\tR\x10guestAgentDigest\"+\n" +
 	"\fDriverLimits\x12\x1b\n" +
 	"\tmax_vcpus\x18\x01 \x01(\rR\bmaxVcpus\"\xe6\x01\n" +
 	"\fNodeCapacity\x12\x12\n" +

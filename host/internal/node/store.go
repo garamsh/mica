@@ -136,6 +136,26 @@ type templateSnapshot struct {
 	// Generation is the SandboxTemplate's metadata.generation the snapshot
 	// was made at; zero in a record written before it was kept.
 	Generation int64 `json:"generation,omitempty"`
+	// Combination names the plugins baked into it, empty for none, which a
+	// newer snapshot of the template supersedes it only for (ADR 0183).
+	Combination string `json:"combination,omitempty"`
+	// Plugins are the plugins baked into it in the slots they hold, whose
+	// blobs the plugin cache keeps and whose layers its restore attaches.
+	Plugins []templatePlugin `json:"plugins,omitempty"`
+	// SizeBytes is the snapshot's size as its handler's mvmd lists it, which
+	// the disk budget counts; zero in a record written before it was kept.
+	SizeBytes uint64 `json:"sizeBytes,omitempty"`
+	// LastUsed is when a container last started from it.
+	LastUsed time.Time `json:"lastUsed,omitzero"`
+}
+
+// templatePlugin is a plugin baked into a template snapshot: its name, its
+// ref by digest, every blob of it, and its layers in the slots they hold.
+type templatePlugin struct {
+	Name   string   `json:"name"`
+	Ref    string   `json:"ref"`
+	Blobs  []string `json:"blobs"`
+	Layers []string `json:"layers"`
 }
 
 // snapshotRef names a snapshot on mvmd by its identifier and digest.

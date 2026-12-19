@@ -23,6 +23,9 @@ type bootPlan struct {
 	// the root disk: a restore's recorded disks, which its saved state already
 	// holds (ADR 0041). Start gives none; it hot-plugs its disks.
 	restoredDisks []DiskAttachment
+	// restoredLayers are a restore's recorded plugin layers, which its saved
+	// state holds as it holds the recorded disks (ADR 0183).
+	restoredLayers []BlockDevice
 	// newIdentity is set for a restore that gives the guest a new identity
 	// (BootSpec.NewIdentity).
 	newIdentity bool
@@ -99,7 +102,7 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	if err != nil {
 		return stopped(asFailure(err))
 	}
-	boot.Devices, boot.RecordedDisks = devices, restored
+	boot.Devices, boot.RecordedDisks = devices, append(restored, p.restoredLayers...)
 	tap, err := s.network.Apply(ctx, id, m.User, m.Policy)
 	if err != nil {
 		return stopped(fail(ErrPreconditionFailed, "the network policy was not applied: %v", err))

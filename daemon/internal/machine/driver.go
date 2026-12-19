@@ -66,6 +66,10 @@ type DriverInfo struct {
 	// by chunk from the store, which DescribeRestore is then given as their
 	// StateIndex (ADR 0177).
 	IndexedState []string
+	// GuestAgentDigest is the hex SHA-256 of the Guest Agent initrd the Driver
+	// boots every Machine with, which a client keys a template snapshot by
+	// (ADR 0183); empty for a Driver that pins none.
+	GuestAgentDigest string
 }
 
 // DriverLimits are the upper bounds a Driver enforces on a Machine's
