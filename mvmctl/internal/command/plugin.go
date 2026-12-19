@@ -2,12 +2,9 @@ package command
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"regexp"
 	"strings"
@@ -15,8 +12,9 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/garamsh/mvmd/lib/machineapi"
 	libplugin "github.com/garamsh/mvmd/lib/plugin"
+	"github.com/garamsh/mvmd/lib/runtimeapi"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/mvmctl/internal/plugin"
 )
 
@@ -27,13 +25,16 @@ var baseImage = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 
 const pluginBuildLong = `build installs a devcontainer Feature, a directory holding devcontainer-feature.json and
 install.sh or an OCI reference such as ghcr.io/devcontainers/features/node:1, with the Features it
-dependsOn, in a builder Machine on each --base, through the Machine API as the caller whose
-certificate --cert names. It keeps what they wrote under /usr, /opt and /etc and their containerEnv
+dependsOn, in a builder VM on each --base, through the runtime API of the mvmd whose socket
+--runtime names, on the node it runs on (ADR 0185). The VM is created fenced and its own fence is
+renewed while the build runs, so a build that ends without deleting it leaves it at most two
+minutes; the node's deadline is its client's, and a node whose deadline is not armed is refused.
+It keeps what they wrote under /usr, /opt and /etc and their containerEnv
 as the plugin's usr and etc EROFS layers, and adds one plugin per base to the OCI image layout
 --output, tagged <version>-<os ID>-<VERSION_ID>-<architecture> (ADR 0122 items 1 and 5). It refuses,
 naming the paths, a Feature that writes or removes anything else outside temporary files, caches,
 logs and package databases, and one that sets an entrypoint, a lifecycle command or a container
-setting. The builder Machine reaches the internet and is deleted at the end. The base needs GNU
+setting. The builder VM reaches the internet and is deleted at the end. The base needs GNU
 find, tar and coreutils; the EROFS is made here with --mkfs-erofs, the converter's pinned
 mkfs.erofs where make built it.`
 
@@ -44,14 +45,11 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 	fs.Var(&options, "option", "<id>=<value>, an option of the Feature, repeatable")
 	fs.Var(&services, "service", "a service the plugin starts, repeatable")
 	output := fs.String("output", "", "the OCI image layout directory the plugins are added to")
-	api := fs.String("machine-api", "", "the Machine API's URL")
-	cert := fs.String("cert", "", "the caller's certificate, PEM")
-	key := fs.String("key", "", "the caller's private key, PEM")
-	ca := fs.String("ca", "", "the CA the Machine API's certificate is verified against, PEM")
+	socket := fs.String("runtime", "", "the runtime API socket of the mvmd the builder VM runs on, such as /run/mvmd/light/mvmd.sock")
 	mkfs := fs.String("mkfs-erofs", "mkfs.erofs", "the mkfs.erofs program")
-	cpu := fs.Uint32("cpu", 2, "the builder Machine's vCPUs")
-	memory := fs.Uint64("memory-bytes", 4<<30, "the builder Machine's memory")
-	disk := fs.Uint64("root-disk-bytes", 16<<30, "the builder Machine's root disk")
+	cpu := fs.Uint32("cpu", 2, "the builder VM's vCPUs")
+	memory := fs.Uint64("memory-bytes", 4<<30, "the builder VM's memory")
+	disk := fs.Uint64("root-disk-bytes", 16<<30, "the builder VM's root disk")
 	nested := fs.Bool("nested-virtualization", false, "the plugin needs nested virtualization")
 	gpu := fs.Bool("gpu", false, "the plugin needs a GPU")
 	minMemory := fs.Uint64("min-memory-bytes", 0, "the least memory a workspace using the plugin needs")
@@ -59,7 +57,7 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 		if err := positional(args, 1); err != nil {
 			return err
 		}
-		if err := require(fs, "base", "output", "machine-api", "cert", "key", "ca"); err != nil {
+		if err := require(fs, "base", "output", "runtime"); err != nil {
 			return err
 		}
 		for _, b := range bases {
@@ -75,12 +73,15 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 			}
 			given[k] = v
 		}
-		client, err := machineClient(*api, *cert, *key, *ca)
+		ctx, cancel := context.WithTimeout(context.Background(), pluginTimeout)
+		defer cancel()
+		dctx, dcancel := context.WithTimeout(ctx, 10*time.Second)
+		conn, err := runtimeapi.Dial(dctx, *socket)
+		dcancel()
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), pluginTimeout)
-		defer cancel()
+		defer func() { _ = conn.Close() }()
 		root, err := readFeature(ctx, args[0])
 		if err != nil {
 			return err
@@ -89,7 +90,7 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
-		b := plugin.Builder{API: client, CPU: *cpu, MemoryBytes: *memory, RootDiskBytes: *disk, Progress: stderr}
+		b := plugin.Builder{API: &plugin.Runtime{Client: v1alpha2.NewRuntimeServiceClient(conn)}, CPU: *cpu, MemoryBytes: *memory, RootDiskBytes: *disk, Progress: stderr}
 		descs, err := plugin.Build(ctx, b, steps, plugin.Options{
 			Bases: bases, Layout: *output, Mkfs: *mkfs, Services: services,
 			Requires: libplugin.Requirements{NestedVirtualization: *nested, GPU: *gpu, MemoryBytes: *minMemory},
@@ -109,26 +110,6 @@ func readFeature(ctx context.Context, arg string) (plugin.Feature, error) {
 		return plugin.Feature{}, err
 	}
 	return plugin.FetchFeature(ctx, arg)
-}
-
-// machineClient is a Machine API client with the caller's certificate.
-func machineClient(url, cert, key, ca string) (*machineapi.Client, error) {
-	pair, err := tls.LoadX509KeyPair(cert, key)
-	if err != nil {
-		return nil, err
-	}
-	pem, err := os.ReadFile(ca)
-	if err != nil {
-		return nil, err
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("%s holds no certificate", ca)
-	}
-	hc := &http.Client{Timeout: 15 * time.Minute, Transport: &http.Transport{TLSClientConfig: &tls.Config{
-		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}, RootCAs: pool,
-	}}}
-	return machineapi.New(url, hc)
 }
 
 const pluginPushLong = `push copies every tagged plugin of the OCI image layout <layout>, as plugin build wrote it, to

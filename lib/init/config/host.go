@@ -5,9 +5,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/garamsh/mvmd/lib/hostapi"
 )
+
+// reportedLabels are the labels a host reports itself, which an operator cannot set: how it runs
+// microVMs, metal or nested (naru ADR 0110 item 3).
+var reportedLabels = []string{"mvmd.garam.sh/virtualization"}
 
 // HostFile is the file init writes from spec.host, for mvm-hostd to read on each request
 // (docs/architecture/naru/adr/0028-mvm-hostd-serves-the-host-api-and-keeps-mvmds-fencing-deadline.md).
@@ -71,7 +73,7 @@ func (v *validation) host(h *Host, files []File) {
 		if !labelValueRE.MatchString(val) {
 			v.fail("spec.host.labels", "has the invalid value %q for %q: at most 63 letters, digits, '-', '_' and '.', beginning and ending with a letter or digit", val, k)
 		}
-		if slices.Contains(hostapi.ReportedLabels, k) {
+		if slices.Contains(reportedLabels, k) {
 			v.fail("spec.host.labels", "has %q, which the host reports itself (naru ADR 0110 item 3)", k)
 		}
 	}

@@ -1,6 +1,6 @@
 # ADR 0107: an exposed port's protocol is one type, spelled TCP or UDP, in lib/wire, that orch's API, the host API and hostd share, amending ADR 0085 items 4 and 6
 
-> Status: accepted
+> Status: retired by PR #1250: exposures and their protocol type were removed with orch and mvm-hostd (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

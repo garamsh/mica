@@ -32,7 +32,7 @@ Drafted for garamsh/naru#373 (goal 3). It settles the GPU design input of #373 (
 4. **The host reports its devices, and a device that cannot be isolated is not offered.**
    - **The report.** mvmd's runtime information reports each device: PCI address, vendor and device IDs, model name, NUMA node, IOMMU group, memory, and the Machine that holds it, if any. hostd passes it on in `GET /v1/host`.
    - **Isolation.** A device whose IOMMU group holds any other device except PCI bridges and the GPU's own functions (its audio function) is reported as not passable, with the reason.
-   - **At admission.** The operator sees the devices of a pending host before admitting it, since `GET /v1/pending` carries the reported hardware ([orch.md](../orch.md) §Admitting a host that booted from an install seed).
+   - **At admission.** The operator sees the devices of a pending host before admitting it, since `GET /v1/pending` carries the reported hardware ([orch.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/orch.md) §Admitting a host that booted from an install seed).
 5. **A use asks for a model and a count, and mvmd chooses the devices.** The shape's `gpu` is a `model` and a `count`.
    - **Orch** places by the free count of that model on each host ([ADR 0110](./0110-orch-places-a-machine-on-the-host-that-fits-its-shape-by-capacity-orch-accounts-for-itself-and-labels-and-spreads-machines-across-hosts-amending-adr-0042s-placement.md)).
    - **Create Machine** in mvmd takes `devices` as a class, model and count. mvmd chooses free devices from as few NUMA nodes as hold the count, and records each as held, as a disk has one holder. The host's addresses and topology stay on the host.

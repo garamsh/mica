@@ -119,11 +119,11 @@ gateway:
   namespace: mvmd-gateway
   image:
     repository: registry.garam.sh/sluice
-    # The sluice release mvmd pins (Makefile SLUICE_VERSION); the chart test holds the two equal.
+    # The sluice release mvmd pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
     tag: v0.1.0-dev.3
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
-  # PEM per key (docs/operations/egress-gateway.md §The gateway key). The operator makes it.
+  # PEM per key (docs/operations/kubernetes-cluster.md §The Secrets the operator makes). The operator makes it.
   keySecretName: sluice-keys
   # The IPv4 address on each node the gateway listens on, which mvm-node gives the gateway's table
   # and each handler's mvmd sends a workspace's traffic to. Empty starts no egress control: the

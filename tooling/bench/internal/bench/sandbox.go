@@ -48,8 +48,7 @@ var benchLabel = map[string]any{"app.kubernetes.io/name": "mvm-bench"}
 // Sandbox is the Backend that runs the scenarios on Sandboxes: each is made and deleted through
 // the API server, and put to sleep, woken and asked an exec through the node API at the endpoint
 // the node agent writes on it. A Machine's name is the Sandbox's, and its Pod's, in the namespace
-// the Sandbox was given. A Sandbox has no root disk size of its own, so Spec.RootDiskBytes is not
-// asked of it.
+// the Sandbox was given.
 type Sandbox struct {
 	sandboxes    dynamic.NamespaceableResourceInterface
 	pods         corev1client.PodsGetter

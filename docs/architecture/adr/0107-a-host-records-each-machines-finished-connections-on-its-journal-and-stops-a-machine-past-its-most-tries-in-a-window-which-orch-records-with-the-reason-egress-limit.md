@@ -1,6 +1,6 @@
 # ADR 0107: A host records each Machine's finished connections on its journal and stops a Machine past its most tries in a window, which orch records with the reason egress-limit
 
-> Status: accepted
+> Status: retired by PR #1250: mvm-hostd's connection records and orch were removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -60,13 +60,6 @@ func parent(use, short string, subs ...*cobra.Command) *cobra.Command {
 	return c
 }
 
-// runnableParent is a parent that does something itself when given no subcommand.
-func runnableParent(use, short string, b binder, subs ...*cobra.Command) *cobra.Command {
-	c := leaf(use, short, b)
-	c.AddCommand(subs...)
-	return c
-}
-
 // positional refuses the arguments of a command given a number other than n.
 func positional(args []string, n int) error {
 	if len(args) != n {

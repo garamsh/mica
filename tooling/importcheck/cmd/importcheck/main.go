@@ -1,5 +1,5 @@
 // Command importcheck fails when a unit imports another unit, when lib/ imports a unit, when a
-// program imports an API against the direction runtime ← mvm-hostd ← mvm-orchd, or when the modules
+// program imports an API against the direction runtime ← mvm-node ← the containerd shim, or when the modules
 // under the root differ from go.work's use list (docs/architecture/structure.md).
 // `make lint-imports` runs it.
 package main

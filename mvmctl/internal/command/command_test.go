@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -437,3 +438,10 @@ func TestRun_AnUnknownCommandIsRefused(t *testing.T) {
 	_, err = run(t, "gen", "node", "--name", "node-1")
 	assert.Error(t, err, "the required flags are checked first")
 }
+
+// guestAction is what stands for a value of the booted image's guest.json in the stored file: init
+// renders it at each write (naru ADR 0106), so a test of the rest of the file reads it as null.
+var guestAction = regexp.MustCompile(`\{\{json [^}]*\}\}`)
+
+// mvmdJSON is the stored mvmd configuration with the guest's values left out.
+func mvmdJSON(content string) []byte { return guestAction.ReplaceAll([]byte(content), []byte("null")) }

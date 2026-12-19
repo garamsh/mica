@@ -1,6 +1,6 @@
 # ADR 0098: hostd chooses the address of a Machine that binds a secret and gives it to the egress gateway before the create, so the Machine boots with its CA
 
-> Status: accepted
+> Status: retired by PR #1250: mvm-hostd was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

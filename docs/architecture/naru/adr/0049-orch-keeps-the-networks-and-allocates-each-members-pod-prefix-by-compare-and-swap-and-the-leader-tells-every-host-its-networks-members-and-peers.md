@@ -1,6 +1,6 @@
 # ADR 0049: orch keeps the networks and allocates each member's Pod prefix by compare-and-swap, and the leader tells every host its networks, their members and its peers
 
-> Status: accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -1,6 +1,6 @@
 # ADR 0061: a host certificate names the host ID and orch's host client accepts the address dialled or the host ID
 
-> Status: accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-15
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -9,7 +9,7 @@ Drafted for garamsh/naru#166, part of plan garamsh/naru#113. It adds to [ADR 005
 
 ## Context
 
-- **A host's certificate carried no subject alternative name.** The signer issued CN=hostID and nothing else ([signer.md](../signer.md)). Orch's host client verified the certificate against the address it dialled, so a host that joined from a seed, whose address came from DHCP, could not be reached: `x509: cannot validate certificate for 10.78.0.3 because it doesn't contain any IP SANs`. The first QEMU scenario of a fleet installed from one seed found it at the last step, the microVM.
+- **A host's certificate carried no subject alternative name.** The signer issued CN=hostID and nothing else ([signer.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/signer.md)). Orch's host client verified the certificate against the address it dialled, so a host that joined from a seed, whose address came from DHCP, could not be reached: `x509: cannot validate certificate for 10.78.0.3 because it doesn't contain any IP SANs`. The first QEMU scenario of a fleet installed from one seed found it at the last step, the microVM.
 - **A joined host's address can change** while its certificate lives a year, so an IP name would go stale.
 - **The host ID is the name orch and the signer already agree on.** It is in the signed admission statement, which the signer verifies, and it is not in the certificate request, which the host wrote.
 - **A control host's certificate** is the orch or Node certificate the operator issued and names the address; those hosts must work unchanged.
@@ -30,7 +30,7 @@ Drafted for garamsh/naru#166, part of plan garamsh/naru#113. It adds to [ADR 005
 
 - **Orch's `spec.orch.hostCA` is a bundle.** A control host's own API certificate chains to the authority `naructl gen host-ca` writes, and a joined host's to the signer's host authority; orch verifies the chain against `hostCA` (`--host-ca`), so the operator gives it both, the second from `naructl signer ca`. The first scenario of a fleet installed from one seed found it: the chain was never reached while the name check came first.
 - **A host certificate issued before this change carries no name** and is accepted only by address, as before; a joined host's certificate is issued at admission, so every joined host has the name.
-- **Renewal of a host certificate** stays open ([signer.md](../signer.md), Open questions); a renewal issues the same name.
+- **Renewal of a host certificate** stays open ([signer.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/signer.md), Open questions); a renewal issues the same name.
 - **The check is in orch, not in `crypto/tls`'s name verification**, so a change to what a certificate may name is a change to `orch/internal/hostclient` and its tests.
 - **The operator reads the CA hash with a command**, not with `curl` and `openssl`.
 

@@ -110,6 +110,11 @@ func revisionOf(t *testing.T, file reach) int {
 	return documentOf(t, file).Status.Revision
 }
 
+// userDataOf is the user-data the harness wrote for nd, beside its console.
+func userDataOf(nd *node.Node) string {
+	return filepath.Join(filepath.Dir(nd.ConsolePath()), "naru.yaml")
+}
+
 // servicesOf is the names of the services the Node's user-data lists, every one of which init starts.
 func servicesOf(t *testing.T, nd *node.Node) []string {
 	t.Helper()

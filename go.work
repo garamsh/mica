@@ -9,19 +9,14 @@ use (
 	./e2e
 	./host
 	./lib/atomicfile
-	./lib/connlimit
-	./lib/hostapi
 	./lib/identity
 	./lib/init
 	./lib/iso9660
 	./lib/layout
-	./lib/machineapi
 	./lib/metrics
 	./lib/nodeapi
-	./lib/orchapi
 	./lib/plugin
 	./lib/podpolicy
-	./lib/routeapi
 	./lib/runtimeapi
 	./lib/shimapi
 	./lib/telemetry
@@ -30,8 +25,6 @@ use (
 	./lib/workspaceapi
 	./mvmctl
 	./node
-	./orch
-	./proxy
 	./shim
 	./tooling/bench
 	./tooling/disk
