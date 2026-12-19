@@ -13,3 +13,12 @@ for host in $hosts; do
 done
 mkdir -p /usr/local/share/mvmd-resolve-check
 echo "$hosts" >/usr/local/share/mvmd-resolve-check/hosts
+# TEMPORARY diagnosis of the builder's snapshot (garamsh/mvmd#1264).
+{
+  echo "--- diag"; id; readlink /proc/1/root; cat /proc/self/mountinfo
+  stat -c '%d %i %F %n' / /usr /usr/local /usr/local/share /usr/local/share/mvmd-resolve-check /usr/local/share/mvmd-resolve-check/hosts /etc /etc/passwd /tmp
+  echo "find-all $(find / -xdev | wc -l) find-usr $(find / -xdev -path '/usr/*' | wc -l)"
+  find / -xdev -newer /etc/passwd -path '/usr/*' | head
+  find / -xdev -name hosts | head; ls -la /tmp/mvmd-plugin | head; find --version | head -1
+} >&2
+exit 1
