@@ -1,0 +1,58 @@
+# A workspace with a screen
+
+How to turn the `display` plugin on: a virtual screen, a VNC server and websockify in the workspace VM, baked into a template snapshot so a new workspace shows its screen without booting ([ADR 0122](../architecture/adr/0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md) items 7 and 8). The Feature is `plugins/display/`.
+
+## What runs in the VM
+
+- `mvmd-display-screen` — Xvfb, the screen `:1`, at the plugin's `resolution` (`1280x800` by default) and `depth` (`24` or `16`).
+- `mvmd-display-wm` — Openbox on `:1`.
+- `mvmd-display-vnc` — x11vnc of `:1` on `127.0.0.1:5900` only, with no password.
+- `mvmd-display-web` — websockify on port 6080, passing each WebSocket to the VNC server.
+
+The Guest Agent starts them in that order; the window manager and the VNC server wait up to 30 seconds for the screen. `DISPLAY=:1` is in the plugin's environment, so a program a shell starts opens on the screen. The VNC server has no password because only websockify reaches it, and only the node API's port proxy, which authorizes the caller, reaches websockify.
+
+The base must be Debian or Ubuntu: the Feature installs their `xvfb`, `openbox`, `x11vnc` and `websockify` packages.
+
+## Building
+
+The services are named at the build, in their order:
+
+```sh
+mvmctl plugin build ./plugins/display --base <image>@sha256:<digest> --output ./out \
+  --runtime /run/mvmd/light/mvmd.sock --option resolution=1920x1080 \
+  --service mvmd-display-screen --service mvmd-display-wm \
+  --service mvmd-display-vnc --service mvmd-display-web
+mvmctl plugin push ./out <repository>/display --sign-key cosign.key
+```
+
+`make test-display` installs the Feature in a Debian container and reads the VNC server's version over websockify; it needs docker and the network.
+
+## Turning it on
+
+The template lists the plugin and prebakes it, so its snapshot is taken with the screen up:
+
+```yaml
+apiVersion: extensions.agents.x-k8s.io/v1alpha1
+kind: SandboxTemplate
+metadata:
+  name: desktop
+  namespace: bots
+  annotations:
+    mvmd.garam.sh/template-snapshot: "true"
+    mvmd.garam.sh/plugins: '[{"name": "display", "ref": "<repository>/display@sha256:<digest>"}]'
+    mvmd.garam.sh/prebake: '[["display"]]'
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: mvmd-light
+      containers:
+        - name: workspace
+          image: <base image>@sha256:<digest>
+```
+
+A Sandbox of the template restores from that snapshot. The caller exposes port 6080 through the node API and connects a VNC client that speaks WebSocket, such as noVNC, to the port's proxy:
+
+```sh
+curl -X PUT https://<node API>/v1/namespaces/bots/sandboxes/<name>/ports/6080
+# wss://<node API>/v1/namespaces/bots/sandboxes/<name>/ports/6080/proxy/
+```

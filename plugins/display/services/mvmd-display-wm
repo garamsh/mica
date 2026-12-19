@@ -1,0 +1,5 @@
+#!/bin/sh
+# The display plugin's window manager on :1, once the screen takes connections.
+set -eu
+mvmd-display-wait
+DISPLAY=:1 exec openbox
