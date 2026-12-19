@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# release-test.sh checks plugins/release.sh without a node: build's dry run names every default
+# plugin of ADR 0122 item 14 once, built on both bases by digest with the runtime socket, the
+# layout and the mkfs.erofs given, and each option it pins is one its Feature declares; IDS
+# chooses the plugins; tags names each plugin's tag on each base as lib/plugin's Tag does; push turns
+# what a stand-in mvmctl plugin push prints into <prefix>/<id>@<digest> lines, and fails on a line
+# without a digest or a layout that pushed nothing.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail() { echo "release-test: $*" >&2; exit 1; }
+
+DRY_RUN=1 MKFS_EROFS=/m/mkfs.erofs "$here/release.sh" build /run/n.sock /out >"$work/build"
+ids=$(awk '{print $4}' "$work/build" | xargs -n1 basename | sort | tr '\n' ' ')
+[ "$ids" = "display docker go node python rust " ] || fail "build names the plugins $ids"
+while read -r line; do
+  read -r _ _ _ feature _ <<<"$line"
+  id=$(basename "$feature")
+  bases=$(grep -oE -- '--base [^ ]+' <<<"$line" | cut -d' ' -f2 | tr '\n' ' ')
+  [[ $bases =~ ^docker\.io/library/debian@sha256:[0-9a-f]{64}\ docker\.io/library/ubuntu@sha256:[0-9a-f]{64}\ $ ]] \
+    || fail "$id is built on $bases, not debian and ubuntu by digest"
+  for want in "--runtime /run/n.sock" "--output /out/$id" "--mkfs-erofs /m/mkfs.erofs"; do
+    [[ " $line " == *" $want "* ]] || fail "$id's build lacks $want: $line"
+  done
+  { grep -oE -- '--option [^= ]+' <<<"$line" || true; } | cut -d' ' -f2 | while read -r option; do
+    python3 -I -c 'import json, sys; sys.exit(sys.argv[2] not in json.load(open(sys.argv[1])).get("options", {}))' \
+      "$here/$id/devcontainer-feature.json" "$option" || fail "$id pins the option $option, which its Feature does not declare"
+  done
+done <"$work/build"
+grep -q -- '--service dockerd' "$work/build" || fail "docker's build names no dockerd service"
+[ "$(grep -oE -- '--service mvmd-display-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = \
+  "mvmd-display-screen mvmd-display-wm mvmd-display-vnc mvmd-display-web " ] || fail "display's services are not the screen, wm, vnc and web in order"
+
+tags=$("$here/release.sh" tags r.example/plugins/ | tr '\n' ' ')
+for id in node python go rust docker display; do
+  version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$here/$id/devcontainer-feature.json")
+  for want in "r.example/plugins/$id:$version-debian-12-amd64" "r.example/plugins/$id:$version-ubuntu-24.04-amd64"; do
+    [[ " $tags" == *" $want "* ]] || fail "tags lacks $want: $tags"
+  done
+done
+[ "$(wc -w <<<"$tags")" -eq 12 ] || fail "tags printed $(wc -w <<<"$tags") tags, not 12"
+[ "$(IDS="go display" DRY_RUN=1 "$here/release.sh" build /s /o | awk '{print $4}' | xargs -n1 basename | tr '\n' ' ')" = "go display " ] \
+  || fail "IDS does not choose the plugins built"
+
+# The stand-in mvmctl prints what plugin push prints for two bases, or $PUSHED when it is set.
+mkdir -p "$work/bin"
+cat >"$work/bin/mvmctl" <<'STUB'
+#!/bin/sh
+if [ -n "${PUSHED+set}" ]; then printf '%s' "$PUSHED"; exit 0; fi
+printf '%s:1.0.0-debian-12-amd64 sha256:%064d unsigned\n%s:1.0.0-ubuntu-24.04-amd64 sha256:%064d unsigned\n' "$4" 1 "$4" 2
+STUB
+chmod +x "$work/bin/mvmctl"
+mkdir -p "$work/layouts"
+PATH="$work/bin:$PATH" "$here/release.sh" push "$work/layouts" r.example/plugins/ >"$work/pushed"
+[ "$(wc -l <"$work/pushed")" -eq 12 ] || fail "push printed $(wc -l <"$work/pushed") plugins, not 12"
+grep -qx "r.example/plugins/node@sha256:$(printf '%064d' 2)" "$work/pushed" || fail "push printed $(head -2 "$work/pushed")"
+if PATH="$work/bin:$PATH" PUSHED=$'r/node:1 notadigest unsigned\n' "$here/release.sh" push "$work/layouts" r >/dev/null 2>&1; then
+  fail "push took a line without a digest"
+fi
+if PATH="$work/bin:$PATH" PUSHED='' "$here/release.sh" push "$work/layouts" r >/dev/null 2>&1; then
+  fail "push took a layout that pushed nothing"
+fi
+
+echo "release-test: release.sh builds the six default plugins on both bases with their pinned options and services, and push names each plugin it pushed by digest"
