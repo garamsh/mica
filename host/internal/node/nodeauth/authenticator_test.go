@@ -1,12 +1,14 @@
 package nodeauth
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -249,4 +251,50 @@ func TestAuthenticate_ExactlyOneCredential(t *testing.T) {
 
 	_, err = a.Authenticate(withCerts(bearerless(), alice))
 	assert.NoError(t, err, "the certificate alone is the control")
+}
+
+func TestKeySet_AFetchUnderWayDoesNotHoldBackACallThatHoldsTheKey(t *testing.T) {
+	k1, k2 := newSigner(t, "k1"), newSigner(t, "k2")
+	var fetches atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	keys := newKeySet(func(context.Context) (string, jose.JSONWebKeySet, error) {
+		if fetches.Add(1) == 1 {
+			return "iss", jose.JSONWebKeySet{Keys: []jose.JSONWebKey{k1.public()}}, nil
+		}
+		started <- struct{}{}
+		<-release
+		return "iss", jose.JSONWebKeySet{Keys: []jose.JSONWebKey{k1.public(), k2.public()}}, nil
+	})
+	clock := time.Now()
+	keys.now = func() time.Time { return clock }
+	_, err := keys.keysFor(t.Context(), "k1")
+	require.NoError(t, err)
+	clock = clock.Add(2 * time.Hour)
+
+	refetch := make(chan error, 1)
+	go func() { _, _, err := keys.current(t.Context()); refetch <- err }()
+	<-started
+
+	held := make(chan error, 1)
+	go func() { _, err := keys.keysFor(t.Context(), "k1"); held <- err }()
+	select {
+	case err := <-held:
+		require.NoError(t, err, "a key the set holds is answered while the hourly refetch is under way")
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("a call that holds the key waited for the fetch under way")
+	}
+
+	// The control: a call that needs the new key waits for the same fetch, and no second one is made.
+	unknown := make(chan error, 1)
+	go func() { _, err := keys.keysFor(t.Context(), "k2"); unknown <- err }()
+	select {
+	case err := <-unknown:
+		t.Fatalf("a call for an unknown key answered before the fetch ended: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-refetch)
+	require.NoError(t, <-unknown)
+	assert.Equal(t, int32(2), fetches.Load())
 }
