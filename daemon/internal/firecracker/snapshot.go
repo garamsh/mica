@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mvmd/daemon/internal/pageserver"
 	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
 )
 
@@ -20,6 +23,9 @@ const (
 	// files of a failed attempt are written over by the next.
 	stateName  = "snapshot.state"
 	memoryName = "snapshot.mem"
+	// pagesName is the page list a snapshot carries, beside the other two
+	// when the Machine has one (ADR 0181).
+	pagesName = "snapshot.pages"
 	// inStateName and inMemoryName are the names of the two files in
 	// machine.InSnapshotDir, where a restored VMM sees them (ADR 0019).
 	inStateName  = "state"
@@ -33,7 +39,9 @@ const (
 // are written by the VMM, as its user, at paths in its root that are the run
 // directory's, and returned at the host's path of that directory. The guest
 // kernel's digest is the pinned one, which New checked and the supervisor
-// checks again at every start.
+// checks again at every start. A Machine restored lazily with a page list, or
+// with a new identity and its guest's first touches recorded, has the list
+// carried as a third file (carryPages).
 func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.DriverSnapshot, error) {
 	dir, err := d.cfg.Dirs.RunDir(id)
 	if err != nil {
@@ -48,7 +56,58 @@ func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.Dr
 	if err != nil {
 		return machine.DriverSnapshot{}, err
 	}
-	return machine.DriverSnapshot{Files: []string{filepath.Join(dir, stateName), filepath.Join(dir, memoryName)}}, nil
+	files := []string{filepath.Join(dir, stateName), filepath.Join(dir, memoryName)}
+	pages, err := carryPages(dir)
+	if err != nil {
+		return machine.DriverSnapshot{}, err
+	}
+	if pages != "" {
+		files = append(files, pages)
+	}
+	return machine.DriverSnapshot{Files: files}, nil
+}
+
+// carryPages writes the page list a snapshot of the Machine whose run
+// directory is dir carries, at pagesName there, and returns its path: the list
+// its restore was given (machine.PrefetchPages), else, when its restore asked
+// for a recording (machine.RecordPages), the one its page server recorded
+// (machine.TouchedPages); "" when there is neither, or the list holds no page
+// or is not one, since a list only orders reads ahead and a snapshot is never
+// refused for it. The run directory is the VMM's user's, so the list is opened
+// without following a link and written anew from the offsets it was read as.
+func carryPages(dir string) (string, error) {
+	out := filepath.Join(dir, pagesName)
+	if err := os.Remove(out); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("clear the page list of an earlier snapshot: %w", err)
+	}
+	src := filepath.Join(dir, machine.PrefetchPages)
+	if _, err := os.Lstat(src); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(dir, machine.RecordPages)); err != nil {
+			return "", nil
+		}
+		src = filepath.Join(dir, machine.TouchedPages)
+	}
+	mem, err := os.Lstat(filepath.Join(dir, memoryName))
+	if err != nil {
+		return "", fmt.Errorf("read the memory file's size: %w", err)
+	}
+	in, err := pageserver.OpenRegular(src, unix.O_RDONLY, 0)
+	if err != nil {
+		return "", nil
+	}
+	pages, err := pageserver.ReadPages(in, mem.Size())
+	in.Close()
+	if err != nil || len(pages) == 0 {
+		return "", nil
+	}
+	f, err := pageserver.OpenRegular(out, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("write the snapshot's page list: %w", err)
+	}
+	if err := errors.Join(pageserver.WritePages(f, pages), f.Close()); err != nil {
+		return "", fmt.Errorf("write the snapshot's page list: %w", errors.Join(err, os.Remove(out)))
+	}
+	return out, nil
 }
 
 // The page server's share of a lazy restore's process overhead: the threads of
@@ -72,10 +131,15 @@ const (
 // supervisor starts with its chunks, and the VMM is given the userfaultfd
 // device to make the descriptor it registers its memory with. Each recorded
 // disk is a run file under its drive's name, where the snapshot recorded it
-// (ADR 0042), and is not bound.
+// (ADR 0042), and is not bound. A snapshot's page list, a third file, is
+// linked into the run directory for the page server to resolve its pages
+// ahead of the guest; without one, a restore with a new identity links the
+// index there as machine.RecordPages, which has the page server record the
+// guest's first touches for the Machine's next snapshot to carry (ADR 0181).
+// A restore that is not lazy reads no list.
 func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec machine.BootSpec, files []string) (machine.ProcessDescription, error) {
 	lazy := d.cfg.Userfaultfd != ""
-	var state, memory string
+	var state, memory, pages string
 	for _, f := range files {
 		switch {
 		case !filepath.IsAbs(f):
@@ -84,8 +148,10 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 			state = f
 		case filepath.Base(f) == memoryName && memory == "":
 			memory = f
+		case filepath.Base(f) == pagesName && pages == "":
+			pages = f
 		default:
-			return machine.ProcessDescription{}, fmt.Errorf("the snapshot file %q is not the one state file %s and one memory file %s a restore is given", f, stateName, memoryName)
+			return machine.ProcessDescription{}, fmt.Errorf("the snapshot file %q is not the one state file %s, one memory file %s or one page list %s a restore is given", f, stateName, memoryName, pagesName)
 		}
 	}
 	if state == "" || memory == "" {
@@ -107,6 +173,12 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 			return machine.ProcessDescription{}, err
 		}
 		p.PageServer = &machine.PageServer{Index: index, Chunks: chunks}
+		switch {
+		case pages != "":
+			p.RunFiles = append(p.RunFiles, machine.RunFile{Name: machine.PrefetchPages, Path: pages})
+		case spec.NewIdentity:
+			p.RunFiles = append(p.RunFiles, machine.RunFile{Name: machine.RecordPages, Path: index})
+		}
 		p.DeviceNodes = append(p.DeviceNodes, d.cfg.Userfaultfd)
 		p.Overhead.Tasks += pageServerTasks
 		p.Overhead.MemoryBytes += pageServerMemory

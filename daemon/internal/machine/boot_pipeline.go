@@ -23,6 +23,9 @@ type bootPlan struct {
 	// the root disk: a restore's recorded disks, which its saved state already
 	// holds (ADR 0041). Start gives none; it hot-plugs its disks.
 	restoredDisks []DiskAttachment
+	// newIdentity is set for a restore that gives the guest a new identity
+	// (BootSpec.NewIdentity).
+	newIdentity bool
 	// describe is the Driver's description of the VMM process.
 	describe func(ctx context.Context, boot BootSpec) (ProcessDescription, error)
 	// vmm is the Driver step that returns once the started VMM's VM runs.
@@ -76,7 +79,7 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	var up begun
 	stopped := func(failure *Error) bootResult { return s.unwind(ctx, id, up, failure) }
 
-	boot := BootSpec{Kernel: p.kernel, Resources: m.Resources, Ceiling: m.Ceiling, Cgroup: m.Cgroup}
+	boot := BootSpec{Kernel: p.kernel, Resources: m.Resources, Ceiling: m.Ceiling, Cgroup: m.Cgroup, NewIdentity: p.newIdentity}
 	if m.OS != nil {
 		boot.Initrd, boot.CommandLine = p.initrd, m.OS.CommandLine
 	}
