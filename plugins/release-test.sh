@@ -64,4 +64,17 @@ if PATH="$work/bin:$PATH" PUSHED='' "$here/release.sh" push "$work/layouts" r >/
   fail "push took a layout that pushed nothing"
 fi
 
-echo "release-test: release.sh builds the six default plugins on both bases with their pinned options and services, and push names each plugin it pushed by digest"
+# node-config sets the socket, the state directory and the resolvers in the template, and fails on a
+# template that makes no configuration.
+mkdir -p "$work/node"
+echo '{"socket": {"mode": "0600"}, "image_store": {}, "network": {}}' >"$work/node/template.json"
+"$here/release.sh" node-config "$work/node" 192.0.2.1 192.0.2.2
+jq -e --arg d "$work/node" '.socket.path == $d + "/mvmd.sock" and .state_dir == $d + "/state"
+  and .network.resolvers == ["192.0.2.1", "192.0.2.2"] and .socket.mode == "0600"' "$work/node/config.json" >/dev/null \
+  || fail "node-config wrote $(cat "$work/node/config.json")"
+: >"$work/node/template.json"
+if "$here/release.sh" node-config "$work/node" 192.0.2.1 >/dev/null 2>&1; then
+  fail "node-config took an empty template"
+fi
+
+echo "release-test: release.sh builds the six default plugins on both bases with their pinned options and services, and push names each plugin it pushed by digest, and node-config writes the node's configuration"
