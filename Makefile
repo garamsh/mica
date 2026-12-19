@@ -179,6 +179,7 @@ test: erofs-utils
 	packaging/postinstall-test.sh
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
+	plugins/engines/install-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
 	$(call each_module, $(count_packages))
