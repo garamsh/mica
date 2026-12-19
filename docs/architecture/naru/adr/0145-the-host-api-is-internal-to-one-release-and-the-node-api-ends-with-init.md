@@ -39,7 +39,7 @@ Drafted for garamsh/mvmd#862 with [ADR 0142](./0142-naru-is-a-service-on-a-gener
 
 ## Consequences
 
-- [host.md](../host.md) and `lib/hostapi`'s README state the decision.
+- [host.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md) and `lib/hostapi`'s README state the decision.
 - `naructl`'s Node API commands and `lib/init/api` go with init in garamsh/mvmd#867; until then they keep working on an image host.
 - The follow-ups garamsh/naru#532 listed for a public Node API (its specification, OpenAPI description, library and conformance) are not filed.
 

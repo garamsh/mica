@@ -1,6 +1,6 @@
 # ADR 0132: A Machine API file write follows no link and creates the missing directories of its path
 
-> Status: accepted
+> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-05
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

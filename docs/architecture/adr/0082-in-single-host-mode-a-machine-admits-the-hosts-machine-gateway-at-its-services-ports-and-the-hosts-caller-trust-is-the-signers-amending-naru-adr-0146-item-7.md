@@ -1,6 +1,6 @@
 # ADR 0082: In single-host mode a Machine admits the host's machine gateway at its services' ports, and the host's caller trust is the signer's, amending naru ADR 0146 item 7
 
-> Status: accepted
+> Status: retired by PR #1250: single-host mode was removed with mvm-hostd (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-11
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

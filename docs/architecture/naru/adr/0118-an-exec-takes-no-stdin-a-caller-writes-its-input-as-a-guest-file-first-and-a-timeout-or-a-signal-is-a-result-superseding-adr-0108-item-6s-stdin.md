@@ -1,6 +1,6 @@
 # ADR 0118: An exec takes no stdin, a caller writes its input as a guest file first, and a timeout or a signal is a result, superseding ADR 0108 item 6's stdin
 
-> Status: accepted
+> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-25
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

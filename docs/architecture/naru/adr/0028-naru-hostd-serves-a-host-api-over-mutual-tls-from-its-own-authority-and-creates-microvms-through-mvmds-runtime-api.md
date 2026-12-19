@@ -1,6 +1,6 @@
 # ADR 0028: naru-hostd serves a host API over mutual TLS from its own authority and creates microVMs through mvmd's runtime API
 
-> Status: accepted
+> Status: retired by PR #1250: mvm-hostd and its host API were removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -19,7 +19,7 @@ Drafted for garamsh/naru#88, on the path of garamsh/aurora#804. It repeats the p
 
 1. **`naru-hostd` is a unit and a service.** It is the module `host/`, binary `cmd/naru-hostd`, built into the image as `/bin/naru-hostd`. It runs as a service in `spec.services` of a Node whose configuration has `spec.host`, started after mvmd, and not otherwise.
 2. **The host API is HTTPS with JSON over mutual TLS 1.3 on port 7443**, from a host authority of its own, `<ca-dir>/host/ca.pem` and `ca.key` (`naructl gen host-ca`), which is neither gaon's CA nor the Node API's. The role is the client certificate's Organization: `naru:host-provisioner` for `provisioner`, `naru:host-reader` for `reader`, the highest if both, 403 if neither. A reader reads; a provisioner also creates and deletes.
-3. **Endpoints.** `GET /v1/host`, `GET /v1/microvms`, `GET /v1/microvms/{name}`, `POST /v1/microvms`, `DELETE /v1/microvms/{name}`, with the bodies and the status codes of [host.md](../host.md).
+3. **Endpoints.** `GET /v1/host`, `GET /v1/microvms`, `GET /v1/microvms/{name}`, `POST /v1/microvms`, `DELETE /v1/microvms/{name}`, with the bodies and the status codes of [host.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md).
 4. **The Machine ID is the microVM's name**, a DNS label, which satisfies mvmd's rules. A disk's ID is `<name>.<disk>`.
 5. **A POST is idempotent by name, and hostd keeps no state for it.** hostd compares the request with the Machine mvmd holds under the name, and with its disks: equal is 200 with the same microVM, different is 409. A Machine an interrupted POST left Created or Stopped is started. A DELETE of a name mvmd does not hold removes the unattached disks that carry `<name>.` and answers 404.
 6. **hostd renews the fencing deadline**, length 10 minutes, every minute, with a number read from `InspectDeadline` at start and again after any failed renewal.

@@ -1,6 +1,6 @@
 # ADR 0102: the operator declares an exposure of a network's members at any backend port so the leased LAN address reaches a member's API server, and an owner table holds the exposer to the NodePort range, amending ADR 0085 items 4, 6 and 7
 
-> Status: accepted
+> Status: retired by PR #1250: exposures were removed with orch and mvm-hostd (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

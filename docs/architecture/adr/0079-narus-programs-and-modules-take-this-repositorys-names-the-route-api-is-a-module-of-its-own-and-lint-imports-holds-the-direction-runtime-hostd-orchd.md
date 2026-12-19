@@ -1,6 +1,6 @@
 # ADR 0079: naru's programs and modules take this repository's names, the route API is a module of its own, and `make lint-imports` holds the direction runtime ← hostd ← orchd
 
-> Status: accepted
+> Status: retired by PR #1250: the route API and the direction of mvm-hostd and orch were removed; lint-imports holds runtime, mvm-node and the shim (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-11
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

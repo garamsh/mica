@@ -1,6 +1,6 @@
 # ADR 0151: The egress gateway is sluice, a program of another repository; mvmd pins one sluice release by the tag of its modules, and mvm-hostd depends on its package, superseding ADR 0124 items 4 to 6
 
-> Status: accepted
+> Status: accepted; items 3 to 5 (hostd's side of the gateway, `mvm-hostd`'s drop-in, hostd finding the gateway's user) and item 2's package dependency and `SLUICE_VERSION` retired by PR #1250 with `mvm-hostd` (garamsh/mvmd#1148); `mvm-node` keeps the pinned modules
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
