@@ -439,6 +439,12 @@ func assertAccess(t *testing.T, cl client.Client) {
 		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "get", Namespace: "team-a"}, true},
 		{controller, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "team-a"}, true},
 		{controller, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "list", Namespace: "team-a"}, false},
+		// The release window (ADR 0188): the controller writes its release on its RuntimeClasses and
+		// the node agent reads it; neither may do the other's.
+		{controller, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "patch", Name: "mvmd-light"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "delete", Name: "mvmd-light"}, false},
+		{node, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "get", Name: "mvmd-light"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "patch", Name: "mvmd-light"}, false},
 	} {
 		attr := c.attr
 		sar := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{User: c.user, ResourceAttributes: &attr}}

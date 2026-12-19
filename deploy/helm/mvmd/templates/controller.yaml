@@ -30,6 +30,10 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get]
+  # It writes its release on its RuntimeClasses, where the node agents read it (ADR 0188).
+  - apiGroups: [node.k8s.io]
+    resources: [runtimeclasses]
+    verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

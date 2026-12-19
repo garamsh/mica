@@ -17,6 +17,7 @@ use (
 	./lib/nodeapi
 	./lib/plugin
 	./lib/podpolicy
+	./lib/release
 	./lib/runtimeapi
 	./lib/shimapi
 	./lib/telemetry

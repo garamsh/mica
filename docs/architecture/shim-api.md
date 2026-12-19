@@ -6,7 +6,7 @@ What containerd's shim for mvmd, `containerd-shim-mvmd-v2`, asks the node agent 
 
 - **The shim forwards; the node agent decides.** Each Task API call the shim serves is one request here, and its answer is the call's. The shim keeps no record and runs no VM (ADR 0126 item 1).
 - **Version `v1alpha1`**, a gRPC service on the node agent's Unix socket `/run/mvmd/node/shim.sock`, reachable by root alone; the socket's permissions are the authentication (ADR 0126 item 2).
-- **[SA-1] Versions in service.** `Info` answers every version the node agent serves, and the shim refuses one that does not list its own. Adding a call, a field or an enum value keeps the version; removing or renaming anything, or changing what a call means, is a new version. A node agent serves every version a shim of the previous minor speaks (ADR 0126 item 7).
+- **[SA-1] Versions in service.** `Info` answers every version the node agent serves, and the shim refuses one that does not list its own. Adding a call, a field or an enum value keeps the version; removing or renaming anything, or changing what a call means, is a new version. A node agent serves every version a shim of the previous minor speaks (ADR 0126 item 7). `InfoRequest` carries the shim's release and `InfoResponse` the node agent's; the node agent answers a shim more than one minor apart `FAILED_PRECONDITION`, and the shim refuses such a node agent, an unstamped side not checked ([ADR 0188](./adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mvmctl-checks-upgrades-and-suspends-a-rebooting-node.md) item 3).
 
 ## Calls
 

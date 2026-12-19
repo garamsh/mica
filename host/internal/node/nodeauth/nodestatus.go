@@ -2,6 +2,7 @@ package nodeauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/garamsh/mvmd/host/internal/node"
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
 	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/release"
 )
 
 // strategicMergePatch is the media type of a Kubernetes strategic merge
@@ -106,3 +108,23 @@ func (a *APIServer) RecordSandboxEvent(ctx context.Context, ref nodeapi.Sandbox,
 	var out struct{}
 	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/"+url.PathEscape(ref.Namespace)+"/events", "application/json", event, &out)
 }
+
+// ControllerRelease reads the release mvm-controller wrote on a RuntimeClass,
+// "" when the RuntimeClass or its annotation is not there (ADR 0188).
+func (a *APIServer) ControllerRelease(ctx context.Context, runtimeClass string) (string, error) {
+	var obj struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	err := a.call(ctx, http.MethodGet, "/apis/node.k8s.io/v1/runtimeclasses/"+url.PathEscape(runtimeClass), "", nil, &obj)
+	if errors.Is(translate(err, errRuntimeClassNotFound), errRuntimeClassNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return obj.Metadata.Annotations[release.AnnotationControllerRelease], nil
+}
+
+var errRuntimeClassNotFound = errors.New("runtime class not found")

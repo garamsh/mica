@@ -37,9 +37,12 @@ epoch=$(git -C "$root" log -1 --format=%ct)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# build_program <module> <output> <program>: one of the images' programs, built as a release build.
+# build_program <module> <output> <program>: one of the images' programs, built as a release build,
+# stamped with the release it is of, which the node agent and mvm-controller check their release
+# window by (ADR 0188).
 build_program() {
-  (cd "$root/$1" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$2" "./cmd/$3")
+  (cd "$root/$1" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false \
+    -ldflags="-s -w -X github.com/garamsh/mvmd/lib/release.version=$version" -o "$2" "./cmd/$3")
 }
 mkdir -p "$work/node/debs" "$work/controller"
 build_program host "$work/node/mvm-node" mvm-node

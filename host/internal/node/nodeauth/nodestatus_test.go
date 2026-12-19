@@ -138,3 +138,29 @@ func TestRecordSandboxEventCreatesAnEventOnTheSandboxInItsNamespace(t *testing.T
 	assert.Equal(t, corev1.EventTypeWarning, body.Type)
 	assert.Equal(t, "SuspendSnapshotFailed", body.Reason)
 }
+
+// The controller's release is the annotation on a RuntimeClass; a RuntimeClass
+// without it, or not there, is no release.
+func TestControllerReleaseReadsTheRuntimeClassAnnotation(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /apis/node.k8s.io/v1/runtimeclasses/mvmd-light", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"name":"mvmd-light","annotations":{"mvmd.garam.sh/controller-release":"v0.3.0"}}}`)
+	})
+	mux.HandleFunc("GET /apis/node.k8s.io/v1/runtimeclasses/mvmd-computer", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"name":"mvmd-computer"}}`)
+	})
+	mux.HandleFunc("GET /apis/node.k8s.io/v1/runtimeclasses/other", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"kind":"Status","code":404}`)
+	})
+	api := newNodeAPI(t, mux)
+
+	r, err := api.ControllerRelease(context.Background(), "mvmd-light")
+	require.NoError(t, err)
+	assert.Equal(t, "v0.3.0", r)
+	for _, name := range []string{"mvmd-computer", "other"} {
+		r, err := api.ControllerRelease(context.Background(), name)
+		require.NoError(t, err, name)
+		assert.Empty(t, r, name)
+	}
+}

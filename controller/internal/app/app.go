@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	ctrlwebhook "sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -26,11 +28,13 @@ import (
 	imagekube "github.com/garamsh/mvmd/controller/internal/imagecheck/kube"
 	"github.com/garamsh/mvmd/controller/internal/imagecheck/oci"
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
+	"github.com/garamsh/mvmd/controller/internal/releasemark"
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit/kube"
 	"github.com/garamsh/mvmd/controller/internal/snapshotref"
 	snapshotkube "github.com/garamsh/mvmd/controller/internal/snapshotref/kube"
 	"github.com/garamsh/mvmd/controller/internal/webhook"
+	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
@@ -137,6 +141,11 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	register(webhook.SandboxPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxHandler(limit, snapshots)})
 	register(webhook.SandboxSnapshotPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxSnapshotHandler(snapshots)})
 	register(webhook.SnapshotPinPath, &ctrlwebhook.Admission{Handler: webhook.NewSnapshotPinHandler(classes, snapshots, decoder)})
+	// The node agents read the controller's release from its RuntimeClasses
+	// to check their release window (ADR 0188).
+	if err := mgr.Add(manager.RunnableFunc(releasemark.Runnable(mgr.GetClient(), cfg.RuntimeClasses, release.Version(), 10*time.Second, slog.Default()))); err != nil {
+		return fmt.Errorf("release mark: %w", err)
+	}
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		return fmt.Errorf("healthz: %w", err)
 	}

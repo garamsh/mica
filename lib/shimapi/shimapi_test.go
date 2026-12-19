@@ -80,3 +80,21 @@ func TestDial_RefusesInvalidRequestBeforeSending(t *testing.T) {
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.Zero(t, server.creates.Load(), "the request never reached the node agent")
 }
+
+// The shim connects to a node agent of its own minor release or one apart, and
+// refuses one further; an unstamped side is not checked.
+func TestDial_RefusesANodeAgentOutsideTheReleaseWindow(t *testing.T) {
+	shimapi.SetShimRelease(t.Cleanup, "v0.3.0")
+	for _, r := range []string{"v0.3.4", "v0.2.0", "v0.4.1", ""} {
+		f := shimapifake.New()
+		f.Release = r
+		conn, err := shimapi.Dial(dialContext(t), shimapifake.Serve(t, f))
+		require.NoError(t, err, r)
+		_ = conn.Close()
+	}
+	f := shimapifake.New()
+	f.Release = "v0.5.0"
+	_, err := shimapi.Dial(dialContext(t), shimapifake.Serve(t, f))
+	require.ErrorIs(t, err, shimapi.ErrOutsideWindow)
+	assert.Contains(t, err.Error(), "the shim of v0.3.0 and the node agent of v0.5.0")
+}

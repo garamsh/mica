@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
+	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
 )
 
@@ -28,6 +29,15 @@ const DefaultSocket = "/run/mvmd/node/shim.sock"
 // ErrVersionNotServed is returned by Dial when the node agent does not serve
 // Version.
 var ErrVersionNotServed = errors.New("shim API version not served")
+
+// ErrOutsideWindow is returned by Dial, and answered by the node agent's Info,
+// when the shim and the node agent are of releases more than one minor apart
+// (ADR 0188).
+var ErrOutsideWindow = errors.New("the shim and the node agent are outside their release window")
+
+// shimRelease answers the shim's release, which Dial sends and checks the
+// node agent's against.
+var shimRelease = release.Version
 
 // validator is implemented by request messages that check their own fields.
 type validator interface{ Validate() error }
@@ -71,7 +81,7 @@ func Dial(ctx context.Context, path string, opts ...grpc.DialOption) (*grpc.Clie
 			return nil, fmt.Errorf("dial %s: %w", path, err)
 		}
 	}
-	info, err := v1alpha1.NewShimServiceClient(conn).Info(ctx, &v1alpha1.InfoRequest{})
+	info, err := v1alpha1.NewShimServiceClient(conn).Info(ctx, &v1alpha1.InfoRequest{Release: shimRelease()})
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("dial %s: info: %w", path, err)
@@ -79,6 +89,10 @@ func Dial(ctx context.Context, path string, opts ...grpc.DialOption) (*grpc.Clie
 	if !slices.Contains(info.GetApiVersions(), Version) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("dial %s: %w: the node agent serves %v, not %s", path, ErrVersionNotServed, info.GetApiVersions(), Version)
+	}
+	if err := release.Beside(shimRelease(), info.GetRelease()); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("dial %s: %w: the shim of %s and the node agent of %s: %v; upgrade one to the other's minor release or the one before it (ADR 0188)", path, ErrOutsideWindow, shimRelease(), info.GetRelease(), err)
 	}
 	return conn, nil
 }
