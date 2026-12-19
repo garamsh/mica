@@ -340,6 +340,8 @@ func assertAccess(t *testing.T, cl client.Client) {
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "get", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "extensions.agents.x-k8s.io", Resource: "sandboxtemplates", Verb: "get", Namespace: "team-a"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "update", Name: "default"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "list"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "pods", Subresource: "resize", Verb: "patch", Namespace: "team-a"}, true},
