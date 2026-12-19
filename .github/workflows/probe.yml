@@ -1,0 +1,66 @@
+name: probe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: false
+      - uses: ./.github/actions/kvm
+      - name: Install dev.7
+        run: |
+          mkdir release && cd release
+          for p in mvmctl mvm-guest mvm-vmm-firecracker mvmd; do
+            curl -fsSLO "https://dl.garam.sh/mvmd/v0.1.0-dev.7/${p}_0.1.0~dev.7_amd64.deb"
+          done
+          sudo apt-get install -y --no-install-recommends ./*.deb tcpdump
+          cd ..
+          curl -fsSL -o grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
+          echo "97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  grpcurl.tar.gz" | sha256sum -c -
+          tar -xzf grpcurl.tar.gz grpcurl
+      - name: Host before
+        run: |
+          set -x
+          cat /etc/resolv.conf /run/systemd/resolve/resolv.conf || true
+          resolvectl status || true
+          ip -br addr; ip route
+          sudo iptables -S; sudo iptables -t nat -S; sudo ip6tables -S || true
+          sudo nft list ruleset | head -200
+          systemctl is-active docker || true
+          sysctl net.ipv4.ip_forward net.bridge.bridge-nf-call-iptables || true
+      - name: Start mvmd
+        run: sudo GRPCURL="$PWD/grpcurl" plugins/release.sh node-start "$RUNNER_TEMP/node"
+      - name: Build display with a capture
+        run: |
+          set -x
+          sudo jq .network "$RUNNER_TEMP/node/config.json"
+          sudo tcpdump -ni any -w "$RUNNER_TEMP/cap.pcap" 'port 53 or icmp' &
+          sleep 2
+          sudo timeout 200 env IDS=display MKFS_EROFS=/bin/false plugins/release.sh build "$RUNNER_TEMP/node/mvmd.sock" "$RUNNER_TEMP/plugins" &
+          b=$!
+          sleep 45
+          ip -br addr; ip route
+          sudo nft list ruleset
+          sudo iptables -L -v -n; sudo iptables -t nat -L -v -n
+          wait $b || true
+          sudo pkill tcpdump; sleep 1
+          sudo tcpdump -nr "$RUNNER_TEMP/cap.pcap" | head -80
+          sudo nft list ruleset | grep -E 'counter|packets' | head -80
+          sudo iptables -L -v -n
+      - name: Stop
+        if: always()
+        run: |
+          sudo plugins/release.sh node-stop "$RUNNER_TEMP/node" || true
+          sudo tail -n 80 "$RUNNER_TEMP/node/mvmd.log" || true
