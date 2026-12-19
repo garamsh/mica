@@ -114,7 +114,7 @@ func TestApplyPlugins_APluginTheGuestRefusesIsPreconditionFailed(t *testing.T) {
 
 // A snapshot records the layers its Machine holds, and a restore gives its VMM the same layer
 // files beside its disks and reports them on the Machine; a layer the node's directory no longer
-// holds refuses the restore, naming it (ADR 0183).
+// holds refuses the restore, naming it (ADR 0184).
 func TestSnapshot_RecordsTheLayersAndARestoreAttachesThem(t *testing.T) {
 	ctx := context.Background()
 	dir := &leavingLayerDir{}

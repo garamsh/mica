@@ -48,7 +48,7 @@ type record struct {
 	// Disks is absent from a record written before disks were recorded.
 	Disks []recordDisk `json:"disks,omitempty"`
 	// Layers is absent from a record written before layers were recorded, and
-	// from one whose Machine attached none (ADR 0183).
+	// from one whose Machine attached none (ADR 0184).
 	Layers []recordLayer `json:"layers,omitempty"`
 	// CreatedUnixNano is when the snapshot was stored, in nanoseconds since the
 	// Unix epoch. It is absent from a record written before it was recorded.

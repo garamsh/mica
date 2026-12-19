@@ -11,5 +11,5 @@ const AnnotationTemplateSnapshot = "mvmd.garam.sh/template-snapshot"
 // snapshots ahead, beside the template's own boot: a JSON array of combinations, each a JSON array
 // of names of entries of the template's mvmd.garam.sh/plugins, such as [["docker"],["docker",
 // "display"]]. Only a combination's plugins that start services are baked into its snapshot; the
-// others are attached after a restore (ADR 0122 item 7, ADR 0183).
+// others are attached after a restore (ADR 0122 item 7, ADR 0184).
 const AnnotationPrebake = "mvmd.garam.sh/prebake"

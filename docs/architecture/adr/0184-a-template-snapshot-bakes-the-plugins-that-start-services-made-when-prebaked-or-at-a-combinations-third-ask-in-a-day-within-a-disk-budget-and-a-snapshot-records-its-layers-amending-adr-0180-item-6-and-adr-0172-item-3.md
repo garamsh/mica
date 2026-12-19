@@ -1,4 +1,4 @@
-# ADR 0183: A template snapshot bakes the plugins that start services, made when prebaked or at a combination's third ask in a day within a disk budget, and a snapshot records its layers, amending ADR 0180 item 6 and ADR 0172 item 3
+# ADR 0184: A template snapshot bakes the plugins that start services, made when prebaked or at a combination's third ask in a day within a disk budget, and a snapshot records its layers, amending ADR 0180 item 6 and ADR 0172 item 3
 
 > Status: accepted
 > Date: 2026-12-19

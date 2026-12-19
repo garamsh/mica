@@ -24,7 +24,7 @@ type bootPlan struct {
 	// holds (ADR 0041). Start gives none; it hot-plugs its disks.
 	restoredDisks []DiskAttachment
 	// restoredLayers are a restore's recorded plugin layers, which its saved
-	// state holds as it holds the recorded disks (ADR 0183).
+	// state holds as it holds the recorded disks (ADR 0184).
 	restoredLayers []BlockDevice
 	// newIdentity is set for a restore that gives the guest a new identity
 	// (BootSpec.NewIdentity).

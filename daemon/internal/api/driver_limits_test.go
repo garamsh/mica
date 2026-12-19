@@ -117,7 +117,7 @@ func TestRestoreMachine_RefusesASnapshotAboveTheReportedLimitAsPreconditionFaile
 }
 
 // Runtime info reports the digest of the Guest Agent initrd each Driver pins, and none for a
-// Driver that pins none (ADR 0183).
+// Driver that pins none (ADR 0184).
 func TestGetRuntimeInfo_ReportsTheGuestAgentDigest(t *testing.T) {
 	for name, digest := range map[string]string{"pinned": "4f2a9e7b5d6c8a1f2e3d0b8f6a4e3c1d4f2a9e7b5d6c8a1f2e3d0b8f6a4e3c1d", "none": ""} {
 		t.Run(name, func(t *testing.T) {

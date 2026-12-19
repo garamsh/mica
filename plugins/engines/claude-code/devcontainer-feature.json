@@ -1,0 +1,22 @@
+{
+  "id": "claude-code",
+  "version": "1.0.0",
+  "name": "Claude Code",
+  "description": "Anthropic's Claude Code, installed unmodified by its official installer, for an engine that runs inside a workspace VM.",
+  "documentationURL": "https://docs.anthropic.com/en/docs/claude-code/setup",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "stable",
+      "description": "stable, latest, or a release such as 2.0.14, as the official installer takes it."
+    },
+    "prefix": {
+      "type": "string",
+      "default": "/usr/local",
+      "description": "Where the binary is kept, under /usr or /opt, since a build refuses a write elsewhere: <prefix>/lib/claude-code/<release>/claude, linked from <prefix>/bin/claude."
+    }
+  },
+  "containerEnv": {
+    "DISABLE_AUTOUPDATER": "1"
+  }
+}

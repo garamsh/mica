@@ -73,7 +73,7 @@ type templateJob struct {
 	// generation is the SandboxTemplate's when the job was queued.
 	generation int64
 	// baked are the plugins merged into the template's VM before its
-	// snapshot, in the list's order (ADR 0183).
+	// snapshot, in the list's order (ADR 0184).
 	baked []readyPlugin
 }
 
@@ -225,7 +225,7 @@ func (t *Templates) next() (templateJob, bool) {
 // snapshot, or nil when it boots: the Sandbox names no template, the template
 // is not annotated, the handler's mvmd cannot give a restore a new identity,
 // or the node has no snapshot of the template yet, which it is then asked to
-// make. A Sandbox whose plugins bake (ADR 0183) is restored from the snapshot
+// make. A Sandbox whose plugins bake (ADR 0184) is restored from the snapshot
 // of its combination when the node holds one; while it does not, the
 // combination is queued when the template prebakes it or it is the third ask
 // in a day, and the Sandbox is restored from the template's own snapshot, its
@@ -321,7 +321,7 @@ func (t *Templates) held(key string) (*templateSnapshot, bool) {
 // templateKey is the hex SHA-256 of everything a template's VM depends on:
 // the handler, its drivers' versions and the Guest Agent they boot, the
 // image, the run configuration and probes every Sandbox of the template boots
-// with, and the plugins baked into it (ADR 0122 item 7, ADR 0183). A change to
+// with, and the plugins baked into it (ADR 0122 item 7, ADR 0184). A change to
 // any of them is another template snapshot; a plugin of tools only, attached
 // after a restore, is none.
 func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string, error) {

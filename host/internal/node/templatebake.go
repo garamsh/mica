@@ -18,7 +18,7 @@ import (
 
 // bakeRelease is the release of the runtime API whose snapshot records the
 // layers its Machine holds and whose restore attaches them again, so that a
-// template snapshot can bake plugins (ADR 0183).
+// template snapshot can bake plugins (ADR 0184).
 const bakeRelease = 9
 
 // bakeAsks is how many asks in a day make the node snapshot a combination of

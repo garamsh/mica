@@ -68,7 +68,7 @@ type DriverInfo struct {
 	IndexedState []string
 	// GuestAgentDigest is the hex SHA-256 of the Guest Agent initrd the Driver
 	// boots every Machine with, which a client keys a template snapshot by
-	// (ADR 0183); empty for a Driver that pins none.
+	// (ADR 0184); empty for a Driver that pins none.
 	GuestAgentDigest string
 }
 

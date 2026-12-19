@@ -362,7 +362,7 @@ func (s *service) takeDisks(ctx context.Context, id MachineID, recorded []Snapsh
 }
 
 // restoredLayers opens each layer a snapshot recorded in the node's layer
-// directory, as the devices its restored VMM is given (ADR 0183). A layer the
+// directory, as the devices its restored VMM is given (ADR 0184). A layer the
 // directory does not hold, or a node with none, is precondition failed: the
 // node's files, not the request, are at fault.
 func (s *service) restoredLayers(ctx context.Context, snapshot SnapshotID, recorded []Layer) ([]BlockDevice, error) {

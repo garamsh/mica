@@ -98,7 +98,7 @@ type Snapshot struct {
 	// them. A snapshot made before they were recorded has none.
 	Disks []SnapshotDisk
 	// Layers are the plugin layers the Machine had attached, in the order it
-	// listed them, which a restore attaches again (ADR 0183). A snapshot made
+	// listed them, which a restore attaches again (ADR 0184). A snapshot made
 	// before they were recorded has none.
 	Layers []Layer
 	// CreatedAt is when the snapshot was stored, written into its record by

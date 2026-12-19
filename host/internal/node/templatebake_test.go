@@ -133,7 +133,7 @@ func (f *bakeFixture) dockerCombination(t *testing.T) string {
 // merged and snapshot it; later Sandboxes of the combination are restored
 // from that snapshot, whose restore attaches the baked layers, and a plugin
 // of tools only is no part of the key and is attached after either restore
-// (ADR 0122 item 7, ADR 0183).
+// (ADR 0122 item 7, ADR 0184).
 func TestTemplateSnapshot_BakesACombinationOnItsThirdAskInADay(t *testing.T) {
 	f := newBakeFixture(t, nil)
 	f.start(t)
@@ -189,7 +189,7 @@ func TestTemplateSnapshot_MakesAPrebakedCombination(t *testing.T) {
 // A combination's snapshot whose baked layer left the plugin cache is not
 // restored, the plugin is pulled again, and the snapshot is restored once
 // the layer is back; while a template snapshot holds a layer the cache keeps
-// it, though no VM and no list uses it (ADR 0183).
+// it, though no VM and no list uses it (ADR 0184).
 func TestTemplateSnapshot_KeepsTheBakedLayersPresent(t *testing.T) {
 	f := newBakeFixture(t, map[string]string{workspaceapi.AnnotationPrebake: `[["docker"]]`})
 	f.start(t)

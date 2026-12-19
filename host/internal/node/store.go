@@ -137,7 +137,7 @@ type templateSnapshot struct {
 	// was made at; zero in a record written before it was kept.
 	Generation int64 `json:"generation,omitempty"`
 	// Combination names the plugins baked into it, empty for none, which a
-	// newer snapshot of the template supersedes it only for (ADR 0183).
+	// newer snapshot of the template supersedes it only for (ADR 0184).
 	Combination string `json:"combination,omitempty"`
 	// Plugins are the plugins baked into it in the slots they hold, whose
 	// blobs the plugin cache keeps and whose layers its restore attaches.
