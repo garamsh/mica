@@ -8,8 +8,8 @@
 # release's chart, manifests and images come from one version. The manifests name the repository
 # of each of the two images under <image prefix>, the registry the release pushes to, when it is
 # given: a registry that moved is a change of the chart's values, and the release fails until it is
-# made. The gateway's image is the sluice release the chart pins (gateway.image.tag, which
-# SLUICE_VERSION of the Makefile names), not the tag of this release. It prints what it found.
+# made. The gateway's image is the sluice release the chart pins (gateway.image.tag), not the tag of
+# this release. It prints what it found.
 set -euo pipefail
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then

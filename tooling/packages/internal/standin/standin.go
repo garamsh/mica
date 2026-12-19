@@ -20,8 +20,7 @@ import (
 func Inputs(in string) error {
 	files := map[string]string{}
 	modes := map[string]os.FileMode{}
-	for _, b := range []string{"mvmd", "mvmd-supervisor", "mvm-hostd", "mvm-signer", "mvm-orchd", "mvm-proxy", "mvmctl",
-		"containerd-shim-mvmd-v2"} {
+	for _, b := range []string{"mvmd", "mvmd-supervisor", "mvmctl", "containerd-shim-mvmd-v2"} {
 		files["bin/"+b], modes["bin/"+b] = "#!/bin/sh\necho "+b+"\n", 0o755
 	}
 	for _, g := range []string{"vmlinux", "kernel.config", "guest-initrd.cpio", "converter-initrd.cpio"} {
@@ -44,15 +43,11 @@ func Inputs(in string) error {
 	return nil
 }
 
-// SluiceTag is the sluice release the stand-in packages pin, as make packages gives build.sh the
-// one go.work selects.
-const SluiceTag = "v0.1.0-dev.3"
-
 // Build runs packaging/build.sh for version on the inputs in in, writing the packages to out, and
 // returns what it printed.
 func Build(version, in, out string) ([]byte, error) {
 	cmd := exec.Command(script("build.sh"), version, in, out)
-	cmd.Env = append(os.Environ(), "RELEASES_URL=https://releases.example/mvmd", "SLUICE_VERSION="+SluiceTag)
+	cmd.Env = append(os.Environ(), "RELEASES_URL=https://releases.example/mvmd")
 	return cmd.CombinedOutput()
 }
 
