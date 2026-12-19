@@ -93,7 +93,15 @@ An upgrade replaces mvmd's parts in one order: the CRDs, then `mvm-controller` a
 mvmctl cluster upgrade-check --to <tag> [--kubeconfig <file>] [--context <name>]
 ```
 
-It reads the cluster your kubeconfig names, prints the steps in that order with the release each part runs now, and exits 1 where the order is already broken, a node agent is more than one minor behind `<tag>`, a node's `mvmd.garam.sh/ReleaseWindow` condition is `False`, a release cannot be read, or `<tag>` is older than the CRDs. A cluster installed by a chart from before this check carries none of the labels it reads, so it is refused as not readable until that chart is upgraded once. A node whose OS is Talos is marked rebooting: its upgrade reboots it. The check replaces nothing; `helm upgrade` with the new chart does, and the chart's CRDs are templates, so Helm applies them first. A node agent outside the controller's window refuses new containers, keeps the VMs it holds, and says so in that condition.
+It reads the cluster your kubeconfig names, prints the steps in that order with the release each part runs now, and exits 1 where the order is already broken, a node agent is more than one minor behind `<tag>`, a node's `mvmd.garam.sh/ReleaseWindow` condition is `False`, a release cannot be read, or `<tag>` is older than the CRDs. A cluster installed by a chart from before this check carries none of the labels it reads, so it is refused as not readable until that chart is upgraded once. A node whose OS is Talos is marked rebooting: its upgrade reboots it, so suspend its workspaces first. The check replaces nothing; `helm upgrade` with the new chart does, and the chart's CRDs are templates, so Helm applies them first. A node agent outside the controller's window refuses new containers, keeps the VMs it holds, and says so in that condition.
+
+Before a node reboots, for an upgrade of its OS or any other reason, run
+
+```
+mvmctl cluster suspend-node <node> [--timeout 10m]
+```
+
+It cordons the node and makes each running Sandbox whose Pod of an mvmd RuntimeClass runs there `Suspended`, so the node agent writes the VM's memory and disk to the node's disk and its Pod ends ([ADR 0187](../architecture/adr/0187-a-suspended-sandboxs-vm-is-snapshotted-by-the-node-agent-before-its-pods-kill-named-in-an-annotation-and-restored-into-the-next-pod-pinned-to-the-node-by-required-node-affinity-amending-adr-0118-item-2.md)). It exits 1 naming each Sandbox whose VM was not kept in time, with the node agent's last `SuspendSnapshotFailed` event; those Sandboxes are `Suspended` all the same and boot afresh when resumed. Reboot the node with your own tool, then run `mvmctl cluster resume-node <node>`: it sets those Sandboxes `Running` again, and each Pod returns to the node, where its VM is restored. It uncordons the node only if `suspend-node` cordoned it. A Sandbox suspended before `suspend-node` ran stays `Suspended`.
 
 ## Plain manifests
 

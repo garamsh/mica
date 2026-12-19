@@ -1,0 +1,167 @@
+package cluster
+
+import (
+	"bytes"
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	nodev1 "k8s.io/api/node/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/garamsh/mvmd/lib/workspaceapi"
+)
+
+func sandbox(name, mode string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "agents.x-k8s.io/v1beta1",
+		"kind":       "Sandbox",
+		"metadata":   map[string]any{"name": name, "namespace": "ws"},
+		"spec":       map[string]any{"operatingMode": mode},
+	}}
+}
+
+func podOf(name, sandbox, node, class string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ws", UID: types.UID("uid-" + name), OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: sandbox}}},
+		Spec:       corev1.PodSpec{NodeName: node, RuntimeClassName: &class},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+}
+
+// world is a world of one node, n1, holding the Sandbox "a" running in an mvmd
+// RuntimeClass, and the Sandboxes no suspend-node may touch: "own", which its
+// user suspended, "runc", whose Pod is of another RuntimeClass, and "far",
+// which runs on another node.
+func world(t *testing.T, cordoned bool) (*fake.Clientset, *dynamicfake.FakeDynamicClient) {
+	t.Helper()
+	cs := fake.NewClientset(
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: corev1.NodeSpec{Unschedulable: cordoned}},
+		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "mvmd-light", Labels: map[string]string{labelPartOf: "mvmd"}}},
+		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "runc"}},
+		podOf("a-pod", "a", "n1", "mvmd-light"),
+		podOf("own-pod", "own", "n1", "mvmd-light"),
+		podOf("runc-pod", "runc", "n1", "runc"),
+		podOf("far-pod", "far", "n2", "mvmd-light"),
+	)
+	// The fake would guess the resource of kind Sandbox as "sandboxs", so the
+	// Sandboxes are made through the client rather than given to it.
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{sandboxResource: "SandboxList"})
+	for _, sb := range []*unstructured.Unstructured{sandbox("a", "Running"), sandbox("own", "Suspended"), sandbox("runc", "Running"), sandbox("far", "Running")} {
+		_, err := dyn.Resource(sandboxResource).Namespace("ws").Create(context.Background(), sb, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	return cs, dyn
+}
+
+func getSandbox(t *testing.T, dyn *dynamicfake.FakeDynamicClient, name string) *unstructured.Unstructured {
+	t.Helper()
+	sb, err := dyn.Resource(sandboxResource).Namespace("ws").Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	return sb
+}
+
+func modeOf(t *testing.T, dyn *dynamicfake.FakeDynamicClient, name string) string {
+	t.Helper()
+	m, _, _ := unstructured.NestedString(getSandbox(t, dyn, name).Object, "spec", "operatingMode")
+	return m
+}
+
+// keepVM plays agent-sandbox and the node agent for a Sandbox made Suspended:
+// its Pod is deleted and its snapshot named on it.
+func keepVM(t *testing.T, cs *fake.Clientset, dyn *dynamicfake.FakeDynamicClient, name string) {
+	ctx := context.Background()
+	for range 500 {
+		if modeOf(t, dyn, name) == workspaceapi.OperatingModeSuspended {
+			assert.NoError(t, cs.CoreV1().Pods("ws").Delete(ctx, name+"-pod", metav1.DeleteOptions{}))
+			sb := getSandbox(t, dyn, name)
+			ann := sb.GetAnnotations()
+			ann[workspaceapi.AnnotationSuspendSnapshot] = `{"node":"n1"}`
+			sb.SetAnnotations(ann)
+			_, err := dyn.Resource(sandboxResource).Namespace("ws").Update(ctx, sb, metav1.UpdateOptions{})
+			assert.NoError(t, err)
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Errorf("Sandbox %s was never made Suspended", name)
+}
+
+func TestSuspendNode_SuspendsTheNodesRunningSandboxesAndResumeNodeUndoesOnlyThat(t *testing.T) {
+	ctx := context.Background()
+	cs, dyn := world(t, false)
+	var out bytes.Buffer
+	s := Suspend{Kube: cs, Dynamic: dyn, Out: &out, Poll: 5 * time.Millisecond}
+	done := make(chan struct{})
+	go func() { defer close(done); keepVM(t, cs, dyn, "a") }()
+
+	require.NoError(t, s.SuspendNode(ctx, "n1", 5*time.Second), out.String())
+	<-done
+	n, err := cs.CoreV1().Nodes().Get(ctx, "n1", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.True(t, n.Spec.Unschedulable, "the node is cordoned")
+	assert.Equal(t, "true", n.Annotations[AnnotationCordonedForReboot])
+	assert.Equal(t, workspaceapi.OperatingModeSuspended, modeOf(t, dyn, "a"))
+	assert.Equal(t, "n1", getSandbox(t, dyn, "a").GetAnnotations()[AnnotationSuspendedForNode])
+	for _, untouched := range []string{"own", "runc", "far"} {
+		assert.NotContains(t, getSandbox(t, dyn, untouched).GetAnnotations(), AnnotationSuspendedForNode, untouched)
+	}
+	assert.Equal(t, "Running", modeOf(t, dyn, "runc"), "a Pod of another RuntimeClass is not mvmd's")
+	assert.Equal(t, "Running", modeOf(t, dyn, "far"), "a Sandbox of another node is not suspended")
+
+	require.NoError(t, s.ResumeNode(ctx, "n1"))
+	assert.Equal(t, "Running", modeOf(t, dyn, "a"))
+	assert.NotContains(t, getSandbox(t, dyn, "a").GetAnnotations(), AnnotationSuspendedForNode)
+	assert.Equal(t, workspaceapi.OperatingModeSuspended, modeOf(t, dyn, "own"), "a Sandbox its user suspended stays Suspended")
+	n, err = cs.CoreV1().Nodes().Get(ctx, "n1", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.False(t, n.Spec.Unschedulable, "the node suspend-node cordoned is uncordoned")
+	assert.NotContains(t, n.Annotations, AnnotationCordonedForReboot)
+}
+
+func TestResumeNode_LeavesCordonedANodeSuspendNodeDidNotCordon(t *testing.T) {
+	ctx := context.Background()
+	cs, dyn := world(t, true)
+	s := Suspend{Kube: cs, Dynamic: dyn, Out: &bytes.Buffer{}, Poll: 5 * time.Millisecond}
+	done := make(chan struct{})
+	go func() { defer close(done); keepVM(t, cs, dyn, "a") }()
+	require.NoError(t, s.SuspendNode(ctx, "n1", 5*time.Second))
+	<-done
+	require.NoError(t, s.ResumeNode(ctx, "n1"))
+
+	n, err := cs.CoreV1().Nodes().Get(ctx, "n1", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.True(t, n.Spec.Unschedulable, "the operator's own cordon stays")
+	assert.Equal(t, "Running", modeOf(t, dyn, "a"), "the control: its Sandbox is resumed all the same")
+}
+
+func TestSuspendNode_ReportsASandboxWhoseVMWasNotKept(t *testing.T) {
+	ctx := context.Background()
+	cs, dyn := world(t, false)
+	_, err := cs.CoreV1().Events("ws").Create(ctx, &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "a-later", Namespace: "ws"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Sandbox", Name: "a", Namespace: "ws"},
+		Reason:         reasonSuspendSnapshotFailed, Message: "snapshot: disk full", LastTimestamp: metav1.NewTime(time.Unix(200, 0)),
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = cs.CoreV1().Events("ws").Create(ctx, &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "b-earlier", Namespace: "ws"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Sandbox", Name: "a", Namespace: "ws"},
+		Reason:         reasonSuspendSnapshotFailed, Message: "an earlier failure", LastTimestamp: metav1.NewTime(time.Unix(100, 0)),
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	s := Suspend{Kube: cs, Dynamic: dyn, Out: &bytes.Buffer{}, Poll: 5 * time.Millisecond}
+
+	err = s.SuspendNode(ctx, "n1", 50*time.Millisecond)
+	require.Error(t, err, "a Pod that never ended and a snapshot never named fail the command")
+	assert.Contains(t, err.Error(), "Sandbox ws/a was not suspended within 50ms: SuspendSnapshotFailed: snapshot: disk full", "the last failure is the one reported")
+}

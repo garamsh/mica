@@ -35,7 +35,7 @@ Before this, no program carried its release. The node agent answered a fixed `de
 
    A node whose OS is Talos is marked as rebooting, and its step says to suspend it first (item 9).
 9. **`mvmctl cluster suspend-node <node>` before a reboot, `resume-node <node>` after.** `suspend-node` does the following:
-   - It cordons the node, and records that it did on the Node.
+   - It cordons the node, and records that it did on the Node as `mvmd.garam.sh/cordoned-for-reboot`.
    - It finds each running Sandbox whose Pod of an mvmd RuntimeClass runs there.
    - It marks each Sandbox `mvmd.garam.sh/suspended-for-node: <node>` and sets it `Suspended`, so ADR 0187 keeps its VM on the node.
    - It waits until each such Pod is gone and its Sandbox carries `mvmd.garam.sh/suspend-snapshot`. It reports a Sandbox that did not get there in time, with its last `SuspendSnapshotFailed` event, and exits non-zero.
