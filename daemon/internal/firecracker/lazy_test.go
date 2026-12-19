@@ -156,3 +156,55 @@ func TestRestore_LoadsNothingWhileThePageServerIsAbsent(t *testing.T) {
 		assert.NotEqual(t, "/snapshot/load", r.Path)
 	}
 }
+
+// A snapshot's page list is linked into the run directory for the page server
+// to fetch ahead; without one, only a restore with a new identity links the
+// index as the request to record (ADR 0181). A restore that is not lazy links
+// neither.
+func TestDescribeRestore_LinksThePageListOrAsksForARecording(t *testing.T) {
+	n := lazyNode(t)
+	files, _ := indexedFiles(t)
+	index := files[1] + machine.StateIndexSuffix
+	spec := n.restoreSpec("tap-m2")
+	list := "/store/s1/state/snapshot.pages"
+	runFile := func(p machine.ProcessDescription, name string) (string, bool) {
+		for _, f := range p.RunFiles {
+			if f.Name == name {
+				return f.Path, true
+			}
+		}
+		return "", false
+	}
+
+	p, err := n.driver.DescribeRestore(context.Background(), "m2", spec, append(slices.Clone(files), list))
+	require.NoError(t, err)
+	got, ok := runFile(p, machine.PrefetchPages)
+	assert.True(t, ok)
+	assert.Equal(t, list, got)
+	_, ok = runFile(p, machine.RecordPages)
+	assert.False(t, ok, "a restore given a list records none")
+
+	spec.NewIdentity = true
+	p, err = n.driver.DescribeRestore(context.Background(), "m2", spec, files)
+	require.NoError(t, err)
+	got, ok = runFile(p, machine.RecordPages)
+	assert.True(t, ok, "a new identity without a list records")
+	assert.Equal(t, index, got)
+
+	spec.NewIdentity = false
+	p, err = n.driver.DescribeRestore(context.Background(), "m2", spec, files)
+	require.NoError(t, err)
+	_, ok = runFile(p, machine.RecordPages)
+	assert.False(t, ok, "a wake keeps its identity and records nothing")
+
+	spec.NewIdentity = true
+	whole, err := newNode(t).driver.DescribeRestore(context.Background(), "m2", spec, append(snapshotFiles(), list))
+	require.NoError(t, err)
+	_, ok = runFile(whole, machine.PrefetchPages)
+	assert.False(t, ok, "a restore that is not lazy fetches nothing ahead")
+	_, ok = runFile(whole, machine.RecordPages)
+	assert.False(t, ok)
+
+	_, err = n.driver.DescribeRestore(context.Background(), "m2", spec, append(slices.Clone(files), list, list))
+	assert.Error(t, err, "one page list")
+}

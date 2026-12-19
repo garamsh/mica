@@ -73,6 +73,8 @@ type fakeRuntime struct {
 	noPlugins map[string]bool
 	// noNested, when set, makes the Driver refuse nested virtualization.
 	noNested bool
+	// restoreErr, when set, is what every RestoreMachine answers.
+	restoreErr error
 	// prefixes are the Machine prefixes runtime info reports.
 	prefixes []string
 }
@@ -313,6 +315,9 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("RestoreMachine " + req.GetMachineId() + " " + req.GetSnapshotId())
+	if f.restoreErr != nil {
+		return nil, f.restoreErr
+	}
 	from, ok := f.snapshots[req.GetSnapshotId()]
 	if !ok || req.GetSnapshotDigest() != fakeDigest(req.GetSnapshotId()) {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "snapshot "+req.GetSnapshotId())

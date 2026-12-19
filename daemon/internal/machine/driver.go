@@ -159,6 +159,11 @@ type BootSpec struct {
 	// Hardware is what the Machine's starts give it beyond its resources; a
 	// Driver gives only what its capabilities report.
 	Hardware Hardware
+	// NewIdentity is set for a restore that gives the guest a new identity,
+	// the way a Machine is made from a template's snapshot (ADR 0118 item 2):
+	// a Driver that serves memory lazily records the pages such a guest
+	// touches when its snapshot carries no page list (ADR 0181).
+	NewIdentity bool
 }
 
 // HostDirectorySocket is the name in the run directory of the socket of the
@@ -168,6 +173,20 @@ const HostDirectorySocket = "virtiofsd.sock"
 // PageServerSocket is the name in the run directory of the socket the page
 // server of a restore listens on for the VMM's userfaultfd (ADR 0177).
 const PageServerSocket = "memory.sock"
+
+// The page list of a restore served through userfaultfd: the order its guest
+// first touched the pages of its memory file (ADR 0181). Each name is a file
+// in the run directory beside PageServerSocket.
+const (
+	// PrefetchPages is the page list the snapshot carries, which the page
+	// server resolves ahead of the guest.
+	PrefetchPages = "memory.pages"
+	// RecordPages, present when the snapshot carries no list, has the page
+	// server record the guest's first touches at TouchedPages.
+	RecordPages = "memory.record"
+	// TouchedPages is the page list the page server records.
+	TouchedPages = "memory.touched"
+)
 
 // OSForm reports whether the boot is an OS-form Machine's, which names its own
 // initrd (ADR 0058).

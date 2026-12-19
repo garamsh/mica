@@ -3,6 +3,7 @@ package pageserver
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -182,7 +183,7 @@ func TestServe_AnswersEachFaultWithItsWholePage(t *testing.T) {
 		},
 		copied: map[uint64][]byte{}, zeroed: map[uint64]uint64{},
 	}
-	err = Serve(f, mem, regions)
+	err = NewServer(f, mem, regions).Serve()
 	require.ErrorIs(t, err, os.ErrClosed, "Serve returns what ended Next")
 	assert.Equal(t, map[uint64][]byte{0x10000 + page: filled(page, 'm'), 0x40000 + page: filled(page, 'n')}, f.copied)
 	assert.Equal(t, map[uint64]uint64{0x10000: page, 0x40000 + page: page}, f.zeroed,
@@ -199,13 +200,114 @@ func TestServe_StopsAtAFaultItCannotAnswer(t *testing.T) {
 	regions := []Region{{Base: 0x10000, Size: page, PageSize: page}}
 
 	f := &fakeFaults{events: []Event{{Kind: PageFault, Addr: 0x90000}}, copied: map[uint64][]byte{}, zeroed: map[uint64]uint64{}}
-	assert.ErrorIs(t, Serve(f, mem, regions), errNoRegion)
+	assert.ErrorIs(t, NewServer(f, mem, regions).Serve(), errNoRegion)
 
 	f.events = []Event{{Kind: PageFault, Addr: 0x10000}}
-	err = Serve(f, mem, regions)
+	err = NewServer(f, mem, regions).Serve()
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, io.EOF))
 	assert.ErrorContains(t, err, "does not match its digest", "a damaged chunk reaches no guest")
 	assert.Empty(t, f.copied)
 	assert.Empty(t, f.zeroed)
+}
+
+// The server gives each page the first fault reaches to the recorder once, as
+// the memory file's offset, in the order the guest touched them.
+func TestServer_RecordsEachPageOnceInTheOrderItIsFirstTouched(t *testing.T) {
+	dir := t.TempDir()
+	mem, err := NewMemory(4*page, []Chunk{chunkFile(t, dir, 0, filled(4*page, 'r'))})
+	require.NoError(t, err)
+	defer mem.Close()
+	regions := []Region{{Base: 0x10000, Size: 2 * page, Offset: 2 * page, PageSize: page}, {Base: 0x40000, Size: 2 * page, Offset: 0, PageSize: page}}
+	f := &fakeFaults{
+		events: []Event{
+			{Kind: PageFault, Addr: 0x10000 + page + 5},
+			{Kind: PageFault, Addr: 0x40000},
+			{Kind: PageFault, Addr: 0x10000 + page},
+			{Kind: PageFault, Addr: 0x10000},
+		},
+		copied: map[uint64][]byte{}, zeroed: map[uint64]uint64{},
+	}
+	srv := NewServer(f, mem, regions)
+	var got []int64
+	srv.Record(func(off int64) { got = append(got, off) })
+	require.ErrorIs(t, srv.Serve(), os.ErrClosed)
+	assert.Equal(t, []int64{3 * page, 0, 2 * page}, got, "offsets in the memory file, first touches only")
+}
+
+// Prefetch resolves the list's pages in its order with what a fault would get,
+// passes over an offset no region maps and a page already resolved by the one
+// before it, and leaves a range the VMM removed to Serve.
+func TestServer_PrefetchResolvesTheListsPagesAhead(t *testing.T) {
+	dir := t.TempDir()
+	mem, err := NewMemory(4*page, []Chunk{chunkFile(t, dir, 0, filled(page, 'a')), chunkFile(t, dir, 2*page, filled(page, 'c'))})
+	require.NoError(t, err)
+	defer mem.Close()
+	regions := []Region{{Base: 0x10000, Size: 2 * page, Offset: 0, PageSize: page}, {Base: 0x40000, Size: page, Offset: 2 * page, PageSize: page}}
+	f := &fakeFaults{events: []Event{{Kind: Remove, Addr: 0x10000 + page, End: 0x10000 + 2*page}}, copied: map[uint64][]byte{}, zeroed: map[uint64]uint64{}}
+	srv := NewServer(f, mem, regions)
+	require.ErrorIs(t, srv.Serve(), os.ErrClosed, "the removal is taken first")
+
+	require.NoError(t, srv.Prefetch([]int64{2 * page, 0, 3 * page, page}))
+	assert.Equal(t, map[uint64][]byte{0x40000: filled(page, 'c'), 0x10000: filled(page, 'a')}, f.copied)
+	assert.Empty(t, f.zeroed, "the offset past every region is passed over, and the removed page left alone")
+
+	f.copied = map[uint64][]byte{}
+	mem2, err := NewMemory(2*page, nil)
+	require.NoError(t, err)
+	srv = NewServer(f, mem2, []Region{{Base: 0x10000, Size: 2 * page, PageSize: page}})
+	require.NoError(t, srv.Prefetch([]int64{page, page}))
+	assert.Equal(t, map[uint64]uint64{0x10000 + page: page}, f.zeroed, "a hole is the zero page, resolved once")
+}
+
+func TestServer_PrefetchStopsAtAPageItCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	bad := chunkFile(t, dir, 0, filled(page, 'b'))
+	bad.SHA256 = hex.EncodeToString(make([]byte, sha256.Size))
+	mem, err := NewMemory(page, []Chunk{bad})
+	require.NoError(t, err)
+	defer mem.Close()
+	f := &fakeFaults{copied: map[uint64][]byte{}, zeroed: map[uint64]uint64{}}
+	err = NewServer(f, mem, []Region{{Base: 0x10000, Size: page, PageSize: page}}).Prefetch([]int64{0})
+	assert.ErrorContains(t, err, "does not match its digest")
+	assert.Empty(t, f.copied)
+}
+
+func TestPages_RoundTripAndRefusals(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, WritePages(&buf, []int64{3 * page, 0, page}))
+	got, err := ReadPages(bytes.NewReader(buf.Bytes()), 4*page)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{3 * page, 0, page}, got)
+
+	entry := func(off uint64) []byte {
+		var b [8]byte
+		binary.LittleEndian.PutUint64(b[:], off)
+		return b[:]
+	}
+	list := func(parts ...[]byte) []byte { return bytes.Join(append([][]byte{[]byte(pagesMagic)}, parts...), nil) }
+	tests := map[string]struct {
+		raw  []byte
+		want string
+	}{
+		"no magic":         {entry(0), "magic"},
+		"partial offset":   {list(entry(0), []byte{1, 2}), "ends inside an offset"},
+		"unaligned offset": {list(entry(page + 1)), "not a page"},
+		"past the file":    {list(entry(4 * page)), "not a page"},
+		"too many":         {list(bytes.Repeat(entry(0), MaxPages+1)), "more than"},
+	}
+	for name, tt := range tests {
+		_, err := ReadPages(bytes.NewReader(tt.raw), 4*page)
+		assert.ErrorContains(t, err, tt.want, name)
+	}
+	_, err = ReadPages(bytes.NewReader(list(bytes.Repeat(entry(0), MaxPages))), 4*page)
+	assert.NoError(t, err, "control: MaxPages offsets")
+
+	w, err := NewPageWriter(io.Discard)
+	require.NoError(t, err)
+	assert.Error(t, w.Add(page+1), "an offset that is not a page's")
+	for range MaxPages {
+		require.NoError(t, w.Add(0))
+	}
+	assert.ErrorIs(t, w.Add(0), errFull)
 }

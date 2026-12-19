@@ -79,6 +79,11 @@ func Accept(l *net.UnixListener, fileSize int64) (*Uffd, []Region, error) {
 		closeFD(fd)
 		return nil, nil, err
 	}
+	// Next waits in poll, never in read, so it knows when no fault is queued.
+	if err := unix.SetNonblock(fd, true); err != nil {
+		closeFD(fd)
+		return nil, nil, fmt.Errorf("make the userfaultfd non-blocking: %w", err)
+	}
 	return &Uffd{fd: fd}, regions, nil
 }
 
@@ -106,21 +111,29 @@ func closeFD(fd int) {
 
 // Uffd is a userfaultfd the VMM registered its guest memory with.
 type Uffd struct {
-	fd  int
-	msg [uffdMsgSize]byte
+	fd   int
+	msg  [uffdMsgSize]byte
+	idle func()
 }
+
+// OnIdle has Next call fn each time it is about to wait because no fault is
+// queued, on Next's goroutine.
+func (u *Uffd) OnIdle(fn func()) { u.idle = fn }
 
 // Close closes the descriptor.
 func (u *Uffd) Close() error { return unix.Close(u.fd) }
 
-// Next implements Faults. It waits for the descriptor to be readable, so it
-// serves one opened with or without O_NONBLOCK. It returns os.ErrClosed once
-// the VMM's memory is gone.
+// Next implements Faults. It waits for the descriptor to be readable, which
+// Accept made non-blocking, calling the OnIdle function first. It returns
+// os.ErrClosed once the VMM's memory is gone.
 func (u *Uffd) Next() (Event, error) {
 	for {
 		n, err := unix.Read(u.fd, u.msg[:])
 		switch {
 		case errors.Is(err, unix.EAGAIN):
+			if u.idle != nil {
+				u.idle()
+			}
 			fds := []unix.PollFd{{Fd: int32(u.fd), Events: unix.POLLIN}}
 			if _, err := unix.Poll(fds, -1); err != nil && !errors.Is(err, unix.EINTR) {
 				return Event{}, fmt.Errorf("wait on the userfaultfd: %w", err)

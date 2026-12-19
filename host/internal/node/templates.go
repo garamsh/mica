@@ -178,6 +178,7 @@ func (t *Templates) making() map[string]bool {
 	ids := map[string]bool{}
 	for key := range t.pending {
 		ids[templateID(key)] = true
+		ids[templateID(key)+bootSnapshotSuffix] = true
 	}
 	return ids
 }
@@ -291,7 +292,9 @@ func hostnameOf(pod string) string {
 func templateID(key string) string { return "template-" + key[:16] }
 
 // make boots the template's VM, waits for its guest to be ready, snapshots it,
-// ends it and records the snapshot, superseding the template's older ones.
+// records the pages a restore of that snapshot touches into a second one
+// (recordPages), ends it and records the snapshot, superseding the template's
+// older ones.
 func (t *Templates) make(ctx context.Context, job templateJob) error {
 	runtime := t.shim.runtimes[job.handler]
 	id := templateID(job.key)
@@ -314,10 +317,12 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 	if err != nil {
 		return err
 	}
-	snap, err := runtime.SnapshotMachine(ctx, &v1alpha2.SnapshotMachineRequest{MachineId: id, SnapshotId: id, RequestId: "snapshot-" + id})
+	boot := id + bootSnapshotSuffix
+	first, err := runtime.SnapshotMachine(ctx, &v1alpha2.SnapshotMachineRequest{MachineId: id, SnapshotId: boot, RequestId: "snapshot-" + boot})
 	if err != nil {
 		return runtimeError("snapshot machine "+id, err)
 	}
+	snap, m := t.recordPages(ctx, runtime, id, snapshotRef{ID: first.GetSnapshotId(), Digest: first.GetDigest()}, m)
 	s := t.shim
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -329,9 +334,50 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 			held.Superseded = true
 		}
 	}
-	s.recs.Templates[job.key] = &templateSnapshot{Template: job.template, Handler: job.handler, Snapshot: snapshotRef{ID: snap.GetSnapshotId(), Digest: snap.GetDigest()}, MemoryBytes: m.GetResources().GetMemoryBytes(), Generation: job.generation}
-	t.log.Info("made a template snapshot", "template", job.template, "snapshot", snap.GetSnapshotId())
+	s.recs.Templates[job.key] = &templateSnapshot{Template: job.template, Handler: job.handler, Snapshot: snap, MemoryBytes: m.GetResources().GetMemoryBytes(), Generation: job.generation}
+	t.log.Info("made a template snapshot", "template", job.template, "snapshot", snap.ID)
 	return s.save()
+}
+
+// bootSnapshotSuffix names the template's first snapshot, the one of its boot,
+// after the template's own identifier.
+const bootSnapshotSuffix = "-boot"
+
+// recordPages restores the template's first snapshot into its Machine with a
+// new identity, which has the handler's mvmd record the pages the restored
+// guest touches, waits until that guest is ready and snapshots it again, so
+// that the template snapshot carries those pages for every restore of it to
+// fetch ahead (ADR 0181). It answers the second snapshot, and the Machine as
+// it was ready, once the first is deleted. A step that fails leaves the first
+// snapshot as the template's, with the booted Machine, since a snapshot that
+// carries no page list is still restored, only without the head start.
+func (t *Templates) recordPages(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id string, first snapshotRef, booted *v1alpha2.Machine) (snapshotRef, *v1alpha2.Machine) {
+	err := endMachine(ctx, runtime, id)
+	if err == nil {
+		_, err = runtime.RestoreMachine(ctx, &v1alpha2.RestoreMachineRequest{MachineId: id, RequestId: "restore-" + id, SnapshotId: first.ID, SnapshotDigest: first.Digest, Hostname: hostnameOf(id)})
+		if err != nil {
+			err = runtimeError("restore machine "+id, err)
+		}
+	}
+	var m *v1alpha2.Machine
+	if err == nil {
+		m, err = t.ready(ctx, runtime, id)
+	}
+	var snap *v1alpha2.SnapshotMachineResponse
+	if err == nil {
+		snap, err = runtime.SnapshotMachine(ctx, &v1alpha2.SnapshotMachineRequest{MachineId: id, SnapshotId: id, RequestId: "snapshot-" + id})
+		if err != nil {
+			err = runtimeError("snapshot machine "+id, err)
+		}
+	}
+	if err != nil {
+		t.log.Warn("the template snapshot carries no page list to fetch ahead: its boot's snapshot is kept", "machine", id, "snapshot", first.ID, "error", err)
+		return first, booted
+	}
+	if _, err := runtime.DeleteSnapshot(ctx, &v1alpha2.DeleteSnapshotRequest{SnapshotId: first.ID, SnapshotDigest: first.Digest}); err != nil {
+		t.log.Warn("delete a template's boot snapshot, which the reclaimer takes later", "snapshot", first.ID, "error", err)
+	}
+	return snapshotRef{ID: snap.GetSnapshotId(), Digest: snap.GetDigest()}, m
 }
 
 // ready waits until the template's Machine runs and every probe of it passes.

@@ -3,6 +3,7 @@ package firecracker_test
 import (
 	"context"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mvmd/daemon/internal/pageserver"
 )
 
 // snapshotFiles are the two files Snapshot returns, as the Snapshot Store hands
@@ -276,4 +278,59 @@ func TestRestore_RefusesAVMMOfAnotherVersionAndLoadsNothing(t *testing.T) {
 	for _, r := range f.seen() {
 		assert.NotEqual(t, "/snapshot/load", r.Path, "no snapshot is loaded into another release")
 	}
+}
+
+func writeList(t *testing.T, path string, pages ...int64) {
+	t.Helper()
+	f, err := os.Create(path)
+	require.NoError(t, err)
+	require.NoError(t, pageserver.WritePages(f, pages))
+	require.NoError(t, f.Close())
+}
+
+// A snapshot carries the page list its Machine's restore was given, else the
+// one its page server recorded when asked to, rewritten from its offsets; a
+// list that is not one, or one behind a link, is not carried, and neither is
+// a recording no restore asked for (ADR 0181).
+func TestSnapshot_CarriesTheMachinesPageList(t *testing.T) {
+	n := newNode(t)
+	f := &fakeAPI{}
+	n.booted(f)
+	require.NoError(t, os.WriteFile(filepath.Join(n.run, "snapshot.mem"), make([]byte, 4*pageserver.MinPage), 0o600))
+	list := filepath.Join(n.run, "snapshot.pages")
+	carried := func() []int64 {
+		t.Helper()
+		taken, err := n.driver.Snapshot(context.Background(), "m1")
+		require.NoError(t, err)
+		if len(taken.Files) == 2 {
+			return nil
+		}
+		require.Equal(t, []string{filepath.Join(n.run, "snapshot.state"), filepath.Join(n.run, "snapshot.mem"), list}, taken.Files)
+		in, err := os.Open(list)
+		require.NoError(t, err)
+		defer in.Close()
+		pages, err := pageserver.ReadPages(in, 4*pageserver.MinPage)
+		require.NoError(t, err)
+		return pages
+	}
+
+	writeList(t, filepath.Join(n.run, machine.TouchedPages), pageserver.MinPage)
+	assert.Nil(t, carried(), "a recording no restore asked for is not carried")
+	assert.NoFileExists(t, list)
+
+	require.NoError(t, os.WriteFile(filepath.Join(n.run, machine.RecordPages), nil, 0o444))
+	assert.Equal(t, []int64{pageserver.MinPage}, carried(), "the recorded list, when the restore asked for it")
+
+	writeList(t, filepath.Join(n.run, machine.PrefetchPages), 3*pageserver.MinPage, 0)
+	assert.Equal(t, []int64{3 * pageserver.MinPage, 0}, carried(), "the list the restore was given comes first")
+
+	writeList(t, filepath.Join(n.run, machine.PrefetchPages), 4*pageserver.MinPage)
+	assert.Nil(t, carried(), "a list past the memory file is not carried")
+
+	require.NoError(t, os.Remove(filepath.Join(n.run, machine.PrefetchPages)))
+	other := filepath.Join(t.TempDir(), "elsewhere")
+	writeList(t, other, 0)
+	require.NoError(t, os.Remove(filepath.Join(n.run, machine.TouchedPages)))
+	require.NoError(t, os.Symlink(other, filepath.Join(n.run, machine.TouchedPages)))
+	assert.Nil(t, carried(), "a list behind a link is not read")
 }
