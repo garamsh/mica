@@ -14,7 +14,9 @@
 #                                 builds each plugin on every base through the runtime API at
 #                                 <socket> into the OCI image layout <layouts>/<id> (mvmctl plugin
 #                                 build), the EROFS made with $MKFS_EROFS, the converter's pinned
-#                                 mkfs.erofs that make erofs-utils builds.
+#                                 mkfs.erofs that make erofs-utils builds. It builds the resolve
+#                                 check of plugins/resolve-check into <layouts>/resolve-check first,
+#                                 which nothing pushes.
 #   release.sh tags <prefix>      prints the tag every plugin of this release is published under,
 #                                 <prefix>/<id>:<Feature version>-<os ID>-<VERSION_ID>-amd64, which
 #                                 lib/plugin's Tag names (ADR 0182). A tag publishes once: a plugin
@@ -49,6 +51,8 @@ declare -A flags=(
   [docker]="--service mvmd-docker"
   [display]="--option resolution=1280x800 --option depth=24 --service mvmd-display-screen --service mvmd-display-wm --service mvmd-display-vnc --service mvmd-display-web"
 )
+# The names the Features download from, which build's resolve check resolves first.
+resolved=(deb.debian.org archive.ubuntu.com nodejs.org dl.google.com static.rust-lang.org download.docker.com github.com)
 # The builder VM's disk: rust and docker need more than the default.
 declare -A disk=([rust]=$((24 << 30)) [docker]=$((24 << 30)))
 
@@ -75,11 +79,29 @@ node_config() {
   [ -s "$dir/config.json" ] || fail "the mvmd configuration at $dir/config.json is empty"
 }
 
+# forward_taps inserts (-I) or deletes (-D) the iptables rules that accept what the builder VMs'
+# taps, mvmd<suffix> (daemon/internal/hostnet), forward. Docker sets the FORWARD chain's policy to
+# drop, as on a GitHub runner, and a packet is forwarded only when every table's forward hook accepts
+# it: a VM's packet mvmd's own nftables rules let through is dropped there. Those rules still decide
+# what a VM reaches.
+forward_taps() {
+  local op=$1 way
+  command -v iptables >/dev/null || return 0
+  for way in -i -o; do
+    if [ "$op" = -I ]; then
+      iptables -C FORWARD "$way" 'mvmd+' -j ACCEPT 2>/dev/null || iptables -I FORWARD "$way" 'mvmd+' -j ACCEPT
+    else
+      iptables -D FORWARD "$way" 'mvmd+' -j ACCEPT 2>/dev/null || true
+    fi
+  done
+}
+
 node_start() {
   local dir=$1 upstream=()
   [ -n "${GRPCURL:-}" ] || fail "GRPCURL names no grpcurl"
   mkdir -p "$dir/state" /sys/fs/cgroup/mvmd-supervisors
   sysctl -qw net.ipv4.ip_forward=1
+  forward_taps -I
   # The guest's resolvers are the host's upstream ones: systemd-resolved's stub on the loopback is
   # not reachable from a VM.
   mapfile -t upstream < <(awk '$1 == "nameserver" && $2 !~ /^127\./ { print $2 }' \
@@ -107,11 +129,16 @@ node_stop() {
   local dir=$1
   [ -f "$dir/mvmd.pid" ] || return 0
   kill "$(cat "$dir/mvmd.pid")" 2>/dev/null || true
+  forward_taps -D
 }
 
 build() {
   local socket=$1 layouts=$2 id base on=()
   for base in "${bases[@]}"; do on+=(--base "$base"); done
+  # The resolve check, a Feature of its own, fails in seconds on each base when a builder VM cannot
+  # resolve the names the Features download from, where a Feature would fail minutes later.
+  mvmctl plugin build "$here/resolve-check" "${on[@]}" --runtime "$socket" --output "$layouts/resolve-check" \
+    --mkfs-erofs "${MKFS_EROFS:-mkfs.erofs}" --option "hosts=${resolved[*]}"
   for id in "${ids[@]}"; do
     [ -f "$here/$id/devcontainer-feature.json" ] || fail "plugins/$id has no Feature"
     # shellcheck disable=SC2086 # each plugin's flags are words

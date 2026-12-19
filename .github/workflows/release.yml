@@ -551,31 +551,13 @@ jobs:
           echo "release: plugins to build: ${ids:-none}"
           echo "ids=$ids" >>"$GITHUB_OUTPUT"
 
-      - name: Install the release's mvmd
-        if: steps.wanted.outputs.ids != ''
-        run: |
-          set -- release/mvmctl_*.deb release/mvm-guest_*.deb release/mvm-vmm-firecracker_*.deb release/mvmd_*.deb
-          sudo apt-get install -y --no-install-recommends "${@/#/./}"
-          curl -fsSL -o grpcurl.tar.gz https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
-          echo "97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  grpcurl.tar.gz" | sha256sum -c -
-          tar -xzf grpcurl.tar.gz grpcurl
-
-      - name: Build mkfs.erofs
-        if: steps.wanted.outputs.ids != ''
-        run: make erofs-utils
-
-      - name: Start mvmd
-        if: steps.wanted.outputs.ids != ''
-        run: sudo GRPCURL="$PWD/grpcurl" plugins/release.sh node-start "$RUNNER_TEMP/node"
-
+      # Installs the release's mvmd, starts it, builds the plugins and stops it; it pushes nothing.
       - name: Build the plugins
         if: steps.wanted.outputs.ids != ''
-        env:
-          IDS: ${{ steps.wanted.outputs.ids }}
-        run: |
-          sudo IDS="$IDS" MKFS_EROFS="$PWD/converter/target/erofs-utils/mkfs.erofs" \
-            plugins/release.sh build "$RUNNER_TEMP/node/mvmd.sock" "$RUNNER_TEMP/plugins"
-          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/plugins"
+        uses: ./.github/actions/build-plugins
+        with:
+          packages: release
+          ids: ${{ steps.wanted.outputs.ids }}
 
       - name: Push the plugins
         if: steps.wanted.outputs.ids != ''
@@ -607,12 +589,6 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null
             echo "release: $ref verifies"
           done <plugins.txt
-
-      - name: Stop mvmd
-        if: always() && steps.wanted.outputs.ids != ''
-        run: |
-          sudo plugins/release.sh node-stop "$RUNNER_TEMP/node"
-          sudo tail -n 50 "$RUNNER_TEMP/node/mvmd.log" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# release-test.sh checks plugins/release.sh without a node: build's dry run names every default
-# plugin of ADR 0122 item 14 once, built on both bases by digest with the runtime socket, the
-# layout and the mkfs.erofs given, and each option it pins is one its Feature declares; IDS
+# release-test.sh checks plugins/release.sh without a node: build's dry run names the resolve check
+# and then every default plugin of ADR 0122 item 14 once, built on both bases by digest with the
+# runtime socket, the layout and the mkfs.erofs given, and each option it pins is one its Feature declares; IDS
 # chooses the plugins; tags names each plugin's tag on each base as lib/plugin's Tag does; push turns
 # what a stand-in mvmctl plugin push prints into <prefix>/<id>@<digest> lines, and fails on a line
 # without a digest or a layout that pushed nothing.
@@ -15,7 +15,10 @@ fail() { echo "release-test: $*" >&2; exit 1; }
 
 DRY_RUN=1 MKFS_EROFS=/m/mkfs.erofs "$here/release.sh" build /run/n.sock /out >"$work/build"
 ids=$(awk '{print $4}' "$work/build" | xargs -n1 basename | sort | tr '\n' ' ')
-[ "$ids" = "display docker go node python rust " ] || fail "build names the plugins $ids"
+[ "$ids" = "display docker go node python resolve-check rust " ] || fail "build names the plugins $ids"
+read -r _ _ _ first _ <"$work/build"
+[ "$(basename "$first")" = resolve-check ] || fail "build begins with $first, not the resolve check"
+grep -q -- '--option hosts=deb.debian.org ' "$work/build" || fail "the resolve check does not resolve deb.debian.org first"
 while read -r line; do
   read -r _ _ _ feature _ <<<"$line"
   id=$(basename "$feature")
@@ -42,7 +45,7 @@ for id in node python go rust docker display; do
   done
 done
 [ "$(wc -w <<<"$tags")" -eq 12 ] || fail "tags printed $(wc -w <<<"$tags") tags, not 12"
-[ "$(IDS="go display" DRY_RUN=1 "$here/release.sh" build /s /o | awk '{print $4}' | xargs -n1 basename | tr '\n' ' ')" = "go display " ] \
+[ "$(IDS="go display" DRY_RUN=1 "$here/release.sh" build /s /o | tail -n +2 | awk '{print $4}' | xargs -n1 basename | tr '\n' ' ')" = "go display " ] \
   || fail "IDS does not choose the plugins built"
 
 # The stand-in mvmctl prints what plugin push prints for two bases, or $PUSHED when it is set.
@@ -77,4 +80,4 @@ if "$here/release.sh" node-config "$work/node" 192.0.2.1 >/dev/null 2>&1; then
   fail "node-config took an empty template"
 fi
 
-echo "release-test: release.sh builds the six default plugins on both bases with their pinned options and services, and push names each plugin it pushed by digest, and node-config writes the node's configuration"
+echo "release-test: release.sh builds the resolve check and then the six default plugins on both bases with their pinned options and services, and push names each plugin it pushed by digest, and node-config writes the node's configuration"
