@@ -544,21 +544,18 @@ func (s *Shim) templateStartFor(ctx context.Context, c *container, job templateJ
 	return templates.start(ctx, nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}, job)
 }
 
-// startFromTemplate starts a container's VM from its template's snapshot: a
-// warm pool's waits on the node's disk, as a VM asleep there, and any other
-// is restored now with a new identity. The caller holds s.mu.
-func (s *Shim) startFromTemplate(ctx context.Context, c *container) error {
-	from := c.FromTemplate
-	disk := diskSleep{Snapshot: from.Snapshot, MemoryBytes: from.MemoryBytes, Ended: true, Template: true, Hostname: from.Hostname}
-	if from.Pooled {
-		disk.Since, disk.Cause = time.Now(), causeWarmPool
-		c.Disk = &disk
-		return nil
-	}
-	disk.Restoring = c.MachineID
-	if _, err := s.restoreFrom(ctx, s.runtimes[c.Handler], disk, c.Handler, c.CgroupPath); err != nil {
-		return runtimeError("restore machine "+c.MachineID+" from template snapshot "+from.Snapshot.ID, err)
-	}
-	s.watch(c.ID)
-	return nil
+// templateDisk answers the VM of a template's snapshot as one asleep on the
+// node's disk: a warm pool's waits there, and any other is restored from it
+// with a new identity.
+func templateDisk(from *templateStart) diskSleep {
+	return diskSleep{Snapshot: from.Snapshot, MemoryBytes: from.MemoryBytes, Ended: true, Template: true, Hostname: from.Hostname}
+}
+
+// poolFromTemplate starts a warm pool's container: its VM waits on the
+// node's disk, as a VM asleep there, until a wake restores it. The caller
+// holds s.mu.
+func poolFromTemplate(c *container) {
+	disk := templateDisk(c.FromTemplate)
+	disk.Since, disk.Cause = time.Now(), causeWarmPool
+	c.Disk = &disk
 }

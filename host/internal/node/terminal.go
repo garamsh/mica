@@ -162,11 +162,21 @@ func relayTerminalInput(ctx context.Context, target *vm, execID string, lines *b
 	return nil
 }
 
+// inputBackoff is the first and inputBackoffMax the longest wait before a
+// write of terminal input mvmd took none of is made again.
+const (
+	inputBackoff    = 5 * time.Millisecond
+	inputBackoffMax = 500 * time.Millisecond
+)
+
 // writeTerminalInput writes data at offset, again from mvmd's accepted
 // offset while the command has not taken all of it, and answers the offset
-// after it.
+// after it. A write mvmd took none of, as when the command reads no input,
+// is made again after a wait that doubles up to inputBackoffMax, and is
+// back to inputBackoff once a write takes some.
 func writeTerminalInput(ctx context.Context, target *vm, execID string, offset uint64, data []byte, closing bool) (uint64, error) {
 	end := offset + uint64(len(data))
+	wait := inputBackoff
 	for {
 		resp, err := target.runtime.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{
 			MachineId: target.machineID, ExecId: execID, Offset: offset, Data: data, Close: closing,
@@ -181,6 +191,16 @@ func writeTerminalInput(ctx context.Context, target *vm, execID string, offset u
 		if accepted < offset {
 			return offset, fmt.Errorf("write input: mvmd took input to %d, before %d", accepted, offset)
 		}
+		if accepted == offset {
+			select {
+			case <-ctx.Done():
+				return offset, ctx.Err()
+			case <-time.After(wait):
+			}
+			wait = min(2*wait, inputBackoffMax)
+			continue
+		}
+		wait = inputBackoff
 		data, offset = data[accepted-offset:], accepted
 	}
 }

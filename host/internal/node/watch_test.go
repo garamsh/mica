@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -94,6 +95,44 @@ func TestAContainerEndedWithNoExitOfItsOwnIsLogged(t *testing.T) {
 				assert.Contains(t, logged.String(), "the Machine stopped with no end of its entrypoint")
 			} else {
 				assert.NotContains(t, logged.String(), "container ended with no exit of its own")
+			}
+		})
+	}
+}
+
+// A relay whose output mvmd no longer holds from where it stopped moves on to
+// the earliest offset mvmd holds, and a failure to record that is logged. The
+// control is the same relay with the records writable: no warning, and the
+// offset recorded.
+func TestAFailedRecordOfTheRelayedOutputIsLogged(t *testing.T) {
+	for name, fail := range map[string]bool{"records unwritable": true, "records writable": false} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			rt.outputGone = map[string]uint64{"ctr-1": 5}
+			dir := t.TempDir()
+			var once sync.Once
+			rt.onRead = func(string) {
+				if fail {
+					once.Do(func() { require.NoError(t, os.RemoveAll(dir)) })
+				}
+			}
+			path, shim := serveShim(t, filepath.Join(dir, "state.json"), rt, rt.serve(t))
+			var logged syncBuffer
+			shim.log = slog.New(slog.NewTextHandler(&logged, nil))
+			api := shimClient(t, path)
+			out := filepath.Join(t.TempDir(), "stdout")
+			require.NoError(t, os.WriteFile(out, nil, 0o600))
+			startContainerWith(t, api, &v1alpha1.Stdio{Stdout: out}, "")
+
+			require.Eventually(t, func() bool {
+				shim.mu.Lock()
+				defer shim.mu.Unlock()
+				return shim.recs.Containers["ctr-1"].Proc.Relayed == 5
+			}, 5*time.Second, 10*time.Millisecond, "the setup: the relay moved on to the earliest offset")
+			if fail {
+				assert.Eventually(t, func() bool { return strings.Contains(logged.String(), "record the relayed output") }, 5*time.Second, 10*time.Millisecond)
+			} else {
+				assert.NotContains(t, logged.String(), "record the relayed output")
 			}
 		})
 	}

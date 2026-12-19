@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -317,4 +318,63 @@ func TestNodeAPIProxyPassesAWebSocket(t *testing.T) {
 		assert.Equal(t, "echo "+msg, reply, "the upgraded connection reaches the guest both ways")
 	}
 	assert.Equal(t, time.Duration(0), p.shim.sleep.idleFor("ctr-1"), "an open WebSocket is a use of the VM")
+}
+
+// heldSandboxes holds the first Sandbox read, answering what it read before
+// it was held, until release is closed.
+type heldSandboxes struct {
+	*fakeSandboxes
+	mu      sync.Mutex
+	first   bool
+	held    chan struct{}
+	release chan struct{}
+}
+
+func (h *heldSandboxes) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (SandboxObject, error) {
+	h.mu.Lock()
+	obj, err := h.fakeSandboxes.Sandbox(ctx, ref)
+	first := !h.first
+	h.first = true
+	h.mu.Unlock()
+	if first {
+		close(h.held)
+		<-h.release
+	}
+	return obj, err
+}
+
+func (h *heldSandboxes) SetAnnotation(ctx context.Context, ref nodeapi.Sandbox, rv, key string, value *string) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fakeSandboxes.SetAnnotation(ctx, ref, rv, key, value)
+}
+
+// A port exposed while a Pod's first read of its ports is under way stays
+// known: the read, older than the change, does not overwrite it. The setup
+// checks that the read answered what it read before the change.
+func TestAnExposeDuringTheFirstReadIsKept(t *testing.T) {
+	p := newPortAPI(t)
+	sandboxes := &heldSandboxes{fakeSandboxes: p.sandboxes, held: make(chan struct{}), release: make(chan struct{})}
+	book := NewPortBook(sandboxes)
+
+	read := make(chan exposure, 1)
+	go func() {
+		e, err := book.exposed(t.Context(), testSandbox, "uid-1")
+		assert.NoError(t, err)
+		read <- e
+	}()
+	<-sandboxes.held
+	set := make(chan error, 1)
+	go func() {
+		_, err := book.set(t.Context(), testSandbox, "uid-1", 8080, true)
+		set <- err
+	}()
+	time.Sleep(50 * time.Millisecond) // the expose is made, or waits on the read
+	close(sandboxes.release)
+	require.Empty(t, (<-read).ports, "the setup: the first read answers what it read before the expose")
+	require.NoError(t, <-set)
+
+	e, err := book.exposed(t.Context(), testSandbox, "uid-1")
+	require.NoError(t, err)
+	assert.Equal(t, []int{8080}, e.ports)
 }

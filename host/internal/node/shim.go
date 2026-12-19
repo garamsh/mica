@@ -505,15 +505,13 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 		if err := s.startExec(ctx, c, req.GetExecId(), p); err != nil {
 			return nil, err
 		}
-	case c.Kind == kindContainer && c.FromTemplate != nil:
-		if err := s.startFromTemplate(ctx, c); err != nil {
-			return nil, err
-		}
+	case c.Kind == kindContainer && c.FromTemplate != nil && c.FromTemplate.Pooled:
+		poolFromTemplate(c)
 	case c.Kind == kindContainer:
 		if err := s.bootOrRestore(ctx, c); err != nil {
 			return nil, err
 		}
-		if c.FromSuspend {
+		if c.FromSuspend && c.FromTemplate == nil {
 			// The Suspender's next pass takes the Sandbox's annotation and pin
 			// off and hands the snapshot to the container.
 			s.restoredSuspend(c)
@@ -528,20 +526,30 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 }
 
 // bootOrRestore starts a created container's VM, restoring it from the
-// snapshot its record names or booting it, outside s.mu, which the caller
-// holds and holds again on return: a restore takes as long as its memory
-// does, and no other container's call waits on it. A Kill or Delete of the
-// container meanwhile is answered first; the VM started for it is stopped and
-// the Start is refused.
+// template snapshot or the snapshot its record names, or booting it, outside
+// s.mu, which the caller holds and holds again on return: a restore takes as
+// long as its memory does, and no other container's call waits on it. A Kill
+// of the container meanwhile is answered first; the VM started for it is
+// stopped and the Start is refused. A Delete of the container is refused
+// until the start returns.
 func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 	runtime := s.runtimes[c.Handler]
-	from := c.FromSnapshot
+	var restore *diskSleep
+	var what string
+	switch {
+	case c.FromTemplate != nil:
+		disk := templateDisk(c.FromTemplate)
+		restore, what = &disk, "template snapshot "+disk.Snapshot.ID
+	case c.FromSnapshot != nil:
+		restore, what = &diskSleep{Snapshot: *c.FromSnapshot}, "snapshot "+c.FromSnapshot.ID
+	}
 	s.starting[c.ID] = true
 	s.mu.Unlock()
 	var err error
-	if from != nil {
-		if _, err = s.restoreFrom(ctx, runtime, diskSleep{Snapshot: *from, Restoring: c.MachineID}, c.Handler, c.CgroupPath); err != nil {
-			err = runtimeError("restore machine "+c.MachineID+" from snapshot "+from.ID, err)
+	if restore != nil {
+		restore.Restoring = c.MachineID
+		if _, err = s.restoreFrom(ctx, runtime, *restore, c.Handler, c.CgroupPath); err != nil {
+			err = runtimeError("restore machine "+c.MachineID+" from "+what, err)
 		}
 	} else if _, err = runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: c.MachineID}); err != nil {
 		err = runtimeError("start machine "+c.MachineID, err)
@@ -758,19 +766,14 @@ func (s *Shim) Wait(ctx context.Context, req *v1alpha1.WaitRequest) (*v1alpha1.W
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p, err = s.findSame(req.GetContainerId(), req.GetExecId(), p); err != nil {
-		return nil, err
+	// A process that exited answers its exit even when a Delete took it
+	// after the wake; one a Delete took before it ever ran has none.
+	if p.Exit == nil {
+		if _, cur, err := s.find(req.GetContainerId(), req.GetExecId()); err != nil || cur != p {
+			return nil, notFound(req.GetContainerId(), req.GetExecId())
+		}
 	}
 	return &v1alpha1.WaitResponse{Exit: protoExit(p.Exit)}, nil
-}
-
-// findSame answers p while the records still hold it under the id pair, and
-// not-found once a Delete took it. The caller holds s.mu.
-func (s *Shim) findSame(containerID, execID string, p *process) (*process, error) {
-	if _, cur, err := s.find(containerID, execID); err != nil || cur != p {
-		return nil, notFound(containerID, execID)
-	}
-	return p, nil
 }
 
 var protoStatus = map[procStatus]v1alpha1.Status{
@@ -808,6 +811,8 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 	if p.Status == statusRunning {
 		return nil, status.Errorf(codes.FailedPrecondition, "process is running")
 	}
+	// A Delete during start is refused until the start returns: the VM it
+	// makes is not yet the record's to delete.
 	if req.GetExecId() == "" && s.starting[c.ID] {
 		return nil, status.Errorf(codes.FailedPrecondition, "container %q is starting", c.ID)
 	}

@@ -89,6 +89,8 @@ type NodeAPI struct {
 	guest  *http.Transport
 	log    *slog.Logger
 	mux    *http.ServeMux
+	// removes holds each handler's runtime found to serve Remove file.
+	removes removeServed
 }
 
 // maxBodyBytes bounds a request body other than a file's.

@@ -211,7 +211,7 @@ func (s *Shim) wakeFromDisk(ctx context.Context, target *vm) (*v1alpha2.Machine,
 		m, err := s.resumeSnapshotted(ctx, runtime, snapshotted)
 		if err != nil || m != nil {
 			if m != nil {
-				err = s.woken(ctx, target, runtime, m, disk, false)
+				err = s.woken(ctx, target, runtime, m, disk)
 			}
 			return m, err
 		}
@@ -220,7 +220,7 @@ func (s *Shim) wakeFromDisk(ctx context.Context, target *vm) (*v1alpha2.Machine,
 	if err != nil {
 		return nil, err
 	}
-	return m, s.woken(ctx, target, runtime, m, disk, true)
+	return m, s.woken(ctx, target, runtime, m, disk)
 }
 
 // resumeSnapshotted answers the Machine a VM was snapshotted from, resumed,
@@ -298,9 +298,10 @@ func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 
 // woken records the container's VM awake as m: its snapshot left to delete,
 // and, when the Pod's request was shrunk, the VM on the wake reserve until
-// its grow is in effect. A container that ended meanwhile has its Machine
-// ended again.
-func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeServiceClient, m *v1alpha2.Machine, disk diskSleep, restored bool) error {
+// its grow is in effect, whether it was restored or its snapshotted Machine
+// resumed: either runs above the shrunk request. A container that ended
+// meanwhile has its Machine ended again.
+func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeServiceClient, m *v1alpha2.Machine, disk diskSleep) error {
 	s.mu.Lock()
 	cur, ok := s.recs.Containers[target.key]
 	if !ok || cur.Proc.Status != statusRunning || cur.Disk == nil {
@@ -316,9 +317,9 @@ func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeSe
 		cur.FromTemplate.Pooled = false
 	}
 	if cur.Memory != nil {
-		if cur.Memory.Shrunk && restored {
+		if cur.Memory.Shrunk {
 			cur.Memory.Reserve, cur.Memory.Covered = disk.MemoryBytes, false
-		} else if !cur.Memory.Shrunk {
+		} else {
 			cur.Memory = nil
 		}
 	}
@@ -431,6 +432,11 @@ func (d *DiskSleeper) pass(ctx context.Context) {
 		if h.stopped {
 			continue
 		}
+		if h.disk != nil && h.disk.Restoring != "" {
+			if err := d.adopt(ctx, h); err != nil {
+				d.log.Warn("adopt a VM restored from the node's disk that the records lost", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			}
+		}
 		if h.disk != nil && !h.disk.Ended {
 			if err := d.finish(ctx, h.key); err != nil {
 				d.log.Warn("end the Machine of a VM snapshotted to the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
@@ -449,6 +455,42 @@ func (d *DiskSleeper) pass(ctx context.Context) {
 		held = d.shim.heldVMs()
 	}
 	d.cover(ctx, held)
+}
+
+// adopt takes as the VM the Machine a restore made that the records do not
+// know of, as a node agent ended between the restore and its record leaves
+// it: the VM runs while the records hold it asleep on the disk, so its Pod's
+// request would be shrunk under it, until a wake found it.
+func (d *DiskSleeper) adopt(ctx context.Context, h heldVM) error {
+	defer d.shim.sleep.turning(h.key)()
+	d.shim.mu.Lock()
+	c, ok := d.shim.recs.Containers[h.key]
+	if !ok || c.Disk == nil || c.Disk.Restoring == "" || c.Proc.Status != statusRunning {
+		d.shim.mu.Unlock()
+		return nil
+	}
+	disk := *c.Disk
+	d.shim.mu.Unlock()
+	resp, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: disk.Restoring})
+	switch {
+	case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
+		return nil
+	case err != nil:
+		return &runtimeCallError{"inspect", err}
+	}
+	m := resp.GetMachine()
+	paused := m.GetState() == v1alpha2.MachineState_MACHINE_STATE_PAUSED
+	if !paused && m.GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		// A restore that failed half way: the next wake ends it.
+		return nil
+	}
+	if err := d.shim.woken(ctx, h.vm(d.shim), h.runtime, m, disk); err != nil {
+		return err
+	}
+	if paused {
+		d.shim.sleep.paused(h.key, causeUnknown)
+	}
+	return nil
 }
 
 // finish ends the Machine of a VM whose move to the disk stopped after its
@@ -516,7 +558,7 @@ func (d *DiskSleeper) resize(ctx context.Context, sandbox nodeapi.Sandbox, h hel
 	case h.stopped:
 	case h.disk != nil && h.disk.Ended && (m == nil || (!m.Shrunk && m.Refused == "")):
 		d.shrink(ctx, sandbox, h)
-	case h.disk == nil && m != nil && m.Shrunk && !m.Suspended:
+	case h.disk == nil && m != nil && m.Shrunk && !m.Suspended && m.Refused == "":
 		d.grow(ctx, sandbox, h)
 	}
 }
@@ -610,18 +652,33 @@ func (d *DiskSleeper) grow(ctx context.Context, sandbox nodeapi.Sandbox, h heldV
 		return
 	}
 	if spec := pod.Spec.Containers[i].Resources.Requests[corev1.ResourceMemory]; spec.Cmp(want) != 0 {
-		if err := d.opts.Resizer.ResizeMemory(ctx, sandbox.Namespace, sandbox.Name, h.memory.Container, want); err != nil {
+		err := d.opts.Resizer.ResizeMemory(ctx, sandbox.Namespace, sandbox.Name, h.memory.Container, want)
+		switch {
+		case errors.Is(err, ErrResizeRefused):
+			// Asked again it is refused again: the VM stays on the reserve.
+			d.log.Warn("the grow of the memory request of a Pod whose VM woke from the node's disk is refused; it is not asked again", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			d.shim.update(h.key, func(c *container) {
+				if c.Memory != nil {
+					c.Memory.Refused = err.Error()
+				}
+			})
+		case err != nil:
 			d.log.Warn("grow the memory request of a Pod whose VM woke from the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 		}
 		return
 	}
 	switch reason, message, pending := resizePending(pod); {
 	case pending && reason == corev1.PodReasonInfeasible:
-		if err := d.opts.Resizer.SuspendSandbox(ctx, sandbox); err != nil {
+		switch err := d.opts.Resizer.SuspendSandbox(ctx, sandbox); {
+		case errors.Is(err, ErrSandboxNotFound):
+			// No Sandbox is left to suspend: its Pod goes with it.
+			d.log.Info("the Sandbox whose memory cannot grow back on this node is gone", "namespace", sandbox.Namespace, "name", sandbox.Name, "message", message)
+		case err != nil:
 			d.log.Warn("suspend a Sandbox whose memory cannot grow back on this node", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 			return
+		default:
+			d.log.Info("the Sandbox is made Suspended: its memory cannot grow back on this node", "namespace", sandbox.Namespace, "name", sandbox.Name, "message", message)
 		}
-		d.log.Info("the Sandbox is made Suspended: its memory cannot grow back on this node", "namespace", sandbox.Namespace, "name", sandbox.Name, "message", message)
 		d.shim.update(h.key, func(c *container) {
 			if c.Memory != nil {
 				c.Memory.Suspended = true
