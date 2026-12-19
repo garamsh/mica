@@ -1,6 +1,6 @@
 # ADR 0180: A plugin layer is a read-only file named by its digest that many Machines attach, and the runtime API applies plugins and starts with hardware, amending ADR 0009
 
-> Status: accepted
+> Status: accepted; item 6 amended by [ADR 0184](./0184-a-template-snapshot-bakes-the-plugins-that-start-services-made-when-prebaked-or-at-a-combinations-third-ask-in-a-day-within-a-disk-budget-and-a-snapshot-records-its-layers-amending-adr-0180-item-6-and-adr-0172-item-3.md)
 > Date: 2026-12-19
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

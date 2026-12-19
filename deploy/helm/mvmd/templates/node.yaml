@@ -270,6 +270,9 @@ spec:
             {{- with .Values.node.reclaimAfter }}
             - --reclaim-after={{ . }}
             {{- end }}
+            {{- with .Values.node.templateDiskBudget }}
+            - --template-disk-budget={{ . }}
+            {{- end }}
             {{- if $egress }}
             - --egress-control={{ include "mvmd.gatewayRunDir" . }}/control.sock
             - --egress-listen={{ .Values.gateway.listenAddress }}

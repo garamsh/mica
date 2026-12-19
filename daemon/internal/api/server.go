@@ -205,7 +205,7 @@ func (s *Server) GetRuntimeInfo(ctx context.Context, _ *v1alpha2.GetRuntimeInfoR
 		}
 	}
 	d := s.driver
-	info := &v1alpha2.DriverInfo{Driver: &v1alpha2.Driver{Name: d.Name, Version: d.Version}, CpuModel: d.CPUModel}
+	info := &v1alpha2.DriverInfo{Driver: &v1alpha2.Driver{Name: d.Name, Version: d.Version}, CpuModel: d.CPUModel, GuestAgentDigest: d.GuestAgentDigest}
 	if d.Limits != (machine.DriverLimits{}) {
 		info.Limits = &v1alpha2.DriverLimits{MaxVcpus: d.Limits.MaxVCPUs}
 	}

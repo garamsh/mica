@@ -53,9 +53,6 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 	if m.pb.GetHostDirectory() != nil {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" shares a host directory, which a snapshot cannot hold")
 	}
-	if len(m.pb.GetLayers()) > 0 {
-		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" holds layers, which a snapshot cannot record yet")
-	}
 	pb := &v1alpha2.Snapshot{
 		Id: req.GetSnapshotId(), MachineId: m.pb.GetId(), ImageDigest: m.pb.GetImageDigest(),
 		Driver: proto.CloneOf(m.pb.GetDriver()), CpuModel: cpuModel, RootDiskBytes: m.pb.GetRootDiskBytes(),
@@ -80,8 +77,9 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 }
 
 // RestoreMachine implements v1alpha2.RuntimeServiceServer: a new Machine, Running, with the
-// snapshot's spec and annotations, the request's network policy and cgroup, and exactly the snapshot's
-// disks, each held by no Machine and of the size the snapshot recorded.
+// snapshot's spec and annotations, the request's network policy and cgroup, exactly the snapshot's
+// disks, each held by no Machine and of the size the snapshot recorded, and its layers, each still in
+// the node's layer directory.
 func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineRequest) (*v1alpha2.RestoreMachineResponse, error) {
 	if err := req.Validate(); err != nil {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, err.Error())
@@ -137,6 +135,11 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "disk "+sd.GetDiskId()+" of the snapshot is held by Machine "+d.pb.GetHolderMachineId())
 		case d.pb.GetSizeBytes() != sd.GetSizeBytes():
 			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "disk "+sd.GetDiskId()+" of the snapshot changed since it was taken")
+		}
+	}
+	for _, l := range snap.machine.GetLayers() {
+		if _, ok := s.layers[l.GetDigest()]; !ok {
+			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "layer "+l.GetDigest()+" of the snapshot is not in the node's layer directory")
 		}
 	}
 	pb := proto.CloneOf(snap.machine)

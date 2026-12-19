@@ -104,7 +104,7 @@ func New(cfg Config) (*Driver, error) {
 // with userfaultfd the memory file is the one state file a restore reads
 // chunk by chunk.
 func (d *Driver) Info() machine.DriverInfo {
-	info := machine.DriverInfo{Name: "firecracker", Version: Version, CPUModel: d.cpuModel,
+	info := machine.DriverInfo{Name: "firecracker", Version: Version, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256,
 		Limits:       machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs, MaxCommandLine: machine.MaxClientCommandLine(bootParams(d.goarch))},
 		Capabilities: []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug}}
 	if d.cfg.Userfaultfd != "" {
