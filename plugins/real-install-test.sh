@@ -20,7 +20,7 @@ declare -A checks=(
   [python]='python3 --version && python3 -c "import ssl, sqlite3, venv" && pip3 --version'
   [go]='cd "$(mktemp -d)" && printf "package main\nfunc main() { println(\"ok\") }\n" >m.go && go run m.go'
   [rust]='cd "$(mktemp -d)" && cargo new -q hello && cd hello && cargo run -q'
-  [docker]='docker --version && docker compose version && dockerd --version'
+  [docker]='docker --version && docker compose version && dockerd --version && test -x /usr/local/bin/mvmd-docker && /usr/sbin/iptables --version | grep -q legacy'
 )
 
 for base in "$@"; do

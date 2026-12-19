@@ -43,7 +43,7 @@ declare -A flags=(
   [python]="--option version=3.14.11+20261215"
   [go]="--option version=1.27.5"
   [rust]="--option version=1.100.1"
-  [docker]="--service dockerd"
+  [docker]="--service mvmd-docker"
   [display]="--option resolution=1280x800 --option depth=24 --service mvmd-display-screen --service mvmd-display-wm --service mvmd-display-vnc --service mvmd-display-web"
 )
 # The builder VM's disk: rust and docker need more than the default.
