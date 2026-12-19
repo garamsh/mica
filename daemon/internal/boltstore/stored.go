@@ -117,6 +117,9 @@ type storedSpec struct {
 	// Cgroup is absent from a record written before it existed, and from one
 	// whose Machine was created with none.
 	Cgroup string `json:"Cgroup,omitempty"`
+	// Hostname is absent from a record written before it existed (ADR 0172),
+	// and from one whose Machine kept its snapshot's identity or was created.
+	Hostname string `json:"Hostname,omitempty"`
 }
 
 // storedHostDirectory is a Machine's host directory as it is written.
@@ -441,6 +444,7 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 		Annotations:        s.Annotations,
 		HostDirectory:      storeHostDirectory(s.HostDirectory),
 		Cgroup:             s.Cgroup,
+		Hostname:           s.Hostname,
 	}, nil
 }
 
@@ -536,6 +540,7 @@ func (s storedSpec) load() (machine.Spec, error) {
 		Annotations:        s.Annotations,
 		HostDirectory:      loadHostDirectory(s.HostDirectory),
 		Cgroup:             s.Cgroup,
+		Hostname:           s.Hostname,
 	}, nil
 }
 
