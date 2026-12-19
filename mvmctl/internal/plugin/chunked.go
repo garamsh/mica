@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -124,9 +125,7 @@ func (c *Chunked) send(ctx context.Context, method string, u *url.URL, body []by
 	if err != nil {
 		return nil, err
 	}
-	for k, v := range header {
-		req.Header[k] = v
-	}
+	maps.Copy(req.Header, header)
 	req.ContentLength = int64(len(body))
 	resp, err := c.client().Do(req)
 	if err != nil {
