@@ -98,6 +98,9 @@ spec:
             {{- if .Values.tokenBroker.audience }}
             - --token-broker-token-file=/var/run/secrets/mvmd.garam.sh/token-broker/token
             {{- end }}
+            {{- if .Values.tokenBroker.ca.configMap }}
+            - --token-broker-ca-file=/etc/sluice/token-broker-ca/ca.crt
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -123,6 +126,11 @@ spec:
             {{- if .Values.tokenBroker.audience }}
             - name: token-broker
               mountPath: /var/run/secrets/mvmd.garam.sh/token-broker
+              readOnly: true
+            {{- end }}
+            {{- if .Values.tokenBroker.ca.configMap }}
+            - name: token-broker-ca
+              mountPath: /etc/sluice/token-broker-ca
               readOnly: true
             {{- end }}
       volumes:
@@ -158,5 +166,16 @@ spec:
                   audience: {{ .Values.tokenBroker.audience }}
                   expirationSeconds: 3600
                   path: token
+        {{- end }}
+        {{- with .Values.tokenBroker.ca }}
+        {{- if .configMap }}
+        {{- /* The roots the broker's certificate chains to, from a ConfigMap the caller's install keeps in this namespace. */}}
+        - name: token-broker-ca
+          configMap:
+            name: {{ .configMap }}
+            items:
+              - key: {{ required "tokenBroker.ca.key must name the CA's key in tokenBroker.ca.configMap" .key }}
+                path: ca.crt
+        {{- end }}
         {{- end }}
 {{- end }}

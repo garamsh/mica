@@ -31,6 +31,10 @@ type machine struct {
 	files *guestFiles
 	// execs are the commands the guest was asked to run, by exec identifier.
 	execs map[string]*guestExec
+	// plugins are the plugins the guest merged at the last Apply plugins, and serviceStarts how
+	// often each "<plugin>/<service>" started; a Machine that leaves Running merges none.
+	plugins       []*v1alpha2.Plugin
+	serviceStarts map[string]int
 }
 
 func (m *machine) running() bool {
@@ -48,11 +52,12 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 	switch state {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		if m.pb.GetGuestAgent() == nil && m.pb.GetOsBoot() == nil {
-			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal}}
+			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal, featurePlugins}}
 		}
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 	default:
 		m.cutShort("the Machine left Running")
+		m.plugins = nil
 		if m.console != nil {
 			close(m.console)
 			m.console = nil

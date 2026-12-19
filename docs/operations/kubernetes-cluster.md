@@ -48,6 +48,31 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `gateway.listenAddress` | the node address the gateway listens on; set, the node agent sets the gateway's table |
 | `gateway.events.sink` | the CloudEvents sink of the gateway's usage and limits |
 | `tokenBroker.address`, `tokenBroker.audience` | the app token broker the operator's caller runs, and the audience of the gateway's ServiceAccount token for it ([ADR 0174](../architecture/adr/0174-the-egress-gateway-asks-a-token-broker-its-caller-runs-for-a-short-lived-access-token-of-an-app-an-organization-connected-and-the-node-agent-gives-it-each-vms-sandbox-and-principal.md) item 8); empty, no broker is set |
+| `tokenBroker.ca.configMap`, `tokenBroker.ca.key` (`ca.crt`) | a ConfigMap in `gateway.namespace` holding the PEM roots a `dns:///` broker's certificate chains to, mounted on the gateway as `--token-broker-ca-file`; empty, the gateway trusts the host's roots (§The token broker's CA) |
+
+### The token broker's CA
+
+A broker reached at `dns:///` is verified against the roots in `--token-broker-ca-file`. A broker that signs its own serving certificate, as garam's connector does, is trusted only through `tokenBroker.ca`. Kubernetes mounts a ConfigMap of the Pod's own namespace alone, so the ConfigMap must be in `gateway.namespace` (`mvmd-gateway`). With a `dns:///` address and no CA, the chart still installs, and warns in the rendered manifest and in the notes `helm install` prints.
+
+When the broker is garam's connector, its chart writes the ConfigMap `<release>-token-broker` with key `ca.crt` into each namespace of its `connector.tokenBroker.caNamespaces` (default `[mvmd-gateway]`), and keeps it in step with its serving certificates (garamsh/garam#3131). Install mvmd first, so the namespace exists. For a garam release `garam` in `garam-system`, the connector's `<release>-token-broker` holds these values:
+
+```yaml
+tokenBroker:
+  address: dns:///garam-connector.garam-system.svc:8443   # its token-broker key
+  audience: garam-token-broker                            # its audience key
+  ca:
+    configMap: garam-token-broker
+    key: ca.crt
+```
+
+For any other broker, put its CA into `gateway.namespace` yourself and name it, for example by copying it:
+
+```
+kubectl -n <broker-namespace> get configmap <broker-ca> -o jsonpath='{.data.ca\.crt}' > broker-ca.crt
+kubectl -n mvmd-gateway create configmap broker-ca --from-file=ca.crt=broker-ca.crt
+```
+
+and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. The gateway reads the file once, at start, until garamsh/sluice#23 has it read the file again. Restart it after the CA changes: `kubectl -n mvmd-gateway rollout restart daemonset/sluice`. garam's connector issues a new certificate each time it starts and replaces it every 60 days.
 
 Our own test cluster's values are `deploy/helm/mvmd/ci/test-cluster-values.yaml`: Talos nodes with the state on a user volume at `/var/mnt/mvmd-state` without verity, and the taint `mvmd.garam.sh/bot`.
 

@@ -88,6 +88,9 @@ type Server struct {
 	diskSnapshots map[string]*diskSnapshot
 	// pullable are the images a pull fetches, by digest.
 	pullable map[string]pullable
+	// layers are the layers the node's layer directory holds, by digest; nil on a node with no
+	// layer directory.
+	layers map[string]layerFile
 	// bootSets are the boot sets a client added, by name, with the Creates resolving each.
 	bootSets map[string]*bootSet
 	deadline fence

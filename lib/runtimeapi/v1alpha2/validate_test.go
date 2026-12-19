@@ -335,3 +335,49 @@ func TestValidateProbes(t *testing.T) {
 		})
 	}
 }
+
+func TestLayerRequests_Validate_RefuseADigestNotSha256(t *testing.T) {
+	assert.NoError(t, (&v1alpha2.AttachLayerRequest{MachineId: "m", Digest: digest}).Validate())
+	assert.Error(t, (&v1alpha2.AttachLayerRequest{MachineId: "m", Digest: "sha512:00"}).Validate())
+	assert.NoError(t, (&v1alpha2.DetachLayerRequest{MachineId: "m", Digest: digest}).Validate())
+	assert.Error(t, (&v1alpha2.DetachLayerRequest{MachineId: "m"}).Validate())
+}
+
+func TestApplyPluginsRequest_Validate(t *testing.T) {
+	plugin := func(name string) *v1alpha2.Plugin {
+		return &v1alpha2.Plugin{Name: name, UsrLayer: digest, Services: []*v1alpha2.PluginService{{Name: "daemon", Argv: []string{"/usr/bin/dockerd"}}}}
+	}
+	many := func(n int) []*v1alpha2.Plugin {
+		var ps []*v1alpha2.Plugin
+		for i := range n {
+			ps = append(ps, plugin("p"+strings.Repeat("x", i)))
+		}
+		return ps
+	}
+	tests := []struct {
+		name    string
+		plugins []*v1alpha2.Plugin
+		valid   bool
+	}{
+		{"none, which unmerges every plugin", nil, true},
+		{"one with an etc layer", []*v1alpha2.Plugin{{Name: "node", UsrLayer: digest, EtcLayer: digest}}, true},
+		{"the most", many(v1alpha2.MaxPlugins), true},
+		{"one too many", many(v1alpha2.MaxPlugins + 1), false},
+		{"a name given twice", []*v1alpha2.Plugin{plugin("go"), plugin("go")}, false},
+		{"a name the guest refuses", []*v1alpha2.Plugin{plugin("go lang")}, false},
+		{"no usr layer", []*v1alpha2.Plugin{{Name: "go"}}, false},
+		{"an etc layer not a digest", []*v1alpha2.Plugin{{Name: "go", UsrLayer: digest, EtcLayer: "latest"}}, false},
+		{"a service with no program", []*v1alpha2.Plugin{{Name: "go", UsrLayer: digest, Services: []*v1alpha2.PluginService{{Name: "s"}}}}, false},
+		{"a service named twice", []*v1alpha2.Plugin{{Name: "go", UsrLayer: digest, Services: []*v1alpha2.PluginService{{Name: "s", Argv: []string{"a"}}, {Name: "s", Argv: []string{"b"}}}}}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := (&v1alpha2.ApplyPluginsRequest{MachineId: "m", Plugins: tc.plugins}).Validate()
+			if tc.valid {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
+}

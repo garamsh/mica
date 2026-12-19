@@ -87,6 +87,18 @@ type Service interface {
 	// policy equal to the one in effect succeeds and changes nothing, and a
 	// failure leaves the one in effect.
 	SetNetworkPolicy(ctx context.Context, id MachineID, policy NetworkPolicy) error
+	// AttachLayer and DetachLayer attach and detach the node's plugin layer of
+	// the digest, read-only and shared by any number of Machines (ADR 0180).
+	// A node with no layer directory, and a Paused or Faulted Machine, are
+	// ErrPreconditionFailed; a digest the directory holds no file of is
+	// ErrNotFound.
+	AttachLayer(ctx context.Context, id MachineID, digest string) error
+	DetachLayer(ctx context.Context, id MachineID, digest string) error
+	// ApplyPlugins has the Running Machine's guest merge the plugins, the
+	// whole list, and returns each service's exec. A layer the Machine has not
+	// attached, a guest that did not name FeaturePlugins at its boot and a
+	// plugin the guest refuses for its base are ErrPreconditionFailed.
+	ApplyPlugins(ctx context.Context, id MachineID, plugins []Plugin) ([]PluginServiceExec, error)
 
 	// The guest access calls need the Machine Running and fail with
 	// ErrPreconditionFailed otherwise.
@@ -210,6 +222,8 @@ type machineLock struct {
 }
 
 type service struct {
+	// layers is nil where the node has no layer directory (ADR 0180).
+	layers     Layers
 	driver     Driver
 	supervisor Supervision
 	network    Network

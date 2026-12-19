@@ -416,6 +416,11 @@ type Guest interface {
 	// has the agent mount the disk there (ADR 0053); a repeat carries the same
 	// MountPath and ReadOnly.
 	FindDisk(ctx context.Context, id MachineID, a DiskAttachment) error
+	// ApplyPlugins asks the agent to merge the plugins, the whole list, the
+	// first lowest, and returns the exec each service runs under. A plugin
+	// built for another base is a *PluginRefusedError, and the guest changed
+	// nothing.
+	ApplyPlugins(ctx context.Context, id MachineID, plugins []GuestPlugin) ([]PluginServiceExec, error)
 	// GrowDisk asks the agent to read the device size of a disk it found and
 	// to grow the ext4 filesystem mounted from it to that size (ADR 0050,
 	// 0055), and returns the device size the guest sees. A disk with no mount

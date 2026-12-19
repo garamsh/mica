@@ -27,3 +27,13 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{/* The webhook's Service name, its namespace's DNS name and its serving Secret. */}}
 {{- define "mvmd.webhookService" -}}mvm-controller{{- end -}}
 {{- define "mvmd.webhookSecret" -}}mvm-controller-tls{{- end -}}
+
+{{/*
+mvmd.tokenBrokerCAWarning is the warning for a dns:/// tokenBroker.address without tokenBroker.ca, and
+empty otherwise (checks.yaml, NOTES.txt).
+*/}}
+{{- define "mvmd.tokenBrokerCAWarning" -}}
+{{- if and (hasPrefix "dns:///" .Values.tokenBroker.address) (not .Values.tokenBroker.ca.configMap) -}}
+tokenBroker.address is a dns:/// broker and tokenBroker.ca names no ConfigMap, so the gateway verifies the broker against the host's roots alone; set tokenBroker.ca.configMap to the broker's CA ConfigMap in {{ .Values.gateway.namespace }} unless its certificate chains to a root the host trusts
+{{- end -}}
+{{- end -}}
