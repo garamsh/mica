@@ -179,3 +179,27 @@ func TestWakeProxyReachesAVMRestoredFromTheDisk(t *testing.T) {
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1-r1"), "the first connection restored the VM")
 	assert.Equal(t, "ctr-1-r1", record(t, shim, "ctr-1").MachineID)
 }
+
+// A Pod come later that names a node port another Pod's VM is served on
+// takes no port from it, however its name sorts: ws-0 sorts before ws-1.
+// The control is ws-1's VM stopped, which frees the port for ws-0.
+func TestWakeProxyKeepsAServedPortWithItsPod(t *testing.T) {
+	nodePort := freePort(t)
+	annotation := strconv.Itoa(nodePort) + ":8080"
+	p, _, shim := newWakeProxy(t, annotation)
+	p.sync(t.Context())
+	require.Contains(t, p.serving, nodePort, "the setup: ws-1's port is served")
+
+	startPodNamed(t, shim, "pod-0", "ctr-0", "ws-0", "uid-0")
+	p.pods.(*fakePods).pods["team-a/ws-0"] = Pod{UID: "uid-0", Annotations: map[string]string{AnnotationWakePorts: annotation}}
+	p.sync(t.Context())
+	require.Contains(t, p.serving, nodePort)
+	assert.Equal(t, "ws-1", p.serving[nodePort].target.sandbox.Name, "the Pod the port serves keeps it")
+
+	shim.mu.Lock()
+	shim.recs.Containers["ctr-1"].Proc.Status = statusStopped
+	shim.mu.Unlock()
+	p.sync(t.Context())
+	require.Contains(t, p.serving, nodePort)
+	assert.Equal(t, "ws-0", p.serving[nodePort].target.sandbox.Name, "control: a port no Pod is served on goes to the other")
+}
