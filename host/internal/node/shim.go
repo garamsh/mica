@@ -98,6 +98,9 @@ type Shim struct {
 	// its id: odd while one runs, so the watch takes neither its stop nor a
 	// state read across it as the container's end.
 	restarts map[string]uint64
+	// starting holds each container whose VM a Start boots or restores
+	// outside s.mu, so a second Start or a Delete is refused meanwhile.
+	starting map[string]bool
 
 	// sleep keeps each VM's use and sleep, which has a lock of its own.
 	sleep *sleepBook
@@ -135,7 +138,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{window: NewWindow(release.Version()), path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
+	s := &Shim{window: NewWindow(release.Version()), path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, starting: map[string]bool{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range recs.Containers {
@@ -237,7 +240,12 @@ func (s *Shim) stop(containerID, execID string, p *process, exitStatus uint32) {
 	}
 	p.Status = statusStopped
 	p.Exit = &exit{Status: exitStatus, ExitedAt: time.Now().UTC()}
-	k := procKey{containerID, execID}
+	s.release(procKey{containerID, execID})
+}
+
+// release wakes a process's waiters and forgets its channel. The caller
+// holds s.mu.
+func (s *Shim) release(k procKey) {
 	if ch, ok := s.done[k]; ok {
 		close(ch)
 		delete(s.done, k)
@@ -349,13 +357,27 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 	if _, err := s.hold(c); err != nil {
 		return nil, err
 	}
-	if err := s.createMachine(ctx, runtime, c, spec.Process, env, probes, repository, digest); err != nil {
-		s.mu.Lock()
-		delete(s.recs.Containers, c.ID)
-		delete(s.done, procKey{c.ID, ""})
-		saveErr := s.save()
+	err = s.createMachine(ctx, runtime, c, spec.Process, env, probes, repository, digest)
+	s.mu.Lock()
+	ours := s.recs.Containers[c.ID] == c
+	if err != nil {
+		var saveErr error
+		if ours {
+			delete(s.recs.Containers, c.ID)
+			s.release(procKey{c.ID, ""})
+			saveErr = s.save()
+		}
 		s.mu.Unlock()
 		return nil, errors.Join(err, saveErr)
+	}
+	s.mu.Unlock()
+	if !ours {
+		// A Delete took the record while the image was pulled: the VM made
+		// for it has no container, and goes.
+		if _, err := runtime.DeleteMachine(context.WithoutCancel(ctx), &v1alpha2.DeleteMachineRequest{MachineId: c.MachineID}); err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+			s.log.Warn("delete the machine of a container deleted while it was created", "machine", c.MachineID, "error", err)
+		}
+		return nil, status.Errorf(codes.Aborted, "container %q was deleted while it was created", c.ID)
 	}
 	return &v1alpha1.CreateResponse{Pid: c.Proc.PID}, nil
 }
@@ -472,6 +494,9 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 	if req.GetExecId() != "" && c.Proc.Status != statusRunning {
 		return nil, status.Errorf(codes.FailedPrecondition, "container %q is %s", c.ID, c.Proc.Status)
 	}
+	if req.GetExecId() == "" && s.starting[c.ID] {
+		return nil, status.Errorf(codes.FailedPrecondition, "container %q is starting", c.ID)
+	}
 	if p.Status != statusCreated {
 		return nil, status.Errorf(codes.FailedPrecondition, "process is %s, not created", p.Status)
 	}
@@ -480,23 +505,18 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 		if err := s.startExec(ctx, c, req.GetExecId(), p); err != nil {
 			return nil, err
 		}
-	case c.Kind == kindContainer && c.FromSnapshot != nil:
-		if _, err := s.restoreFrom(ctx, s.runtimes[c.Handler], diskSleep{Snapshot: *c.FromSnapshot, Restoring: c.MachineID}, c.Handler, c.CgroupPath); err != nil {
-			return nil, runtimeError("restore machine "+c.MachineID+" from snapshot "+c.FromSnapshot.ID, err)
-		}
-		if c.FromSuspend {
-			// The Suspender's next pass takes the Sandbox's annotation and pin
-			// off and hands the snapshot to the container.
-			s.restoredSuspend(c)
-		}
-		s.watch(c.ID)
 	case c.Kind == kindContainer && c.FromTemplate != nil:
 		if err := s.startFromTemplate(ctx, c); err != nil {
 			return nil, err
 		}
 	case c.Kind == kindContainer:
-		if _, err := s.runtimes[c.Handler].StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: c.MachineID}); err != nil {
-			return nil, runtimeError("start machine "+c.MachineID, err)
+		if err := s.bootOrRestore(ctx, c); err != nil {
+			return nil, err
+		}
+		if c.FromSuspend {
+			// The Suspender's next pass takes the Sandbox's annotation and pin
+			// off and hands the snapshot to the container.
+			s.restoredSuspend(c)
 		}
 		s.watch(c.ID)
 	}
@@ -505,6 +525,41 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 		return nil, err
 	}
 	return &v1alpha1.StartResponse{Pid: p.PID}, nil
+}
+
+// bootOrRestore starts a created container's VM, restoring it from the
+// snapshot its record names or booting it, outside s.mu, which the caller
+// holds and holds again on return: a restore takes as long as its memory
+// does, and no other container's call waits on it. A Kill or Delete of the
+// container meanwhile is answered first; the VM started for it is stopped and
+// the Start is refused.
+func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
+	runtime := s.runtimes[c.Handler]
+	from := c.FromSnapshot
+	s.starting[c.ID] = true
+	s.mu.Unlock()
+	var err error
+	if from != nil {
+		if _, err = s.restoreFrom(ctx, runtime, diskSleep{Snapshot: *from, Restoring: c.MachineID}, c.Handler, c.CgroupPath); err != nil {
+			err = runtimeError("restore machine "+c.MachineID+" from snapshot "+from.ID, err)
+		}
+	} else if _, err = runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: c.MachineID}); err != nil {
+		err = runtimeError("start machine "+c.MachineID, err)
+	}
+	s.mu.Lock()
+	delete(s.starting, c.ID)
+	if err != nil {
+		return err
+	}
+	if s.recs.Containers[c.ID] == c && c.Proc.Status == statusCreated {
+		return nil
+	}
+	s.wg.Go(func() {
+		if _, err := runtime.StopMachine(s.ctx, &v1alpha2.StopMachineRequest{MachineId: c.MachineID, GracePeriod: durationpb.New(0)}); err != nil {
+			s.log.Warn("stop the machine of a container ended while it started", "machine", c.MachineID, "error", err)
+		}
+	})
+	return status.Errorf(codes.FailedPrecondition, "container %q ended while it started", c.ID)
 }
 
 // wakeFor wakes the VM of a running container that sleeps under its Pod,
@@ -703,7 +758,19 @@ func (s *Shim) Wait(ctx context.Context, req *v1alpha1.WaitRequest) (*v1alpha1.W
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if p, err = s.findSame(req.GetContainerId(), req.GetExecId(), p); err != nil {
+		return nil, err
+	}
 	return &v1alpha1.WaitResponse{Exit: protoExit(p.Exit)}, nil
+}
+
+// findSame answers p while the records still hold it under the id pair, and
+// not-found once a Delete took it. The caller holds s.mu.
+func (s *Shim) findSame(containerID, execID string, p *process) (*process, error) {
+	if _, cur, err := s.find(containerID, execID); err != nil || cur != p {
+		return nil, notFound(containerID, execID)
+	}
+	return p, nil
 }
 
 var protoStatus = map[procStatus]v1alpha1.Status{
@@ -741,10 +808,13 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 	if p.Status == statusRunning {
 		return nil, status.Errorf(codes.FailedPrecondition, "process is running")
 	}
+	if req.GetExecId() == "" && s.starting[c.ID] {
+		return nil, status.Errorf(codes.FailedPrecondition, "container %q is starting", c.ID)
+	}
 	resp := &v1alpha1.DeleteResponse{Pid: p.PID, Exit: protoExit(p.Exit)}
 	if req.GetExecId() != "" {
 		delete(c.Execs, req.GetExecId())
-		delete(s.done, procKey{c.ID, req.GetExecId()})
+		s.release(procKey{c.ID, req.GetExecId()})
 		return resp, s.save()
 	}
 	for id, other := range s.recs.Containers {
@@ -767,6 +837,9 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 		}
 	}
 	delete(s.recs.Containers, c.ID)
-	delete(s.done, procKey{c.ID, ""})
+	s.release(procKey{c.ID, ""})
+	for id := range c.Execs {
+		s.release(procKey{c.ID, id})
+	}
 	return resp, s.save()
 }

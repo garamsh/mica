@@ -60,6 +60,11 @@ type fakeRuntime struct {
 	// when set, is called with each SnapshotMachine's snapshot id first.
 	snapshotErr error
 	onSnapshot  func(id string)
+	// onPull and onStart, when set, are called first by each PullImage with
+	// its repository and each StartMachine with its machine, outside mu, so
+	// a test holds the call where it wants.
+	onPull  func(repository string)
+	onStart func(id string)
 	// layerDir is the node's layer directory, where AttachLayer finds the
 	// file of a digest; layers are each machine's attached layers and the
 	// file each was found at, hardware what its last start that named one
@@ -157,6 +162,9 @@ func (f *fakeRuntime) callsMade() []string {
 }
 
 func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
+	if f.onPull != nil {
+		f.onPull(req.GetImage().GetRepository())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("PullImage " + req.GetImage().GetRepository() + "@" + req.GetImage().GetDigest())
@@ -206,6 +214,9 @@ func (f *fakeRuntime) transition(call, id string, state v1alpha2.MachineState) (
 }
 
 func (f *fakeRuntime) StartMachine(_ context.Context, req *v1alpha2.StartMachineRequest) (*v1alpha2.StartMachineResponse, error) {
+	if f.onStart != nil {
+		f.onStart(req.GetMachineId())
+	}
 	f.mu.Lock()
 	if h := req.GetHardware(); h != nil {
 		if h.GetNestedVirtualization() && f.noNested {
