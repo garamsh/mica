@@ -306,7 +306,7 @@ jobs:
 
           go_groups='[
             {"name":"controller","modules":"./controller","sums":"controller/go.sum\ngo.work.sum","prep":"","rust":"false"},
-            {"name":"daemon","modules":"./daemon","sums":"daemon/go.sum\ngo.work.sum","prep":"channel-binaries","rust":"true"},
+            {"name":"daemon","modules":"./daemon","sums":"daemon/go.sum\ngo.work.sum","prep":"erofs-utils channel-binaries","rust":"true"},
             {"name":"e2e","modules":"./e2e","sums":"e2e/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"host","modules":"./host","sums":"host/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"mvmctl","modules":"./mvmctl","sums":"mvmctl/go.sum\ngo.work.sum","prep":"erofs-utils","rust":"false"},
@@ -378,8 +378,8 @@ jobs:
         if: ${{ contains(matrix.prep, 'erofs-utils') }}
       # TEST_TIMEOUT bounds each package's tests below the job's timeout: a test that hangs fails its
       # package with every goroutine printed, instead of the job being cancelled with no log. prep
-      # names what the group's tests read before test-go: mvmctl's the pinned mkfs.erofs, the
-      # daemon's the host-side channel binaries.
+      # names what the group's tests read before test-go: the pinned mkfs.erofs (the daemon's and
+      # mvmctl's) and the host-side channel binaries (the daemon's).
       - name: Check the modules of the group
         env:
           TEST_TIMEOUT: 20m
