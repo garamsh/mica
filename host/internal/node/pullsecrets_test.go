@@ -270,7 +270,7 @@ func TestWithNoKubeletIdentityAPodWithAPullSecretIsRefused(t *testing.T) {
 		cluster.mu.Lock()
 		cluster.pods["team-a/ws-1"] = pod
 		cluster.mu.Unlock()
-		shim.SetPullSecrets(NoPullIdentity{Cause: errors.New("no kubeconfig at /var/lib/kubelet/kubeconfig")})
+		shim.SetPullSecrets(NoPullIdentity{Cause: errors.New("no kubeconfig at /etc/kubernetes/kubeconfig-kubelet")})
 
 		ctx := t.Context()
 		spec := []byte(testSpec)
@@ -286,7 +286,7 @@ func TestWithNoKubeletIdentityAPodWithAPullSecretIsRefused(t *testing.T) {
 		require.Error(t, err, name)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err), name)
 		assert.Contains(t, err.Error(), "no kubelet identity", name)
-		assert.Contains(t, err.Error(), "no kubeconfig at /var/lib/kubelet/kubeconfig", name, "the cause is said")
+		assert.Contains(t, err.Error(), "no kubeconfig at /etc/kubernetes/kubeconfig-kubelet", name, "the cause is said")
 		assert.NotContains(t, rt.callsMade(), "PullImage registry.example/ws/base@"+testDigest, name+": nothing was pulled")
 	}
 }
