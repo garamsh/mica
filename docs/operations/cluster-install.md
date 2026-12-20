@@ -166,7 +166,7 @@ spec:
         subjectRegExp: '^https://github\.com/garamsh/mvmd/\.github/workflows/release\.yml@refs/tags/'
 ```
 
-The fields are in `lib/workspaceapi/trustpolicies.yaml`: cosign public keys or keyless identities with an optional Sigstore trusted root, and Notation certificates with their identities. A policy holds no secret. mvmd's chart grants garam nothing on it; garam's chart may let garam write it where you turn that on in its values.
+The fields are in `lib/workspaceapi/trustpolicies.yaml`: cosign public keys or keyless identities with an optional Sigstore trusted root, and Notation certificates with their identities. A policy holds no secret. A key, certificate or identity `mvm-controller` cannot read verifies no image: with `requireSignature` every new image is refused naming it, and without it the Pod is admitted with a warning naming it. mvmd's chart grants garam nothing on it; garam's chart may let garam write it where you turn that on in its values.
 
 ## Plugins in your own registry
 
