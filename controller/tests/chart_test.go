@@ -184,7 +184,7 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 // TestChart_RuntimeClassesAreThePackagedOnes holds the default render of the RuntimeClasses to
 // packaging/kubernetes/runtimeclasses.yaml, the chart adding its labels alone.
 func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
-	objs := render(t)
+	objs := render(t, allOnValues...)
 	b, err := os.ReadFile(filepath.Join("..", "..", "packaging", "kubernetes", "runtimeclasses.yaml"))
 	require.NoError(t, err)
 	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096)
@@ -202,6 +202,32 @@ func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
 		n++
 	}
 	assert.Equal(t, 2, n)
+}
+
+// TestChart_RuntimeClassesAnnounceWhatTheirNodesServe holds the annotation sandbox.garam.sh/capabilities
+// of each RuntimeClass (ADR 0193 item 6): the node API's and egress's entries only when the node
+// serves them, a value overriding a class's list, an empty one leaving the annotation out, and
+// grow-disk in none.
+func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
+	announced := func(objs []*unstructured.Unstructured, class string) (string, bool) {
+		v, ok, err := unstructured.NestedString(find(t, objs, "RuntimeClass", class).Object, "metadata", "annotations", "sandbox.garam.sh/capabilities")
+		require.NoError(t, err)
+		return v, ok
+	}
+	for _, class := range []string{"mvmd-light", "mvmd-computer"} {
+		got, ok := announced(render(t), class)
+		require.True(t, ok)
+		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1", got, "no node API and no gateway table: %s", class)
+		got, _ = announced(render(t, allOnValues...), class)
+		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1", got, class)
+		assert.NotContains(t, got, "grow-disk")
+	}
+	objs := render(t, "--set", "runtimeClassCapabilities.mvmd-light=snapshot/v1,runtimeClassCapabilities.mvmd-computer=")
+	got, ok := announced(objs, "mvmd-light")
+	assert.True(t, ok)
+	assert.Equal(t, "snapshot/v1", got)
+	_, ok = announced(objs, "mvmd-computer")
+	assert.False(t, ok, "an empty list leaves the annotation out")
 }
 
 // TestChart_NodeAPIClusterRoleIsBoundToNobody holds the ClusterRole sandbox-node-api (NAPI-19 of the
