@@ -2,6 +2,7 @@ package node
 
 import (
 	"net/http"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
 )
 
 // testClock is a clock a test moves by hand.
@@ -127,4 +129,60 @@ func TestIdlePauserPausesAVMOnlyOnceItIsUnusedForTheIdleTime(t *testing.T) {
 	asleep := shim.sleep.paused(machineID, "not this")
 	assert.Equal(t, "no use for 10m0s", asleep.cause)
 	assert.True(t, asleep.since.Equal(clock.now()))
+}
+
+// A use begun after the IdlePauser judged a VM idle, and before it paused
+// it, keeps the VM running: the pause looks again holding the VM against
+// any wake. The control is the same pass with no use begun, which pauses it.
+func TestIdlePauserLooksAgainBeforeItPauses(t *testing.T) {
+	for name, used := range map[string]bool{"a use begun meanwhile": true, "no use": false} {
+		t.Run(name, func(t *testing.T) {
+			_, rt, _, shim := newNodeAPIWith(t, cleanPods())
+			clock := newTestClock()
+			shim.sleep.now = clock.now
+			p := NewIdlePauser(shim, 10*time.Minute, time.Hour, testLog())
+			p.pass(t.Context())
+			clock.advance(time.Hour)
+
+			unlock := shim.sleep.turning("ctr-1")
+			passed := make(chan struct{})
+			go func() { defer close(passed); p.pass(t.Context()) }()
+			time.Sleep(50 * time.Millisecond) // the pass has judged the VM idle and waits on it
+			if used {
+				defer shim.sleep.use("ctr-1")()
+			}
+			unlock()
+			<-passed
+			want := v1alpha2.MachineState_MACHINE_STATE_PAUSED
+			if used {
+				want = v1alpha2.MachineState_MACHINE_STATE_RUNNING
+			}
+			assert.Equal(t, want, rt.state("ctr-1"))
+		})
+	}
+}
+
+// A deleted container's VM leaves no entry in the sleepBook, with no
+// IdlePauser running to forget it, and a use ending after the delete makes
+// none.
+func TestADeletedContainerLeavesNoSleepEntry(t *testing.T) {
+	rt := newFakeRuntime()
+	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	done := shim.sleep.use("ctr-1")
+	shim.sleep.mu.Lock()
+	_, held := shim.sleep.vms["ctr-1"]
+	shim.sleep.mu.Unlock()
+	require.True(t, held, "the setup: the VM has an entry")
+
+	_, err := api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 9})
+	require.NoError(t, err)
+	waitFor(t, api, "ctr-1", "")
+	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
+	require.NoError(t, err)
+	done()
+	shim.sleep.mu.Lock()
+	defer shim.sleep.mu.Unlock()
+	assert.NotContains(t, shim.sleep.vms, "ctr-1")
 }

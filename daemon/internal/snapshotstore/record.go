@@ -47,6 +47,9 @@ type record struct {
 	State      []string `json:"state"`
 	// Disks is absent from a record written before disks were recorded.
 	Disks []recordDisk `json:"disks,omitempty"`
+	// Layers is absent from a record written before layers were recorded, and
+	// from one whose Machine attached none (ADR 0184).
+	Layers []recordLayer `json:"layers,omitempty"`
 	// CreatedUnixNano is when the snapshot was stored, in nanoseconds since the
 	// Unix epoch. It is absent from a record written before it was recorded.
 	CreatedUnixNano int64 `json:"created_unix_nano,omitempty"`
@@ -170,10 +173,22 @@ type recordDisk struct {
 	ModUnixNano int64  `json:"mod_unix_nano"`
 }
 
+// recordLayer is a plugin layer the Machine had attached: its digest, its
+// size and the filesystem UUID of its superblock.
+type recordLayer struct {
+	Digest    string `json:"digest"`
+	SizeBytes uint64 `json:"size_bytes"`
+	UUID      string `json:"uuid"`
+}
+
 func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) ([]byte, error) {
 	var disks []recordDisk
 	for _, d := range s.Disks {
 		disks = append(disks, recordDisk{ID: string(d.Disk), ReadOnly: d.ReadOnly, MountPath: d.MountPath, SizeBytes: d.SizeBytes, ModUnixNano: d.ModTime.UnixNano()})
+	}
+	var layers []recordLayer
+	for _, l := range s.Layers {
+		layers = append(layers, recordLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
 	}
 	var env []recordEnv
 	for _, e := range s.Spec.Env {
@@ -224,6 +239,7 @@ func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) 
 		KernelName:         s.Compat.KernelName,
 		State:              state,
 		Disks:              disks,
+		Layers:             layers,
 		CreatedUnixNano:    created,
 		Command:            s.Spec.Command,
 		Args:               s.Spec.Args,
@@ -277,6 +293,10 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 	for _, d := range r.Disks {
 		disks = append(disks, machine.SnapshotDisk{Disk: machine.DiskID(d.ID), ReadOnly: d.ReadOnly, MountPath: d.MountPath, SizeBytes: d.SizeBytes, ModTime: time.Unix(0, d.ModUnixNano)})
 	}
+	var layers []machine.Layer
+	for _, l := range r.Layers {
+		layers = append(layers, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
 	var env []machine.EnvVar
 	for _, e := range r.Env {
 		env = append(env, machine.EnvVar{Name: e.Name, Value: e.Value})
@@ -324,7 +344,8 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 		Compat: machine.SnapshotCompat{
 			Driver: r.Driver, Version: r.DriverVersion, CPUModel: r.CPUModel, KernelDigest: r.KernelDigest, KernelName: r.KernelName,
 		},
-		Disks: disks,
+		Disks:  disks,
+		Layers: layers,
 	}, r, nil
 }
 

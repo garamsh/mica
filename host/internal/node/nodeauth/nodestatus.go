@@ -2,19 +2,29 @@ package nodeauth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/garamsh/mvmd/host/internal/node"
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
+	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/release"
 )
 
 // strategicMergePatch is the media type of a Kubernetes strategic merge
 // patch, which merges a Node's conditions by their type.
 const strategicMergePatch = "application/strategic-merge-patch+json"
 
-var _ nodecheck.NodeStatusWriter = (*APIServer)(nil)
+var (
+	_ nodecheck.NodeStatusWriter = (*APIServer)(nil)
+	_ node.EventRecorder         = (*APIServer)(nil)
+)
 
 func nodePath(name string) string { return "/api/v1/nodes/" + url.PathEscape(name) }
 
@@ -50,3 +60,71 @@ func (a *APIServer) SetNodeCondition(ctx context.Context, name string, condition
 	var out struct{}
 	return a.call(ctx, http.MethodPatch, nodePath(name)+"/status", strategicMergePatch, patch, &out)
 }
+
+// eventComponent is the source component of the events the node agent
+// records.
+const eventComponent = "mvm-node"
+
+// RecordNodeEvent creates an Event of type Normal on the Node named node, in
+// the default namespace, where a Node's events are kept. Its involved
+// object's uid is the Node's name, as the kubelet's events on a Node carry,
+// which `kubectl describe node` finds.
+func (a *APIServer) RecordNodeEvent(ctx context.Context, node, reason, message string) error {
+	now := metav1.NewTime(time.Now())
+	event := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{GenerateName: node + ".", Namespace: metav1.NamespaceDefault},
+		InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: node, UID: types.UID(node)},
+		Reason:         reason,
+		Message:        message,
+		Type:           corev1.EventTypeNormal,
+		Source:         corev1.EventSource{Component: eventComponent, Host: node},
+		FirstTimestamp: now,
+		LastTimestamp:  now,
+		Count:          1,
+	}
+	var out struct{}
+	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/default/events", "application/json", event, &out)
+}
+
+// RecordSandboxEvent records an event on a Sandbox in its namespace, a
+// warning when warning is set.
+func (a *APIServer) RecordSandboxEvent(ctx context.Context, ref nodeapi.Sandbox, uid, reason, message string, warning bool) error {
+	now := metav1.NewTime(time.Now())
+	kind := corev1.EventTypeNormal
+	if warning {
+		kind = corev1.EventTypeWarning
+	}
+	event := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{GenerateName: ref.Name + ".", Namespace: ref.Namespace},
+		InvolvedObject: corev1.ObjectReference{APIVersion: sandboxGroup + "/" + sandboxVersion, Kind: "Sandbox", Namespace: ref.Namespace, Name: ref.Name, UID: types.UID(uid)},
+		Reason:         reason,
+		Message:        message,
+		Type:           kind,
+		Source:         corev1.EventSource{Component: eventComponent},
+		FirstTimestamp: now,
+		LastTimestamp:  now,
+		Count:          1,
+	}
+	var out struct{}
+	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/"+url.PathEscape(ref.Namespace)+"/events", "application/json", event, &out)
+}
+
+// ControllerRelease reads the release mvm-controller wrote on a RuntimeClass,
+// "" when the RuntimeClass or its annotation is not there (ADR 0188).
+func (a *APIServer) ControllerRelease(ctx context.Context, runtimeClass string) (string, error) {
+	var obj struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+	}
+	err := a.call(ctx, http.MethodGet, "/apis/node.k8s.io/v1/runtimeclasses/"+url.PathEscape(runtimeClass), "", nil, &obj)
+	if errors.Is(translate(err, errRuntimeClassNotFound), errRuntimeClassNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return obj.Metadata.Annotations[release.AnnotationControllerRelease], nil
+}
+
+var errRuntimeClassNotFound = errors.New("runtime class not found")

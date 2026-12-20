@@ -1,11 +1,11 @@
 # ADR 0148: A caller starts an exec as a session it names, reads its output by offset, writes its input by offset and ends it by a signal, superseding ADR 0118 in part
 
-> Status: accepted
+> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/mvmd#1032 part 1. It supersedes [ADR 0118](./0118-an-exec-takes-no-stdin-a-caller-writes-its-input-as-a-guest-file-first-and-a-timeout-or-a-signal-is-a-result-superseding-adr-0108-item-6s-stdin.md) in part: its rule that a Machine API exec takes no input applies to the one-shot `POST .../exec` only, which stands as it is, with its 600 seconds and its 16 MiB. The streaming exec that ADR and [machines.md](../machines.md) §Open questions name is this one. mvmd's side is mvmd ADR 0109.
+Drafted for garamsh/mvmd#1032 part 1. It supersedes [ADR 0118](./0118-an-exec-takes-no-stdin-a-caller-writes-its-input-as-a-guest-file-first-and-a-timeout-or-a-signal-is-a-result-superseding-adr-0108-item-6s-stdin.md) in part: its rule that a Machine API exec takes no input applies to the one-shot `POST .../exec` only, which stands as it is, with its 600 seconds and its 16 MiB. The streaming exec that ADR and [machines.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/machines.md) §Open questions name is this one. mvmd's side is mvmd ADR 0109.
 
 ## Context
 

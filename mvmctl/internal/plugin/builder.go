@@ -1,8 +1,6 @@
 package plugin
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,27 +15,44 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/machineapi"
 	libplugin "github.com/garamsh/mvmd/lib/plugin"
 )
 
-// Machines is what a build asks of the Machine API.
+// Machines is what a build asks of the node that runs its builder VM: Runtime, on its runtime API.
 type Machines interface {
-	CreateMachine(ctx context.Context, name string, spec machineapi.Spec) (machineapi.Machine, bool, error)
-	Machine(ctx context.Context, name string) (machineapi.Machine, error)
-	DeleteMachine(ctx context.Context, name string) error
-	Exec(ctx context.Context, name string, r machineapi.ExecRequest) (machineapi.ExecResult, error)
-	ReadFile(ctx context.Context, name, guestPath string) ([]byte, error)
+	// Create makes the VM name on spec and returns once it runs; one it made before it failed it
+	// deletes.
+	Create(ctx context.Context, name string, spec Spec) error
+	Exec(ctx context.Context, name string, command []string, timeout time.Duration) (ExecResult, error)
+	ReadFile(ctx context.Context, name, guestPath string, w io.Writer) error
 	WriteFile(ctx context.Context, name, guestPath string, content []byte) error
+	Delete(ctx context.Context, name string) error
 }
+
+// Spec is a builder VM's shape: its base, repository@sha256, and its resources. It reaches the
+// internet and runs sleep as its entrypoint, so the build's commands are its only work.
+type Spec struct {
+	Image         string
+	CPU           uint32
+	MemoryBytes   uint64
+	RootDiskBytes uint64
+}
+
+// ExecResult is how a command in the builder VM ended: its exit code, 128 and the signal's number
+// when a signal ended it, whether it ran past its time limit, and its output.
+type ExecResult struct {
+	ExitCode       int
+	TimedOut       bool
+	Stdout, Stderr []byte
+}
+
+// stepTimeout bounds one command of a build, such as a Feature's install.sh.
+const stepTimeout = 10 * time.Minute
 
 // work is the builder's directory, under /tmp, a scratch tree the diff drops.
 const work = "/tmp/mvmd-plugin"
 
-// chunkBytes is the most one ReadFile reads, below machineapi.MaxGuestBytes.
-const chunkBytes = 8 << 20
-
-// Builder is a builder Machine's shape.
+// Builder is a builder VM's shape.
 type Builder struct {
 	API           Machines
 	CPU           uint32
@@ -59,34 +74,25 @@ func (b Builder) say(format string, a ...any) {
 	}
 }
 
-// Run installs steps in a builder Machine on image, a repository@sha256 reference, and writes the
-// tar of what the plugin's layers keep to tarPath. The Machine is deleted whatever happens.
+// Run installs steps in a builder VM on image, a repository@sha256 reference, and writes the tar
+// of what the plugin's layers keep to tarPath. The VM is deleted whatever happens.
 func (b Builder) Run(ctx context.Context, image string, steps []Step, tarPath string) (Built, error) {
 	suffix := make([]byte, 4)
 	_, _ = rand.Read(suffix)
 	name := "plugin-build-" + hex.EncodeToString(suffix)
-	spec := machineapi.Spec{
-		Image: image, CPU: b.CPU, MemoryBytes: b.MemoryBytes, RootDiskBytes: b.RootDiskBytes,
-		Command: []string{"/bin/sh", "-c", "exec sleep infinity"},
-		NetworkPolicy: machineapi.NetworkPolicy{Egress: []machineapi.Rule{
-			{Prefix: "0.0.0.0/0", Protocol: "any"}, {Prefix: "::/0", Protocol: "any"},
-		}},
-	}
-	b.say("creating the builder Machine %s on %s", name, image)
-	if _, _, err := b.API.CreateMachine(ctx, name, spec); err != nil {
+	spec := Spec{Image: image, CPU: b.CPU, MemoryBytes: b.MemoryBytes, RootDiskBytes: b.RootDiskBytes}
+	b.say("creating the builder VM %s on %s", name, image)
+	if err := b.API.Create(ctx, name, spec); err != nil {
 		return Built{}, err
 	}
 	defer func() {
 		// The build's context may have ended; the delete gets one of its own.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if err := b.API.DeleteMachine(dctx, name); err != nil {
-			b.say("the builder Machine %s was not deleted: %v", name, err)
+		if err := b.API.Delete(dctx, name); err != nil {
+			b.say("the builder VM %s was not deleted: %v", name, err)
 		}
 	}()
-	if err := b.waitRunning(ctx, name); err != nil {
-		return Built{}, err
-	}
 	base, err := b.base(ctx, name, image)
 	if err != nil {
 		return Built{}, err
@@ -137,42 +143,15 @@ func (b Builder) Run(ctx context.Context, image string, steps []Step, tarPath st
 	return Built{Base: base, Diff: diff}, nil
 }
 
-func (b Builder) waitRunning(ctx context.Context, name string) error {
-	deadline := time.Now().Add(5 * time.Minute)
-	for {
-		m, err := b.API.Machine(ctx, name)
-		if err != nil {
-			return err
-		}
-		switch m.Status.Phase {
-		case machineapi.PhaseRunning:
-			return nil
-		case machineapi.PhaseFailed, machineapi.PhaseStopped, machineapi.PhaseLost:
-			return fmt.Errorf("the builder Machine is %s", m.Status.Phase)
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("the builder Machine is still %s after five minutes", m.Status.Phase)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
-	}
-}
-
-// sh runs script with sh -c in the Machine, args as $0 and on, and returns its standard output; a
+// sh runs script with sh -c in the VM, args as $0 and on, and returns its standard output; a
 // command that fails is an error ending with the end of its standard error.
 func (b Builder) sh(ctx context.Context, name, script string, args ...string) ([]byte, error) {
-	r, err := b.API.Exec(ctx, name, machineapi.ExecRequest{
-		Command:        append([]string{"/bin/sh", "-c", script}, args...),
-		TimeoutSeconds: machineapi.MaxExecSeconds,
-	})
+	r, err := b.API.Exec(ctx, name, append([]string{"/bin/sh", "-c", script}, args...), stepTimeout)
 	if err != nil {
 		return nil, err
 	}
 	if r.TimedOut {
-		return nil, fmt.Errorf("a step of the build ran past %d seconds", machineapi.MaxExecSeconds)
+		return nil, fmt.Errorf("a step of the build ran past %s", stepTimeout)
 	}
 	if r.ExitCode != 0 {
 		return nil, fmt.Errorf("a step of the build exited with %d: %s", r.ExitCode, tail(r.Stderr))
@@ -197,8 +176,8 @@ func (b Builder) base(ctx context.Context, name, image string) (libplugin.Base, 
 	return libplugin.Base{OSID: lines[0], OSVersionID: lines[1], Architecture: arch, Image: image}, nil
 }
 
-// install copies the Feature of step i to the Machine and runs its install.sh as root, with the
-// options and the containerEnv of the Features before it. Its output stays in the Machine; only
+// install copies the Feature of step i to the VM and runs its install.sh as root, with the
+// options and the containerEnv of the Features before it. Its output stays in the VM; only
 // the end of it is shown when it fails.
 func (b Builder) install(ctx context.Context, name string, i int, s Step, envs []map[string]string) error {
 	b.say("installing %s %s (%s)", s.Feature.Metadata.ID, s.Feature.Metadata.Version, s.Feature.Ref)
@@ -230,7 +209,7 @@ func (b Builder) install(ctx context.Context, name string, i int, s Step, envs [
 	return nil
 }
 
-// snapshot reads a snapshot file of the Machine.
+// snapshot reads a snapshot file of the VM.
 func (b Builder) snapshot(ctx context.Context, name, guestPath string) (map[string]Entry, error) {
 	f, err := os.CreateTemp("", "mvmctl-plugin-snapshot-")
 	if err != nil {
@@ -248,30 +227,17 @@ func (b Builder) snapshot(ctx context.Context, name, guestPath string) (map[stri
 	return ParseSnapshot(raw)
 }
 
-// fetch copies the Machine's file guestPath to the local file local in pieces ReadFile can carry,
-// checking it against the SHA-256 sum when one is given.
+// fetch copies the VM's file guestPath to the local file local, checking it against the SHA-256
+// sum when one is given.
 func (b Builder) fetch(ctx context.Context, name, guestPath, local, sum string) error {
-	out, err := b.sh(ctx, name, `rm -f "$0".part.* && split -b `+fmt.Sprint(chunkBytes)+` -d -a 5 "$0" "$0".part. && ls "$0".part.*`, guestPath)
-	if err != nil {
-		return err
-	}
 	f, err := os.Create(local)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	w := io.MultiWriter(f, h)
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	for sc.Scan() {
-		part := sc.Text()
-		b, err := b.API.ReadFile(ctx, name, part)
-		if err != nil {
-			return fmt.Errorf("%s: %w", part, err)
-		}
-		if _, err := w.Write(b); err != nil {
-			return err
-		}
+	if err := b.API.ReadFile(ctx, name, guestPath, io.MultiWriter(f, h)); err != nil {
+		return fmt.Errorf("%s: %w", guestPath, err)
 	}
 	if sum != "" && hex.EncodeToString(h.Sum(nil)) != sum {
 		return fmt.Errorf("%s arrived with another SHA-256 than the builder's", guestPath)

@@ -1,0 +1,182 @@
+{{- /*
+The egress gateway, sluice at the release mvmd pins (ADR 0151), one per selected node on the host's
+network, in a namespace of its own that holds its key Secret and the EgressRoutes' Secrets
+(ADR 0175). It reads no API object; its control socket, which mvm-node sets the table on, is on the
+node at /run/sluice. It runs as root with no capability, so it owns the node directories it writes
+and reads its keys at mode 0400.
+*/ -}}
+{{- if .Values.gateway.enabled -}}
+{{- $gw := .Values.gateway -}}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $gw.namespace }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sluice
+  namespace: {{ $gw.namespace }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sluice
+  namespace: {{ $gw.namespace }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sluice
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sluice
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+    spec:
+      serviceAccountName: sluice
+      automountServiceAccountToken: false
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      priorityClassName: system-node-critical
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sluice
+          image: {{ printf "%s:%s" $gw.image.repository $gw.image.tag }}
+          imagePullPolicy: {{ $gw.image.pullPolicy }}
+          args:
+            - --control={{ include "mvmd.gatewayRunDir" . }}/control.sock
+            - --keys=/etc/sluice/keys
+            - --state=/var/lib/sluice/state
+            - --proxy-port={{ $gw.proxyPort }}
+            - --llm-port={{ $gw.llmPort }}
+            {{- with $gw.transparent.httpPort }}
+            - --transparent-http-port={{ . }}
+            {{- end }}
+            {{- with $gw.transparent.tlsPort }}
+            - --transparent-tls-port={{ . }}
+            {{- end }}
+            {{- with $gw.transparent.dnsPort }}
+            - --transparent-dns-port={{ . }}
+            {{- end }}
+            {{- with $gw.events.sink }}
+            - --events-sink={{ . }}
+            {{- end }}
+            {{- if $gw.events.tokenSecretName }}
+            - --events-token-file=/etc/sluice/events/token
+            {{- end }}
+            {{- with .Values.tokenBroker.address }}
+            - --token-broker={{ . }}
+            {{- end }}
+            {{- if .Values.tokenBroker.audience }}
+            - --token-broker-token-file=/var/run/secrets/mvmd.garam.sh/token-broker/token
+            {{- end }}
+            {{- if .Values.tokenBroker.ca.configMap }}
+            - --token-broker-ca-file=/etc/sluice/token-broker-ca/ca.crt
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          {{- with $gw.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: run
+              mountPath: {{ include "mvmd.gatewayRunDir" . }}
+            - name: state
+              mountPath: /var/lib/sluice/state
+            - name: keys
+              mountPath: /etc/sluice/keys
+              readOnly: true
+            {{- if $gw.events.tokenSecretName }}
+            - name: events-token
+              mountPath: /etc/sluice/events
+              readOnly: true
+            {{- end }}
+            {{- if .Values.tokenBroker.audience }}
+            - name: token-broker
+              mountPath: /var/run/secrets/mvmd.garam.sh/token-broker
+              readOnly: true
+            {{- end }}
+            {{- if .Values.tokenBroker.ca.configMap }}
+            - name: token-broker-ca
+              mountPath: /etc/sluice/token-broker-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: run
+          hostPath:
+            path: {{ include "mvmd.gatewayRunDir" . }}
+            type: DirectoryOrCreate
+        {{- /* Each workspace's CA, kept on the node so that a workspace's trust outlives the gateway's restart. */}}
+        - name: state
+          hostPath:
+            path: /var/lib/sluice/state
+            type: DirectoryOrCreate
+        - name: keys
+          secret:
+            secretName: {{ $gw.keySecretName }}
+            defaultMode: 0400
+        {{- if $gw.events.tokenSecretName }}
+        - name: events-token
+          secret:
+            secretName: {{ $gw.events.tokenSecretName }}
+            defaultMode: 0400
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        {{- if .Values.tokenBroker.audience }}
+        {{- /* The gateway's ServiceAccount token for the broker, which checks it by a TokenReview (ADR 0174 item 2). */}}
+        - name: token-broker
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.tokenBroker.audience }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- with .Values.tokenBroker.ca }}
+        {{- if .configMap }}
+        {{- /* The roots the broker's certificate chains to, from a ConfigMap the caller's install keeps in this namespace. */}}
+        - name: token-broker-ca
+          configMap:
+            name: {{ .configMap }}
+            items:
+              - key: {{ required "tokenBroker.ca.key must name the CA's key in tokenBroker.ca.configMap" .key }}
+                path: ca.crt
+        {{- end }}
+        {{- end }}
+{{- end }}

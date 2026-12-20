@@ -2,8 +2,7 @@
 # Builds the .deb, the .rpm and the Arch package (.pkg.tar.zst) of every package of packaging/nfpm
 # with the nfpm that tooling/nfpm pins (ADR 0080, ADR 0086), from the programs and the guest files
 # in <inputs>, into <out>. <inputs> holds
-# bin/ (mvmd, mvmd-supervisor, mvm-hostd, mvm-signer, mvm-orchd, mvm-proxy, mvmctl,
-# containerd-shim-mvmd-v2),
+# bin/ (mvmd, mvmd-supervisor, mvmctl, containerd-shim-mvmd-v2),
 # guest/ (vmlinux, kernel.config, guest-initrd.cpio, converter-initrd.cpio) and the VMMs as
 # tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh verified them against their
 # pins (ADR 0090): vmm/firecracker/ (firecracker, LICENSE, NOTICE, THIRD-PARTY and version, the
@@ -17,8 +16,6 @@
 # Usage: build.sh <version> <inputs> <out>
 # RELEASES_URL, in the environment, is where the release store serves a release's files, without the
 # version: SOURCES names <RELEASES_URL>/<version>/ (ADR 0095). It has no default here.
-# SLUICE_VERSION, in the environment, is the tag of the sluice release mvmd pins, which mvm-hostd
-# depends on at that exact version (ADR 0151); make packages gives it. It has no default here.
 # <version> is the release's tag, v and a semantic version, such as v0.1.0 or v0.1.0-rc.1; a
 # pre-release starts with a letter, which pacman needs to sort it before the release.
 set -euo pipefail
@@ -29,7 +26,6 @@ if [ "$#" -ne 3 ]; then
 fi
 version=$1
 : "${RELEASES_URL:?packages: RELEASES_URL is not set; it is the address the files of a release are served at, without the version}"
-: "${SLUICE_VERSION:?packages: SLUICE_VERSION is not set; it is the tag of the sluice release mvmd pins}"
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 inputs=$(cd "$2" && pwd)
@@ -50,15 +46,6 @@ export DEB_VERSION=${plain/-/\~}
 export RPM_VERSION=$DEB_VERSION-1
 arch_pkgver=${plain/-/}
 export ARCH_VERSION=$arch_pkgver-1
-# sluice's packages spell its tag as these do (sluice's packaging/build.sh).
-if ! printf '%s' "$SLUICE_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z][0-9A-Za-z.]*)?$'; then
-  echo "packages: SLUICE_VERSION $SLUICE_VERSION is not a tag of sluice" >&2
-  exit 1
-fi
-sluice_plain=${SLUICE_VERSION#v}
-export SLUICE_DEB_VERSION=${sluice_plain/-/\~}
-export SLUICE_RPM_VERSION=$SLUICE_DEB_VERSION-1
-export SLUICE_ARCH_VERSION=${sluice_plain/-/}-1
 
 # shellcheck source=../image/build.env
 . "$root/image/build.env"
@@ -68,8 +55,7 @@ export SLUICE_ARCH_VERSION=${sluice_plain/-/}-1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/in/bin" "$work/in/guest" "$work/in/vmm/firecracker" "$work/in/vmm/cloud_hypervisor"
-for f in bin/mvmd bin/mvmd-supervisor bin/mvm-hostd bin/mvm-signer bin/mvm-orchd bin/mvm-proxy bin/mvmctl \
-  bin/containerd-shim-mvmd-v2 \
+for f in bin/mvmd bin/mvmd-supervisor bin/mvmctl bin/containerd-shim-mvmd-v2 \
   guest/vmlinux guest/kernel.config guest/guest-initrd.cpio guest/converter-initrd.cpio \
   vmm/firecracker/firecracker vmm/firecracker/LICENSE vmm/firecracker/NOTICE vmm/firecracker/THIRD-PARTY \
   vmm/firecracker/version vmm/cloud_hypervisor/cloud-hypervisor vmm/cloud_hypervisor/Apache-2.0.txt \
@@ -124,35 +110,23 @@ EOF
 (cd "$root/tooling/nfpm" && GOWORK=off go build -o "$work/nfpm" github.com/goreleaser/nfpm/v2/cmd/nfpm)
 
 # Each package, with the units its scripts restart on an upgrade and stop on a removal, the
-# sysusers.d file that makes its system user, the user and group whose ID must be the one named, and
-# the sysctl.d file its post-install script applies, and the other packages' units its scripts
-# restart on an upgrade and leave on a removal (ADR 0090), and the state directories an upgrade moves,
-# each as old:new (ADR 0101). The post-install scripts also carry all of them, to rewrite the env files.
+# sysctl.d file its post-install script applies, and the other packages' units its scripts restart
+# on an upgrade and leave on a removal (ADR 0090).
 packages=(
-  "mvmctl||||||/var/lib/naru/single-host:/var/lib/mvmctl/single-host /var/lib/naru/callers:/var/lib/mvmctl/callers"
-  "mvm-guest||||||"
-  "mvmd|mvmd.service|||60-mvmd.conf||"
-  "mvm-hostd|mvm-hostd.service|||||/var/lib/naru/hostd:/var/lib/mvm-hostd"
-  "mvm-signer|mvm-signer.service|mvm-signer.conf||||/var/lib/naru/signer:/var/lib/mvm-signer /var/lib/naru/signer-setup:/var/lib/mvm-signer-setup"
-  "mvm-orchd|mvm-orchd.service|mvm-orchd.conf||||/var/lib/naru/orch:/var/lib/mvm-orchd"
-  "mvm-proxy|mvm-proxy.service|mvm-proxy.conf|mvm-proxy:6003|||"
-  "mvm-vmm-firecracker|||||mvmd.service|"
-  "mvm-vmm-cloud-hypervisor|||||mvmd.service|"
-  "mvmd-node||||||"
+  "mvmctl|||"
+  "mvm-guest|||"
+  "mvmd|mvmd.service|60-mvmd.conf|"
+  "mvm-vmm-firecracker|||mvmd.service"
+  "mvm-vmm-cloud-hypervisor|||mvmd.service"
+  "mvmd-node|||"
 )
-all_moves=
-for p in "${packages[@]}"; do
-  IFS='|' read -r _ _ _ _ _ _ moves <<<"$p"
-  all_moves="$all_moves $moves"
-done
 rm -f "$out"/*.deb "$out"/*.rpm "$out"/*.pkg.tar.zst
 for p in "${packages[@]}"; do
-  IFS='|' read -r name units sysusers ids sysctl restarts moves <<<"$p"
+  IFS='|' read -r name units sysctl restarts <<<"$p"
   dir=$work/pkg/$name
   mkdir -p "$dir/scripts"
   for s in postinstall preremove postremove; do
-    sed -e "s|@PACKAGE@|$name|g" -e "s|@UNITS@|'$units'|g" -e "s|@SYSUSERS@|'$sysusers'|g" \
-      -e "s|@FIXED_IDS@|'$ids'|g" -e "s|@SYSCTL@|'$sysctl'|g" -e "s|@RESTARTS@|'$restarts'|g" -e "s|@STATE_MOVES@|'$moves'|g" -e "s|@ALL_MOVES@|'$all_moves'|g" \
+    sed -e "s|@PACKAGE@|$name|g" -e "s|@UNITS@|'$units'|g" -e "s|@SYSCTL@|'$sysctl'|g" -e "s|@RESTARTS@|'$restarts'|g" \
       "$here/scripts/$s.sh" >"$dir/scripts/$s"
     chmod 0755 "$dir/scripts/$s"
   done

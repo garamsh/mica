@@ -23,6 +23,7 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/guestchannel"
 	"github.com/garamsh/mvmd/daemon/internal/hostnet"
 	"github.com/garamsh/mvmd/daemon/internal/image"
+	"github.com/garamsh/mvmd/daemon/internal/imagestore"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
@@ -50,7 +51,8 @@ type Config struct {
 	Socket SocketConfig `json:"socket"`
 	// StateDir holds mvmd's database. It is created if absent. Under the
 	// real Drivers it also holds the Image Store, in "images", on a
-	// filesystem with fs-verity enabled (image.md §Layout), and the state
+	// filesystem with fs-verity enabled unless image_store.integrity is
+	// "digest-at-pull" (image.md §Layout), and the state
 	// directories of the converter VMs' supervisors, in "conversions", the
 	// root disks, in "disks", and the snapshots, in "snapshots".
 	StateDir string `json:"state_dir"`
@@ -100,6 +102,10 @@ type Config struct {
 	// Machine's record, resolving it on the host as a real node does. Without
 	// it a create that names a host directory is refused.
 	HostDirectory *HostDirectoryConfig `json:"host_directory,omitempty"`
+	// Layers, when set, names the node's layer directory, from which Machines
+	// attach plugin layers by digest (ADR 0180). Without it the layer calls
+	// and Apply plugins are refused.
+	Layers *LayersConfig `json:"layers,omitempty"`
 	// Supervision, when set, starts a real mvmd-supervisor per Machine in place
 	// of the in-memory substitute.
 	Supervision *SupervisionConfig `json:"supervision,omitempty"`
@@ -118,6 +124,10 @@ type Config struct {
 	// machine.DefaultCallTimeout (10m); it must be positive and at most
 	// MaxCallTimeout.
 	CallTimeout string `json:"call_timeout,omitempty"`
+	// ImageStore says how the Image Store keeps an image's file from changing
+	// after a pull. It is for a real Driver; without it the store is in
+	// "fs-verity" (ADR 0008).
+	ImageStore *ImageStoreConfig `json:"image_store,omitempty"`
 	// MetricsAddress, when set, is the host:port mvmd serves its metrics on,
 	// at /metrics over plain HTTP in the Prometheus exposition
 	// (runtime-api.md §Telemetry). It carries no authentication, so it names
@@ -303,6 +313,54 @@ func (c Config) bootTimeout() (time.Duration, error) {
 	return d, nil
 }
 
+// ImageStoreConfig is the operator's choice of how the image cache is checked
+// (ADR 0171).
+type ImageStoreConfig struct {
+	// Integrity is "fs-verity", the default, under which the host kernel
+	// checks every read of an image and mvmd does not start where the image
+	// cache cannot hold fs-verity files (ADR 0008); or "digest-at-pull", for a
+	// node whose kernel has no fs-verity, under which a pull records the
+	// SHA-256 of the image's file with its mode, owner, size and modification
+	// time, and every boot of it first checks them. Under "digest-at-pull" no
+	// check covers a read: a block changed on disk after that check, by a disk
+	// fault or by anyone with root on the host, reaches the guest unnoticed,
+	// and root can restore a file's modification time. Any other value is an
+	// error; none turns the check off.
+	Integrity string `json:"integrity,omitempty"`
+	// RehashOnBoot, under "digest-at-pull", also measures the image's whole
+	// file again before each boot, at the cost of reading it. It is refused
+	// under "fs-verity", whose kernel checks every read.
+	RehashOnBoot bool `json:"rehash_on_boot,omitempty"`
+}
+
+// options are the Image Store's options for the section; nil is the default.
+func (c *ImageStoreConfig) options() []imagestore.Option {
+	if c == nil {
+		return nil
+	}
+	return []imagestore.Option{imagestore.WithIntegrity(c.integrity()), imagestore.WithRehashOnBoot(c.RehashOnBoot)}
+}
+
+// integrity is the selected mode, the default when none is named.
+func (c *ImageStoreConfig) integrity() imagestore.Integrity {
+	if c == nil || c.Integrity == "" {
+		return imagestore.FSVerity
+	}
+	return imagestore.Integrity(c.Integrity)
+}
+
+// check refuses a mode the store does not know and a re-hash the default mode
+// has no use for. It names the field.
+func (c ImageStoreConfig) check() error {
+	switch m := c.integrity(); {
+	case !m.Valid():
+		return fmt.Errorf("image_store.integrity %q is not one of %q and %q", c.Integrity, imagestore.FSVerity, imagestore.DigestAtPull)
+	case c.RehashOnBoot && m != imagestore.DigestAtPull:
+		return fmt.Errorf("image_store.rehash_on_boot is for image_store.integrity %q, not %q", imagestore.DigestAtPull, m)
+	}
+	return nil
+}
+
 // DiskConfig is what the node says about its root disks (ADR 0009).
 type DiskConfig struct {
 	// MKFS is the absolute path of the mkfs.ext4 that formats a root disk. It
@@ -420,12 +478,14 @@ func (c VMMConfig) checkKernels() error {
 	return nil
 }
 
-// firecracker names the Firecracker Driver's files; it adds the run directories.
+// firecracker names the Firecracker Driver's files; it adds the run directories
+// and the node's userfaultfd device, where its kernel offers one (ADR 0177).
 func (c VMMConfig) firecracker(dirs firecracker.RunDirs) firecracker.Config {
 	return firecracker.Config{
 		Binary: c.Binary, BinarySHA256: c.BinarySHA256,
 		Kernels: c.kernelFiles(),
 		Initrd:  c.Initrd, InitrdSHA256: c.InitrdSHA256, Dirs: dirs,
+		Userfaultfd: firecracker.UserfaultfdDevice(),
 	}
 }
 
@@ -512,6 +572,24 @@ type NetworkConfig struct {
 	// with its addresses, so a Machine that asks for no address starts
 	// without making them (ADR 0118 item 2). Zero, the default, keeps none.
 	SlotPool int `json:"slot_pool"`
+	// Gateway is the egress gateway every Machine of the node leaves
+	// through (ADR 0118 item 7); absent, the node sends none there.
+	Gateway *GatewayConfig `json:"gateway"`
+}
+
+// GatewayConfig is the egress gateway's address and ports on the node.
+type GatewayConfig struct {
+	// Address is the IPv4 address of the node the gateway listens on, such
+	// as network.ipv4_gateway.
+	Address string `json:"address"`
+	// HTTPPort, TLSPort and DNSPort are the gateway's listeners a Machine's
+	// TCP 80, TCP 443 and port 53 are sent to.
+	HTTPPort uint16 `json:"http_port"`
+	TLSPort  uint16 `json:"tls_port"`
+	DNSPort  uint16 `json:"dns_port"`
+	// Ports are the gateway's other TCP ports a Machine reaches at Address:
+	// its proxy and its LLM listener.
+	Ports []uint16 `json:"ports"`
 }
 
 // toHostnet parses the node's network into the adapter's configuration.
@@ -554,6 +632,13 @@ func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error)
 		}
 		out.AllowPrefixes = append(out.AllowPrefixes, p)
 	}
+	if g := c.Gateway; g != nil {
+		if out.Gateway.Address, err = netip.ParseAddr(g.Address); err != nil {
+			return out, fmt.Errorf("network.gateway.address: %w", err)
+		}
+		out.Gateway.HTTPPort, out.Gateway.TLSPort, out.Gateway.DNSPort = g.HTTPPort, g.TLSPort, g.DNSPort
+		out.Gateway.Ports = g.Ports
+	}
 	return out, out.Validate()
 }
 
@@ -575,6 +660,15 @@ type HostDirectoryConfig struct {
 	Root string `json:"root"`
 	// Virtiofsd is the absolute path of the virtiofsd that serves a share.
 	Virtiofsd string `json:"virtiofsd"`
+}
+
+// LayersConfig is the node's layer directory (ADR 0180 item 1).
+type LayersConfig struct {
+	// Directory is the absolute, clean path of the directory where the layer
+	// of the digest sha256:<hex> is the file <hex>. It is on the filesystem of
+	// the state directory, since a Driver hard-links a layer's file into the
+	// VMM's run directory.
+	Directory string `json:"directory"`
 }
 
 // SupervisionConfig places the per-Machine supervisors (ADR 0003).
@@ -672,8 +766,17 @@ func (c Config) check() error {
 		return fmt.Errorf("host_directory.root %q is not an absolute, clean path other than /", c.HostDirectory.Root)
 	case c.HostDirectory != nil && !filepath.IsAbs(c.HostDirectory.Virtiofsd):
 		return fmt.Errorf("host_directory.virtiofsd %q is not an absolute path", c.HostDirectory.Virtiofsd)
+	case c.Layers != nil && (!filepath.IsAbs(c.Layers.Directory) || filepath.Clean(c.Layers.Directory) != c.Layers.Directory):
+		return fmt.Errorf("layers.directory %q is not an absolute, clean path", c.Layers.Directory)
 	case c.Driver == DriverMemory && c.Registry != nil:
 		return fmt.Errorf("the registry section is for a real driver, not %q", c.Driver)
+	case c.Driver == DriverMemory && c.ImageStore != nil:
+		return fmt.Errorf("the image_store section is for a real driver, not %q", c.Driver)
+	}
+	if is := c.ImageStore; is != nil {
+		if err := is.check(); err != nil {
+			return err
+		}
 	}
 	if f := c.Firecracker; f != nil {
 		if err := f.validate(DriverFirecracker); err != nil {

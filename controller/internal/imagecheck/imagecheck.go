@@ -38,13 +38,13 @@ type Result struct {
 	Image
 	// Reference is the image's name parsed; zero when Err says it could not be.
 	Reference Reference
-	// Artifact is what the registry held; zero when Err is set.
+	// Artifact is what the registry held; zero when the registry was not read or failed.
 	Artifact Artifact
 	// Verdict is lib/trust's over the artifact's digest; zero when Err is set.
 	Verdict trust.Verdict
 	// Err is why the image was not checked: a name that is not an image reference, a pull secret
-	// that could not be read, the registry failing or the check running out of time. It holds no
-	// credential.
+	// that could not be read, the registry failing, the check running out of time, or a
+	// TrustPolicy whose signers cannot be read. It holds no credential.
 	Err error
 }
 

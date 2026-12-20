@@ -23,6 +23,10 @@ const (
 	chainInput       = "input"
 	chainOutput      = "output"
 	chainPostrouting = "postrouting"
+	// chainPrerouting and chainGateway are the inet table's when the node
+	// sends its Machines to an egress gateway (Config.Gateway).
+	chainPrerouting = "prerouting"
+	chainGateway    = "gateway"
 )
 
 // Ethertypes and protocol numbers the rules name.
@@ -84,6 +88,9 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 		Table: t.inet, Chain: output,
 		Exprs: join(skuidIn(r.First, r.First+r.Count-1), verdict(expr.VerdictDrop)),
 	})
+	if n.cfg.Gateway.On() {
+		n.addGateway(c, t)
+	}
 	n.addPrivateRangeDrops(c, t, forward, input)
 	// An accept ends the chain, so a destination in a no-masquerade prefix
 	// skips the masquerade rules below it.
@@ -104,6 +111,46 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 			Exprs: join(nfprotoIs(familyOf(p.Addr())), addrIn(p, false), addrOutside(p, true), oifnameNotStarting(tapPrefix), []expr.Any{&expr.Masq{}}),
 		})
 	}
+}
+
+// addGateway adds what sends the node's Machines to the egress gateway (ADR
+// 0118 item 7): the translation of their TCP 80 and 443 and their port 53 to
+// the gateway's listeners, and the chain each Machine's packets meet before
+// its policy, which admits the gateway's ports and drops the rest of the
+// Machine's UDP, its ICMP and its IPv6.
+func (n *Network) addGateway(c *nftables.Conn, t tables) {
+	g := n.cfg.Gateway
+	pre := c.AddChain(&nftables.Chain{
+		Table: t.inet, Name: chainPrerouting, Type: nftables.ChainTypeNAT,
+		Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityNATDest,
+	})
+	fromTap := join(iifnameStarting(tapPrefix), nfprotoIs(unix.NFPROTO_IPV4))
+	for _, r := range []struct {
+		proto    byte
+		port, to uint16
+	}{
+		{unix.IPPROTO_TCP, 80, g.HTTPPort},
+		{unix.IPPROTO_TCP, 443, g.TLSPort},
+		{unix.IPPROTO_UDP, 53, g.DNSPort},
+		{unix.IPPROTO_TCP, 53, g.DNSPort},
+	} {
+		c.AddRule(&nftables.Rule{
+			Table: t.inet, Chain: pre,
+			Exprs: join(fromTap, l4protoIs(r.proto), portIn(r.port, r.port), dnatTo(g.Address, r.to)),
+		})
+	}
+
+	gw := c.AddChain(&nftables.Chain{Table: t.inet, Name: chainGateway})
+	add := func(exprs ...[]expr.Any) { c.AddRule(&nftables.Rule{Table: t.inet, Chain: gw, Exprs: join(exprs...)}) }
+	toGateway := join(nfprotoIs(unix.NFPROTO_IPV4), addrIs(g.Address, true))
+	accept, drop := verdict(expr.VerdictAccept), verdict(expr.VerdictDrop)
+	for _, p := range g.tcpPorts() {
+		add(toGateway, l4protoIs(unix.IPPROTO_TCP), portIn(p, p), accept)
+	}
+	add(toGateway, l4protoIs(unix.IPPROTO_UDP), portIn(g.DNSPort, g.DNSPort), accept)
+	add(nfprotoIs(unix.NFPROTO_IPV6), drop)
+	add(l4protoIs(unix.IPPROTO_UDP), drop)
+	add(l4protoIs(unix.IPPROTO_ICMP), drop)
 }
 
 // machinePlan is everything one Machine adds to the kernel: its chains, then
@@ -237,6 +284,11 @@ func (p *machinePlan) baseRules(t tables, m machineNet) {
 	from, to := iifnameIs(m.tap), oifnameIs(m.tap)
 	accept := verdict(expr.VerdictAccept)
 
+	// The gateway's chain comes before the policy's, so a policy cannot open
+	// what the gateway takes or drops.
+	if m.viaGateway {
+		p.rule(t.inet, t.inetChain(chainForward), tag, join(from, jump(chainGateway)))
+	}
 	p.rule(t.inet, t.inetChain(chainForward), tag, join(from, jump(eg)))
 	p.rule(t.inet, t.inetChain(chainForward), tag, join(to, jump(in)))
 
@@ -248,6 +300,9 @@ func (p *machinePlan) baseRules(t tables, m machineNet) {
 	}
 	if m.ip6.IsValid() {
 		p.rule(t.inet, t.inetChain(chainInput), tag, nd(from))
+	}
+	if m.viaGateway {
+		p.rule(t.inet, t.inetChain(chainInput), tag, join(from, jump(chainGateway)))
 	}
 	p.rule(t.inet, t.inetChain(chainInput), tag, join(from, jump(eg)))
 	p.rule(t.inet, t.inetChain(chainInput), tag, join(from, accept))

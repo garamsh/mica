@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -216,6 +216,8 @@ func mapError(op operation, err error) error {
 				return fmt.Errorf("%w: %s", machine.ErrNotDirectory, d.GetPath())
 			}
 			return fmt.Errorf("guest agent: %s is not a %s: %s", d.GetPath(), d.GetExpected(), msg)
+		case *guestv1alpha1.PluginRefused:
+			return &machine.PluginRefusedError{Plugin: d.GetPlugin(), Reason: d.GetReason()}
 		case *guestv1alpha1.DiskInUse:
 			return fmt.Errorf("%w: %s", machine.ErrDiskInUse, d.GetDiskId())
 		case *guestv1alpha1.NotBooted:
@@ -440,6 +442,9 @@ func (g *Guest) CatchUp(ctx context.Context, id machine.MachineID, catchUp machi
 		Entropy:       catchUp.Entropy,
 		HostUnixNanos: catchUp.HostTime.UnixNano(),
 		Network:       networkConfig(catchUp.Network),
+	}
+	if catchUp.Identity != nil {
+		req.Identity = &guestv1alpha1.GuestIdentity{Hostname: catchUp.Identity.Hostname, MachineId: catchUp.Identity.MachineID}
 	}
 	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
 		_, err := c.CatchUp(ctx, req)
@@ -683,6 +688,35 @@ func (g *Guest) FindDisk(ctx context.Context, id machine.MachineID, a machine.Di
 		_, err := c.FindDisk(ctx, &guestv1alpha1.FindDiskRequest{DiskId: string(a.Disk), MountPath: a.MountPath, ReadOnly: a.ReadOnly})
 		return err
 	})
+}
+
+// ApplyPlugins implements machine.Guest (ADR 0180 item 4).
+func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins []machine.GuestPlugin) ([]machine.PluginServiceExec, error) {
+	req := &guestv1alpha1.ApplyPluginsRequest{Plugins: make([]*guestv1alpha1.Plugin, 0, len(plugins))}
+	for _, p := range plugins {
+		services := make([]*guestv1alpha1.PluginService, 0, len(p.Services))
+		for _, svc := range p.Services {
+			services = append(services, &guestv1alpha1.PluginService{Name: svc.Name, Argv: svc.Argv})
+		}
+		req.Plugins = append(req.Plugins, &guestv1alpha1.Plugin{
+			Name: p.Name, UsrLayerUuid: p.UsrUUID, EtcLayerUuid: p.EtcUUID,
+			Base:     &guestv1alpha1.PluginBase{OsId: p.Base.OSID, OsVersionId: p.Base.OSVersionID, Architecture: p.Base.Architecture},
+			Services: services,
+		})
+	}
+	var execs []machine.PluginServiceExec
+	err := g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		resp, err := c.ApplyPlugins(ctx, req)
+		if err != nil {
+			return err
+		}
+		execs = execs[:0]
+		for _, svc := range resp.GetServices() {
+			execs = append(execs, machine.PluginServiceExec{Plugin: svc.GetPlugin(), Service: svc.GetService(), Exec: machine.ExecID(svc.GetExecId())})
+		}
+		return nil
+	})
+	return execs, err
 }
 
 // GrowDisk implements machine.Guest (ADR 0050, 0055).

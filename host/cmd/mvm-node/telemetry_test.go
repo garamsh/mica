@@ -260,7 +260,7 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	got := scrape(t, addr)
 
 	cat := catalogue(t)
-	for _, name := range []string{node.SandboxCount, node.WakeDuration, node.PauseDuration, node.SleepDuration} {
+	for _, name := range []string{node.SandboxCount, node.WakeDuration, node.PauseDuration, node.SleepDuration, node.DiskUsage, node.Reclaimed} {
 		assert.Contains(t, cat, name)
 	}
 	var served, catalogued []string
@@ -282,6 +282,8 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	assert.Contains(t, got["mvmd_node_pause_duration_seconds"], `mvmd_node_pause_duration_seconds_count{`+scope+`} 2`)
 	assert.Contains(t, got["mvmd_node_wake_duration_seconds"], `mvmd_node_wake_duration_seconds_count{mvmd_node_sleep_depth="Paused",`+scope+`} 1`)
 	assert.Contains(t, got["mvmd_node_sleep_duration_seconds"], `mvmd_node_sleep_duration_seconds_count{mvmd_node_sleep_depth="NodeSnapshot",`+scope+`} 1`)
+	assert.Contains(t, got["mvmd_node_disk_usage_bytes"], `mvmd_node_disk_usage_bytes{mvmd_node_disk_holder="Unowned",`+scope+`} 0`, "0 with no reclaimer")
+	assert.Contains(t, got["mvmd_node_reclaimed_total"], `mvmd_node_reclaimed_total{mvmd_node_disk_holder="Machine",`+scope+`} 0`)
 	has := func(family string, parts ...string) {
 		t.Helper()
 		assert.True(t, slices.ContainsFunc(got[family], func(l string) bool {

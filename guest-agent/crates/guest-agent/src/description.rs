@@ -277,6 +277,50 @@ pub struct CatchUp {
     pub host_unix_nanos: i64,
     /// The Machine's network after the restore.
     pub network: NetworkConfig,
+    /// The new identity a restore into a new workspace gives; `None` keeps the snapshot's.
+    pub identity: Option<GuestIdentity>,
+}
+
+/// A guest's hostname and machine ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestIdentity {
+    /// A DNS label.
+    pub hostname: String,
+    /// 32 lower-case hex digits.
+    pub machine_id: String,
+}
+
+impl TryFrom<v1alpha1::GuestIdentity> for GuestIdentity {
+    type Error = Error;
+
+    fn try_from(identity: v1alpha1::GuestIdentity) -> Result<Self, Error> {
+        let label = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let hostname = identity.hostname;
+        if hostname.is_empty()
+            || hostname.len() > 63
+            || hostname.starts_with('-')
+            || hostname.ends_with('-')
+            || !hostname.chars().all(label)
+        {
+            return Err(Error::Invalid(
+                "identity.hostname is not a DNS label of 1 to 63 bytes".into(),
+            ));
+        }
+        let machine_id = identity.machine_id;
+        if machine_id.len() != 32
+            || !machine_id
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        {
+            return Err(Error::Invalid(
+                "identity.machine_id is not 32 lower-case hex digits".into(),
+            ));
+        }
+        Ok(Self {
+            hostname,
+            machine_id,
+        })
+    }
 }
 
 /// The fewest and the most bytes of entropy a catch-up carries.
@@ -308,6 +352,7 @@ impl TryFrom<v1alpha1::CatchUpRequest> for CatchUp {
             entropy: request.entropy,
             host_unix_nanos: request.host_unix_nanos,
             network: network.try_into()?,
+            identity: request.identity.map(GuestIdentity::try_from).transpose()?,
         })
     }
 }

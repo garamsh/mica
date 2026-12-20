@@ -327,25 +327,9 @@ func (c *Client) Upgrade(ctx context.Context, sum string, bundle io.Reader, size
 	return body.Actions, nil
 }
 
-// URL is the address of the Node's API, such as https://192.168.0.10:50000.
-func (c *Client) URL() string { return c.base }
-
 // SignerPath is where the Node API forwards the signer's /v1 paths: SignerPath+"/operator" reaches
 // the signer's /v1/operator.
 const SignerPath = "/v1/signer"
-
-// Signer sends a request to the signer through the Node's API, whose admin role forwards
-// SignerPath to the signer's unix socket, and returns the answer's body. path is the signer's own,
-// /v1/<name>. The Node API adds reach and no authority; the signer still checks each request's own
-// signature.
-func (c *Client) Signer(ctx context.Context, method, path string, header map[string]string, body []byte) ([]byte, error) {
-	resp, err := c.raw(ctx, request{method: method, path: SignerPath + strings.TrimPrefix(path, "/v1"), body: bytes.NewReader(body), header: header})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	return io.ReadAll(io.LimitReader(resp.Body, signerAnswerMax))
-}
 
 // signerAnswerMax bounds what is read of the signer's answer.
 const signerAnswerMax = 1 << 20

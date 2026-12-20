@@ -2,9 +2,13 @@ package app_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,12 +28,15 @@ import (
 // holds the images the pull scenarios pull, an OCI one, a Docker v2 schema 2 one and a schema 1
 // manifest, which its Cache and Images then hold as one store; its host_directory section names a
 // root on this host, below which the host directory scenario's directory is resolved as a real
-// node resolves it; and the boot set scenario's files are bytes the memory Driver boots as it
+// node resolves it; its layers section names a directory of two EROFS files and one that does not
+// hash to its name, whose filesystem UUIDs its memory Guest finds; and the boot set scenario's files are bytes the memory Driver boots as it
 // boots any. e2e/ runs the same suite on Firecracker and Cloud Hypervisor.
 func TestConformance_TheDaemonPassesTheRuntimeAPISuite(t *testing.T) {
 	cfg := testConfig(t)
 	root, share := hostDirectory(t)
 	cfg.HostDirectory = &app.HostDirectoryConfig{Root: root, Virtiofsd: "/usr/libexec/virtiofsd"}
+	layerDir, layers, corrupt := layerDirectory(t)
+	cfg.Layers = &app.LayersConfig{Directory: layerDir}
 	platform := image.Platform{OS: "linux", Architecture: runtime.GOARCH}
 	var pull, docker, schema1 image.Reference
 	n := startWith(t, cfg, func(a *app.App) {
@@ -59,6 +66,9 @@ func TestConformance_TheDaemonPassesTheRuntimeAPISuite(t *testing.T) {
 	})
 	n.app.Substitutes.Images.Provide(digest)
 	n.app.Substitutes.Guest.RunsPrograms()
+	for _, l := range layers {
+		n.app.Substitutes.Guest.Layer(machine.DiskID("layer/"+l.GetDigest()), l.GetFilesystemUuid())
+	}
 	n.app.Substitutes.Driver.EchoConsoles()
 	n.app.Substitutes.Images.SetFacts(digest, 64<<20, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 	runtimeapitest.Run(t, runtimeapitest.Config{
@@ -70,6 +80,8 @@ func TestConformance_TheDaemonPassesTheRuntimeAPISuite(t *testing.T) {
 		HostDirectory:    share,
 		BootSet:          &runtimeapitest.BootSetFiles{Kernel: []byte("the conformance kernel"), Initrd: []byte("the conformance initrd")},
 		ConsoleEchoes:    true,
+		Layers:           layers,
+		CorruptLayer:     corrupt,
 	})
 }
 
@@ -87,4 +99,32 @@ func hostDirectory(t *testing.T) (root, share string) {
 		require.NoError(t, os.Chown(share, 1000, 1000))
 	}
 	return root, share
+}
+
+// layerDirectory makes a layer directory of two layers, each an EROFS superblock of its own
+// filesystem UUID, and a file named by a digest its content does not hash to, all readable by all
+// and writable by their owner alone.
+func layerDirectory(t *testing.T) (dir string, layers []*v1alpha2.Layer, corrupt string) {
+	t.Helper()
+	dir = shortDir(t)
+	for i, uuid := range []string{"0b8f6a4e-3c1d-4f2a-9e7b-5d6c8a1f2e3d", "7c2e9d1a-5b4f-4e8c-a3d6-2f1b0e9c8d7a"} {
+		content := erofs(t, uuid, 8192*(i+1))
+		sum := sha256.Sum256(content)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, hex.EncodeToString(sum[:])), content, 0o644))
+		layers = append(layers, &v1alpha2.Layer{Digest: "sha256:" + hex.EncodeToString(sum[:]), SizeBytes: uint64(len(content)), FilesystemUuid: uuid})
+	}
+	sum := sha256.Sum256([]byte("another content"))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, hex.EncodeToString(sum[:])), erofs(t, "11111111-2222-4333-8444-555555555555", 4096), 0o644))
+	return dir, layers, "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// erofs is size bytes whose EROFS superblock, 1024 bytes in, has the magic and the filesystem UUID.
+func erofs(t *testing.T, uuid string, size int) []byte {
+	t.Helper()
+	b := make([]byte, size)
+	binary.LittleEndian.PutUint32(b[1024:], 0xE0F5E1E2)
+	raw, err := hex.DecodeString(strings.ReplaceAll(uuid, "-", ""))
+	require.NoError(t, err)
+	copy(b[1024+48:], raw)
+	return b
 }

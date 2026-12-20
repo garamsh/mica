@@ -1,6 +1,6 @@
 # ADR 0097: Orch verifies its API's callers against the host authority its own signer answers when the revocation key signed it, so spec.orch.ca need not hold it
 
-> Status: accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

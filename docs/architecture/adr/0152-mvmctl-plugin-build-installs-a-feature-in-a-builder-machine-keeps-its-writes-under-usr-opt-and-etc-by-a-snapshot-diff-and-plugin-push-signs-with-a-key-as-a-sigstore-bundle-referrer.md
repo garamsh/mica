@@ -1,6 +1,6 @@
 # ADR 0152: `mvmctl plugin build` installs a Feature in a builder Machine, keeps its writes under /usr, /opt and /etc by a snapshot diff, and `plugin push` signs with a key as a Sigstore bundle referrer
 
-> Status: accepted
+> Status: accepted; item 2 (the builder VM a Machine of the Machine API) superseded by [ADR 0185](./0185-mvmctl-plugin-build-runs-its-builder-vm-on-a-nodes-runtime-api-fenced-by-a-deadline-of-its-own-superseding-adr-0152-item-2.md)
 > Date: 2026-12-17
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

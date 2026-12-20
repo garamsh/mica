@@ -33,9 +33,11 @@ func (c Checker) Check(ctx context.Context, namespace string, pullSecrets []stri
 	if err != nil {
 		return Report{}, fmt.Errorf("read the TrustPolicy: %w", err)
 	}
-	policy, err := trust.NewPolicy(spec)
-	if err != nil {
-		return Report{}, fmt.Errorf("the TrustPolicy: %w", err)
+	// A policy whose signers cannot be read still says whether a signature is required, so it
+	// verifies no image and refuses only what it requires (ADR 0149 item 6).
+	policy, policyErr := trust.NewPolicy(spec)
+	if policyErr != nil {
+		policyErr = fmt.Errorf("the TrustPolicy's signers cannot be read: %w", policyErr)
 	}
 	report := Report{Required: spec.RequireSignature, PolicyPresent: found, Results: make([]Result, len(images))}
 	if len(images) == 0 {
@@ -61,6 +63,9 @@ func (c Checker) Check(ctx context.Context, namespace string, pullSecrets []stri
 		}
 		if res.Err == nil {
 			res.Artifact, res.Err = c.inspect(ctx, res.Reference, creds)
+		}
+		if res.Err == nil {
+			res.Err = policyErr
 		}
 		if res.Err == nil {
 			res.Verdict = c.verify(policy, res.Artifact)

@@ -100,8 +100,9 @@ func TestTelemetry_ATaskCallIsTracedToTheNodeAgent(t *testing.T) {
 	require.NoError(t, err)
 	client := ttrpc.NewClient(conn, ttrpc.WithUnaryClientInterceptor(otelttrpc.UnaryClientInterceptor(otelttrpc.WithTracerProvider(tracers), otelttrpc.WithPropagators(propagator))))
 	t.Cleanup(func() { _ = client.Close() })
-	ctx, containerd := tracers.Tracer("containerd").Start(ctx, "containerd")
-	_, err = taskapi.NewTTRPCTaskClient(client).Create(ctx, &taskapi.CreateTaskRequest{
+	// A context of its own: the shim's server goroutine above reads ctx.
+	callCtx, containerd := tracers.Tracer("containerd").Start(ctx, "containerd")
+	_, err = taskapi.NewTTRPCTaskClient(client).Create(callCtx, &taskapi.CreateTaskRequest{
 		ID:      "pod-1",
 		Bundle:  bundle(t, map[string]string{"io.kubernetes.cri.container-type": "sandbox", "io.kubernetes.cri.sandbox-id": "pod-1"}),
 		Rootfs:  []*types.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},

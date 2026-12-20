@@ -179,6 +179,15 @@ func skuidIn(first, last uint32) []expr.Any {
 	}
 }
 
+// dnatTo translates an IPv4 packet's destination to the address and port.
+func dnatTo(a netip.Addr, port uint16) []expr.Any {
+	return []expr.Any{
+		&expr.Immediate{Register: 1, Data: a.AsSlice()},
+		&expr.Immediate{Register: 2, Data: be16(port)},
+		&expr.NAT{Type: expr.NATTypeDestNAT, Family: unix.NFPROTO_IPV4, RegAddrMin: 1, RegProtoMin: 2, Specified: true},
+	}
+}
+
 func verdict(kind expr.VerdictKind) []expr.Any { return []expr.Any{&expr.Verdict{Kind: kind}} }
 
 func jump(chain string) []expr.Any {

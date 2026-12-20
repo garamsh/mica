@@ -215,3 +215,47 @@ func TestNodeAPIRefusesAGuestCallWhenThePodCannotBeRead(t *testing.T) {
 		assert.Equal(t, nodeapi.ProblemSandboxNotFound.TypeURI(), problemOf(t, resp).Type)
 	})
 }
+
+// A removal mvmd refuses because the VM stopped after it was woken is
+// sandbox-not-running, not file-not-removable. The control is a directory
+// that is not empty, which the running VM refuses as file-not-removable.
+func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/sub/b.txt", "data").StatusCode)
+
+	resp := send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/sub", "")
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileNotRemovable.TypeURI(), problemOf(t, resp).Type, "the control: a running VM's refusal is the file's")
+
+	rt.onRemove = func(string) { rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	resp = send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/sub/b.txt", "")
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
+}
+
+// A removal reads the handler's release once, not at every call, and reads
+// it again once mvmd answers the call unsupported, as an mvmd rolled back
+// does.
+func TestNodeAPIFileRemoveReadsTheReleaseOnce(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	infoCalls := func() int {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return rt.infoCalls
+	}
+	before := infoCalls()
+	for range 3 {
+		require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "").StatusCode)
+	}
+	assert.Equal(t, before+1, infoCalls(), "three removals read the release once")
+
+	rt.mu.Lock()
+	rt.removeUnsupported = true
+	rt.mu.Unlock()
+	assert.NotEqual(t, http.StatusNoContent, send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "").StatusCode)
+	rt.mu.Lock()
+	rt.removeUnsupported = false
+	rt.mu.Unlock()
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "").StatusCode)
+	assert.Equal(t, before+2, infoCalls(), "an unsupported answer has the release read again")
+}

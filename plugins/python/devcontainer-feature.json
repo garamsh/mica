@@ -1,0 +1,14 @@
+{
+  "id": "python",
+  "version": "1.0.0",
+  "name": "Python",
+  "description": "CPython from python-build-standalone's release, the build uv installs, checked against the release's SHA256SUMS.",
+  "documentationURL": "https://github.com/astral-sh/python-build-standalone",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "3.14.11+20261215",
+      "description": "<CPython release>+<python-build-standalone release>, such as 3.14.11+20261215."
+    }
+  }
+}

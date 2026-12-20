@@ -1,6 +1,6 @@
 # ADR 0088: A host forbids every Machine its LAN's prefixes, and a direct egress exception never reaches one, amending ADR 0081 item 2
 
-> Status: accepted
+> Status: retired by PR #1250: mvm-hostd's forbidden prefixes were removed with mvm-hostd (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-11
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -9,7 +9,7 @@ Drafted for #968. It adds a limit to item 2 of [ADR 0081](./0081-a-machines-outb
 
 ## Context
 
-- **What a Machine reaches today.** From a tap, hostd's table `inet naru` drops and counts a Machine's traffic to a network's set and to the management prefix, and accepts the rest of what it sends out of the egress interface, which mvmd has already passed through the allow-list of the Machine's own `networkPolicy` (ADR 0012, ADR 0013; [naru/host.md](../naru/host.md) §Machines). Nothing names the host's LAN: a rule of `0.0.0.0/0` reaches every address of it, the router's included.
+- **What a Machine reaches today.** From a tap, hostd's table `inet naru` drops and counts a Machine's traffic to a network's set and to the management prefix, and accepts the rest of what it sends out of the egress interface, which mvmd has already passed through the allow-list of the Machine's own `networkPolicy` (ADR 0012, ADR 0013; [naru/host.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md) §Machines). Nothing names the host's LAN: a rule of `0.0.0.0/0` reaches every address of it, the router's included.
 - **The egress interface stays on the LAN.** Under the decision on #866 a host's egress interface keeps its existing network, so a Machine's traffic to the internet leaves with the LAN's router as its next hop. What separates the Machines from the LAN has to be a rule on the destination, not a separate link.
 - **Two ways out.** ADR 0081 sends a Machine's outbound connections through the egress gateway, which refuses a destination that resolves into one of its table's `forbidden` prefixes (`lib/egressapi.Table`), and keeps the spec's egress rules as direct exceptions past the gateway (item 2). The gateway's list has no source yet, and the direct exceptions have no limit.
 

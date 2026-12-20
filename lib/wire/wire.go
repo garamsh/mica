@@ -1,14 +1,10 @@
 // Package wire holds the values two parts of naru agree on without calling each other: where the
-// data disk is and what it is called, the EFI system partition's GUID, the ports, the form of
-// an enrollment key, the header of orch's fencing token, the protocols of an exposed port and the --forbidden-prefix flag. Each is defined here once and imported by every Go user.
+// data disk is and what it is called, the EFI system partition's GUID, the ports and the form of an
+// enrollment key. Each is defined here once and imported by every Go user.
 package wire
 
 import (
-	"encoding/binary"
 	"encoding/hex"
-	"errors"
-	"net/netip"
-	"slices"
 	"strings"
 	"time"
 )
@@ -72,7 +68,7 @@ const (
 const (
 	// ProxyUID is the user and group mvm-proxy runs as. The routes file is in its group.
 	ProxyUID uint32 = 6003
-	// ProxyRoutesDir holds ProxyRoutesFile, the table hostd writes for the proxy (routeapi.File),
+	// ProxyRoutesDir holds ProxyRoutesFile, the route table of the proxy,
 	// mode 0640 in ProxyUID's group. It is on the data disk, so a proxy that restarts forwards on
 	// the table it had while that table is young enough.
 	ProxyRoutesDir  = DataMount + "/proxy-routes"
@@ -83,9 +79,6 @@ const (
 	ProxyRevisionFile = ProxyRunDir + "/revision"
 	// ProxyHealthAddr is where the proxy answers GET /healthz, on the host's loopback.
 	ProxyHealthAddr = "127.0.0.1:7480"
-	// ProxyRouteMaxAge is the proxy's --route-max-age when spec.proxy.routeMaxAge is absent: how
-	// long after hostd took a table the proxy forwards on it.
-	ProxyRouteMaxAge = time.Hour
 	// ProxyMaxRouteMaxAge is the longest --route-max-age a proxy may be given: orch waits a proxy's
 	// max age out before it reuses an address, so a longer one would hold every Machine's delete.
 	ProxyMaxRouteMaxAge = 24 * time.Hour
@@ -97,52 +90,8 @@ const (
 	ProxyRedirectPort   = 80
 )
 
-// Where mvm-hostd finds the egress gateway on a host that runs Machines: sluice, a program of
-// github.com/garamsh/sluice, at the defaults of the release mvmd pins (ADR 0081, ADR 0083, ADR 0151).
-const (
-	// EgressPort is the port the egress gateway takes Machines' proxy connections on, at the
-	// host's machine gateway address (ADR 0081 item 1), sluice's --proxy-port.
-	EgressPort = "3128"
-	// LLMPort is the port of the gateway's LLM listener, at the same address: plain HTTP, through
-	// which a Machine reaches a model API with its llm secret's key put in (ADR 0111), sluice's
-	// --llm-port.
-	LLMPort = "8090"
-	// EgressControlSocket is the unix socket of the gateway's control API (sluice's egressapi),
-	// sluice's --control, through which mvm-hostd sets its table as root.
-	EgressControlSocket = "/run/sluice/control.sock"
-	// EgressUser is the system user the gateway runs as, whose ID the host picks; mvm-hostd looks it
-	// up for the rule that holds the gateway to no mail port (ADR 0105, ADR 0151).
-	EgressUser = "sluice"
-)
-
-// ProxyMaxConns bounds the client connections mvm-proxy holds at once, and ProxyMaxPerSource
-// those of one client address, so one client cannot take every slot. They are hostd's exposure
-// proxy's figures.
-const (
-	ProxyMaxConns     = 4096
-	ProxyMaxPerSource = 128
-)
-
-// Protocol is the transport of an exposed port, in upper case (TCP, UDP). Orch's
-// API, the host API and mvm-hostd take it in this one spelling and no other (naru ADR 0107).
-type Protocol string
-
-// The protocols an exposure carries.
-const (
-	ProtocolTCP Protocol = "TCP"
-	ProtocolUDP Protocol = "UDP"
-)
-
-// Protocols returns every Protocol, in order.
-func Protocols() []Protocol { return []Protocol{ProtocolTCP, ProtocolUDP} }
-
-// Valid reports whether p is one of Protocols.
-func (p Protocol) Valid() bool { return slices.Contains(Protocols(), p) }
-
-// LeaderTokenHeader names the header in which orch's leader sends its fencing token with every
-// mutating call to a host (naru ADR 0071). The value is the decimal token; a call without it is an
-// operator's.
-const LeaderTokenHeader = "X-Naru-Leader-Token"
+// ProxyMaxConns bounds the client connections mvm-proxy holds at once.
+const ProxyMaxConns = 4096
 
 // EnrollKeyPrefix starts every enrollment key orch issues; the rest is the hex of EnrollKeyBytes
 // random bytes, in lowercase.
@@ -164,32 +113,4 @@ func IsEnrollKey(k string) bool {
 	}
 	_, err := hex.DecodeString(rest)
 	return err == nil && rest == strings.ToLower(rest)
-}
-
-// proxySignature opens every PROXY protocol v2 header.
-var proxySignature = [12]byte{'\r', '\n', '\r', '\n', 0, '\r', '\n', 'Q', 'U', 'I', 'T', '\n'}
-
-const (
-	proxyVersionCommand = 0x21 // version 2, command PROXY
-	proxyIPv4TCP        = 0x11 // address family AF_INET, transport STREAM
-	proxyIPv4Length     = 12   // two addresses and two ports
-)
-
-// ProxyHeader returns the PROXY protocol v2 header for a TCP connection over IPv4 from src to dst:
-// the signature, the version and command, the family and transport, the length, and the addresses
-// and ports. mvm-hostd's exposures and mvm-proxy write it before a backend's first byte.
-func ProxyHeader(src, dst netip.AddrPort) ([]byte, error) {
-	s, d := src.Addr().Unmap(), dst.Addr().Unmap()
-	if !s.Is4() || !d.Is4() {
-		return nil, errors.New("the PROXY header carries IPv4 addresses only")
-	}
-	b := make([]byte, 0, 16+proxyIPv4Length)
-	b = append(b, proxySignature[:]...)
-	b = append(b, proxyVersionCommand, proxyIPv4TCP)
-	b = binary.BigEndian.AppendUint16(b, proxyIPv4Length)
-	b = append(b, s.AsSlice()...)
-	b = append(b, d.AsSlice()...)
-	b = binary.BigEndian.AppendUint16(b, src.Port())
-	b = binary.BigEndian.AppendUint16(b, dst.Port())
-	return b, nil
 }

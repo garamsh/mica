@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/hostapi"
 	"github.com/garamsh/mvmd/lib/init/upgrade"
 )
 
@@ -65,10 +64,10 @@ func TestWriteInitStatus_IsTheBodyOfHostapiNaruInfo(t *testing.T) {
 	got, err := os.ReadFile(path)
 	require.NoError(t, err)
 
-	var info hostapi.NaruInfo
+	var info naruInfo
 	dec := json.NewDecoder(bytes.NewReader(got))
 	dec.DisallowUnknownFields()
 	require.NoError(t, dec.Decode(&info), "every field init writes is a field of the API type")
 	require.NotNil(t, info.LastUpgrade)
-	assert.Equal(t, hostapi.Upgrade{From: "a", To: "b", Result: "rolled back", Reason: "r", Time: "2026-11-23T10:00:00Z"}, *info.LastUpgrade)
+	assert.Equal(t, lastUpgrade{From: "a", To: "b", Result: "rolled back", Reason: "r", Time: "2026-11-23T10:00:00Z"}, *info.LastUpgrade)
 }

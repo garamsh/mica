@@ -22,6 +22,9 @@ type Result struct {
 	Condition string
 	// Missing is empty when the host meets the condition.
 	Missing string
+	// Warning, on a met condition, is what the host meets it with that is weaker than the
+	// default, such as an image cache checked by a digest taken at pull (ADR 0171 item 6).
+	Warning string
 }
 
 // Met reports whether the host meets the condition.
@@ -42,6 +45,23 @@ type symbol struct{ option, module string }
 // (image.md §Layout), the one directory of it that needs fs-verity (ADR 0008).
 func ImageCache(stateDir string) string { return path.Join(stateDir, "images") }
 
+// Integrity is the image_store.integrity of mvmd's configuration (ADR 0171).
+type Integrity string
+
+const (
+	// FSVerity is the default: the image cache holds fs-verity files (ADR 0008).
+	FSVerity Integrity = "fs-verity"
+	// DigestAtPull is the operator's choice on a node whose kernel has no fs-verity.
+	DigestAtPull Integrity = "digest-at-pull"
+)
+
+// Valid reports whether i is one of the two modes.
+func (i Integrity) Valid() bool { return i == FSVerity || i == DigestAtPull }
+
+// DigestAtPullWarning is what an image cache checked by a digest taken at pull does not guard
+// against (ADR 0171 item 4).
+const DigestAtPullWarning = `image_store.integrity is "digest-at-pull", so no check covers a read: a block changed on disk after mvmd's check before a boot, by a disk fault or by anyone with root on the host, reaches the guest unnoticed, and root can restore a file's modification time (ADR 0171 item 4); on a kernel built with CONFIG_FS_VERITY and an image cache that holds fs-verity files, leave image_store.integrity at "fs-verity" for the kernel to check every read`
+
 // KVM is the condition of /dev/kvm, which a host without virtualization can never meet.
 const KVM = "/dev/kvm (KVM with VT-x or AMD-V)"
 
@@ -51,12 +71,19 @@ func ImageCacheCondition(stateDir string) string {
 	return fmt.Sprintf("mvmd's image cache %s on a file system with fs-verity", ImageCache(stateDir))
 }
 
+// DigestAtPullCondition is the condition of the image cache of mvmd whose state directory is
+// stateDir under image_store.integrity "digest-at-pull", which any file system meets (ADR 0171).
+func DigestAtPullCondition(stateDir string) string {
+	return fmt.Sprintf("mvmd's image cache %s, checked by a digest taken at pull", ImageCache(stateDir))
+}
+
 // Check reads the host whose file tree is root (os.DirFS("/") for the running one) and whose
 // kernel is k, and returns every condition in ADR 0143's order, met or not, with IPv4 forwarding
-// after NAT (ADR 0087). stateDir is mvmd's state directory; Check makes and removes one file in
-// its image cache, or in the nearest ancestor of it that exists, to learn whether its file system
-// takes fs-verity.
-func Check(root fs.FS, k Kernel, stateDir string) []Result {
+// after NAT (ADR 0087). stateDir is mvmd's state directory and integrity the image_store.integrity
+// of its configuration. Under FSVerity Check makes and removes one file in its image cache, or in
+// the nearest ancestor of it that exists, to learn whether its file system takes fs-verity; under
+// DigestAtPull it reports the image cache met with a warning (ADR 0171 item 6).
+func Check(root fs.FS, k Kernel, stateDir string, integrity Integrity) []Result {
 	h := newHost(root, k)
 	return []Result{
 		h.release(),
@@ -72,7 +99,7 @@ func Check(root fs.FS, k Kernel, stateDir string) []Result {
 		h.kvm(),
 		h.feature("tun", symbol{"CONFIG_TUN", "tun"}),
 		h.feature("WireGuard", symbol{"CONFIG_WIREGUARD", "wireguard"}),
-		h.imageCache(stateDir),
+		h.imageCache(stateDir, integrity),
 	}
 }
 
@@ -136,14 +163,14 @@ func (h *host) newerKernel() string {
 func (h *host) release() Result {
 	c := fmt.Sprintf("Linux %d.%d or later", minMajor, minMinor)
 	if h.osRelease == "" {
-		return Result{c, "cannot read /proc/sys/kernel/osrelease"}
+		return Result{Condition: c, Missing: "cannot read /proc/sys/kernel/osrelease"}
 	}
 	major, minor, ok := parseRelease(h.osRelease)
 	if !ok {
-		return Result{c, fmt.Sprintf("the kernel release %q does not start with <major>.<minor>", h.osRelease)}
+		return Result{Condition: c, Missing: fmt.Sprintf("the kernel release %q does not start with <major>.<minor>", h.osRelease)}
 	}
 	if major < minMajor || major == minMajor && minor < minMinor {
-		return Result{c, fmt.Sprintf("the kernel is %s: %s", h.osRelease, h.newerKernel())}
+		return Result{Condition: c, Missing: fmt.Sprintf("the kernel is %s: %s", h.osRelease, h.newerKernel())}
 	}
 	return Result{Condition: c}
 }
@@ -173,15 +200,15 @@ func (h *host) landlock() Result {
 	abi, err := h.kernel.LandlockABI()
 	switch {
 	case err != nil:
-		return Result{c, "cannot read the Landlock ABI: " + err.Error()}
+		return Result{Condition: c, Missing: "cannot read the Landlock ABI: " + err.Error()}
 	case abi == 0 && h.configErr == nil && h.config["CONFIG_SECURITY_LANDLOCK"] != "y":
-		return Result{c, "the kernel is built without CONFIG_SECURITY_LANDLOCK, so no lsm= boot parameter turns Landlock on: boot a kernel built with it"}
+		return Result{Condition: c, Missing: "the kernel is built without CONFIG_SECURITY_LANDLOCK, so no lsm= boot parameter turns Landlock on: boot a kernel built with it"}
 	case abi == 0 && unlisted:
-		return Result{c, fmt.Sprintf("the active LSM list is %q: add landlock to the lsm= boot parameter, lsm=%s,landlock", list, list)}
+		return Result{Condition: c, Missing: fmt.Sprintf("the active LSM list is %q: add landlock to the lsm= boot parameter, lsm=%s,landlock", list, list)}
 	case abi == 0:
-		return Result{c, "the kernel offers no Landlock: boot with landlock in the lsm= boot parameter, on a kernel built with CONFIG_SECURITY_LANDLOCK"}
+		return Result{Condition: c, Missing: "the kernel offers no Landlock: boot with landlock in the lsm= boot parameter, on a kernel built with CONFIG_SECURITY_LANDLOCK"}
 	case abi < minLandlockABI:
-		return Result{c, fmt.Sprintf("the kernel reports Landlock ABI %d, which lacks ABI %d's scoping of abstract Unix sockets and signals that mvmd's supervisor confines each VMM with, so mvmd refuses to start: %s", abi, minLandlockABI, h.newerKernel())}
+		return Result{Condition: c, Missing: fmt.Sprintf("the kernel reports Landlock ABI %d, which lacks ABI %d's scoping of abstract Unix sockets and signals that mvmd's supervisor confines each VMM with, so mvmd refuses to start: %s", abi, minLandlockABI, h.newerKernel())}
 	}
 	return Result{Condition: c}
 }
@@ -192,10 +219,10 @@ func (h *host) forwarding() Result {
 	const c = "IPv4 forwarding, net.ipv4.ip_forward = 1"
 	b, err := fs.ReadFile(h.root, "proc/sys/net/ipv4/ip_forward")
 	if err != nil {
-		return Result{c, "cannot read /proc/sys/net/ipv4/ip_forward: " + err.Error()}
+		return Result{Condition: c, Missing: "cannot read /proc/sys/net/ipv4/ip_forward: " + err.Error()}
 	}
 	if v := strings.TrimSpace(string(b)); v != "1" {
-		return Result{c, fmt.Sprintf("/proc/sys/net/ipv4/ip_forward reads %q: the mvmd package's %s sets it at boot, unless a file of /etc/sysctl.d sets it back; apply it now with /usr/lib/systemd/systemd-sysctl %s", v, SysctlFile, path.Base(SysctlFile))}
+		return Result{Condition: c, Missing: fmt.Sprintf("/proc/sys/net/ipv4/ip_forward reads %q: the mvmd package's %s sets it at boot, unless a file of /etc/sysctl.d sets it back; apply it now with /usr/lib/systemd/systemd-sysctl %s", v, SysctlFile, path.Base(SysctlFile))}
 	}
 	return Result{Condition: c}
 }
@@ -204,7 +231,7 @@ func (h *host) cgroupV2() Result {
 	const c = "cgroup v2 as the unified hierarchy at /sys/fs/cgroup"
 	info, err := fs.ReadFile(h.root, "proc/self/mountinfo")
 	if err != nil {
-		return Result{c, "cannot read /proc/self/mountinfo: " + err.Error()}
+		return Result{Condition: c, Missing: "cannot read /proc/self/mountinfo: " + err.Error()}
 	}
 	fsType := ""
 	sc := bufio.NewScanner(bytes.NewReader(info))
@@ -220,9 +247,9 @@ func (h *host) cgroupV2() Result {
 	case "cgroup2":
 		return Result{Condition: c}
 	case "":
-		return Result{c, "nothing is mounted at /sys/fs/cgroup: mount cgroup2 there, as systemd does"}
+		return Result{Condition: c, Missing: "nothing is mounted at /sys/fs/cgroup: mount cgroup2 there, as systemd does"}
 	default:
-		return Result{c, fmt.Sprintf("/sys/fs/cgroup is %s, the cgroup v1 or hybrid layout: boot with systemd.unified_cgroup_hierarchy=1", fsType)}
+		return Result{Condition: c, Missing: fmt.Sprintf("/sys/fs/cgroup is %s, the cgroup v1 or hybrid layout: boot with systemd.unified_cgroup_hierarchy=1", fsType)}
 	}
 }
 
@@ -230,10 +257,10 @@ func (h *host) controllers() Result {
 	c := "the cgroup controllers " + strings.Join(cgroupControllers, ", ")
 	b, err := fs.ReadFile(h.root, "sys/fs/cgroup/cgroup.controllers")
 	if errors.Is(err, fs.ErrNotExist) {
-		return Result{c, "there is no /sys/fs/cgroup/cgroup.controllers, which cgroup v2 has"}
+		return Result{Condition: c, Missing: "there is no /sys/fs/cgroup/cgroup.controllers, which cgroup v2 has"}
 	}
 	if err != nil {
-		return Result{c, "cannot read /sys/fs/cgroup/cgroup.controllers: " + err.Error()}
+		return Result{Condition: c, Missing: "cannot read /sys/fs/cgroup/cgroup.controllers: " + err.Error()}
 	}
 	have := strings.Fields(string(b))
 	var missing []string
@@ -243,7 +270,7 @@ func (h *host) controllers() Result {
 		}
 	}
 	if len(missing) > 0 {
-		return Result{c, fmt.Sprintf("the root cgroup offers no %s: boot without cgroup_disable= for it, on a kernel built with it (some kernels need cgroup_enable=)", strings.Join(missing, ", "))}
+		return Result{Condition: c, Missing: fmt.Sprintf("the root cgroup offers no %s: boot without cgroup_disable= for it, on a kernel built with it (some kernels need cgroup_enable=)", strings.Join(missing, ", "))}
 	}
 	return Result{Condition: c}
 }
@@ -252,7 +279,7 @@ func (h *host) controllers() Result {
 // loaded or installed for the running kernel.
 func (h *host) feature(c string, needs ...symbol) Result {
 	if h.configErr != nil {
-		return Result{c, h.configErr.Error()}
+		return Result{Condition: c, Missing: h.configErr.Error()}
 	}
 	var missing []string
 	for _, s := range needs {
@@ -265,7 +292,7 @@ func (h *host) feature(c string, needs ...symbol) Result {
 			missing = append(missing, fmt.Sprintf("the kernel is built without %s: boot a kernel built with it, such as the default kernel of a distribution naru supports", s.option))
 		}
 	}
-	return Result{c, strings.Join(missing, "; ")}
+	return Result{Condition: c, Missing: strings.Join(missing, "; ")}
 }
 
 // readConfig reads the running kernel's configuration from where the kernel or the distribution
@@ -340,18 +367,18 @@ func (h *host) kvm() Result {
 		return Result{Condition: c}
 	}
 	if err == nil {
-		return Result{c, "/dev/kvm is not a character device"}
+		return Result{Condition: c, Missing: "/dev/kvm is not a character device"}
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		return Result{c, "cannot read /dev/kvm: " + err.Error()}
+		return Result{Condition: c, Missing: "cannot read /dev/kvm: " + err.Error()}
 	}
 	switch h.cpuVirtualization() {
 	case "vmx":
-		return Result{c, "there is no /dev/kvm, and the CPU offers VT-x (vmx): load kvm_intel, on a kernel built with CONFIG_KVM_INTEL"}
+		return Result{Condition: c, Missing: "there is no /dev/kvm, and the CPU offers VT-x (vmx): load kvm_intel, on a kernel built with CONFIG_KVM_INTEL"}
 	case "svm":
-		return Result{c, "there is no /dev/kvm, and the CPU offers AMD-V (svm): load kvm_amd, on a kernel built with CONFIG_KVM_AMD"}
+		return Result{Condition: c, Missing: "there is no /dev/kvm, and the CPU offers AMD-V (svm): load kvm_amd, on a kernel built with CONFIG_KVM_AMD"}
 	default:
-		return Result{c, "there is no /dev/kvm, and the CPU offers neither VT-x (vmx) nor AMD-V (svm) to this kernel: turn virtualization on in the firmware, or nested virtualization where the host is itself a virtual machine"}
+		return Result{Condition: c, Missing: "there is no /dev/kvm, and the CPU offers neither VT-x (vmx) nor AMD-V (svm) to this kernel: turn virtualization on in the firmware, or nested virtualization where the host is itself a virtual machine"}
 	}
 }
 
@@ -379,11 +406,14 @@ func (h *host) cpuVirtualization() string {
 // SysctlFile is the sysctl.d file the mvmd package installs to turn IPv4 forwarding on.
 const SysctlFile = "/usr/lib/sysctl.d/60-mvmd.conf"
 
-func (h *host) imageCache(stateDir string) Result {
+func (h *host) imageCache(stateDir string, integrity Integrity) Result {
+	if integrity == DigestAtPull {
+		return Result{Condition: DigestAtPullCondition(stateDir), Warning: DigestAtPullWarning}
+	}
 	dir, c := ImageCache(stateDir), ImageCacheCondition(stateDir)
 	f, err := h.kernel.FileSystem(dir)
 	if err != nil {
-		return Result{c, "cannot read its file system: " + err.Error()}
+		return Result{Condition: c, Missing: "cannot read its file system: " + err.Error()}
 	}
 	where := dir
 	if f.Dir != dir {
@@ -394,22 +424,22 @@ func (h *host) imageCache(stateDir string) Result {
 	switch f.Type {
 	case "ext4", "f2fs", "btrfs":
 	case "xfs":
-		return Result{c, fmt.Sprintf("%s is on XFS, which has no fs-verity: %s", where, inFile)}
+		return Result{Condition: c, Missing: fmt.Sprintf("%s is on XFS, which has no fs-verity: %s", where, inFile)}
 	default:
-		return Result{c, fmt.Sprintf("%s is on %s, which is none of ext4, f2fs and btrfs: %s", where, f.Type, inFile)}
+		return Result{Condition: c, Missing: fmt.Sprintf("%s is on %s, which is none of ext4, f2fs and btrfs: %s", where, f.Type, inFile)}
 	}
 	ok, err := h.kernel.VerityEnables(f.Dir)
 	switch {
 	case err != nil:
-		return Result{c, fmt.Sprintf("cannot tell whether %s takes fs-verity: %v", where, err)}
+		return Result{Condition: c, Missing: fmt.Sprintf("cannot tell whether %s takes fs-verity: %v", where, err)}
 	case ok:
 		return Result{Condition: c}
 	case f.Type == "ext4":
-		return Result{c, fmt.Sprintf("%s is on ext2, ext3 or ext4 without the verity feature: %s, or turn the feature on with tune2fs -O verity on the unmounted device, on a kernel built with CONFIG_FS_VERITY", where, inFile)}
+		return Result{Condition: c, Missing: fmt.Sprintf("%s is on ext2, ext3 or ext4 without the verity feature: %s, or turn the feature on with tune2fs -O verity on the unmounted device, on a kernel built with CONFIG_FS_VERITY", where, inFile)}
 	case f.Type == "f2fs":
-		return Result{c, fmt.Sprintf("%s is on f2fs without the verity feature: %s, or make the file system with mkfs.f2fs -O verity, on a kernel built with CONFIG_FS_VERITY", where, inFile)}
+		return Result{Condition: c, Missing: fmt.Sprintf("%s is on f2fs without the verity feature: %s, or make the file system with mkfs.f2fs -O verity, on a kernel built with CONFIG_FS_VERITY", where, inFile)}
 	default:
-		return Result{c, fmt.Sprintf("%s is on btrfs and takes no fs-verity: boot a kernel built with CONFIG_FS_VERITY", where)}
+		return Result{Condition: c, Missing: fmt.Sprintf("%s is on btrfs and takes no fs-verity: boot a kernel built with CONFIG_FS_VERITY", where)}
 	}
 }
 
