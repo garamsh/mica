@@ -22,14 +22,14 @@ type kernelView struct {
 	netdev, inet []string
 }
 
-func view(c *nftables.Conn) (kernelView, error) {
+func view(c *nftables.Conn, table string) (kernelView, error) {
 	var v kernelView
 	tabs, err := c.ListTables()
 	if err != nil {
 		return v, fmt.Errorf("list tables: %w", err)
 	}
 	for _, t := range tabs {
-		v.inetTable = v.inetTable || (t.Name == tableName && t.Family == nftables.TableFamilyINet)
+		v.inetTable = v.inetTable || (t.Name == table && t.Family == nftables.TableFamilyINet)
 	}
 	chains, err := c.ListChains()
 	if err != nil {
@@ -37,7 +37,7 @@ func view(c *nftables.Conn) (kernelView, error) {
 	}
 	for _, ch := range chains {
 		switch {
-		case ch.Table.Name != tableName:
+		case ch.Table.Name != table:
 		case ch.Table.Family == nftables.TableFamilyNetdev:
 			v.netdev = append(v.netdev, ch.Name)
 		case ch.Table.Family == nftables.TableFamilyINet:
@@ -52,7 +52,7 @@ func view(c *nftables.Conn) (kernelView, error) {
 // up. A failure at any step removes what the steps before it made. Callers
 // hold n.mu.
 func (n *Network) apply(_ context.Context, m machineNet) error {
-	t := newTables()
+	t := n.names.tables()
 	plan, err := t.plan(m)
 	if err != nil {
 		return err
@@ -61,7 +61,7 @@ func (n *Network) apply(_ context.Context, m machineNet) error {
 	if err != nil {
 		return fmt.Errorf("open nftables: %w", err)
 	}
-	have, err := view(c)
+	have, err := view(c, n.names.tap)
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func (n *Network) apply(_ context.Context, m machineNet) error {
 		if err := n.withdrawMachine(m.id); err != nil {
 			return fmt.Errorf("remove what an earlier call left: %w", err)
 		}
-		have, err = view(c)
+		have, err = view(c, n.names.tap)
 		if err != nil {
 			return err
 		}
@@ -93,8 +93,8 @@ func (n *Network) apply(_ context.Context, m machineNet) error {
 // of the policy, in one transaction. Chains that are absent are an error: the
 // Machine's network was never applied or was withdrawn, and there is nothing
 // to replace.
-func replacePolicy(_ context.Context, tap string, policy machine.NetworkPolicy) error {
-	t := newTables()
+func (n *Network) replacePolicy(_ context.Context, tap string, policy machine.NetworkPolicy) error {
+	t := n.names.tables()
 	eg := &nftables.Chain{Table: t.inet, Name: egressChain(tap)}
 	in := &nftables.Chain{Table: t.inet, Name: ingressChain(tap)}
 	plan := &machinePlan{}
@@ -105,7 +105,7 @@ func replacePolicy(_ context.Context, tap string, policy machine.NetworkPolicy) 
 	if err != nil {
 		return fmt.Errorf("open nftables: %w", err)
 	}
-	have, err := view(c)
+	have, err := view(c, n.names.tap)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (n *Network) withdraw(tap string) (string, error) {
 			errs = append(errs, fmt.Errorf("set %s down: %w", tap, err))
 		}
 	}
-	if err := removeRules(tap); err != nil {
+	if err := n.removeRules(tap); err != nil {
 		errs = append(errs, err)
 	}
 	if _, isSlot := slotAddrs(aliasOfLink(link)); isSlot && len(errs) == 0 {
@@ -215,16 +215,16 @@ func aliasOfLink(link netlink.Link) string {
 
 // removeRules deletes, in one transaction, the base-chain rules tagged with the
 // tap and the Machine's chains.
-func removeRules(tap string) error {
+func (n *Network) removeRules(tap string) error {
 	c, err := nftables.New()
 	if err != nil {
 		return fmt.Errorf("open nftables: %w", err)
 	}
-	have, err := view(c)
+	have, err := view(c, n.names.tap)
 	if err != nil {
 		return err
 	}
-	t := newTables()
+	t := n.names.tables()
 	for _, name := range []string{chainForward, chainInput, chainOutput, chainPostrouting} {
 		if !slices.Contains(have.inet, name) {
 			continue
@@ -287,21 +287,27 @@ func (n *Network) reconcile(machines []machine.Machine, lost *[]machine.MachineI
 			held[m.ID] = m.Network
 		}
 	}
-	taps, err := ours()
+	// What this daemon made under the default names, before it had a name of
+	// its own, becomes its own first, so that it is found below.
+	adopted := n.adoptLegacy(machines)
+	taps, err := n.names.ours()
 	if err != nil {
-		return err
+		return errors.Join(adopted, err)
 	}
 
 	var errs []error
+	if adopted != nil {
+		errs = append(errs, adopted)
+	}
 	var plans []*machinePlan
 	kept := make(map[string]bool)
 	var keptNets []machineNet
-	t := newTables()
+	t := n.names.tables()
 	for _, m := range machines {
 		if _, ok := held[m.ID]; !ok {
 			continue
 		}
-		tap := tapName(m.ID)
+		tap := n.names.tapName(m.ID)
 		_, exists := taps[tap]
 		running := m.State == machine.StateRunning || m.State == machine.StatePaused
 		switch {
@@ -393,7 +399,7 @@ func (n *Network) reconcile(machines []machine.Machine, lost *[]machine.MachineI
 // holds is that Machine's slot, one whose addresses are free goes back in the
 // pool while it has room, and any other is deleted. Callers hold n.mu.
 func (n *Network) reconcileSlots(held map[machine.MachineID]machine.NetworkIdentity) []error {
-	slots, err := slotTaps()
+	slots, err := n.names.slotTaps()
 	if err != nil {
 		return []error{err}
 	}

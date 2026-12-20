@@ -54,7 +54,7 @@ func (c Config) knownDestinations() []netip.Prefix {
 // These rules come before every Machine's jump, so no policy rule, however
 // wide, opens what they drop.
 func (n *Network) addPrivateRangeDrops(c *nftables.Conn, t tables, forward, input *nftables.Chain) {
-	fromTap := join(iifnameStarting(tapPrefix), ctStateIs(expr.CtStateBitNEW))
+	fromTap := join(iifnameStarting(t.tap), ctStateIs(expr.CtStateBitNEW))
 	known := n.cfg.knownDestinations()
 	for _, r := range privateRanges {
 		if (r.Addr().Is4() && !n.cfg.IPv4Prefix.IsValid()) || (r.Addr().Is6() && !n.cfg.IPv6Prefix.IsValid()) {
@@ -67,7 +67,7 @@ func (n *Network) addPrivateRangeDrops(c *nftables.Conn, t tables, forward, inpu
 		where := join(nfprotoIs(familyOf(r.Addr())), addrIn(r, true), except)
 		c.AddRule(&nftables.Rule{
 			Table: t.inet, Chain: forward,
-			Exprs: join(fromTap, oifnameNotStarting(tapPrefix), where, verdict(expr.VerdictDrop)),
+			Exprs: join(fromTap, oifnameNotStarting(t.tap), where, verdict(expr.VerdictDrop)),
 		})
 		c.AddRule(&nftables.Rule{
 			Table: t.inet, Chain: input,

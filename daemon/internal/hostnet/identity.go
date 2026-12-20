@@ -14,19 +14,35 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
-// tapPrefix starts the name of every tap the adapter makes, so that
-// reconciliation can tell them from other devices. A name is at most 15 bytes.
 const (
-	tapPrefix = "mvmd"
-	// tapHexLen is how many hexadecimal characters of the digest follow it.
+	// DefaultName is the network name of a daemon whose configuration names
+	// none: its taps start "mvmd", its free slots "mvms", and its tables are
+	// "mvmd", the names every daemon used before a node ran two.
+	DefaultName = "mvm"
+	// tapHexLen is how many hexadecimal characters follow a tap's prefix. A
+	// name is at most 15 bytes.
 	tapHexLen = 11
 )
 
+// names are what a daemon's network goes by on the node: the prefix of its
+// Machines' taps, which is also the name of its two nftables tables, and the
+// prefix of its free slots' taps. Each is the daemon's network name and one
+// letter, so two daemons of distinct names share no device, no table and no
+// prefix a rule matches by, and neither reconciles away what is the other's.
+type names struct {
+	tap, slot string
+}
+
+// namesOf is the names of the network name.
+func namesOf(name string) names {
+	return names{tap: name + "d", slot: name + "s"}
+}
+
 // tapName is the Machine's tap, derived from its identifier so that it is found
 // again without any record.
-func tapName(id machine.MachineID) string {
+func (nm names) tapName(id machine.MachineID) string {
 	sum := sha256.Sum256([]byte(id))
-	return tapPrefix + hex.EncodeToString(sum[:])[:tapHexLen]
+	return nm.tap + hex.EncodeToString(sum[:])[:tapHexLen]
 }
 
 // linkLocalGateway is the host's only IPv6 address on a tap (ADR 0011).
@@ -307,7 +323,7 @@ func (n *Network) machineNet(id machine.MachineID, identity machine.NetworkIdent
 	if err != nil || len(hw) != 6 {
 		return machineNet{}, fmt.Errorf("Machine %q holds the MAC %q", id, identity.MAC)
 	}
-	m := machineNet{id: id, tap: tapName(id), mac: hw, user: user, policy: policy, routed: slices.Clone(identity.RoutedPrefixes), node4: n.cfg.IPv4Prefix, node6: n.cfg.IPv6Prefix, viaGateway: n.cfg.Gateway.On()}
+	m := machineNet{id: id, tap: n.names.tapName(id), mac: hw, user: user, policy: policy, routed: slices.Clone(identity.RoutedPrefixes), node4: n.cfg.IPv4Prefix, node6: n.cfg.IPv6Prefix, viaGateway: n.cfg.Gateway.On()}
 	for _, a := range identity.Addresses {
 		if a.Is4() {
 			m.ip4 = a
