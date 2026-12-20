@@ -113,6 +113,7 @@ func newForwardingProxy(t *testing.T, withNetNS bool, ports ...int) (*WakeProxy,
 	pods.pods["team-a/ws-1"] = pod
 	root, netns := hostRootWithNetNS(t)
 	p := NewWakeProxy(shim, pods, "127.0.0.1", root, time.Hour, testLog())
+	p.dialGuest = dialUnmarked
 	f := &fakeNetNS{}
 	p.listenIn = f.listen
 	return p, rt, shim, f, netns
@@ -294,4 +295,40 @@ func TestWakeProxyMarksItsConnectionToTheGuest(t *testing.T) {
 	require.NoError(t, rc.Control(func(fd uintptr) { mark, markErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK) }))
 	require.NoError(t, markErr)
 	assert.Equal(t, int(v1alpha2.ClientConnectionMark), mark)
+}
+
+// A node agent that cannot mark its connection to a VM refuses it, since the
+// VM's tap would drop it unmarked. In a user namespace that does not own the
+// network namespace, as for an unprivileged node agent, the mark is refused.
+func TestWakeProxyRefusesAConnectionItCannotMark(t *testing.T) {
+	if !inOwnUserNamespace(t) {
+		return
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer lis.Close()
+	p := NewWakeProxy(nil, nil, "127.0.0.1", "/", time.Hour, testLog())
+
+	_, err = p.dialGuest(context.Background(), lis.Addr().String())
+	assert.ErrorIs(t, err, unix.EPERM, "the connection is refused, not passed unmarked")
+	conn, err := dialUnmarked(context.Background(), lis.Addr().String())
+	require.NoError(t, err, "control: the listener takes an unmarked connection")
+	_ = conn.Close()
+}
+
+// inOwnUserNamespace is inOwnNamespace with a user namespace of the test's own
+// and the network namespace it was started in, where it holds no capability.
+func inOwnUserNamespace(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(inNamespaceEnv) == "1" {
+		return true
+	}
+	self, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.Command("unshare", "--user", "--map-root-user", "--", self, "-test.run", "^"+t.Name()+"$", "-test.v", "-test.count", "1")
+	cmd.Env = append(os.Environ(), inNamespaceEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "the test in a user namespace of its own:\n%s", out)
+	require.Contains(t, string(out), "--- PASS: "+t.Name(), "the test ran in a user namespace of its own:\n%s", out)
+	return false
 }

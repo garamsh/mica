@@ -94,8 +94,6 @@ type WakeProxy struct {
 	listenIn func(path, address string) (net.Listener, error)
 	// dialGuest dials a port of a VM, marked as the client's own connection.
 	dialGuest func(ctx context.Context, address string) (net.Conn, error)
-	// unmarked warns once that the node agent cannot mark its connections.
-	unmarked sync.Once
 
 	// ports holds, by Pod uid, the ports it names, read once.
 	ports map[string]podPorts
@@ -131,8 +129,9 @@ func NewWakeProxy(shim *Shim, pods PodReader, host, hostRoot string, interval ti
 // dialMarked dials address with the runtime's client mark on the socket, so
 // the node's rules admit the connection to the VM ahead of its ingress
 // policy (ADR 0200), which admits nothing the node agent's Pods declare. A
-// node agent without CAP_NET_ADMIN cannot set the mark: it warns once and
-// dials unmarked, which reaches only what the VM's policy admits.
+// mark that cannot be set, as by a node agent without CAP_NET_ADMIN, refuses
+// the connection and is logged as an error: unmarked, it would be dropped at
+// the VM's tap and look like a guest that does not answer.
 func (p *WakeProxy) dialMarked(ctx context.Context, address string) (net.Conn, error) {
 	d := net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
 		var markErr error
@@ -141,13 +140,11 @@ func (p *WakeProxy) dialMarked(ctx context.Context, address string) (net.Conn, e
 		}); err != nil {
 			return err
 		}
-		if errors.Is(markErr, unix.EPERM) {
-			p.unmarked.Do(func() {
-				p.log.Warn("mark the connections to the VMs: the node agent lacks CAP_NET_ADMIN, so a VM's ingress policy decides what it reaches", "error", markErr)
-			})
-			return nil
+		if markErr != nil {
+			p.log.Error("mark the connection to the VM: the node agent needs CAP_NET_ADMIN, and the connection is refused", "address", address, "error", markErr)
+			return fmt.Errorf("set the client mark: %w", markErr)
 		}
-		return markErr
+		return nil
 	}}
 	return d.DialContext(ctx, "tcp", address)
 }
