@@ -49,6 +49,8 @@ const NEW_ROOT: &str = "/mnt/root";
 const CONTAINERS: &str = "/run/mvmd/containers";
 /// Where a memory or an image volume is mounted, by its name.
 const MEMORY_VOLUMES: &str = "/run/mvmd/volumes";
+/// The reaper's root: an empty directory no one may write to.
+const REAPER_ROOT: &str = "/run/mvmd/reaper";
 /// The Pod's one `/dev/shm`.
 const SHM: &str = "/run/mvmd/shm";
 const CGROUP: &str = "/sys/fs/cgroup";
@@ -627,7 +629,10 @@ impl Pod for LinuxPod {
         }
         *lock(&self.volumes) = made;
         if share_process_namespace {
-            let (_, namespace) = at("start the reaper", start_reaper())?;
+            let root = Path::new(REAPER_ROOT);
+            create_dir_if_absent(root)?;
+            fs::set_permissions(root, fs::Permissions::from_mode(0o555))?;
+            let (_, namespace) = at("start the reaper", start_reaper(root))?;
             *lock(&self.shared_pid_ns) = Some(namespace);
         }
         Ok(())
@@ -700,23 +705,28 @@ fn make_group(group: &Path, spec: &ContainerSpec) -> io::Result<File> {
         .open(group.join("cgroup.procs"))
 }
 
-/// Start the reaper, PID 1 of a new PID namespace that the Pod's containers share, and answer its
-/// process ID and that namespace. It is a fork of the agent that never execs: it closes every
-/// descriptor, takes the default action for every signal, so as PID 1 of its
-/// namespace no process in it can signal it, and reaps whatever its namespace orphans until the
-/// guest ends.
+/// Start the reaper, PID 1 of a new PID namespace that the Pod's containers share, with `root`,
+/// an empty directory, as its root, and answer its process ID and that namespace.
+///
+/// It is a fork of the agent that never execs and keeps nothing a process of its namespace could
+/// use: it closes every descriptor, takes the default action for every signal, so as PID 1 no
+/// process in its namespace can signal it, moves into `root`, drops every capability, sets
+/// `no_new_privs`, becomes `nobody` and is not dumpable, so a process without `CAP_SYS_PTRACE`
+/// reaches neither its root nor its memory. It then reaps whatever its namespace orphans until the
+/// guest ends, and ends at once where a step fails.
 #[expect(
     unsafe_code,
     reason = "the reaper is a fork of the threaded agent, which may only make system calls"
 )]
-fn start_reaper() -> io::Result<(Pid, OwnedFd)> {
+fn start_reaper(root: &Path) -> io::Result<(Pid, OwnedFd)> {
+    let root = CString::new(root.as_os_str().as_bytes())?;
     // The thread's namespace for its children changes, and the thread ends with the fork.
-    std::thread::spawn(|| -> io::Result<(Pid, OwnedFd)> {
+    std::thread::spawn(move || -> io::Result<(Pid, OwnedFd)> {
         unshare(CloneFlags::CLONE_NEWPID)?;
         // SAFETY: the child makes only system calls on values made before the fork, and never
         // returns: it allocates nothing, takes no lock and runs no destructor.
         match unsafe { fork() }? {
-            ForkResult::Child => reap(),
+            ForkResult::Child => reap(&root),
             ForkResult::Parent { child } => {
                 let namespace = nix::fcntl::open(
                     Path::new("/proc")
@@ -734,33 +744,87 @@ fn start_reaper() -> io::Result<(Pid, OwnedFd)> {
     .map_err(|_| io::Error::other("the thread starting the reaper panicked"))?
 }
 
+/// `nobody`, the user and group the reaper runs as.
+const NOBODY: nix::libc::uid_t = 65_534;
+
+/// `capset(2)`'s header and one of its two data words, as `<linux/capability.h>` lays them out.
+#[repr(C)]
+struct CapHeader {
+    version: u32,
+    pid: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CapData {
+    effective: u32,
+    permitted: u32,
+    inheritable: u32,
+}
+
+const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+
 /// The reaper's life, in the forked child.
 #[expect(
     unsafe_code,
     reason = "the forked child calls the C library's system call wrappers directly"
 )]
-fn reap() -> ! {
-    // SAFETY: each call is a system call on values of this frame, safe in a forked child.
+fn reap(root: &CString) -> ! {
+    use nix::libc;
+    // SAFETY: each call is a system call on values of this frame or made before the fork, safe in
+    // a forked child.
     unsafe {
-        nix::libc::syscall(nix::libc::SYS_close_range, 0_u32, u32::MAX, 0_u32);
-        let mut none: nix::libc::sigset_t = std::mem::zeroed();
-        nix::libc::sigemptyset(&raw mut none);
-        nix::libc::sigprocmask(
-            nix::libc::SIG_SETMASK,
-            &raw const none,
-            std::ptr::null_mut(),
-        );
-        for signal in 1..nix::libc::SIGRTMAX() {
-            nix::libc::signal(signal, nix::libc::SIG_DFL);
+        let fail = || -> ! { libc::_exit(1) };
+        libc::syscall(libc::SYS_close_range, 0_u32, u32::MAX, 0_u32);
+        let mut none: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&raw mut none);
+        libc::sigprocmask(libc::SIG_SETMASK, &raw const none, std::ptr::null_mut());
+        for signal in 1..libc::SIGRTMAX() {
+            libc::signal(signal, libc::SIG_DFL);
         }
-        let second = nix::libc::timespec {
+        if libc::chroot(root.as_ptr()) != 0 || libc::chdir(c"/".as_ptr()) != 0 {
+            fail();
+        }
+        // A number above the kernel's last capability fails, and drops nothing there is to drop.
+        for number in 0..64 {
+            libc::prctl(libc::PR_CAPBSET_DROP, number, 0, 0, 0);
+        }
+        if libc::prctl(
+            libc::PR_CAP_AMBIENT,
+            libc::PR_CAP_AMBIENT_CLEAR_ALL,
+            0,
+            0,
+            0,
+        ) != 0
+            || libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+            || libc::setgroups(0, std::ptr::null()) != 0
+            || libc::setresgid(NOBODY, NOBODY, NOBODY) != 0
+            || libc::setresuid(NOBODY, NOBODY, NOBODY) != 0
+        {
+            fail();
+        }
+        let mut header = CapHeader {
+            version: LINUX_CAPABILITY_VERSION_3,
+            pid: 0,
+        };
+        let empty = [CapData {
+            effective: 0,
+            permitted: 0,
+            inheritable: 0,
+        }; 2];
+        if libc::syscall(libc::SYS_capset, &raw mut header, empty.as_ptr()) != 0
+            || libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0
+        {
+            fail();
+        }
+        let second = libc::timespec {
             tv_sec: 1,
             tv_nsec: 0,
         };
         loop {
             // With no child to wait for, the wait fails at once; the next orphan comes later.
-            if nix::libc::waitpid(-1, std::ptr::null_mut(), nix::libc::__WALL) < 0 {
-                nix::libc::nanosleep(&raw const second, std::ptr::null_mut());
+            if libc::waitpid(-1, std::ptr::null_mut(), libc::__WALL) < 0 {
+                libc::nanosleep(&raw const second, std::ptr::null_mut());
             }
         }
     }
@@ -1095,6 +1159,15 @@ mod tests {
                 return Ok(());
             }
             private_namespace()?;
+            // The Pod's `/dev/shm`, which the boot makes, on a `/run` of the test's own.
+            mount(
+                Some("tmpfs"),
+                "/run",
+                Some("tmpfs"),
+                MsFlags::empty(),
+                None::<&str>,
+            )?;
+            create_parents(Path::new(SHM))?;
             let dir = tempfile::tempdir()?;
             // A tmpfs that is not `nodev` itself, whatever the host's temporary directory is.
             mount(
@@ -1178,7 +1251,8 @@ mod tests {
             if !root_or_rerun("a_shared_process_namespace_has_the_reaper_as_pid_1")? {
                 return Ok(());
             }
-            let (reaper, namespace) = start_reaper()?;
+            let empty = tempfile::tempdir()?;
+            let (reaper, namespace) = start_reaper(empty.path())?;
             let _reaper = Reaper(reaper);
             let reaper_pid = u32::try_from(reaper.as_raw()).map_err(io::Error::other)?;
             let null = || File::open("/dev/null").map(OwnedFd::from);
@@ -1246,6 +1320,77 @@ mod tests {
             Ok(())
         }
 
+        /// The reaper keeps no privilege: it runs as `nobody` with no capability, `no_new_privs`
+        /// and not dumpable, in an empty root. A container process without `CAP_SYS_PTRACE`, root
+        /// as a container's is by default, reaches neither its root nor its memory; with
+        /// `CAP_SYS_PTRACE`, which the kernel lets through every such check, its root is empty.
+        #[test]
+        #[expect(
+            unsafe_code,
+            reason = "dropping a capability runs in the forked child before it execs"
+        )]
+        fn the_reaper_keeps_no_privilege_a_container_can_reach() -> io::Result<()> {
+            if !root_or_rerun("the_reaper_keeps_no_privilege_a_container_can_reach")? {
+                return Ok(());
+            }
+            let empty = tempfile::tempdir()?;
+            fs::set_permissions(empty.path(), fs::Permissions::from_mode(0o555))?;
+            let (reaper, _namespace) = start_reaper(empty.path())?;
+            let _reaper = Reaper(reaper);
+            // The reaper's changes are done once it waits; it waits a second at a time.
+            let status_of = || fs::read_to_string(format!("/proc/{reaper}/status"));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !status_of()?.contains("NoNewPrivs:\t1") {
+                assert!(Instant::now() < deadline, "{}", status_of()?);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            let status = status_of()?;
+            for line in [
+                "Uid:\t65534\t65534\t65534\t65534",
+                "Gid:\t65534\t65534\t65534\t65534",
+                "CapInh:\t0000000000000000",
+                "CapPrm:\t0000000000000000",
+                "CapEff:\t0000000000000000",
+                "CapBnd:\t0000000000000000",
+                "CapAmb:\t0000000000000000",
+                "NoNewPrivs:\t1",
+            ] {
+                assert!(status.contains(line), "{line} not in {status}");
+            }
+            // The kernel gives the /proc files of a process that is not dumpable to root.
+            assert_eq!(
+                fs::metadata(format!("/proc/{reaper}/status"))?.uid(),
+                0,
+                "the reaper is dumpable"
+            );
+            assert_eq!(
+                fs::read_dir(format!("/proc/{reaper}/root"))?.count(),
+                0,
+                "the reaper's root is not empty"
+            );
+
+            let mut command = Command::new("sh");
+            command.args([
+                "-c",
+                &format!(
+                    "ls /proc/{reaper}/root/ >/dev/null 2>&1 && echo root; \
+                     (exec 3< /proc/{reaper}/mem) 2>/dev/null && echo mem; echo done"
+                ),
+            ]);
+            // SAFETY: the closure makes one system call and allocates nothing.
+            unsafe {
+                command.pre_exec(|| {
+                    // `CAP_SYS_PTRACE`, by its number.
+                    nix::libc::prctl(nix::libc::PR_CAPBSET_DROP, 19, 0, 0, 0);
+                    Ok(())
+                });
+            }
+            let out = command.output()?;
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n");
+            Ok(())
+        }
+
         /// The reaper a test started, which ends with it, its namespace's processes with it. It
         /// is not waited for: as it ends, the kernel waits for the test's own children in its
         /// namespace to be reaped, which a test that failed before reaping them never does.
@@ -1271,7 +1416,7 @@ mod tests {
             let parent = Path::new(CGROUP).join(format!("mvmd-test-oom-{}", std::process::id()));
             fs::create_dir(&parent)?;
             let result = (|| -> io::Result<std::process::ExitStatus> {
-                fs::write(parent.join("cgroup.subtree_control"), "+memory")?;
+                fs::write(parent.join("cgroup.subtree_control"), CONTROLLERS)?;
                 let spec = spec(
                     proto::CreateContainerRequest {
                         memory_bytes: 32 << 20,
