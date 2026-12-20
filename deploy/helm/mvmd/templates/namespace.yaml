@@ -9,4 +9,5 @@ metadata:
   name: {{ .Release.Namespace }}
   labels:
     {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mvmd.podSecurityLabels" .Values.podSecurity | nindent 4 }}
 {{- end }}

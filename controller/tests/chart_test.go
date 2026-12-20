@@ -203,6 +203,34 @@ func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
 	assert.Equal(t, 2, n)
 }
 
+// TestChart_NamespacesCarryPodSecurityLabels holds the Pod Security Admission labels of the two
+// namespaces the chart makes: the level privileged by default, which the node agent's and the
+// gateway's Pods need (hostNetwork, hostPath, privileged), the values overriding each mode and a
+// mode set to the empty string leaving its label out.
+func TestChart_NamespacesCarryPodSecurityLabels(t *testing.T) {
+	const prefix = "pod-security.kubernetes.io/"
+	podSecurity := func(objs []*unstructured.Unstructured, name string) map[string]string {
+		got := map[string]string{}
+		for k, v := range find(t, objs, "Namespace", name).GetLabels() {
+			if after, ok := strings.CutPrefix(k, prefix); ok {
+				got[after] = v
+			}
+		}
+		return got
+	}
+	privileged := map[string]string{"enforce": "privileged", "audit": "privileged", "warn": "privileged"}
+
+	objs := render(t, "--set", "createNamespace=true")
+	assert.Equal(t, privileged, podSecurity(objs, releaseNamespace), "the release's namespace")
+	assert.Equal(t, privileged, podSecurity(objs, "mvmd-gateway"), "the gateway's namespace")
+
+	objs = render(t, "--set", "createNamespace=true",
+		"--set", "podSecurity.enforce=baseline,podSecurity.warn=",
+		"--set", "gateway.podSecurity.enforce=restricted,gateway.podSecurity.audit=baseline,gateway.podSecurity.warn=")
+	assert.Equal(t, map[string]string{"enforce": "baseline", "audit": "privileged"}, podSecurity(objs, releaseNamespace), "the release's namespace with its values")
+	assert.Equal(t, map[string]string{"enforce": "restricted", "audit": "baseline"}, podSecurity(objs, "mvmd-gateway"), "the gateway's namespace with its values")
+}
+
 // TestChart_StateDirIsTheNodesPathInThePod renders the test cluster's values: the state directory
 // is a hostPath mounted at the same path in each container that uses it, and each handler's mvmd
 // keeps its state under it with the integrity mode the values name.

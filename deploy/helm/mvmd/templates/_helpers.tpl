@@ -41,3 +41,14 @@ empty otherwise (checks.yaml, NOTES.txt).
 tokenBroker.address is a dns:/// broker and tokenBroker.ca names no ConfigMap, so the gateway verifies the broker against the host's roots alone; set tokenBroker.ca.configMap to the broker's CA ConfigMap in {{ .Values.gateway.namespace }} unless its certificate chains to a root the host trusts
 {{- end -}}
 {{- end -}}
+
+{{- /*
+The Pod Security Admission labels of a namespace, from a map of mode to level; a mode set to "" has none.
+*/ -}}
+{{- define "mvmd.podSecurityLabels" -}}
+{{- range $mode, $level := . }}
+{{- if $level }}
+pod-security.kubernetes.io/{{ $mode }}: {{ $level | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

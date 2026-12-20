@@ -29,7 +29,27 @@ Label each node that meets them `mvmd.garam.sh/node=true`: the RuntimeClasses' n
 
 ## Talos
 
-Add the system extension `mvmd-shim` of the release to the node's schematic and upgrade the node to it. The extension carries the shim and adds both handlers to containerd ([ADR 0154](../architecture/adr/0154-the-shim-is-built-on-containerds-shim-library-of-the-2-2-line-so-it-starts-under-every-containerd-2-raises-the-task-events-itself-and-ships-to-talos-as-a-system-extension-image-make-packages-builds.md) item 5). (read)
+The extension `mvmd-shim` carries the shim and adds both handlers to containerd ([ADR 0154](../architecture/adr/0154-the-shim-is-built-on-containerds-shim-library-of-the-2-2-line-so-it-starts-under-every-containerd-2-raises-the-task-events-itself-and-ships-to-talos-as-a-system-extension-image-make-packages-builds.md) item 5). It needs Talos v1.9.0 or later (`compatibility.talos.version` of `packaging/talos/manifest.yaml.tmpl`). Each release pushes it to the registry as `registry.garam.sh/mvmd/talos/mvmd-shim:<tag>` ([ADR 0190](../architecture/adr/0190-the-release-pushes-the-talos-extension-to-prefix-slash-talos-slash-mvmd-shim-signs-it-by-digest-and-lists-it-in-the-index-amending-adr-0178.md)), signed by digest as the other images are ([cluster-install.md](./cluster-install.md) §The release's bundle); the index entry names it `mvmd-shim-talos-extension`, with its digest.
+
+Sidero's Image Factory accepts only official extensions, so a schematic of the public factory cannot name `mvmd-shim`. Put it on a node with a custom installer:
+
+1. Build an installer with Talos's `imager` of the node's Talos version, holding the extensions the node has already, which you list again, and `mvmd-shim`: `imager installer --system-extension-image <image>` once for each, with the other arguments the Talos documentation gives for that version. `<image>` is `registry.garam.sh/mvmd/talos/mvmd-shim:<tag>@<digest>` for the extension. The flag is `--system-extension-image` of `cmd/installer/cmd/imager/root.go` in siderolabs/talos at release-1.9, read. The garam-dev bot nodes (Talos v1.13.8) were done this way with imager v1.13.8.
+2. Push the installer image to a registry the nodes pull from.
+3. Upgrade one node at a time, waiting for it to be ready before the next: `talosctl upgrade --nodes <node> --image <installer>`.
+
+An operator who runs their own image factory can serve the extension there instead: a schematic lists extensions under `customization.systemExtensions.officialExtensions`, names the factory resolves from its own list of extensions (`pkg/schematic/schematic.go` in siderolabs/image-factory, read). Whether such a factory serves this image under a name is its configuration, not checked here.
+
+The Talos kernel that siderolabs/pkgs builds has kvm, kvm_intel, kvm_amd, tun, vhost_vsock and nf_tables built in (`kernel/build/config-amd64` of release-1.9, release-1.10, release-1.11, release-1.12 and main: each `=y`, read), so the requirement table's modules need no `machine.kernel.modules` there. On a kernel where one is a module, such as a custom Talos kernel, add it to the machine configuration, as in this example for the Intel and vsock modules, and apply it:
+
+```yaml
+machine:
+  kernel:
+    modules:
+      - name: kvm_intel
+      - name: tun
+      - name: vhost_vsock
+      - name: nf_tables
+```
 
 ## Debian 13 with kubeadm
 

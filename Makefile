@@ -178,6 +178,7 @@ test: erofs-utils
 	packaging/repository-inputs-test.sh
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
+	packaging/bundle/talos-image-test.sh
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
 	plugins/node/install-test.sh
