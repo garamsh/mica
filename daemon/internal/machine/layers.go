@@ -351,7 +351,7 @@ func (s *service) ApplyPlugins(ctx context.Context, id MachineID, plugins []Plug
 	if err := s.requireLayers("apply plugins"); err != nil {
 		return nil, err
 	}
-	if err := s.requireRunning(id, "apply plugins"); err != nil {
+	if err := s.requireRunningIn(ctx, id, "apply plugins"); err != nil {
 		return nil, err
 	}
 	if err := s.requireFeature(id, FeaturePlugins, "apply plugins"); err != nil {

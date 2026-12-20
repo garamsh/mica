@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 10, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 11, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -195,6 +195,8 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-188 | Pod-form Machines and containers: In a container, `entrypoint` is the container's process | `Containers` (the entrypoint of an Exited container read as its end) | Signal to `entrypoint` of a container and of the guest's root |
 | RA-189 | Pod-form Machines and containers: A container whose VM ended under it exited 255 | `Containers` (a Machine stopped under a Running container) | A VMM that ends on its own; a container that had ended keeping its record |
 | RA-190 | Pod-form Machines and containers: A snapshot of a Pod-form Machine keeps its containers | `Containers`, with the snapshot capability (the restored Machine's name, Kubernetes name, digest, state and volumes) | An exited container in a snapshot; the process of a restored container |
+| RA-191 | Pod-form Machines and containers: A container may ask for no new privileges and a read-only root | `Containers` (a create that sets both is taken) | The guest's behaviour: that the process has `no_new_privs` and the root cannot be written |
+| RA-192 | Pod-form Machines and containers: A Pod-form Machine may have an image volume | `PodForm` (an image volume with no digest, with a size, a digest on a disk volume, and an image the node lacks refused; one of the node's image reported with its digest) | That a container sees the image's files read-only at its mount; a snapshot and restore carrying the volume; the node's hold on the image |
 
 ## What an implementation supplies
 

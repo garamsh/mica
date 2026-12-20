@@ -22,6 +22,7 @@ use crate::boot::ENTRYPOINT;
 use crate::error::Error;
 use crate::plugins::SERVICE_PREFIX;
 use crate::reap::zombie_children;
+use crate::system::Sandbox;
 use crate::terminal::{self, Terminal};
 use crate::user::{Identity, UserSpec, Users};
 use crate::v1alpha1::{
@@ -43,13 +44,16 @@ const INPUT_WAIT: Duration = Duration::from_secs(5);
 /// The reason a record gives when the agent ends first.
 const CUT_SHORT_REASON: &str = "the Guest Agent ended while the command was running";
 
-/// Every command the agent has been asked to run, by exec ID.
+/// Every command the agent has been asked to run in one root, by exec ID: the guest's own, or a
+/// container's.
 pub(crate) struct Execs {
     table: Mutex<HashMap<String, Arc<Exec>>>,
     /// How many of the newest bytes of each command's output are kept.
     retention: u64,
     /// The accounts a command's user is looked up in, and how a command takes one on.
     users: Arc<dyn Users>,
+    /// The container the commands run in; `None` for the guest's own root.
+    sandbox: Option<Arc<dyn Sandbox>>,
 }
 
 /// One command: its record and the output it has produced so far.
@@ -152,13 +156,45 @@ impl Execs {
             table: Mutex::default(),
             retention,
             users,
+            sandbox: None,
         }
     }
 
-    /// The identity `spec` names in the accounts of the root the agent runs in now. A name that
-    /// is not there is an `io::ErrorKind::NotFound` error.
+    /// The commands of the container `sandbox`, kept and run as these are, whose exec ID
+    /// `entrypoint` is the container's process.
+    pub(crate) fn within(&self, sandbox: Arc<dyn Sandbox>) -> Self {
+        Self {
+            table: Mutex::default(),
+            retention: self.retention,
+            users: self.users.clone(),
+            sandbox: Some(sandbox),
+        }
+    }
+
+    /// The record of an exec, or `None` when there is none under the ID.
+    pub(crate) fn record(&self, exec_id: &str) -> Option<ExecRecord> {
+        self.find(exec_id)
+            .ok()
+            .map(|exec| lock(&exec.state).record.clone())
+    }
+
+    /// The identity `spec` names in the accounts of the root the commands run in: the agent's own
+    /// now, or the container's. A name that is not there is an `io::ErrorKind::NotFound` error.
     pub(crate) fn identity(&self, spec: &UserSpec) -> io::Result<Identity> {
-        spec.resolve(&self.users.accounts()?)
+        let accounts = match &self.sandbox {
+            Some(sandbox) => self.users.accounts_in(sandbox.root())?,
+            None => self.users.accounts()?,
+        };
+        spec.resolve(&accounts)
+    }
+
+    /// Spawn a command `command` built, in the container's PID namespace when the commands run in
+    /// one.
+    pub(crate) fn spawn(&self, command: &mut Command) -> io::Result<tokio::process::Child> {
+        match &self.sandbox {
+            Some(sandbox) => sandbox.spawn(command, false),
+            None => command.spawn(),
+        }
     }
 
     /// A command for `program` with exactly `env`, in `working_dir` when that is not empty. With
@@ -172,10 +208,28 @@ impl Execs {
         working_dir: &str,
         identity: Option<&Identity>,
     ) -> Command {
+        self.build(program, args, env, working_dir, identity, false)
+    }
+
+    /// `command`, for the container's own process when `process` is set.
+    fn build(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &HashMap<String, String>,
+        working_dir: &str,
+        identity: Option<&Identity>,
+        process: bool,
+    ) -> Command {
         let mut command = Command::new(program);
         command.args(args).env_clear().envs(env);
-        if !working_dir.is_empty() {
-            command.current_dir(working_dir);
+        // The container's working directory is entered within its root, after the namespace.
+        match &self.sandbox {
+            Some(sandbox) => sandbox.enter(command.as_std_mut(), working_dir, process),
+            None if !working_dir.is_empty() => {
+                command.current_dir(working_dir);
+            }
+            None => {}
         }
         if let Some(identity) = identity {
             if let (Some(home), false) = (&identity.home, env.contains_key("HOME")) {
@@ -224,7 +278,15 @@ impl Execs {
             Entry::Vacant(slot) => slot.insert(Arc::new(Exec::new(&request.exec_id))).clone(),
         };
 
-        let mut command = self.command(program, args, &request.env, &request.working_dir, identity);
+        let process = self.sandbox.is_some() && request.exec_id == ENTRYPOINT;
+        let mut command = self.build(
+            program,
+            args,
+            &request.env,
+            &request.working_dir,
+            identity,
+            process,
+        );
         let opened = match &window {
             Some(window) => Terminal::open(window, identity.map(|identity| identity.uid)).and_then(
                 |(terminal, secondary)| {
@@ -246,7 +308,11 @@ impl Execs {
         };
         // The command holds the terminal's secondary side until it is dropped after the spawn, so
         // the terminal's output ends when the command and what it started have closed it.
-        match opened.and_then(|terminal| Ok((command.spawn()?, terminal))) {
+        let spawn = |command: &mut Command| match &self.sandbox {
+            Some(sandbox) => sandbox.spawn(command, process),
+            None => command.spawn(),
+        };
+        match opened.and_then(|terminal| Ok((spawn(&mut command)?, terminal))) {
             Ok((mut child, terminal)) => {
                 let streams = match &terminal {
                     Some(terminal) => Streams::Terminal(terminal.clone()),
@@ -341,24 +407,6 @@ impl Execs {
                 context: format!("wait for exec {exec_id}"),
                 source: std::io::Error::other("the exec was dropped"),
             })?;
-        }
-    }
-
-    /// Wait for every exited child of `parent` that no exec of this table owns: a process the
-    /// agent never started, which was handed to it when its own parent exited.
-    pub(crate) fn reap_orphans(&self, parent: Pid) {
-        // The table stays locked while the children are waited for. `start` holds it from before
-        // a spawn until the new process ID is recorded, so no child of an exec looks like an orphan.
-        let table = lock(&self.table);
-        let owned: Vec<u32> = table
-            .values()
-            .filter_map(|exec| lock(&exec.state).pid)
-            .collect();
-        for pid in zombie_children(Path::new("/proc"), parent) {
-            if !u32::try_from(pid.as_raw()).is_ok_and(|raw| owned.contains(&raw)) {
-                // The orphan's status goes to no one.
-                let _ = waitpid(pid, Some(WaitPidFlag::WNOHANG));
-            }
         }
     }
 
@@ -592,6 +640,44 @@ impl Exec {
         }
         drop(state);
         self.changed.send_replace(());
+    }
+}
+
+/// The identity `spec` names in the root `execs` run in, resolved off the async threads. A name
+/// that is not there is not found.
+pub(crate) async fn resolve(execs: Arc<Execs>, spec: UserSpec) -> Result<Identity, Error> {
+    let resolved = tokio::task::spawn_blocking(move || execs.identity(&spec))
+        .await
+        .map_err(|joined| Error::Io {
+            context: "resolve the user".into(),
+            source: io::Error::other(joined),
+        })?;
+    resolved.map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => Error::NotFound(error.to_string()),
+        _ => Error::Io {
+            context: "resolve the user".into(),
+            source: error,
+        },
+    })
+}
+
+/// Wait for every exited child of `parent` that no exec of `tables` owns: a process the agent
+/// never started, which was handed to it when its own parent exited.
+pub(crate) fn reap_orphans(tables: &[Arc<Execs>], parent: Pid) {
+    // The tables stay locked while the children are waited for. `start` holds its table from
+    // before a spawn until the new process ID is recorded, so no child of an exec looks like an
+    // orphan.
+    let held: Vec<_> = tables.iter().map(|execs| lock(&execs.table)).collect();
+    let owned: Vec<u32> = held
+        .iter()
+        .flat_map(|table| table.values())
+        .filter_map(|exec| lock(&exec.state).pid)
+        .collect();
+    for pid in zombie_children(Path::new("/proc"), parent) {
+        if !u32::try_from(pid.as_raw()).is_ok_and(|raw| owned.contains(&raw)) {
+            // The orphan's status goes to no one.
+            let _ = waitpid(pid, Some(WaitPidFlag::WNOHANG));
+        }
     }
 }
 

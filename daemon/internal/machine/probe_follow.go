@@ -2,6 +2,7 @@ package machine
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -52,6 +53,7 @@ func (s *service) followProbes(id MachineID, probes []Probe) {
 // results, so that none is reported after this returns. The caller holds the
 // Machine's lock, and not s.mu.
 func (s *service) unfollowProbes(id MachineID) {
+	s.unfollowAllContainerProbes(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if f := s.following[id]; f != nil {
@@ -110,6 +112,11 @@ func (s *service) probeSent(id MachineID, f *probeFollow, r ProbeResult) {
 // probe in any other state, and for one the guest has sent nothing of. The
 // caller holds s.mu.
 func (s *service) probeResultsOf(m *Machine) []ProbeResult {
+	return append(s.ownProbeResultsOf(m), s.containerProbeResults(m)...)
+}
+
+// ownProbeResultsOf is probeResultsOf for the probes of the Machine itself.
+func (s *service) ownProbeResultsOf(m *Machine) []ProbeResult {
 	if len(m.Probes) == 0 {
 		return nil
 	}
@@ -128,18 +135,137 @@ func (s *service) probeResultsOf(m *Machine) []ProbeResult {
 // current results on open, so what the restart lost is read back.
 func (s *service) refollowProbes() {
 	type running struct {
-		id     MachineID
-		probes []Probe
+		id         MachineID
+		probes     []Probe
+		containers []Container
 	}
 	var found []running
 	s.mu.Lock()
 	for id, rec := range s.records {
 		if m := rec.Machine; m != nil && rec.Unreadable == "" && m.State == StateRunning {
-			found = append(found, running{id, cloneProbes(m.Probes)})
+			found = append(found, running{id, cloneProbes(m.Probes), cloneContainers(m.Containers)})
 		}
 	}
 	s.mu.Unlock()
 	for _, r := range found {
 		s.followProbes(r.id, r.probes)
+		for _, c := range r.containers {
+			if c.State == ContainerRunning {
+				s.followContainerProbes(r.id, c.Name, c.Probes)
+			}
+		}
 	}
+}
+
+// containerFollowKey names the follower of one container's probes.
+func containerFollowKey(id MachineID, container string) string {
+	return string(id) + "\x00" + container
+}
+
+// followContainerProbes starts following the probes of a Running container
+// unless one follower already does, or it has no probes. The caller holds the
+// Machine's lock, and not s.mu.
+func (s *service) followContainerProbes(id MachineID, container string, probes []Probe) {
+	if len(probes) == 0 {
+		return
+	}
+	key := containerFollowKey(id, container)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.containerFollowing[key] != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(WithContainer(context.Background(), container))
+	results := unknownProbes(probes)
+	for i := range results {
+		results[i].Container = container
+	}
+	f := &probeFollow{cancel: cancel, results: results}
+	s.containerFollowing[key] = f
+	go func() {
+		for {
+			err := s.guest.WatchProbes(ctx, id, func(r ProbeResult) error {
+				r.Container = container
+				s.containerProbeSent(key, id, f, r)
+				return nil
+			})
+			if err == nil || ctx.Err() != nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(s.probeRetry):
+			}
+		}
+	}()
+}
+
+// containerProbeSent is probeSent for a container's follower.
+func (s *service) containerProbeSent(key string, id MachineID, f *probeFollow, r ProbeResult) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.containerFollowing[key] != f {
+		return
+	}
+	for i := range f.results {
+		if f.results[i].Name != r.Name {
+			continue
+		}
+		if f.results[i].same(r) {
+			return
+		}
+		f.results[i] = r.clone()
+		s.events.ProbeChanged(id, r.clone())
+		return
+	}
+}
+
+// unfollowContainerProbes ends the follower of a container's probes and forgets
+// its results.
+func (s *service) unfollowContainerProbes(id MachineID, container string) {
+	key := containerFollowKey(id, container)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f := s.containerFollowing[key]; f != nil {
+		f.cancel()
+		delete(s.containerFollowing, key)
+	}
+}
+
+// unfollowAllContainerProbes ends every container follower of the Machine.
+func (s *service) unfollowAllContainerProbes(id MachineID) {
+	prefix := string(id) + "\x00"
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, f := range s.containerFollowing {
+		if strings.HasPrefix(key, prefix) {
+			f.cancel()
+			delete(s.containerFollowing, key)
+		}
+	}
+}
+
+// containerProbeResults are the results the Machine's container followers
+// hold, with an Unknown one for each probe of a container that has none held.
+// The caller holds s.mu.
+func (s *service) containerProbeResults(m *Machine) []ProbeResult {
+	var out []ProbeResult
+	live := m.State == StateRunning || m.State == StatePaused
+	for _, c := range m.Containers {
+		if len(c.Probes) == 0 {
+			continue
+		}
+		if f := s.containerFollowing[containerFollowKey(m.ID, c.Name)]; f != nil && live {
+			for _, r := range f.results {
+				out = append(out, r.clone())
+			}
+			continue
+		}
+		for _, r := range unknownProbes(c.Probes) {
+			r.Container = c.Name
+			out = append(out, r)
+		}
+	}
+	return out
 }

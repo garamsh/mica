@@ -23,29 +23,33 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GuestService_Boot_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Boot"
-	GuestService_UpdateNetwork_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/UpdateNetwork"
-	GuestService_CatchUp_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/CatchUp"
-	GuestService_Exec_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Exec"
-	GuestService_ReadExecOutput_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/ReadExecOutput"
-	GuestService_Signal_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/Signal"
-	GuestService_WriteExecInput_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/WriteExecInput"
-	GuestService_ResizeTerminal_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/ResizeTerminal"
-	GuestService_WatchProbes_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/WatchProbes"
-	GuestService_ReadFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/ReadFile"
-	GuestService_WriteFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/WriteFile"
-	GuestService_PatchFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/PatchFile"
-	GuestService_RemoveFile_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/RemoveFile"
-	GuestService_ListFiles_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/ListFiles"
-	GuestService_SearchFiles_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/SearchFiles"
-	GuestService_Terminate_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/Terminate"
-	GuestService_FindDisk_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/FindDisk"
-	GuestService_ReleaseDisk_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/ReleaseDisk"
-	GuestService_GrowDisk_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/GrowDisk"
-	GuestService_OnlineVcpus_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/OnlineVcpus"
-	GuestService_ApplyPlugins_FullMethodName   = "/mvmd.guest.v1alpha1.GuestService/ApplyPlugins"
-	GuestService_Health_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/Health"
-	GuestService_Hello_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Hello"
+	GuestService_Boot_FullMethodName            = "/mvmd.guest.v1alpha1.GuestService/Boot"
+	GuestService_UpdateNetwork_FullMethodName   = "/mvmd.guest.v1alpha1.GuestService/UpdateNetwork"
+	GuestService_CatchUp_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/CatchUp"
+	GuestService_CreateContainer_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/CreateContainer"
+	GuestService_StartContainer_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/StartContainer"
+	GuestService_StopContainer_FullMethodName   = "/mvmd.guest.v1alpha1.GuestService/StopContainer"
+	GuestService_DeleteContainer_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/DeleteContainer"
+	GuestService_Exec_FullMethodName            = "/mvmd.guest.v1alpha1.GuestService/Exec"
+	GuestService_ReadExecOutput_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/ReadExecOutput"
+	GuestService_Signal_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Signal"
+	GuestService_WriteExecInput_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/WriteExecInput"
+	GuestService_ResizeTerminal_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/ResizeTerminal"
+	GuestService_WatchProbes_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/WatchProbes"
+	GuestService_ReadFile_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/ReadFile"
+	GuestService_WriteFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/WriteFile"
+	GuestService_PatchFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/PatchFile"
+	GuestService_RemoveFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/RemoveFile"
+	GuestService_ListFiles_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/ListFiles"
+	GuestService_SearchFiles_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/SearchFiles"
+	GuestService_Terminate_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/Terminate"
+	GuestService_FindDisk_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/FindDisk"
+	GuestService_ReleaseDisk_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/ReleaseDisk"
+	GuestService_GrowDisk_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/GrowDisk"
+	GuestService_OnlineVcpus_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/OnlineVcpus"
+	GuestService_ApplyPlugins_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/ApplyPlugins"
+	GuestService_Health_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Health"
+	GuestService_Hello_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Hello"
 )
 
 // GuestServiceClient is the client API for GuestService service.
@@ -75,6 +79,29 @@ type GuestServiceClient interface {
 	// done, which tells the client the agent has caught up. A repeat with the
 	// restore ID of the last call that succeeded succeeds and changes nothing.
 	CatchUp(ctx context.Context, in *CatchUpRequest, opts ...grpc.CallOption) (*CatchUpResponse, error)
+	// Create a container in a Pod-form guest (ADR 0193 item 3): its root is an
+	// overlay of its image's EROFS under a writable layer on the root disk, in
+	// a mount namespace of its own, with a cgroup pod/<name>. Nothing runs
+	// until StartContainer. A repeat with the same request returns the
+	// container as it is; one with another request under the same name is
+	// FAILED_PRECONDITION. A guest booted in the image form refuses it as
+	// FAILED_PRECONDITION. Feature "containers/v1".
+	CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error)
+	// Start a created container's process, the exec record "entrypoint" of the
+	// container, as PID 1 of a PID namespace of its own. A repeat returns the
+	// container as it is and starts nothing; the agent never restarts a
+	// process that ended. Feature "containers/v1".
+	StartContainer(ctx context.Context, in *StartContainerRequest, opts ...grpc.CallOption) (*StartContainerResponse, error)
+	// Stop a running container: send its process the signal, then, when it has
+	// not ended within the grace, kill every process of its cgroup. It
+	// returns once the process has ended. A container not running is returned
+	// as it is. Feature "containers/v1".
+	StopContainer(ctx context.Context, in *StopContainerRequest, opts ...grpc.CallOption) (*StopContainerResponse, error)
+	// Delete a container that is not running: its root, its writable layer and
+	// its cgroup are removed, and its image is unmounted when no other
+	// container uses it. A running container is FAILED_PRECONDITION; a name
+	// the agent does not hold succeeds. Feature "containers/v1".
+	DeleteContainer(ctx context.Context, in *DeleteContainerRequest, opts ...grpc.CallOption) (*DeleteContainerResponse, error)
 	// Start a command under the client's exec ID. A repeated start with the
 	// same ID returns the same record and never runs the command twice.
 	Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResponse, error)
@@ -235,6 +262,46 @@ func (c *guestServiceClient) CatchUp(ctx context.Context, in *CatchUpRequest, op
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CatchUpResponse)
 	err := c.cc.Invoke(ctx, GuestService_CatchUp_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateContainerResponse)
+	err := c.cc.Invoke(ctx, GuestService_CreateContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) StartContainer(ctx context.Context, in *StartContainerRequest, opts ...grpc.CallOption) (*StartContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartContainerResponse)
+	err := c.cc.Invoke(ctx, GuestService_StartContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) StopContainer(ctx context.Context, in *StopContainerRequest, opts ...grpc.CallOption) (*StopContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopContainerResponse)
+	err := c.cc.Invoke(ctx, GuestService_StopContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) DeleteContainer(ctx context.Context, in *DeleteContainerRequest, opts ...grpc.CallOption) (*DeleteContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteContainerResponse)
+	err := c.cc.Invoke(ctx, GuestService_DeleteContainer_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -516,6 +583,29 @@ type GuestServiceServer interface {
 	// done, which tells the client the agent has caught up. A repeat with the
 	// restore ID of the last call that succeeded succeeds and changes nothing.
 	CatchUp(context.Context, *CatchUpRequest) (*CatchUpResponse, error)
+	// Create a container in a Pod-form guest (ADR 0193 item 3): its root is an
+	// overlay of its image's EROFS under a writable layer on the root disk, in
+	// a mount namespace of its own, with a cgroup pod/<name>. Nothing runs
+	// until StartContainer. A repeat with the same request returns the
+	// container as it is; one with another request under the same name is
+	// FAILED_PRECONDITION. A guest booted in the image form refuses it as
+	// FAILED_PRECONDITION. Feature "containers/v1".
+	CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error)
+	// Start a created container's process, the exec record "entrypoint" of the
+	// container, as PID 1 of a PID namespace of its own. A repeat returns the
+	// container as it is and starts nothing; the agent never restarts a
+	// process that ended. Feature "containers/v1".
+	StartContainer(context.Context, *StartContainerRequest) (*StartContainerResponse, error)
+	// Stop a running container: send its process the signal, then, when it has
+	// not ended within the grace, kill every process of its cgroup. It
+	// returns once the process has ended. A container not running is returned
+	// as it is. Feature "containers/v1".
+	StopContainer(context.Context, *StopContainerRequest) (*StopContainerResponse, error)
+	// Delete a container that is not running: its root, its writable layer and
+	// its cgroup are removed, and its image is unmounted when no other
+	// container uses it. A running container is FAILED_PRECONDITION; a name
+	// the agent does not hold succeeds. Feature "containers/v1".
+	DeleteContainer(context.Context, *DeleteContainerRequest) (*DeleteContainerResponse, error)
 	// Start a command under the client's exec ID. A repeated start with the
 	// same ID returns the same record and never runs the command twice.
 	Exec(context.Context, *ExecRequest) (*ExecResponse, error)
@@ -661,6 +751,18 @@ func (UnimplementedGuestServiceServer) UpdateNetwork(context.Context, *UpdateNet
 func (UnimplementedGuestServiceServer) CatchUp(context.Context, *CatchUpRequest) (*CatchUpResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CatchUp not implemented")
 }
+func (UnimplementedGuestServiceServer) CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateContainer not implemented")
+}
+func (UnimplementedGuestServiceServer) StartContainer(context.Context, *StartContainerRequest) (*StartContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartContainer not implemented")
+}
+func (UnimplementedGuestServiceServer) StopContainer(context.Context, *StopContainerRequest) (*StopContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopContainer not implemented")
+}
+func (UnimplementedGuestServiceServer) DeleteContainer(context.Context, *DeleteContainerRequest) (*DeleteContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteContainer not implemented")
+}
 func (UnimplementedGuestServiceServer) Exec(context.Context, *ExecRequest) (*ExecResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Exec not implemented")
 }
@@ -792,6 +894,78 @@ func _GuestService_CatchUp_Handler(srv interface{}, ctx context.Context, dec fun
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GuestServiceServer).CatchUp(ctx, req.(*CatchUpRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_CreateContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).CreateContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_CreateContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).CreateContainer(ctx, req.(*CreateContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_StartContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).StartContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_StartContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).StartContainer(ctx, req.(*StartContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_StopContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).StopContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_StopContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).StopContainer(ctx, req.(*StopContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_DeleteContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).DeleteContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_DeleteContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).DeleteContainer(ctx, req.(*DeleteContainerRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1128,6 +1302,22 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CatchUp",
 			Handler:    _GuestService_CatchUp_Handler,
+		},
+		{
+			MethodName: "CreateContainer",
+			Handler:    _GuestService_CreateContainer_Handler,
+		},
+		{
+			MethodName: "StartContainer",
+			Handler:    _GuestService_StartContainer_Handler,
+		},
+		{
+			MethodName: "StopContainer",
+			Handler:    _GuestService_StopContainer_Handler,
+		},
+		{
+			MethodName: "DeleteContainer",
+			Handler:    _GuestService_DeleteContainer_Handler,
 		},
 		{
 			MethodName: "Exec",

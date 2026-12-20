@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -97,9 +97,10 @@ const DIRECTORY: OFlag = OFlag::O_RDONLY
 struct Place {
     dir: Arc<OwnedFd>,
     name: OsString,
-    /// The path the request named, with no `.` and no repeated `/`: what messages and the lock
-    /// name.
+    /// The path the request named, with no `.` and no repeated `/`: what messages name.
     path: PathBuf,
+    /// The path under the root the call resolves beneath, which the lock names.
+    key: PathBuf,
 }
 
 /// Whether a missing directory of the path is created or refused as not found.
@@ -116,7 +117,7 @@ enum Parents {
 /// user, and is not found
 /// otherwise. Every refusal comes before the first directory is created: below a missing one,
 /// everything is missing too.
-fn place(path: &str, parents: Parents) -> Result<Place, Error> {
+fn place(root: &Path, path: &str, parents: Parents) -> Result<Place, Error> {
     let path = absolute(path)?;
     let mut names = Vec::new();
     for component in path.components() {
@@ -134,8 +135,10 @@ fn place(path: &str, parents: Parents) -> Result<Place, Error> {
     let Some((name, inner)) = names.split_last() else {
         return Err(Error::Invalid(format!("{} names no file", path.display())));
     };
-    let named: PathBuf = Path::new("/").join(names.iter().collect::<PathBuf>());
-    let root = nix::fcntl::open("/", DIRECTORY, Mode::empty())
+    let relative: PathBuf = names.iter().collect();
+    let named: PathBuf = Path::new("/").join(&relative);
+    let key = root.join(&relative);
+    let root = nix::fcntl::open(root, DIRECTORY, Mode::empty())
         .map_err(|e| from_errno("open", Path::new("/"), e))?;
     let inner: PathBuf = inner.iter().collect();
     let dir = match beneath(&root, &inner) {
@@ -146,6 +149,7 @@ fn place(path: &str, parents: Parents) -> Result<Place, Error> {
         dir: Arc::new(dir),
         name: name.to_os_string(),
         path: named,
+        key,
     })
 }
 
@@ -283,11 +287,11 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    /// Open a regular file, following no link at any component of its path.
-    pub(crate) async fn open(path: &str) -> Result<Self, Error> {
-        let path = path.to_owned();
+    /// Open a regular file under `root`, following no link at any component of its path.
+    pub(crate) async fn open(root: &Path, path: &str) -> Result<Self, Error> {
+        let (root, path) = (root.to_owned(), path.to_owned());
         let (path, file) = blocking(move || {
-            let place = place(&path, Parents::Existing)?;
+            let place = place(&root, &path, Parents::Existing)?;
             let file = open_regular(&place)?;
             Ok((place.path, file))
         })
@@ -457,11 +461,16 @@ pub(crate) struct Upload {
 impl Upload {
     /// Begin a write to `path`, creating the directories of it that are missing, given to `owner`
     /// as the file is when there is one; the file holds its old content until `finish`.
-    pub(crate) async fn begin(path: &str, owner: Option<Owner>) -> Result<Self, Error> {
-        let path = path.to_owned();
-        let replacement =
-            blocking(move || Replacement::create(place(&path, Parents::Create(owner))?, owner))
-                .await?;
+    pub(crate) async fn begin(
+        root: &Path,
+        path: &str,
+        owner: Option<Owner>,
+    ) -> Result<Self, Error> {
+        let (root, path) = (root.to_owned(), path.to_owned());
+        let replacement = blocking(move || {
+            Replacement::create(place(&root, &path, Parents::Create(owner))?, owner)
+        })
+        .await?;
         Ok(Self {
             replacement,
             hasher: Hasher::new(),
@@ -485,7 +494,7 @@ impl Upload {
                 received.as_str()
             )));
         }
-        let _held = locks.acquire(&self.replacement.place.path).await;
+        let _held = locks.acquire(&self.replacement.place.key).await;
         self.replacement.commit().await
     }
 }
@@ -494,6 +503,7 @@ impl Upload {
 /// succeed without a change if it is at `expected` already.
 pub(crate) async fn patch(
     locks: &Locks,
+    root: &Path,
     path: &str,
     base: &str,
     expected: &str,
@@ -501,10 +511,10 @@ pub(crate) async fn patch(
     owner: Option<Owner>,
 ) -> Result<PatchOutcome, Error> {
     let (base, expected) = (Digest::parse(base)?, Digest::parse(expected)?);
-    let path = path.to_owned();
-    let target = blocking(move || place(&path, Parents::Existing)).await?;
+    let (root, path) = (root.to_owned(), path.to_owned());
+    let target = blocking(move || place(&root, &path, Parents::Existing)).await?;
     // Held from the read to the commit: the file cannot change between the check and the rename.
-    let _held = locks.acquire(&target.path).await;
+    let _held = locks.acquire(&target.key).await;
     let (target, file) = blocking(move || {
         let file = open_regular(&target)?;
         Ok((target, File::from_std(file)))
@@ -550,11 +560,11 @@ pub(crate) async fn patch(
 /// at the name is removed itself, never followed, and one at another component is refused as the
 /// walk refuses it. Nothing there is not found; a directory that holds anything is a failed
 /// precondition and stays.
-pub(crate) async fn remove(locks: &Locks, path: &str) -> Result<(), Error> {
-    let path = path.to_owned();
-    let target = blocking(move || place(&path, Parents::Existing)).await?;
+pub(crate) async fn remove(locks: &Locks, root: &Path, path: &str) -> Result<(), Error> {
+    let (root, path) = (root.to_owned(), path.to_owned());
+    let target = blocking(move || place(&root, &path, Parents::Existing)).await?;
     // Held so a write or a patch of the same path does not interleave with the removal.
-    let _held = locks.acquire(&target.path).await;
+    let _held = locks.acquire(&target.key).await;
     blocking(move || {
         let (dir, name, path) = (target.dir.as_ref(), target.name.as_os_str(), &target.path);
         let removed = match nix::unistd::unlinkat(dir, name, UnlinkatFlags::NoRemoveDir) {
@@ -581,16 +591,46 @@ pub(crate) async fn remove(locks: &Locks, path: &str) -> Result<(), Error> {
     .await
 }
 
-/// The entries of a directory, sorted by path. An entry that vanishes while the directory is read
-/// is left out.
-pub(crate) async fn list(path: &str) -> Result<Vec<FileEntry>, Error> {
+/// The directory `path` names under `root`, every link followed without leaving the root, as a
+/// path the agent opens, and the descriptor that keeps it open. Under `/` it is `path` itself.
+fn reach(root: &Path, path: &Path) -> Result<(PathBuf, Option<OwnedFd>), Error> {
+    if root == Path::new("/") {
+        return Ok((path.to_path_buf(), None));
+    }
+    let opened = nix::fcntl::open(root, DIRECTORY, Mode::empty())
+        .map_err(|e| from_errno("open", Path::new("/"), e))?;
+    let inner = path.strip_prefix("/").unwrap_or(path);
+    let inner = if inner.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        inner
+    };
+    let how = OpenHow::new()
+        .flags(OFlag::O_PATH | OFlag::O_CLOEXEC)
+        .resolve(ResolveFlag::RESOLVE_IN_ROOT | ResolveFlag::RESOLVE_NO_MAGICLINKS);
+    let fd = nix::fcntl::openat2(&opened, inner, how).map_err(|e| from_errno("open", path, e))?;
+    let reached = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+    Ok((reached, Some(fd)))
+}
+
+/// `path`, a path under `reached`, as the request's `shown` names that directory.
+fn shown_as(path: &Path, reached: &Path, shown: &Path) -> PathBuf {
+    path.strip_prefix(reached)
+        .map_or_else(|_| path.to_path_buf(), |rest| shown.join(rest))
+}
+
+/// The entries of a directory under `root`, sorted by path. An entry that vanishes while the
+/// directory is read is left out.
+pub(crate) async fn list(root: &Path, path: &str) -> Result<Vec<FileEntry>, Error> {
     let dir = absolute(path)?.to_path_buf();
+    let root = root.to_owned();
     blocking(move || {
+        let (reached, _held) = reach(&root, &dir)?;
         let mut entries = Vec::new();
-        for entry in fs::read_dir(&dir).map_err(|e| Error::from_io("list", &dir, e))? {
+        for entry in fs::read_dir(&reached).map_err(|e| Error::from_io("list", &dir, e))? {
             let entry = entry.map_err(|e| Error::from_io("list", &dir, e))?;
             let path = entry.path();
-            match entry_of(&path) {
+            match entry_of(&path, &shown_as(&path, &reached, &dir)) {
                 Ok(found) => entries.push(found),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(Error::from_io("stat", &path, e)),
@@ -612,11 +652,18 @@ fn matcher(pattern: &str) -> Result<GlobMatcher, Error> {
         .compile_matcher())
 }
 
-/// The entries under a directory whose path relative to it matches the glob, sorted by path.
-pub(crate) async fn search(path: &str, pattern: &str) -> Result<Vec<FileEntry>, Error> {
-    let root = absolute(path)?.to_path_buf();
+/// The entries under a directory under `within` whose path relative to it matches the glob, sorted
+/// by path.
+pub(crate) async fn search(
+    within: &Path,
+    path: &str,
+    pattern: &str,
+) -> Result<Vec<FileEntry>, Error> {
+    let shown = absolute(path)?.to_path_buf();
+    let within = within.to_owned();
     let glob = matcher(pattern)?;
     blocking(move || {
+        let (root, _held) = reach(&within, &shown)?;
         let mut matches = Vec::new();
         let mut pending = vec![root.clone()];
         while let Some(dir) = pending.pop() {
@@ -624,13 +671,13 @@ pub(crate) async fn search(path: &str, pattern: &str) -> Result<Vec<FileEntry>, 
                 Ok(read) => read,
                 // Only the directory searched must be readable; one deeper down is skipped.
                 Err(_) if dir != root => continue,
-                Err(e) => return Err(Error::from_io("search", &dir, e)),
+                Err(e) => return Err(Error::from_io("search", &shown, e)),
             };
             for entry in read.flatten() {
                 let path = entry.path();
                 let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
                 if path.strip_prefix(&root).is_ok_and(|rel| glob.is_match(rel))
-                    && let Ok(found) = entry_of(&path)
+                    && let Ok(found) = entry_of(&path, &shown_as(&path, &root, &shown))
                 {
                     matches.push(found);
                 }
@@ -645,7 +692,8 @@ pub(crate) async fn search(path: &str, pattern: &str) -> Result<Vec<FileEntry>, 
     .await
 }
 
-fn entry_of(path: &Path) -> io::Result<FileEntry> {
+/// The entry at `path`, named `shown` in the answer.
+fn entry_of(path: &Path, shown: &Path) -> io::Result<FileEntry> {
     let metadata = fs::symlink_metadata(path)?;
     let kind = if metadata.is_file() {
         EntryKind::File
@@ -657,7 +705,7 @@ fn entry_of(path: &Path) -> io::Result<FileEntry> {
         EntryKind::Other
     };
     Ok(FileEntry {
-        path: path.to_string_lossy().into_owned(),
+        path: shown.to_string_lossy().into_owned(),
         kind: kind.into(),
         size: metadata.len(),
     })

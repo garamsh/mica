@@ -51,7 +51,10 @@ func PodForm(t *testing.T, cfg Config) {
 	for name, volumes := range map[string][]*v1alpha2.Volume{
 		"a volume name that is not a DNS label": {{Name: "Not_A_Label"}},
 		"a volume named twice":                  {{Name: "a"}, {Name: "a"}},
-		"a medium that is neither":              {{Name: "a", Medium: 99}},
+		"a medium that is none":                 {{Name: "a", Medium: 99}},
+		"an image volume with no digest":        {{Name: "a", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE}},
+		"an image volume with a size":           {{Name: "a", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE, ImageDigest: cfg.ImageDigest, SizeBytes: 1}},
+		"a digest on a disk volume":             {{Name: "a", ImageDigest: cfg.ImageDigest}},
 	} {
 		_, err := r.c.CreateMachine(r.ctx(), r.podRequest(id, volumes))
 		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, name)
@@ -63,7 +66,10 @@ func PodForm(t *testing.T, cfg Config) {
 	_, err = r.c.InspectMachine(r.ctx(), &v1alpha2.InspectMachineRequest{MachineId: id})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a refused create leaves no Machine")
 
-	volumes := []*v1alpha2.Volume{{Name: "scratch"}, {Name: "cache", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY, SizeBytes: 16 << 20}}
+	_, err = r.c.CreateMachine(r.ctx(), r.podRequest(id, []*v1alpha2.Volume{{Name: "data", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE, ImageDigest: absentLayer}}))
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "an image volume of an image the node does not hold")
+
+	volumes := []*v1alpha2.Volume{{Name: "scratch"}, {Name: "data", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE, ImageDigest: cfg.ImageDigest}, {Name: "cache", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY, SizeBytes: 16 << 20}}
 	resp, err := r.c.CreateMachine(r.ctx(), r.podRequest(id, volumes))
 	require.NoError(t, err, "create a Pod-form Machine")
 	t.Cleanup(func() { r.remove(id) })
@@ -71,10 +77,11 @@ func PodForm(t *testing.T, cfg Config) {
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_CREATED.String(), pod.GetState().String())
 	assert.Empty(t, pod.GetImageDigest(), "a Pod-form Machine has no image")
 	assert.Equal(t, r.podRequest(id, nil).GetRootDiskBytes(), pod.GetRootDiskBytes())
-	require.Len(t, pod.GetPod().GetVolumes(), 2, "the Machine reports its volumes")
+	require.Len(t, pod.GetPod().GetVolumes(), 3, "the Machine reports its volumes")
 	assert.Equal(t, "scratch", pod.GetPod().GetVolumes()[0].GetName())
-	assert.Equal(t, v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY.String(), pod.GetPod().GetVolumes()[1].GetMedium().String())
-	assert.EqualValues(t, 16<<20, pod.GetPod().GetVolumes()[1].GetSizeBytes())
+	assert.Equal(t, v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY.String(), pod.GetPod().GetVolumes()[2].GetMedium().String())
+	assert.EqualValues(t, 16<<20, pod.GetPod().GetVolumes()[2].GetSizeBytes())
+	assert.Equal(t, cfg.ImageDigest, pod.GetPod().GetVolumes()[1].GetImageDigest(), "an image volume reports its image")
 	assert.Empty(t, pod.GetContainers())
 
 	again, err := r.c.CreateMachine(r.ctx(), r.podRequest(id, volumes))
@@ -141,6 +148,7 @@ func Containers(t *testing.T, cfg Config) {
 	assert.Empty(t, r.inspect(id).GetContainers(), "a refused create leaves no container")
 
 	web.Env = []*v1alpha2.EnvVar{{Name: "ROLE", Value: "web"}}
+	web.NoNewPrivileges, web.ReadOnlyRoot = true, true
 	web.Mounts = []*v1alpha2.ContainerMount{{Volume: "shared", Path: "/data", SubPath: "web"}}
 	web.Probes = []*v1alpha2.Probe{{Name: "up", Kind: &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{Port: 8080}}}}
 	created, err := r.c.CreateContainer(r.ctx(), web)

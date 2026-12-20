@@ -116,8 +116,14 @@ func ValidateVolumes(volumes []*Volume) error {
 			return fmt.Errorf("volume %q: the name is not a DNS label", v.GetName())
 		case seen[v.GetName()]:
 			return fmt.Errorf("volume %q: the name is given twice", v.GetName())
-		case v.GetMedium() < VolumeMedium_VOLUME_MEDIUM_UNSPECIFIED || v.GetMedium() > VolumeMedium_VOLUME_MEDIUM_MEMORY:
-			return fmt.Errorf("volume %q: the medium %d is not disk or memory", v.GetName(), v.GetMedium())
+		case v.GetMedium() < VolumeMedium_VOLUME_MEDIUM_UNSPECIFIED || v.GetMedium() > VolumeMedium_VOLUME_MEDIUM_IMAGE:
+			return fmt.Errorf("volume %q: the medium %d is not disk, memory or image", v.GetName(), v.GetMedium())
+		case v.GetMedium() == VolumeMedium_VOLUME_MEDIUM_IMAGE && !digestForm.MatchString(v.GetImageDigest()):
+			return fmt.Errorf("volume %q: image_digest %q is not a sha256 digest", v.GetName(), v.GetImageDigest())
+		case v.GetMedium() == VolumeMedium_VOLUME_MEDIUM_IMAGE && v.GetSizeBytes() != 0:
+			return fmt.Errorf("volume %q: an image volume has no size_bytes", v.GetName())
+		case v.GetMedium() != VolumeMedium_VOLUME_MEDIUM_IMAGE && v.GetImageDigest() != "":
+			return fmt.Errorf("volume %q: image_digest is for an image volume", v.GetName())
 		}
 		seen[v.GetName()] = true
 	}

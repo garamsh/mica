@@ -96,7 +96,26 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 
 	// Shared from Locate until the record is set, so RemoveImage cannot pass
 	// between the two.
-	if spec.OS == nil {
+	var images []Layer
+	if spec.Pod != nil {
+		for _, v := range spec.Pod.Volumes {
+			if v.Medium != VolumeImage {
+				continue
+			}
+			if _, ok := (Machine{Images: images}).image(v.Image); ok {
+				continue
+			}
+			defer s.catalog.HoldImage(v.Image)()
+			located, err := s.locateImage(ctx, v.Image)
+			if err != nil {
+				if failure := (*Error)(nil); errors.As(err, &failure) && errors.Is(failure, ErrFailed) {
+					return s.failCreate(ctx, id, request, spec, failure)
+				}
+				return err
+			}
+			images = append(images, Layer{Digest: string(v.Image), UUID: located.UUID})
+		}
+	} else if spec.OS == nil {
 		defer s.catalog.HoldImage(spec.Image)()
 		located, err := s.images.Locate(ctx, spec.Image)
 		if err != nil {
@@ -161,7 +180,7 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 		return s.failCreate(ctx, id, request, spec, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("allocate network: %v", err))))
 	}
 	t.network = true
-	owner := DiskOwner{ID: id, UID: uid, GID: uid}
+	owner := DiskOwner{ID: id, UID: uid, GID: uid, ProjectQuota: spec.Pod != nil}
 	var root DiskID
 	var uuid string
 	attached := disks
@@ -186,7 +205,7 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 		}
 		t.fence = true
 	}
-	m := Machine{ID: id, State: StateCreated, Spec: held, RootDisk: root, RootDiskUUID: uuid, User: User{UID: uid, GID: uid}, Network: identity}
+	m := Machine{ID: id, State: StateCreated, Spec: held, RootDisk: root, RootDiskUUID: uuid, User: User{UID: uid, GID: uid}, Network: identity, Images: images}
 	rec := &Record{ID: id, Request: Request{ID: request, Spec: spec}}
 	if err := s.store.Save(ctx, Record{ID: id, Machine: &m, Request: rec.Request}); err != nil {
 		return s.failCreate(ctx, id, request, spec, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("record the Machine: %v", err))))
@@ -207,12 +226,15 @@ func validateCreate(id MachineID, request RequestID, spec Spec, limits DriverLim
 		return fail(ErrInvalid, "the Machine identifier: %v", idErr)
 	case request == "":
 		return fail(ErrInvalid, "the request ID is empty")
-	case spec.OS == nil && spec.Image == "":
+	case spec.OS == nil && spec.Pod == nil && spec.Image == "":
 		return fail(ErrInvalid, "the image digest is empty")
 	case spec.Resources.VCPUs == 0 || spec.Resources.MemoryBytes == 0:
 		return fail(ErrInvalid, "the Machine needs at least one vCPU and some memory")
-	case spec.OS == nil && spec.RootDiskBytes == 0:
+	case spec.OS == nil && spec.Pod == nil && spec.RootDiskBytes == 0:
 		return fail(ErrInvalid, "the root disk size is zero")
+	}
+	if spec.OS != nil && spec.Pod != nil {
+		return fail(ErrInvalid, "os_boot: a Pod-form Machine has none")
 	}
 	if spec.OS != nil {
 		if err := spec.validateOS(limits); err != nil {
@@ -261,6 +283,9 @@ func validateCreate(id MachineID, request RequestID, spec Spec, limits DriverLim
 	}
 	if spec.OS != nil {
 		return nil
+	}
+	if spec.Pod != nil {
+		return spec.validatePod()
 	}
 	return spec.validateRun()
 }
@@ -399,6 +424,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 	// The guest reports the user it resolved and what its agent serves, which
 	// the Machine records.
 	var booted GuestBooted
+	images := m.Images
 	plan := bootPlan{
 		machine: m,
 		kernel:  kernel,
@@ -411,7 +437,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 		// The Machine's lock is held meanwhile, so a repeated Start waits for the
 		// outcome of this one.
 		guest: func(ctx context.Context, image LocatedImage) error {
-			if len(m.Disks) > 0 || len(m.Layers) > 0 {
+			if len(m.Disks) > 0 || len(m.Layers) > 0 || len(m.Images) > 0 {
 				// A find reaches the agent only once it listens, which Boot
 				// waits for itself.
 				if err := s.awaitAgent(ctx, id); err != nil {
@@ -426,11 +452,25 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 			if err := s.plugLayersAtStart(ctx, m); err != nil {
 				return err
 			}
-			run, user, err := m.Spec.runOn(m.Image, image.Run)
-			if err != nil {
-				return err
+			description := GuestBoot{RootDiskUUID: m.RootDiskUUID, Network: m.Network.guestNetwork(), HostDirectory: m.HostDirectory, Clock: s.clock}
+			if m.Pod != nil {
+				// A Pod-form guest boots from its root disk alone, and runs nothing
+				// until a container is created in it.
+				refreshed, err := s.plugImagesAtStart(ctx, m)
+				if err != nil {
+					return err
+				}
+				images = refreshed.Images
+				if description.Pod, err = refreshed.guestPod(); err != nil {
+					return err
+				}
+			} else {
+				run, user, err := m.Spec.runOn(m.Image, image.Run)
+				if err != nil {
+					return err
+				}
+				description.ImageUUID, description.Run, description.User, description.Files, description.Probes = image.UUID, run, user, m.Files, m.Probes
 			}
-			description := GuestBoot{ImageUUID: image.UUID, RootDiskUUID: m.RootDiskUUID, Run: run, User: user, Files: m.Files, Probes: m.Probes, Network: m.Network.guestNetwork(), HostDirectory: m.HostDirectory, Clock: s.clock}
 			answer, err := s.guest.Boot(ctx, id, description)
 			if err != nil {
 				return fmt.Errorf("send the boot description to the guest: %w", err)
@@ -480,6 +520,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 		// An OS-form Machine has no agent to answer.
 		next.Agent = booted.Agent.clone()
 	}
+	next.Images = images
 	next.FailureReason = ""
 	next.FenceLapsedAt = time.Time{}
 	next.EntrypointEnd = nil
@@ -498,6 +539,12 @@ func (s *service) bootDevices(ctx context.Context, m Machine) ([]BlockDevice, Lo
 		// An OS-form Machine has no image and no root disk: its disks are its
 		// drives, in attachment order (ADR 0058).
 		devices, err := s.diskDevices(ctx, m.Disks...)
+		return devices, LocatedImage{}, err
+	}
+	if m.Pod != nil {
+		// A Pod-form guest boots from its root disk alone (ADR 0193): its images
+		// are drives of the VMM after it, hot-plugged as layers are.
+		devices, err := s.diskDevices(ctx, DiskAttachment{Disk: m.RootDisk})
 		return devices, LocatedImage{}, err
 	}
 	located, err := s.images.Locate(ctx, m.Image)

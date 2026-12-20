@@ -50,6 +50,7 @@ func probesOf(in []*v1alpha2.Probe) []machine.Probe {
 func probeResultToWire(r machine.ProbeResult) *v1alpha2.ProbeResult {
 	return &v1alpha2.ProbeResult{
 		Name:                 r.Name,
+		Container:            r.Container,
 		Status:               probeStatuses[r.Status],
 		ChangedAt:            timeToWire(r.ChangedAt),
 		ConsecutiveSuccesses: r.ConsecutiveSuccesses,

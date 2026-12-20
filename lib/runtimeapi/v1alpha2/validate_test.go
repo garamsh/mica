@@ -497,3 +497,16 @@ func TestContainerRequests_Validate(t *testing.T) {
 	assert.Error(t, (&v1alpha2.StopContainerRequest{MachineId: "m", Name: "web", Signal: 65}).Validate(), "a signal over 64")
 	assert.Error(t, (&v1alpha2.StopContainerRequest{MachineId: "m", Name: "web", GracePeriod: durationpb.New(-time.Second)}).Validate(), "a negative grace period")
 }
+
+func TestValidateVolumes_ImageVolumes(t *testing.T) {
+	image := func(mutate func(*v1alpha2.Volume)) []*v1alpha2.Volume {
+		v := &v1alpha2.Volume{Name: "data", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE, ImageDigest: digest}
+		mutate(v)
+		return []*v1alpha2.Volume{v}
+	}
+	assert.NoError(t, v1alpha2.ValidateVolumes(image(func(*v1alpha2.Volume) {})))
+	assert.Error(t, v1alpha2.ValidateVolumes(image(func(v *v1alpha2.Volume) { v.ImageDigest = "" })), "no digest")
+	assert.Error(t, v1alpha2.ValidateVolumes(image(func(v *v1alpha2.Volume) { v.ImageDigest = "latest" })), "a tag")
+	assert.Error(t, v1alpha2.ValidateVolumes(image(func(v *v1alpha2.Volume) { v.SizeBytes = 1 })), "a size")
+	assert.Error(t, v1alpha2.ValidateVolumes(image(func(v *v1alpha2.Volume) { v.Medium = v1alpha2.VolumeMedium_VOLUME_MEDIUM_DISK })), "a digest on a disk volume")
+}

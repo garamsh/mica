@@ -58,6 +58,10 @@ type SnapshotSpec struct {
 	// Annotations are the Machine's (ADR 0073); a restored Machine holds the
 	// same. Absent from a record written before they existed.
 	Annotations map[string]string
+	// Pod is a Pod-form Machine's volumes, nil for any other Machine; the
+	// snapshot has no Image then, and records the images it attached in
+	// Snapshot.Images.
+	Pod *PodSpec
 }
 
 // SnapshotDisk is a disk its Machine had attached when the snapshot was taken,
@@ -101,6 +105,12 @@ type Snapshot struct {
 	// listed them, which a restore attaches again (ADR 0184). A snapshot made
 	// before they were recorded has none.
 	Layers []Layer
+	// Images are the images a Pod-form Machine had attached, with the
+	// filesystem UUIDs its guest holds them by, and Containers its containers
+	// as they stood; a restore attaches the same images and holds the same
+	// containers (ADR 0193). Empty for any other Machine.
+	Images     []Layer
+	Containers []Container
 	// CreatedAt is when the snapshot was stored, written into its record by
 	// Put. It is the zero time in a record written before it existed.
 	CreatedAt time.Time

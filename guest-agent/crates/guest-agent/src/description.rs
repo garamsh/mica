@@ -6,9 +6,10 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
+use crate::containers::parse_volumes;
 use crate::error::Error;
 use crate::probes::{ProbeSpec, parse_probes};
-use crate::system::DiskMount;
+use crate::system::{DiskMount, VolumeSpec};
 use crate::user::UserSpec;
 use crate::uuid::Uuid;
 use crate::v1alpha1;
@@ -28,6 +29,52 @@ pub struct BootDescription {
     pub network: NetworkConfig,
     /// The directory of the host mounted in the booted root, if the Machine has one.
     pub host_directory: Option<HostDirectory>,
+}
+
+/// What mvmd tells the agent about a Pod-form Machine at boot (ADR 0193 item 3.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PodDescription {
+    /// The filesystem UUID of the root disk.
+    pub root_disk: Uuid,
+    /// The Machine's network.
+    pub network: NetworkConfig,
+    /// The Pod's volumes.
+    pub volumes: Vec<VolumeSpec>,
+    /// The directory of the host mounted in the agent's root, if the Machine has one.
+    pub host_directory: Option<HostDirectory>,
+}
+
+/// A boot description of either form.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Description {
+    /// The image form: a root over the image, and its entrypoint.
+    Image(BootDescription),
+    /// The Pod form: the root disk alone, and containers created afterwards.
+    Pod(PodDescription),
+}
+
+impl TryFrom<v1alpha1::BootRequest> for Description {
+    type Error = Error;
+
+    fn try_from(mut request: v1alpha1::BootRequest) -> Result<Self, Error> {
+        let Some(pod) = request.pod.take() else {
+            return BootDescription::try_from(request).map(Self::Image);
+        };
+        if !request.image_uuid.is_empty() || request.run.is_some() {
+            return Err(Error::Invalid(
+                "a Pod-form boot sets neither image_uuid nor run".into(),
+            ));
+        }
+        Ok(Self::Pod(PodDescription {
+            root_disk: Uuid::parse(&request.root_disk_uuid)?,
+            network: request.network.unwrap_or_default().try_into()?,
+            volumes: parse_volumes(pod.volumes)?,
+            host_directory: request
+                .host_directory
+                .map(HostDirectory::parse)
+                .transpose()?,
+        }))
+    }
 }
 
 /// A host directory the guest has as a virtio-fs device: the device's tag and where it is mounted.
@@ -94,7 +141,7 @@ pub(crate) fn is_reserved(path: &str) -> bool {
 
 /// Why `path` cannot name a place in the booted root: it must be absolute and clean, not `/`, and
 /// not a reserved directory or under one.
-fn check_path(path: &str) -> Result<(), &'static str> {
+pub(crate) fn check_path(path: &str) -> Result<(), &'static str> {
     let clean = path.strip_prefix('/').is_some_and(|rest| {
         !path.contains('\0')
             && rest
@@ -168,7 +215,7 @@ impl BootFile {
 }
 
 /// Parse `files`, refusing a set over the limits or placing one path twice.
-fn parse_files(files: Vec<v1alpha1::File>) -> Result<Vec<BootFile>, Error> {
+pub(crate) fn parse_files(files: Vec<v1alpha1::File>) -> Result<Vec<BootFile>, Error> {
     if files.len() > MAX_FILES {
         return Err(Error::Invalid(format!(
             "run has {} files, more than {MAX_FILES}",

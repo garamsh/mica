@@ -774,6 +774,11 @@ enum VolumeMedium {
   VOLUME_MEDIUM_DISK = 1;
   // A tmpfs of the guest.
   VOLUME_MEDIUM_MEMORY = 2;
+  // A Kubernetes image volume (KEP-4639): the OCI image named by
+  // Volume.image_digest, which the node holds, attached to the Machine
+  // read-only and bound read-only wherever a container mounts it. Release 11
+  // (runtime-api.md, RA-192).
+  VOLUME_MEDIUM_IMAGE = 3;
 }
 
 // Volume is a directory the containers of a Pod-form Machine share. It lives
@@ -788,6 +793,10 @@ message Volume {
   // the root disk has free, and a memory volume at most half the Machine's
   // memory.
   uint64 size_bytes = 3;
+  // The digest of the image of a VOLUME_MEDIUM_IMAGE volume, "sha256:" and 64
+  // lowercase hex digits; empty for every other medium. A volume of an image
+  // the node does not hold is NOT_FOUND, and its size_bytes is zero.
+  string image_digest = 4;
 }
 
 enum ContainerState {
@@ -875,6 +884,12 @@ message CreateContainerRequest {
   bool stdin = 18;
   // At most 64.
   repeated ContainerMount mounts = 19;
+  // Start the process with no_new_privs set, as a Pod's securityContext
+  // allowPrivilegeEscalation=false asks. Release 11 (runtime-api.md, RA-191).
+  bool no_new_privileges = 20;
+  // Mount the container's root read-only, as readOnlyRootFilesystem asks; its
+  // mounts keep their own flag. Release 11.
+  bool read_only_root = 21;
 }
 
 message CreateContainerResponse {

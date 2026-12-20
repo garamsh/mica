@@ -60,6 +60,10 @@ type storedMachine struct {
 	// NestedVirtualization is absent from a record written before it existed
 	// (ADR 0180 item 7), and from one whose Machine has none.
 	NestedVirtualization bool `json:"NestedVirtualization,omitempty"`
+	// Images and Containers are absent from a record written before the Pod
+	// form existed (ADR 0193), and from one of any other Machine.
+	Images     []storedLayer     `json:"Images,omitempty"`
+	Containers []storedContainer `json:"Containers,omitempty"`
 }
 
 // storedLayer is a plugin layer a Machine has attached.
@@ -120,6 +124,8 @@ type storedSpec struct {
 	// Hostname is absent from a record written before it existed (ADR 0172),
 	// and from one whose Machine kept its snapshot's identity or was created.
 	Hostname string `json:"Hostname,omitempty"`
+	// Pod is absent from a record of any Machine but a Pod-form one (ADR 0193).
+	Pod *storedPod `json:"Pod,omitempty"`
 }
 
 // storedHostDirectory is a Machine's host directory as it is written.
@@ -268,6 +274,9 @@ type storedExecSpec struct {
 	// Terminal is absent from an entry written before it existed, and from one
 	// whose command ran on pipes.
 	Terminal *storedTerminal `json:"Terminal,omitempty"`
+	// Container is absent from an entry written before the Pod form existed,
+	// and from one of a command that ran in the guest's own root.
+	Container string `json:"Container,omitempty"`
 }
 
 type storedExecRecord struct {
@@ -421,7 +430,12 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 	if err != nil {
 		return storedSpec{}, err
 	}
+	pod, err := storePod(s.Pod)
+	if err != nil {
+		return storedSpec{}, err
+	}
 	return storedSpec{
+		Pod:                pod,
 		Image:              s.Image,
 		Resources:          storedResources{VCPUs: s.Resources.VCPUs, MemoryBytes: s.Resources.MemoryBytes},
 		Ceiling:            storedResources{VCPUs: s.Ceiling.VCPUs, MemoryBytes: s.Ceiling.MemoryBytes},
@@ -517,7 +531,12 @@ func (s storedSpec) load() (machine.Spec, error) {
 	if err != nil {
 		return machine.Spec{}, err
 	}
+	pod, err := s.Pod.load()
+	if err != nil {
+		return machine.Spec{}, err
+	}
 	return machine.Spec{
+		Pod:                pod,
 		Image:              s.Image,
 		Resources:          machine.Resources{VCPUs: s.Resources.VCPUs, MemoryBytes: s.Resources.MemoryBytes},
 		Ceiling:            machine.Resources{VCPUs: s.Ceiling.VCPUs, MemoryBytes: s.Ceiling.MemoryBytes},
@@ -575,7 +594,12 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		}
 		end = &r
 	}
+	containers, err := storeContainers(m.Containers)
+	if err != nil {
+		return nil, err
+	}
 	return &storedMachine{
+		Images: storeLayers(m.Images), Containers: containers,
 		ID: m.ID, State: state, storedSpec: spec,
 		RootDisk: m.RootDisk, RootDiskUUID: m.RootDiskUUID,
 		User:          storedUser{UID: m.User.UID, GID: m.User.GID},
@@ -676,7 +700,12 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 	if s.BootMemoryBytes == 0 {
 		s.BootMemoryBytes = spec.Resources.MemoryBytes
 	}
+	containers, err := loadContainers(s.Containers)
+	if err != nil {
+		return nil, err
+	}
 	return &machine.Machine{
+		Images: layersOf(s.Images), Containers: containers,
 		BootMemoryBytes: s.BootMemoryBytes,
 		ID:              s.ID, State: state, Spec: spec,
 		RootDisk: s.RootDisk, RootDiskUUID: s.RootDiskUUID,
@@ -709,7 +738,7 @@ func storeExec(e machine.ExecEntry) (storedExec, error) {
 	}
 	return storedExec{
 		Machine: e.Machine, ID: e.ID, Request: e.Request, Answered: e.Answered,
-		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal)},
+		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container},
 		Record: record,
 	}, nil
 }
@@ -721,7 +750,7 @@ func (s storedExec) load() (machine.ExecEntry, error) {
 	}
 	return machine.ExecEntry{
 		Machine: s.Machine, ID: s.ID, Request: s.Request, Answered: s.Answered,
-		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size()},
+		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container},
 		Record: record,
 	}, nil
 }

@@ -18,7 +18,7 @@ use tonic::transport::server::Connected;
 use crate::boot::{Boot, ENTRYPOINT};
 use crate::end_method::EndMethod;
 use crate::error::Error;
-use crate::exec::Execs;
+use crate::exec::{Execs, reap_orphans};
 use crate::system::{Console, System};
 use crate::v1alpha1::{ExecRecord, ExecStatus};
 use crate::{Config, serve_with};
@@ -208,12 +208,20 @@ async fn serve_and_supervise<I, IO>(
     let supervision = async {
         let entrypoint_ended = async {
             boot.booted().await;
+            // A Pod-form guest has no entrypoint: it runs until it is terminated.
+            if boot.pod().is_some() {
+                std::future::pending::<()>().await;
+            }
             execs.wait(ENTRYPOINT).await
         };
         let mut entrypoint_ended = pin!(entrypoint_ended);
         loop {
             tokio::select! {
-                _ = children.recv() => execs.reap_orphans(getpid()),
+                _ = children.recv() => {
+                    let mut tables = boot.containers().tables();
+                    tables.push(execs.clone());
+                    reap_orphans(&tables, getpid());
+                }
                 // A signal to init and a `Terminate` call are one rule, applied by one function.
                 Some(requested) = terminate.recv() => {
                     if let Some(ended) = terminate_entrypoint(&execs, requested).await {

@@ -41,7 +41,7 @@ func (s *Server) Exec(ctx context.Context, req *v1alpha2.ExecRequest) (*v1alpha2
 	if t := req.GetTerminal(); t != nil {
 		spec.Terminal = &machine.TerminalSize{Rows: t.GetRows(), Columns: t.GetColumns()}
 	}
-	record, err := s.machines.Exec(ctx, id, machine.ExecID(req.GetExecId()), machine.RequestID(req.GetRequestId()), spec)
+	record, err := s.machines.Exec(machine.WithContainer(ctx, req.GetContainer()), id, machine.ExecID(req.GetExecId()), machine.RequestID(req.GetRequestId()), spec)
 	if err != nil {
 		return nil, status(err)
 	}
@@ -64,7 +64,7 @@ func (s *Server) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc
 			Chunk: &v1alpha2.OutputChunk{Stream: outputStreams[c.Stream], Offset: c.Offset, Data: c.Data},
 		}})
 	}
-	record, err := s.machines.ReadExecOutput(stream.Context(), id, machine.ExecID(req.GetExecId()), req.GetAfterOffset(), req.GetTailBytes(), send)
+	record, err := s.machines.ReadExecOutput(machine.WithContainer(stream.Context(), req.GetContainer()), id, machine.ExecID(req.GetExecId()), req.GetAfterOffset(), req.GetTailBytes(), send)
 	if err != nil {
 		return status(err)
 	}
@@ -85,7 +85,7 @@ func (s *Server) SignalExec(ctx context.Context, req *v1alpha2.SignalExecRequest
 	if sig := req.GetSignal(); sig < 1 || sig > maxSignal {
 		return nil, rejected("signal %d is not a Linux signal, 1 to %d", sig, maxSignal)
 	}
-	if err := s.machines.SignalExec(ctx, id, machine.ExecID(req.GetExecId()), req.GetSignal()); err != nil {
+	if err := s.machines.SignalExec(machine.WithContainer(ctx, req.GetContainer()), id, machine.ExecID(req.GetExecId()), req.GetSignal()); err != nil {
 		return nil, status(err)
 	}
 	return &v1alpha2.SignalExecResponse{}, nil
@@ -96,7 +96,7 @@ func (s *Server) WriteExecInput(ctx context.Context, req *v1alpha2.WriteExecInpu
 	if err != nil {
 		return nil, err
 	}
-	taken, err := s.machines.WriteExecInput(ctx, id, machine.ExecID(req.GetExecId()), req.GetOffset(), req.GetData(), req.GetClose())
+	taken, err := s.machines.WriteExecInput(machine.WithContainer(ctx, req.GetContainer()), id, machine.ExecID(req.GetExecId()), req.GetOffset(), req.GetData(), req.GetClose())
 	if err != nil {
 		return nil, status(err)
 	}
@@ -109,7 +109,7 @@ func (s *Server) ResizeTerminal(ctx context.Context, req *v1alpha2.ResizeTermina
 		return nil, err
 	}
 	size := machine.TerminalSize{Rows: req.GetSize().GetRows(), Columns: req.GetSize().GetColumns()}
-	if err := s.machines.ResizeTerminal(ctx, id, machine.ExecID(req.GetExecId()), size); err != nil {
+	if err := s.machines.ResizeTerminal(machine.WithContainer(ctx, req.GetContainer()), id, machine.ExecID(req.GetExecId()), size); err != nil {
 		return nil, status(err)
 	}
 	return &v1alpha2.ResizeTerminalResponse{}, nil
@@ -121,7 +121,7 @@ func (s *Server) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStrea
 		return err
 	}
 	send := func(chunk []byte) error { return stream.Send(&v1alpha2.ReadFileResponse{Chunk: chunk}) }
-	return status(s.machines.ReadFile(stream.Context(), id, req.GetPath(), send))
+	return status(s.machines.ReadFile(machine.WithContainer(stream.Context(), req.GetContainer()), id, req.GetPath(), send))
 }
 
 // chunkReader reads the content of a WriteFile stream: the chunks after its
@@ -164,7 +164,7 @@ func (s *Server) WriteFile(stream grpc.ClientStreamingServer[v1alpha2.WriteFileR
 	if err != nil {
 		return err
 	}
-	if err := s.machines.WriteFile(stream.Context(), id, start.GetPath(), ownerFromWire(start.GetOwner()), &chunkReader{stream: stream}); err != nil {
+	if err := s.machines.WriteFile(machine.WithContainer(stream.Context(), start.GetContainer()), id, start.GetPath(), ownerFromWire(start.GetOwner()), &chunkReader{stream: stream}); err != nil {
 		return status(err)
 	}
 	return stream.SendAndClose(&v1alpha2.WriteFileResponse{})
@@ -250,7 +250,7 @@ func (s *Server) PatchFile(ctx context.Context, req *v1alpha2.PatchFileRequest) 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.machines.PatchFile(ctx, id, req.GetPath(), req.GetBaseDigest(), req.GetExpectedDigest(), ownerFromWire(req.GetOwner()), req.GetPatch()); err != nil {
+	if err := s.machines.PatchFile(machine.WithContainer(ctx, req.GetContainer()), id, req.GetPath(), req.GetBaseDigest(), req.GetExpectedDigest(), ownerFromWire(req.GetOwner()), req.GetPatch()); err != nil {
 		return nil, status(err)
 	}
 	return &v1alpha2.PatchFileResponse{}, nil
@@ -261,7 +261,7 @@ func (s *Server) RemoveFile(ctx context.Context, req *v1alpha2.RemoveFileRequest
 	if err != nil {
 		return nil, err
 	}
-	if err := s.machines.RemoveFile(ctx, id, req.GetPath()); err != nil {
+	if err := s.machines.RemoveFile(machine.WithContainer(ctx, req.GetContainer()), id, req.GetPath()); err != nil {
 		return nil, status(err)
 	}
 	return &v1alpha2.RemoveFileResponse{}, nil
@@ -294,7 +294,7 @@ func (s *Server) ListFiles(req *v1alpha2.ListFilesRequest, stream grpc.ServerStr
 		}
 		return stream.Send(&v1alpha2.ListFilesResponse{Entries: wire})
 	}
-	return status(s.machines.ListFiles(stream.Context(), id, req.GetPath(), send))
+	return status(s.machines.ListFiles(machine.WithContainer(stream.Context(), req.GetContainer()), id, req.GetPath(), send))
 }
 
 func (s *Server) SearchFiles(req *v1alpha2.SearchFilesRequest, stream grpc.ServerStreamingServer[v1alpha2.SearchFilesResponse]) error {
@@ -303,5 +303,5 @@ func (s *Server) SearchFiles(req *v1alpha2.SearchFilesRequest, stream grpc.Serve
 		return err
 	}
 	send := func(paths []string) error { return stream.Send(&v1alpha2.SearchFilesResponse{Matches: paths}) }
-	return status(s.machines.SearchFiles(stream.Context(), id, req.GetPath(), req.GetPattern(), send))
+	return status(s.machines.SearchFiles(machine.WithContainer(stream.Context(), req.GetContainer()), id, req.GetPath(), req.GetPattern(), send))
 }
