@@ -256,7 +256,7 @@ func SBOM(version string, epoch int64, comps []Component, bins []GoBinary) ([]by
 	doc := spdxDoc{
 		SPDXVersion: "SPDX-2.3", DataLicense: "CC0-1.0", SPDXID: "SPDXRef-DOCUMENT", Name: "naru-" + version,
 		Namespace:    "https://github.com/garamsh/naru/releases/download/" + version + "/" + SBOMName(version),
-		CreationInfo: spdxCreation{Created: time.Unix(epoch, 0).UTC().Format("2006-01-02T15:04:05Z"), Creators: []string{"Tool: naru-release"}},
+		CreationInfo: spdxCreation{Created: time.Unix(epoch, 0).UTC().Format("2006-01-02T15:04:05Z"), Creators: []string{"Tool: mvm-release"}},
 	}
 	add := func(p spdxPackage) {
 		doc.Packages = append(doc.Packages, p)

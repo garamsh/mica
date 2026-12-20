@@ -38,8 +38,7 @@ if ! "$docker" image inspect "$tag" >/dev/null 2>&1; then
   # BuildKit: a daemon without the containerd image store has no OCI exporter, and two daemons ship
   # two BuildKit versions. rewrite-timestamp, the fixed epoch and no attestations give the same
   # layers on every machine.
-  bk=naru-buildkit-${BUILDKIT_IMAGE##*:}
-  bk=${bk:0:30}
+  bk=$("$here/buildkit-name.sh" "$BUILDKIT_IMAGE")
   if ! "$docker" buildx inspect "$bk" >/dev/null 2>&1; then
     "$docker" buildx create --name "$bk" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" >&2
   fi

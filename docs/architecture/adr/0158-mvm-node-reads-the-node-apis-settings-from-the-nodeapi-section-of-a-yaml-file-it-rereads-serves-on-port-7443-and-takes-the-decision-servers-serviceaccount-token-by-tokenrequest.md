@@ -29,3 +29,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 - Operators deliver the settings as a ConfigMap whose updates take longer than the rereading allows for, or as values that the chart cannot render into one file.
 - Port 7443 conflicts with something commonly run on nodes with host networking.
 - Projected tokens are preferred to TokenRequest because the extra RBAC grant is refused by operators' policies.
+
+## Errata
+
+- 2026-12-20. The decision stands. Item 6 says the Sandbox's labels are not known to the node agent and are added by garamsh/mvmd#1176. [ADR 0159](./0159-the-node-agent-reads-a-sandboxs-labels-for-the-decision-server-from-the-api-server-at-each-call-by-a-metadata-get-and-caches-a-decision-by-them-amending-adr-0158-item-6.md) amends item 6: the node agent reads the labels from the API server at each call when a decision server is set.

@@ -90,13 +90,13 @@ type recordContent struct {
 	SizeBytes int64  `json:"size_bytes"`
 }
 
-// recordIDs is a uid and a gid as the record holds them.
 // recordAgent is what a Machine's Guest Agent said of itself at its boot.
 type recordAgent struct {
 	Version  string   `json:"version"`
 	Features []string `json:"features,omitempty"`
 }
 
+// recordIDs is a uid and a gid as the record holds them.
 type recordIDs struct {
 	UID uint32 `json:"uid"`
 	GID uint32 `json:"gid"`

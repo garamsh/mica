@@ -33,7 +33,7 @@ groups=("${@:-default}")
 : "${NARU_VERSION:?pkgs: NARU_VERSION is the version the image is built for}"
 # The mvmd commit the image carries is this repository's HEAD; a dirty tree does not fail it, for
 # the image labels name the commit built, not the exact tree state. The mvmd module is pinned with a
-# replace directive in the merged repository, so naru-release cannot resolve it as a version.
+# replace directive in the merged repository, so mvm-release cannot resolve it as a version.
 MVMD_COMMIT=${MVMD_COMMIT:-$(git -C "$here/../.." rev-parse HEAD)}
 export MVMD_COMMIT
 docker=${DOCKER:-docker}
@@ -43,9 +43,8 @@ if ! "$docker" version >/dev/null 2>&1; then
 fi
 # The BuildKit container run.sh creates; see there for why it is not the daemon's own BuildKit.
 # NARU_PKGS_BUILDER names an existing builder to build in; unset, the builder of the pinned
-# BUILDKIT_IMAGE is created under a name derived from that image when absent.
-bk=${NARU_PKGS_BUILDER:-naru-buildkit-${BUILDKIT_IMAGE##*:}}
-bk=${bk:0:30}
+# BUILDKIT_IMAGE is created under a name derived from a digest of that image reference when absent.
+bk=${NARU_PKGS_BUILDER:-$("$here/../builder/buildkit-name.sh" "$BUILDKIT_IMAGE")}
 if ! "$docker" buildx inspect "$bk" >/dev/null 2>&1; then
   if [ -n "${NARU_PKGS_BUILDER:-}" ]; then
     echo "builder $NARU_PKGS_BUILDER does not exist" >&2
