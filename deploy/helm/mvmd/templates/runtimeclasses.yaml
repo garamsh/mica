@@ -3,7 +3,7 @@ mvmd's two RuntimeClasses (ADR 0118 item 3, ADR 0126 item 6), as packaging/kuber
 has them, with the operator's node selector and tolerations; the chart test holds the default render
 and that file equal.
 */ -}}
-{{- $overhead := dict "mvmd-light" (dict "cpu" "1" "memory" "192Mi") "mvmd-computer" (dict "cpu" "1" "memory" "128Mi") }}
+{{- $overhead := dict "mvmd-light" (dict "cpu" "250m" "memory" "192Mi") "mvmd-computer" (dict "cpu" "250m" "memory" "128Mi") }}
 {{- range $name := list "mvmd-light" "mvmd-computer" }}
 ---
 apiVersion: node.k8s.io/v1

@@ -25,8 +25,10 @@ const (
 	// state a busy guest adds), and Cloud Hypervisor takes it unmeasured (ADR
 	// 0015: the peak, not the average).
 	OverheadMemory = 128 * MiB
-	// OverheadCPUs is the CPU the main thread takes for device emulation.
-	OverheadCPUs = 1.0
+	// OverheadCPUs is the CPU the main thread takes for device emulation beside
+	// the vCPUs. While a boot or a restore emulates its devices the vCPUs are
+	// idle, so the VMM uses the Pod's CPU limit as well (ADR 0191).
+	OverheadCPUs = 0.25
 	// MaxTapName is the longest interface name Linux holds: IFNAMSIZ less the NUL.
 	MaxTapName = 15
 )

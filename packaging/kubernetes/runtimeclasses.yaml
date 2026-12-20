@@ -11,7 +11,7 @@ metadata:
 handler: mvmd-light
 overhead:
   podFixed:
-    cpu: "1"
+    cpu: 250m
     memory: 192Mi
 scheduling:
   nodeSelector:
@@ -24,7 +24,7 @@ metadata:
 handler: mvmd-computer
 overhead:
   podFixed:
-    cpu: "1"
+    cpu: 250m
     memory: 128Mi
 scheduling:
   nodeSelector:
