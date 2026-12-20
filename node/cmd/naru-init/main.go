@@ -6,3 +6,5 @@ import "github.com/garamsh/mvmd/lib/init/run"
 func main() {
 	run.Main()
 }
+
+// measure
