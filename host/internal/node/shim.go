@@ -87,6 +87,8 @@ type Shim struct {
 	// defaults and pods size a Pod's VM (SetMachineSizing).
 	defaults MachineDefaults
 	pods     PodReader
+	// pullSecrets give a Pod's image pulls their credentials (SetPullSecrets).
+	pullSecrets PullSecretReader
 
 	path          string
 	runtimes      Runtimes
@@ -398,7 +400,7 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 	if _, err := s.hold(c); err != nil {
 		return nil, err
 	}
-	err = s.createMachine(ctx, runtime, machineMake{id: c.MachineID, sandboxID: c.ID, handler: c.Handler, cgroup: c.CgroupPath, size: plan.size, volumes: plan.volumes, pulls: plan.pulls, share: plan.share})
+	err = s.createMachine(ctx, runtime, machineMake{id: c.MachineID, sandboxID: c.ID, pod: c.Pod, handler: c.Handler, cgroup: c.CgroupPath, size: plan.size, volumes: plan.volumes, pulls: plan.pulls, share: plan.share})
 	s.mu.Lock()
 	ours := s.recs.Containers[c.ID] == c
 	if err != nil {
@@ -533,7 +535,7 @@ func (s *Shim) makeContainer(ctx context.Context, runtime v1alpha2.RuntimeServic
 		}
 		s.mu.Unlock()
 	}
-	if _, err := runtime.PullImage(ctx, &v1alpha2.PullImageRequest{Image: &v1alpha2.ImageRef{Repository: repository, Digest: c.ImageDigest}}); err != nil {
+	if _, err := runtime.PullImage(ctx, s.pullRequest(ctx, s.podOf(c.SandboxID), &v1alpha2.ImageRef{Repository: repository, Digest: c.ImageDigest})); err != nil {
 		return false, runtimeError("pull image "+repository+"@"+c.ImageDigest, err)
 	}
 	if _, err := runtime.CreateContainer(ctx, req); err != nil {
@@ -730,15 +732,17 @@ func (s *Shim) hold(c *container) (*v1alpha1.CreateResponse, error) {
 // the images its image volumes name, which are pulled first.
 type machineMake struct {
 	id, sandboxID, handler, cgroup string
-	size                           machineSize
-	volumes                        []*v1alpha2.Volume
-	pulls                          []*v1alpha2.ImageRef
-	share                          bool
+	// pod is the Pod whose image pull secrets the pulls use.
+	pod     pod
+	size    machineSize
+	volumes []*v1alpha2.Volume
+	pulls   []*v1alpha2.ImageRef
+	share   bool
 }
 
 func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, m machineMake) error {
 	for _, ref := range m.pulls {
-		if _, err := runtime.PullImage(ctx, &v1alpha2.PullImageRequest{Image: ref}); err != nil {
+		if _, err := runtime.PullImage(ctx, s.pullRequest(ctx, m.pod, ref)); err != nil {
 			return runtimeError("pull image "+ref.GetRepository()+"@"+ref.GetDigest(), err)
 		}
 	}

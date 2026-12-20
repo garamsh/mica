@@ -21,10 +21,11 @@ import (
 const mergePatch = "application/merge-patch+json"
 
 var (
-	_ node.PodReader     = (*APIServer)(nil)
-	_ node.SandboxWriter = (*APIServer)(nil)
-	_ node.SandboxReader = (*APIServer)(nil)
-	_ node.PodResizer    = (*APIServer)(nil)
+	_ node.PodReader        = (*APIServer)(nil)
+	_ node.SandboxWriter    = (*APIServer)(nil)
+	_ node.SandboxReader    = (*APIServer)(nil)
+	_ node.PodResizer       = (*APIServer)(nil)
+	_ node.PullSecretReader = (*APIServer)(nil)
 )
 
 // call sends a request and decodes a 2xx JSON answer into out; any other
@@ -236,4 +237,32 @@ func (a *APIServer) SandboxTemplate(ctx context.Context, namespace, name string)
 		return node.TemplateObject{}, translate(err, node.ErrTemplateNotFound)
 	}
 	return node.TemplateObject{Annotations: doc.Metadata.Annotations, Generation: doc.Metadata.Generation}, nil
+}
+
+// ServiceAccountPullSecrets reads the names of a ServiceAccount's image pull
+// secrets; a ServiceAccount the API server does not hold is
+// node.ErrPullSecretNotFound.
+func (a *APIServer) ServiceAccountPullSecrets(ctx context.Context, namespace, name string) ([]string, error) {
+	var account corev1.ServiceAccount
+	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/serviceaccounts/" + url.PathEscape(name)
+	if err := a.call(ctx, http.MethodGet, path, "", nil, &account); err != nil {
+		return nil, translate(err, node.ErrPullSecretNotFound)
+	}
+	names := make([]string, 0, len(account.ImagePullSecrets))
+	for _, r := range account.ImagePullSecrets {
+		names = append(names, r.Name)
+	}
+	return names, nil
+}
+
+// PullSecret reads a Secret's type and data; a Secret the API server does not
+// hold is node.ErrPullSecretNotFound. The error of a failed read names the
+// path and the status and holds nothing of the Secret.
+func (a *APIServer) PullSecret(ctx context.Context, namespace, name string) (node.PullSecret, error) {
+	var secret corev1.Secret
+	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/secrets/" + url.PathEscape(name)
+	if err := a.call(ctx, http.MethodGet, path, "", nil, &secret); err != nil {
+		return node.PullSecret{}, translate(err, node.ErrPullSecretNotFound)
+	}
+	return node.PullSecret{Type: secret.Type, Data: secret.Data}, nil
 }

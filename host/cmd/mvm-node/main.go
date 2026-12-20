@@ -170,6 +170,7 @@ func run() error {
 		log.Warn("the node agent reaches no API server: it writes nothing on Sandboxes, every VM takes the default root disk, and the node API refuses exec, files and the terminal", "error", apiErr)
 	} else {
 		pods = api
+		shim.SetPullSecrets(api)
 	}
 	if err := shim.SetMachineSizing(defaults, pods); err != nil {
 		return err

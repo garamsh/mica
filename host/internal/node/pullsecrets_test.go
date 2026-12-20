@@ -1,0 +1,192 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"log/slog"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+
+	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+)
+
+// fakePullSecrets holds ServiceAccounts' image pull secrets and Secrets by
+// "namespace/name"; err fails every Secret read.
+type fakePullSecrets struct {
+	accounts map[string][]string
+	secrets  map[string]PullSecret
+	err      error
+}
+
+func (f *fakePullSecrets) ServiceAccountPullSecrets(_ context.Context, namespace, name string) ([]string, error) {
+	names, ok := f.accounts[namespace+"/"+name]
+	if !ok {
+		return nil, ErrPullSecretNotFound
+	}
+	return names, nil
+}
+
+func (f *fakePullSecrets) PullSecret(_ context.Context, namespace, name string) (PullSecret, error) {
+	if f.err != nil {
+		return PullSecret{}, f.err
+	}
+	s, ok := f.secrets[namespace+"/"+name]
+	if !ok {
+		return PullSecret{}, ErrPullSecretNotFound
+	}
+	return s, nil
+}
+
+func dockerConfigJSON(auths string) PullSecret {
+	return PullSecret{Type: corev1.SecretTypeDockerConfigJson, Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":` + auths + `}`)}}
+}
+
+// A dockerconfigjson or dockercfg Secret's entry for the image's registry is
+// read by the host of its key, whatever its scheme, path or case, as a
+// username and password, a base64 auth or an identity token; Docker Hub's
+// names are one.
+func TestACredentialIsReadByTheRegistryHostOfItsKey(t *testing.T) {
+	auth := base64.StdEncoding.EncodeToString([]byte("bob:s3cret"))
+	for name, tc := range map[string]struct {
+		secret   PullSecret
+		host     string
+		username string
+		password string
+		token    string
+	}{
+		"a user and password":     {dockerConfigJSON(`{"registry.example":{"username":"u","password":"p"}}`), "registry.example", "u", "p", ""},
+		"a scheme and a path":     {dockerConfigJSON(`{"https://Registry.Example/v2/":{"username":"u","password":"p"}}`), "registry.example", "u", "p", ""},
+		"a port":                  {dockerConfigJSON(`{"registry.example:5000":{"username":"u","password":"p"}}`), "registry.example:5000", "u", "p", ""},
+		"an auth":                 {dockerConfigJSON(`{"registry.example":{"auth":"` + auth + `"}}`), "registry.example", "bob", "s3cret", ""},
+		"an identity token":       {dockerConfigJSON(`{"registry.example":{"identitytoken":"tok"}}`), "registry.example", "", "", "tok"},
+		"Docker Hub by its URL":   {dockerConfigJSON(`{"https://index.docker.io/v1/":{"username":"u","password":"p"}}`), "index.docker.io", "u", "p", ""},
+		"Docker Hub as docker.io": {dockerConfigJSON(`{"docker.io":{"username":"u","password":"p"}}`), "index.docker.io", "u", "p", ""},
+		"a dockercfg":             {PullSecret{Type: corev1.SecretTypeDockercfg, Data: map[string][]byte{corev1.DockerConfigKey: []byte(`{"registry.example":{"username":"u","password":"p"}}`)}}, "registry.example", "u", "p", ""},
+	} {
+		got := credentialFor(tc.secret, tc.host)
+		require.NotNil(t, got, name)
+		assert.Equal(t, tc.username, got.GetUsername(), name)
+		assert.Equal(t, tc.password, got.GetPassword(), name)
+		assert.Equal(t, tc.token, got.GetIdentityToken(), name)
+	}
+	for name, tc := range map[string]struct {
+		secret PullSecret
+		host   string
+	}{
+		"another registry":     {dockerConfigJSON(`{"registry.example":{"username":"u","password":"p"}}`), "other.example"},
+		"another port":         {dockerConfigJSON(`{"registry.example:5000":{"username":"u","password":"p"}}`), "registry.example"},
+		"a prefix of the host": {dockerConfigJSON(`{"registry.example":{"username":"u","password":"p"}}`), "registry.example.evil"},
+		"no password":          {dockerConfigJSON(`{"registry.example":{"username":"u"}}`), "registry.example"},
+		"another type":         {PullSecret{Type: corev1.SecretTypeOpaque, Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.example":{"username":"u","password":"p"}}}`)}}, "registry.example"},
+		"unreadable":           {PullSecret{Type: corev1.SecretTypeDockerConfigJson, Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{`)}}, "registry.example"},
+	} {
+		assert.Nil(t, credentialFor(tc.secret, tc.host), name)
+	}
+}
+
+func TestAnImageHostIsItsFirstComponentOrDockerHub(t *testing.T) {
+	for repository, want := range map[string]string{
+		"registry.example/ws/base":      "registry.example",
+		"Registry.Example:5000/ws/base": "registry.example:5000",
+		"localhost/ws":                  "localhost",
+		"library/ubuntu":                "index.docker.io",
+		"ubuntu":                        "index.docker.io",
+		"docker.io/library/ubuntu":      "index.docker.io",
+	} {
+		assert.Equal(t, want, imageHost(repository), repository)
+	}
+}
+
+// A container's image is pulled with the credential of its Pod's image pull
+// secrets, else its ServiceAccount's, for the image's registry alone, and
+// without when no secret holds one or one cannot be read; nothing of a
+// credential is logged.
+func TestAPodsImagePullCarriesItsPullSecretsCredential(t *testing.T) {
+	var logged bytes.Buffer
+	for name, tc := range map[string]struct {
+		pod     func(*Pod)
+		secrets *fakePullSecrets
+		want    map[string]string
+	}{
+		"the Pod's own secret": {func(p *Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}} },
+			&fakePullSecrets{secrets: map[string]PullSecret{"team-a/own": dockerConfigJSON(`{"https://registry.example/":{"username":"u","password":"hunter2-own"},"other.example":{"username":"x","password":"hunter2-other"}}`)}},
+			map[string]string{"registry.example": "hunter2-own"}},
+		"the ServiceAccount's": {func(p *Pod) { p.Spec.ServiceAccountName = "robot" },
+			&fakePullSecrets{accounts: map[string][]string{"team-a/robot": {"acct"}}, secrets: map[string]PullSecret{"team-a/acct": dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-acct"}}`)}},
+			map[string]string{"registry.example": "hunter2-acct"}},
+		"the default ServiceAccount's": {func(*Pod) {},
+			&fakePullSecrets{accounts: map[string][]string{"team-a/default": {"acct"}}, secrets: map[string]PullSecret{"team-a/acct": dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-acct"}}`)}},
+			map[string]string{"registry.example": "hunter2-acct"}},
+		"the Pod's before the ServiceAccount's": {func(p *Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}} },
+			&fakePullSecrets{accounts: map[string][]string{"team-a/default": {"acct"}}, secrets: map[string]PullSecret{
+				"team-a/own":  dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-own"}}`),
+				"team-a/acct": dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-acct"}}`)}},
+			map[string]string{"registry.example": "hunter2-own"}},
+		"a secret that is not held": {func(p *Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "gone"}} }, &fakePullSecrets{}, nil},
+		"none for the registry": {func(p *Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}} },
+			&fakePullSecrets{secrets: map[string]PullSecret{"team-a/own": dockerConfigJSON(`{"other.example":{"username":"x","password":"hunter2-other"}}`)}}, nil},
+		"a secret that cannot be read": {func(p *Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}} },
+			&fakePullSecrets{err: assert.AnError}, nil},
+	} {
+		logged.Reset()
+		rt := newFakeRuntime()
+		_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+		shim.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		cluster := newFakeCluster(map[string]*Pod{})
+		require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, cluster))
+		pod := podWithMemory("uid-1", "1Gi")
+		tc.pod(pod)
+		cluster.mu.Lock()
+		cluster.pods["team-a/ws-1"] = pod
+		cluster.mu.Unlock()
+		shim.SetPullSecrets(tc.secrets)
+
+		startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
+		rt.mu.Lock()
+		creds := rt.pullCreds
+		rt.mu.Unlock()
+		require.NotEmpty(t, creds, name)
+		for _, c := range creds {
+			got := map[string]string{}
+			for host, cred := range c {
+				got[host] = cred.GetPassword()
+			}
+			if tc.want == nil {
+				assert.Empty(t, got, name)
+			} else {
+				assert.Equal(t, tc.want, got, name)
+			}
+		}
+		assert.NotContains(t, logged.String(), "hunter2", name+": a credential is never logged")
+	}
+}
+
+// An image volume's pull carries the Pod's credential for the volume image's
+// registry, and a registry the secret holds none for is pulled anonymously.
+func TestAnImageVolumesPullCarriesItsRegistrysCredential(t *testing.T) {
+	pod := fourContainerPod()
+	pod.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}}
+	pod.Spec.Volumes = []corev1.Volume{
+		{Name: "data", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: "data.example/data/set@" + testDigest}}},
+		{Name: "open", VolumeSource: corev1.VolumeSource{Image: &corev1.ImageVolumeSource{Reference: "open.example/data/set@" + testDigest}}},
+	}
+	rt, shim, api := podMachineFixture(t, pod)
+	shim.SetPullSecrets(&fakePullSecrets{secrets: map[string]PullSecret{"team-a/own": dockerConfigJSON(`{"data.example":{"username":"u","password":"p"}}`)}})
+	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	require.Len(t, rt.pulled, 2)
+	for i, ref := range rt.pulled {
+		if ref.GetRepository() == "data.example/data/set" {
+			assert.Equal(t, "p", rt.pullCreds[i]["data.example"].GetPassword())
+		} else {
+			assert.Empty(t, rt.pullCreds[i], "another registry gets none")
+		}
+	}
+}

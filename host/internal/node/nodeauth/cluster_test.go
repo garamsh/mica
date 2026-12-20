@@ -39,6 +39,12 @@ func newClusterAPI(t *testing.T) (*fakeCluster, *APIServer) {
 	mux.HandleFunc("GET /api/v1/namespaces/team-a/pods/ws-1", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"metadata":{"uid":"uid-1"},"spec":{"containers":[{"name":"ws","envFrom":[{"secretRef":{"name":"s"}}]}]},"status":{"conditions":[{"type":"PodResizePending","status":"True","reason":"Deferred"}]}}`)
 	})
+	mux.HandleFunc("GET /api/v1/namespaces/team-a/serviceaccounts/robot", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"name":"robot"},"imagePullSecrets":[{"name":"acct"},{"name":"other"}]}`)
+	})
+	mux.HandleFunc("GET /api/v1/namespaces/team-a/secrets/acct", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"name":"acct"},"type":"kubernetes.io/dockerconfigjson","data":{".dockerconfigjson":"eyJhdXRocyI6e319"}}`)
+	})
 	mux.HandleFunc("GET /apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-1", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"7","annotations":{"a":"b"}},"status":{"conditions":[{"type":"Ready","status":"True","reason":"R","message":"","lastTransitionTime":"2026-12-17T00:00:00Z"}]}}`)
 	})
@@ -207,4 +213,20 @@ func TestAPIServer_SetsAndRemovesTheRequiredNodeTermsAgainstTheVersionRead(t *te
 	assert.True(t, ok)
 	assert.Nil(t, required, "a null removes the requirement")
 	assert.Len(t, nodeAffinity(f.patches[0]), 1, "the rest of the node affinity is left alone")
+}
+
+func TestAPIServer_ReadsAnImagePullSecretByNameAndAServiceAccountsNames(t *testing.T) {
+	_, api := newClusterAPI(t)
+	names, err := api.ServiceAccountPullSecrets(t.Context(), "team-a", "robot")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"acct", "other"}, names)
+	_, err = api.ServiceAccountPullSecrets(t.Context(), "team-a", "none")
+	assert.ErrorIs(t, err, node.ErrPullSecretNotFound)
+
+	secret, err := api.PullSecret(t.Context(), "team-a", "acct")
+	require.NoError(t, err)
+	assert.Equal(t, corev1.SecretTypeDockerConfigJson, secret.Type)
+	assert.Equal(t, `{"auths":{}}`, string(secret.Data[corev1.DockerConfigJsonKey]), "the data is decoded")
+	_, err = api.PullSecret(t.Context(), "team-a", "none")
+	assert.ErrorIs(t, err, node.ErrPullSecretNotFound)
 }

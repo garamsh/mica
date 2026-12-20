@@ -30,6 +30,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get]
+  # Read by name, never listed or watched: a Pod's image pull secrets and its
+  # ServiceAccount's, which the daemon's image pulls present to their registry.
+  - apiGroups: [""]
+    resources: [secrets, serviceaccounts]
+    verbs: [get]
   - apiGroups: [""]
     resources: [pods/resize]
     verbs: [patch]
