@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -223,6 +225,17 @@ func TestAVMRestartRunsItsRunningContainersAgain(t *testing.T) {
 	assert.Equal(t, 2, count("StartContainer sb-1 c-worker"), "it is started again under its name")
 	assert.Equal(t, 1, count("StartContainer sb-1 c-setup"), "an ended container is not run again")
 	assert.Equal(t, "c-worker", record(t, shim, "c-worker").Name)
+}
+
+// A runtime of a release before the one that starts a container on its kept layer
+// would end the Pod's containers at a VM's restart for good, so it makes no Pod's VM.
+func TestAPodNeedsTheReleaseThatRestartsAContainerOnItsKeptLayer(t *testing.T) {
+	rt, _, api := podMachineFixture(t, fourContainerPod())
+	rt.release = podFormRelease - 1
+	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.Error(t, err)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Contains(t, err.Error(), "needs release 14")
 }
 
 // A Pod whose containers read a Pod field other than its namespace has no

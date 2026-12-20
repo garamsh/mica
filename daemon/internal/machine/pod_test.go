@@ -198,6 +198,19 @@ func TestContainers_AMachineThatRestartsRestartsAContainerOnItsKeptLayer(t *test
 	require.NoError(t, e.svc.ReadFile(web, "p", "/data/kept", func(b []byte) error { read.Write(b); return nil }))
 	assert.Equal(t, "written", read.String(), "what the container wrote is in its writable layer still")
 
+	t.Run("a container that exited of itself before the restart is not restarted", func(t *testing.T) {
+		e := newEnv(podCaps...)
+		e.podRunning(t, "p", podSpec())
+		e.createContainer(t, "p", "setup")
+		require.NoError(t, e.svc.StartContainer(ctx, "p", "setup"))
+		require.NoError(t, e.svc.StopContainer(ctx, "p", "setup", 0, 0))
+		require.NoError(t, e.svc.Stop(ctx, "p", 0))
+		require.NoError(t, e.svc.Start(ctx, "p"))
+
+		requireKind(t, e.svc.StartContainer(ctx, "p", "setup"), machine.ErrPreconditionFailed)
+		assert.Len(t, e.guest.Created("p"), 1, "it is not made again in the guest")
+	})
+
 	t.Run("a container that exited in a guest that kept running is not restarted", func(t *testing.T) {
 		require.NoError(t, e.svc.StopContainer(ctx, "p", "web", 0, 0))
 		requireKind(t, e.svc.StartContainer(ctx, "p", "web"), machine.ErrPreconditionFailed)

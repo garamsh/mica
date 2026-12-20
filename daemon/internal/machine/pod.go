@@ -185,6 +185,18 @@ func (m Machine) container(name string) (Container, bool) {
 // (runtime-api.md, RA-181).
 const ExitUnderneath = 255
 
+// The reasons of the end a container's Machine's end gives it, which tell it from an end of the
+// container's own: a container so ended is the one a restart of the Machine starts again.
+const (
+	reasonEndedUnderneath = "the Machine ended under the container"
+	reasonEndedUnstarted  = "the Machine ended before the container started"
+)
+
+// cutShort is whether the container's end is the one its Machine's end gave it.
+func (c Container) cutShort() bool {
+	return c.State == ContainerExited && c.Exit != nil && (c.Exit.Reason == reasonEndedUnderneath || c.Exit.Reason == reasonEndedUnstarted)
+}
+
 // ContainerScope is a call's container, carried in its context: the guest
 // calls of a Machine act on the guest's own root, or on a container's.
 type containerKey struct{}
@@ -678,6 +690,10 @@ func (s *service) StartContainer(ctx context.Context, id MachineID, name string)
 // its name has on the root disk.
 func (s *service) restartContainer(ctx context.Context, rec *Record, m Machine, c Container) error {
 	refused := fail(ErrPreconditionFailed, "container %q has exited; a restart is a new container", c.Name)
+	if !c.cutShort() {
+		// Its process ended of itself, as an init container's does.
+		return refused
+	}
 	defer s.catalog.HoldImage(c.Image)()
 	located, err := s.locateImage(ctx, c.Image)
 	if err != nil {
@@ -880,11 +896,11 @@ func (m Machine) endContainers(now time.Time) Machine {
 		switch c.State {
 		case ContainerRunning:
 			m.Containers[i].State = ContainerExited
-			m.Containers[i].Exit = &ExecRecord{ID: entrypointExec, Status: ExecExited, ExitCode: ExitUnderneath}
+			m.Containers[i].Exit = &ExecRecord{ID: entrypointExec, Status: ExecExited, ExitCode: ExitUnderneath, Reason: reasonEndedUnderneath}
 			m.Containers[i].EndedAt = now
 		case ContainerCreated:
 			m.Containers[i].State = ContainerExited
-			m.Containers[i].Exit = &ExecRecord{ID: entrypointExec, Status: ExecNotStarted, Reason: "the Machine ended before the container started"}
+			m.Containers[i].Exit = &ExecRecord{ID: entrypointExec, Status: ExecNotStarted, Reason: reasonEndedUnstarted}
 		}
 	}
 	return m

@@ -569,6 +569,11 @@ impl Pod for TestPod {
         Ok(())
     }
 
+    fn remove_layer(&self, name: &str) -> io::Result<()> {
+        self.log.push(format!("pod remove layer {name}"));
+        Ok(())
+    }
+
     fn create(&self, spec: &ContainerSpec, image: &Path) -> io::Result<Arc<dyn Sandbox>> {
         self.log.push(format!(
             "pod create {} over {}",
@@ -5004,6 +5009,32 @@ async fn plugins_for_a_container_merge_over_its_trees_and_run_its_services_in_it
         .await
         .unwrap_err();
     assert_eq!(refused.code(), Code::FailedPrecondition);
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_container_the_agent_does_not_hold_removes_its_kept_layer() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let delete = |name: &str| DeleteContainerRequest { name: name.into() };
+
+    agent.client.delete_container(delete("gone")).await?;
+    let refused = agent
+        .client
+        .delete_container(delete("../escape"))
+        .await
+        .unwrap_err();
+
+    let calls = agent.pod_calls();
+    assert!(
+        calls.contains(&"pod remove layer gone".to_owned()),
+        "{calls:?}"
+    );
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    assert!(
+        !calls.iter().any(|call| call.contains("escape")),
+        "{calls:?}"
+    );
     Ok(())
 }
 
