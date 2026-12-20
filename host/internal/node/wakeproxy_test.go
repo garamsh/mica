@@ -69,7 +69,16 @@ func newWakeProxy(t *testing.T, annotation string) (*WakeProxy, *fakeRuntime, *S
 	pod := pods.pods["team-a/ws-1"]
 	pod.Annotations = map[string]string{AnnotationWakePorts: annotation}
 	pods.pods["team-a/ws-1"] = pod
-	return NewWakeProxy(shim, pods, "127.0.0.1", "/", time.Hour, testLog()), rt, shim
+	p := NewWakeProxy(shim, pods, "127.0.0.1", "/", time.Hour, testLog())
+	p.dialGuest = dialUnmarked
+	return p, rt, shim
+}
+
+// dialUnmarked stands in for the marked dial, which needs CAP_NET_ADMIN, where
+// the guest is a loopback port no rule guards.
+func dialUnmarked(ctx context.Context, address string) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp", address)
 }
 
 func TestWakeProxyWakesAPausedVMAndPassesTheConnection(t *testing.T) {

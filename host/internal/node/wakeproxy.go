@@ -13,11 +13,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
 
 // AnnotationWakePorts is the Pod annotation that names the node ports the
@@ -89,6 +92,8 @@ type WakeProxy struct {
 	log      *slog.Logger
 	// listenIn listens on an address in the network namespace at a path.
 	listenIn func(path, address string) (net.Listener, error)
+	// dialGuest dials a port of a VM, marked as the client's own connection.
+	dialGuest func(ctx context.Context, address string) (net.Conn, error)
 
 	// ports holds, by Pod uid, the ports it names, read once.
 	ports map[string]podPorts
@@ -113,10 +118,35 @@ func NewWakeProxy(shim *Shim, pods PodReader, host, hostRoot string, interval ti
 	if interval == 0 {
 		interval = DefaultWakeInterval
 	}
-	return &WakeProxy{
+	p := &WakeProxy{
 		shim: shim, pods: pods, host: host, hostRoot: hostRoot, interval: interval, log: log, listenIn: listenInNetNS,
 		ports: map[string]podPorts{}, serving: map[int]*wakeListener{}, forwarding: map[forwardKey]*wakeListener{},
 	}
+	p.dialGuest = p.dialMarked
+	return p
+}
+
+// dialMarked dials address with the runtime's client mark on the socket, so
+// the node's rules admit the connection to the VM ahead of its ingress
+// policy (ADR 0200), which admits nothing the node agent's Pods declare. A
+// mark that cannot be set, as by a node agent without CAP_NET_ADMIN, refuses
+// the connection and is logged as an error: unmarked, it would be dropped at
+// the VM's tap and look like a guest that does not answer.
+func (p *WakeProxy) dialMarked(ctx context.Context, address string) (net.Conn, error) {
+	d := net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
+		var markErr error
+		if err := rc.Control(func(fd uintptr) {
+			markErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, int(v1alpha2.ClientConnectionMark))
+		}); err != nil {
+			return err
+		}
+		if markErr != nil {
+			p.log.Error("mark the connection to the VM: the node agent needs CAP_NET_ADMIN, and the connection is refused", "address", address, "error", markErr)
+			return fmt.Errorf("set the client mark: %w", markErr)
+		}
+		return nil
+	}}
+	return d.DialContext(ctx, "tcp", address)
 }
 
 // Run serves the node ports until ctx ends, then closes them and waits for
@@ -311,8 +341,7 @@ func (p *WakeProxy) pass(ctx context.Context, conn net.Conn, target wakeTarget) 
 		p.log.Warn("reach the VM for a connection", "namespace", target.sandbox.Namespace, "name", target.sandbox.Name, "error", err)
 		return
 	}
-	var d net.Dialer
-	guest, err := d.DialContext(wakeCtx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(target.guest)))
+	guest, err := p.dialGuest(wakeCtx, net.JoinHostPort(addr.String(), strconv.Itoa(target.guest)))
 	if err != nil {
 		p.log.Info("dial the guest port", "namespace", target.sandbox.Namespace, "name", target.sandbox.Name, "port", target.guest, "error", err)
 		return
