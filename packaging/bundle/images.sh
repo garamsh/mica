@@ -47,7 +47,7 @@ build_program() {
 mkdir -p "$work/node/debs" "$work/controller"
 build_program host "$work/node/mvm-node" mvm-node
 build_program controller "$work/controller/mvm-controller" mvm-controller
-for p in mvmd mvm-guest mvm-vmm-firecracker mvm-vmm-cloud-hypervisor; do
+for p in mvmd mvmctl mvm-guest mvm-vmm-firecracker mvm-vmm-cloud-hypervisor; do
   set -- "$packages/${p}_"*.deb
   if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
     echo "images: $packages holds no single ${p}_*.deb" >&2

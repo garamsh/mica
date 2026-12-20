@@ -20,6 +20,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- printf "/run/mvmd/%s/mvmd.sock" . -}}
 {{- end -}}
 
+{{/* The directory of the handlers' rendered mvmd configurations in the node agent's Pod. */}}
+{{- define "mvmd.renderedConfigDir" -}}/run/mvmd-config{{- end -}}
+
 {{/* The directory of the gateway's control socket on the node, shared by the gateway and the node agent. */}}
 {{- define "mvmd.gatewayRunDir" -}}/run/sluice{{- end -}}
 

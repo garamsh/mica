@@ -44,13 +44,18 @@ node:
   imageStore:
     integrity: fs-verity
     rehashOnBoot: false
-  # Each RuntimeClass handler's mvmd: its Driver and the rest of its configuration (the VMM binary,
-  # kernels, initrds, conversion, supervision, network), merged under what the chart sets (socket,
-  # state_dir, driver, image_store and network.gateway), which a value here does not override.
+  # Each RuntimeClass handler's mvmd: its Driver and the rest of its configuration, merged over the
+  # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers
+  # and network.gateway), which a value here does not override. The defaults are the image's files:
+  # the Driver's section (firecracker or cloud_hypervisor) with the image's VMM, kernel and initrd
+  # and their digests, conversion with the image's converter initrd, disk.mkfs and supervision, its
+  # VMM cgroups under /sys/fs/cgroup/<handler>-vmm. vmm_uid_range and network have no default:
+  # two handlers on one node take ranges and prefixes that do not overlap.
   handlers:
     mvmd-light:
       driver: firecracker
       config:
+        vmm_uid_range: {first: 100000, count: 4096}
         network:
           ipv4_prefix: 10.77.0.0/24
           ipv4_gateway: 10.77.0.1
@@ -58,6 +63,7 @@ node:
     mvmd-computer:
       driver: cloud-hypervisor
       config:
+        vmm_uid_range: {first: 104096, count: 4096}
         network:
           ipv4_prefix: 10.77.1.0/24
           ipv4_gateway: 10.77.1.1

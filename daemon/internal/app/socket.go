@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -33,6 +34,9 @@ func listen(c SocketConfig) (net.Listener, error) {
 		if gid, err = strconv.Atoi(g.Gid); err != nil {
 			return nil, fmt.Errorf("socket.group %q has the group ID %q", c.Group, g.Gid)
 		}
+	}
+	if err := makeSocketDir(filepath.Dir(c.Path), gid); err != nil {
+		return nil, err
 	}
 	// A socket left by a previous run is removed; any other file is not ours.
 	if info, err := os.Lstat(c.Path); err == nil {
@@ -63,4 +67,35 @@ func listen(c SocketConfig) (net.Listener, error) {
 		return nil, fmt.Errorf("set the mode of %s: %w", c.Path, err)
 	}
 	return l, nil
+}
+
+// makeSocketDir makes the socket's directory and any missing parent, such as a
+// handler's directory under a /run/mvmd nothing else made: each 0750 and, when
+// the socket has a group, of that group, so a client the socket admits can
+// reach it. A directory that exists is left as it is.
+func makeSocketDir(dir string, gid int) error {
+	var missing []string
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(d); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("the socket's directory: %w", err)
+		}
+		missing = append(missing, d)
+		if d == filepath.Dir(d) {
+			break
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("make the socket's directory: %w", err)
+	}
+	for _, d := range missing {
+		if err := os.Chown(d, -1, gid); err != nil {
+			return fmt.Errorf("set the group of %s: %w", d, err)
+		}
+	}
+	return nil
 }

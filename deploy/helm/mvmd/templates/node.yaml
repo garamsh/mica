@@ -152,9 +152,13 @@ subjects:
 {{- end }}
 ---
 {{- /*
-Each handler's mvmd configuration: the handler's own values, under what the chart sets. The state
-directory is the node's, at the same path in the Pod. The layer directory is mvm-node's plugin
-cache, on the state directory's file system, from which a VM attaches a plugin's layers (ADR 0180).
+Each handler's mvmd configuration template: the image's files by default, under the handler's own
+values, under what the chart sets. The handler's init container renders it with mvmctl gen
+mvmd-config over the image's guest.json and vmm.json files, so the VMM's, kernels' and initrds'
+paths and digests are always those of the image the Pod runs (ADR 0090); each "@...@" below stands
+for one of those values until the template is written. The state directory is the node's, at the
+same path in the Pod. The layer directory is mvm-node's plugin cache, on the state directory's file
+system, from which a VM attaches a plugin's layers (ADR 0180).
 */}}
 apiVersion: v1
 kind: ConfigMap
@@ -165,6 +169,20 @@ metadata:
     {{- include "mvmd.labels" . | nindent 4 }}
 data:
   {{- range $h, $handler := .Values.node.handlers }}
+  {{- $vmm := $handler.driver | replace "-" "_" }}
+  {{- $defaults := dict
+    $vmm (dict
+      "binary" "@vmm.path@" "binary_sha256" "@vmm.sha256@"
+      "kernels" "@kernels@" "default_kernel" "@default_kernel@"
+      "initrd" "@guest_initrd.path@" "initrd_sha256" "@guest_initrd.sha256@")
+    "conversion" (dict
+      "kernel" "@default_kernel.path@" "kernel_sha256" "@default_kernel.sha256@"
+      "initrd" "@converter_initrd.path@" "initrd_sha256" "@converter_initrd.sha256@"
+      "converter" "mvmd-converter" "vcpus" 2 "memory_bytes" 2147483648 "output_bytes" 8589934592
+      "name_set_bytes" 67108864 "limit" "10m")
+    "disk" (dict "mkfs" "/usr/sbin/mkfs.ext4")
+    "supervision" (dict "binary" "/usr/libexec/mvmd/mvmd-supervisor" "vmm_cgroup" (printf "/sys/fs/cgroup/%s-vmm" $h))
+  }}
   {{- $set := dict
     "socket" (dict "path" (include "mvmd.runtimeSocket" $h) "mode" "0660")
     "state_dir" (printf "%s/%s" $state $h)
@@ -176,8 +194,25 @@ data:
   {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
   {{- $_ := set $set "network" (dict "gateway" (dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort))) }}
   {{- end }}
-  {{ $h }}.json: |
-    {{- mustMergeOverwrite (deepCopy ($handler.config | default dict)) $set | toPrettyJson | nindent 4 }}
+  {{- $doc := mustMergeOverwrite $defaults (deepCopy ($handler.config | default dict)) $set | toPrettyJson }}
+  {{- /* A "{{" of the values is written as the text it is before the actions go in. */}}
+  {{- $doc = $doc | replace "{{" "{{\"{{\"}}" }}
+  {{- range $ref, $action := dict
+    "@vmm.path@" (printf "{{json .vmm.%s.path}}" $vmm)
+    "@vmm.sha256@" (printf "{{json .vmm.%s.sha256}}" $vmm)
+    "@kernels@" "{{json .kernels}}"
+    "@default_kernel@" "{{json .default_kernel}}"
+    "@default_kernel.path@" "{{json (index .kernels .default_kernel).path}}"
+    "@default_kernel.sha256@" "{{json (index .kernels .default_kernel).sha256}}"
+    "@guest_initrd.path@" "{{json .guest_initrd.path}}"
+    "@guest_initrd.sha256@" "{{json .guest_initrd.sha256}}"
+    "@converter_initrd.path@" "{{json .converter_initrd.path}}"
+    "@converter_initrd.sha256@" "{{json .converter_initrd.sha256}}"
+  }}
+  {{- $doc = $doc | replace (quote $ref) $action }}
+  {{- end }}
+  {{ $h }}.json.tmpl: |
+    {{- $doc | nindent 4 }}
   {{- end }}
 {{- if $nodeConfig }}
 ---
@@ -241,6 +276,27 @@ spec:
         - name: {{ . }}
         {{- end }}
       {{- end }}
+      {{- /* Each handler's configuration, rendered over the files of the image its mvmd runs from. */}}
+      initContainers:
+        {{- range $h, $_ := .Values.node.handlers }}
+        - name: {{ $h }}-config
+          image: {{ include "mvmd.image" (dict "image" $.Values.node.image "root" $) }}
+          imagePullPolicy: {{ $.Values.node.image.pullPolicy }}
+          command:
+            - mvmctl
+            - gen
+            - mvmd-config
+            - --template=/etc/mvmd/{{ $h }}.json.tmpl
+            - --guest=/usr/lib/mvmd/guest/guest.json
+            - --vmm-dir=/usr/lib/mvmd/vmm
+            - --out={{ include "mvmd.renderedConfigDir" $ }}/{{ $h }}.json
+          volumeMounts:
+            - name: mvmd-config
+              mountPath: /etc/mvmd
+              readOnly: true
+            - name: mvmd-rendered-config
+              mountPath: {{ include "mvmd.renderedConfigDir" $ }}
+        {{- end }}
       containers:
         - name: mvm-node
           image: {{ include "mvmd.image" (dict "image" .Values.node.image "root" .) }}
@@ -328,7 +384,7 @@ spec:
         - name: {{ $h }}
           image: {{ include "mvmd.image" (dict "image" $.Values.node.image "root" $) }}
           imagePullPolicy: {{ $.Values.node.image.pullPolicy }}
-          command: [mvmd, -config, /etc/mvmd/{{ $h }}.json]
+          command: [mvmd, -config, {{ include "mvmd.renderedConfigDir" $ }}/{{ $h }}.json]
           securityContext:
             privileged: true
           volumeMounts:
@@ -343,8 +399,8 @@ spec:
             - name: lib-modules
               mountPath: /lib/modules
               readOnly: true
-            - name: mvmd-config
-              mountPath: /etc/mvmd
+            - name: mvmd-rendered-config
+              mountPath: {{ include "mvmd.renderedConfigDir" $ }}
               readOnly: true
         {{- end }}
       volumes:
@@ -375,6 +431,8 @@ spec:
         - name: mvmd-config
           configMap:
             name: mvmd-config
+        - name: mvmd-rendered-config
+          emptyDir: {}
         {{- if $egress }}
         - name: run-gateway
           hostPath:
