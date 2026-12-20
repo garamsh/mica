@@ -152,7 +152,12 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 			return nil, invalid("the node offers no boot set " + req.GetOsBoot().GetBootSet())
 		}
 	} else if req.GetPod() != nil {
-		// A Pod-form Machine has no image.
+		// A Pod-form Machine has no image, and an image volume's image is the node's.
+		for _, v := range req.GetPod().GetVolumes() {
+			if _, ok := s.images[v.GetImageDigest()]; v.GetMedium() == v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE && !ok {
+				return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "image "+v.GetImageDigest()+" of volume "+v.GetName()+" is not on the node")
+			}
+		}
 	} else if _, ok := s.images[req.GetImageDigest()]; !ok {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "image "+req.GetImageDigest()+" is not on the node")
 	}

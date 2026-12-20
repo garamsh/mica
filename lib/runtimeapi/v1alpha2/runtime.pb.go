@@ -356,6 +356,11 @@ const (
 	VolumeMedium_VOLUME_MEDIUM_DISK VolumeMedium = 1
 	// A tmpfs of the guest.
 	VolumeMedium_VOLUME_MEDIUM_MEMORY VolumeMedium = 2
+	// A Kubernetes image volume (KEP-4639): the OCI image named by
+	// Volume.image_digest, which the node holds, attached to the Machine
+	// read-only and bound read-only wherever a container mounts it. Release 11
+	// (runtime-api.md, RA-192).
+	VolumeMedium_VOLUME_MEDIUM_IMAGE VolumeMedium = 3
 )
 
 // Enum value maps for VolumeMedium.
@@ -364,11 +369,13 @@ var (
 		0: "VOLUME_MEDIUM_UNSPECIFIED",
 		1: "VOLUME_MEDIUM_DISK",
 		2: "VOLUME_MEDIUM_MEMORY",
+		3: "VOLUME_MEDIUM_IMAGE",
 	}
 	VolumeMedium_value = map[string]int32{
 		"VOLUME_MEDIUM_UNSPECIFIED": 0,
 		"VOLUME_MEDIUM_DISK":        1,
 		"VOLUME_MEDIUM_MEMORY":      2,
+		"VOLUME_MEDIUM_IMAGE":       3,
 	}
 )
 
@@ -3920,7 +3927,11 @@ type Volume struct {
 	// The most the volume holds. Zero sets none: a disk volume then holds what
 	// the root disk has free, and a memory volume at most half the Machine's
 	// memory.
-	SizeBytes     uint64 `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	SizeBytes uint64 `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// The digest of the image of a VOLUME_MEDIUM_IMAGE volume, "sha256:" and 64
+	// lowercase hex digits; empty for every other medium. A volume of an image
+	// the node does not hold is NOT_FOUND, and its size_bytes is zero.
+	ImageDigest   string `protobuf:"bytes,4,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3974,6 +3985,13 @@ func (x *Volume) GetSizeBytes() uint64 {
 		return x.SizeBytes
 	}
 	return 0
+}
+
+func (x *Volume) GetImageDigest() string {
+	if x != nil {
+		return x.ImageDigest
+	}
+	return ""
 }
 
 // Container is one container of a Pod-form Machine as the Machine reports it.
@@ -4195,7 +4213,13 @@ type CreateContainerRequest struct {
 	// empty one.
 	Stdin bool `protobuf:"varint,18,opt,name=stdin,proto3" json:"stdin,omitempty"`
 	// At most 64.
-	Mounts        []*ContainerMount `protobuf:"bytes,19,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	Mounts []*ContainerMount `protobuf:"bytes,19,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	// Start the process with no_new_privs set, as a Pod's securityContext
+	// allowPrivilegeEscalation=false asks. Release 11 (runtime-api.md, RA-191).
+	NoNewPrivileges bool `protobuf:"varint,20,opt,name=no_new_privileges,json=noNewPrivileges,proto3" json:"no_new_privileges,omitempty"`
+	// Mount the container's root read-only, as readOnlyRootFilesystem asks; its
+	// mounts keep their own flag. Release 11.
+	ReadOnlyRoot  bool `protobuf:"varint,21,opt,name=read_only_root,json=readOnlyRoot,proto3" json:"read_only_root,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4361,6 +4385,20 @@ func (x *CreateContainerRequest) GetMounts() []*ContainerMount {
 		return x.Mounts
 	}
 	return nil
+}
+
+func (x *CreateContainerRequest) GetNoNewPrivileges() bool {
+	if x != nil {
+		return x.NoNewPrivileges
+	}
+	return false
+}
+
+func (x *CreateContainerRequest) GetReadOnlyRoot() bool {
+	if x != nil {
+		return x.ReadOnlyRoot
+	}
+	return false
 }
 
 type CreateContainerResponse struct {
@@ -11834,12 +11872,13 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\"\x17\n" +
 	"\x15DeleteMachineResponse\"B\n" +
 	"\aPodForm\x127\n" +
-	"\avolumes\x18\x01 \x03(\v2\x1d.mvmd.runtime.v1alpha2.VolumeR\avolumes\"x\n" +
+	"\avolumes\x18\x01 \x03(\v2\x1d.mvmd.runtime.v1alpha2.VolumeR\avolumes\"\x9b\x01\n" +
 	"\x06Volume\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12;\n" +
 	"\x06medium\x18\x02 \x01(\x0e2#.mvmd.runtime.v1alpha2.VolumeMediumR\x06medium\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\"\xd1\x02\n" +
+	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\x12!\n" +
+	"\fimage_digest\x18\x04 \x01(\tR\vimageDigest\"\xd1\x02\n" +
 	"\tContainer\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\x0fkubernetes_name\x18\x02 \x01(\tR\x0ekubernetesName\x12!\n" +
@@ -11853,7 +11892,7 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x06volume\x18\x01 \x01(\tR\x06volume\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
 	"\bsub_path\x18\x03 \x01(\tR\asubPath\x12\x1b\n" +
-	"\tread_only\x18\x04 \x01(\bR\breadOnly\"\xf7\x05\n" +
+	"\tread_only\x18\x04 \x01(\bR\breadOnly\"\xc9\x06\n" +
 	"\x16CreateContainerRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x1d\n" +
@@ -11877,7 +11916,9 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x14writable_layer_bytes\x18\x10 \x01(\x04R\x12writableLayerBytes\x12?\n" +
 	"\bterminal\x18\x11 \x01(\v2#.mvmd.runtime.v1alpha2.TerminalSizeR\bterminal\x12\x14\n" +
 	"\x05stdin\x18\x12 \x01(\bR\x05stdin\x12=\n" +
-	"\x06mounts\x18\x13 \x03(\v2%.mvmd.runtime.v1alpha2.ContainerMountR\x06mounts\"S\n" +
+	"\x06mounts\x18\x13 \x03(\v2%.mvmd.runtime.v1alpha2.ContainerMountR\x06mounts\x12*\n" +
+	"\x11no_new_privileges\x18\x14 \x01(\bR\x0fnoNewPrivileges\x12$\n" +
+	"\x0eread_only_root\x18\x15 \x01(\bR\freadOnlyRoot\"S\n" +
 	"\x17CreateContainerResponse\x128\n" +
 	"\amachine\x18\x01 \x01(\v2\x1e.mvmd.runtime.v1alpha2.MachineR\amachine\"J\n" +
 	"\x15StartContainerRequest\x12\x1d\n" +
@@ -12395,11 +12436,12 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x18PROBE_STATUS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PROBE_STATUS_UNKNOWN\x10\x01\x12\x18\n" +
 	"\x14PROBE_STATUS_PASSING\x10\x02\x12\x18\n" +
-	"\x14PROBE_STATUS_FAILING\x10\x03*_\n" +
+	"\x14PROBE_STATUS_FAILING\x10\x03*x\n" +
 	"\fVolumeMedium\x12\x1d\n" +
 	"\x19VOLUME_MEDIUM_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12VOLUME_MEDIUM_DISK\x10\x01\x12\x18\n" +
-	"\x14VOLUME_MEDIUM_MEMORY\x10\x02*\x87\x01\n" +
+	"\x14VOLUME_MEDIUM_MEMORY\x10\x02\x12\x17\n" +
+	"\x13VOLUME_MEDIUM_IMAGE\x10\x03*\x87\x01\n" +
 	"\x0eContainerState\x12\x1f\n" +
 	"\x1bCONTAINER_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17CONTAINER_STATE_CREATED\x10\x01\x12\x1b\n" +
