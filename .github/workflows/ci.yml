@@ -112,6 +112,10 @@ jobs:
               - *lib-initrd
             go-controller:
               - controller/**
+              - deploy/helm/**
+              - docs/architecture/workspace.md
+              - host/go.mod
+              - packaging/kubernetes/runtimeclasses.yaml
               - *lib-podpolicy
               - *lib-release
               - *lib-telemetry
@@ -120,15 +124,20 @@ jobs:
               - *check-host
             go-daemon:
               - *daemon
+              - deploy/helm/**
+              - docs/architecture/runtime-api.md
+              - packaging/mvmd.json.tmpl
               - *guest-agent
               - *converter
               - *check-host
             go-e2e:
               - e2e/**
+              - packaging/systemd/mvmd.service
               - *lib-runtimeapi
               - *check-host
             go-host:
               - host/**
+              - docs/architecture/workspace.md
               - *lib-atomicfile
               - *lib-identity
               - *lib-init
@@ -145,8 +154,20 @@ jobs:
               - *lib-wire
               - *lib-workspaceapi
               - *check-host
-            go-mvmctl:
+            go-node: &go-node
+              - node/**
+              - *lib-atomicfile
+              - *lib-identity
+              - *lib-init
+              - *lib-metrics
+              - *lib-wire
+              - *check-host
+            go-mvmctl: &go-mvmctl
               - mvmctl/**
+              - *go-node
+              - converter/mkfs-erofs/**
+              - docs/**
+              - packaging/mvmd.json.tmpl
               - *lib-atomicfile
               - *lib-identity
               - *lib-init
@@ -160,26 +181,23 @@ jobs:
               - *lib-wire
               - *lib-workspaceapi
               - *check-host
-            go-node:
-              - node/**
-              - *lib-atomicfile
-              - *lib-identity
-              - *lib-init
-              - *lib-metrics
-              - *lib-wire
-              - *check-host
             go-shim:
               - shim/**
+              - docs/architecture/shim-api.md
               - *lib-release
               - *lib-shimapi
               - *lib-telemetry
               - *check-host
             go-lib:
               - lib/**
+              - image/host/disk/disk.env
               - '!lib/initrd/**'
               - *check-host
             go-tooling-qemu:
               - tooling/qemu/**
+              - *go-mvmctl
+              - docs/operations/naru/release-notes.md.tmpl
+              - image/pkgs/**
               - *lib-atomicfile
               - *lib-identity
               - *lib-init
@@ -190,8 +208,12 @@ jobs:
               - *check-host
             go-tooling-disk:
               - tooling/disk/**
+              - image/pkgs/**
               - *check-host
             go-tooling-other:
+              # tooling/packages builds packages from the checkout's packaging/ with nfpm.
+              - packaging/**
+              - tooling/nfpm/**
               - tooling/bench/**
               - tooling/importcheck/**
               - tooling/packages/**
@@ -211,6 +233,7 @@ jobs:
             repo-paths:
               - image/**
               - packaging/**
+              - tooling/nfpm/**
             scripts:
               - packaging/**
               - plugins/**
@@ -391,8 +414,9 @@ jobs:
 
   # The checks that read the whole repository, which a unit's or a tool's change can break: no unit
   # imports another, lib imports no unit, the modules agree on every dependency, the scripts of
-  # image/ and packaging/ pass shellcheck, the three binaries of host, node and mvmctl build, and
-  # the glob cases of the Guest Agent and of the daemon's in-memory Guest are one file.
+  # image/ and packaging/ pass shellcheck, no Go test reads a file that its group's path filter
+  # leaves out, the three binaries of host, node and mvmctl build, and the glob
+  # cases of the Guest Agent and of the daemon's in-memory Guest are one file.
   repo:
     needs: changes
     if: ${{ needs.changes.outputs.repo == 'true' }}
@@ -412,7 +436,7 @@ jobs:
             tooling/importcheck/go.sum
           rust: "false"
       - name: Check what reads the whole repository
-        run: make lint-imports lint-modules lint-shell test-glob build-bin
+        run: make lint-imports lint-modules lint-shell lint-filters test-glob build-bin
 
   # Each Rust workspace of the group: clippy, format, test and the dev and release builds, over the
   # workspace the group names. Its dev-profile build is kept between runs (see the setup action);

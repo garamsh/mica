@@ -1,4 +1,4 @@
-.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries test-cgroup build build-go build-bin build-rust build-initrd audit generate generate-check ci release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries test-cgroup build build-go build-bin build-rust build-initrd audit generate generate-check ci release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work.
 export GOTOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.work)
@@ -80,11 +80,11 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 # scripts of image/ and packaging/ (it must be installed; the GitHub-hosted runner has it); and
 # govulncheck over every module, with REAL_TAGS. No golangci-lint is configured: the repository holds no //nolint
 # directive.
-lint: lint-go lint-rust lint-shell lint-vuln
+lint: lint-go lint-rust lint-shell lint-vuln lint-filters
 
-# The four parts of lint, each a name of its own so that a pipeline runs only the parts a change
+# The five parts of lint, each a name of its own so that a pipeline runs only the parts a change
 # needs: lint-go and lint-vuln over the modules MODULES names (every module of go.work by default),
-# lint-rust over the workspaces RUST_WORKSPACES names, lint-shell over the scripts.
+# lint-rust over the workspaces RUST_WORKSPACES names, lint-shell over the scripts, lint-filters over the CI path filters.
 lint-go:
 	$(call each_module, (cd "$$dir" && go mod tidy -diff))
 	$(call each_module, $(count_packages); (cd "$$dir" && go vet ./... && go vet -tags $(REAL_TAGS) ./... && \
@@ -115,6 +115,13 @@ lint-shell:
 
 lint-vuln:
 	$(call each_module, (cd "$$dir" && go run $(GOVULNCHECK) -tags $(REAL_TAGS) ./...))
+
+# lint-filters fails when a Go test reads a file outside its own module that the path filter of the
+# CI group running it does not list: a pull request that changes only that file would skip the test.
+# It reads the literal paths of the test files and the filters of .github/workflows/ci.yml, and
+# prints how many reads it compared. A script because no maintained tool reads a workflow's filters.
+lint-filters:
+	python3 -I .github/scripts/check-filters.py $(CURDIR)
 
 # lint-imports fails when a unit imports another unit, when lib/ imports a unit
 # (docs/architecture/structure.md), or when a module under the root is neither in go.work's use list
