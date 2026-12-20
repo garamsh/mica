@@ -881,7 +881,7 @@ func (g *Guest) SearchFiles(ctx context.Context, id machine.MachineID, path, pat
 
 // podForm is the Pod-form part of a boot as the agent takes it.
 func podForm(p *machine.GuestPod) *guestv1alpha1.PodForm {
-	form := &guestv1alpha1.PodForm{}
+	form := &guestv1alpha1.PodForm{ShareProcessNamespace: p.ShareProcessNamespace}
 	for _, v := range p.Volumes {
 		var medium guestv1alpha1.VolumeMedium
 		switch v.Medium {
@@ -941,7 +941,7 @@ func (g *Guest) CreateContainer(ctx context.Context, id machine.MachineID, c mac
 		NoNewPrivileges:    c.NoNewPrivileges,
 		ReadOnlyRoot:       c.ReadOnlyRoot,
 	}
-	if len(c.Capabilities) > 0 {
+	if c.CapabilitiesSet || len(c.Capabilities) > 0 {
 		req.Capabilities = &guestv1alpha1.Capabilities{Names: c.Capabilities}
 	}
 	for _, m := range c.Mounts {

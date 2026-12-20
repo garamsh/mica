@@ -64,7 +64,7 @@ func TestBoot_APodFormBootSendsTheVolumesAndNoImage(t *testing.T) {
 	a := h.agentOf(t, "m")
 	a.features = []string{"containers/v1"}
 
-	_, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{Pod: &machine.GuestPod{Volumes: []machine.GuestVolume{
+	_, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{Pod: &machine.GuestPod{ShareProcessNamespace: true, Volumes: []machine.GuestVolume{
 		{Name: "d", Medium: machine.VolumeDisk},
 		{Name: "m", Medium: machine.VolumeMemory, SizeBytes: 1 << 20},
 		{Name: "i", Medium: machine.VolumeImage, ImageUUID: "u"},
@@ -72,6 +72,7 @@ func TestBoot_APodFormBootSendsTheVolumesAndNoImage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, a.boot.GetImageUuid())
 	assert.Nil(t, a.boot.GetRun(), "a Pod-form guest runs nothing of its own")
+	assert.True(t, a.boot.GetPod().GetShareProcessNamespace())
 	vs := a.boot.GetPod().GetVolumes()
 	require.Len(t, vs, 3)
 	assert.Equal(t, guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_DISK, vs[0].GetMedium())
@@ -142,4 +143,26 @@ func TestGuestCalls_NameTheContainerOfTheirContext(t *testing.T) {
 	_, err = h.guest.Exec(context.Background(), "m", "e2", machine.ExecSpec{Command: []string{"sh"}})
 	require.NoError(t, err)
 	assert.Empty(t, a.exec.GetContainer(), "the guest's own root is named by no container")
+}
+
+func TestCreateContainer_SendsCapabilitiesAsGivenAndNoneAsUnset(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		spec    machine.ContainerSpec
+		present bool
+		names   []string
+	}{
+		"not set":         {spec: machine.ContainerSpec{Name: "a", Image: "sha256:abc"}},
+		"set and none":    {spec: machine.ContainerSpec{Name: "a", Image: "sha256:abc", CapabilitiesSet: true}, present: true},
+		"set with a name": {spec: machine.ContainerSpec{Name: "a", Image: "sha256:abc", CapabilitiesSet: true, Capabilities: []string{"KILL"}}, present: true, names: []string{"KILL"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.agentOf(t, "m")
+			_, err := h.guest.CreateContainer(ctx, "m", machine.GuestContainer{ContainerSpec: tc.spec, ImageUUID: "u"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.present, a.created.GetCapabilities() != nil, "an empty set is present, not absent")
+			assert.Equal(t, tc.names, a.created.GetCapabilities().GetNames())
+		})
+	}
 }

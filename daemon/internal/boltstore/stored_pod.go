@@ -31,7 +31,8 @@ var (
 )
 
 type storedPod struct {
-	Volumes []storedVolume `json:"Volumes,omitempty"`
+	Volumes               []storedVolume `json:"Volumes,omitempty"`
+	ShareProcessNamespace bool           `json:"ShareProcessNamespace,omitempty"`
 }
 
 type storedVolume struct {
@@ -60,6 +61,7 @@ type storedContainer struct {
 	WorkingDir         string              `json:"WorkingDir,omitempty"`
 	Probes             []storedProbe       `json:"Probes,omitempty"`
 	Capabilities       []string            `json:"Capabilities,omitempty"`
+	CapabilitiesSet    bool                `json:"CapabilitiesSet,omitempty"`
 	CPUMillis          uint64              `json:"CPUMillis,omitempty"`
 	MemoryBytes        uint64              `json:"MemoryBytes,omitempty"`
 	WritableLayerBytes uint64              `json:"WritableLayerBytes,omitempty"`
@@ -83,7 +85,7 @@ func storePod(p *machine.PodSpec) (*storedPod, error) {
 		medium, err := volumeMedia.encode(v.Medium)
 		return storedVolume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: v.Image}, err
 	})
-	return &storedPod{Volumes: volumes}, err
+	return &storedPod{Volumes: volumes, ShareProcessNamespace: p.ShareProcessNamespace}, err
 }
 
 func (p *storedPod) load() (*machine.PodSpec, error) {
@@ -94,7 +96,7 @@ func (p *storedPod) load() (*machine.PodSpec, error) {
 		medium, err := volumeMedia.decode(v.Medium)
 		return machine.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: v.Image}, err
 	})
-	return &machine.PodSpec{Volumes: volumes}, err
+	return &machine.PodSpec{Volumes: volumes, ShareProcessNamespace: p.ShareProcessNamespace}, err
 }
 
 func storeContainers(in []machine.Container) ([]storedContainer, error) {
@@ -124,7 +126,7 @@ func storeContainers(in []machine.Container) ([]storedContainer, error) {
 		}
 		return storedContainer{
 			Name: c.Name, KubernetesName: c.KubernetesName, Image: c.Image, Command: c.Command, Args: c.Args, Env: env, User: c.User,
-			Files: files, WorkingDir: c.WorkingDir, Probes: probes, Capabilities: c.Capabilities, CPUMillis: c.CPUMillis,
+			Files: files, WorkingDir: c.WorkingDir, Probes: probes, Capabilities: c.Capabilities, CapabilitiesSet: c.CapabilitiesSet, CPUMillis: c.CPUMillis,
 			MemoryBytes: c.MemoryBytes, WritableLayerBytes: c.WritableLayerBytes, Terminal: storeTerminal(c.Terminal), Stdin: c.Stdin,
 			Mounts: mounts, NoNewPrivileges: c.NoNewPrivileges, ReadOnlyRoot: c.ReadOnlyRoot,
 			Request: c.Request, State: state, Exit: exit, StartedAt: c.StartedAt, EndedAt: c.EndedAt,
@@ -160,7 +162,7 @@ func loadContainers(in []storedContainer) ([]machine.Container, error) {
 		return machine.Container{
 			ContainerSpec: machine.ContainerSpec{
 				Name: c.Name, KubernetesName: c.KubernetesName, Image: c.Image, Command: c.Command, Args: c.Args, Env: env, User: c.User,
-				Files: files, WorkingDir: c.WorkingDir, Probes: probes, Capabilities: c.Capabilities, CPUMillis: c.CPUMillis,
+				Files: files, WorkingDir: c.WorkingDir, Probes: probes, Capabilities: c.Capabilities, CapabilitiesSet: c.CapabilitiesSet, CPUMillis: c.CPUMillis,
 				MemoryBytes: c.MemoryBytes, WritableLayerBytes: c.WritableLayerBytes, Terminal: c.Terminal.size(), Stdin: c.Stdin,
 				Mounts: mounts, NoNewPrivileges: c.NoNewPrivileges, ReadOnlyRoot: c.ReadOnlyRoot,
 			},
