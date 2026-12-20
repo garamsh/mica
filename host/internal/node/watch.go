@@ -79,10 +79,16 @@ func (s *Shim) watch(sandboxID string) {
 					s.log.Warn("sandbox ended with no exit of its own", "sandbox", sandboxID, "machine", machineID, "exit_status", exitStatus, "reason", faulted)
 				}
 				for _, ctr := range s.recs.containersOf(sandboxID) {
-					if ctr.Proc.Status == statusRunning {
-						s.log.Warn("container ended with no exit of its own", "container", ctr.ID, "machine", machineID, "exit_status", exitVMFaulted, "reason", faulted)
-						s.stop(ctr.ID, "", ctr.Proc, exitVMFaulted)
+					if ctr.Proc.Status != statusRunning {
+						continue
 					}
+					if cur.Proc.Signalled != 0 {
+						// The sandbox's stop ended it.
+						s.stop(ctr.ID, "", ctr.Proc, exitSandboxStopped)
+						continue
+					}
+					s.log.Warn("container ended with no exit of its own", "container", ctr.ID, "machine", machineID, "exit_status", exitVMFaulted, "reason", faulted)
+					s.stop(ctr.ID, "", ctr.Proc, exitVMFaulted)
 				}
 				s.stop(sandboxID, "", cur.Proc, exitStatus)
 				if err := s.save(); err != nil {

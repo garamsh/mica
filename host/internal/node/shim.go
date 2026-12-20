@@ -56,6 +56,10 @@ const (
 	exitNotStarted   = 127
 	exitCutShort     = 128 + sigKill
 	signalExitOffset = 128
+	// exitSandboxStopped is the exit of a container whose sandbox was stopped
+	// under it: 128 plus SIGKILL, as the stop of a VM kills what runs in it
+	// (ADR 0193 item 6).
+	exitSandboxStopped = signalExitOffset + sigKill
 )
 
 // cgroupRelease is the release of the runtime API that added a Machine's
@@ -1128,6 +1132,9 @@ func (s *Shim) kill(c *container, execID string, p *process, signal uint32) func
 	if sandbox.Disk != nil {
 		// A VM on the node's disk has no VMM to stop: the process ends here,
 		// and Delete removes the VM's snapshot.
+		if c.Kind == kindSandbox {
+			s.endContainersOf(c.ID, exitSandboxStopped)
+		}
 		s.stop(c.ID, "", p, signalExitOffset+signal)
 		return nil
 	}
@@ -1150,6 +1157,7 @@ func (s *Shim) kill(c *container, execID string, p *process, signal uint32) func
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if cur, ok := s.recs.Containers[c.ID]; ok {
+			s.endContainersOf(c.ID, exitSandboxStopped)
 			s.stop(c.ID, "", cur.Proc, signalExitOffset+signal)
 			if err := s.save(); err != nil {
 				s.log.Warn("save records", "error", err)
@@ -1157,6 +1165,16 @@ func (s *Shim) kill(c *container, execID string, p *process, signal uint32) func
 		}
 	})
 	return nil
+}
+
+// endContainersOf records the end with exitStatus of each running container of
+// a sandbox. The caller holds s.mu and saves.
+func (s *Shim) endContainersOf(sandboxID string, exitStatus uint32) {
+	for _, ctr := range s.recs.containersOf(sandboxID) {
+		if ctr.Proc.Status == statusRunning {
+			s.stop(ctr.ID, "", ctr.Proc, exitStatus)
+		}
+	}
 }
 
 // stopContainer signals a container's process in its Machine, waits for it to
