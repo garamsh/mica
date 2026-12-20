@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
@@ -310,4 +311,66 @@ func TestNewReclaimerRefusesNoGrace(t *testing.T) {
 	assert.Error(t, err)
 	_, err = NewReclaimer(shim, nil, nil, nil, nil, ReclaimOptions{Grace: time.Nanosecond}, testLog())
 	assert.NoError(t, err, "the control: any grace above zero")
+}
+
+// A reclaim whose call to mvmd is slow to be answered holds back no shim
+// call: the VM of a deleted Pod, a Machine no record holds, the snapshot of
+// a SandboxSnapshot gone and a stale template snapshot are each ended
+// outside the records' lock.
+func TestAReclaimHoldsNoShimCallBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, held string
+		snapshot   bool
+	}{
+		{name: "the VM of a deleted Pod", held: "c-2"},
+		{name: "a Machine no record holds", held: "lost"},
+		{name: "the snapshot of a SandboxSnapshot gone", held: "sandbox-snapshot-uid-gone", snapshot: true},
+		{name: "a stale template snapshot", held: "template-gone", snapshot: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReclaimFixture(t, templateStore{})
+			f.deletePod("ws-2")
+			f.machine("lost", map[string]string{annotationSandboxID: "sb-lost"})
+			f.snapshot("sandbox-snapshot-uid-gone", "c-1")
+			f.snapshot("template-gone", "template-gone")
+			f.shim.mu.Lock()
+			f.shim.recs.Templates = map[string]*templateSnapshot{"gone": {Template: "team-a/gone", Handler: testHandler, Snapshot: snapshotRef{ID: "template-gone", Digest: fakeDigest("template-gone")}}}
+			f.shim.mu.Unlock()
+			hook, held, release := holdCall(tc.held)
+			if tc.snapshot {
+				f.rt.onDeleteSnapshot = hook
+			} else {
+				f.rt.onDelete = hook
+			}
+			f.passAt(t, 0)
+
+			passed := make(chan struct{})
+			go func() {
+				defer close(passed)
+				f.passAt(t, testGrace)
+			}()
+			<-held
+			answered := make(chan error, 1)
+			go func() {
+				_, err := f.shim.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "c-1"})
+				answered <- err
+			}()
+			select {
+			case err := <-answered:
+				assert.NoError(t, err, "a shim call is answered while the reclaim waits on mvmd")
+			case <-time.After(time.Second):
+				t.Error("a shim call waits on the reclaim's call to mvmd")
+				close(release)
+				<-answered
+				<-passed
+				return
+			}
+			close(release)
+			<-passed
+			assert.False(t, f.rt.exists("c-2") || f.rt.exists("lost"), "the control: the held reclaim ends what it names")
+			assert.NotContains(t, f.rt.heldSnapshots(), tc.held)
+			assert.NotContains(t, f.shim.recs.Containers, "c-2")
+			assert.Empty(t, f.shim.recs.Templates)
+		})
+	}
 }

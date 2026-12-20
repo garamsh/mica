@@ -482,27 +482,35 @@ func snapshotHolder(snap *v1alpha2.Snapshot) string {
 
 // reclaim deletes what c names if, checked again under the records' lock,
 // nothing has come to own it, and answers whether it did. A template
-// snapshot some container still waits to be restored from is kept.
+// snapshot some container still waits to be restored from is kept. mvmd is
+// called outside s.mu, so no shim call waits on its answers.
 func (s *Shim) reclaim(ctx context.Context, c candidate, own owners) (bool, error) {
-	making := s.templatesMaking()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	runtime := s.runtimes[c.handler]
-	switch {
-	case c.pod:
+	if c.pod {
 		return s.reclaimPod(ctx, c.id, c.podUID)
-	case c.template != "":
+	}
+	making := s.templatesMaking()
+	runtime := s.runtimes[c.handler]
+	s.mu.Lock()
+	if c.template != "" {
 		held, ok := s.recs.Templates[c.template]
 		if !ok || s.waitsOn(held.Snapshot) {
+			s.mu.Unlock()
 			return false, nil
 		}
-		if err := deleteSnapshot(ctx, runtime, held.Snapshot); err != nil {
+		ref := held.Snapshot
+		s.mu.Unlock()
+		if err := deleteSnapshot(ctx, runtime, ref); err != nil {
 			return false, err
 		}
-		delete(s.recs.Templates, c.template)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.recs.Templates[c.template] == held {
+			delete(s.recs.Templates, c.template)
+		}
 		return true, s.save()
 	}
 	held := s.heldLocked()
+	s.mu.Unlock()
 	if making[c.id] {
 		return false, nil
 	}
@@ -529,27 +537,61 @@ func deleteSnapshot(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, 
 
 // reclaimPod ends the VM of the Pod whose sandbox record is sandboxID, still
 // of the Pod uid, deletes its snapshots and drops its records, as a Delete
-// the shim never called would. The caller holds s.mu.
+// the shim never called would. mvmd is called outside s.mu, with the VM
+// held turning, so it is neither woken nor paused meanwhile, and its
+// container busy, so no Start or Delete of it runs meanwhile; what was ended
+// is recorded on return, an error's included.
 func (s *Shim) reclaimPod(ctx context.Context, sandboxID, uid string) (bool, error) {
+	s.mu.Lock()
 	sandbox, ok := s.recs.Containers[sandboxID]
+	c := s.recs.sandboxContainer(sandboxID)
+	s.mu.Unlock()
 	if !ok || sandbox.Pod.UID != uid {
 		return false, nil
 	}
-	if c := s.recs.sandboxContainer(sandboxID); c != nil {
-		if s.busy[procKey{c.ID, ""}] != "" {
+	if c != nil {
+		defer s.sleep.turning(c.ID)()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recs.Containers[sandboxID] != sandbox || s.recs.sandboxContainer(sandboxID) != c {
+		// The records changed while the VM's turning lock was waited on:
+		// the next pass looks again. A container deleted meanwhile leaves
+		// no sleep entry the lock made.
+		if c != nil && s.recs.Containers[c.ID] != c {
+			s.sleep.drop(c.ID)
+		}
+		return false, nil
+	}
+	if c != nil {
+		k := procKey{c.ID, ""}
+		if s.busy[k] != "" {
 			// A Start or a Delete waits on mvmd for this VM: it is theirs.
 			return false, nil
 		}
-		ended, left, err := dropDiskSleep(ctx, s.runtimes[c.Handler], c.MachineID, c.Disk, c.StaleSnapshots)
+		s.busy[k] = "being reclaimed"
+		runtime, machineID := s.runtimes[c.Handler], c.MachineID
+		var disk *diskSleep
+		if c.Disk != nil {
+			d := *c.Disk
+			disk = &d
+		}
+		stale := slices.Clone(c.StaleSnapshots)
+		s.mu.Unlock()
+		ended, left, err := dropDiskSleep(ctx, runtime, machineID, disk, stale)
+		if err == nil {
+			if err = endMachine(ctx, runtime, machineID); err != nil {
+				err = runtimeError("end machine "+machineID, err)
+			}
+		}
+		s.mu.Lock()
+		delete(s.busy, k)
 		if ended {
 			c.Disk = nil
 		}
 		c.StaleSnapshots = left
 		if err != nil {
 			return false, err
-		}
-		if err := endMachine(ctx, s.runtimes[c.Handler], c.MachineID); err != nil {
-			return false, runtimeError("end machine "+c.MachineID, err)
 		}
 		for id, p := range c.Execs {
 			s.stop(c.ID, id, p, exitCutShort)

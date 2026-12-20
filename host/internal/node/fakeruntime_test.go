@@ -67,10 +67,12 @@ type fakeRuntime struct {
 	onStart   func(id string)
 	onRestore func(id string)
 	// onDelete, onExec and onSignal, when set, are called first by each
-	// DeleteMachine, Exec and SignalExec with its machine, outside mu.
-	onDelete func(id string)
-	onExec   func(id string)
-	onSignal func(id string)
+	// DeleteMachine, Exec and SignalExec with its machine, outside mu;
+	// onDeleteSnapshot by each DeleteSnapshot with its snapshot.
+	onDelete         func(id string)
+	onExec           func(id string)
+	onSignal         func(id string)
+	onDeleteSnapshot func(id string)
 	// onRemove, when set, is called first by each RemoveFile with its path,
 	// outside mu; removeUnsupported answers each RemoveFile unsupported.
 	onRemove          func(path string)
@@ -403,6 +405,9 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 }
 
 func (f *fakeRuntime) DeleteSnapshot(_ context.Context, req *v1alpha2.DeleteSnapshotRequest) (*v1alpha2.DeleteSnapshotResponse, error) {
+	if f.onDeleteSnapshot != nil {
+		f.onDeleteSnapshot(req.GetSnapshotId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("DeleteSnapshot " + req.GetSnapshotId())
