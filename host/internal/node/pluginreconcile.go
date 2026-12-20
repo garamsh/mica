@@ -335,8 +335,12 @@ func (p *Plugins) statuses(ctx context.Context, wanted []wantedPlugin) ([]plugin
 }
 
 // verdictText says what the signatures of a pulled plugin showed, an
-// unverified one reported though the TrustPolicy allows it.
+// unverified one reported though the TrustPolicy allows it, and one not
+// checked with why.
 func verdictText(pulled pulledPlugin) string {
+	if pulled.unchecked != nil {
+		return fmt.Sprintf("not checked, since %v", pulled.unchecked)
+	}
 	if pulled.verdict.Signer != "" {
 		return fmt.Sprintf("%s by %s", pulled.verdict.Outcome, pulled.verdict.Signer)
 	}

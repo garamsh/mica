@@ -457,3 +457,36 @@ func TestPlugins_KeepsTheBlobsOfAVMNotRunningAfterARestart(t *testing.T) {
 		})
 	}
 }
+
+// A TrustPolicy whose signers cannot be read verifies no plugin: one that
+// requires a signature refuses it as unreadable, and one that requires none
+// takes it, its status saying the signature was not checked and why, as the
+// image webhooks allow a Pod with a warning.
+func TestPlugins_ATrustPolicyWhoseSignersCannotBeReadRefusesOnlyWhatItRequires(t *testing.T) {
+	broken := func(required bool) workspaceapi.TrustPolicySpec {
+		return workspaceapi.TrustPolicySpec{
+			RequireSignature: required,
+			Cosign:           workspaceapi.CosignTrust{PublicKeys: []string{"not a PEM public key"}},
+		}
+	}
+	f := newPlugins(t, nil, nil)
+	node := addPlugin(t, f.reg, "node", plugin.ArtifactType)
+	f.sandboxes.objects[ws1].Annotations = listOf(entry("node", "registry.test/plugins/node@"+node.manifest, true))
+	f.policy.spec, f.policy.found = broken(true), true
+
+	f.settle(t)
+	s := f.statuses(t, ws1)
+	require.Len(t, s, 1)
+	assert.Equal(t, PluginFailed, s[0].State)
+	assert.Equal(t, ReasonTrustPolicyUnreadable, s[0].Reason)
+	assert.Contains(t, s[0].Message, "requires a signature and its signers cannot be read")
+	assert.Equal(t, 0, f.reg.readsOf(node.usr), "a refused plugin's layers are not pulled")
+
+	f.policy.spec = broken(false)
+	f.now = f.now.Add(pluginRetry)
+	f.settle(t)
+	s = f.statuses(t, ws1)
+	require.Len(t, s, 1)
+	assert.Equal(t, PluginApplied, s[0].State, "a policy that requires no signature takes the plugin: %s", s[0].Message)
+	assert.Contains(t, s[0].Message, "its signature not checked, since the TrustPolicy default's signers cannot be read")
+}

@@ -78,7 +78,10 @@ func failPlugin(reason, format string, args ...any) *pluginFailure {
 // with the verdict over its manifest digest and its config.
 type pulledPlugin struct {
 	verdict trust.Verdict
-	config  plugin.Config
+	// unchecked is why no signature was checked, a TrustPolicy whose signers
+	// cannot be read and that requires none; nil when verdict is the check's.
+	unchecked error
+	config    plugin.Config
 	// blobs are the manifest's, the config's and the layers' digests; usr
 	// and etc are the layers', etc nil for none.
 	blobs []trust.Digest
@@ -242,7 +245,8 @@ func parsePluginManifest(raw []byte) (PluginBlob, []PluginBlob, error) {
 // pullPlugin has the cache hold p's manifest, config and layers once its
 // manifest is p's digest, a plugin's, and the TrustPolicy allows it; a
 // blob already held is not read again. The signatures are read and checked
-// at every call.
+// at every call, unless the TrustPolicy's signers cannot be read and it
+// requires no signature: then none is read, and the plugin is taken unchecked.
 func pullPlugin(ctx context.Context, reg PluginRegistry, policies TrustPolicyReader, cache pluginCache, p wantedPlugin, now time.Time) (pulledPlugin, *pluginFailure) {
 	var raw []byte
 	var err error
@@ -266,17 +270,27 @@ func pullPlugin(ctx context.Context, reg PluginRegistry, policies TrustPolicyRea
 	if err != nil {
 		return pulledPlugin{}, failPlugin(ReasonTrustPolicyUnreadable, "read the TrustPolicy: %v", err)
 	}
+	// A policy whose signers cannot be read still says whether a signature
+	// is required, so it verifies no plugin and refuses one only where it
+	// requires a signature, as the image webhooks do (ADR 0149 item 6).
+	var verdict trust.Verdict
+	var unchecked error
 	policy, err := trust.NewPolicy(spec)
-	if err != nil {
-		return pulledPlugin{}, failPlugin(ReasonTrustPolicyUnreadable, "the TrustPolicy %s: %v", workspaceapi.TrustPolicyName, err)
-	}
-	sigs, err := reg.Signatures(ctx, p.Repository, p.Digest)
-	if err != nil {
-		return pulledPlugin{}, failPlugin(ReasonPluginPullFailed, "read the signatures of %s: %v", p.Digest, err)
-	}
-	verdict := policy.Verify(p.Digest, sigs, now)
-	if !verdict.Allowed {
-		return pulledPlugin{}, failPlugin(ReasonPluginUntrusted, "the TrustPolicy requires a signature and %s is %s: %v", p.Digest, verdict.Outcome, verdict.Reason)
+	switch {
+	case err != nil && spec.RequireSignature:
+		return pulledPlugin{}, failPlugin(ReasonTrustPolicyUnreadable, "the TrustPolicy %s requires a signature and its signers cannot be read: %v", workspaceapi.TrustPolicyName, err)
+	case err != nil:
+		unchecked = fmt.Errorf("the TrustPolicy %s's signers cannot be read: %w", workspaceapi.TrustPolicyName, err)
+		verdict = trust.Verdict{Outcome: trust.Unsigned, Allowed: true}
+	default:
+		sigs, err := reg.Signatures(ctx, p.Repository, p.Digest)
+		if err != nil {
+			return pulledPlugin{}, failPlugin(ReasonPluginPullFailed, "read the signatures of %s: %v", p.Digest, err)
+		}
+		verdict = policy.Verify(p.Digest, sigs, now)
+		if !verdict.Allowed {
+			return pulledPlugin{}, failPlugin(ReasonPluginUntrusted, "the TrustPolicy requires a signature and %s is %s: %v", p.Digest, verdict.Outcome, verdict.Reason)
+		}
 	}
 
 	if !cache.has(p.Digest) {
@@ -303,7 +317,7 @@ func pullPlugin(ctx context.Context, reg PluginRegistry, policies TrustPolicyRea
 	if config.Name == "" || config.Base.OSID == "" || config.Base.Architecture == "" {
 		return pulledPlugin{}, failPlugin(ReasonPluginNotAPlugin, "the config names no plugin, base ID or architecture")
 	}
-	pulled := pulledPlugin{verdict: verdict, config: config, blobs: []trust.Digest{p.Digest, configBlob.Digest}}
+	pulled := pulledPlugin{verdict: verdict, unchecked: unchecked, config: config, blobs: []trust.Digest{p.Digest, configBlob.Digest}}
 	for _, l := range layers {
 		pulled.blobs = append(pulled.blobs, l.Digest)
 		if l.MediaType == plugin.MediaTypeEtcLayer {
