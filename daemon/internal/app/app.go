@@ -22,6 +22,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc"
 
 	"github.com/garamsh/mvmd/daemon/internal/api"
@@ -216,8 +217,8 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		supervisors, sub.Supervisors = real, nil
 	}
 	// The selected real Driver replaces the in-memory Driver, and the Guest
-	// Agent channel adapter over it replaces the in-memory Guest. Its Machines'
-	// run directories are the supervisors' (driver.md).
+	// Agent channel adapter over it, once measured, replaces the in-memory
+	// Guest. Its Machines' run directories are the supervisors' (driver.md).
 	var driver machine.Driver = sub.Driver
 	var guest machine.Guest = sub.Guest
 	var capacity nodecapacity.Reader = sub.Capacity
@@ -234,11 +235,11 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		if err != nil {
 			return nil, err
 		}
-		driver, guest = d, guestchannel.NewGuest(d)
+		driver, guest = d, nil
 		sub.Driver, sub.Guest = nil, nil
 		capacity, sub.Capacity = hostcapacity.New(cfg.StateDir), nil
 	}
-	if driver, err = instrument.Driver(driver, meter); err != nil {
+	if driver, guest, err = measured(driver, guest, meter); err != nil {
 		return nil, err
 	}
 	// The one allocator of VMM users: the lifecycle's Machines and the
@@ -496,4 +497,19 @@ func reportedInfo(info machine.DriverInfo, cfg Config) machine.DriverInfo {
 		info.Capabilities = slices.DeleteFunc(slices.Clone(info.Capabilities), func(c machine.Capability) bool { return c == machine.CapabilityHostDirectory })
 	}
 	return info
+}
+
+// measured wraps the Machines' Driver so that each of its operations records
+// mvmd.driver.operation.duration, and answers the Guest: the memory one as
+// given, or, where guest is nil, the Guest Agent channel over the wrapped
+// Driver, so that each connection the channel opens is measured as guest_conn.
+func measured(driver machine.Driver, guest machine.Guest, meter metric.Meter) (machine.Driver, machine.Guest, error) {
+	driver, err := instrument.Driver(driver, meter)
+	if err != nil {
+		return nil, nil, err
+	}
+	if guest == nil {
+		guest = guestchannel.NewGuest(driver)
+	}
+	return driver, guest, nil
 }
