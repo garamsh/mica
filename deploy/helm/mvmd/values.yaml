@@ -154,7 +154,7 @@ gateway:
   image:
     repository: registry.garam.sh/sluice
     # The sluice release mvmd pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
-    tag: v0.1.0-dev.3
+    tag: v0.1.0-dev.4
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
@@ -176,6 +176,21 @@ gateway:
   events:
     sink: ""
     tokenSecretName: ""
+  # The Pod's and the container's securityContext, as the Pod and the container take them. The
+  # defaults run as root with no capability and a read-only root filesystem, because the gateway's
+  # hostPath directories (/run/sluice and /var/lib/sluice/state) are made by the kubelet and owned
+  # by root, and the gateway writes both. The image's own user is 65532; running as it needs those
+  # directories owned by it first.
+  podSecurityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
   resources: {}
 
 # The app token broker the caller runs (ADR 0174): its address, unix:///<path> or
