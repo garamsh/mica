@@ -84,6 +84,11 @@ type Options struct {
 
 // Registry is an image.Registry over OCI distribution registries.
 type Registry struct {
+	httpClient *http.Client
+	node       func(ctx context.Context, registry string) (Credential, error)
+	// client serves every call that brings no credential for its registry,
+	// with the node's own credentials and one token cache. A call that does
+	// is served by a client of its own (clientFor).
 	client *auth.Client
 }
 
@@ -93,32 +98,58 @@ func New(opts Options) *Registry {
 	if opts.RootCAs != nil {
 		httpClient = &http.Client{Transport: &rootsTransport{roots: opts.RootCAs}}
 	}
+	r := &Registry{httpClient: httpClient, node: opts.Credentials}
+	r.client = r.newClient(false)
+	return r
+}
+
+// newClient makes an authentication client with a token cache of its own. One
+// that brought is for a pull that brings a credential for its registry: it
+// presents that credential in place of the node's own for that registry. The
+// shared client never does, and a token it caches was made from the node's
+// credentials or none.
+func (r *Registry) newClient(brought bool) *auth.Client {
 	client := &auth.Client{
-		Client: httpClient,
+		Client: r.httpClient,
 		Header: http.Header{"User-Agent": {"mvmd"}},
 		Cache:  auth.NewCache(),
 	}
 	client.Credential = func(ctx context.Context, registry string) (auth.Credential, error) {
-		// What the call brought for exactly this registry is used in place of
-		// the node's own, and for no other registry.
-		if c, ok := brought(ctx, registry); ok {
-			return auth.Credential{Username: c.Username, Password: c.Password, RefreshToken: c.IdentityToken}, nil
+		if brought {
+			for name, c := range image.RegistryCredentialsFrom(ctx) {
+				if image.HostMatches(name, registry) {
+					return auth.Credential{Username: c.Username, Password: c.Password, RefreshToken: c.IdentityToken}, nil
+				}
+			}
 		}
-		if opts.Credentials == nil {
+		if r.node == nil {
 			return auth.EmptyCredential, nil
 		}
-		c, err := opts.Credentials(ctx, registry)
+		c, err := r.node(ctx, registry)
 		if err != nil {
 			return auth.EmptyCredential, err
 		}
 		return auth.Credential{Username: c.Username, Password: c.Password, RefreshToken: c.IdentityToken}, nil
 	}
-	return &Registry{client: client}
+	return client
+}
+
+// clientFor is the client a call to the reference's registry uses. A pull that
+// brings a credential for the registry gets a client, and a token cache, of
+// its own for that pull alone, thrown away with it: a token made from its
+// credential is never presented for another pull. Every other call shares the
+// one client.
+func (r *Registry) clientFor(ctx context.Context, ref image.Reference) *auth.Client {
+	if _, ok := image.RegistryCredentialsFrom(ctx).For(ref.Repository); !ok {
+		return r.client
+	}
+	own, _ := image.PullPrivate(ctx, func() any { return r.newClient(true) })
+	return own.(*auth.Client)
 }
 
 // Manifest implements image.Registry.
 func (r *Registry) Manifest(ctx context.Context, ref image.Reference, platform image.Platform) (image.Manifest, error) {
-	repo, err := r.repository(ref)
+	repo, err := r.repository(ctx, ref)
 	if err != nil {
 		return image.Manifest{}, err
 	}
@@ -154,7 +185,7 @@ func (r *Registry) Manifest(ctx context.Context, ref image.Reference, platform i
 
 // Config implements image.Registry.
 func (r *Registry) Config(ctx context.Context, ref image.Reference, config image.Descriptor) (image.Config, error) {
-	repo, err := r.repository(ref)
+	repo, err := r.repository(ctx, ref)
 	if err != nil {
 		return image.Config{}, err
 	}
@@ -188,7 +219,7 @@ func (r *Registry) Config(ctx context.Context, ref image.Reference, config image
 
 // Layer implements image.Registry.
 func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
-	repo, err := r.repository(ref)
+	repo, err := r.repository(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +236,7 @@ func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.D
 
 // repository is the client of the reference's repository, refusing a
 // reference that names a digest of anything but SHA-256, or a tag.
-func (r *Registry) repository(ref image.Reference) (*remote.Repository, error) {
+func (r *Registry) repository(ctx context.Context, ref image.Reference) (*remote.Repository, error) {
 	if _, err := toOCI(image.Descriptor{Digest: string(ref.Digest)}); err != nil {
 		return nil, fmt.Errorf("image reference %q: %w", ref.Digest, err)
 	}
@@ -216,7 +247,7 @@ func (r *Registry) repository(ref image.Reference) (*remote.Repository, error) {
 	if repo.Reference.Reference != "" {
 		return nil, fmt.Errorf("repository %q names a tag or a digest; a pull names the digest in the reference", ref.Repository)
 	}
-	repo.Client = r.client
+	repo.Client = r.clientFor(ctx, ref)
 	repo.ManifestMediaTypes = []string{
 		ocispec.MediaTypeImageManifest, ocispec.MediaTypeImageIndex,
 		"application/vnd.docker.distribution.manifest.v2+json", "application/vnd.docker.distribution.manifest.list.v2+json",
@@ -316,24 +347,16 @@ func fail(ctx context.Context, op string, err error) error {
 	return fmt.Errorf("%s: %s", op, strings.TrimSpace(err.Error()))
 }
 
-// hubAliases are the names Docker Hub's registry goes by in a Kubernetes
-// pull secret, and the host the adapter reaches it at.
-var hubAliases = map[string]bool{"docker.io": true, "index.docker.io": true, "registry-1.docker.io": true}
-
-// brought returns the credential the call's context carries for the registry,
-// named as host:port, matched by host and port alone: a prefix, a path or
-// another port is another registry.
-func brought(ctx context.Context, registry string) (Credential, bool) {
-	creds := image.RegistryCredentialsFrom(ctx)
-	if len(creds) == 0 {
-		return Credential{}, false
+// Check implements image.Registry: a HEAD of the manifest the reference's
+// digest names, which a registry answers only to a client it allows to read
+// the repository.
+func (r *Registry) Check(ctx context.Context, ref image.Reference) error {
+	repo, err := r.repository(ctx, ref)
+	if err != nil {
+		return err
 	}
-	registry = strings.ToLower(registry)
-	for name, c := range creds {
-		name = strings.ToLower(name)
-		if name == registry || (hubAliases[name] && hubAliases[registry]) {
-			return Credential{Username: c.Username, Password: c.Password, IdentityToken: c.IdentityToken}, true
-		}
+	if _, err := repo.Manifests().Resolve(ctx, string(ref.Digest)); err != nil {
+		return fail(ctx, "check the manifest", err)
 	}
-	return Credential{}, false
+	return nil
 }

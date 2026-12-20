@@ -16,6 +16,7 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
 	"github.com/garamsh/mvmd/daemon/internal/ociregistry"
+	"github.com/garamsh/mvmd/daemon/internal/pullrecord"
 	"github.com/garamsh/mvmd/daemon/internal/supervision"
 )
 
@@ -168,6 +169,10 @@ func realImages(cfg Config, clock fencing.Clock, uids *machine.UIDs, pullTimeout
 	if err != nil {
 		return images{}, nil, err
 	}
-	service := image.NewService(registry, convertchannel.New(driver), store, uids, driver, conversions, settings, image.WithPullTimeout(pullTimeout))
+	pulls, err := pullrecord.New(cfg.StateDir)
+	if err != nil {
+		return images{}, nil, err
+	}
+	service := image.NewService(registry, convertchannel.New(driver), store, uids, driver, conversions, settings, image.WithPullTimeout(pullTimeout), image.WithProvenance(pulls))
 	return images{service: service, conversions: conversions, driver: driver}, store, nil
 }

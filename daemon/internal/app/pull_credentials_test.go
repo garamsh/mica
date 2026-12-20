@@ -58,6 +58,11 @@ func TestPullImage_RegistryCredentialsReachThePullAndAreKeptNowhere(t *testing.T
 	assert.NotContains(t, err.Error(), "wrong", "a refusal does not repeat a password")
 	require.NoError(t, pull(map[string]*v1alpha2.RegistryCredential{"registry.example": {Username: "org", Password: secret}}),
 		"with the registry's credentials the pull succeeds")
+	err = pull(nil)
+	require.Error(t, err, "the image is on the node, and a pull without credentials is still refused: the registry is asked")
+	assert.Contains(t, err.Error(), "basic credential not found")
+	require.NoError(t, pull(map[string]*v1alpha2.RegistryCredential{"registry.example": {Username: "org", Password: secret}}),
+		"the credentials it came with need no check")
 
 	n.shutdown(t)
 	slog.Info("control")

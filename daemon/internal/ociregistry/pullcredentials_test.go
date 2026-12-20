@@ -85,3 +85,46 @@ func TestPullCredentials_AreInNoLogLine(t *testing.T) {
 	assert.Contains(t, out.String(), "pull", "control: the log was written")
 	assert.NotContains(t, out.String(), pullSecret)
 }
+
+// A token made from one pull's credentials is that pull's alone: a later call that brings none
+// does not present it, and a pull's own calls share one.
+func TestPullCredentials_ATokenMadeFromThemIsNotPresentedForAnotherPull(t *testing.T) {
+	f := newFakeRegistry(t)
+	d, _ := f.imageOf(`{}`, []byte("x"))
+	f.withAuth(bearerAuth, "org", pullSecret)
+	ref := f.reference(d)
+	r := f.registry(nil)
+	brought := func() context.Context {
+		return image.WithRegistryCredentials(context.Background(), image.RegistryCredentials{f.host(): {Username: "org", Password: pullSecret}})
+	}
+
+	ctx := brought()
+	_, err := r.Manifest(ctx, ref, amd64)
+	require.NoError(t, err)
+	_, err = r.Manifest(ctx, ref, amd64)
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.tokensIssued(), "a pull's calls share the token its credentials made")
+
+	_, err = r.Manifest(context.Background(), ref, amd64)
+	require.Error(t, err, "a pull with no credentials does not read with a token another pull's made")
+	assert.Equal(t, 1, f.tokensIssued())
+
+	_, err = r.Manifest(brought(), ref, amd64)
+	require.NoError(t, err)
+	assert.Equal(t, 2, f.tokensIssued(), "another pull with the credentials gets a token of its own")
+}
+
+func TestPullCredentials_CheckAsksForTheManifestWithThem(t *testing.T) {
+	f := newFakeRegistry(t)
+	d, _ := f.imageOf(`{}`, []byte("x"))
+	f.withAuth(basicAuth, "org", pullSecret)
+	ref := f.reference(d)
+	r := f.registry(nil)
+
+	require.Error(t, r.Check(context.Background(), ref))
+	ctx := image.WithRegistryCredentials(context.Background(), image.RegistryCredentials{f.host(): {Username: "org", Password: pullSecret}})
+	require.NoError(t, r.Check(ctx, ref))
+	missing := ref
+	missing.Digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	require.Error(t, r.Check(ctx, missing), "a digest the registry does not hold fails")
+}

@@ -180,6 +180,23 @@ func (s stored) read() image.Manifest {
 	return m
 }
 
+// Check implements image.Registry: it fails when the context's credentials
+// do not satisfy the registry, or the image is not in it.
+func (r *Registry) Check(ctx context.Context, ref image.Reference) error {
+	if err := r.Enter("check"); err != nil {
+		return err
+	}
+	if err := r.authorized(ctx, ref); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.images[ref.Repository+"@"+string(ref.Digest)]; !ok {
+		return fmt.Errorf("%s@%s is not in the registry", ref.Repository, ref.Digest)
+	}
+	return nil
+}
+
 // Config implements image.Registry.
 func (r *Registry) Config(ctx context.Context, ref image.Reference, config image.Descriptor) (image.Config, error) {
 	if err := r.Enter("config"); err != nil {
