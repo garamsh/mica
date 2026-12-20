@@ -61,7 +61,8 @@ func checkHostDirectory(req *pb.StartRequest) error {
 // host directory: a child of the supervisor in a mount namespace of its own,
 // which mounts the directory the supervisor opened and execs virtiofsd on it.
 // It is given the mount point and the virtiofsd command line as arguments, the
-// listening socket as descriptor 3 and the detached clone of the directory's mount as descriptor 4.
+// listening socket as descriptor 3 and the detached clone of the directory's
+// mount as descriptor 4.
 const serveCommand = "serve-host-directory"
 
 const (
