@@ -58,7 +58,7 @@ A VM keeps the shim and the VMM it started with; a new shim or VMM applies to th
 
 | Node | Shim upgrade | Reboots |
 |---|---|---|
-| Debian 13 with kubeadm or k3s | `sudo apt install --only-upgrade mvmd-node`, or the dnf equivalent, from the release's repositories ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) | no: the package runs no script and restarts nothing |
+| Debian 13 with kubeadm or k3s | `sudo apt install --only-upgrade mvmd-node`, or `sudo dnf upgrade mvmd-node` on a dnf node, from the release's repositories ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) | no: the package runs no script and restarts nothing |
 | Talos | an installer of your Talos version that carries the release's extension `mvmd-shim-talos-extension-<tag>-linux-amd64.oci.tar`, pushed to a registry the node reaches and built with Talos's imager, then `talosctl upgrade` to it | yes: §A node that reboots |
 
 The repositories carry only releases that are not pre-releases. A kernel upgrade, or any reboot, of a Debian node is §A node that reboots too.
