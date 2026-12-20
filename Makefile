@@ -208,6 +208,7 @@ test-rust:
 
 test-scripts:
 	packaging/release-index-test.sh
+	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
