@@ -51,8 +51,11 @@ const (
 
 // ProbeResult is what the guest last sent of one probe.
 type ProbeResult struct {
-	Name   string
-	Status ProbeStatus
+	// Container is the container whose probe this is, empty for one of the
+	// Machine's own.
+	Container string
+	Name      string
+	Status    ProbeStatus
 	// ChangedAt is the guest's clock when Status last changed; zero while
 	// Unknown.
 	ChangedAt            time.Time
@@ -72,7 +75,7 @@ func (r ProbeResult) clone() ProbeResult {
 
 // same reports whether r holds every field the node reports as o does.
 func (r ProbeResult) same(o ProbeResult) bool {
-	return r.Name == o.Name && r.Status == o.Status && r.ChangedAt.Equal(o.ChangedAt) &&
+	return r.Container == o.Container && r.Name == o.Name && r.Status == o.Status && r.ChangedAt.Equal(o.ChangedAt) &&
 		r.ConsecutiveSuccesses == o.ConsecutiveSuccesses && r.ConsecutiveFailures == o.ConsecutiveFailures &&
 		r.LastFailure == o.LastFailure && string(r.LastOutput) == string(o.LastOutput)
 }

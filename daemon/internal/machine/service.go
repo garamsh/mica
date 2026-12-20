@@ -106,7 +106,27 @@ type Service interface {
 	// plugin the guest refuses for its base are ErrPreconditionFailed.
 	ApplyPlugins(ctx context.Context, id MachineID, plugins []Plugin) ([]PluginServiceExec, error)
 
-	// The guest access calls need the Machine Running and fail with
+	// CreateContainer creates a container in the Running Pod-form Machine, at
+	// most once per request ID: the image is attached to the Machine read-only,
+	// once however many containers use it, and the container's root is made.
+	// An image-form Machine and a Machine that is not Running are
+	// ErrPreconditionFailed, an image the node lacks ErrNotFound, and another
+	// request under the name ErrConflict.
+	CreateContainer(ctx context.Context, id MachineID, request RequestID, spec ContainerSpec) error
+	// StartContainer starts the process of a Created container; a Running one
+	// is a success, and an Exited one ErrPreconditionFailed.
+	StartContainer(ctx context.Context, id MachineID, name string) error
+	// StopContainer signals the process (zero is SIGTERM) and kills the
+	// container's cgroup when the grace period passes. A container that does
+	// not run is a success.
+	StopContainer(ctx context.Context, id MachineID, name string, signal int32, grace time.Duration) error
+	// DeleteContainer deletes a container that does not run with its writable
+	// layer, and detaches its image when it was the last to use it. A container
+	// the Machine does not have is a success.
+	DeleteContainer(ctx context.Context, id MachineID, name string) error
+
+	// The guest access calls act on a container's root when ctx names one
+	// (WithContainer), and need the Machine Running and fail with
 	// ErrPreconditionFailed otherwise.
 	//
 	// Exec starts a command under the exec identifier, at most once per request
@@ -296,8 +316,11 @@ type service struct {
 	orphans map[MachineID]bool
 	// following holds the follower of the probes of each Running or Paused
 	// Machine that has probes, and the results it holds. mu guards it.
-	following  map[MachineID]*probeFollow
-	probeRetry time.Duration
+	following map[MachineID]*probeFollow
+	// containerFollowing holds the follower of each Running container's probes,
+	// by containerFollowKey; s.mu guards it.
+	containerFollowing map[string]*probeFollow
+	probeRetry         time.Duration
 	// boot names the host's boot, or is nil where the node names none.
 	boot BootIdentity
 	// restarts counts the restarts Watch has begun and that have not ended.
@@ -450,32 +473,33 @@ func WithDiskSnapshots(d DiskSnapshotStore) Option {
 func NewService(driver Driver, supervisor Supervision, network Network, disks Disk, images ImageStore, snapshots SnapshotStore, guest Guest, clock WallClock, store StateStore, permitter StartPermitter, uids *UIDs, events Events, options ...Option) Service {
 	driver.Observe(events.Reported)
 	s := &service{
-		bootTimeout:   DefaultBootTimeout,
-		callTimeout:   DefaultCallTimeout,
-		vmmEndPoll:    DefaultVMMEndPoll,
-		resizeTimeout: DefaultResizeTimeout,
-		catalog:       noCatalog{},
-		callContext:   detached,
-		compensate:    detached,
-		driver:        driver,
-		supervisor:    supervisor,
-		network:       network,
-		disks:         disks,
-		images:        images,
-		snapshots:     snapshots,
-		guest:         guest,
-		clock:         clock,
-		execs:         newExecLedger(store, guest),
-		store:         store,
-		permitter:     permitter,
-		uids:          uids,
-		events:        events,
-		records:       make(map[MachineID]*Record),
-		locks:         make(map[MachineID]*machineLock),
-		held:          make(map[DiskID]MachineID),
-		following:     make(map[MachineID]*probeFollow),
-		probeRetry:    DefaultProbeRetry,
-		failedKept:    DefaultFailedAttemptsKept,
+		bootTimeout:        DefaultBootTimeout,
+		callTimeout:        DefaultCallTimeout,
+		vmmEndPoll:         DefaultVMMEndPoll,
+		resizeTimeout:      DefaultResizeTimeout,
+		catalog:            noCatalog{},
+		callContext:        detached,
+		compensate:         detached,
+		driver:             driver,
+		supervisor:         supervisor,
+		network:            network,
+		disks:              disks,
+		images:             images,
+		snapshots:          snapshots,
+		guest:              guest,
+		clock:              clock,
+		execs:              newExecLedger(store, guest),
+		store:              store,
+		permitter:          permitter,
+		uids:               uids,
+		events:             events,
+		records:            make(map[MachineID]*Record),
+		locks:              make(map[MachineID]*machineLock),
+		held:               make(map[DiskID]MachineID),
+		following:          make(map[MachineID]*probeFollow),
+		containerFollowing: make(map[string]*probeFollow),
+		probeRetry:         DefaultProbeRetry,
+		failedKept:         DefaultFailedAttemptsKept,
 	}
 	for _, o := range options {
 		o(s)
@@ -560,6 +584,13 @@ func (s *service) setMachine(rec *Record, m *Machine) {
 	switch m.State {
 	case StateRunning:
 		s.followProbes(rec.ID, m.Probes)
+		for _, c := range m.Containers {
+			if c.State == ContainerRunning {
+				s.followContainerProbes(rec.ID, c.Name, c.Probes)
+			} else {
+				s.unfollowContainerProbes(rec.ID, c.Name)
+			}
+		}
 	case StatePaused:
 	default:
 		s.unfollowProbes(rec.ID)
@@ -587,6 +618,10 @@ func (s *service) commit(ctx context.Context, rec *Record, next Machine) error {
 // record is commit without the rule on StartedInBoot, for the start that sets it.
 func (s *service) record(ctx context.Context, rec *Record, next Machine) error {
 	next = next.clone()
+	if next.State == StateStopped || next.State == StateFaulted {
+		// What ran in the VM is cut short: each container ends with 255.
+		next = next.endContainers(s.clock.Now())
+	}
 	s.mu.Lock()
 	ends := (rec.Machine == nil || rec.Machine.State != next.State) && (next.State == StateStopped || next.State == StateFaulted)
 	s.mu.Unlock()
@@ -640,6 +675,7 @@ func (s *service) release(disks ...DiskID) {
 }
 
 func (s *service) Inspect(ctx context.Context, id MachineID) (Machine, error) {
+	s.settleContainers(ctx, id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.records[id]

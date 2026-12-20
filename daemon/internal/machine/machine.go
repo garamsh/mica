@@ -30,6 +30,9 @@ type DiskOwner struct {
 	ID  MachineID
 	UID uint32
 	GID uint32
+	// ProjectQuota formats a root disk with ext4 project quotas, which a
+	// Pod-form Machine's volumes and writable layers are bounded by (ADR 0193).
+	ProjectQuota bool
 }
 
 // UIDRange names a contiguous range of UIDs (and GIDs) the node reserves
@@ -173,6 +176,10 @@ type Spec struct {
 	// image-form fields above: no Image, Kernel, RootDiskBytes, Command, Args,
 	// Env, User, Files, WorkingDir or Probes.
 	OS *OSBoot
+	// Pod is set for a Pod-form Machine (ADR 0193), which has none of the
+	// image-form fields above and no OS form: its guest runs nothing until a
+	// container is created in it.
+	Pod *PodSpec
 	// RoutedPrefixes are the prefixes the Machine owns besides its addresses
 	// (ADR 0061): at most MaxRoutedPrefixes, fixed for its life. The node
 	// routes each to the Machine's tap, accepts it as a source from that tap
@@ -246,6 +253,14 @@ type Machine struct {
 	// attached them (ADR 0180); a Created or Stopped Machine's are plugged at
 	// its next start, after its disks.
 	Layers []Layer
+	// Images are the images a Pod-form Machine has attached, read-only: those
+	// of its image volumes and of its containers, once each. Like Layers, a
+	// Created or Stopped Machine's are plugged at its next start, and the
+	// snapshot of the Machine records them (ADR 0193).
+	Images []Layer
+	// Containers are the containers of a Pod-form Machine, ordered by name, in
+	// every state.
+	Containers []Container
 	// Hardware is what the Machine's last start that named one gave it, kept
 	// for its later starts (ADR 0180 item 7).
 	Hardware Hardware
@@ -353,6 +368,8 @@ func (m Machine) clone() Machine {
 	}
 	m.Agent = m.Agent.clone()
 	m.Layers = slices.Clone(m.Layers)
+	m.Images = slices.Clone(m.Images)
+	m.Containers = cloneContainers(m.Containers)
 	if m.EntrypointEnd != nil {
 		end := *m.EntrypointEnd
 		m.EntrypointEnd = &end
@@ -383,6 +400,7 @@ func (s Spec) clone() Spec {
 		os := *s.OS
 		s.OS = &os
 	}
+	s.Pod = s.Pod.clone()
 	if s.HostDirectory != nil {
 		d := *s.HostDirectory
 		s.HostDirectory = &d
