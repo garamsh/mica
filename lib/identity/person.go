@@ -21,20 +21,6 @@ type personPlain struct {
 	CertDER []byte `json:"certDER"`
 }
 
-// EncryptPerson returns the person file: the key (PKCS #8) and certificate,
-// encrypted under passphrase.
-func EncryptPerson(passphrase string, p Person) ([]byte, error) {
-	keyDER, err := x509.MarshalPKCS8PrivateKey(p.Key)
-	if err != nil {
-		return nil, fmt.Errorf("marshal key: %w", err)
-	}
-	plain, err := json.Marshal(personPlain{KeyDER: keyDER, CertDER: p.Cert.Raw})
-	if err != nil {
-		return nil, fmt.Errorf("marshal person: %w", err)
-	}
-	return sealFile(personBlock, passphrase, plain)
-}
-
 // DecryptPerson opens a person file.
 func DecryptPerson(passphrase string, data []byte) (Person, error) {
 	plain, err := openFile(personBlock, passphrase, data)

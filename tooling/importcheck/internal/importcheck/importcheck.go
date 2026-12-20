@@ -1,6 +1,6 @@
 // Package importcheck enforces the import rules of docs/architecture/structure.md: a unit is a
 // top-level folder, a unit imports no other unit, lib/ imports no unit, and the programs import
-// each other's APIs only in the direction runtime ← mvm-hostd ← mvm-orchd (layers.go).
+// each other's APIs only in the direction runtime ← mvm-node ← the containerd shim (layers.go).
 package importcheck
 
 import (

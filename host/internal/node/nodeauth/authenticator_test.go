@@ -1,12 +1,14 @@
 package nodeauth
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,12 +44,12 @@ func oidcSetup(t *testing.T, groupsPrefix string) (*Authenticator, *fakeIssuer, 
 	key := newSigner(t, "k1")
 	issuer := newFakeIssuer(t, key.public())
 	a, err := NewAuthenticator(t.Context(), Authentication{
-		ServiceAccount: ServiceAccountIssuer{Enabled: ptr(false)},
+		ServiceAccount: ServiceAccountIssuer{Enabled: new(false)},
 		JWT: []JWTIssuer{{
 			Issuer: Issuer{URL: issuer.srv.URL, Audiences: []string{"node"}, CertificateAuthority: issuer.caFile},
 			ClaimMappings: ClaimMappings{
-				Username: PrefixedClaim{Claim: "sub", Prefix: ptr("idp:")},
-				Groups:   &PrefixedClaim{Claim: "groups", Prefix: ptr(groupsPrefix)},
+				Username: PrefixedClaim{Claim: "sub", Prefix: new("idp:")},
+				Groups:   &PrefixedClaim{Claim: "groups", Prefix: new(groupsPrefix)},
 				Extra:    []ExtraClaim{{Key: "example.com/team", Claim: "team"}},
 			},
 			MaxTokenLifetime: time.Hour,
@@ -191,11 +193,11 @@ func certSetup(t *testing.T) (*Authenticator, *testCA, *testCA) {
 	dir := t.TempDir()
 	corp, spiffe := newTestCA(t, "corp"), newTestCA(t, "spire")
 	a, err := NewAuthenticator(t.Context(), Authentication{
-		ServiceAccount: ServiceAccountIssuer{Enabled: ptr(false)},
+		ServiceAccount: ServiceAccountIssuer{Enabled: new(false)},
 		X509: []X509Source{{
 			Name:                 "corp",
 			CertificateAuthority: writeFile(t, dir, "corp.pem", certPEM(corp.cert)),
-			Username:             X509Username{From: FromCommonName, Prefix: ptr("corp:")},
+			Username:             X509Username{From: FromCommonName, Prefix: new("corp:")},
 		}},
 		SPIFFE: []SPIFFESource{{TrustDomain: "example.org", BundleFile: writeFile(t, dir, "bundle.pem", certPEM(spiffe.cert))}},
 	}, nil, slog.New(slog.DiscardHandler))
@@ -249,4 +251,83 @@ func TestAuthenticate_ExactlyOneCredential(t *testing.T) {
 
 	_, err = a.Authenticate(withCerts(bearerless(), alice))
 	assert.NoError(t, err, "the certificate alone is the control")
+}
+
+func TestKeySet_AFetchUnderWayDoesNotHoldBackACallThatHoldsTheKey(t *testing.T) {
+	k1, k2 := newSigner(t, "k1"), newSigner(t, "k2")
+	var fetches atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	keys := newKeySet(func(context.Context) (string, jose.JSONWebKeySet, error) {
+		if fetches.Add(1) == 1 {
+			return "iss", jose.JSONWebKeySet{Keys: []jose.JSONWebKey{k1.public()}}, nil
+		}
+		started <- struct{}{}
+		<-release
+		return "iss", jose.JSONWebKeySet{Keys: []jose.JSONWebKey{k1.public(), k2.public()}}, nil
+	})
+	clock := time.Now()
+	keys.now = func() time.Time { return clock }
+	_, err := keys.keysFor(t.Context(), "k1")
+	require.NoError(t, err)
+	clock = clock.Add(2 * time.Hour)
+
+	refetch := make(chan error, 1)
+	go func() { _, _, err := keys.current(t.Context()); refetch <- err }()
+	<-started
+
+	held := make(chan error, 1)
+	go func() { _, err := keys.keysFor(t.Context(), "k1"); held <- err }()
+	select {
+	case err := <-held:
+		require.NoError(t, err, "a key the set holds is answered while the hourly refetch is under way")
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("a call that holds the key waited for the fetch under way")
+	}
+
+	// The control: a call that needs the new key waits for the same fetch, and no second one is made.
+	unknown := make(chan error, 1)
+	go func() { _, err := keys.keysFor(t.Context(), "k2"); unknown <- err }()
+	select {
+	case err := <-unknown:
+		t.Fatalf("a call for an unknown key answered before the fetch ended: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	require.NoError(t, <-refetch)
+	require.NoError(t, <-unknown)
+	assert.Equal(t, int32(2), fetches.Load())
+}
+
+func TestKeySet_ACallThatGivesUpDoesNotFailTheCallsWaitingOnItsFetch(t *testing.T) {
+	k1 := newSigner(t, "k1")
+	started, release := make(chan struct{}), make(chan struct{})
+	keys := newKeySet(func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", jose.JSONWebKeySet{}, ctx.Err()
+		}
+		return "iss", jose.JSONWebKeySet{Keys: []jose.JSONWebKey{k1.public()}}, nil
+	})
+
+	first, giveUp := context.WithCancel(t.Context())
+	starter := make(chan error, 1)
+	go func() { _, err := keys.keysFor(first, "k1"); starter <- err }()
+	<-started
+	waiter := make(chan error, 1)
+	go func() { _, err := keys.keysFor(t.Context(), "k1"); waiter <- err }()
+	giveUp()
+	require.ErrorIs(t, <-starter, context.Canceled, "the call that gave up ends")
+	select {
+	case err := <-waiter:
+		t.Fatalf("the waiting call ended with the one that gave up: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	require.NoError(t, <-waiter, "the waiting call gets the keys of the fetch the first call started")
+	_, err := keys.keysFor(t.Context(), "k1")
+	assert.NoError(t, err, "the keys are held for the calls after it")
 }

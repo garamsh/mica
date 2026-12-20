@@ -1,0 +1,49 @@
+name: Build the default plugins
+description: Installs mvmd from the .deb files in packages, starts it with plugins/release.sh node-start, builds the plugins ids names (all when empty) into $RUNNER_TEMP/plugins with plugins/release.sh build, owned by the runner's user, and stops mvmd whatever happened. It pushes nothing. Run it after the kvm action.
+
+inputs:
+  packages:
+    description: The directory holding the mvmctl, mvm-guest, mvm-vmm-firecracker and mvmd .deb files.
+    required: true
+  ids:
+    description: The plugins to build, separated by spaces; all of them when empty.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install mvmd
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -- "$PACKAGES"/mvmctl_*.deb "$PACKAGES"/mvm-guest_*.deb "$PACKAGES"/mvm-vmm-firecracker_*.deb "$PACKAGES"/mvmd_*.deb
+        sudo apt-get install -y --no-install-recommends "$(realpath "$1")" "$(realpath "$2")" "$(realpath "$3")" "$(realpath "$4")"
+        curl -fsSL -o "$RUNNER_TEMP/grpcurl.tar.gz" https://github.com/fullstorydev/grpcurl/releases/download/v1.9.4/grpcurl_1.9.4_linux_x86_64.tar.gz
+        echo "97e13d58d2733a0e62cd2571d1d5f0c02823f0d25282f08bddedf1ad9c5d1736  $RUNNER_TEMP/grpcurl.tar.gz" | sha256sum -c -
+        tar -xzf "$RUNNER_TEMP/grpcurl.tar.gz" -C "$RUNNER_TEMP" grpcurl
+
+    - name: Build mkfs.erofs
+      shell: bash
+      run: make erofs-utils
+
+    - name: Start mvmd
+      shell: bash
+      run: sudo GRPCURL="$RUNNER_TEMP/grpcurl" plugins/release.sh node-start "$RUNNER_TEMP/node"
+
+    - name: Build the plugins
+      shell: bash
+      env:
+        IDS: ${{ inputs.ids }}
+      run: |
+        sudo IDS="$IDS" MKFS_EROFS="$PWD/converter/target/erofs-utils/mkfs.erofs" \
+          plugins/release.sh build "$RUNNER_TEMP/node/mvmd.sock" "$RUNNER_TEMP/plugins"
+        sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/plugins"
+
+    - name: Stop mvmd
+      if: always()
+      shell: bash
+      run: |
+        sudo plugins/release.sh node-stop "$RUNNER_TEMP/node"
+        sudo tail -n 50 "$RUNNER_TEMP/node/mvmd.log" || true

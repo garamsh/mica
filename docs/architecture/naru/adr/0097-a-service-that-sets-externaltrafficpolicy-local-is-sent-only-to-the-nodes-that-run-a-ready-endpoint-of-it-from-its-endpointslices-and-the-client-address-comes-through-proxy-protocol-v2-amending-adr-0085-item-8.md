@@ -11,7 +11,7 @@ Drafted for garamsh/naru#275, part of goal garamsh/naru#262. It amends [ADR 0085
 
 - **ADR 0085 item 8 promises what naru-ccm cannot keep with an event alone.** It says a Service that sets `externalTrafficPolicy: Local` is given the cluster behaviour with an event. The exposure sends to a NodePort on every Node, and with `Local` kube-proxy drops a connection to the NodePort of a Node that runs no endpoint of the Service, so a share of the connections fails.
 - **The Service is the user's.** Changing its `externalTrafficPolicy` to `Cluster` would undo what the user asked for and would be fought over by whoever applies the Service again.
-- **The host already forwards only to what the lease lists.** A host is a candidate for an exposure only if it runs one of its backends, and its lease lists only the backends it runs ([orch.md](../orch.md)). So the backends the controller stores decide which hosts are leased.
+- **The host already forwards only to what the lease lists.** A host is a candidate for an exposure only if it runs one of its backends, and its lease lists only the backends it runs ([orch.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/orch.md)). So the backends the controller stores decide which hosts are leased.
 - **Which Node runs an endpoint is in the cluster.** The EndpointSlices of a Service say, for each endpoint, its Node and whether it is ready. A Pod that moves changes neither the Service nor the Nodes, which are what the service controller calls the provider for.
 
 ## Decision

@@ -7,10 +7,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"net"
-	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -37,9 +35,7 @@ import (
 // API server serves the Sandbox the webhooks are written against.
 func agentSandboxCRDs(t *testing.T) string {
 	t.Helper()
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "sigs.k8s.io/agent-sandbox").Output()
-	require.NoError(t, err, "find the agent-sandbox module")
-	return filepath.Join(strings.TrimSpace(string(out)), "k8s", "crds")
+	return filepath.Join(agentSandboxModule(t), "k8s", "crds")
 }
 
 // podRule is the rule of the webhooks on a Pod's create and update.

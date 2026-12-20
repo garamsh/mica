@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -88,6 +89,8 @@ type NodeAPI struct {
 	guest  *http.Transport
 	log    *slog.Logger
 	mux    *http.ServeMux
+	// removes holds each handler's runtime found to serve Remove file.
+	removes removeServed
 }
 
 // maxBodyBytes bounds a request body other than a file's.
@@ -234,6 +237,9 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 			a.log.Info("node API request forbidden", "request_id", id, "caller", caller.Name, "action", action)
 			problem(nodeapi.ProblemForbidden, fmt.Sprintf("%s is not allowed on %s/%s", action, sandbox.Namespace, sandbox.Name))
 			return
+		case target == nil && a.shim.holdsPod(sandbox):
+			problem(nodeapi.ProblemSandboxNotRunning, fmt.Sprintf("the VM of %s/%s is not running on this node", sandbox.Namespace, sandbox.Name))
+			return
 		case target == nil:
 			problem(nodeapi.ProblemSandboxNotFound, fmt.Sprintf("this node runs no VM for %s/%s", sandbox.Namespace, sandbox.Name))
 			return
@@ -262,6 +268,15 @@ func (s *Shim) vmOf(sandbox nodeapi.Sandbox) (*vm, string) {
 		return nil, ""
 	}
 	return s.vmLocked(c), s.recs.Containers[c.SandboxID].Pod.UID
+}
+
+// holdsPod answers whether the node holds a container for the Pod a Sandbox
+// runs as, whatever its process's status: a VM created and not yet started,
+// or one that ended, is the Sandbox's, not running, rather than not found.
+func (s *Shim) holdsPod(sandbox nodeapi.Sandbox) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recs.byPod(sandbox.Namespace, sandbox.Name) != nil
 }
 
 // runtimeProblem writes the problem a runtime API failure answers.
@@ -384,10 +399,29 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		return send(nodeapi.ExecEvent{Stream: stream, Data: chunk.GetData()})
 	})
 	if err != nil {
+		if r.Context().Err() != nil {
+			// The caller is gone, and nothing reads the command's output or
+			// exit: it is killed rather than left to run in the VM.
+			a.killExec(target, execID, id)
+			return
+		}
 		a.log.Warn("node API exec output", "request_id", id, "error", err)
 		return
 	}
 	_ = send(nodeapi.ExecEvent{Exit: execExit(record)})
+}
+
+// execKillTimeout bounds the kill of a command whose caller went away.
+const execKillTimeout = 10 * time.Second
+
+// killExec kills a node API command whose caller disconnected.
+func (a *NodeAPI) killExec(target *vm, execID, id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), execKillTimeout)
+	defer cancel()
+	_, err := target.runtime.SignalExec(ctx, &v1alpha2.SignalExecRequest{MachineId: target.machineID, ExecId: execID, Signal: int32(sigKill)})
+	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+		a.log.Warn("node API exec: kill the command of a caller that disconnected", "request_id", id, "error", err)
+	}
 }
 
 // execExit answers how an exec ended, as the node API states it.

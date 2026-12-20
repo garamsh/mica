@@ -98,8 +98,8 @@ func TestRelease_SignsEveryPackageFileAndSHA256SUMSAndChecksThemWithThePublicKey
 					want[n+".sig"] = true
 				}
 			}
-			require.Equal(t, 10, rpms, "the stand-in release's .rpm files")
-			require.Equal(t, 10, archs, "the stand-in release's Arch packages")
+			require.Equal(t, 6, rpms, "the stand-in release's .rpm files")
+			require.Equal(t, 6, archs, "the stand-in release's Arch packages")
 			require.ElementsMatch(t, keys(want), listing(t, dir))
 			sums, err := signature.CheckSums(dir, signature.SumsSignature)
 			require.NoError(t, err)

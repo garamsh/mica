@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -125,7 +126,7 @@ func memoryImages(sub *Substitutes, uids *machine.UIDs, pullTimeout time.Duratio
 // Store, with the Driver and the supervision of conversions, and returns the
 // store the lifecycle locates images in. Each input is checked here, so a node
 // whose kernel is not the pinned one, whose store is on a filesystem without
-// fs-verity or whose credentials are readable by others or whose CA file holds no certificate does not start.
+// fs-verity under the default integrity or whose credentials are readable by others or whose CA file holds no certificate does not start.
 func realImages(cfg Config, clock fencing.Clock, uids *machine.UIDs, pullTimeout time.Duration) (images, machine.ImageStore, error) {
 	settings, err := cfg.Conversion.settings()
 	if err != nil {
@@ -151,9 +152,13 @@ func realImages(cfg Config, clock fencing.Clock, uids *machine.UIDs, pullTimeout
 	if err != nil {
 		return images{}, nil, fmt.Errorf("the converter's Driver: %w", err)
 	}
-	store, err := imagestore.New(filepath.Join(cfg.StateDir, "images"), wallClock{})
+	store, err := imagestore.New(filepath.Join(cfg.StateDir, "images"), wallClock{}, cfg.ImageStore.options()...)
 	if err != nil {
 		return images{}, nil, err
+	}
+	if cfg.ImageStore.integrity() == imagestore.DigestAtPull {
+		slog.Warn("the image cache is checked by a digest taken at pull, not by fs-verity: no check covers a read, so a block changed on disk after the check before a boot, by a disk fault or by anyone with root on the host, reaches the guest unnoticed, and root can restore a file's modification time (ADR 0171 item 4)",
+			"integrity", imagestore.DigestAtPull, "rehash_on_boot", cfg.ImageStore.RehashOnBoot)
 	}
 	var sources ociregistry.Sources
 	if r := cfg.Registry; r != nil {

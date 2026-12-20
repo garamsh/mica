@@ -1,6 +1,6 @@
 # ADR 0103: orch records the Machine prefixes every host reports, and admits a joined host only while every admitted host has one recorded
 
-> Status: accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

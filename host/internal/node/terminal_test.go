@@ -2,14 +2,18 @@ package node
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
@@ -91,4 +95,33 @@ func TestNodeAPITerminalNeedsHTTP2(t *testing.T) {
 	p := problemOf(t, resp)
 	assert.Equal(t, nodeapi.ProblemInvalidRequest.TypeURI(), p.Type)
 	assert.Contains(t, p.Detail, "HTTP/2")
+}
+
+// slowInput is a runtime whose command takes no terminal input until
+// takeAfter, then all of it, counting the writes.
+type slowInput struct {
+	v1alpha2.RuntimeServiceClient
+	takeAfter time.Time
+	writes    atomic.Int32
+}
+
+func (s *slowInput) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecInputRequest, _ ...grpc.CallOption) (*v1alpha2.WriteExecInputResponse, error) {
+	s.writes.Add(1)
+	if time.Now().Before(s.takeAfter) {
+		return &v1alpha2.WriteExecInputResponse{AcceptedOffset: req.GetOffset()}, nil
+	}
+	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: req.GetOffset() + uint64(len(req.GetData()))}, nil
+}
+
+// Terminal input a command takes none of is written again after a growing
+// wait, not at once: over 200 ms a doubling wait from 5 ms makes about six
+// writes, where writing at once makes thousands. The setup checks the
+// command took none at first, so the input was written more than once.
+func TestTerminalInputTakenByNoneBacksOff(t *testing.T) {
+	rt := &slowInput{takeAfter: time.Now().Add(200 * time.Millisecond)}
+	end, err := writeTerminalInput(t.Context(), &vm{runtime: rt, machineID: "m"}, "e", 0, []byte("hello"), false)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(5), end)
+	require.Greater(t, rt.writes.Load(), int32(1), "the setup: the command took no input at first")
+	assert.Less(t, rt.writes.Load(), int32(20), "the writes wait between them")
 }

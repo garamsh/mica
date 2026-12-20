@@ -2,6 +2,7 @@ package bench
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -40,6 +42,9 @@ type fakeSandbox struct {
 	state      string
 	diskReads  int
 	resizeRead int
+	// suspended is a Sandbox made Suspended: its Pod is gone and its annotation names the
+	// snapshot its VM was kept in, until it is made Running.
+	suspended bool
 }
 
 // fakeWorld is a fake API server holding Sandboxes and their Pods, and a fake node API and wake
@@ -55,6 +60,11 @@ type fakeWorld struct {
 	cluster   *httptest.Server
 	wakePort  int
 	firstByte int
+	// resumes counts the Sandboxes made Running after Suspended.
+	resumes int
+	// keepPods keeps a Suspended Sandbox's Pod running, as the node agent does when its VM's
+	// snapshot fails.
+	keepPods bool
 }
 
 func newFakeWorld(t *testing.T) *fakeWorld {
@@ -107,7 +117,7 @@ func (w *fakeWorld) serveCluster(rw http.ResponseWriter, r *http.Request) {
 	defer w.mu.Unlock()
 	if name, ok := strings.CutPrefix(r.URL.Path, "/api/v1/namespaces/bench/pods/"); ok && r.Method == http.MethodGet {
 		sb, ok := w.sandboxes[name]
-		if !ok {
+		if !ok || sb.suspended {
 			notFound(rw)
 			return
 		}
@@ -145,8 +155,13 @@ func (w *fakeWorld) serveCluster(rw http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		sb.gets++
 		meta := sb.object["metadata"].(map[string]any)
-		if sb.gets >= 2 {
+		switch {
+		case sb.suspended:
+			meta["annotations"] = map[string]any{annotationSuspendSnapshot: `{"snapshotId":"suspend-c1"}`}
+		case sb.gets >= 2:
 			meta["annotations"] = map[string]any{annotationNodeEndpoint: w.node.URL}
+		default:
+			delete(meta, "annotations")
 		}
 		if sb.state == string(nodeapi.StatePaused) {
 			// The node agent's --disk-after passes between two reads.
@@ -162,6 +177,29 @@ func (w *fakeWorld) serveCluster(rw http.ResponseWriter, r *http.Request) {
 			}}}
 		} else {
 			delete(sb.object, "status")
+		}
+		writeJSON(rw, http.StatusOK, sb.object)
+	case http.MethodPatch:
+		var patch struct {
+			Spec struct {
+				OperatingMode string `json:"operatingMode"`
+			} `json:"spec"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || r.Header.Get("Content-Type") != "application/merge-patch+json" {
+			http.Error(rw, "not a merge patch of spec.operatingMode", http.StatusBadRequest)
+			return
+		}
+		switch patch.Spec.OperatingMode {
+		case "Suspended":
+			if !w.keepPods {
+				sb.suspended, sb.state = true, ""
+			}
+		case "Running":
+			if sb.suspended {
+				w.resumes++
+			}
+			// The new Pod lands on the node a moment later, as a created one does.
+			sb.suspended, sb.gets = false, 0
 		}
 		writeJSON(rw, http.StatusOK, sb.object)
 	case http.MethodDelete:
@@ -357,6 +395,41 @@ func TestSandbox_RunDisk(t *testing.T) {
 	for _, field := range []string{"runs", "failed", "p50_ms", "p95_ms", "run_ms", "memory_restored"} {
 		require.Contains(t, decoded.Disk, field, "the report names the field %s", field)
 	}
+}
+
+func TestSandbox_RunSuspend(t *testing.T) {
+	w := newFakeWorld(t)
+	b := w.backend(t, testToken)
+
+	sc := RunSuspend(t.Context(), b, testSpec(), 2)
+
+	require.Equal(t, 2, sc.Runs, "errors: %v", sc.Errors)
+	require.Zero(t, sc.Failed)
+	requireStatsFilled(t, sc)
+	require.Equal(t, []string{suspendName}, w.deletedNames())
+	data, err := json.Marshal(Report{Suspend: sc})
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"suspend":{`)
+}
+
+// A Sandbox whose Pod does not end, as when the node agent refuses to end it without its VM's
+// snapshot, fails the round rather than timing a Pod that never left.
+func TestSandbox_SuspendWaitsForThePodToEnd(t *testing.T) {
+	w := newFakeWorld(t)
+	b := w.backend(t, testToken)
+	w.keepPods = true
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	sc := RunSuspend(ctx, b, testSpec(), 1)
+
+	// TestSandbox_RunSuspend is the control: the same round, with the Pod ending, is timed.
+	require.Zero(t, sc.Runs)
+	require.Equal(t, 1, sc.Failed)
+	require.Contains(t, sc.Errors[0], "suspend "+suspendName)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	require.Zero(t, w.resumes, "the Sandbox is not made Running while its Pod runs")
 }
 
 func TestMemoryHeld(t *testing.T) {

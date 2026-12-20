@@ -1,0 +1,1 @@
+{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:df104947aa88cd2fa6f2777fa13419e5f34a2e85b481aa0455e22569455edc20","size":1075,"artifactType":"application/vnd.garam.mvmd.snapshot.v1","annotations":{"org.opencontainers.image.ref.name":"fixture"}}]}

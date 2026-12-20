@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -397,3 +398,43 @@ func TestAuthorizer_ALabelReadThatFailsRefuses(t *testing.T) {
 type deciderFunc func(context.Context, node.Access) (bool, error)
 
 func (f deciderFunc) decide(ctx context.Context, a node.Access) (bool, error) { return f(ctx, a) }
+
+// groupDecider allows a caller in the group admins and counts its calls.
+type groupDecider struct{ calls int }
+
+func (d *groupDecider) decide(_ context.Context, a node.Access) (bool, error) {
+	d.calls++
+	return slices.Contains(a.Caller.Groups, "admins"), nil
+}
+
+func TestAuthorizer_ADecisionIsNotReusedForACallerOfOtherGroupsOrAttributes(t *testing.T) {
+	d := &groupDecider{}
+	authz := newAuthorizer(d, nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	as := func(groups []string, attributes map[string][]string) node.Access {
+		a := access("alice", nodeapi.ActionWake)
+		a.Caller.Groups, a.Caller.Attributes = groups, attributes
+		return a
+	}
+
+	allowed, err := authz.Authorize(t.Context(), as([]string{"admins"}, nil))
+	require.NoError(t, err)
+	require.True(t, allowed)
+	allowed, err = authz.Authorize(t.Context(), as([]string{"admins"}, nil))
+	require.NoError(t, err)
+	assert.True(t, allowed)
+	assert.Equal(t, 1, d.calls, "the same groups reuse the decision, in any order")
+	_, err = authz.Authorize(t.Context(), as([]string{"ops", "admins"}, nil))
+	require.NoError(t, err)
+	_, err = authz.Authorize(t.Context(), as([]string{"admins", "ops"}, nil))
+	require.NoError(t, err)
+	assert.Equal(t, 2, d.calls)
+
+	allowed, err = authz.Authorize(t.Context(), as([]string{"viewers"}, nil))
+	require.NoError(t, err)
+	assert.False(t, allowed, "the allow of alice in admins is not given to alice in viewers")
+	assert.Equal(t, 3, d.calls)
+
+	_, err = authz.Authorize(t.Context(), as([]string{"admins"}, map[string][]string{"team": {"infra"}}))
+	require.NoError(t, err)
+	assert.Equal(t, 4, d.calls, "other attributes are another decision")
+}

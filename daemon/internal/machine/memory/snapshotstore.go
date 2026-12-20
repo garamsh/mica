@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -61,9 +62,14 @@ func (s *SnapshotStore) Put(ctx context.Context, snapshot machine.Snapshot, file
 }
 
 // Get implements machine.SnapshotStore.
-func (s *SnapshotStore) Get(_ context.Context, id machine.SnapshotID) (machine.Snapshot, machine.SnapshotFiles, error) {
+// It holds whole files only, so it refuses to index one: the memory Driver
+// names none.
+func (s *SnapshotStore) Get(_ context.Context, id machine.SnapshotID, indexed ...string) (machine.Snapshot, machine.SnapshotFiles, error) {
 	if err := s.Enter("get"); err != nil {
 		return machine.Snapshot{}, machine.SnapshotFiles{}, err
+	}
+	if len(indexed) > 0 {
+		return machine.Snapshot{}, machine.SnapshotFiles{}, fmt.Errorf("the memory store indexes no state file, and %q were asked", indexed)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

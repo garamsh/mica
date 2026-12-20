@@ -3,8 +3,11 @@
 // the mvmd of the Pod's runtime handler, serves the node API on those VMs
 // over TLS 1.3 (ADR 0125), writes on each VM's Sandbox the node API's
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
-// VM in memory or on the node's disk (ADR 0167), and serves its metrics and
-// exports its spans as ADR 0161 says.
+// VM in memory or on the node's disk (ADR 0167), gives the egress gateway
+// its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7) and
+// the EgressRoutes those name (ADR 0175), reclaims from each handler's mvmd
+// what nothing owns any more after a grace (ADR 0176), and serves its metrics
+// and exports its spans as ADR 0161 says.
 package main
 
 import (
@@ -13,22 +16,30 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
+	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/garamsh/sluice/egressapi"
 	"google.golang.org/grpc"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/garamsh/mvmd/host/internal/node"
 	"github.com/garamsh/mvmd/host/internal/node/nodeauth"
+	"github.com/garamsh/mvmd/host/internal/node/oci"
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
 	"github.com/garamsh/mvmd/lib/metrics"
+	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/lib/runtimeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/shimapi"
@@ -79,6 +90,12 @@ func run() error {
 		sleepMem   = flag.String("disk-sleep-memory", "16Mi", "the memory request, as a Kubernetes quantity, a Pod's container is shrunk to while its VM sleeps on the node's disk")
 		wakeHost   = flag.String("wake-host", "", "the address the node ports a Pod's "+node.AnnotationWakePorts+" annotation names are served on; empty is every address of the node")
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
+		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
+		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which mvmd's network.gateway.address names; required with --egress-control")
+		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's mvmd reports, such as the node's LAN")
+		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
+		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's mvmd; above zero")
+		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -87,6 +104,17 @@ func run() error {
 		return errors.New("no --runtime is given: the node serves no handler")
 	}
 	diskOpts, err := diskSleeperOptions(*diskAfter, *reserve, *sleepMem)
+	if err != nil {
+		return err
+	}
+	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden, *secretsNS)
+	if err != nil {
+		return err
+	}
+	if *reclaimAt <= 0 {
+		return fmt.Errorf("--reclaim-after %s is not above zero: nothing is deleted without a grace", *reclaimAt)
+	}
+	budget, err := templateDiskBudget(*bakeBudget)
 	if err != nil {
 		return err
 	}
@@ -159,14 +187,47 @@ func run() error {
 	}
 
 	var snapshots *node.Snapshotter
+	var suspends *node.Suspender
+	// The release window (ADR 0188): the shim's is checked at its Info, the
+	// controller's read from the RuntimeClasses of the node's handlers.
+	window := node.NewWindow(release.Version())
+	shim.SetWindow(window)
+	var windows *node.WindowReporter
+	if api != nil && *nodeName != "" {
+		windows = node.NewWindowReporter(window, api, api, *nodeName, slices.Sorted(maps.Keys(clients)), 0, log)
+	}
 	switch {
 	case api == nil:
 	case *nodeName == "":
-		log.Warn("neither --node-name nor NODE_NAME names the node: SandboxSnapshots are not taken here, and no VM is restored from one")
+		log.Warn("neither --node-name nor NODE_NAME names the node: SandboxSnapshots are not taken here, no VM is restored from one, and a Suspended Sandbox's VM is not kept")
 	default:
 		// Made before the shim API is served, so a Pod's create already
 		// restores from the SandboxSnapshot its Sandbox names.
 		snapshots = node.NewSnapshotter(shim, api, api, api, *nodeName, 0, log)
+		// Made before the shim API is served too, so a Pod's create already
+		// restores from its Suspended Sandbox's snapshot (ADR 0187).
+		suspends = node.NewSuspender(shim, api, api, *nodeName, 0, log)
+	}
+	var templates *node.Templates
+	var reclaimer *node.Reclaimer
+	var plugins *node.Plugins
+	if api != nil {
+		if plugins, err = node.NewPlugins(shim, api, api, node.PluginOptions{
+			Registry: oci.New(&http.Client{}),
+			Policies: api,
+			Dir:      filepath.Join(filepath.Dir(*statePath), "plugins"),
+			Endpoint: apiEndpoint,
+		}, log); err != nil {
+			return err
+		}
+		// Made before the shim API is served too, so a Pod's create already
+		// starts from its template's snapshot.
+		templates = node.NewTemplates(shim, api, api, node.TemplateOptions{Plugins: plugins, DiskBudget: budget}, log)
+		if reclaimer, err = node.NewReclaimer(shim, api, api, api, api, node.ReclaimOptions{Grace: *reclaimAt, Node: *nodeName}, log); err != nil {
+			return err
+		}
+	} else {
+		log.Warn("the node agent reaches no API server: nothing is reclaimed from the handlers' mvmd, since no owner can be read")
 	}
 
 	lis, err := listenRootOnly(*shimSocket)
@@ -195,6 +256,14 @@ func run() error {
 		go reporter.Run(ctx)
 		wake := node.NewWakeProxy(shim, api, *wakeHost, 0, log)
 		go wake.Run(ctx)
+		go plugins.Run(ctx)
+	}
+	switch {
+	case *egressCtl == "":
+	case api == nil:
+		log.Warn("the node agent reaches no API server: it reads no EgressPolicy, and the egress gateway gets no table from it")
+	default:
+		go node.NewEgress(shim, api, api, api, api, egressapi.NewClient(*egressCtl), egressOpts, 0, log).Run(ctx)
 	}
 	if *idleAfter > 0 {
 		go node.NewIdlePauser(shim, *idleAfter, 0, log).Run(ctx)
@@ -205,6 +274,18 @@ func run() error {
 	go node.NewDiskSleeper(shim, diskOpts, log).Run(ctx)
 	if snapshots != nil {
 		go snapshots.Run(ctx)
+	}
+	if suspends != nil {
+		go suspends.Run(ctx)
+	}
+	if windows != nil {
+		go windows.Run(ctx)
+	}
+	if templates != nil {
+		go templates.Run(ctx)
+	}
+	if reclaimer != nil {
+		go reclaimer.Run(ctx)
 	}
 	if err := startNodeCheck(ctx, *hostRoot, *nodeName, api, log); err != nil {
 		log.Warn("the node's requirements are not written on the Node", "condition", nodecheck.ConditionType, "error", err)
@@ -235,6 +316,15 @@ func run() error {
 }
 
 // diskSleeperOptions answers the node-disk depth's settings from its flags.
+// templateDiskBudget reads --template-disk-budget as bytes, zero for none.
+func templateDiskBudget(value string) (uint64, error) {
+	q, err := resource.ParseQuantity(value)
+	if err != nil || q.Sign() < 0 {
+		return 0, fmt.Errorf("--template-disk-budget %q is not a quantity of at least 0", value)
+	}
+	return uint64(q.Value()), nil
+}
+
 func diskSleeperOptions(after time.Duration, reserve, sleepMemory string) (node.DiskSleeperOptions, error) {
 	if after < 0 {
 		return node.DiskSleeperOptions{}, fmt.Errorf("--disk-after %s is negative", after)
@@ -248,6 +338,36 @@ func diskSleeperOptions(after time.Duration, reserve, sleepMemory string) (node.
 		return node.DiskSleeperOptions{}, fmt.Errorf("--disk-sleep-memory %q is not a quantity of at least 0", sleepMemory)
 	}
 	return node.DiskSleeperOptions{After: after, Reserve: uint64(r.Value()), SleepRequest: m}, nil
+}
+
+// egressOptions answers the gateway table's settings from their flags; with
+// no control socket they are not read.
+func egressOptions(control, listen, forbidden, secretNamespace string) (node.EgressOptions, error) {
+	if control == "" {
+		return node.EgressOptions{}, nil
+	}
+	if !filepath.IsAbs(control) {
+		return node.EgressOptions{}, fmt.Errorf("--egress-control %q is not an absolute path", control)
+	}
+	addr, err := netip.ParseAddr(listen)
+	if err != nil || !addr.Is4() {
+		return node.EgressOptions{}, fmt.Errorf("--egress-listen %q is not an IPv4 address", listen)
+	}
+	if secretNamespace != "" && len(validation.IsDNS1123Label(secretNamespace)) > 0 {
+		return node.EgressOptions{}, fmt.Errorf("--egress-secret-namespace %q is not a namespace's name", secretNamespace)
+	}
+	opts := node.EgressOptions{Listen: addr, SecretNamespace: secretNamespace}
+	for s := range strings.SplitSeq(forbidden, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return node.EgressOptions{}, fmt.Errorf("--egress-forbidden: %w", err)
+		}
+		opts.Forbidden = append(opts.Forbidden, p.Masked())
+	}
+	return opts, nil
 }
 
 // startNodeCheck checks the node's requirements now and every

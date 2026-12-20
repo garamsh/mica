@@ -1,6 +1,6 @@
 # ADR 0119: the proxy role is the operator's grant, and orch tells every host the proxy peers and the mesh pool with its peers, superseding ADR 0112 items 5, 6 and 7 in part
 
-> Status: accepted
+> Status: retired by PR #1250: mvm-proxy was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-28
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

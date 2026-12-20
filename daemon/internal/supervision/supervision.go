@@ -315,6 +315,7 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			RunDirInPath:     machine.InRunDir,
 			Cgroup:           cgroups.vmm,
 			HostDirectory:    toHostDirectory(process, runDir),
+			PageServer:       toPageServer(process, runDir),
 		})
 		return err
 	})
@@ -633,6 +634,20 @@ func tail(raw []byte, n int) string {
 		s = s[len(s)-n:]
 	}
 	return s
+}
+
+// toPageServer is the page server of a process description as the supervisor
+// is asked to start it, its socket a file in the run directory (ADR 0177); nil
+// for a process with none.
+func toPageServer(p machine.ProcessDescription, runDir string) *pb.PageServer {
+	if p.PageServer == nil {
+		return nil
+	}
+	return &pb.PageServer{
+		Index:  p.PageServer.Index,
+		Chunks: p.PageServer.Chunks,
+		Socket: filepath.Join(runDir, machine.PageServerSocket),
+	}
 }
 
 // toHostDirectory is the host directory of a process description as the

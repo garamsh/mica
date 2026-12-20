@@ -254,6 +254,17 @@ type CatchUp struct {
 	// HostTime is the host's wall clock when the restore sent this.
 	HostTime time.Time
 	Network  GuestNetwork
+	// Identity, when set, is the new identity the guest takes (ADR 0172); nil
+	// keeps the snapshot's.
+	Identity *GuestIdentity
+}
+
+// GuestIdentity is the name a guest gives itself and its machine ID.
+type GuestIdentity struct {
+	// Hostname is a DNS label (CheckHostname).
+	Hostname string
+	// MachineID is 32 lower-case hex digits drawn afresh for one restore.
+	MachineID string
 }
 
 // WallClock is the host's wall clock, which a restored guest is set to.
@@ -405,6 +416,11 @@ type Guest interface {
 	// has the agent mount the disk there (ADR 0053); a repeat carries the same
 	// MountPath and ReadOnly.
 	FindDisk(ctx context.Context, id MachineID, a DiskAttachment) error
+	// ApplyPlugins asks the agent to merge the plugins, the whole list, the
+	// first lowest, and returns the exec each service runs under. A plugin
+	// built for another base is a *PluginRefusedError, and the guest changed
+	// nothing.
+	ApplyPlugins(ctx context.Context, id MachineID, plugins []GuestPlugin) ([]PluginServiceExec, error)
 	// GrowDisk asks the agent to read the device size of a disk it found and
 	// to grow the ext4 filesystem mounted from it to that size (ADR 0050,
 	// 0055), and returns the device size the guest sees. A disk with no mount

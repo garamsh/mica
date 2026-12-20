@@ -1,6 +1,6 @@
 # ADR 0043: the host API snapshots and resumes a microVM, gives it a fence of its own, and its types and client are the module lib/hostapi
 
-> Status: accepted
+> Status: retired by PR #1250: mvm-hostd and its host API were removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

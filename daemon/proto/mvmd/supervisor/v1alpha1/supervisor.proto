@@ -103,6 +103,24 @@ message StartRequest {
   // starts a virtiofsd for it before the process and ends the namespace if the
   // virtiofsd ends. Absent from a release that did not offer it.
   HostDirectory host_directory = 10;
+  // The page server of a restore whose guest memory is served through
+  // userfaultfd (ADR 0177). When set, the supervisor starts it before the
+  // process, confined as the process is, and ends the namespace if it ends.
+  // Absent from a release that did not offer it.
+  PageServer page_server = 11;
+}
+
+// PageServer serves one restored guest's memory from its snapshot's chunks.
+message PageServer {
+  // The host path of the memory file's chunk index: absolute and clean.
+  string index = 1;
+  // The host paths of the chunks the index names: absolute and clean, each a
+  // file named by its SHA-256 in lowercase hex, which is the name it has in the
+  // page server's root. The supervisor does not hash them; the page server
+  // checks each before it serves a page of it.
+  repeated string chunks = 2;
+  // The socket the page server listens on: a file directly in run_dir.
+  string socket = 3;
 }
 
 // HostDirectory is the directory a virtiofsd serves to one Machine's guest.

@@ -12,7 +12,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/garamsh/mvmd/lib/layout/pki"
-	"github.com/garamsh/mvmd/lib/wire"
 )
 
 // File is the operator's client file: where to reach Nodes, the Node API authority's certificate
@@ -23,10 +22,6 @@ type File struct {
 	Certificate string   `yaml:"certificate"`
 	Key         string   `yaml:"key"`
 }
-
-// Address returns a Node's address as host:port: an IP address, with wire.NodeAPIPort when it has no
-// port. The Node's serving certificate names IP addresses, so a name is refused.
-func Address(s string) (string, error) { return AddressPort(s, wire.NodeAPIPort) }
 
 // AddressPort is Address with port in place of wire.NodeAPIPort.
 func AddressPort(s, port string) (string, error) {

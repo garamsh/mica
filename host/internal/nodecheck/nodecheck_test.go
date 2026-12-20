@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/host/internal/nodecheck"
-	"github.com/garamsh/mvmd/lib/hostapi"
 )
 
 const release = "6.12.48+deb13-amd64"
@@ -178,7 +177,7 @@ func TestCheckReportsANestedNodeAsMetAndSlower(t *testing.T) {
 
 	report := nodecheck.Check(nodecheck.Host{Root: root, Machine: "x86_64"}, goodRuntime())
 
-	assert.Equal(t, hostapi.VirtualizationNested, report.Virtualization)
+	assert.Equal(t, nodecheck.VirtualizationNested, report.Virtualization)
 	status, _, message := report.Condition()
 	assert.Equal(t, "True", status)
 	assert.Contains(t, message, "nested virtualization")

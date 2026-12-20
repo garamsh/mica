@@ -104,23 +104,35 @@ func (b *PortBook) remember(podUID string, e exposure) {
 }
 
 // exposed answers what the Sandbox of the Pod of podUID exposes, read from the
-// API server once per Pod uid.
+// API server once per Pod uid. The read is made as a change is, one at a
+// time, so a change made while it runs is not overwritten by what it read
+// before.
 func (b *PortBook) exposed(ctx context.Context, sandbox nodeapi.Sandbox, podUID string) (exposure, error) {
-	b.mu.Lock()
-	e, ok := b.known[podUID]
-	b.mu.Unlock()
-	if ok {
+	if e, ok := b.lookup(podUID); ok {
+		return e, nil
+	}
+	b.change.Lock()
+	defer b.change.Unlock()
+	if e, ok := b.lookup(podUID); ok {
 		return e, nil
 	}
 	obj, err := b.sandboxes.Sandbox(ctx, sandbox)
 	if err != nil {
 		return exposure{}, err
 	}
-	if e, err = exposureOf(obj); err != nil {
+	e, err := exposureOf(obj)
+	if err != nil {
 		return exposure{}, err
 	}
 	b.remember(podUID, e)
 	return e, nil
+}
+
+func (b *PortBook) lookup(podUID string) (exposure, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.known[podUID]
+	return e, ok
 }
 
 // set exposes port on the Sandbox, or closes it when open is false, and

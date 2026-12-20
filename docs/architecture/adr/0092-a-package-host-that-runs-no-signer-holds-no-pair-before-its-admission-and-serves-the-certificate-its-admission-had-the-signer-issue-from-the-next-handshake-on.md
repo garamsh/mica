@@ -1,6 +1,6 @@
 # ADR 0092: A package host that runs no signer holds no pair before its admission and serves the certificate its admission had the signer issue from the next handshake on
 
-> Status: accepted
+> Status: retired by PR #1250: the package-host cluster of the signer, orch and mvm-hostd was removed (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -54,10 +54,6 @@ type Sources struct {
 //	bin/naru-credstub                  the interpreter of a stand-in credential helper (naru ADR 0026)
 //	bin/naru-storageprobe              reports on a storage disk (naru ADR 0027)
 //	bin/naru-loginprobe                reports a Node's listeners, shells and terminal readers (naru ADR 0047)
-//	bin/naru-nftprobe                  prints the host's nftables counters (image.md)
-//	bin/naru-lanclient                 connects to a leased LAN address and prints the answers (image.md)
-//	bin/naru-meshprobe                 connects between the hosts' mesh addresses (image.md)
-//	bin/naru-keyprobe                  scans for the private keys of given authorities (image.md)
 //	registry/                          see WriteRegistry
 //
 // The extension make image built (extensions/naru-orch.sqfs) is stored beside
@@ -98,10 +94,6 @@ func Stage(src Sources, out string) (Inputs, error) {
 		{"tooling/qemu", "./cmd/naru-entry", filepath.Join(entryDir, "entry")},
 		{"tooling/qemu", "./cmd/naru-storageprobe", filepath.Join(bin, "naru-storageprobe")},
 		{"tooling/qemu", "./cmd/naru-loginprobe", filepath.Join(bin, "naru-loginprobe")},
-		{"tooling/qemu", "./cmd/naru-nftprobe", filepath.Join(bin, "naru-nftprobe")},
-		{"tooling/qemu", "./cmd/naru-lanclient", filepath.Join(bin, "naru-lanclient")},
-		{"tooling/qemu", "./cmd/naru-meshprobe", filepath.Join(bin, "naru-meshprobe")},
-		{"tooling/qemu", "./cmd/naru-keyprobe", filepath.Join(bin, "naru-keyprobe")},
 		{"tooling/qemu", "./cmd/naru-mvmdlist", filepath.Join(bin, "naru-mvmdlist")},
 		{"tooling/qemu", "./cmd/naru-mvmroute", filepath.Join(bin, "naru-mvmroute")},
 		{"tooling/probe", "./cmd/naru-probe", filepath.Join(bin, "naru-probe")},

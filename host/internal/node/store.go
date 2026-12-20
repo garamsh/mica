@@ -12,7 +12,10 @@ import (
 	"os"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/garamsh/mvmd/lib/atomicfile"
+	"github.com/garamsh/mvmd/lib/nodeapi"
 )
 
 // kind is what a held container is in its Pod.
@@ -98,10 +101,70 @@ type container struct {
 	// StaleSnapshots are snapshots of the VM no longer needed and not yet
 	// deleted on mvmd.
 	StaleSnapshots []snapshotRef `json:"staleSnapshots,omitempty"`
+	// PluginLayers are the plugin layers the VM had attached when the node
+	// agent last saw it run, so their blobs stay in the cache while it is
+	// stopped or asleep, across a restart of the node agent too.
+	PluginLayers []string `json:"pluginLayers,omitempty"`
 	// FromSnapshot is the SandboxSnapshot's snapshot the VM is restored
 	// from at its start instead of booted (ADR 0169 item 5). The snapshot
 	// is the SandboxSnapshot's, never deleted with the container.
 	FromSnapshot *snapshotRef `json:"fromSnapshot,omitempty"`
+	// FromSuspend says FromSnapshot is the Sandbox's suspend snapshot.
+	FromSuspend bool `json:"fromSuspend,omitempty"`
+	// FromTemplate is the template snapshot the VM is restored from at its
+	// start, or put to sleep on the node's disk as when it is a warm pool's
+	// (ADR 0172). The snapshot is the node's, never deleted with the
+	// container.
+	FromTemplate *templateStart `json:"fromTemplate,omitempty"`
+}
+
+// templateStart is how a container's VM starts from its template's snapshot.
+type templateStart struct {
+	Key      string      `json:"key"`
+	Snapshot snapshotRef `json:"snapshot"`
+	// Hostname is the new identity's hostname, from the Pod's name.
+	Hostname string `json:"hostname"`
+	// MemoryBytes is the template VM's memory.
+	MemoryBytes uint64 `json:"memoryBytes"`
+	// Pooled says the Sandbox was a warm pool's at the create, so its VM
+	// waits on the node's disk until the Sandbox is claimed or used.
+	Pooled bool `json:"pooled,omitempty"`
+}
+
+// templateSnapshot is a template snapshot the node holds (ADR 0172).
+type templateSnapshot struct {
+	// Template is the SandboxTemplate, as namespace/name.
+	Template string      `json:"template"`
+	Handler  string      `json:"handler"`
+	Snapshot snapshotRef `json:"snapshot"`
+	// MemoryBytes is the template VM's memory.
+	MemoryBytes uint64 `json:"memoryBytes"`
+	// Superseded says a newer snapshot of the template was made, so this one
+	// is deleted once no container's VM is to be restored from it.
+	Superseded bool `json:"superseded,omitempty"`
+	// Generation is the SandboxTemplate's metadata.generation the snapshot
+	// was made at; zero in a record written before it was kept.
+	Generation int64 `json:"generation,omitempty"`
+	// Combination names the plugins baked into it, empty for none, which a
+	// newer snapshot of the template supersedes it only for (ADR 0184).
+	Combination string `json:"combination,omitempty"`
+	// Plugins are the plugins baked into it in the slots they hold, whose
+	// blobs the plugin cache keeps and whose layers its restore attaches.
+	Plugins []templatePlugin `json:"plugins,omitempty"`
+	// SizeBytes is the snapshot's size as its handler's mvmd lists it, which
+	// the disk budget counts; zero in a record written before it was kept.
+	SizeBytes uint64 `json:"sizeBytes,omitempty"`
+	// LastUsed is when a container last started from it.
+	LastUsed time.Time `json:"lastUsed,omitzero"`
+}
+
+// templatePlugin is a plugin baked into a template snapshot: its name, its
+// ref by digest, every blob of it, and its layers in the slots they hold.
+type templatePlugin struct {
+	Name   string   `json:"name"`
+	Ref    string   `json:"ref"`
+	Blobs  []string `json:"blobs"`
+	Layers []string `json:"layers"`
 }
 
 // snapshotRef names a snapshot on mvmd by its identifier and digest.
@@ -121,6 +184,11 @@ type diskSleep struct {
 	// MemoryBytes is the VM's memory, which its restore takes from the
 	// node's wake reserve.
 	MemoryBytes uint64 `json:"memoryBytes"`
+	// Template says the snapshot is a template snapshot the node shares, never
+	// deleted with the container, and Hostname the new identity its restore
+	// gives (ADR 0172).
+	Template bool   `json:"template,omitempty"`
+	Hostname string `json:"hostname,omitempty"`
 	// NetworkPolicy is the Machine's policy as protojson, which the restore
 	// applies to the restored Machine.
 	NetworkPolicy json.RawMessage `json:"networkPolicy,omitempty"`
@@ -143,7 +211,9 @@ type podMemory struct {
 	// Shrunk says the API server took the shrink.
 	Shrunk bool `json:"shrunk,omitempty"`
 	// Refused is why the request is left as it is: the API server refused
-	// the shrink, or the Pod's spec does not allow one.
+	// the shrink, or the Pod's spec does not allow one; or, Shrunk, why the
+	// grow is not asked again until the VM's next wake: the API server
+	// refused it.
 	Refused string `json:"refused,omitempty"`
 	// Reserve is the memory the VM runs on from the node's wake reserve
 	// since its restore, until the grow is in effect; zero when it runs on
@@ -153,8 +223,11 @@ type podMemory struct {
 	// counts against the reserve no more.
 	Covered bool `json:"covered,omitempty"`
 	// Suspended says the grow was answered Infeasible and the Sandbox was
-	// made Suspended.
+	// made Suspended, or found gone.
 	Suspended bool `json:"suspended,omitempty"`
+	// Grown says the API server took the grow: the Pod's spec requests
+	// Request again, whether or not the kubelet holds it yet.
+	Grown bool `json:"grown,omitempty"`
 }
 
 // records is everything the node agent keeps, as written to its state file.
@@ -163,6 +236,40 @@ type records struct {
 	Version    int                   `json:"version"`
 	NextPID    uint32                `json:"nextPid"`
 	Containers map[string]*container `json:"containers"`
+	// Templates are the template snapshots the node holds, by their key.
+	Templates map[string]*templateSnapshot `json:"templates,omitempty"`
+	// Suspended are the snapshots of the VMs of Suspended Sandboxes, by the
+	// Sandbox's namespace and name, which hold them until a Pod is restored
+	// from them or the Sandbox no longer names them (ADR 0187).
+	Suspended map[string]*suspendSnapshot `json:"suspended,omitempty"`
+	// Reported are the Sandboxes the Reporter wrote its report on and has
+	// not taken it off, so a restarted node agent takes it off one whose
+	// Pod left the node meanwhile.
+	Reported []nodeapi.Sandbox `json:"reported,omitempty"`
+}
+
+// suspendSnapshot is the snapshot a Suspended Sandbox's VM was written to
+// before its Pod ended.
+type suspendSnapshot struct {
+	Handler     string      `json:"handler"`
+	Snapshot    snapshotRef `json:"snapshot"`
+	ImageDigest string      `json:"imageDigest,omitempty"`
+	// SandboxUID is the uid of the Sandbox it was taken for, and ContainerID
+	// the container whose VM it was taken of.
+	SandboxUID  string `json:"sandboxUid,omitempty"`
+	ContainerID string `json:"containerId,omitempty"`
+	// TakenAt is when it was taken; Annotated says the Sandbox names it and is
+	// pinned to the node, and Restored that a Pod's VM was restored from it.
+	// A record is written before the snapshot is taken, its digest empty
+	// until mvmd answers it, so a snapshot cut short by a restart is found.
+	TakenAt   time.Time `json:"takenAt"`
+	Annotated bool      `json:"annotated,omitempty"`
+	Restored  bool      `json:"restored,omitempty"`
+	// OriginalTerms are the required node affinity terms of the Sandbox's
+	// podTemplate before the pin, which taking the pin off puts back;
+	// TermsKept says they were read, and the pin may have been written.
+	OriginalTerms []corev1.NodeSelectorTerm `json:"originalTerms,omitempty"`
+	TermsKept     bool                      `json:"termsKept,omitempty"`
 }
 
 const recordsVersion = 1

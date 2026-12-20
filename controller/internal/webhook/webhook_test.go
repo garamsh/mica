@@ -71,6 +71,23 @@ func TestPodHandler_RefusesAnMvmdPodNamingEachField(t *testing.T) {
 	}
 }
 
+func TestPodHandler_AnUpdateIsRefusedOnlyForWhatTheOldPodDidNotHold(t *testing.T) {
+	old := refusedPod("mvmd-light")
+	relabelled := old.DeepCopy()
+	relabelled.Labels = map[string]string{"changed": "true"}
+
+	response := podHandler(t).Handle(context.Background(), updateRequest(t, old, relabelled))
+
+	assert.True(t, response.Allowed, "a Pod made before the rules is not stopped by what it already held")
+
+	added := old.DeepCopy()
+	added.Spec.Containers[0].ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}}}
+	response = podHandler(t).Handle(context.Background(), updateRequest(t, old, added))
+
+	require.False(t, response.Allowed, "the control: a refusal the old Pod did not hold still stands")
+	assert.Equal(t, "spec.containers[0].readinessProbe: a Pod of an mvmd RuntimeClass carries no probe, which its VM fails while it sleeps", response.Result.Message)
+}
+
 func TestPodHandler_AllowsAPodOfAnotherRuntimeClass(t *testing.T) {
 	response := podHandler(t).Handle(context.Background(), podRequest(t, admissionv1.Create, refusedPod("runc")))
 

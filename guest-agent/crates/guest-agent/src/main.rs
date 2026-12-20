@@ -49,6 +49,7 @@ fn main() {
         console: Arc::new(guest_agent::LinuxConsole),
         entropy: Arc::new(guest_agent::LinuxEntropy),
         clock: Arc::new(guest_agent::LinuxClock),
+        identity: Arc::new(guest_agent::LinuxIdentity),
         disks: Arc::new(guest_agent::LinuxDisks::default()),
         resources: Arc::new(guest_agent::LinuxResources::default()),
         layers: Arc::new(guest_agent::LinuxLayers::default()),

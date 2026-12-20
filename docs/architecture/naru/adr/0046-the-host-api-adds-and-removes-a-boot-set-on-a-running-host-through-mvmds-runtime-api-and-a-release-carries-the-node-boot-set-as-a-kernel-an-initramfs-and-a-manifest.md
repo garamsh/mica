@@ -1,6 +1,6 @@
 # ADR 0046: the host API adds and removes a boot set on a running host through mvmd's runtime API, and a release carries the Node boot set as a kernel, an initramfs and a manifest
 
-> Status: accepted; items 4 to 8 superseded by [ADR 0142](./0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md)
+> Status: retired by PR #1250: the host API's boot sets were removed with mvm-hostd (garamsh/mvmd#1148); it was accepted; items 4 to 8 superseded by [ADR 0142](./0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md)
 > Date: 2026-11-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

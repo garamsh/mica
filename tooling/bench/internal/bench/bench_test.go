@@ -4,38 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/garamsh/mvmd/lib/machineapi"
-	"github.com/garamsh/mvmd/lib/machineapi/machineapifake"
 )
 
-// testSpec is the spec a benchmark Machine is asked to be in the tests: an image of the shape
-// Spec.Check accepts.
+// testSpec is the spec a benchmark Machine is asked to be in the tests.
 func testSpec() Spec {
 	return Spec{
-		Image:         "example.test/bench@sha256:" + strings.Repeat("a", 64),
-		CPU:           1,
-		MemoryBytes:   256 << 20,
-		RootDiskBytes: 1 << 30,
+		Image:       "example.test/bench@sha256:" + strings.Repeat("a", 64),
+		CPU:         1,
+		MemoryBytes: 256 << 20,
 	}
-}
-
-// requireGone asserts the Fake no longer knows the Machine name: its delete has settled and the
-// name is free again.
-func requireGone(t *testing.T, client *machineapi.Client, name string) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		_, err := client.Machine(context.Background(), name)
-		var apiErr *machineapi.Error
-		return errors.As(err, &apiErr) && apiErr.Code == machineapi.CodeNotFound
-	}, time.Second, 10*time.Millisecond, "the Machine %s is gone", name)
 }
 
 // requireJSONFields asserts the scenario marshals with the report's field names filled in.
@@ -65,9 +48,7 @@ func requireStatsFilled(t *testing.T, sc *Scenario) {
 }
 
 func TestRunCold(t *testing.T) {
-	srv := machineapifake.Start(t, machineapifake.Options{Latency: 10 * time.Millisecond})
-	client := srv.Client("bench-test")
-	b := NewMachineAPI(client)
+	b := &stubBackend{latency: 10 * time.Millisecond}
 
 	sc := RunCold(context.Background(), b, testSpec(), 3)
 
@@ -80,15 +61,11 @@ func TestRunCold(t *testing.T) {
 	}
 	requireStatsFilled(t, sc)
 	requireJSONFields(t, sc)
-	for i := range 3 {
-		requireGone(t, client, fmt.Sprintf("bench-%d", i+1))
-	}
+	require.Equal(t, []string{"bench-1", "bench-2", "bench-3"}, b.deleted)
 }
 
 func TestRunResume(t *testing.T) {
-	srv := machineapifake.Start(t, machineapifake.Options{Latency: 10 * time.Millisecond})
-	client := srv.Client("bench-test")
-	b := NewMachineAPI(client)
+	b := &stubBackend{latency: 10 * time.Millisecond}
 
 	sc := RunResume(context.Background(), b, testSpec(), 3)
 
@@ -101,11 +78,13 @@ func TestRunResume(t *testing.T) {
 	}
 	requireStatsFilled(t, sc)
 	requireJSONFields(t, sc)
-	requireGone(t, client, resumeName)
+	require.Equal(t, []string{resumeName}, b.deleted)
 }
 
-// stubBackend is a Backend that records its calls and fails the operations a test names.
+// stubBackend is a Backend that records its calls, takes latency to answer a first response and a
+// wake, and fails the operations a test names.
 type stubBackend struct {
+	latency     time.Duration
 	created     []string
 	deleted     []string
 	sleeps      int
@@ -123,6 +102,7 @@ func (s *stubBackend) Create(_ context.Context, name string, _ Spec) error {
 }
 
 func (s *stubBackend) FirstResponse(_ context.Context, name string) error {
+	time.Sleep(s.latency)
 	if s.failFirst == name {
 		return errors.New("the exec was refused")
 	}
@@ -137,7 +117,10 @@ func (s *stubBackend) Sleep(_ context.Context, _ string) error {
 	return nil
 }
 
-func (s *stubBackend) Wake(_ context.Context, _ string) error { return nil }
+func (s *stubBackend) Wake(_ context.Context, _ string) error {
+	time.Sleep(s.latency)
+	return nil
+}
 
 func (s *stubBackend) Delete(_ context.Context, name string) error {
 	s.deleted = append(s.deleted, name)

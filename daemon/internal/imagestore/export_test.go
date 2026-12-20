@@ -13,7 +13,7 @@ func (s *Store) SetFault(fault func(step string) error) { s.fault = fault }
 // probe for fs-verity, for a test of what List reads from files it wrote by
 // hand. Such a cache cannot Seal or Locate.
 func OpenWithoutVerity(dir string) (*Store, error) {
-	s := &Store{dir: dir, stages: make(map[string]*stage)}
+	s := &Store{dir: dir, mode: FSVerity, stages: make(map[string]*stage)}
 	for _, d := range []string{s.blobsDir(), s.stagingDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err

@@ -139,3 +139,7 @@ ADR 0120 item 2's table stands but for its garam column, which becomes the colum
 - **AuthZEN `evaluations` for every call.** No node API call evaluates more than one action on one Sandbox.
 - **The signer's caller certificates (`mvm-signer`) for the node API.** Our own CA and enrollment, which the standards and the operator's CA replace.
 - **The resource and action names proposed for the Machine API** (garam's lead, 2026-12-15). The node API has no machine, volume or alias resource.
+
+## Errata
+
+- 2026-12-20: item 8 lists what a decision is cached by without the caller's groups and attributes, which both deciders are given: the SubjectAccessReview carries the groups and the extra, and the AuthZEN subject the same. A decision made for a caller in one group was reused for the same name in another, within the TTL. The decision stands: it is cached by the caller, which includes them. The cache keys by the sorted groups and the attributes too (garamsh/mvmd#868).

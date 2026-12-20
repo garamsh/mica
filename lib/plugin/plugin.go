@@ -2,13 +2,30 @@
 // artifact (ADR 0122 item 1): its artifact and media types, its config blob's Go type and the JSON
 // schema of that blob, config.schema.json. mvmctl plugin build writes it and the node agent reads
 // it (ADR 0152).
+//
+// A default plugin, one of those every release publishes (ADR 0122 item 14), is at the repository
+// <prefix>/<Feature id>, such as registry.garam.sh/mvmd/plugins/node, under the tag Tag names
+// (ADR 0182). The prefix is the same for every release: DefaultRepositoryPrefix, which the
+// release's setting PLUGIN_PREFIX replaces. A caller listing the defaults takes the prefix as
+// configuration and builds each repository with Repository.
 package plugin
 
 import (
 	_ "embed"
 	"fmt"
 	"regexp"
+	"strings"
 )
+
+// DefaultRepositoryPrefix is the registry and path every release publishes the default plugins
+// under: the release's IMAGE_PREFIX, registry.garam.sh/mvmd, and plugins (ADR 0182).
+const DefaultRepositoryPrefix = "registry.garam.sh/mvmd/plugins"
+
+// Repository is the repository of the Feature featureID under prefix: <prefix>/<featureID>, a
+// trailing / of prefix dropped.
+func Repository(prefix, featureID string) string {
+	return strings.TrimRight(prefix, "/") + "/" + featureID
+}
 
 // The media types of a plugin artifact.
 const (

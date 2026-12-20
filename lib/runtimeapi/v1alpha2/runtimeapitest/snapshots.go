@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
@@ -165,4 +166,49 @@ func Images(t *testing.T, cfg Config) {
 	require.GreaterOrEqual(t, i, 0, "the image the Machines run is listed")
 	assert.NotZero(t, resp.GetImages()[i].GetSizeBytes(), "an image reports its size")
 	assert.NotNil(t, resp.GetImages()[i].GetCreatedAt(), "an image reports when it was stored")
+}
+
+// RestoreHostname checks Restore's hostname (RA-171). A restore naming one that is not a DNS label
+// is refused as invalid and makes no Machine; one naming a label runs, and the same request ID with
+// another hostname is a conflict. What the guest takes of it is the guest's, which a node without a
+// guest cannot show. On a node without the snapshot capability it checks nothing.
+func RestoreHostname(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	if !r.capable(v1alpha2.Capability_CAPABILITY_SNAPSHOT) {
+		return
+	}
+	r.arm()
+	source := r.name("rat-rhn-src")
+	_, err := r.c.CreateMachine(r.ctx(), r.request(source))
+	require.NoError(t, err, "create %s", source)
+	t.Cleanup(func() { r.remove(source) })
+	r.start(source)
+	snap := r.name("rat-rhn-snap")
+	_, err = r.c.SnapshotMachine(r.ctx(), &v1alpha2.SnapshotMachineRequest{SnapshotId: snap, RequestId: "req-" + snap, MachineId: source})
+	require.NoError(t, err, "a snapshot of a Running Machine")
+	t.Cleanup(func() {
+		if _, err := r.c.DeleteSnapshot(r.ctx(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: snap}); err != nil {
+			t.Errorf("clean up: delete snapshot %s: %v", snap, err)
+		}
+	})
+
+	for _, bad := range []string{"Upper", "-lead", "trail-", "dot.ted", strings.Repeat("a", 64)} {
+		id := r.name("rat-rhn-bad")
+		_, err := r.c.RestoreMachine(r.ctx(), &v1alpha2.RestoreMachineRequest{MachineId: id, RequestId: "req-" + id, SnapshotId: snap, Hostname: bad})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "restore with hostname "+strconv.Quote(bad))
+		_, err = r.c.InspectMachine(r.ctx(), &v1alpha2.InspectMachineRequest{MachineId: id})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "a refused restore makes no Machine")
+	}
+
+	restored := r.name("rat-rhn-dst")
+	restore := &v1alpha2.RestoreMachineRequest{MachineId: restored, RequestId: "req-" + restored, SnapshotId: snap, Hostname: "ws-a"}
+	_, err = r.c.RestoreMachine(r.ctx(), restore)
+	require.NoError(t, err, "restore with a hostname")
+	t.Cleanup(func() { r.remove(restored) })
+	_, err = r.c.RestoreMachine(r.ctx(), restore)
+	require.NoError(t, err, "the same request again")
+	again := proto.CloneOf(restore)
+	again.Hostname = "ws-b"
+	_, err = r.c.RestoreMachine(r.ctx(), again)
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "the same request ID with another hostname")
 }

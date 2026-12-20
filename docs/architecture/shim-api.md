@@ -6,7 +6,7 @@ What containerd's shim for mvmd, `containerd-shim-mvmd-v2`, asks the node agent 
 
 - **The shim forwards; the node agent decides.** Each Task API call the shim serves is one request here, and its answer is the call's. The shim keeps no record and runs no VM (ADR 0126 item 1).
 - **Version `v1alpha1`**, a gRPC service on the node agent's Unix socket `/run/mvmd/node/shim.sock`, reachable by root alone; the socket's permissions are the authentication (ADR 0126 item 2).
-- **[SA-1] Versions in service.** `Info` answers every version the node agent serves, and the shim refuses one that does not list its own. Adding a call, a field or an enum value keeps the version; removing or renaming anything, or changing what a call means, is a new version. A node agent serves every version a shim of the previous minor speaks (ADR 0126 item 7).
+- **[SA-1] Versions in service.** `Info` answers every version the node agent serves, and the shim refuses one that does not list its own. Adding a call, a field or an enum value keeps the version; removing or renaming anything, or changing what a call means, is a new version. A node agent serves every version a shim of the previous minor speaks (ADR 0126 item 7). `InfoRequest` carries the shim's release and `InfoResponse` the node agent's; the node agent answers a shim more than one minor apart `FAILED_PRECONDITION`, and the shim refuses such a node agent, an unstamped side not checked ([ADR 0188](./adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mvmctl-checks-upgrades-and-suspends-a-rebooting-node.md) item 3).
 
 ## Calls
 
@@ -26,7 +26,8 @@ A container is named by containerd's id, `^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$` an
 - **[SA-10]** A request that breaks a rule above (a malformed id, a relative bundle, no kind, a sandbox naming another, no handler or spec, an exec without an id or process, a signal outside 1 to 64) is `INVALID_ARGUMENT` and changes nothing. The Go client refuses it before sending.
 - **[SA-11]** An unknown container or process is `NOT_FOUND`, and so is a kill of a process that has exited.
 - **[SA-12]** A create or exec of an id held is `ALREADY_EXISTS`.
-- **[SA-13]** A call the state does not allow is `FAILED_PRECONDITION`: a container whose sandbox is not held, a start of a process that is not created, an exec in a container that does not run, a delete of a running process or of a sandbox a container still names.
+- **[SA-13]** A call the state does not allow is `FAILED_PRECONDITION`: a container whose sandbox is not held, a start of a process that is not created, an exec in a container that does not run, a delete of a running process or of a sandbox a container still names, a create of a container whose Sandbox names a suspend snapshot the node cannot restore it from (ADR 0187 item 6).
+- **[SA-14]** A kill of a container's own process whose Sandbox is `Suspended` is `UNAVAILABLE` while its VM's snapshot cannot be taken or recorded, and the process keeps running (ADR 0187 item 4); so is one whose Sandbox is no longer `Suspended` while an earlier snapshot of its VM, which the VM outdates, cannot be taken off the Sandbox (item 8).
 
 ## Telemetry
 

@@ -1,6 +1,6 @@
 # ADR 0131: the housekeeper defragments an armed member over half its quota whatever it counts in use, and judges an armed member's live data only from a defragmentation's count, superseding ADR 0088 and 0104 in part
 
-> Status: accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-29
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

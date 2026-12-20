@@ -22,10 +22,11 @@ var privateRanges = []netip.Prefix{
 
 // knownDestinations are the addresses inside privateRanges that a Machine's
 // packet may still be sent to, as far as the private-range drop goes: the
-// node's own Machine prefixes, the gateway and the resolvers the Machine is
-// told, the prefixes of the cluster's other nodes (network.no_masquerade), and
-// what the operator opened (network.allow_prefixes). The Machine's policy
-// still decides which of them it reaches.
+// node's own Machine prefixes, the tap's gateway and the resolvers the Machine
+// is told, the egress gateway's address (Config.Gateway), the prefixes of the
+// cluster's other nodes (network.no_masquerade), and what the operator opened
+// (network.allow_prefixes). The Machine's policy still decides which of them
+// it reaches.
 func (c Config) knownDestinations() []netip.Prefix {
 	known := []netip.Prefix{c.IPv4Prefix, c.IPv6Prefix}
 	if c.IPv4Gateway.IsValid() {
@@ -36,6 +37,9 @@ func (c Config) knownDestinations() []netip.Prefix {
 	}
 	for _, r := range c.Resolvers {
 		known = append(known, netip.PrefixFrom(r, r.BitLen()))
+	}
+	if c.Gateway.On() {
+		known = append(known, netip.PrefixFrom(c.Gateway.Address, 32))
 	}
 	known = append(known, c.NoMasquerade...)
 	return append(known, c.AllowPrefixes...)

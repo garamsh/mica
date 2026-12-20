@@ -76,6 +76,14 @@ type Config struct {
 	// that a session is not given what was written before it opened. Without it Console checks
 	// only the sessions, their refusals and their ends.
 	ConsoleEchoes bool
+	// Layers are two layers the node's layer directory holds, as the Machine reports each: its
+	// digest, size and filesystem UUID. Layers attaches both to a Machine and applies a plugin
+	// of them whose usr/ and etc/ the guest can merge. A node with no layer directory needs none:
+	// Layers then checks that an attach is refused.
+	Layers []*v1alpha2.Layer
+	// CorruptLayer is the digest of a file the node's layer directory holds whose content does
+	// not hash to it, which Layers checks an attach refuses. A node with Layers needs one.
+	CorruptLayer string
 	// Timeout bounds each call and each wait for an event; zero is 5 minutes, room for a boot of
 	// a real guest.
 	Timeout time.Duration
@@ -104,6 +112,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Disks", func(t *testing.T) { Disks(t, cfg) })
 	t.Run("Snapshots", func(t *testing.T) { Snapshots(t, cfg) })
 	t.Run("RestoreCgroup", func(t *testing.T) { RestoreCgroup(t, cfg) })
+	t.Run("RestoreHostname", func(t *testing.T) { RestoreHostname(t, cfg) })
 	t.Run("Images", func(t *testing.T) { Images(t, cfg) })
 	t.Run("RemoveImage", func(t *testing.T) { RemoveImage(t, cfg) })
 	t.Run("DiskSnapshots", func(t *testing.T) { DiskSnapshots(t, cfg) })
@@ -126,6 +135,8 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("RestorePolicy", func(t *testing.T) { RestorePolicy(t, cfg) })
 	t.Run("HostDirectory", func(t *testing.T) { HostDirectory(t, cfg) })
 	t.Run("BootSets", func(t *testing.T) { BootSets(t, cfg) })
+	t.Run("Layers", func(t *testing.T) { Layers(t, cfg) })
+	t.Run("Hardware", func(t *testing.T) { Hardware(t, cfg) })
 }
 
 // armedFor is the length the scenarios renew the deadline to: longer than any run of them.

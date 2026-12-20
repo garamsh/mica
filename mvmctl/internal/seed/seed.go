@@ -25,7 +25,7 @@ var (
 )
 
 // Join is what a host needs to enroll: orch's URL, the key pin of the authority orch's certificate
-// chains to (orchapi.KeyPin), the enrollment key, and optionally the name the host is listed under until it is
+// chains to (the SHA-256 of its public key), the enrollment key, and optionally the name the host is listed under until it is
 // admitted.
 type Join struct {
 	OrchURL   string

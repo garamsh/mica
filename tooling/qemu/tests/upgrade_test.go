@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/init/extension"
 	"github.com/garamsh/mvmd/lib/wire"
 	"github.com/garamsh/mvmd/tooling/qemu/internal/fixture"
 	"github.com/garamsh/mvmd/tooling/qemu/internal/mvmctl"
@@ -326,49 +325,6 @@ func TestNode_UpgradeIsRefusedByTheNodeWith422WhenAnExtensionEntryHasNoImageForT
 	assert.NotContains(t, nd.Console(), "upgrade staged")
 }
 
-// upgradableOrch boots a control Node that runs the signer and orch from the naru-orch extension its
-// spec.extensions names without a digest, on a boot disk it may write, and has orch answer root. It
-// returns the fleet and the Node API's admin file.
-func upgradableOrch(t *testing.T) (*fleet, reach) {
-	t.Helper()
-	f := newFleet(t, fleetOpts{controls: 1, upgradable: true})
-	f.startOrch()
-	return f, f.c.API.Admin
-}
-
-// awaitOrch waits for orch to answer root after the Node came back from an upgrade.
-func awaitOrch(t *testing.T, f *fleet) {
-	t.Helper()
-	eventually(t, "orch answers root from the extension the Node mounted", func() bool {
-		return f.orch("host", "pending").Err == nil
-	})
-}
-
-func TestNode_UpgradeCarriesTheExtensionAnUnpinnedEntryNamesAndOrchAnswersFromItAfterwards(t *testing.T) {
-	want := os.Getenv("MVM_VERSION")
-	require.NotEmpty(t, want, "make test-qemu sets MVM_VERSION")
-	next := want + "-next"
-	f, admin := upgradableOrch(t)
-	old := inputs.Extension.SHA256
-	bundle, sums, newSHA := bundleWithExtensionFor(t, "next", next)
-	require.NotEqual(t, old, newSHA, "the extension of the next version is another image")
-	require.Contains(t, extensionRows(t, admin), old, "orch runs from the old image before the upgrade")
-
-	r := ctl(admin, "upgrade", "--bundle", bundle, "--sums", sums)
-
-	require.NoError(t, r.Err, r.refusal())
-	awaitRestarting(t, f.node(1), "the Node runs the next version and has promoted it", func() bool {
-		s, err := statusOf(tool, admin)
-		return err == nil && s.Version == next && s.Slot == "default" && strings.Contains(s.Outcome, "promoted")
-	})
-	eventually(t, "the Node mounts the extension the bundle carried and has removed the old one", func() bool {
-		rows, err := extensionTable(admin)
-		_, oldStored := rows[old]
-		return err == nil && rows[newSHA] != nil && rows[newSHA][len(rows[newSHA])-1] == "/usr/lib/naru/extensions/naru-orch" && !oldStored
-	})
-	awaitOrch(t, f)
-}
-
 func TestNode_ARefusedUpgradeThatCarriedAnExtensionRollsBackToTheOldExtensionAndRemovesTheNewOne(t *testing.T) {
 	want := os.Getenv("MVM_VERSION")
 	require.NotEmpty(t, want, "make test-qemu sets MVM_VERSION")
@@ -393,83 +349,4 @@ func TestNode_ARefusedUpgradeThatCarriedAnExtensionRollsBackToTheOldExtensionAnd
 		_, refusedStored := rows[refusedSHA]
 		return err == nil && rows[old] != nil && rows[old][len(rows[old])-1] == "/usr/lib/naru/extensions/naru-orch" && !refusedStored
 	})
-}
-
-func TestNode_ARefusedUpgradeThatCarriedAnExtensionLeavesOrchAnsweringFromTheOldExtension(t *testing.T) {
-	want := os.Getenv("MVM_VERSION")
-	require.NotEmpty(t, want, "make test-qemu sets MVM_VERSION")
-	f, admin := upgradableOrch(t)
-	old := inputs.Extension.SHA256
-	bundle, sums, refusedSHA := bundleWithExtensionFor(t, "refuse", want+"-refuse")
-
-	r := ctl(admin, "upgrade", "--bundle", bundle, "--sums", sums)
-
-	require.NoError(t, r.Err, r.refusal())
-	// The Node reboots as soon as it has answered, which ends its QEMU process: what the upgrade stored
-	// is read from the data disk then, not from the Node API, which a reboot may already have stopped.
-	staged := storedExtensionsAfterTheReboot(t, f.node(1))
-	require.Contains(t, staged, refusedSHA+".sqfs", "the upgrade stored the refused image before the reboot")
-	require.Contains(t, staged, old+".sqfs", "the old image is still stored before the reboot")
-	awaitRestarting(t, f.node(1), "the Node is back on its version and has rolled the upgrade back", func() bool {
-		s, err := statusOf(tool, admin)
-		return err == nil && s.Version == want && s.Slot == "default" && strings.Contains(s.Outcome, "rolled back")
-	})
-	eventually(t, "the old extension is mounted and the refused version's is gone", func() bool {
-		rows, err := extensionTable(admin)
-		_, refusedStored := rows[refusedSHA]
-		return err == nil && rows[old] != nil && rows[old][len(rows[old])-1] == "/usr/lib/naru/extensions/naru-orch" && !refusedStored
-	})
-	awaitOrch(t, f)
-}
-
-// storedExtensionsAfterTheReboot waits for the Node's QEMU process to end, as a reboot ends it, and
-// returns the names in its extension store on the data disk: <sha256>.sqfs and its manifest.
-func storedExtensionsAfterTheReboot(t *testing.T, nd *node.Node) []string {
-	t.Helper()
-	select {
-	case <-nd.Done():
-	case <-time.After(bootTimeout):
-		t.Fatal("the Node did not reboot for the upgrade")
-	}
-	snap, err := nd.SnapshotData(filepath.Join(t.TempDir(), "data.img"))
-	require.NoError(t, err)
-	names, err := snap.List(extension.Dir)
-	require.NoError(t, err)
-	return names
-}
-
-func TestNode_UpgradeOfAHostWhoseRevisionZeroPinsAnExtensionIsRefusedUpFrontWithTheStepAndRollsBackNothing(t *testing.T) {
-	want := os.Getenv("MVM_VERSION")
-	require.NotEmpty(t, want, "make test-qemu sets MVM_VERSION")
-	next := want + "-next"
-	f := newFleet(t, fleetOpts{controls: 1, upgradable: true, pinned: true})
-	f.startOrch()
-	admin := f.c.API.Admin
-	before, err := statusOf(tool, admin)
-	require.NoError(t, err)
-	bundle, sums, newSHA := bundleWithExtensionFor(t, "next", next)
-
-	r := ctl(admin, "upgrade", "--bundle", bundle, "--sums", sums)
-
-	require.Error(t, r.Err, "the pinned entry of the running configuration is counted though no revision is stored")
-	assert.Contains(t, r.refusal(), "422", "refused before the slot is written, not rolled back after a trial")
-	assert.Contains(t, r.refusal(), "naru-orch", "the refusal names the extension")
-	assert.Contains(t, r.refusal(), "mvmctl apply --mode staged", "and the step")
-	after, err := statusOf(tool, admin)
-	require.NoError(t, err)
-	assert.Equal(t, before.BootID, after.BootID, "the Node was not rebooted")
-	rows, err := extensionTable(admin)
-	require.NoError(t, err)
-	assert.NotContains(t, rows, newSHA, "the image the refused bundle carried is not kept")
-
-	// The control: the step the refusal names, and the same bundle upgrades the host.
-	step := ctl(admin, "apply", "-f", patchFile(t, "spec:\n  extensions:\n    - {name: naru-orch}\n"), "--mode", "staged")
-	require.NoError(t, step.Err, step.refusal())
-	r = ctl(admin, "upgrade", "--bundle", bundle, "--sums", sums)
-	require.NoError(t, r.Err, r.refusal())
-	awaitRestarting(t, f.node(1), "the Node runs the next version and has promoted it", func() bool {
-		s, err := statusOf(tool, admin)
-		return err == nil && s.Version == next && s.Slot == "default" && strings.Contains(s.Outcome, "promoted")
-	})
-	awaitOrch(t, f)
 }

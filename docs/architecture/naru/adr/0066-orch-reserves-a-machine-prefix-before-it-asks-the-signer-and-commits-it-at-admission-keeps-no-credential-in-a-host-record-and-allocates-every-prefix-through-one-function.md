@@ -1,6 +1,6 @@
 # ADR 0066: orch reserves a Machine prefix before it asks the signer and commits it at admission, keeps no credential in a host record and allocates every prefix through one function
 
-> Status: accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-15
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
