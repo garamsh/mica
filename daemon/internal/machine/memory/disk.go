@@ -69,7 +69,9 @@ func (f *file) digest() string {
 		h.Write(e.data)
 		at = e.offset + uint64(len(e.data))
 	}
-	hashZeros(h, f.size-at)
+	if f.size > at {
+		hashZeros(h, f.size-at)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -238,18 +240,23 @@ func (d *Disk) Fill(path string, data []byte) {
 	d.files[path] = &file{extents: []extent{{data: bytes.Clone(data)}}, size: uint64(len(data))}
 }
 
-// Bytes returns what the file at path holds, as Fill, CreateWithContents and
-// CreateFromExtents set it, its whole size.
-func (d *Disk) Bytes(path string) []byte {
+// ReadAt returns the n bytes of the file at path from offset, as Fill, CreateWithContents and
+// CreateFromExtents set it, fewer where the file ends first; it takes the memory of n, not of the
+// file's size.
+func (d *Disk) ReadAt(path string, offset, n uint64) []byte {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	f, ok := d.files[path]
-	if !ok {
+	if !ok || offset >= f.size {
 		return nil
 	}
-	out := make([]byte, f.size)
+	end := offset + min(n, f.size-offset)
+	out := make([]byte, end-offset)
 	for _, e := range f.extents {
-		copy(out[e.offset:], e.data)
+		lo, hi := max(e.offset, offset), min(e.offset+uint64(len(e.data)), end)
+		if lo < hi {
+			copy(out[lo-offset:], e.data[lo-e.offset:hi-e.offset])
+		}
 	}
 	return out
 }

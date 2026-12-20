@@ -108,7 +108,7 @@ func TestReadDisk_ThenCreateDiskFromStream_ReachTheService(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "copy", resp.GetDisk().GetId())
 	assert.Equal(t, uint64(4096), resp.GetDisk().GetSizeBytes())
-	assert.Equal(t, data, toDisks.Bytes("/disks/copy"))
+	assert.Equal(t, data, toDisks.ReadAt("/disks/copy", 0, 4096))
 
 	again, err := createFromStream(t, to, msgs...)
 	require.NoError(t, err, "a retry streams again and succeeds")
