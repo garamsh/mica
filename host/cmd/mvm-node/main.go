@@ -158,15 +158,6 @@ func run() error {
 	if *fenceFor <= 0 {
 		return fmt.Errorf("--fencing-deadline %s is not above zero", *fenceFor)
 	}
-	fencer, err := node.NewFencer(clients, *fenceFor, log)
-	if err != nil {
-		return err
-	}
-	// Armed before the shim API is served, so a Pod's first start is not
-	// refused for a deadline not yet armed (ADR 0195).
-	if err := fencer.Arm(ctx); err != nil {
-		log.Warn("the fencing deadline is not armed on every handler: its mvmd refuses a start until a renewal reaches it, which is tried again", "error", err)
-	}
 	if err := os.MkdirAll(filepath.Dir(*statePath), 0o700); err != nil {
 		return fmt.Errorf("state directory: %w", err)
 	}
@@ -189,6 +180,15 @@ func run() error {
 	shim.SetPullSecrets(pullSecretReader(*kubeletCfg, log))
 	if err := shim.SetMachineSizing(defaults, pods); err != nil {
 		return err
+	}
+	fencer, lease, err := newFencer(ctx, clients, *fenceFor, api, *nodeName, log)
+	if err != nil {
+		return err
+	}
+	// Armed before the shim API is served, so a Pod's first start is not
+	// refused for a deadline not yet armed (ADR 0195).
+	if err := fencer.Arm(ctx); err != nil {
+		log.Warn("the fencing deadline is not armed on every handler: its mvmd refuses a start until a renewal reaches it, which is tried again", "error", err)
 	}
 	var nodeAPI *nodeauth.Server
 	apiEndpoint := ""
@@ -278,6 +278,9 @@ func run() error {
 		}
 		errs <- nil
 	}()
+	if lease != nil {
+		go lease.Run(ctx)
+	}
 	go fencer.Run(ctx)
 	if api != nil {
 		reporter := node.NewReporter(shim, api, apiEndpoint, 0, log)
@@ -341,6 +344,35 @@ func run() error {
 		cancel()
 	}
 	return first
+}
+
+// newFencer answers the fencer of the handlers' deadlines (ADR 0195) and, with
+// an API server, the node's Lease it renews by, renewed once already. Without
+// an API server the node is in no cluster that could run its Pods elsewhere,
+// and the deadline is renewed while the node agent runs.
+func newFencer(ctx context.Context, clients node.Runtimes, length time.Duration, api *nodeauth.APIServer, nodeName string, log *slog.Logger) (*node.Fencer, *node.NodeLease, error) {
+	if api == nil {
+		log.Warn("the node agent reaches no API server: the fencing deadline is renewed while the node agent runs, with no Lease to prove the cluster reaches the node")
+		f, err := node.NewFencer(clients, length, nil, log)
+		return f, nil, err
+	}
+	if nodeName == "" {
+		return nil, nil, errors.New("neither --node-name nor NODE_NAME names the node: the node's Lease, which the fencing deadline is renewed by, is named by it")
+	}
+	holder := os.Getenv("POD_NAME")
+	if holder == "" {
+		var err error
+		if holder, err = os.Hostname(); err != nil {
+			return nil, nil, fmt.Errorf("the node's Lease holder: neither POD_NAME nor the host name: %w", err)
+		}
+	}
+	lease := node.NewNodeLease(api, nodeName, holder, length, log)
+	f, err := node.NewFencer(clients, length, lease, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = lease.Renew(ctx)
+	return f, lease, nil
 }
 
 // diskSleeperOptions answers the node-disk depth's settings from its flags.

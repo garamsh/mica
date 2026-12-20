@@ -102,7 +102,7 @@ func TestFencer_ArmArmsEachHandlersDeadlineSoAStartIsPermitted(t *testing.T) {
 	ctx := context.Background()
 	_, light := serveFencedRuntime(t)
 	_, computer := serveFencedRuntime(t)
-	fencer, err := NewFencer(Runtimes{"mvmd-light": light, "mvmd-computer": computer}, time.Hour, quietLog())
+	fencer, err := NewFencer(Runtimes{"mvmd-light": light, "mvmd-computer": computer}, time.Hour, nil, quietLog())
 	require.NoError(t, err)
 
 	for name, client := range map[string]v1alpha2.RuntimeServiceClient{"mvmd-light": light, "mvmd-computer": computer} {
@@ -129,7 +129,7 @@ func TestFencer_ArmRenewsAboveTheNumberTheHandlerLastApplied(t *testing.T) {
 	_, client := serveFencedRuntime(t)
 	_, err := client.RenewDeadline(ctx, &v1alpha2.RenewDeadlineRequest{Length: durationpb.New(time.Minute), RenewalNumber: 7})
 	require.NoError(t, err)
-	fencer, err := NewFencer(Runtimes{"mvmd-light": client}, time.Hour, quietLog())
+	fencer, err := NewFencer(Runtimes{"mvmd-light": client}, time.Hour, nil, quietLog())
 	require.NoError(t, err)
 
 	require.NoError(t, fencer.Arm(ctx))
@@ -156,7 +156,7 @@ func TestFencer_RunRenewsTheDeadlineBeforeItPasses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			_, client := serveFencedRuntime(t)
-			fencer, err := NewFencer(Runtimes{"mvmd-light": client}, length, quietLog())
+			fencer, err := NewFencer(Runtimes{"mvmd-light": client}, length, nil, quietLog())
 			require.NoError(t, err)
 			require.NoError(t, fencer.Arm(ctx))
 			armedAt := time.Now()
@@ -182,7 +182,7 @@ func TestFencer_RunArmsAHandlerThatDidNotAnswerAtArm(t *testing.T) {
 	_, light := serveFencedRuntime(t)
 	down, computer := serveFencedRuntime(t)
 	down.down.Store(true)
-	fencer, err := NewFencer(Runtimes{"mvmd-light": light, "mvmd-computer": computer}, time.Hour, quietLog())
+	fencer, err := NewFencer(Runtimes{"mvmd-light": light, "mvmd-computer": computer}, time.Hour, nil, quietLog())
 	require.NoError(t, err)
 
 	err = fencer.Arm(ctx)
@@ -201,6 +201,88 @@ func TestFencer_RunArmsAHandlerThatDidNotAnswerAtArm(t *testing.T) {
 }
 
 func TestNewFencer_RefusesALengthBelowZero(t *testing.T) {
-	_, err := NewFencer(Runtimes{}, -time.Second, quietLog())
+	_, err := NewFencer(Runtimes{}, -time.Second, nil, quietLog())
 	require.Error(t, err)
+}
+
+// fixedReach is a Reach whose last renewal of the Lease the test sets.
+type fixedReach struct{ at atomic.Pointer[time.Time] }
+
+func (r *fixedReach) Reached() time.Time {
+	if at := r.at.Load(); at != nil {
+		return *at
+	}
+	return time.Time{}
+}
+
+func (r *fixedReach) set(t time.Time) { r.at.Store(&t) }
+
+// On a fake clock: a renewal goes out while the Lease was renewed within a
+// period and a retry, and is withheld, with the deadline left as it was, once
+// the Lease is older than that or was never renewed.
+func TestFencer_RenewsOnlyWhileTheLeaseIsFresh(t *testing.T) {
+	ctx := t.Context()
+	_, client := serveFencedRuntime(t)
+	reach := &fixedReach{}
+	fencer, err := NewFencer(Runtimes{"mvmd-light": client}, time.Hour, reach, quietLog())
+	require.NoError(t, err)
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	fencer.now = func() time.Time { return now }
+
+	require.ErrorIs(t, fencer.Arm(ctx), errUnreached, "no Lease renewed yet")
+	assert.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_NOT_ARMED, deadlineOf(t, ctx, client).GetPhase())
+
+	reach.set(now)
+	now = now.Add(fencer.period + fencer.retry)
+	require.NoError(t, fencer.Arm(ctx), "a Lease a period and a retry old is fresh")
+	assert.Equal(t, uint64(1), deadlineOf(t, ctx, client).GetLastRenewalNumber())
+
+	now = now.Add(time.Second)
+	require.ErrorIs(t, fencer.Arm(ctx), errUnreached, "a Lease older than a period and a retry")
+	assert.Equal(t, uint64(1), deadlineOf(t, ctx, client).GetLastRenewalNumber(), "the withheld renewal reached no mvmd")
+}
+
+// flakyLease is a LeaseWriter that fails while down is set.
+type flakyLease struct{ down atomic.Bool }
+
+func (l *flakyLease) RenewLease(context.Context, string, string, time.Duration) error {
+	if l.down.Load() {
+		return status.Error(codes.Unavailable, "the API server is not reached")
+	}
+	return nil
+}
+
+// While the node's Lease cannot be renewed, Run stops renewing and the
+// deadline passes, stopping the Machine; once the Lease is renewed again, Run
+// arms the deadline again. The control is the same Run with the Lease renewed:
+// the deadline outlives one length.
+func TestFencer_RunLetsTheDeadlinePassWhileTheLeaseFailsAndArmsItWhenItReturns(t *testing.T) {
+	const length = 2 * time.Second
+	ctx := t.Context()
+	_, client := serveFencedRuntime(t)
+	writer := &flakyLease{}
+	lease := NewNodeLease(writer, "node-1", "mvm-node-abc", length, quietLog())
+	lease.retry = 100 * time.Millisecond
+	fencer, err := NewFencer(Runtimes{"mvmd-light": client}, length, lease, quietLog())
+	require.NoError(t, err)
+	require.NoError(t, lease.Renew(ctx))
+	require.NoError(t, fencer.Arm(ctx))
+	createFenced(t, ctx, client, "m")
+	require.NoError(t, startFenced(ctx, client, "m"))
+	go lease.Run(ctx)
+	go fencer.Run(ctx)
+
+	time.Sleep(length + length/2)
+	require.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED, deadlineOf(t, ctx, client).GetPhase(), "renewed past one length while the Lease is renewed")
+
+	writer.down.Store(true)
+	require.Eventually(t, func() bool {
+		return deadlineOf(t, ctx, client).GetPhase() == v1alpha2.DeadlinePhase_DEADLINE_PHASE_STOPPED_EVERYTHING
+	}, 4*length, 50*time.Millisecond, "the deadline passes while the Lease fails")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED, machineState(t, ctx, client, "m"))
+
+	writer.down.Store(false)
+	require.Eventually(t, func() bool {
+		return deadlineOf(t, ctx, client).GetPhase() == v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED
+	}, 4*length, 50*time.Millisecond, "the deadline is armed again once the Lease is renewed")
 }
