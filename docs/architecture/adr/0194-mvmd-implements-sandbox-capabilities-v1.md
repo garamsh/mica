@@ -26,6 +26,8 @@ garam and the VM runner are to be separated. garam is to know only Kubernetes st
 6. **Each RuntimeClass announces its capabilities** in the annotation `sandbox.garam.sh/capabilities`, a list of `<name>/v<N>` that the chart renders and the operator can override. A capability is listed only for what the class does, and `grow-disk` is not listed, since a root disk never grows.
 7. **The egress route placeholder is `{sandbox-route:<name>}`**, bound by `mvm-node` in place of `{mvmd-route:<name>}`; the old form is not accepted.
 8. **The root disk is sized from `ephemeral-storage`**, as the specification's basic functions say and [ADR 0192](./0192-a-containers-vm-takes-its-vcpus-and-memory-from-the-limits-in-its-spec-and-its-root-disk-from-its-ephemeral-storage-in-the-pod-each-missing-figure-a-node-agent-default.md) item 2 already does.
+9. **A cluster limits its workspaces with a `ResourceQuota`.** `mvm-controller` has no `--max-sandboxes`, no chart value for it and no 429 `machine-limit` refusal; it was the remnant of the earlier orchestrator's fleet limit. A cluster limits the workspaces of a namespace with the standard `ResourceQuota` on `count/sandboxes.agents.x-k8s.io`. The daemon's node-local `MachineLimit` (the VMM UID range and the addresses, in `runtime_info`) is the node's physical limit and stays.
+10. **A class that does not announce multi-container refuses a second container at admission.** `/validate-pod` refuses a Pod of an mvmd RuntimeClass with more than one regular container or with an init container, and says in the reason that the RuntimeClass does not announce multi-container. The node API's container parameter is left to garamsh/mvmd#1293.
 
 ## What this amends
 
@@ -33,6 +35,7 @@ Each of these ADRs names something item 3, item 5 or item 7 renames; its body st
 
 - ADR 0118, 0122, 0166, 0167, 0169, 0170, 0172, 0173, 0174, 0176, 0184, 0187, 0188, 0189 and 0191: the annotation, condition, finalizer and API group names of item 3.
 - [ADR 0125](./0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md): the problem type prefix and the audience `mvmd-node-api`, and the ClusterRole of that name, by item 5.
+- ADR 0118 Consequences: the cluster's Sandbox limit and its 429 `machine-limit` refusal, by item 9.
 - ADR 0175 and 0183: the placeholder `{mvmd-route:<name>}`, by item 7, and the API group of item 3.
 
 ## Consequences
