@@ -28,6 +28,11 @@ const (
 	ActionPortProxy  Action = "sandbox.port.proxy"
 )
 
+// QueryContainer is the optional query parameter of the exec, terminal, file
+// and files calls that names the Pod's container the call runs in: a regular
+// container or a sidecar. Empty is the Pod's main container.
+const QueryContainer = "container"
+
 // pathSandboxPrefix is the path every call on one Sandbox starts with.
 const pathSandboxPrefix = "/v1/namespaces/{namespace}/sandboxes/{name}"
 
