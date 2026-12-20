@@ -112,3 +112,7 @@ mvmd announces `multi-container/v1` in each RuntimeClass's `sandbox.garam.sh/cap
 - Snapshots, disk sleeps or restores fail or slow down for the number of image disks a Pod attaches, which a per-Pod unpacked root would have avoided.
 - Restored Pods run with stale env often enough that templates must be keyed by the kubelet's resolved run configuration rather than the Pod's.
 - Workspaces need `configMap` or projected volumes in sidecars, which item 7 leaves ignored.
+
+## Errata
+
+- 2026-12-20. The decision stands. Item 7.2 lists the volumes that are "ignored", and an image volume (Kubernetes' `volumes[].image`, KEP-4639) is not one of them: it is the same image the containers use, so the Pod form takes it as a volume of medium `IMAGE`. The node agent names the image by digest and refuses a tag; the daemon attaches the image's EROFS read-only once per Machine, as it does a container's, and the guest binds it at each container's mount path and sub path, read-only. Runtime API release 11 carries it ([runtime-api.md](../runtime-api.md) §Pod-form Machines and containers, RA-192). Reading the volume from the CRI spec is the node agent's.
