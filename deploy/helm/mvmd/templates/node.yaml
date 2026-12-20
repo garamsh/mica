@@ -390,6 +390,9 @@ spec:
               mountPath: {{ $state }}
             - name: run-mvmd
               mountPath: /run/mvmd
+            - name: containerd-run
+              mountPath: {{ .Values.node.containerdRunDir }}
+              mountPropagation: HostToContainer
             - name: host-root
               mountPath: /host
               readOnly: true
@@ -448,6 +451,10 @@ spec:
           hostPath:
             path: /run/mvmd
             type: DirectoryOrCreate
+        - name: containerd-run
+          hostPath:
+            path: {{ .Values.node.containerdRunDir }}
+            type: Directory
         - name: host-root
           hostPath:
             path: /

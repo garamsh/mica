@@ -304,34 +304,52 @@ type suspendSnapshot struct {
 
 const recordsVersion = 2
 
+// oneContainerRecordsVersion is the format of the node agent that ran a Pod's
+// one container as its VM.
+const oneContainerRecordsVersion = 1
+
 // firstPID is the first pid the node agent gives. A VM's process has no pid
 // on the host, so the pid answered is the node agent's own number for it.
 const firstPID = 1 << 22
 
 // loadRecords reads the state file at path, or answers empty records when
-// there is none.
-func loadRecords(path string) (*records, error) {
+// there is none. A file of the one-container format (version 1) holds records
+// a Pod's records cannot be made from, so it is renamed to
+// <path>.v1-<now's date and time> and the records answered are empty, setAside
+// naming where the file went; the VMs it named are ended by the node agent's
+// reclaim once no record or Pod owns them. A file of a version newer than
+// recordsVersion is refused.
+func loadRecords(path string, now time.Time) (recs *records, setAside string, err error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &records{Version: recordsVersion, NextPID: firstPID, Containers: map[string]*container{}}, nil
+		return emptyRecords(), "", nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read records: %w", err)
+		return nil, "", fmt.Errorf("read records: %w", err)
 	}
 	var r records
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return nil, fmt.Errorf("read records %s: %w", path, err)
+		return nil, "", fmt.Errorf("read records %s: %w", path, err)
 	}
-	if r.Version != recordsVersion {
-		if r.Version < recordsVersion {
-			return nil, fmt.Errorf("read records %s: format version %d, not %d: the file was written by a node agent that ran a Pod's one container as its VM and cannot be read as a Pod's. Stop mvm-node, delete the state file and start it again; the VMs the old records named are ended by the node agent's reclaim once no record or Pod owns them", path, r.Version, recordsVersion)
+	switch {
+	case r.Version == recordsVersion:
+	case r.Version == oneContainerRecordsVersion:
+		setAside = path + ".v1-" + now.UTC().Format("2006-01-02T150405Z")
+		if err := os.Rename(path, setAside); err != nil {
+			return nil, "", fmt.Errorf("read records %s: format version %d, not %d, and it cannot be set aside: %w", path, r.Version, recordsVersion, err)
 		}
-		return nil, fmt.Errorf("read records %s: format version %d, not %d: the file was written by a newer node agent; run that release again, or stop mvm-node, delete the state file and start it again", path, r.Version, recordsVersion)
+		return emptyRecords(), setAside, nil
+	default:
+		return nil, "", fmt.Errorf("read records %s: format version %d, not %d: the file was written by a newer node agent; run that release again, or stop mvm-node, delete the state file and start it again", path, r.Version, recordsVersion)
 	}
 	if r.Containers == nil {
 		r.Containers = map[string]*container{}
 	}
-	return &r, nil
+	return &r, "", nil
+}
+
+func emptyRecords() *records {
+	return &records{Version: recordsVersion, NextPID: firstPID, Containers: map[string]*container{}}
 }
 
 // save writes the records to path whole, replacing the file atomically.

@@ -60,6 +60,10 @@ node:
   # node agent its records in <stateDir>/mvm-node. The image cache under it needs an ext4 with
   # fs-verity unless imageStore.integrity is digest-at-pull (ADR 0171).
   stateDir: /var/lib/mvmd
+  # containerd's run directory on the node, mounted at the same path in mvm-node, which relays a
+  # container's stdio through the FIFOs the CRI makes under it (<dir>/io.containerd.grpc.v1.cri/
+  # containers/<id>/io/); without it exec and logs have nothing to open.
+  containerdRunDir: /run/containerd
   # image_store of each handler's mvmd: integrity is fs-verity or digest-at-pull (ADR 0171), and
   # rehashOnBoot, under digest-at-pull alone, measures an image's file again before each boot.
   imageStore:

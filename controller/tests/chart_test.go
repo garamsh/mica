@@ -753,3 +753,77 @@ func TestChart_CertManagerModeRendersNoPrivateKey(t *testing.T) {
 	key, _, _ := unstructured.NestedString(secret.Object, "data", "tls.key")
 	assert.NotEmpty(t, key, "the default render holds the pair it made")
 }
+
+// TestChart_NodeAgentMountsContainerdsRunDirectory checks that mvm-node mounts the node's
+// containerd run directory at the same path, receiving what is mounted under it later, because it
+// relays a container's stdio through the FIFOs the CRI makes there and exec and logs open them at
+// the host's path; and that node.containerdRunDir moves it.
+func TestChart_NodeAgentMountsContainerdsRunDirectory(t *testing.T) {
+	mounted := func(dir string, args ...string) {
+		ds := find(t, render(t, args...), "DaemonSet", "mvm-node")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		var mount map[string]any
+		for _, c := range containers {
+			if c.(map[string]any)["name"] != "mvm-node" {
+				continue
+			}
+			mounts, _, _ := unstructured.NestedSlice(c.(map[string]any), "volumeMounts")
+			for _, m := range mounts {
+				if m.(map[string]any)["mountPath"] == dir {
+					mount = m.(map[string]any)
+				}
+			}
+		}
+		require.NotNil(t, mount, "mvm-node mounts %s", dir)
+		assert.Equal(t, "HostToContainer", mount["mountPropagation"])
+		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		for _, v := range volumes {
+			if v.(map[string]any)["name"] == mount["name"] {
+				assert.Equal(t, map[string]any{"path": dir, "type": "Directory"}, v.(map[string]any)["hostPath"])
+				return
+			}
+		}
+		require.Fail(t, "no volume", "%v", mount["name"])
+	}
+	mounted("/run/containerd")
+	mounted("/run/k3s/containerd", "--set", "node.containerdRunDir=/run/k3s/containerd")
+}
+
+// TestChart_GatewayKeysAreRegularFilesNotLinks checks that sluice reads its keys from a directory
+// of regular files: a Secret volume's files are links into ..data, which sluice refuses, so the
+// Secret is mounted apart and an init container copies each key file into a memory volume at
+// /etc/sluice/keys, mode 0400, under the securityContext sluice runs with.
+func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
+	ds := find(t, render(t), "DaemonSet", "sluice")
+	spec, _, _ := unstructured.NestedMap(ds.Object, "spec", "template", "spec")
+	containers := spec["containers"].([]any)
+	sluice := containers[0].(map[string]any)
+	assert.Contains(t, sluice["args"], "--keys=/etc/sluice/keys")
+
+	volumes := map[string]map[string]any{}
+	for _, v := range spec["volumes"].([]any) {
+		volumes[v.(map[string]any)["name"].(string)] = v.(map[string]any)
+	}
+	mountOf := func(c map[string]any, dir string) string {
+		for _, m := range c["volumeMounts"].([]any) {
+			if m.(map[string]any)["mountPath"] == dir {
+				return m.(map[string]any)["name"].(string)
+			}
+		}
+		return ""
+	}
+	keys := mountOf(sluice, "/etc/sluice/keys")
+	require.NotEmpty(t, keys, "sluice reads /etc/sluice/keys")
+	assert.Equal(t, map[string]any{"medium": "Memory"}, volumes[keys]["emptyDir"], "the keys sluice reads are in memory")
+
+	inits := spec["initContainers"].([]any)
+	require.Len(t, inits, 1)
+	init := inits[0].(map[string]any)
+	secret := mountOf(init, "/etc/sluice/keys-secret")
+	require.NotEmpty(t, secret)
+	assert.Equal(t, "sluice-keys", volumes[secret]["secret"].(map[string]any)["secretName"], "the Secret is mounted apart from sluice")
+	assert.Equal(t, keys, mountOf(init, "/etc/sluice/keys"), "the init container writes where sluice reads")
+	assert.Equal(t, sluice["securityContext"], init["securityContext"], "the copies are the user sluice runs as's")
+	assert.Equal(t, "sh", init["command"].([]any)[0], "the image has a shell: sluice's own has none")
+	assert.Contains(t, init["command"].([]any)[2], "install -m 0400", "install follows the links and sets the mode")
+}
