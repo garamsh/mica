@@ -24,6 +24,10 @@ import (
 // it is uploaded in chunks of it. A registry behind Cloudflare refuses a body over 100 MB.
 const DefaultChunkBytes = 50 << 20
 
+// MaxChunkBytes is the largest chunk NewChunked takes: Cloudflare refuses a request body over
+// 100 MB, which is 100 million bytes.
+const MaxChunkBytes = 100_000_000
+
 // Chunked pushes through repo as repo does, except a blob over chunk bytes, which it uploads with
 // the chunked flow of the OCI distribution specification: a POST that opens an upload session, a
 // PATCH per chunk with its Content-Range, each to the Location the last answer named, and a PUT
@@ -34,10 +38,14 @@ type Chunked struct {
 	chunk int64
 }
 
-// NewChunked wraps repo, uploading a blob over chunk bytes in chunks; chunk must be positive.
+// NewChunked wraps repo, uploading a blob over chunk bytes in chunks; chunk must be positive and
+// at most MaxChunkBytes.
 func NewChunked(repo *remote.Repository, chunk int64) (*Chunked, error) {
 	if chunk <= 0 {
 		return nil, fmt.Errorf("a chunk of %d bytes is not positive", chunk)
+	}
+	if chunk > MaxChunkBytes {
+		return nil, fmt.Errorf("a chunk of %d bytes is over %d bytes (100 MB), the largest request body Cloudflare accepts", chunk, MaxChunkBytes)
 	}
 	return &Chunked{Repository: repo, chunk: chunk}, nil
 }

@@ -497,3 +497,13 @@ func TestChunked_AnErrorNamesThePathOfTheLocationAndNotItsQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestNewChunked_RefusesAChunkOverCloudflaresBodyLimit(t *testing.T) {
+	_, err := plugin.NewChunked(&remote.Repository{}, plugin.MaxChunkBytes+1)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Cloudflare")
+	assert.Contains(t, err.Error(), "100 MB")
+
+	_, err = plugin.NewChunked(&remote.Repository{}, plugin.MaxChunkBytes)
+	assert.NoError(t, err, "a chunk of the limit itself is taken")
+}
