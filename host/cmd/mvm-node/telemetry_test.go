@@ -62,18 +62,24 @@ func catalogue(t *testing.T) map[string]string {
 }
 
 // scrape reads the families addr serves at /metrics, name to their sample lines.
+// fetchMetrics reads the metrics endpoint at addr once, and reports whether it answered.
+func fetchMetrics(addr string) (string, bool) {
+	resp, err := http.Get("http://" + addr + "/metrics")
+	if err != nil {
+		return "", false
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	return string(b), err == nil && resp.StatusCode == http.StatusOK
+}
+
 func scrape(t *testing.T, addr string) map[string][]string {
 	t.Helper()
 	var body string
 	require.Eventually(t, func() bool {
-		resp, err := http.Get("http://" + addr + "/metrics")
-		if err != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		b, err := io.ReadAll(resp.Body)
-		body = string(b)
-		return err == nil && resp.StatusCode == http.StatusOK
+		var ok bool
+		body, ok = fetchMetrics(addr)
+		return ok
 	}, 5*time.Second, 20*time.Millisecond)
 	out := map[string][]string{}
 	for l := range strings.SplitSeq(body, "\n") {
@@ -243,20 +249,27 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %v", call, answer)
 	}
 
+	addr := freeAddr(t)
+	serveCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	go func() { _ = metrics.Serve(serveCtx, addr, registry) }()
+
 	sleeperCtx, stopSleeper := context.WithCancel(ctx)
 	sleeperDone := make(chan struct{})
 	go func() {
 		defer close(sleeperDone)
 		node.NewDiskSleeper(shim, node.DiskSleeperOptions{After: time.Nanosecond, Interval: 10 * time.Millisecond}, log).Run(sleeperCtx)
 	}()
-	require.Eventually(t, func() bool { return mvmd.gone("m") }, 5*time.Second, 10*time.Millisecond, "the paused VM moves to the node's disk")
+	// The Machine is gone before the move ends, and a sleeper stopped then has the move end with
+	// the context's error, which is a failed move on SleepDuration and not the one asserted.
+	require.Eventually(t, func() bool {
+		body, ok := fetchMetrics(addr)
+		return ok && strings.Contains(body, `mvmd_node_sleep_duration_seconds_count{mvmd_node_sleep_depth="NodeSnapshot",otel_scope`)
+	}, 5*time.Second, 10*time.Millisecond, "the move of the paused VM to the node's disk is measured")
+	require.True(t, mvmd.gone("m"))
 	stopSleeper()
 	<-sleeperDone
 
-	addr := freeAddr(t)
-	serveCtx, cancel := context.WithCancel(ctx)
-	t.Cleanup(cancel)
-	go func() { _ = metrics.Serve(serveCtx, addr, registry) }()
 	got := scrape(t, addr)
 
 	cat := catalogue(t)
