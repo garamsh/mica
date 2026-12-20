@@ -426,7 +426,11 @@ impl Boot {
 
         let pod = system.pod.clone();
         let (volumes, config) = (description.volumes.clone(), description.network.clone());
-        blocking(BootStep::Volumes, move || pod.prepare(&volumes, &config)).await?;
+        let shared = description.share_process_namespace;
+        blocking(BootStep::Volumes, move || {
+            pod.prepare(&volumes, &config, shared)
+        })
+        .await?;
         Ok((0, 0))
     }
 

@@ -82,7 +82,7 @@ impl Pod for Unused {
     fn switch_root(&self) -> io::Result<()> {
         Ok(())
     }
-    fn prepare(&self, _: &[VolumeSpec], _: &NetworkConfig) -> io::Result<()> {
+    fn prepare(&self, _: &[VolumeSpec], _: &NetworkConfig, _: bool) -> io::Result<()> {
         Ok(())
     }
     fn create(&self, _: &ContainerSpec, _: &Path) -> io::Result<Arc<dyn Sandbox>> {
