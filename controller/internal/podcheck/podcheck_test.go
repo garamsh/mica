@@ -135,7 +135,7 @@ func TestNewChecker_JudgesOnlyTheClassesItNames(t *testing.T) {
 }
 
 func TestCheck_RefusesHostNamespacesAndPrivilegedContainersNamingTheField(t *testing.T) {
-	privilegedContext := &corev1.SecurityContext{Privileged: ptr.To(true)}
+	privilegedContext := &corev1.SecurityContext{Privileged: new(true)}
 	tests := []struct {
 		name string
 		spec corev1.PodSpec
@@ -159,7 +159,7 @@ func TestCheck_RefusesHostNamespacesAndPrivilegedContainersNamingTheField(t *tes
 			}
 		})
 	}
-	notPrivileged := corev1.PodSpec{RuntimeClassName: new("mvmd-light"), Containers: []corev1.Container{{Name: "a", SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(false)}}}}
+	notPrivileged := corev1.PodSpec{RuntimeClassName: new("mvmd-light"), Containers: []corev1.Container{{Name: "a", SecurityContext: &corev1.SecurityContext{Privileged: new(false)}}}}
 	assert.Empty(t, checker.Check(notPrivileged))
 	other := corev1.PodSpec{RuntimeClassName: new("runc"), HostNetwork: true}
 	assert.Empty(t, checker.Check(other), "a Pod of another RuntimeClass is not looked at")
