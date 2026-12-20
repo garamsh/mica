@@ -548,7 +548,7 @@ func pullSecretReader(path string, log *slog.Logger) node.PullSecretReader {
 
 // runtimeRetry is how long the node agent waits between dials of a handler's
 // runtime socket that is not served yet, as while its mvmd starts beside it
-// (ADR 0200).
+// (ADR 0201).
 const runtimeRetry = time.Second
 
 // dialRuntime dials the runtime socket of handler, asking again every retry
@@ -584,7 +584,7 @@ func dialRuntime(ctx context.Context, handler, socket string, opts []grpc.DialOp
 // in progress finish before it closes their connections. A shim's Wait is
 // open for its process's life and never finishes on its own, so a graceful
 // stop alone lasts until the kubelet kills the node agent at the end of the
-// Pod's termination grace (ADR 0200).
+// Pod's termination grace (ADR 0201).
 const shimStopGrace = 5 * time.Second
 
 // stopWithin stops srv gracefully, and outright once grace has passed.

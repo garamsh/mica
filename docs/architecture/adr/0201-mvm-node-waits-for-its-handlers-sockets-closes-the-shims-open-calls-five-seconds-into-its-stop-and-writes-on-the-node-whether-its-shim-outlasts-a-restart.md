@@ -1,4 +1,4 @@
-# ADR 0200: mvm-node waits for its handlers' sockets, closes the shim's open calls five seconds into its stop, and writes on the Node whether its shim outlasts a restart
+# ADR 0201: mvm-node waits for its handlers' sockets, closes the shim's open calls five seconds into its stop, and writes on the Node whether its shim outlasts a restart
 
 > Status: proposed
 > Date: 2026-12-21

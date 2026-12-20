@@ -279,7 +279,7 @@ type records struct {
 	Reported []nodeapi.Sandbox `json:"reported,omitempty"`
 	// ShimRelease is the release the last shim to call Info stated, so a
 	// restarted node agent still knows the shim of the Pods it holds, which
-	// do not call Info again (ADR 0200).
+	// do not call Info again (ADR 0201).
 	ShimRelease string `json:"shimRelease,omitempty"`
 }
 

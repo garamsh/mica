@@ -30,7 +30,7 @@ const (
 const DefaultWindowInterval = 5 * time.Minute
 
 // ShimCurrentConditionType is the Node condition the node agent writes on
-// whether the node's shim outlasts a restart of the node agent (ADR 0200).
+// whether the node's shim outlasts a restart of the node agent (ADR 0201).
 const ShimCurrentConditionType = corev1.NodeConditionType("mvmd.garam.sh/ShimCurrent")
 
 // The reasons of ShimCurrentConditionType; ReasonReleaseWindowUnstated is its
@@ -104,7 +104,7 @@ func (w *Window) ShimCurrent() (corev1.ConditionStatus, string, string) {
 	}
 	safe, _ := release.Parse(RestartSafeShim)
 	if release.Compare(p, safe) < 0 {
-		return corev1.ConditionFalse, ReasonShimBehind, fmt.Sprintf("the shim is of %s, before %s: a restart of the node agent, as every rollout of mvm-node is, has containerd take each Pod of the node for ended and stop its VM once the node agent is back; upgrade the shim's system extension on the node to %s or later (ADR 0197, ADR 0200)", shim, RestartSafeShim, RestartSafeShim)
+		return corev1.ConditionFalse, ReasonShimBehind, fmt.Sprintf("the shim is of %s, before %s: a restart of the node agent, as every rollout of mvm-node is, has containerd take each Pod of the node for ended and stop its VM once the node agent is back; upgrade the shim's system extension on the node to %s or later (ADR 0197, ADR 0201)", shim, RestartSafeShim, RestartSafeShim)
 	}
 	return corev1.ConditionTrue, ReasonShimCurrent, fmt.Sprintf("the shim is of %s, %s or later: it waits through a restart of the node agent", shim, RestartSafeShim)
 }

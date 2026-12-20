@@ -18,7 +18,7 @@ import (
 )
 
 // A rollout of the mvm-node DaemonSet restarts the node agent and the handler's mvmd beside it,
-// and a running Pod's VM outlives it (ADR 0118 item 2, ADR 0197, ADR 0200): the node agent's stop
+// and a running Pod's VM outlives it (ADR 0118 item 2, ADR 0197, ADR 0201): the node agent's stop
 // does not wait on the shim's open Waits, the new node agent starts while mvmd is still down and
 // waits for its socket, and containerd, through the shim, takes neither the sandbox nor its
 // container for ended. The Pod's VM is the same Machine, still running, and an exec reaches it.
