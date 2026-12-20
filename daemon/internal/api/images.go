@@ -12,7 +12,9 @@ import (
 // errors reach the caller through status, like every other call's.
 func (s *Server) PullImage(ctx context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
 	ref := image.Reference{Repository: req.GetImage().GetRepository(), Digest: machine.ImageDigest(req.GetImage().GetDigest())}
-	if err := s.images.Pull(ctx, ref); err != nil {
+	// The credentials are the pull's own: they ride its context and are kept
+	// nowhere.
+	if err := s.images.Pull(image.WithRegistryCredentials(ctx, credentialsOf(req.GetRegistryCredentials())), ref); err != nil {
 		return nil, status(err)
 	}
 	return &v1alpha2.PullImageResponse{}, nil
@@ -41,4 +43,13 @@ func (s *Server) RemoveImage(ctx context.Context, req *v1alpha2.RemoveImageReque
 		return nil, status(err)
 	}
 	return &v1alpha2.RemoveImageResponse{}, nil
+}
+
+// credentialsOf is the registry credentials a Pull image request brings.
+func credentialsOf(in map[string]*v1alpha2.RegistryCredential) image.RegistryCredentials {
+	out := make(image.RegistryCredentials, len(in))
+	for host, c := range in {
+		out[host] = image.RegistryCredential{Username: c.GetUsername(), Password: c.GetPassword(), IdentityToken: c.GetIdentityToken()}
+	}
+	return out
 }

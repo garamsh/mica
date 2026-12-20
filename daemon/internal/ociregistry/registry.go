@@ -53,6 +53,9 @@ func ociType(mediaType string) string {
 type Credential struct {
 	Username string
 	Password string
+	// IdentityToken is a registry's identity token, presented in place of a
+	// username and password.
+	IdentityToken string
 }
 
 // String implements fmt.Stringer.
@@ -65,8 +68,9 @@ func (Credential) LogValue() slog.Value { return slog.StringValue("[redacted]") 
 type Options struct {
 	// Credentials returns the credential for a registry, named as host:port,
 	// and a Credential of no username for none; nil pulls everything
-	// anonymously. It is the only way a credential reaches the adapter, which
-	// reads no file and no environment variable.
+	// anonymously. It and the credentials a call brings in its context
+	// (image.WithRegistryCredentials) are the only ways a credential reaches
+	// the adapter, which reads no file and no environment variable.
 	Credentials func(ctx context.Context, registry string) (Credential, error)
 	// RootCAs returns the roots a registry's certificate is verified against,
 	// and is called at each request, so a change takes effect without a new
@@ -94,14 +98,20 @@ func New(opts Options) *Registry {
 		Header: http.Header{"User-Agent": {"mvmd"}},
 		Cache:  auth.NewCache(),
 	}
-	if opts.Credentials != nil {
-		client.Credential = func(ctx context.Context, registry string) (auth.Credential, error) {
-			c, err := opts.Credentials(ctx, registry)
-			if err != nil {
-				return auth.EmptyCredential, err
-			}
-			return auth.Credential{Username: c.Username, Password: c.Password}, nil
+	client.Credential = func(ctx context.Context, registry string) (auth.Credential, error) {
+		// What the call brought for exactly this registry is used in place of
+		// the node's own, and for no other registry.
+		if c, ok := brought(ctx, registry); ok {
+			return auth.Credential{Username: c.Username, Password: c.Password, RefreshToken: c.IdentityToken}, nil
 		}
+		if opts.Credentials == nil {
+			return auth.EmptyCredential, nil
+		}
+		c, err := opts.Credentials(ctx, registry)
+		if err != nil {
+			return auth.EmptyCredential, err
+		}
+		return auth.Credential{Username: c.Username, Password: c.Password, RefreshToken: c.IdentityToken}, nil
 	}
 	return &Registry{client: client}
 }
@@ -304,4 +314,26 @@ func fail(ctx context.Context, op string, err error) error {
 		return fmt.Errorf("%s: %w", op, err)
 	}
 	return fmt.Errorf("%s: %s", op, strings.TrimSpace(err.Error()))
+}
+
+// hubAliases are the names Docker Hub's registry goes by in a Kubernetes
+// pull secret, and the host the adapter reaches it at.
+var hubAliases = map[string]bool{"docker.io": true, "index.docker.io": true, "registry-1.docker.io": true}
+
+// brought returns the credential the call's context carries for the registry,
+// named as host:port, matched by host and port alone: a prefix, a path or
+// another port is another registry.
+func brought(ctx context.Context, registry string) (Credential, bool) {
+	creds := image.RegistryCredentialsFrom(ctx)
+	if len(creds) == 0 {
+		return Credential{}, false
+	}
+	registry = strings.ToLower(registry)
+	for name, c := range creds {
+		name = strings.ToLower(name)
+		if name == registry || (hubAliases[name] && hubAliases[registry]) {
+			return Credential{Username: c.Username, Password: c.Password, IdentityToken: c.IdentityToken}, true
+		}
+	}
+	return Credential{}, false
 }

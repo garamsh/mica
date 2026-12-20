@@ -145,6 +145,7 @@ What the node's `registry` configuration section makes mvmd read and run on the 
 
 - **Three keys**: `credentials_file`, `credential_helpers` and `ca_file`, each checked at start and read again at each use, so a credential or a CA bundle that is rewritten reaches the next pull without a restart ([ADR 0047](./adr/0047-a-pull-reads-the-registry-credentials-and-ca-at-each-lookup-and-takes-a-credential-from-a-helper.md)).
 - **A helper is a process of mvmd's node**: `docker-credential-<name>`, found on mvmd's `PATH`, run with mvmd's environment inherited whole and nothing filtered, and free to run other programs. Installing the helper and any identity it needs is the node's, not mvmd's; naru's image ships no helper of its own ([ADR 0100](./adr/0100-a-node-takes-a-registry-credential-only-from-its-configuration-or-a-named-helper-and-runs-no-cloud-specific-credential-service.md)).
+- **A Pull image call may bring registry credentials** (release 13, [runtime-api.md](./runtime-api.md) §Images). The daemon presents an entry to the one registry it is named for, in place of the node's own credential for that registry, for that pull alone: it rides the call's context, and the daemon neither logs it nor writes it to a record. A registry without an entry gets the node's credential, or none.
 
 ## Invariants
 

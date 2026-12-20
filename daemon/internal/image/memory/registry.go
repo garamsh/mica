@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/garamsh/mvmd/daemon/internal/image"
@@ -74,6 +75,9 @@ type Registry struct {
 	mu     sync.Mutex
 	images map[string]stored
 	blobs  map[string][]byte
+	// required maps a registry host to the credential a request for a
+	// repository of it must carry in its context.
+	required map[string]image.RegistryCredential
 }
 
 type stored struct {
@@ -138,8 +142,11 @@ func (r *Registry) Tamper(layer image.Descriptor, content []byte) {
 }
 
 // Manifest implements image.Registry.
-func (r *Registry) Manifest(_ context.Context, ref image.Reference, platform image.Platform) (image.Manifest, error) {
+func (r *Registry) Manifest(ctx context.Context, ref image.Reference, platform image.Platform) (image.Manifest, error) {
 	if err := r.Enter("manifest"); err != nil {
+		return image.Manifest{}, err
+	}
+	if err := r.authorized(ctx, ref); err != nil {
 		return image.Manifest{}, err
 	}
 	r.mu.Lock()
@@ -174,8 +181,11 @@ func (s stored) read() image.Manifest {
 }
 
 // Config implements image.Registry.
-func (r *Registry) Config(_ context.Context, ref image.Reference, config image.Descriptor) (image.Config, error) {
+func (r *Registry) Config(ctx context.Context, ref image.Reference, config image.Descriptor) (image.Config, error) {
 	if err := r.Enter("config"); err != nil {
+		return image.Config{}, err
+	}
+	if err := r.authorized(ctx, ref); err != nil {
 		return image.Config{}, err
 	}
 	r.mu.Lock()
@@ -190,8 +200,11 @@ func (r *Registry) Config(_ context.Context, ref image.Reference, config image.D
 }
 
 // Layer implements image.Registry.
-func (r *Registry) Layer(_ context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
+func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
 	if err := r.Enter("layer"); err != nil {
+		return nil, err
+	}
+	if err := r.authorized(ctx, ref); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
@@ -236,4 +249,33 @@ func (v *verifying) Read(p []byte) (int, error) {
 func digestOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// RequireCredential makes the registry refuse every request for a repository
+// of the host unless the request's context carries exactly this credential
+// for the host (image.WithRegistryCredentials), as a registry that asks for
+// authentication does.
+func (r *Registry) RequireCredential(host string, c image.RegistryCredential) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.required == nil {
+		r.required = map[string]image.RegistryCredential{}
+	}
+	r.required[host] = c
+}
+
+// authorized refuses a request that lacks the credential its repository's
+// host requires. The refusal names the host and never a credential.
+func (r *Registry) authorized(ctx context.Context, ref image.Reference) error {
+	host, _, _ := strings.Cut(ref.Repository, "/")
+	r.mu.Lock()
+	want, ok := r.required[host]
+	r.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	if got, brought := image.RegistryCredentialsFrom(ctx)[host]; !brought || got != want {
+		return fmt.Errorf("%s: unauthorized: basic credential not found", host)
+	}
+	return nil
 }
