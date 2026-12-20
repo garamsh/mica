@@ -11,6 +11,7 @@ Checked against the files this document names in the repository, by reading them
 - Debian 13 with k3s
 - The NodeReady condition
 - Metrics and traces
+- Snapshot chart of dev
 
 ## The node's requirements
 
@@ -98,3 +99,7 @@ Each program serves its metrics to Prometheus and sends metrics and spans over O
 | `mvm-controller` | `--metrics-bind-address`, `:8080` by default, `0` for none, beside controller-runtime's own families | its Pod's `OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER` and `OTEL_EXPORTER_OTLP_*` | [workspace.md](../architecture/workspace.md) §mvm-controller's telemetry |
 
 A Pod's trace runs from containerd through the shim and the node agent to mvmd when each of them exports spans: containerd's own tracing (its plugin `otlp` of type `io.containerd.tracing.processor.v1`, which reads the same `OTEL_` environment, `pkg/tracing/plugin/otlp.go` of containerd v2.2.10, read) starts it, and each program continues the W3C `traceparent` it is sent. On Talos the shim inherits the environment Talos gives containerd; that is not checked.
+
+## Snapshot chart of dev
+
+Each push to `dev` that changes more than documents publishes, with no release tag, the chart `oci://registry.garam.sh/mvmd/dev/charts/mvmd` at version `0.1.0-snapshot.<run number>.sha-<12 characters of the commit>`, and the images `registry.garam.sh/mvmd/dev/mvm-node` and `registry.garam.sh/mvmd/dev/mvm-controller` tagged `sha-<12 characters of the commit>`. The chart's `node.image` and `controller.image` name those two images by repository and by digest, so `helm install mvmd oci://registry.garam.sh/mvmd/dev/charts/mvmd --version <version>` runs the commit's own images; the registry's pull credentials go in `imagePullSecrets`. The run's job summary (`.github/workflows/snapshot.yml`) lists the versions and digests. A snapshot is neither signed nor supported, and only the latest push to `dev` is built; use a release for anything that outlives a test. This was not run: it rests on reading the workflow and the chart.
