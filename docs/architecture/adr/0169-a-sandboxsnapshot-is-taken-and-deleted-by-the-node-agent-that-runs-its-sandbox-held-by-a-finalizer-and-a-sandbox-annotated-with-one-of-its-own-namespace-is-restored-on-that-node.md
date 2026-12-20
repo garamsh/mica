@@ -40,3 +40,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 - **A namespace in the annotation, checked against RBAC.** Rejected: a snapshot holds the guest's memory and disk, all the workspace wrote, so a Sandbox of another namespace restoring it would read another team's workspace; the issue refuses it outright.
 - **Pin by a node selector the caller writes.** Rejected: the caller would have to read the status and keep it in step, and a Sandbox from a template could not.
 - **Retry a failed snapshot.** Rejected for now: a snapshot taken later is of a different moment of the VM, which the caller did not ask for.
+
+## Amendment (garamsh/mvmd#1279)
+
+Item 4 leaves a SandboxSnapshot taken on a node the cluster no longer holds to that node, which will never let it go. `mvm-controller`, watching Nodes and SandboxSnapshots, takes the finalizer off such a SandboxSnapshot once it is being deleted and records the event `NodeGone` on it, the snapshot having gone with the node; a node agent changes no other node's SandboxSnapshot. To item 8 this adds `list`, `watch` and `patch` on `sandboxsnapshots`, `get`, `list` and `watch` on `nodes`, and `create` and `patch` on `events.k8s.io` events for `mvm-controller`.
