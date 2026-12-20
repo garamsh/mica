@@ -336,3 +336,26 @@ func (r *run) image(digest string) *v1alpha2.Image {
 	}
 	return list.GetImages()[i]
 }
+
+// PullDockerImage checks that a pull takes a Docker image manifest v2 schema 2 image as an OCI
+// one and fails a Docker schema 1 manifest (RA-130): the first is listed by the digest the pull
+// named and removed, the second lists nothing.
+func PullDockerImage(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	require.NotNil(t, cfg.PullDockerImage, "Config.PullDockerImage is required")
+	require.NotNil(t, cfg.PullSchema1Image, "Config.PullSchema1Image is required")
+	ref := cfg.PullDockerImage
+	require.Nil(t, r.image(ref.GetDigest()), "the setup: Config.PullDockerImage is an image the node does not hold")
+	_, err := r.c.PullImage(r.ctx(), &v1alpha2.PullImageRequest{Image: ref})
+	require.NoError(t, err, "pull a Docker v2 schema 2 image")
+	t.Cleanup(func() { _, _ = r.c.RemoveImage(r.ctx(), &v1alpha2.RemoveImageRequest{Digest: ref.GetDigest()}) })
+	pulled := r.image(ref.GetDigest())
+	require.NotNil(t, pulled, "the pull lists the image by the digest it named")
+	assert.Positive(t, pulled.GetSizeBytes())
+	_, err = r.c.RemoveImage(r.ctx(), &v1alpha2.RemoveImageRequest{Digest: ref.GetDigest()})
+	require.NoError(t, err, "remove the image pulled")
+
+	_, err = r.c.PullImage(r.ctx(), &v1alpha2.PullImageRequest{Image: cfg.PullSchema1Image})
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "pull a Docker schema 1 manifest")
+	assert.Nil(t, r.image(cfg.PullSchema1Image.GetDigest()), "a failed pull lists nothing")
+}
