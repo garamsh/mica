@@ -9,7 +9,6 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
@@ -109,19 +108,12 @@ fn the_reaper_is_the_agent_run_again_with_no_privilege() -> Result {
     )?;
     let _reaper = Reaper(reaper);
 
-    let status_of = || fs::read_to_string(format!("/proc/{reaper}/status"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !status_of()?.contains("NoNewPrivs:\t1") || !status_of()?.contains("Uid:\t65534") {
-        assert!(Instant::now() < deadline, "{}", status_of()?);
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // The last steps follow the user's change: capset and the dumpable state.
-    std::thread::sleep(Duration::from_millis(100));
+    // The start returns once the reaper has reported that it gave up its privileges.
     assert_eq!(
         fs::read(format!("/proc/{reaper}/cmdline"))?,
         format!("{}\0{}\0", guest_agent::REAPER, empty.path().display()).into_bytes()
     );
-    let status = status_of()?;
+    let status = fs::read_to_string(format!("/proc/{reaper}/status"))?;
     for line in [
         "Uid:\t65534\t65534\t65534\t65534",
         "Gid:\t65534\t65534\t65534\t65534",
@@ -180,4 +172,21 @@ fn drop_ptrace(command: &mut Command) {
             Ok(())
         });
     }
+}
+
+/// A reaper that ends before it gives up its privileges, as one that cannot move into its root
+/// does, is an error of the start, not a namespace no container can start in.
+#[test]
+fn a_reaper_that_ends_before_it_is_ready_is_an_error() -> Result {
+    if !root_or_rerun("a_reaper_that_ends_before_it_is_ready_is_an_error")? {
+        return Ok(());
+    }
+    let missing = tempfile::tempdir()?.path().join("missing");
+
+    let started =
+        guest_agent::start_reaper(Path::new(env!("CARGO_BIN_EXE_guest-agent")), &missing, &[]);
+
+    let error = started.err().ok_or("the reaper started without its root")?;
+    assert!(error.to_string().contains("ended before"), "{error}");
+    Ok(())
 }

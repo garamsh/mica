@@ -6,17 +6,20 @@
 //! binary with an empty environment. The new image moves into an empty directory no one may write
 //! to, drops every capability, sets `no_new_privs`, becomes `nobody` and is not dumpable, so a
 //! process of its namespace without `CAP_SYS_PTRACE` reaches neither its root nor its memory.
-//! No container exists while it starts, so none sees it before it is done.
+//! It writes a byte to [`READY`] once it has, which the agent waits for, so a reaper that fails is
+//! a failed boot step and not a namespace no container can start in. No container exists while it
+//! starts, so none sees it before it is done.
 
 use std::ffi::{CString, OsStr};
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sched::{CloneFlags, unshare};
 use nix::sys::stat::Mode;
 use nix::sys::wait::{WaitPidFlag, waitpid};
@@ -26,6 +29,12 @@ use nix::unistd::{
 
 /// The name the reaper runs under, its first argument; the binary's `main` takes it as the mode.
 pub const REAPER: &str = "mvm-reaper";
+
+/// The descriptor the reaper reports on: it writes one byte there once it has given up its
+/// privileges.
+const READY: i32 = 3;
+/// How long the agent waits for the reaper to report.
+const READY_WAIT_MS: u16 = 10_000;
 
 /// `nobody`, the user and group the reaper runs as.
 const NOBODY: u32 = 65_534;
@@ -47,8 +56,9 @@ struct CapData {
 
 const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
 
-/// Start the reaper, PID 1 of a new PID namespace, and answer its process ID and that namespace.
-/// It runs `exe`, the agent's binary (`/proc/self/exe` in the guest), with the arguments
+/// Start the reaper, PID 1 of a new PID namespace, and answer its process ID and that namespace
+/// once it has given up its privileges; a reaper that ends first, or does not report in time, is
+/// an error. It runs `exe`, the agent's binary (`/proc/self/exe` in the guest), with the arguments
 /// [`REAPER`], `root` (the empty directory it moves into) and `rest`, which a test's own binary
 /// takes as the filter that runs its reaper.
 #[expect(
@@ -64,8 +74,9 @@ pub fn start_reaper(exe: &Path, root: &Path, rest: &[&str]) -> io::Result<(Pid, 
     for arg in rest {
         args.push(CString::new(*arg)?);
     }
+    let (ready, report) = nix::unistd::pipe2(OFlag::O_CLOEXEC)?;
     // The thread's namespace for its children changes, and the thread ends with the fork.
-    std::thread::spawn(move || -> io::Result<(Pid, OwnedFd)> {
+    let started = std::thread::spawn(move || -> io::Result<(Pid, OwnedFd)> {
         let mut argv: Vec<*const nix::libc::c_char> = args.iter().map(|arg| arg.as_ptr()).collect();
         argv.push(std::ptr::null());
         let env = [std::ptr::null::<nix::libc::c_char>()];
@@ -74,8 +85,9 @@ pub fn start_reaper(exe: &Path, root: &Path, rest: &[&str]) -> io::Result<(Pid, 
         // returns: it allocates nothing, takes no lock and runs no destructor.
         match unsafe { fork() }? {
             // SAFETY: as above; `argv` and `env` end with a null pointer.
-            ForkResult::Child => unsafe { exec_reaper(&exe, &argv, &env) },
+            ForkResult::Child => unsafe { exec_reaper(&exe, &argv, &env, report.as_raw_fd()) },
             ForkResult::Parent { child } => {
+                drop(report);
                 let namespace = nix::fcntl::open(
                     Path::new("/proc")
                         .join(child.to_string())
@@ -89,11 +101,32 @@ pub fn start_reaper(exe: &Path, root: &Path, rest: &[&str]) -> io::Result<(Pid, 
         }
     })
     .join()
-    .map_err(|_| io::Error::other("the thread starting the reaper panicked"))?
+    .map_err(|_| io::Error::other("the thread starting the reaper panicked"))??;
+    await_ready(&ready)?;
+    Ok(started)
 }
 
-/// In the forked child: close every descriptor, give every signal its default action, unblock
-/// them all, and exec the reaper, or end.
+/// Wait for the reaper's byte on `ready`: the end of the pipe, its every writer closed, is a
+/// reaper that ended before it gave up its privileges.
+fn await_ready(ready: &OwnedFd) -> io::Result<()> {
+    let mut polled = [PollFd::new(ready.as_fd(), PollFlags::POLLIN)];
+    if poll(&mut polled, PollTimeout::from(READY_WAIT_MS))? == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the reaper did not report that it gave up its privileges",
+        ));
+    }
+    let mut byte = [0_u8; 1];
+    match nix::unistd::read(ready, &mut byte)? {
+        1 => Ok(()),
+        _ => Err(io::Error::other(
+            "the reaper ended before it gave up its privileges",
+        )),
+    }
+}
+
+/// In the forked child: close every descriptor but `report`, which becomes [`READY`], give every
+/// signal its default action, unblock them all, and exec the reaper, or end.
 ///
 /// # Safety
 ///
@@ -107,11 +140,24 @@ unsafe fn exec_reaper(
     exe: &CString,
     argv: &[*const nix::libc::c_char],
     env: &[*const nix::libc::c_char],
+    report: i32,
 ) -> ! {
     use nix::libc;
     // SAFETY: each call is a system call on values made before the fork.
     unsafe {
-        libc::syscall(libc::SYS_close_range, 0_u32, u32::MAX, 0_u32);
+        // A descriptor `dup2` makes is kept across the exec; one already at its number keeps its
+        // close-on-exec flag, which is cleared.
+        let kept = if report == READY {
+            libc::fcntl(READY, libc::F_SETFD, 0)
+        } else {
+            libc::dup2(report, READY)
+        };
+        if kept < 0 {
+            libc::_exit(127);
+        }
+        let ready = u32::try_from(READY).unwrap_or(3);
+        libc::syscall(libc::SYS_close_range, 0_u32, ready - 1, 0_u32);
+        libc::syscall(libc::SYS_close_range, ready + 1, u32::MAX, 0_u32);
         let mut none: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&raw mut none);
         libc::sigprocmask(libc::SIG_SETMASK, &raw const none, std::ptr::null_mut());
@@ -124,13 +170,23 @@ unsafe fn exec_reaper(
 }
 
 /// The reaper's life, which the binary's `main` runs when it starts as [`REAPER`]: give up every
-/// privilege in the root its second argument names, then reap until the guest ends. It ends at
-/// once where giving one up fails.
+/// privilege in the root its second argument names, report on [`READY`], then reap until the
+/// guest ends. It ends at once where giving one up fails.
+#[expect(
+    unsafe_code,
+    reason = "the report descriptor is inherited by number from the agent"
+)]
 pub fn run_reaper() -> ! {
     let root = std::env::args_os().nth(1).unwrap_or_default();
     if harden(Path::new(&root)).is_err() {
         std::process::exit(1);
     }
+    // SAFETY: the agent left the pipe's write end at this number, and nothing else closes it.
+    let report = unsafe { BorrowedFd::borrow_raw(READY) };
+    if nix::unistd::write(report, b"1").is_err() {
+        std::process::exit(1);
+    }
+    let _ = nix::unistd::close(READY);
     loop {
         // With no child to wait for, the wait fails at once; the next orphan comes later.
         if let Err(Errno::ECHILD) = waitpid(None::<Pid>, Some(WaitPidFlag::__WALL)) {
