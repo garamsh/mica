@@ -135,8 +135,8 @@ func TestEgress_BindsTheRoutesItsPolicyNamesWithTheirCredentialsSealedToTheGatew
 	assert.Equal(t, egressapi.SecretRef{Caller: RouteCaller, Name: "anthropic"}, table.Secrets[0].SecretRef)
 	assert.Equal(t, egressapi.SecretRef{Caller: RouteCaller, Name: "github"}, table.Secrets[1].SecretRef)
 	assert.Equal(t, []egressapi.Binding{
-		{Placeholder: "{mvmd-route:anthropic}", Secret: table.Secrets[0].SecretRef},
-		{Placeholder: "{mvmd-route:github}", Secret: table.Secrets[1].SecretRef},
+		{Placeholder: "{sandbox-route:anthropic}", Secret: table.Secrets[0].SecretRef},
+		{Placeholder: "{sandbox-route:github}", Secret: table.Secrets[1].SecretRef},
 	}, table.Workspaces[0].Bindings)
 	assert.Equal(t, []string{"example.org", "*.github.com", "example.org:80", "api.anthropic.com", "api.github.com"}, table.Workspaces[0].Hosts,
 		"the policy's hosts, then the routes' hosts it lacks")

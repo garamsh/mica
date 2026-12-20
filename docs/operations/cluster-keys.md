@@ -20,7 +20,7 @@ Checked by reading `lib/workspaceapi/egressroutes.yaml`, `deploy/helm/mvmd/` and
 | The node agent | `get` on the Secrets of that namespace, and each key in its memory only while it seals it to its gateway's key | the key in a log, event, status or record |
 | The egress gateway | its private key, and each key sealed, opened only to put it in a request | |
 | garam and the caller | the names of the routes, by `get`, `list` and `watch` on `egressroutes` (`lib/workspaceapi/egressroutes-reader.yaml`) | a Secret, or anything in the gateway's namespace |
-| A workspace | the placeholder `{mvmd-route:<name>}` | the key: its Pod mounts only Secrets of its own namespace |
+| A workspace | the placeholder `{sandbox-route:<name>}` | the key: its Pod mounts only Secrets of its own namespace |
 
 Write a key only into its Secret: not into a value of the chart, an `EgressRoute`, an `EgressPolicy`, a shell history or a ticket.
 
