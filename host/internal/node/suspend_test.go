@@ -25,8 +25,9 @@ import (
 // and the events recorded.
 type fakeSuspendAPI struct {
 	*fakeSandboxes
-	events   []string
-	termsErr error
+	events    []string
+	podEvents []podEvent
+	termsErr  error
 }
 
 func (f *fakeSuspendAPI) SetNodeSelectorTerms(_ context.Context, ref nodeapi.Sandbox, rv string, terms []corev1.NodeSelectorTerm) (string, error) {
@@ -44,6 +45,16 @@ func (f *fakeSuspendAPI) SetNodeSelectorTerms(_ context.Context, ref nodeapi.San
 func (f *fakeSuspendAPI) RecordSandboxEvent(_ context.Context, ref nodeapi.Sandbox, _, reason, _ string, _ bool) error {
 	f.events = append(f.events, ref.Name+" "+reason)
 	return nil
+}
+
+func (f *fakeSuspendAPI) RecordPodEvent(_ context.Context, _, name, _, reason, message string, warning bool) error {
+	f.podEvents = append(f.podEvents, podEvent{name: name, reason: reason, message: message, warning: warning})
+	return nil
+}
+
+type podEvent struct {
+	name, reason, message string
+	warning               bool
 }
 
 type suspendFixture struct {
@@ -267,7 +278,7 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 	})
 	t.Run("a restore", func(t *testing.T) {
 		f := stale(t)
-		_, err := f.sp.toRestore(t.Context(), ws1, testHandler, nil)
+		_, err := f.sp.toRestore(t.Context(), ws1, "uid-1", testHandler, nil)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		assert.Contains(t, err.Error(), "older than its VM")
 	})
@@ -373,9 +384,10 @@ func TestAPodEndsWithNoSnapshotUnlessItsSandboxIsSuspended(t *testing.T) {
 	}
 }
 
-// A Pod whose Sandbox names a suspend snapshot the node cannot restore it
-// from is not booted here without it.
-func TestARestoreRefusesASuspendSnapshotItCannotRestore(t *testing.T) {
+// A Pod whose Sandbox names a suspend snapshot that does not match it boots
+// cold, a Warning Event on the Pod names the mismatch, the annotation is left
+// to the Sandbox's owner, and the snapshot the node holds is deleted.
+func TestAPodBootsColdWhenItsSuspendSnapshotDoesNotMatch(t *testing.T) {
 	held := workspaceapi.SuspendSnapshot{Node: testNode, Handler: testHandler, SnapshotID: "suspend-x", Digest: "sha256:x"}
 	for name, tc := range map[string]struct {
 		value, want string
@@ -389,19 +401,49 @@ func TestARestoreRefusesASuspendSnapshotItCannotRestore(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newSuspendFixture(t)
 			f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = tc.value
-			ctx := t.Context()
-			_, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-2", SandboxId: "pod-2", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
-			require.Error(t, err)
-			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-			assert.Contains(t, err.Error(), tc.want)
-			assert.NotContains(t, f.rt.created, "pod-2")
+			startPod(t, f.client, "pod-2", "ctr-2")
+			assert.Contains(t, f.rt.created, "pod-2", "booted")
+			assert.Nil(t, f.rt.restores["pod-2"])
+			require.Len(t, f.api.podEvents, 1)
+			ev := f.api.podEvents[0]
+			assert.Equal(t, ReasonSuspendSnapshotDiscarded, ev.reason)
+			assert.True(t, ev.warning)
+			assert.Contains(t, ev.message, tc.want)
+			assert.Equal(t, tc.value, f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot], "the annotation is the Sandbox owner's")
 		})
 	}
 	t.Run("the control: none named boots", func(t *testing.T) {
 		f := newSuspendFixture(t)
 		startPod(t, f.client, "pod-2", "ctr-2")
 		assert.Contains(t, f.rt.created, "pod-2")
+		assert.Empty(t, f.api.podEvents)
 	})
+}
+
+// A suspend snapshot the node took, of images the next Pod does not have, is
+// deleted with its record and its pin as the Pod boots; the annotation stays.
+func TestASuspendSnapshotOfOtherImagesIsDeletedAsThePodBoots(t *testing.T) {
+	f := newSuspendFixture(t)
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+	require.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1")
+	named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
+	require.NoError(t, err)
+	named.ImageDigest, named.Images = "sha256:other", map[string]string{"ws": "sha256:other"}
+	f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = named.String()
+	f.sandbox().OperatingMode = "Running"
+
+	startPod(t, f.client, "pod-2", "ctr-2")
+
+	assert.Contains(t, f.rt.created, "pod-2", "booted")
+	assert.Nil(t, f.rt.restores["pod-2"])
+	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1")
+	assert.Empty(t, f.shim.recs.Suspended)
+	assert.Equal(t, []corev1.NodeSelectorTerm{userTerm}, f.sandbox().NodeSelectorTerms, "the pin is off")
+	assert.Equal(t, named.String(), f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
+	require.Len(t, f.api.podEvents, 1)
+	assert.Equal(t, ReasonSuspendSnapshotDiscarded, f.api.podEvents[0].reason)
+	assert.Contains(t, f.api.podEvents[0].message, "sha256:other")
 }
 
 // A suspend snapshot whose Sandbox was deleted is deleted.

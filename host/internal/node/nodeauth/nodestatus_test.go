@@ -139,6 +139,25 @@ func TestRecordSandboxEventCreatesAnEventOnTheSandboxInItsNamespace(t *testing.T
 	assert.Equal(t, "SuspendSnapshotFailed", body.Reason)
 }
 
+func TestRecordPodEventCreatesAnEventOnThePodInItsNamespace(t *testing.T) {
+	var body corev1.Event
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/namespaces/team-a/events", func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{}`)
+	})
+	api := newNodeAPI(t, mux)
+
+	err := api.RecordPodEvent(context.Background(), "team-a", "ws-1", "pod-uid", "SuspendSnapshotDiscarded", "not restored", true)
+
+	require.NoError(t, err)
+	assert.Equal(t, "team-a", body.Namespace)
+	assert.Equal(t, corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Namespace: "team-a", Name: "ws-1", UID: "pod-uid"}, body.InvolvedObject)
+	assert.Equal(t, corev1.EventTypeWarning, body.Type)
+	assert.Equal(t, "SuspendSnapshotDiscarded", body.Reason)
+}
+
 // The controller's release is the annotation on a RuntimeClass; a RuntimeClass
 // without it, or not there, is no release.
 func TestControllerReleaseReadsTheRuntimeClassAnnotation(t *testing.T) {

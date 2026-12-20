@@ -29,6 +29,8 @@ type SuspendResources interface {
 	SetNodeSelectorTerms(ctx context.Context, ref nodeapi.Sandbox, resourceVersion string, terms []corev1.NodeSelectorTerm) (string, error)
 	// RecordSandboxEvent records an event on the Sandbox.
 	RecordSandboxEvent(ctx context.Context, ref nodeapi.Sandbox, uid, reason, message string, warning bool) error
+	// RecordPodEvent records an event on the Pod of namespace, name and uid.
+	RecordPodEvent(ctx context.Context, namespace, name, uid, reason, message string, warning bool) error
 }
 
 // The reasons of the events the Suspender records on a Sandbox.
@@ -37,6 +39,9 @@ const (
 	ReasonSuspendSnapshotFailed   = "SuspendSnapshotFailed"
 	ReasonSuspendMemoryNotKept    = "SuspendMemoryNotKept"
 	ReasonSuspendSnapshotRestored = "SuspendSnapshotRestored"
+	// ReasonSuspendSnapshotDiscarded is the reason of the event on a Pod that
+	// booted because the snapshot its Sandbox names does not match it.
+	ReasonSuspendSnapshotDiscarded = "SuspendSnapshotDiscarded"
 )
 
 // DefaultSuspendInterval is how often the Suspender looks at the snapshots of
@@ -317,8 +322,10 @@ func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *sus
 // unmark takes rec's snapshot out of the Sandbox's suspend annotation and its
 // pin off the podTemplate: the terms rec recorded are put back while the
 // podTemplate holds just the pin over them, and only the pin's requirement is
-// taken off terms changed since. A Sandbox not found has nothing to take off.
-func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspendSnapshot) error {
+// taken off terms changed since. The annotation is left when keepAnnotation
+// is set, as it is the Sandbox's owner's to clear. A Sandbox not found has
+// nothing to take off.
+func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspendSnapshot, keepAnnotation bool) error {
 	var err error
 	for range 3 {
 		var obj SandboxObject
@@ -330,7 +337,7 @@ func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspen
 			return err
 		}
 		rv := obj.ResourceVersion
-		if namesSnapshot(obj, rec.Snapshot.ID) {
+		if !keepAnnotation && namesSnapshot(obj, rec.Snapshot.ID) {
 			if rv, err = sp.api.SetAnnotation(ctx, ref, rv, workspaceapi.AnnotationSuspendSnapshot, nil); err != nil {
 				if errors.Is(err, ErrSandboxConflict) {
 					continue
@@ -391,14 +398,15 @@ func (s *Shim) restoredSuspend(c *container) {
 	}
 }
 
-// toRestore answers the suspend snapshot a new Pod of a Sandbox is restored
-// from, or nil when its Sandbox names none. A snapshot stored on another node
-// or handler, of another image, one this node does not hold, one whose
-// suspend did not finish, or one older than a VM that still runs, is refused
-// as a failed precondition, so the kubelet tries again and the Pod does not
-// boot without the memory its Sandbox kept nor with memory it outdated;
-// taking the annotation off boots it.
-func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, handler string, images map[string]string) (*snapshotRef, error) {
+// toRestore answers the suspend snapshot a new Pod of a Sandbox, whose Pod has
+// uid, is restored from, or nil when its Sandbox names none or names one that
+// does not match the Pod: stored on another node or handler, of other images,
+// or one this node does not hold. A snapshot that does not match is discarded
+// and the Pod boots (see discardMismatch). One whose suspend did not finish,
+// or older than a VM that still runs, is refused as a failed precondition, so
+// the kubelet tries again and the Pod does not boot without the memory its
+// Sandbox kept nor with memory it outdated.
+func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string) (*snapshotRef, error) {
 	obj, err := sp.api.Sandbox(ctx, ref)
 	if errors.Is(err, ErrSandboxNotFound) {
 		return nil, nil
@@ -412,27 +420,69 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, handler
 	}
 	named, err := workspaceapi.ParseSuspendSnapshot(value)
 	if err != nil {
-		return nil, status.Error(codes.FailedPrecondition, err.Error())
-	}
-	switch {
-	case named.Node != sp.node:
-		return nil, status.Errorf(codes.FailedPrecondition, "the Sandbox's suspend snapshot %s is stored on node %s, not %s, where its Pod has to run", named.SnapshotID, named.Node, sp.node)
-	case named.Handler != handler:
-		return nil, status.Errorf(codes.FailedPrecondition, "the Sandbox's suspend snapshot %s is of runtime handler %s, the Pod of %s", named.SnapshotID, named.Handler, handler)
-	}
-	if why := imagesMismatch(named.Images, named.ImageDigest, images); why != "" {
-		return nil, status.Errorf(codes.FailedPrecondition, "the Sandbox's suspend snapshot %s does not match the Pod's images: %s", named.SnapshotID, why)
+		return nil, sp.discardMismatch(ctx, ref, uid, "", fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
 	}
 	rec := sp.shim.suspendRecord(ref)
+	held := rec != nil && rec.Snapshot.ID == named.SnapshotID && rec.Snapshot.Digest == named.Digest
+	var why string
 	switch {
-	case rec == nil || rec.Snapshot.ID != named.SnapshotID || rec.Snapshot.Digest != named.Digest:
-		return nil, status.Errorf(codes.FailedPrecondition, "node %s holds no suspend snapshot %s of the Sandbox; take the annotation %s off to boot it anew", sp.node, named.SnapshotID, workspaceapi.AnnotationSuspendSnapshot)
+	case named.Node != sp.node:
+		why = fmt.Sprintf("it is stored on node %s, not %s, where the Pod runs", named.Node, sp.node)
+	case named.Handler != handler:
+		why = fmt.Sprintf("it is of runtime handler %s, the Pod of %s", named.Handler, handler)
+	default:
+		if mismatch := imagesMismatch(named.Images, named.ImageDigest, images); mismatch != "" {
+			why = "it does not match the Pod's images: " + mismatch
+		} else if !held {
+			why = fmt.Sprintf("node %s holds no suspend snapshot %s of the Sandbox", sp.node, named.SnapshotID)
+		}
+	}
+	if why != "" {
+		owned := ""
+		if rec != nil && rec.Snapshot.ID == named.SnapshotID {
+			owned = named.SnapshotID
+		}
+		return nil, sp.discardMismatch(ctx, ref, uid, owned, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
+	}
+	switch {
 	case !rec.Annotated:
 		return nil, status.Errorf(codes.FailedPrecondition, "the suspend of snapshot %s did not finish, and the node takes it off the Sandbox", named.SnapshotID)
 	case !sp.shim.stopping(rec.ContainerID):
 		return nil, status.Errorf(codes.FailedPrecondition, "the suspend snapshot %s is older than its VM, which runs on, and the node takes it off the Sandbox", named.SnapshotID)
 	}
 	return &snapshotRef{ID: named.SnapshotID, Digest: named.Digest}, nil
+}
+
+// discardMismatch lets a Pod boot though its Sandbox names a suspend snapshot
+// that does not match it: the snapshot the node holds under owned, if any, is
+// deleted with its record and its pin taken off the Sandbox, a Warning Event
+// naming the mismatch is recorded on the Pod, and the annotation is left,
+// which the Sandbox's owner clears. What fails is answered as unavailable, and
+// the kubelet tries again.
+func (sp *Suspender) discardMismatch(ctx context.Context, ref nodeapi.Sandbox, uid, owned, message string) error {
+	if owned != "" {
+		if rec := sp.shim.suspendRecord(ref); rec != nil && rec.Snapshot.ID == owned {
+			if err := sp.unmark(ctx, ref, *rec, true); err != nil {
+				return status.Errorf(codes.Unavailable, "take the pin of suspend snapshot %s off the Sandbox: %v", owned, err)
+			}
+			if err := sp.deleteSnapshot(ctx, *rec); err != nil {
+				return status.Errorf(codes.Unavailable, "delete suspend snapshot %s: %v", owned, err)
+			}
+			sp.shim.mu.Lock()
+			sp.shim.forgetSuspend(ref, owned)
+			err := sp.shim.save()
+			sp.shim.mu.Unlock()
+			if err != nil {
+				return status.Errorf(codes.Unavailable, "forget suspend snapshot %s: %v", owned, err)
+			}
+		}
+	}
+	message += "; the Pod boots without it"
+	sp.log.Warn(message, "namespace", ref.Namespace, "name", ref.Name, "reason", ReasonSuspendSnapshotDiscarded)
+	if err := sp.api.RecordPodEvent(ctx, ref.Namespace, ref.Name, uid, ReasonSuspendSnapshotDiscarded, message, true); err != nil {
+		sp.log.Warn("record an event on the Pod", "namespace", ref.Namespace, "name", ref.Name, "reason", ReasonSuspendSnapshotDiscarded, "error", err)
+	}
+	return nil
 }
 
 // Run makes a pass every interval until ctx ends.
@@ -504,7 +554,7 @@ func namesSnapshot(obj SandboxObject, id string) bool {
 // then hands rec's snapshot to the restored container as stale, which the
 // DiskSleeper and the container's delete remove, and drops the record.
 func (sp *Suspender) release(ctx context.Context, ref nodeapi.Sandbox, rec suspendSnapshot) error {
-	if err := sp.unmark(ctx, ref, rec); err != nil {
+	if err := sp.unmark(ctx, ref, rec, false); err != nil {
 		return err
 	}
 	sp.shim.mu.Lock()
@@ -536,7 +586,7 @@ func (sp *Suspender) release(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 // record, for the next pass.
 func (sp *Suspender) discard(ctx context.Context, ref nodeapi.Sandbox, rec suspendSnapshot, unmarkToo bool) error {
 	if unmarkToo {
-		if err := sp.unmark(ctx, ref, rec); err != nil {
+		if err := sp.unmark(ctx, ref, rec, false); err != nil {
 			return err
 		}
 	}
