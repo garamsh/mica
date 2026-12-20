@@ -112,6 +112,7 @@ func specOf(req *v1alpha2.CreateMachineRequest) (machine.Spec, error) {
 	for _, d := range req.GetDisks() {
 		spec.Disks = append(spec.Disks, machine.DiskAttachment{Disk: machine.DiskID(d.GetDiskId()), ReadOnly: d.GetReadOnly(), MountPath: d.GetMountPath()})
 	}
+	spec.Pod = podOf(req.GetPod())
 	spec.RestartOnBoot = req.GetRestartOnBoot()
 	spec.Fenced = req.GetFenced()
 	spec.Annotations = req.GetAnnotations()
@@ -216,6 +217,12 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 			Egress:  rulesToWire(m.Policy.Egress),
 			Ingress: rulesToWire(m.Policy.Ingress),
 		},
+	}
+	if m.Pod != nil {
+		out.Pod = podToWire(m.Pod)
+	}
+	for _, c := range m.Containers {
+		out.Containers = append(out.Containers, containerToWire(c))
 	}
 	if m.EntrypointEnd != nil {
 		out.EntrypointEnd = execRecordToWire(*m.EntrypointEnd)
