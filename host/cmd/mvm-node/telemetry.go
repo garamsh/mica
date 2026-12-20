@@ -67,13 +67,16 @@ func nodeAPIMiddleware(tel *telemetry.Telemetry, address string) func(http.Handl
 
 // shortenProxiedPath has the span of a call whose route ends in a wildcard
 // carry the route as its url.path in place of the path the caller sent. The
-// route is known once h has served the call, and the span is still open then.
+// route is known once h has served the call, and the span is still open then;
+// a deferred set keeps the path off the span of a call whose handler panics.
 func shortenProxiedPath(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if route := route(r); strings.HasSuffix(route, "...}") {
+				trace.SpanFromContext(r.Context()).SetAttributes(attribute.String(urlPath, route))
+			}
+		}()
 		h.ServeHTTP(w, r)
-		if route := route(r); strings.HasSuffix(route, "...}") {
-			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String(urlPath, route))
-		}
 	})
 }
 
