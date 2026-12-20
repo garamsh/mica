@@ -122,6 +122,7 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 	}{
 		{"an unknown image cache integrity", "node.imageStore.integrity=none", "node.imageStore.integrity must be fs-verity or digest-at-pull"},
 		{"a relative state directory", "node.stateDir=var/lib/mvmd", "node.stateDir must be an absolute path"},
+		{"a gateway address without a transparent port", "gateway.listenAddress=10.77.0.1,gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
 		{"a dns token broker without an audience", "tokenBroker.address=dns:///broker:443", "tokenBroker.audience must be set"},
 		{"a token audience without a broker", "tokenBroker.audience=broker", "tokenBroker.audience is set without tokenBroker.address"},
 		{"a broker CA without a broker", "tokenBroker.ca.configMap=broker-ca", "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address"},
@@ -826,4 +827,30 @@ func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
 	assert.Equal(t, sluice["securityContext"], init["securityContext"], "the copies are the user sluice runs as's")
 	assert.Equal(t, "sh", init["command"].([]any)[0], "the image has a shell: sluice's own has none")
 	assert.Contains(t, init["command"].([]any)[2], "install -m 0400", "install follows the links and sets the mode")
+}
+
+// TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway checks that
+// gateway.listenAddress with no other value gives each handler's mvmd a network.gateway naming the
+// address, the transparent listeners sluice is started with and its proxy and LLM ports, and that
+// without the address no handler has one.
+func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *testing.T) {
+	configs := func(args ...string) map[string]string {
+		cm := find(t, render(t, args...), "ConfigMap", "mvmd-config")
+		data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
+		require.Len(t, data, 2)
+		return data
+	}
+	gateway := regexp.MustCompile(`"gateway": \{\s*"address": "10\.77\.255\.1",\s*"dns_port": 3053,\s*"http_port": 3180,\s*"ports": \[\s*3128,\s*3129\s*\],\s*"tls_port": 3443\s*\}`)
+	for name, doc := range configs("--set", "gateway.listenAddress=10.77.255.1") {
+		assert.Regexp(t, gateway, doc, name)
+	}
+	for name, doc := range configs() {
+		assert.NotContains(t, doc, `"gateway": {`, name)
+	}
+	sluice := find(t, render(t, "--set", "gateway.listenAddress=10.77.255.1"), "DaemonSet", "sluice")
+	containers, _, _ := unstructured.NestedSlice(sluice.Object, "spec", "template", "spec", "containers")
+	args := containers[0].(map[string]any)["args"]
+	for _, want := range []string{"--transparent-http-port=3180", "--transparent-tls-port=3443", "--transparent-dns-port=3053"} {
+		assert.Contains(t, args, want)
+	}
 }

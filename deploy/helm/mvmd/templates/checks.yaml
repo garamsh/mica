@@ -17,6 +17,11 @@ or the render with the reason; none makes an object.
 {{- if and .Values.gateway.enabled (not .Values.gateway.keySecretName) -}}
 {{- fail "gateway.keySecretName must name the Secret of the gateway's keys" -}}
 {{- end -}}
+{{- with .Values.gateway.transparent -}}
+{{- if and (include "mvmd.egressControl" $) (not (and .httpPort .tlsPort .dnsPort)) -}}
+{{- fail "gateway.transparent.httpPort, tlsPort and dnsPort must each be set with gateway.listenAddress: mvmd opens the gateway to a workspace only with all three" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.tokenBroker.address (not .Values.gateway.enabled) -}}
 {{- fail "tokenBroker.address is the gateway's setting, and gateway.enabled is false" -}}
 {{- end -}}
