@@ -151,13 +151,13 @@ func TestAPIServer_SuspendsASandbox(t *testing.T) {
 func TestSandboxTemplateReadsItsAnnotationsAndGeneration(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /apis/extensions.agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxtemplates/base", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"metadata":{"generation":3,"annotations":{"mvmd.garam.sh/template-snapshot":"true"}}}`)
+		_, _ = io.WriteString(w, `{"metadata":{"generation":3,"annotations":{"sandbox.garam.sh/template-snapshot":"true"}}}`)
 	})
 	api := newNodeAPI(t, mux)
 
 	tmpl, err := api.SandboxTemplate(t.Context(), "team-a", "base")
 	require.NoError(t, err)
-	assert.Equal(t, node.TemplateObject{Annotations: map[string]string{"mvmd.garam.sh/template-snapshot": "true"}, Generation: 3}, tmpl)
+	assert.Equal(t, node.TemplateObject{Annotations: map[string]string{"sandbox.garam.sh/template-snapshot": "true"}, Generation: 3}, tmpl)
 
 	_, err = api.SandboxTemplate(t.Context(), "team-a", "gone")
 	assert.ErrorIs(t, err, node.ErrTemplateNotFound)

@@ -10,7 +10,7 @@ import (
 const ProblemContentType = "application/problem+json"
 
 // typePrefix is the tag URI every problem type starts with (ADR 0125 item 9).
-const typePrefix = "tag:mvmd.garam.sh,2026:node-api/"
+const typePrefix = "tag:sandbox.garam.sh,2026:node-api/"
 
 // ProblemName is the last part of a problem's type URI.
 type ProblemName string
@@ -37,6 +37,10 @@ const (
 	ProblemRuntimeFailed ProblemName = "runtime-failed"
 	// ProblemFileNotFound: the guest path a file call names does not exist.
 	ProblemFileNotFound ProblemName = "file-not-found"
+	// ProblemFileConflict: a file patch whose file is at neither its base nor
+	// its expected digest, or whose patch does not apply or gives another
+	// digest; nothing was changed.
+	ProblemFileConflict ProblemName = "file-conflict"
 	// ProblemFileTooLarge: a file write's body is above MaxFileBytes.
 	ProblemFileTooLarge ProblemName = "file-too-large"
 	// ProblemFileNotRemovable: a file removal names a directory that holds
@@ -72,6 +76,7 @@ var problemStatus = map[ProblemName]int{
 	ProblemRuntimeFailed:            http.StatusBadGateway,
 	ProblemFileNotFound:             http.StatusNotFound,
 	ProblemFileTooLarge:             http.StatusRequestEntityTooLarge,
+	ProblemFileConflict:             http.StatusConflict,
 	ProblemFileNotRemovable:         http.StatusConflict,
 	ProblemSecretReference:          http.StatusForbidden,
 	ProblemPodPolicyUnavailable:     http.StatusServiceUnavailable,
@@ -91,6 +96,7 @@ var problemTitle = map[ProblemName]string{
 	ProblemRuntimeFailed:            "The node's runtime refused or failed the call",
 	ProblemFileNotFound:             "The guest path names nothing",
 	ProblemFileTooLarge:             "The file is above the largest a write takes",
+	ProblemFileConflict:             "The file is at neither the base nor the expected digest, or the patch does not apply",
 	ProblemFileNotRemovable:         "The guest path names a directory that is not empty, or the guest cannot remove it",
 	ProblemSecretReference:          "The Sandbox's Pod refers to a secret, which a guest's run configuration may not",
 	ProblemPodPolicyUnavailable:     "The Sandbox's Pod could not be checked for secret references",

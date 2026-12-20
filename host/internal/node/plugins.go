@@ -15,11 +15,11 @@ import (
 
 // AnnotationPluginsStatus is the Sandbox annotation in which the node agent
 // writes the state of each plugin the Sandbox lists (ADR 0122 item 10).
-const AnnotationPluginsStatus = "mvmd.garam.sh/plugins-status"
+const AnnotationPluginsStatus = "sandbox.garam.sh/plugins-status"
 
 // ConditionPlugins is the Sandbox condition that is true when every plugin
 // the Sandbox wants is applied, its reason the first that is not.
-const ConditionPlugins = "mvmd.garam.sh/Plugins"
+const ConditionPlugins = "sandbox.garam.sh/Plugins"
 
 // maxPlugins is how many plugins a list may name, the most the Guest Agent
 // merges.

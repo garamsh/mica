@@ -33,7 +33,6 @@ func TestRun_RefusesAConfigurationBeforeItStarts(t *testing.T) {
 		change func(*app.Config)
 		want   string
 	}{
-		{"a negative limit", func(c *app.Config) { c.MaxSandboxes = -1 }, "the Sandbox limit is -1"},
 		{"no RuntimeClass", func(c *app.Config) { c.RuntimeClasses = nil }, "no RuntimeClass is named"},
 		{"an empty RuntimeClass", func(c *app.Config) { c.RuntimeClasses = []string{"mvmd-light", ""} }, "a RuntimeClass name is empty"},
 		{"port 0", func(c *app.Config) { c.WebhookPort = 0 }, "the webhook port 0 is not a TCP port"},

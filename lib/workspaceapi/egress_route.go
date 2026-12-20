@@ -27,7 +27,7 @@ const (
 // x-api-key or Authorization at the gateway's LLM listener for a route with an LLM, and anywhere
 // in a header to the route's hosts for another. It is no secret. No route's placeholder holds
 // another's, as the gateway requires of a workspace's placeholders.
-func RoutePlaceholder(name string) string { return "{mvmd-route:" + name + "}" }
+func RoutePlaceholder(name string) string { return "{sandbox-route:" + name + "}" }
 
 // EgressRoute is a model or API route the cluster's administrator registers (ADR 0175): the hosts
 // and path prefix a credential is put in for, the models an LLM route allows, and where the

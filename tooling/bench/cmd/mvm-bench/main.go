@@ -51,7 +51,7 @@ func run(args []string, out, errOut io.Writer) int {
 	kubeconfig := fs.String("kubeconfig", "", "the kubeconfig; left out, $KUBECONFIG, ~/.kube/config or the Pod's own ServiceAccount")
 	namespace := fs.String("namespace", "", "the namespace the Sandboxes are made in; left out, the kubeconfig's")
 	runtimeClass := fs.String("runtime-class", "mvmd-light", "the RuntimeClass of the Sandboxes")
-	token := fs.String("token", "", "a file holding the bearer token sent to the node API, such as a ServiceAccount token of audience mvmd-node-api")
+	token := fs.String("token", "", "a file holding the bearer token sent to the node API, such as a ServiceAccount token of audience sandbox-node-api")
 	wakePort := fs.String("wake-port", "", "nodePort:guestPort the traffic scenario's Sandbox is woken through; the guest port must answer a connection")
 	cert := fs.String("cert", "", "the caller's TLS certificate for the node API; with -key the client speaks mTLS, without them plain TLS")
 	key := fs.String("key", "", "the caller's TLS key; with -cert the client speaks mTLS")

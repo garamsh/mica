@@ -13,7 +13,7 @@ import (
 func TestAPIServer_ReadsTheTrustPolicyNamedDefault(t *testing.T) {
 	answer := http.StatusOK
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /apis/mvmd.garam.sh/v1alpha1/trustpolicies/default", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /apis/sandbox.garam.sh/v1alpha1/trustpolicies/default", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(answer)
 		_, _ = io.WriteString(w, `{"metadata":{"name":"default"},"spec":{"requireSignature":true}}`)
 	})

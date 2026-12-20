@@ -31,6 +31,27 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- if and .Values.gateway.enabled .Values.gateway.listenAddress -}}true{{- end -}}
 {{- end -}}
 
+{{/*
+mvmd.capabilities is the value of the annotation sandbox.garam.sh/capabilities on the RuntimeClass named
+by the context's "class" (ADR 0194 item 6): runtimeClassCapabilities.<class> when the operator sets it,
+empty for none, and otherwise what every node of the class serves. node-api and node-wake need the node
+API, which is served once node.nodeAPI.tlsSecretName is set; egress needs the gateway's table set by the
+node agent (mvmd.egressControl). grow-disk is never announced: the root disk does not grow.
+*/}}
+{{- define "mvmd.capabilities" -}}
+{{- $root := .root -}}
+{{- if hasKey $root.Values.runtimeClassCapabilities .class -}}
+{{- index $root.Values.runtimeClassCapabilities .class -}}
+{{- else -}}
+{{- $caps := list -}}
+{{- if $root.Values.node.nodeAPI.tlsSecretName -}}{{- $caps = concat $caps (list "node-api/v1" "node-wake/v1") -}}{{- end -}}
+{{- $caps = concat $caps (list "suspend-memory/v1" "snapshot/v1" "template-restore/v1" "plugins/v1" "display/v1") -}}
+{{- if include "mvmd.egressControl" $root -}}{{- $caps = append $caps "egress/v1" -}}{{- end -}}
+{{- $caps = append $caps "trust-policy/v1" -}}
+{{- join "," $caps -}}
+{{- end -}}
+{{- end -}}
+
 {{/* The webhook's Service name, its namespace's DNS name and its serving Secret. */}}
 {{- define "mvmd.webhookService" -}}mvm-controller{{- end -}}
 {{- define "mvmd.webhookSecret" -}}mvm-controller-tls{{- end -}}

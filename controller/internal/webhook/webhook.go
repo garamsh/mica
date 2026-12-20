@@ -1,5 +1,5 @@
 // Package webhook serves mvm-controller's admission webhooks: the Pod checks of podcheck, the
-// cluster's Sandbox limit of sandboxlimit, the image pinning and signature check of imagecheck,
+// the image pinning and signature check of imagecheck,
 // and the SandboxSnapshot references of snapshotref. It is the one place that turns their answers into admission responses, patches and
 // HTTP codes.
 package webhook
@@ -7,7 +7,6 @@ package webhook
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -19,7 +18,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
 	"github.com/garamsh/mvmd/controller/internal/snapshotref"
 	"github.com/garamsh/mvmd/lib/podpolicy"
 )
@@ -31,10 +29,6 @@ const (
 	SandboxSnapshotPath = "/validate-sandboxsnapshot"
 	SnapshotPinPath     = "/mutate-pod-snapshot-node"
 )
-
-// ReasonMachineLimit is the reason of the refusal of a Sandbox over the cluster's limit, which
-// garam shows as Queued (garam#2869).
-const ReasonMachineLimit metav1.StatusReason = "machine-limit"
 
 // NewPodHandler returns the handler that refuses a created or updated Pod of an mvmd RuntimeClass
 // when checker finds a probe, a hostPath volume or a secret reference in it. An update is refused
@@ -80,15 +74,14 @@ func (h *podHandler) Handle(_ context.Context, req admission.Request) admission.
 }
 
 // NewSandboxHandler returns the handler that refuses a Sandbox whose annotation
-// mvmd.garam.sh/from-snapshot names no ready SandboxSnapshot of its own namespace at its create, or
-// changes after it, and refuses a Sandbox's create with HTTP 429 and reason machine-limit when the
-// cluster already holds limit's maximum. Any other change of a Sandbox that exists is allowed.
-func NewSandboxHandler(limit sandboxlimit.Limit, snapshots snapshotref.Checker) admission.Handler {
-	return &sandboxHandler{limit: limit, snapshots: snapshots}
+// sandbox.garam.sh/from-snapshot names no ready SandboxSnapshot of its own namespace at its create, or
+// changes after it. Any other change of a Sandbox is allowed; a cluster limits its Sandboxes with a
+// ResourceQuota on count/sandboxes.agents.x-k8s.io.
+func NewSandboxHandler(snapshots snapshotref.Checker) admission.Handler {
+	return &sandboxHandler{snapshots: snapshots}
 }
 
 type sandboxHandler struct {
-	limit     sandboxlimit.Limit
 	snapshots snapshotref.Checker
 }
 
@@ -125,25 +118,5 @@ func (h *sandboxHandler) Handle(ctx context.Context, req admission.Request) admi
 	if refusal != "" {
 		return admission.Denied(refusal)
 	}
-	if req.Operation != admissionv1.Create {
-		return admission.Allowed("")
-	}
-	err = h.limit.AllowCreate(ctx)
-	if err == nil {
-		return admission.Allowed("")
-	}
-	var reached *sandboxlimit.ReachedError
-	if errors.As(err, &reached) {
-		return admission.Response{AdmissionResponse: admissionv1.AdmissionResponse{
-			UID:     req.UID,
-			Allowed: false,
-			Result: &metav1.Status{
-				Status:  metav1.StatusFailure,
-				Code:    http.StatusTooManyRequests,
-				Reason:  ReasonMachineLimit,
-				Message: reached.Error(),
-			},
-		}}
-	}
-	return admission.Errored(http.StatusInternalServerError, err)
+	return admission.Allowed("")
 }

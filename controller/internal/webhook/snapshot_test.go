@@ -16,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
 	"github.com/garamsh/mvmd/controller/internal/snapshotref"
 	"github.com/garamsh/mvmd/controller/internal/webhook"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
@@ -66,7 +65,7 @@ func rawRequest(t *testing.T, operation admissionv1.Operation, namespace string,
 }
 
 func TestSandboxHandler_RefusesASandboxFromASnapshotOfAnotherNamespace(t *testing.T) {
-	handler := webhook.NewSandboxHandler(noLimit(), noSnapshots())
+	handler := webhook.NewSandboxHandler(noSnapshots())
 	sandbox := map[string]any{"metadata": map[string]any{"name": "copy", "annotations": map[string]string{workspaceapi.AnnotationFromSnapshot: "team-a/snap"}}}
 
 	response := handler.Handle(t.Context(), rawRequest(t, admissionv1.Create, "team-b", sandbox))
@@ -80,7 +79,7 @@ func TestSandboxHandler_RefusesASandboxFromASnapshotOfAnotherNamespace(t *testin
 }
 
 func TestSandboxHandler_AnswersUnavailableWhenItCannotReadTheSnapshot(t *testing.T) {
-	handler := webhook.NewSandboxHandler(noLimit(), snapshotref.NewChecker(snapshotReader{err: assert.AnError}))
+	handler := webhook.NewSandboxHandler(snapshotref.NewChecker(snapshotReader{err: assert.AnError}))
 	sandbox := map[string]any{"metadata": map[string]any{"name": "copy", "annotations": map[string]string{workspaceapi.AnnotationFromSnapshot: "snap"}}}
 	response := handler.Handle(t.Context(), rawRequest(t, admissionv1.Create, "team-a", sandbox))
 	require.False(t, response.Allowed)
@@ -128,5 +127,3 @@ func TestSnapshotPinHandler_PinsAPodOfASandboxCreatedFromASnapshotToItsNode(t *t
 	response = handler.Handle(t.Context(), podRequest(t, admissionv1.Create, pod))
 	assert.Empty(t, response.Patches, "a Pod of another RuntimeClass is not looked at")
 }
-
-func noLimit() sandboxlimit.Limit { return sandboxlimit.New(0, fixedCounter{}) }

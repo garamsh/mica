@@ -65,7 +65,7 @@ type DiskBackend interface {
 }
 
 // TrafficBackend is a Backend whose sleeping Machine wakes on a connection to its wake port, as a
-// Sandbox with the annotation mvmd.garam.sh/wake-ports does.
+// Sandbox with the annotation sandbox.garam.sh/wake-ports does.
 type TrafficBackend interface {
 	Backend
 	// FirstByte connects to the wake port of name, made with Spec.WakePort, asks the guest port

@@ -29,7 +29,7 @@ const (
 	labelWarmPool         = "agents.x-k8s.io/warm-pool-sandbox"
 	// annotationPlugins is ADR 0122's plugin list, whose baked plugins are
 	// part of a template's key.
-	annotationPlugins = "mvmd.garam.sh/plugins"
+	annotationPlugins = "sandbox.garam.sh/plugins"
 )
 
 // identityRelease is the release of the runtime API whose Restore Machine
@@ -106,7 +106,7 @@ type Templates struct {
 	mu      sync.Mutex
 	pending map[string]templateJob
 	// asks holds when each key was asked for by a container's create in the
-	// last day; prebakes the combinations a template's mvmd.garam.sh/prebake
+	// last day; prebakes the combinations a template's sandbox.garam.sh/prebake
 	// lists that wait for their plugins' pulls.
 	asks     map[string][]time.Time
 	prebakes map[string]prebake

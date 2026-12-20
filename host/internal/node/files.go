@@ -230,6 +230,11 @@ func (a *NodeAPI) patchFile(w http.ResponseWriter, r *http.Request, t *callTarge
 		patch.Owner = &v1alpha2.FileOwner{Uid: req.Owner.UID, Gid: req.Owner.GID}
 	}
 	if _, err := t.runtime.PatchFile(r.Context(), patch); err != nil {
+		if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED && machineRuns(r.Context(), t) {
+			detail := "patch " + string(t.path) + ": " + status.Convert(err).Message()
+			nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemFileConflict, detail, t.id), false)
+			return
+		}
 		fileProblem(w, t, "patch", err)
 		return
 	}

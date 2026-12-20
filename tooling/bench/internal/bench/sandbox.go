@@ -30,16 +30,16 @@ var SandboxResource = schema.GroupVersionResource{Group: "agents.x-k8s.io", Vers
 // What the node agent writes on a Sandbox and reads from its Pod (workspace.md §Built).
 const (
 	// annotationNodeEndpoint is the Sandbox annotation holding the node API's address.
-	annotationNodeEndpoint = "mvmd.garam.sh/node-endpoint"
+	annotationNodeEndpoint = "sandbox.garam.sh/node-endpoint"
 	// annotationWakePorts is the Pod annotation naming the nodePort:guestPort pairs the node
 	// agent wakes a VM through.
-	annotationWakePorts = "mvmd.garam.sh/wake-ports"
+	annotationWakePorts = "sandbox.garam.sh/wake-ports"
 	// conditionSleep is the Sandbox condition of a sleeping VM, its reason the depth.
-	conditionSleep = "mvmd.garam.sh/Sleep"
+	conditionSleep = "sandbox.garam.sh/Sleep"
 	// reasonNodeSnapshot is conditionSleep's reason for a VM asleep on the node's disk.
 	reasonNodeSnapshot = "NodeSnapshot"
 	// annotationSuspendSnapshot names the snapshot a Suspended Sandbox's VM was kept in.
-	annotationSuspendSnapshot = "mvmd.garam.sh/suspend-snapshot"
+	annotationSuspendSnapshot = "sandbox.garam.sh/suspend-snapshot"
 )
 
 // containerName is the benchmark Pod's one container, the VM the node agent runs.
@@ -82,7 +82,7 @@ func NewSandbox(dyn dynamic.Interface, pods corev1client.PodsGetter, node *NodeA
 	}
 }
 
-// ParseWakePort reads a wake port, nodePort:guestPort as mvmd.garam.sh/wake-ports names one, and
+// ParseWakePort reads a wake port, nodePort:guestPort as sandbox.garam.sh/wake-ports names one, and
 // answers its node port.
 func ParseWakePort(s string) (int, error) {
 	nodePort, guestPort, ok := strings.Cut(s, ":")
@@ -96,7 +96,7 @@ func ParseWakePort(s string) (int, error) {
 
 // Create makes the Sandbox name: one container of spec's image, requesting and limited to its
 // CPUs and memory, on the backend's RuntimeClass, with no ServiceAccount token, and with spec's
-// wake port as its Pod's mvmd.garam.sh/wake-ports when it has one.
+// wake port as its Pod's sandbox.garam.sh/wake-ports when it has one.
 func (b *Sandbox) Create(ctx context.Context, name string, spec Spec) error {
 	h := &heldSandbox{memory: *resource.NewQuantity(int64(spec.MemoryBytes), resource.BinarySI)}
 	podMeta := map[string]any{}
@@ -188,7 +188,7 @@ func (b *Sandbox) call(ctx context.Context, name string, call func(context.Conte
 	return nil
 }
 
-// OnDisk waits until the Sandbox name's condition mvmd.garam.sh/Sleep is True with reason
+// OnDisk waits until the Sandbox name's condition sandbox.garam.sh/Sleep is True with reason
 // NodeSnapshot, which the node agent writes once it has moved the paused VM to the node's disk.
 func (b *Sandbox) OnDisk(ctx context.Context, name string) error {
 	return until(ctx, watchWait, waitCap, func() (bool, error) {

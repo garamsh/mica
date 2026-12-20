@@ -109,7 +109,7 @@ node:
       jwt:
         - issuer:
             url: https://idp.example.com        # https only; its discovery document is read from here
-            audiences: [mvmd-node-api]
+            audiences: [sandbox-node-api]
           claimMappings:
             username: {claim: sub, prefix: "idp:"}      # a prefix is required, if only ""
             groups: {claim: groups, prefix: "idp:"}     # optional
@@ -176,7 +176,7 @@ The node agent's Pod is privileged and uses the host's network and PID namespace
 The cluster's signing policy is the operator's ([ADR 0149](../architecture/adr/0149-a-clusters-trustpolicy-is-one-cluster-scoped-resource-named-default-and-lib-trust-checks-a-sigstore-bundle-or-a-notation-signature-the-caller-fetched-refusing-nothing-unless-a-signature-is-required.md)): one cluster-scoped `TrustPolicy` named `default`, which the node agent reads before it runs a workspace plugin and `mvm-controller`'s image webhook reads before it admits an image. No policy trusts nothing and requires nothing, so a signature is checked and reported and nothing is refused. Name the signers you trust, and set `requireSignature` once every image and plugin your workspaces use is signed by one of them:
 
 ```yaml
-apiVersion: mvmd.garam.sh/v1alpha1
+apiVersion: sandbox.garam.sh/v1alpha1
 kind: TrustPolicy
 metadata:
   name: default

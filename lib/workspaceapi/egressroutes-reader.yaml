@@ -7,6 +7,6 @@ kind: ClusterRole
 metadata:
   name: mvmd-egressroute-reader
 rules:
-  - apiGroups: [mvmd.garam.sh]
+  - apiGroups: [sandbox.garam.sh]
     resources: [egressroutes]
     verbs: [get, list, watch]

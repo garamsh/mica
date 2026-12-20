@@ -28,10 +28,10 @@ const bakeAsks = 3
 // askWindow is the day over which asks are counted.
 const askWindow = 24 * time.Hour
 
-// maxPrebakes is the most combinations one mvmd.garam.sh/prebake lists.
+// maxPrebakes is the most combinations one sandbox.garam.sh/prebake lists.
 const maxPrebakes = 16
 
-// prebake is a combination a template's mvmd.garam.sh/prebake lists, waiting
+// prebake is a combination a template's sandbox.garam.sh/prebake lists, waiting
 // for its plugins' pulls before it is queued: the template's own job, the
 // handler's runtime info and the combination's plugins.
 type prebake struct {
@@ -181,7 +181,7 @@ func recentAsks(asks []time.Time, now time.Time) []time.Time {
 	return slices.DeleteFunc(asks, func(at time.Time) bool { return now.Sub(at) >= askWindow })
 }
 
-// parsePrebake reads a mvmd.garam.sh/prebake value: a JSON array of at most
+// parsePrebake reads a sandbox.garam.sh/prebake value: a JSON array of at most
 // maxPrebakes combinations, each a non-empty JSON array of at most maxPlugins
 // plugin names, each given once.
 func parsePrebake(value string) ([][]string, error) {
@@ -211,8 +211,8 @@ func parsePrebake(value string) ([][]string, error) {
 	return combos, nil
 }
 
-// notePrebakes keeps each combination the template's mvmd.garam.sh/prebake
-// lists, of entries of its mvmd.garam.sh/plugins, for a pass to queue once its
+// notePrebakes keeps each combination the template's sandbox.garam.sh/prebake
+// lists, of entries of its sandbox.garam.sh/plugins, for a pass to queue once its
 // plugins are pulled. job is the template's own, baking nothing.
 func (t *Templates) notePrebakes(job templateJob, info *v1alpha2.GetRuntimeInfoResponse, annotations map[string]string) {
 	value, ok := annotations[workspaceapi.AnnotationPrebake]

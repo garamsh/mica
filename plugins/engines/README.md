@@ -18,7 +18,7 @@ mvmctl plugin build ./plugins/engines/codex --option version=0.46.0 --base <imag
 
 ## Run settings
 
-An engine's API key never enters the VM ([ADR 0119](../../docs/architecture/adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) items 1 and 4). The cluster's administrator registers the key as a model route ([ADR 0175](../../docs/architecture/adr/0175-a-clusters-administrator-registers-a-model-or-api-route-as-a-cluster-scoped-egressroute-whose-key-is-a-secret-of-the-gateways-namespace-which-the-node-agent-seals-to-its-gateways-key-and-the-caller-sees-only-its-name.md)); the workspace's run configuration holds the route's placeholder, `{mvmd-route:<route>}`, as the engine's key, and the gateway's LLM listener, `http://<gateway.listenAddress>:<gateway.llmPort>/llm/<route>/`, as the engine's API base. The listener takes the placeholder in `x-api-key` or as a bearer token, puts the key in for a model the route allows, and sends the request to the route's host.
+An engine's API key never enters the VM ([ADR 0119](../../docs/architecture/adr/0119-an-organizations-bot-uses-claude-with-an-api-key-by-default-and-a-subscription-only-through-a-sign-in-inside-its-workspace-and-a-desktop-personal-bots-login-is-being-checked-amending-adr-0118-item-11.md) items 1 and 4). The cluster's administrator registers the key as a model route ([ADR 0175](../../docs/architecture/adr/0175-a-clusters-administrator-registers-a-model-or-api-route-as-a-cluster-scoped-egressroute-whose-key-is-a-secret-of-the-gateways-namespace-which-the-node-agent-seals-to-its-gateways-key-and-the-caller-sees-only-its-name.md)); the workspace's run configuration holds the route's placeholder, `{sandbox-route:<route>}`, as the engine's key, and the gateway's LLM listener, `http://<gateway.listenAddress>:<gateway.llmPort>/llm/<route>/`, as the engine's API base. The listener takes the placeholder in `x-api-key` or as a bearer token, puts the key in for a model the route allows, and sends the request to the route's host.
 
 The administrator's part, once per cluster:
 
@@ -28,7 +28,7 @@ kind: Secret
 metadata: {name: anthropic-key, namespace: mvmd-gateway}
 stringData: {key: <the organization's Anthropic API key>}
 ---
-apiVersion: mvmd.garam.sh/v1alpha1
+apiVersion: sandbox.garam.sh/v1alpha1
 kind: EgressRoute
 metadata: {name: anthropic}
 spec:
@@ -41,7 +41,7 @@ kind: Secret
 metadata: {name: openai-key, namespace: mvmd-gateway}
 stringData: {key: <the organization's OpenAI API key>}
 ---
-apiVersion: mvmd.garam.sh/v1alpha1
+apiVersion: sandbox.garam.sh/v1alpha1
 kind: EgressRoute
 metadata: {name: openai}
 spec:
@@ -53,7 +53,7 @@ spec:
 The caller's part, a policy in the workspace's namespace and the Sandbox, which hold names and no value (the chart's `gateway.listenAddress` here `10.77.255.1`, `gateway.llmPort` `3129`):
 
 ```yaml
-apiVersion: mvmd.garam.sh/v1alpha1
+apiVersion: sandbox.garam.sh/v1alpha1
 kind: EgressPolicy
 metadata: {name: engines, namespace: bots}
 spec:
@@ -65,13 +65,13 @@ metadata:
   name: bot-1
   namespace: bots
   annotations:
-    mvmd.garam.sh/plugins: >-
+    sandbox.garam.sh/plugins: >-
       [{"name": "claude-code", "ref": "<repository>/claude-code@sha256:<digest>"},
        {"name": "codex", "ref": "<repository>/codex@sha256:<digest>"}]
 spec:
   podTemplate:
     metadata:
-      annotations: {mvmd.garam.sh/egress-policy: engines}
+      annotations: {sandbox.garam.sh/egress-policy: engines}
     spec:
       runtimeClassName: mvmd-light
       containers:
@@ -79,10 +79,10 @@ spec:
           image: <base image>@sha256:<digest>
           env:
             - {name: ANTHROPIC_BASE_URL, value: "http://10.77.255.1:3129/llm/anthropic"}
-            - {name: ANTHROPIC_API_KEY, value: "{mvmd-route:anthropic}"}
+            - {name: ANTHROPIC_API_KEY, value: "{sandbox-route:anthropic}"}
             - {name: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, value: "1"}
             - {name: OPENAI_BASE_URL, value: "http://10.77.255.1:3129/llm/openai/v1"}
-            - {name: OPENAI_API_KEY, value: "{mvmd-route:openai}"}
+            - {name: OPENAI_API_KEY, value: "{sandbox-route:openai}"}
             - {name: NO_PROXY, value: "10.77.255.1"}
 ```
 

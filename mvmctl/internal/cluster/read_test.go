@@ -51,13 +51,13 @@ func TestRead_TakesEachReleaseFromWhereTheChartAndThePartsWriteIt(t *testing.T) 
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "b"}, Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OSImage: "Talos (v1.11.0)"}}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "c"}},
 	)
-	dyn := dynamicWith(crd("trustpolicies.mvmd.garam.sh", "mvmd.garam.sh", "v0.2.0"), crd("egresspolicies.mvmd.garam.sh", "mvmd.garam.sh", ""), crd("sandboxes.agents.x-k8s.io", "agents.x-k8s.io", ""))
+	dyn := dynamicWith(crd("trustpolicies.sandbox.garam.sh", "sandbox.garam.sh", "v0.2.0"), crd("egresspolicies.sandbox.garam.sh", "sandbox.garam.sh", ""), crd("sandboxes.agents.x-k8s.io", "agents.x-k8s.io", ""))
 
 	s, err := Read(context.Background(), cs, dyn)
 	require.NoError(t, err)
 	require.Len(t, s.CRDs, 2, "only mvmd's own CRDs")
-	assert.Equal(t, Part{Name: "CRD egresspolicies.mvmd.garam.sh", Problem: "it carries no app.kubernetes.io/version label; install a chart that writes it"}, s.CRDs[0])
-	assert.Equal(t, Part{Name: "CRD trustpolicies.mvmd.garam.sh", Release: "v0.2.0"}, s.CRDs[1])
+	assert.Equal(t, Part{Name: "CRD egresspolicies.sandbox.garam.sh", Problem: "it carries no app.kubernetes.io/version label; install a chart that writes it"}, s.CRDs[0])
+	assert.Equal(t, Part{Name: "CRD trustpolicies.sandbox.garam.sh", Release: "v0.2.0"}, s.CRDs[1])
 	assert.Equal(t, Part{Name: "mvm-controller", Release: "v0.2.1"}, s.Controller, "the controller by its RuntimeClasses' annotation, not their label")
 	require.NotNil(t, s.Gateway)
 	assert.Equal(t, "v0.2.0", s.Gateway.Release)

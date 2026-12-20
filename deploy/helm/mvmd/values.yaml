@@ -11,6 +11,14 @@ nodeSelector:
 # scheduling, for nodes the operator keeps for workspaces with a taint.
 tolerations: []
 
+# The capabilities each RuntimeClass announces in sandbox.garam.sh/capabilities (ADR 0194 item 6),
+# by class name, as the comma-separated list the specification defines. A class not named here
+# announces what its nodes serve: node-api and node-wake once node.nodeAPI.tlsSecretName is set,
+# egress once the gateway's table is set (gateway.listenAddress), and always suspend-memory,
+# snapshot, template-restore, plugins, display and trust-policy. An empty string announces none.
+# Never list grow-disk, which mvmd does not do.
+runtimeClassCapabilities: {}
+
 # Make the release's namespace, as the plain manifests do; helm install --create-namespace is the
 # chart's way.
 createNamespace: false
@@ -112,8 +120,6 @@ controller:
     tag: ""
     pullPolicy: IfNotPresent
   replicas: 1
-  # The most Sandboxes the cluster holds; 0 is no limit.
-  maxSandboxes: 0
   runtimeClasses: [mvmd-light, mvmd-computer]
   imageCheckTimeout: 5s
   # A ConfigMap of PEM registry certificate authorities trusted beside the system's, by name, with

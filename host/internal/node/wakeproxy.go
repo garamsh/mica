@@ -22,7 +22,7 @@ import (
 // node agent serves for the Pod's VM, as comma-separated nodePort:guestPort
 // pairs such as "30080:8080". A connection to a node port wakes the VM if it
 // sleeps and is then passed to the guest port (ADR 0189).
-const AnnotationWakePorts = "mvmd.garam.sh/wake-ports"
+const AnnotationWakePorts = "sandbox.garam.sh/wake-ports"
 
 // wakeTimeout bounds the wake and the dial a connection waits for.
 const wakeTimeout = 30 * time.Second

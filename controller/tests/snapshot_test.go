@@ -45,7 +45,7 @@ func sha(seed string) string {
 // namespace, a Pod of that Sandbox is pinned to the node that stores it, and the finalizer holds it
 // until the node lets it go.
 func TestWebhooks_SandboxSnapshot(t *testing.T) {
-	c := startCluster(t, 0, "")
+	c := startCluster(t, "")
 	ctx := context.Background()
 	// The node that takes it is held, so its mvm-node, not mvm-controller, lets it go.
 	require.NoError(t, c.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}))
@@ -108,7 +108,7 @@ func TestWebhooks_SandboxSnapshot(t *testing.T) {
 // with the event NodeGone; one whose Node is held is left to that node's mvm-node until the Node is
 // deleted, and is then let go (ADR 0191).
 func TestWebhooks_SandboxSnapshotOfADeletedNodeIsLetGo(t *testing.T) {
-	c := startCluster(t, 0, "")
+	c := startCluster(t, "")
 	ctx := context.Background()
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}
 	require.NoError(t, c.Create(ctx, node))
