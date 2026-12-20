@@ -241,7 +241,7 @@ func (h heldVM) applyAll(ctx context.Context, apply []readyPlugin, last string) 
 		groups[r.in] = append(groups[r.in], r)
 	}
 	running := slices.Collect(maps.Values(h.running))
-	for _, entry := range strings.Split(strings.TrimPrefix(last, "applied:"), ";") {
+	for entry := range strings.SplitSeq(strings.TrimPrefix(last, "applied:"), ";") {
 		if in, _, ok := strings.Cut(entry, "/"); ok && slices.Contains(running, in) {
 			if _, named := groups[in]; !named {
 				groups[in] = nil

@@ -161,8 +161,7 @@ func (a *NodeAPI) writeFile(w http.ResponseWriter, r *http.Request, t *callTarge
 			// or its last chunk. Ending the call before the stream is closed
 			// leaves the old content.
 			cancel()
-			var tooLarge *http.MaxBytesError
-			if errors.As(readErr, &tooLarge) {
+			if _, ok := errors.AsType[*http.MaxBytesError](readErr); ok {
 				nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemFileTooLarge, "the body is above the largest a write takes", t.id), false)
 				return
 			}
