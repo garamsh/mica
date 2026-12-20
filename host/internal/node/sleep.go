@@ -18,7 +18,7 @@ import (
 // its running Pod: its reason the depth, its transition time when it fell
 // asleep and its message what put it to sleep (ADR 0118 item 2). An awake
 // VM's Sandbox carries none.
-const ConditionSleep = "mvmd.garam.sh/Sleep"
+const ConditionSleep = "sandbox.garam.sh/Sleep"
 
 // ConditionSleep's reasons, the depth a VM sleeps at.
 const (

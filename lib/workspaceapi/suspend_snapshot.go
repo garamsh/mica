@@ -10,7 +10,7 @@ import (
 // Sandbox was made Suspended and its Pod ended, which the Sandbox's next Pod is restored from
 // (ADR 0118 item 2, ADR 0187). The node agent writes it, as JSON of SuspendSnapshot, and takes it
 // off once a Pod has been restored from it.
-const AnnotationSuspendSnapshot = "mvmd.garam.sh/suspend-snapshot"
+const AnnotationSuspendSnapshot = "sandbox.garam.sh/suspend-snapshot"
 
 // OperatingModeSuspended is the value of a Sandbox's spec.operatingMode that ends its Pod.
 const OperatingModeSuspended = "Suspended"

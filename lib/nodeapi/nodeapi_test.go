@@ -81,7 +81,7 @@ func TestWriteProblem(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
 			t.Fatalf("%s: body: %v", tc.name, err)
 		}
-		if p.Type != "tag:mvmd.garam.sh,2026:node-api/"+string(tc.name) || p.Status != tc.status || p.Instance != "req-1" || p.Title == "" {
+		if p.Type != "tag:sandbox.garam.sh,2026:node-api/"+string(tc.name) || p.Status != tc.status || p.Instance != "req-1" || p.Title == "" {
 			t.Errorf("%s: problem %+v", tc.name, p)
 		}
 	}

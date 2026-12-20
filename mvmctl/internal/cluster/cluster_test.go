@@ -13,7 +13,7 @@ func cluster(rel string) State {
 	within := &Window{Status: "True", Reason: "WithinWindow"}
 	gw := Part{Name: "the gateway", Release: rel}
 	return State{
-		CRDs:       []Part{{Name: "CRD egresspolicies.mvmd.garam.sh", Release: rel}, {Name: "CRD trustpolicies.mvmd.garam.sh", Release: rel}},
+		CRDs:       []Part{{Name: "CRD egresspolicies.sandbox.garam.sh", Release: rel}, {Name: "CRD trustpolicies.sandbox.garam.sh", Release: rel}},
 		Controller: Part{Name: "mvm-controller", Release: rel},
 		Gateway:    &gw,
 		Nodes: []Node{
@@ -57,7 +57,7 @@ func TestNewPlan_RefusesAPartNewerThanOneUpgradedBeforeIt(t *testing.T) {
 		edit func(*State)
 		want string
 	}{
-		{"the controller before the CRDs", func(s *State) { s.Controller.Release = "v0.2.0" }, "mvm-controller of v0.2.0 is newer than CRD egresspolicies.mvmd.garam.sh of v0.1.0"},
+		{"the controller before the CRDs", func(s *State) { s.Controller.Release = "v0.2.0" }, "mvm-controller of v0.2.0 is newer than CRD egresspolicies.sandbox.garam.sh of v0.1.0"},
 		{"the gateway before the controller", func(s *State) { s.Gateway.Release = "v0.1.1" }, "the gateway of v0.1.1 is newer than mvm-controller of v0.1.0"},
 		{"a node before the gateway", func(s *State) {
 			s.Nodes[1].Agent.Release = "v0.1.0-dev.3"
@@ -101,8 +101,8 @@ func TestNewPlan_RefusesAReleaseItCannotRead(t *testing.T) {
 		edit func(*State)
 		want string
 	}{
-		{"a CRD without its label", func(s *State) { s.CRDs[1] = Part{Name: "CRD trustpolicies.mvmd.garam.sh", Problem: "no label"} }, "the release of CRD trustpolicies.mvmd.garam.sh cannot be read: no label"},
-		{"no CRD", func(s *State) { s.CRDs = nil }, "the release of mvmd's CRDs cannot be read: the cluster has no CRD of mvmd.garam.sh"},
+		{"a CRD without its label", func(s *State) { s.CRDs[1] = Part{Name: "CRD trustpolicies.sandbox.garam.sh", Problem: "no label"} }, "the release of CRD trustpolicies.sandbox.garam.sh cannot be read: no label"},
+		{"no CRD", func(s *State) { s.CRDs = nil }, "the release of mvmd's CRDs cannot be read: the cluster has no CRD of sandbox.garam.sh"},
 		{"the controller without its annotation", func(s *State) { s.Controller = Part{Name: "mvm-controller", Problem: "no annotation"} }, "the release of mvm-controller cannot be read: no annotation"},
 		{"a node agent of no release", func(s *State) { s.Nodes[0].Agent.Release = "dev" }, `the release of the node agent on a cannot be read: release "dev" is not v<major>.<minor>.<patch>`},
 		{"a node without its window", func(s *State) { s.Nodes[1].Window = nil }, "the release of node b's shim cannot be read: the Node carries no mvmd.garam.sh/ReleaseWindow condition"},
@@ -119,7 +119,7 @@ func TestNewPlan_RefusesATargetOlderThanTheCRDs(t *testing.T) {
 	assert.Empty(t, plan(t, cluster("v0.2.0"), "v0.2.0").Refusals, "the control: the CRDs' own release is not older")
 
 	p := plan(t, cluster("v0.2.0"), "v0.1.9")
-	assert.Contains(t, p.Refusals, "the target v0.1.9 is older than CRD egresspolicies.mvmd.garam.sh of v0.2.0; a rollback within the window is the previous chart, which this does not check")
+	assert.Contains(t, p.Refusals, "the target v0.1.9 is older than CRD egresspolicies.sandbox.garam.sh of v0.2.0; a rollback within the window is the previous chart, which this does not check")
 
 	_, err := NewPlan(cluster("v0.2.0"), "latest")
 	assert.ErrorContains(t, err, "--to")

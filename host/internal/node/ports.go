@@ -22,7 +22,7 @@ import (
 // ports the node API passes requests to, as a JSON array of port numbers
 // such as [5173,8080] (ADR 0166). The node agent writes it and, after a
 // restart or for a Pod made again, reads it back.
-const AnnotationExposedPorts = "mvmd.garam.sh/exposed-ports"
+const AnnotationExposedPorts = "sandbox.garam.sh/exposed-ports"
 
 // maxPortWrites bounds the attempts at one change of the annotation against
 // a Sandbox that changes under each.

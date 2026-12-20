@@ -24,12 +24,12 @@ rules:
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes]
     verbs: [get, list]
-  - apiGroups: [mvmd.garam.sh]
+  - apiGroups: [sandbox.garam.sh]
     resources: [trustpolicies]
     verbs: [get]
   # It takes the finalizer off a SandboxSnapshot whose node is gone, with an event (ADR 0169's
   # amendment).
-  - apiGroups: [mvmd.garam.sh]
+  - apiGroups: [sandbox.garam.sh]
     resources: [sandboxsnapshots]
     verbs: [get, list, watch, patch]
   - apiGroups: [""]
@@ -284,7 +284,7 @@ webhooks:
   {{- $hooks := list
     (list "pods.mvmd.garam.sh" "/validate-pod" $podRule)
     (list "pod-images.mvmd.garam.sh" "/validate-pod-image" $podRule)
-    (list "sandboxsnapshots.mvmd.garam.sh" "/validate-sandboxsnapshot" (dict "operations" (list "CREATE") "apiGroups" (list "mvmd.garam.sh") "apiVersions" (list "v1alpha1") "resources" (list "sandboxsnapshots")))
+    (list "sandboxsnapshots.mvmd.garam.sh" "/validate-sandboxsnapshot" (dict "operations" (list "CREATE") "apiGroups" (list "sandbox.garam.sh") "apiVersions" (list "v1alpha1") "resources" (list "sandboxsnapshots")))
     (list "sandboxes.mvmd.garam.sh" "/validate-sandbox" (dict "operations" (list "CREATE" "UPDATE") "apiGroups" (list "agents.x-k8s.io") "apiVersions" (list "v1beta1") "resources" (list "sandboxes")))
   }}
   {{- range $hooks }}

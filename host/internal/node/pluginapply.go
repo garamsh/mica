@@ -20,8 +20,8 @@ import (
 // the VM by giving AnnotationRestartRequested a new value, and the node agent
 // records the value it acted on in AnnotationRestartObserved.
 const (
-	AnnotationRestartRequested = "mvmd.garam.sh/restart-requested"
-	AnnotationRestartObserved  = "mvmd.garam.sh/restart-observed"
+	AnnotationRestartRequested = "sandbox.garam.sh/restart-requested"
+	AnnotationRestartObserved  = "sandbox.garam.sh/restart-observed"
 )
 
 // featurePlugins is the Guest Agent feature Apply plugins needs (ADR 0122

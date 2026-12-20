@@ -151,7 +151,7 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 	mine, crds := 0, 0
 	for _, o := range objs {
 		group, _, _ := unstructured.NestedString(o.Object, "spec", "group")
-		isCRD := o.GetKind() == "CustomResourceDefinition" && group == "mvmd.garam.sh"
+		isCRD := o.GetKind() == "CustomResourceDefinition" && group == "sandbox.garam.sh"
 		if o.GetLabels()["app.kubernetes.io/part-of"] != "mvmd" && !isCRD {
 			continue
 		}
@@ -493,19 +493,19 @@ func assertAccess(t *testing.T, cl client.Client) {
 		attr authorizationv1.ResourceAttributes
 		want bool
 	}{
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "egresspolicies", Verb: "list"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "egressroutes", Verb: "list"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "egressroutes", Subresource: "status", Verb: "patch", Name: "anthropic"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egresspolicies", Verb: "list"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Verb: "list"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Subresource: "status", Verb: "patch", Name: "anthropic"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "mvmd-gateway", Name: "anthropic-key"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "team-a", Name: "anthropic-key"}, false},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "egressroutes", Verb: "update", Name: "anthropic"}, false},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Verb: "update", Name: "anthropic"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "get", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "extensions.agents.x-k8s.io", Resource: "sandboxtemplates", Verb: "get", Namespace: "team-a"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "update", Name: "default"}, false},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "list"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "trustpolicies", Verb: "update", Name: "default"}, false},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "list"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "pods", Subresource: "resize", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "nodes", Subresource: "status", Verb: "patch"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "events", Verb: "create", Namespace: "default"}, true},
@@ -513,12 +513,12 @@ func assertAccess(t *testing.T, cl client.Client) {
 		{node, authorizationv1.ResourceAttributes{Resource: "serviceaccounts", Subresource: "token", Verb: "create", Namespace: releaseNamespace, Name: "mvm-controller"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "authorization.k8s.io", Resource: "subjectaccessreviews", Verb: "create"}, true},
 		{controller, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "list"}, true},
-		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
-		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "get", Namespace: "team-a"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "get", Namespace: "team-a"}, true},
 		// A gone node's SandboxSnapshot (ADR 0191): the controller watches Nodes and
 		// SandboxSnapshots and takes the finalizer off, with an event; it changes no Node.
-		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "watch"}, true},
-		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "patch", Namespace: "team-a"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "watch"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "patch", Namespace: "team-a"}, true},
 		{controller, authorizationv1.ResourceAttributes{Resource: "nodes", Verb: "watch"}, true},
 		{controller, authorizationv1.ResourceAttributes{Resource: "nodes", Verb: "patch"}, false},
 		{controller, authorizationv1.ResourceAttributes{Group: "events.k8s.io", Resource: "events", Verb: "create", Namespace: "team-a"}, true},

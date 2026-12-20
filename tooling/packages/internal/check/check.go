@@ -345,7 +345,7 @@ func verifyRoot(root string, units []string) []error {
 // checkNode reads what mvmd-node installs and fails unless each runtime handler's shim
 // configuration names that handler, and the containerd drop-in and the k3s template each add every
 // handler of type io.containerd.mvmd.v2 that runs the package's shim with its own configuration and
-// passes a Pod's annotation mvmd.garam.sh/probes into its container's spec.
+// passes a Pod's annotation sandbox.garam.sh/probes into its container's spec.
 func checkNode(root string) []error {
 	var errs []error
 	for _, h := range runtimeHandlers {
@@ -389,7 +389,7 @@ func checkNode(root string) []error {
 		for _, h := range runtimeHandlers {
 			runtime := `plugins."io.containerd.cri.v1.runtime".containerd.runtimes.` + h
 			for table, want := range map[string][]string{
-				runtime:              {`runtime_type = "io.containerd.mvmd.v2"`, `runtime_path = "` + shimBinary + `"`, `pod_annotations = ["mvmd.garam.sh/probes"]`},
+				runtime:              {`runtime_type = "io.containerd.mvmd.v2"`, `runtime_path = "` + shimBinary + `"`, `pod_annotations = ["sandbox.garam.sh/probes"]`},
 				runtime + ".options": {`ConfigPath = "` + nodeShare + "shim/" + h + `.json"`},
 			} {
 				for _, line := range want {

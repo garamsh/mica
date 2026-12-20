@@ -38,9 +38,9 @@ metadata:
   name: desktop
   namespace: bots
   annotations:
-    mvmd.garam.sh/template-snapshot: "true"
-    mvmd.garam.sh/plugins: '[{"name": "display", "ref": "<repository>/display@sha256:<digest>"}]'
-    mvmd.garam.sh/prebake: '[["display"]]'
+    sandbox.garam.sh/template-snapshot: "true"
+    sandbox.garam.sh/plugins: '[{"name": "display", "ref": "<repository>/display@sha256:<digest>"}]'
+    sandbox.garam.sh/prebake: '[["display"]]'
 spec:
   podTemplate:
     spec:

@@ -10,7 +10,7 @@ import (
 const ProblemContentType = "application/problem+json"
 
 // typePrefix is the tag URI every problem type starts with (ADR 0125 item 9).
-const typePrefix = "tag:mvmd.garam.sh,2026:node-api/"
+const typePrefix = "tag:sandbox.garam.sh,2026:node-api/"
 
 // ProblemName is the last part of a problem's type URI.
 type ProblemName string

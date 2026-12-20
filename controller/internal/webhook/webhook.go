@@ -80,7 +80,7 @@ func (h *podHandler) Handle(_ context.Context, req admission.Request) admission.
 }
 
 // NewSandboxHandler returns the handler that refuses a Sandbox whose annotation
-// mvmd.garam.sh/from-snapshot names no ready SandboxSnapshot of its own namespace at its create, or
+// sandbox.garam.sh/from-snapshot names no ready SandboxSnapshot of its own namespace at its create, or
 // changes after it, and refuses a Sandbox's create with HTTP 429 and reason machine-limit when the
 // cluster already holds limit's maximum. Any other change of a Sandbox that exists is allowed.
 func NewSandboxHandler(limit sandboxlimit.Limit, snapshots snapshotref.Checker) admission.Handler {

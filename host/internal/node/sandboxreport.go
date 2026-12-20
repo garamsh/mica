@@ -20,11 +20,11 @@ import (
 
 // AnnotationNodeEndpoint is the Sandbox annotation that holds the address of
 // the node API serving the Sandbox's VM (ADR 0118 item 4).
-const AnnotationNodeEndpoint = "mvmd.garam.sh/node-endpoint"
+const AnnotationNodeEndpoint = "sandbox.garam.sh/node-endpoint"
 
 // ConditionGuestReady is the Sandbox condition that reports the VM's Guest
 // Agent and its probes (ADR 0118 item 2, ADR 0057).
-const ConditionGuestReady = "mvmd.garam.sh/GuestReady"
+const ConditionGuestReady = "sandbox.garam.sh/GuestReady"
 
 // The reasons ConditionGuestReady is given.
 const (

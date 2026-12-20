@@ -28,7 +28,7 @@ kind: Secret
 metadata: {name: anthropic-key, namespace: mvmd-gateway}
 stringData: {key: <the organization's Anthropic API key>}
 ---
-apiVersion: mvmd.garam.sh/v1alpha1
+apiVersion: sandbox.garam.sh/v1alpha1
 kind: EgressRoute
 metadata: {name: anthropic}
 spec:
@@ -41,7 +41,7 @@ kind: Secret
 metadata: {name: openai-key, namespace: mvmd-gateway}
 stringData: {key: <the organization's OpenAI API key>}
 ---
-apiVersion: mvmd.garam.sh/v1alpha1
+apiVersion: sandbox.garam.sh/v1alpha1
 kind: EgressRoute
 metadata: {name: openai}
 spec:
@@ -53,7 +53,7 @@ spec:
 The caller's part, a policy in the workspace's namespace and the Sandbox, which hold names and no value (the chart's `gateway.listenAddress` here `10.77.255.1`, `gateway.llmPort` `3129`):
 
 ```yaml
-apiVersion: mvmd.garam.sh/v1alpha1
+apiVersion: sandbox.garam.sh/v1alpha1
 kind: EgressPolicy
 metadata: {name: engines, namespace: bots}
 spec:
@@ -65,13 +65,13 @@ metadata:
   name: bot-1
   namespace: bots
   annotations:
-    mvmd.garam.sh/plugins: >-
+    sandbox.garam.sh/plugins: >-
       [{"name": "claude-code", "ref": "<repository>/claude-code@sha256:<digest>"},
        {"name": "codex", "ref": "<repository>/codex@sha256:<digest>"}]
 spec:
   podTemplate:
     metadata:
-      annotations: {mvmd.garam.sh/egress-policy: engines}
+      annotations: {sandbox.garam.sh/egress-policy: engines}
     spec:
       runtimeClassName: mvmd-light
       containers:

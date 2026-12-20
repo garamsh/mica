@@ -22,7 +22,7 @@ const (
 	labelVersion = "app.kubernetes.io/version"
 	labelPartOf  = "app.kubernetes.io/part-of"
 	labelName    = "app.kubernetes.io/name"
-	group        = "mvmd.garam.sh"
+	group        = "sandbox.garam.sh"
 	// gatewayName and agentName are the chart's DaemonSets of the gateway and
 	// the node agent, the latter also its Pods' name label.
 	gatewayName = "sluice"
