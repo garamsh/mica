@@ -238,4 +238,4 @@ Within node API v1 an implementation may add an optional field, a call, a proble
 
 ## Known implementations
 
-mvmd's node agent serves all of v1 on port 7443 by default. Its default ServiceAccount audience and its chart's ClusterRole are both named `mvmd-node-api` today, and the role is renamed `sandbox-node-api` in mvmd's dev.11 rename. Its realm is `mvm-node`; the audience is a setting, so an operator conforms by setting it to `sandbox-node-api`. Its problem types today are `tag:mvmd.garam.sh,2026:node-api/<name>`, and it answers a patch conflict as `sandbox-not-running`; both change to this spec's names in mvmd's dev.11 rename.
+mvmd's node agent serves all of v1 on port 7443 by default. From its dev.11 release its default ServiceAccount audience and its chart's ClusterRole are `sandbox-node-api`, its problem types are `tag:sandbox.garam.sh,2026:node-api/<name>`, and it answers a patch conflict as `file-conflict`. Its realm is `mvm-node`, which is not part of the contract.

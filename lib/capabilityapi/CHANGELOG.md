@@ -2,6 +2,16 @@
 
 The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md).
 
+## 1.0.0-rc.3 (unreleased)
+
+Known implementations, and the wording that follows mvmd's own.
+
+- `suspend-snapshot`: the value gains the field `images`, each container's name and image digest, which the next Pod's images must match by name (with `multi-container`).
+- Known implementations: mvmd passes BASE-6 from its dev.10 release, refuses a second container and an init container at admission, and has no Sandbox count limit of its own (a `ResourceQuota` on `count/sandboxes.agents.x-k8s.io` is the cluster's). Sharing an `emptyDir` inside the guest, image volumes together with `multi-container`, `images` in `suspend-snapshot` and `multi-container` itself are planned in mvmd#1293 (not yet released). Its dev.11 release uses this spec's names, the audience and ClusterRole `sandbox-node-api`, and `file-conflict`.
+- The CRD descriptions are the same text in mvmd's CRDs; mvmd takes the spec's wording (mvmd#1297 follow-up).
+
+No capability's version changes.
+
 ## 1.0.0-rc.2 (unreleased)
 
 Pod-level multi-container semantics.
@@ -25,7 +35,7 @@ First version.
 - Workspace node API v1, with problem types `tag:sandbox.garam.sh,2026:node-api/<name>`, the ServiceAccount audience `sandbox-node-api` and the ClusterRole `sandbox-node-api`.
 - Conformance statements.
 
-mvmd does not yet size the root disk from `ephemeral-storage` (mvmd#1289, the next dev release), so it does not pass BASE-6 until then.
+mvmd sizes the root disk from `ephemeral-storage` from its dev.10 release, so it passes BASE-6 from then.
 
 Candidates for a later version: a machine-readable announcement of which Pod volumes an implementation refuses or ignores (documentation only in v1).
 

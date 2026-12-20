@@ -40,4 +40,4 @@ The spec has its own semantic version, separate from any caller or implementatio
 
 ## Known implementations
 
-- **mvmd** (github.com/garamsh/mvmd). Each capability section says how far mvmd goes today. mvmd's current names use the group `mvmd.garam.sh`; it conforms once it uses the names here.
+- **mvmd** (github.com/garamsh/mvmd). Each capability section says how far mvmd goes today. From its dev.11 release mvmd uses the names here.

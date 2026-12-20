@@ -47,7 +47,7 @@ General rules:
 ### `sandbox.garam.sh/suspend-snapshot` (suspend-memory)
 
 - **On:** Sandbox. **Writes:** implementation, when a `Suspended` Sandbox's Pod ends with its memory kept. **Reads:** implementation; a caller may read it.
-- **Value:** JSON `{"node", "handler", "snapshotId", "digest", "imageDigest"}`. The value and each field (`handler` included) are opaque to a caller; only its presence means something: the next Pod resumes from it. Taken off after the restore.
+- **Value:** JSON `{"node", "handler", "snapshotId", "digest", "imageDigest", "images"}`; `images` is each container's name and image digest, which the next Pod's images must match by name (with `multi-container`; without it the one container's `imageDigest` is the whole). The value and each field (`handler` and `images` included) are opaque to a caller; only its presence means something: the next Pod resumes from it. Taken off after the restore.
 
 ### `sandbox.garam.sh/from-snapshot` (snapshot)
 
