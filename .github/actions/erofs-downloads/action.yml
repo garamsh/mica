@@ -1,0 +1,14 @@
+name: Keep the erofs-utils downloads
+description: Restores the verified downloads of converter/mkfs-erofs/build.sh, keyed on the digests it pins, so a run with the pins unchanged downloads nothing and a changed pin finds no entry. build.sh checks every file against its digest on each use, a cache hit included. Run it after the checkout.
+
+runs:
+  using: composite
+  steps:
+    - name: Key the pinned downloads
+      id: pins
+      shell: bash
+      run: echo "key=$(grep -E '^[A-Z0-9_]+_SHA256=' converter/mkfs-erofs/build.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: converter/target/erofs-utils-build/dl
+        key: build-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
