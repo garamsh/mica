@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -265,7 +266,10 @@ func TestChart_StateDirIsTheNodesPathInThePod(t *testing.T) {
 
 	cm := find(t, objs, "ConfigMap", "mvmd-config")
 	for _, h := range []string{"mvmd-light", "mvmd-computer"} {
-		raw, _, _ := unstructured.NestedString(cm.Object, "data", h+".json")
+		raw, _, _ := unstructured.NestedString(cm.Object, "data", h+".json.tmpl")
+		require.NotEmpty(t, raw, h)
+		// Each action names a value of the image's guest.json or vmm.json, which these keys do not read.
+		raw = regexp.MustCompile(`\{\{[^}]*\}\}`).ReplaceAllString(raw, "null")
 		var cfg map[string]any
 		require.NoError(t, yaml.Unmarshal([]byte(raw), &cfg), h)
 		assert.Equal(t, "/var/mnt/mvmd-state/"+h, cfg["state_dir"], h)
