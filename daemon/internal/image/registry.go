@@ -9,6 +9,10 @@ import (
 // Every blob is fetched by digest and checked against its size and SHA-256;
 // the host parses only the JSON of manifests, indexes and configs (ADR 0005).
 type Registry interface {
+	// Check asks the registry, with the credentials the context carries, for
+	// the manifest the reference's digest names without fetching it, and
+	// fails when the registry does not let the pull read it (KEP-2535).
+	Check(ctx context.Context, ref Reference) error
 	// Manifest fetches and checks the manifest the reference's digest names and
 	// returns the one for the platform: the manifest itself, or the one an
 	// index selects, fetched and checked the same way. An index with none for

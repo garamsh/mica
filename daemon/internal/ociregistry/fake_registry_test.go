@@ -59,6 +59,8 @@ type fakeRegistry struct {
 	requests  []string
 	accepts   []string
 	tokens    int
+	// withAuthHeader counts the requests that carried an Authorization header.
+	withAuthHeader int
 }
 
 func newFakeRegistry(t *testing.T) *fakeRegistry {
@@ -180,6 +182,9 @@ func (f *fakeRegistry) authorized(r *http.Request) bool {
 func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, r.URL.Path)
+	if r.Header.Get("Authorization") != "" {
+		f.withAuthHeader++
+	}
 	f.mu.Unlock()
 
 	if r.URL.Path == "/token" {
@@ -264,3 +269,14 @@ func (f *fakeRegistry) imageOfTypes(types mediaTypes, config string, layers ...[
 func toSpec(d image.Descriptor, mediaType string) ocispec.Descriptor {
 	return ocispec.Descriptor{MediaType: mediaType, Digest: digest.Digest(d.Digest), Size: d.Size}
 }
+
+// authorizedRequests is how many requests carried an Authorization header.
+func (f *fakeRegistry) authorizedRequests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.withAuthHeader
+}
+
+func portOf(hostport string) string { return hostport[strings.LastIndex(hostport, ":")+1:] }
+
+func upper(s string) string { return strings.ToUpper(s) }

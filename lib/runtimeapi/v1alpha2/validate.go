@@ -349,9 +349,45 @@ func (r *ResizeTerminalRequest) Validate() error {
 	return r.GetSize().Validate()
 }
 
-// Validate refuses an image reference that is not a sha256 digest.
+// MaxRegistryCredentials is the most registries one pull names credentials for.
+const MaxRegistryCredentials = 16
+
+// Bounds of a registry credential's fields, in bytes.
+const (
+	maxCredentialName   = 512
+	maxCredentialSecret = 8192
+)
+
+var registryHostForm = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$`)
+
+// Validate refuses an image reference that is not a sha256 digest, and
+// registry credentials that name a registry by anything but its host or
+// host:port, that are more than MaxRegistryCredentials, or that hold neither
+// a username with a password nor an identity token alone (release 13, RA-195).
+// The error names the registry and never a secret.
 func (r *PullImageRequest) Validate() error {
-	return r.GetImage().Validate()
+	if err := r.GetImage().Validate(); err != nil {
+		return err
+	}
+	creds := r.GetRegistryCredentials()
+	if len(creds) > MaxRegistryCredentials {
+		return fmt.Errorf("registry_credentials: %d, at most %d", len(creds), MaxRegistryCredentials)
+	}
+	for host, c := range creds {
+		switch {
+		case !registryHostForm.MatchString(host):
+			return fmt.Errorf("registry_credentials: %q is not a registry host or host:port", host)
+		case c == nil:
+			return fmt.Errorf("registry_credentials[%q]: unset", host)
+		case len(c.GetUsername()) > maxCredentialName || len(c.GetPassword()) > maxCredentialSecret || len(c.GetIdentityToken()) > maxCredentialSecret:
+			return fmt.Errorf("registry_credentials[%q]: a field is over its bound", host)
+		case c.GetIdentityToken() != "" && c.GetPassword() != "":
+			return fmt.Errorf("registry_credentials[%q]: an identity token and a password are both set", host)
+		case c.GetIdentityToken() == "" && (c.GetUsername() == "" || c.GetPassword() == ""):
+			return fmt.Errorf("registry_credentials[%q]: needs a username and a password, or an identity token", host)
+		}
+	}
+	return nil
 }
 
 // Validate refuses a NetworkRule whose fields violate the NetworkPolicy
