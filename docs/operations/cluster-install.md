@@ -29,7 +29,7 @@ Each release carries the install bundle at the tag's one version ([ADR 0178](../
 | the `mvmd-node` package | the release's apt and dnf repositories, `https://dl.garam.sh/mvmd/apt/`, for a release that is not a pre-release | the shim and its runtime handlers for a node that is not Talos ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) |
 | the `mvmctl` package | the release store and the same repositories | the operator's command, which `cluster-upgrade.md` uses; it needs no access to a node |
 
-`https://dl.garam.sh/mvmd/index.json` lists the releases; a release's entry names each file with its `sha256`, and under `images` each image's and the chart's reference and digest. Check what you install against what the release workflow signed:
+`https://dl.garam.sh/mvmd/index.json` lists the releases; a release's entry names each file with its `sha256`, and under `images` the reference and digest of each image, the chart and the Talos extension. Check what you install against what the release workflow signed:
 
 1. The files: `SHA256SUMS` with its cosign bundle, then each file against it, as [install.md](./install.md) §Install the packages does for the packages:
 
@@ -40,7 +40,20 @@ Each release carries the install bundle at the tag's one version ([ADR 0178](../
    sha256sum --check --ignore-missing SHA256SUMS
    ```
 
-2. Each image and the chart, by the digest the index entry names, with the same identity: `cosign verify --certificate-identity 'https://github.com/garamsh/mvmd/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer https://token.actions.githubusercontent.com registry.garam.sh/mvmd/mvm-node@<digest>`; the extension's image is checked the same way. The release workflow runs the same check on each before it ends (`.github/workflows/release.yml`, "Check the signatures").
+2. The two images, the chart and the Talos extension. Each is signed by its digest in the registry, with the same identity. The tag's entry in the index lists them under `images` as `mvm-node`, `mvm-controller`, `mvmd-chart` and `mvmd-shim-talos-extension`, each with its reference and digest; check each by that digest:
+
+   ```
+   curl -fsS https://dl.garam.sh/mvmd/index.json \
+     | jq -r --arg tag '<tag>' '.releases[] | select(.version == $tag) | .images[] | "\(.reference | sub(":[^:/]*$"; ""))@\(.digest)"' \
+     | while read -r ref; do
+         cosign verify \
+           --certificate-identity 'https://github.com/garamsh/mvmd/.github/workflows/release.yml@refs/tags/<tag>' \
+           --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null \
+           && echo "verified $ref" || echo "NOT VERIFIED $ref"
+       done
+   ```
+
+   The references checked are `registry.garam.sh/mvmd/mvm-node@<digest>`, `registry.garam.sh/mvmd/mvm-controller@<digest>`, `registry.garam.sh/mvmd/charts/mvmd@<digest>` and `registry.garam.sh/mvmd/talos/mvmd-shim@<digest>`. The release workflow runs the same check on each before it ends (`.github/workflows/release.yml`, "Check the signatures").
 
 To have the cluster itself refuse an unsigned image, name that identity in the signing policy (§The signing policy).
 
