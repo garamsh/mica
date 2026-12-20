@@ -124,9 +124,15 @@ func (s *Shim) sleepToDisk(ctx context.Context, key, cause string) (_ uint64, er
 		Snapshot: ref, Since: s.sleep.now(), Cause: cause,
 		MemoryBytes: m.GetResources().GetMemoryBytes(), NetworkPolicy: policy,
 	}
-	if cur.Memory != nil {
-		// A VM on the reserve whose grow had not landed keeps its shrunk
-		// request, and holds the reserve no more.
+	switch {
+	case cur.Memory != nil && cur.Memory.Grown:
+		// The grow was taken: the Pod's spec requests the memory before
+		// the shrink again, so its request is shrunk as for a VM new on
+		// the disk.
+		cur.Memory = nil
+	case cur.Memory != nil:
+		// A VM on the reserve whose grow was not asked or was refused
+		// keeps its shrunk request, and holds the reserve no more.
 		cur.Memory.Reserve, cur.Memory.Covered = 0, false
 	}
 	err = s.save()
@@ -336,35 +342,36 @@ func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeSe
 	return err
 }
 
-// dropDiskSleep ends what a container's disk depth holds on mvmd: a
-// restored Machine not yet recorded, the snapshotted Machine not yet ended,
-// and the VM's snapshots. The caller holds s.mu and saves.
-func (s *Shim) dropDiskSleep(ctx context.Context, c *container) error {
-	runtime := s.runtimes[c.Handler]
-	if c.Disk != nil {
-		if c.Disk.Restoring != "" {
-			if err := endMachine(ctx, runtime, c.Disk.Restoring); err != nil {
-				return runtimeError("end machine "+c.Disk.Restoring, err)
+// dropDiskSleep ends what a container's disk depth, disk, holds on mvmd: a
+// restored Machine not yet recorded and the snapshotted Machine not yet
+// ended, after which its snapshot, unless a template's, is stale too; then it
+// deletes the stale snapshots. It answers whether disk's Machines are ended
+// and the snapshots still to delete, for the caller to record: it reads no
+// records and takes no lock. A nil disk has nothing to end.
+func dropDiskSleep(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, machineID string, disk *diskSleep, stale []snapshotRef) (bool, []snapshotRef, error) {
+	left := slices.Clone(stale)
+	if disk != nil {
+		if disk.Restoring != "" {
+			if err := endMachine(ctx, runtime, disk.Restoring); err != nil {
+				return false, left, runtimeError("end machine "+disk.Restoring, err)
 			}
 		}
-		if !c.Disk.Ended {
-			if err := endMachine(ctx, runtime, c.MachineID); err != nil {
-				return runtimeError("end machine "+c.MachineID, err)
+		if !disk.Ended {
+			if err := endMachine(ctx, runtime, machineID); err != nil {
+				return false, left, runtimeError("end machine "+machineID, err)
 			}
 		}
-		if !c.Disk.Template {
-			c.StaleSnapshots = append(c.StaleSnapshots, c.Disk.Snapshot)
+		if !disk.Template {
+			left = append(left, disk.Snapshot)
 		}
-		c.Disk = nil
 	}
-	for len(c.StaleSnapshots) > 0 {
-		ref := c.StaleSnapshots[0]
-		if _, err := runtime.DeleteSnapshot(ctx, &v1alpha2.DeleteSnapshotRequest{SnapshotId: ref.ID, SnapshotDigest: ref.Digest}); err != nil {
-			return runtimeError("delete snapshot "+ref.ID, err)
+	for len(left) > 0 {
+		if err := deleteSnapshot(ctx, runtime, left[0]); err != nil {
+			return true, left, err
 		}
-		c.StaleSnapshots = c.StaleSnapshots[1:]
+		left = left[1:]
 	}
-	return nil
+	return true, nil, nil
 }
 
 // DefaultDiskInterval is how often the DiskSleeper makes its pass.
@@ -653,6 +660,17 @@ func (d *DiskSleeper) grow(ctx context.Context, sandbox nodeapi.Sandbox, h heldV
 		d.shim.update(h.key, func(c *container) { c.Memory = nil })
 		return
 	}
+	// grownSpec records the Pod's spec as grown; a VM back on the disk
+	// meanwhile has its request shrunk again, as for one new there.
+	grownSpec := func(c *container) {
+		switch {
+		case c.Memory == nil:
+		case c.Disk != nil:
+			c.Memory = nil
+		default:
+			c.Memory.Grown = true
+		}
+	}
 	if spec := pod.Spec.Containers[i].Resources.Requests[corev1.ResourceMemory]; spec.Cmp(want) != 0 {
 		err := d.opts.Resizer.ResizeMemory(ctx, sandbox.Namespace, sandbox.Name, h.memory.Container, want)
 		switch {
@@ -666,8 +684,15 @@ func (d *DiskSleeper) grow(ctx context.Context, sandbox nodeapi.Sandbox, h heldV
 			})
 		case err != nil:
 			d.log.Warn("grow the memory request of a Pod whose VM woke from the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+		default:
+			d.shim.update(h.key, grownSpec)
 		}
 		return
+	}
+	if !h.memory.Grown {
+		// A grow taken before the records said so, as a restart between
+		// the two leaves it.
+		d.shim.update(h.key, grownSpec)
 	}
 	switch reason, message, pending := resizePending(pod); {
 	case pending && reason == corev1.PodReasonInfeasible:

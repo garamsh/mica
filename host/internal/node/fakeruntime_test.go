@@ -66,6 +66,11 @@ type fakeRuntime struct {
 	onPull    func(repository string)
 	onStart   func(id string)
 	onRestore func(id string)
+	// onDelete, onExec and onSignal, when set, are called first by each
+	// DeleteMachine, Exec and SignalExec with its machine, outside mu.
+	onDelete func(id string)
+	onExec   func(id string)
+	onSignal func(id string)
 	// onRemove, when set, is called first by each RemoveFile with its path,
 	// outside mu; removeUnsupported answers each RemoveFile unsupported.
 	onRemove          func(path string)
@@ -306,6 +311,9 @@ func (f *fakeRuntime) setGuest(id string, agent *v1alpha2.GuestAgent, probes ...
 }
 
 func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachineRequest) (*v1alpha2.DeleteMachineResponse, error) {
+	if f.onDelete != nil {
+		f.onDelete(req.GetMachineId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("DeleteMachine " + req.GetMachineId())
@@ -456,6 +464,9 @@ func (e *fakeExec) finish(r *v1alpha2.ExecRecord) {
 }
 
 func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.ExecResponse, error) {
+	if f.onExec != nil {
+		f.onExec(req.GetMachineId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("Exec " + req.GetMachineId() + " " + strings.Join(req.GetCommand(), " "))
@@ -504,6 +515,9 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 }
 
 func (f *fakeRuntime) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequest) (*v1alpha2.SignalExecResponse, error) {
+	if f.onSignal != nil {
+		f.onSignal(req.GetMachineId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("SignalExec " + req.GetExecId())

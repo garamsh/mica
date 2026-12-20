@@ -177,6 +177,24 @@ func TestReclaimTakesAPodOfAnotherUIDAsGone(t *testing.T) {
 	assert.True(t, f.rt.exists("c-1"), "the control: the Pod of the uid recorded keeps its VM")
 }
 
+// The VM of a Pod the reclaim takes leaves no entry in the sleep book, as a
+// Delete leaves none: with no IdlePauser running, nothing else forgets it.
+func TestReclaimLeavesNoSleepEntry(t *testing.T) {
+	f := newReclaimFixture(t, templateStore{})
+	f.shim.sleep.use("c-1")()
+	f.shim.sleep.use("c-2")()
+	f.deletePod("ws-2")
+
+	f.passAt(t, 0)
+	f.passAt(t, testGrace)
+
+	require.False(t, f.rt.exists("c-2"), "the setup: the VM of the deleted Pod is reclaimed")
+	f.shim.sleep.mu.Lock()
+	defer f.shim.sleep.mu.Unlock()
+	assert.NotContains(t, f.shim.sleep.vms, "c-2")
+	assert.Contains(t, f.shim.sleep.vms, "c-1", "the control: the VM of a Pod still there keeps its entry")
+}
+
 // An owner that comes back restarts the grace: what is unowned must be so
 // for the whole grace, pass after pass.
 func TestReclaimRestartsTheGraceWhenAnOwnerComesBack(t *testing.T) {

@@ -225,6 +225,9 @@ type podMemory struct {
 	// Suspended says the grow was answered Infeasible and the Sandbox was
 	// made Suspended, or found gone.
 	Suspended bool `json:"suspended,omitempty"`
+	// Grown says the API server took the grow: the Pod's spec requests
+	// Request again, whether or not the kubelet holds it yet.
+	Grown bool `json:"grown,omitempty"`
 }
 
 // records is everything the node agent keeps, as written to its state file.

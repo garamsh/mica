@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -234,4 +236,132 @@ func TestWaitersOfAnExitedProcessGetItsExitAfterADelete(t *testing.T) {
 		require.NoError(t, a.err)
 		assert.Equal(t, uint32(7), a.resp.GetExit().GetStatus())
 	}
+}
+
+// answeredMeanwhile checks that another container's call is answered while
+// a call to mvmd is held.
+func answeredMeanwhile(t *testing.T, api v1alpha1.ShimServiceClient, other string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	st, err := api.State(ctx, &v1alpha1.StateRequest{ContainerId: other})
+	require.NoError(t, err, "another container's call is answered while mvmd's answer is waited on")
+	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, st.GetStatus())
+}
+
+// A Delete whose VM is slow to end holds back no other container's call,
+// and its own container cannot be started or deleted again meanwhile.
+func TestADeleteHoldsNoOtherContainerBack(t *testing.T) {
+	rt := newFakeRuntime()
+	hook, held, release := holdCall("ctr-2")
+	rt.onDelete = hook
+	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	createContainer(t, api, "pod-2", "ctr-2")
+
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-2"})
+		deleted <- err
+	}()
+	<-held
+	answeredMeanwhile(t, api, "ctr-1")
+	_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-2"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a container being deleted is not started")
+	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-2"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a container being deleted is not deleted twice")
+
+	close(release)
+	require.NoError(t, <-deleted, "the control: the held Delete succeeds")
+	_, err = api.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "ctr-2"})
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Contains(t, rt.callsMade(), "DeleteMachine ctr-2")
+}
+
+// An exec slow to start holds back no other container's call, and cannot be
+// started twice or deleted meanwhile.
+func TestAnExecStartHoldsNoOtherContainerBack(t *testing.T) {
+	rt := newFakeRuntime()
+	hook, held, release := holdCall("ctr-1")
+	rt.onExec = hook
+	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	startPod(t, api, "pod-2", "ctr-2")
+	_, err := api.Exec(t.Context(), &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(sleepProcess)})
+	require.NoError(t, err)
+
+	started := make(chan error, 1)
+	go func() {
+		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
+		started <- err
+	}()
+	<-held
+	answeredMeanwhile(t, api, "ctr-2")
+	_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a starting exec is not started twice")
+	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1", ExecId: "e1"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a starting exec is not deleted")
+
+	close(release)
+	require.NoError(t, <-started, "the control: the held Start succeeds")
+	st, err := api.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "ctr-1", ExecId: "e1"})
+	require.NoError(t, err)
+	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, st.GetStatus())
+}
+
+// A Kill while an exec starts ends it: the Start is refused and the command
+// started for it is killed.
+func TestAKillWhileAnExecStartsKillsIt(t *testing.T) {
+	rt := newFakeRuntime()
+	hook, held, release := holdCall("ctr-1")
+	rt.onExec = hook
+	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	_, err := api.Exec(t.Context(), &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(sleepProcess)})
+	require.NoError(t, err)
+
+	started := make(chan error, 1)
+	go func() {
+		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
+		started <- err
+	}()
+	<-held
+	_, err = api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", ExecId: "e1", Signal: 9})
+	require.NoError(t, err)
+	close(release)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(<-started))
+	assert.Equal(t, uint32(137), waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
+	assert.Eventually(t, func() bool {
+		return slices.ContainsFunc(rt.callsMade(), func(c string) bool { return strings.HasPrefix(c, "SignalExec e1-") })
+	}, 5*time.Second, 10*time.Millisecond, "the command started for the killed exec is killed")
+}
+
+// A Kill whose signal to an exec is slow to be answered holds back no other
+// container's call.
+func TestASignalToAnExecHoldsNoOtherContainerBack(t *testing.T) {
+	rt := newFakeRuntime()
+	hook, held, release := holdCall("ctr-1")
+	rt.onSignal = hook
+	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	startPod(t, api, "pod-2", "ctr-2")
+	_, err := api.Exec(t.Context(), &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(sleepProcess)})
+	require.NoError(t, err)
+	_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
+	require.NoError(t, err)
+
+	killed := make(chan error, 1)
+	go func() {
+		_, err := api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", ExecId: "e1", Signal: 15})
+		killed <- err
+	}()
+	<-held
+	answeredMeanwhile(t, api, "ctr-2")
+	close(release)
+	require.NoError(t, <-killed, "the control: the held Kill succeeds")
+	assert.Equal(t, uint32(143), waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
 }

@@ -605,3 +605,49 @@ func TestARefusedGrowIsAskedAgainAfterTheNextWake(t *testing.T) {
 	d.pass(t.Context())
 	assert.Equal(t, "1Gi", cluster.request("team-a/ws-1"), "the grow is asked again after the wake")
 }
+
+// A VM that goes back to the disk after its grow was taken, before kubelet
+// held it, has its Pod's request shrunk again: the Pod's spec asks for the
+// memory before the shrink, which no VM uses. A VM back on the disk before
+// its grow was asked keeps the shrunk request, and nothing is asked again.
+func TestAGrowCutShortByTheDiskIsShrunkAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		grow      bool
+		wantAsked int
+	}{
+		"grow taken":     {grow: true, wantAsked: 3},
+		"grow not asked": {grow: false, wantAsked: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cluster := newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})
+			srv, _, _, shim := newNodeAPIWith(t, cluster)
+			d := NewDiskSleeper(shim, DiskSleeperOptions{Reserve: 1 << 40, SleepRequest: resource.MustParse("16Mi"), Pods: cluster, Resizer: cluster, Interval: time.Hour}, testLog())
+			toDisk := func() {
+				require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
+				_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+				require.NoError(t, err)
+				d.pass(t.Context())
+			}
+			toDisk()
+			require.Equal(t, "16Mi", cluster.request("team-a/ws-1"), "the setup: the request is shrunk on the disk")
+			cluster.kubelet("team-a/ws-1", "")
+			require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
+			if c.grow {
+				d.pass(t.Context())
+				require.Equal(t, "1Gi", cluster.request("team-a/ws-1"), "the setup: the grow is taken")
+				require.True(t, record(t, shim, "ctr-1").Memory.Grown, "the setup: the grow is recorded")
+			}
+
+			toDisk()
+			assert.Equal(t, "16Mi", cluster.request("team-a/ws-1"), "the request on the disk is the shrunk one")
+			mem := record(t, shim, "ctr-1").Memory
+			require.NotNil(t, mem)
+			assert.True(t, mem.Shrunk)
+			assert.Equal(t, "1Gi", mem.Request, "the request before the shrink is still the one a wake grows back to")
+			cluster.mu.Lock()
+			asked := cluster.asked
+			cluster.mu.Unlock()
+			assert.Equal(t, c.wantAsked, asked)
+		})
+	}
+}
