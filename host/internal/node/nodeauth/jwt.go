@@ -24,7 +24,10 @@ const (
 	unknownKeyRefetch  = 5 * time.Minute
 	keysRefetchAtLeast = time.Hour
 	// firstFetchRetry spaces the tries to fetch keys never fetched yet.
-	firstFetchRetry     = 10 * time.Second
+	firstFetchRetry = 10 * time.Second
+	// keyFetchTimeout bounds a fetch of an issuer's keys, which no one call's
+	// context does.
+	keyFetchTimeout     = 30 * time.Second
 	serviceAccountGroup = "system:serviceaccounts"
 	// serviceAccountUserPrefix starts every ServiceAccount's user name.
 	serviceAccountUserPrefix = "system:serviceaccount:"
@@ -88,38 +91,40 @@ type keyFetch struct {
 func newKeySet(fetch keyFetcher) *keySet { return &keySet{fetch: fetch, now: time.Now} }
 
 // refresh fetches the keys, or waits for the fetch under way; a failure keeps
-// the keys held. Called without mu.
+// the keys held. The fetch runs apart from the call that starts it, under
+// keyFetchTimeout, so a call that gives up ends only its own wait and the
+// calls waiting on the same fetch still get its keys. Called without mu.
 func (k *keySet) refresh(ctx context.Context) error {
 	k.mu.Lock()
-	if f := k.inflight; f != nil {
-		k.mu.Unlock()
-		select {
-		case <-f.done:
-			return f.err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	f := k.inflight
+	if f == nil {
+		f = &keyFetch{done: make(chan struct{})}
+		k.inflight = f
+		k.tried = k.now()
+		go k.run(context.WithoutCancel(ctx), f, k.tried)
 	}
-	f := &keyFetch{done: make(chan struct{})}
-	k.inflight = f
-	tried := k.now()
-	k.tried = tried
 	k.mu.Unlock()
-	defer func() {
-		k.mu.Lock()
-		k.inflight = nil
-		k.mu.Unlock()
-		close(f.done)
-	}()
+	select {
+	case <-f.done:
+		return f.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// run carries out the fetch f, tried at tried, and ends it.
+func (k *keySet) run(ctx context.Context, f *keyFetch, tried time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, keyFetchTimeout)
+	defer cancel()
 	issuer, keys, err := k.fetch(ctx)
-	if err != nil {
-		f.err = err
-		return err
-	}
 	k.mu.Lock()
-	k.issuer, k.keys, k.fetched = issuer, keys, tried
+	if err == nil {
+		k.issuer, k.keys, k.fetched = issuer, keys, tried
+	}
+	f.err = err
+	k.inflight = nil
 	k.mu.Unlock()
-	return nil
+	close(f.done)
 }
 
 // current answers the issuer and the keys, refetching them when they are an
@@ -378,7 +383,9 @@ func refuseSystem(c node.Caller) error {
 }
 
 // serviceAccountIssuer is the cluster's own ServiceAccount issuer, its
-// discovery document and keys read from the API server.
+// discovery document and keys read from the API server. A token is checked by
+// those keys alone and not sent for TokenReview, so it is accepted until it
+// ends even after its Pod is gone (ADR 0125 item 3).
 type serviceAccountIssuer struct {
 	cfg  ServiceAccountIssuer
 	keys *keySet

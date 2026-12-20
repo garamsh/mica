@@ -268,9 +268,9 @@ test-cloud-hypervisor: guest-initrd
 # its checks' refusals, and every object it renders created on the API server, whose RBAC is then
 # asked by SubjectAccessReview) against the API server and etcd of envtest, with agent-sandbox's
 # CRDs from the module controller/go.mod pins. It needs helm on the PATH and the envtest binaries of
-# a Kubernetes minor version where in-place Pod resize is GA, named by KUBEBUILDER_ASSETS
-# (`setup-envtest use 1.36.x -p path` prints such a directory). Like test-firecracker it is not part
-# of ci, and a missing KUBEBUILDER_ASSETS or helm fails it and never skips.
+# a Kubernetes minor version where in-place Pod resize is GA, named by KUBEBUILDER_ASSETS, which
+# `make -s envtest-assets` prints. Like test-firecracker it is not part of ci, and a missing
+# KUBEBUILDER_ASSETS or helm fails it and never skips.
 .PHONY: test-controller
 test-controller:
 	@set -e; \
@@ -281,6 +281,18 @@ test-controller:
 	n=$$(grep -cE '^--- PASS: (TestWebhooks|TestRBAC|TestChart)_' "$$log" || true); \
 	echo "$@: $$n test(s) passed, selected by -run '^(TestWebhooks|TestRBAC|TestChart)_' under the envtest_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
+
+# envtest-assets downloads the API server and etcd of Kubernetes ENVTEST_K8S_VERSION into
+# ENVTEST_DIR with setup-envtest, which checks them against the digests its release index records,
+# and prints their directory for KUBEBUILDER_ASSETS. setup-envtest is run from source at the version
+# of controller-runtime that controller/go.mod pins, which the module checksum database verifies;
+# both versions are moved with that pin.
+ENVTEST_K8S_VERSION := 1.36.2
+SETUP_ENVTEST := sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.24.1
+ENVTEST_DIR ?= $(BUILD)/envtest
+.PHONY: envtest-assets
+envtest-assets:
+	@go run $(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir "$(ENVTEST_DIR)" -p path
 
 # test-e2e runs the end-to-end tests of e2e/: the built mvmd and mvmd-supervisor on the pinned
 # kernel and on the Driver E2E_DRIVER selects (firecracker, the default, or cloud-hypervisor) over
