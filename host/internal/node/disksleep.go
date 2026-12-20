@@ -318,7 +318,9 @@ func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeSe
 	}
 	if cur.Memory != nil {
 		if cur.Memory.Shrunk {
-			cur.Memory.Reserve, cur.Memory.Covered = disk.MemoryBytes, false
+			// A grow refused before is asked again after this wake: the
+			// Pod or its node may take it now.
+			cur.Memory.Reserve, cur.Memory.Covered, cur.Memory.Refused = disk.MemoryBytes, false, ""
 		} else {
 			cur.Memory = nil
 		}

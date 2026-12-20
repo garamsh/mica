@@ -80,8 +80,11 @@ func TestPlugins_TurnsAPluginOnAndOffAndReportsARefusal(t *testing.T) {
 	assert.Len(t, layers, 1, "the refused plugin's layer is detached")
 
 	applies := f.rt.applies[m]
+	calls := applyCalls(f.rt, m)
 	f.plugins.pass(t.Context())
 	assert.Equal(t, applies, f.rt.applies[m], "an unchanged list is not merged again, which would restart its services")
+	assert.Equal(t, calls, applyCalls(f.rt, m), "nor is the refused plugin offered again, which a refusal answers with another merge")
+	assert.Equal(t, ReasonBaseMismatch, f.state(t, "odd").Reason, "the refused plugin stays Failed")
 
 	f.sandboxes.objects[ws1].Annotations = listOf(entry("node", nodeRef, false))
 	f.plugins.pass(t.Context())
@@ -250,4 +253,9 @@ func TestPlugins_AnAgentWithoutPluginsIsRestartRequired(t *testing.T) {
 
 func countCalls(calls []string, call string) int {
 	return len(slices.DeleteFunc(slices.Clone(calls), func(c string) bool { return c != call }))
+}
+
+// applyCalls counts the Apply plugins calls made on machine, refused or not.
+func applyCalls(rt *fakeRuntime, machine string) int {
+	return len(slices.DeleteFunc(rt.callsMade(), func(c string) bool { return c != "ApplyPlugins "+machine }))
 }

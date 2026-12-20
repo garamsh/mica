@@ -75,8 +75,9 @@ type Egress struct {
 	log       *slog.Logger
 
 	// facts holds, by Pod uid, what the Pod and its Sandbox say of the
-	// workspace, read once.
+	// workspace, read again once older than factsResync.
 	facts map[string]podFacts
+	now   func() time.Time
 	// set is the table the gateway took last; nil before it took one.
 	set *egressapi.Table
 	// refused holds the policies whose hosts were refused, by namespace/name
@@ -97,7 +98,7 @@ func NewEgress(shim *Shim, pods PodReader, sandboxes SandboxReader, policies Egr
 		interval = DefaultEgressInterval
 	}
 	return &Egress{shim: shim, pods: pods, sandboxes: sandboxes, policies: policies, routes: routes, gateway: gateway, opts: opts, interval: interval, log: log,
-		facts: map[string]podFacts{}, refused: map[string]string{}, sealedRoutes: map[string]routeSealed{}}
+		facts: map[string]podFacts{}, now: time.Now, refused: map[string]string{}, sealedRoutes: map[string]routeSealed{}}
 }
 
 // Run sets the gateway's table every interval until ctx ends.
@@ -300,13 +301,18 @@ type podFacts struct {
 	policy    string
 	sandbox   *egressapi.Sandbox
 	principal string
+	read      time.Time
 }
 
-// factsOf answers what the Pod and its Sandbox give, reading each once. A Sandbox that cannot be
-// read leaves the facts unread, to be tried again on the next pass; one that is not there, or
-// whose uid is not the owner reference's, gives no identity.
+// factsResync is how long what a Pod and its Sandbox give is kept before it is read again, so a
+// principal set on the Sandbox after its Pod started, or taken off, is seen.
+const factsResync = 30 * time.Second
+
+// factsOf answers what the Pod and its Sandbox give, reading each again once factsResync has
+// passed. A Sandbox that cannot be read leaves the facts unread, to be tried again on the next
+// pass; one that is not there, or whose uid is not the owner reference's, gives no identity.
 func (e *Egress) factsOf(ctx context.Context, namespace, name, uid string) (podFacts, error) {
-	if f, ok := e.facts[uid]; ok {
+	if f, ok := e.facts[uid]; ok && e.now().Sub(f.read) < factsResync {
 		return f, nil
 	}
 	pod, err := e.pods.Pod(ctx, namespace, name)
@@ -316,7 +322,7 @@ func (e *Egress) factsOf(ctx context.Context, namespace, name, uid string) (podF
 	if pod.UID != uid {
 		return podFacts{}, fmt.Errorf("the Pod's uid is %q, the VM's %q", pod.UID, uid)
 	}
-	f := podFacts{policy: pod.Annotations[workspaceapi.AnnotationEgressPolicy]}
+	f := podFacts{policy: pod.Annotations[workspaceapi.AnnotationEgressPolicy], read: e.now()}
 	if owner, ok := sandboxOwner(pod.Owners); ok && e.sandboxes != nil {
 		obj, err := e.sandboxes.Sandbox(ctx, nodeapi.Sandbox{Namespace: namespace, Name: owner.Name})
 		switch {

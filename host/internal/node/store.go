@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/atomicfile"
+	"github.com/garamsh/mvmd/lib/nodeapi"
 )
 
 // kind is what a held container is in its Pod.
@@ -100,6 +101,10 @@ type container struct {
 	// StaleSnapshots are snapshots of the VM no longer needed and not yet
 	// deleted on mvmd.
 	StaleSnapshots []snapshotRef `json:"staleSnapshots,omitempty"`
+	// PluginLayers are the plugin layers the VM had attached when the node
+	// agent last saw it run, so their blobs stay in the cache while it is
+	// stopped or asleep, across a restart of the node agent too.
+	PluginLayers []string `json:"pluginLayers,omitempty"`
 	// FromSnapshot is the SandboxSnapshot's snapshot the VM is restored
 	// from at its start instead of booted (ADR 0169 item 5). The snapshot
 	// is the SandboxSnapshot's, never deleted with the container.
@@ -207,7 +212,8 @@ type podMemory struct {
 	Shrunk bool `json:"shrunk,omitempty"`
 	// Refused is why the request is left as it is: the API server refused
 	// the shrink, or the Pod's spec does not allow one; or, Shrunk, why the
-	// grow is not asked again: the API server refused it.
+	// grow is not asked again until the VM's next wake: the API server
+	// refused it.
 	Refused string `json:"refused,omitempty"`
 	// Reserve is the memory the VM runs on from the node's wake reserve
 	// since its restore, until the grow is in effect; zero when it runs on
@@ -233,6 +239,10 @@ type records struct {
 	// Sandbox's namespace and name, which hold them until a Pod is restored
 	// from them or the Sandbox no longer names them (ADR 0187).
 	Suspended map[string]*suspendSnapshot `json:"suspended,omitempty"`
+	// Reported are the Sandboxes the Reporter wrote its report on and has
+	// not taken it off, so a restarted node agent takes it off one whose
+	// Pod left the node meanwhile.
+	Reported []nodeapi.Sandbox `json:"reported,omitempty"`
 }
 
 // suspendSnapshot is the snapshot a Suspended Sandbox's VM was written to

@@ -89,3 +89,27 @@ func TestAPIServer_WritesASandboxSnapshotAgainstTheVersionRead(t *testing.T) {
 	assert.Equal(t, "/apis/mvmd.garam.sh/v1alpha1/namespaces/team-a/sandboxsnapshots/one/status", f.patches[1].path)
 	assert.Equal(t, "n1", f.patches[1].body["status"].(map[string]any)["node"])
 }
+
+// NodeExists is false only for a Node the API server answers 404; a held
+// Node is true, and any other failure is an error, never false, so a node
+// that cannot be read is not taken as gone.
+func TestNodeExistsIsFalseOnlyForANotFoundNode(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/nodes/held", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) })
+	mux.HandleFunc("GET /api/v1/nodes/gone", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"kind":"Status","code":404}`, http.StatusNotFound)
+	})
+	mux.HandleFunc("GET /api/v1/nodes/forbidden", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	})
+	api := newNodeAPI(t, mux)
+
+	held, err := api.NodeExists(t.Context(), "held")
+	require.NoError(t, err)
+	assert.True(t, held)
+	gone, err := api.NodeExists(t.Context(), "gone")
+	require.NoError(t, err)
+	assert.False(t, gone)
+	_, err = api.NodeExists(t.Context(), "forbidden")
+	assert.ErrorContains(t, err, "403")
+}
