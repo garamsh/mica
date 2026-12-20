@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -62,6 +63,71 @@ func TestExecInputWithNoWriterEndsWithItsContext(t *testing.T) {
 	case <-ended:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the relay still waits on the FIFO after its context ended")
+	}
+}
+
+// An input opened with its context already ended answers at once, every
+// time: no open is left waiting for a writer that never comes.
+func TestOpenInputWithAnEndedContextNeverWaits(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "stdin")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 20000 {
+		opened := make(chan error, 1)
+		go func() {
+			in, err := openInput(ctx, fifo)
+			if in != nil {
+				_ = in.Close()
+			}
+			opened <- err
+		}()
+		select {
+		case err := <-opened:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(2 * time.Second):
+			t.Fatal("the open still waits for a writer after its context ended")
+		}
+	}
+}
+
+// An input whose writer opens it later is answered once the writer has, and
+// reads what the writer wrote to its close: the end of input is the writer's,
+// not the empty FIFO's before it.
+func TestOpenInputWaitsForItsFirstWriter(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "stdin")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	type result struct {
+		data []byte
+		err  error
+	}
+	read := make(chan result, 1)
+	go func() {
+		in, err := openInput(t.Context(), fifo)
+		if err != nil {
+			read <- result{err: err}
+			return
+		}
+		defer in.Close()
+		data, err := io.ReadAll(in)
+		read <- result{data, err}
+	}()
+	select {
+	case r := <-read:
+		t.Fatalf("the input was answered before any writer opened it: %q, %v", r.data, r.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	w, err := os.OpenFile(fifo, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = w.Write([]byte("input"))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	select {
+	case r := <-read:
+		require.NoError(t, r.err)
+		assert.Equal(t, "input", string(r.data))
+	case <-time.After(2 * time.Second):
+		t.Fatal("the input was not answered after its writer wrote and closed it")
 	}
 }
 

@@ -1,12 +1,15 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
@@ -357,28 +360,47 @@ func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 	}
 }
 
-// openInput opens a stdin path for reading. Opening a FIFO waits for its
-// writer, so an ended ctx opens the FIFO's write end once to end the wait, and
-// the input is answered as not opened.
+// openInput opens a stdin path for reading once a writer has opened it, and
+// answers ctx's error when ctx ends first. The open does not block: a FIFO's
+// read end opened without waiting leaves no open to release, and its first
+// writer is waited for on the runtime's poller, which closing the file at
+// ctx's end wakes.
 func openInput(ctx context.Context, path string) (*os.File, error) {
-	opened := make(chan struct{})
-	defer close(opened)
-	go func() {
-		select {
-		case <-opened:
-		case <-ctx.Done():
-			if w, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-				_ = w.Close()
-			}
-		}
-	}()
-	in, err := os.OpenFile(path, os.O_RDONLY, 0)
+	in, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	if ctx.Err() != nil {
-		_ = in.Close()
+	stop := context.AfterFunc(ctx, func() { _ = in.Close() })
+	err = awaitWriter(in)
+	if !stop() {
 		return nil, ctx.Err()
 	}
+	if err != nil {
+		_ = in.Close()
+		return nil, err
+	}
 	return in, nil
+}
+
+// awaitWriter waits until in, a FIFO's read end opened without blocking, has
+// input to read or has had its writers come and go. Before its first writer
+// a read answers the end of input at once, which is not the writer's close.
+// A file that is not a FIFO is ready at once.
+func awaitWriter(in *os.File) error {
+	raw, err := in.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var pollErr error
+	err = raw.Read(func(fd uintptr) bool {
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		for {
+			var n int
+			n, pollErr = unix.Poll(fds, 0)
+			if !errors.Is(pollErr, unix.EINTR) {
+				return pollErr != nil || n > 0
+			}
+		}
+	})
+	return cmp.Or(err, pollErr)
 }
