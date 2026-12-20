@@ -122,6 +122,14 @@ func (f *fakeRegistry) upload(w http.ResponseWriter, r *http.Request, id string,
 		id = strconv.Itoa(f.posts)
 		f.uploads[id] = []byte{}
 		next(id)
+	case http.MethodGet:
+		if _, ok := f.uploads[id]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Location", "/v2/plugins/node/blobs/uploads/"+id+"?state="+strconv.Itoa(len(f.uploads[id])))
+		w.Header().Set("Range", fmt.Sprintf("0-%d", max(len(f.uploads[id])-1, 0)))
+		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPatch:
 		if f.failPatch > 0 {
 			f.failPatch--
@@ -346,4 +354,87 @@ func TestChunked_ADigestTheRegistryRefusesOnTheClosingPutFailsNamingIt(t *testin
 	assert.Contains(t, err.Error(), "closing the upload")
 	assert.Contains(t, err.Error(), "DIGEST_INVALID")
 	assert.NotContains(t, reg.blobs, digestOf(usr))
+}
+
+// A chunk the registry stored but answered 416, as when the answer was lost: the upload status
+// says it holds the chunk, so the push goes on with the next.
+func TestChunked_ResumesFromTheRegistrysOffsetAfterA416ForAChunkItHolds(t *testing.T) {
+	reg := newFakeRegistry()
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.Header.Get("Content-Range") == "1048576-2097151" {
+			lost := false
+			once.Do(func() { lost = true })
+			if lost {
+				reg.ServeHTTP(httptest.NewRecorder(), r)
+				http.Error(w, "range", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+	assert.Equal(t, 4, reg.patches, "the chunk the registry held was not sent again")
+}
+
+// A registry that keeps half of a chunk and says so in its Range: the rest of the chunk is sent.
+func TestChunked_SendsTheRestOfAChunkTheRegistryKeptHalfOf(t *testing.T) {
+	reg := newFakeRegistry()
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.Header.Get("Content-Range") == "1048576-2097151" {
+			short := false
+			once.Do(func() { short = true })
+			if short {
+				body, _ := io.ReadAll(r.Body)
+				half := body[:len(body)/2]
+				r.Body = io.NopCloser(strings.NewReader(string(half)))
+				r.ContentLength = int64(len(half))
+				r.Header.Set("Content-Range", fmt.Sprintf("1048576-%d", 1048576+len(half)-1))
+			}
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+}
+
+// A registry that holds fewer bytes than the chunk starts at has lost what the push no longer has.
+func TestChunked_FailsWhenTheRegistryHoldsLessThanTheChunkStartsAt(t *testing.T) {
+	reg := newFakeRegistry()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.Header.Get("Content-Range") == "2097152-3145727" {
+			w.Header().Set("Location", r.URL.String())
+			http.Error(w, "range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/uploads/") {
+			w.Header().Set("Range", "0-99")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, _ := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the registry holds 100 bytes")
+	assert.Contains(t, err.Error(), "the chunk at 2097152")
 }

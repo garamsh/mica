@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -80,10 +81,11 @@ func (c *Chunked) upload(ctx context.Context, expected ocispec.Descriptor, r io.
 		scheme = "http"
 	}
 	start := &url.URL{Scheme: scheme, Host: ref.Host(), Path: "/v2/" + ref.Repository + "/blobs/uploads/"}
-	loc, err := c.send(ctx, http.MethodPost, start, nil, nil, http.StatusAccepted)
+	rep, err := c.send(ctx, http.MethodPost, start, nil, nil, http.StatusAccepted)
 	if err != nil {
 		return fmt.Errorf("%s: opening the upload: %w", expected.Digest, err)
 	}
+	loc := rep.loc
 	h := sha256.New()
 	buf := make([]byte, c.chunk)
 	var at int64
@@ -93,11 +95,7 @@ func (c *Chunked) upload(ctx context.Context, expected ocispec.Descriptor, r io.
 			return fmt.Errorf("%s: reading at %d: %w", expected.Digest, at, err)
 		}
 		h.Write(buf[:n])
-		header := http.Header{
-			"Content-Type":  {"application/octet-stream"},
-			"Content-Range": {fmt.Sprintf("%d-%d", at, at+int64(n)-1)},
-		}
-		if loc, err = c.send(ctx, http.MethodPatch, loc, buf[:n], header, http.StatusAccepted); err != nil {
+		if loc, err = c.chunkAt(ctx, loc, buf[:n], at); err != nil {
 			return fmt.Errorf("%s: the chunk at %d of %d bytes: %w", expected.Digest, at, expected.Size, err)
 		}
 		at += int64(n)
@@ -117,10 +115,105 @@ func (c *Chunked) upload(ctx context.Context, expected ocispec.Descriptor, r io.
 	return nil
 }
 
-// send makes one request of the upload with body and returns the Location of its answer, resolved
-// against the request's URL; an answer other than want is an error naming the status and the
-// start of the registry's message.
-func (c *Chunked) send(ctx context.Context, method string, u *url.URL, body []byte, header http.Header, want int) (*url.URL, error) {
+// chunkAt sends data, the chunk that starts at offset at of the blob, to the upload at loc and
+// returns the Location to continue from. When the registry refuses the range with 416, or answers
+// with a Range that ends elsewhere than the chunk, it holds a different amount than was sent: the
+// upload status says how much, and the rest of the chunk is sent from there. The chunk is the only
+// part of the blob kept, so an offset before it cannot be resumed, and a chunk is resumed once.
+func (c *Chunked) chunkAt(ctx context.Context, loc *url.URL, data []byte, at int64) (*url.URL, error) {
+	end := at + int64(len(data))
+	from := at
+	for resumed := false; ; resumed = true {
+		header := http.Header{
+			"Content-Type":  {"application/octet-stream"},
+			"Content-Range": {fmt.Sprintf("%d-%d", from, end-1)},
+		}
+		rep, err := c.send(ctx, http.MethodPatch, loc, data[from-at:], header, http.StatusAccepted)
+		var held int64
+		var refused *statusError
+		switch {
+		case err == nil:
+			last, ok := rangeEnd(rep.rng)
+			if !ok || last+1 == end {
+				return rep.loc, nil
+			}
+			held, loc = last+1, rep.loc
+		case errors.As(err, &refused) && refused.code == http.StatusRequestedRangeNotSatisfiable:
+			status, serr := c.status(ctx, loc)
+			if serr != nil {
+				return nil, fmt.Errorf("%w; the upload status: %v", err, serr)
+			}
+			if status.offset == from {
+				return nil, err
+			}
+			held, loc = status.offset, status.loc
+		default:
+			return nil, err
+		}
+		if held < at || held > end {
+			return nil, fmt.Errorf("the registry holds %d bytes, outside this chunk of %d to %d: cannot resume", held, at, end)
+		}
+		if held == end {
+			return loc, nil
+		}
+		if resumed {
+			return nil, fmt.Errorf("the registry holds %d bytes again after resuming this chunk from %d", held, from)
+		}
+		from = held
+	}
+}
+
+// uploadStatus is what the registry says of an upload: where to continue, and how many bytes it holds.
+type uploadStatus struct {
+	loc    *url.URL
+	offset int64
+}
+
+// status asks the registry how much of the upload at loc it holds.
+func (c *Chunked) status(ctx context.Context, loc *url.URL) (uploadStatus, error) {
+	rep, err := c.send(ctx, http.MethodGet, loc, nil, nil, http.StatusNoContent)
+	if err != nil {
+		return uploadStatus{}, err
+	}
+	var offset int64
+	if last, ok := rangeEnd(rep.rng); ok {
+		offset = last + 1
+	}
+	return uploadStatus{loc: rep.loc, offset: offset}, nil
+}
+
+// rangeEnd is the last byte a Range header, "0-<end>", says the registry holds.
+func rangeEnd(h string) (int64, bool) {
+	_, last, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(h), "bytes="), "-")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(last, 10, 64)
+	return n, err == nil && n >= 0
+}
+
+// statusError is an answer other than the one a request of the upload expects.
+type statusError struct {
+	method, path, status string
+	code                 int
+	msg                  string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("%s %s: %s: %s", e.method, e.path, e.status, e.msg)
+}
+
+// reply is the part of an answer the upload goes on from: the Location, resolved against the
+// request's URL, and the Range, if any.
+type reply struct {
+	loc *url.URL
+	rng string
+}
+
+// send makes one request of the upload with body and returns what the answer says of the upload;
+// an answer other than want is a *statusError naming the status and the start of the registry's
+// message.
+func (c *Chunked) send(ctx context.Context, method string, u *url.URL, body []byte, header http.Header, want int) (*reply, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -134,14 +227,22 @@ func (c *Chunked) send(ctx context.Context, method string, u *url.URL, body []by
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("%s %s: %s: %s", method, u.Redacted(), resp.Status, strings.TrimSpace(string(msg)))
+		return nil, &statusError{method: method, path: u.Redacted(), status: resp.Status, code: resp.StatusCode, msg: strings.TrimSpace(string(msg))}
 	}
+	rep := &reply{rng: resp.Header.Get("Range")}
 	if method == http.MethodPut {
-		return nil, nil
+		return rep, nil
 	}
 	l := resp.Header.Get("Location")
 	if l == "" {
+		if method == http.MethodGet {
+			rep.loc = u
+			return rep, nil
+		}
 		return nil, errors.New(method + " " + u.Redacted() + ": the answer names no Location")
 	}
-	return u.Parse(l)
+	if rep.loc, err = u.Parse(l); err != nil {
+		return nil, err
+	}
+	return rep, nil
 }
