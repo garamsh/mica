@@ -148,7 +148,7 @@ func run() error {
 
 	clients := node.Runtimes{}
 	for name, socket := range runtimes {
-		conn, err := runtimeapi.Dial(ctx, socket, runtimeDialOptions(tel)...)
+		conn, err := dialRuntime(ctx, name, socket, runtimeDialOptions(tel), runtimeRetry, log)
 		if err != nil {
 			return fmt.Errorf("runtime of handler %s: %w", name, err)
 		}
@@ -221,7 +221,7 @@ func run() error {
 	shim.SetWindow(window)
 	var windows *node.WindowReporter
 	if api != nil && *nodeName != "" {
-		windows = node.NewWindowReporter(window, api, api, *nodeName, slices.Sorted(maps.Keys(clients)), 0, log)
+		windows = node.NewWindowReporter(window, api, api, api, *nodeName, slices.Sorted(maps.Keys(clients)), 0, log)
 	}
 	switch {
 	case api == nil:
@@ -268,7 +268,7 @@ func run() error {
 	errs := make(chan error, 3)
 	go func() {
 		<-ctx.Done()
-		srv.GracefulStop()
+		stopWithin(srv, shimStopGrace)
 	}()
 	go func() {
 		log.Info("serving the shim API", "socket", *shimSocket, "handlers", runtimes.String())
@@ -544,4 +544,60 @@ func pullSecretReader(path string, log *slog.Logger) node.PullSecretReader {
 		return node.NoPullIdentity{Cause: errors.New("the node agent is not given the kubelet's kubeconfig (--kubelet-kubeconfig)")}
 	}
 	return nodeauth.NewLazyKubeletAPI(path, log)
+}
+
+// runtimeRetry is how long the node agent waits between dials of a handler's
+// runtime socket that is not served yet, as while its mvmd starts beside it
+// (ADR 0200).
+const runtimeRetry = time.Second
+
+// dialRuntime dials the runtime socket of handler, asking again every retry
+// until it is served or ctx ends: the handlers' mvmd start beside the node
+// agent and serve their socket only once their Machines are restored, so a
+// socket not served yet is waited for, not a failure.
+func dialRuntime(ctx context.Context, handler, socket string, opts []grpc.DialOption, retry time.Duration, log *slog.Logger) (*grpc.ClientConn, error) {
+	waiting := false
+	for {
+		conn, err := runtimeapi.Dial(ctx, socket, opts...)
+		if err == nil {
+			if waiting {
+				log.Info("the runtime socket is served", "handler", handler, "socket", socket)
+			}
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		if !waiting {
+			log.Info("waiting for the runtime socket", "handler", handler, "socket", socket, "error", err)
+			waiting = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: %w", ctx.Err(), err)
+		case <-time.After(retry):
+		}
+	}
+}
+
+// shimStopGrace is how long the node agent's stop lets the shim API's calls
+// in progress finish before it closes their connections. A shim's Wait is
+// open for its process's life and never finishes on its own, so a graceful
+// stop alone lasts until the kubelet kills the node agent at the end of the
+// Pod's termination grace (ADR 0200).
+const shimStopGrace = 5 * time.Second
+
+// stopWithin stops srv gracefully, and outright once grace has passed.
+func stopWithin(srv *grpc.Server, grace time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(grace):
+		srv.Stop()
+		<-done
+	}
 }
