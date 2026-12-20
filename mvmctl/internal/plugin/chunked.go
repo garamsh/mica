@@ -212,7 +212,8 @@ type reply struct {
 
 // send makes one request of the upload with body and returns what the answer says of the upload;
 // an answer other than want is a *statusError naming the status and the start of the registry's
-// message.
+// message. An error names the path of the URL and never its query, which carries the registry's
+// state of the upload.
 func (c *Chunked) send(ctx context.Context, method string, u *url.URL, body []byte, header http.Header, want int) (*reply, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(body))
 	if err != nil {
@@ -222,12 +223,12 @@ func (c *Chunked) send(ctx context.Context, method string, u *url.URL, body []by
 	req.ContentLength = int64(len(body))
 	resp, err := c.client().Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s %s: %w", method, u.Path, withoutURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != want {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, &statusError{method: method, path: u.Redacted(), status: resp.Status, code: resp.StatusCode, msg: strings.TrimSpace(string(msg))}
+		return nil, &statusError{method: method, path: u.Path, status: resp.Status, code: resp.StatusCode, msg: strings.TrimSpace(string(msg))}
 	}
 	rep := &reply{rng: resp.Header.Get("Range")}
 	if method == http.MethodPut {
@@ -239,10 +240,18 @@ func (c *Chunked) send(ctx context.Context, method string, u *url.URL, body []by
 			rep.loc = u
 			return rep, nil
 		}
-		return nil, errors.New(method + " " + u.Redacted() + ": the answer names no Location")
+		return nil, errors.New(method + " " + u.Path + ": the answer names no Location")
 	}
 	if rep.loc, err = u.Parse(l); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s %s: the Location of the answer: %w", method, u.Path, withoutURL(err))
 	}
 	return rep, nil
+}
+
+// withoutURL is err without the URL a *url.Error carries.
+func withoutURL(err error) error {
+	if ue := new(url.Error); errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }

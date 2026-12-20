@@ -438,3 +438,62 @@ func TestChunked_FailsWhenTheRegistryHoldsLessThanTheChunkStartsAt(t *testing.T)
 	assert.Contains(t, err.Error(), "the registry holds 100 bytes")
 	assert.Contains(t, err.Error(), "the chunk at 2097152")
 }
+
+// secretState is the state token a registry puts in the Location of an upload.
+const secretState = "s3cr3t-upload-state"
+
+func secretLocations(reg *fakeRegistry, h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			rec := httptest.NewRecorder()
+			reg.ServeHTTP(rec, r)
+			for k, v := range rec.Header() {
+				w.Header()[k] = v
+			}
+			w.Header().Set("Location", rec.Header().Get("Location")+"&token="+secretState)
+			w.WriteHeader(rec.Code)
+		case http.MethodPatch:
+			h(w, r)
+		default:
+			reg.ServeHTTP(w, r)
+		}
+	})
+}
+
+func TestChunked_AnErrorNamesThePathOfTheLocationAndNotItsQuery(t *testing.T) {
+	reg := newFakeRegistry()
+	dir, _ := bigLayout(t)
+	for name, handler := range map[string]http.HandlerFunc{
+		"a refused chunk": func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "no", http.StatusForbidden)
+		},
+		"a broken connection": func(w http.ResponseWriter, r *http.Request) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			require.NoError(t, err)
+			_ = conn.Close()
+		},
+		"an answer without a Location": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+		},
+		"an unparsable Location": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", "http://[bad/?token="+secretState)
+			w.WriteHeader(http.StatusAccepted)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(secretLocations(reg, handler))
+			t.Cleanup(srv.Close)
+			repo := repository(t, srv)
+			repo.Client = &auth.Client{Client: http.DefaultClient}
+			target, err := plugin.NewChunked(repo, bodyLimit)
+			require.NoError(t, err)
+
+			_, err = plugin.Push(t.Context(), dir, target, nil)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "/v2/plugins/node/blobs/uploads/")
+			assert.NotContains(t, err.Error(), secretState)
+			assert.NotContains(t, err.Error(), "token=")
+		})
+	}
+}
