@@ -39,12 +39,16 @@ func requireJSONFields(t *testing.T, sc *Scenario) {
 func requireStatsFilled(t *testing.T, sc *Scenario) {
 	t.Helper()
 	require.NotEmpty(t, sc.RunMS)
-	require.Greater(t, sc.P50, float64(0))
-	require.Greater(t, sc.P95, float64(0))
-	require.Equal(t, sc.P50, Percentile(sc.RunMS, 50))
-	require.Equal(t, sc.P95, Percentile(sc.RunMS, 95))
-	require.Equal(t, slices.Min(sc.RunMS), sc.Min)
-	require.Equal(t, slices.Max(sc.RunMS), sc.Max)
+	require.NotNil(t, sc.P50)
+	require.NotNil(t, sc.P95)
+	require.NotNil(t, sc.Min)
+	require.NotNil(t, sc.Max)
+	require.Greater(t, *sc.P50, float64(0))
+	require.Greater(t, *sc.P95, float64(0))
+	require.Equal(t, *sc.P50, Percentile(sc.RunMS, 50))
+	require.Equal(t, *sc.P95, Percentile(sc.RunMS, 95))
+	require.Equal(t, slices.Min(sc.RunMS), *sc.Min)
+	require.Equal(t, slices.Max(sc.RunMS), *sc.Max)
 }
 
 func TestRunCold(t *testing.T) {
@@ -91,6 +95,7 @@ type stubBackend struct {
 	failFirst   string // the name whose FirstResponse fails
 	failCreate  string // the name whose Create fails
 	failSleepAt int    // the 1-based Sleep call that fails, 0 for none
+	failDelete  string // the name whose Delete fails
 }
 
 func (s *stubBackend) Create(_ context.Context, name string, _ Spec) error {
@@ -124,6 +129,9 @@ func (s *stubBackend) Wake(_ context.Context, _ string) error {
 
 func (s *stubBackend) Delete(_ context.Context, name string) error {
 	s.deleted = append(s.deleted, name)
+	if s.failDelete == name {
+		return errors.New("delete refused")
+	}
 	return nil
 }
 
@@ -166,4 +174,41 @@ func TestRunResumeFailsWholeOnACreateFailure(t *testing.T) {
 	require.Len(t, sc.Errors, 1)
 	require.Contains(t, sc.Errors[0], "create "+resumeName)
 	require.Empty(t, b.deleted, "there is no Machine to delete")
+}
+
+func TestRunColdWithNoSuccessLeavesTheStatisticsOut(t *testing.T) {
+	b := &stubBackend{failFirst: "bench-1"}
+
+	sc := RunCold(context.Background(), b, testSpec(), 1)
+
+	require.Zero(t, sc.Runs)
+	require.Nil(t, sc.P50)
+	require.Nil(t, sc.P95)
+	require.Nil(t, sc.Min)
+	require.Nil(t, sc.Max)
+	data, err := json.Marshal(sc)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	for _, field := range []string{"p50_ms", "p95_ms", "min_ms", "max_ms"} {
+		require.NotContains(t, decoded, field, "a scenario with no successful run reports no %s", field)
+	}
+}
+
+func TestRunColdRecordsAFailedDelete(t *testing.T) {
+	b := &stubBackend{failDelete: "bench-2"}
+
+	sc := RunCold(context.Background(), b, testSpec(), 3)
+
+	require.Equal(t, 3, sc.Runs, "a failed delete does not fail the timed run")
+	require.Equal(t, []string{"delete bench-2: delete refused"}, sc.DeleteErrors)
+}
+
+func TestRunResumeRecordsAFailedDelete(t *testing.T) {
+	b := &stubBackend{failDelete: resumeName}
+
+	sc := RunResume(context.Background(), b, testSpec(), 2)
+
+	require.Equal(t, 2, sc.Runs)
+	require.Equal(t, []string{"delete " + resumeName + ": delete refused"}, sc.DeleteErrors)
 }

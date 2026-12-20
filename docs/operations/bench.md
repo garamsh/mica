@@ -22,7 +22,7 @@ Then point it at a cluster, the API server from the kubeconfig and the node API 
   -out report.json
 ```
 
-The server must speak TLS 1.3. The node API takes a client certificate, `-cert` with `-key`, or a bearer token from the file `-token` (such as a ServiceAccount token of audience `mvmd-node-api`), or both ([ADR 0125](../architecture/adr/0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md)). `-ca` names the PEM that issued the node API's certificate, and without it the system roots judge the server. `-image` is required, and `-wake-port` for the `traffic` scenario; the rest keep their defaults:
+The server must speak TLS 1.3. The node API takes a client certificate, `-cert` with `-key`, or a bearer token from the file `-token` (such as a ServiceAccount token of audience `mvmd-node-api`), sent only to an `https` node endpoint, or both ([ADR 0125](../architecture/adr/0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md)). `-ca` names the PEM that issued the node API's certificate, and without it the system roots judge the server. `-image` is required, and `-wake-port` for the `traffic` scenario; the rest keep their defaults:
 
 | Flag | Default | What it is |
 |---|---|---|
@@ -54,7 +54,7 @@ The **disk** scenario creates `bench-disk` and, every round, pauses it, waits �
 
 The **suspend** scenario creates `bench-suspend` and, every round, sets its `spec.operatingMode` to `Suspended` and waits — untimed, every 250 ms for at most 120 s — until its Pod is gone and the Sandbox carries the annotation `mvmd.garam.sh/suspend-snapshot`, which the node agent writes once the VM's snapshot is taken ([ADR 0187](../architecture/adr/0187-a-suspended-sandboxs-vm-is-snapshotted-by-the-node-agent-before-its-pods-kill-named-in-an-annotation-and-restored-into-the-next-pod-pinned-to-the-node-by-required-node-affinity-amending-adr-0118-item-2.md)), then times the round from setting `spec.operatingMode` back to `Running` until its first exec answer, on the cold scenario's poll, which covers the controller's new Pod, scheduling to the pinned node and the restore.
 
-A run that fails is counted with its error and left out of the statistics; the report says how many failed.
+A run that fails is counted with its error and left out of the statistics; the report says how many failed. A poll stops at once on a node API answer no retry changes — a 4xx other than 404, 409 and 429, the ones a Sandbox still starting is answered with — and on a `-token` the node endpoint would carry over plain `http`, which is not sent.
 
 ## The report
 
@@ -64,9 +64,10 @@ The report is JSON. `backend` is the backend that ran, `sandbox`; `cold`, `resum
 |---|---|
 | `runs` | the runs that succeeded |
 | `failed` | the runs that failed, with their errors in `errors` |
-| `p50_ms`, `p95_ms` | the median and the 95th percentile of the run times, by the nearest-rank method |
-| `min_ms`, `max_ms` | the fastest and the slowest run |
+| `p50_ms`, `p95_ms` | the median and the 95th percentile of the run times, by the nearest-rank method; absent when no run succeeded |
+| `min_ms`, `max_ms` | the fastest and the slowest run; absent when no run succeeded |
 | `run_ms` | every run's time in milliseconds, in run order |
+| `delete_errors` | the deletes that failed, each leaving a Sandbox behind with the label `app.kubernetes.io/name: mvm-bench` |
 | `memory_restored` | in `disk`, after how many timed rounds the Pod's memory request came back |
 | `memory_errors` | in `disk`, what the Pod held after each of the others |
 

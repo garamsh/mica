@@ -15,9 +15,10 @@
 // exec.go in place of a command, in the environment, working directory and user layered as the
 // guest layers them, and a console that writes back what a session sends,
 // as a terminal's echo does. It holds the latest DefaultEventRetention events, or as many as
-// WithEventRetention says. A Machine runs no entrypoint, so it reports no addresses and every
-// probe as UNKNOWN; the node has no network, so it states no Machine prefix and refuses a request
-// for an address or a routed prefix.
+// WithEventRetention says. A Machine runs no entrypoint, so it reports every probe as UNKNOWN.
+// Without WithMachinePrefix the node has no network, so it states no Machine prefix, gives no
+// Machine an address and refuses a request for an address or a routed prefix; with it, it serves
+// IPv4 of that prefix (network.go).
 package runtimeapifake
 
 import (
@@ -26,6 +27,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -79,6 +81,9 @@ type Server struct {
 	// directory below it; hostRoot is empty on a node that allows none.
 	hostRoot  string
 	hostOwner [2]uint32
+	// prefix is the Machine prefix WithMachinePrefix names; the zero prefix on a node with no
+	// network.
+	prefix netip.Prefix
 
 	mu     sync.Mutex
 	images map[string]*v1alpha2.Image
@@ -266,8 +271,9 @@ func (s *Server) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest
 			Cpus: HostCPUs, MemoryBytes: HostMemoryBytes, StateTotalBytes: StateBytes, StateAvailableBytes: StateBytes - min(used, StateBytes),
 			Machines: uint32(len(s.machines)),
 		},
-		Kernels:  []*v1alpha2.NodeKernel{{Name: KernelName, Digest: KernelDigest, IsDefault: true}},
-		BootSets: sets,
+		Kernels:         []*v1alpha2.NodeKernel{{Name: KernelName, Digest: KernelDigest, IsDefault: true}},
+		BootSets:        sets,
+		MachinePrefixes: s.machinePrefixes(),
 	}, nil
 }
 

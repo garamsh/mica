@@ -121,6 +121,10 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 	if err := s.checkHostDirectory(req); err != nil {
 		return nil, err
 	}
+	address, routed, err := s.network(req.GetRequestedIpv4(), req.GetRequestedIpv6(), req.GetRoutedPrefixes())
+	if err != nil {
+		return nil, err
+	}
 	osForm := req.GetOsBoot() != nil
 	if osForm {
 		if _, ok := s.bootSets[req.GetOsBoot().GetBootSet()]; !ok {
@@ -145,6 +149,10 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 		}
 	}
 	m := &machine{pb: describe(req), user: req.GetUser(), env: envOf(req.GetEnv()), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
+	if address != "" {
+		m.pb.Addresses = []string{address}
+	}
+	m.pb.RoutedPrefixes = routed
 	if h := req.GetHostDirectory(); h != nil {
 		m.pb.HostDirectory = &v1alpha2.HostDirectory{Path: h.GetPath(), MountPath: h.GetMountPath(), Uid: s.hostOwner[0], Gid: s.hostOwner[1]}
 	}
@@ -183,8 +191,6 @@ func validateSpec(req *v1alpha2.CreateMachineRequest) error {
 		return invalid(fmt.Sprintf("the Driver accepts at most %d vCPUs", MaxVCPUs))
 	case req.GetKernel() != "" && req.GetKernel() != KernelName:
 		return invalid("the node offers no kernel " + req.GetKernel())
-	case req.GetRequestedIpv4() != "" || req.GetRequestedIpv6() != "" || len(req.GetRoutedPrefixes()) > 0:
-		return invalid("the node assigns no addresses: it has no network")
 	}
 	if req.GetCgroup() != "" {
 		if _, err := v1alpha2.CgroupPath(req.GetCgroup()); err != nil {

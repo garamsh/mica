@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -524,5 +525,59 @@ func TestParseWakePort(t *testing.T) {
 	for _, bad := range []string{"", "30080", "30080:", "a:8080", "0:8080", "30080:65536"} {
 		_, err := ParseWakePort(bad)
 		require.Error(t, err, "%q", bad)
+	}
+}
+
+func TestNodeAPI_KeepsTheTokenFromAnEndpointThatIsNotHTTPS(t *testing.T) {
+	asked := 0
+	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+	t.Cleanup(plain.Close)
+	node := NewNodeAPI(plain.Client(), testToken)
+
+	_, err := node.Pause(t.Context(), plain.URL, nodeapi.Sandbox{Namespace: "bench", Name: "made"})
+
+	require.ErrorIs(t, err, errTokenNotHTTPS)
+	require.True(t, permanent(err))
+	require.Zero(t, asked, "the call is not made")
+}
+
+func TestSandbox_FirstResponseStopsOnARefusal(t *testing.T) {
+	w := newFakeWorld(t)
+	b := w.backend(t, "wrong")
+	require.NoError(t, b.Create(t.Context(), "made", testSpec()))
+
+	start := time.Now()
+	err := b.FirstResponse(t.Context(), "made")
+
+	var problem *ProblemError
+	require.True(t, errors.As(err, &problem), "%v", err)
+	require.Equal(t, http.StatusUnauthorized, problem.Problem.Status)
+	require.Less(t, time.Since(start), waitCap/10, "a 401 is not retried until waitCap passes")
+}
+
+func TestPermanent(t *testing.T) {
+	problem := func(status int) error {
+		return fmt.Errorf("exec: %w", &ProblemError{Problem: nodeapi.Problem{Status: status}})
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"a plain error", errors.New("the Sandbox has no node endpoint yet"), false},
+		{"401", problem(http.StatusUnauthorized), true},
+		{"403", problem(http.StatusForbidden), true},
+		{"400", problem(http.StatusBadRequest), true},
+		{"404 while the node does not hold it yet", problem(http.StatusNotFound), false},
+		{"409 while its VM is not running yet", problem(http.StatusConflict), false},
+		{"429", problem(http.StatusTooManyRequests), false},
+		{"503", problem(http.StatusServiceUnavailable), false},
+		{"a 403 with no problem document", &StatusError{Status: http.StatusForbidden}, true},
+		{"a 502 with no problem document", &StatusError{Status: http.StatusBadGateway}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, permanent(tc.err))
+		})
 	}
 }

@@ -45,6 +45,7 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/nodecapacity/held"
 	capacitymemory "github.com/garamsh/mvmd/daemon/internal/nodecapacity/memory"
 	"github.com/garamsh/mvmd/daemon/internal/supervision"
+	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
 	"github.com/garamsh/mvmd/lib/metrics"
 	"github.com/garamsh/mvmd/lib/telemetry"
 )
@@ -165,6 +166,8 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	sub := &Substitutes{
 		Driver: machinememory.NewDriver(machine.DriverInfo{
 			Name: "memory", Version: "1", CPUModel: "memory-cpu",
+			// The limit of the VMM Drivers, so a node on the memory Driver refuses what one of them would.
+			Limits:       machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs},
 			Capabilities: []machine.Capability{machine.CapabilityDiskHotplug, machine.CapabilityCPUResize, machine.CapabilityMemoryResize, machine.CapabilitySnapshot, machine.CapabilityHostDirectory, machine.CapabilityNestedVirtualization},
 		}),
 		Network:       machinememory.NewNetwork(),
