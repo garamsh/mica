@@ -61,19 +61,14 @@ func guestPath(p string, namesFile bool) (string, error) {
 	return path.Clean(p), nil
 }
 
-// guest returns the filesystem of a Running Machine. s.mu is held.
-func (s *Server) guest(id string) (*guestFiles, error) {
-	m, err := s.lookup(id)
+// guest returns the filesystem of a Running Machine's root a call names: the guest's or a
+// running container's. s.mu is held.
+func (s *Server) guest(id, container string) (*guestFiles, error) {
+	_, sc, err := s.runningGuest(id, container)
 	if err != nil {
 		return nil, err
 	}
-	if m.pb.GetOsBoot() != nil {
-		return nil, osFormRefusal(m)
-	}
-	if m.pb.GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
-		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+id+" is not Running")
-	}
-	return m.files, nil
+	return sc.files, nil
 }
 
 // checkOwner refuses an owner chown would read as no change, and one on a Machine that reports no
@@ -85,7 +80,7 @@ func (s *Server) checkOwner(id string, owner *v1alpha2.FileOwner) error {
 	if owner.GetUid() == noOwnerID || owner.GetGid() == noOwnerID {
 		return invalid("the owner names 4294967295, which chown reads as no change")
 	}
-	if m, err := s.lookup(id); err == nil && m.pb.EntrypointUid == nil {
+	if m, err := s.lookup(id); err == nil && m.pb.EntrypointUid == nil && m.pb.GetPod() == nil {
 		return fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+id+" reports no entrypoint user")
 	}
 	return nil
@@ -118,7 +113,7 @@ func (s *Server) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStrea
 		return err
 	}
 	s.mu.Lock()
-	g, err := s.guest(req.GetMachineId())
+	g, err := s.guest(req.GetMachineId(), req.GetContainer())
 	var content []byte
 	if err == nil {
 		content, err = g.read(p)
@@ -164,7 +159,7 @@ func (s *Server) WriteFile(stream grpc.ClientStreamingServer[v1alpha2.WriteFileR
 		return err
 	}
 	s.mu.Lock()
-	_, err = s.guest(start.GetMachineId())
+	_, err = s.guest(start.GetMachineId(), start.GetContainer())
 	if err == nil {
 		err = s.checkOwner(start.GetMachineId(), start.GetOwner())
 	}
@@ -188,7 +183,7 @@ func (s *Server) WriteFile(stream grpc.ClientStreamingServer[v1alpha2.WriteFileR
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	g, err := s.guest(start.GetMachineId())
+	g, err := s.guest(start.GetMachineId(), start.GetContainer())
 	if err != nil {
 		return err
 	}
@@ -208,7 +203,7 @@ func (s *Server) PatchFile(_ context.Context, req *v1alpha2.PatchFileRequest) (*
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	g, err := s.guest(req.GetMachineId())
+	g, err := s.guest(req.GetMachineId(), req.GetContainer())
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +242,7 @@ func (s *Server) RemoveFile(_ context.Context, req *v1alpha2.RemoveFileRequest) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	g, err := s.guest(req.GetMachineId())
+	g, err := s.guest(req.GetMachineId(), req.GetContainer())
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +270,7 @@ func (s *Server) ListFiles(req *v1alpha2.ListFilesRequest, stream grpc.ServerStr
 		return err
 	}
 	s.mu.Lock()
-	g, err := s.guest(req.GetMachineId())
+	g, err := s.guest(req.GetMachineId(), req.GetContainer())
 	var entries []*v1alpha2.FileEntry
 	if err == nil {
 		err = g.directory(dir)
@@ -318,7 +313,7 @@ func (s *Server) SearchFiles(req *v1alpha2.SearchFilesRequest, stream grpc.Serve
 		return invalid("the pattern " + req.GetPattern() + ": " + err.Error())
 	}
 	s.mu.Lock()
-	g, err := s.guest(req.GetMachineId())
+	g, err := s.guest(req.GetMachineId(), req.GetContainer())
 	var matches []string
 	if err == nil {
 		err = g.directory(dir)

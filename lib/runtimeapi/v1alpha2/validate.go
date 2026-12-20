@@ -3,6 +3,7 @@ package v1alpha2
 import (
 	"fmt"
 	"net/netip"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -45,14 +46,14 @@ func requireIDs(ids map[string]string) error {
 }
 
 // Validate refuses a creating call without its identifier or request ID, or
-// with neither os_boot nor a sha256 image digest, or with a network policy
-// that is not valid (runtime-api.md). Whether both forms are set is the
-// service's to decide (ADR 0058).
+// with none of os_boot, pod and a sha256 image digest, or with a network
+// policy that is not valid (runtime-api.md). Whether more than one form is set
+// is the service's to decide (ADR 0058), by CheckPodForm for the Pod form.
 func (r *CreateMachineRequest) Validate() error {
 	if err := requireIDs(map[string]string{"machine_id": r.GetMachineId(), "request_id": r.GetRequestId()}); err != nil {
 		return err
 	}
-	if r.GetOsBoot() == nil {
+	if r.GetOsBoot() == nil && r.GetPod() == nil {
 		if err := validateDigest(r.GetImageDigest()); err != nil {
 			return err
 		}
@@ -63,6 +64,179 @@ func (r *CreateMachineRequest) Validate() error {
 		}
 	}
 	return nil
+}
+
+// CheckPodForm refuses a Pod-form Create Machine request (release 10, RA-180)
+// that sets a field of another form: image_digest, command, args, env, user,
+// files, working_dir, probes or os_boot, naming the first it finds in that
+// order; a root disk of zero; and volumes that are not valid (ValidateVolumes).
+// A request without pod is accepted.
+func CheckPodForm(r *CreateMachineRequest) error {
+	if r.GetPod() == nil {
+		return nil
+	}
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"image_digest", r.GetImageDigest() != ""}, {"command", len(r.GetCommand()) > 0}, {"args", len(r.GetArgs()) > 0},
+		{"env", len(r.GetEnv()) > 0}, {"user", r.GetUser() != ""}, {"files", len(r.GetFiles()) > 0},
+		{"working_dir", r.GetWorkingDir() != ""}, {"probes", len(r.GetProbes()) > 0}, {"os_boot", r.GetOsBoot() != nil},
+	} {
+		if f.set {
+			return fmt.Errorf("a Pod-form Machine takes no %s", f.name)
+		}
+	}
+	if r.GetRootDiskBytes() == 0 {
+		return fmt.Errorf("the root disk size is zero")
+	}
+	return ValidateVolumes(r.GetPod().GetVolumes())
+}
+
+// MaxVolumes is the most volumes a Pod-form Machine has, and MaxMounts the
+// most mounts a container has.
+const (
+	MaxVolumes = 64
+	MaxMounts  = 64
+)
+
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+// ValidateVolumes refuses more than MaxVolumes volumes, a name that is not a
+// DNS label or is given twice, and a medium that is neither unspecified, disk
+// nor memory. A refusal names the volume.
+func ValidateVolumes(volumes []*Volume) error {
+	if len(volumes) > MaxVolumes {
+		return fmt.Errorf("volumes: %d volumes, at most %d", len(volumes), MaxVolumes)
+	}
+	seen := make(map[string]bool, len(volumes))
+	for _, v := range volumes {
+		switch {
+		case !dnsLabel.MatchString(v.GetName()):
+			return fmt.Errorf("volume %q: the name is not a DNS label", v.GetName())
+		case seen[v.GetName()]:
+			return fmt.Errorf("volume %q: the name is given twice", v.GetName())
+		case v.GetMedium() < VolumeMedium_VOLUME_MEDIUM_UNSPECIFIED || v.GetMedium() > VolumeMedium_VOLUME_MEDIUM_MEMORY:
+			return fmt.Errorf("volume %q: the medium %d is not disk or memory", v.GetName(), v.GetMedium())
+		}
+		seen[v.GetName()] = true
+	}
+	return nil
+}
+
+var (
+	containerNameForm = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	capabilityForm    = regexp.MustCompile(`^CAP_[A-Z_]+$`)
+)
+
+// MaxCapabilities is the most capabilities a container names.
+const MaxCapabilities = 64
+
+// CheckContainerName refuses a container name that is not 1 to 128 letters,
+// digits, '-', '_' and '.'.
+func CheckContainerName(name string) error {
+	if !containerNameForm.MatchString(name) {
+		return fmt.Errorf("the container name %q is not 1 to 128 letters, digits, '-', '_' and '.'", name)
+	}
+	return nil
+}
+
+// Validate refuses a call without its Machine, request ID or a container name
+// of the form, a Kubernetes name that is not a DNS label, an image digest that
+// is not sha256, probes or capabilities that are not valid, a terminal of a
+// size that is not one, and mounts beyond MaxMounts or whose path is not
+// absolute and clean (not "/", not under /proc, /sys or /dev), is used twice,
+// or whose sub-path is not relative and clean. That the mounts name volumes
+// of the Machine, the files and the environment are the service's to check
+// against the Machine and the limits Create Machine states.
+func (r *CreateContainerRequest) Validate() error {
+	if err := requireIDs(map[string]string{"machine_id": r.GetMachineId(), "request_id": r.GetRequestId()}); err != nil {
+		return err
+	}
+	if err := CheckContainerName(r.GetName()); err != nil {
+		return err
+	}
+	if !dnsLabel.MatchString(r.GetKubernetesName()) {
+		return fmt.Errorf("the Kubernetes name %q is not a DNS label", r.GetKubernetesName())
+	}
+	if err := validateDigest(r.GetImageDigest()); err != nil {
+		return err
+	}
+	if err := ValidateProbes(r.GetProbes()); err != nil {
+		return err
+	}
+	if len(r.GetCapabilities()) > MaxCapabilities {
+		return fmt.Errorf("capabilities: %d, at most %d", len(r.GetCapabilities()), MaxCapabilities)
+	}
+	caps := map[string]bool{}
+	for _, c := range r.GetCapabilities() {
+		if !capabilityForm.MatchString(c) || caps[c] {
+			return fmt.Errorf("capabilities: %q is not a capability name or is given twice", c)
+		}
+		caps[c] = true
+	}
+	if t := r.GetTerminal(); t != nil {
+		if err := t.Validate(); err != nil {
+			return err
+		}
+	}
+	if len(r.GetMounts()) > MaxMounts {
+		return fmt.Errorf("mounts: %d, at most %d", len(r.GetMounts()), MaxMounts)
+	}
+	paths := map[string]bool{}
+	for _, m := range r.GetMounts() {
+		p := m.GetPath()
+		switch {
+		case !path.IsAbs(p) || path.Clean(p) != p || p == "/":
+			return fmt.Errorf("mount path %q is not absolute and clean, or is \"/\"", p)
+		case p == "/proc" || p == "/sys" || p == "/dev" || strings.HasPrefix(p, "/proc/") || strings.HasPrefix(p, "/sys/") || strings.HasPrefix(p, "/dev/"):
+			return fmt.Errorf("mount path %q is under a directory the guest keeps", p)
+		case paths[p]:
+			return fmt.Errorf("mount path %q is used twice", p)
+		}
+		paths[p] = true
+		if sub := m.GetSubPath(); sub != "" && (path.IsAbs(sub) || path.Clean(sub) != sub || sub == ".." || strings.HasPrefix(sub, "../")) {
+			return fmt.Errorf("mount sub-path %q is not relative and clean", sub)
+		}
+	}
+	return nil
+}
+
+func requireContainer(machineID, name string) error {
+	if err := requireIDs(map[string]string{"machine_id": machineID}); err != nil {
+		return err
+	}
+	return CheckContainerName(name)
+}
+
+// Validate refuses a call without its Machine or a container name of the form.
+func (r *StartContainerRequest) Validate() error {
+	return requireContainer(r.GetMachineId(), r.GetName())
+}
+
+// Validate refuses a call without its Machine or a container name of the
+// form, a signal outside 0 to 64, and a negative grace period.
+func (r *StopContainerRequest) Validate() error {
+	if err := requireContainer(r.GetMachineId(), r.GetName()); err != nil {
+		return err
+	}
+	if r.GetSignal() < 0 || r.GetSignal() > 64 {
+		return fmt.Errorf("the signal %d is not 0 or a Linux signal", r.GetSignal())
+	}
+	if g := r.GetGracePeriod(); g != nil {
+		if err := g.CheckValid(); err != nil {
+			return fmt.Errorf("grace_period: %w", err)
+		}
+		if g.AsDuration() < 0 {
+			return fmt.Errorf("grace_period is negative")
+		}
+	}
+	return nil
+}
+
+// Validate refuses a call without its Machine or a container name of the form.
+func (r *DeleteContainerRequest) Validate() error {
+	return requireContainer(r.GetMachineId(), r.GetName())
 }
 
 // Validate refuses a creating call without its identifier or request ID.
