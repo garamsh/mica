@@ -13,27 +13,16 @@ import (
 
 // The programs a Guest runs once RunsPrograms is called, by the first element
 // of an exec's command. They are the commands the runtime API's conformance
-// test names in its Config, so the daemon in process runs its exec scenarios.
+// test names in its Config, whose ExecPrefix states their contract, so the
+// daemon in process runs its exec scenarios.
 const (
-	// ProgramEcho prints its arguments joined by spaces and a newline on
-	// stdout, then exits 0.
-	ProgramEcho = "echo"
-	// ProgramExit exits with its one argument as the code.
-	ProgramExit = "exit"
-	// ProgramCopy writes each byte of its input to stdout as it takes it, and
-	// exits 0 once the input is closed.
-	ProgramCopy = "copy"
-	// ProgramWait runs until a signal ends it.
-	ProgramWait = "wait"
-	// ProgramGetenv prints the value of the environment variable its one
-	// argument names and a newline, and exits 0; it exits 1 printing nothing
-	// where the variable is not set.
+	ProgramEcho   = "echo"
+	ProgramExit   = "exit"
+	ProgramCopy   = "copy"
+	ProgramWait   = "wait"
 	ProgramGetenv = "getenv"
-	// ProgramCwd prints the working directory and a newline, and exits 0.
-	ProgramCwd = "cwd"
-	// ProgramID prints "uid=U gid=G" and a newline, the user and group it runs
-	// as, and exits 0.
-	ProgramID = "id"
+	ProgramCwd    = "cwd"
+	ProgramID     = "id"
 )
 
 // RunsPrograms makes every later Exec run its command as one of the programs

@@ -1,6 +1,8 @@
 package runtimeapitest
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,4 +77,60 @@ func NetworkPolicy(t *testing.T, cfg Config) {
 	again, err := r.c.CreateMachine(r.ctx(), r.request(id))
 	require.NoError(t, err, "a repeat of the creating call is compared with what it asked, not the policy set since")
 	assert.True(t, proto.Equal(&v1alpha2.NetworkPolicy{}, again.GetMachine().GetNetworkPolicy()), "and reports the policy in effect: %v", again.GetMachine().GetNetworkPolicy())
+}
+
+// RestorePolicy checks that a snapshot carries no network policy (RA-85): the restored Machine is
+// under the policy its Restore names, an empty one where it names none, and, on a node that gives
+// Machines addresses, has an address of its own.
+func RestorePolicy(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	r.arm()
+	if !r.capable(v1alpha2.Capability_CAPABILITY_SNAPSHOT) {
+		return // Snapshots checks the refusal.
+	}
+	origin := r.name("conf-snap-pol-src")
+	req := r.request(origin)
+	req.NetworkPolicy = &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{{Prefix: "192.0.2.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_TCP}}}
+	_, err := r.c.CreateMachine(r.ctx(), req)
+	require.NoError(t, err, "create %s under a policy", origin)
+	t.Cleanup(func() { r.remove(origin) })
+	running := r.start(origin)
+	snap := r.name("conf-snap-pol")
+	_, err = r.c.SnapshotMachine(r.ctx(), &v1alpha2.SnapshotMachineRequest{SnapshotId: snap, RequestId: "req-" + snap, MachineId: origin})
+	require.NoError(t, err, "snapshot")
+	t.Cleanup(func() { _, _ = r.c.DeleteSnapshot(r.ctx(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: snap}) })
+
+	named := &v1alpha2.NetworkPolicy{Ingress: []*v1alpha2.NetworkRule{{Prefix: "198.51.100.0/24", Protocol: v1alpha2.Protocol_PROTOCOL_UDP, Ports: []*v1alpha2.PortRange{{First: 53, Last: 53}}}}}
+	for _, tc := range []struct {
+		name   string
+		policy *v1alpha2.NetworkPolicy
+	}{{"another policy", named}, {"no policy", nil}} {
+		restored := r.name("conf-snap-pol-dst")
+		_, err := r.c.RestoreMachine(r.ctx(), &v1alpha2.RestoreMachineRequest{MachineId: restored, RequestId: "req-" + restored, SnapshotId: snap, NetworkPolicy: tc.policy})
+		require.NoError(t, err, "restore under %s", tc.name)
+		got := r.inspect(restored)
+		assert.Equal(t, describePolicy(tc.policy), describePolicy(got.GetNetworkPolicy()), "a restore under %s is under it, not the origin's", tc.name)
+		for _, a := range got.GetAddresses() {
+			assert.NotContains(t, running.GetAddresses(), a, "a restored Machine has a new address")
+		}
+		r.remove(restored)
+	}
+}
+
+// describePolicy renders a policy's rules, an absent policy as an empty one.
+func describePolicy(p *v1alpha2.NetworkPolicy) string {
+	var b strings.Builder
+	for _, side := range []struct {
+		name  string
+		rules []*v1alpha2.NetworkRule
+	}{{"egress", p.GetEgress()}, {"ingress", p.GetIngress()}} {
+		for _, rule := range side.rules {
+			b.WriteString(side.name + " " + rule.GetPrefix() + " " + rule.GetProtocol().String())
+			for _, ports := range rule.GetPorts() {
+				fmt.Fprintf(&b, " %d-%d", ports.GetFirst(), ports.GetLast())
+			}
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
 }

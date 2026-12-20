@@ -16,27 +16,19 @@ import (
 )
 
 // The programs a Machine of the fake runs, by the first element of an exec's command: the ones
-// runtimeapitest's Config.ExecPrefix reaches by name. Any other command does not start, and its
-// record says so. A program runs as the Machine's entrypoint would: in the environment of the
-// image's config, the Machine's and the request's, later layers winning by name, in the request's
-// working directory or else the Machine's, the image's or /, and as the request's user or else
-// the Machine's, the image's or root.
+// runtimeapitest's Config.ExecPrefix reaches by name, whose contract it states. Any other command
+// does not start, and its record says so. A program runs as the Machine's entrypoint would: in the
+// environment of the image's config, the Machine's and the request's, later layers winning by
+// name, in the request's working directory or else the Machine's, the image's or /, and as the
+// request's user or else the Machine's, the image's or root.
 const (
-	// ProgramEcho prints its arguments joined by spaces and a newline on stdout, then exits 0.
-	ProgramEcho = "echo"
-	// ProgramExit exits with its one argument as the code.
-	ProgramExit = "exit"
-	// ProgramCopy writes what it takes on its input to stdout, and exits 0 once the input closes.
-	ProgramCopy = "copy"
-	// ProgramWait runs until a signal or its time limit ends it.
-	ProgramWait = "wait"
-	// ProgramGetenv prints the value of the environment variable its one argument names and a
-	// newline, and exits 0; it exits 1 printing nothing where the variable is not set.
+	ProgramEcho   = "echo"
+	ProgramExit   = "exit"
+	ProgramCopy   = "copy"
+	ProgramWait   = "wait"
 	ProgramGetenv = "getenv"
-	// ProgramCwd prints the working directory and a newline, and exits 0.
-	ProgramCwd = "cwd"
-	// ProgramID prints "uid=U gid=G" and a newline, the user and group it runs as, and exits 0.
-	ProgramID = "id"
+	ProgramCwd    = "cwd"
+	ProgramID     = "id"
 )
 
 // AgentVersion is the Guest Agent version a Running Machine of the fake reports.

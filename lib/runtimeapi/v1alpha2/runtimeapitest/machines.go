@@ -187,3 +187,59 @@ func Cgroup(t *testing.T, cfg Config) {
 	plain := r.name("rat-cgroup-none")
 	assert.Empty(t, r.create(plain).GetCgroup(), "a Machine created with no cgroup reports none")
 }
+
+// HostDirectory checks a Machine's host directory (RA-47). On a node that reports no
+// CAPABILITY_HOST_DIRECTORY a Create naming one is a failed precondition. On one that does, a
+// path that is relative, not clean or / is invalid; Config.HostDirectory is given to a Machine,
+// which reports it with its owner, a user other than root; a second Machine naming it is a
+// conflict that names the first; and, with the snapshot capability, a snapshot of the Machine is
+// a failed precondition.
+func HostDirectory(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	r.arm()
+	mount := "/mnt/conformance-host"
+	if !r.capable(v1alpha2.Capability_CAPABILITY_HOST_DIRECTORY) {
+		req := r.request(r.name("conf-hostdir"))
+		req.HostDirectory = &v1alpha2.HostDirectory{Path: "/srv/conformance", MountPath: mount}
+		_, err := r.c.CreateMachine(r.ctx(), req)
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a host directory on a node that allows none")
+		r.absent(req.GetMachineId(), "a refused host directory")
+		return
+	}
+	require.NotEmpty(t, cfg.HostDirectory, "Config.HostDirectory is required on a node with CAPABILITY_HOST_DIRECTORY")
+	for _, bad := range []string{"conformance/relative", cfg.HostDirectory + "/./x", "/"} {
+		req := r.request(r.name("conf-hostdir-bad"))
+		req.HostDirectory = &v1alpha2.HostDirectory{Path: bad, MountPath: mount}
+		_, err := r.c.CreateMachine(r.ctx(), req)
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the host directory "+bad)
+		r.absent(req.GetMachineId(), "a refused host directory")
+	}
+
+	id := r.name("conf-hostdir")
+	req := r.request(id)
+	req.HostDirectory = &v1alpha2.HostDirectory{Path: cfg.HostDirectory, MountPath: mount}
+	resp, err := r.c.CreateMachine(r.ctx(), req)
+	require.NoError(t, err, "create %s with the host directory", id)
+	t.Cleanup(func() { r.remove(id) })
+	for _, got := range []*v1alpha2.Machine{resp.GetMachine(), r.inspect(id)} {
+		require.NotNil(t, got.GetHostDirectory(), "the Machine reports its host directory")
+		assert.Equal(t, cfg.HostDirectory, got.GetHostDirectory().GetPath())
+		assert.Equal(t, mount, got.GetHostDirectory().GetMountPath())
+		assert.NotZero(t, got.GetHostDirectory().GetUid(), "the owner, a user other than root")
+	}
+
+	second := r.request(r.name("conf-hostdir-2"))
+	second.HostDirectory = &v1alpha2.HostDirectory{Path: cfg.HostDirectory, MountPath: mount}
+	_, err = r.c.CreateMachine(r.ctx(), second)
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "a directory another Machine holds")
+	assert.Contains(t, err.Error(), id, "the conflict names the Machine")
+	r.absent(second.GetMachineId(), "a refused host directory")
+
+	if r.capable(v1alpha2.Capability_CAPABILITY_SNAPSHOT) {
+		r.start(id)
+		snap := r.name("conf-hostdir-snap")
+		_, err = r.c.SnapshotMachine(r.ctx(), &v1alpha2.SnapshotMachineRequest{SnapshotId: snap, RequestId: "req-" + snap, MachineId: id})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a snapshot of a Machine with a host directory")
+		r.state(id, v1alpha2.MachineState_MACHINE_STATE_RUNNING, "a refused snapshot")
+	}
+}

@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/garamsh/mvmd/lib/identity v0.0.0-00010101000000-000000000000
 	github.com/stretchr/testify v1.12.1
-	go.yaml.in/yaml/v3 v3.0.5
+	go.yaml.in/yaml/v3 v3.0.6
 )
 
 require go.yaml.in/yaml/v4 v4.0.0 // indirect

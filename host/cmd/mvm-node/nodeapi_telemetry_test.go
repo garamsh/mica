@@ -71,6 +71,22 @@ func TestNodeAPIMiddleware_APortProxyCallsSpanCarriesItsRoute(t *testing.T) {
 	assert.Equal(t, "/v1/namespaces/ns/sandboxes/ws/wake", spanAttrs(ended[1])[urlPath].AsString(), "control: another route keeps its path")
 }
 
+// A port proxy handler that panics leaves its call's span with the route as
+// url.path too, as the span ends with the path the caller sent otherwise.
+func TestNodeAPIMiddleware_APanickingPortProxyCallsSpanCarriesItsRoute(t *testing.T) {
+	tel, spans, _ := recordingTelemetry(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc(nodeapi.CallPortProxy.Pattern, func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	r := httptest.NewRequest(http.MethodPost, "/v1/namespaces/ns/sandboxes/ws/ports/8080/proxy/reset/token-abc", nil)
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		nodeAPIMiddleware(tel, ":7443")(mux).ServeHTTP(httptest.NewRecorder(), r)
+	})
+
+	ended := spans.Ended()
+	require.Len(t, ended, 1)
+	assert.Equal(t, "/v1/namespaces/{namespace}/sandboxes/{name}/ports/{port}/proxy/{path...}", spanAttrs(ended[0])[urlPath].AsString())
+}
+
 // The server of a node API call is the address it is served on, whatever Host
 // header the caller sends, so the header makes no series of its own.
 func TestNodeAPIMiddleware_TheServerIsTheServedAddressNotTheHostHeader(t *testing.T) {

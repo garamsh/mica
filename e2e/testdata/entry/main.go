@@ -17,10 +17,8 @@
 // filesystem and whether a file written there reads back, and stays running, as "mount-check-once
 // PATH" does not, "disk-size PATH" prints the size of the filesystem under PATH and of the block
 // device it is on, in bytes, "pwd" prints the working directory the program runs in and stays
-// running, "copy" writes its stdin to its stdout until the stdin ends, "wait" stays running
-// until a signal ends it, "getenv NAME" prints the variable's value, or exits 1 printing nothing
-// where it is not set, "cwd" prints the working directory and exits, and "id" prints "uid=U gid=G",
-// its real user and group IDs.
+// running, and the programs "copy", "wait", "getenv", "cwd" and "id" that the runtime API's
+// conformance test runs, whose contract is its Config.ExecPrefix's.
 package main
 
 import (

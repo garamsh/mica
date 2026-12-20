@@ -90,6 +90,9 @@ func filesOf(in []*v1alpha2.File) []machine.PlacedFile {
 }
 
 func specOf(req *v1alpha2.CreateMachineRequest) (machine.Spec, error) {
+	if err := v1alpha2.ValidateProbes(req.GetProbes()); err != nil {
+		return machine.Spec{}, err
+	}
 	spec := machine.Spec{
 		Image:         machine.ImageDigest(req.GetImageDigest()),
 		Resources:     resourcesOf(req.GetResources()),

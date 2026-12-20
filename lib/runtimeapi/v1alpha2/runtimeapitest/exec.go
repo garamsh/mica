@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -281,4 +282,72 @@ func (r *run) readExec(id, exec string) ([]byte, []*v1alpha2.OutputChunk, *v1alp
 		require.True(r.t, time.Now().Before(deadline), "the command %s ends", exec)
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// ExecDefaults checks how an exec runs as the Machine's entrypoint is run (RA-114, and RA-101's
+// environment, working directory and user), with the programs Config.ExecPrefix reaches: the
+// environment is the image's, then the Machine's, then the request's, later layers winning by
+// name; an empty working directory and user are the Machine's, and a request's replaces them; a
+// user that does not resolve in the guest is not found; and the same exec identifier with another
+// user is a conflict.
+func ExecDefaults(t *testing.T, cfg Config) {
+	r := begin(t, cfg)
+	require.NotEmpty(t, cfg.ImageEnv, "Config.ImageEnv is required")
+	r.arm()
+	name := slices.Sorted(maps.Keys(cfg.ImageEnv))[0]
+
+	plain := r.name("conf-exec-image")
+	r.create(plain)
+	r.start(plain)
+	assert.Equal(t, cfg.ImageEnv[name]+"\n", r.execOutput(plain, r.execRequest(plain, r.name("getenv"), r.program("getenv", name))),
+		"a Machine that sets no environment runs an exec with the image's")
+
+	id := r.name("conf-exec-machine")
+	req := r.request(id)
+	req.Env = []*v1alpha2.EnvVar{{Name: name, Value: "from-machine"}, {Name: "CONF_MACHINE", Value: "from-machine"}, {Name: "CONF_REQUEST", Value: "from-machine"}}
+	req.WorkingDir = "/tmp"
+	req.User = "1000:1000"
+	_, err := r.c.CreateMachine(r.ctx(), req)
+	require.NoError(t, err, "create %s", id)
+	t.Cleanup(func() { r.remove(id) })
+	r.start(id)
+
+	getenv := func(variable string, env map[string]string) string {
+		exec := r.execRequest(id, r.name("getenv"), r.program("getenv", variable))
+		exec.Env = env
+		return r.execOutput(id, exec)
+	}
+	assert.Equal(t, "from-machine\n", getenv(name, nil), "the Machine's environment over the image's")
+	assert.Equal(t, "from-machine\n", getenv("CONF_MACHINE", map[string]string{"CONF_OTHER": "x"}), "a request's environment keeps the Machine's names it does not set")
+	assert.Equal(t, "from-request\n", getenv("CONF_REQUEST", map[string]string{"CONF_REQUEST": "from-request"}), "the request's environment over the Machine's")
+
+	assert.Equal(t, "/tmp\n", r.execOutput(id, r.execRequest(id, r.name("cwd"), r.program("cwd"))), "an empty working directory is the Machine's")
+	cwd := r.execRequest(id, r.name("cwd"), r.program("cwd"))
+	cwd.WorkingDir = "/"
+	assert.Equal(t, "/\n", r.execOutput(id, cwd), "a request's working directory replaces the Machine's")
+
+	assert.Equal(t, "uid=1000 gid=1000\n", r.execOutput(id, r.execRequest(id, r.name("id"), r.program("id"))), "an empty user is the Machine's")
+	as := r.execRequest(id, r.name("id"), r.program("id"))
+	as.User = "2000:3000"
+	assert.Equal(t, "uid=2000 gid=3000\n", r.execOutput(id, as), "a request's user replaces the Machine's")
+	other := r.execRequest(id, as.GetExecId(), as.GetCommand())
+	other.User = "0:0"
+	_, err = r.c.Exec(r.ctx(), other)
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "the same exec identifier and request ID with another user")
+
+	unknown := r.execRequest(id, r.name("no-user"), r.program("id"))
+	unknown.User = "conformance-no-such-user"
+	_, err = r.c.Exec(r.ctx(), unknown)
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "an exec as a user that does not resolve in the guest")
+}
+
+// execOutput runs the exec, requires it to exit 0, and answers its output.
+func (r *run) execOutput(id string, req *v1alpha2.ExecRequest) string {
+	r.t.Helper()
+	_, err := r.c.Exec(r.ctx(), req)
+	require.NoError(r.t, err, "exec %v", req.GetCommand())
+	out, _, record := r.readExec(id, req.GetExecId())
+	require.Equal(r.t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED.String(), record.GetStatus().String(), "exec %v: %s", req.GetCommand(), record.GetReason())
+	require.Zero(r.t, record.GetExitCode(), "exec %v exits 0", req.GetCommand())
+	return string(out)
 }

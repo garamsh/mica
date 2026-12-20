@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -26,18 +25,15 @@ type bootSet struct {
 	pb *v1alpha2.BootSet
 }
 
-// The limits Create Machine holds a request's files and probes to (runtime-api.md).
+// The limits Create Machine holds a request's files to (runtime-api.md).
 const (
-	maxFiles       = 64
-	maxFileBytes   = 1 << 20
-	maxProbes      = 8
-	maxProbePeriod = 24 * time.Hour
-	maxCmdline     = 2047
+	maxFiles     = 64
+	maxFileBytes = 1 << 20
+	maxCmdline   = 2047
 )
 
 var (
 	bootSetName = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
-	probeName   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,63}$`)
 	hexDigest   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
@@ -115,57 +111,6 @@ func under(p string, dirs ...string) bool {
 		}
 	}
 	return false
-}
-
-// validateProbes refuses probes the Guest Agent would refuse, naming the probe.
-func validateProbes(probes []*v1alpha2.Probe) error {
-	if len(probes) > maxProbes {
-		return invalid(fmt.Sprintf("probes: more than %d", maxProbes))
-	}
-	seen := map[string]bool{}
-	for _, p := range probes {
-		name := p.GetName()
-		refuse := func(why string) error { return invalid(fmt.Sprintf("probe %q: %s", name, why)) }
-		if !probeName.MatchString(name) {
-			return refuse("the name is not 1 to 63 letters, digits, '-', '_' and '.'")
-		}
-		if seen[name] {
-			return refuse("the name is used twice")
-		}
-		seen[name] = true
-		switch k := p.GetKind().(type) {
-		case *v1alpha2.Probe_Exec:
-			if len(k.Exec.GetArgv()) == 0 {
-				return refuse("the exec has no program")
-			}
-		case *v1alpha2.Probe_Tcp:
-			if k.Tcp.GetPort() == 0 || k.Tcp.GetPort() > 65535 {
-				return refuse("the port is not 1 to 65535")
-			}
-		case *v1alpha2.Probe_HttpGet:
-			g := k.HttpGet
-			switch {
-			case g.GetPort() == 0 || g.GetPort() > 65535:
-				return refuse("the port is not 1 to 65535")
-			case !strings.HasPrefix(g.GetPath(), "/") || len(g.GetPath()) > 2048 || strings.ContainsFunc(g.GetPath(), func(r rune) bool { return r <= ' ' || r >= 0x7f }):
-				return refuse("the path does not begin with '/' or holds a space, control or non-ASCII character")
-			case g.GetScheme() != "" && g.GetScheme() != "http":
-				return refuse("the scheme is not http")
-			}
-		default:
-			return refuse("it has no kind")
-		}
-		if d := p.GetInitialDelay(); d != nil && (d.AsDuration() < 0 || d.AsDuration() > maxProbePeriod) {
-			return refuse("the initial delay is not from 0 to 24 h")
-		}
-		if d := p.GetPeriod(); d != nil && (d.AsDuration() < time.Millisecond || d.AsDuration() > maxProbePeriod) {
-			return refuse("the period is not from 1 ms to 24 h")
-		}
-		if d := p.GetTimeout(); d != nil && (d.AsDuration() < time.Millisecond || d.AsDuration() > maxProbePeriod) {
-			return refuse("the timeout is not from 1 ms to 24 h")
-		}
-	}
-	return nil
 }
 
 // resolveUser resolves a user in the OCI image-config form as a guest with only root in its
