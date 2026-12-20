@@ -318,6 +318,8 @@ func TestValidateProbes(t *testing.T) {
 		{"a path over 2048 bytes", with(func(p *v1alpha2.Probe) { p.GetHttpGet().Path = "/" + strings.Repeat("a", 2048) }), "the path"},
 		{"https", with(func(p *v1alpha2.Probe) { p.GetHttpGet().Scheme = "https" }), "scheme"},
 		{"a negative initial delay", with(func(p *v1alpha2.Probe) { p.InitialDelay = durationpb.New(-time.Second) }), "initial_delay"},
+		{"an initial delay over 24 h", with(func(p *v1alpha2.Probe) { p.InitialDelay = durationpb.New(25 * time.Hour) }), "initial_delay"},
+		{"a zero timeout", with(func(p *v1alpha2.Probe) { p.Timeout = durationpb.New(0) }), "timeout"},
 		{"a zero period", with(func(p *v1alpha2.Probe) { p.Period = durationpb.New(0) }), "period"},
 		{"a timeout over 24 h", with(func(p *v1alpha2.Probe) { p.Timeout = durationpb.New(25 * time.Hour) }), "timeout"},
 	}

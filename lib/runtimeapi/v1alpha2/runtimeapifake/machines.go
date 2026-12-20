@@ -218,7 +218,10 @@ func validateSpec(req *v1alpha2.CreateMachineRequest) error {
 	if w := req.GetWorkingDir(); w != "" && !cleanAbsolute(w) {
 		return invalid(fmt.Sprintf("working_dir %q is not absolute and clean", w))
 	}
-	return validateProbes(req.GetProbes())
+	if err := v1alpha2.ValidateProbes(req.GetProbes()); err != nil {
+		return invalid(err.Error())
+	}
+	return nil
 }
 
 // describe is the Machine a create request makes, in Created. Its values and file contents are
