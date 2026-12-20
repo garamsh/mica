@@ -94,3 +94,29 @@ func TestInfo_AnswersTheRuntimeAndItsOptions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/usr/local/share/mvmd/shim/mvmd-light.json", got.(*runtimeoptions.Options).GetConfigPath())
 }
+
+// Stop reads the saved configuration in the directory containerd runs delete
+// in, the container's bundle, whatever that directory is named.
+func TestStop_ReadsTheBundleDeleteRunsIn(t *testing.T) {
+	fake := shimapifake.New()
+	cfg := forward.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, fake)}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	fwd, err := forward.Connect(ctx, cfg)
+	require.NoError(t, err)
+	defer fwd.Close()
+
+	bundle := filepath.Dir(writeSpec(t, nil))
+	_, err = fwd.Create(ctx, forward.CreateTask{ID: "pod-1", Bundle: bundle})
+	require.NoError(t, err)
+	pid, err := fwd.Start(ctx, "pod-1", "")
+	require.NoError(t, err)
+	require.NoError(t, forward.SaveConfig(filepath.Join(bundle, task.BundleConfig), cfg))
+	t.Chdir(bundle)
+
+	st, err := Manager{}.Stop(ctx, "pod-1")
+	require.NoError(t, err)
+	assert.Equal(t, int(pid), st.Pid, "the container on the node agent is the one stopped")
+	_, ok := fake.Created("pod-1")
+	assert.False(t, ok, "the container is deleted on the node agent")
+}

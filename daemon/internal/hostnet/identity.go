@@ -37,6 +37,12 @@ var linkLocalGateway = netip.MustParseAddr("fe80::1")
 // the node would choose for its family; a free slot that holds such an address
 // is dissolved first. A Machine that asks for no address takes a free slot's
 // addresses when the pool has one. Callers hold n.mu.
+//
+// The dissolve comes after every check that refuses a request (the routed
+// prefixes, the addresses asked for, the MAC), and nothing after it can fail:
+// a free slot holds one address of each family the node serves, so the slot
+// dissolved leaves its own address of a family not asked for free to choose.
+// A slot is dissolved only for a request that is then granted.
 func (n *Network) allocate(id machine.MachineID, want machine.Want) (machine.NetworkIdentity, error) {
 	asked, err := n.checkRequested(want.Addresses)
 	if err != nil {

@@ -301,3 +301,29 @@ func TestErrors_CarryTheNodeAgentsCode(t *testing.T) {
 	_, err = h.svc.Delete(t.Context(), &taskapi.DeleteRequest{ID: "pod-1"})
 	assert.Equal(t, codes.FailedPrecondition, code(err), "a running process: %v", err)
 }
+
+// Shutdown runs the shim's shutdown outside the lock the service's calls take,
+// so a shutdown that calls back into the service does not wait on Shutdown.
+func TestShutdown_RunsTheShutdownOutsideTheServicesLock(t *testing.T) {
+	tel, err := telemetry.NewTracing(t.Context(), task.ServiceName, "")
+	require.NoError(t, err)
+	var svc *task.Service
+	connected := make(chan error, 1)
+	svc = task.New(t.Context(), &recorder{}, func() {
+		_, err := svc.Connect(t.Context(), &taskapi.ConnectRequest{ID: "pod-1"})
+		connected <- err
+	}, tel)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.Shutdown(t.Context(), &taskapi.ShutdownRequest{ID: "pod-1"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Shutdown waits on the call its shutdown makes")
+	}
+	require.NoError(t, <-connected)
+}

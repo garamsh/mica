@@ -54,6 +54,7 @@ const (
 	// ReasonPluginUntrusted is a plugin the TrustPolicy refuses.
 	ReasonPluginUntrusted = "Untrusted"
 	// ReasonTrustPolicyUnreadable is a TrustPolicy the node agent could not
+	// read, or one that requires a signature and whose signers cannot be
 	// read, so no plugin is taken.
 	ReasonTrustPolicyUnreadable = "TrustPolicyUnreadable"
 	// ReasonPluginApplied is a plugin the VM's guest merged.

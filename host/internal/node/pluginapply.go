@@ -158,7 +158,13 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		return
 	}
 	for _, r := range apply {
-		set(r, PluginApplied, ReasonPluginApplied, "%s %s merged", r.pulled.config.Name, r.pulled.config.Version)
+		merged := fmt.Sprintf("%s %s merged", r.pulled.config.Name, r.pulled.config.Version)
+		if r.pulled.unchecked != nil {
+			// A plugin taken under a TrustPolicy whose signers cannot be read
+			// says so for as long as it is applied.
+			merged += ", its signature " + verdictText(r.pulled)
+		}
+		set(r, PluginApplied, ReasonPluginApplied, "%s", merged)
 	}
 	p.detachUnused(ctx, h, &v1alpha2.Machine{Layers: layersOf(attached)}, apply)
 }

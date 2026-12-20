@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -193,6 +194,9 @@ func (s *service) forgetEndedOrphans(live []MachineID) {
 // sweepState removes the state kept for each Machine the State Store does not
 // hold, so that no state outlives the Machine it belonged to. A supervisor
 // that still lives was ended above; one that cannot be ended is reported.
+// State the supervision did not attempt to remove, which a cgroup of the
+// Machine's that the host still holds keeps, is logged and left for the next
+// start, so a stuck cgroup does not stop the daemon from starting.
 func (s *service) sweepState(ctx context.Context) error {
 	ids, err := s.supervisor.ListState(ctx)
 	if err != nil {
@@ -203,7 +207,12 @@ func (s *service) sweepState(ctx context.Context) error {
 		if _, recorded := s.lookup(id); recorded || s.isOrphan(id) {
 			continue
 		}
-		if err := s.supervisor.RemoveState(ctx, id); err != nil {
+		err := s.supervisor.RemoveState(ctx, id)
+		switch {
+		case errors.Is(err, ErrNotAttempted):
+			// Nothing was removed, so the next start's sweep tries again.
+			slog.Warn("the state of an unrecorded Machine is kept for the next start", "machine", id, "error", err)
+		case err != nil:
 			errs = append(errs, fmt.Errorf("remove the state of unrecorded Machine %q: %w", id, err))
 		}
 	}

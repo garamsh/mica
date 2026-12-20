@@ -9,10 +9,15 @@ import (
 	"time"
 )
 
-func (s *service) Create(ctx context.Context, id MachineID, request RequestID, spec Spec) error {
+func (s *service) Create(ctx context.Context, id MachineID, request RequestID, spec Spec) (err error) {
 	// After the Machine's lock is let go, since it takes the lock of each
-	// identifier it forgets.
-	defer s.forgetFailedAttempts(ctx)
+	// identifier it forgets; only a call that failed can have recorded one
+	// more failed attempt.
+	defer func() {
+		if err != nil {
+			s.forgetFailedAttempts(ctx)
+		}
+	}()
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()

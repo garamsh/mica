@@ -21,23 +21,34 @@ const DefaultFailedAttemptsKept = 1024
 // meanwhile keeps what it found. The caller holds no Machine's lock.
 //
 // A record that cannot be removed from the State Store stays, in memory as on
-// disk, and the next failure tries again.
+// disk, and the next failure tries again. Only a Create Machine or Restore that
+// failed calls it, since a success records no failed attempt (ADR 0164 item 3):
+// the records are counted under s.mu, and gathered and sorted only past the
+// most kept.
 func (s *service) forgetFailedAttempts(ctx context.Context) {
 	type attempt struct {
 		id  MachineID
 		rec *Record
 	}
+	isFailed := func(rec *Record) bool { return rec.Machine == nil && rec.Request.Failure != nil }
 	s.mu.Lock()
-	var failed []attempt
+	count := 0
+	for _, rec := range s.records {
+		if isFailed(rec) {
+			count++
+		}
+	}
+	if count <= s.failedKept {
+		s.mu.Unlock()
+		return
+	}
+	failed := make([]attempt, 0, count)
 	for id, rec := range s.records {
-		if rec.Machine == nil && rec.Request.Failure != nil {
+		if isFailed(rec) {
 			failed = append(failed, attempt{id, rec})
 		}
 	}
 	s.mu.Unlock()
-	if len(failed) <= s.failedKept {
-		return
-	}
 	slices.SortFunc(failed, func(a, b attempt) int {
 		if c := a.rec.Request.FailedAt.Compare(b.rec.Request.FailedAt); c != 0 {
 			return c

@@ -70,3 +70,34 @@ func TestFailedAttempts_AFailedRestoreCounts(t *testing.T) {
 	assert.False(t, rec.Request.FailedAt.IsZero())
 	e.requireState(t, "src", machine.StateRunning)
 }
+
+// Only a failure forgets: a node that holds more failed attempts than it now
+// keeps forgets none at a Create that succeeds, and the earliest at the next
+// Create that fails (ADR 0164 item 3).
+func TestFailedAttempts_OnlyAFailureForgets(t *testing.T) {
+	e := newEnv()
+	ctx := context.Background()
+	e.disks.FailAt("create-root", errBoom)
+	for i := 1; i <= 2; i++ {
+		e.clock.Set(e.clock.Now().Add(time.Second))
+		requireKind(t, e.svc.Create(ctx, machine.MachineID(fmt.Sprintf("f%d", i)), machine.RequestID(fmt.Sprintf("r%d", i)), baseSpec()), machine.ErrFailed)
+	}
+	e.disks.Heal("create-root")
+	svc := e.reopenedWith(t, machine.WithFailedAttemptsKept(1))
+
+	require.NoError(t, svc.Create(ctx, "ok", "rok", baseSpec()))
+	for _, id := range []machine.MachineID{"f1", "f2"} {
+		_, ok := e.store.Record(id)
+		assert.True(t, ok, "a success forgets nothing: %s is still remembered", id)
+	}
+
+	e.clock.Set(e.clock.Now().Add(time.Second))
+	e.disks.FailAt("create-root", errBoom)
+	requireKind(t, svc.Create(ctx, "f3", "r3", baseSpec()), machine.ErrFailed)
+	for _, id := range []machine.MachineID{"f1", "f2"} {
+		_, ok := e.store.Record(id)
+		assert.False(t, ok, "the failure forgets the earliest past the one kept: %s", id)
+	}
+	_, ok := e.store.Record("f3")
+	assert.True(t, ok, "the latest failure is the one kept")
+}

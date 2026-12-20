@@ -21,7 +21,8 @@ type Refusal struct {
 // init container: env[].valueFrom.secretKeyRef, envFrom[].secretRef, volumes[].secret and
 // volumes[].projected.sources[].secret. imagePullSecrets, ConfigMap references and plain env
 // values are allowed. The refusals come in the order the spec holds them: containers, then init
-// containers, then volumes.
+// containers, then volumes. An ephemeral container's env and a CSI volume's nodePublishSecretRef
+// are not looked at, since neither reaches the guest (workspace.md §The gateway and secrets).
 func CheckSecrets(spec corev1.PodSpec) []Refusal {
 	var refusals []Refusal
 	for i, container := range spec.Containers {
