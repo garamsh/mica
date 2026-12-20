@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 12, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 13, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -199,6 +199,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-192 | Pod-form Machines and containers: A Pod-form Machine may have an image volume | `PodForm` (an image volume with no digest, with a size, a digest on a disk volume, and an image the node lacks refused; one of the node's image reported with its digest) | That a container sees the image's files read-only at its mount; a snapshot and restore carrying the volume; the node's hold on the image |
 | RA-193 | Pod-form Machines and containers: A Pod-form Machine may share one PID namespace | `PodForm` (the create that sets it, the Machine reporting it, a repeat that differs refused as a conflict) | That the containers' processes see one another |
 | RA-194 | Pod-form Machines and containers: A container's capabilities are the set it names, or the guest's default | `Containers` (a create with `capabilities_set` and no names is taken) | What the guest keeps for each form of the field |
+| RA-195 | Images: Pull image may carry registry credentials | `PullImage` (a malformed credential refused without repeating its secret; credentials for another registry leave the pull succeeding; no response of the scenario holds the secret) | That a registry that asks for credentials is given the ones named for it, and that none is logged or recorded: an implementation answers for those by its own tests |
 
 ## What an implementation supplies
 

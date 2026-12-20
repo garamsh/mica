@@ -1,6 +1,8 @@
 package v1alpha2_test
 
 import (
+	"fmt"
+	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
 	"time"
@@ -509,4 +511,32 @@ func TestValidateVolumes_ImageVolumes(t *testing.T) {
 	assert.Error(t, v1alpha2.ValidateVolumes(image(func(v *v1alpha2.Volume) { v.ImageDigest = "latest" })), "a tag")
 	assert.Error(t, v1alpha2.ValidateVolumes(image(func(v *v1alpha2.Volume) { v.SizeBytes = 1 })), "a size")
 	assert.Error(t, v1alpha2.ValidateVolumes(image(func(v *v1alpha2.Volume) { v.Medium = v1alpha2.VolumeMedium_VOLUME_MEDIUM_DISK })), "a digest on a disk volume")
+}
+
+func TestPullImageRequest_RegistryCredentials(t *testing.T) {
+	ref := &v1alpha2.ImageRef{Repository: "registry.example/app", Digest: "sha256:" + strings.Repeat("a", 64)}
+	ok := map[string]*v1alpha2.RegistryCredential{
+		"registry.example": {Username: "u", Password: "s3cret-pw"},
+		"localhost:5000":   {IdentityToken: "tok"},
+		"index.docker.io":  {Username: "u", Password: "p"},
+	}
+	require.NoError(t, (&v1alpha2.PullImageRequest{Image: ref, RegistryCredentials: ok}).Validate())
+
+	many := map[string]*v1alpha2.RegistryCredential{}
+	for i := 0; i <= v1alpha2.MaxRegistryCredentials; i++ {
+		many[fmt.Sprintf("r%d.example", i)] = &v1alpha2.RegistryCredential{Username: "u", Password: "p"}
+	}
+	for name, creds := range map[string]map[string]*v1alpha2.RegistryCredential{
+		"a scheme":               {"https://registry.example": {Username: "u", Password: "s3cret-pw"}},
+		"a path":                 {"registry.example/ns": {Username: "u", Password: "s3cret-pw"}},
+		"no password":            {"registry.example": {Username: "u"}},
+		"no username":            {"registry.example": {Password: "s3cret-pw"}},
+		"a password and a token": {"registry.example": {Username: "u", Password: "s3cret-pw", IdentityToken: "tok"}},
+		"an unset credential":    {"registry.example": nil},
+		"more than the most":     many,
+	} {
+		err := (&v1alpha2.PullImageRequest{Image: ref, RegistryCredentials: creds}).Validate()
+		require.Error(t, err, name)
+		assert.NotContains(t, err.Error(), "s3cret-pw", name+": the error names no secret")
+	}
 }
