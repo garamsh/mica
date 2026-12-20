@@ -65,6 +65,8 @@ jobs:
           helm version --short
           yq --version
 
+      # The programs' version is a pre-release of letters, digits and dots (packaging/build.sh), so it
+      # has no "-" before the commit; the chart's version, which helm checks as semver, has one.
       - name: Name the snapshot
         if: steps.gate.outputs.push == 'true'
         env:
@@ -73,7 +75,7 @@ jobs:
           sha12=${GITHUB_SHA:0:12}
           {
             echo "IMAGE_TAG=sha-$sha12"
-            echo "VERSION=v0.1.0-snapshot.$RUN_NUMBER.sha-$sha12"
+            echo "VERSION=v0.1.0-snapshot.$RUN_NUMBER.sha$sha12"
             echo "CHART_VERSION=0.1.0-snapshot.$RUN_NUMBER.sha-$sha12"
           } >>"$GITHUB_ENV"
 
