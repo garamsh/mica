@@ -161,10 +161,15 @@ type RestoreOptions struct {
 	Hostname string
 }
 
-func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, opts RestoreOptions, policy NetworkPolicy, routed ...netip.Prefix) error {
+func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, opts RestoreOptions, policy NetworkPolicy, routed ...netip.Prefix) (err error) {
 	cgroup := opts.Cgroup
-	// After the Machine's lock is let go, as at Create.
-	defer s.forgetFailedAttempts(ctx)
+	// After the Machine's lock is let go, and only for a call that failed, as
+	// at Create.
+	defer func() {
+		if err != nil {
+			s.forgetFailedAttempts(ctx)
+		}
+	}()
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
