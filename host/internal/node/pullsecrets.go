@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -59,11 +60,18 @@ const hubHost = "index.docker.io"
 // repository: its first path component when that names a host, else Docker
 // Hub's.
 func imageHost(repository string) string {
-	first, _, found := strings.Cut(repository, "/")
+	host, _ := imageRef(repository)
+	return host
+}
+
+// imageRef answers the registry host, with its port, of an image repository,
+// and the path of the image in it (Docker Hub's when no host is named).
+func imageRef(repository string) (host, path string) {
+	first, rest, found := strings.Cut(repository, "/")
 	if !found || !(strings.ContainsAny(first, ".:") || first == "localhost") {
-		return hubHost
+		return hubHost, strings.Trim(repository, "/")
 	}
-	return registryName(first)
+	return registryName(first), strings.Trim(rest, "/")
 }
 
 // registryName answers the host, with its port, a pull secret's registry
@@ -108,8 +116,8 @@ func (s *Shim) pullRequest(ctx context.Context, p pod, ref *v1alpha2.ImageRef) (
 	if s.pullSecrets == nil || s.pods == nil || p.Namespace == "" || p.Name == "" {
 		return req, nil
 	}
-	host := imageHost(ref.GetRepository())
-	creds, err := s.registryCredentials(ctx, p, host)
+	host, path := imageRef(ref.GetRepository())
+	creds, err := s.registryCredentials(ctx, p, host, path)
 	switch {
 	case errors.Is(err, ErrNoPullIdentity):
 		return nil, fmt.Errorf("pull image %s for Pod %s/%s, which names an image pull secret: %w", ref.GetRepository(), p.Namespace, p.Name, err)
@@ -121,9 +129,11 @@ func (s *Shim) pullRequest(ctx context.Context, p pod, ref *v1alpha2.ImageRef) (
 	return req, nil
 }
 
-// registryCredentials answers the credential for host from the Pod's image
-// pull secrets, the first that holds one winning.
-func (s *Shim) registryCredentials(ctx context.Context, p pod, host string) (map[string]*v1alpha2.RegistryCredential, error) {
+// registryCredentials answers the credential for the image at path in host
+// from the Pod's image pull secrets, as the kubelet's keyring does: of every
+// entry whose key matches, the one with the longest path wins, the first
+// secret's on a tie.
+func (s *Shim) registryCredentials(ctx context.Context, p pod, host, repoPath string) (map[string]*v1alpha2.RegistryCredential, error) {
 	pod, err := s.pods.Pod(ctx, p.Namespace, p.Name)
 	if err != nil {
 		return nil, err
@@ -131,6 +141,8 @@ func (s *Shim) registryCredentials(ctx context.Context, p pod, host string) (map
 	if p.UID != "" && pod.UID != p.UID {
 		return nil, errors.New("the Pod is another than the one this node runs")
 	}
+	var best *v1alpha2.RegistryCredential
+	bestRank := -1
 	seen := map[string]bool{}
 	for _, ref := range pod.Spec.ImagePullSecrets {
 		if ref.Name == "" || seen[ref.Name] {
@@ -144,11 +156,14 @@ func (s *Shim) registryCredentials(ctx context.Context, p pod, host string) (map
 		if err != nil {
 			return nil, err
 		}
-		if c := credentialFor(secret, host); c != nil {
-			return map[string]*v1alpha2.RegistryCredential{host: c}, nil
+		if c, rank := credentialFor(secret, host, repoPath); c != nil && rank > bestRank {
+			best, bestRank = c, rank
 		}
 	}
-	return nil, nil
+	if best == nil {
+		return nil, nil
+	}
+	return map[string]*v1alpha2.RegistryCredential{host: best}, nil
 }
 
 // dockerAuth is an entry of a Docker config's auths.
@@ -160,9 +175,13 @@ type dockerAuth struct {
 }
 
 // credentialFor answers the credential a dockerconfigjson or dockercfg
-// Secret holds for the registry host, or nil: another type, an unreadable
-// file or no entry for the host.
-func credentialFor(secret PullSecret, host string) *v1alpha2.RegistryCredential {
+// Secret holds for the image at path in the registry host, and its rank, or
+// nil: another type, an unreadable file or no key that matches. A key is a
+// host, which may be a glob (`*.example.com`, one label per `*`), and
+// optionally a path that is a prefix of the image's, by path component; of the
+// keys that match, the longest path ranks highest, and an exact host before a
+// glob (the kubelet's keyring order).
+func credentialFor(secret PullSecret, host, repoPath string) (*v1alpha2.RegistryCredential, int) {
 	var auths map[string]dockerAuth
 	switch secret.Type {
 	case corev1.SecretTypeDockerConfigJson:
@@ -170,18 +189,21 @@ func credentialFor(secret PullSecret, host string) *v1alpha2.RegistryCredential 
 			Auths map[string]dockerAuth `json:"auths"`
 		}
 		if json.Unmarshal(secret.Data[corev1.DockerConfigJsonKey], &cfg) != nil {
-			return nil
+			return nil, -1
 		}
 		auths = cfg.Auths
 	case corev1.SecretTypeDockercfg:
 		if json.Unmarshal(secret.Data[corev1.DockerConfigKey], &auths) != nil {
-			return nil
+			return nil, -1
 		}
 	default:
-		return nil
+		return nil, -1
 	}
+	var best *v1alpha2.RegistryCredential
+	bestRank := -1
 	for _, key := range sortedKeys(auths) {
-		if registryName(key) != host {
+		rank := keyRank(key, host, repoPath)
+		if rank < 0 || rank <= bestRank {
 			continue
 		}
 		a := auths[key]
@@ -192,12 +214,55 @@ func credentialFor(secret PullSecret, host string) *v1alpha2.RegistryCredential 
 		}
 		switch {
 		case a.Username != "" && a.Password != "":
-			return &v1alpha2.RegistryCredential{Username: a.Username, Password: a.Password}
+			best, bestRank = &v1alpha2.RegistryCredential{Username: a.Username, Password: a.Password}, rank
 		case a.IdentityToken != "":
-			return &v1alpha2.RegistryCredential{IdentityToken: a.IdentityToken}
+			best, bestRank = &v1alpha2.RegistryCredential{IdentityToken: a.IdentityToken}, rank
 		}
 	}
-	return nil
+	return best, bestRank
+}
+
+// keyRank answers how well a pull secret's key names the image at path in
+// host: -1 when it does not, else the length of the key's path, doubled and
+// raised by one for an exact host.
+func keyRank(key, host, repoPath string) int {
+	name := strings.ToLower(strings.TrimSpace(key))
+	if _, rest, ok := strings.Cut(name, "://"); ok {
+		name = rest
+	}
+	keyHost, keyPath, _ := strings.Cut(name, "/")
+	keyPath = strings.Trim(keyPath, "/")
+	exact := registryName(keyHost) == host
+	if !exact && !(strings.Contains(keyHost, "*") && globHost(keyHost, host)) {
+		return -1
+	}
+	// Docker Hub's v1 key is a URL whose path is no repository's.
+	if keyPath != "" && !(keyPath == repoPath || strings.HasPrefix(repoPath, keyPath+"/")) {
+		if !(registryName(keyHost) == hubHost && keyPath == "v1") {
+			return -1
+		}
+		keyPath = ""
+	}
+	rank := 2 * len(keyPath)
+	if exact {
+		rank++
+	}
+	return rank
+}
+
+// globHost answers whether a glob host names host: the same number of
+// dot-separated labels, each matching as a path.Match pattern does.
+func globHost(glob, host string) bool {
+	g, h := strings.Split(glob, "."), strings.Split(host, ".")
+	if len(g) != len(h) {
+		return false
+	}
+	for i := range g {
+		if ok, err := path.Match(g[i], h[i]); err != nil || !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func sortedKeys[V any](m map[string]V) []string {

@@ -53,7 +53,7 @@ func TestACredentialIsReadByTheRegistryHostOfItsKey(t *testing.T) {
 		token    string
 	}{
 		"a user and password":     {dockerConfigJSON(`{"registry.example":{"username":"u","password":"p"}}`), "registry.example", "u", "p", ""},
-		"a scheme and a path":     {dockerConfigJSON(`{"https://Registry.Example/v2/":{"username":"u","password":"p"}}`), "registry.example", "u", "p", ""},
+		"a scheme and a slash":     {dockerConfigJSON(`{"https://Registry.Example/":{"username":"u","password":"p"}}`), "registry.example", "u", "p", ""},
 		"a port":                  {dockerConfigJSON(`{"registry.example:5000":{"username":"u","password":"p"}}`), "registry.example:5000", "u", "p", ""},
 		"an auth":                 {dockerConfigJSON(`{"registry.example":{"auth":"` + auth + `"}}`), "registry.example", "bob", "s3cret", ""},
 		"an identity token":       {dockerConfigJSON(`{"registry.example":{"identitytoken":"tok"}}`), "registry.example", "", "", "tok"},
@@ -61,7 +61,7 @@ func TestACredentialIsReadByTheRegistryHostOfItsKey(t *testing.T) {
 		"Docker Hub as docker.io": {dockerConfigJSON(`{"docker.io":{"username":"u","password":"p"}}`), "index.docker.io", "u", "p", ""},
 		"a dockercfg":             {PullSecret{Type: corev1.SecretTypeDockercfg, Data: map[string][]byte{corev1.DockerConfigKey: []byte(`{"registry.example":{"username":"u","password":"p"}}`)}}, "registry.example", "u", "p", ""},
 	} {
-		got := credentialFor(tc.secret, tc.host)
+		got, _ := credentialFor(tc.secret, tc.host, "")
 		require.NotNil(t, got, name)
 		assert.Equal(t, tc.username, got.GetUsername(), name)
 		assert.Equal(t, tc.password, got.GetPassword(), name)
@@ -78,7 +78,79 @@ func TestACredentialIsReadByTheRegistryHostOfItsKey(t *testing.T) {
 		"another type":         {PullSecret{Type: corev1.SecretTypeOpaque, Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{"auths":{"registry.example":{"username":"u","password":"p"}}}`)}}, "registry.example"},
 		"unreadable":           {PullSecret{Type: corev1.SecretTypeDockerConfigJson, Data: map[string][]byte{corev1.DockerConfigJsonKey: []byte(`{`)}}, "registry.example"},
 	} {
-		assert.Nil(t, credentialFor(tc.secret, tc.host), name)
+		got, _ := credentialFor(tc.secret, tc.host, "")
+		assert.Nil(t, got, name)
+	}
+}
+
+// The credential is chosen as the kubelet's keyring does: of the keys that
+// name the image's host (exactly or as a glob) and a path prefix of its
+// repository, the longest path wins, across all the Pod's secrets.
+func TestACredentialIsChosenByHostAndLongestPathPrefix(t *testing.T) {
+	cred := func(u string) string { return `{"username":"` + u + `","password":"p"}` }
+	for name, tc := range map[string]struct {
+		secrets []PullSecret
+		image   string
+		want    string // username, "" for none
+	}{
+		"the secret of the image's path": {[]PullSecret{
+			dockerConfigJSON(`{"ghcr.io/org-a":` + cred("a") + `}`),
+			dockerConfigJSON(`{"ghcr.io/org-b":` + cred("b") + `}`),
+		}, "ghcr.io/org-b/app", "b"},
+		"the other path's secret": {[]PullSecret{
+			dockerConfigJSON(`{"ghcr.io/org-a":` + cred("a") + `}`),
+			dockerConfigJSON(`{"ghcr.io/org-b":` + cred("b") + `}`),
+		}, "ghcr.io/org-a/app", "a"},
+		"no secret of this path": {[]PullSecret{
+			dockerConfigJSON(`{"ghcr.io/org-a":` + cred("a") + `}`),
+		}, "ghcr.io/org-b/app", ""},
+		"a path is a whole component": {[]PullSecret{
+			dockerConfigJSON(`{"ghcr.io/org":` + cred("a") + `}`),
+		}, "ghcr.io/organ/app", ""},
+		"the longer path beats the bare host, in any order": {[]PullSecret{
+			dockerConfigJSON(`{"ghcr.io/org-a/app":` + cred("long") + `}`),
+			dockerConfigJSON(`{"ghcr.io":` + cred("bare") + `}`),
+		}, "ghcr.io/org-a/app", "long"},
+		"the longer path beats the bare host listed first": {[]PullSecret{
+			dockerConfigJSON(`{"ghcr.io":` + cred("bare") + `}`),
+			dockerConfigJSON(`{"ghcr.io/org-a/app":` + cred("long") + `}`),
+		}, "ghcr.io/org-a/app", "long"},
+		"the bare host serves a path no longer key names": {[]PullSecret{
+			dockerConfigJSON(`{"ghcr.io/org-a/app":` + cred("long") + `}`),
+			dockerConfigJSON(`{"ghcr.io":` + cred("bare") + `}`),
+		}, "ghcr.io/org-b/app", "bare"},
+		"a glob host": {[]PullSecret{
+			dockerConfigJSON(`{"*.example.com":` + cred("glob") + `}`),
+		}, "eu.example.com/ws", "glob"},
+		"a glob stands for one label": {[]PullSecret{
+			dockerConfigJSON(`{"*.example.com":` + cred("glob") + `}`),
+		}, "a.b.example.com/ws", ""},
+		"an exact host beats a glob": {[]PullSecret{
+			dockerConfigJSON(`{"*.example.com":` + cred("glob") + `}`),
+			dockerConfigJSON(`{"eu.example.com":` + cred("exact") + `}`),
+		}, "eu.example.com/ws", "exact"},
+		"Docker Hub's path": {[]PullSecret{
+			dockerConfigJSON(`{"docker.io/library":` + cred("lib") + `}`),
+		}, "library/ubuntu", "lib"},
+	} {
+		host, path := imageRef(tc.image)
+		fake := &fakePullSecrets{secrets: map[string]PullSecret{}}
+		p := pod{Namespace: "ns", Name: "p"}
+		var refs []corev1.LocalObjectReference
+		for i, sec := range tc.secrets {
+			n := string(rune('a' + i))
+			fake.secrets["ns/"+n] = sec
+			refs = append(refs, corev1.LocalObjectReference{Name: n})
+		}
+		sh := &Shim{pullSecrets: fake, pods: &fakePods{pods: map[string]Pod{"ns/p": {Spec: corev1.PodSpec{ImagePullSecrets: refs}}}}}
+		got, err := sh.registryCredentials(context.Background(), p, host, path)
+		require.NoError(t, err, name)
+		if tc.want == "" {
+			assert.Empty(t, got, name)
+			continue
+		}
+		require.NotNil(t, got[host], name)
+		assert.Equal(t, tc.want, got[host].GetUsername(), name)
 	}
 }
 
