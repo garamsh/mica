@@ -118,7 +118,7 @@ Outside its packages, the release carries no kernel, VMM binary or boot set: tho
 
 Place beside them, each at an absolute path of its own, the files the configuration pins: the VMM binary (Firecracker or Cloud Hypervisor), the guest kernel and initrd, the converter's kernel and initrd, and the kernel and initrd of each boot set. Take each file's digest with `sha256sum`; the configuration names it, mvmd checks it at start, and the supervisor checks it before every boot.
 
-The state directory is created if it is absent, mode 0700 (`daemon/internal/boltstore/boltstore.go:36`). The socket's directory must exist.
+The state directory is created if it is absent, mode 0700 (`daemon/internal/boltstore/boltstore.go:36`). The socket's directory is created with any missing parent if it is absent, mode 0750 and of `socket.group` when one is set (`daemon/internal/app/socket.go`); a directory that exists is left as it is.
 
 ## Write the configuration
 

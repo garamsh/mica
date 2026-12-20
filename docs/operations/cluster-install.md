@@ -76,7 +76,7 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 |---|---|
 | `nodeSelector`, `tolerations` | the nodes mvmd runs on, and a taint the operator keeps them for workspaces with |
 | `node.stateDir`, `node.imageStore` | the state directory on the node, mounted at the same path in the Pod, and the image cache's integrity mode |
-| `node.handlers.<handler>.config` | each handler's mvmd configuration beside what the chart sets: the VMM, kernels, initrds and network |
+| `node.handlers.<handler>.config` | each handler's mvmd configuration over the chart's defaults: the defaults name the image's VMM, kernel and initrds, whose paths and digests the handler's init container reads from the image's `guest.json` and `vmm.json` at each start of the Pod, so a value here only overrides; `vmm_uid_range` and `network` are each handler's own |
 | `node.nodeAPI` | the node API's serving pair, authentication, authorization (an AuthZEN decision server in `authorization.authzen.url`, optional) and preview URL template |
 | `gateway.listenAddress` | the node address the gateway listens on; set, the node agent sets the gateway's table |
 | `gateway.podSecurity`, `podSecurity` | the Pod Security Admission labels `enforce`, `audit` and `warn` of the gateway's namespace and of the release's namespace (§Pod Security), each `privileged` by default; a mode set to `""` puts no label |
