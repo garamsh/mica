@@ -30,10 +30,6 @@ import (
 // device when it is renamed, so a restart finds every slot again from the
 // kernel and the records alone.
 const (
-	// slotPrefix starts the name of a free slot's tap. A Machine's tap starts
-	// with tapPrefix, so the masquerade, which skips what leaves by a Machine's
-	// tap, and reconciliation tell the two apart.
-	slotPrefix = "mvms"
 	// slotAlias starts the alias of a slot's tap; the slot's addresses follow
 	// it, separated by spaces.
 	slotAlias = "mvmd-slot"
@@ -49,13 +45,16 @@ type slot struct {
 }
 
 // slotName is the name of the free slot's tap of the index.
-func slotName(i int) string {
-	return fmt.Sprintf("%s%0*x", slotPrefix, tapHexLen, i)
+// A free slot's tap starts with names.slot and a Machine's with names.tap, so
+// the masquerade, which skips what leaves by a Machine's tap, and
+// reconciliation tell the two apart.
+func (nm names) slotName(i int) string {
+	return fmt.Sprintf("%s%0*x", nm.slot, tapHexLen, i)
 }
 
 // isSlotName reports whether the name has the exact form slotName makes.
-func isSlotName(name string) bool {
-	rest, ok := strings.CutPrefix(name, slotPrefix)
+func (nm names) isSlotName(name string) bool {
+	rest, ok := strings.CutPrefix(name, nm.slot)
 	if !ok || len(rest) != tapHexLen {
 		return false
 	}
@@ -293,7 +292,7 @@ func (n *Network) unusedSlotName() (string, error) {
 		used[s.tap] = true
 	}
 	for i := 0; ; i++ {
-		name := slotName(i)
+		name := n.names.slotName(i)
 		if used[name] {
 			continue
 		}
@@ -314,14 +313,14 @@ func (n *Network) ensureBase() error {
 	if err != nil {
 		return fmt.Errorf("open nftables: %w", err)
 	}
-	have, err := view(c)
+	have, err := view(c, n.names.tap)
 	if err != nil {
 		return err
 	}
 	if have.inetTable {
 		return nil
 	}
-	n.addBase(c, newTables())
+	n.addBase(c, n.names.tables())
 	if err := c.Flush(); err != nil {
 		return fmt.Errorf("create the tables: %w", err)
 	}
@@ -383,14 +382,14 @@ func (n *Network) reslot(link netlink.Link) (string, error) {
 }
 
 // slotTaps lists the free slots' taps in the namespace, by name.
-func slotTaps() (map[string]netlink.Link, error) {
+func (nm names) slotTaps() (map[string]netlink.Link, error) {
 	links, err := netlink.LinkList()
 	if err != nil {
 		return nil, fmt.Errorf("list links: %w", err)
 	}
 	taps := make(map[string]netlink.Link)
 	for _, l := range links {
-		if l.Type() == "tuntap" && isSlotName(l.Attrs().Name) {
+		if l.Type() == "tuntap" && nm.isSlotName(l.Attrs().Name) {
 			taps[l.Attrs().Name] = l
 		}
 	}

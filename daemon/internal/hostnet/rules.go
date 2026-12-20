@@ -11,12 +11,6 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
-// The table mvmd owns is two kernel tables of one name: nftables gives a table
-// one family, and ADR 0012 puts a netdev chain at each tap and inet chains
-// for the policy. Both are created, replaced and changed in one transaction,
-// and neither carries the owner flag, so they outlive the process.
-const tableName = "mvmd"
-
 // The inet table's base chains, shared by every Machine.
 const (
 	chainForward     = "forward"
@@ -44,12 +38,21 @@ const (
 
 type tables struct {
 	netdev, inet *nftables.Table
+	// tap starts the name of every tap of the daemon, which the rules that
+	// concern all of its Machines match by.
+	tap string
 }
 
-func newTables() tables {
+// tables are the daemon's two tables, named as its taps start. The table a
+// daemon owns is two kernel tables of one name: nftables gives a table one
+// family, and ADR 0012 puts a netdev chain at each tap and inet chains for the
+// policy. Both are created, replaced and changed in one transaction, and
+// neither carries the owner flag, so they outlive the process.
+func (nm names) tables() tables {
 	return tables{
-		netdev: &nftables.Table{Family: nftables.TableFamilyNetdev, Name: tableName},
-		inet:   &nftables.Table{Family: nftables.TableFamilyINet, Name: tableName},
+		netdev: &nftables.Table{Family: nftables.TableFamilyNetdev, Name: nm.tap},
+		inet:   &nftables.Table{Family: nftables.TableFamilyINet, Name: nm.tap},
+		tap:    nm.tap,
 	}
 }
 
@@ -108,7 +111,7 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 		}
 		c.AddRule(&nftables.Rule{
 			Table: t.inet, Chain: post,
-			Exprs: join(nfprotoIs(familyOf(p.Addr())), addrIn(p, false), addrOutside(p, true), oifnameNotStarting(tapPrefix), []expr.Any{&expr.Masq{}}),
+			Exprs: join(nfprotoIs(familyOf(p.Addr())), addrIn(p, false), addrOutside(p, true), oifnameNotStarting(t.tap), []expr.Any{&expr.Masq{}}),
 		})
 	}
 }
@@ -124,7 +127,7 @@ func (n *Network) addGateway(c *nftables.Conn, t tables) {
 		Table: t.inet, Name: chainPrerouting, Type: nftables.ChainTypeNAT,
 		Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityNATDest,
 	})
-	fromTap := join(iifnameStarting(tapPrefix), nfprotoIs(unix.NFPROTO_IPV4))
+	fromTap := join(iifnameStarting(t.tap), nfprotoIs(unix.NFPROTO_IPV4))
 	for _, r := range []struct {
 		proto    byte
 		port, to uint16
@@ -323,7 +326,7 @@ func (p *machinePlan) baseRules(t tables, m machineNet) {
 			node = m.node6
 		}
 		p.rule(t.inet, t.inetChain(chainPostrouting), tag,
-			join(nfprotoIs(familyOf(rp.Addr())), addrIn(rp, false), addrOutside(node, true), oifnameNotStarting(tapPrefix), []expr.Any{&expr.Masq{}}))
+			join(nfprotoIs(familyOf(rp.Addr())), addrIn(rp, false), addrOutside(node, true), oifnameNotStarting(t.tap), []expr.Any{&expr.Masq{}}))
 	}
 }
 

@@ -551,6 +551,12 @@ func (c VMMConfig) driver(name string, dirs fencing.Supervisors) (realDriver, er
 // NetworkConfig is what the node says about its network (ADR 0011). A node
 // serves the families it names a prefix for.
 type NetworkConfig struct {
+	// Name is the daemon's network name on the node, three lowercase letters,
+	// which its taps, its free slots and its nftables tables are named by. A
+	// node that runs more than one daemon gives each a name of its own, or a
+	// restart of one removes the other's taps and rules and Faults its
+	// Machines. Empty is "mvm", whose taps start "mvmd".
+	Name string `json:"name"`
 	// IPv4Prefix is the node's IPv4 prefix, such as "10.77.0.0/24"; empty
 	// means the node does not serve IPv4.
 	IPv4Prefix string `json:"ipv4_prefix"`
@@ -594,7 +600,7 @@ type GatewayConfig struct {
 
 // toHostnet parses the node's network into the adapter's configuration.
 func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error) {
-	out := hostnet.Config{VMMUIDRange: uids.ToUIDRange(), PoolSize: c.SlotPool}
+	out := hostnet.Config{Name: c.Name, VMMUIDRange: uids.ToUIDRange(), PoolSize: c.SlotPool}
 	var err error
 	if c.IPv4Prefix != "" {
 		if out.IPv4Prefix, err = netip.ParsePrefix(c.IPv4Prefix); err != nil {
