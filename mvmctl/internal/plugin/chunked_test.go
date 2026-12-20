@@ -17,8 +17,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	oraserr "oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
@@ -503,4 +506,82 @@ func TestNewChunked_RefusesAChunkOverCloudflaresBodyLimit(t *testing.T) {
 
 	_, err = plugin.NewChunked(&remote.Repository{}, plugin.MaxChunkBytes)
 	assert.NoError(t, err, "a chunk of the limit itself is taken")
+}
+
+// A registry that keeps a quarter of a chunk each time takes it in four sends: three resumes.
+func TestChunked_ResumesAChunkUpToThreeTimes(t *testing.T) {
+	reg := newFakeRegistry()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var from, to int
+		if _, err := fmt.Sscanf(r.Header.Get("Content-Range"), "%d-%d", &from, &to); err == nil && r.Method == http.MethodPatch && from >= 1048576 && from < 2097152 {
+			body, _ := io.ReadAll(r.Body)
+			quarter := body[:min(len(body), 262144)]
+			r.Body = io.NopCloser(strings.NewReader(string(quarter)))
+			r.ContentLength = int64(len(quarter))
+			r.Header.Set("Content-Range", fmt.Sprintf("%d-%d", from, from+len(quarter)-1))
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+}
+
+// An upload that holds nothing answers "0-0", which is not a byte held.
+func TestChunked_ReadsAnEmptyUploadsStatusAsNothingHeld(t *testing.T) {
+	reg := newFakeRegistry()
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.Header.Get("Content-Range") == "0-1048575" {
+			refuse := false
+			once.Do(func() { refuse = true })
+			if refuse {
+				w.Header().Set("Location", r.URL.String())
+				http.Error(w, "range", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+		}
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/uploads/") {
+			rec := httptest.NewRecorder()
+			reg.ServeHTTP(rec, r)
+			w.Header().Set("Location", rec.Header().Get("Location"))
+			w.Header().Set("Range", "0-0")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+}
+
+// Content whose digest is not the descriptor's is not committed.
+func TestChunked_RefusesContentWhoseDigestIsNotTheDescriptors(t *testing.T) {
+	reg := newFakeRegistry()
+	srv := httptest.NewServer(reg)
+	t.Cleanup(srv.Close)
+	content := make([]byte, 3<<19)
+	_, _ = rand.Read(content)
+	other := make([]byte, len(content))
+	_, _ = rand.Read(other)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	err = target.Push(t.Context(), ocispec.Descriptor{
+		MediaType: "application/octet-stream", Digest: digest.Digest(digestOf(content)), Size: int64(len(content)),
+	}, strings.NewReader(string(other)))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, oraserr.ErrMismatchedDigest)
+	assert.Empty(t, reg.blobs)
 }

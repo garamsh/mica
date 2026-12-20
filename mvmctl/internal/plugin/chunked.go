@@ -103,8 +103,14 @@ func (c *Chunked) upload(ctx context.Context, expected ocispec.Descriptor, r io.
 			return fmt.Errorf("%s: reading at %d: %w", expected.Digest, at, err)
 		}
 		h.Write(buf[:n])
-		if loc, err = c.chunkAt(ctx, loc, buf[:n], at); err != nil {
+		var resumed bool
+		if loc, resumed, err = c.chunkAt(ctx, loc, buf[:n], at); err != nil {
 			return fmt.Errorf("%s: the chunk at %d of %d bytes: %w", expected.Digest, at, expected.Size, err)
+		}
+		if resumed {
+			// A registry that refuses a range before it has read the body leaves the transport still
+			// reading the chunk's bytes, which the next chunk must not overwrite.
+			buf = make([]byte, c.chunk)
 		}
 		at += int64(n)
 	}
@@ -123,15 +129,19 @@ func (c *Chunked) upload(ctx context.Context, expected ocispec.Descriptor, r io.
 	return nil
 }
 
+// maxResumes is how many times one chunk is sent again from the registry's offset.
+const maxResumes = 3
+
 // chunkAt sends data, the chunk that starts at offset at of the blob, to the upload at loc and
 // returns the Location to continue from. When the registry refuses the range with 416, or answers
 // with a Range that ends elsewhere than the chunk, it holds a different amount than was sent: the
 // upload status says how much, and the rest of the chunk is sent from there. The chunk is the only
-// part of the blob kept, so an offset before it cannot be resumed, and a chunk is resumed once.
-func (c *Chunked) chunkAt(ctx context.Context, loc *url.URL, data []byte, at int64) (*url.URL, error) {
+// part of the blob kept, so an offset before it cannot be resumed, and a chunk is resumed at most
+// maxResumes times. It reports whether it resumed the chunk.
+func (c *Chunked) chunkAt(ctx context.Context, loc *url.URL, data []byte, at int64) (*url.URL, bool, error) {
 	end := at + int64(len(data))
 	from := at
-	for resumed := false; ; resumed = true {
+	for resumes := 0; ; resumes++ {
 		header := http.Header{
 			"Content-Type":  {"application/octet-stream"},
 			"Content-Range": {fmt.Sprintf("%d-%d", from, end-1)},
@@ -143,29 +153,29 @@ func (c *Chunked) chunkAt(ctx context.Context, loc *url.URL, data []byte, at int
 		case err == nil:
 			last, ok := rangeEnd(rep.rng)
 			if !ok || last+1 == end {
-				return rep.loc, nil
+				return rep.loc, resumes > 0, nil
 			}
 			held, loc = last+1, rep.loc
 		case errors.As(err, &refused) && refused.code == http.StatusRequestedRangeNotSatisfiable:
 			status, serr := c.status(ctx, loc)
 			if serr != nil {
-				return nil, fmt.Errorf("%w; the upload status: %v", err, serr)
-			}
-			if status.offset == from {
-				return nil, err
+				return nil, resumes > 0, fmt.Errorf("%w; the upload status: %v", err, serr)
 			}
 			held, loc = status.offset, status.loc
 		default:
-			return nil, err
+			return nil, resumes > 0, err
 		}
 		if held < at || held > end {
-			return nil, fmt.Errorf("the registry holds %d bytes, outside this chunk of %d to %d: cannot resume", held, at, end)
+			return nil, resumes > 0, fmt.Errorf("the registry holds %d bytes, outside this chunk of %d to %d: cannot resume", held, at, end)
 		}
 		if held == end {
-			return loc, nil
+			return loc, resumes > 0, nil
 		}
-		if resumed {
-			return nil, fmt.Errorf("the registry holds %d bytes again after resuming this chunk from %d", held, from)
+		if resumes == maxResumes {
+			if err != nil {
+				return nil, resumes > 0, err
+			}
+			return nil, resumes > 0, fmt.Errorf("the registry holds %d bytes again after resuming this chunk %d times from %d", held, resumes, from)
 		}
 		from = held
 	}
@@ -183,8 +193,10 @@ func (c *Chunked) status(ctx context.Context, loc *url.URL) (uploadStatus, error
 	if err != nil {
 		return uploadStatus{}, err
 	}
+	// An upload holding nothing and one holding a byte both answer "0-0"; chunks end where a PATCH
+	// ended, so it is read as nothing.
 	var offset int64
-	if last, ok := rangeEnd(rep.rng); ok {
+	if last, ok := rangeEnd(rep.rng); ok && last > 0 {
 		offset = last + 1
 	}
 	return uploadStatus{loc: rep.loc, offset: offset}, nil
