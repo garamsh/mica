@@ -78,6 +78,13 @@ node:
   # The most disk the node's template snapshots hold together, as a quantity such as 40Gi; past
   # it the least used is dropped (docs/architecture/workspace.md). Empty or 0 is no budget.
   templateDiskBudget: ""
+  # What a container's VM takes where its Pod states no figure (docs/architecture/workspace.md):
+  # vcpus without a CPU limit, memory (a multiple of 2Mi) without a memory limit, rootDisk (a
+  # multiple of 1Mi) without an ephemeral-storage limit or request. Empty leaves mvm-node's default.
+  machineDefaults:
+    vcpus: 1
+    memory: 1Gi
+    rootDisk: 16Gi
   # Prefixes no destination of the gateway's may resolve into, such as the nodes' LAN.
   egressForbidden: []
   # The address mvm-node's metrics are served on, host:port; empty serves none.

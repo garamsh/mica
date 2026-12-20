@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -14,12 +15,34 @@ const (
 	annotationSandboxNamespace = "io.kubernetes.cri.sandbox-namespace"
 	annotationSandboxName      = "io.kubernetes.cri.sandbox-name"
 	annotationSandboxUID       = "io.kubernetes.cri.sandbox-uid"
+	annotationContainerName    = "io.kubernetes.cri.container-name"
 )
 
 // ociSpec is the part of an OCI runtime specification the node agent reads.
 type ociSpec struct {
 	Process     *ociProcess       `json:"process"`
+	Linux       *ociLinux         `json:"linux"`
 	Annotations map[string]string `json:"annotations"`
+}
+
+// ociLinux is the part of an OCI linux object the node agent reads: the
+// resources the CRI plugin writes from the container's limits and requests.
+type ociLinux struct {
+	Resources *ociResources `json:"resources"`
+}
+
+type ociResources struct {
+	CPU    *ociCPU    `json:"cpu"`
+	Memory *ociMemory `json:"memory"`
+}
+
+type ociCPU struct {
+	Quota  *int64  `json:"quota"`
+	Period *uint64 `json:"period"`
+}
+
+type ociMemory struct {
+	Limit *int64 `json:"limit"`
 }
 
 // ociProcess is the part of an OCI process object the node agent reads.
@@ -100,6 +123,32 @@ func (s *ociSpec) imageRef() (repository, digest string, err error) {
 		repository = repository[:strings.LastIndexByte(repository, ':')]
 	}
 	return repository, m[2], nil
+}
+
+// limits answers the vCPUs and memory the container's limits give its VM, from
+// the spec's linux.resources: the CPU quota over its period rounded up, and
+// the memory limit rounded down to a multiple of 2 MiB. A limit the spec does
+// not state is zero.
+func (s *ociSpec) limits() (vcpus uint32, memoryBytes uint64, err error) {
+	if s.Linux == nil || s.Linux.Resources == nil {
+		return 0, 0, nil
+	}
+	res := s.Linux.Resources
+	if cpu := res.CPU; cpu != nil && cpu.Quota != nil && *cpu.Quota > 0 && cpu.Period != nil && *cpu.Period > 0 {
+		quota, period := uint64(*cpu.Quota), *cpu.Period
+		n := quota/period + min(quota%period, 1)
+		if n > math.MaxUint32 {
+			return 0, 0, fmt.Errorf("the container's CPU limit of %d CPUs is more than a VM has", n)
+		}
+		vcpus = uint32(n)
+	}
+	if mem := res.Memory; mem != nil && mem.Limit != nil && *mem.Limit > 0 {
+		memoryBytes = uint64(*mem.Limit) / memoryStep * memoryStep
+		if memoryBytes == 0 {
+			return 0, 0, fmt.Errorf("the container's memory limit of %d bytes is less than the %d a VM takes", *mem.Limit, memoryStep)
+		}
+	}
+	return vcpus, memoryBytes, nil
 }
 
 func (s *ociSpec) pod() pod {

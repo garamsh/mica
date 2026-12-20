@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -96,6 +97,9 @@ func run() error {
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
 		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's mvmd; above zero")
 		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")
+		vcpus      = flag.Uint("default-vcpus", uint(node.DefaultMachineDefaults.VCPUs), "the vCPUs of a container's VM whose container has no CPU limit")
+		memory     = flag.String("default-memory", "1Gi", "the memory, as a Kubernetes quantity in whole multiples of 2Mi, of a container's VM whose container has no memory limit")
+		rootDisk   = flag.String("default-root-disk", "16Gi", "the root disk, as a Kubernetes quantity in whole multiples of 1Mi, of a container's VM whose container has no ephemeral-storage limit or request")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -104,6 +108,10 @@ func run() error {
 		return errors.New("no --runtime is given: the node serves no handler")
 	}
 	diskOpts, err := diskSleeperOptions(*diskAfter, *reserve, *sleepMem)
+	if err != nil {
+		return err
+	}
+	defaults, err := machineDefaults(*vcpus, *memory, *rootDisk)
 	if err != nil {
 		return err
 	}
@@ -159,9 +167,12 @@ func run() error {
 	api, apiErr := nodeauth.InCluster()
 	var pods node.PodReader
 	if apiErr != nil {
-		log.Warn("the node agent reaches no API server: it writes nothing on Sandboxes, and the node API refuses exec, files and the terminal", "error", apiErr)
+		log.Warn("the node agent reaches no API server: it writes nothing on Sandboxes, every VM takes the default root disk, and the node API refuses exec, files and the terminal", "error", apiErr)
 	} else {
 		pods = api
+	}
+	if err := shim.SetMachineSizing(defaults, pods); err != nil {
+		return err
 	}
 	var nodeAPI *nodeauth.Server
 	apiEndpoint := ""
@@ -323,6 +334,27 @@ func templateDiskBudget(value string) (uint64, error) {
 		return 0, fmt.Errorf("--template-disk-budget %q is not a quantity of at least 0", value)
 	}
 	return uint64(q.Value()), nil
+}
+
+// machineDefaults reads --default-vcpus, --default-memory and
+// --default-root-disk.
+func machineDefaults(vcpus uint, memory, rootDisk string) (node.MachineDefaults, error) {
+	if vcpus == 0 || vcpus > math.MaxUint32 {
+		return node.MachineDefaults{}, fmt.Errorf("--default-vcpus %d is not between 1 and %d", vcpus, uint32(math.MaxUint32))
+	}
+	m, err := resource.ParseQuantity(memory)
+	if err != nil || m.Sign() <= 0 {
+		return node.MachineDefaults{}, fmt.Errorf("--default-memory %q is not a quantity above 0", memory)
+	}
+	d, err := resource.ParseQuantity(rootDisk)
+	if err != nil || d.Sign() <= 0 {
+		return node.MachineDefaults{}, fmt.Errorf("--default-root-disk %q is not a quantity above 0", rootDisk)
+	}
+	defaults := node.MachineDefaults{VCPUs: uint32(vcpus), MemoryBytes: uint64(m.Value()), RootDiskBytes: uint64(d.Value())}
+	if err := defaults.Validate(); err != nil {
+		return node.MachineDefaults{}, err
+	}
+	return defaults, nil
 }
 
 func diskSleeperOptions(after time.Duration, reserve, sleepMemory string) (node.DiskSleeperOptions, error) {

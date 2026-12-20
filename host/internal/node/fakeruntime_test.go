@@ -199,6 +199,13 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachi
 	if _, ok := f.machines[req.GetMachineId()]; ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
 	}
+	// mvmd refuses these (daemon/internal/machine/lifecycle.go validateCreate).
+	switch {
+	case req.GetResources().GetCpuCount() == 0 || req.GetResources().GetMemoryBytes() == 0:
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the Machine needs at least one vCPU and some memory")
+	case req.GetRootDiskBytes() == 0:
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the root disk size is zero")
+	}
 	f.created[req.GetMachineId()] = req
 	f.annotations["machine/"+req.GetMachineId()] = req.GetAnnotations()
 	f.machines[req.GetMachineId()] = v1alpha2.MachineState_MACHINE_STATE_CREATED
