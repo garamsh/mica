@@ -1,0 +1,26 @@
+{{- /*
+mvmd's two RuntimeClasses (ADR 0118 item 3, ADR 0126 item 6), as packaging/kubernetes/runtimeclasses.yaml
+has them, with the operator's node selector and tolerations; the chart test holds the default render
+and that file equal.
+*/ -}}
+{{- $overhead := dict "mvmd-light" (dict "cpu" "100m" "memory" "64Mi") "mvmd-computer" (dict "cpu" "250m" "memory" "128Mi") }}
+{{- range $name := list "mvmd-light" "mvmd-computer" }}
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "mvmd.labels" $ | nindent 4 }}
+handler: {{ $name }}
+overhead:
+  podFixed:
+    {{- toYaml (index $overhead $name) | nindent 4 }}
+scheduling:
+  nodeSelector:
+    {{- toYaml $.Values.nodeSelector | nindent 4 }}
+  {{- with $.Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

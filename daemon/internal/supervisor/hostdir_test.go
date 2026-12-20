@@ -218,8 +218,12 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		if err := unix.Dup3(int(tree.Fd()), directoryFD, 0); err != nil {
-			return nil, err
+		// The clone is already descriptor 4 when one more descriptor was inherited,
+		// and dup3 refuses a descriptor onto itself.
+		if int(tree.Fd()) != directoryFD {
+			if err := unix.Dup3(int(tree.Fd()), directoryFD, 0); err != nil {
+				return nil, err
+			}
 		}
 		runtime.LockOSThread()
 		if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {

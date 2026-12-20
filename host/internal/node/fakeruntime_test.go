@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -51,8 +52,62 @@ type fakeRuntime struct {
 	snapshots map[string]string
 	restores  map[string]*v1alpha2.RestoreMachineRequest
 	policies  map[string]*v1alpha2.NetworkPolicy
-	// snapshotErr, when set, answers every SnapshotMachine.
+	// annotations are each machine's and each snapshot's annotations, by
+	// "machine/" or "snapshot/" and its id: a snapshot keeps its machine's,
+	// and a restore takes its snapshot's.
+	annotations map[string]map[string]string
+	// snapshotErr, when set, answers every SnapshotMachine; onSnapshot,
+	// when set, is called with each SnapshotMachine's snapshot id first.
 	snapshotErr error
+	onSnapshot  func(id string)
+	// onPull, onStart and onRestore, when set, are called first by each
+	// PullImage with its repository and each StartMachine and RestoreMachine
+	// with its machine, outside mu, so a test holds the call where it wants.
+	onPull    func(repository string)
+	onStart   func(id string)
+	onRestore func(id string)
+	// onDelete, onExec and onSignal, when set, are called first by each
+	// DeleteMachine, Exec and SignalExec with its machine, outside mu;
+	// onDeleteSnapshot by each DeleteSnapshot with its snapshot.
+	onDelete         func(id string)
+	onExec           func(id string)
+	onSignal         func(id string)
+	onDeleteSnapshot func(id string)
+	// onRemove, when set, is called first by each RemoveFile with its path,
+	// outside mu; removeUnsupported answers each RemoveFile unsupported.
+	onRemove          func(path string)
+	removeUnsupported bool
+	// infoCalls counts GetRuntimeInfo's calls.
+	infoCalls int
+	// onRead, when set, is called first by each ReadExecOutput with its
+	// machine, outside mu.
+	onRead func(machineID string)
+	// outputGone, by machine, is the earliest offset of its entrypoint's
+	// output mvmd still holds: a read from before it is answered gone.
+	outputGone map[string]uint64
+	// layerDir is the node's layer directory, where AttachLayer finds the
+	// file of a digest; layers are each machine's attached layers and the
+	// file each was found at, hardware what its last start that named one
+	// gave it, merged the plugins its guest merged last, applies how many
+	// times ApplyPlugins merged a list, and noPlugins the machines whose
+	// Guest Agent lacks plugins/v1. A plugin whose base names the OS
+	// "refuse" is refused by the guest.
+	layerDir string
+	layers   map[string][]fakeLayer
+	// snapLayers and snapMerged are what each snapshot recorded of its
+	// machine's layers and merged plugins; a restore takes them back.
+	snapLayers map[string][]fakeLayer
+	snapMerged map[string][]*v1alpha2.Plugin
+	hardware   map[string]*v1alpha2.Hardware
+	merged     map[string][]*v1alpha2.Plugin
+	applies    map[string]int
+	noPlugins  map[string]bool
+	// noNested, when set, makes the Driver refuse nested virtualization.
+	noNested bool
+	// restoreErr, when set, is what every RestoreMachine answers.
+	restoreErr error
+	// prefixes are the Machine prefixes runtime info reports.
+	prefixes []string
 }
 
 // fakeMemory is every fake machine's memory.
@@ -72,7 +127,16 @@ func newFakeRuntime() *fakeRuntime {
 		inspect: map[string]*v1alpha2.Machine{}, execs: map[string]*fakeExec{}, files: map[string][]byte{},
 		entrypoints: map[string]*fakeExec{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
 		snapshots: map[string]string{}, restores: map[string]*v1alpha2.RestoreMachineRequest{}, policies: map[string]*v1alpha2.NetworkPolicy{},
+		annotations: map[string]map[string]string{},
+		layers:      map[string][]fakeLayer{}, hardware: map[string]*v1alpha2.Hardware{}, merged: map[string][]*v1alpha2.Plugin{},
+		applies: map[string]int{}, noPlugins: map[string]bool{},
+		snapLayers: map[string][]fakeLayer{}, snapMerged: map[string][]*v1alpha2.Plugin{},
 	}
+}
+
+// fakeLayer is a layer a machine attached and the file it was found at.
+type fakeLayer struct {
+	digest, path string
 }
 
 // serve serves f in-process and answers a client of it.
@@ -118,6 +182,9 @@ func (f *fakeRuntime) callsMade() []string {
 }
 
 func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
+	if f.onPull != nil {
+		f.onPull(req.GetImage().GetRepository())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("PullImage " + req.GetImage().GetRepository() + "@" + req.GetImage().GetDigest())
@@ -133,6 +200,7 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachi
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
 	}
 	f.created[req.GetMachineId()] = req
+	f.annotations["machine/"+req.GetMachineId()] = req.GetAnnotations()
 	f.machines[req.GetMachineId()] = v1alpha2.MachineState_MACHINE_STATE_CREATED
 	return &v1alpha2.CreateMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: v1alpha2.MachineState_MACHINE_STATE_CREATED}}, nil
 }
@@ -166,6 +234,20 @@ func (f *fakeRuntime) transition(call, id string, state v1alpha2.MachineState) (
 }
 
 func (f *fakeRuntime) StartMachine(_ context.Context, req *v1alpha2.StartMachineRequest) (*v1alpha2.StartMachineResponse, error) {
+	if f.onStart != nil {
+		f.onStart(req.GetMachineId())
+	}
+	f.mu.Lock()
+	if h := req.GetHardware(); h != nil {
+		if h.GetNestedVirtualization() && f.noNested {
+			f.mu.Unlock()
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, "the Driver cannot give nested virtualization")
+		}
+		f.hardware[req.GetMachineId()] = h
+	}
+	// A boot merges nothing.
+	delete(f.merged, req.GetMachineId())
+	f.mu.Unlock()
 	m, err := f.transition("StartMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_RUNNING)
 	return &v1alpha2.StartMachineResponse{Machine: m}, err
 }
@@ -195,6 +277,16 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	m := &v1alpha2.Machine{
 		Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()],
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
+		GuestAgent: &v1alpha2.GuestAgent{Version: "fake", Features: []string{"terminal/v1"}},
+	}
+	if !f.noPlugins[req.GetMachineId()] {
+		m.GuestAgent.Features = append(m.GuestAgent.Features, "plugins/v1")
+	}
+	if h := f.hardware[req.GetMachineId()]; h.GetNestedVirtualization() {
+		m.Hardware = h
+	}
+	for _, l := range f.layers[req.GetMachineId()] {
+		m.Layers = append(m.Layers, &v1alpha2.Layer{Digest: l.digest})
 	}
 	// A probe the guest has sent no result for is UNKNOWN, as mvmd reports it
 	// (RA-42).
@@ -202,7 +294,10 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 		m.Probes = append(m.Probes, &v1alpha2.ProbeResult{Name: p.GetName(), Status: v1alpha2.ProbeStatus_PROBE_STATUS_UNKNOWN})
 	}
 	if extra, ok := f.inspect[req.GetMachineId()]; ok {
-		m.GuestAgent, m.Addresses = extra.GetGuestAgent(), extra.GetAddresses()
+		if extra.GetGuestAgent() != nil {
+			m.GuestAgent = extra.GetGuestAgent()
+		}
+		m.Addresses = extra.GetAddresses()
 		if extra.GetProbes() != nil {
 			m.Probes = extra.GetProbes()
 		}
@@ -218,6 +313,9 @@ func (f *fakeRuntime) setGuest(id string, agent *v1alpha2.GuestAgent, probes ...
 }
 
 func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachineRequest) (*v1alpha2.DeleteMachineResponse, error) {
+	if f.onDelete != nil {
+		f.onDelete(req.GetMachineId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("DeleteMachine " + req.GetMachineId())
@@ -238,6 +336,9 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("SnapshotMachine " + req.GetMachineId() + " " + req.GetSnapshotId())
+	if f.onSnapshot != nil {
+		f.onSnapshot(req.GetSnapshotId())
+	}
 	if f.snapshotErr != nil {
 		return nil, f.snapshotErr
 	}
@@ -246,7 +347,16 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	default:
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running or paused")
 	}
+	if len(f.layers[req.GetMachineId()]) > 0 && f.release < 9 {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine holds layers")
+	}
+	if _, ok := f.snapshots[req.GetSnapshotId()]; ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "snapshot "+req.GetSnapshotId()+" exists")
+	}
 	f.snapshots[req.GetSnapshotId()] = req.GetMachineId()
+	f.annotations["snapshot/"+req.GetSnapshotId()] = f.annotations["machine/"+req.GetMachineId()]
+	f.snapLayers[req.GetSnapshotId()] = slices.Clone(f.layers[req.GetMachineId()])
+	f.snapMerged[req.GetSnapshotId()] = slices.Clone(f.merged[req.GetMachineId()])
 	return &v1alpha2.SnapshotMachineResponse{SnapshotId: req.GetSnapshotId(), Digest: fakeDigest(req.GetSnapshotId())}, nil
 }
 
@@ -254,9 +364,15 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 // the snapshotted machine's, with the output it had, and answers it with the
 // addresses Inspect would.
 func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineRequest) (*v1alpha2.RestoreMachineResponse, error) {
+	if f.onRestore != nil {
+		f.onRestore(req.GetMachineId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("RestoreMachine " + req.GetMachineId() + " " + req.GetSnapshotId())
+	if f.restoreErr != nil {
+		return nil, f.restoreErr
+	}
 	from, ok := f.snapshots[req.GetSnapshotId()]
 	if !ok || req.GetSnapshotDigest() != fakeDigest(req.GetSnapshotId()) {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "snapshot "+req.GetSnapshotId())
@@ -264,8 +380,16 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 	if _, ok := f.machines[req.GetMachineId()]; ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
 	}
+	for _, l := range f.snapLayers[req.GetSnapshotId()] {
+		if _, err := os.Stat(l.path); err != nil {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the node's layer directory holds no layer "+l.digest)
+		}
+	}
 	id := req.GetMachineId()
 	f.restores[id] = req
+	f.layers[id] = slices.Clone(f.snapLayers[req.GetSnapshotId()])
+	f.merged[id] = slices.Clone(f.snapMerged[req.GetSnapshotId()])
+	f.annotations["machine/"+id] = f.annotations["snapshot/"+req.GetSnapshotId()]
 	f.policies[id] = req.GetNetworkPolicy()
 	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_RUNNING
 	e := &fakeExec{req: &v1alpha2.ExecRequest{MachineId: id, ExecId: entrypointExec}, done: make(chan struct{})}
@@ -281,10 +405,15 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 }
 
 func (f *fakeRuntime) DeleteSnapshot(_ context.Context, req *v1alpha2.DeleteSnapshotRequest) (*v1alpha2.DeleteSnapshotResponse, error) {
+	if f.onDeleteSnapshot != nil {
+		f.onDeleteSnapshot(req.GetSnapshotId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("DeleteSnapshot " + req.GetSnapshotId())
 	delete(f.snapshots, req.GetSnapshotId())
+	delete(f.snapLayers, req.GetSnapshotId())
+	delete(f.snapMerged, req.GetSnapshotId())
 	return &v1alpha2.DeleteSnapshotResponse{}, nil
 }
 
@@ -300,6 +429,21 @@ func (f *fakeRuntime) ListSnapshots(context.Context, *v1alpha2.ListSnapshotsRequ
 			Id: id, MachineId: machine, Digest: fakeDigest(id), SizeBytes: fakeMemory,
 			ImageDigest: f.created[machine].GetImageDigest(),
 		})
+	}
+	return resp, nil
+}
+
+// fakeRootDisk is every fake machine's root disk size.
+const fakeRootDisk = 1 << 30
+
+// ListMachines lists the machines held, each with its annotations and root
+// disk.
+func (f *fakeRuntime) ListMachines(context.Context, *v1alpha2.ListMachinesRequest) (*v1alpha2.ListMachinesResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	resp := &v1alpha2.ListMachinesResponse{}
+	for _, id := range slices.Sorted(maps.Keys(f.machines)) {
+		resp.Machines = append(resp.Machines, &v1alpha2.Machine{Id: id, State: f.machines[id], Annotations: f.annotations["machine/"+id], RootDiskBytes: fakeRootDisk})
 	}
 	return resp, nil
 }
@@ -325,6 +469,9 @@ func (e *fakeExec) finish(r *v1alpha2.ExecRecord) {
 }
 
 func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alpha2.ExecResponse, error) {
+	if f.onExec != nil {
+		f.onExec(req.GetMachineId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("Exec " + req.GetMachineId() + " " + strings.Join(req.GetCommand(), " "))
@@ -341,12 +488,20 @@ func (f *fakeRuntime) Exec(_ context.Context, req *v1alpha2.ExecRequest) (*v1alp
 }
 
 func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadExecOutputResponse]) error {
+	if f.onRead != nil {
+		f.onRead(req.GetMachineId())
+	}
 	f.mu.Lock()
 	e, ok := f.execs[req.GetExecId()]
+	earliest, gone := uint64(0), false
 	if req.GetExecId() == entrypointExec {
 		e, ok = f.entrypoints[req.GetMachineId()]
+		earliest, gone = f.outputGone[req.GetMachineId()]
 	}
 	f.mu.Unlock()
+	if gone && req.GetAfterOffset() < earliest {
+		return v1alpha2.NewOutputGone("the output before it was dropped", earliest)
+	}
 	if !ok {
 		return v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
 	}
@@ -365,6 +520,9 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 }
 
 func (f *fakeRuntime) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequest) (*v1alpha2.SignalExecResponse, error) {
+	if f.onSignal != nil {
+		f.onSignal(req.GetMachineId())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("SignalExec " + req.GetExecId())
@@ -475,8 +633,14 @@ func (f *fakeRuntime) PatchFile(_ context.Context, req *v1alpha2.PatchFileReques
 // RemoveFile removes a file, and refuses a path with files below it as a
 // directory that is not empty; a path that names nothing succeeds.
 func (f *fakeRuntime) RemoveFile(_ context.Context, req *v1alpha2.RemoveFileRequest) (*v1alpha2.RemoveFileResponse, error) {
+	if f.onRemove != nil {
+		f.onRemove(req.GetPath())
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeUnsupported {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, "remove file")
+	}
 	if err := f.running(req.GetMachineId()); err != nil {
 		return nil, err
 	}
@@ -525,7 +689,8 @@ func (f *fakeRuntime) SearchFiles(req *v1alpha2.SearchFilesRequest, stream grpc.
 func (f *fakeRuntime) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest) (*v1alpha2.GetRuntimeInfoResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return &v1alpha2.GetRuntimeInfoResponse{Release: f.release}, nil
+	f.infoCalls++
+	return &v1alpha2.GetRuntimeInfoResponse{Release: f.release, MachinePrefixes: f.prefixes}, nil
 }
 
 // endEntrypoint ends a running machine's entrypoint as its guest would, with
@@ -539,4 +704,81 @@ func (f *fakeRuntime) endEntrypoint(id string, output string, end *v1alpha2.Exec
 	e.finish(end)
 	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_STOPPED
 	f.ends[id] = end
+}
+
+func (f *fakeRuntime) AttachLayer(_ context.Context, req *v1alpha2.AttachLayerRequest) (*v1alpha2.AttachLayerResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := req.GetMachineId()
+	f.record("AttachLayer " + id + " " + req.GetDigest())
+	if _, ok := f.machines[id]; !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+id)
+	}
+	if slices.ContainsFunc(f.layers[id], func(l fakeLayer) bool { return l.digest == req.GetDigest() }) {
+		return &v1alpha2.AttachLayerResponse{}, nil
+	}
+	file := path.Join(f.layerDir, strings.TrimPrefix(req.GetDigest(), "sha256:"))
+	if _, err := os.Stat(file); f.layerDir == "" || err != nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "the node's layer directory holds no layer "+req.GetDigest())
+	}
+	f.layers[id] = append(f.layers[id], fakeLayer{digest: req.GetDigest(), path: file})
+	return &v1alpha2.AttachLayerResponse{}, nil
+}
+
+func (f *fakeRuntime) DetachLayer(_ context.Context, req *v1alpha2.DetachLayerRequest) (*v1alpha2.DetachLayerResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := req.GetMachineId()
+	f.record("DetachLayer " + id + " " + req.GetDigest())
+	for _, p := range f.merged[id] {
+		if p.GetUsrLayer() == req.GetDigest() || p.GetEtcLayer() == req.GetDigest() {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the guest is using layer "+req.GetDigest())
+		}
+	}
+	f.layers[id] = slices.DeleteFunc(f.layers[id], func(l fakeLayer) bool { return l.digest == req.GetDigest() })
+	return &v1alpha2.DetachLayerResponse{}, nil
+}
+
+func (f *fakeRuntime) ApplyPlugins(_ context.Context, req *v1alpha2.ApplyPluginsRequest) (*v1alpha2.ApplyPluginsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := req.GetMachineId()
+	f.record("ApplyPlugins " + id)
+	if f.machines[id] != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine "+id+" is not running")
+	}
+	if f.noPlugins[id] {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the Guest Agent lacks plugins/v1")
+	}
+	for _, p := range req.GetPlugins() {
+		for _, d := range []string{p.GetUsrLayer(), p.GetEtcLayer()} {
+			if d != "" && !slices.ContainsFunc(f.layers[id], func(l fakeLayer) bool { return l.digest == d }) {
+				return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine "+id+" has not attached the layers "+d)
+			}
+		}
+		if p.GetBase().GetOsId() == "refuse" {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, `the guest refused plugin "`+p.GetName()+`": built for refuse`)
+		}
+	}
+	f.merged[id] = req.GetPlugins()
+	f.applies[id]++
+	resp := &v1alpha2.ApplyPluginsResponse{}
+	for _, p := range req.GetPlugins() {
+		for _, s := range p.GetServices() {
+			resp.Services = append(resp.Services, &v1alpha2.PluginServiceExec{Plugin: p.GetName(), Service: s.GetName(), ExecId: "service/" + p.GetName() + "/" + s.GetName() + "/1"})
+		}
+	}
+	return resp, nil
+}
+
+// pluginState answers a machine's attached layers, as digest and file, and its guest's merged
+// plugins by name.
+func (f *fakeRuntime) pluginState(id string) ([]fakeLayer, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var names []string
+	for _, p := range f.merged[id] {
+		names = append(names, p.GetName())
+	}
+	return slices.Clone(f.layers[id]), names
 }

@@ -1,6 +1,6 @@
 # ADR 0112: Orch places a Machine only on a host that runs an egress gateway, and a Machine bound to a host that lost its gateway waits, amending naru ADR 0110 item 4
 
-> Status: accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

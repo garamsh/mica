@@ -335,3 +335,69 @@ func (p *Probe) validate() error {
 	}
 	return nil
 }
+
+// pluginName is a plugin's or a plugin service's name as the guest takes it.
+var pluginName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
+
+// The most plugins Apply plugins names, and the most services of one plugin.
+const (
+	MaxPlugins        = 32
+	MaxPluginServices = 8
+)
+
+func validateLayerDigest(digest string) error {
+	if !digestForm.MatchString(digest) {
+		return fmt.Errorf("layer digest %q is not a sha256 digest", digest)
+	}
+	return nil
+}
+
+// Validate refuses a layer digest that is not a sha256 digest.
+func (r *AttachLayerRequest) Validate() error { return validateLayerDigest(r.GetDigest()) }
+
+// Validate refuses a layer digest that is not a sha256 digest.
+func (r *DetachLayerRequest) Validate() error { return validateLayerDigest(r.GetDigest()) }
+
+// Validate refuses more than MaxPlugins plugins, a name given twice or not of the guest's form, a
+// layer that is not a sha256 digest, and more than MaxPluginServices services, a service name
+// given twice or not of the form, or a service with no program.
+func (r *ApplyPluginsRequest) Validate() error {
+	if len(r.GetPlugins()) > MaxPlugins {
+		return fmt.Errorf("%d plugins, above %d", len(r.GetPlugins()), MaxPlugins)
+	}
+	names := map[string]bool{}
+	for _, p := range r.GetPlugins() {
+		if !pluginName.MatchString(p.GetName()) {
+			return fmt.Errorf("plugin name %q is not 1 to 63 letters, digits, '_', '.' and '-'", p.GetName())
+		}
+		if names[p.GetName()] {
+			return fmt.Errorf("plugin %q is named twice", p.GetName())
+		}
+		names[p.GetName()] = true
+		if err := validateLayerDigest(p.GetUsrLayer()); err != nil {
+			return fmt.Errorf("plugin %q: %w", p.GetName(), err)
+		}
+		if p.GetEtcLayer() != "" {
+			if err := validateLayerDigest(p.GetEtcLayer()); err != nil {
+				return fmt.Errorf("plugin %q: %w", p.GetName(), err)
+			}
+		}
+		if len(p.GetServices()) > MaxPluginServices {
+			return fmt.Errorf("plugin %q has %d services, above %d", p.GetName(), len(p.GetServices()), MaxPluginServices)
+		}
+		services := map[string]bool{}
+		for _, sv := range p.GetServices() {
+			if !pluginName.MatchString(sv.GetName()) {
+				return fmt.Errorf("plugin %q: service name %q is not 1 to 63 letters, digits, '_', '.' and '-'", p.GetName(), sv.GetName())
+			}
+			if services[sv.GetName()] {
+				return fmt.Errorf("plugin %q: service %q is named twice", p.GetName(), sv.GetName())
+			}
+			services[sv.GetName()] = true
+			if len(sv.GetArgv()) == 0 || sv.GetArgv()[0] == "" {
+				return fmt.Errorf("plugin %q: service %q names no program", p.GetName(), sv.GetName())
+			}
+		}
+	}
+	return nil
+}

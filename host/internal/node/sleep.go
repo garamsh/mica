@@ -116,9 +116,12 @@ func (b *sleepBook) use(key string) (done func()) {
 		once.Do(func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			u := b.entry(key)
-			u.open--
-			u.lastUsed = b.now()
+			// A use outliving its entry, dropped with its container,
+			// makes no new one.
+			if u, ok := b.vms[key]; ok {
+				u.open--
+				u.lastUsed = b.now()
+			}
 		})
 	}
 }
@@ -176,6 +179,13 @@ func (b *sleepBook) idleFor(key string) time.Duration {
 	return b.now().Sub(u.lastUsed)
 }
 
+// drop forgets key's entry, for a container deleted.
+func (b *sleepBook) drop(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.vms, key)
+}
+
 // forget drops the entries of VMs not in held.
 func (b *sleepBook) forget(held func(key string) bool) {
 	b.mu.Lock()
@@ -223,7 +233,19 @@ func wakeVM(ctx context.Context, target *vm) (*v1alpha2.Machine, error) {
 // what put it to sleep; a VM asleep already, in memory or on the node's
 // disk, keeps its cause.
 func pauseVM(ctx context.Context, target *vm, cause string) (sleepCause, error) {
+	return pauseVMIf(ctx, target, cause, nil)
+}
+
+// errInUse is a VM an idle pause found used since it was judged idle.
+var errInUse = errors.New("the VM was used since it was judged idle")
+
+// pauseVMIf is pauseVM that first asks still, holding the VM against any
+// wake, whether the pause still stands, and is errInUse when it does not.
+func pauseVMIf(ctx context.Context, target *vm, cause string, still func() bool) (sleepCause, error) {
 	defer target.sleep.turning(target.key)()
+	if still != nil && !still() {
+		return sleepCause{}, errInUse
+	}
 	start := time.Now()
 	if target.shim != nil {
 		if asleep, onDisk := target.shim.onDisk(target); onDisk {
@@ -305,7 +327,10 @@ func (p *IdlePauser) pass(ctx context.Context) {
 		if h.stopped || h.disk != nil || p.shim.sleep.idleFor(h.key) < p.after {
 			continue
 		}
-		if _, err := pauseVM(ctx, h.vm(p.shim), cause); err != nil && !errors.Is(err, errNotAwake) {
+		// The VM is judged again once no wake can run beside the pause: a
+		// use begun since the first look keeps it running.
+		idle := func() bool { return p.shim.sleep.idleFor(h.key) >= p.after }
+		if _, err := pauseVMIf(ctx, h.vm(p.shim), cause, idle); err != nil && !errors.Is(err, errNotAwake) && !errors.Is(err, errInUse) {
 			p.log.Warn("pause an idle VM", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 		}
 	}

@@ -1,0 +1,80 @@
+# Upgrading mvmd on a Kubernetes cluster
+
+How the operator upgrades mvmd on a cluster they run: the order and the window it keeps, the check before anything is replaced, the chart, each node's shim with its workspaces kept across a reboot, and going back ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 6, [ADR 0188](../architecture/adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mvmctl-checks-upgrades-and-suspends-a-rebooting-node.md)). The upgrade is the operator's to run; mvmd gives the order, the check and the window. Installing is [cluster-install.md](./cluster-install.md), and upgrading mvmd on a host outside Kubernetes is [upgrade.md](./upgrade.md).
+
+Checked by reading `deploy/helm/mvmd/`, `mvmctl/internal/cluster/` and `mvmctl/internal/command/cluster.go`, whose tests run the check and the suspension against fake clusters. No step was run on a real cluster; the rehearsal on our test cluster is garamsh/mvmd#1119.
+
+## Contents
+- The order and the window
+- Check before replacing anything
+- Upgrade the chart
+- Upgrade each node
+- A node that reboots
+- Going back
+
+## The order and the window
+
+| Step | What it replaces | How |
+|---|---|---|
+| 1 | mvmd's CRDs | the chart, which applies them first |
+| 2 | `mvm-controller` and its admission webhook | the chart |
+| 3 | the egress gateway | the chart |
+| 4 | each node's agent, then its shim | the chart rolls the node agent one node at a time; the shim is the node's (§Upgrade each node) |
+
+A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mvmd.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A snapshot taken by the previous minor is restored by the current one. A program built from a checkout carries no release and is not checked.
+
+## Check before replacing anything
+
+Run, from a machine with the `mvmctl` package and your kubeconfig:
+
+```
+mvmctl cluster upgrade-check --to <tag> [--kubeconfig <file>] [--context <name>]
+```
+
+It reads the cluster and prints the steps in the order above, each with the release it runs now: the CRDs and the gateway by their `app.kubernetes.io/version` label, `mvm-controller` by the `mvmd.garam.sh/controller-release` annotation it writes on its RuntimeClasses, each node agent by its Pod's label and each shim by the node's `mvmd.garam.sh/ReleaseWindow` condition. It replaces nothing. It exits 1, listing each reason, where:
+
+- a later step already runs a newer release than an earlier one;
+- a node agent is more than one minor behind `<tag>`, so it would fall out of the new controller's window: upgrade it within one minor first;
+- a node's window condition is `False`;
+- a release cannot be read, as on a cluster installed by a chart from before the check, which carries none of the labels: upgrade that chart once, and the check reads the next;
+- `<tag>` is older than the CRDs: going back is §Going back, which this check does not cover.
+
+A node whose OS is Talos is marked `(rebooting)`, with the note to suspend it first (§A node that reboots).
+
+## Upgrade the chart
+
+Check the new release's chart and images as [cluster-install.md](./cluster-install.md) §The release's bundle says, then upgrade with your values:
+
+```
+helm upgrade mvmd oci://registry.garam.sh/mvmd/charts/mvmd --version <version> \
+  --namespace mvmd-system --values <your values>
+```
+
+The CRDs are templates of the chart, so Helm applies them before the controller, and an uninstall keeps them. The node agent's DaemonSet replaces one node's agent at a time (`maxUnavailable: 1`); a node agent's restart keeps the VMs of its node. Each node then writes its window condition, and `upgrade-check --to <tag>` run again shows each step at the new release.
+
+## Upgrade each node
+
+A VM keeps the shim and the VMM it started with; a new shim or VMM applies to the VMs started after it.
+
+| Node | Shim upgrade | Reboots |
+|---|---|---|
+| Debian 13 with kubeadm or k3s | `sudo apt install --only-upgrade mvmd-node`, or the dnf equivalent, from the release's repositories ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) | no: the package runs no script and restarts nothing |
+| Talos | an installer of your Talos version that carries the release's extension `mvmd-shim-talos-extension-<tag>-linux-amd64.oci.tar`, pushed to a registry the node reaches and built with Talos's imager, then `talosctl upgrade` to it | yes: §A node that reboots |
+
+The repositories carry only releases that are not pre-releases. A kernel upgrade, or any reboot, of a Debian node is §A node that reboots too.
+
+## A node that reboots
+
+A reboot ends every VM on the node. Before it, suspend the node's workspaces so each VM is written to the node's disk and restored there afterwards ([ADR 0187](../architecture/adr/0187-a-suspended-sandboxs-vm-is-snapshotted-by-the-node-agent-before-its-pods-kill-named-in-an-annotation-and-restored-into-the-next-pod-pinned-to-the-node-by-required-node-affinity-amending-adr-0118-item-2.md)):
+
+1. `mvmctl cluster suspend-node <node> [--timeout 10m]` cordons the node, recording `mvmd.garam.sh/cordoned-for-reboot` on it, and sets each running Sandbox whose Pod of an mvmd RuntimeClass runs there `Suspended`, marked `mvmd.garam.sh/suspended-for-node`. It waits until each Pod is gone and its Sandbox carries `mvmd.garam.sh/suspend-snapshot`, then prints that the node holds no running Sandbox. It exits 1 naming each Sandbox that did not get there in time, with the node agent's last `SuspendSnapshotFailed` event. Run it again to wait again: a run again waits for every Sandbox it marked, and fails again for one whose VM was not kept, which boots afresh when resumed.
+2. Reboot or upgrade the node with your own tool.
+3. `mvmctl cluster resume-node <node>` sets each marked Sandbox `Running` and removes the mark. Each Sandbox's next Pod is pinned to the node, where its VM is restored. It uncordons the node only if `suspend-node` cordoned it; a node you cordoned before stays cordoned. A Sandbox suspended before `suspend-node` ran stays `Suspended`.
+
+Neither command reboots, drains or upgrades anything.
+
+## Going back
+
+Within the window, going back is the previous release's chart: `helm rollback mvmd <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mvmd-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the previous minor's snapshots.
+
+Going back further than one minor is outside the window, and this document gives no steps for it.

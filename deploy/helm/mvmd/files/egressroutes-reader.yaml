@@ -1,0 +1,12 @@
+# What a workspace's operator, such as garam's, is granted on EgressRoutes (ADR 0175 item 5): it
+# reads them, so it can tell a caller which routes exist, and writes none. It is granted nothing on
+# Secrets and nothing in the egress gateway's namespace. garam's chart makes its own Role from this
+# (garamsh/garam#2992); controller/tests/egressroute_rbac_test.go holds it to that.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mvmd-egressroute-reader
+rules:
+  - apiGroups: [mvmd.garam.sh]
+    resources: [egressroutes]
+    verbs: [get, list, watch]

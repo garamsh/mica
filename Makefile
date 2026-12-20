@@ -115,7 +115,7 @@ lint-imports:
 # go.mod's go directive is not go.work's, or a module of PUBLISHED_MODULES, which other repositories
 # require, requires a module of go.work at the placeholder version, which they cannot resolve. It
 # prints how many dependencies it compared.
-PUBLISHED_MODULES := lib/machineapi lib/runtimeapi
+PUBLISHED_MODULES := lib/runtimeapi
 lint-modules:
 	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
 
@@ -176,8 +176,16 @@ test: erofs-utils
 	$(call each_rust, $(count_members); $(CARGO) test --workspace --locked)
 	packaging/release-index-test.sh
 	packaging/repository-inputs-test.sh
-	packaging/postinstall-test.sh
 	packaging/talos/build-test.sh
+	packaging/bundle/bundle-test.sh
+	plugins/engines/install-test.sh
+	plugins/display/install-test.sh
+	plugins/node/install-test.sh
+	plugins/python/install-test.sh
+	plugins/go/install-test.sh
+	plugins/rust/install-test.sh
+	plugins/docker/install-test.sh
+	plugins/release-test.sh
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
 	$(call each_module, $(count_packages))
@@ -199,6 +207,22 @@ test-cgroup:
 	n=$$(grep -c '^--- PASS: TestCgroups_' "$$log" || true); \
 	echo "$@: $$n test(s) passed, selected by -test.run '^TestCgroups_' in a delegated cgroup"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
+
+# test-display installs the display plugin's Feature for real in a container of a Debian base, with
+# its packages from the network, starts its services and reads the VNC server's version over
+# websockify (plugins/display/display-test.sh). It needs docker and the network, so it is not part
+# of ci.
+.PHONY: test-display
+test-display:
+	plugins/display/display-test.sh
+
+# test-plugins installs the Features of the default plugins node, python, go, rust and docker for
+# real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
+# checks that each wrote nothing a plugin build refuses and runs what it installed as a user
+# (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.
+.PHONY: test-plugins
+test-plugins:
+	plugins/real-install-test.sh
 
 # test-firecracker boots the pinned Firecracker on the pinned kernel with the Guest Agent's initrd,
 # through the Driver, as the user running it. It needs read and write access to /dev/kvm, and it is
@@ -239,21 +263,36 @@ test-cloud-hypervisor: guest-initrd
 	echo "$@: $$n test(s) passed, selected by -run '^TestReal_' under the cloud_hypervisor_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
-# test-controller runs mvm-controller's webhooks, wired as the binary wires them, against the API
-# server and etcd of envtest, with agent-sandbox's CRDs from the module controller/go.mod pins. It
-# needs the envtest binaries of a Kubernetes minor version where in-place Pod resize is GA, named
-# by KUBEBUILDER_ASSETS (`setup-envtest use 1.36.x -p path` prints such a directory). Like
-# test-firecracker it is not part of ci, and a missing KUBEBUILDER_ASSETS fails it and never skips.
+# test-controller runs mvm-controller's webhooks, wired as the binary wires them, the
+# EgressRoute reader role's refusals, and the install bundle's chart (deploy/helm/mvmd: helm lint,
+# its checks' refusals, and every object it renders created on the API server, whose RBAC is then
+# asked by SubjectAccessReview) against the API server and etcd of envtest, with agent-sandbox's
+# CRDs from the module controller/go.mod pins. It needs helm on the PATH and the envtest binaries of
+# a Kubernetes minor version where in-place Pod resize is GA, named by KUBEBUILDER_ASSETS, which
+# `make -s envtest-assets` prints. Like test-firecracker it is not part of ci, and a missing
+# KUBEBUILDER_ASSETS or helm fails it and never skips.
 .PHONY: test-controller
 test-controller:
 	@set -e; \
 	if [ -z "$$KUBEBUILDER_ASSETS" ]; then echo "$@: KUBEBUILDER_ASSETS names no envtest binaries" >&2; exit 1; fi; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd controller && go test -tags envtest_real -count=1 -v -run '^TestWebhooks_' ./tests/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	if ! (cd controller && go test -tags envtest_real -count=1 -v -run '^(TestWebhooks|TestRBAC|TestChart)_' ./tests/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
-	n=$$(grep -c '^--- PASS: TestWebhooks_' "$$log" || true); \
-	echo "$@: $$n test(s) passed, selected by -run '^TestWebhooks_' under the envtest_real tag"; \
+	n=$$(grep -cE '^--- PASS: (TestWebhooks|TestRBAC|TestChart)_' "$$log" || true); \
+	echo "$@: $$n test(s) passed, selected by -run '^(TestWebhooks|TestRBAC|TestChart)_' under the envtest_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
+
+# envtest-assets downloads the API server and etcd of Kubernetes ENVTEST_K8S_VERSION into
+# ENVTEST_DIR with setup-envtest, which checks them against the digests its release index records,
+# and prints their directory for KUBEBUILDER_ASSETS. setup-envtest is run from source at the version
+# of controller-runtime that controller/go.mod pins, which the module checksum database verifies;
+# both versions are moved with that pin.
+ENVTEST_K8S_VERSION := 1.36.2
+SETUP_ENVTEST := sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.24.1
+ENVTEST_DIR ?= $(BUILD)/envtest
+.PHONY: envtest-assets
+envtest-assets:
+	@go run $(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir "$(ENVTEST_DIR)" -p path
 
 # test-e2e runs the end-to-end tests of e2e/: the built mvmd and mvmd-supervisor on the pinned
 # kernel and on the Driver E2E_DRIVER selects (firecracker, the default, or cloud-hypervisor) over
@@ -279,7 +318,7 @@ converter-initrd: erofs-utils
 test-e2e: guest-initrd converter-initrd
 	@set -e; \
 	mkdir -p e2e/target; \
-	(cd daemon && go build -o $(CURDIR)/e2e/target/mvmd ./cmd/mvmd && go build -o $(CURDIR)/e2e/target/mvmd-supervisor ./cmd/mvmd-supervisor); \
+	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd ./cmd/mvmd && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd-supervisor ./cmd/mvmd-supervisor); \
 	case "$(E2E_DRIVER)" in firecracker|cloud-hypervisor) ;; *) echo "$@: E2E_DRIVER is \"$(E2E_DRIVER)\", not firecracker or cloud-hypervisor" >&2; exit 1;; esac; \
 	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	set -a; . tooling/firecracker/target/inputs.env; set +a; \
@@ -304,17 +343,15 @@ test-e2e: guest-initrd converter-initrd
 
 # build builds every module on its own, outside the workspace, so a module that builds only with
 # go.work's help fails here. Its output goes to /dev/null: a module of one main package would
-# otherwise leave the binary in its folder. naru-init (both), mvm-signer and mvm-orchd are static: each is
-# carried by an initramfs with no libc. mvmctl is static too: an operator runs it on any Linux amd64
+# otherwise leave the binary in its folder. naru-init (both) is static: each is carried by an
+# initramfs with no libc. mvmctl is static too: an operator runs it on any Linux amd64
 # host.
 build: rebuild-erofs-utils
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/host/naru-init ./host/cmd/naru-init
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/node/naru-init ./node/cmd/naru-init
-	CGO_ENABLED=0 go build -trimpath -o $(BIN)/host/mvm-signer ./host/cmd/mvm-signer
-	CGO_ENABLED=0 go build -trimpath -o $(BIN)/orch/mvm-orchd ./orch/cmd/mvm-orchd
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(BIN)/mvmctl ./mvmctl/cmd/mvmctl
-	@for b in host/naru-init node/naru-init host/mvm-signer orch/mvm-orchd mvmctl; do \
+	@for b in host/naru-init node/naru-init mvmctl; do \
 	  echo "build: $(BIN)/$$b: $$(file -b $(BIN)/$$b | cut -d, -f1-4)"; \
 	done
 	$(call each_rust, $(count_members); $(CARGO) build --workspace --locked; \
@@ -404,21 +441,13 @@ guest-kernel:
 # by hand takes the address of the project's store.
 RELEASES_URL ?= https://dl.garam.sh/mvmd
 
-# SLUICE_VERSION is the release of sluice, the egress gateway, that mvmd pins (ADR 0151): the tag
-# go.work selects for sluice's control API module, which mvm-hostd links. The go.mod files move it,
-# and with it the sluice package mvm-hostd depends on and the release the install bundles carry.
-SLUICE_VERSION = $(shell go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi)
-
 # packages builds the .deb, the .rpm and the Arch package (.pkg.tar.zst) of each package of
 # packaging/nfpm (ADR 0080, ADR 0086) into $(PACKAGES_DIR) for VERSION, a tag such as v0.1.0, and
 # checks them with mvm-pkgcheck: each package's files, modes and owners, its dependencies, licence
-# and maintainer scripts in every format, systemd-analyze verify over the units and systemd-sysusers
-# over the users. The programs are built as release builds; the guest files are the two initrds and
+# and maintainer scripts in every format, and systemd-analyze verify over the units. The programs are built as release builds; the guest files are the two initrds and
 # guest-kernel's kernel; the VMMs are the Firecracker and Cloud Hypervisor binaries and licence
 # notices that tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh download into
-# $(VMM_FETCH), which is kept between runs, and verify against their pins (ADR 0090). mvm-hostd
-# depends on the sluice package at SLUICE_VERSION exactly, which this repository does not build
-# (ADR 0151). It also builds containerd-shim-mvmd-v2, which the package mvmd-node carries with the
+# $(VMM_FETCH), which is kept between runs, and verify against their pins (ADR 0090). It also builds containerd-shim-mvmd-v2, which the package mvmd-node carries with the
 # containerd drop-in and the k3s template of its two runtime handlers (ADR 0120 item 4), and, with
 # packaging/talos/build.sh, the Talos system extension that carries it and the same handlers into
 # $(TALOS_EXTENSION_DIR), an OCI image layout tar (ADR 0154). The packages are amd64 only.
@@ -426,14 +455,18 @@ PACKAGES_DIR := $(BUILD)/packages
 TALOS_EXTENSION_DIR := $(BUILD)/talos-extension
 PACKAGE_INPUTS := $(BUILD)/package-inputs
 VMM_FETCH := $(BUILD)/vmm
-PACKAGE_PROGRAMS := daemon:mvmd daemon:mvmd-supervisor host:mvm-hostd host:mvm-signer orch:mvm-orchd proxy:mvm-proxy mvmctl:mvmctl shim:containerd-shim-mvmd-v2
+PACKAGE_PROGRAMS := daemon:mvmd daemon:mvmd-supervisor mvmctl:mvmctl shim:containerd-shim-mvmd-v2
+# RELEASE_STAMP stamps VERSION into a program as the release it was built for, which the shim, the
+# node agent and mvm-controller check their release window by (ADR 0188); a program that does not
+# link lib/release is not changed by it.
+RELEASE_STAMP = -ldflags='-X github.com/garamsh/mvmd/lib/release.version=$(VERSION)'
 packages: guest-initrd converter-initrd guest-kernel
 	@set -e; \
 	if [ "$(RELEASE_ARCH)" != amd64 ]; then echo "$@: the packages are amd64 only, not $(RELEASE_ARCH)" >&2; exit 1; fi; \
 	rm -rf $(PACKAGE_INPUTS) $(PACKAGES_DIR) $(TALOS_EXTENSION_DIR); \
 	mkdir -p $(PACKAGE_INPUTS)/bin $(PACKAGE_INPUTS)/guest; \
 	for prog in $(PACKAGE_PROGRAMS); do \
-	  (cd $${prog%%:*} && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(PACKAGE_INPUTS)/bin/$${prog#*:} ./cmd/$${prog#*:}); \
+	  (cd $${prog%%:*} && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false $(RELEASE_STAMP) -o $(PACKAGE_INPUTS)/bin/$${prog#*:} ./cmd/$${prog#*:}); \
 	done; \
 	cp $(GUEST_KERNEL)/kernel-guest-naru/vmlinux $(GUEST_KERNEL)/kernel-guest-naru/kernel.config $(PACKAGE_INPUTS)/guest/; \
 	cp guest-agent/target/initrd.cpio $(PACKAGE_INPUTS)/guest/guest-initrd.cpio; \
@@ -446,9 +479,9 @@ packages: guest-initrd converter-initrd guest-kernel
 	echo "$$MVMD_FIRECRACKER_VERSION" >$(PACKAGE_INPUTS)/vmm/firecracker/version; \
 	cp "$$MVMD_CLOUD_HYPERVISOR" $(VMM_FETCH)/cloud-hypervisor/cloud-hypervisor-notices/* $(PACKAGE_INPUTS)/vmm/cloud_hypervisor/; \
 	echo "$$MVMD_CLOUD_HYPERVISOR_VERSION" >$(PACKAGE_INPUTS)/vmm/cloud_hypervisor/version; \
-	RELEASES_URL="$(RELEASES_URL)" SLUICE_VERSION="$(SLUICE_VERSION)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
+	RELEASES_URL="$(RELEASES_URL)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
 	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(PACKAGE_INPUTS)/bin/containerd-shim-mvmd-v2 $(TALOS_EXTENSION_DIR); \
-	cd tooling/packages && go run ./cmd/mvm-pkgcheck $(PACKAGES_DIR) "$(VERSION)" "$(SLUICE_VERSION)"
+	cd tooling/packages && go run ./cmd/mvm-pkgcheck $(PACKAGES_DIR) "$(VERSION)"
 
 # repository builds the signed package repositories of $(PACKAGES_DIR) into $(REPOSITORY_DIR) with
 # packaging/repository.sh: an apt repository under deb/ and a dnf repository under rpm/, signed with
@@ -461,8 +494,42 @@ REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
+# bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
+# assets, into $(BUNDLE_DIR) for VERSION: the chart as mvmd-chart-<VERSION>.tgz, the same objects
+# rendered as mvmd-manifests-<VERSION>.yaml (make manifests), and the Talos system extension of the
+# shim, which packaging/talos/build.sh writes as an OCI image layout tar. The chart's version and
+# appVersion and the tag of its images are VERSION and nothing else: the chart in the repository
+# keeps 0.0.0-dev. The container images are not files; packaging/bundle/images.sh builds them.
+BUNDLE_DIR := $(BUILD)/bundle
+.PHONY: bundle
+bundle: manifests
+	@set -e; \
+	rm -rf $(BUNDLE_DIR); mkdir -p $(BUNDLE_DIR) $(BUILD)/bundle-inputs; \
+	(cd shim && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false $(RELEASE_STAMP) -o $(BUILD)/bundle-inputs/containerd-shim-mvmd-v2 ./cmd/containerd-shim-mvmd-v2); \
+	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(BUILD)/bundle-inputs/containerd-shim-mvmd-v2 $(BUNDLE_DIR); \
+	cp deploy/manifests/mvmd-$(patsubst v%,%,$(VERSION)).tgz $(BUNDLE_DIR)/mvmd-chart-$(VERSION).tgz; \
+	cp deploy/manifests/mvmd-$(VERSION).yaml $(BUNDLE_DIR)/mvmd-manifests-$(VERSION).yaml; \
+	echo "$@: $$(ls $(BUNDLE_DIR) | wc -l) file(s) in $(BUNDLE_DIR), selected by listing it after the build"
+
+# release-bundle is what the release workflow does with the install bundle, run on this machine and
+# publishing nothing: make bundle, then SHA256SUMS over its files and the release index entry of
+# them (packaging/release-index.sh), printed with the checks that the chart and the manifests name
+# VERSION's images. With BUNDLE_PACKAGES, a directory of the .deb files make packages built, it also
+# builds the container images as OCI layout tars and lists them in the entry (packaging/bundle/images.sh),
+# which needs Docker.
+BUNDLE_PACKAGES ?=
+.PHONY: release-bundle
+release-bundle: bundle
+	@set -e; \
+	packaging/bundle/check.sh "$(VERSION)" $(BUNDLE_DIR); \
+	images=; \
+	if [ -n "$(BUNDLE_PACKAGES)" ]; then packaging/bundle/images.sh "$(VERSION)" "$(BUNDLE_PACKAGES)" $(BUNDLE_DIR)/images; images=$(BUNDLE_DIR)/images/images.json; fi; \
+	(cd $(BUNDLE_DIR) && sha256sum -- mvmd-* >SHA256SUMS); \
+	packaging/release-index.sh $(BUNDLE_DIR)/none.json "$(VERSION)" "$$(git rev-parse HEAD)" $(BUNDLE_DIR) $$images >$(BUNDLE_DIR)/index.json; \
+	jq -c '.releases[0] | {version, prerelease, files: [.files[].name], images}' $(BUNDLE_DIR)/index.json
+
 # release builds the assets of a release into build/release, for the architecture of the machine
-# running it: mvmd and mvmd-supervisor, the Guest Agent's and the converter's initrds, which the two initrd targets build twice and compare, the .deb, .rpm and .pkg.tar.zst files of packages (ADR
+# running it: the install bundle's chart, manifests and Talos extension (bundle), mvmd and mvmd-supervisor, the Guest Agent's and the converter's initrds, which the two initrd targets build twice and compare, the .deb, .rpm and .pkg.tar.zst files of packages (ADR
 # 0086, ADR 0090), and what the GPLv2 asks of the guest kernel the mvm-guest package carries (ADR 0080): the
 # kernel's source tarball, fetched from its pin and checked against its SHA-256, the .config it was
 # built with, and the scripts and configuration that build it, a git archive of HEAD. Every file is
@@ -475,11 +542,12 @@ RELEASE_DIR := build/release
 RELEASE_ARCH := $(if $(filter x86_64,$(shell uname -m)),amd64,$(if $(filter aarch64 arm64,$(shell uname -m)),arm64,$(error release: no architecture for $(shell uname -m))))
 GUEST_KERNEL_SCRIPTS := image/build.env image/builder image/pkgs/build.sh image/pkgs/docker-bake.hcl image/pkgs/fetch.sh image/pkgs/kernel
 .PHONY: release
-release: packages
+release: packages bundle
 	@set -e; \
 	if ! printf '%s' "$(VERSION)" | grep -Eq '^v[0-9A-Za-z][0-9A-Za-z.+-]*$$'; then \
 	  echo "$@: VERSION is \"$(VERSION)\", not a tag name starting with v" >&2; exit 1; fi; \
 	rm -rf $(RELEASE_DIR); mkdir -p $(RELEASE_DIR); \
+	cp $(BUNDLE_DIR)/* $(RELEASE_DIR)/; \
 	for bin in mvmd mvmd-supervisor; do \
 	  (cd daemon && CGO_ENABLED=0 GOOS=linux GOARCH=$(RELEASE_ARCH) go build -trimpath -buildvcs=false -o $(CURDIR)/$(RELEASE_DIR)/$$bin-$(VERSION)-linux-$(RELEASE_ARCH) ./cmd/$$bin); \
 	done; \
@@ -493,8 +561,26 @@ release: packages
 	(cd $(RELEASE_DIR) && sha256sum -- * >../SHA256SUMS && mv ../SHA256SUMS SHA256SUMS); \
 	n=$$(wc -l <$(RELEASE_DIR)/SHA256SUMS); \
 	echo "$@: $$n asset(s) for $(VERSION) linux/$(RELEASE_ARCH), selected by listing $(RELEASE_DIR) after the build"; \
-	if [ "$$n" -ne 37 ]; then echo "$@: expected 37 assets: 2 programs, 2 initrds, 30 package files, and the guest kernel's source, .config and build scripts" >&2; exit 1; fi; \
+	if [ "$$n" -ne 28 ]; then echo "$@: expected 28 assets: 2 programs, 2 initrds, 18 package files, the guest kernel's source, .config and build scripts, and the install bundle's chart, manifests and Talos extension" >&2; exit 1; fi; \
 	cat $(RELEASE_DIR)/SHA256SUMS
+
+# manifests packages the install bundle's chart, deploy/helm/mvmd, at the release's version as
+# deploy/manifests/mvmd-<version>.tgz and renders that package as plain manifests (ADR 0120 item 4)
+# into deploy/manifests/mvmd-$(VERSION).yaml, both of which the repository ignores: the chart's
+# images at the release's version, the release's namespace mvmd-system made in it, agent-sandbox's
+# CRDs included, and the webhook's serving pair issued by cert-manager, so no private key is in the
+# file. VERSION is the release's tag; it needs helm.
+.PHONY: manifests
+manifests:
+	@set -e; \
+	if ! printf '%s' "$(VERSION)" | grep -Eq '^v[0-9A-Za-z][0-9A-Za-z.+-]*$$'; then \
+	  echo "$@: VERSION is \"$(VERSION)\", not a tag name starting with v" >&2; exit 1; fi; \
+	v=$$(printf '%s' "$(VERSION)" | sed 's/^v//'); out=deploy/manifests/mvmd-$(VERSION).yaml; \
+	helm package deploy/helm/mvmd --version "$$v" --app-version "$(VERSION)" --destination deploy/manifests >/dev/null; \
+	helm template mvmd "deploy/manifests/mvmd-$$v.tgz" --namespace mvmd-system --include-crds \
+	  --set createNamespace=true --set controller.webhook.certManager.enabled=true >"$$out"; \
+	if grep -q 'tls.key:' "$$out"; then echo "$@: $$out holds a private key" >&2; rm -f "$$out"; exit 1; fi; \
+	echo "$@: deploy/manifests/mvmd-$$v.tgz and $$out, $$(grep -c '^kind:' "$$out") object(s)"
 
 # sign-release signs the package files and SHA256SUMS of $(RELEASE_DIR), as make release wrote them,
 # with mvm-pkgsign (ADR 0106): a header signature in each .rpm (rpmsign), a detached <file>.sig beside
@@ -518,7 +604,7 @@ sign-release:
 # at /naru. Those prefixed targets are the recipes; run them by hand only inside the builder.
 # in_builder runs one of them with the variables the recipes read. A path given in a variable must
 # be inside the repository, and the container sees it under /naru.
-.PHONY: image image-upgrade disk image-release image-repro source-archive nodes judge-serial test-qemu test-fleet test-count test-release-upgrade in-builder-image in-builder-image-upgrade in-builder-disk in-builder-image-release
+.PHONY: image image-upgrade disk image-release image-repro source-archive nodes judge-serial test-qemu test-count test-release-upgrade in-builder-image in-builder-image-upgrade in-builder-disk in-builder-image-release
 BUILDER := image/builder/run.sh
 container_path = $(if $(1),$(if $(filter $(CURDIR)/%,$(abspath $(1))),/naru/$(patsubst $(CURDIR)/%,%,$(abspath $(1))),$(error $(1) is outside the repository, which is all the builder container sees)))
 in_builder = $(BUILDER) make $(1) IMAGE_VERSION='$(IMAGE_VERSION)' TEST_ROOT='$(call container_path,$(TEST_ROOT))' PREV_MANIFEST='$(call container_path,$(PREV_MANIFEST))' RECREATE='$(RECREATE)' $(2)
@@ -679,27 +765,6 @@ test-qemu:
 	if ! (cd tooling/qemu && MVM_ROOT=$(CURDIR) MVM_IMAGE_DIR=$(IMAGE) MVM_GUEST_DIR=$(GUEST) MVM_UPGRADE_DIR=$(UPGRADE) MVM_TESTROOT=$(TESTROOT) go test -tags qemu_real -count=1 -v -timeout 60m -run '^TestNode_' ./tests) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
 	$(MAKE) --no-print-directory test-count TARGET=$@ LOG="$$log" PATTERN='TestNode_'
-
-# test-fleet runs the TestFleet_ scenarios of tooling/qemu/fleet on package hosts: each host is a VM
-# of the Debian 13 cloud image tooling/debian/fetch.sh pins, which installs the packages `make
-# packages` builds, at FLEET_VERSION, with cloud-init (naru ADR 0142, ADR 0080); no host boots the
-# naru image. It needs /dev/kvm with nested virtualization, qemu-system-x86_64, qemu-img and
-# mkfs.ext4, has a timeout of its own and the same count check as test-qemu. The hosts install the
-# sluice package mvm-hostd depends on from SLUICE_PACKAGES_DIR, which holds sluice's .deb of
-# SLUICE_VERSION for amd64, from its release or sluice's own make packages at that tag (ADR 0151).
-FLEET_VERSION := v0.0.0-fleet.1
-FLEET_INPUTS := $(BUILD)/fleet
-test-fleet:
-	@set -e; \
-	if [ -z "$(SLUICE_PACKAGES_DIR)" ]; then echo "$@: SLUICE_PACKAGES_DIR is not set; it holds sluice's .deb of $(SLUICE_VERSION)" >&2; exit 2; fi; \
-	ls "$(SLUICE_PACKAGES_DIR)"/sluice_$$(echo "$(SLUICE_VERSION)" | sed 's/^v//; s/-/~/')_amd64.deb >/dev/null; \
-	$(MAKE) --no-print-directory packages VERSION=$(FLEET_VERSION); \
-	tooling/debian/fetch.sh $(FLEET_INPUTS)/debian; \
-	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (set -a; . $(FLEET_INPUTS)/debian/inputs.env; . $(VMM_FETCH)/firecracker/inputs.env; set +a; \
-	  cd tooling/qemu && MVM_ROOT=$(CURDIR) MVM_PACKAGES_DIR=$(PACKAGES_DIR) MVM_SLUICE_PACKAGES_DIR=$(SLUICE_PACKAGES_DIR) go test -tags qemu_real -count=1 -v -timeout 180m -run '^TestFleet_' ./fleet) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
-	cat "$$log"; \
-	$(MAKE) --no-print-directory test-count TARGET=$@ LOG="$$log" PATTERN='TestFleet_'
 
 # test-count judges the log of a `go test -v` run of the QEMU tests, for the targets above and
 # below: it prints how many tests matching PATTERN passed and how many skipped, and fails when none

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -39,8 +40,22 @@ const (
 type SandboxObject struct {
 	UID             string
 	ResourceVersion string
+	Labels          map[string]string
 	Annotations     map[string]string
 	Conditions      []metav1.Condition
+	// OperatingMode is spec.operatingMode, and Deleting says the Sandbox has
+	// a deletion timestamp.
+	OperatingMode string
+	Deleting      bool
+	// NodeSelectorTerms are the required node affinity terms of the Sandbox's
+	// podTemplate, which its next Pod is scheduled by.
+	NodeSelectorTerms []corev1.NodeSelectorTerm
+}
+
+// SandboxReader reads a Sandbox from the cluster's API server as the node agent's own
+// ServiceAccount; a Sandbox it does not hold is ErrSandboxNotFound.
+type SandboxReader interface {
+	Sandbox(ctx context.Context, ref nodeapi.Sandbox) (SandboxObject, error)
 }
 
 // ErrSandboxNotFound is a Sandbox the API server does not hold, such as the
@@ -57,7 +72,7 @@ var ErrSandboxConflict = errors.New("sandbox changed since it was read")
 // answers the new one; one against an older version is ErrSandboxConflict,
 // so a write never undoes another's.
 type SandboxWriter interface {
-	Sandbox(ctx context.Context, ref nodeapi.Sandbox) (SandboxObject, error)
+	SandboxReader
 	// SetAnnotation sets key to value, or removes it when value is nil.
 	SetAnnotation(ctx context.Context, ref nodeapi.Sandbox, resourceVersion, key string, value *string) (string, error)
 	// SetConditions replaces the status's conditions with conditions.
@@ -84,8 +99,10 @@ type Reporter struct {
 	log       *slog.Logger
 	now       func() time.Time
 
-	// written holds, per Sandbox, what was last written on it and when.
+	// written holds, per Sandbox, what was last written on it and when;
+	// seeded says it was first filled from the records' Reported.
 	written map[nodeapi.Sandbox]report
+	seeded  bool
 }
 
 // report is what the Reporter writes on one Sandbox; asleep is nil for a VM
@@ -142,6 +159,7 @@ type heldVM struct {
 	disk      *diskSleep
 	memory    *podMemory
 	stale     []snapshotRef
+	layers    []string
 }
 
 // vm answers the VM a call acts on, kept in s's records.
@@ -170,7 +188,7 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 		}
 		h := heldVM{
 			runtime: s.runtimes[vmc.Handler], key: vmc.ID, machineID: vmc.MachineID, podUID: c.Pod.UID, stopped: vmc.Proc.Status == statusStopped,
-			stale: slices.Clone(vmc.StaleSnapshots),
+			stale: slices.Clone(vmc.StaleSnapshots), layers: slices.Clone(vmc.PluginLayers),
 		}
 		if vmc.Disk != nil {
 			d := *vmc.Disk
@@ -185,8 +203,18 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 	return held
 }
 
-// report makes one pass over the node's VMs.
+// report makes one pass over the node's VMs. The first pass also takes
+// in the Sandboxes the records say were reported on, as written long ago:
+// one still held is written again and one no longer held is withdrawn.
 func (r *Reporter) report(ctx context.Context) {
+	if !r.seeded {
+		for _, sandbox := range r.shim.reported() {
+			if _, ok := r.written[sandbox]; !ok {
+				r.written[sandbox] = report{}
+			}
+		}
+		r.seeded = true
+	}
 	held := r.shim.heldVMs()
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
 		want, ok := r.wanted(ctx, held[sandbox])
@@ -202,6 +230,7 @@ func (r *Reporter) report(ctx context.Context) {
 		}
 		want.at = r.now()
 		r.written[sandbox] = want
+		r.shim.setReported(sandbox, true)
 	}
 	for _, sandbox := range slices.SortedFunc(maps.Keys(r.written), compareSandbox) {
 		if _, still := held[sandbox]; still {
@@ -212,6 +241,32 @@ func (r *Reporter) report(ctx context.Context) {
 			continue
 		}
 		delete(r.written, sandbox)
+		r.shim.setReported(sandbox, false)
+	}
+}
+
+// reported answers the Sandboxes the records say were reported on.
+func (s *Shim) reported() []nodeapi.Sandbox {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.recs.Reported)
+}
+
+// setReported records sandbox as reported on, or no longer, saving the
+// records when that changes them.
+func (s *Shim) setReported(sandbox nodeapi.Sandbox, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slices.Contains(s.recs.Reported, sandbox) == on {
+		return
+	}
+	if on {
+		s.recs.Reported = append(s.recs.Reported, sandbox)
+	} else {
+		s.recs.Reported = slices.DeleteFunc(s.recs.Reported, func(o nodeapi.Sandbox) bool { return o == sandbox })
+	}
+	if err := s.save(); err != nil {
+		s.log.Warn("save records", "error", err)
 	}
 }
 

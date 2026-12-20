@@ -38,6 +38,7 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/hostnet"
 	imagememory "github.com/garamsh/mvmd/daemon/internal/image/memory"
 	"github.com/garamsh/mvmd/daemon/internal/instrument"
+	"github.com/garamsh/mvmd/daemon/internal/layerdir"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
 	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
@@ -164,7 +165,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	sub := &Substitutes{
 		Driver: machinememory.NewDriver(machine.DriverInfo{
 			Name: "memory", Version: "1", CPUModel: "memory-cpu",
-			Capabilities: []machine.Capability{machine.CapabilityDiskHotplug, machine.CapabilityCPUResize, machine.CapabilityMemoryResize, machine.CapabilitySnapshot, machine.CapabilityHostDirectory},
+			Capabilities: []machine.Capability{machine.CapabilityDiskHotplug, machine.CapabilityCPUResize, machine.CapabilityMemoryResize, machine.CapabilitySnapshot, machine.CapabilityHostDirectory, machine.CapabilityNestedVirtualization},
 		}),
 		Network:       machinememory.NewNetwork(),
 		Disks:         machinememory.NewDisk(),
@@ -277,6 +278,13 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 			return nil, err
 		}
 		machineOpts = append(machineOpts, machine.WithHostDirectories(host))
+	}
+	if l := cfg.Layers; l != nil {
+		layers, err := layerdir.New(l.Directory)
+		if err != nil {
+			return nil, err
+		}
+		machineOpts = append(machineOpts, machine.WithLayers(layers))
 	}
 	log := events.NewService(eventsKept)
 	deadline := fencing.NewService(clock, db.Deadline(), supervisors, log, fencing.WithFences(db.Fences()))

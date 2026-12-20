@@ -169,4 +169,5 @@ func (f *fakeIssuer) setKeys(keys ...jose.JSONWebKey) {
 	f.keys.Store(&jose.JSONWebKeySet{Keys: keys})
 }
 
-func ptr[T any](v T) *T { return &v }
+//go:fix inline
+func ptr[T any](v T) *T { return new(v) }

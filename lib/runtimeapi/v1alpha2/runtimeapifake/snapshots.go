@@ -77,8 +77,9 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 }
 
 // RestoreMachine implements v1alpha2.RuntimeServiceServer: a new Machine, Running, with the
-// snapshot's spec and annotations, the request's network policy and cgroup, and exactly the snapshot's
-// disks, each held by no Machine and of the size the snapshot recorded.
+// snapshot's spec and annotations, the request's network policy and cgroup, exactly the snapshot's
+// disks, each held by no Machine and of the size the snapshot recorded, and its layers, each still in
+// the node's layer directory.
 func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineRequest) (*v1alpha2.RestoreMachineResponse, error) {
 	if err := req.Validate(); err != nil {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, err.Error())
@@ -95,6 +96,11 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	if req.GetCgroup() != "" {
 		if _, err := v1alpha2.CgroupPath(req.GetCgroup()); err != nil {
 			return nil, invalid("cgroup: " + err.Error())
+		}
+	}
+	if req.GetHostname() != "" {
+		if err := v1alpha2.CheckHostname(req.GetHostname()); err != nil {
+			return nil, invalid("hostname: " + err.Error())
 		}
 	}
 	s.mu.Lock()
@@ -129,6 +135,11 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "disk "+sd.GetDiskId()+" of the snapshot is held by Machine "+d.pb.GetHolderMachineId())
 		case d.pb.GetSizeBytes() != sd.GetSizeBytes():
 			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "disk "+sd.GetDiskId()+" of the snapshot changed since it was taken")
+		}
+	}
+	for _, l := range snap.machine.GetLayers() {
+		if _, ok := s.layers[l.GetDigest()]; !ok {
+			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "layer "+l.GetDigest()+" of the snapshot is not in the node's layer directory")
 		}
 	}
 	pb := proto.CloneOf(snap.machine)

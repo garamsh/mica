@@ -113,13 +113,13 @@ func TestCheck_RootWithNoGoWorkFails(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// The layers tree holds every import of an API that the direction runtime ← mvm-hostd ← mvm-orchd
-// allows, and mvmctl/, which the direction does not bound, importing four of them.
+// The layers tree holds every import of an API that the direction runtime ← mvm-node ← the containerd shim
+// allows, and mvmctl/, which the direction does not bound, importing three of them.
 func TestCheck_ImportsAlongTheProgramsDirectionPass(t *testing.T) {
 	res := check(t, "layers")
 	assert.Empty(t, res.LayerViolations)
 	assert.Empty(t, res.Violations)
-	assert.Equal(t, 10, res.Modules)
+	assert.Equal(t, 7, res.Modules)
 }
 
 // Each case is the layers tree with one file more, which makes one import against the direction.
@@ -127,13 +127,12 @@ func TestCheck_ImportOfAnAPIAgainstTheProgramsDirectionFails(t *testing.T) {
 	for _, tc := range []struct {
 		name, dir, pkg, api, layer string
 	}{
-		{"the runtime imports a client's API", "daemon", "daemon", "lib/hostapi", "daemon"},
-		{"orchd skips hostd for the runtime API", "orch", "orch", "lib/runtimeapi", "orch"},
-		{"the proxy imports the host API", "proxy", "proxy", "lib/hostapi", "proxy"},
-		{"the proxy imports the Machine API", "proxy", "proxy", "lib/machineapi", "proxy"},
-		{"the runtime API imports another API", "lib/runtimeapi", "runtimeapi", "lib/hostapi", "lib/runtimeapi"},
-		{"the host API imports orch's", "lib/hostapi", "hostapi", "lib/orchapi", "lib/hostapi"},
-		{"the route API imports the host API", "lib/routeapi", "routeapi", "lib/hostapi", "lib/routeapi"},
+		{"the runtime imports a client's API", "daemon", "daemon", "lib/nodeapi", "daemon"},
+		{"the shim skips mvm-node for the runtime API", "shim", "shim", "lib/runtimeapi", "shim"},
+		{"the shim imports the node API", "shim", "shim", "lib/nodeapi", "shim"},
+		{"the runtime API imports another API", "lib/runtimeapi", "runtimeapi", "lib/shimapi", "lib/runtimeapi"},
+		{"the shim API imports the runtime API", "lib/shimapi", "shimapi", "lib/runtimeapi", "lib/shimapi"},
+		{"the node API imports the shim API", "lib/nodeapi", "nodeapi", "lib/shimapi", "lib/nodeapi"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

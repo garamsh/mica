@@ -3,12 +3,9 @@ go 1.26.0
 use (
 	./daemon
 	./host
-	./lib/hostapi
-	./lib/machineapi
-	./lib/orchapi
-	./lib/routeapi
+	./lib/nodeapi
 	./lib/runtimeapi
+	./lib/shimapi
 	./mvmctl
-	./orch
-	./proxy
+	./shim
 )

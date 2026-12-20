@@ -8,13 +8,13 @@ import (
 
 func TestPluginBuild_RefusesABaseWithoutADigest(t *testing.T) {
 	_, err := run(t, "plugin", "build", t.TempDir(), "--base", "debian:12", "--output", t.TempDir(),
-		"--machine-api", "https://127.0.0.1:1", "--cert", "c", "--key", "k", "--ca", "a")
+		"--runtime", "/nonexistent/mvmd.sock")
 	require.ErrorContains(t, err, "repository@sha256")
 }
 
 func TestPluginBuild_RefusesAnOptionWithoutAValue(t *testing.T) {
 	_, err := run(t, "plugin", "build", t.TempDir(), "--base", "r/b@sha256:"+zeros, "--option", "version",
-		"--output", t.TempDir(), "--machine-api", "https://127.0.0.1:1", "--cert", "c", "--key", "k", "--ca", "a")
+		"--output", t.TempDir(), "--runtime", "/nonexistent/mvmd.sock")
 	require.ErrorContains(t, err, "<id>=<value>")
 }
 

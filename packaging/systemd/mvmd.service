@@ -15,6 +15,9 @@ RequiresMountsFor=/var/lib/mvmd/images
 Type=exec
 Slice=mvm.slice
 RuntimeDirectory=mvmd
+# mvmd runs as root with only the capabilities it, its supervisors and each virtiofsd use; the call
+# each one is for, and why the user stays root, are in docs/architecture/runtime.md §Privileges.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_IPC_LOCK CAP_KILL CAP_MKNOD CAP_NET_ADMIN CAP_SETFCAP CAP_SETGID CAP_SETPCAP CAP_SETUID CAP_SYS_ADMIN CAP_SYS_NICE CAP_SYS_PTRACE
 ExecStartPre=/usr/bin/mkdir -p /sys/fs/cgroup/mvmd-supervisors
 # The configuration is rendered at each start from the operator's template, the guest files the
 # installed mvm-guest package names and the VMMs the installed mvm-vmm-* packages name (ADR 0090), so

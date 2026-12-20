@@ -1,6 +1,6 @@
 # ADR 0045: each network of a host is closed by default by an nftables table hostd writes, and WireGuard carries the networks between hosts
 
-> Status: accepted
+> Status: retired by PR #1250: the host networks and the WireGuard mesh were removed with mvm-hostd (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

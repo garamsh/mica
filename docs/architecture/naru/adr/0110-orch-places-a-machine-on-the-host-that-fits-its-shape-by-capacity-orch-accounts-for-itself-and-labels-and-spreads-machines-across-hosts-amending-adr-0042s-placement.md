@@ -1,6 +1,6 @@
 # ADR 0110: orch places a Machine on the host that fits its shape, by capacity orch accounts for itself and by labels, and spreads Machines across hosts, amending ADR 0042's placement
 
-> Status: accepted; item 4 amended by [mvmd ADR 0112](../../adr/0112-orch-places-a-machine-only-on-a-host-that-runs-an-egress-gateway-and-a-machine-bound-to-a-host-that-lost-its-gateway-waits-amending-naru-adr-0110-item-4.md)
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted; item 4 amended by [mvmd ADR 0112](../../adr/0112-orch-places-a-machine-only-on-a-host-that-runs-an-egress-gateway-and-a-machine-bound-to-a-host-that-lost-its-gateway-waits-amending-naru-adr-0110-item-4.md)
 > Date: 2026-11-24
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -11,9 +11,9 @@ It amends by reference [ADR 0042](./0042-the-groups-engine-plans-from-observatio
 
 ## Context
 
-- **What a host reports.** `GET /v1/host` reports the host's `capacity` and what is `free` (CPU, memory, state disk), its region and labels, its mvmd Driver and its Machine prefixes ([host.md](../host.md)). mvmd measures the totals at each call and admits no call by capacity: overcommit and reserving for the host are the client's policy (garamsh/mvmd `runtime-api.md` §Observation, "mvmd admits no call by capacity", at `2a07ba313c0a2c424ba9badf40ea9c36ec670e14`).
+- **What a host reports.** `GET /v1/host` reports the host's `capacity` and what is `free` (CPU, memory, state disk), its region and labels, its mvmd Driver and its Machine prefixes ([host.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md)). mvmd measures the totals at each call and admits no call by capacity: overcommit and reserving for the host are the client's policy (garamsh/mvmd `runtime-api.md` §Observation, "mvmd admits no call by capacity", at `2a07ba313c0a2c424ba9badf40ea9c36ec670e14`).
 - **What `free` lags.** It subtracts only running Machines. A Machine placed but not yet created, a stopped Machine whose volumes are kept, and a move's reserved target are all invisible in it, so two placements in one pass would both see the same free memory.
-- **Labels exist.** A host has a region and up to 64 labels that an operator sets ([orch.md](../orch.md) §Region and labels). Whether a host is nested in a VM or bare metal, and which GPUs it has, are facts the host can read about itself.
+- **Labels exist.** A host has a region and up to 64 labels that an operator sets ([orch.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/orch.md) §Region and labels). Whether a host is nested in a VM or bare metal, and which GPUs it has, are facts the host can read about itself.
 - **Precedents.**
   - **Fly.io.** flaps "runs a quick best-fit ranking over the workers with space" in the requested region, and a request that does not fit fails rather than wait (fly.io/blog/carving-the-scheduler-out-of-our-orchestrator).
   - **E2B.** The API samples orchestrator nodes "best-of-K" by CPU and hugepage load (e2b-dev/runtime `docs/ARCHITECTURE.md` at `30a39cf3364197c162576f3823bb7e927f6c82d5`).
@@ -41,9 +41,9 @@ It amends by reference [ADR 0042](./0042-the-groups-engine-plans-from-observatio
 6. **A Machine that fits nowhere waits, and says why.** Its phase is `pending`. Its reason names the first condition no host met, in the order of item 4. The caller reads which part of its spec or shape it is ("no host fits the memory"), and the operator API reads it with the figures ("no host has 16 GiB of memory free; the most free is 12 GiB"), so a caller learns nothing of the fleet's capacity. Each pass tries again, and each new reason is an event. A use that cannot wait deletes the Machine. Fly.io fails such a request at once, but a use's controller reconciles anyway, and waiting keeps the place in line when a host returns.
 7. **A Machine moves only when asked.** There is no automatic rebalancing.
    - **An operator's move.** `POST /v1/machines/{caller}/{name}/move` on orch's operator API (operator, automation, root), with an optional shape that narrows the target, is `naructl machine move`. A target is chosen as for a new Machine, the source host excluded.
-   - **Drain.** Draining a host ([orch.md](../orch.md) §Drain) moves its Machines, one at a time per host and two at a time in the fleet. A Machine that fits nowhere else stays, and the drain holds with an event naming it.
+   - **Drain.** Draining a host ([orch.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/orch.md) §Drain) moves its Machines, one at a time per host and two at a time in the fleet. A Machine that fits nowhere else stays, and the drain holds with an event naming it.
    - **A Machine is never moved to balance load**, so a use sees a move only when an operator or a drain asked for one.
-8. **Machines are their own reconciler, not a group.** The groups engine ([groups.md](../groups.md)) keeps a count of identical members. A Machine is one record that a use made, and it is placed and moved by `orch/internal/machines`, which shares the allocator `orch/internal/prefixes`, the host client and the allocation records of item 2 with the groups engine.
+8. **Machines are their own reconciler, not a group.** The groups engine ([groups.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/groups.md)) keeps a count of identical members. A Machine is one record that a use made, and it is placed and moved by `orch/internal/machines`, which shares the allocator `orch/internal/prefixes`, the host client and the allocation records of item 2 with the groups engine.
 
 ## Options considered
 

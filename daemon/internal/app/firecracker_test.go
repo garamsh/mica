@@ -155,6 +155,24 @@ func TestFirecracker_ConfigParses(t *testing.T) {
 	cfg, err = app.ParseConfig([]byte(allKeys))
 	require.NoError(t, err)
 	assert.Equal(t, &app.RegistryConfig{CredentialsFile: "/etc/mvmd/registry.json", CredentialHelpers: map[string]string{"helper.example": "example"}, CAFile: "/etc/mvmd/ca.pem"}, cfg.Registry)
+
+	// Control for the refusals of the image_store section: each mode, and the
+	// re-hash under digest-at-pull, is accepted.
+	assert.Nil(t, cfg.ImageStore, "no section is the default, fs-verity")
+	for section, want := range map[string]app.ImageStoreConfig{
+		`{}`:                             {},
+		`{"integrity":"fs-verity"}`:      {Integrity: "fs-verity"},
+		`{"integrity":"digest-at-pull"}`: {Integrity: "digest-at-pull"},
+		`{"integrity":"digest-at-pull","rehash_on_boot":true}`: {Integrity: "digest-at-pull", RehashOnBoot: true},
+	} {
+		cfg, err = app.ParseConfig([]byte(imageStoreRaw("firecracker", fcSection+cvSection+dkSection+nwSection, section)))
+		require.NoError(t, err, section)
+		assert.Equal(t, &want, cfg.ImageStore, section)
+	}
+}
+
+func imageStoreRaw(driver, sections, section string) string {
+	return strings.Replace(rawConfig(driver, sections, fcSupervise), `"driver"`, `"image_store":`+section+`,"driver"`, 1)
 }
 
 func TestFirecracker_ConfigRefuses(t *testing.T) {
@@ -183,6 +201,10 @@ func TestFirecracker_ConfigRefuses(t *testing.T) {
 		{"an option the disk section does not read", strings.Replace(rawConfig("firecracker", fcSection+cvSection+dkSection+nwSection, fcSupervise), `"mkfs":"/sbin/mkfs.ext4"`, `"mkfs":"/sbin/mkfs.ext4","extra":1`, 1), "unknown field"},
 		{"the conversion section with the memory driver", rawConfig("memory", cvSection, fcSupervise), "conversion section is for"},
 		{"the registry section with the memory driver", registry("memory", "", `{"credentials_file":"/c"}`), "registry section is for"},
+		{"an integrity mode the image store does not know", imageStoreRaw("firecracker", fcSection+cvSection+dkSection+nwSection, `{"integrity":"off"}`), `image_store.integrity "off" is not one of`},
+		{"an integrity mode spelt otherwise", imageStoreRaw("firecracker", fcSection+cvSection+dkSection+nwSection, `{"integrity":"fsverity"}`), "image_store.integrity"},
+		{"a re-hash under fs-verity", imageStoreRaw("firecracker", fcSection+cvSection+dkSection+nwSection, `{"rehash_on_boot":true}`), "image_store.rehash_on_boot"},
+		{"the image_store section with the memory driver", imageStoreRaw("memory", "", `{"integrity":"digest-at-pull"}`), "image_store section is for"},
 		{"a relative credentials file", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"credentials_file":"c"}`), "registry.credentials_file"},
 		{"a registry section with no key", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{}`), "sets none of"},
 		{"a relative CA file", registry("firecracker", fcSection+cvSection+dkSection+nwSection, `{"ca_file":"ca.pem"}`), "registry.ca_file"},

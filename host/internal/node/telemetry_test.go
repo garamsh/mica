@@ -29,6 +29,9 @@ func collected(t *testing.T, reader *sdkmetric.ManualReader) (map[string]int64, 
 		for _, m := range sm.Metrics {
 			switch data := m.Data.(type) {
 			case metricdata.Sum[int64]:
+				if m.Name != SandboxCount {
+					continue
+				}
 				for _, p := range data.DataPoints {
 					state, _ := p.Attributes.Value(SandboxState)
 					counts[state.AsString()] = p.Value

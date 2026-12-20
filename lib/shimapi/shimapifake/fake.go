@@ -27,8 +27,10 @@ import (
 type Fake struct {
 	v1alpha1.UnimplementedShimServiceServer
 
-	mu         sync.Mutex
-	versions   []string
+	mu       sync.Mutex
+	versions []string
+	// Release is the release Info answers, "" for an unstamped node agent.
+	Release    string
 	nextPID    uint32
 	containers map[string]*container
 }
@@ -148,7 +150,7 @@ func (f *Fake) newProcess(stdio *v1alpha1.Stdio) *process {
 
 // Info answers the versions the fake serves.
 func (f *Fake) Info(context.Context, *v1alpha1.InfoRequest) (*v1alpha1.InfoResponse, error) {
-	return &v1alpha1.InfoResponse{ApiVersions: f.versions, NodeAgentVersion: "shimapifake"}, nil
+	return &v1alpha1.InfoResponse{ApiVersions: f.versions, NodeAgentVersion: "shimapifake", Release: f.Release}, nil
 }
 
 // Create holds a new container, created and not started.

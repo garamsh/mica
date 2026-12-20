@@ -54,6 +54,19 @@ type storedMachine struct {
 	// Agent is absent from a record written before it existed, and from one
 	// whose Machine's agent has not said what it serves (ADR 0118 item 12).
 	Agent *storedAgent `json:"Agent,omitempty"`
+	// Layers is absent from a record written before it existed (ADR 0180),
+	// and from one whose Machine has attached no layer.
+	Layers []storedLayer `json:"Layers,omitempty"`
+	// NestedVirtualization is absent from a record written before it existed
+	// (ADR 0180 item 7), and from one whose Machine has none.
+	NestedVirtualization bool `json:"NestedVirtualization,omitempty"`
+}
+
+// storedLayer is a plugin layer a Machine has attached.
+type storedLayer struct {
+	Digest    string `json:"Digest"`
+	SizeBytes uint64 `json:"SizeBytes"`
+	UUID      string `json:"UUID"`
 }
 
 type storedSpec struct {
@@ -104,6 +117,9 @@ type storedSpec struct {
 	// Cgroup is absent from a record written before it existed, and from one
 	// whose Machine was created with none.
 	Cgroup string `json:"Cgroup,omitempty"`
+	// Hostname is absent from a record written before it existed (ADR 0172),
+	// and from one whose Machine kept its snapshot's identity or was created.
+	Hostname string `json:"Hostname,omitempty"`
 }
 
 // storedHostDirectory is a Machine's host directory as it is written.
@@ -428,6 +444,7 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 		Annotations:        s.Annotations,
 		HostDirectory:      storeHostDirectory(s.HostDirectory),
 		Cgroup:             s.Cgroup,
+		Hostname:           s.Hostname,
 	}, nil
 }
 
@@ -523,6 +540,7 @@ func (s storedSpec) load() (machine.Spec, error) {
 		Annotations:        s.Annotations,
 		HostDirectory:      loadHostDirectory(s.HostDirectory),
 		Cgroup:             s.Cgroup,
+		Hostname:           s.Hostname,
 	}, nil
 }
 
@@ -564,11 +582,31 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		Network:       storedNetwork{MAC: m.Network.MAC, Addresses: m.Network.Addresses, Gateways: m.Network.Gateways, Resolvers: m.Network.Resolvers, RoutedPrefixes: m.Network.RoutedPrefixes},
 		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest,
 		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending,
-		FenceLapsedAt: m.FenceLapsedAt,
-		Entrypoint:    storeIDs(m.Entrypoint),
-		EntrypointEnd: end,
-		Agent:         storeAgent(m.Agent),
+		FenceLapsedAt:        m.FenceLapsedAt,
+		Entrypoint:           storeIDs(m.Entrypoint),
+		EntrypointEnd:        end,
+		Agent:                storeAgent(m.Agent),
+		Layers:               storeLayers(m.Layers),
+		NestedVirtualization: m.Hardware.NestedVirtualization,
 	}, nil
+}
+
+// storeLayers is the stored form of the layers, nil for none.
+func storeLayers(layers []machine.Layer) []storedLayer {
+	var out []storedLayer
+	for _, l := range layers {
+		out = append(out, storedLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	return out
+}
+
+// layersOf is what the stored layers are, nil for none.
+func layersOf(stored []storedLayer) []machine.Layer {
+	var out []machine.Layer
+	for _, l := range stored {
+		out = append(out, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	return out
 }
 
 // storeAgent is the stored form of the agent, nil for none.
@@ -651,6 +689,8 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		Entrypoint:    s.Entrypoint.ids(),
 		EntrypointEnd: end,
 		Agent:         s.Agent.agent(),
+		Layers:        layersOf(s.Layers),
+		Hardware:      machine.Hardware{NestedVirtualization: s.NestedVirtualization},
 	}, nil
 }
 

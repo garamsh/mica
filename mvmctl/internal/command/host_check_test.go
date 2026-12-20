@@ -21,8 +21,9 @@ func TestHostCheck_PrintsEveryConditionOfTheHostItRunsOn(t *testing.T) {
 		case strings.HasPrefix(l, "ok "):
 		case strings.HasPrefix(l, "missing "):
 			missing++
+		case strings.HasPrefix(l, "warning "):
 		default:
-			t.Errorf("%q is neither ok nor missing", l)
+			t.Errorf("%q is none of ok, warning and missing", l)
 		}
 	}
 	if missing == 0 {
@@ -46,4 +47,19 @@ func TestHostCheck_TakesNoArgument(t *testing.T) {
 func TestHostImageCache_TakesNoArgument(t *testing.T) {
 	_, err := run(t, "host", "image-cache", "extra")
 	require.ErrorContains(t, err, "0 argument(s) expected, got 1")
+}
+
+func TestHostCheck_UnderDigestAtPullWarnsOfTheImageCacheAndCountsItMet(t *testing.T) {
+	out, err := run(t, "host", "check", "--state-dir", t.TempDir(), "--image-integrity", "digest-at-pull")
+
+	assert.Contains(t, out, "warning  mvmd's image cache")
+	assert.Contains(t, out, "ADR 0171 item 4")
+	if err != nil {
+		assert.NotContains(t, err.Error(), "image cache", "a warning is not a missing condition")
+	}
+}
+
+func TestHostCheck_RefusesAnIntegrityItDoesNotKnow(t *testing.T) {
+	_, err := run(t, "host", "check", "--state-dir", t.TempDir(), "--image-integrity", "off")
+	require.ErrorContains(t, err, `--image-integrity "off" is not one of`)
 }

@@ -1,0 +1,14 @@
+{{- /*
+mvmd's own CRDs, copies of lib/workspaceapi's, which the chart test holds equal. They are templates
+and not crds/, so an upgrade applies them first, as ADR 0120 item 6's order asks, and keeps them on
+uninstall. agent-sandbox's CRDs are its chart's crds/.
+*/ -}}
+{{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
+---
+{{ $crd := $.Files.Get $path | fromYaml -}}
+{{- $_ := set $crd.metadata "annotations" (merge ($crd.metadata.annotations | default dict) (dict "helm.sh/resource-policy" "keep")) -}}
+{{- $_ := set $crd.metadata "labels" (merge ($crd.metadata.labels | default dict) (include "mvmd.labels" $ | fromYaml)) -}}
+{{ toYaml $crd }}
+{{- end }}
+---
+{{ $.Files.Get "files/egressroutes-reader.yaml" }}

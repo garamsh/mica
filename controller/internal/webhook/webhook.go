@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -20,6 +21,7 @@ import (
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
 	"github.com/garamsh/mvmd/controller/internal/snapshotref"
+	"github.com/garamsh/mvmd/lib/podpolicy"
 )
 
 // The paths the webhooks are served at, which the registration's clientConfig names.
@@ -35,8 +37,9 @@ const (
 const ReasonMachineLimit metav1.StatusReason = "machine-limit"
 
 // NewPodHandler returns the handler that refuses a created or updated Pod of an mvmd RuntimeClass
-// when checker finds a probe, a hostPath volume or a secret reference in it. Every other
-// operation, and every other Pod, is allowed.
+// when checker finds a probe, a hostPath volume or a secret reference in it. An update is refused
+// only for what the Pod before it did not already hold, so a Pod made before a rule was added can
+// still be updated. Every other operation, and every other Pod, is allowed.
 func NewPodHandler(checker podcheck.Checker, decoder admission.Decoder) admission.Handler {
 	return &podHandler{checker: checker, decoder: decoder}
 }
@@ -55,6 +58,17 @@ func (h *podHandler) Handle(_ context.Context, req admission.Request) admission.
 		return admission.Errored(http.StatusBadRequest, fmt.Errorf("decode pod: %w", err))
 	}
 	refusals := h.checker.Check(pod.Spec)
+	if req.Operation == admissionv1.Update && len(refusals) > 0 && len(req.OldObject.Raw) > 0 {
+		var old corev1.Pod
+		if err := h.decoder.DecodeRaw(req.OldObject, &old); err != nil {
+			return admission.Errored(http.StatusBadRequest, fmt.Errorf("decode the old pod: %w", err))
+		}
+		held := map[podpolicy.Refusal]bool{}
+		for _, refusal := range h.checker.Check(old.Spec) {
+			held[refusal] = true
+		}
+		refusals = slices.DeleteFunc(refusals, func(r podpolicy.Refusal) bool { return held[r] })
+	}
 	if len(refusals) == 0 {
 		return admission.Allowed("")
 	}

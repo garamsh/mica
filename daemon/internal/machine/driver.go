@@ -46,6 +46,9 @@ const (
 	// CapabilityHostDirectory gives a Machine one directory of the host through
 	// virtio-fs (ADR 0110).
 	CapabilityHostDirectory Capability = "host-directory"
+	// CapabilityNestedVirtualization gives a Machine's guest nested
+	// virtualization when a start asks for it (ADR 0180 item 7).
+	CapabilityNestedVirtualization Capability = "nested-virtualization"
 )
 
 // DriverInfo names the Driver in service and what it supports.
@@ -59,6 +62,14 @@ type DriverInfo struct {
 	// Limits is the most of a Machine the Driver accepts. The Driver enforces
 	// the same figures in Describe.
 	Limits DriverLimits
+	// IndexedState names the state files a restore of this Driver reads chunk
+	// by chunk from the store, which DescribeRestore is then given as their
+	// StateIndex (ADR 0177).
+	IndexedState []string
+	// GuestAgentDigest is the hex SHA-256 of the Guest Agent initrd the Driver
+	// boots every Machine with, which a client keys a template snapshot by
+	// (ADR 0184); empty for a Driver that pins none.
+	GuestAgentDigest string
 }
 
 // DriverLimits are the upper bounds a Driver enforces on a Machine's
@@ -149,11 +160,37 @@ type BootSpec struct {
 	// none: the supervisor and the VMM run below the path CgroupPath gives for
 	// it.
 	Cgroup string
+	// Hardware is what the Machine's starts give it beyond its resources; a
+	// Driver gives only what its capabilities report.
+	Hardware Hardware
+	// NewIdentity is set for a restore that gives the guest a new identity,
+	// the way a Machine is made from a template's snapshot (ADR 0118 item 2):
+	// a Driver that serves memory lazily records the pages such a guest
+	// touches when its snapshot carries no page list (ADR 0181).
+	NewIdentity bool
 }
 
 // HostDirectorySocket is the name in the run directory of the socket of the
 // virtiofsd of a Machine's host directory (ADR 0110).
 const HostDirectorySocket = "virtiofsd.sock"
+
+// PageServerSocket is the name in the run directory of the socket the page
+// server of a restore listens on for the VMM's userfaultfd (ADR 0177).
+const PageServerSocket = "memory.sock"
+
+// The page list of a restore served through userfaultfd: the order its guest
+// first touched the pages of its memory file (ADR 0181). Each name is a file
+// in the run directory beside PageServerSocket.
+const (
+	// PrefetchPages is the page list the snapshot carries, which the page
+	// server resolves ahead of the guest.
+	PrefetchPages = "memory.pages"
+	// RecordPages, present when the snapshot carries no list, has the page
+	// server record the guest's first touches at TouchedPages.
+	RecordPages = "memory.record"
+	// TouchedPages is the page list the page server records.
+	TouchedPages = "memory.touched"
+)
 
 // OSForm reports whether the boot is an OS-form Machine's, which names its own
 // initrd (ADR 0058).
@@ -290,6 +327,20 @@ type ProcessDescription struct {
 	// Cgroup is the boot's: the cgroup, in a form CgroupPath reads, the
 	// supervisor and the VMM run below in place of the node's own parents.
 	Cgroup string
+	// PageServer is the Driver's, for a restore whose guest memory is served
+	// through userfaultfd; nil for any other start.
+	PageServer *PageServer
+}
+
+// PageServer is what the supervisor starts before the VMM, confined as the VMM
+// is, to serve the guest's memory from a snapshot's chunks as the guest touches
+// it, listening at RunDir/PageServerSocket (ADR 0177).
+type PageServer struct {
+	// Index is the host path of the memory file's StateIndex.
+	Index string
+	// Chunks are the host paths of the chunks Index names, each a file named by
+	// its SHA-256 in hex.
+	Chunks []string
 }
 
 // RunFile is a host file the supervisor hard links into the Machine's run

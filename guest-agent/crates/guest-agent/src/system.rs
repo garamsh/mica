@@ -116,6 +116,14 @@ pub trait Clock: Send + Sync {
     fn set_realtime(&self, unix_nanos: i64) -> io::Result<()>;
 }
 
+/// The name the guest gives itself and its machine ID, which a restore into a new workspace
+/// replaces (ADR 0172).
+pub trait MachineIdentity: Send + Sync {
+    /// Set the kernel's hostname and `/etc/hostname` to `hostname`, and `/etc/machine-id` to
+    /// `machine_id`, each file only where the guest's `/etc` exists.
+    fn take(&self, hostname: &str, machine_id: &str) -> io::Result<()>;
+}
+
 /// What a hot-plugged disk looks like to the guest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskDevice {
@@ -232,6 +240,8 @@ pub struct System {
     pub entropy: Arc<dyn Entropy>,
     /// The wall clock.
     pub clock: Arc<dyn Clock>,
+    /// The guest's hostname and machine ID.
+    pub identity: Arc<dyn MachineIdentity>,
     /// The disks hot-plugged into the Machine.
     pub disks: Arc<dyn Disks>,
     /// The guest's vCPUs and memory.

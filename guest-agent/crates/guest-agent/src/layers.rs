@@ -290,7 +290,19 @@ mod tests {
     }
 
     impl Guest {
+        /// Make the guest in a mount namespace of the calling thread's own, every mount in it
+        /// private, as a guest's are under its agent. A host's mounts are commonly shared, as
+        /// systemd makes `/`, and `move_mount` with `MOVE_MOUNT_BENEATH` refuses a shared one
+        /// with `EINVAL`.
         fn new() -> io::Result<Self> {
+            nix::sched::unshare(nix::sched::CloneFlags::CLONE_NEWNS)?;
+            mount(
+                None::<&str>,
+                "/",
+                None::<&str>,
+                MsFlags::MS_REC | MsFlags::MS_PRIVATE,
+                None::<&str>,
+            )?;
             let dir = tempfile::tempdir()?;
             let at = |path: &str| dir.path().join(path);
             for (path, content) in [
@@ -357,7 +369,7 @@ mod tests {
         /// Every mount under the directory, the deepest first, as a Machine's stop leaves none.
         fn unmount_all(&self) {
             for _ in 0..8 {
-                let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+                let mounts = fs::read_to_string("/proc/thread-self/mountinfo").unwrap_or_default();
                 let mut points: Vec<&str> = mounts
                     .lines()
                     .filter_map(|line| line.split(' ').nth(4))
@@ -424,7 +436,7 @@ mod tests {
         guest.merge("usr", &[], 4)?;
         assert_eq!(guest.read("usr/bin/tool")?, "image");
         // The tree stays one mount on the root's overlay: each old overlay is detached.
-        let mounts = fs::read_to_string("/proc/self/mountinfo")?;
+        let mounts = fs::read_to_string("/proc/thread-self/mountinfo")?;
         let target = guest.path("root/usr").display().to_string();
         let on_tree = mounts
             .lines()

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -195,11 +197,48 @@ func TestNodeAPIProblems(t *testing.T) {
 	}
 }
 
-func TestNodeAPIStoppedVM(t *testing.T) {
-	srv, rt, _ := newNodeAPI(t)
+// A Sandbox whose VM the node holds but which ended is not running, not
+// absent; the control is a Sandbox the node holds nothing of, which is not
+// found.
+func TestNodeAPIStoppedVMIsNotRunningNotAbsent(t *testing.T) {
+	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
 	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	require.Eventually(t, func() bool {
+		target, _ := shim.vmOf(nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"})
+		return target == nil
+	}, 5*time.Second, 10*time.Millisecond, "the setup: the watch saw the VM stop")
+
 	resp := call(t, srv, "alice", sandboxPath+"/exec", `{"command":["echo","x"]}`)
-	// The watch may have seen the stop already, which takes the VM off the
-	// node; either way the call does not run.
-	assert.Contains(t, []int{http.StatusConflict, http.StatusNotFound}, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
+	assert.Equal(t, http.StatusConflict, resp.StatusCode)
+
+	resp = call(t, srv, "alice", "/v1/namespaces/team-a/sandboxes/other/exec", `{"command":["echo","x"]}`)
+	assert.Equal(t, nodeapi.ProblemSandboxNotFound.TypeURI(), problemOf(t, resp).Type)
+}
+
+// A command whose caller disconnects is killed in the VM, not left to run
+// with nothing reading it; the control is one whose caller stays, which ends
+// by itself and is not signalled.
+func TestNodeAPIExecOfADisconnectedCallerIsKilled(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	resp := call(t, srv, "alice", sandboxPath+"/exec", `{"command":["echo","stays"]}`)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	assert.NotContains(t, strings.Join(rt.callsMade(), "\n"), "SignalExec", "the control: a command read to its end is not signalled")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+sandboxPath+"/exec", strings.NewReader(`{"command":["sleep","infinity"]}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer alice")
+	go func() {
+		if resp, err := srv.Client().Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	require.Eventually(t, func() bool {
+		return strings.Contains(strings.Join(rt.callsMade(), "\n"), "Exec ctr-1 sleep infinity")
+	}, 5*time.Second, 10*time.Millisecond, "the setup: the command started")
+	cancel()
+	assert.Eventually(t, func() bool {
+		return strings.Contains(strings.Join(rt.callsMade(), "\n"), "SignalExec nodeapi-")
+	}, 5*time.Second, 10*time.Millisecond, "the command is killed once its caller is gone")
 }

@@ -3,7 +3,6 @@ module github.com/garamsh/mvmd/tooling/bench
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/machineapi v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/nodeapi v0.0.0-00010101000000-000000000000
 	github.com/stretchr/testify v1.12.1
 	k8s.io/api v0.37.4
@@ -15,7 +14,6 @@ require (
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
-	github.com/garamsh/sluice/sealed v0.1.0-dev.2 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-openapi/jsonpointer v1.0.0 // indirect
 	github.com/go-openapi/jsonreference v1.0.0 // indirect
@@ -58,7 +56,5 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
-
-replace github.com/garamsh/mvmd/lib/machineapi => ../../lib/machineapi
 
 replace github.com/garamsh/mvmd/lib/nodeapi => ../../lib/nodeapi
