@@ -145,9 +145,12 @@ type procKey struct{ container, exec string }
 // again from where it stopped, so the node agent's restart changes nothing a
 // shim sees. watchInterval zero is DefaultWatchInterval.
 func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterval time.Duration) (*Shim, error) {
-	recs, err := loadRecords(statePath)
+	recs, setAside, err := loadRecords(statePath, time.Now())
 	if err != nil {
 		return nil, err
+	}
+	if setAside != "" {
+		log.Warn("the state file is of the one-container format, which a Pod's records cannot be made from: set aside, starting with none; the VMs it named are ended by the reclaim", "state", statePath, "setAside", setAside)
 	}
 	if watchInterval == 0 {
 		watchInterval = DefaultWatchInterval

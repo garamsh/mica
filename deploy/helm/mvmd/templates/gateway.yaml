@@ -66,6 +66,30 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml $gw.podSecurityContext | nindent 8 }}
+      {{- /*
+      sluice refuses a key file that is a link, and each file of a Secret volume is a link into
+      ..data. The Secret is mounted apart, and an init container of the node agent's image, which
+      has a shell (sluice's own image is distroless and has none), copies each regular key file,
+      the links followed and the dot entries skipped, into a memory volume at mode 0400 as
+      sluice's own user, where sluice reads them. A key put in the Secret later is read at the
+      next start of the Pod: roll the DaemonSet out.
+      */}}
+      initContainers:
+        - name: copy-keys
+          image: {{ include "mvmd.image" (dict "image" .Values.node.image "root" .) }}
+          imagePullPolicy: {{ .Values.node.image.pullPolicy }}
+          command:
+            - sh
+            - -ec
+            - for f in /etc/sluice/keys-secret/*; do [ -f "$f" ] && install -m 0400 "$f" /etc/sluice/keys/; done
+          securityContext:
+            {{- toYaml $gw.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: keys-secret
+              mountPath: /etc/sluice/keys-secret
+              readOnly: true
+            - name: keys
+              mountPath: /etc/sluice/keys
       containers:
         - name: sluice
           image: {{ printf "%s:%s" $gw.image.repository $gw.image.tag }}
@@ -139,10 +163,13 @@ spec:
           hostPath:
             path: /var/lib/sluice/state
             type: DirectoryOrCreate
-        - name: keys
+        - name: keys-secret
           secret:
             secretName: {{ $gw.keySecretName }}
             defaultMode: 0400
+        - name: keys
+          emptyDir:
+            medium: Memory
         {{- if $gw.events.tokenSecretName }}
         - name: events-token
           secret:
