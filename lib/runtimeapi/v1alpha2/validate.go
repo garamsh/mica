@@ -88,7 +88,7 @@ func CheckPodForm(r *CreateMachineRequest) error {
 		}
 	}
 	if r.GetRootDiskBytes() == 0 {
-		return fmt.Errorf("the root disk size is zero")
+		return fmt.Errorf("root_disk_bytes is zero: a Pod-form Machine has a root disk")
 	}
 	return ValidateVolumes(r.GetPod().GetVolumes())
 }

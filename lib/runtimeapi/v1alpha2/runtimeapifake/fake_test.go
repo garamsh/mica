@@ -69,6 +69,7 @@ func TestConformance(t *testing.T) {
 				HostDirectory:    "/srv/share/conformance",
 				BootSet:          &runtimeapitest.BootSetFiles{Kernel: []byte("a kernel"), Initrd: []byte("an initrd")},
 				ConsoleEchoes:    true,
+				Pods:             true,
 				Layers:           tc.layers,
 				CorruptLayer:     corrupt(tc.layers),
 			})

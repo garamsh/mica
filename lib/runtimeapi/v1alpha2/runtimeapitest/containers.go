@@ -19,6 +19,9 @@ import (
 // of the request is answered and one with other volumes conflicts; and it starts, stops and
 // deletes as a Machine does.
 func PodForm(t *testing.T, cfg Config) {
+	if !cfg.Pods {
+		t.Skip("the node does not serve the Pod form and the container calls (Config.Pods)")
+	}
 	r := begin(t, cfg)
 	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(10), "the Pod form is release 10")
 	r.arm()
@@ -95,6 +98,9 @@ func PodForm(t *testing.T, cfg Config) {
 // rejected; a Machine that stops ends its containers with 255; and a snapshot of the Machine
 // records them.
 func Containers(t *testing.T, cfg Config) {
+	if !cfg.Pods {
+		t.Skip("the node does not serve the Pod form and the container calls (Config.Pods)")
+	}
 	r := begin(t, cfg)
 	require.GreaterOrEqual(t, r.info().GetRelease(), uint32(10), "the container calls are release 10")
 	r.arm()
