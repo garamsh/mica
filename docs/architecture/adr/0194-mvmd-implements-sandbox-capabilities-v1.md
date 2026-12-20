@@ -13,7 +13,7 @@ garam and the VM runner are to be separated. garam is to know only Kubernetes st
 
 ## Decision
 
-1. **The specification is a repository of its own.** The capability specification lives in garamsh/sandbox-capabilities, with its own semantic versions and its own capability versions; this repository does not copy it. mvmd implements v1 of it as tagged v1.0.0-rc.1, one implementation among any that follow. mvmd still knows no caller (ADR 0125 item 1).
+1. **The specification is a repository of its own.** The capability specification lives in garamsh/sandbox-capabilities, with its own semantic versions and its own capability versions; this repository does not copy it. mvmd implements v1 of it as tagged v1.0.0-rc.2, one implementation among any that follow. mvmd still knows no caller (ADR 0125 item 1).
 2. **The first version changes only the public contract.** The names a caller sees move to the specification's, a RuntimeClass announces what it does, and nothing else about what mvmd does changes.
 3. **The caller-facing names move from `mvmd.garam.sh` to `sandbox.garam.sh`**, as the specification's `annotations.md`, `capabilities.md` and `crds/` spell them, and the old names are not kept working, since nothing is released:
    - the API group of `SandboxSnapshot`, `TrustPolicy`, `EgressPolicy` and `EgressRoute`, `sandbox.garam.sh/v1alpha1`;

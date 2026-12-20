@@ -459,7 +459,12 @@ spec:
             secretName: {{ .Values.node.nodeAPI.tlsSecretName }}
         {{- end }}
 ---
-{{- /* The rights to call the node API by Kubernetes RBAC, bound to nobody (sandbox-capabilities NAPI-19, ADR 0194 item 5). It does not aggregate into edit or admin: an operator binds it by a RoleBinding in each namespace whose Sandboxes the program reaches. */}}
+{{- /*
+The rights to call the node API by Kubernetes RBAC, bound to nobody (sandbox-capabilities NAPI-19,
+ADR 0194 item 5). It does not aggregate into edit or admin: an operator binds it by a RoleBinding in
+each namespace whose Sandboxes the program reaches. It holds no sandboxes/restart: the node API
+serves no restart call, and the name is reserved by the specification.
+*/}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -468,7 +473,7 @@ metadata:
     {{- include "mvmd.labels" . | nindent 4 }}
 rules:
   - apiGroups: [agents.x-k8s.io]
-    resources: [sandboxes/wake, sandboxes/pause, sandboxes/restart, sandboxes/exec, sandboxes/terminal, sandboxes/proxy]
+    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy]
     verbs: [create]
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes/ports]

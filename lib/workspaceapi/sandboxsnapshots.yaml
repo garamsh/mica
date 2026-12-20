@@ -66,13 +66,13 @@ spec:
               type: object
               properties:
                 node:
-                  description: The node whose mvmd holds the snapshot.
+                  description: The node that holds the snapshot.
                   type: string
                 handler:
-                  description: The runtime handler, the RuntimeClass, of the mvmd that holds it.
+                  description: The runtime handler that holds it. Opaque to a caller.
                   type: string
                 snapshotID:
-                  description: The snapshot's identifier on that mvmd.
+                  description: The snapshot's identifier on that node. Opaque to a caller.
                   type: string
                 digest:
                   description: The digest of the snapshot's OCI manifest, its reference.
