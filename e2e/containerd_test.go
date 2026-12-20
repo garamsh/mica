@@ -264,6 +264,8 @@ func makePodCgroup(t *testing.T, n *node) string {
 	t.Helper()
 	parent := "/" + filepath.Base(n.work) + "-pods"
 	require.NoError(t, os.Mkdir("/sys/fs/cgroup"+parent, 0o755))
+	// The kubelet enables the controllers of the Pod's ancestors, and none of the Pod's own.
+	require.NoError(t, os.WriteFile("/sys/fs/cgroup"+parent+"/cgroup.subtree_control", []byte("+cpu +memory +pids"), 0o644))
 	pod := parent + "/pod-e2e"
 	require.NoError(t, os.Mkdir("/sys/fs/cgroup"+pod, 0o755))
 	t.Cleanup(func() {
