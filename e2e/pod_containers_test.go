@@ -48,7 +48,11 @@ func TestE2E_APodFormMachineRunsAnInitContainerAMainContainerAndASidecarOverShar
 	}
 	start := func(name string) {
 		t.Helper()
-		_, err := n.client.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: "pod", Name: name})
+		// A start that does not answer in two minutes is a hang, and fails the test while the
+		// failure still prints the logs of the daemon and of the guest's console.
+		startCtx, cancelStart := context.WithTimeout(ctx, startTimeout)
+		defer cancelStart()
+		_, err := n.client.StartContainer(startCtx, &v1alpha2.StartContainerRequest{MachineId: "pod", Name: name})
 		require.NoError(t, err, "start %s", name)
 	}
 	await := func(name string, want v1alpha2.ContainerState) *v1alpha2.Container {

@@ -317,7 +317,7 @@ func (n *node) stop() {
 // VMM's output and the guest's serial console. They say whether the guest never listened or the
 // converter's initrd failed.
 func (n *node) conversionLogs() string {
-	const tail = 6000
+	const tail = 20000
 	var b strings.Builder
 	dirs, _ := filepath.Glob(filepath.Join(n.stateDir, "conversions", "*"))
 	machines, _ := filepath.Glob(filepath.Join(n.stateDir, "machines", "*"))

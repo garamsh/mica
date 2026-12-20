@@ -90,7 +90,7 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 	assert.Equal(t, uint64(512<<20), vm.GetMachine().GetResources().GetMemoryBytes(), "the memory of the Pod's memory limit")
 
 	ctrID := cri.run(t, "create", podID, container, pod)
-	cri.run(t, "start", ctrID)
+	cri.run(t, "--timeout", startTimeout.String(), "start", ctrID)
 	assert.Equal(t, "CONTAINER_RUNNING", cri.containerState(t, ctrID))
 	// The entrypoint's line reaches containerd's log of the container through the shim's stdio.
 	require.Eventually(t, func() bool {
@@ -113,6 +113,11 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 	_, err = n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: podID})
 	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, v1alpha2.KindOf(err), "the Pod's removal deleted its VM: %v", err)
 }
+
+// startTimeout bounds a StartContainer call: the entrypoint of a test image starts in well under a
+// second, so a call past it is a hang, which fails the test with the logs printed instead of
+// holding the run to go test's timeout.
+const startTimeout = 120 * time.Second
 
 // startNodeAgent runs the built mvm-node with the node's mvmd as the handler's runtime, as the
 // chart's DaemonSet does with no API server to reach, and returns once it serves the shim API.
