@@ -108,15 +108,3 @@ func (a *APIServer) SetSnapshotStatus(ctx context.Context, snap *workspaceapi.Sa
 	}
 	return out.ResourceVersion, nil
 }
-
-// NodeExists answers whether the cluster holds the Node named name: false
-// once a read of it is answered 404.
-func (a *APIServer) NodeExists(ctx context.Context, name string) (bool, error) {
-	var out struct{}
-	err := a.call(ctx, http.MethodGet, nodePath(name), "", nil, &out)
-	var se *statusError
-	if errors.As(err, &se) && se.code == http.StatusNotFound {
-		return false, nil
-	}
-	return err == nil, err
-}

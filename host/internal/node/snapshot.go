@@ -40,8 +40,6 @@ type SnapshotResources interface {
 	SetSnapshotFinalizers(ctx context.Context, snap *workspaceapi.SandboxSnapshot, finalizers []string) (string, error)
 	// SetSnapshotStatus replaces the status of snap with snap.Status.
 	SetSnapshotStatus(ctx context.Context, snap *workspaceapi.SandboxSnapshot) (string, error)
-	// NodeExists answers whether the cluster holds the Node named name.
-	NodeExists(ctx context.Context, name string) (bool, error)
 }
 
 // DefaultSnapshotInterval is how often the Snapshotter looks at the
@@ -219,25 +217,17 @@ func (s *Snapshotter) fail(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 
 // release deletes the snapshot a SandboxSnapshot being deleted names on
 // this node's mvmd, blobs and all, and only then takes its finalizer off. A
-// SandboxSnapshot no node took holds nothing, and any node lets it go; nor
-// does one taken on a node the cluster no longer holds, whose snapshot went
-// with the node, and any node lets it go too. A node registered again under
-// that name before it was let go, its mvmd still holding the snapshot, has
-// its Reclaimer delete it once no SandboxSnapshot of its uid is left (ADR
-// 0176). Only the snapshot of its own
-// uid is deleted: a status naming another, which may be another
-// namespace's, has its own deleted by identifier alone.
+// SandboxSnapshot no node took holds nothing, and any node lets it go. One
+// taken on another node is left to that node, or, once the cluster no longer
+// holds that node, to mvm-controller (ADR 0191); a node
+// registered again under that name before it was let go, its mvmd still
+// holding the snapshot, has its Reclaimer delete it once no SandboxSnapshot
+// of its uid is left (ADR 0176). Only the snapshot of its own uid is
+// deleted: a status naming another, which may be another namespace's, has
+// its own deleted by identifier alone.
 func (s *Snapshotter) release(ctx context.Context, snap *workspaceapi.SandboxSnapshot) error {
 	if snap.Status.Node != "" && snap.Status.Node != s.node {
-		exists, err := s.snapshots.NodeExists(ctx, snap.Status.Node)
-		if err != nil {
-			return fmt.Errorf("read node %s: %w", snap.Status.Node, err)
-		}
-		if exists {
-			return nil
-		}
-		s.log.Info("a SandboxSnapshot's node is gone; its finalizer is taken off", "namespace", snap.Namespace, "name", snap.Name, "node", snap.Status.Node)
-		return s.letGo(ctx, snap)
+		return nil
 	}
 	if snap.Status.SnapshotID != "" {
 		runtime, ok := s.shim.runtimes[snap.Status.Handler]

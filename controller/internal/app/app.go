@@ -20,6 +20,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -35,6 +36,7 @@ import (
 	"github.com/garamsh/mvmd/controller/internal/sandboxlimit/kube"
 	"github.com/garamsh/mvmd/controller/internal/snapshotref"
 	snapshotkube "github.com/garamsh/mvmd/controller/internal/snapshotref/kube"
+	"github.com/garamsh/mvmd/controller/internal/snapshotrelease"
 	"github.com/garamsh/mvmd/controller/internal/webhook"
 	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
@@ -118,6 +120,9 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: cfg.MetricsAddress},
 		HealthProbeBindAddress: cfg.HealthAddress,
+		// A controller's name is checked unique across the process, and Run
+		// runs once per test of the envtest suite.
+		Controller: config.Controller{SkipNameValidation: new(true)},
 		WebhookServer: ctrlwebhook.NewServer(ctrlwebhook.Options{
 			Host:     cfg.WebhookHost,
 			Port:     cfg.WebhookPort,
@@ -150,6 +155,10 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	// to check their release window (ADR 0188).
 	if err := mgr.Add(manager.RunnableFunc(releasemark.Runnable(mgr.GetClient(), cfg.RuntimeClasses, release.Version(), 10*time.Second, slog.Default()))); err != nil {
 		return fmt.Errorf("release mark: %w", err)
+	}
+	release := &snapshotrelease.Reconciler{Client: mgr.GetClient(), Events: mgr.GetEventRecorder("mvm-controller")}
+	if err := release.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("snapshot release: %w", err)
 	}
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		return fmt.Errorf("healthz: %w", err)

@@ -31,14 +31,6 @@ import (
 type fakeSnapshots struct {
 	mu      sync.Mutex
 	objects map[string]*workspaceapi.SandboxSnapshot
-	// gone are the Nodes the cluster no longer holds; every other exists.
-	gone map[string]bool
-}
-
-func (f *fakeSnapshots) NodeExists(_ context.Context, name string) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return !f.gone[name], nil
 }
 
 func newFakeSnapshots(snaps ...*workspaceapi.SandboxSnapshot) *fakeSnapshots {
@@ -426,24 +418,25 @@ func TestDeviceRefusal(t *testing.T) {
 	assert.Equal(t, "the Pod asks for devices, which have no snapshot: example.com/fpga, resource claim gpu", deviceRefusal(spec))
 }
 
-// A SandboxSnapshot taken on a node the cluster no longer holds, being
-// deleted, is let go by another node, its snapshot gone with that node. The
-// control is the same SandboxSnapshot while its node is still held, which
-// is left to that node.
-func TestASnapshotOfAGoneNodeIsLetGo(t *testing.T) {
-	for name, gone := range map[string]bool{"the node is gone": true, "the node is held": false} {
-		t.Run(name, func(t *testing.T) {
-			snap := sandboxSnapshot("team-a", "snap", "ws-elsewhere", "u1")
-			snap.Finalizers = []string{workspaceapi.SnapshotFinalizer}
-			snap.Status.Node, snap.Status.Handler, snap.Status.SnapshotID = "node-b", testHandler, snapshotIDOf(snap)
-			f := newSnapshotFixture(t, snap)
-			f.snapshots.gone = map[string]bool{"node-b": gone}
-			f.snapshots.delete("team-a", "snap")
-			require.True(t, f.snapshots.has("team-a", "snap"), "the setup: the finalizer holds it")
+// A node agent leaves alone another node's SandboxSnapshot being deleted,
+// whether or not the cluster still holds that node: its node agent, or
+// mvm-controller once the node is gone, lets it go. The control is this
+// node's own, let go in the same pass.
+func TestAnotherNodesSnapshotIsLeftAlone(t *testing.T) {
+	other := sandboxSnapshot("team-a", "other", "ws-elsewhere", "u1")
+	other.Finalizers = []string{workspaceapi.SnapshotFinalizer}
+	other.Status.Node, other.Status.Handler, other.Status.SnapshotID = "node-b", testHandler, snapshotIDOf(other)
+	own := sandboxSnapshot("team-a", "own", "ws-1", "u2")
+	own.Finalizers = []string{workspaceapi.SnapshotFinalizer}
+	own.Status.Node, own.Status.Handler, own.Status.SnapshotID = testNode, testHandler, snapshotIDOf(own)
+	f := newSnapshotFixture(t, other, own)
+	f.snapshots.delete("team-a", "other")
+	f.snapshots.delete("team-a", "own")
+	require.True(t, f.snapshots.has("team-a", "other"), "the setup: the finalizer holds it")
+	require.True(t, f.snapshots.has("team-a", "own"), "the setup: the finalizer holds it")
 
-			require.NoError(t, f.sn.pass(t.Context()))
-			assert.Equal(t, !gone, f.snapshots.has("team-a", "snap"))
-			assert.False(t, slices.ContainsFunc(f.rt.callsMade(), func(c string) bool { return strings.HasPrefix(c, "DeleteSnapshot ") }), "this node's mvmd holds none of it")
-		})
-	}
+	require.NoError(t, f.sn.pass(t.Context()))
+	assert.True(t, f.snapshots.has("team-a", "other"), "another node's SandboxSnapshot keeps its finalizer")
+	assert.False(t, f.snapshots.has("team-a", "own"), "this node's own is let go")
+	assert.NotContains(t, f.rt.callsMade(), "DeleteSnapshot "+snapshotIDOf(other), "this node's mvmd holds none of it")
 }

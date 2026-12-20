@@ -5,16 +5,19 @@ package tests_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/garamsh/mvmd/controller/internal/snapshotrelease"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
@@ -44,6 +47,8 @@ func sha(seed string) string {
 func TestWebhooks_SandboxSnapshot(t *testing.T) {
 	c := startCluster(t, 0, "")
 	ctx := context.Background()
+	// The node that takes it is held, so its mvm-node, not mvm-controller, lets it go.
+	require.NoError(t, c.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}))
 	require.NoError(t, c.Create(ctx, snapshotSandbox("team-a", "bot", "")))
 
 	orphan := &workspaceapi.SandboxSnapshot{ObjectMeta: metav1.ObjectMeta{Namespace: "team-b", Name: "snap"}, Spec: workspaceapi.SandboxSnapshotSpec{SandboxName: "bot"}}
@@ -96,4 +101,52 @@ func TestWebhooks_SandboxSnapshot(t *testing.T) {
 	require.NoError(t, c.Update(ctx, held))
 	err = c.Get(ctx, client.ObjectKeyFromObject(snap), held)
 	assert.True(t, apierrors.IsNotFound(err), "it goes once the node lets it go: %v", err)
+}
+
+// TestWebhooks_SandboxSnapshotOfADeletedNodeIsLetGo deletes SandboxSnapshots taken on Nodes, with
+// mvm-controller running as the binary wires it. One whose Node the cluster does not hold is let go
+// with the event NodeGone; one whose Node is held is left to that node's mvm-node until the Node is
+// deleted, and is then let go (ADR 0191).
+func TestWebhooks_SandboxSnapshotOfADeletedNodeIsLetGo(t *testing.T) {
+	c := startCluster(t, 0, "")
+	ctx := context.Background()
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}
+	require.NoError(t, c.Create(ctx, node))
+	require.NoError(t, c.Create(ctx, snapshotSandbox("team-a", "bot", "")))
+	taken := func(name, node string) client.ObjectKey {
+		snap := &workspaceapi.SandboxSnapshot{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: name, Finalizers: []string{workspaceapi.SnapshotFinalizer}},
+			Spec:       workspaceapi.SandboxSnapshotSpec{SandboxName: "bot"},
+		}
+		require.NoError(t, c.Create(ctx, snap))
+		snap.Status = workspaceapi.SandboxSnapshotStatus{Node: node, Handler: "mvmd-light", SnapshotID: "sandbox-snapshot-" + string(snap.UID)}
+		require.NoError(t, c.Status().Update(ctx, snap))
+		return client.ObjectKeyFromObject(snap)
+	}
+	gone := func(key client.ObjectKey) func() bool {
+		return func() bool { return apierrors.IsNotFound(c.Get(ctx, key, &workspaceapi.SandboxSnapshot{})) }
+	}
+	onHeld, onAbsent := taken("on-held", "node-1"), taken("on-absent", "node-2")
+
+	// The controller looks at them one at a time, in the order of their deletes: once it let
+	// go the second, it has looked at the first.
+	require.NoError(t, c.Delete(ctx, &workspaceapi.SandboxSnapshot{ObjectMeta: metav1.ObjectMeta{Namespace: onHeld.Namespace, Name: onHeld.Name}}))
+	require.NoError(t, c.Delete(ctx, &workspaceapi.SandboxSnapshot{ObjectMeta: metav1.ObjectMeta{Namespace: onAbsent.Namespace, Name: onAbsent.Name}}))
+	require.Eventually(t, gone(onAbsent), 30*time.Second, 100*time.Millisecond, "the SandboxSnapshot of a Node the cluster does not hold is let go")
+	require.Eventually(t, func() bool {
+		var list eventsv1.EventList
+		require.NoError(t, c.List(ctx, &list, client.InNamespace("team-a")))
+		for _, e := range list.Items {
+			if e.Reason == snapshotrelease.ReasonNodeGone && e.Regarding.Name == onAbsent.Name {
+				return true
+			}
+		}
+		return false
+	}, 30*time.Second, 100*time.Millisecond, "the event NodeGone is recorded on it")
+	held := &workspaceapi.SandboxSnapshot{}
+	require.NoError(t, c.Get(ctx, onHeld, held), "while its Node is held, the finalizer holds it")
+	require.NotNil(t, held.DeletionTimestamp, "the setup: it is being deleted")
+
+	require.NoError(t, c.Delete(ctx, node))
+	require.Eventually(t, gone(onHeld), 30*time.Second, 100*time.Millisecond, "once its Node is deleted, it is let go")
 }

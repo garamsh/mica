@@ -1,0 +1,57 @@
+{
+    "version": 1,
+    "nextPid": 4194306,
+    "containers": {
+        "ctr-1": {
+            "id": "ctr-1",
+            "kind": "container",
+            "sandboxId": "sb-1",
+            "handler": "mvmd-light",
+            "bundle": "/run/ctr-1",
+            "pod": {
+                "namespace": "team-a",
+                "name": "ws-1",
+                "uid": "uid-1"
+            },
+            "machineId": "ctr-1",
+            "process": {
+                "pid": 4194305,
+                "status": "running",
+                "stdio": {}
+            },
+            "diskSleep": {
+                "snapshot": {
+                    "id": "ctr-1-s1",
+                    "digest": "sha256:aa"
+                },
+                "since": "2026-12-19T09:00:00Z",
+                "cause": "idle",
+                "memoryBytes": 1073741824,
+                "ended": true
+            },
+            "restores": 1,
+            "podMemory": {
+                "container": "ws",
+                "request": "1Gi",
+                "shrunk": true
+            }
+        },
+        "sb-1": {
+            "id": "sb-1",
+            "kind": "sandbox",
+            "sandboxId": "sb-1",
+            "handler": "mvmd-light",
+            "bundle": "/run/sb-1",
+            "pod": {
+                "namespace": "team-a",
+                "name": "ws-1",
+                "uid": "uid-1"
+            },
+            "process": {
+                "pid": 4194304,
+                "status": "running",
+                "stdio": {}
+            }
+        }
+    }
+}
