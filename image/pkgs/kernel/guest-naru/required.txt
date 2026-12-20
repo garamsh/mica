@@ -67,6 +67,7 @@ CONFIG_CFS_BANDWIDTH=y
 CONFIG_CGROUP_PIDS=y
 CONFIG_QUOTA=y
 CONFIG_QUOTACTL=y
+CONFIG_QFMT_V2=y
 ## Memory a Driver hot-adds, which the guest onlines by itself (docs/architecture/driver.md).
 CONFIG_MEMORY_HOTPLUG=y
 CONFIG_ACPI_HOTPLUG_MEMORY=y
