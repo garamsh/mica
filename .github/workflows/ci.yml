@@ -1,7 +1,14 @@
 name: ci
 
+# A pull request runs the jobs its changed paths need, and every job on a push to dev or main, or
+# when the pull request carries the full-ci label. The changes job decides; ci-ok is the one check a
+# branch protection requires, and it passes when every job that was selected passed and the others
+# were skipped.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [dev, main]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -11,62 +18,523 @@ permissions:
   contents: read
 
 jobs:
-  # make ci is the whole set a contributor runs locally: lint, the import and module checks, format,
-  # generate-check, test and build, over every Go module of go.work and every Rust workspace. It
-  # needs no KVM, Docker or image build; the jobs below and the QEMU targets of the Makefile do.
-  ci:
+  # Names the jobs this run needs. dorny/paths-filter reads the changed paths from the pull request
+  # (it needs no checkout) and the script after it turns the filters it matched into the matrices
+  # and switches below. A path no filter classifies selects every job.
+  changes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      full: ${{ steps.select.outputs.full }}
+      go: ${{ steps.select.outputs.go }}
+      rust: ${{ steps.select.outputs.rust }}
+      initrd: ${{ steps.select.outputs.initrd }}
+      repo: ${{ steps.select.outputs.repo }}
+      scripts: ${{ steps.select.outputs.scripts }}
+      envtest: ${{ steps.select.outputs.envtest }}
+      builder: ${{ steps.select.outputs.builder }}
+      firecracker: ${{ steps.select.outputs.firecracker }}
+      cloud-hypervisor: ${{ steps.select.outputs.cloud-hypervisor }}
+      e2e: ${{ steps.select.outputs.e2e }}
+    steps:
+      # Moved by Dependabot (.github/dependabot.yml), which proposes the bump of each pinned
+      # action SHA. dorny/paths-filter v4.0.3 is MIT licensed and open source, and the GitHub
+      # Advisory Database lists no advisory for it.
+      #
+      # A unit's filter lists the lib modules its go.mod requires, the indirect ones included; a
+      # unit that requires another lib joins it to its list here. A push to dev runs every job, so
+      # a list that fell behind is caught there.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: paths
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          predicate-quantifier: some-with-excludes
+          filters: |
+            all:
+              - Makefile
+              - go.work
+              - go.work.sum
+              - .github/workflows/ci.yml
+              - .github/actions/setup/**
+              - .github/actions/erofs-downloads/**
+              - tooling/protogen/**
+            check-host: &check-host
+              - .github/actions/check-host/**
+            kvm: &kvm
+              - .github/actions/kvm/**
+            lib-atomicfile: &lib-atomicfile
+              - lib/atomicfile/**
+            lib-identity: &lib-identity
+              - lib/identity/**
+            lib-init: &lib-init
+              - lib/init/**
+            lib-iso9660: &lib-iso9660
+              - lib/iso9660/**
+            lib-layout: &lib-layout
+              - lib/layout/**
+            lib-metrics: &lib-metrics
+              - lib/metrics/**
+            lib-nodeapi: &lib-nodeapi
+              - lib/nodeapi/**
+            lib-plugin: &lib-plugin
+              - lib/plugin/**
+            lib-podpolicy: &lib-podpolicy
+              - lib/podpolicy/**
+            lib-release: &lib-release
+              - lib/release/**
+            lib-runtimeapi: &lib-runtimeapi
+              - lib/runtimeapi/**
+            lib-shimapi: &lib-shimapi
+              - lib/shimapi/**
+            lib-telemetry: &lib-telemetry
+              - lib/telemetry/**
+            lib-trust: &lib-trust
+              - lib/trust/**
+            lib-wire: &lib-wire
+              - lib/wire/**
+            lib-workspaceapi: &lib-workspaceapi
+              - lib/workspaceapi/**
+            lib-initrd: &lib-initrd
+              - lib/initrd/**
+            daemon: &daemon
+              - daemon/**
+              - *lib-metrics
+              - *lib-runtimeapi
+              - *lib-telemetry
+            guest-agent: &guest-agent
+              - guest-agent/**
+              - *lib-initrd
+            converter: &converter
+              - converter/**
+              - *lib-initrd
+            go-controller:
+              - controller/**
+              - deploy/helm/**
+              - docs/architecture/workspace.md
+              - host/go.mod
+              - packaging/kubernetes/runtimeclasses.yaml
+              - *lib-podpolicy
+              - *lib-release
+              - *lib-telemetry
+              - *lib-trust
+              - *lib-workspaceapi
+              - *check-host
+            go-daemon:
+              - *daemon
+              - deploy/helm/**
+              - docs/architecture/runtime-api.md
+              - packaging/mvmd.json.tmpl
+              - *guest-agent
+              - *converter
+              - *check-host
+            go-e2e:
+              - e2e/**
+              - packaging/systemd/mvmd.service
+              - *lib-runtimeapi
+              - *check-host
+            go-host:
+              - host/**
+              - docs/architecture/workspace.md
+              - *lib-atomicfile
+              - *lib-identity
+              - *lib-init
+              - *lib-iso9660
+              - *lib-metrics
+              - *lib-nodeapi
+              - *lib-plugin
+              - *lib-podpolicy
+              - *lib-release
+              - *lib-runtimeapi
+              - *lib-shimapi
+              - *lib-telemetry
+              - *lib-trust
+              - *lib-wire
+              - *lib-workspaceapi
+              - *check-host
+            go-node: &go-node
+              - node/**
+              - *lib-atomicfile
+              - *lib-identity
+              - *lib-init
+              - *lib-metrics
+              - *lib-wire
+              - *check-host
+            go-mvmctl: &go-mvmctl
+              - mvmctl/**
+              - *go-node
+              - converter/mkfs-erofs/**
+              - docs/**
+              - packaging/mvmd.json.tmpl
+              - *lib-atomicfile
+              - *lib-identity
+              - *lib-init
+              - *lib-iso9660
+              - *lib-layout
+              - *lib-metrics
+              - *lib-plugin
+              - *lib-release
+              - *lib-runtimeapi
+              - *lib-trust
+              - *lib-wire
+              - *lib-workspaceapi
+              - *check-host
+            go-shim:
+              - shim/**
+              - docs/architecture/shim-api.md
+              - *lib-release
+              - *lib-shimapi
+              - *lib-telemetry
+              - *check-host
+            go-lib:
+              - lib/**
+              - image/host/disk/disk.env
+              - '!lib/initrd/**'
+              - *check-host
+            go-tooling-qemu:
+              - tooling/qemu/**
+              - *go-mvmctl
+              - docs/operations/naru/release-notes.md.tmpl
+              - image/pkgs/**
+              - *lib-atomicfile
+              - *lib-identity
+              - *lib-init
+              - *lib-iso9660
+              - *lib-metrics
+              - *lib-runtimeapi
+              - *lib-wire
+              - *check-host
+            go-tooling-disk:
+              - tooling/disk/**
+              - image/pkgs/**
+              - *check-host
+            go-tooling-other:
+              # tooling/packages builds packages from the checkout's packaging/ with nfpm.
+              - packaging/**
+              - tooling/nfpm/**
+              - tooling/bench/**
+              - tooling/importcheck/**
+              - tooling/packages/**
+              - tooling/probe/**
+              - *lib-nodeapi
+              - *lib-runtimeapi
+              - *check-host
+            rust-guest-agent:
+              - *guest-agent
+              - *check-host
+            rust-converter:
+              - *converter
+              - *check-host
+            rust-lib-initrd:
+              - *lib-initrd
+              - *check-host
+            repo-paths:
+              - image/**
+              - packaging/**
+              - tooling/nfpm/**
+            scripts:
+              - packaging/**
+              - plugins/**
+              - *check-host
+            envtest:
+              - controller/**
+              - deploy/helm/**
+              - *lib-podpolicy
+              - *lib-release
+              - *lib-telemetry
+              - *lib-trust
+              - *lib-workspaceapi
+            builder:
+              - image/builder/**
+              - image/build.env
+            firecracker:
+              - *daemon
+              - *guest-agent
+              - tooling/firecracker/**
+              - *kvm
+            cloud-hypervisor:
+              - *daemon
+              - *guest-agent
+              - tooling/firecracker/**
+              - tooling/cloud-hypervisor/**
+              - *kvm
+            e2e:
+              - *daemon
+              - *guest-agent
+              - *converter
+              - e2e/**
+              - tooling/firecracker/**
+              - tooling/cloud-hypervisor/**
+              - *kvm
+      # The paths no job reads: the documents, the files of the repository's own housekeeping and
+      # the workflows other than this one. Any other path is one this file has not classified, and
+      # the run takes it for a change to everything.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: other
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          predicate-quantifier: some-with-excludes
+          filters: |
+            unclassified:
+              - '**'
+              - '!controller/**'
+              - '!converter/**'
+              - '!daemon/**'
+              - '!deploy/**'
+              - '!docs/**'
+              - '!e2e/**'
+              - '!guest-agent/**'
+              - '!host/**'
+              - '!image/**'
+              - '!lib/**'
+              - '!mvmctl/**'
+              - '!node/**'
+              - '!packaging/**'
+              - '!plugins/**'
+              - '!shim/**'
+              - '!tooling/**'
+              - '!*.md'
+              - '!.gitignore'
+              - '!.dockerignore'
+              - '!Makefile'
+              - '!go.work'
+              - '!go.work.sum'
+              - '!.github/CODEOWNERS'
+              - '!.github/PULL_REQUEST_TEMPLATE.md'
+              - '!.github/ISSUE_TEMPLATE/**'
+              - '!.github/dependabot.yml'
+              - '!.github/workflows/**'
+              - '!.github/actions/**'
+      - name: Select the jobs
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          MATCHED: ${{ steps.paths.outputs.changes }}
+          UNCLASSIFIED: ${{ steps.other.outputs.changes }}
+        run: |
+          set -euo pipefail
+          matched=${MATCHED:-[]}
+          unclassified=${UNCLASSIFIED:-[]}
+          full=false
+          if [ "$EVENT" != pull_request ]; then full=true; fi
+          if jq -e 'index("full-ci") != null' <<<"$LABELS" >/dev/null 2>&1; then full=true; fi
+          # Everything runs on a full run, on a change to what every job reads and on a path no
+          # filter classifies.
+          all=$full
+          if jq -e 'index("all") != null' <<<"$matched" >/dev/null; then all=true; fi
+          if jq -e 'index("unclassified") != null' <<<"$unclassified" >/dev/null; then all=true; fi
+
+          go_groups='[
+            {"name":"controller","modules":"./controller","sums":"controller/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"daemon","modules":"./daemon","sums":"daemon/go.sum\ngo.work.sum","prep":"erofs-utils channel-binaries","rust":"true"},
+            {"name":"e2e","modules":"./e2e","sums":"e2e/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"host","modules":"./host","sums":"host/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"mvmctl","modules":"./mvmctl","sums":"mvmctl/go.sum\ngo.work.sum","prep":"erofs-utils","rust":"false"},
+            {"name":"node","modules":"./node","sums":"node/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"shim","modules":"./shim","sums":"shim/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"lib","modules":"./lib/atomicfile ./lib/identity ./lib/init ./lib/iso9660 ./lib/layout ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/wire ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"tooling-qemu","modules":"./tooling/qemu","sums":"tooling/qemu/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"tooling-disk","modules":"./tooling/disk","sums":"tooling/disk/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"tooling-other","modules":"./tooling/bench ./tooling/importcheck ./tooling/packages ./tooling/probe","sums":"tooling/*/go.sum\ngo.work.sum","prep":"","rust":"false"}
+          ]'
+          rust_groups='[
+            {"name":"guest-agent","ws":"guest-agent","prep":"","initrd":"guest-initrd"},
+            {"name":"converter","ws":"converter","prep":"erofs-utils","initrd":"rebuild-erofs-utils converter-initrd"},
+            {"name":"lib-initrd","ws":"lib/initrd","prep":"","initrd":""}
+          ]'
+          go=$(jq -c --argjson all "$all" --argjson m "$matched" \
+            '[.[] | select($all or (("go-" + .name) as $k | $m | index($k) != null))]' <<<"$go_groups")
+          rust=$(jq -c --argjson all "$all" --argjson m "$matched" \
+            '[.[] | select($all or (("rust-" + .name) as $k | $m | index($k) != null))]' <<<"$rust_groups")
+          initrd=$(jq -c '[.[] | select(.initrd != "")]' <<<"$rust")
+
+          on() { # the filter's name: whether its job is selected
+            if [ "$all" = true ] || jq -e --arg n "$1" 'index($n) != null' <<<"$matched" >/dev/null; then echo true; else echo false; fi
+          }
+          repo=false
+          if [ "$all" = true ] || [ "$go" != '[]' ] || [ "$rust" != '[]' ] || [ "$(on repo-paths)" = true ]; then repo=true; fi
+
+          {
+            echo "full=$full"
+            echo "go=$go"
+            echo "rust=$rust"
+            echo "initrd=$initrd"
+            echo "repo=$repo"
+            echo "scripts=$(on scripts)"
+            echo "envtest=$(on envtest)"
+            echo "builder=$(on builder)"
+            echo "firecracker=$(on firecracker)"
+            echo "cloud-hypervisor=$(on cloud-hypervisor)"
+            echo "e2e=$(on e2e)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # The checks of the Go modules of one group, over the modules the group names: lint, format,
+  # generate-check, test and build, each by the name of its part so that a run covers only these
+  # modules. The two lint targets that read the whole repository are in the repo job.
+  go:
+    needs: changes
+    if: ${{ needs.changes.outputs.go != '[]' }}
+    name: go (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.go) }}
     steps:
       # Moved by Dependabot (.github/dependabot.yml), which proposes the bump
       # of each pinned action SHA.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The Go and Rust toolchains, set up as .github/actions/setup describes.
+      # The Go and Rust toolchains, set up as .github/actions/setup describes. The module cache is
+      # keyed on the go.sum files of the group's modules.
+      - uses: ./.github/actions/setup
+        with:
+          cache-dependency-path: ${{ matrix.sums }}
+          rust: ${{ matrix.rust }}
+      - uses: ./.github/actions/check-host
+      - uses: ./.github/actions/erofs-downloads
+        if: ${{ contains(matrix.prep, 'erofs-utils') }}
+      # TEST_TIMEOUT bounds each package's tests below the job's timeout: a test that hangs fails its
+      # package with every goroutine printed, instead of the job being cancelled with no log. prep
+      # names what the group's tests read before test-go: the pinned mkfs.erofs (the daemon's and
+      # mvmctl's) and the host-side channel binaries (the daemon's).
+      - name: Check the modules of the group
+        env:
+          TEST_TIMEOUT: 20m
+          PREP: ${{ matrix.prep }}
+          MODULES: ${{ matrix.modules }}
+        run: |
+          # shellcheck disable=SC2086
+          make $PREP lint-go lint-vuln format-go generate-check test-go build-go "MODULES=$MODULES"
+
+  # The checks that read the whole repository, which a unit's or a tool's change can break: no unit
+  # imports another, lib imports no unit, the modules agree on every dependency, the scripts of
+  # image/ and packaging/ pass shellcheck, no Go test reads a file that its group's path filter
+  # leaves out, the three binaries of host, node and mvmctl build, and the glob
+  # cases of the Guest Agent and of the daemon's in-memory Guest are one file.
+  repo:
+    needs: changes
+    if: ${{ needs.changes.outputs.repo == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
         with:
           cache-dependency-path: |
-            **/go.sum
-      - name: Record the toolchain this run resolved
-        run: go version
-      - name: Record what the runner label resolved to
-        run: |
-          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
-          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
-          echo "runner image: $ImageOS $ImageVersion"
-          uname -r
+            go.work.sum
+            host/go.sum
+            node/go.sum
+            mvmctl/go.sum
+            tooling/importcheck/go.sum
+          rust: "false"
+      - name: Check what reads the whole repository
+        run: make lint-imports lint-modules lint-shell lint-filters test-glob build-bin
+
+  # Each Rust workspace of the group: clippy, format, test and the dev and release builds, over the
+  # workspace the group names. Its dev-profile build is kept between runs (see the setup action);
+  # the initrds, which are built from the pinned inputs alone, are in the initrd job.
+  rust:
+    needs: changes
+    if: ${{ needs.changes.outputs.rust != '[]' }}
+    name: rust (${{ matrix.ws }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.rust) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Go reads buf lint's generator, pinned in tooling/protogen.
+      - uses: ./.github/actions/setup
+        with:
+          cache-dependency-path: tooling/protogen/go.sum
+          rust-cache: "true"
+          rust-cache-workspaces: ${{ matrix.ws }}
       - uses: ./.github/actions/check-host
       # Pins cargo-deny at the version stack-rust.md names; the action checks the download
       # against the checksum it records for that version.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2
-      # The verified downloads of converter/mkfs-erofs/build.sh, keyed on the digests it pins, so
-      # a run with the pins unchanged downloads nothing and a changed pin finds no entry.
-      # build.sh checks every file against its digest on each use, a cache hit included.
-      - name: Key the pinned downloads
-        id: pins
-        run: echo "key=$(grep -E '^[A-Z0-9_]+_SHA256=' converter/mkfs-erofs/build.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: converter/target/erofs-utils-build/dl
-          key: build-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
-      # TEST_TIMEOUT bounds each package's tests below the job's timeout: a test that hangs fails its
-      # package with every goroutine printed, instead of the job being cancelled with no log.
-      - name: Run the whole check set
+      - uses: ./.github/actions/erofs-downloads
+        if: ${{ contains(matrix.prep, 'erofs-utils') }}
+      - name: Check the workspace
         env:
-          TEST_TIMEOUT: 20m
-        run: make ci
+          PREP: ${{ matrix.prep }}
+          WS: ${{ matrix.ws }}
+        run: |
+          # shellcheck disable=SC2086
+          make $PREP lint-rust format-rust test-rust build-rust "RUST_WORKSPACES=$WS"
       # Not part of make ci: it fetches the advisory database. Its output is on every run, so a
       # Dependabot cargo pull request carries it.
       - name: Audit the Rust dependencies
-        run: make audit
+        env:
+          WS: ${{ matrix.ws }}
+        run: make audit "RUST_WORKSPACES=$WS"
+
+  # Each initrd is built twice, the second time in a fresh target directory, and the job fails
+  # unless the two are the same file. Its cache is off, so the build reads only the pinned inputs.
+  initrd:
+    needs: changes
+    if: ${{ needs.changes.outputs.initrd != '[]' }}
+    name: initrd (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.initrd) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-dependency-path: tooling/protogen/go.sum
+      - uses: ./.github/actions/erofs-downloads
+        if: ${{ contains(matrix.prep, 'erofs-utils') }}
+      - name: Build the initrd twice and compare
+        env:
+          TARGETS: ${{ matrix.initrd }}
+        run: |
+          # shellcheck disable=SC2086
+          make $TARGETS
+
+  # The shell tests of the installers, the release index and the bundle, which read no toolchain.
+  scripts:
+    needs: changes
+    if: ${{ needs.changes.outputs.scripts == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-dependency-path: go.work.sum
+          rust: "false"
+      - uses: ./.github/actions/check-host
+      - name: Run the shell tests
+        run: make test-scripts
 
   # The builder every package starts from is pinned by the config digest of builder.env, which a
   # change to its Dockerfile moves. The job builds it and fails when the two disagree, so that
   # make packages and make image do not stop on a stale pin after the change has merged.
   builder:
+    needs: changes
+    if: ${{ needs.changes.outputs.builder == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -79,6 +547,8 @@ jobs:
   # The Firecracker Driver's tests boot a guest, so they need KVM, which make ci does not. The
   # job fails, and does not skip, when /dev/kvm cannot be used.
   firecracker:
+    needs: changes
+    if: ${{ needs.changes.outputs.firecracker == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,6 +575,8 @@ jobs:
   # The Cloud Hypervisor Driver's tests boot a guest too, so they need KVM, which make ci does not.
   # The job fails, and does not skip, when /dev/kvm cannot be used.
   cloud-hypervisor:
+    needs: changes
+    if: ${{ needs.changes.outputs.cloud-hypervisor == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,6 +606,8 @@ jobs:
   # fetch, and helm, which the runner image has. make envtest-assets downloads the binaries at the
   # versions the Makefile pins; make test-controller fails, and does not skip, without either.
   controller:
+    needs: changes
+    if: ${{ needs.changes.outputs.envtest == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -144,6 +618,7 @@ jobs:
         with:
           cache-dependency-path: |
             controller/go.sum
+          rust: "false"
       - name: Record the helm the runner image holds
         run: helm version --short
       - name: Fetch the envtest binaries
@@ -153,15 +628,28 @@ jobs:
       - name: Run mvm-controller's webhooks, RBAC and chart against envtest
         run: make test-controller
 
-  # The end-to-end tests run the built mvmd on each real Driver in turn: they pull images from a registry
-  # they serve through the converter microVM, check what it made, and check the cache's pre-boot
-  # check. They need KVM, and loop mounts and fs-verity on ext4, which the runner image has. The job
-  # fails, and does not skip, when /dev/kvm cannot be used or an input is missing. Each of its two
-  # runs of make test-e2e bounds its tests by E2E_TIMEOUT (30 minutes), so both together stay below
-  # the job's timeout and a hung test is named in the log.
+  # The end-to-end tests run the built mvmd on each real Driver, one Driver to a runner: they pull
+  # images from a registry they serve through the converter microVM, check what it made, and check
+  # the cache's pre-boot check. They need KVM, and loop mounts and fs-verity on ext4, which the
+  # runner image has. A job fails, and does not skip, when /dev/kvm cannot be used or an input is
+  # missing. Each run of make test-e2e bounds its tests by E2E_TIMEOUT (30 minutes), below the
+  # job's timeout, so a hung test is named in the log.
   e2e:
+    needs: changes
+    if: ${{ needs.changes.outputs.e2e == 'true' }}
+    name: e2e (${{ matrix.driver }})
     timeout-minutes: 90
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [firecracker, cloud-hypervisor]
+    env:
+      # A Cloud Hypervisor node shares a Machine's host directory through the host's virtiofsd at
+      # /usr/libexec/virtiofsd (ADR 0110), which the runner image lacks. The Ubuntu 24.04 package is
+      # 1.10.0, which has no --translate-uid, so the release ADR 0110 read, 1.15.0, is built from
+      # crates.io with its own lock file. The version moves by editing it here, with ADR 0110.
+      VIRTIOFSD_VERSION: 1.15.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,16 +661,9 @@ jobs:
             daemon/go.sum
             e2e/go.sum
             tooling/protogen/go.sum
-      # The verified downloads of converter/mkfs-erofs/build.sh, as in the ci job.
-      - name: Key the erofs-utils downloads
-        id: erofs-pins
-        run: echo "key=$(grep -E '^[A-Z0-9_]+_SHA256=' converter/mkfs-erofs/build.sh | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: converter/target/erofs-utils-build/dl
-          key: build-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.erofs-pins.outputs.key }}
-      # The downloads of both fetch.sh scripts, as in the cloud-hypervisor job: the e2e tests run
-      # under each Driver in turn.
+      - uses: ./.github/actions/erofs-downloads
+      # The downloads of both fetch.sh scripts: the tests run under each Driver and fetch the
+      # Firecracker kernel under both.
       - name: Name the pinned downloads
         id: pins
         run: echo "key=$(cat tooling/firecracker/fetch.sh tooling/cloud-hypervisor/fetch.sh | grep -E '^[A-Za-z0-9_]+=[0-9a-f]{64}$' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -192,23 +673,50 @@ jobs:
             tooling/firecracker/target/dl
             tooling/cloud-hypervisor/target/dl
           key: e2e-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
-      - uses: ./.github/actions/kvm
-      - name: Pull images through the converter microVM and check the cache, on Firecracker
-        run: make test-e2e E2E_DRIVER=firecracker
-      # A Cloud Hypervisor node shares a Machine's host directory through the host's virtiofsd at
-      # /usr/libexec/virtiofsd (ADR 0110), which the runner image lacks. The Ubuntu 24.04 package is
-      # 1.10.0, which has no --translate-uid, so the release ADR 0110 read, 1.15.0, is built from
-      # crates.io with its own lock file. The version moves by editing it here, with ADR 0110.
+      # The built virtiofsd is kept under its version, so only a new version builds it again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ matrix.driver == 'cloud-hypervisor' }}
+        id: virtiofsd
+        with:
+          path: ${{ runner.temp }}/virtiofsd
+          key: virtiofsd-${{ env.VIRTIOFSD_VERSION }}-${{ runner.os }}-${{ runner.arch }}
       - name: Build the host's virtiofsd
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.driver == 'cloud-hypervisor' && steps.virtiofsd.outputs.cache-hit != 'true' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libseccomp-dev libcap-ng-dev
-          env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS cargo install --locked --root "$RUNNER_TEMP/virtiofsd" virtiofsd@1.15.0
+          env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS cargo install --locked --root "$RUNNER_TEMP/virtiofsd" "virtiofsd@$VIRTIOFSD_VERSION"
+      - name: Install the host's virtiofsd
+        if: ${{ matrix.driver == 'cloud-hypervisor' }}
+        run: |
           sudo install -m 0755 "$RUNNER_TEMP/virtiofsd/bin/virtiofsd" /usr/libexec/virtiofsd
           /usr/libexec/virtiofsd --version
-      # The same tests, on the Cloud Hypervisor Driver. It runs even when the Firecracker run
-      # failed, so that one run shows both verdicts.
-      - name: Pull images through the converter microVM and check the cache, on Cloud Hypervisor
-        if: ${{ !cancelled() }}
-        run: make test-e2e E2E_DRIVER=cloud-hypervisor
+      - uses: ./.github/actions/kvm
+      - name: Pull images through the converter microVM and check the cache
+        env:
+          E2E_DRIVER: ${{ matrix.driver }}
+        run: make test-e2e "E2E_DRIVER=$E2E_DRIVER"
+
+  # The one check a branch protection requires. It passes when every job that was selected passed
+  # and every other job was skipped, and it fails when one failed or was cancelled, and when the
+  # changes job did not run. Its log lists what ran and what was skipped.
+  ci-ok:
+    if: ${{ always() }}
+    needs: [changes, go, repo, rust, initrd, scripts, builder, firecracker, cloud-hypervisor, controller, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read the results of the jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          FULL: ${{ needs.changes.outputs.full }}
+        run: |
+          set -euo pipefail
+          echo "full run: ${FULL:-unknown}"
+          jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<<"$NEEDS" | sort
+          ran=$(jq -r '[to_entries[] | select(.value.result == "success")] | length' <<<"$NEEDS")
+          skipped=$(jq -r '[to_entries[] | select(.value.result == "skipped")] | length' <<<"$NEEDS")
+          echo "$ran job(s) passed, $skipped skipped"
+          bad=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(" ")' <<<"$NEEDS")
+          if [ -n "$bad" ]; then echo "did not pass: $bad" >&2; exit 1; fi
+          if [ "$(jq -r '.changes.result' <<<"$NEEDS")" != success ]; then echo "the changes job did not run" >&2; exit 1; fi

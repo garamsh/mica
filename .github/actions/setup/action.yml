@@ -1,10 +1,22 @@
 name: Set up the toolchains
-description: Installs the Go and Rust toolchains every CI job builds with. The caller checks the repository out first, because a local action is read from the checkout.
+description: Installs the Go toolchain and, unless a job has no Rust to run, the Rust toolchain every CI job builds with. The caller checks the repository out first, because a local action is read from the checkout.
 
 inputs:
   cache-dependency-path:
     description: The go.sum files setup-go keys its module cache on, one per line.
     required: true
+  rust:
+    description: Whether to install the Rust toolchain, true or false.
+    required: false
+    default: "true"
+  rust-cache:
+    description: Whether to keep the dev-profile build of the Rust workspaces named in rust-cache-workspaces between runs, true or false. A job that builds an initrd leaves it false, so that its build reads only the pinned inputs.
+    required: false
+    default: "false"
+  rust-cache-workspaces:
+    description: The Rust workspaces rust-cache keys and keeps, one per line, when rust-cache is true.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -15,10 +27,24 @@ runs:
       with:
         go-version-file: go.work
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
-    # Installs what guest-agent/rust-toolchain.toml pins. Caching is off, so a run reads only the
-    # pinned inputs; build-warnings is empty so CI sets no cargo flag that a local run lacks.
+    # Installs what guest-agent/rust-toolchain.toml pins. Its cache is off unless the caller asks
+    # for it, so a run reads only the pinned inputs; build-warnings is empty so CI sets no cargo
+    # flag that a local run lacks. A run on a pull request restores the cache a push to dev saved
+    # and saves none, so a pull request's build never reaches another's.
     - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      if: ${{ inputs.rust == 'true' }}
       with:
         rust-src-dir: guest-agent
-        cache: false
+        cache: ${{ inputs.rust-cache }}
+        cache-workspaces: ${{ inputs.rust-cache-workspaces }}
+        cache-save-if: ${{ github.event_name == 'push' }}
+        cache-key: ${{ inputs.rust-cache-workspaces }}
         build-warnings: ""
+    - name: Record the toolchain and what the runner label resolved to
+      shell: bash
+      run: |
+        go version
+        test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+        test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+        echo "runner image: $ImageOS $ImageVersion"
+        uname -r

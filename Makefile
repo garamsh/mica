@@ -1,4 +1,4 @@
-.PHONY: lint lint-imports lint-modules format format-apply test test-cgroup build audit generate generate-check ci release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries test-cgroup build build-go build-bin build-rust build-initrd audit generate generate-check ci release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work.
 export GOTOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.work)
@@ -80,7 +80,12 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 # scripts of image/ and packaging/ (it must be installed; the GitHub-hosted runner has it); and
 # govulncheck over every module, with REAL_TAGS. No golangci-lint is configured: the repository holds no //nolint
 # directive.
-lint:
+lint: lint-go lint-rust lint-shell lint-vuln lint-filters
+
+# The five parts of lint, each a name of its own so that a pipeline runs only the parts a change
+# needs: lint-go and lint-vuln over the modules MODULES names (every module of go.work by default),
+# lint-rust over the workspaces RUST_WORKSPACES names, lint-shell over the scripts, lint-filters over the CI path filters.
+lint-go:
 	$(call each_module, (cd "$$dir" && go mod tidy -diff))
 	$(call each_module, $(count_packages); (cd "$$dir" && go vet ./... && go vet -tags $(REAL_TAGS) ./... && \
 	  { fix=$$(go fix -diff -tags $(REAL_TAGS) ./... 2>&1) || { echo "$$fix" >&2; echo "$@: $$dir: go fix would change the files above; run go fix with the tags" >&2; exit 1; }; } && \
@@ -92,18 +97,31 @@ lint:
 	    echo "$@: $$dir: protobuf runtime and protoc-gen-go are both $$lib"; \
 	    $(BUF) lint && echo "$@: $$dir: buf lint ok"; \
 	  fi))
+
+lint-rust:
 	$(call each_rust, $(count_members); \
 	  $(CARGO) clippy --workspace --all-targets --locked -- -D warnings; \
 	  if [ -f buf.yaml ]; then \
 	    (cd $(CURDIR)/tooling/protogen && $(BUF) lint "$(CURDIR)/$$ws") && echo "$@: $$ws: buf lint ok"; \
 	  fi)
+
+lint-shell:
 	@set -e; \
 	command -v shellcheck >/dev/null || { echo "$@: shellcheck is not installed" >&2; exit 1; }; \
 	n=$$(git ls-files --cached --others --exclude-standard -z -- 'image/*.sh' 'packaging/*.sh' | tr -cd '\0' | wc -c); \
 	echo "$@: $$(shellcheck --version | sed -n 2p): $$n script(s) selected by git ls-files --cached --others --exclude-standard 'image/*.sh' 'packaging/*.sh'"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no script under image/ or packaging/" >&2; exit 1; fi; \
 	git ls-files --cached --others --exclude-standard -z -- 'image/*.sh' 'packaging/*.sh' | xargs -0 shellcheck -x -P SCRIPTDIR
+
+lint-vuln:
 	$(call each_module, (cd "$$dir" && go run $(GOVULNCHECK) -tags $(REAL_TAGS) ./...))
+
+# lint-filters fails when a Go test reads a file outside its own module that the path filter of the
+# CI group running it does not list: a pull request that changes only that file would skip the test.
+# It reads the literal paths of the test files and the filters of .github/workflows/ci.yml, and
+# prints how many reads it compared. A script because no maintained tool reads a workflow's filters.
+lint-filters:
+	python3 -I .github/scripts/check-filters.py $(CURDIR)
 
 # lint-imports fails when a unit imports another unit, when lib/ imports a unit
 # (docs/architecture/structure.md), or when a module under the root is neither in go.work's use list
@@ -119,13 +137,17 @@ PUBLISHED_MODULES := lib/runtimeapi
 lint-modules:
 	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
 
-format:
+format: format-go format-rust
+
+format-go:
 	$(call each_module, \
 	files=$$(cd "$$dir" && git ls-files --cached --others --exclude-standard -z -- '*.go' | tr -cd '\0' | wc -c); \
 	echo "$@: $$dir: $$files .go file(s) selected by git ls-files --cached --others --exclude-standard"; \
 	if [ "$$files" -eq 0 ]; then echo "$@: $$dir: no .go files" >&2; exit 1; fi; \
 	bad=$$(cd "$$dir" && git ls-files --cached --others --exclude-standard -z -- '*.go' | xargs -0 gofmt -l); \
 	if [ -n "$$bad" ]; then echo "$$bad" >&2; echo "$@: $$dir: unformatted files above" >&2; exit 1; fi)
+
+format-rust:
 	$(call each_rust, \
 	  files=$$($(CARGO) fmt --all --check -- -v 2>&1 | grep -c '^Formatting ' || true); \
 	  echo "$@: $$ws: cargo fmt follows the module tree and checked $$files .rs file(s)"; \
@@ -147,14 +169,14 @@ rebuild-erofs-utils:
 	@converter/mkfs-erofs/build.sh $(EROFS_UTILS_BUILD) $(EROFS_UTILS) --rebuild
 
 # The converter's tests convert with the pinned mkfs.erofs and read the result with fsck.erofs.
-test: export MKFS_EROFS := $(CURDIR)/$(EROFS_UTILS)/mkfs.erofs
-test: export FSCK_EROFS := $(CURDIR)/$(EROFS_UTILS)/fsck.erofs
+test test-rust test-go: export MKFS_EROFS := $(CURDIR)/$(EROFS_UTILS)/mkfs.erofs
+test test-rust test-go: export FSCK_EROFS := $(CURDIR)/$(EROFS_UTILS)/fsck.erofs
 # The daemon's channel tests run the host-side Guest Agent binary, which the line below builds for
 # the host and names to them.
-test: export GUEST_AGENT_CHANNEL := $(CURDIR)/guest-agent/target/debug/guest-agent-channel
+test test-rust test-go: export GUEST_AGENT_CHANNEL := $(CURDIR)/guest-agent/target/debug/guest-agent-channel
 # The daemon's Converter channel tests run the host-side converter binary, built and named the same
 # way.
-test: export CONVERTER_CHANNEL := $(CURDIR)/converter/target/debug/converter-channel
+test test-rust test-go: export CONVERTER_CHANNEL := $(CURDIR)/converter/target/debug/converter-channel
 # The glob cases the Guest Agent and the daemon's in-memory Guest are each held to are one file in
 # two places, since a unit reads only its own files. The first step of test fails unless the two are
 # equal.
@@ -170,10 +192,21 @@ TEST_TIMEOUT ?= 60m
 # every dirty page of the machine: on a machine others write to, one build took 40 minutes. One go
 # test run takes every module's packages, so its package pool is shared: a module's slowest package
 # does not wait for the previous module's.
-test: erofs-utils
+# test is its parts in order, each a name of its own so that a pipeline runs only the parts a change
+# needs: test-glob and test-scripts over the repository, test-rust over the workspaces
+# RUST_WORKSPACES names, channel-binaries and test-go over the modules MODULES names. test-rust
+# reads erofs-utils and test-go, for mvmctl, reads it too, so a run of either names erofs-utils
+# before it; channel-binaries is for the daemon's tests.
+test: erofs-utils test-glob test-rust test-scripts channel-binaries test-go
+
+test-glob:
 	@cmp $(GLOB_CASES)
 	@echo "$@: the glob cases of the Guest Agent and of the in-memory Guest are one file of $$(grep -vc '^#' $(firstword $(GLOB_CASES))) case(s)"
+
+test-rust:
 	$(call each_rust, $(count_members); $(CARGO) test --workspace --locked)
+
+test-scripts:
 	packaging/release-index-test.sh
 	packaging/repository-inputs-test.sh
 	packaging/talos/build-test.sh
@@ -187,8 +220,12 @@ test: erofs-utils
 	plugins/rust/install-test.sh
 	plugins/docker/install-test.sh
 	plugins/release-test.sh
+
+channel-binaries:
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
+
+test-go:
 	$(call each_module, $(count_packages))
 	go test -race -count=1 -timeout $(TEST_TIMEOUT) $(addsuffix /...,$(MODULES))
 
@@ -347,14 +384,23 @@ test-e2e: guest-initrd converter-initrd
 # otherwise leave the binary in its folder. naru-init (both) is static: each is carried by an
 # initramfs with no libc. mvmctl is static too: an operator runs it on any Linux amd64
 # host.
-build: rebuild-erofs-utils
+# build is its parts in order: build-go over the modules MODULES names, build-bin over the three
+# binaries of host, node and mvmctl, build-rust over the workspaces RUST_WORKSPACES names, and
+# build-initrd, which builds each initrd twice and compares.
+build: build-go build-bin build-rust build-initrd
+
+build-go:
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
+
+build-bin:
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/host/naru-init ./host/cmd/naru-init
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/node/naru-init ./node/cmd/naru-init
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(BIN)/mvmctl ./mvmctl/cmd/mvmctl
 	@for b in host/naru-init node/naru-init mvmctl; do \
-	  echo "build: $(BIN)/$$b: $$(file -b $(BIN)/$$b | cut -d, -f1-4)"; \
+	  echo "$@: $(BIN)/$$b: $$(file -b $(BIN)/$$b | cut -d, -f1-4)"; \
 	done
+
+build-rust:
 	$(call each_rust, $(count_members); $(CARGO) build --workspace --locked; \
 	  for pair in $(RUST_BINARIES); do \
 	    if [ "$${pair%%:*}" = "$$ws" ]; then \
@@ -363,8 +409,8 @@ build: rebuild-erofs-utils
 	      echo "$@: $$ws: built $$bin for $(RUST_TARGET)"; \
 	    fi; \
 	  done)
-	$(call initrd_twice,guest-agent,)
-	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
+
+build-initrd: rebuild-erofs-utils guest-initrd converter-initrd
 
 # Each initrd is part of build: it is written to <workspace>/target/initrd.cpio and its digest
 # printed. The binary is built a second time in a fresh target directory, and build fails unless
