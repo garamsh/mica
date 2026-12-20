@@ -655,7 +655,10 @@ impl Containers {
     pub(crate) async fn delete(&self, host: &Host, name: &str) -> Result<(), Error> {
         let _turn = self.changes.lock().await;
         let Some(container) = self.find(name) else {
-            return Ok(());
+            // A guest that booted again holds no container, and the root disk still has its layer.
+            check_name(name)?;
+            let (pod, name) = (host.pod.clone(), name.to_owned());
+            return blocking("remove the writable layer", move || pod.remove_layer(&name)).await;
         };
         if container.running() {
             return Err(Error::PreconditionFailed(format!(

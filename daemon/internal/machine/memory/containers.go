@@ -184,12 +184,13 @@ func (g *Guest) DeleteContainer(ctx context.Context, id machine.MachineID, name 
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	cctx := machine.WithContainer(context.Background(), name)
+	// The layer is removed with a container the guest has forgotten, too.
+	defer delete(g.files, scope(cctx, id))
 	if g.containers[id][name] == nil {
 		return machine.ErrContainerAbsent
 	}
 	delete(g.containers[id], name)
-	cctx := machine.WithContainer(context.Background(), name)
 	delete(g.execs, execKey(cctx, id, entrypointExec))
-	delete(g.files, scope(cctx, id))
 	return nil
 }

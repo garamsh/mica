@@ -684,6 +684,13 @@ impl Pod for LinuxPod {
             generation: AtomicU64::new(0),
         }))
     }
+
+    fn remove_layer(&self, name: &str) -> io::Result<()> {
+        match fs::remove_dir_all(Path::new(DISK_IN_ROOT).join("containers").join(name)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Make the cgroup of `spec` at `group`, bounded as it asks, and open its `cgroup.procs`, which a

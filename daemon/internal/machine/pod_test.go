@@ -1,7 +1,9 @@
 package machine_test
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -172,6 +174,53 @@ func TestContainers_AMachineThatStopsEndsThemWith255AndKeepsThem(t *testing.T) {
 	assert.Equal(t, machine.ExecNotStarted, idle.Exit.Status)
 
 	require.NoError(t, e.svc.DeleteContainer(ctx, "p", "web"), "a container of a Stopped Machine is deleted without the guest")
+}
+
+func TestContainers_AMachineThatRestartsRestartsAContainerOnItsKeptLayer(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	e.podRunning(t, "p", podSpec())
+	e.createContainer(t, "p", "web")
+	require.NoError(t, e.svc.StartContainer(ctx, "p", "web"))
+	web := machine.WithContainer(ctx, "web")
+	require.NoError(t, e.svc.WriteFile(web, "p", "/data/kept", nil, strings.NewReader("written")))
+
+	require.NoError(t, e.svc.Stop(ctx, "p", 0))
+	require.NoError(t, e.svc.Start(ctx, "p"))
+	require.Equal(t, machine.ContainerExited, e.containerOf(t, "p", "web").State, "the container does not start by itself")
+
+	require.NoError(t, e.svc.StartContainer(ctx, "p", "web"))
+	got := e.containerOf(t, "p", "web")
+	assert.Equal(t, machine.ContainerRunning, got.State)
+	assert.Nil(t, got.Exit, "the end of the earlier run is not the new run's")
+	assert.True(t, got.EndedAt.IsZero())
+	var read bytes.Buffer
+	require.NoError(t, e.svc.ReadFile(web, "p", "/data/kept", func(b []byte) error { read.Write(b); return nil }))
+	assert.Equal(t, "written", read.String(), "what the container wrote is in its writable layer still")
+
+	t.Run("a container that exited in a guest that kept running is not restarted", func(t *testing.T) {
+		require.NoError(t, e.svc.StopContainer(ctx, "p", "web", 0, 0))
+		requireKind(t, e.svc.StartContainer(ctx, "p", "web"), machine.ErrPreconditionFailed)
+		assert.Equal(t, machine.ContainerExited, e.containerOf(t, "p", "web").State)
+	})
+}
+
+func TestContainers_ADeletedContainerOfARestartedMachineLeavesNoLayer(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	e.podRunning(t, "p", podSpec())
+	e.createContainer(t, "p", "web")
+	require.NoError(t, e.svc.StartContainer(ctx, "p", "web"))
+	web := machine.WithContainer(ctx, "web")
+	require.NoError(t, e.svc.WriteFile(web, "p", "/data/kept", nil, strings.NewReader("written")))
+	require.NoError(t, e.svc.Stop(ctx, "p", 0))
+	require.NoError(t, e.svc.Start(ctx, "p"))
+	_, kept := e.guest.ContainerFile("p", "web", "/data/kept")
+	require.True(t, kept, "the layer outlives the restart")
+
+	require.NoError(t, e.svc.DeleteContainer(ctx, "p", "web"))
+	_, kept = e.guest.ContainerFile("p", "web", "/data/kept")
+	assert.False(t, kept)
 }
 
 func TestContainers_ARestartedDaemonKeepsThem(t *testing.T) {

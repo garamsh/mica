@@ -199,9 +199,9 @@ func TestAnImageVolumeIsPulledAndMountedByDigest(t *testing.T) {
 	assert.Contains(t, err.Error(), "not pinned by a sha256 digest")
 }
 
-// A VM's restart ends its containers, which cannot start again, so each
-// running one is created again under a new name and started, and a container
-// that had ended is not run again (ADR 0193 item 1.6).
+// A VM's restart ends its containers, and each running one is started again
+// under its name on its kept layer, and a container that had ended is not run
+// again (ADR 0193 item 1.6).
 func TestAVMRestartRunsItsRunningContainersAgain(t *testing.T) {
 	rt, shim, api := podMachineFixture(t, fourContainerPod())
 	ctx := t.Context()
@@ -218,10 +218,11 @@ func TestAVMRestartRunsItsRunningContainersAgain(t *testing.T) {
 	require.NoError(t, shim.restartVM(ctx, h, &v1alpha2.Hardware{}))
 
 	calls := rt.callsMade()
-	assert.Contains(t, calls, "CreateContainer sb-1 c-worker-r1", "the running container is made again under a new name")
-	assert.Contains(t, calls, "StartContainer sb-1 c-worker-r1")
-	assert.NotContains(t, calls, "CreateContainer sb-1 c-setup-r1", "an ended container is not run again")
-	assert.Equal(t, "c-worker-r1", record(t, shim, "c-worker").Name, "the record keeps its id and holds the new name")
+	count := func(call string) int { return strings.Count("\n"+strings.Join(calls, "\n")+"\n", "\n"+call+"\n") }
+	assert.Equal(t, 1, count("CreateContainer sb-1 c-worker"), "the running container is not made again")
+	assert.Equal(t, 2, count("StartContainer sb-1 c-worker"), "it is started again under its name")
+	assert.Equal(t, 1, count("StartContainer sb-1 c-setup"), "an ended container is not run again")
+	assert.Equal(t, "c-worker", record(t, shim, "c-worker").Name)
 }
 
 // A Pod whose containers read a Pod field other than its namespace has no

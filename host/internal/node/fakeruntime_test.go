@@ -240,7 +240,14 @@ func (f *fakeRuntime) StartContainer(_ context.Context, req *v1alpha2.StartConta
 	if c == nil {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "container "+req.GetName())
 	}
-	if err := f.running(req.GetMachineId()); err != nil || c.exec != nil {
+	if err := f.running(req.GetMachineId()); err != nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container not startable")
+	}
+	// A container the Machine's end cut short starts again on its kept layer (RA-195).
+	if c.exec != nil && c.exec.record != nil && c.exec.record.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT {
+		c.exec = nil
+	}
+	if c.exec != nil {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container not startable")
 	}
 	c.exec = &fakeExec{req: &v1alpha2.ExecRequest{MachineId: req.GetMachineId(), ExecId: entrypointExec, Container: req.GetName()}, done: make(chan struct{})}

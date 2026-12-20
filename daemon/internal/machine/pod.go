@@ -635,8 +635,10 @@ func (m Machine) guestPod() (*GuestPod, error) {
 }
 
 // StartContainer starts the process of a Created container; a Running one is a
-// success, and an Exited one is ErrPreconditionFailed: a restart is a new
-// container.
+// success. An Exited one the guest still holds is ErrPreconditionFailed: a
+// restart is a new container. An Exited one the guest no longer holds, because
+// the Machine ended and has started again, is made again in the guest over the
+// writable layer the root disk kept, and started.
 func (s *service) StartContainer(ctx context.Context, id MachineID, name string) error {
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, 0)
@@ -653,7 +655,7 @@ func (s *service) StartContainer(ctx context.Context, id MachineID, name string)
 	case ContainerRunning:
 		return nil
 	case ContainerExited:
-		return fail(ErrPreconditionFailed, "container %q has exited; a restart is a new container", name)
+		return s.restartContainer(ctx, rec, m, c)
 	}
 	status, err := s.guest.StartContainer(ctx, id, name)
 	if err != nil {
@@ -663,6 +665,49 @@ func (s *service) StartContainer(ctx context.Context, id MachineID, name string)
 	i := slices.IndexFunc(next.Containers, func(x Container) bool { return x.Name == name })
 	next.Containers[i].StartedAt = s.clock.Now()
 	next.Containers[i].applyStatus(status, s.clock.Now())
+	if err := s.commit(ctx, rec, next); err != nil {
+		return s.unrecorded(rec, err)
+	}
+	return nil
+}
+
+// restartContainer starts an Exited container again on the writable layer its
+// Machine's root disk kept. The guest answers a container it still holds as it
+// stands, Exited: its process ended in a guest that kept running, and that is a
+// new container, not a restart. One it does not hold is Created over the layer
+// its name has on the root disk.
+func (s *service) restartContainer(ctx context.Context, rec *Record, m Machine, c Container) error {
+	refused := fail(ErrPreconditionFailed, "container %q has exited; a restart is a new container", c.Name)
+	defer s.catalog.HoldImage(c.Image)()
+	located, err := s.locateImage(ctx, c.Image)
+	if err != nil {
+		return err
+	}
+	l, ok := m.image(c.Image)
+	if !ok {
+		return refused
+	}
+	gc, err := s.guestContainer(c.ContainerSpec, located, l.UUID)
+	if err != nil {
+		return err
+	}
+	status, err := s.guest.CreateContainer(ctx, m.ID, gc)
+	if err != nil {
+		return guestFailure(err, "restart container")
+	}
+	if status.State != ContainerCreated {
+		return refused
+	}
+	status, err = s.guest.StartContainer(ctx, m.ID, c.Name)
+	if err != nil {
+		return guestFailure(err, "start container")
+	}
+	next := m.clone()
+	i := slices.IndexFunc(next.Containers, func(x Container) bool { return x.Name == c.Name })
+	now := s.clock.Now()
+	next.Containers[i].State, next.Containers[i].Exit, next.Containers[i].EndedAt = ContainerCreated, nil, time.Time{}
+	next.Containers[i].StartedAt = now
+	next.Containers[i].applyStatus(status, now)
 	if err := s.commit(ctx, rec, next); err != nil {
 		return s.unrecorded(rec, err)
 	}
