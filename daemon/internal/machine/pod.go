@@ -872,12 +872,15 @@ func (s *service) settleContainers(ctx context.Context, id MachineID) {
 		if c.State != ContainerRunning {
 			continue
 		}
-		record, err := s.guest.ReadExecOutput(WithContainer(ctx, c.Name), id, entrypointExec, 0, 1, func(OutputChunk) error { return nil })
-		if err != nil || record.Status == ExecStarted {
+		// A repeated start of a started container answers it as it is and
+		// starts nothing (guest.proto, StartContainer). Reading its process's
+		// output would not do: that stream follows the output and ends only
+		// when the process does.
+		status, err := s.guest.StartContainer(ctx, id, c.Name)
+		if err != nil || status.State != ContainerExited {
 			continue
 		}
-		next.Containers[i].State = ContainerExited
-		next.Containers[i].applyStatus(GuestContainerStatus{State: ContainerExited, Process: &record}, s.clock.Now())
+		next.Containers[i].applyStatus(status, s.clock.Now())
 		changed = true
 	}
 	if changed {

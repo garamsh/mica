@@ -47,7 +47,7 @@ node agent (mvmd.egressControl). grow-disk is never announced: the root disk doe
 {{- if $root.Values.node.nodeAPI.tlsSecretName -}}{{- $caps = concat $caps (list "node-api/v1" "node-wake/v1") -}}{{- end -}}
 {{- $caps = concat $caps (list "suspend-memory/v1" "snapshot/v1" "template-restore/v1" "plugins/v1" "display/v1") -}}
 {{- if include "mvmd.egressControl" $root -}}{{- $caps = append $caps "egress/v1" -}}{{- end -}}
-{{- $caps = append $caps "trust-policy/v1" -}}
+{{- $caps = concat $caps (list "trust-policy/v1" "multi-container/v1") -}}
 {{- join "," $caps -}}
 {{- end -}}
 {{- end -}}

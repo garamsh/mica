@@ -254,12 +254,22 @@ jobs:
               - *daemon
               - *guest-agent
               - tooling/firecracker/**
+              - image/pkgs/kernel/**
+              - image/pkgs/build.sh
+              - image/pkgs/fetch.sh
+              - image/pkgs/docker-bake.hcl
+              - image/build.env
               - *kvm
             cloud-hypervisor:
               - *daemon
               - *guest-agent
               - tooling/firecracker/**
               - tooling/cloud-hypervisor/**
+              - image/pkgs/kernel/**
+              - image/pkgs/build.sh
+              - image/pkgs/fetch.sh
+              - image/pkgs/docker-bake.hcl
+              - image/build.env
               - *kvm
             e2e:
               - *daemon
@@ -275,6 +285,11 @@ jobs:
               - *lib-shimapi
               - packaging/containerd/20-mvmd.toml
               - tooling/containerd/**
+              - image/pkgs/kernel/**
+              - image/pkgs/build.sh
+              - image/pkgs/fetch.sh
+              - image/pkgs/docker-bake.hcl
+              - image/build.env
               - *kvm
       # The paths no job reads: the documents, the files of the repository's own housekeeping and
       # the workflows other than this one. Any other path is one this file has not classified, and
@@ -576,8 +591,14 @@ jobs:
         with:
           path: tooling/firecracker/target/dl
           key: firecracker-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
+      # The guest kernel the tests boot is built by make guest-kernel in BuildKit, and kept between
+      # runs under a key over the files it is built from, so it is built only when one changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/guest-kernel/kernel-guest-naru
+          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
       - uses: ./.github/actions/kvm
-      - name: Boot the pinned Firecracker on the pinned kernel
+      - name: Boot the pinned Firecracker on the guest kernel
         run: make test-firecracker
 
   # The Cloud Hypervisor Driver's tests boot a guest too, so they need KVM, which make ci does not.
@@ -595,7 +616,7 @@ jobs:
           cache-dependency-path: |
             lib/runtimeapi/go.sum
             tooling/protogen/go.sum
-      # The downloads of both fetch.sh scripts (the kernel is the Firecracker one's) are kept between
+      # The downloads of both fetch.sh scripts are kept between
       # runs under a key made of their pinned digests; each file's digest is checked on every use.
       - name: Name the pinned downloads
         id: pins
@@ -606,8 +627,14 @@ jobs:
             tooling/firecracker/target/dl
             tooling/cloud-hypervisor/target/dl
           key: cloud-hypervisor-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
+      # The guest kernel the tests boot is built by make guest-kernel in BuildKit, and kept between
+      # runs under a key over the files it is built from, so it is built only when one changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/guest-kernel/kernel-guest-naru
+          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
       - uses: ./.github/actions/kvm
-      - name: Boot the pinned Cloud Hypervisor on the pinned kernel
+      - name: Boot the pinned Cloud Hypervisor on the guest kernel
         run: make test-cloud-hypervisor
 
   # mvm-controller's envtest tests need the API server and etcd binaries, which make ci does not
@@ -673,7 +700,7 @@ jobs:
             tooling/protogen/go.sum
       - uses: ./.github/actions/erofs-downloads
       # The downloads of both Drivers' fetch.sh scripts, since the tests run under each Driver and
-      # fetch the Firecracker kernel under both, and of the containerd and crictl the containerd
+      # fetch Firecracker under both, and of the containerd and crictl the containerd
       # path's test runs.
       - name: Name the pinned downloads
         id: pins
@@ -703,6 +730,12 @@ jobs:
         run: |
           sudo install -m 0755 "$RUNNER_TEMP/virtiofsd/bin/virtiofsd" /usr/libexec/virtiofsd
           /usr/libexec/virtiofsd --version
+      # The guest kernel the tests boot is built by make guest-kernel in BuildKit, and kept between
+      # runs under a key over the files it is built from, so it is built only when one changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/guest-kernel/kernel-guest-naru
+          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
       - uses: ./.github/actions/kvm
       - name: Pull images through the converter microVM and check the cache
         env:

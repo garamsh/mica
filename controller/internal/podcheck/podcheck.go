@@ -1,7 +1,6 @@
 // Package podcheck decides which Pods of an mvmd RuntimeClass mvm-controller refuses at admission:
 // one with a liveness, readiness or startup probe, which a paused VM would fail (ADR 0118 item 2),
-// one with a hostPath volume (ADR 0118 item 11), one with more than one regular container or with
-// an init container, which the class does not announce multi-container for (ADR 0194 item 10), and one that holds a secret reference, as
+// one with a hostPath volume (ADR 0118 item 11), and one that holds a secret reference, as
 // lib/podpolicy judges it (ADR 0118 item 9, ADR 0119 item 4). A Pod of any other RuntimeClass, or
 // of none, is not looked at.
 package podcheck
@@ -37,20 +36,41 @@ func (c Checker) Applies(spec corev1.PodSpec) bool {
 	return ok
 }
 
-// Check returns one Refusal for a second container, for init containers, and for every probe, hostPath volume and secret reference in spec when
-// spec names one of the Checker's RuntimeClasses, and none otherwise. The container refusals come first, then the probes, in
-// containers and then init containers, then the hostPath volumes, then the secret references in
+// Check returns one Refusal for every hostNetwork, hostPID and hostIPC, every privileged container, probe, hostPath volume and secret reference in spec when
+// spec names one of the Checker's RuntimeClasses, and none otherwise. A second container, an init
+// container and a sidecar are admitted: the RuntimeClasses announce multi-container/v1 (ADR 0193).
+// The probes come first, in containers and then init containers, then the hostPath volumes, then the secret references in
 // lib/podpolicy's order. A Refusal holds a field path and a reason, never a value of the spec.
 func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
 	if !c.Applies(spec) {
 		return nil
 	}
 	var refusals []podpolicy.Refusal
-	if len(spec.Containers) > 1 {
-		refusals = append(refusals, podpolicy.Refusal{FieldPath: "spec.containers", Reason: multiContainerReason})
+	for _, host := range []struct {
+		field string
+		set   bool
+	}{
+		{"hostNetwork", spec.HostNetwork},
+		{"hostPID", spec.HostPID},
+		{"hostIPC", spec.HostIPC},
+	} {
+		if host.set {
+			refusals = append(refusals, podpolicy.Refusal{FieldPath: "spec." + host.field, Reason: hostNamespaceReason})
+		}
 	}
-	if len(spec.InitContainers) > 0 {
-		refusals = append(refusals, podpolicy.Refusal{FieldPath: "spec.initContainers", Reason: multiContainerReason})
+	for _, group := range []struct {
+		path       string
+		containers []corev1.Container
+	}{
+		{"spec.containers", spec.Containers},
+		{"spec.initContainers", spec.InitContainers},
+	} {
+		for i, container := range group.containers {
+			refusals = append(refusals, privileged(container.SecurityContext, fmt.Sprintf("%s[%d]", group.path, i))...)
+		}
+	}
+	for i, container := range spec.EphemeralContainers {
+		refusals = append(refusals, privileged(container.SecurityContext, fmt.Sprintf("spec.ephemeralContainers[%d]", i))...)
 	}
 	for i, container := range spec.Containers {
 		refusals = append(refusals, probes(container, fmt.Sprintf("spec.containers[%d]", i))...)
@@ -69,10 +89,20 @@ func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
 	return append(refusals, podpolicy.CheckSecrets(spec)...)
 }
 
-// multiContainerReason is why a second container or an init container is refused: the RuntimeClass
-// runs one container in a sandbox and does not announce multi-container in
-// sandbox.garam.sh/capabilities.
-const multiContainerReason = "this RuntimeClass does not announce multi-container: a Pod of an mvmd RuntimeClass has one container and no init container"
+// hostNamespaceReason is why hostNetwork, hostPID and hostIPC are refused: a Pod is a VM, which has
+// no namespace of the node to share, and giving it the VM's own would mislead.
+const hostNamespaceReason = "a Pod of an mvmd RuntimeClass runs in a VM and shares no network, PID or IPC namespace of the node"
+
+// privilegedReason is why a privileged container is refused: the VM cannot honour the node's privilege.
+const privilegedReason = "a container of a Pod of an mvmd RuntimeClass is not privileged"
+
+// privileged refuses a container whose securityContext sets privileged.
+func privileged(sc *corev1.SecurityContext, path string) []podpolicy.Refusal {
+	if sc == nil || sc.Privileged == nil || !*sc.Privileged {
+		return nil
+	}
+	return []podpolicy.Refusal{{FieldPath: path + ".securityContext.privileged", Reason: privilegedReason}}
+}
 
 // probeReason is why a probe is refused: the VM under a sleeping Pod is paused, and kubelet would
 // restart or unready a workspace that is only asleep.

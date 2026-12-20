@@ -253,9 +253,19 @@ fn tree_flags(spec: &ContainerSpec) -> MsFlags {
     }
 }
 
-/// Name the failure with the step it came from.
-fn at<T>(step: &str, result: io::Result<T>) -> io::Result<T> {
-    result.map_err(|error| io::Error::new(error.kind(), format!("{step}: {error}")))
+/// Say on the console, which the e2e prints when a test fails, that a Pod-form step is reached.
+fn step(text: &str) {
+    eprintln!("guest-agent: pod: {text}");
+}
+
+/// Name the failure with the step it came from, and say the step ended on the console, so the
+/// last line is the last step that ended and the one after it is where a hang is.
+fn at<T>(step_name: &str, result: io::Result<T>) -> io::Result<T> {
+    match &result {
+        Ok(_) => step(&format!("{step_name}: done")),
+        Err(error) => step(&format!("{step_name}: failed: {error}")),
+    }
+    result.map_err(|error| io::Error::new(error.kind(), format!("{step_name}: {error}")))
 }
 
 impl LinuxPod {
@@ -477,6 +487,10 @@ fn mount_namespace(root: &Path) -> io::Result<OwnedFd> {
 
 impl Pod for LinuxPod {
     fn mount_root_disk(&self, device: &Path) -> io::Result<()> {
+        step(&format!(
+            "mount the root disk {} with prjquota",
+            device.display()
+        ));
         mount_at(
             device.to_str(),
             Path::new(DISK),
@@ -485,10 +499,12 @@ impl Pod for LinuxPod {
             Some("prjquota"),
         )?;
         *lock(&self.device) = Some(device.to_owned());
+        step("mount the root disk: done");
         Ok(())
     }
 
     fn switch_root(&self) -> io::Result<()> {
+        step("switch the root");
         mount_at(
             Some("tmpfs"),
             Path::new(NEW_ROOT),
@@ -526,6 +542,7 @@ impl Pod for LinuxPod {
             .map_err(io::Error::from)?;
         chroot(".")?;
         chdir("/")?;
+        step("switch the root: done");
         Ok(())
     }
 
@@ -535,6 +552,7 @@ impl Pod for LinuxPod {
         network: &NetworkConfig,
         share_process_namespace: bool,
     ) -> io::Result<()> {
+        step("prepare the Pod");
         at(
             "mount cgroup v2",
             mount_at(
@@ -643,6 +661,7 @@ impl Pod for LinuxPod {
     }
 
     fn create(&self, spec: &ContainerSpec, image: &Path) -> io::Result<Arc<dyn Sandbox>> {
+        step(&format!("create container {}", spec.name));
         let run = Path::new(CONTAINERS).join(&spec.name);
         let root = run.join("root");
         let layer = Path::new(DISK_IN_ROOT).join("containers").join(&spec.name);
@@ -652,7 +671,9 @@ impl Pod for LinuxPod {
         let kept = layer.is_dir();
         let made = (|| {
             self.assemble(spec, image, &root, &layer, &run)?;
-            let procs = make_group(&group, spec)?;
+            step("make the cgroup");
+            let procs = at("make the cgroup", make_group(&group, spec))?;
+            step("make the mount namespace");
             let mount_ns = at("make the mount namespace", mount_namespace(&root))?;
             let shared = lock(&self.shared_pid_ns)
                 .as_ref()
@@ -667,6 +688,7 @@ impl Pod for LinuxPod {
                 return Err(error);
             }
         };
+        step(&format!("create container {}: done", spec.name));
         let keep = spec
             .capabilities
             .iter()
@@ -816,9 +838,25 @@ impl Sandbox for LinuxSandbox {
                 let dir = dir
                     .as_ref()
                     .map_err(|_| io::Error::from_raw_os_error(nix::libc::EINVAL))?;
+                // The console is opened before the mount namespace is entered, which has no
+                // /dev/console, and says what the forked child has reached; the write allocates
+                // nothing.
+                let console = nix::fcntl::open(
+                    c"/dev/console",
+                    OFlag::O_WRONLY | OFlag::O_CLOEXEC,
+                    Mode::empty(),
+                )
+                .ok();
+                let say = |text: &[u8]| {
+                    if let Some(console) = &console {
+                        let _ = nix::unistd::write(console, text);
+                    }
+                };
+                say(b"guest-agent: pod: child: enter the mount namespace\n");
                 // SAFETY: the descriptor is open, as above.
                 let namespace = BorrowedFd::borrow_raw(mount_ns);
                 setns(namespace, CloneFlags::CLONE_NEWNS)?;
+                say(b"guest-agent: pod: child: mount namespace entered\n");
                 if process {
                     // The container's process mounts the `/proc` that shows its PID namespace,
                     // with what would reach the guest's kernel read-only or covered.
@@ -855,9 +893,12 @@ impl Sandbox for LinuxSandbox {
                         covered => covered?,
                     }
                 }
+                say(b"guest-agent: pod: child: /proc mounted\n");
                 chdir(dir.as_c_str())?;
+                say(b"guest-agent: pod: child: join the cgroup\n");
                 // SAFETY: the descriptor is open, as above.
                 nix::unistd::write(BorrowedFd::borrow_raw(procs), b"0")?;
+                say(b"guest-agent: pod: child: cgroup joined\n");
                 for number in 0..64_u64 {
                     if keep & (1 << number) == 0 {
                         // A number above the kernel's last capability fails, and drops nothing
@@ -868,6 +909,7 @@ impl Sandbox for LinuxSandbox {
                 if no_new_privileges {
                     nix::sys::prctl::set_no_new_privs()?;
                 }
+                say(b"guest-agent: pod: child: exec\n");
                 Ok(())
             });
         }
@@ -878,6 +920,7 @@ impl Sandbox for LinuxSandbox {
         command: &mut tokio::process::Command,
         process: bool,
     ) -> io::Result<tokio::process::Child> {
+        step("spawn the container's command");
         let runtime = tokio::runtime::Handle::try_current().map_err(io::Error::other)?;
         let mut held = lock(&self.pid_ns);
         let pid_ns = &mut *held;
@@ -896,7 +939,9 @@ impl Sandbox for LinuxSandbox {
                             ));
                         }
                     }
+                    step("spawn: fork and exec");
                     let child = command.spawn()?;
+                    step("spawn: exec done");
                     if new_namespace && let Some(pid) = child.id() {
                         *pid_ns = Some(nix::fcntl::open(
                             Path::new("/proc")

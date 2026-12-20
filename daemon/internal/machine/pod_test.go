@@ -5,11 +5,13 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
 )
 
 var podCaps = append([]machine.Capability{machine.CapabilitySnapshot}, hotplugAndResize...)
@@ -153,6 +155,48 @@ func TestContainers_LifecycleAndExit(t *testing.T) {
 	assert.Equal(t, machine.ContainerExited, web.State)
 	require.NotNil(t, web.Exit)
 	assert.EqualValues(t, 15, web.Exit.TermSignal, "signal 0 is SIGTERM")
+}
+
+// followingGuest reads a process's output as the guest agent does: the stream
+// follows the output and ends with the record only once the process has ended,
+// so a read of a running process does not return while it runs.
+type followingGuest struct{ *memory.Guest }
+
+func (g followingGuest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, after, tail uint64, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
+	for {
+		record, err := g.Guest.ReadExecOutput(ctx, id, exec, after, tail, func(machine.OutputChunk) error { return nil })
+		if err != nil || record.Status != machine.ExecStarted {
+			return record, err
+		}
+		select {
+		case <-ctx.Done():
+			return machine.ExecRecord{}, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func TestContainers_ARunningContainerIsStartedAndInspectedWhileItRuns(t *testing.T) {
+	e := newEnv(podCaps...)
+	e.svc = machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, followingGuest{e.guest}, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, machine.WithKernels(memory.Kernels()), machine.WithDiskSnapshots(e.dsnaps), machine.WithCatalog(e.catalog))
+	e.podRunning(t, "p", podSpec())
+	e.createContainer(t, "p", "web")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, e.svc.StartContainer(ctx, "p", "web"))
+	m, err := e.svc.Inspect(ctx, "p")
+	require.NoError(t, err, "an Inspect answers while a container runs")
+	require.Len(t, m.Containers, 1)
+	assert.Equal(t, machine.ContainerRunning, m.Containers[0].State)
+
+	// The process ends of itself, and the next look records it.
+	e.guest.Finish(machine.ExecID("p\x00web\x00entrypoint"), 3)
+	m, err = e.svc.Inspect(ctx, "p")
+	require.NoError(t, err)
+	assert.Equal(t, machine.ContainerExited, m.Containers[0].State)
+	require.NotNil(t, m.Containers[0].Exit)
+	assert.EqualValues(t, 3, m.Containers[0].Exit.ExitCode)
 }
 
 func TestContainers_AMachineThatStopsEndsThemWith255AndKeepsThem(t *testing.T) {
