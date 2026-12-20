@@ -207,8 +207,8 @@ func otherNetNS(t *testing.T) (string, func(func())) {
 			ready <- err
 			return
 		}
-		ready <- loopbackUp()
 		tid = unix.Gettid()
+		ready <- loopbackUp()
 		for call := range calls {
 			call()
 		}
