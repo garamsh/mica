@@ -23,14 +23,14 @@ mvmd refuses to start where one of these is missing, and says which.
 |---|---|---|
 | Linux with cgroup v2 mounted at `/sys/fs/cgroup`, and Landlock ABI 6 | The supervisor confines each VMM with them; mvmd refuses to start on a kernel without Landlock ABI 6 | `docs/architecture/runtime.md` §VMM confinement; `daemon/internal/supervisor/landlock.go:65` (read) |
 | `/dev/kvm` and `/dev/net/tun` | A VMM needs the first, and a Machine's tap needs the second | `daemon/internal/firecracker/describe.go` `process` (read) |
-| `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE` and `CAP_NET_ADMIN` for mvmd | The supervisor's PID namespace, confirming that a namespace has ended, and the taps and the nftables table | `docs/architecture/runtime.md` §Fencing, §Network; `daemon/internal/supervision/supervision.go:77` (read) |
+| Root with the fifteen capabilities `mvmd.service` bounds it to, `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE` and `CAP_NET_ADMIN` among them | The supervisor's PID namespace and the VMM's root, confirming that a namespace has ended, the taps and the nftables table, the change to the Machine's user, and virtiofsd | `docs/architecture/runtime.md` §Privileges; `packaging/systemd/mvmd.service` (the e2e tests run mvmd with the unit's set) |
 | `net.ipv4.ip_forward` and `net.ipv6.conf.all.forwarding` at 1, for each family the node serves | mvmd writes no sysctl and refuses to start on a served family that reads otherwise; the mvmd package's `/usr/lib/sysctl.d/60-mvmd.conf` sets IPv4's, and IPv6's is the host's | `docs/architecture/runtime.md` §Network (read) |
 | The image cache, `images/` of the state directory, on ext4 or f2fs with the `verity` feature, or on btrfs; on a host without, the ext4 in a file that `mvmctl host image-cache` makes | The image cache is guarded by fs-verity, and mvmd refuses to start where it cannot enable it, unless the operator sets `image_store.integrity` to `digest-at-pull` on a kernel without fs-verity (ADR 0171) | `docs/architecture/image.md` §Integrity (read) |
 | `disks/`, `snapshots/` and `disk-snapshots/` of the state directory on one file system, with the Machines' run directories | A snapshot is taken in by rename and a disk snapshot by clone | `docs/architecture/runtime.md` §State and stability (read) |
 | `mkfs.ext4` | A root disk is formatted with it; mvmd runs it with `-V` at start | `daemon/internal/app/config.go` `DiskConfig` (read) |
 | `nft`'s kernel side (nf_tables) | mvmd owns one table, `mvmd`, and changes it by transactions | `docs/architecture/runtime.md` §Network (read) |
 
-mvmd and its supervisors run as root. Whether a narrower set of capabilities than root's would do has not been tried.
+mvmd and its supervisors run as root, and the unit keeps no capability beyond the fifteen; a unit of the operator's own that runs mvmd keeps at least those ([runtime.md](../architecture/runtime.md) §Privileges says what each is for).
 
 ## Install the packages
 
@@ -207,6 +207,7 @@ Restart=on-failure
 RuntimeDirectory=mvmd
 StateDirectory=mvmd
 StateDirectoryMode=0700
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_IPC_LOCK CAP_KILL CAP_MKNOD CAP_NET_ADMIN CAP_SETFCAP CAP_SETGID CAP_SETPCAP CAP_SETUID CAP_SYS_ADMIN CAP_SYS_NICE CAP_SYS_PTRACE
 
 [Install]
 WantedBy=multi-user.target
@@ -216,6 +217,7 @@ WantedBy=multi-user.target
 
 - **The supervisors must not be in the unit's cgroup.** systemd's default `KillMode=control-group` kills every process left in the unit's cgroup when the unit stops, and a deployment that leaves the supervisors there loses every Machine on each stop of mvmd (`docs/architecture/adr/0003-a-per-machine-supervisor-enforces-the-fencing-expiry.md` §Consequences). `supervision.cgroup` names a cgroup outside it, and mvmd opens that directory for each supervisor it starts, so it must exist before mvmd starts: that is the `ExecStartPre` (`daemon/internal/supervision/supervision.go:53`, read). `/sys/fs/cgroup` is not persistent, so the directory is made at each start. Limits or a delegation the operator sets on that cgroup are written by lines after the `mkdir`, so that each start writes them again: mvmd makes that cgroup again when a supervisor it starts there is killed by `SIGKILL` before it is ready, keeping only the directory's mode and owner ([recovery.md](./recovery.md) §A supervisors' cgroup made again).
 - **`Restart=on-failure`** starts mvmd again after a crash. The Machines keep running meanwhile ([recovery.md](./recovery.md)).
+- **`CapabilityBoundingSet`** is `mvmd.service`'s: the capabilities mvmd, its supervisors and each virtiofsd use, and no other (`docs/architecture/runtime.md` §Privileges). A set without one of them fails the calls it allows.
 - **`StateDirectory=mvmd`** is `/var/lib/mvmd`, the `state_dir` of the example. If it is on another file system than the unit's root, the file system must meet the needs above.
 
 ## Offer boot sets
