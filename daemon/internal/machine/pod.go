@@ -805,6 +805,10 @@ func (s *service) DeleteContainer(ctx context.Context, id MachineID, name string
 	}
 	next := m.clone()
 	next.Containers = slices.DeleteFunc(next.Containers, func(x Container) bool { return x.Name == name })
+	if !running && !slices.Contains(next.DeletedLayers, name) {
+		// The guest is not there to remove the layer: the next boot does.
+		next.DeletedLayers = append(next.DeletedLayers, name)
+	}
 	s.unfollowContainerProbes(id, name)
 	if !next.imageUsed(c.Image, "") {
 		if _, attached := next.image(c.Image); attached {

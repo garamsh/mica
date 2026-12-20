@@ -476,6 +476,14 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 				return fmt.Errorf("send the boot description to the guest: %w", err)
 			}
 			booted = answer
+			// A container deleted while the Machine was not running left its writable
+			// layer on the root disk; the guest removes it before a container of the
+			// same name can be made.
+			for _, name := range m.DeletedLayers {
+				if err := s.guest.DeleteContainer(ctx, id, name); err != nil && !errors.Is(err, ErrContainerAbsent) {
+					return fmt.Errorf("remove the writable layer of deleted container %q: %w", name, err)
+				}
+			}
 			// The agent has mounted the disks. A disk grown while the Machine was
 			// not running has a device larger than its filesystem, and the guest
 			// grows the filesystem to the device (ADR 0055); one already that size
@@ -512,6 +520,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 	}
 
 	next = m.clone()
+	next.DeletedLayers = nil
 	next.State = StateRunning
 	next.BootMemoryBytes = m.Resources.MemoryBytes
 	next.KernelDigest = res.kernelDigest

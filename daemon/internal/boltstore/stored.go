@@ -64,6 +64,8 @@ type storedMachine struct {
 	// form existed (ADR 0193), and from one of any other Machine.
 	Images     []storedLayer     `json:"Images,omitempty"`
 	Containers []storedContainer `json:"Containers,omitempty"`
+	// DeletedLayers is absent from a record of a Machine with none.
+	DeletedLayers []string `json:"DeletedLayers,omitempty"`
 }
 
 // storedLayer is a plugin layer a Machine has attached.
@@ -599,7 +601,7 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		return nil, err
 	}
 	return &storedMachine{
-		Images: storeLayers(m.Images), Containers: containers,
+		Images: storeLayers(m.Images), Containers: containers, DeletedLayers: m.DeletedLayers,
 		ID: m.ID, State: state, storedSpec: spec,
 		RootDisk: m.RootDisk, RootDiskUUID: m.RootDiskUUID,
 		User:          storedUser{UID: m.User.UID, GID: m.User.GID},
@@ -705,7 +707,7 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		return nil, err
 	}
 	return &machine.Machine{
-		Images: layersOf(s.Images), Containers: containers,
+		Images: layersOf(s.Images), Containers: containers, DeletedLayers: s.DeletedLayers,
 		BootMemoryBytes: s.BootMemoryBytes,
 		ID:              s.ID, State: state, Spec: spec,
 		RootDisk: s.RootDisk, RootDiskUUID: s.RootDiskUUID,

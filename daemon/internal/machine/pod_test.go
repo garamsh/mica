@@ -223,6 +223,29 @@ func TestContainers_ADeletedContainerOfARestartedMachineLeavesNoLayer(t *testing
 	assert.False(t, kept)
 }
 
+func TestContainers_AContainerDeletedOnAStoppedMachineLeavesNoLayerAtTheNextStart(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	e.podRunning(t, "p", podSpec())
+	e.createContainer(t, "p", "web")
+	require.NoError(t, e.svc.StartContainer(ctx, "p", "web"))
+	web := machine.WithContainer(ctx, "web")
+	require.NoError(t, e.svc.WriteFile(web, "p", "/data/kept", nil, strings.NewReader("written")))
+	require.NoError(t, e.svc.Stop(ctx, "p", 0))
+
+	require.NoError(t, e.svc.DeleteContainer(ctx, "p", "web"))
+	m, err := e.svc.Inspect(ctx, "p")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"web"}, m.DeletedLayers, "the layer waits for a guest to remove it")
+
+	require.NoError(t, e.svc.Start(ctx, "p"))
+	_, kept := e.guest.ContainerFile("p", "web", "/data/kept")
+	assert.False(t, kept, "the boot removed the layer")
+	m, err = e.svc.Inspect(ctx, "p")
+	require.NoError(t, err)
+	assert.Empty(t, m.DeletedLayers)
+}
+
 func TestContainers_ARestartedDaemonKeepsThem(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(podCaps...)
