@@ -154,8 +154,7 @@ func TestFencer_RunRenewsTheDeadlineBeforeItPasses(t *testing.T) {
 		{"not renewed", false, v1alpha2.DeadlinePhase_DEADLINE_PHASE_STOPPED_EVERYTHING, v1alpha2.MachineState_MACHINE_STATE_STOPPED},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 			_, client := serveFencedRuntime(t)
 			fencer, err := NewFencer(Runtimes{"mvmd-light": client}, length, quietLog())
 			require.NoError(t, err)
@@ -179,8 +178,7 @@ func TestFencer_RunRenewsTheDeadlineBeforeItPasses(t *testing.T) {
 // A handler whose mvmd did not answer at Arm is named in Arm's error and
 // armed by Run once it answers, without waiting a whole period.
 func TestFencer_RunArmsAHandlerThatDidNotAnswerAtArm(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	_, light := serveFencedRuntime(t)
 	down, computer := serveFencedRuntime(t)
 	down.down.Store(true)

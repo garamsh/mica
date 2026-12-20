@@ -78,15 +78,17 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 
 	podID := cri.run(t, "runp", "--runtime", handler, pod)
 	ctrID := cri.run(t, "create", podID, container, pod)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	created, err := n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: ctrID})
-	require.NoError(t, err, "the container's VM is a Machine on mvmd")
-	assert.Equal(t, uint32(1), created.GetMachine().GetResources().GetCpuCount(), "the vCPUs of the container's CPU limit")
-	assert.Equal(t, uint64(256<<20), created.GetMachine().GetResources().GetMemoryBytes(), "the memory of the container's memory limit")
 
+	// containerd's CRI plugin creates the container's task, which the shim forwards as the
+	// create of its VM, at the container's start.
 	cri.run(t, "start", ctrID)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, machineStateOf(t, ctx, n, ctrID))
+	started, err := n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: ctrID})
+	require.NoError(t, err, "the container's VM is a Machine on mvmd")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, started.GetMachine().GetState())
+	assert.Equal(t, uint32(1), started.GetMachine().GetResources().GetCpuCount(), "the vCPUs of the container's CPU limit")
+	assert.Equal(t, uint64(256<<20), started.GetMachine().GetResources().GetMemoryBytes(), "the memory of the container's memory limit")
 	assert.Equal(t, "hello from the entrypoint\n", n.entrypointOutput(t, ctx, ctrID))
 	assert.Equal(t, "CONTAINER_RUNNING", cri.containerState(t, ctrID))
 
