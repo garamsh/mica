@@ -98,9 +98,11 @@ type Shim struct {
 	// its id: odd while one runs, so the watch takes neither its stop nor a
 	// state read across it as the container's end.
 	restarts map[string]uint64
-	// starting holds each container whose VM a Start boots or restores
-	// outside s.mu, so a second Start or a Delete is refused meanwhile.
-	starting map[string]bool
+	// busy holds, per process, what a call does to it outside s.mu while it
+	// waits on mvmd: a Start booting or restoring a container's VM or
+	// starting an exec, or a Delete ending a container's VM. A second Start
+	// or a Delete of that process is refused meanwhile.
+	busy map[procKey]string
 
 	// sleep keeps each VM's use and sleep, which has a lock of its own.
 	sleep *sleepBook
@@ -138,7 +140,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{window: NewWindow(release.Version()), path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, starting: map[string]bool{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
+	s := &Shim{window: NewWindow(release.Version()), path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, busy: map[procKey]string{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range recs.Containers {
@@ -494,8 +496,8 @@ func (s *Shim) Start(ctx context.Context, req *v1alpha1.StartRequest) (*v1alpha1
 	if req.GetExecId() != "" && c.Proc.Status != statusRunning {
 		return nil, status.Errorf(codes.FailedPrecondition, "container %q is %s", c.ID, c.Proc.Status)
 	}
-	if req.GetExecId() == "" && s.starting[c.ID] {
-		return nil, status.Errorf(codes.FailedPrecondition, "container %q is starting", c.ID)
+	if what := s.busy[procKey{c.ID, req.GetExecId()}]; what != "" {
+		return nil, status.Errorf(codes.FailedPrecondition, "process is %s", what)
 	}
 	if p.Status != statusCreated {
 		return nil, status.Errorf(codes.FailedPrecondition, "process is %s, not created", p.Status)
@@ -543,7 +545,8 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 	case c.FromSnapshot != nil:
 		restore, what = &diskSleep{Snapshot: *c.FromSnapshot}, "snapshot "+c.FromSnapshot.ID
 	}
-	s.starting[c.ID] = true
+	k := procKey{c.ID, ""}
+	s.busy[k] = "starting"
 	s.mu.Unlock()
 	var err error
 	if restore != nil {
@@ -555,7 +558,7 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 		err = runtimeError("start machine "+c.MachineID, err)
 	}
 	s.mu.Lock()
-	delete(s.starting, c.ID)
+	delete(s.busy, k)
 	if err != nil {
 		return err
 	}
@@ -568,6 +571,39 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 		}
 	})
 	return status.Errorf(codes.FailedPrecondition, "container %q ended while it started", c.ID)
+}
+
+// endVM ends what a container being deleted holds on mvmd, its VM and its
+// snapshots, outside s.mu, which the caller holds and holds again on return,
+// so no other call waits on mvmd's answers. The container is busy meanwhile,
+// and what was ended is recorded on return, an error's included.
+func (s *Shim) endVM(ctx context.Context, c *container) error {
+	k := procKey{c.ID, ""}
+	s.busy[k] = "being deleted"
+	runtime, machineID := s.runtimes[c.Handler], c.MachineID
+	var disk *diskSleep
+	if c.Disk != nil {
+		d := *c.Disk
+		disk = &d
+	}
+	stale := slices.Clone(c.StaleSnapshots)
+	s.mu.Unlock()
+	diskEnded, left, err := dropDiskSleep(ctx, runtime, machineID, disk, stale)
+	if err == nil {
+		_, err = runtime.DeleteMachine(ctx, &v1alpha2.DeleteMachineRequest{MachineId: machineID})
+		if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+			err = runtimeError("delete machine "+machineID, err)
+		} else {
+			err = nil
+		}
+	}
+	s.mu.Lock()
+	delete(s.busy, k)
+	if diskEnded {
+		c.Disk = nil
+	}
+	c.StaleSnapshots = left
+	return err
 }
 
 // wakeFor wakes the VM of a running container that sleeps under its Pod,
@@ -589,6 +625,11 @@ func (s *Shim) wakeFor(ctx context.Context, containerID string) error {
 	return nil
 }
 
+// startExec starts a registered exec in its container's VM outside s.mu,
+// which the caller holds and holds again on return, so no other call waits on
+// mvmd's answer. A Kill of the exec meanwhile is answered first: the command
+// started for it is killed and the Start is refused. A second Start or a
+// Delete of the exec is refused until the start returns.
 func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *process) error {
 	if c.Kind != kindContainer {
 		return status.Errorf(codes.FailedPrecondition, "container %q is a sandbox, which runs no process of its own", c.ID)
@@ -621,11 +662,26 @@ func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *pr
 		}
 		req.Terminal = size
 	}
-	if _, err := s.runtimes[c.Handler].Exec(ctx, req); err != nil {
+	runtime, k := s.runtimes[c.Handler], procKey{c.ID, execID}
+	s.busy[k] = "starting"
+	s.mu.Unlock()
+	_, err = runtime.Exec(ctx, req)
+	s.mu.Lock()
+	delete(s.busy, k)
+	if err != nil {
 		return runtimeError("exec in machine "+c.MachineID, err)
 	}
-	s.relay(c.ID, execID)
-	return nil
+	if s.recs.Containers[c.ID] == c && c.Execs[execID] == p && p.Status == statusCreated {
+		s.relay(c.ID, execID)
+		return nil
+	}
+	s.wg.Go(func() {
+		_, err := runtime.SignalExec(s.ctx, &v1alpha2.SignalExecRequest{MachineId: req.GetMachineId(), ExecId: req.GetExecId(), Signal: sigKill})
+		if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+			s.log.Warn("kill an exec ended while it started", "machine", req.GetMachineId(), "exec", req.GetExecId(), "error", err)
+		}
+	})
+	return status.Errorf(codes.FailedPrecondition, "process %q of container %q ended while it started", execID, c.ID)
 }
 
 // Exec registers a process to run in a running container's VM.
@@ -675,32 +731,43 @@ func (s *Shim) Kill(ctx context.Context, req *v1alpha1.KillRequest) (*v1alpha1.K
 		defer release()
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	c, p, err := s.find(req.GetContainerId(), req.GetExecId())
 	if err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
 	if p.Status == statusStopped {
+		s.mu.Unlock()
 		return nil, status.Errorf(codes.NotFound, "process already finished")
 	}
+	var signals []func(context.Context) error
 	if req.GetAll() {
 		for id, e := range c.Execs {
-			if err := s.kill(ctx, c, id, e, req.GetSignal()); err != nil {
-				return nil, err
+			if signal := s.kill(c, id, e, req.GetSignal()); signal != nil {
+				signals = append(signals, signal)
 			}
 		}
 	}
-	if err := s.kill(ctx, c, req.GetExecId(), p, req.GetSignal()); err != nil {
-		return nil, err
+	if signal := s.kill(c, req.GetExecId(), p, req.GetSignal()); signal != nil {
+		signals = append(signals, signal)
 	}
-	if err := s.save(); err != nil {
+	err = s.save()
+	s.mu.Unlock()
+	// The signals to running execs are sent once the records' lock is let
+	// go, so no other call waits on mvmd's answers.
+	for _, signal := range signals {
+		err = errors.Join(err, signal(ctx))
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &v1alpha1.KillResponse{}, nil
 }
 
-// kill delivers signal to one process. The caller holds s.mu and saves.
-func (s *Shim) kill(ctx context.Context, c *container, execID string, p *process, signal uint32) error {
+// kill delivers signal to one process, and answers the call that signals a
+// running exec in its VM, for the caller to make once it lets go of s.mu.
+// The caller holds s.mu and saves.
+func (s *Shim) kill(c *container, execID string, p *process, signal uint32) func(context.Context) error {
 	switch {
 	case p.Status == statusStopped:
 		return nil
@@ -708,11 +775,14 @@ func (s *Shim) kill(ctx context.Context, c *container, execID string, p *process
 		s.stop(c.ID, execID, p, signalExitOffset+signal)
 		return nil
 	case execID != "":
-		_, err := s.runtimes[c.Handler].SignalExec(ctx, &v1alpha2.SignalExecRequest{MachineId: c.MachineID, ExecId: p.RuntimeExecID, Signal: int32(signal)})
-		if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
-			return runtimeError("signal exec "+p.RuntimeExecID, err)
+		runtime, req := s.runtimes[c.Handler], &v1alpha2.SignalExecRequest{MachineId: c.MachineID, ExecId: p.RuntimeExecID, Signal: int32(signal)}
+		return func(ctx context.Context) error {
+			_, err := runtime.SignalExec(ctx, req)
+			if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+				return runtimeError("signal exec "+req.GetExecId(), err)
+			}
+			return nil
 		}
-		return nil
 	}
 	p.Signalled = signal
 	if c.Disk != nil {
@@ -811,10 +881,11 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 	if p.Status == statusRunning {
 		return nil, status.Errorf(codes.FailedPrecondition, "process is running")
 	}
-	// A Delete during start is refused until the start returns: the VM it
-	// makes is not yet the record's to delete.
-	if req.GetExecId() == "" && s.starting[c.ID] {
-		return nil, status.Errorf(codes.FailedPrecondition, "container %q is starting", c.ID)
+	// A Delete during a start, or during another Delete, is refused until
+	// that call returns: the VM or the command it makes is not yet the
+	// record's to delete.
+	if what := s.busy[procKey{c.ID, req.GetExecId()}]; what != "" {
+		return nil, status.Errorf(codes.FailedPrecondition, "process is %s", what)
 	}
 	resp := &v1alpha1.DeleteResponse{Pid: p.PID, Exit: protoExit(p.Exit)}
 	if req.GetExecId() != "" {
@@ -833,12 +904,8 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 		}
 	}
 	if c.Kind == kindContainer {
-		if err := s.dropDiskSleep(ctx, c); err != nil {
+		if err := s.endVM(ctx, c); err != nil {
 			return nil, err
-		}
-		_, err := s.runtimes[c.Handler].DeleteMachine(ctx, &v1alpha2.DeleteMachineRequest{MachineId: c.MachineID})
-		if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
-			return nil, runtimeError("delete machine "+c.MachineID, err)
 		}
 	}
 	delete(s.recs.Containers, c.ID)

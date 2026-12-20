@@ -536,7 +536,16 @@ func (s *Shim) reclaimPod(ctx context.Context, sandboxID, uid string) (bool, err
 		return false, nil
 	}
 	if c := s.recs.sandboxContainer(sandboxID); c != nil {
-		if err := s.dropDiskSleep(ctx, c); err != nil {
+		if s.busy[procKey{c.ID, ""}] != "" {
+			// A Start or a Delete waits on mvmd for this VM: it is theirs.
+			return false, nil
+		}
+		ended, left, err := dropDiskSleep(ctx, s.runtimes[c.Handler], c.MachineID, c.Disk, c.StaleSnapshots)
+		if ended {
+			c.Disk = nil
+		}
+		c.StaleSnapshots = left
+		if err != nil {
 			return false, err
 		}
 		if err := endMachine(ctx, s.runtimes[c.Handler], c.MachineID); err != nil {
@@ -547,6 +556,7 @@ func (s *Shim) reclaimPod(ctx context.Context, sandboxID, uid string) (bool, err
 		}
 		s.stop(c.ID, "", c.Proc, exitVMFaulted)
 		delete(s.recs.Containers, c.ID)
+		s.sleep.drop(c.ID)
 	}
 	s.stop(sandboxID, "", sandbox.Proc, exitVMFaulted)
 	delete(s.recs.Containers, sandboxID)
