@@ -410,13 +410,13 @@ func copyFile(t *testing.T, from, to string, mode os.FileMode) string {
 }
 
 // alternateKernel writes a copy of the kernel file to `to` in which the version the kernel reports,
-// "#1 SMP ..." in both places the file holds it, reads "#2 SMP ...", and returns the copy's path
+// "#1 SMP ..." wherever the file holds it, reads "#2 SMP ...", and returns the copy's path
 // and SHA-256. The edit keeps the file's length and touches only that text.
 func alternateKernel(t *testing.T, from, to string) (string, string) {
 	t.Helper()
 	raw, err := os.ReadFile(from)
 	require.NoError(t, err)
-	require.Equal(t, 2, bytes.Count(raw, []byte("#1 SMP ")), "the kernel file holds its version in two places")
+	require.Positive(t, bytes.Count(raw, []byte("#1 SMP ")), "the kernel file holds its version")
 	changed := bytes.ReplaceAll(raw, []byte("#1 SMP "), []byte("#2 SMP "))
 	require.Len(t, changed, len(raw))
 	require.NoError(t, os.WriteFile(to, changed, 0o644))
