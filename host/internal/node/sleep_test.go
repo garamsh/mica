@@ -43,7 +43,7 @@ func sandboxesWithWs1() *fakeSandboxes {
 
 func TestPauseThroughTheNodeAPIWritesSleepAndWakeTakesItOff(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
-	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1.4.0"})
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1.4.0"})
 	clock := newTestClock()
 	shim.sleep.now = clock.now
 	sandboxes := sandboxesWithWs1()
@@ -56,7 +56,7 @@ func TestPauseThroughTheNodeAPIWritesSleepAndWakeTakesItOff(t *testing.T) {
 	pausedAt := clock.now().Add(time.Minute)
 	clock.advance(time.Minute)
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-1"))
+	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-1"))
 	clock.advance(5 * time.Second)
 	r.report(t.Context())
 	c := meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, ConditionSleep)
@@ -75,20 +75,20 @@ func TestPauseThroughTheNodeAPIWritesSleepAndWakeTakesItOff(t *testing.T) {
 
 func TestReporterWritesSleepForAVMPausedByAnother(t *testing.T) {
 	r, rt, sandboxes, _ := newReporter(t)
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 	r.report(t.Context())
 	c := meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, ConditionSleep)
 	require.NotNil(t, c)
 	assert.Equal(t, causeUnknown, c.Message)
 
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_RUNNING)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_RUNNING)
 	r.report(t.Context())
 	assert.Nil(t, meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, ConditionSleep), "a VM resumed by another loses its Sleep")
 }
 
 func TestReporterWithdrawsSleepWhenThePodLeaves(t *testing.T) {
 	r, rt, sandboxes, client := newReporter(t)
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 	r.report(t.Context())
 	require.NotNil(t, meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, ConditionSleep))
 
@@ -105,9 +105,9 @@ func TestIdlePauserPausesAVMOnlyOnceItIsUnusedForTheIdleTime(t *testing.T) {
 	p := NewIdlePauser(shim, 10*time.Minute, time.Hour, testLog())
 
 	p.pass(t.Context())
-	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"), "a VM first seen counts as just used")
+	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"), "a VM first seen counts as just used")
 
-	machineID := "ctr-1"
+	machineID := "pod-1"
 	done := shim.sleep.use(machineID)
 	clock.advance(time.Hour)
 	p.pass(t.Context())
@@ -140,16 +140,17 @@ func TestIdlePauserLooksAgainBeforeItPauses(t *testing.T) {
 			_, rt, _, shim := newNodeAPIWith(t, cleanPods())
 			clock := newTestClock()
 			shim.sleep.now = clock.now
+			shim.sleep.drop("pod-1") // the use that started the VM was on the real clock
 			p := NewIdlePauser(shim, 10*time.Minute, time.Hour, testLog())
 			p.pass(t.Context())
 			clock.advance(time.Hour)
 
-			unlock := shim.sleep.turning("ctr-1")
+			unlock := shim.sleep.turning("pod-1")
 			passed := make(chan struct{})
 			go func() { defer close(passed); p.pass(t.Context()) }()
 			time.Sleep(50 * time.Millisecond) // the pass has judged the VM idle and waits on it
 			if used {
-				defer shim.sleep.use("ctr-1")()
+				defer shim.sleep.use("pod-1")()
 			}
 			unlock()
 			<-passed
@@ -157,7 +158,7 @@ func TestIdlePauserLooksAgainBeforeItPauses(t *testing.T) {
 			if used {
 				want = v1alpha2.MachineState_MACHINE_STATE_RUNNING
 			}
-			assert.Equal(t, want, rt.state("ctr-1"))
+			assert.Equal(t, want, rt.state("pod-1"))
 		})
 	}
 }
@@ -170,9 +171,9 @@ func TestADeletedContainerLeavesNoSleepEntry(t *testing.T) {
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
-	done := shim.sleep.use("ctr-1")
+	done := shim.sleep.use("pod-1")
 	shim.sleep.mu.Lock()
-	_, held := shim.sleep.vms["ctr-1"]
+	_, held := shim.sleep.vms["pod-1"]
 	shim.sleep.mu.Unlock()
 	require.True(t, held, "the setup: the VM has an entry")
 

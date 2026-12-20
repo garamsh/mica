@@ -29,22 +29,25 @@ func TestAStateFileFromBeforeTheOptionalFieldsIsRead(t *testing.T) {
 
 	for name, content := range map[string]string{
 		"as written":       string(old),
-		"an unknown field": strings.Replace(string(old), `"version": 1,`, `"version": 1, "comesLater": {"a": [1]},`, 1),
+		"an unknown field": strings.Replace(string(old), `"version": 2,`, `"version": 2, "comesLater": {"a": [1]},`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, err := loadRecords(write(content))
 			require.NoError(t, err)
 			assert.Empty(t, r.Reported)
-			require.Contains(t, r.Containers, "ctr-1")
-			c := r.Containers["ctr-1"]
+			require.Contains(t, r.Containers, "sb-1")
+			c := r.Containers["sb-1"]
 			assert.Nil(t, c.PluginLayers)
 			require.NotNil(t, c.Memory)
 			assert.True(t, c.Memory.Shrunk)
 			assert.False(t, c.Memory.Grown)
-			assert.Equal(t, "ctr-1-s1", c.Disk.Snapshot.ID)
+			assert.Equal(t, "sb-1-s1", c.Disk.Snapshot.ID)
+			assert.Equal(t, "ws", r.Containers["ctr-1"].KubernetesName)
 		})
 	}
 
-	_, err = loadRecords(write(strings.Replace(string(old), `"version": 1,`, `"version": 2,`, 1)))
-	assert.ErrorContains(t, err, "format version 2")
+	_, err = loadRecords(write(strings.Replace(string(old), `"version": 2,`, `"version": 3,`, 1)))
+	assert.ErrorContains(t, err, "format version 3")
+	_, err = loadRecords(write(strings.Replace(string(old), `"version": 2,`, `"version": 1,`, 1)))
+	assert.ErrorContains(t, err, "format version 1", "a file of the one-container records is not read as a Pod's")
 }

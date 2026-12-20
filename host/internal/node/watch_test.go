@@ -51,7 +51,7 @@ func TestExecInputWithNoWriterEndsWithItsContext(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		shim.relayInput(ctx, nil, "ctr-1", "e1", "machine-1", "exec-1", fifo, 0)
+		shim.relayInput(ctx, nil, "ctr-1", "e1", "machine-1", "ctr-1", "exec-1", fifo, 0)
 	}()
 	select {
 	case <-ended:
@@ -139,9 +139,9 @@ func TestAContainerEndedWithNoExitOfItsOwnIsLogged(t *testing.T) {
 		end  func(rt *fakeRuntime)
 		want bool
 	}{
-		"stopped with no entrypoint end": {func(rt *fakeRuntime) { rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }, true},
+		"stopped with no entrypoint end": {func(rt *fakeRuntime) { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }, true},
 		"exited by itself": {func(rt *fakeRuntime) {
-			rt.endEntrypoint("ctr-1", "", &v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 3})
+			rt.endEntrypoint("pod-1", "", &v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 3})
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -158,7 +158,7 @@ func TestAContainerEndedWithNoExitOfItsOwnIsLogged(t *testing.T) {
 			waitFor(t, api, "ctr-1", "")
 			if c.want {
 				assert.Contains(t, logged.String(), "container ended with no exit of its own")
-				assert.Contains(t, logged.String(), "the Machine stopped with no end of its entrypoint")
+				assert.Contains(t, logged.String(), "the Machine stopped")
 			} else {
 				assert.NotContains(t, logged.String(), "container ended with no exit of its own")
 			}
@@ -174,7 +174,7 @@ func TestAFailedRecordOfTheRelayedOutputIsLogged(t *testing.T) {
 	for name, fail := range map[string]bool{"records unwritable": true, "records writable": false} {
 		t.Run(name, func(t *testing.T) {
 			rt := newFakeRuntime()
-			rt.outputGone = map[string]uint64{"ctr-1": 5}
+			rt.outputGone = map[string]uint64{"pod-1": 5}
 			dir := t.TempDir()
 			var once sync.Once
 			rt.onRead = func(string) {

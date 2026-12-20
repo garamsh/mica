@@ -64,6 +64,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		ExecId:     execID,
 		RequestId:  execID,
 		MachineId:  t.machineID,
+		Container:  t.container,
 		Command:    start.Command,
 		Env:        start.Env,
 		WorkingDir: start.WorkingDir,
@@ -86,7 +87,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 	defer cancel()
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		if err := relayTerminalInput(ctx, t.vm, execID, lines); err != nil && ctx.Err() == nil {
+		if err := relayTerminalInput(ctx, t.vm, t.container, execID, lines); err != nil && ctx.Err() == nil {
 			a.log.Info("node API terminal input", "request_id", t.id, "error", err)
 		}
 	})
@@ -100,7 +101,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		}
 		return nil
 	}
-	record, err := v1alpha2.ReadExecOutput(ctx, t.runtime, t.machineID, execID, 0, func(chunk *v1alpha2.OutputChunk) error {
+	record, err := v1alpha2.ReadContainerOutput(ctx, t.runtime, t.machineID, t.container, execID, 0, func(chunk *v1alpha2.OutputChunk) error {
 		return send(nodeapi.TerminalEvent{Data: chunk.GetData()})
 	})
 	if err == nil {
@@ -115,7 +116,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		// a closed terminal ends it.
 		hup, done := context.WithTimeout(context.Background(), signalGrace)
 		defer done()
-		if _, serr := t.runtime.SignalExec(hup, &v1alpha2.SignalExecRequest{MachineId: t.machineID, ExecId: execID, Signal: sigHUP}); serr != nil && v1alpha2.KindOf(serr) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
+		if _, serr := t.runtime.SignalExec(hup, &v1alpha2.SignalExecRequest{MachineId: t.machineID, Container: t.container, ExecId: execID, Signal: sigHUP}); serr != nil && v1alpha2.KindOf(serr) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
 			a.log.Warn("node API terminal hangup", "request_id", t.id, "error", serr)
 		}
 		a.log.Info("node API terminal ended before its command", "request_id", t.id, "error", err)
@@ -125,7 +126,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 // relayTerminalInput writes each input line's data to the terminal, from
 // where mvmd last took it, and applies each resize, until the client closes
 // the input or the body ends.
-func relayTerminalInput(ctx context.Context, target *vm, execID string, lines *bufio.Scanner) error {
+func relayTerminalInput(ctx context.Context, target *vm, container, execID string, lines *bufio.Scanner) error {
 	var offset uint64
 	for lines.Scan() {
 		var in nodeapi.TerminalInput
@@ -139,14 +140,14 @@ func relayTerminalInput(ctx context.Context, target *vm, execID string, lines *b
 				return err
 			}
 			if _, err := target.runtime.ResizeTerminal(ctx, &v1alpha2.ResizeTerminalRequest{
-				MachineId: target.machineID, ExecId: execID,
+				MachineId: target.machineID, Container: container, ExecId: execID,
 				Size: &v1alpha2.TerminalSize{Rows: in.Resize.Rows, Columns: in.Resize.Columns},
 			}); err != nil {
 				return fmt.Errorf("resize: %w", err)
 			}
 		}
 		if len(in.Data) > 0 || in.Close {
-			next, err := writeTerminalInput(ctx, target, execID, offset, in.Data, in.Close)
+			next, err := writeTerminalInput(ctx, target, container, execID, offset, in.Data, in.Close)
 			if err != nil {
 				return err
 			}
@@ -174,12 +175,12 @@ const (
 // after it. A write mvmd took none of, as when the command reads no input,
 // is made again after a wait that doubles up to inputBackoffMax, and is
 // back to inputBackoff once a write takes some.
-func writeTerminalInput(ctx context.Context, target *vm, execID string, offset uint64, data []byte, closing bool) (uint64, error) {
+func writeTerminalInput(ctx context.Context, target *vm, container, execID string, offset uint64, data []byte, closing bool) (uint64, error) {
 	end := offset + uint64(len(data))
 	wait := inputBackoff
 	for {
 		resp, err := target.runtime.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{
-			MachineId: target.machineID, ExecId: execID, Offset: offset, Data: data, Close: closing,
+			MachineId: target.machineID, Container: container, ExecId: execID, Offset: offset, Data: data, Close: closing,
 		})
 		if err != nil {
 			return offset, fmt.Errorf("write input: %w", err)

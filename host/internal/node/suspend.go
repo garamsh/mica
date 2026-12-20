@@ -86,31 +86,32 @@ func suspendKey(ref nodeapi.Sandbox) string { return ref.Namespace + "/" + ref.N
 // written to when its Sandbox is Suspended.
 func suspendSnapshotID(containerID string) string { return "suspend-" + containerID }
 
-// suspendFirst writes the VM of a running container to its suspend snapshot
-// when the Pod's Sandbox is Suspended, before Kill stops it. An error leaves
-// the VM running, so the Pod does not end without its memory. Every signal
-// Kill delivers to a container's own process stops its VM, so every one is
-// preceded by this. Kill calls the answered release once it has signalled
-// the VM: until then no other suspend or pass runs, so a second Kill sees
-// the VM signalled and the snapshot kept.
-func (s *Shim) suspendFirst(ctx context.Context, containerID string) (release func(), err error) {
+// suspendFirst writes the VM of the running sandbox id, or of the container
+// id runs in, to its suspend snapshot when the Pod's Sandbox is Suspended,
+// before Kill signals anything of it, so every container is in it. An error
+// leaves the VM running, so the Pod does not end without its memory. Every
+// signal Kill delivers to a container's own process or the sandbox's VM is
+// preceded by this. Kill calls the answered release once it has signalled:
+// until then no other suspend or pass runs, so a later Kill sees the VM
+// signalled and the snapshot kept.
+func (s *Shim) suspendFirst(ctx context.Context, id string) (release func(), err error) {
 	s.mu.Lock()
 	sp := s.suspends
-	c, ok := s.recs.Containers[containerID]
+	c, ok := s.recs.Containers[id]
+	if ok && c.Kind == kindContainer {
+		c, ok = s.recs.Containers[c.SandboxID]
+	}
 	var p pod
-	var handler string
-	if ok && c.Kind == kindContainer && c.Proc.Status == statusRunning {
-		handler = c.Handler
-		if sandbox, ok := s.recs.Containers[c.SandboxID]; ok {
-			p = sandbox.Pod
-		}
+	var handler, vmID string
+	if ok && c.Kind == kindSandbox && c.Proc.Status == statusRunning {
+		handler, vmID, p = c.Handler, c.ID, c.Pod
 	}
 	s.mu.Unlock()
 	if sp == nil || p.Namespace == "" || p.Name == "" {
 		return func() {}, nil
 	}
 	sp.mu.Lock()
-	if err := sp.suspend(ctx, nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}, containerID, handler); err != nil {
+	if err := sp.suspend(ctx, nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}, vmID, handler); err != nil {
 		sp.mu.Unlock()
 		return nil, err
 	}
@@ -129,14 +130,17 @@ func (s *Shim) suspendRecord(ref nodeapi.Sandbox) *suspendSnapshot {
 	return &cp
 }
 
-// stopping says whether a container's VM is stopping or gone: Kill has
-// signalled it, it is not running, or it is no longer held. A snapshot taken
-// of the VM before is then its last state.
+// stopping says whether a sandbox's VM is stopping or gone: Kill has
+// signalled it or one of its containers, it is not running, or it is no
+// longer held. A snapshot taken of the VM before is then its last state.
 func (s *Shim) stopping(containerID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.recs.Containers[containerID]
-	return !ok || c.Proc.Signalled != 0 || c.Proc.Status != statusRunning
+	if !ok || c.Stopping || c.Proc.Signalled != 0 || c.Proc.Status != statusRunning {
+		return true
+	}
+	return slices.ContainsFunc(s.recs.containersOf(containerID), func(ctr *container) bool { return ctr.Proc.Signalled != 0 })
 }
 
 // suspend writes the VM of the Pod a Sandbox runs as to a snapshot, records
@@ -226,7 +230,7 @@ func (sp *Suspender) suspend(ctx context.Context, ref nodeapi.Sandbox, container
 	if held == nil || held.GetDigest() != digest {
 		return sp.abandon(ctx, ref, obj.UID, *rec, "mvmd does not list the snapshot it took, "+id)
 	}
-	rec.Snapshot.Digest, rec.ImageDigest = digest, held.GetImageDigest()
+	rec.Snapshot.Digest, rec.ImageDigest, rec.Images = digest, held.GetImageDigest(), sp.shim.podImages(ref)
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return sp.abandon(ctx, ref, obj.UID, *rec, err.Error())
 	}
@@ -275,7 +279,7 @@ func (sp *Suspender) event(ctx context.Context, ref nodeapi.Sandbox, uid, reason
 // again after a conflict. The terms the podTemplate had are recorded in rec
 // before the pin is written, so taking the pin off puts them back.
 func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *suspendSnapshot) error {
-	value := workspaceapi.SuspendSnapshot{Node: sp.node, Handler: rec.Handler, SnapshotID: rec.Snapshot.ID, Digest: rec.Snapshot.Digest, ImageDigest: rec.ImageDigest}.String()
+	value := workspaceapi.SuspendSnapshot{Node: sp.node, Handler: rec.Handler, SnapshotID: rec.Snapshot.ID, Digest: rec.Snapshot.Digest, ImageDigest: rec.ImageDigest, Images: rec.Images}.String()
 	var err error
 	for range 3 {
 		var obj SandboxObject
@@ -394,7 +398,7 @@ func (s *Shim) restoredSuspend(c *container) {
 // as a failed precondition, so the kubelet tries again and the Pod does not
 // boot without the memory its Sandbox kept nor with memory it outdated;
 // taking the annotation off boots it.
-func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, handler, imageDigest string) (*snapshotRef, error) {
+func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, handler string, images map[string]string) (*snapshotRef, error) {
 	obj, err := sp.api.Sandbox(ctx, ref)
 	if errors.Is(err, ErrSandboxNotFound) {
 		return nil, nil
@@ -415,8 +419,9 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, handler
 		return nil, status.Errorf(codes.FailedPrecondition, "the Sandbox's suspend snapshot %s is stored on node %s, not %s, where its Pod has to run", named.SnapshotID, named.Node, sp.node)
 	case named.Handler != handler:
 		return nil, status.Errorf(codes.FailedPrecondition, "the Sandbox's suspend snapshot %s is of runtime handler %s, the Pod of %s", named.SnapshotID, named.Handler, handler)
-	case named.ImageDigest != "" && named.ImageDigest != imageDigest:
-		return nil, status.Errorf(codes.FailedPrecondition, "the Sandbox's suspend snapshot %s is of image %s, the Pod's container of %s", named.SnapshotID, named.ImageDigest, imageDigest)
+	}
+	if why := imagesMismatch(named.Images, named.ImageDigest, images); why != "" {
+		return nil, status.Errorf(codes.FailedPrecondition, "the Sandbox's suspend snapshot %s does not match the Pod's images: %s", named.SnapshotID, why)
 	}
 	rec := sp.shim.suspendRecord(ref)
 	switch {

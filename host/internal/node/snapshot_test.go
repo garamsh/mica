@@ -163,8 +163,11 @@ func newSnapshotFixture(t *testing.T, snaps ...*workspaceapi.SandboxSnapshot) *s
 	f := &snapshotFixture{
 		rt: rt, shim: shim, client: shimClient(t, path), snapshots: newFakeSnapshots(snaps...),
 		sandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{ws1: {ResourceVersion: "1", Annotations: map[string]string{}}}},
-		cluster:   newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")}),
+		cluster: newFakeCluster(map[string]*Pod{
+			"team-a/ws-1": podWithMemory("uid-1", "1Gi"), "team-a/ws-2": podWithMemory("uid-2", "1Gi"),
+		}),
 	}
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, f.cluster))
 	f.sn = NewSnapshotter(shim, f.snapshots, f.sandboxes, f.cluster, testNode, 0, testLog())
 	startPod(t, f.client, "pod-1", "ctr-1")
 	return f
@@ -182,6 +185,9 @@ func (f *snapshotFixture) sandboxFrom(name, from string) {
 // container of Pod team-a/name, answering the container's create's error.
 func (f *snapshotFixture) createPod(t *testing.T, sandbox, id, name, uid string) error {
 	t.Helper()
+	f.cluster.mu.Lock()
+	f.cluster.pods["team-a/"+name] = podWithMemory(uid, "1Gi")
+	f.cluster.mu.Unlock()
 	return f.createPodFromSpec(t, sandbox, id, []byte(strings.NewReplacer(`"ws-1"`, `"`+name+`"`, `"uid-1"`, `"`+uid+`"`).Replace(testSpec)))
 }
 
@@ -190,11 +196,13 @@ func (f *snapshotFixture) createPod(t *testing.T, sandbox, id, name, uid string)
 func (f *snapshotFixture) createPodFromSpec(t *testing.T, sandbox, id string, spec []byte) error {
 	t.Helper()
 	ctx := t.Context()
-	_, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: sandbox, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec})
-	require.NoError(t, err)
+	_, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: sandbox, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec, CgroupPath: f.cgroup})
+	if err != nil {
+		return err
+	}
 	_, err = f.client.Start(ctx, &v1alpha1.StartRequest{ContainerId: sandbox})
 	require.NoError(t, err)
-	if _, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: id, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec, CgroupPath: f.cgroup}); err != nil {
+	if _, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: id, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec}); err != nil {
 		return err
 	}
 	_, err = f.client.Start(ctx, &v1alpha1.StartRequest{ContainerId: id})
@@ -224,19 +232,19 @@ func TestASandboxSnapshotIsTakenRestoredIntoANewSandboxAndDeleted(t *testing.T) 
 	assert.Equal(t, testDigest, snap.Status.ImageDigest)
 	assert.EqualValues(t, fakeMemory, snap.Status.SizeBytes)
 	require.NotNil(t, snap.Status.TakenAt)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("ctr-1"), "the snapshotted VM runs on")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-1"), "the snapshotted VM runs on")
 
 	require.NoError(t, f.sn.pass(t.Context()))
 	assert.Len(t, slices.DeleteFunc(f.rt.callsMade(), func(c string) bool { return !strings.HasPrefix(c, "SnapshotMachine ") }), 1, "a ready snapshot is not taken again")
 
 	f.sandboxFrom("ws-2", "snap")
 	require.NoError(t, f.createPod(t, "pod-2", "ctr-2", "ws-2", "uid-2"))
-	restore := f.rt.restores["ctr-2"]
+	restore := f.rt.restores["pod-2"]
 	require.NotNil(t, restore, "the new Sandbox's VM is restored")
 	assert.Equal(t, "sandbox-snapshot-u1", restore.GetSnapshotId())
 	assert.Equal(t, fakeDigest("sandbox-snapshot-u1"), restore.GetSnapshotDigest())
-	assert.NotContains(t, f.rt.created, "ctr-2", "and not booted")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("ctr-2"))
+	assert.NotContains(t, f.rt.created, "pod-2", "and not booted")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-2"))
 	st, err := f.client.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "ctr-2"})
 	require.NoError(t, err)
 	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, st.GetStatus())
@@ -246,36 +254,21 @@ func TestASandboxSnapshotIsTakenRestoredIntoANewSandboxAndDeleted(t *testing.T) 
 	require.NoError(t, f.sn.pass(t.Context()))
 	assert.False(t, f.snapshots.has("team-a", "snap"), "it goes once its snapshot is deleted")
 	assert.Empty(t, f.rt.heldSnapshots(), "the snapshot is deleted on mvmd, blobs and all")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("ctr-2"), "a VM restored from it runs on")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-2"), "a VM restored from it runs on")
 }
 
-// A VM restored from a SandboxSnapshot runs in its Pod's cgroup, as a booted
-// one does, when the handler's mvmd takes a restore's cgroup.
 func TestARestoreFromASnapshotRunsInThePodsCgroup(t *testing.T) {
 	const cgroup = "kubepods-pod2.slice:cri-containerd:ctr-2"
-	for name, c := range map[string]struct {
-		release uint32
-		want    string
-	}{
-		"current release": {v1alpha2.Release, cgroup},
-		"release 4":       {restoreCgroupRelease - 1, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"))
-			require.NoError(t, f.sn.pass(t.Context()))
-			f.rt.mu.Lock()
-			f.rt.release = c.release
-			f.rt.mu.Unlock()
-			f.cgroup = cgroup
-			f.sandboxFrom("ws-2", "snap")
-			require.NoError(t, f.createPod(t, "pod-2", "ctr-2", "ws-2", "uid-2"))
-			f.rt.mu.Lock()
-			restore := f.rt.restores["ctr-2"]
-			f.rt.mu.Unlock()
-			require.NotNil(t, restore)
-			assert.Equal(t, c.want, restore.GetCgroup())
-		})
-	}
+	f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"))
+	require.NoError(t, f.sn.pass(t.Context()))
+	f.cgroup = cgroup
+	f.sandboxFrom("ws-2", "snap")
+	require.NoError(t, f.createPod(t, "pod-2", "ctr-2", "ws-2", "uid-2"))
+	f.rt.mu.Lock()
+	restore := f.rt.restores["pod-2"]
+	f.rt.mu.Unlock()
+	require.NotNil(t, restore)
+	assert.Equal(t, cgroup, restore.GetCgroup())
 }
 
 // The Pod's probes annotation is checked before the restore, so a malformed
@@ -298,10 +291,10 @@ func TestARestoreChecksThePodsProbesFirst(t *testing.T) {
 
 	require.NoError(t, f.createPodFromSpec(t, "pod-3", "ctr-3", podSpec(testProbes)))
 	f.rt.mu.Lock()
-	restore := f.rt.restores["ctr-3"]
+	restore := f.rt.restores["pod-3"]
 	f.rt.mu.Unlock()
 	require.NotNil(t, restore, "a well-formed annotation restores the VM")
-	assert.NotContains(t, f.rt.created, "ctr-3", "and does not boot it")
+	assert.NotContains(t, f.rt.created, "pod-3", "and does not boot it")
 }
 
 func TestARestoreNamesOnlyASnapshotOfTheSandboxsOwnNamespace(t *testing.T) {
@@ -335,7 +328,7 @@ func TestARestoreWaitsForAReadySnapshotOfThisNodeAndImage(t *testing.T) {
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "held on another node: %v", err)
 	assert.Contains(t, status.Convert(err).Message(), "node-2")
 
-	snap.Status.Node, snap.Status.ImageDigest = testNode, "sha256:"+strings.Repeat("e", 64)
+	snap.Status.Node, snap.Status.Images = testNode, map[string]string{"ws": "sha256:" + strings.Repeat("e", 64)}
 	f.snapshots.add(snap)
 	err = f.createPod(t, "pod-4", "ctr-4", "ws-2", "uid-4")
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "of another image: %v", err)

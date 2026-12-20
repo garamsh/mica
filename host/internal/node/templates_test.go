@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
@@ -34,6 +35,7 @@ func (f fakeTemplates) SandboxTemplate(context.Context, string, string) (Templat
 func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 	rt := newFakeRuntime()
 	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, newFakeCluster(map[string]*Pod{})))
 	fromTemplate := map[string]string{annotationTemplateRef: "base"}
 	pool := nodeapi.Sandbox{Namespace: "team-a", Name: "ws-pool"}
 	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
@@ -45,7 +47,7 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 	ctx := t.Context()
 
 	startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
-	assert.Contains(t, rt.callsMade(), "StartMachine c-1", "the first Sandbox boots")
+	assert.Contains(t, rt.callsMade(), "StartMachine sb-1", "the first Sandbox boots")
 	templates.pass(ctx)
 	require.Len(t, shim.recs.Templates, 1)
 	var key string
@@ -62,26 +64,26 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 	assert.Contains(t, rt.callsMade(), "DeleteSnapshot "+boot, "the boot's snapshot goes once the second exists")
 	assert.NotContains(t, rt.heldSnapshots(), boot)
 	assert.False(t, rt.exists(id), "the template's own Machine is ended once snapshotted")
-	assert.Equal(t, rt.created["c-1"].GetCommand(), rt.created[id].GetCommand(), "the template boots as its Sandboxes do")
+	assert.Contains(t, rt.callsMade(), "CreateContainer "+id+" c-1", "the template runs the Pod's containers as its Sandboxes do")
 
 	startPodNamed(t, shim, "sb-2", "c-2", "ws-2", "uid-2")
-	require.Contains(t, rt.restores, "c-2", "a later Sandbox is restored, not booted")
-	assert.Equal(t, id, rt.restores["c-2"].GetSnapshotId())
-	assert.Equal(t, "ws-2", rt.restores["c-2"].GetHostname(), "with its own Pod's name as its new identity's hostname")
+	require.Contains(t, rt.restores, "sb-2", "a later Sandbox is restored, not booted")
+	assert.Equal(t, id, rt.restores["sb-2"].GetSnapshotId())
+	assert.Equal(t, "ws-2", rt.restores["sb-2"].GetHostname(), "with its own Pod's name as its new identity's hostname")
 
 	startPodNamed(t, shim, "sb-p", "c-p", "ws-pool", "uid-p")
-	assert.NotContains(t, rt.restores, "c-p-r1", "a warm pool's VM is not started")
-	c := record(t, shim, "c-p")
+	assert.NotContains(t, rt.restores, "sb-p-r1", "a warm pool's VM is not started")
+	c := record(t, shim, "sb-p")
 	require.NotNil(t, c.Disk)
 	assert.Equal(t, causeWarmPool, c.Disk.Cause)
 	templates.pass(ctx)
-	assert.NotContains(t, rt.restores, "c-p-r1", "nor while its Sandbox is still the pool's")
+	assert.NotContains(t, rt.restores, "sb-p-r1", "nor while its Sandbox is still the pool's")
 
 	delete(sandboxes.objects[pool].Labels, labelWarmPool)
 	templates.pass(ctx)
-	require.Contains(t, rt.restores, "c-p-r1", "a claim restores it")
-	assert.Equal(t, "ws-pool", rt.restores["c-p-r1"].GetHostname())
-	c = record(t, shim, "c-p")
+	require.Contains(t, rt.restores, "sb-p-r1", "a claim restores it")
+	assert.Equal(t, "ws-pool", rt.restores["sb-p-r1"].GetHostname())
+	c = record(t, shim, "sb-p")
 	assert.Nil(t, c.Disk)
 	assert.False(t, c.FromTemplate.Pooled)
 	assert.Contains(t, rt.heldSnapshots(), id, "the template snapshot is the node's, not the woken container's")
@@ -92,32 +94,65 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 // plugins baked into it, and a hostname
 // is the Pod name's first DNS label.
 func TestTemplateKeyAndHostname(t *testing.T) {
-	proc := &ociProcess{Args: []string{"sleep", "infinity"}}
-	job := templateJob{template: "ns/base", handler: testHandler, proc: proc, repository: "r", digest: "sha256:a"}
+	plan := func(t *testing.T, mutate func(*corev1.PodSpec)) *podPlan {
+		t.Helper()
+		spec := corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "setup", Image: "r/setup@sha256:a", Command: []string{"setup"}}},
+			Containers: []corev1.Container{
+				{Name: "ws", Image: "r/ws@sha256:b", Command: []string{"sleep", "infinity"}},
+				{Name: "side", Image: "r/side@sha256:c"},
+			},
+		}
+		if mutate != nil {
+			mutate(&spec)
+		}
+		size, err := podSize(spec, DefaultMachineDefaults)
+		require.NoError(t, err)
+		volumes, pulls, err := podVolumes(spec)
+		require.NoError(t, err)
+		return &podPlan{spec: &spec, size: size, layout: newLayout(spec, nil, nil), volumes: volumes, pulls: pulls}
+	}
+	job := templateJob{template: "ns/base", handler: testHandler, plan: plan(t, nil)}
 	info := &v1alpha2.GetRuntimeInfoResponse{Drivers: []*v1alpha2.DriverInfo{{Driver: &v1alpha2.Driver{Name: "firecracker", Version: "v1.17.0"}, GuestAgentDigest: "aa"}}}
 	base, err := templateKey(job, info)
 	require.NoError(t, err)
-	other := job
-	other.digest = "sha256:b"
-	changed, err := templateKey(other, info)
-	require.NoError(t, err)
-	assert.NotEqual(t, base, changed, "another image")
+	for name, mutate := range map[string]func(*corev1.PodSpec){
+		"another image of the init container":  func(s *corev1.PodSpec) { s.InitContainers[0].Image = "r/setup@sha256:d" },
+		"another image of a regular container": func(s *corev1.PodSpec) { s.Containers[1].Image = "r/side@sha256:d" },
+		"another command":                      func(s *corev1.PodSpec) { s.Containers[0].Command = []string{"sleep", "1"} },
+		"another environment":                  func(s *corev1.PodSpec) { s.Containers[0].Env = []corev1.EnvVar{{Name: "A", Value: "1"}} },
+		"a container less":                     func(s *corev1.PodSpec) { s.Containers = s.Containers[:1] },
+		"the init container a sidecar": func(s *corev1.PodSpec) {
+			always := corev1.ContainerRestartPolicyAlways
+			s.InitContainers[0].RestartPolicy = &always
+		},
+		"a volume": func(s *corev1.PodSpec) {
+			s.Volumes = []corev1.Volume{{Name: "v", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+		},
+	} {
+		other := job
+		other.plan = plan(t, mutate)
+		changed, err := templateKey(other, info)
+		require.NoError(t, err)
+		assert.NotEqual(t, base, changed, name)
+	}
 	agent, err := templateKey(job, &v1alpha2.GetRuntimeInfoResponse{Drivers: []*v1alpha2.DriverInfo{{Driver: &v1alpha2.Driver{Name: "firecracker", Version: "v1.17.0"}, GuestAgentDigest: "bb"}}})
 	require.NoError(t, err)
 	assert.NotEqual(t, base, agent, "another Guest Agent")
 	sized := job
-	sized.size = machineSize{resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 30}, rootDiskBytes: 16 << 30}
+	sized.plan = plan(t, nil)
+	sized.plan.size = machineSize{resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 30}, rootDiskBytes: 16 << 30}
 	oneGi, err := templateKey(sized, info)
 	require.NoError(t, err)
-	sized.size.resources = &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 2 << 30}
+	sized.plan.size.resources = &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 2 << 30}
 	twoGi, err := templateKey(sized, info)
 	require.NoError(t, err)
 	assert.NotEqual(t, oneGi, twoGi, "another memory size")
-	sized.size.resources = &v1alpha2.Resources{CpuCount: 2, MemoryBytes: 2 << 30}
+	sized.plan.size.resources = &v1alpha2.Resources{CpuCount: 2, MemoryBytes: 2 << 30}
 	twoCPUs, err := templateKey(sized, info)
 	require.NoError(t, err)
 	assert.NotEqual(t, twoGi, twoCPUs, "another vCPU count")
-	sized.size.rootDiskBytes = 32 << 30
+	sized.plan.size.rootDiskBytes = 32 << 30
 	biggerDisk, err := templateKey(sized, info)
 	require.NoError(t, err)
 	assert.NotEqual(t, twoCPUs, biggerDisk, "another root disk size")
@@ -165,6 +200,7 @@ func filterCalls(calls []string, id string, kinds ...string) []string {
 func TestTemplateSnapshotKeepsTheBootsSnapshotWhenItsPagesCannotBeRecorded(t *testing.T) {
 	rt := newFakeRuntime()
 	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, newFakeCluster(map[string]*Pod{})))
 	fromTemplate := map[string]string{annotationTemplateRef: "base"}
 	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
 		{Namespace: "team-a", Name: "ws-1"}: {ResourceVersion: "1", Annotations: fromTemplate},
@@ -191,6 +227,6 @@ func TestTemplateSnapshotKeepsTheBootsSnapshotWhenItsPagesCannotBeRecorded(t *te
 	rt.restoreErr = nil
 	rt.mu.Unlock()
 	startPodNamed(t, shim, "sb-2", "c-2", "ws-2", "uid-2")
-	require.Contains(t, rt.restores, "c-2")
-	assert.Equal(t, boot, rt.restores["c-2"].GetSnapshotId(), "later Sandboxes are restored from it")
+	require.Contains(t, rt.restores, "sb-2")
+	assert.Equal(t, boot, rt.restores["sb-2"].GetSnapshotId(), "later Sandboxes are restored from it")
 }

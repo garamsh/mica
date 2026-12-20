@@ -105,20 +105,23 @@ func TestCreateMakesTheVMFromTheSpec(t *testing.T) {
 	require.Len(t, rt.pulled, 1)
 	assert.Equal(t, "registry.example/ws/base", rt.pulled[0].GetRepository(), "the tag is dropped, the digest names the image")
 	assert.Equal(t, testDigest, rt.pulled[0].GetDigest())
-	req := rt.created["ctr-1"]
+	machine := rt.created["pod-1"]
+	require.NotNil(t, machine)
+	assert.NotNil(t, machine.GetPod(), "the Machine is the Pod's form")
+	assert.Equal(t, uint32(1), machine.GetResources().GetCpuCount(), "the CPU limit of 1")
+	assert.Equal(t, uint64(1<<30), machine.GetResources().GetMemoryBytes(), "the memory limit of 1Gi")
+	assert.Equal(t, DefaultMachineDefaults.RootDiskBytes, machine.GetRootDiskBytes(), "no Pod reader is set")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"))
+	req := rt.ctrRequest("pod-1", "ctr-1")
 	require.NotNil(t, req)
 	assert.Equal(t, testDigest, req.GetImageDigest())
-	assert.Equal(t, []string{"/bin/agent", "--serve"}, req.GetCommand())
+	assert.Equal(t, []string{"/bin/agent", "--serve"}, append(req.GetCommand(), req.GetArgs()...))
 	assert.Equal(t, "1000:1000", req.GetUser())
 	assert.Equal(t, "/work", req.GetWorkingDir())
 	assert.Equal(t, []*v1alpha2.EnvVar{{Name: "HOME", Value: "/root"}, {Name: "PATH", Value: "/usr/bin"}}, req.GetEnv())
-	assert.Equal(t, uint32(1), req.GetResources().GetCpuCount(), "the CPU limit of 1")
-	assert.Equal(t, uint64(1<<30), req.GetResources().GetMemoryBytes(), "the memory limit of 1Gi")
-	assert.Equal(t, DefaultMachineDefaults.RootDiskBytes, req.GetRootDiskBytes(), "no Pod reader is set")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"))
 
 	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "ctr-2", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a Pod runs one container: %v", err)
+	assert.Equal(t, codes.AlreadyExists, status.Code(err), "a Pod's container of a name is made once: %v", err)
 }
 
 func TestCreateRefusals(t *testing.T) {
@@ -136,7 +139,7 @@ func TestCreateRefusals(t *testing.T) {
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "an image by tag: %v", err)
 	_, err = api.State(ctx, &v1alpha1.StateRequest{ContainerId: "ctr-1"})
 	assert.Equal(t, codes.NotFound, status.Code(err), "a refused create holds nothing")
-	assert.Empty(t, rt.created)
+	assert.Empty(t, rt.ctrs["pod-1"], "no container was made")
 }
 
 func TestExecInContainer(t *testing.T) {
@@ -185,7 +188,7 @@ func TestSleepingVMIsRunningAndExecWakesIt(t *testing.T) {
 	api := shimClient(t, path)
 	ctx := t.Context()
 	startPod(t, api, "pod-1", "ctr-1")
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 
 	state, err := api.State(ctx, &v1alpha1.StateRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
@@ -195,8 +198,8 @@ func TestSleepingVMIsRunningAndExecWakesIt(t *testing.T) {
 	require.NoError(t, err)
 	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
 	require.NoError(t, err)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"))
-	assert.Contains(t, rt.callsMade(), "ResumeMachine ctr-1")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"))
+	assert.Contains(t, rt.callsMade(), "ResumeMachine pod-1")
 	waitFor(t, api, "ctr-1", "e1")
 }
 
@@ -205,7 +208,7 @@ func TestVMThatStopsByItselfEndsTheContainer(t *testing.T) {
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_FAULTED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_FAULTED)
 	assert.Equal(t, uint32(exitVMFaulted), waitFor(t, api, "ctr-1", "").GetExit().GetStatus())
 }
 
@@ -224,8 +227,8 @@ func TestVMOutlivesTheNodeAgent(t *testing.T) {
 	require.NoError(t, err)
 	firstShim.Close()
 
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"), "the VM runs on without the node agent")
-	assert.NotContains(t, rt.callsMade(), "StopMachine ctr-1")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"), "the VM runs on without the node agent")
+	assert.NotContains(t, rt.callsMade(), "StopMachine pod-1")
 
 	second, _ := serveShim(t, statePath, rt, client)
 	api = shimClient(t, second)
@@ -239,7 +242,13 @@ func TestVMOutlivesTheNodeAgent(t *testing.T) {
 	assert.Equal(t, uint32(137), waitFor(t, api, "ctr-1", "").GetExit().GetStatus())
 	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
-	assert.Contains(t, rt.callsMade(), "DeleteMachine ctr-1")
+	assert.Contains(t, rt.callsMade(), "DeleteContainer pod-1 ctr-1")
+	_, err = api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "pod-1", Signal: 9})
+	require.NoError(t, err)
+	waitFor(t, api, "pod-1", "")
+	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "pod-1"})
+	require.NoError(t, err)
+	assert.Contains(t, rt.callsMade(), "DeleteMachine pod-1")
 }
 
 // startContainerWith creates the sandbox pod-1 and its container ctr-1 with
@@ -247,11 +256,11 @@ func TestVMOutlivesTheNodeAgent(t *testing.T) {
 func startContainerWith(t *testing.T, api v1alpha1.ShimServiceClient, stdio *v1alpha1.Stdio, cgroup string) {
 	t.Helper()
 	ctx := t.Context()
-	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec), CgroupPath: cgroup})
 	require.NoError(t, err)
 	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "pod-1"})
 	require.NoError(t, err)
-	_, err = api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "ctr-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec), Stdio: stdio, CgroupPath: cgroup})
+	_, err = api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "ctr-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec), Stdio: stdio})
 	require.NoError(t, err)
 	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
@@ -279,7 +288,7 @@ func TestContainerOutputAndExitAreItsEntrypoints(t *testing.T) {
 			require.NoError(t, os.WriteFile(out, nil, 0o600))
 			startContainerWith(t, api, &v1alpha1.Stdio{Stdout: out}, "")
 
-			rt.endEntrypoint("ctr-1", "hello\n", c.end)
+			rt.endEntrypoint("pod-1", "hello\n", c.end)
 			assert.Equal(t, c.want, waitFor(t, api, "ctr-1", "").GetExit().GetStatus())
 			got, err := os.ReadFile(out)
 			require.NoError(t, err)
@@ -295,30 +304,18 @@ func TestAVMStoppedWithNoEntrypointEndIsNotASuccess(t *testing.T) {
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
 	assert.Equal(t, uint32(exitVMFaulted), waitFor(t, api, "ctr-1", "").GetExit().GetStatus())
 }
 
-// The container's cgroup is the VM's, sent to an mvmd whose release takes it
-// and left out for an older one.
+// The Pod's cgroup is the VM's, sent to the Machine at its creation.
 func TestCreatePassesThePodsCgroup(t *testing.T) {
-	const cgroup = "kubepods-pod1.slice:cri-containerd:ctr-1"
-	for name, c := range map[string]struct {
-		release uint32
-		want    string
-	}{
-		"current release": {v1alpha2.Release, cgroup},
-		"release 1":       {1, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			rt := newFakeRuntime()
-			rt.release = c.release
-			path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
-			api := shimClient(t, path)
-			startContainerWith(t, api, nil, cgroup)
-			req := rt.created["ctr-1"]
-			require.NotNil(t, req)
-			assert.Equal(t, c.want, req.GetCgroup())
-		})
-	}
+	const cgroup = "kubepods-pod1.slice:cri-containerd:pod-1"
+	rt := newFakeRuntime()
+	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startContainerWith(t, api, nil, cgroup)
+	req := rt.created["pod-1"]
+	require.NotNil(t, req)
+	assert.Equal(t, cgroup, req.GetCgroup())
 }
