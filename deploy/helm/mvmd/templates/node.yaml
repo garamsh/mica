@@ -333,6 +333,17 @@ spec:
             {{- with .Values.node.templateDiskBudget }}
             - --template-disk-budget={{ . }}
             {{- end }}
+            {{- with .Values.node.machineDefaults }}
+            {{- with .vcpus }}
+            - --default-vcpus={{ . }}
+            {{- end }}
+            {{- with .memory }}
+            - --default-memory={{ . }}
+            {{- end }}
+            {{- with .rootDisk }}
+            - --default-root-disk={{ . }}
+            {{- end }}
+            {{- end }}
             {{- if $egress }}
             - --egress-control={{ include "mvmd.gatewayRunDir" . }}/control.sock
             - --egress-listen={{ .Values.gateway.listenAddress }}

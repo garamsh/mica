@@ -69,6 +69,7 @@ type templateJob struct {
 	proc                   *ociProcess
 	env                    map[string]string
 	probes                 []*v1alpha2.Probe
+	size                   machineSize
 	repository, digest     string
 	// generation is the SandboxTemplate's when the job was queued.
 	generation int64
@@ -320,8 +321,8 @@ func (t *Templates) held(key string) (*templateSnapshot, bool) {
 
 // templateKey is the hex SHA-256 of everything a template's VM depends on:
 // the handler, its drivers' versions and the Guest Agent they boot, the
-// image, the run configuration and probes every Sandbox of the template boots
-// with, and the plugins baked into it (ADR 0122 item 7, ADR 0184). A change to
+// image, the run configuration, probes, vCPUs, memory and root disk every
+// Sandbox of the template boots with, and the plugins baked into it (ADR 0122 item 7, ADR 0184). A change to
 // any of them is another template snapshot; a plugin of tools only, attached
 // after a restore, is none.
 func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string, error) {
@@ -342,7 +343,10 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string
 		Drivers, Args                                []string
 		Env                                          map[string]string
 		Probes                                       []json.RawMessage
-	}{job.template, job.handler, job.repository + "@" + job.digest, job.proc.user(), job.proc.Cwd, combination(job.baked), drivers, job.proc.Args, job.env, probes})
+		CPUs                                         uint32
+		MemoryBytes, RootDiskBytes                   uint64
+	}{job.template, job.handler, job.repository + "@" + job.digest, job.proc.user(), job.proc.Cwd, combination(job.baked), drivers, job.proc.Args, job.env, probes,
+		job.size.resources.GetCpuCount(), job.size.resources.GetMemoryBytes(), job.size.rootDiskBytes})
 	if err != nil {
 		return "", fmt.Errorf("encode the template's key: %w", err)
 	}
@@ -375,7 +379,7 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 	if err := endMachine(ctx, runtime, id); err != nil {
 		return err
 	}
-	if err := t.shim.createMachine(ctx, runtime, vm, job.proc, job.env, job.probes, job.repository, job.digest); err != nil {
+	if err := t.shim.createMachine(ctx, runtime, vm, job.proc, job.env, job.probes, job.size, job.repository, job.digest); err != nil {
 		return err
 	}
 	defer func() {

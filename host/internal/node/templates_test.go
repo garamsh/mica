@@ -88,7 +88,8 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 }
 
 // The key changes with anything a template's VM depends on: the image, the
-// Guest Agent its Driver boots and the plugins baked into it, and a hostname
+// Guest Agent its Driver boots, its vCPUs, memory and root disk and the
+// plugins baked into it, and a hostname
 // is the Pod name's first DNS label.
 func TestTemplateKeyAndHostname(t *testing.T) {
 	proc := &ociProcess{Args: []string{"sleep", "infinity"}}
@@ -104,6 +105,22 @@ func TestTemplateKeyAndHostname(t *testing.T) {
 	agent, err := templateKey(job, &v1alpha2.GetRuntimeInfoResponse{Drivers: []*v1alpha2.DriverInfo{{Driver: &v1alpha2.Driver{Name: "firecracker", Version: "v1.17.0"}, GuestAgentDigest: "bb"}}})
 	require.NoError(t, err)
 	assert.NotEqual(t, base, agent, "another Guest Agent")
+	sized := job
+	sized.size = machineSize{resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 30}, rootDiskBytes: 16 << 30}
+	oneGi, err := templateKey(sized, info)
+	require.NoError(t, err)
+	sized.size.resources = &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 2 << 30}
+	twoGi, err := templateKey(sized, info)
+	require.NoError(t, err)
+	assert.NotEqual(t, oneGi, twoGi, "another memory size")
+	sized.size.resources = &v1alpha2.Resources{CpuCount: 2, MemoryBytes: 2 << 30}
+	twoCPUs, err := templateKey(sized, info)
+	require.NoError(t, err)
+	assert.NotEqual(t, twoGi, twoCPUs, "another vCPU count")
+	sized.size.rootDiskBytes = 32 << 30
+	biggerDisk, err := templateKey(sized, info)
+	require.NoError(t, err)
+	assert.NotEqual(t, twoCPUs, biggerDisk, "another root disk size")
 	digestOf := func(hex string) trust.Digest {
 		d, err := trust.ParseDigest("sha256:" + strings.Repeat(hex, 64))
 		require.NoError(t, err)

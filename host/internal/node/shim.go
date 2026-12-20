@@ -79,6 +79,9 @@ type Shim struct {
 
 	// window is the node agent's release window (ADR 0188).
 	window *Window
+	// defaults and pods size a container's VM (SetMachineSizing).
+	defaults MachineDefaults
+	pods     PodReader
 
 	path          string
 	runtimes      Runtimes
@@ -140,7 +143,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		watchInterval = DefaultWatchInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Shim{window: NewWindow(release.Version()), path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, busy: map[procKey]string{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
+	s := &Shim{window: NewWindow(release.Version()), defaults: DefaultMachineDefaults, path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, busy: map[procKey]string{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range recs.Containers {
@@ -345,7 +348,14 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 		c.FromSnapshot = from
 		return s.hold(c)
 	}
-	tmpl, err := s.templateStartFor(ctx, c, templateJob{handler: c.Handler, proc: spec.Process, env: env, probes: probes, repository: repository, digest: digest})
+	size, err := s.sizeOf(ctx, spec)
+	switch {
+	case errors.Is(err, errSizeNotRead):
+		return nil, status.Error(codes.Unavailable, err.Error())
+	case err != nil:
+		return nil, invalid(err)
+	}
+	tmpl, err := s.templateStartFor(ctx, c, templateJob{handler: c.Handler, proc: spec.Process, env: env, probes: probes, size: size, repository: repository, digest: digest})
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, err.Error())
 	}
@@ -359,7 +369,7 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 	if _, err := s.hold(c); err != nil {
 		return nil, err
 	}
-	err = s.createMachine(ctx, runtime, c, spec.Process, env, probes, repository, digest)
+	err = s.createMachine(ctx, runtime, c, spec.Process, env, probes, size, repository, digest)
 	s.mu.Lock()
 	ours := s.recs.Containers[c.ID] == c
 	if err != nil {
@@ -443,7 +453,7 @@ func (s *Shim) hold(c *container) (*v1alpha1.CreateResponse, error) {
 	return &v1alpha1.CreateResponse{Pid: c.Proc.PID}, nil
 }
 
-func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, proc *ociProcess, env map[string]string, probes []*v1alpha2.Probe, repository, digest string) error {
+func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, c *container, proc *ociProcess, env map[string]string, probes []*v1alpha2.Probe, size machineSize, repository, digest string) error {
 	if _, err := runtime.PullImage(ctx, &v1alpha2.PullImageRequest{Image: &v1alpha2.ImageRef{Repository: repository, Digest: digest}}); err != nil {
 		return runtimeError("pull image "+repository+"@"+digest, err)
 	}
@@ -452,15 +462,17 @@ func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServic
 		envVars = append(envVars, &v1alpha2.EnvVar{Name: name, Value: env[name]})
 	}
 	req := &v1alpha2.CreateMachineRequest{
-		MachineId:   c.MachineID,
-		RequestId:   "create-" + c.ID,
-		ImageDigest: digest,
-		Command:     proc.Args,
-		Env:         envVars,
-		User:        proc.user(),
-		WorkingDir:  proc.Cwd,
-		Probes:      probes,
-		Annotations: map[string]string{annotationSandboxID: c.SandboxID},
+		MachineId:     c.MachineID,
+		RequestId:     "create-" + c.ID,
+		ImageDigest:   digest,
+		Resources:     size.resources,
+		RootDiskBytes: size.rootDiskBytes,
+		Command:       proc.Args,
+		Env:           envVars,
+		User:          proc.user(),
+		WorkingDir:    proc.Cwd,
+		Probes:        probes,
+		Annotations:   map[string]string{annotationSandboxID: c.SandboxID},
 	}
 	cgroup, err := s.podCgroup(ctx, runtime, c.Handler, c.CgroupPath, cgroupRelease, "the VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before the cgroup")
 	if err != nil {

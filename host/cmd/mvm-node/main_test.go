@@ -34,6 +34,31 @@ func TestNodeAPIEndpoint(t *testing.T) {
 	}
 }
 
+func TestMachineDefaults(t *testing.T) {
+	d, err := machineDefaults(2, "1Gi", "16Gi")
+	if err != nil {
+		t.Fatalf("machineDefaults: %v", err)
+	}
+	if d.VCPUs != 2 || d.MemoryBytes != 1<<30 || d.RootDiskBytes != 16<<30 {
+		t.Errorf("machineDefaults = %+v; want 2 vCPUs, 1 GiB and 16 GiB", d)
+	}
+	for _, tc := range []struct {
+		vcpus          uint
+		memory, disk   string
+		flagInTheError string
+	}{
+		{0, "1Gi", "16Gi", "--default-vcpus"},
+		{1, "one", "16Gi", "--default-memory"},
+		{1, "0", "16Gi", "--default-memory"},
+		{1, "1G", "16Gi", "2 MiB"},
+		{1, "1Gi", "-16Gi", "--default-root-disk"},
+	} {
+		if _, err := machineDefaults(tc.vcpus, tc.memory, tc.disk); err == nil || !strings.Contains(err.Error(), tc.flagInTheError) {
+			t.Errorf("machineDefaults(%d, %q, %q) = %v; want an error naming %s", tc.vcpus, tc.memory, tc.disk, err, tc.flagInTheError)
+		}
+	}
+}
+
 func TestDiskSleeperOptions(t *testing.T) {
 	opts, err := diskSleeperOptions(30*time.Minute, "4Gi", "16Mi")
 	if err != nil {

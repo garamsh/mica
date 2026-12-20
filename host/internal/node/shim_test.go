@@ -25,8 +25,15 @@ const (
 	testHandler = "mvmd-light"
 	testDigest  = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	testSpec    = `{"process":{"args":["/bin/agent","--serve"],"env":["PATH=/usr/bin","HOME=/root"],"cwd":"/work","user":{"uid":1000,"gid":1000}},` +
+		`"linux":` + kubeletResources + `,` +
 		`"annotations":{"io.kubernetes.cri.image-name":"registry.example/ws/base:1@` + testDigest + `",` +
-		`"io.kubernetes.cri.sandbox-namespace":"team-a","io.kubernetes.cri.sandbox-name":"ws-1","io.kubernetes.cri.sandbox-uid":"uid-1"}}`
+		`"io.kubernetes.cri.container-name":"ws","io.kubernetes.cri.sandbox-namespace":"team-a","io.kubernetes.cri.sandbox-name":"ws-1","io.kubernetes.cri.sandbox-uid":"uid-1"}}`
+	// kubeletResources is the linux object containerd v2.2.6's CRI plugin
+	// writes into a container's spec (internal/cri/opts WithResources) for a
+	// container whose requests and limits are cpu 1 and memory 1Gi: the
+	// kubelet sends shares from the request, quota and period from the limit.
+	kubeletResources = `{"resources":{"devices":[{"allow":false,"access":"rwm"}],` +
+		`"memory":{"limit":1073741824,"swap":1073741824},"cpu":{"shares":1024,"quota":100000,"period":100000}}}`
 	sleepProcess = `{"args":["sleep","infinity"],"env":["A=1"],"cwd":"/","user":{"uid":0,"gid":0}}`
 )
 
@@ -105,6 +112,9 @@ func TestCreateMakesTheVMFromTheSpec(t *testing.T) {
 	assert.Equal(t, "1000:1000", req.GetUser())
 	assert.Equal(t, "/work", req.GetWorkingDir())
 	assert.Equal(t, []*v1alpha2.EnvVar{{Name: "HOME", Value: "/root"}, {Name: "PATH", Value: "/usr/bin"}}, req.GetEnv())
+	assert.Equal(t, uint32(1), req.GetResources().GetCpuCount(), "the CPU limit of 1")
+	assert.Equal(t, uint64(1<<30), req.GetResources().GetMemoryBytes(), "the memory limit of 1Gi")
+	assert.Equal(t, DefaultMachineDefaults.RootDiskBytes, req.GetRootDiskBytes(), "no Pod reader is set")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"))
 
 	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "ctr-2", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
