@@ -340,6 +340,33 @@ func TestChart_StateDirIsTheNodesPathInThePod(t *testing.T) {
 	}
 }
 
+// TestChart_GatewaySecurityContextIsAValue checks that the gateway's Pod and container
+// securityContext come from gateway.podSecurityContext and gateway.securityContext, and that the
+// defaults run as root with no capability and a read-only root filesystem: the gateway's hostPath
+// directories are root's, and the gateway writes them.
+func TestChart_GatewaySecurityContextIsAValue(t *testing.T) {
+	contexts := func(objs []*unstructured.Unstructured) (pod, container map[string]any) {
+		ds := find(t, objs, "DaemonSet", "sluice")
+		pod, _, _ = unstructured.NestedMap(ds.Object, "spec", "template", "spec", "securityContext")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		container, _ = containers[0].(map[string]any)["securityContext"].(map[string]any)
+		return pod, container
+	}
+
+	pod, container := contexts(render(t))
+	assert.Equal(t, map[string]any{"runAsUser": float64(0), "runAsGroup": float64(0), "seccompProfile": map[string]any{"type": "RuntimeDefault"}}, pod)
+	assert.Equal(t, map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []any{"ALL"}}}, container)
+
+	pod, container = contexts(render(t,
+		"--set", "gateway.podSecurityContext.runAsUser=65532,gateway.podSecurityContext.runAsGroup=65532,gateway.podSecurityContext.runAsNonRoot=true",
+		"--set", "gateway.securityContext.readOnlyRootFilesystem=false"))
+	assert.EqualValues(t, 65532, pod["runAsUser"])
+	assert.EqualValues(t, 65532, pod["runAsGroup"])
+	assert.Equal(t, true, pod["runAsNonRoot"])
+	assert.Equal(t, false, container["readOnlyRootFilesystem"], "a value overrides the default")
+	assert.Equal(t, false, container["allowPrivilegeEscalation"], "the rest of the default stays")
+}
+
 // TestChart_TokenBrokerIsSetOnlyWhenNamed checks ADR 0174 item 8: the gateway asks the broker the
 // values name with a ServiceAccount token of the audience they name, and a chart without a broker
 // gives the gateway neither flag nor token.
