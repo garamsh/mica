@@ -237,16 +237,22 @@ enum VolumeMedium {
   // A tmpfs of the guest of size_bytes, or of half the guest's memory when
   // that is 0.
   VOLUME_MEDIUM_MEMORY = 2;
+  // A Kubernetes image volume: the attached EROFS Volume.image_uuid names,
+  // mounted read-only; every mount of it is read-only, and size_bytes is 0.
+  VOLUME_MEDIUM_IMAGE = 3;
 }
 
-// A Pod's emptyDir volume (ADR 0193 item 7.1), which lives as long as the
-// Machine and which containers bind by name.
+// A Pod's emptyDir volume (ADR 0193 item 7.1), or an image volume, which
+// lives as long as the Machine and which containers bind by name.
 message Volume {
   // 1 to 63 bytes of lower-case letters, digits and "-".
   string name = 1;
   VolumeMedium medium = 2;
   // The volume's bound in bytes; 0 for none.
   uint64 size_bytes = 3;
+  // For VOLUME_MEDIUM_IMAGE, the filesystem UUID of the attached image's
+  // EROFS, in the form of BootRequest.image_uuid; empty for any other medium.
+  string image_uuid = 4;
 }
 
 // A volume bound into a container.
