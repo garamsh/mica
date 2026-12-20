@@ -30,7 +30,7 @@ func TestE2E_AMachineIsSnapshottedAndRestoredAsANewMachineOnTheRealStores(t *tes
 	n := startNode(t)
 	n.arm(t)
 	pulled := n.pullBootable(t, "lifecycle")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 
 	// The control of the two directory checks below: before any Machine and snapshot there is

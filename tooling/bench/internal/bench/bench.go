@@ -97,16 +97,19 @@ type Report struct {
 }
 
 // Scenario is the result of one scenario: the runs that succeeded and the times they took, the
-// runs that failed and their errors, which the statistics leave out.
+// runs that failed and their errors, which the statistics leave out, and the deletes that failed,
+// each leaving a Sandbox behind. The statistics are nil, and absent from the report, when no run
+// succeeded: there is no time to take them of.
 type Scenario struct {
-	Runs   int       `json:"runs"`
-	Failed int       `json:"failed"`
-	P50    float64   `json:"p50_ms"`
-	P95    float64   `json:"p95_ms"`
-	Min    float64   `json:"min_ms"`
-	Max    float64   `json:"max_ms"`
-	RunMS  []float64 `json:"run_ms"`
-	Errors []string  `json:"errors,omitempty"`
+	Runs         int       `json:"runs"`
+	Failed       int       `json:"failed"`
+	P50          *float64  `json:"p50_ms,omitempty"`
+	P95          *float64  `json:"p95_ms,omitempty"`
+	Min          *float64  `json:"min_ms,omitempty"`
+	Max          *float64  `json:"max_ms,omitempty"`
+	RunMS        []float64 `json:"run_ms"`
+	Errors       []string  `json:"errors,omitempty"`
+	DeleteErrors []string  `json:"delete_errors,omitempty"`
 }
 
 // DiskScenario is the result of the disk scenario: its times, and after how many of its timed
@@ -130,7 +133,7 @@ func RunCold(ctx context.Context, b Backend, spec Spec, n int) *Scenario {
 				if created {
 					// The Machine goes whatever ended the run, a cancel included: its
 					// name is held while it lives.
-					_ = b.Delete(context.WithoutCancel(ctx), name)
+					sc.deleted(b.Delete(context.WithoutCancel(ctx), name), name)
 				}
 			}()
 			start := time.Now()
@@ -252,7 +255,7 @@ func runRounds(ctx context.Context, b Backend, name string, spec Spec, n int, sc
 		if err := b.Create(ctx, name, spec); err != nil {
 			return fmt.Errorf("create %s: %w", name, err)
 		}
-		defer func() { _ = b.Delete(context.WithoutCancel(ctx), name) }()
+		defer func() { sc.deleted(b.Delete(context.WithoutCancel(ctx), name), name) }()
 		if err := b.FirstResponse(ctx, name); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -304,15 +307,23 @@ func (sc *Scenario) add(ms float64, err error) {
 	sc.RunMS = append(sc.RunMS, ms)
 }
 
-// finalize fills a Scenario's statistics from the times of its successful runs.
+// deleted records the delete of the Machine name that failed with err; a nil err records nothing.
+func (sc *Scenario) deleted(err error, name string) {
+	if err != nil {
+		sc.DeleteErrors = append(sc.DeleteErrors, fmt.Sprintf("delete %s: %v", name, err))
+	}
+}
+
+// finalize fills a Scenario's statistics from the times of its successful runs, and leaves them
+// nil when there is none.
 func finalize(sc *Scenario) {
 	if len(sc.RunMS) == 0 {
 		return
 	}
-	sc.P50 = Percentile(sc.RunMS, 50)
-	sc.P95 = Percentile(sc.RunMS, 95)
-	sc.Min = slices.Min(sc.RunMS)
-	sc.Max = slices.Max(sc.RunMS)
+	sc.P50 = new(Percentile(sc.RunMS, 50))
+	sc.P95 = new(Percentile(sc.RunMS, 95))
+	sc.Min = new(slices.Min(sc.RunMS))
+	sc.Max = new(slices.Max(sc.RunMS))
 }
 
 // Percentile returns the p-th percentile of samples by the nearest-rank method: sorted, the

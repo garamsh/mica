@@ -3,6 +3,7 @@ package runtimeapifake_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -41,14 +42,16 @@ func withLayers() []runtimeapifake.Option {
 }
 
 // The fake passes the conformance test with the snapshot, hotplug and host directory capabilities,
-// and with none, where the scenarios check that the calls those capabilities gate are refused; and
+// and with none, where the scenarios check that the calls those capabilities gate are refused; with
+// a Machine prefix, where CreateFields asks for an address inside it, and without one; and
 // with a layer directory and without one, where Layers checks that a layer is refused.
 func TestConformance(t *testing.T) {
 	for name, tc := range map[string]struct {
 		options []runtimeapifake.Option
 		layers  []*v1alpha2.Layer
 	}{
-		"default":         {append(withLayers(), runtimeapifake.WithHostDirectoryRoot("/srv/share", 1000, 1000)), layers},
+		"default": {append(withLayers(), runtimeapifake.WithHostDirectoryRoot("/srv/share", 1000, 1000),
+			runtimeapifake.WithMachinePrefix(netip.MustParsePrefix("10.77.0.0/24"))), layers},
 		"no capabilities": {append(withLayers(), runtimeapifake.WithCapabilities()), layers},
 		// A log shorter than the scenarios' events, so streams resume past dropped ones.
 		"a short event retention": {[]runtimeapifake.Option{runtimeapifake.WithEventRetention(16)}, nil},
@@ -80,6 +83,50 @@ func TestWithCapabilities_IsReported(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, info.GetDrivers(), 1)
 	assert.Equal(t, []v1alpha2.Capability{v1alpha2.Capability_CAPABILITY_CONSOLE}, info.GetDrivers()[0].GetCapabilities())
+}
+
+// A node of a Machine prefix reports it, numbers its Machines inside it, gives one the address it
+// asks for and refuses the prefix's network and broadcast addresses, an IPv6 address and a routed
+// prefix overlapping the Machine prefix.
+func TestWithMachinePrefix_NumbersTheMachinesInsideIt(t *testing.T) {
+	fake := runtimeapifake.New(runtimeapifake.WithMachinePrefix(netip.MustParsePrefix("10.77.0.0/24")))
+	fake.Provide(image, 64<<20)
+	ctx := t.Context()
+	info, err := fake.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.77.0.0/24"}, info.GetMachinePrefixes())
+	create := func(id string, change func(*v1alpha2.CreateMachineRequest)) (*v1alpha2.Machine, error) {
+		req := &v1alpha2.CreateMachineRequest{MachineId: id, RequestId: "q-" + id, ImageDigest: image, Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 28}, RootDiskBytes: 1 << 28}
+		if change != nil {
+			change(req)
+		}
+		resp, err := fake.CreateMachine(ctx, req)
+		return resp.GetMachine(), err
+	}
+
+	asked, err := create("asked", func(q *v1alpha2.CreateMachineRequest) {
+		q.RequestedIpv4 = "10.77.0.1"
+		q.RoutedPrefixes = []string{"198.51.100.0/24"}
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.77.0.1"}, asked.GetAddresses())
+	assert.Equal(t, []string{"198.51.100.0/24"}, asked.GetRoutedPrefixes())
+	numbered, err := create("numbered", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.77.0.2"}, numbered.GetAddresses(), "the lowest address no Machine holds")
+
+	for name, change := range map[string]func(*v1alpha2.CreateMachineRequest){
+		"the network address":   func(q *v1alpha2.CreateMachineRequest) { q.RequestedIpv4 = "10.77.0.0" },
+		"the broadcast address": func(q *v1alpha2.CreateMachineRequest) { q.RequestedIpv4 = "10.77.0.255" },
+		"an IPv6 address":       func(q *v1alpha2.CreateMachineRequest) { q.RequestedIpv6 = "fd77::5" },
+	} {
+		_, err := create("refused", change)
+		assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, v1alpha2.KindOf(err), name)
+	}
+	_, err = create("refused", func(q *v1alpha2.CreateMachineRequest) { q.RequestedIpv4 = "10.77.0.1" })
+	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, v1alpha2.KindOf(err), "an address another Machine holds")
+	_, err = create("refused", func(q *v1alpha2.CreateMachineRequest) { q.RoutedPrefixes = []string{"10.77.0.0/25"} })
+	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, v1alpha2.KindOf(err), "a routed prefix inside the Machine prefix")
 }
 
 // An entrypoint the test ends stops its Machine with the reason a node gives and the record, and a

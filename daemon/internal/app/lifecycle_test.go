@@ -17,7 +17,7 @@ import (
 func TestLifecycle_AStopBeforeTheServerServesEndsWithoutAnError(t *testing.T) {
 	a, err := app.New(testConfig(t))
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	app.HoldBeforeServe(a, func(g *grpc.Server) {
 		cancel()

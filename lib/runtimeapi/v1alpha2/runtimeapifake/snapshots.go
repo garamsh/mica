@@ -87,9 +87,6 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	if err := checkMachineID(req.GetMachineId()); err != nil {
 		return nil, err
 	}
-	if len(req.GetRoutedPrefixes()) > 0 {
-		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the node assigns no addresses: it has no network")
-	}
 	if err := req.GetNetworkPolicy().Validate(); err != nil {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, err.Error())
 	}
@@ -142,8 +139,17 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "layer "+l.GetDigest()+" of the snapshot is not in the node's layer directory")
 		}
 	}
+	address, routed, err := s.network("", "", req.GetRoutedPrefixes())
+	if err != nil {
+		return nil, err
+	}
 	pb := proto.CloneOf(snap.machine)
 	pb.Id = req.GetMachineId()
+	pb.Addresses = nil
+	if address != "" {
+		pb.Addresses = []string{address}
+	}
+	pb.RoutedPrefixes = routed
 	pb.State = v1alpha2.MachineState_MACHINE_STATE_RUNNING
 	pb.NetworkPolicy = proto.CloneOf(req.GetNetworkPolicy())
 	if pb.NetworkPolicy == nil {

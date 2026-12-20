@@ -127,6 +127,12 @@ func TestCloudHypervisor_ConfigParses(t *testing.T) {
 	}, cfg.CloudHypervisor)
 	assert.Nil(t, cfg.Firecracker)
 	assert.Equal(t, &app.DiskConfig{MKFS: "/sbin/mkfs.ext4"}, cfg.Disk)
+
+	// Control for the host_directory refusals: the section is accepted on the Driver whose VMM
+	// has virtio-fs.
+	cfg, err = app.ParseConfig([]byte(hostDirectoryRaw("cloud-hypervisor", chSection+cvSection+dkSection+nwSection, `{"root":"/srv/share","virtiofsd":"/usr/libexec/virtiofsd"}`)))
+	require.NoError(t, err)
+	assert.Equal(t, &app.HostDirectoryConfig{Root: "/srv/share", Virtiofsd: "/usr/libexec/virtiofsd"}, cfg.HostDirectory)
 }
 
 func TestCloudHypervisor_ConfigRefuses(t *testing.T) {
@@ -150,6 +156,10 @@ func TestCloudHypervisor_ConfigRefuses(t *testing.T) {
 		{"the driver without the conversion section", rawConfig("cloud-hypervisor", chSection+dkSection+nwSection, fcSupervise), "conversion section"},
 		{"the driver without the disk section", rawConfig("cloud-hypervisor", chSection+cvSection, fcSupervise), "disk section"},
 		{"the driver without the network section", rawConfig("cloud-hypervisor", chSection+cvSection+dkSection, fcSupervise), "network section"},
+		{"a relative host directory root", hostDirectoryRaw("cloud-hypervisor", chSection+cvSection+dkSection+nwSection, `{"root":"srv/share","virtiofsd":"/usr/libexec/virtiofsd"}`), "host_directory.root"},
+		{"a host directory root that is not clean", hostDirectoryRaw("cloud-hypervisor", chSection+cvSection+dkSection+nwSection, `{"root":"/srv/share/","virtiofsd":"/usr/libexec/virtiofsd"}`), "host_directory.root"},
+		{"the root directory as the host directory root", hostDirectoryRaw("cloud-hypervisor", chSection+cvSection+dkSection+nwSection, `{"root":"/","virtiofsd":"/usr/libexec/virtiofsd"}`), "host_directory.root"},
+		{"a relative virtiofsd", hostDirectoryRaw("cloud-hypervisor", chSection+cvSection+dkSection+nwSection, `{"root":"/srv/share","virtiofsd":"virtiofsd"}`), "host_directory.virtiofsd"},
 		{"a relative binary", changed(`"/opt/cloud-hypervisor"`, `"cloud-hypervisor"`), "cloud-hypervisor binary"},
 		{"a relative kernel", changed(`"/opt/vmlinux"`, `"vmlinux"`), "cloud-hypervisor kernel"},
 		{"the old kernel field", changed(`"kernels":`, `"kernel":"/opt/vmlinux","kernels":`), `unknown field "kernel"`},

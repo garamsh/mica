@@ -16,7 +16,7 @@ import (
 
 // NodeAPI is a client of the node API's wake, pause and exec (lib/nodeapi). It authenticates as
 // the node API does (ADR 0125): by the TLS client certificate its http.Client carries, by the
-// bearer token it was given, or both.
+// bearer token it was given, or both. The token is sent only to an https endpoint.
 type NodeAPI struct {
 	client *http.Client
 	token  string
@@ -99,6 +99,9 @@ func (c *NodeAPI) do(ctx context.Context, endpoint string, call nodeapi.Call, sa
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.token != "" {
+		if req.URL.Scheme != "https" {
+			return nil, fmt.Errorf("%s: %w: %s", call.Action, errTokenNotHTTPS, endpoint)
+		}
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.client.Do(req)
@@ -114,7 +117,45 @@ func (c *NodeAPI) do(ctx context.Context, endpoint string, call nodeapi.Call, sa
 	if json.Unmarshal(data, &problem) == nil && problem.Type != "" {
 		return nil, &ProblemError{Action: call.Action, Problem: problem}
 	}
-	return nil, fmt.Errorf("%s: HTTP %d: %s", call.Action, resp.StatusCode, bytes.TrimSpace(data))
+	return nil, &StatusError{Action: call.Action, Status: resp.StatusCode, Body: string(bytes.TrimSpace(data))}
+}
+
+// errTokenNotHTTPS is a call that would carry the bearer token to an endpoint that is not https.
+var errTokenNotHTTPS = errors.New("the bearer token is sent only over https, and the node endpoint is not https")
+
+// StatusError is a node API call answered with an error status and no problem document.
+type StatusError struct {
+	Action nodeapi.Action
+	Status int
+	Body   string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s: HTTP %d: %s", e.Action, e.Status, e.Body)
+}
+
+// permanent reports whether err is one no retry changes: the bearer token kept from an endpoint
+// that is not https, or a node API answer of a 4xx status other than the ones a Sandbox still
+// starting is answered with, 404 (the node does not hold it yet) and 409 (its VM is not running
+// yet), and 429.
+func permanent(err error) bool {
+	if errors.Is(err, errTokenNotHTTPS) {
+		return true
+	}
+	status := 0
+	var problem *ProblemError
+	var plain *StatusError
+	switch {
+	case errors.As(err, &problem):
+		status = problem.Problem.Status
+	case errors.As(err, &plain):
+		status = plain.Status
+	}
+	switch status {
+	case http.StatusNotFound, http.StatusConflict, http.StatusTooManyRequests:
+		return false
+	}
+	return status >= 400 && status < 500
 }
 
 // ProblemError is a node API call answered with a problem document.
