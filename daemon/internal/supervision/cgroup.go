@@ -101,45 +101,51 @@ func (a *Adapter) placeCgroups(id machine.MachineID, stateDir, cgroup string) (c
 // gone: for a Machine with a cgroup of its own, the VMM's, the supervisor's
 // and that cgroup, and then its record. The kernel releases a cgroup of exited
 // processes a moment after the last exit, so a busy cgroup is retried briefly.
-// A cgroup that stays is left for the next start of the Machine to remove.
-func (a *Adapter) removeVMMCgroup(id machine.MachineID) {
+// A cgroup that stays keeps its record and is the error: the next start of the
+// Machine removes it, and RemoveState refuses to remove the state directory,
+// and the record in it, while it stays.
+func (a *Adapter) removeVMMCgroup(id machine.MachineID) error {
 	stateDir, err := a.machineDir(id)
 	if err != nil {
-		return
+		return nil
 	}
 	record := statedir.Cgroup(stateDir)
 	dir, err := os.ReadFile(record)
 	if err != nil {
-		removeCgroup(filepath.Join(a.cfg.VMMCgroup, string(id)))
-		return
+		return removeCgroup(filepath.Join(a.cfg.VMMCgroup, string(id)))
 	}
 	own := string(dir)
 	if !filepath.IsAbs(own) || !strings.HasPrefix(own, a.cfg.CgroupRoot+"/") {
-		return
+		return nil
 	}
-	removed := true
+	var errs []error
 	for _, c := range []string{filepath.Join(own, machineVMMCgroup), filepath.Join(own, machineSupervisorCgroup), own} {
-		removed = removeCgroup(c) && removed
+		if err := removeCgroup(c); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	if removed {
-		_ = os.Remove(record)
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
+	_ = os.Remove(record)
+	return nil
 }
 
 // removeCgroup removes an empty cgroup, retrying while the kernel still holds
-// it busy, and answers whether it is gone.
-func removeCgroup(path string) bool {
+// it busy, and succeeds when it is gone.
+func removeCgroup(path string) error {
+	var err error
 	for range 20 {
-		err := os.Remove(path)
+		err = os.Remove(path)
 		if err == nil || errors.Is(err, fs.ErrNotExist) {
-			return true
+			return nil
 		}
 		if !errors.Is(err, syscall.EBUSY) {
-			return false
+			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return false
+	return fmt.Errorf("remove the cgroup %s: %w", path, err)
 }
 
 // recreateCgroup makes an empty cgroup again with the mode and owner it had.

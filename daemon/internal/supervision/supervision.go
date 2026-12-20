@@ -21,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
@@ -143,7 +144,7 @@ func (a *Adapter) removeEnded(id machine.MachineID, sock string) {
 		return
 	}
 	_ = os.Remove(sock)
-	a.removeVMMCgroup(id)
+	_ = a.removeVMMCgroup(id)
 }
 
 // machineDir returns the Machine's state directory. The identifier is the
@@ -221,7 +222,7 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 	started := false
 	defer func() {
 		if !started {
-			a.removeVMMCgroup(id)
+			_ = a.removeVMMCgroup(id)
 		}
 	}()
 	cgroups, err := a.placeCgroups(id, dir, process.Cgroup)
@@ -366,7 +367,7 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	h, err := attach(ctx, sock)
 	if isAbsent(err) {
 		_ = os.Remove(sock)
-		a.removeVMMCgroup(id)
+		_ = a.removeVMMCgroup(id)
 		return nil
 	}
 	if err != nil {
@@ -388,7 +389,7 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 		return fmt.Errorf("wait for the namespace of %q to empty: %w", id, err)
 	}
 	_ = os.Remove(sock)
-	a.removeVMMCgroup(id)
+	_ = a.removeVMMCgroup(id)
 	return nil
 }
 
@@ -396,7 +397,10 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 // directory: the run directory, the supervisor's log and sockets, and every hard
 // link in them, which gives the linked files' inodes back. It takes the lock
 // that orders it against beginStart, so a Machine whose start is in progress
-// keeps its directory, and it refuses a Machine whose supervisor listens.
+// keeps its directory, and it refuses a Machine whose supervisor listens. The
+// Machine's VMM cgroup goes first: one the kernel still holds keeps the
+// directory, whose record names it, so that a cgroup below a Pod's does not
+// outlive every record of it and hold up the Pod cgroup's removal.
 func (a *Adapter) RemoveState(_ context.Context, id machine.MachineID) error {
 	dir, err := a.machineDir(id)
 	if err != nil {
@@ -412,6 +416,9 @@ func (a *Adapter) RemoveState(_ context.Context, id machine.MachineID) error {
 			err = errors.New("its supervisor is running")
 		}
 		return fmt.Errorf("remove the state directory %s: %w", dir, err)
+	}
+	if err := a.removeVMMCgroup(id); err != nil {
+		return fmt.Errorf("remove the state directory %s: %w, since the Machine's VMM cgroup stays: %w", dir, machine.ErrNotAttempted, err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("remove the state directory %s: %w", dir, err)
@@ -627,11 +634,16 @@ func endedTail(ctx context.Context, dir, runDir string) string {
 	return fmt.Sprintf("the supervisor's log ends with:\n%s\nthe VMM's log ends with:\n%s", supervisorLogTail(dir, 1536), vmm)
 }
 
-// tail is at most the last n bytes of raw, without the space around them.
+// tail is at most the last n bytes of raw, without the space around them,
+// starting at a character: a cut that falls inside one starts after it.
 func tail(raw []byte, n int) string {
 	s := strings.TrimSpace(strings.ToValidUTF8(string(raw), "?"))
 	if len(s) > n {
-		s = s[len(s)-n:]
+		i := len(s) - n
+		for i < len(s) && !utf8.RuneStart(s[i]) {
+			i++
+		}
+		s = s[i:]
 	}
 	return s
 }

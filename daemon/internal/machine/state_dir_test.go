@@ -2,6 +2,7 @@ package machine_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,4 +70,20 @@ func TestRestore_ASweepThatFailsIsReported(t *testing.T) {
 	err := machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, machine.WithKernels(memory.Kernels())).Restore(context.Background())
 	require.ErrorIs(t, err, errBoom)
 	assert.Contains(t, err.Error(), `"orphan"`)
+}
+
+// A sweep the supervision did not attempt, as for a cgroup the host still
+// holds, keeps the state and lets the daemon start; the next sweep removes
+// it once the supervision can.
+func TestRestore_ASweepNotAttemptedKeepsTheStateForTheNextStart(t *testing.T) {
+	e := newEnv()
+	e.sup.KeepState("orphan")
+	e.sup.FailAt("remove-state", fmt.Errorf("the cgroup stays: %w", machine.ErrNotAttempted))
+
+	e.reopened(t)
+	assert.True(t, e.sup.HasState("orphan"), "nothing was removed, so the state stays")
+
+	e.sup.Heal("remove-state")
+	e.reopened(t)
+	assert.False(t, e.sup.HasState("orphan"), "control: the next start's sweep removes it")
 }
