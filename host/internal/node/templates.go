@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -358,7 +359,7 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 	_, pooled := obj.Labels[labelWarmPool]
 	if held, ok := t.held(job.key); ok {
 		t.asked(job.key)
-		return &templateStart{Key: job.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled}, nil
+		return &templateStart{Key: job.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled, Env: held.Env}, nil
 	}
 	if len(job.baked) > 0 && t.asked(job.key) >= bakeAsks {
 		t.queue(job)
@@ -369,7 +370,7 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 		return nil, nil
 	}
 	t.asked(base.key)
-	return &templateStart{Key: base.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled}, nil
+	return &templateStart{Key: base.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled, Env: held.Env}, nil
 }
 
 // queue asks for job's template snapshot to be made, once.
@@ -388,11 +389,59 @@ func (t *Templates) held(key string) (*templateSnapshot, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	held, ok := s.recs.Templates[key]
-	if !ok || !t.present(held) {
+	if !ok || held.Superseded || !t.present(held) {
 		return nil, false
 	}
 	held.LastUsed = t.now()
 	return held, true
+}
+
+// envDigest answers a digest of a container's environment as its create
+// carries it, which the kubelet resolved: references, expansions and the
+// variables of its Services included.
+func envDigest(env []*v1alpha2.EnvVar) string {
+	pairs := make([]string, 0, len(env))
+	for _, e := range env {
+		pairs = append(pairs, e.GetName()+"="+e.GetValue())
+	}
+	slices.Sort(pairs)
+	sum := sha256.Sum256([]byte(strings.Join(pairs, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+// envDigests answers the digest of each create's environment by its
+// container's Kubernetes name.
+func envDigests(creates []templateCreate) map[string]string {
+	out := make(map[string]string, len(creates))
+	for _, c := range creates {
+		out[c.req.GetKubernetesName()] = envDigest(c.req.GetEnv())
+	}
+	return out
+}
+
+// perPodMountPaths are the paths every Pod's containers have mounted from the
+// Pod itself: the host's files, and the termination message.
+var perPodMountPaths = []string{"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/dev/termination-log"}
+
+// perPodMount answers whether a volumeMount is one of the Pod's own, whose
+// name or contents differ from one Pod to the next: the projected
+// service-account token (kube-api-access-<random>), or a file of perPodMountPaths.
+func perPodMount(m corev1.VolumeMount) bool {
+	return strings.HasPrefix(m.Name, "kube-api-access-") || slices.Contains(perPodMountPaths, path.Clean(m.MountPath))
+}
+
+// keyed answers containers as the template key sees them: without the mounts
+// that are each Pod's own and the termination message path, which would make
+// every Pod's key its own. The image, command, args, environment, other
+// mounts and resources stay.
+func keyed(containers []corev1.Container) []corev1.Container {
+	out := make([]corev1.Container, len(containers))
+	for i, c := range containers {
+		c.VolumeMounts = slices.DeleteFunc(slices.Clone(c.VolumeMounts), perPodMount)
+		c.TerminationMessagePath = ""
+		out[i] = c
+	}
+	return out
 }
 
 // templateKey is the hex SHA-256 of everything a template's VM depends on:
@@ -425,7 +474,7 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string
 		Share                      bool
 		CPUs                       uint32
 		MemoryBytes, RootDiskBytes uint64
-	}{job.template, job.handler, combination(job.baked), drivers, spec.InitContainers, spec.Containers, volumes, job.plan.layout.Containers, job.plan.share,
+	}{job.template, job.handler, combination(job.baked), drivers, keyed(spec.InitContainers), keyed(spec.Containers), volumes, job.plan.layout.Containers, job.plan.share,
 		job.plan.size.resources.GetCpuCount(), job.plan.size.resources.GetMemoryBytes(), job.plan.size.rootDiskBytes})
 	if err != nil {
 		return "", fmt.Errorf("encode the template's key: %w", err)
@@ -503,7 +552,7 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 	}
 	s.recs.Templates[job.key] = &templateSnapshot{
 		Template: job.template, Handler: job.handler, Snapshot: snap, MemoryBytes: m.GetResources().GetMemoryBytes(), Generation: job.generation,
-		Combination: combination(job.baked), Plugins: bakedRecords(job.baked), SizeBytes: size, LastUsed: t.now(),
+		Combination: combination(job.baked), Plugins: bakedRecords(job.baked), Env: envDigests(job.creates), SizeBytes: size, LastUsed: t.now(),
 	}
 	t.log.Info("made a template snapshot", "template", job.template, "snapshot", snap.ID)
 	return s.save()

@@ -500,7 +500,7 @@ func (s *Shim) makeContainer(ctx context.Context, runtime v1alpha2.RuntimeServic
 	if s.pooled(c.SandboxID) {
 		// A warm pool's VM stays on the disk: the container is recorded, and
 		// adopted or made when a claim restores the VM.
-		return false, nil
+		return false, s.checkTemplateEnv(c, req)
 	}
 	if err := s.wakeFor(ctx, c.SandboxID); err != nil {
 		return false, err
@@ -518,6 +518,9 @@ func (s *Shim) makeContainer(ctx context.Context, runtime v1alpha2.RuntimeServic
 		return false, status.Errorf(codes.FailedPrecondition, "the VM of sandbox %q is not running", c.SandboxID)
 	}
 	if restored {
+		if err := s.checkTemplateEnv(c, req); err != nil {
+			return false, err
+		}
 		resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: req.GetMachineId()})
 		if err != nil {
 			return false, runtimeError("inspect machine "+req.GetMachineId(), err)
@@ -545,6 +548,29 @@ func (s *Shim) pooled(sandboxID string) bool {
 	defer s.mu.Unlock()
 	c := s.recs.Containers[sandboxID]
 	return c != nil && c.Kind == kindSandbox && c.FromTemplate != nil && c.FromTemplate.Pooled && c.Disk != nil
+}
+
+// checkTemplateEnv refuses a container of a Pod restored from a template
+// whose environment, as the kubelet resolved it, is not the one the template's
+// VM runs the container with: the VM's processes hold the template's. The
+// template is then not given to a Pod again, so the next Pod boots and a newer
+// template is made from its creates.
+func (s *Shim) checkTemplateEnv(c *container, req *v1alpha2.CreateContainerRequest) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sandbox := s.recs.Containers[c.SandboxID]
+	if sandbox == nil || sandbox.FromTemplate == nil {
+		return nil
+	}
+	want, ok := sandbox.FromTemplate.Env[c.KubernetesName]
+	if !ok || want == envDigest(req.GetEnv()) {
+		return nil
+	}
+	if held, ok := s.recs.Templates[sandbox.FromTemplate.Key]; ok {
+		held.Superseded = true
+	}
+	s.log.Warn("a container's environment is not the template's", "sandbox", c.SandboxID, "container", c.KubernetesName, "template", sandbox.FromTemplate.Key)
+	return status.Errorf(codes.FailedPrecondition, "the environment the kubelet resolved for container %q is not the one its template's VM runs with; the template is no longer used, so delete the Pod and its replacement starts without it", c.KubernetesName)
 }
 
 // untaken answers the name in machine m of the container no create of c's

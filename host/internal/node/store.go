@@ -154,6 +154,10 @@ type templateStart struct {
 	// Pooled says the Sandbox was a warm pool's at the create, so its VM
 	// waits on the node's disk until the Sandbox is claimed or used.
 	Pooled bool `json:"pooled,omitempty"`
+	// Env is the digest of each container's environment the template's VM
+	// runs with, by Kubernetes name, which a container made in the restored
+	// VM must have the same of.
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // templateSnapshot is a template snapshot the node holds (ADR 0172).
@@ -176,6 +180,9 @@ type templateSnapshot struct {
 	// Plugins are the plugins baked into it in the slots they hold, whose
 	// blobs the plugin cache keeps and whose layers its restore attaches.
 	Plugins []templatePlugin `json:"plugins,omitempty"`
+	// Env is the digest of each container's environment, as the kubelet
+	// resolved it for the Pod the template was made from, by Kubernetes name.
+	Env map[string]string `json:"env,omitempty"`
 	// SizeBytes is the snapshot's size as its handler's mvmd lists it, which
 	// the disk budget counts; zero in a record written before it was kept.
 	SizeBytes uint64 `json:"sizeBytes,omitempty"`
