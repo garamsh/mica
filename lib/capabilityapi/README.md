@@ -2,7 +2,7 @@
 
 A small, runner-neutral, versioned spec. It says how a Kubernetes cluster announces what its sandbox runtime can do, the names a caller uses for each of those things, and the workspace node API.
 
-Spec version: **1.0.0-rc.1** (draft until the tag). See [CHANGELOG.md](CHANGELOG.md).
+Spec version: **1.0.0-rc.2** (draft until the tag). See [CHANGELOG.md](CHANGELOG.md).
 
 ## 결정 (sauce, 2026-12-20, cupa 정리)
 

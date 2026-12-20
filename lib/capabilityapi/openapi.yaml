@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: Workspace node API
-  version: 1.0.0-rc.1
+  version: 1.0.0-rc.2
   description: >-
     Served per node by an implementation that announces node-api/v1. The base URL is the
     Sandbox's sandbox.garam.sh/node-endpoint annotation. TLS 1.3 only. Errors are RFC 9457
@@ -59,6 +59,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/namespace"
       - $ref: "#/components/parameters/name"
+      - $ref: "#/components/parameters/container"
     post:
       tags: [exec]
       operationId: exec
@@ -82,6 +83,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/namespace"
       - $ref: "#/components/parameters/name"
+      - $ref: "#/components/parameters/container"
     post:
       tags: [exec]
       operationId: terminal
@@ -110,6 +112,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/namespace"
       - $ref: "#/components/parameters/name"
+      - $ref: "#/components/parameters/container"
       - $ref: "#/components/parameters/filePath"
     get:
       tags: [files]
@@ -174,6 +177,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/namespace"
       - $ref: "#/components/parameters/name"
+      - $ref: "#/components/parameters/container"
       - $ref: "#/components/parameters/dirPath"
     get:
       tags: [files]
@@ -192,6 +196,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/namespace"
       - $ref: "#/components/parameters/name"
+      - $ref: "#/components/parameters/container"
       - $ref: "#/components/parameters/dirPath"
       - name: pattern
         in: query
@@ -371,6 +376,17 @@ components:
       schema:
         type: string
         pattern: "^[1-9][0-9]{0,4}$"
+    container:
+      name: container
+      in: query
+      required: false
+      description: >-
+        The name of a regular container or sidecar of the sandbox's Pod. Default: the main container,
+        the one named by the Pod's annotation kubectl.kubernetes.io/default-container, else the Pod's
+        first regular container. An unknown name is container-not-found.
+      schema:
+        type: string
+        pattern: "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
     filePath:
       name: path
       in: query
@@ -428,6 +444,7 @@ components:
             - tag:sandbox.garam.sh,2026:node-api/invalid-request
             - tag:sandbox.garam.sh,2026:node-api/sandbox-not-found
             - tag:sandbox.garam.sh,2026:node-api/sandbox-not-running
+            - tag:sandbox.garam.sh,2026:node-api/container-not-found
             - tag:sandbox.garam.sh,2026:node-api/runtime-unavailable
             - tag:sandbox.garam.sh,2026:node-api/runtime-failed
             - tag:sandbox.garam.sh,2026:node-api/file-not-found

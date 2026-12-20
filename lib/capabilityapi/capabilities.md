@@ -41,7 +41,7 @@ A caller takes the RuntimeClass from its configuration, or picks one whose annou
 
 Every Sandbox RuntimeClass serves these, with or without an announcement. They use only standard Kubernetes and agent-sandbox names.
 
-- **Create.** A Sandbox whose `spec.podTemplate.spec.runtimeClassName` names the class runs one Pod in a sandbox.
+- **Create.** A Sandbox whose `spec.podTemplate.spec.runtimeClassName` names the class runs one Pod in a sandbox. Without [`multi-container`](#multi-container) the Pod has exactly one container and no init container; the implementation refuses any other Pod at admission, and a caller does not create one.
 - **Delete.** Deleting the Sandbox ends its Pod and deletes the sandbox and its disk.
 - **Stop and start.** `spec.operatingMode: Suspended` ends the Pod; `Running` starts a new one. Whether the disk or memory survives a stop is not guaranteed here. [`suspend-memory`](#suspend-memory) guarantees it.
 - **Exec.** `pods/exec` (CRI exec) runs a command in the sandbox.
@@ -54,14 +54,13 @@ Egress control is not a basic function. Without the [`egress`](#egress) capabili
 
 An implementation MAY refuse a Pod, at its admission or when its sandbox is created, that:
 
-- has more than one container;
 - refers to a Secret (a `secretKeyRef` or `envFrom` secret, a `secret` volume, a projected `secret` source);
 - has a `hostPath` volume;
 - has a liveness, readiness or startup probe.
 
 For other Pod volumes an implementation MUST either refuse the Pod or ignore the volume, and MUST say in its documentation which it does for each volume type. A caller MUST NOT rely on a Pod volume being mounted in v1.
 
-Known implementations: mvmd refuses secret references, `hostPath` volumes, probes and a second container, and ignores every other volume (PVC, `emptyDir`, `configMap`, projected, CSI). mvmd does not size the root disk this way yet; it is planned in mvmd#1289 and lands in the next dev release. mvmd refuses a second container when the sandbox is created, and the rest at admission. mvmd refuses a Sandbox create with HTTP 429 when the cluster's Sandbox limit is reached.
+Known implementations: mvmd refuses secret references, `hostPath` volumes and probes, and ignores every other volume (PVC, `emptyDir`, `configMap`, projected, CSI). mvmd does not size the root disk this way yet; it is planned in mvmd#1289 and lands in the next dev release. mvmd refuses a second container when the sandbox is created, not yet at admission, and implements [multi-container](#multi-container) in mvmd#1293. mvmd refuses a Sandbox create with HTTP 429 when the cluster's Sandbox limit is reached.
 
 ## v1 capabilities
 
@@ -96,7 +95,7 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 ### suspend-memory
 
-**Guarantees.** `spec.operatingMode: Suspended` keeps the sandbox's memory and disk. The next Pod, after `Running`, resumes from where it stopped, on the same node.
+**Guarantees.** `spec.operatingMode: Suspended` keeps the sandbox's memory and disk. The next Pod, after `Running`, resumes from where it stopped, on the same node. With `multi-container` this covers all of the sandbox's containers together: each one resumes where it stopped.
 
 **Enables.**
 - Annotation `sandbox.garam.sh/suspend-snapshot` on the Sandbox, written by the implementation while a suspend is held.
@@ -108,7 +107,7 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 ### snapshot
 
-**Guarantees.** A caller can take a named snapshot of a running Sandbox (memory and disk), list and delete it, and create a new Sandbox from it.
+**Guarantees.** A caller can take a named snapshot of a running Sandbox (memory and disk), list and delete it, and create a new Sandbox from it. With `multi-container` a snapshot holds all of the sandbox's containers together, and a Sandbox made from it resumes all of them.
 
 **Enables.**
 - CRD `SandboxSnapshot` (`sandbox.garam.sh/v1alpha1`, namespaced). `spec.sandboxName` names a Sandbox of the same namespace and does not change. The implementation writes the status, with condition `Ready` and reasons `Taken`, `SnapshotFailed`, `DeviceAttached` or `VMNotRunning`. A failed snapshot is not tried again. The status's `node`, `handler`, `snapshotID` and digests are opaque to a caller.
@@ -121,7 +120,7 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 ### template-restore
 
-**Guarantees.** New Sandboxes of a marked `SandboxTemplate` start from a ready snapshot of the template rather than a boot. The guest gets a new hostname and machine identity. A warm pool's Sandboxes wait without running and start fast when claimed.
+**Guarantees.** New Sandboxes of a marked `SandboxTemplate` start from a ready snapshot of the template rather than a boot. The snapshot is keyed by all the images of the template's Pod (every regular, init and sidecar container); a Sandbox whose images differ in any one boots instead. The guest gets a new hostname and machine identity. A warm pool's Sandboxes wait without running and start fast when claimed.
 
 **Enables.**
 - Annotation `sandbox.garam.sh/template-snapshot: "true"` on a `SandboxTemplate`.
@@ -133,10 +132,10 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 ### plugins
 
-**Guarantees.** A caller can add signed software layers to a running Sandbox, by reference, and read each one's state. A plugin that needs a restart says so, and the caller can ask for one.
+**Guarantees.** A caller can add signed software layers to a running Sandbox, by reference, to one named container (default: the main container), and read each one's state. A plugin that needs a restart says so, and the caller can ask for one.
 
 **Enables.**
-- Annotation `sandbox.garam.sh/plugins` on a `SandboxTemplate` or a Sandbox; the Sandbox's list replaces the template's.
+- Annotation `sandbox.garam.sh/plugins` on a `SandboxTemplate` or a Sandbox; the Sandbox's list replaces the template's. An entry may name a `container`; without one it applies to the main container.
 - Annotation `sandbox.garam.sh/plugins-status` and condition `sandbox.garam.sh/Plugins` on the Sandbox, written by the implementation.
 - Annotations `sandbox.garam.sh/restart-requested` (caller) and `sandbox.garam.sh/restart-observed` (implementation).
 
@@ -189,3 +188,17 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 **Without it.** No signature is checked by the implementation.
 
 **Known implementations.** mvmd checks images at Pod admission (and pins a signed tag to its digest) and plugins at pull. No policy means trust nothing and require nothing.
+
+### multi-container
+
+**Guarantees.** A Pod of the class may have several regular containers, init containers and sidecars, and is still one sandbox (one VM, for a VM runner). The Kubernetes meaning applies: init containers run one at a time, in order, each to success, before the regular containers start; a sidecar is an init container with `restartPolicy: Always`, which starts in its order and keeps running beside the regular containers; the regular containers start together. The Pod's containers share the sandbox's network, and share a volume only where the Pod says so. The **main container** is the container named by the Pod's annotation `kubectl.kubernetes.io/default-container`, or the Pod's first regular container when it is not set or names no regular container or sidecar of the Pod, as kubectl does.
+
+**Enables.**
+- The optional `container` query of the node API calls `exec`, `terminal`, and the file calls, and the problem `container-not-found` ([node-api.md](node-api.md#containers)).
+- The optional `container` field of an entry of `sandbox.garam.sh/plugins`, which names the container that gets the plugin (default: the main container).
+- `pods/exec` with a container name, as Kubernetes has it.
+- With `suspend-memory`, `snapshot` and `template-restore`: all of the sandbox's containers are kept, snapshotted and restored together, and a template snapshot is keyed by all the container images.
+
+**Without it.** The implementation refuses at admission a Pod with more than one regular container or with any init container (a sidecar included). A caller does not create one, and the Pod's only container is the main container.
+
+**Known implementations.** mvmd implements it in mvmd#1293.

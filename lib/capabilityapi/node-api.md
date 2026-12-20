@@ -22,20 +22,20 @@ Every call is on one Sandbox, under the workspace prefix:
 |---|---|---|---|
 | POST | `wake` | wake | `sandbox.wake` |
 | POST | `pause` | pause | `sandbox.pause` |
-| POST | `exec` | exec | `sandbox.exec` |
-| POST | `terminal` | terminal (stream) | `sandbox.terminal` |
-| GET | `file?path=` | file read | `sandbox.file.read` |
-| PUT | `file?path=[&owner=]` | file write | `sandbox.file.write` |
-| PATCH | `file?path=` | file patch | `sandbox.file.write` |
-| DELETE | `file?path=` | file remove | `sandbox.file.write` |
-| GET | `files?path=` | file list | `sandbox.file.read` |
-| GET | `files/search?path=&pattern=` | file search | `sandbox.file.read` |
+| POST | `exec[?container=]` | exec | `sandbox.exec` |
+| POST | `terminal[?container=]` | terminal (stream) | `sandbox.terminal` |
+| GET | `file?path=[&container=]` | file read | `sandbox.file.read` |
+| PUT | `file?path=[&owner=][&container=]` | file write | `sandbox.file.write` |
+| PATCH | `file?path=[&container=]` | file patch | `sandbox.file.write` |
+| DELETE | `file?path=[&container=]` | file remove | `sandbox.file.write` |
+| GET | `files?path=[&container=]` | file list | `sandbox.file.read` |
+| GET | `files/search?path=&pattern=[&container=]` | file search | `sandbox.file.read` |
 | GET | `ports` | port list | `sandbox.port.list` |
 | PUT | `ports/{port}` | port expose | `sandbox.port.expose` |
 | DELETE | `ports/{port}` | port close | `sandbox.port.close` |
 | any | `ports/{port}/proxy/{path...}` | port proxy, HTTP and WebSocket | `sandbox.port.proxy` |
 
-A method or path not in this table is answered `invalid-request` (400).
+A method or path not in this table is answered `invalid-request` (400). `container` is described under [Containers](#containers).
 
 ## Authentication
 
@@ -85,6 +85,7 @@ Every error is an RFC 9457 problem, `Content-Type: application/problem+json`:
 | `authorization-unavailable` | 503, `Retry-After: 1` | no decision could be had |
 | `invalid-request` | 400 | a path, query or body that breaks the call's rules |
 | `sandbox-not-found` | 404 | the node runs no sandbox for the Sandbox |
+| `container-not-found` | 404 | the `container` query names no regular container or sidecar of the Pod |
 | `sandbox-not-running` | 409 | the sandbox is in a state the call does not act on, such as stopped |
 | `runtime-unavailable` | 503, `Retry-After: 1` | the node's runtime did not answer |
 | `runtime-failed` | 502 | the node's runtime refused or failed the call |
@@ -105,6 +106,18 @@ Every error is an RFC 9457 problem, `Content-Type: application/problem+json`:
 - `exec`, the file calls and `terminal` are refused with `secret-reference` while the Sandbox's Pod refers to a Secret. `wake` and `pause` run nothing in the guest and are not checked.
 - A guest path is the query parameter `path`: absolute, clean (no `.` or `..` component, no doubled or trailing `/`), no NUL byte. A file read, write, patch or remove also refuses `/`.
 - Binary data in JSON (`data`, `patch`) is base64.
+
+## Containers
+
+A Sandbox's Pod has one regular container, or several when [`multi-container`](capabilities.md#multi-container) is announced. The calls `exec`, `terminal`, the file calls take an optional query parameter `container`: the name of a regular container or sidecar of the Pod.
+
+- Without it the call acts on the **main container**: the container named by the Pod's annotation `kubectl.kubernetes.io/default-container`, or the Pod's first regular container when it is not set or names no regular container or sidecar of the Pod, as kubectl does.
+- A name that is none of the Pod's regular containers or sidecars is `container-not-found` (404). So is the name of an init container that is not a sidecar. It is checked after the action is authorized and the Sandbox is found.
+- A container that is not running (not started yet, or ended) is `sandbox-not-running` (409) for `exec`, `terminal` and the file calls.
+- `exec`, `terminal` and the file calls run in the named container's root filesystem and with its environment, working directory and user as the defaults. Containers of one sandbox may not share a filesystem; a file written in one is seen in another only where they share a volume.
+- The containers of a Pod share one network namespace, so ports, the port proxy and the sockets are per Pod: the port calls and the port proxy take no `container`.
+- The Pod's Secret check (`secret-reference`) covers every container of the Pod.
+- A Pod with one container has only the main container, so a caller that never sends `container` is unchanged.
 
 ## Calls
 
@@ -127,9 +140,9 @@ Every error is an RFC 9457 problem, `Content-Type: application/problem+json`:
 ```
 
 - `command`: required, the program first.
-- `env`: added over the workload's environment; a name is not empty and holds no `=`.
-- `workingDir`: absolute; empty is the workload's.
-- `user`: OCI image-config form; empty is the workload's.
+- `env`: added over the container's environment; a name is not empty and holds no `=`.
+- `workingDir`: absolute; empty is the container's.
+- `user`: OCI image-config form; empty is the container's.
 - `timeoutSeconds`: ends the command with SIGKILL after it; 0 is none; at most 86400.
 
 `200`, `Content-Type: application/x-ndjson`, one JSON object per line:
@@ -221,7 +234,7 @@ The paths under the directory that match, relative to it, sorted. The glob is ma
 
 ## Compatibility
 
-Within node API v1 an implementation may add an optional field, a call, a problem name or a query parameter. Anything else is a new version at a new path prefix, and a new version of the `node-api` capability.
+Within node API v1 an implementation may add an optional field, a call, a problem name or a query parameter. The `container` parameter and `container-not-found` are such additions. Anything else is a new version at a new path prefix, and a new version of the `node-api` capability.
 
 ## Known implementations
 

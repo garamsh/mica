@@ -68,11 +68,12 @@ General rules:
 
 - **On:** SandboxTemplate or Sandbox; the Sandbox's value, when set, replaces the template's. **Writes:** caller. **Reads:** implementation.
 - **Value:** a JSON array of at most 32 entries `{"name", "ref", "options", "enabled"}`:
-  - `name`: 1 to 63 letters, digits, `_`, `.` and `-`, once per list.
+  - `name`: 1 to 63 letters, digits, `_`, `.` and `-`, once per list, whatever the container.
   - `ref`: an OCI reference pinned by digest, `<repository>@sha256:<hex>`.
+  - `container` (needs `multi-container`): the name of a regular container or sidecar of the Pod that gets the plugin. Default: the main container, named by the Pod's `kubectl.kubernetes.io/default-container` annotation, else the Pod's first regular container. A name the Pod does not hold makes the list invalid.
   - `options`: any JSON, the caller's own record; the implementation does not read it.
   - `enabled`: default `true`. `false` keeps the entry and detaches the plugin.
-- Unknown fields make the list invalid. An invalid list sets `Plugins` to `False` with reason `PluginsInvalid` and changes nothing.
+- Without `multi-container` a `container` that does not name the Pod's one container makes the list invalid. Unknown fields make the list invalid. An invalid list sets `Plugins` to `False` with reason `PluginsInvalid` and changes nothing.
 
 ### `sandbox.garam.sh/plugins-status` (plugins)
 
