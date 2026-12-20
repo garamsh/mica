@@ -1,6 +1,7 @@
 // Command mvm-node is the node agent of a cluster node (ADR 0155): it serves
 // the shim API containerd's shim calls (ADR 0126), keeps each Pod's VM on
-// the mvmd of the Pod's runtime handler, serves the node API on those VMs
+// the mvmd of the Pod's runtime handler, whose fencing deadline it arms and
+// renews (ADR 0195), serves the node API on those VMs
 // over TLS 1.3 (ADR 0125), writes on each VM's Sandbox the node API's
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
 // VM in memory or on the node's disk (ADR 0167), gives the egress gateway
@@ -101,6 +102,7 @@ func run() error {
 		vcpus      = flag.Uint("default-vcpus", uint(node.DefaultMachineDefaults.VCPUs), "the vCPUs of a container's VM whose container has no CPU limit")
 		memory     = flag.String("default-memory", "1Gi", "the memory, as a Kubernetes quantity in whole multiples of 2Mi, of a container's VM whose container has no memory limit")
 		rootDisk   = flag.String("default-root-disk", "16Gi", "the root disk, as a Kubernetes quantity in whole multiples of 1Mi, of a container's VM whose container has no ephemeral-storage limit or request")
+		fenceFor   = flag.Duration("fencing-deadline", node.DefaultDeadlineLength, "the length the node agent renews each handler's fencing deadline to, a quarter of it apart: a VM outlives the node agent by at most this much, and outlives a restart of it shorter than this (ADR 0195); above zero")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -152,6 +154,18 @@ func run() error {
 		}
 		defer conn.Close()
 		clients[name] = v1alpha2.NewRuntimeServiceClient(conn)
+	}
+	if *fenceFor <= 0 {
+		return fmt.Errorf("--fencing-deadline %s is not above zero", *fenceFor)
+	}
+	fencer, err := node.NewFencer(clients, *fenceFor, log)
+	if err != nil {
+		return err
+	}
+	// Armed before the shim API is served, so a Pod's first start is not
+	// refused for a deadline not yet armed (ADR 0195).
+	if err := fencer.Arm(ctx); err != nil {
+		log.Warn("the fencing deadline is not armed on every handler: its mvmd refuses a start until a renewal reaches it, which is tried again", "error", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(*statePath), 0o700); err != nil {
 		return fmt.Errorf("state directory: %w", err)
@@ -264,6 +278,7 @@ func run() error {
 		}
 		errs <- nil
 	}()
+	go fencer.Run(ctx)
 	if api != nil {
 		reporter := node.NewReporter(shim, api, apiEndpoint, 0, log)
 		go reporter.Run(ctx)
