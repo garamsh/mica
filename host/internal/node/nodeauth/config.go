@@ -21,7 +21,7 @@ import (
 
 // Defaults of ADR 0125 items 3 and 8.
 const (
-	defaultAudience         = "mvmd-node-api"
+	defaultAudience         = "sandbox-node-api"
 	defaultMaxTokenLifetime = time.Hour
 	defaultDecisionTimeout  = 250 * time.Millisecond
 	defaultDecisionTTL      = 5 * time.Second

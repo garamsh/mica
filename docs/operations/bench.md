@@ -17,12 +17,12 @@ Then point it at a cluster, the API server from the kubeconfig and the node API 
 ```
 ./mvm-bench -namespace bench \
   -image registry.example/bench@sha256:<64 hex digits> \
-  -token /var/run/secrets/mvmd-node-api/token -ca node-api-ca.crt \
+  -token /var/run/secrets/sandbox-node-api/token -ca node-api-ca.crt \
   -scenario cold,resume,disk,traffic -wake-port 30080:8080 \
   -out report.json
 ```
 
-The server must speak TLS 1.3. The node API takes a client certificate, `-cert` with `-key`, or a bearer token from the file `-token` (such as a ServiceAccount token of audience `mvmd-node-api`), sent only to an `https` node endpoint, or both ([ADR 0125](../architecture/adr/0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md)). `-ca` names the PEM that issued the node API's certificate, and without it the system roots judge the server. `-image` is required, and `-wake-port` for the `traffic` scenario; the rest keep their defaults:
+The server must speak TLS 1.3. The node API takes a client certificate, `-cert` with `-key`, or a bearer token from the file `-token` (such as a ServiceAccount token of audience `sandbox-node-api`), sent only to an `https` node endpoint, or both ([ADR 0125](../architecture/adr/0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md)). `-ca` names the PEM that issued the node API's certificate, and without it the system roots judge the server. `-image` is required, and `-wake-port` for the `traffic` scenario; the rest keep their defaults:
 
 | Flag | Default | What it is |
 |---|---|---|

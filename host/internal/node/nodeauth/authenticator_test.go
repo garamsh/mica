@@ -151,11 +151,11 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 	const clusterIssuer = "https://kubernetes.default.svc.cluster.local"
 	_, api := newFakeAPIServer(t, clusterIssuer, key.public())
 	a, err := NewAuthenticator(t.Context(), Authentication{
-		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"mvmd-node-api"}, MaxTokenLifetime: time.Hour},
+		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
 	}, api, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
-	claims := stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "mvmd-node-api", 10*time.Minute)
+	claims := stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute)
 	claims.ID = "jti-1"
 	token := key.sign(t, claims, map[string]any{"kubernetes.io": map[string]any{
 		"namespace":      "team-a",

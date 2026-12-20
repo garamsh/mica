@@ -204,6 +204,42 @@ func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
 	assert.Equal(t, 2, n)
 }
 
+// TestChart_NodeAPIClusterRoleIsBoundToNobody holds the ClusterRole sandbox-node-api (NAPI-19 of the
+// sandbox-capabilities specification): the verb on each Sandbox subresource the node API's calls are
+// authorized as, and no binding of it, so no one holds the rights until the operator binds them.
+func TestChart_NodeAPIClusterRoleIsBoundToNobody(t *testing.T) {
+	objs := render(t)
+	role := find(t, objs, "ClusterRole", "sandbox-node-api")
+	rules, found, err := unstructured.NestedSlice(role.Object, "rules")
+	require.NoError(t, err)
+	require.True(t, found)
+	got := map[string]bool{}
+	for _, r := range rules {
+		rule := r.(map[string]any)
+		assert.Equal(t, []any{"agents.x-k8s.io"}, rule["apiGroups"])
+		for _, res := range rule["resources"].([]any) {
+			for _, verb := range rule["verbs"].([]any) {
+				got[verb.(string)+" "+res.(string)] = true
+			}
+		}
+	}
+	want := map[string]bool{}
+	for _, sub := range []string{"wake", "pause", "restart", "exec", "terminal", "proxy"} {
+		want["create sandboxes/"+sub] = true
+	}
+	for _, vs := range []string{"create ports", "get ports", "delete ports", "get files", "update files"} {
+		verb, sub, _ := strings.Cut(vs, " ")
+		want[verb+" sandboxes/"+sub] = true
+	}
+	assert.Equal(t, want, got)
+	for _, o := range objs {
+		if o.GetKind() == "ClusterRoleBinding" || o.GetKind() == "RoleBinding" {
+			ref, _, _ := unstructured.NestedString(o.Object, "roleRef", "name")
+			assert.NotEqual(t, "sandbox-node-api", ref, "%s %s binds it", o.GetKind(), o.GetName())
+		}
+	}
+}
+
 // TestChart_NamespacesCarryPodSecurityLabels holds the Pod Security Admission labels of the two
 // namespaces the chart makes: the level privileged by default, which the node agent's and the
 // gateway's Pods need (hostNetwork, hostPath, privileged), the values overriding each mode and a

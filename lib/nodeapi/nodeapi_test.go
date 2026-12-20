@@ -64,6 +64,7 @@ func TestWriteProblem(t *testing.T) {
 		{nodeapi.ProblemForbidden, false, 403, "", ""},
 		{nodeapi.ProblemAuthorizationUnavailable, false, 503, "Retry-After", "1"},
 		{nodeapi.ProblemSandboxNotFound, false, 404, "", ""},
+		{nodeapi.ProblemFileConflict, false, 409, "", ""},
 		{nodeapi.ProblemFileNotRemovable, false, 409, "", ""},
 	} {
 		rec := httptest.NewRecorder()

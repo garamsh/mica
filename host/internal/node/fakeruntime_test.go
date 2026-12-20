@@ -44,9 +44,13 @@ type fakeRuntime struct {
 	release     uint32
 	files       map[string][]byte
 	patches     []*v1alpha2.PatchFileRequest
-	removes     []string
-	resizes     []*v1alpha2.TerminalSize
-	calls       []string
+	// patchErr, when set, is what a patch of an existing file answers, after
+	// onPatch runs.
+	patchErr error
+	onPatch  func()
+	removes  []string
+	resizes  []*v1alpha2.TerminalSize
+	calls    []string
 	// snapshots holds each snapshot's machine by id; restores the requests
 	// that restored a machine, by its id.
 	snapshots map[string]string
@@ -625,6 +629,9 @@ func (f *fakeRuntime) WriteFile(stream grpc.ClientStreamingServer[v1alpha2.Write
 }
 
 func (f *fakeRuntime) PatchFile(_ context.Context, req *v1alpha2.PatchFileRequest) (*v1alpha2.PatchFileResponse, error) {
+	if f.onPatch != nil {
+		f.onPatch()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.running(req.GetMachineId()); err != nil {
@@ -632,6 +639,9 @@ func (f *fakeRuntime) PatchFile(_ context.Context, req *v1alpha2.PatchFileReques
 	}
 	if _, ok := f.files[req.GetPath()]; !ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "no file "+req.GetPath())
+	}
+	if f.patchErr != nil {
+		return nil, f.patchErr
 	}
 	f.patches = append(f.patches, req)
 	return &v1alpha2.PatchFileResponse{}, nil

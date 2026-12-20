@@ -23,7 +23,7 @@ type NodeAPI struct {
 }
 
 // NewNodeAPI returns a node API client that calls through client and, when token is not empty,
-// sends it as a bearer token, such as a ServiceAccount token of audience mvmd-node-api.
+// sends it as a bearer token, such as a ServiceAccount token of audience sandbox-node-api.
 func NewNodeAPI(client *http.Client, token string) *NodeAPI {
 	return &NodeAPI{client: client, token: token}
 }

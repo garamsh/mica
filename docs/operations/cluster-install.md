@@ -109,7 +109,7 @@ node:
       jwt:
         - issuer:
             url: https://idp.example.com        # https only; its discovery document is read from here
-            audiences: [mvmd-node-api]
+            audiences: [sandbox-node-api]
           claimMappings:
             username: {claim: sub, prefix: "idp:"}      # a prefix is required, if only ""
             groups: {claim: groups, prefix: "idp:"}     # optional

@@ -233,6 +233,25 @@ func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
 	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
 }
 
+// A patch whose file is at neither digest is file-conflict, and a patch mvmd
+// refuses because the VM stopped after it was woken is sandbox-not-running.
+func TestNodeAPIFilePatchConflict(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.go", "data").StatusCode)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	body := `{"baseDigest":"` + digest + `","expectedDigest":"` + digest + `","patch":"cGF0Y2g="}`
+	rt.patchErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the file is at neither the base nor the expected digest")
+
+	resp := send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileConflict.TypeURI(), problemOf(t, resp).Type)
+
+	rt.onPatch = func() { rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	resp = send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
+}
+
 // A removal reads the handler's release once, not at every call, and reads
 // it again once mvmd answers the call unsupported, as an mvmd rolled back
 // does.
