@@ -205,7 +205,7 @@ func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
 }
 
 // TestChart_RuntimeClassesAnnounceWhatTheirNodesServe holds the annotation sandbox.garam.sh/capabilities
-// of each RuntimeClass (ADR 0193 item 6): the node API's and egress's entries only when the node
+// of each RuntimeClass (ADR 0194 item 6): the node API's and egress's entries only when the node
 // serves them, a value overriding a class's list, an empty one leaving the annotation out, and
 // grow-disk in none.
 func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {

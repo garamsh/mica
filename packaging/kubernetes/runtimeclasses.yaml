@@ -4,7 +4,7 @@
 # in the Pod's cgroup, at least what mvmd adds to its VMM's cgroup beside the guest,
 # which each Driver's test checks (ADR 0192), and the node selector keeps a Pod off
 # nodes without the shim. The annotation sandbox.garam.sh/capabilities announces what every node
-# of the class serves (ADR 0193 item 6): the node API and wake, which need the node agent's nodeAPI
+# of the class serves (ADR 0194 item 6): the node API and wake, which need the node agent's nodeAPI
 # section, and egress, which needs the gateway; drop those entries from a node without them. It has
 # no grow-disk, since a root disk does not grow.
 apiVersion: node.k8s.io/v1

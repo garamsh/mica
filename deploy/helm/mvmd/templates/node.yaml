@@ -459,7 +459,7 @@ spec:
             secretName: {{ .Values.node.nodeAPI.tlsSecretName }}
         {{- end }}
 ---
-{{- /* The rights to call the node API by Kubernetes RBAC, bound to nobody (sandbox-capabilities NAPI-19, ADR 0193 item 5). It does not aggregate into edit or admin: an operator binds it by a RoleBinding in each namespace whose Sandboxes the program reaches. */}}
+{{- /* The rights to call the node API by Kubernetes RBAC, bound to nobody (sandbox-capabilities NAPI-19, ADR 0194 item 5). It does not aggregate into edit or admin: an operator binds it by a RoleBinding in each namespace whose Sandboxes the program reaches. */}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

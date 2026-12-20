@@ -1,6 +1,6 @@
 {{- /*
 mvmd's two RuntimeClasses (ADR 0118 item 3, ADR 0126 item 6), as packaging/kubernetes/runtimeclasses.yaml
-has them, with the operator's node selector and tolerations and the capabilities they announce (ADR 0193 item 6); the chart test holds a render with the node API and the gateway's table on
+has them, with the operator's node selector and tolerations and the capabilities they announce (ADR 0194 item 6); the chart test holds a render with the node API and the gateway's table on
 and that file equal.
 */ -}}
 {{- $overhead := dict "mvmd-light" (dict "cpu" "250m" "memory" "192Mi") "mvmd-computer" (dict "cpu" "250m" "memory" "128Mi") }}

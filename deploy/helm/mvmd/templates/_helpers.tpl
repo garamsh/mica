@@ -33,7 +33,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 
 {{/*
 mvmd.capabilities is the value of the annotation sandbox.garam.sh/capabilities on the RuntimeClass named
-by the context's "class" (ADR 0193 item 6): runtimeClassCapabilities.<class> when the operator sets it,
+by the context's "class" (ADR 0194 item 6): runtimeClassCapabilities.<class> when the operator sets it,
 empty for none, and otherwise what every node of the class serves. node-api and node-wake need the node
 API, which is served once node.nodeAPI.tlsSecretName is set; egress needs the gateway's table set by the
 node agent (mvmd.egressControl). grow-disk is never announced: the root disk does not grow.

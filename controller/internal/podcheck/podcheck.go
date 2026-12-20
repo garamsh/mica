@@ -1,7 +1,7 @@
 // Package podcheck decides which Pods of an mvmd RuntimeClass mvm-controller refuses at admission:
 // one with a liveness, readiness or startup probe, which a paused VM would fail (ADR 0118 item 2),
 // one with a hostPath volume (ADR 0118 item 11), one with more than one regular container or with
-// an init container, which the class does not announce multi-container for (ADR 0193 item 10), and one that holds a secret reference, as
+// an init container, which the class does not announce multi-container for (ADR 0194 item 10), and one that holds a secret reference, as
 // lib/podpolicy judges it (ADR 0118 item 9, ADR 0119 item 4). A Pod of any other RuntimeClass, or
 // of none, is not looked at.
 package podcheck
