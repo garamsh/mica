@@ -690,7 +690,7 @@ func (s *Shim) restoredSnapshot(ctx context.Context, c *container, images map[st
 	// The snapshot a Suspended Sandbox kept comes first: it is the Sandbox's
 	// own state, later than any it was created from.
 	if suspends != nil {
-		from, err := suspends.toRestore(ctx, ref, c.Handler, images)
+		from, err := suspends.toRestore(ctx, ref, p.UID, c.Handler, images)
 		if err != nil || from != nil {
 			c.FromSuspend = from != nil
 			return from, err

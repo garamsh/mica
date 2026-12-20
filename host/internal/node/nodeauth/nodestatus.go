@@ -109,6 +109,29 @@ func (a *APIServer) RecordSandboxEvent(ctx context.Context, ref nodeapi.Sandbox,
 	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/"+url.PathEscape(ref.Namespace)+"/events", "application/json", event, &out)
 }
 
+// RecordPodEvent records an event on the Pod of namespace, name and uid, a
+// warning when warning is set.
+func (a *APIServer) RecordPodEvent(ctx context.Context, namespace, name, uid, reason, message string, warning bool) error {
+	now := metav1.NewTime(time.Now())
+	kind := corev1.EventTypeNormal
+	if warning {
+		kind = corev1.EventTypeWarning
+	}
+	event := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{GenerateName: name + ".", Namespace: namespace},
+		InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Namespace: namespace, Name: name, UID: types.UID(uid)},
+		Reason:         reason,
+		Message:        message,
+		Type:           kind,
+		Source:         corev1.EventSource{Component: eventComponent},
+		FirstTimestamp: now,
+		LastTimestamp:  now,
+		Count:          1,
+	}
+	var out struct{}
+	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/"+url.PathEscape(namespace)+"/events", "application/json", event, &out)
+}
+
 // ControllerRelease reads the release mvm-controller wrote on a RuntimeClass,
 // "" when the RuntimeClass or its annotation is not there (ADR 0188).
 func (a *APIServer) ControllerRelease(ctx context.Context, runtimeClass string) (string, error) {
