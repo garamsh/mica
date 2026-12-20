@@ -43,7 +43,10 @@ func (s *Service) ResizePty(context.Context, *taskapi.ResizePtyRequest) (*emptyp
 	return nil, unsupported("resize pty")
 }
 
-// CloseIO is not carried by the shim API.
+// CloseIO is not carried by the shim API. The end of an exec's input still
+// reaches it: the node agent reads the stdin FIFO and relays its end, and
+// containerd's CRI plugin closes its end of the FIFO before it calls CloseIO,
+// logging the not-implemented answer (shim-api.md SA-9).
 func (s *Service) CloseIO(context.Context, *taskapi.CloseIORequest) (*emptypb.Empty, error) {
 	return nil, unsupported("close io")
 }

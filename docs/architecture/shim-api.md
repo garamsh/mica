@@ -19,7 +19,7 @@ A container is named by containerd's id, `^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$` an
 - **[SA-6] Wait** answers once the process has exited, with its exit status and time.
 - **[SA-7] State** answers a process's status (`CREATED`, `RUNNING`, `STOPPED`, `PAUSED`), pid, exit once stopped, stdio and the container's bundle. A VM that sleeps under its Pod is answered `RUNNING` ([ADR 0118](./adr/0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 2).
 - **[SA-8] Delete** removes a process that is not running and answers its pid and exit; a container goes with its exec processes, and a sandbox only once no container names it.
-- **[SA-9] Streams go by path.** The node agent opens the stdio paths containerd made and relays the guest's streams (ADR 0126 item 5).
+- **[SA-9] Streams go by path.** The node agent opens the stdio paths containerd made and relays the guest's streams (ADR 0126 item 5). An exec's input ends when the last writer of its stdin FIFO closes it, which the node agent relays to the guest; containerd's CRI plugin closes its end of the FIFO before it asks the shim to close stdin, as at the end of `kubectl exec -i`, so the shim's not-implemented answer to that call costs containerd a logged error and the exec nothing. Closing stdin becomes a call of its own only for a client that asks it of a FIFO it keeps open.
 
 ## Outcomes
 
