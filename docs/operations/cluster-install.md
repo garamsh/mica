@@ -17,13 +17,13 @@ Checked by reading `deploy/helm/mvmd/`, `.github/workflows/release.yml` and `lib
 
 ## The release's bundle
 
-Each release carries the install bundle at the tag's one version ([ADR 0178](../architecture/adr/0178-the-release-carries-the-install-bundle-at-the-tags-one-version-the-chart-the-manifests-and-the-talos-extension-as-assets-and-the-chart-and-two-images-signed-in-the-registry-amending-adr-0095-item-2.md)). Values in angle brackets are yours: `<tag>` is the release tag, such as `v0.2.0`.
+Each release carries the install bundle at the tag's one version ([ADR 0178](../architecture/adr/0178-the-release-carries-the-install-bundle-at-the-tags-one-version-the-chart-the-manifests-and-the-talos-extension-as-assets-and-the-chart-and-two-images-signed-in-the-registry-amending-adr-0095-item-2.md), and the Talos extension's image of [ADR 0190](../architecture/adr/0190-the-release-pushes-the-talos-extension-to-prefix-slash-talos-slash-mvmd-shim-signs-it-by-digest-and-lists-it-in-the-index-amending-adr-0178.md)). Values in angle brackets are yours: `<tag>` is the release tag, such as `v0.2.0`.
 
 | Part | Where | What it is |
 |---|---|---|
 | `mvmd-chart-<tag>.tgz` | the release store, `https://dl.garam.sh/mvmd/<tag>/`, and as the OCI chart `oci://registry.garam.sh/mvmd/charts/mvmd`, version `<tag>` without its `v` | the Helm chart `mvmd`, whose `appVersion` is the tag and whose images' tag is the appVersion |
 | `mvmd-manifests-<tag>.yaml` | the release store | the same objects rendered as plain manifests (§Plain manifests) |
-| `mvmd-shim-talos-extension-<tag>-linux-amd64.oci.tar` | the release store only, not a registry | the Talos system extension `mvmd-shim`, an OCI image layout tar ([kubernetes-node.md](./kubernetes-node.md) §Talos) |
+| `mvmd-shim-talos-extension-<tag>-linux-amd64.oci.tar` | the release store, and as the image `registry.garam.sh/mvmd/talos/mvmd-shim:<tag>` | the Talos system extension `mvmd-shim`, an OCI image layout tar, and the same image in the registry, which an installer or an image factory names ([kubernetes-node.md](./kubernetes-node.md) §Talos) |
 | `registry.garam.sh/mvmd/mvm-node:<tag>`, `registry.garam.sh/mvmd/mvm-controller:<tag>` | the registry | the node agent's image, with mvmd, the supervisor and the VMMs at their packaged paths, and `mvm-controller`'s |
 | the `mvmd-node` package | the release's apt and dnf repositories, `https://dl.garam.sh/mvmd/apt/`, for a release that is not a pre-release | the shim and its runtime handlers for a node that is not Talos ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) |
 | the `mvmctl` package | the release store and the same repositories | the operator's command, which `cluster-upgrade.md` uses; it needs no access to a node |
@@ -39,7 +39,7 @@ Each release carries the install bundle at the tag's one version ([ADR 0178](../
    sha256sum --check --ignore-missing SHA256SUMS
    ```
 
-2. Each image and the chart, by the digest the index entry names, with the same identity: `cosign verify --certificate-identity 'https://github.com/garamsh/mvmd/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer https://token.actions.githubusercontent.com registry.garam.sh/mvmd/mvm-node@<digest>`. The release workflow runs the same check on each before it ends (`.github/workflows/release.yml`, "Check the signatures").
+2. Each image and the chart, by the digest the index entry names, with the same identity: `cosign verify --certificate-identity 'https://github.com/garamsh/mvmd/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer https://token.actions.githubusercontent.com registry.garam.sh/mvmd/mvm-node@<digest>`; the extension's image is checked the same way. The release workflow runs the same check on each before it ends (`.github/workflows/release.yml`, "Check the signatures").
 
 To have the cluster itself refuse an unsigned image, name that identity in the signing policy (§The signing policy).
 

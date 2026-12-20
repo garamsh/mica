@@ -45,9 +45,9 @@ name: release
 # mvmd-manifests-<tag>.yaml, and the Talos system extension of the shim, three of the assets above;
 # and, pushed to the registry, the OCI chart <CHART_REPOSITORY>/mvmd:<version>, which is the same
 # .tgz, and the images <IMAGE_PREFIX>/mvm-node:<tag> and <IMAGE_PREFIX>/mvm-controller:<tag>, which
-# the chart names. The gateway's image is sluice's release, which sluice's workflow pushes and the
+# the chart names, and the Talos extension, the same OCI layout tar copied to <IMAGE_PREFIX>/talos/mvmd-shim:<version> (ADR 0190), which stays an asset. The gateway's image is sluice's release, which sluice's workflow pushes and the
 # chart pins; this one builds none. The images job pushes after the files are published, signs each
-# image and the chart by digest with cosign, keyless, and writes their digests into the index entry
+# image, the chart and the extension by digest with cosign, keyless, and writes their digests into the index entry
 # of the tag. The registry, its address and the secrets REGISTRY_USERNAME and REGISTRY_PASSWORD of
 # the environment `releases` are settings, as the store's. A tag's image, once pushed, is not
 # built or pushed again, and the chart's values name the registry the release pushes to or the
@@ -471,7 +471,17 @@ jobs:
           case "$digest" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "release: the chart has no digest: $digest" >&2; exit 1 ;; esac
           jq --arg ref "$ref" --arg digest "$digest" '.images += [{name: "mvmd-chart", reference: $ref, digest: $digest}]' images/images.json >images/bundle.json
 
-      - name: Sign the images and the chart
+      # The Talos extension is the release's mvmd-shim-talos-extension-<tag>-linux-amd64.oci.tar, an
+      # OCI image layout, copied to <prefix>/talos/mvmd-shim:<version> as it is, so a schematic or an
+      # installer names an image. The tar stays an asset. skopeo is the distribution's, not pinned,
+      # as the repository job's tools; it reads the login above.
+      - name: Push the Talos extension
+        run: |
+          command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
+          skopeo --version
+          packaging/bundle/talos-image.sh "$TAG" release images/bundle.json "$IMAGE_PREFIX"
+
+      - name: Sign the images, the chart and the Talos extension
         run: |
           jq -r '.images[] | "\(.reference | sub(":[^:/]*$"; ""))@\(.digest)"' images/bundle.json | while read -r ref; do
             cosign sign --yes "$ref"
