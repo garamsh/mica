@@ -27,10 +27,10 @@ const (
 	vmmUIDFirst = 100000
 	vmmUIDCount = 1000
 	// The memory the Drivers add to the guest's for the VMM's cgroup, and the CPUs they add to the
-	// guest's vCPUs.
+	// guest's vCPUs, in cpu.max quota microseconds per period (ADR 0192: 250m).
 	vmmMemoryOverhead = 128 << 20
-	vmmCPUOverhead    = 1
 	cpuPeriod         = 100000
+	vmmCPUOverhead    = cpuPeriod / 4
 	noCapabilities    = "0000000000000000"
 )
 
@@ -64,7 +64,7 @@ func TestE2E_ARealVMMIsConfinedAsADR0015States(t *testing.T) {
 		sameNet:          driver.driver == "firecracker",
 		cgroup:           machineCgroup,
 		memoryMax:        req.Resources.MemoryBytes + vmmMemoryOverhead,
-		cpuMax:           fmt.Sprintf("%d %d", (uint64(req.Resources.CpuCount)+vmmCPUOverhead)*cpuPeriod, cpuPeriod),
+		cpuMax:           fmt.Sprintf("%d %d", uint64(req.Resources.CpuCount)*cpuPeriod+vmmCPUOverhead, cpuPeriod),
 		pidsMax:          pidsMaxOf(int(req.Resources.CpuCount)),
 		allowedRootPaths: rootPathsOf(n),
 		supervisor:       parentOf(t, vmm),
