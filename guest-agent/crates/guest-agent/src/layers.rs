@@ -57,15 +57,16 @@ fn is_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
 }
 
-/// Mount each tree's overlay with the image's own tree alone, at the boot, before the switch root.
-/// Work directories an earlier boot of the root disk left are removed first: no overlay uses them.
-pub(crate) fn merge_at_boot(paths: &Paths) -> io::Result<()> {
+/// Mount each tree's overlay with the image's own tree alone, at the boot, before the switch root,
+/// with the mount `flags`. Work directories an earlier boot of the root disk left are removed
+/// first: no overlay uses them.
+pub(crate) fn merge_at_boot(paths: &Paths, flags: MsFlags) -> io::Result<()> {
     match fs::remove_dir_all(paths.disk.join(ON_DISK).join("work")) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
     for tree in MERGED_TREES {
-        merge_tree(paths, tree, &[], 0, false)?;
+        merge_tree(paths, tree, &[], 0, false, flags)?;
     }
     Ok(())
 }
@@ -74,13 +75,15 @@ pub(crate) fn merge_at_boot(paths: &Paths) -> io::Result<()> {
 /// directory is left out) over the image's own tree, with the root disk's `upper/<tree>` as its
 /// upper and a work directory of its own for `generation`. With `replace` the new overlay is
 /// mounted beneath the one on the tree and the old one detached lazily; without, it is mounted on
-/// the tree. A tree the root has as a link or a file is not merged.
+/// the tree. The overlay is mounted with `flags`. A tree the root has as a link or a file is not
+/// merged.
 pub(crate) fn merge_tree(
     paths: &Paths,
     tree: &str,
     lowers: &[PathBuf],
     generation: u64,
     replace: bool,
+    flags: MsFlags,
 ) -> io::Result<()> {
     let target = paths.root.join(tree);
     match fs::symlink_metadata(&target) {
@@ -114,7 +117,7 @@ pub(crate) fn merge_tree(
             Some("overlay"),
             at,
             Some("overlay"),
-            MsFlags::empty(),
+            flags,
             Some(options.as_str()),
         )
         .map_err(io::Error::from)
@@ -248,7 +251,14 @@ impl Layers for LinuxLayers {
 
     fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()> {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        merge_tree(&Paths::running(), tree, lowers, generation, true)
+        merge_tree(
+            &Paths::running(),
+            tree,
+            lowers,
+            generation,
+            true,
+            MsFlags::empty(),
+        )
     }
 }
 
@@ -359,7 +369,14 @@ mod tests {
                 .iter()
                 .map(|layer| self.path(layer).join(tree))
                 .collect();
-            merge_tree(&self.paths(), tree, &lowers, generation, true)
+            merge_tree(
+                &self.paths(),
+                tree,
+                &lowers,
+                generation,
+                true,
+                MsFlags::empty(),
+            )
         }
 
         fn read(&self, path: &str) -> io::Result<String> {
@@ -415,7 +432,7 @@ mod tests {
             return Ok(());
         }
         let guest = Guest::new()?;
-        merge_at_boot(&guest.paths())?;
+        merge_at_boot(&guest.paths(), MsFlags::empty())?;
         assert_eq!(guest.read("usr/bin/tool")?, "image");
         guest.merge("usr", &["layer-a"], 1)?;
         assert_eq!(guest.read("usr/bin/tool")?, "a");
@@ -452,7 +469,7 @@ mod tests {
             return Ok(());
         }
         let guest = Guest::new()?;
-        merge_at_boot(&guest.paths())?;
+        merge_at_boot(&guest.paths(), MsFlags::empty())?;
         guest.merge("usr", &["layer-a"], 1)?;
         guest.merge("opt", &["layer-a"], 1)?;
         guest.merge("etc", &[], 1)?;
@@ -481,7 +498,7 @@ mod tests {
         );
         // The next boot finds them, and removes the work directories the last one left.
         guest.mount_root()?;
-        merge_at_boot(&guest.paths())?;
+        merge_at_boot(&guest.paths(), MsFlags::empty())?;
         assert_eq!(guest.read("usr/bin/mine")?, "mine");
         assert_eq!(guest.read("etc/hostname")?, "edited");
         assert!(!guest.path("disk/plugins/work/usr/3").exists());

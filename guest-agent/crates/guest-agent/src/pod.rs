@@ -5,6 +5,12 @@
 //! A container's root is assembled in the agent's mount namespace under
 //! `/run/mvmd/containers/<name>/root`, a shared mount, so what the agent mounts there later (a
 //! plugin's trees) reaches the container's namespace, a slave copy that has pivoted into it.
+//!
+//! The guest has no user namespace and no device cgroup, so a container's root keeps
+//! `CAP_MKNOD` over the guest's devices. Every mount a container can write to is `nodev`: its
+//! root and trees, its `/dev`, its volumes and the root disk beneath them, so a device node it
+//! makes, the root disk's included, does not open. Its standard devices are binds from the
+//! guest's `/dev`, mounts of their own that `nodev` on `/dev` does not reach.
 
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -33,7 +39,8 @@ use crate::mounts::{
     create_dir_if_absent, create_parents, find_block_device, free_initramfs, mount_at,
     place_files_in, resolve_target, resolve_within,
 };
-use crate::system::{Medium, Pod, Sandbox, VolumeSpec};
+use crate::reaper::start_reaper;
+use crate::system::{MERGED_TREES, Medium, Pod, Sandbox, VolumeSpec};
 use crate::uuid::Filesystem;
 
 /// Where the root disk is mounted before the switch, and the tmpfs that becomes the root.
@@ -43,6 +50,8 @@ const NEW_ROOT: &str = "/mnt/root";
 const CONTAINERS: &str = "/run/mvmd/containers";
 /// Where a memory or an image volume is mounted, by its name.
 const MEMORY_VOLUMES: &str = "/run/mvmd/volumes";
+/// The reaper's root: an empty directory no one may write to.
+const REAPER_ROOT: &str = "/run/mvmd/reaper";
 /// The Pod's one `/dev/shm`.
 const SHM: &str = "/run/mvmd/shm";
 const CGROUP: &str = "/sys/fs/cgroup";
@@ -68,6 +77,10 @@ const DEVICE_LINKS: [(&str, &str); 5] = [
 ];
 /// The size of the Pod's `/dev/shm`, the default a container runtime gives it.
 const SHM_OPTIONS: &str = "mode=1777,size=65536k";
+/// The paths of a container's `/proc` it may read but not write, and the one it may not read, which
+/// `/dev/null` covers.
+const PROC_READ_ONLY: [&str; 2] = ["/proc/sys", "/proc/sysrq-trigger"];
+const PROC_MASKED: &str = "/proc/kcore";
 /// How long a deleted container's cgroup has to empty after it is killed.
 const EMPTY_WAIT: Duration = Duration::from_secs(5);
 
@@ -102,6 +115,8 @@ pub struct LinuxPod {
     device: Mutex<Option<PathBuf>>,
     /// Where each volume's data is, by its name, and whether every bind of it is read-only.
     volumes: Mutex<HashMap<String, (PathBuf, bool)>>,
+    /// The Pod's one PID namespace, when its containers share one.
+    shared_pid_ns: Mutex<Option<OwnedFd>>,
 }
 
 /// The text of `/etc/hosts`: the loopback names, and `hostname` at each address of the Machine.
@@ -214,14 +229,28 @@ fn bind(source: &Path, target: &Path) -> io::Result<()> {
 
 /// Make the bind at `target` read-only, adding `flags`.
 fn read_only(target: &Path, flags: MsFlags) -> io::Result<()> {
+    remount(target, MsFlags::MS_RDONLY | flags)
+}
+
+/// Set the flags of the mount at `target` to `flags`, clearing the others.
+fn remount(target: &Path, flags: MsFlags) -> io::Result<()> {
     mount(
         None::<&str>,
         target,
         None::<&str>,
-        MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY | flags,
+        MsFlags::MS_BIND | MsFlags::MS_REMOUNT | flags,
         None::<&str>,
     )
     .map_err(io::Error::from)
+}
+
+/// The flags of the overlays on a container's trees: `nodev`, and read-only with its root.
+fn tree_flags(spec: &ContainerSpec) -> MsFlags {
+    if spec.read_only_root {
+        MsFlags::MS_NODEV | MsFlags::MS_RDONLY
+    } else {
+        MsFlags::MS_NODEV
+    }
 }
 
 /// Name the failure with the step it came from.
@@ -271,7 +300,7 @@ impl LinuxPod {
                 Some("overlay"),
                 root,
                 Some("overlay"),
-                MsFlags::empty(),
+                MsFlags::MS_NODEV,
                 Some(&options),
             ),
         )?;
@@ -288,11 +317,14 @@ impl LinuxPod {
         )?;
         at(
             "overlay the trees",
-            merge_at_boot(&Paths {
-                image: image.to_owned(),
-                disk: layer.to_owned(),
-                root: root.to_owned(),
-            }),
+            merge_at_boot(
+                &Paths {
+                    image: image.to_owned(),
+                    disk: layer.to_owned(),
+                    root: root.to_owned(),
+                },
+                MsFlags::MS_NODEV,
+            ),
         )?;
         at("make /dev", device_tree(root))?;
         let sys = resolve_within(root, "/sys")?;
@@ -315,7 +347,21 @@ impl LinuxPod {
             )?;
         }
         if spec.read_only_root {
-            at("make the root read-only", read_only(root, MsFlags::empty()))?;
+            at(
+                "make the root read-only",
+                read_only(root, MsFlags::MS_NODEV),
+            )?;
+            // A tree the image has as a link or a file has no overlay of its own, and a link is
+            // not followed out of the root.
+            for tree in MERGED_TREES {
+                let path = root.join(tree);
+                if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                    at(
+                        "make the trees read-only",
+                        read_only(&path, MsFlags::MS_NODEV),
+                    )?;
+                }
+            }
         }
         Ok(())
     }
@@ -358,12 +404,17 @@ impl LinuxPod {
             if !image {
                 create_parents(&source)?;
             }
+            // A sibling container may change the volume between the resolve and the bind; the
+            // containers of one Pod are one tenant, so it reaches nothing outside the Pod.
             let target = resolve_target(root, &mount.path)?;
             create_parents(&target)?;
             bind(&source, &target)?;
-            if mount.read_only || *image {
-                read_only(&target, MsFlags::empty())?;
-            }
+            let flags = if mount.read_only || *image {
+                MsFlags::MS_NODEV | MsFlags::MS_RDONLY
+            } else {
+                MsFlags::MS_NODEV
+            };
+            remount(&target, flags)?;
         }
         Ok(())
     }
@@ -377,7 +428,7 @@ fn device_tree(root: &Path) -> io::Result<()> {
         Some("tmpfs"),
         &dev,
         Some("tmpfs"),
-        MsFlags::MS_NOSUID | MsFlags::MS_NOEXEC,
+        MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC,
         Some("mode=0755"),
     )?;
     for name in DEVICES {
@@ -430,7 +481,7 @@ impl Pod for LinuxPod {
             device.to_str(),
             Path::new(DISK),
             Some("ext4"),
-            MsFlags::empty(),
+            MsFlags::MS_NODEV,
             Some("prjquota"),
         )?;
         *lock(&self.device) = Some(device.to_owned());
@@ -478,7 +529,12 @@ impl Pod for LinuxPod {
         Ok(())
     }
 
-    fn prepare(&self, volumes: &[VolumeSpec], network: &NetworkConfig) -> io::Result<()> {
+    fn prepare(
+        &self,
+        volumes: &[VolumeSpec],
+        network: &NetworkConfig,
+        share_process_namespace: bool,
+    ) -> io::Result<()> {
         at(
             "mount cgroup v2",
             mount_at(
@@ -573,6 +629,16 @@ impl Pod for LinuxPod {
             made.insert(volume.name.clone(), (dir, read_only));
         }
         *lock(&self.volumes) = made;
+        if share_process_namespace {
+            let root = Path::new(REAPER_ROOT);
+            create_dir_if_absent(root)?;
+            fs::set_permissions(root, fs::Permissions::from_mode(0o555))?;
+            let (_, namespace) = at(
+                "start the reaper",
+                start_reaper(Path::new("/proc/self/exe"), root, &[]),
+            )?;
+            *lock(&self.shared_pid_ns) = Some(namespace);
+        }
         Ok(())
     }
 
@@ -583,38 +649,25 @@ impl Pod for LinuxPod {
         let group = Path::new(POD_GROUP).join(&spec.name);
         let made = (|| {
             self.assemble(spec, image, &root, &layer, &run)?;
-            create_dir_if_absent(&group)?;
-            at(
-                "set cpu.max",
-                fs::write(group.join("cpu.max"), cpu_max(spec.cpu_millis)),
-            )?;
-            at(
-                "set memory.max",
-                fs::write(group.join("memory.max"), memory_max(spec.memory_bytes)),
-            )?;
-            // A memory kill ends the whole container, not one of its processes.
-            at(
-                "set memory.oom.group",
-                fs::write(group.join("memory.oom.group"), "1"),
-            )?;
-            let procs = fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(nix::libc::O_CLOEXEC)
-                .open(group.join("cgroup.procs"))?;
+            let procs = make_group(&group, spec)?;
             let mount_ns = at("make the mount namespace", mount_namespace(&root))?;
-            Ok((procs, mount_ns))
+            let shared = lock(&self.shared_pid_ns)
+                .as_ref()
+                .map(OwnedFd::try_clone)
+                .transpose()?;
+            Ok((procs, mount_ns, shared))
         })();
-        let (procs, mount_ns) = match made {
+        let (procs, mount_ns, shared) = match made {
             Ok(made) => made,
             Err(error) => {
                 let _ = remove(&run, &root, &layer, &group);
                 return Err(error);
             }
         };
-        let keep = spec.capabilities.as_ref().map(|kept| {
-            kept.iter()
-                .fold(0_u64, |mask, number| mask | (1_u64 << number))
-        });
+        let keep = spec
+            .capabilities
+            .iter()
+            .fold(0_u64, |mask, number| mask | (1_u64 << number));
         Ok(Arc::new(LinuxSandbox {
             run,
             root,
@@ -623,12 +676,37 @@ impl Pod for LinuxPod {
             image: image.to_owned(),
             procs: OwnedFd::from(procs),
             mount_ns,
-            pid_ns: Mutex::new(None),
+            shares_pid_ns: shared.is_some(),
+            pid_ns: Mutex::new(shared),
             keep,
             no_new_privileges: spec.no_new_privileges,
+            tree_flags: tree_flags(spec),
             generation: AtomicU64::new(0),
         }))
     }
+}
+
+/// Make the cgroup of `spec` at `group`, bounded as it asks, and open its `cgroup.procs`, which a
+/// starting command joins by.
+fn make_group(group: &Path, spec: &ContainerSpec) -> io::Result<File> {
+    create_dir_if_absent(group)?;
+    at(
+        "set cpu.max",
+        fs::write(group.join("cpu.max"), cpu_max(spec.cpu_millis)),
+    )?;
+    at(
+        "set memory.max",
+        fs::write(group.join("memory.max"), memory_max(spec.memory_bytes)),
+    )?;
+    // A memory kill ends the whole container, not one of its processes.
+    at(
+        "set memory.oom.group",
+        fs::write(group.join("memory.oom.group"), "1"),
+    )?;
+    fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(nix::libc::O_CLOEXEC)
+        .open(group.join("cgroup.procs"))
 }
 
 /// Undo what a container's create made, as far as it got: its cgroup, its mounts, its run
@@ -676,11 +754,16 @@ struct LinuxSandbox {
     /// The cgroup's `cgroup.procs`, open for writing, which a starting command joins by.
     procs: OwnedFd,
     mount_ns: OwnedFd,
-    /// The PID namespace of the container's process, once it has started.
+    /// Whether the container is in the Pod's one PID namespace.
+    shares_pid_ns: bool,
+    /// The PID namespace its commands start in: the Pod's when it shares one, otherwise its
+    /// process's once that has started.
     pid_ns: Mutex<Option<OwnedFd>>,
-    /// The capabilities kept, one bit per number; `None` keeps every one.
-    keep: Option<u64>,
+    /// The capabilities kept, one bit per number.
+    keep: u64,
     no_new_privileges: bool,
+    /// The flags of the overlays on its trees.
+    tree_flags: MsFlags,
     /// The last generation a merge used, which names its work directory.
     generation: AtomicU64,
 }
@@ -714,25 +797,49 @@ impl Sandbox for LinuxSandbox {
                 let namespace = BorrowedFd::borrow_raw(mount_ns);
                 setns(namespace, CloneFlags::CLONE_NEWNS)?;
                 if process {
-                    // PID 1 of the container's namespace mounts the `/proc` that shows it.
-                    mount(
-                        Some("proc"),
-                        "/proc",
-                        Some("proc"),
-                        MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC,
+                    // The container's process mounts the `/proc` that shows its PID namespace,
+                    // with what would reach the guest's kernel read-only or covered.
+                    let hidden = MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC;
+                    mount(Some("proc"), "/proc", Some("proc"), hidden, None::<&str>)?;
+                    // A path the kernel's configuration leaves out is not there to cover.
+                    for path in PROC_READ_ONLY {
+                        match mount(
+                            Some(path),
+                            path,
+                            None::<&str>,
+                            MsFlags::MS_BIND,
+                            None::<&str>,
+                        ) {
+                            Err(nix::errno::Errno::ENOENT) => continue,
+                            bound => bound?,
+                        }
+                        mount(
+                            None::<&str>,
+                            path,
+                            None::<&str>,
+                            MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY | hidden,
+                            None::<&str>,
+                        )?;
+                    }
+                    match mount(
+                        Some("/dev/null"),
+                        PROC_MASKED,
                         None::<&str>,
-                    )?;
+                        MsFlags::MS_BIND,
+                        None::<&str>,
+                    ) {
+                        Err(nix::errno::Errno::ENOENT) => {}
+                        covered => covered?,
+                    }
                 }
                 chdir(dir.as_c_str())?;
                 // SAFETY: the descriptor is open, as above.
                 nix::unistd::write(BorrowedFd::borrow_raw(procs), b"0")?;
-                if let Some(keep) = keep {
-                    for number in 0..64_u64 {
-                        if keep & (1 << number) == 0 {
-                            // A number above the kernel's last capability fails, and drops
-                            // nothing there is to drop.
-                            nix::libc::prctl(nix::libc::PR_CAPBSET_DROP, number, 0, 0, 0);
-                        }
+                for number in 0..64_u64 {
+                    if keep & (1 << number) == 0 {
+                        // A number above the kernel's last capability fails, and drops nothing
+                        // there is to drop.
+                        nix::libc::prctl(nix::libc::PR_CAPBSET_DROP, number, 0, 0, 0);
                     }
                 }
                 if no_new_privileges {
@@ -751,12 +858,13 @@ impl Sandbox for LinuxSandbox {
         let runtime = tokio::runtime::Handle::try_current().map_err(io::Error::other)?;
         let mut held = lock(&self.pid_ns);
         let pid_ns = &mut *held;
+        let new_namespace = process && !self.shares_pid_ns;
         // The thread's namespace for its children changes, and the thread ends with the spawn.
         std::thread::scope(|scope| {
             scope
                 .spawn(|| {
                     let _entered = runtime.enter();
-                    match (process, pid_ns.as_ref()) {
+                    match (new_namespace, pid_ns.as_ref()) {
                         (true, _) => unshare(CloneFlags::CLONE_NEWPID)?,
                         (false, Some(namespace)) => setns(namespace, CloneFlags::CLONE_NEWPID)?,
                         (false, None) => {
@@ -766,7 +874,7 @@ impl Sandbox for LinuxSandbox {
                         }
                     }
                     let child = command.spawn()?;
-                    if process && let Some(pid) = child.id() {
+                    if new_namespace && let Some(pid) = child.id() {
                         *pid_ns = Some(nix::fcntl::open(
                             Path::new("/proc")
                                 .join(pid.to_string())
@@ -801,6 +909,7 @@ impl Sandbox for LinuxSandbox {
             lowers,
             generation,
             false,
+            self.tree_flags,
         )
     }
 
@@ -855,5 +964,316 @@ mod tests {
             hosts(&network, "pod"),
             "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n10.0.0.2\tpod\n"
         );
+    }
+
+    /// Tests that need root, as the agent is in the guest. A caller that is not root runs the
+    /// test again under passwordless sudo, which the GitHub-hosted runner provides, and where that
+    /// is not there the test fails: it does not skip.
+    mod real_kernel {
+        use super::*;
+        use crate::system::Medium;
+        use crate::v1alpha1 as proto;
+        use nix::unistd::Pid;
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::Command;
+
+        /// Whether the caller is root and so goes on. Otherwise it runs the test `name` alone
+        /// under sudo, requires that to have passed, and reports that the caller is done.
+        fn root_or_rerun(name: &str) -> io::Result<bool> {
+            // The owner of /proc/self is the user the process runs as.
+            if fs::metadata("/proc/self")?.uid() == 0 {
+                return Ok(true);
+            }
+            let path = module_path!().split_once("::").map_or("", |(_, rest)| rest);
+            let full = format!("{path}::{name}");
+            let out = Command::new("sudo")
+                .arg("-n")
+                .arg(std::env::current_exe()?)
+                .args(["--exact", &full, "--test-threads=1", "--nocapture"])
+                .output()?;
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                out.status.success() && text.contains("1 passed"),
+                "this test needs root or passwordless sudo, and the run as root did not pass: {text}"
+            );
+            Ok(false)
+        }
+
+        /// Give the calling thread a mount namespace of its own, every mount in it private, so
+        /// what the test mounts ends with it and reaches no other namespace.
+        fn private_namespace() -> io::Result<()> {
+            unshare(CloneFlags::CLONE_NEWNS)?;
+            mount(
+                None::<&str>,
+                "/",
+                None::<&str>,
+                MsFlags::MS_REC | MsFlags::MS_PRIVATE,
+                None::<&str>,
+            )?;
+            Ok(())
+        }
+
+        fn spec(request: proto::CreateContainerRequest, volumes: &[VolumeSpec]) -> ContainerSpec {
+            ContainerSpec::parse(
+                proto::CreateContainerRequest {
+                    name: "app".into(),
+                    image_uuid: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0".into(),
+                    command: vec!["/bin/sh".into()],
+                    ..request
+                },
+                volumes,
+            )
+            .unwrap()
+        }
+
+        /// The guest has no device cgroup and a container's root keeps `CAP_MKNOD`, as the test
+        /// does: a node it makes for any device, the root disk's included, opens on none of the
+        /// mounts it can write to.
+        #[test]
+        fn a_device_node_made_in_a_containers_mounts_does_not_open() -> io::Result<()> {
+            if !root_or_rerun("a_device_node_made_in_a_containers_mounts_does_not_open")? {
+                return Ok(());
+            }
+            private_namespace()?;
+            // The Pod's `/dev/shm`, which the boot makes, on a `/run` of the test's own.
+            mount(
+                Some("tmpfs"),
+                "/run",
+                Some("tmpfs"),
+                MsFlags::empty(),
+                None::<&str>,
+            )?;
+            create_parents(Path::new(SHM))?;
+            let dir = tempfile::tempdir()?;
+            // A tmpfs that is not `nodev` itself, whatever the host's temporary directory is.
+            mount(
+                Some("tmpfs"),
+                dir.path(),
+                Some("tmpfs"),
+                MsFlags::empty(),
+                None::<&str>,
+            )?;
+            let at = |path: &str| dir.path().join(path);
+            fs::create_dir_all(at("image/usr/bin"))?;
+            fs::create_dir_all(at("volume"))?;
+            let pod = LinuxPod::default();
+            lock(&pod.volumes).insert("data".into(), (at("volume"), false));
+            let volumes = [VolumeSpec {
+                name: "data".into(),
+                medium: Medium::Disk,
+                size_bytes: 0,
+            }];
+            let spec = spec(
+                proto::CreateContainerRequest {
+                    mounts: vec![proto::VolumeMount {
+                        volume: "data".into(),
+                        path: "/data".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                &volumes,
+            );
+            let root = at("run/root");
+
+            pod.assemble(
+                &spec,
+                &at("image"),
+                &root,
+                &at("disk/containers/app"),
+                &at("run"),
+            )?;
+
+            // The standard devices are binds of the guest's, and open.
+            File::open(root.join("dev/null"))?;
+            for place in ["", "dev", "data", "usr"] {
+                let node = root.join(place).join("made-null");
+                nix::sys::stat::mknod(
+                    &node,
+                    nix::sys::stat::SFlag::S_IFCHR,
+                    Mode::from_bits_truncate(0o666),
+                    nix::sys::stat::makedev(1, 3),
+                )?;
+                let opened = File::open(&node);
+                assert_eq!(
+                    opened.err().and_then(|error| error.raw_os_error()),
+                    Some(nix::libc::EACCES),
+                    "{} opened",
+                    node.display()
+                );
+            }
+            umount2(dir.path(), MntFlags::MNT_DETACH)?;
+            Ok(())
+        }
+
+        /// The process ID of `pid` in the innermost of its PID namespaces, and its parent's.
+        fn inner_pid_and_parent(pid: u32) -> io::Result<(u32, u32)> {
+            let status = fs::read_to_string(format!("/proc/{pid}/status"))?;
+            let field = |name: &str| {
+                status
+                    .lines()
+                    .find_map(|line| line.strip_prefix(name))
+                    .and_then(|value| value.split_whitespace().last())
+                    .and_then(|value| value.parse().ok())
+                    .ok_or_else(|| io::Error::other(format!("no {name} in {status}")))
+            };
+            Ok((field("NSpid:")?, field("PPid:")?))
+        }
+
+        /// With `shareProcessNamespace` a container's process and its execs start in the Pod's
+        /// one PID namespace, whose PID 1 is the reaper, and the reaper reaps what they orphan.
+        #[tokio::test]
+        async fn a_shared_process_namespace_has_the_reaper_as_pid_1() -> io::Result<()> {
+            if !root_or_rerun("a_shared_process_namespace_has_the_reaper_as_pid_1")? {
+                return Ok(());
+            }
+            let empty = tempfile::tempdir()?;
+            let (reaper, namespace) = start_reaper(
+                Path::new("/proc/self/exe"),
+                empty.path(),
+                &["--exact", REAPER_TEST, "--test-threads=1"],
+            )?;
+            let _reaper = Reaper(reaper);
+            let reaper_pid = u32::try_from(reaper.as_raw()).map_err(io::Error::other)?;
+            let null = || File::open("/dev/null").map(OwnedFd::from);
+            let sandbox = LinuxSandbox {
+                run: PathBuf::new(),
+                root: PathBuf::new(),
+                layer: PathBuf::new(),
+                group: PathBuf::new(),
+                image: PathBuf::new(),
+                procs: null()?,
+                mount_ns: null()?,
+                shares_pid_ns: true,
+                pid_ns: Mutex::new(Some(namespace.try_clone()?)),
+                keep: u64::MAX,
+                no_new_privileges: false,
+                tree_flags: MsFlags::empty(),
+                generation: AtomicU64::new(0),
+            };
+            let shared = fs::read_link(format!("/proc/{reaper_pid}/ns/pid"))?;
+            assert_eq!(inner_pid_and_parent(reaper_pid)?.0, 1);
+
+            // The process leaves a child behind as it ends; an exec starts after it.
+            let mut process = tokio::process::Command::new("sh");
+            process
+                .args(["-c", "sleep 30 >/dev/null & echo $!"])
+                .stdout(std::process::Stdio::piped());
+            let ended = sandbox
+                .spawn(&mut process, true)?
+                .wait_with_output()
+                .await?;
+            let mut exec = tokio::process::Command::new("sleep");
+            exec.arg("30");
+            let mut exec = sandbox.spawn(&mut exec, false)?;
+
+            let exec_pid = exec.id().ok_or_else(|| io::Error::other("no exec pid"))?;
+            assert_eq!(fs::read_link(format!("/proc/{exec_pid}/ns/pid"))?, shared);
+            assert_ne!(inner_pid_and_parent(exec_pid)?.0, 1);
+            let orphan: u32 = String::from_utf8_lossy(&ended.stdout)
+                .trim()
+                .parse()
+                .map_err(io::Error::other)?;
+            let mut found = None;
+            for entry in fs::read_dir("/proc")? {
+                let Ok(pid) = entry?.file_name().to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                if fs::read_link(format!("/proc/{pid}/ns/pid")).ok().as_ref() == Some(&shared)
+                    && inner_pid_and_parent(pid).is_ok_and(|(inner, _)| inner == orphan)
+                {
+                    found = Some(pid);
+                }
+            }
+            let orphan = found.ok_or_else(|| io::Error::other("the orphan is not found"))?;
+            assert_eq!(inner_pid_and_parent(orphan)?.1, reaper_pid);
+            // The reaper reaps it once it ends: no zombie stays.
+            let orphan_pid = Pid::from_raw(i32::try_from(orphan).map_err(io::Error::other)?);
+            nix::sys::signal::kill(orphan_pid, nix::sys::signal::Signal::SIGKILL)?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Path::new(&format!("/proc/{orphan}")).exists() {
+                assert!(Instant::now() < deadline, "the orphan was not reaped");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+
+            exec.kill().await?;
+            Ok(())
+        }
+
+        /// The test binary run as the reaper: `start_reaper` runs it again with this test alone,
+        /// under the reaper's name. Run otherwise, it does nothing.
+        const REAPER_TEST: &str = "pod::tests::real_kernel::reaper_mode";
+
+        #[test]
+        fn reaper_mode() {
+            if std::env::args_os()
+                .next()
+                .is_some_and(|name| name == crate::reaper::REAPER)
+            {
+                crate::reaper::run_reaper();
+            }
+        }
+
+        /// The reaper a test started, which ends with it, its namespace's processes with it. It
+        /// is not waited for: as it ends, the kernel waits for the test's own children in its
+        /// namespace to be reaped, which a test that failed before reaping them never does.
+        struct Reaper(Pid);
+
+        impl Drop for Reaper {
+            fn drop(&mut self) {
+                let _ = nix::sys::signal::kill(self.0, nix::sys::signal::Signal::SIGKILL);
+            }
+        }
+
+        /// A container that passes its memory bound is ended by `SIGKILL`, which its exit
+        /// record reports as the signal, 137 to the kubelet (ADR 0193 item 6).
+        #[test]
+        #[expect(
+            unsafe_code,
+            reason = "joining the cgroup runs in the forked child before it execs"
+        )]
+        fn a_container_past_its_memory_bound_is_killed() -> io::Result<()> {
+            if !root_or_rerun("a_container_past_its_memory_bound_is_killed")? {
+                return Ok(());
+            }
+            let parent = Path::new(CGROUP).join(format!("mvmd-test-oom-{}", std::process::id()));
+            fs::create_dir(&parent)?;
+            let result = (|| -> io::Result<std::process::ExitStatus> {
+                fs::write(parent.join("cgroup.subtree_control"), CONTROLLERS)?;
+                let spec = spec(
+                    proto::CreateContainerRequest {
+                        memory_bytes: 32 << 20,
+                        ..Default::default()
+                    },
+                    &[],
+                );
+                let procs = make_group(&parent.join("app"), &spec)?;
+                // A host with swap would page the process out rather than kill it.
+                let swap = parent.join("app/memory.swap.max");
+                if swap.exists() {
+                    fs::write(swap, "0")?;
+                }
+                let fd = procs.as_raw_fd();
+                let mut command = Command::new("sh");
+                command.args(["-c", "x=aaaaaaaa; while :; do x=$x$x; done"]);
+                // SAFETY: the closure makes one system call on a descriptor open through the
+                // spawn, and allocates nothing.
+                unsafe {
+                    command.pre_exec(move || {
+                        nix::unistd::write(BorrowedFd::borrow_raw(fd), b"0")?;
+                        Ok(())
+                    });
+                }
+                command.status()
+            })();
+            let _ = fs::remove_dir(parent.join("app"));
+            let _ = fs::remove_dir(&parent);
+            assert_eq!(result?.signal(), Some(nix::libc::SIGKILL));
+            Ok(())
+        }
     }
 }

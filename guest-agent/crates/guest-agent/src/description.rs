@@ -40,6 +40,8 @@ pub struct PodDescription {
     pub network: NetworkConfig,
     /// The Pod's volumes.
     pub volumes: Vec<VolumeSpec>,
+    /// Whether every container runs in one PID namespace of the Pod.
+    pub share_process_namespace: bool,
     /// The directory of the host mounted in the agent's root, if the Machine has one.
     pub host_directory: Option<HostDirectory>,
 }
@@ -69,6 +71,7 @@ impl TryFrom<v1alpha1::BootRequest> for Description {
             root_disk: Uuid::parse(&request.root_disk_uuid)?,
             network: request.network.unwrap_or_default().try_into()?,
             volumes: parse_volumes(pod.volumes)?,
+            share_process_namespace: pod.share_process_namespace,
             host_directory: request
                 .host_directory
                 .map(HostDirectory::parse)

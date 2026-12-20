@@ -552,9 +552,20 @@ impl Pod for TestPod {
         Ok(())
     }
 
-    fn prepare(&self, volumes: &[VolumeSpec], _network: &NetworkConfig) -> io::Result<()> {
+    fn prepare(
+        &self,
+        volumes: &[VolumeSpec],
+        _network: &NetworkConfig,
+        share_process_namespace: bool,
+    ) -> io::Result<()> {
         let names: Vec<&str> = volumes.iter().map(|volume| volume.name.as_str()).collect();
-        self.log.push(format!("pod prepare [{}]", names.join(" ")));
+        let shared = if share_process_namespace {
+            " sharing processes"
+        } else {
+            ""
+        };
+        self.log
+            .push(format!("pod prepare [{}]{shared}", names.join(" ")));
         Ok(())
     }
 
@@ -4582,6 +4593,7 @@ impl Agent {
                     size_bytes: 0,
                     image_uuid: String::new(),
                 }],
+                share_process_namespace: false,
             }),
             ..BootRequest::default()
         }
@@ -4687,6 +4699,26 @@ async fn a_pod_boot_mounts_the_root_disk_alone_and_runs_nothing_until_a_containe
             .any(|entry| entry.starts_with("console:")),
         "{:?}",
         agent.log.entries()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pod_that_shares_its_process_namespace_has_it_made_at_the_boot() -> Result {
+    let mut agent = Agent::start().await?;
+    let mut request = agent.pod_request();
+    if let Some(pod) = request.pod.as_mut() {
+        pod.share_process_namespace = true;
+    }
+
+    agent.client.boot(request).await?;
+
+    assert!(
+        agent
+            .pod_calls()
+            .contains(&"pod prepare [shared] sharing processes".to_owned()),
+        "{:?}",
+        agent.pod_calls()
     );
     Ok(())
 }
