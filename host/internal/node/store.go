@@ -95,6 +95,10 @@ type container struct {
 	MachineID  string              `json:"machineId,omitempty"`
 	Proc       *process            `json:"process"`
 	Execs      map[string]*process `json:"execs,omitempty"`
+	// NetNS is the path on the host of a sandbox's network namespace, the
+	// Pod's, where the CRI plugin's port-forward dials; empty when its spec
+	// joins none.
+	NetNS string `json:"netns,omitempty"`
 	// Layout is the Pod's containers and main container, read from its spec
 	// at the sandbox's create; nil when the node agent reads no Pod.
 	Layout *podLayout `json:"layout,omitempty"`

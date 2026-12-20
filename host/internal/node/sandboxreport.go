@@ -155,6 +155,7 @@ type heldVM struct {
 	key       string
 	machineID string
 	podUID    string
+	netns     string
 	stopped   bool
 	disk      *diskSleep
 	memory    *podMemory
@@ -193,7 +194,7 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 			continue
 		}
 		h := heldVM{
-			runtime: s.runtimes[vmc.Handler], key: vmc.ID, machineID: vmc.MachineID, podUID: c.Pod.UID, stopped: vmc.Proc.Status == statusStopped,
+			runtime: s.runtimes[vmc.Handler], key: vmc.ID, machineID: vmc.MachineID, podUID: c.Pod.UID, netns: vmc.NetNS, stopped: vmc.Proc.Status == statusStopped,
 			stale: slices.Clone(vmc.StaleSnapshots), layers: slices.Clone(vmc.PluginLayers),
 		}
 		h.main, h.layout, h.running = s.mainLocked(vmc), vmc.Layout, map[string]string{}

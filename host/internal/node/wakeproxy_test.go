@@ -69,7 +69,7 @@ func newWakeProxy(t *testing.T, annotation string) (*WakeProxy, *fakeRuntime, *S
 	pod := pods.pods["team-a/ws-1"]
 	pod.Annotations = map[string]string{AnnotationWakePorts: annotation}
 	pods.pods["team-a/ws-1"] = pod
-	return NewWakeProxy(shim, pods, "127.0.0.1", time.Hour, testLog()), rt, shim
+	return NewWakeProxy(shim, pods, "127.0.0.1", "/", time.Hour, testLog()), rt, shim
 }
 
 func TestWakeProxyWakesAPausedVMAndPassesTheConnection(t *testing.T) {
