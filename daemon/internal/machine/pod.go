@@ -737,6 +737,12 @@ func (s *service) DeleteContainer(ctx context.Context, id MachineID, name string
 	if c.State == ContainerRunning {
 		return fail(ErrPreconditionFailed, "container %q is running; stop it first", name)
 	}
+	if m.State == StatePaused {
+		// The VMM holds the container's image disk and the guest cannot
+		// release it while the Machine is paused, so the record would drop an
+		// image the VMM still has.
+		return fail(ErrPreconditionFailed, "Machine %q is Paused and its guest cannot release the image; resume it first", id)
+	}
 	running := m.State == StateRunning && m.Agent.Serves(FeatureContainers)
 	if running {
 		// A guest that restarted under the record has no such container: its

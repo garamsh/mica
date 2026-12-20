@@ -104,6 +104,22 @@ func TestContainers_AttachTheirImageOnceAndReleaseItWithTheLastOne(t *testing.T)
 	require.NoError(t, e.catalog.RemoveImage(ctx, image), "an image no Machine holds is removed")
 }
 
+func TestContainers_DeleteOnAPausedMachineKeepsTheImageAttachedAndRecorded(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	spec := podSpec()
+	spec.Pod.Volumes = spec.Pod.Volumes[:1]
+	e.podRunning(t, "p", spec)
+	e.createContainer(t, "p", "web")
+	require.NoError(t, e.svc.Pause(ctx, "p"))
+
+	err := e.svc.DeleteContainer(ctx, "p", "web")
+	require.ErrorIs(t, err, machine.ErrPreconditionFailed, "a paused guest cannot release the image")
+	m := e.requireState(t, "p", machine.StatePaused)
+	assert.Len(t, m.Images, 1, "the record still lists the image the VMM holds")
+	assert.Len(t, m.Containers, 1)
+}
+
 func TestContainers_AnImageVolumeKeepsItsImageHeld(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(podCaps...)
