@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"slices"
 
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
@@ -42,7 +43,7 @@ func (s *service) RemoveImage(ctx context.Context, image machine.ImageDigest) er
 		return fail(machine.ErrFailed, "list the snapshots: %v", err)
 	}
 	for _, snapshot := range snapshots {
-		if snapshot.Spec.Image == image {
+		if snapshot.Spec.Image == image || slices.ContainsFunc(snapshot.Images, func(l machine.Layer) bool { return l.Digest == string(image) }) {
 			return fail(machine.ErrPreconditionFailed, "image %s is used by snapshot %q; delete the snapshot first", image, snapshot.ID)
 		}
 	}
@@ -59,7 +60,7 @@ func (s *service) RemoveImage(ctx context.Context, image machine.ImageDigest) er
 func machineUsing(records []machine.Record, image machine.ImageDigest) (machine.MachineID, bool) {
 	var first machine.MachineID
 	for _, rec := range records {
-		if rec.Machine != nil && rec.Unreadable == "" && rec.Machine.Image == image && (first == "" || rec.ID < first) {
+		if rec.Machine != nil && rec.Unreadable == "" && (rec.Machine.Image == image || slices.Contains(rec.Machine.ImagesOf(), image)) && (first == "" || rec.ID < first) {
 			first = rec.ID
 		}
 	}
