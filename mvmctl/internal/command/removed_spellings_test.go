@@ -15,17 +15,14 @@ func TestRemovedSpellings_AreRefusedAsUnknownFlags(t *testing.T) {
 	dep := newDeployment(t)
 	apiAuthority(t, dep)
 	node := newFakeNode(t, dep)
-	host := newHostFake(t, nil)
 	for _, args := range [][]string{
 		{"version", "--config", node.clientFile(t, dep, "reader"), "--node", node.addr()},
-		{"microvm", "get", "--config", host.cfg, "--host", host.addr, "web"},
 	} {
 		out, err := run(t, args...)
 		require.Error(t, err, "%v: %s", args, out)
 		assert.Contains(t, out, "unknown flag", args)
 	}
 	assert.Empty(t, node.requests)
-	assert.Empty(t, host.requests)
 }
 
 // No person makes an authority of the APIs (naru ADR 0125 item 8): the commands that wrote the Node API's
@@ -77,20 +74,18 @@ func TestRun_TheClusterCommandsAndFlagsAreGone(t *testing.T) {
 	}
 }
 
-// No Node takes an IAM Roles Anywhere profile (ADR 0100): gen node and gen host-profile refuse each
-// of the four --aws flags as a flag they do not know, and write nothing.
+// No Node takes an IAM Roles Anywhere profile (ADR 0100): gen node refuses each of the four --aws
+// flags as a flag it does not know, and writes nothing.
 func TestRun_TheAWSFlagsAreGone(t *testing.T) {
 	dir := t.TempDir()
 	node := []string{"gen", "node", "--name", "node-1", "--address", "192.168.0.10/24",
 		"--machine-prefix", "10.200.1.0/24", "--firecracker-sha256", strings.Repeat("7", 64), "--out", filepath.Join(dir, "n.yaml")}
-	profile := profileFlags(t, filepath.Join(dir, "p.yaml"))
-	for _, cmd := range [][]string{node, profile} {
+	for _, cmd := range [][]string{node} {
 		out, err := run(t, cmd...)
 		require.NoError(t, err, "the control: %v without them is accepted: %s", cmd[:2], out)
 	}
 	require.NoError(t, os.Remove(filepath.Join(dir, "n.yaml")))
-	require.NoError(t, os.Remove(filepath.Join(dir, "p.yaml")))
-	for _, cmd := range [][]string{node, profile} {
+	for _, cmd := range [][]string{node} {
 		for _, flag := range []string{"--aws-region", "--aws-trust-anchor", "--aws-profile", "--aws-role"} {
 			out, err := run(t, append(slices.Clone(cmd), flag, "x")...)
 			require.Error(t, err, "%v %s: %s", cmd[:2], flag, out)

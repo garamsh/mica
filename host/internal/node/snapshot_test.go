@@ -31,6 +31,14 @@ import (
 type fakeSnapshots struct {
 	mu      sync.Mutex
 	objects map[string]*workspaceapi.SandboxSnapshot
+	// gone are the Nodes the cluster no longer holds; every other exists.
+	gone map[string]bool
+}
+
+func (f *fakeSnapshots) NodeExists(_ context.Context, name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.gone[name], nil
 }
 
 func newFakeSnapshots(snaps ...*workspaceapi.SandboxSnapshot) *fakeSnapshots {
@@ -416,4 +424,26 @@ func TestDeviceRefusal(t *testing.T) {
 		ResourceClaims: []corev1.PodResourceClaim{{Name: "gpu"}},
 	}
 	assert.Equal(t, "the Pod asks for devices, which have no snapshot: example.com/fpga, resource claim gpu", deviceRefusal(spec))
+}
+
+// A SandboxSnapshot taken on a node the cluster no longer holds, being
+// deleted, is let go by another node, its snapshot gone with that node. The
+// control is the same SandboxSnapshot while its node is still held, which
+// is left to that node.
+func TestASnapshotOfAGoneNodeIsLetGo(t *testing.T) {
+	for name, gone := range map[string]bool{"the node is gone": true, "the node is held": false} {
+		t.Run(name, func(t *testing.T) {
+			snap := sandboxSnapshot("team-a", "snap", "ws-elsewhere", "u1")
+			snap.Finalizers = []string{workspaceapi.SnapshotFinalizer}
+			snap.Status.Node, snap.Status.Handler, snap.Status.SnapshotID = "node-b", testHandler, snapshotIDOf(snap)
+			f := newSnapshotFixture(t, snap)
+			f.snapshots.gone = map[string]bool{"node-b": gone}
+			f.snapshots.delete("team-a", "snap")
+			require.True(t, f.snapshots.has("team-a", "snap"), "the setup: the finalizer holds it")
+
+			require.NoError(t, f.sn.pass(t.Context()))
+			assert.Equal(t, !gone, f.snapshots.has("team-a", "snap"))
+			assert.False(t, slices.ContainsFunc(f.rt.callsMade(), func(c string) bool { return strings.HasPrefix(c, "DeleteSnapshot ") }), "this node's mvmd holds none of it")
+		})
+	}
 }

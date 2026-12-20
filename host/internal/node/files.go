@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 
 	"google.golang.org/grpc/status"
 
@@ -20,6 +21,47 @@ const fileChunkBytes = 64 << 10
 // removeFileRelease is the release of the runtime API that added Remove file
 // (runtime-api.md, RA-169).
 const removeFileRelease = 4
+
+// removeServed holds each handler's runtime whose mvmd was found to serve
+// Remove file, so a removal reads its release once rather than at every
+// call. One that later answers the call unsupported, as an mvmd rolled back
+// does, is forgotten.
+type removeServed struct {
+	mu     sync.Mutex
+	served map[v1alpha2.RuntimeServiceClient]bool
+}
+
+// serves answers whether runtime serves Remove file, reading its release
+// while it is not known to.
+func (r *removeServed) serves(ctx context.Context, runtime v1alpha2.RuntimeServiceClient) (uint32, bool, error) {
+	r.mu.Lock()
+	known := r.served[runtime]
+	r.mu.Unlock()
+	if known {
+		return 0, true, nil
+	}
+	info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+	if err != nil {
+		return 0, false, err
+	}
+	if info.GetRelease() < removeFileRelease {
+		return info.GetRelease(), false, nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.served == nil {
+		r.served = map[v1alpha2.RuntimeServiceClient]bool{}
+	}
+	r.served[runtime] = true
+	return info.GetRelease(), true, nil
+}
+
+// forget drops what is known of runtime.
+func (r *removeServed) forget(runtime v1alpha2.RuntimeServiceClient) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.served, runtime)
+}
 
 // fileProblem writes the problem a runtime API failure of a file call
 // answers: a path that names nothing is file-not-found.
@@ -197,15 +239,17 @@ func (a *NodeAPI) patchFile(w http.ResponseWriter, r *http.Request, t *callTarge
 // removeFile removes the file, or the directory when it is empty, waking the
 // VM first. A path that names nothing is the success a repeat answers. A
 // handler whose mvmd serves a release before the call is answered
-// runtime-failed, without waking the VM.
+// runtime-failed, without waking the VM. A removal mvmd refuses is
+// sandbox-not-running when the VM no longer runs, and file-not-removable
+// otherwise.
 func (a *NodeAPI) removeFile(w http.ResponseWriter, r *http.Request, t *callTarget) {
-	info, err := t.runtime.GetRuntimeInfo(r.Context(), &v1alpha2.GetRuntimeInfoRequest{})
+	release, served, err := a.removes.serves(r.Context(), t.runtime)
 	if err != nil {
 		writeRuntimeProblem(w, t.id, "read runtime info", err, nodeapi.ProblemRuntimeFailed)
 		return
 	}
-	if info.GetRelease() < removeFileRelease {
-		detail := fmt.Sprintf("the handler's mvmd serves release %d of the runtime API, and removing a file needs release %d", info.GetRelease(), removeFileRelease)
+	if !served {
+		detail := fmt.Sprintf("the handler's mvmd serves release %d of the runtime API, and removing a file needs release %d", release, removeFileRelease)
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemRuntimeFailed, detail, t.id), false)
 		return
 	}
@@ -213,6 +257,13 @@ func (a *NodeAPI) removeFile(w http.ResponseWriter, r *http.Request, t *callTarg
 		return
 	}
 	_, err = t.runtime.RemoveFile(r.Context(), &v1alpha2.RemoveFileRequest{MachineId: t.machineID, Path: string(t.path)})
+	if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED {
+		a.removes.forget(t.runtime)
+	}
+	if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED && !machineRuns(r.Context(), t) {
+		writeRuntimeProblem(w, t.id, "remove "+string(t.path), err, nodeapi.ProblemFileNotFound)
+		return
+	}
 	if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
 		detail := "remove " + string(t.path) + ": " + status.Convert(err).Message()
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemFileNotRemovable, detail, t.id), false)
@@ -223,6 +274,14 @@ func (a *NodeAPI) removeFile(w http.ResponseWriter, r *http.Request, t *callTarg
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// machineRuns answers whether t's Machine runs, as mvmd answers it; one
+// that cannot be inspected counts as running, so the refusal stands as the
+// guest's.
+func machineRuns(ctx context.Context, t *callTarget) bool {
+	resp, err := t.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: t.machineID})
+	return err != nil || resp.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_RUNNING
 }
 
 // entryKinds maps the runtime API's entry kinds to the node API's.

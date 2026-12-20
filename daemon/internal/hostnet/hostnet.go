@@ -44,6 +44,61 @@ type Config struct {
 	// PoolSize is how many network slots the adapter keeps prepared for
 	// Machines that ask for no address (ADR 0118 item 2). Zero keeps none.
 	PoolSize int
+	// Gateway is the egress gateway every Machine of the node leaves
+	// through (ADR 0118 item 7). Its zero value sends none there.
+	Gateway Gateway
+}
+
+// Gateway is where the node sends what its Machines send out: TCP 80 and
+// 443 and port 53 to the gateway's listeners, at an IPv4 address of the node.
+// The rest of a Machine's UDP, its ICMP and its IPv6 are dropped, and the rest
+// of its TCP follows its policy.
+type Gateway struct {
+	// Address is the IPv4 address of the node the gateway listens on.
+	Address netip.Addr
+	// HTTPPort, TLSPort and DNSPort are the gateway's listeners a Machine's
+	// TCP 80, TCP 443 and UDP and TCP 53 are sent to.
+	HTTPPort, TLSPort, DNSPort uint16
+	// Ports are the gateway's other TCP ports a Machine reaches at Address
+	// itself: its proxy and its LLM listener.
+	Ports []uint16
+}
+
+// On reports whether the node sends its Machines to a gateway.
+func (g Gateway) On() bool { return g.Address.IsValid() }
+
+// tcpPorts are the gateway's TCP ports a Machine reaches.
+func (g Gateway) tcpPorts() []uint16 {
+	return append([]uint16{g.HTTPPort, g.TLSPort, g.DNSPort}, g.Ports...)
+}
+
+func (g Gateway) validate(servesIPv4 bool) error {
+	if !g.On() {
+		if g.HTTPPort != 0 || g.TLSPort != 0 || g.DNSPort != 0 || len(g.Ports) > 0 {
+			return errors.New("the gateway's ports are set and its address is not")
+		}
+		return nil
+	}
+	a := g.Address
+	switch {
+	case !a.Is4():
+		return fmt.Errorf("gateway address %s is not an IPv4 address", a)
+	case !servesIPv4:
+		return fmt.Errorf("gateway address %s is IPv4 and the node does not serve IPv4", a)
+	case a.IsLoopback(), a.IsUnspecified(), a.IsMulticast(), a == netip.AddrFrom4([4]byte{255, 255, 255, 255}):
+		return fmt.Errorf("gateway address %s is not one address of the node", a)
+	}
+	seen := map[uint16]bool{}
+	for _, p := range g.tcpPorts() {
+		switch {
+		case p == 0:
+			return errors.New("a gateway port is 0")
+		case seen[p]:
+			return fmt.Errorf("gateway port %d is named twice", p)
+		}
+		seen[p] = true
+	}
+	return nil
 }
 
 // Network implements machine.Network on the host it runs on.
@@ -126,6 +181,9 @@ func (c Config) Validate() error {
 	}
 	if c.PoolSize < 0 || uint64(c.PoolSize) > uint64(c.MachineAddresses()) {
 		return fmt.Errorf("a pool of %d network slots does not fit the %d addresses the prefixes hold", c.PoolSize, c.MachineAddresses())
+	}
+	if err := c.Gateway.validate(v4); err != nil {
+		return err
 	}
 	return c.VMMUIDRange.Validate()
 }

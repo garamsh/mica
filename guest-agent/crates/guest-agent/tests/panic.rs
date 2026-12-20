@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use guest_agent::{
     Accounts, BootFile, Clock, Console, DiskDevice, DiskError, DiskMount, Disks, EndMethod,
-    Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers, Mounts, Network,
-    NetworkConfig, Power, Resources, System, Users, Uuid,
+    Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers, MachineIdentity, Mounts,
+    Network, NetworkConfig, Power, Resources, System, Users, Uuid,
 };
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -94,6 +94,12 @@ impl Entropy for Unused {
     }
 }
 
+impl MachineIdentity for Unused {
+    fn take(&self, _: &str, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl Clock for Unused {
     fn set_realtime(&self, _: i64) -> io::Result<()> {
         Ok(())
@@ -172,6 +178,7 @@ fn system(log: &Log) -> System {
         console: Arc::new(Recorder(log.clone())),
         entropy: Arc::new(Unused),
         clock: Arc::new(Unused),
+        identity: Arc::new(Unused),
         disks: Arc::new(Unused),
         resources: Arc::new(Unused),
         layers: Arc::new(Unused),

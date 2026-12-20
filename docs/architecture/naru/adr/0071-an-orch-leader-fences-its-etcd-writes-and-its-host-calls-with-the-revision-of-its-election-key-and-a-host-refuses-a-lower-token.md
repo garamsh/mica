@@ -1,6 +1,6 @@
 # ADR 0071: an orch leader fences its etcd writes and its host calls with the revision of its election key, and a host refuses a lower token
 
-> Status: accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-15
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

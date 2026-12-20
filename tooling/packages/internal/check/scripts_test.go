@@ -94,7 +94,6 @@ func runScripts(t *testing.T, built, name string, calls []scriptCall) {
 	log := filepath.Join(dir, "systemctl.log")
 	write(t, filepath.Join(stubs, "systemctl"), "#!/bin/sh\necho \"$*\" >>\""+log+"\"\n", 0o755)
 	write(t, filepath.Join(stubs, "systemd-sysctl"), "#!/bin/sh\necho \"sysctl $*\" >>\""+log+"\"\n", 0o755)
-	write(t, filepath.Join(stubs, "systemd-sysusers"), "#!/bin/sh\n", 0o755)
 	// point returns script with its guard pointed at the test's directory and systemd-sysctl at the
 	// stand-in, and fails unless the script has the guard, so the run below cannot pass for a script
 	// that never reaches systemctl.

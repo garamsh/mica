@@ -1,0 +1,14 @@
+{
+  "id": "node",
+  "version": "1.0.0",
+  "name": "Node.js",
+  "description": "Node.js, npm, npx and corepack from nodejs.org's official Linux build, checked against its SHASUMS256.txt.",
+  "documentationURL": "https://nodejs.org/en/download",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "26",
+      "description": "A major release, such as 26 for its latest, or a release such as 26.15.1."
+    }
+  }
+}

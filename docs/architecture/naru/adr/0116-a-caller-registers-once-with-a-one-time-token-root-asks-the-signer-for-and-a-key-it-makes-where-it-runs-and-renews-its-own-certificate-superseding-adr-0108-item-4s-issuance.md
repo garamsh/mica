@@ -1,6 +1,6 @@
 # ADR 0116: A caller registers once with a one-time token root asks the signer for and a key it makes where it runs, and renews its own certificate, superseding ADR 0108 item 4's issuance
 
-> Status: accepted
+> Status: retired by PR #1250: caller registration was removed with the signer and the Machine API (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-24
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -16,7 +16,7 @@ Drafted for garamsh/naru#409, in goal garamsh/naru#378. It supersedes the part o
 - **The PM's decision on #409 (2026-11-24).** The Machine API's caller is garam-bot's workspace provider, which runs at the execution place: the cluster connector, or the naru-host connector. garam only declares. The caller registers once with a one-time registration token and a key it generates where it runs, and the key never leaves. It renews its own certificate before expiry, in the shape of garam-bot-operator ADR 0088 and ADR 0093.
 - **What ADR 0108 decided instead.** Item 4 makes garam the caller, with a 90-day certificate that root issues by hand (`naructl caller credential`) and garam keeps in AWS Secrets Manager. Its Consequences say that nothing renews a caller automatically. Both break the owner's third rule.
 - **The precedent next door.** garam-bot-operator ADR 0088 (at `404ef0e` of that repository) registers its connector with a token that lives one hour and is good for one attempt, "spends it whatever the outcome", and binds a key the connector made in its own process. Its ADR 0093 makes that the rule for every cluster. GitHub Actions runners register the same way.
-- **What the signer is.** It listens on a unix socket on the control hosts, and nothing outside a control host reaches it ([signer.md](../signer.md)). There may be several signers, replicas that share the authority keys through the bundle and the revocation list through orch's sync. A signer keeps a nonce once on that list until the nonce's expiry, which is how a reissue of root is taken only once ([ADR 0052](./0052-a-reissue-nonce-is-signed-into-the-revocation-list-so-orchs-sync-carries-it-to-every-signer-and-a-peered-signer-refuses-a-reissue-until-it-has-taken-the-list-lately.md)).
+- **What the signer is.** It listens on a unix socket on the control hosts, and nothing outside a control host reaches it ([signer.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/signer.md)). There may be several signers, replicas that share the authority keys through the bundle and the revocation list through orch's sync. A signer keeps a nonce once on that list until the nonce's expiry, which is how a reissue of root is taken only once ([ADR 0052](./0052-a-reissue-nonce-is-signed-into-the-revocation-list-so-orchs-sync-carries-it-to-every-signer-and-a-peered-signer-refuses-a-reissue-until-it-has-taken-the-list-lately.md)).
 - **What a caller reaches.** Only orch's Machine API listener (ADR 0108 item 3), and that listener serves no other route.
 
 ## Decision
@@ -93,7 +93,7 @@ Drafted for garamsh/naru#409, in goal garamsh/naru#378. It supersedes the part o
 - The signer gains `POST /v1/caller-token`, `POST /v1/caller-register`, `POST /v1/caller-renew` and `POST /v1/revoke-caller`, root's issuance moves to `POST /v1/caller-issue`, and `POST /v1/caller` answers 410. naructl gains `caller token` and `caller revoke`. `lib/identity`'s `Identity` carries the certificate's expiry and public key, and its revocation list the revoked caller names.
 - A caller that loses its renewal's answer needs a person and a new token, which the Options considered meant to spare it; the window to retry is the rest of its certificate's 30 days.
 - Orch's Machine API listener serves two routes besides `/machines/v1alpha1/`'s resources.
-- garam's Workspace controller holds no caller pair. [machines.md](../machines.md) §The first user says what holds it instead.
+- garam's Workspace controller holds no caller pair. [machines.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/machines.md) §The first user says what holds it instead.
 
 ## Signs the decision was wrong
 

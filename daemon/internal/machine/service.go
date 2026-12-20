@@ -33,6 +33,12 @@ type Service interface {
 	// place of the ones it holds, validated as Create validates them and
 	// recorded before the boot (ADR 0052).
 	StartWith(ctx context.Context, id MachineID, update RunUpdate) error
+	// StartWithHardware is Start, or StartWith for a non-nil update, that
+	// gives a Created or Stopped Machine the hardware for this start and its
+	// later ones (ADR 0180 item 7). A Running Machine is ErrPreconditionFailed
+	// unless the hardware equals its own; hardware the Driver's capabilities
+	// do not report is ErrUnsupported.
+	StartWithHardware(ctx context.Context, id MachineID, update *RunUpdate, hardware Hardware) error
 	// Stop asks the guest to stop, waits up to grace, then forces the VMM down.
 	Stop(ctx context.Context, id MachineID, grace time.Duration) error
 	// ForceStop ends the Machine's VMM at once, with no request to the guest and
@@ -87,6 +93,18 @@ type Service interface {
 	// policy equal to the one in effect succeeds and changes nothing, and a
 	// failure leaves the one in effect.
 	SetNetworkPolicy(ctx context.Context, id MachineID, policy NetworkPolicy) error
+	// AttachLayer and DetachLayer attach and detach the node's plugin layer of
+	// the digest, read-only and shared by any number of Machines (ADR 0180).
+	// A node with no layer directory, and a Paused or Faulted Machine, are
+	// ErrPreconditionFailed; a digest the directory holds no file of is
+	// ErrNotFound.
+	AttachLayer(ctx context.Context, id MachineID, digest string) error
+	DetachLayer(ctx context.Context, id MachineID, digest string) error
+	// ApplyPlugins has the Running Machine's guest merge the plugins, the
+	// whole list, and returns each service's exec. A layer the Machine has not
+	// attached, a guest that did not name FeaturePlugins at its boot and a
+	// plugin the guest refuses for its base are ErrPreconditionFailed.
+	ApplyPlugins(ctx context.Context, id MachineID, plugins []Plugin) ([]PluginServiceExec, error)
 
 	// The guest access calls need the Machine Running and fail with
 	// ErrPreconditionFailed otherwise.
@@ -162,7 +180,7 @@ type Service interface {
 	// that name two snapshots, or none, are a failed precondition. The cgroup,
 	// in a form CgroupPath reads, is the restored Machine's as Create's is its
 	// Machine's; empty is none, and a snapshot carries none.
-	RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, cgroup string, policy NetworkPolicy, routed ...netip.Prefix) error
+	RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, opts RestoreOptions, policy NetworkPolicy, routed ...netip.Prefix) error
 	// DeleteSnapshotRef is DeleteSnapshot of the snapshot a reference names. A
 	// digest no snapshot has names an absent snapshot; an identifier whose
 	// snapshot has another digest is a failed precondition.
@@ -210,6 +228,8 @@ type machineLock struct {
 }
 
 type service struct {
+	// layers is nil where the node has no layer directory (ADR 0180).
+	layers     Layers
 	driver     Driver
 	supervisor Supervision
 	network    Network

@@ -1,6 +1,6 @@
 # ADR 0042: the groups engine plans from observation alone and replaces a stateful member only after its fence has passed
 
-> Status: accepted
+> Status: retired by PR #1250: orch's groups engine was removed with orch (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

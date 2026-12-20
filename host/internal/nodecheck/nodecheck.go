@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/garamsh/mvmd/lib/hostapi"
 )
 
 // ConditionType is the Node condition the node agent writes.
@@ -60,12 +58,18 @@ type Runtime struct {
 	Handlers []string
 }
 
+// The values of Report.Virtualization (naru ADR 0110 item 3).
+const (
+	VirtualizationMetal  = "metal"
+	VirtualizationNested = "nested"
+)
+
 // Report is a check's results and how the node runs its VMs.
 type Report struct {
 	Results []Result
-	// Virtualization is hostapi.VirtualizationNested when the node is
+	// Virtualization is VirtualizationNested when the node is
 	// itself a virtual machine, whose VMs run on nested virtualization, and
-	// hostapi.VirtualizationMetal otherwise.
+	// VirtualizationMetal otherwise.
 	Virtualization string
 }
 
@@ -80,7 +84,7 @@ func (r Report) Met() bool {
 func (r Report) Condition() (status, reason, message string) {
 	if r.Met() {
 		how := "on bare metal"
-		if r.Virtualization == hostapi.VirtualizationNested {
+		if r.Virtualization == VirtualizationNested {
 			how = "in a virtual machine, on nested virtualization, which is slower than bare metal"
 		}
 		return "True", ReasonMet, "the node meets mvmd's requirements and runs its VMs " + how
@@ -255,9 +259,9 @@ func handler(name string, served []string) Result {
 // which a CPU running under a hypervisor reports (naru ADR 0110 item 3).
 func (c *checker) virtualization() string {
 	if c.cpuFlag("hypervisor") != "" {
-		return hostapi.VirtualizationNested
+		return VirtualizationNested
 	}
-	return hostapi.VirtualizationMetal
+	return VirtualizationMetal
 }
 
 // cpuFlag answers the first of flags that /proc/cpuinfo lists, or empty.

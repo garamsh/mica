@@ -202,6 +202,10 @@ type Spec struct {
 	// supervisor, in a form CgroupPath reads, as the client gave it; empty
 	// keeps the node's own parents. Fixed for the Machine's life.
 	Cgroup string
+	// Hostname is the hostname a restore gave the guest with a new identity
+	// (ADR 0172); empty for a created Machine and for a restore that kept the
+	// snapshot's identity. A snapshot carries none.
+	Hostname string
 }
 
 // Machine is a Machine as Inspect reports it.
@@ -238,6 +242,13 @@ type Machine struct {
 	// never booted, an OS-form Machine and a record written before it existed,
 	// and a call that needs a feature is refused while it is (ADR 0118 item 12).
 	Agent *GuestAgent
+	// Layers are the plugin layers the Machine has attached, in the order it
+	// attached them (ADR 0180); a Created or Stopped Machine's are plugged at
+	// its next start, after its disks.
+	Layers []Layer
+	// Hardware is what the Machine's last start that named one gave it, kept
+	// for its later starts (ADR 0180 item 7).
+	Hardware Hardware
 	// Network is the identity mvmd assigned for the Machine's life.
 	Network NetworkIdentity
 	// FailureReason is the reason for the last failure, empty if none.
@@ -341,6 +352,7 @@ func (m Machine) clone() Machine {
 		m.Entrypoint = &entrypoint
 	}
 	m.Agent = m.Agent.clone()
+	m.Layers = slices.Clone(m.Layers)
 	if m.EntrypointEnd != nil {
 		end := *m.EntrypointEnd
 		m.EntrypointEnd = &end
@@ -389,4 +401,10 @@ func (m Machine) attachment(disk DiskID) (DiskAttachment, bool) {
 		}
 	}
 	return DiskAttachment{}, false
+}
+
+// Hardware is what a start gives a Machine beyond its resources (ADR 0180
+// item 7).
+type Hardware struct {
+	NestedVirtualization bool
 }

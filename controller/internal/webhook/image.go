@@ -176,7 +176,7 @@ func (h *imagePinHandler) Handle(ctx context.Context, req admission.Request) adm
 			fields[i].set(pinned)
 		}
 		delete(sboms, res.Container)
-		if res.Err == nil && res.Artifact.SBOM != "" {
+		if res.Artifact.SBOM != "" {
 			sboms[res.Container] = res.Artifact.SBOM
 		}
 	}

@@ -43,7 +43,9 @@ const Version = "mvmd.runtime.v1alpha2"
 const (
 	DriverName    = "runtimeapifake"
 	DriverVersion = "1"
-	cpuModel      = "runtimeapifake"
+	// GuestAgentDigest is the Guest Agent initrd digest the fake's Driver reports pinned.
+	GuestAgentDigest = "6a4e3c1d4f2a9e7b5d6c8a1f2e3d0b8f6a4e3c1d4f2a9e7b5d6c8a1f2e3d0b8f"
+	cpuModel         = "runtimeapifake"
 )
 
 // MaxVCPUs is the most vCPUs the fake's Driver accepts for a Machine, its one limit.
@@ -88,6 +90,9 @@ type Server struct {
 	diskSnapshots map[string]*diskSnapshot
 	// pullable are the images a pull fetches, by digest.
 	pullable map[string]pullable
+	// layers are the layers the node's layer directory holds, by digest; nil on a node with no
+	// layer directory.
+	layers map[string]layerFile
 	// bootSets are the boot sets a client added, by name, with the Creates resolving each.
 	bootSets map[string]*bootSet
 	deadline fence
@@ -105,7 +110,8 @@ type Server struct {
 type Option func(*Server)
 
 // WithCapabilities sets the Driver's capabilities. Without it the Driver has the snapshot, the
-// disk hotplug, the CPU, memory and disk resize, and the console capabilities.
+// disk hotplug, the CPU, memory and disk resize, the console and the nested virtualization
+// capabilities.
 func WithCapabilities(capabilities ...v1alpha2.Capability) Option {
 	return func(s *Server) { s.capabilities = slices.Clone(capabilities) }
 }
@@ -126,6 +132,7 @@ func New(options ...Option) *Server {
 		capabilities: []v1alpha2.Capability{
 			v1alpha2.Capability_CAPABILITY_SNAPSHOT, v1alpha2.Capability_CAPABILITY_DISK_HOTPLUG, v1alpha2.Capability_CAPABILITY_CPU_RESIZE,
 			v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE, v1alpha2.Capability_CAPABILITY_DISK_RESIZE, v1alpha2.Capability_CAPABILITY_CONSOLE,
+			v1alpha2.Capability_CAPABILITY_NESTED_VIRTUALIZATION,
 		},
 		now:            time.Now,
 		images:         map[string]*v1alpha2.Image{},
@@ -249,10 +256,11 @@ func (s *Server) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest
 		Release:        v1alpha2.Release,
 		EventRetention: uint32(s.eventRetention),
 		Drivers: []*v1alpha2.DriverInfo{{
-			Driver:       &v1alpha2.Driver{Name: DriverName, Version: DriverVersion},
-			Capabilities: slices.Clone(s.capabilities),
-			CpuModel:     cpuModel,
-			Limits:       &v1alpha2.DriverLimits{MaxVcpus: MaxVCPUs},
+			Driver:           &v1alpha2.Driver{Name: DriverName, Version: DriverVersion},
+			Capabilities:     slices.Clone(s.capabilities),
+			CpuModel:         cpuModel,
+			Limits:           &v1alpha2.DriverLimits{MaxVcpus: MaxVCPUs},
+			GuestAgentDigest: GuestAgentDigest,
 		}},
 		Capacity: &v1alpha2.NodeCapacity{
 			Cpus: HostCPUs, MemoryBytes: HostMemoryBytes, StateTotalBytes: StateBytes, StateAvailableBytes: StateBytes - min(used, StateBytes),

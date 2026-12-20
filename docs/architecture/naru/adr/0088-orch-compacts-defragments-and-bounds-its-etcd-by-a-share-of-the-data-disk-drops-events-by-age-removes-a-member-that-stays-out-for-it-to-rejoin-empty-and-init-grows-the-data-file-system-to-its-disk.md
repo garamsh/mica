@@ -1,11 +1,11 @@
 # ADR 0088: orch compacts, defragments and bounds its etcd by a share of the data disk, drops events by age, removes a member that stays out for it to rejoin empty, and init grows the data file system to its disk
 
-> Status: accepted; item 4's condition that an armed member's live data be under half the quota for it to be defragmented, and its judgment of an armed member's live data from any status, superseded in part (an armed member over half its quota is defragmented whatever it counts in use) by [ADR 0131](./0131-the-housekeeper-defragments-an-armed-member-over-half-its-quota-whatever-it-counts-in-use-and-judges-an-armed-members-live-data-only-from-a-defragmentations-count-superseding-adr-0088-and-0104-in-part.md)
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted; item 4's condition that an armed member's live data be under half the quota for it to be defragmented, and its judgment of an armed member's live data from any status, superseded in part (an armed member over half its quota is defragmented whatever it counts in use) by [ADR 0131](./0131-the-housekeeper-defragments-an-armed-member-over-half-its-quota-whatever-it-counts-in-use-and-judges-an-armed-members-live-data-only-from-a-defragmentations-count-superseding-adr-0088-and-0104-in-part.md)
 > Date: 2026-11-21
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#278, part of goal garamsh/naru#262. It extends [ADR 0071](./0071-an-orch-leader-fences-its-etcd-writes-and-its-host-calls-with-the-revision-of-its-election-key-and-a-host-refuses-a-lower-token.md) (the leader is the one that acts) and the event log of [orch.md](../orch.md).
+Drafted for garamsh/naru#278, part of goal garamsh/naru#262. It extends [ADR 0071](./0071-an-orch-leader-fences-its-etcd-writes-and-its-host-calls-with-the-revision-of-its-election-key-and-a-host-refuses-a-lower-token.md) (the leader is the one that acts) and the event log of [orch.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/orch.md).
 
 ## Context
 

@@ -1,0 +1,12 @@
+{{- /*
+The release's namespace, for the plain manifests, which have no helm install --create-namespace to
+make it.
+*/ -}}
+{{- if .Values.createNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Release.Namespace }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+{{- end }}

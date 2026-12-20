@@ -1,0 +1,5 @@
+#!/bin/sh
+# The display plugin's websockify: WebSocket on port 6080 of every address, passed to the VNC
+# server on the loopback.
+set -eu
+exec websockify 6080 127.0.0.1:5900

@@ -1,6 +1,6 @@
 # ADR 0115: hostd gives a resumed Machine the CA its gateway holds for its workspace, by writing the two files through the Guest Agent after the restore, amending ADR 0098
 
-> Status: accepted
+> Status: retired by PR #1250: mvm-hostd was removed with the old cluster (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

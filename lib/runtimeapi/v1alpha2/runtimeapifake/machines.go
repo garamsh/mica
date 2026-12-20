@@ -31,6 +31,10 @@ type machine struct {
 	files *guestFiles
 	// execs are the commands the guest was asked to run, by exec identifier.
 	execs map[string]*guestExec
+	// plugins are the plugins the guest merged at the last Apply plugins, and serviceStarts how
+	// often each "<plugin>/<service>" started; a Machine that leaves Running merges none.
+	plugins       []*v1alpha2.Plugin
+	serviceStarts map[string]int
 }
 
 func (m *machine) running() bool {
@@ -48,11 +52,12 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 	switch state {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		if m.pb.GetGuestAgent() == nil && m.pb.GetOsBoot() == nil {
-			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal}}
+			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal, featurePlugins}}
 		}
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 	default:
 		m.cutShort("the Machine left Running")
+		m.plugins = nil
 		if m.console != nil {
 			close(m.console)
 			m.console = nil
@@ -271,6 +276,9 @@ func (s *Server) StartMachine(_ context.Context, req *v1alpha2.StartMachineReque
 		if req.GetRunUpdate() != nil {
 			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "a Running Machine takes no run update the fake could compare with its record")
 		}
+		if h := req.GetHardware(); h != nil && !proto.Equal(h, hardwareOrNone(m.pb.GetHardware())) {
+			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" is Running; other hardware takes a stop and a start")
+		}
 		return &v1alpha2.StartMachineResponse{Machine: proto.CloneOf(m.pb)}, nil
 	case v1alpha2.MachineState_MACHINE_STATE_CREATED, v1alpha2.MachineState_MACHINE_STATE_STOPPED:
 	default:
@@ -278,6 +286,15 @@ func (s *Server) StartMachine(_ context.Context, req *v1alpha2.StartMachineReque
 	}
 	if err := s.startable(m); err != nil {
 		return nil, err
+	}
+	if h := req.GetHardware(); h.GetNestedVirtualization() && !s.capable(v1alpha2.Capability_CAPABILITY_NESTED_VIRTUALIZATION) {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, "the Driver cannot give nested virtualization")
+	}
+	if h := req.GetHardware(); h != nil {
+		m.pb.Hardware = nil
+		if h.GetNestedVirtualization() {
+			m.pb.Hardware = proto.CloneOf(h)
+		}
 	}
 	if u := req.GetRunUpdate(); u != nil {
 		m.pb.EnvNames = nil
@@ -446,4 +463,12 @@ func (s *Server) EndEntrypoint(machineID string, end *v1alpha2.ExecRecord) bool 
 	m.pb.EntrypointEnd = end
 	s.setState(m, v1alpha2.MachineState_MACHINE_STATE_STOPPED)
 	return true
+}
+
+// hardwareOrNone is the hardware a Machine reports, an empty one for none.
+func hardwareOrNone(h *v1alpha2.Hardware) *v1alpha2.Hardware {
+	if h == nil {
+		return &v1alpha2.Hardware{}
+	}
+	return h
 }

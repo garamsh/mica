@@ -1,0 +1,391 @@
+{{- /*
+The node agent DaemonSet (ADR 0120 item 4): mvm-node and one mvmd per RuntimeClass handler in one
+Pod per selected node. It is privileged and on the host's network and PID namespace: mvmd makes taps
+and nftables tables, runs each VMM in its Pod's cgroup and reads /dev/kvm, and the shim on the node
+reaches mvm-node at /run/mvmd/node/shim.sock.
+*/ -}}
+{{- $ns := .Release.Namespace -}}
+{{- $state := clean .Values.node.stateDir -}}
+{{- $egress := include "mvmd.egressControl" . -}}
+{{- $nodeConfig := and .Values.node.nodeAPI.tlsSecretName true -}}
+{{- if and .Values.node.metricsAddress (not $nodeConfig) -}}
+{{- fail "node.metricsAddress is set in mvm-node's configuration file, which needs node.nodeAPI.tlsSecretName" -}}
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mvm-node
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+---
+{{- /* What mvm-node reads and writes through the API server (docs/architecture/workspace.md). */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mvm-node
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/resize]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [nodes/status]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+  - apiGroups: [node.k8s.io]
+    resources: [runtimeclasses]
+    verbs: [get]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes]
+    verbs: [get, patch]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/status]
+    verbs: [patch]
+  - apiGroups: [extensions.agents.x-k8s.io]
+    resources: [sandboxtemplates]
+    verbs: [get]
+  - apiGroups: [mvmd.garam.sh]
+    resources: [sandboxsnapshots]
+    verbs: [get, list, patch]
+  - apiGroups: [mvmd.garam.sh]
+    resources: [sandboxsnapshots/status]
+    verbs: [patch]
+  - apiGroups: [mvmd.garam.sh]
+    resources: [egresspolicies, egressroutes]
+    verbs: [list]
+  - apiGroups: [mvmd.garam.sh]
+    resources: [egressroutes/status]
+    verbs: [patch]
+  - apiGroups: [mvmd.garam.sh]
+    resources: [trustpolicies]
+    verbs: [get]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+  - nonResourceURLs: [/.well-known/openid-configuration, /openid/v1/jwks]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mvm-node
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mvm-node
+subjects:
+  - kind: ServiceAccount
+    name: mvm-node
+    namespace: {{ $ns }}
+---
+{{- /* A token of its own ServiceAccount for the decision server (ADR 0158), by TokenRequest. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mvm-node
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [mvm-node]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mvm-node
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mvm-node
+subjects:
+  - kind: ServiceAccount
+    name: mvm-node
+    namespace: {{ $ns }}
+{{- if .Values.gateway.enabled }}
+---
+{{- /* The EgressRoutes' keys, which mvm-node alone reads and seals to the gateway's key (ADR 0175). */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mvm-node-route-keys
+  namespace: {{ .Values.gateway.namespace }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mvm-node-route-keys
+  namespace: {{ .Values.gateway.namespace }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mvm-node-route-keys
+subjects:
+  - kind: ServiceAccount
+    name: mvm-node
+    namespace: {{ $ns }}
+{{- end }}
+---
+{{- /*
+Each handler's mvmd configuration: the handler's own values, under what the chart sets. The state
+directory is the node's, at the same path in the Pod. The layer directory is mvm-node's plugin
+cache, on the state directory's file system, from which a VM attaches a plugin's layers (ADR 0180).
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mvmd-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+data:
+  {{- range $h, $handler := .Values.node.handlers }}
+  {{- $set := dict
+    "socket" (dict "path" (include "mvmd.runtimeSocket" $h) "mode" "0660")
+    "state_dir" (printf "%s/%s" $state $h)
+    "driver" $handler.driver
+    "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
+    "layers" (dict "directory" (printf "%s/mvm-node/plugins/sha256" $state))
+  }}
+  {{- $t := $.Values.gateway.transparent }}
+  {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
+  {{- $_ := set $set "network" (dict "gateway" (dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort))) }}
+  {{- end }}
+  {{ $h }}.json: |
+    {{- mustMergeOverwrite (deepCopy ($handler.config | default dict)) $set | toPrettyJson | nindent 4 }}
+  {{- end }}
+{{- if $nodeConfig }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mvm-node-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- $api := dict
+      "tls" (dict "certFile" "/etc/mvm-node/tls/tls.crt" "keyFile" "/etc/mvm-node/tls/tls.key")
+      "authentication" .Values.node.nodeAPI.authentication
+      "authorization" .Values.node.nodeAPI.authorization
+      "preview" .Values.node.nodeAPI.preview
+    }}
+    {{- $cfg := dict "nodeAPI" $api }}
+    {{- with .Values.node.metricsAddress }}{{- $_ := set $cfg "metricsAddress" . }}{{- end }}
+    {{- toYaml $cfg | nindent 4 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mvm-node
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mvm-node
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mvm-node
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+    spec:
+      serviceAccountName: mvm-node
+      hostNetwork: true
+      hostPID: true
+      dnsPolicy: ClusterFirstWithHostNet
+      priorityClassName: system-node-critical
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: mvm-node
+          image: {{ include "mvmd.image" (dict "image" .Values.node.image "root" .) }}
+          imagePullPolicy: {{ .Values.node.image.pullPolicy }}
+          command: [mvm-node]
+          args:
+            - --state={{ $state }}/mvm-node/state.json
+            - --host-root=/host
+            - --node-api-address=:{{ .Values.node.nodeAPI.port }}
+            {{- with .Values.node.nodeAPI.endpoint }}
+            - --node-api-endpoint={{ . }}
+            {{- end }}
+            {{- if $nodeConfig }}
+            - --node-api-config=/etc/mvm-node/config/config.yaml
+            {{- end }}
+            {{- range $h, $_ := .Values.node.handlers }}
+            - --runtime={{ $h }}={{ include "mvmd.runtimeSocket" $h }}
+            {{- end }}
+            {{- with .Values.node.idleAfter }}
+            - --idle-after={{ . }}
+            {{- end }}
+            {{- with .Values.node.diskAfter }}
+            - --disk-after={{ . }}
+            {{- end }}
+            {{- with .Values.node.wakeReserve }}
+            - --wake-reserve={{ . }}
+            {{- end }}
+            {{- with .Values.node.diskSleepMemory }}
+            - --disk-sleep-memory={{ . }}
+            {{- end }}
+            {{- with .Values.node.reclaimAfter }}
+            - --reclaim-after={{ . }}
+            {{- end }}
+            {{- with .Values.node.templateDiskBudget }}
+            - --template-disk-budget={{ . }}
+            {{- end }}
+            {{- if $egress }}
+            - --egress-control={{ include "mvmd.gatewayRunDir" . }}/control.sock
+            - --egress-listen={{ .Values.gateway.listenAddress }}
+            - --egress-secret-namespace={{ .Values.gateway.namespace }}
+            {{- with .Values.node.egressForbidden }}
+            - --egress-forbidden={{ join "," . }}
+            {{- end }}
+            {{- end }}
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          ports:
+            - name: node-api
+              containerPort: {{ .Values.node.nodeAPI.port }}
+          securityContext:
+            privileged: true
+          {{- with .Values.node.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: state
+              mountPath: {{ $state }}
+            - name: run-mvmd
+              mountPath: /run/mvmd
+            - name: host-root
+              mountPath: /host
+              readOnly: true
+              mountPropagation: HostToContainer
+            {{- if $egress }}
+            - name: run-gateway
+              mountPath: {{ include "mvmd.gatewayRunDir" . }}
+            {{- end }}
+            {{- if $nodeConfig }}
+            - name: node-config
+              mountPath: /etc/mvm-node/config
+              readOnly: true
+            - name: node-api-tls
+              mountPath: /etc/mvm-node/tls
+              readOnly: true
+            {{- end }}
+        {{- range $h, $_ := .Values.node.handlers }}
+        - name: {{ $h }}
+          image: {{ include "mvmd.image" (dict "image" $.Values.node.image "root" $) }}
+          imagePullPolicy: {{ $.Values.node.image.pullPolicy }}
+          command: [mvmd, -config, /etc/mvmd/{{ $h }}.json]
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: state
+              mountPath: {{ $state }}
+            - name: run-mvmd
+              mountPath: /run/mvmd
+            - name: dev
+              mountPath: /dev
+            - name: cgroup
+              mountPath: /sys/fs/cgroup
+            - name: lib-modules
+              mountPath: /lib/modules
+              readOnly: true
+            - name: mvmd-config
+              mountPath: /etc/mvmd
+              readOnly: true
+        {{- end }}
+      volumes:
+        - name: state
+          hostPath:
+            path: {{ $state }}
+            type: DirectoryOrCreate
+        - name: run-mvmd
+          hostPath:
+            path: /run/mvmd
+            type: DirectoryOrCreate
+        - name: host-root
+          hostPath:
+            path: /
+            type: Directory
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
+        - name: cgroup
+          hostPath:
+            path: /sys/fs/cgroup
+            type: Directory
+        - name: lib-modules
+          hostPath:
+            path: /lib/modules
+            type: Directory
+        - name: mvmd-config
+          configMap:
+            name: mvmd-config
+        {{- if $egress }}
+        - name: run-gateway
+          hostPath:
+            path: {{ include "mvmd.gatewayRunDir" . }}
+            type: DirectoryOrCreate
+        {{- end }}
+        {{- if $nodeConfig }}
+        - name: node-config
+          configMap:
+            name: mvm-node-config
+        - name: node-api-tls
+          secret:
+            secretName: {{ .Values.node.nodeAPI.tlsSecretName }}
+        {{- end }}

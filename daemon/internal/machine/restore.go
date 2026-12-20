@@ -240,6 +240,14 @@ func (s *service) reconcileDisks(ctx context.Context) error {
 				errs = append(errs, err)
 			}
 		}
+		for _, l := range slices.Clone(rec.Machine.Layers) {
+			if rec.Machine.State != StateRunning {
+				break
+			}
+			if err := s.settleLayer(ctx, rec, l.Digest); err != nil {
+				errs = append(errs, err)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -270,6 +278,32 @@ func (s *service) settleDisk(ctx context.Context, rec *Record, att DiskAttachmen
 			recorded = fmt.Errorf("record the restored disks of %q: %w", rec.ID, err)
 		}
 		return errors.Join(recorded, s.giveBack(ctx, disk))
+	}
+	return nil
+}
+
+// settleLayer checks one layer of a Running Machine's record against its VMM
+// and its guest, as settleDisk does a disk (ADR 0180 item 5): a layer the VMM
+// has no drive for is dropped from the record, a hot-plugged one is found by
+// the guest again.
+func (s *service) settleLayer(ctx context.Context, rec *Record, digest string) error {
+	disk := layerDisk(digest)
+	state, err := s.driver.Drive(ctx, rec.ID, disk)
+	if err != nil {
+		return s.faultRestored(ctx, rec, "layer %s: the drives of the VMM could not be read after mvmd restarted: %v", digest, err)
+	}
+	switch state {
+	case DriveHotPlugged:
+		if err := s.guest.FindDisk(ctx, rec.ID, layerAttachment(digest)); err != nil {
+			return s.faultRestored(ctx, rec, "layer %s is on the VMM and the guest could not find it after mvmd restarted: %v", digest, err)
+		}
+	case DriveAbsent:
+		next := rec.Machine.clone()
+		next.Layers = slices.DeleteFunc(next.Layers, func(l Layer) bool { return l.Digest == digest })
+		if err := s.commit(ctx, rec, next); err != nil {
+			s.setMachine(rec, &next)
+			return fmt.Errorf("record the restored layers of %q: %w", rec.ID, err)
+		}
 	}
 	return nil
 }

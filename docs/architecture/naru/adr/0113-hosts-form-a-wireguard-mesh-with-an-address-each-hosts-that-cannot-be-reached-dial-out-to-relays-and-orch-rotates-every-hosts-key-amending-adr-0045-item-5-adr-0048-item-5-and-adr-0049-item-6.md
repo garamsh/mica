@@ -1,6 +1,6 @@
 # ADR 0113: hosts form a WireGuard mesh with an address each, hosts that cannot be reached dial out to relays, and orch rotates every host's key, amending ADR 0045 item 5, ADR 0048 item 5 and ADR 0049 item 6
 
-> Status: accepted
+> Status: retired by PR #1250: the WireGuard mesh and its relays were removed with mvm-hostd (garamsh/mvmd#1148); it was accepted
 > Date: 2026-11-24
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -9,9 +9,9 @@ Drafted for garamsh/naru#373 (goal 3). It decides the host mesh of #373 §2: "Wi
 
 ## Context
 
-- **What the tunnel carries.** With `--tunnel`, hostd makes a WireGuard interface and its key, which it never returns or logs. `GET /v1/tunnel` shows the public key, the port and the Machine prefixes. Orch's network reconciler puts every other answering host as a peer (`PUT /v1/peers`), at the host's address with the tunnel's port and with its Machine prefixes and Pod prefixes as allowed IPs ([host.md](../host.md) §The tunnel; [orch.md](../orch.md) §Networks). The tunnel carries microVM traffic between hosts. It has no address of its own, so a host's own traffic (a proxy, a disk copy) leaves by the LAN with a source no peer allows.
+- **What the tunnel carries.** With `--tunnel`, hostd makes a WireGuard interface and its key, which it never returns or logs. `GET /v1/tunnel` shows the public key, the port and the Machine prefixes. Orch's network reconciler puts every other answering host as a peer (`PUT /v1/peers`), at the host's address with the tunnel's port and with its Machine prefixes and Pod prefixes as allowed IPs ([host.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md) §The tunnel; [orch.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/orch.md) §Networks). The tunnel carries microVM traffic between hosts. It has no address of its own, so a host's own traffic (a proxy, a disk copy) leaves by the LAN with a source no peer allows.
 - **Every peer is dialled at its address.** That holds for hosts on one LAN and fails for a host behind NAT or a firewall that admits no inbound, which is the case for user infrastructure and for a bare-metal host at another site.
-- **Enrollment already goes outward.** A host sends its enrollment key to orch's URL and polls until it is admitted ([orch.md](../orch.md) §Enrollment). It never needs to be dialled to join.
+- **Enrollment already goes outward.** A host sends its enrollment key to orch's URL and polls until it is admitted ([orch.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/orch.md) §Enrollment). It never needs to be dialled to join.
 - **Keys are never rotated.** A host's tunnel key is made at its first start and kept.
 - **Precedents.** Fly.io carries "backhaul between Fly.io servers over WireGuard tunnels" (docs.fly.io/reference/fly-proxy, read 2026-11-24). Ubicloud encrypts the private network between its hosts with IPsec (ubicloud/ubicloud `README.md` at `8417580759fd085fa20031dde0ba1f6ae1f3152f`). #373 §3 names the outbound-only pattern for things a user runs: "like GitHub self-hosted runners, Rancher agents and the Terraform Cloud agent".
 

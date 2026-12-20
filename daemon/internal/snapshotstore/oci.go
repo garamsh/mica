@@ -8,8 +8,8 @@ import (
 )
 
 // The media types of a snapshot (ADR 0118 item 8). The format's version is in
-// ArtifactType: a store reads only the version it writes, and a later format is
-// a new artifact type.
+// ArtifactType: a later format is a new artifact type, and a store reads the
+// formats in readFormats.
 const (
 	ArtifactType    = "application/vnd.garam.mvmd.snapshot.v1"
 	ConfigMediaType = "application/vnd.garam.mvmd.snapshot.config.v1+json"
@@ -23,6 +23,39 @@ const (
 	indexMediaType    = "application/vnd.oci.image.index.v1+json"
 	layoutVersion     = "1.0.0"
 )
+
+// format is one version of the snapshot format: the artifact type of its
+// manifest, the media type of its config and the form of the record in it.
+type format struct {
+	artifactType    string
+	configMediaType string
+	recordVersion   int
+}
+
+// readFormats are the formats a store reads: the one it writes, and the one the
+// previous minor release wrote (ADR 0188 item 7), so a node upgraded one minor
+// restores what it held before. A change of format adds its predecessor here
+// beside a fixture of it in testdata, named by the release that wrote it, and
+// drops the entry two minor releases old. The format of v0.1.0-dev.6 is the one
+// this release writes.
+var readFormats = []format{
+	{artifactType: ArtifactType, configMediaType: ConfigMediaType, recordVersion: recordVersion},
+}
+
+// formatOf returns the format of a manifest, or refuses one this store does
+// not read, naming those it does.
+func formatOf(m manifest) (format, error) {
+	for _, f := range readFormats {
+		if m.ArtifactType == f.artifactType && m.Config.MediaType == f.configMediaType {
+			return f, nil
+		}
+	}
+	read := make([]string, 0, len(readFormats))
+	for _, f := range readFormats {
+		read = append(read, f.artifactType)
+	}
+	return format{}, fmt.Errorf("the manifest is of artifact type %q with a config of %q, this store reads %s", m.ArtifactType, m.Config.MediaType, strings.Join(read, ", "))
+}
 
 // The annotations of a chunk: the file it is part of and where in it.
 const (

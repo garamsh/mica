@@ -58,3 +58,11 @@ func TestTag(t *testing.T) {
 	assert.Equal(t, "1.0.0-debian-24.04_LTS-amd64", plugin.Tag("1.0.0", b))
 	assert.Equal(t, "_x-ubuntu--arm64", plugin.Tag("+x", plugin.Base{OSID: "ubuntu", Architecture: "arm64"}))
 }
+
+func TestRepository(t *testing.T) {
+	assert.Equal(t, "registry.garam.sh/mvmd/plugins/node", plugin.Repository(plugin.DefaultRepositoryPrefix, "node"))
+	assert.Equal(t, "ghcr.io/acme/plugins/docker", plugin.Repository("ghcr.io/acme/plugins/", "docker"))
+	b := plugin.Base{OSID: "debian", OSVersionID: "12", Architecture: "amd64"}
+	assert.Equal(t, "registry.garam.sh/mvmd/plugins/go:1.2.0-debian-12-amd64",
+		plugin.Repository(plugin.DefaultRepositoryPrefix, "go")+":"+plugin.Tag("1.2.0", b))
+}

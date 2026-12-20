@@ -6,6 +6,7 @@ package firecracker
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 
@@ -38,6 +39,30 @@ type Config struct {
 	Initrd       string
 	InitrdSHA256 string
 	Dirs         RunDirs
+	// Userfaultfd is the node's userfaultfd device, which UserfaultfdDevice
+	// finds, or empty where there is none. With it a restore serves the guest's
+	// memory from the snapshot's chunks as the guest touches it (ADR 0177);
+	// without it the VMM maps the unpacked memory file.
+	Userfaultfd string
+}
+
+// userfaultfdDevice is where Linux 6.1 and later offer userfaultfd to a process
+// that may open the node, as Firecracker v1.17.0 creates it
+// (docs/snapshotting/handling-page-faults-on-snapshot-resume.md).
+const userfaultfdDevice = "/dev/userfaultfd"
+
+// UserfaultfdDevice returns the node's userfaultfd device, or empty when the
+// kernel offers none.
+func UserfaultfdDevice() string {
+	if isCharDevice(userfaultfdDevice) {
+		return userfaultfdDevice
+	}
+	return ""
+}
+
+func isCharDevice(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 func (c Config) files() vmmconfig.Files {
@@ -63,6 +88,9 @@ func New(cfg Config) (*Driver, error) {
 	if err := vmmconfig.Check("firecracker", cfg.files(), cfg.Dirs); err != nil {
 		return nil, err
 	}
+	if cfg.Userfaultfd != "" && !isCharDevice(cfg.Userfaultfd) {
+		return nil, fmt.Errorf("firecracker: the userfaultfd device %s is not a character device", cfg.Userfaultfd)
+	}
 	model, err := hostcpu.Model()
 	if err != nil {
 		return nil, err
@@ -72,11 +100,17 @@ func New(cfg Config) (*Driver, error) {
 
 // Info implements machine.Driver. The optional capabilities reported are the
 // console, snapshot, which covers restore, and disk hot-plug. Resize is not
-// one: v1.17.0 has no resize this Driver can reach (Resize says why).
+// one: v1.17.0 has no resize this Driver can reach (Resize says why). On a node
+// with userfaultfd the memory file is the one state file a restore reads
+// chunk by chunk.
 func (d *Driver) Info() machine.DriverInfo {
-	return machine.DriverInfo{Name: "firecracker", Version: Version, CPUModel: d.cpuModel,
+	info := machine.DriverInfo{Name: "firecracker", Version: Version, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256,
 		Limits:       machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs, MaxCommandLine: machine.MaxClientCommandLine(bootParams(d.goarch))},
 		Capabilities: []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug}}
+	if d.cfg.Userfaultfd != "" {
+		info.IndexedState = []string{memoryName}
+	}
+	return info
 }
 
 // Observe implements machine.Driver. It raises no event; see docs/architecture/driver.md.

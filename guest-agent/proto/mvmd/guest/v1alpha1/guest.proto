@@ -393,6 +393,19 @@ message CatchUpRequest {
   int64 host_unix_nanos = 3;
   // The Machine's network after the restore; required.
   NetworkConfig network = 4;
+  // Optional. A new identity for the guest, given by a restore that makes a
+  // new workspace from a template; absent keeps the snapshot's.
+  GuestIdentity identity = 5;
+}
+
+// The name a guest gives itself and the identifier systemd and D-Bus read.
+message GuestIdentity {
+  // A DNS label of 1 to 63 lower-case letters, digits and hyphens; the agent
+  // sets it as the kernel's hostname and writes it to /etc/hostname.
+  string hostname = 1;
+  // 32 lower-case hex digits drawn on the host for this restore; the agent
+  // writes it to /etc/machine-id.
+  string machine_id = 2;
 }
 
 message CatchUpResponse {}

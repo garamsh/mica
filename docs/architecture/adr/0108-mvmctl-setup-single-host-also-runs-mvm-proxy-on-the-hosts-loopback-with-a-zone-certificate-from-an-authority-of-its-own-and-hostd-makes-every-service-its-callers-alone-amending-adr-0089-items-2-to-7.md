@@ -1,6 +1,6 @@
 # ADR 0108: mvmctl setup single-host also runs mvm-proxy on the host's loopback, with a zone certificate from an authority of its own, and hostd makes every service its caller's alone, amending ADR 0089 items 2 to 7
 
-> Status: accepted
+> Status: retired by PR #1250: single-host mode was removed with mvm-hostd (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

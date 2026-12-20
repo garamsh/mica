@@ -327,7 +327,11 @@ func (x *Exit) GetExitedAt() *timestamppb.Timestamp {
 }
 
 type InfoRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The release the shim was built for, such as "v0.2.0", empty for a build
+	// that was not stamped. The node agent refuses a shim more than one minor
+	// release from its own (ADR 0188).
+	Release       string `protobuf:"bytes,1,opt,name=release,proto3" json:"release,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -362,14 +366,25 @@ func (*InfoRequest) Descriptor() ([]byte, []int) {
 	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{3}
 }
 
+func (x *InfoRequest) GetRelease() string {
+	if x != nil {
+		return x.Release
+	}
+	return ""
+}
+
 type InfoResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The shim API versions served, such as "v1alpha1".
 	ApiVersions []string `protobuf:"bytes,1,rep,name=api_versions,json=apiVersions,proto3" json:"api_versions,omitempty"`
 	// The node agent's own version, for a reader; nothing branches on it.
 	NodeAgentVersion string `protobuf:"bytes,2,opt,name=node_agent_version,json=nodeAgentVersion,proto3" json:"node_agent_version,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The release the node agent was built for, empty for a build that was not
+	// stamped. The shim refuses a node agent more than one minor release from
+	// its own (ADR 0188).
+	Release       string `protobuf:"bytes,3,opt,name=release,proto3" json:"release,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InfoResponse) Reset() {
@@ -412,6 +427,13 @@ func (x *InfoResponse) GetApiVersions() []string {
 func (x *InfoResponse) GetNodeAgentVersion() string {
 	if x != nil {
 		return x.NodeAgentVersion
+	}
+	return ""
+}
+
+func (x *InfoResponse) GetRelease() string {
+	if x != nil {
+		return x.Release
 	}
 	return ""
 }
@@ -1227,11 +1249,13 @@ const file_mvmd_shim_v1alpha1_shim_proto_rawDesc = "" +
 	"\aoptions\x18\x04 \x03(\tR\aoptions\"W\n" +
 	"\x04Exit\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\rR\x06status\x127\n" +
-	"\texited_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bexitedAt\"\r\n" +
-	"\vInfoRequest\"_\n" +
+	"\texited_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bexitedAt\"'\n" +
+	"\vInfoRequest\x12\x18\n" +
+	"\arelease\x18\x01 \x01(\tR\arelease\"y\n" +
 	"\fInfoResponse\x12!\n" +
 	"\fapi_versions\x18\x01 \x03(\tR\vapiVersions\x12,\n" +
-	"\x12node_agent_version\x18\x02 \x01(\tR\x10nodeAgentVersion\"\xe2\x02\n" +
+	"\x12node_agent_version\x18\x02 \x01(\tR\x10nodeAgentVersion\x12\x18\n" +
+	"\arelease\x18\x03 \x01(\tR\arelease\"\xe2\x02\n" +
 	"\rCreateRequest\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x16\n" +
 	"\x06bundle\x18\x02 \x01(\tR\x06bundle\x125\n" +

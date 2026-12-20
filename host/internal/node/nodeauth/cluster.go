@@ -23,6 +23,7 @@ const mergePatch = "application/merge-patch+json"
 var (
 	_ node.PodReader     = (*APIServer)(nil)
 	_ node.SandboxWriter = (*APIServer)(nil)
+	_ node.SandboxReader = (*APIServer)(nil)
 	_ node.PodResizer    = (*APIServer)(nil)
 )
 
@@ -74,7 +75,7 @@ func (a *APIServer) Pod(ctx context.Context, namespace, name string) (node.Pod, 
 	if err := a.call(ctx, http.MethodGet, podPath(namespace, name), "", nil, &pod); err != nil {
 		return node.Pod{}, translate(err, node.ErrPodNotFound)
 	}
-	return node.Pod{UID: string(pod.UID), Annotations: pod.Annotations, Spec: pod.Spec, Status: pod.Status}, nil
+	return node.Pod{UID: string(pod.UID), Annotations: pod.Annotations, Owners: pod.OwnerReferences, Spec: pod.Spec, Status: pod.Status}, nil
 }
 
 // sandboxDocument is the part of a Sandbox the node agent reads and writes.
@@ -82,8 +83,20 @@ type sandboxDocument struct {
 	Metadata struct {
 		UID             string             `json:"uid,omitempty"`
 		ResourceVersion string             `json:"resourceVersion"`
+		Labels          map[string]string  `json:"labels,omitempty"`
 		Annotations     map[string]*string `json:"annotations,omitempty"`
+		// DeletionTimestamp is only read.
+		DeletionTimestamp *metav1.Time `json:"deletionTimestamp,omitempty"`
 	} `json:"metadata"`
+	// Spec is only read.
+	Spec *struct {
+		OperatingMode string `json:"operatingMode"`
+		PodTemplate   struct {
+			Spec struct {
+				Affinity *corev1.Affinity `json:"affinity"`
+			} `json:"spec"`
+		} `json:"podTemplate"`
+	} `json:"spec,omitempty"`
 	Status *struct {
 		Conditions []metav1.Condition `json:"conditions"`
 	} `json:"status,omitempty"`
@@ -100,7 +113,7 @@ func (a *APIServer) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (node.Sand
 	if err := a.call(ctx, http.MethodGet, sandboxPath(ref), "", nil, &doc); err != nil {
 		return node.SandboxObject{}, translate(err, node.ErrSandboxNotFound)
 	}
-	obj := node.SandboxObject{UID: doc.Metadata.UID, ResourceVersion: doc.Metadata.ResourceVersion, Annotations: map[string]string{}}
+	obj := node.SandboxObject{UID: doc.Metadata.UID, ResourceVersion: doc.Metadata.ResourceVersion, Labels: doc.Metadata.Labels, Annotations: map[string]string{}}
 	for k, v := range doc.Metadata.Annotations {
 		if v != nil {
 			obj.Annotations[k] = *v
@@ -109,7 +122,36 @@ func (a *APIServer) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (node.Sand
 	if doc.Status != nil {
 		obj.Conditions = doc.Status.Conditions
 	}
+	obj.Deleting = doc.Metadata.DeletionTimestamp != nil
+	if doc.Spec != nil {
+		obj.OperatingMode = doc.Spec.OperatingMode
+		if a := doc.Spec.PodTemplate.Spec.Affinity; a != nil && a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+			obj.NodeSelectorTerms = a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+		}
+	}
 	return obj, nil
+}
+
+// SetNodeSelectorTerms replaces the required node affinity terms of a
+// Sandbox's podTemplate, or removes the requirement when terms is empty, by a
+// merge patch made against resourceVersion. The rest of the affinity is left
+// as it is.
+func (a *APIServer) SetNodeSelectorTerms(ctx context.Context, ref nodeapi.Sandbox, resourceVersion string, terms []corev1.NodeSelectorTerm) (string, error) {
+	var required any
+	if len(terms) > 0 {
+		required = map[string]any{"nodeSelectorTerms": terms}
+	}
+	patch := map[string]any{
+		"metadata": map[string]any{"resourceVersion": resourceVersion},
+		"spec": map[string]any{"podTemplate": map[string]any{"spec": map[string]any{"affinity": map[string]any{
+			"nodeAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": required},
+		}}}},
+	}
+	var out sandboxDocument
+	if err := a.call(ctx, http.MethodPatch, sandboxPath(ref), mergePatch, patch, &out); err != nil {
+		return "", translate(err, node.ErrSandboxNotFound)
+	}
+	return out.Metadata.ResourceVersion, nil
 }
 
 // SetAnnotation sets or removes one annotation by a merge patch made against
@@ -176,4 +218,22 @@ func (a *APIServer) SuspendSandbox(ctx context.Context, ref nodeapi.Sandbox) err
 	patch := map[string]any{"spec": map[string]any{"operatingMode": "Suspended"}}
 	var out sandboxDocument
 	return translate(a.call(ctx, http.MethodPatch, sandboxPath(ref), mergePatch, patch, &out), node.ErrSandboxNotFound)
+}
+
+// templateGroup is the group and version of agent-sandbox's SandboxTemplate.
+const templateGroup = "extensions.agents.x-k8s.io/v1beta1"
+
+// SandboxTemplate reads a SandboxTemplate's annotations and generation.
+func (a *APIServer) SandboxTemplate(ctx context.Context, namespace, name string) (node.TemplateObject, error) {
+	var doc struct {
+		Metadata struct {
+			Annotations map[string]string `json:"annotations,omitempty"`
+			Generation  int64             `json:"generation,omitempty"`
+		} `json:"metadata"`
+	}
+	path := "/apis/" + templateGroup + "/namespaces/" + url.PathEscape(namespace) + "/sandboxtemplates/" + url.PathEscape(name)
+	if err := a.call(ctx, http.MethodGet, path, "", nil, &doc); err != nil {
+		return node.TemplateObject{}, translate(err, node.ErrTemplateNotFound)
+	}
+	return node.TemplateObject{Annotations: doc.Metadata.Annotations, Generation: doc.Metadata.Generation}, nil
 }

@@ -1,0 +1,153 @@
+# The EgressRoute CRD (ADR 0175). mvmd's chart installs it (#1112); the Go type is egress_route.go,
+# and egress_route_test.go holds the two to the same fields.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: egressroutes.mvmd.garam.sh
+spec:
+  group: mvmd.garam.sh
+  scope: Cluster
+  names:
+    kind: EgressRoute
+    listKind: EgressRouteList
+    plural: egressroutes
+    singular: egressroute
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Hosts
+          type: string
+          jsonPath: .spec.hosts
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Reason
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].reason
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: >-
+            A model or API route the cluster's administrator registers: the hosts and path prefix
+            a credential is put in for, the models an LLM route allows, and where the credential
+            comes from, a Secret of the egress gateway's namespace or an app connection, never
+            the credential itself. An EgressPolicy names it by its name, which is a DNS label. A
+            workspace sends "{mvmd-route:<name>}" in place of the credential.
+          type: object
+          required: [spec]
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required: [hosts]
+              properties:
+                hosts:
+                  description: >-
+                    The destinations the credential is put in for, in an EgressPolicy's grammar.
+                    A workspace whose policy names the route may reach them. An LLM route names
+                    one, with no "*.".
+                  type: array
+                  minItems: 1
+                  maxItems: 256
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 261
+                    pattern: '^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$'
+                pathPrefix:
+                  description: >-
+                    Narrows the credential to the requests on the hosts whose path it holds, such
+                    as "/repos/org/"; absent, every path. An LLM route names none.
+                  type: string
+                  maxLength: 1024
+                llm:
+                  description: >-
+                    Makes the route a model API's: its key is put in only at the gateway's LLM
+                    listener, for a model it allows, within its limits.
+                  type: object
+                  required: [provider, allowedModels]
+                  properties:
+                    provider:
+                      type: string
+                      enum: [anthropic, openai]
+                    allowedModels:
+                      type: array
+                      minItems: 1
+                      maxItems: 64
+                      x-kubernetes-list-type: set
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 128
+                    limits:
+                      type: object
+                      properties:
+                        requestsPerMinute:
+                          type: integer
+                          format: int64
+                          minimum: 0
+                        tokensPerDay:
+                          type: integer
+                          format: int64
+                          minimum: 0
+                secretRef:
+                  description: >-
+                    The key of a Secret of the egress gateway's namespace that holds the
+                    credential. It names no namespace. Exactly one of secretRef and connection is
+                    set.
+                  type: object
+                  required: [name, key]
+                  properties:
+                    name:
+                      type: string
+                      maxLength: 253
+                    key:
+                      type: string
+                      maxLength: 253
+                connection:
+                  description: >-
+                    The name of an app connection the caller's token broker issues short-lived
+                    tokens for. Exactly one of secretRef and connection is set.
+                  type: string
+                  maxLength: 253
+            status:
+              type: object
+              properties:
+                conditions:
+                  description: >-
+                    Ready is True when the node agents can bind the route, and False with the
+                    reason KeyMissing or Rejected when they cannot. No condition holds a value or
+                    a part of one.
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                        enum: ["True", "False", "Unknown"]
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string

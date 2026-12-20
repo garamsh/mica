@@ -1,6 +1,6 @@
 # ADR 0101: The packages' state directories are one per program, named for it, and the image keeps /var/lib/naru until #867 removes it
 
-> Status: accepted
+> Status: retired by PR #1250: the state directories of mvm-hostd, mvm-signer and mvm-orchd and the move from /var/lib/naru were removed with those packages (garamsh/mvmd#1148); it was accepted
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

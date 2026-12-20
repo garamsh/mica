@@ -3,7 +3,6 @@ package identity
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -26,34 +25,6 @@ const (
 	scryptP     = 1
 	saltSize    = 16
 )
-
-// sealFile encrypts plaintext under a key scrypt derives from passphrase and
-// returns it as a PEM block of blockType. The block type and version are
-// authenticated with the ciphertext.
-func sealFile(blockType, passphrase string, plaintext []byte) ([]byte, error) {
-	salt := make([]byte, saltSize)
-	if _, err := rand.Read(salt); err != nil {
-		return nil, fmt.Errorf("read random: %w", err)
-	}
-	gcm, err := fileCipher(passphrase, salt)
-	if err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, fmt.Errorf("read random: %w", err)
-	}
-	body := gcm.Seal(nonce, nonce, plaintext, fileAAD(blockType))
-	return pem.EncodeToMemory(&pem.Block{
-		Type: blockType,
-		Headers: map[string]string{
-			"Version": fileVersion,
-			"KDF":     "scrypt",
-			"Salt":    base64.StdEncoding.EncodeToString(salt),
-		},
-		Bytes: body,
-	}), nil
-}
 
 // openFile reverses sealFile. The cost parameters are fixed, not read from the
 // file, so a crafted file cannot ask for more work.

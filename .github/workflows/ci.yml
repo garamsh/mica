@@ -130,6 +130,29 @@ jobs:
       - name: Boot the pinned Cloud Hypervisor on the pinned kernel
         run: make test-cloud-hypervisor
 
+  # mvm-controller's envtest tests need the API server and etcd binaries, which make ci does not
+  # fetch, and helm, which the runner image has. make envtest-assets downloads the binaries at the
+  # versions the Makefile pins; make test-controller fails, and does not skip, without either.
+  controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-dependency-path: |
+            controller/go.sum
+      - name: Record the helm the runner image holds
+        run: helm version --short
+      - name: Fetch the envtest binaries
+        run: |
+          assets=$(make -s envtest-assets ENVTEST_DIR="$RUNNER_TEMP/envtest")
+          echo "KUBEBUILDER_ASSETS=$assets" >> "$GITHUB_ENV"
+      - name: Run mvm-controller's webhooks, RBAC and chart against envtest
+        run: make test-controller
+
   # The end-to-end tests run the built mvmd on each real Driver in turn: they pull images from a registry
   # they serve through the converter microVM, check what it made, and check the cache's pre-boot
   # check. They need KVM, and loop mounts and fs-verity on ext4, which the runner image has. The job

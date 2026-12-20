@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#349, part of goal garamsh/naru#262. It amends [ADR 0080](./0080-a-seed-joined-host-accepts-an-operator-certificate-the-signer-issued-and-takes-its-role-from-the-certificates-organizational-unit.md) item 3 (where the authority comes from) and extends its items 2 and 4 from the host API to the Node API. It changes [init.md](../init.md)'s roles, [host.md](../host.md)'s role table and [config.md](../config.md)'s `naructl` callers.
+Drafted for garamsh/naru#349, part of goal garamsh/naru#262. It amends [ADR 0080](./0080-a-seed-joined-host-accepts-an-operator-certificate-the-signer-issued-and-takes-its-role-from-the-certificates-organizational-unit.md) item 3 (where the authority comes from) and extends its items 2 and 4 from the host API to the Node API. It changes [init.md](../init.md)'s roles, [host.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md)'s role table and [config.md](../config.md)'s `naructl` callers.
 
 ## Context
 

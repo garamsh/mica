@@ -276,11 +276,15 @@ func (s *service) failCreate(ctx context.Context, id MachineID, request RequestI
 }
 
 func (s *service) Start(ctx context.Context, id MachineID) error {
-	return s.start(ctx, id, nil, false)
+	return s.start(ctx, id, nil, nil, false)
 }
 
 func (s *service) StartWith(ctx context.Context, id MachineID, update RunUpdate) error {
-	return s.start(ctx, id, &update, false)
+	return s.start(ctx, id, &update, nil, false)
+}
+
+func (s *service) StartWithHardware(ctx context.Context, id MachineID, update *RunUpdate, hardware Hardware) error {
+	return s.start(ctx, id, update, &hardware, false)
 }
 
 // start boots the Machine. A non-nil update replaces the Machine's env and
@@ -291,7 +295,7 @@ func (s *service) StartWith(ctx context.Context, id MachineID, update RunUpdate)
 // A restarting start is the restart of a Machine with RestartOnBoot that Restore
 // marked (ADR 0062): it does nothing unless the mark still stands, and a
 // failure that is not a refusal of the permit is recorded as the restart's.
-func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, restarting bool) (err error) {
+func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, hardware *Hardware, restarting bool) (err error) {
 	defer s.lock(id)()
 	// The wait for the guest's boot is part of the call, so the bound adds it.
 	ctx, cancel := s.accepted(ctx, s.bootTimeout)
@@ -325,6 +329,9 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 		if update != nil && !update.equal(m.Spec) {
 			return fail(ErrPreconditionFailed, "Machine %q is Running; env and files change at a start from Created or Stopped", id)
 		}
+		if hardware != nil && *hardware != m.Hardware {
+			return fail(ErrPreconditionFailed, "Machine %q is Running; its hardware changes at a start from Created or Stopped", id)
+		}
 		return nil
 	case StateCreated, StateStopped:
 	default:
@@ -357,6 +364,9 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 	if err := s.recheckHostDirectory(ctx, m); err != nil {
 		return err
 	}
+	if hardware != nil && hardware.NestedVirtualization && !s.driver.Info().has(CapabilityNestedVirtualization) {
+		return fail(ErrUnsupported, "the Driver %s cannot give nested virtualization", s.driver.Info().Name)
+	}
 	if err := s.permitter.PermitStart(ctx, id); err != nil {
 		permitRefused = true
 		return fail(ErrPreconditionFailed, "starting is not permitted: %v", err)
@@ -368,11 +378,14 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 	if update != nil {
 		next.Env, next.Files = cloneNonEmpty(update.Env), cloneFiles(update.Files)
 	}
+	if hardware != nil {
+		next.Hardware = *hardware
+	}
 	next.RestartPending = false
 	if boot := s.bootID(); next.RestartOnBoot && boot != "" {
 		next.StartedInBoot = boot
 	}
-	if update != nil || next.RestartPending != m.RestartPending || next.StartedInBoot != m.StartedInBoot {
+	if update != nil || next.Hardware != m.Hardware || next.RestartPending != m.RestartPending || next.StartedInBoot != m.StartedInBoot {
 		if err := s.record(ctx, rec, next); err != nil {
 			return fail(ErrFailed, "record the start: %v", err)
 		}
@@ -393,7 +406,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 		// The Machine's lock is held meanwhile, so a repeated Start waits for the
 		// outcome of this one.
 		guest: func(ctx context.Context, image LocatedImage) error {
-			if len(m.Disks) > 0 {
+			if len(m.Disks) > 0 || len(m.Layers) > 0 {
 				// A find reaches the agent only once it listens, which Boot
 				// waits for itself.
 				if err := s.awaitAgent(ctx, id); err != nil {
@@ -404,6 +417,9 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, re
 				if err := s.plugAtStart(ctx, id, a); err != nil {
 					return err
 				}
+			}
+			if err := s.plugLayersAtStart(ctx, m); err != nil {
+				return err
 			}
 			run, user, err := m.Spec.runOn(m.Image, image.Run)
 			if err != nil {
