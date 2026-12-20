@@ -271,3 +271,27 @@ func TestListenInNetNSListensInThatNamespaceAlone(t *testing.T) {
 	_, err = net.Dial("tcp", lis.Addr().String())
 	assert.Error(t, err, "the test's own namespace has no such listener")
 }
+
+// The node agent's connection to a VM carries the runtime's client mark, which the
+// node's rules admit ahead of the VM's ingress policy (ADR 0200).
+func TestWakeProxyMarksItsConnectionToTheGuest(t *testing.T) {
+	if !inOwnNamespace(t) {
+		return
+	}
+	require.NoError(t, loopbackUp())
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer lis.Close()
+	p := NewWakeProxy(nil, nil, "127.0.0.1", "/", time.Hour, testLog())
+
+	conn, err := p.dialGuest(context.Background(), lis.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+	rc, err := conn.(*net.TCPConn).SyscallConn()
+	require.NoError(t, err)
+	var mark int
+	var markErr error
+	require.NoError(t, rc.Control(func(fd uintptr) { mark, markErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK) }))
+	require.NoError(t, markErr)
+	assert.Equal(t, int(v1alpha2.ClientConnectionMark), mark)
+}

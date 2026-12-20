@@ -41,6 +41,10 @@ type Config struct {
 	// VMMUIDRange is the node's range of VMM users, whose own sockets may send
 	// no IP traffic (ADR 0015).
 	VMMUIDRange machine.UIDRange
+	// ClientMark is the socket mark that admits the client's own TCP
+	// connections from the node to its Machines ahead of their ingress
+	// policy (ADR 0200). Zero admits none.
+	ClientMark uint32
 	// NoMasquerade are destination prefixes, each in a family the node serves,
 	// that a Machine's traffic reaches with its own source address (ADR 0049).
 	NoMasquerade []netip.Prefix

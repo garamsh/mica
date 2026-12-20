@@ -66,7 +66,8 @@ func egressChain(tap string) string  { return "eg_" + tap }
 func ingressChain(tap string) string { return "in_" + tap }
 
 // addBase adds the tables, the base chains and the rules that do not belong to
-// one Machine: the VMM users' output drop (ADR 0015), the drop of a Machine's new
+// one Machine: the VMM users' output drop (ADR 0015), the accept of the
+// client's marked connections to its Machines (ADR 0200), the drop of a Machine's new
 // connections to private ranges (ADR 0114) and the masquerade of
 // what leaves the node (ADR 0011). Adding a table that exists changes nothing.
 func (n *Network) addBase(c *nftables.Conn, t tables) {
@@ -91,6 +92,16 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 		Table: t.inet, Chain: output,
 		Exprs: join(skuidIn(r.First, r.First+r.Count-1), verdict(expr.VerdictDrop)),
 	})
+	// The client's own connection to a port of a Machine, such as a Pod's
+	// port-forward the node agent passes on, is admitted whatever the
+	// Machine's ingress policy says (ADR 0200). It follows the VMM users' drop
+	// and comes before every Machine's jump to its ingress chain.
+	if m := n.cfg.ClientMark; m != 0 {
+		c.AddRule(&nftables.Rule{
+			Table: t.inet, Chain: output,
+			Exprs: join(oifnameStarting(t.tap), l4protoIs(unix.IPPROTO_TCP), markHas(m), verdict(expr.VerdictAccept)),
+		})
+	}
 	if n.cfg.Gateway.On() {
 		n.addGateway(c, t)
 	}

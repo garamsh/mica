@@ -1,9 +1,11 @@
 package hostnet_test
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"syscall"
 	"testing"
 	"time"
 
@@ -244,4 +246,71 @@ func TestPolicy_ARuleToTheGatewayAddressReachesThatPortOfTheHostAndNoOther(t *te
 		require.True(t, answered[3128], "control: the rule's port of the host is reached")
 		assert.False(t, answered[3129], "another port of the host, which no rule names, sent before the control")
 	})
+}
+
+// The client's own TCP connection from the node to a Machine, whose socket carries the client's
+// mark, is admitted ahead of the Machine's ingress policy, so the node agent reaches a Pod's
+// declared port to pass its port-forward on to it when the policy admits nothing (ADR 0200). The
+// same connection without the mark, and the client's marked UDP, still meet the policy's drop.
+func TestPolicy_TheClientsMarkedTCPReachesAMachineWhoseIngressAdmitsNothing(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		const mark = 0x2000
+		cfg := ipv4Only()
+		cfg.ClientMark = mark
+		l := newLab(t, cfg)
+		g := l.start("m", machine.NetworkPolicy{})
+		to := netip.AddrPortFrom(g.ip4, 7700)
+
+		// dial opens a TCP connection to the guest's port from a socket of the host, marked with
+		// markValue unless it is zero. The guest answers nothing, so a SYN that leaves is all the
+		// test sees, and the dial ends at its timeout.
+		dial := func(network string, markValue int) error {
+			d := net.Dialer{Timeout: 200 * time.Millisecond}
+			if markValue != 0 {
+				d.Control = func(_, _ string, rc syscall.RawConn) error {
+					var serr error
+					if err := rc.Control(func(fd uintptr) { serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, markValue) }); err != nil {
+						return err
+					}
+					return serr
+				}
+			}
+			conn, err := d.Dial(network, to.String())
+			if err == nil {
+				_ = conn.Close()
+			}
+			return err
+		}
+		synTo := func(s seen) bool { return s.proto == 6 && s.dst == g.ip4 && s.dport == 7700 }
+
+		g.port.drain()
+		err := dial("tcp4", 0)
+		var timeout net.Error
+		assert.True(t, errors.As(err, &timeout) && timeout.Timeout(), "the policy's drop meets the unmarked connection's SYNs in the output hook, which the dial waits out as the node agent's did on garam-dev")
+		assert.False(t, g.port.receives(synTo), "the unmarked connection does not reach the guest")
+
+		g.port.drain()
+		err = dial("udp4", mark)
+		require.NoError(t, err, "a UDP dial sends nothing")
+		conn, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(to))
+		require.NoError(t, err)
+		require.NoError(t, unix.SetsockoptInt(rawFD(t, conn), unix.SOL_SOCKET, unix.SO_MARK, mark))
+		_, err = conn.Write([]byte("client"))
+		_ = conn.Close()
+		assert.ErrorIs(t, err, unix.EPERM, "the client's marked UDP meets the policy's drop")
+
+		g.port.drain()
+		_ = dial("tcp4", mark)
+		assert.True(t, g.port.receives(synTo), "the client's marked connection reaches the guest's port")
+	})
+}
+
+// rawFD answers the descriptor of conn's socket.
+func rawFD(t *testing.T, conn *net.UDPConn) int {
+	t.Helper()
+	rc, err := conn.SyscallConn()
+	require.NoError(t, err)
+	var fd int
+	require.NoError(t, rc.Control(func(f uintptr) { fd = int(f) }))
+	return fd
 }

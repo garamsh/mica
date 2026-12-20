@@ -25,6 +25,7 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/image"
 	"github.com/garamsh/mvmd/daemon/internal/imagestore"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
 
 // DriverMemory selects the in-memory Driver, Supervision, Network, Disk,
@@ -600,7 +601,7 @@ type GatewayConfig struct {
 
 // toHostnet parses the node's network into the adapter's configuration.
 func (c NetworkConfig) toHostnet(uids VMMUIDRangeConfig) (hostnet.Config, error) {
-	out := hostnet.Config{Name: c.Name, VMMUIDRange: uids.ToUIDRange(), PoolSize: c.SlotPool}
+	out := hostnet.Config{Name: c.Name, VMMUIDRange: uids.ToUIDRange(), ClientMark: v1alpha2.ClientConnectionMark, PoolSize: c.SlotPool}
 	var err error
 	if c.IPv4Prefix != "" {
 		if out.IPv4Prefix, err = netip.ParsePrefix(c.IPv4Prefix); err != nil {
