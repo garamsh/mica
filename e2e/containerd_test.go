@@ -37,9 +37,9 @@ var handlers = map[string]string{"firecracker": "mvmd-light", "cloud-hypervisor"
 
 // A Pod of the Driver's handler runs as a kubelet runs it on a cluster node: containerd's CRI
 // plugin runs containerd-shim-mvmd-v2 under the drop-in the mvmd-node package ships, the shim
-// forwards to mvm-node, and mvm-node runs the container as a VM on the real mvmd. Nothing arms the
-// fencing deadline but mvm-node. The container is created, started, exec'd into and stopped through
-// crictl, and its VM is checked on mvmd at each step.
+// forwards to mvm-node, and mvm-node runs the Pod as one VM on the real mvmd and its container in
+// it (ADR 0193). Nothing arms the fencing deadline but mvm-node. The Pod and its container are
+// run, exec'd into, stopped and removed through crictl, and the VM is checked on mvmd.
 func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testing.T) {
 	n := startNode(t)
 	handler := handlers[driver.driver]
@@ -62,6 +62,9 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 		"log_directory": filepath.Join(cri.dir, "pod-logs"),
 		"linux": map[string]any{
 			"cgroup_parent": podCgroup,
+			// The Pod's limits, which containerd writes into the sandbox's spec as its
+			// io.kubernetes.cri.sandbox-cpu-* and sandbox-memory annotations.
+			"resources": map[string]any{"cpu_period": 100000, "cpu_quota": 200000, "memory_limit_in_bytes": 512 << 20},
 			// The Pod runs in the node's network namespace, as no CNI is configured here; the VM
 			// is on the node's own network either way.
 			"security_context": map[string]any{"namespace_options": map[string]any{"network": 2}},
@@ -75,40 +78,40 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 			"cpu_period": 100000, "cpu_quota": 100000, "memory_limit_in_bytes": 256 << 20,
 		}},
 	})
-
-	podID := cri.run(t, "runp", "--runtime", handler, pod)
-	ctrID := cri.run(t, "create", podID, container, pod)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 
-	// containerd's CRI plugin creates the container's task, which the shim forwards as the
-	// create of its VM, at the container's start.
+	// The Pod's sandbox is its VM, made and started at runp.
+	podID := cri.run(t, "runp", "--runtime", handler, pod)
+	vm, err := n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: podID})
+	require.NoError(t, err, "the Pod's VM is a Machine on mvmd")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, vm.GetMachine().GetState())
+	assert.Equal(t, uint32(2), vm.GetMachine().GetResources().GetCpuCount(), "the vCPUs of the Pod's CPU limit")
+	assert.Equal(t, uint64(512<<20), vm.GetMachine().GetResources().GetMemoryBytes(), "the memory of the Pod's memory limit")
+
+	ctrID := cri.run(t, "create", podID, container, pod)
 	cri.run(t, "start", ctrID)
-	started, err := n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: ctrID})
-	require.NoError(t, err, "the container's VM is a Machine on mvmd")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, started.GetMachine().GetState())
-	assert.Equal(t, uint32(1), started.GetMachine().GetResources().GetCpuCount(), "the vCPUs of the container's CPU limit")
-	assert.Equal(t, uint64(256<<20), started.GetMachine().GetResources().GetMemoryBytes(), "the memory of the container's memory limit")
-	assert.Equal(t, "hello from the entrypoint\n", n.entrypointOutput(t, ctx, ctrID))
 	assert.Equal(t, "CONTAINER_RUNNING", cri.containerState(t, ctrID))
+	// The entrypoint's line reaches containerd's log of the container through the shim's stdio.
+	require.Eventually(t, func() bool {
+		return strings.Contains(cri.run(t, "logs", ctrID), "hello from the entrypoint")
+	}, time.Minute, time.Second, "the container's log")
 
 	assert.Equal(t, "through containerd", cri.run(t, "exec", ctrID, "/bin/entry", "echo", "through", "containerd"))
 
 	cri.run(t, "stop", "--timeout", "30", ctrID)
 	assert.Equal(t, "CONTAINER_EXITED", cri.containerState(t, ctrID))
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED, machineStateOf(t, ctx, n, ctrID))
 	cri.run(t, "rm", ctrID)
 	cri.run(t, "stopp", podID)
+	stopped, err := n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: podID})
+	if err == nil {
+		assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED, stopped.GetMachine().GetState(), "the Pod's stop ended its VM")
+	} else {
+		assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, v1alpha2.KindOf(err), "the Pod's stop ended its VM: %v", err)
+	}
 	cri.run(t, "rmp", podID)
-	_, err = n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: ctrID})
-	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, v1alpha2.KindOf(err), "the container's removal deleted its VM: %v", err)
-}
-
-func machineStateOf(t *testing.T, ctx context.Context, n *node, id string) v1alpha2.MachineState {
-	t.Helper()
-	got, err := n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: id})
-	require.NoError(t, err)
-	return got.GetMachine().GetState()
+	_, err = n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: podID})
+	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, v1alpha2.KindOf(err), "the Pod's removal deleted its VM: %v", err)
 }
 
 // startNodeAgent runs the built mvm-node with the node's mvmd as the handler's runtime, as the
