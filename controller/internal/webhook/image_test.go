@@ -268,28 +268,49 @@ func TestImageHandler_AnUnreadableTrustPolicyRefuses(t *testing.T) {
 	assert.Equal(t, int32(http.StatusServiceUnavailable), validated.Result.Code)
 }
 
-func TestImageHandler_ATrustPolicyThatCannotBeParsedAnswersUnavailable(t *testing.T) {
-	imgs := newImages(t)
-	broken := trustPolicy{spec: workspaceapi.TrustPolicySpec{
-		RequireSignature: true,
+// brokenPolicy is a TrustPolicy whose one cosign key is not a PEM public key.
+func brokenPolicy(required bool) trustPolicy {
+	return trustPolicy{spec: workspaceapi.TrustPolicySpec{
+		RequireSignature: required,
 		Cosign:           workspaceapi.CosignTrust{PublicKeys: []string{"not a PEM public key"}},
 	}}
-	pin, validate := imgs.handlers(t, broken)
+}
+
+func TestImageHandler_ATrustPolicyWhoseSignersCannotBeReadRefusesWhenRequired(t *testing.T) {
+	imgs := newImages(t)
+	pin, validate := imgs.handlers(t, brokenPolicy(true))
 	pod := imagePod("mvmd-light", "registry.example/bot:1@"+imgs.signed)
 
-	pinned := pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
+	got := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
 	validated := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
 
-	assert.True(t, pinned.Allowed)
-	assert.Empty(t, pinned.Patches)
+	assert.Equal(t, "registry.example/bot:1@"+imgs.signed, got.Spec.Containers[0].Image)
 	require.False(t, validated.Allowed)
-	assert.Equal(t, int32(http.StatusServiceUnavailable), validated.Result.Code, "what the policy requires is unknown, so it is not answered as a refusal of the image")
-	assert.Contains(t, validated.Result.Message, "the TrustPolicy")
-	assert.Zero(t, imgs.registry.calls, "no image is read under a policy that cannot be read")
+	assert.Equal(t, int32(http.StatusForbidden), validated.Result.Code, "the policy says a signature is required, so the image is refused, not the webhook unavailable")
+	assert.Contains(t, validated.Result.Message, "spec.containers[0].image: the image could not be checked: the TrustPolicy's signers cannot be read: cosign: public key 0")
 
 	_, validate = imgs.handlers(t, imgs.policy(true))
 	control := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
 	assert.True(t, control.Allowed, "the control: the same Pod under a policy that parses is allowed")
+}
+
+func TestImageHandler_ATrustPolicyWhoseSignersCannotBeReadAllowsAndWarnsWhenNotRequired(t *testing.T) {
+	imgs := newImages(t)
+	pin, validate := imgs.handlers(t, brokenPolicy(false))
+	pod := imagePod("mvmd-light", "registry.example/bot:1")
+
+	got := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
+	validated := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
+
+	assert.Equal(t, "registry.example/bot:1", got.Spec.Containers[0].Image, "no signer is trusted, so nothing is pinned")
+	assert.JSONEq(t, `{"main":"`+sbomRef+`"}`, got.Annotations[webhook.AnnotationSBOM], "the SBOM is recorded as under any policy")
+	assert.True(t, validated.Allowed, "%v", validated.Result)
+	require.Len(t, validated.Warnings, 1)
+	assert.Contains(t, validated.Warnings[0], "the TrustPolicy's signers cannot be read")
+
+	pin, _ = imgs.handlers(t, imgs.policy(false))
+	control := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
+	assert.Equal(t, "registry.example/bot:1@"+imgs.signed, control.Spec.Containers[0].Image, "the control: a policy that parses pins the signed tag")
 }
 
 func TestImageHandlers_AnUpdateChecksOnlyAChangedImage(t *testing.T) {
