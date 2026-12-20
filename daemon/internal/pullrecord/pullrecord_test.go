@@ -45,3 +45,37 @@ func TestStoreRefusesAFileItCannotRead(t *testing.T) {
 	_, err := New(dir)
 	assert.Error(t, err)
 }
+
+// The record holds the keyed hash of what a pull brought and no byte of the credential, nor the
+// unkeyed hash a leaked record could be guessed against, and another node's key keys it otherwise.
+func TestStoreHoldsNoCredentialAndKeysItsHashes(t *testing.T) {
+	const password, token = "pw-8f31-secret", "tok-52ab-secret"
+	dir := t.TempDir()
+	ctx := context.Background()
+	s, err := New(dir)
+	require.NoError(t, err)
+	creds := image.RegistryCredentials{"registry.example": {Username: "org", Password: password, IdentityToken: token}}
+	hash := creds.HashFor("registry.example/org/app")
+	require.NotEmpty(t, hash)
+	keyed := s.Key(hash)
+	require.NoError(t, s.Put(ctx, "sha256:a", image.Pulled{Hashes: []string{keyed}}))
+
+	raw, err := os.ReadFile(filepath.Join(dir, FileName))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), keyed, "control: the record holds the keyed hash")
+	for _, secret := range []string{password, token, "org", hash} {
+		assert.NotContains(t, string(raw), secret)
+	}
+	assert.NotEqual(t, hash, keyed)
+
+	again, err := New(dir)
+	require.NoError(t, err)
+	assert.Equal(t, keyed, again.Key(hash), "the key is kept across opens")
+	other, err := New(t.TempDir())
+	require.NoError(t, err)
+	assert.NotEqual(t, keyed, other.Key(hash), "another node's key keys it otherwise")
+
+	info, err := os.Stat(filepath.Join(dir, KeyFileName))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}

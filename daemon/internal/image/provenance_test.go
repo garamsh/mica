@@ -114,6 +114,7 @@ func TestPull_FailedRecordFailsBeforePublish(t *testing.T) {
 
 type failingProvenance struct{}
 
+func (failingProvenance) Key(h string) string { return h }
 func (failingProvenance) Get(context.Context, machine.ImageDigest) (image.Pulled, error) {
 	return image.Pulled{Public: true}, nil
 }

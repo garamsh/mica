@@ -37,3 +37,14 @@ func TestRegistryCredentials_RideTheContextAndSurviveItsDetachment(t *testing.T)
 	assert.Nil(t, image.RegistryCredentialsFrom(context.Background()))
 	assert.Nil(t, image.RegistryCredentialsFrom(image.WithRegistryCredentials(context.Background(), nil)))
 }
+
+// A credential's hash is bound to the repository: the same credential for another repository, or
+// another registry, hashes otherwise.
+func TestRegistryCredentials_HashIsBoundToTheRepository(t *testing.T) {
+	creds := image.RegistryCredentials{"registry.example": {Username: "u", Password: "p"}}
+	a := creds.HashFor("registry.example/org/a")
+	assert.NotEmpty(t, a)
+	assert.Equal(t, a, creds.HashFor("registry.example/org/a"))
+	assert.NotEqual(t, a, creds.HashFor("registry.example/org/b"))
+	assert.Empty(t, creds.HashFor("other.example/org/a"))
+}

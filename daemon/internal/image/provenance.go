@@ -28,6 +28,10 @@ type Pulled struct {
 // before the record existed were pulled before a call could bring
 // credentials.
 type Provenance interface {
+	// Key turns a credential hash into what the record holds and compares:
+	// a record kept on disk keys it with a secret of the node's, so a leaked
+	// record cannot be checked against guessed passwords.
+	Key(hash string) string
 	// Get returns the record of the image, and Public when there is none.
 	Get(ctx context.Context, digest machine.ImageDigest) (Pulled, error)
 	// Put replaces the image's record.
@@ -45,6 +49,8 @@ type memoryProvenance struct {
 	mu sync.Mutex
 	m  map[machine.ImageDigest]Pulled
 }
+
+func (p *memoryProvenance) Key(hash string) string { return hash }
 
 func (p *memoryProvenance) Get(_ context.Context, d machine.ImageDigest) (Pulled, error) {
 	p.mu.Lock()

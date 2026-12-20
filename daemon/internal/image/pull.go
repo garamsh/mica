@@ -145,7 +145,7 @@ func (s *service) pull(ctx context.Context, ref Reference) error {
 // pulledWith is the record of an image this pull makes present.
 func (s *service) pulledWith(ctx context.Context, ref Reference) Pulled {
 	if hash := RegistryCredentialsFrom(ctx).HashFor(ref.Repository); hash != "" {
-		return Pulled{Hashes: []string{hash}}
+		return Pulled{Hashes: []string{s.provenance.Key(hash)}}
 	}
 	return Pulled{Public: true}
 }
@@ -163,6 +163,9 @@ func (s *service) verifyAccess(ctx context.Context, ref Reference) *machine.Erro
 		return failed("read how the image was pulled", err)
 	}
 	hash := RegistryCredentialsFrom(ctx).HashFor(ref.Repository)
+	if hash != "" {
+		hash = s.provenance.Key(hash)
+	}
 	if pulled.Public || (hash != "" && slices.Contains(pulled.Hashes, hash)) {
 		return nil
 	}

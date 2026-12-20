@@ -68,13 +68,17 @@ func (c RegistryCredentials) For(repository string) (RegistryCredential, bool) {
 }
 
 // HashFor is the hash of the credential the repository's registry gets from
-// the credentials, and "" when it gets none: an entry for another registry is
-// no credential for this pull.
+// the credentials, bound to the repository, and "" when it gets none: an entry
+// for another registry is no credential for this pull. The same credential
+// for another repository, or another registry, hashes differently, so what the
+// registry accepted it for does not stand for another repository.
 func (c RegistryCredentials) HashFor(repository string) string {
-	if cred, ok := c.For(repository); ok {
-		return cred.Hash()
+	cred, ok := c.For(repository)
+	if !ok {
+		return ""
 	}
-	return ""
+	sum := sha256.Sum256([]byte(strconv.Itoa(len(repository)) + ":" + repository + cred.Hash()))
+	return hex.EncodeToString(sum[:])
 }
 
 // pullCredentials is what WithRegistryCredentials puts in a context: the
