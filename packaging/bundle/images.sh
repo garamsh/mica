@@ -14,6 +14,8 @@
 # release published once: its digest is read and nothing is pushed or built. Every image is built
 # with SOURCE_DATE_EPOCH, the commit's time, so a build of one commit gives one digest. The builder
 # is the one BUILDX_BUILDER names, which must be a docker-container builder (rewrite-timestamp).
+# IMAGE_TAG, in the environment, is the tag a pushed or written image takes in place of <version>,
+# which still stamps the programs; the snapshot workflow names its images by commit with it.
 set -euo pipefail
 
 if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
@@ -58,7 +60,13 @@ done
 # Every file is dated at the commit, as the image's layers are.
 find "$work" -exec touch -h -d "@$epoch" {} +
 
-ref() { printf '%s/%s:%s' "$prefix" "$1" "$version"; }
+tag=${IMAGE_TAG:-$version}
+if [ -n "${IMAGE_TAG:-}" ] && ! printf '%s' "$tag" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$'; then
+  echo "images: the tag $tag is not an image tag" >&2
+  exit 1
+fi
+
+ref() { printf '%s/%s:%s' "$prefix" "$1" "$tag"; }
 
 entries=()
 for name in mvm-node mvm-controller; do
@@ -82,10 +90,10 @@ for name in mvm-node mvm-controller; do
   else
     SOURCE_DATE_EPOCH=$epoch docker buildx build --provenance=false --sbom=false \
       --file "$dockerfile" \
-      --output "type=oci,dest=$out/$name-$version.oci.tar,rewrite-timestamp=true" --metadata-file "$meta" "$ctx" >&2
+      --output "type=oci,dest=$out/$name-$tag.oci.tar,rewrite-timestamp=true" --metadata-file "$meta" "$ctx" >&2
     digest=$(jq -r '."containerimage.digest"' "$meta")
-    reference=$name:$version
-    echo "images: built $out/$name-$version.oci.tar at $digest"
+    reference=$name:$tag
+    echo "images: built $out/$name-$tag.oci.tar at $digest"
   fi
   case "$digest" in
     sha256:????????????????????????????????????????????????????????????????) ;;
