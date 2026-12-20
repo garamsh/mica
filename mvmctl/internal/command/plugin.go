@@ -118,7 +118,8 @@ With --sign-key, an unencrypted PEM ECDSA P-256 private key, the kind cosign mak
 signature of each manifest, a Sigstore bundle referring to it, which a TrustPolicy trusting the
 public key verifies (ADR 0149 item 3). Without it the plugins are unsigned; cosign sign can sign
 them afterwards. A blob over --chunk-bytes, 50 MiB by default, is uploaded in chunks of that size,
-so no request body exceeds it: a registry behind Cloudflare refuses a body over 100 MB.`
+so no request body exceeds it: a registry behind Cloudflare refuses a body over 100 MB, and
+--chunk-bytes over 100000000 is refused.`
 
 // pluginPush is mvmctl plugin push.
 func pluginPush(fs *pflag.FlagSet) runner {
