@@ -12,7 +12,9 @@ name: snapshot
 # environment `dev-snapshots` limits its deployment branches to dev and holds the secrets
 # SNAPSHOT_REGISTRY_USERNAME and SNAPSHOT_REGISTRY_PASSWORD; when either is not set the run ends
 # with a notice and pushes nothing. A push that changes only documents does not run it. Only the
-# latest push to dev runs: a newer one cancels the run in progress.
+# latest push to dev waits: a run in progress finishes, and of the runs queued behind it only the
+# newest stays. A newer push does not cancel a run in progress, because dev takes pushes more often
+# than a build lasts and every run would be cancelled before it pushed.
 on:
   push:
     branches: [dev]
@@ -25,7 +27,7 @@ permissions: read-all
 
 concurrency:
   group: snapshot
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   IMAGE_PREFIX: registry.garam.sh/mvmd/dev
