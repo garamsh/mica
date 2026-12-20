@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -140,9 +141,7 @@ func (s *Store) Put(_ context.Context, d machine.ImageDigest, p image.Pulled) er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := make(map[machine.ImageDigest]entry, len(s.m)+1)
-	for k, v := range s.m {
-		next[k] = v
-	}
+	maps.Copy(next, s.m)
 	next[d] = entry{Public: p.Public, Hashes: slices.Clone(p.Hashes)}
 	raw, err := json.Marshal(next)
 	if err != nil {
