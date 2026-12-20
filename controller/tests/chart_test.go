@@ -511,7 +511,7 @@ func assertAccess(t *testing.T, cl client.Client) {
 		{controller, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "list"}, true},
 		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
 		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "get", Namespace: "team-a"}, true},
-		// A gone node's SandboxSnapshot (ADR 0169's amendment): the controller watches Nodes and
+		// A gone node's SandboxSnapshot (ADR 0191): the controller watches Nodes and
 		// SandboxSnapshots and takes the finalizer off, with an event; it changes no Node.
 		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "watch"}, true},
 		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "patch", Namespace: "team-a"}, true},

@@ -1,7 +1,7 @@
 // Package snapshotrelease lets go a SandboxSnapshot being deleted whose node
 // the cluster no longer holds. The node agent that took its snapshot takes the
 // finalizer off once it deleted the snapshot; with its node gone none will,
-// and the snapshot went with the node (ADR 0169's amendment).
+// and the snapshot went with the node (ADR 0191).
 package snapshotrelease
 
 import (

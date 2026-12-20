@@ -219,7 +219,7 @@ func (s *Snapshotter) fail(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 // this node's mvmd, blobs and all, and only then takes its finalizer off. A
 // SandboxSnapshot no node took holds nothing, and any node lets it go. One
 // taken on another node is left to that node, or, once the cluster no longer
-// holds that node, to mvm-controller (ADR 0169's amendment); a node
+// holds that node, to mvm-controller (ADR 0191); a node
 // registered again under that name before it was let go, its mvmd still
 // holding the snapshot, has its Reclaimer delete it once no SandboxSnapshot
 // of its uid is left (ADR 0176). Only the snapshot of its own uid is

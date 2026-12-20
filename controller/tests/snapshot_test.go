@@ -106,7 +106,7 @@ func TestWebhooks_SandboxSnapshot(t *testing.T) {
 // TestWebhooks_SandboxSnapshotOfADeletedNodeIsLetGo deletes SandboxSnapshots taken on Nodes, with
 // mvm-controller running as the binary wires it. One whose Node the cluster does not hold is let go
 // with the event NodeGone; one whose Node is held is left to that node's mvm-node until the Node is
-// deleted, and is then let go (ADR 0169's amendment).
+// deleted, and is then let go (ADR 0191).
 func TestWebhooks_SandboxSnapshotOfADeletedNodeIsLetGo(t *testing.T) {
 	c := startCluster(t, 0, "")
 	ctx := context.Background()
