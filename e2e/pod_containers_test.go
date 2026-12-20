@@ -42,7 +42,7 @@ func TestE2E_APodFormMachineRunsAnInitContainerAMainContainerAndASidecarOverShar
 			ImageDigest: pulled.Digest, Command: append([]string{"/bin/entry"}, command...),
 			Mounts: []*v1alpha2.ContainerMount{
 				{Volume: "shared", Path: "/shared"},
-				{Volume: "data", Path: "/data", ReadOnly: true},
+				{Volume: "data", Path: "/data"},
 			},
 		}
 	}
