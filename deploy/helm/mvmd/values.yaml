@@ -120,8 +120,6 @@ controller:
     tag: ""
     pullPolicy: IfNotPresent
   replicas: 1
-  # The most Sandboxes the cluster holds; 0 is no limit.
-  maxSandboxes: 0
   runtimeClasses: [mvmd-light, mvmd-computer]
   imageCheckTimeout: 5s
   # A ConfigMap of PEM registry certificate authorities trusted beside the system's, by name, with

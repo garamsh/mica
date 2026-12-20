@@ -3,7 +3,6 @@ package webhook_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"testing"
 
@@ -17,7 +16,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
 	"github.com/garamsh/mvmd/controller/internal/webhook"
 )
 
@@ -113,58 +111,4 @@ func TestPodHandler_AnswersBadRequestToAnUndecodableObject(t *testing.T) {
 
 	require.False(t, response.Allowed)
 	assert.Equal(t, int32(http.StatusBadRequest), response.Result.Code)
-}
-
-type fixedCounter struct {
-	count int
-	err   error
-}
-
-func (c fixedCounter) CountSandboxes(context.Context) (int, error) {
-	return c.count, c.err
-}
-
-func sandboxRequest(operation admissionv1.Operation) admission.Request {
-	raw := runtime.RawExtension{Raw: []byte(`{"metadata":{"name":"bot","namespace":"team-a"}}`)}
-	return admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{UID: "uid-2", Operation: operation, Namespace: "team-a", Object: raw, OldObject: raw}}
-}
-
-func TestSandboxHandler_RefusesACreateAtTheLimitWith429MachineLimit(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 2}), noSnapshots())
-
-	response := handler.Handle(context.Background(), sandboxRequest(admissionv1.Create))
-
-	require.False(t, response.Allowed)
-	assert.Equal(t, int32(http.StatusTooManyRequests), response.Result.Code)
-	assert.Equal(t, metav1.StatusReason("machine-limit"), response.Result.Reason)
-	assert.Equal(t, "the cluster holds 2 Sandboxes and its limit is 2", response.Result.Message)
-}
-
-func TestSandboxHandler_AllowsACreateUnderTheLimit(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 1}), noSnapshots())
-
-	assert.True(t, handler.Handle(context.Background(), sandboxRequest(admissionv1.Create)).Allowed)
-}
-
-func TestSandboxHandler_AllowsEveryCreateWithNoLimit(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(0, fixedCounter{count: 100}), noSnapshots())
-
-	assert.True(t, handler.Handle(context.Background(), sandboxRequest(admissionv1.Create)).Allowed)
-}
-
-func TestSandboxHandler_AllowsAnUpdateOverTheLimit(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{count: 5}), noSnapshots())
-
-	for _, operation := range []admissionv1.Operation{admissionv1.Update, admissionv1.Delete} {
-		assert.True(t, handler.Handle(context.Background(), sandboxRequest(operation)).Allowed, operation)
-	}
-}
-
-func TestSandboxHandler_AnswersInternalErrorWhenItCannotCount(t *testing.T) {
-	handler := webhook.NewSandboxHandler(sandboxlimit.New(2, fixedCounter{err: errors.New("the API server is unreachable")}), noSnapshots())
-
-	response := handler.Handle(context.Background(), sandboxRequest(admissionv1.Create))
-
-	require.False(t, response.Allowed)
-	assert.Equal(t, int32(http.StatusInternalServerError), response.Result.Code)
 }

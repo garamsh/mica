@@ -122,11 +122,11 @@ func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 }
 
 // startCluster starts an API server with agent-sandbox's CRDs, the TrustPolicy CRD and the
-// webhooks registered, runs mvm-controller with the Sandbox limit maxSandboxes, trusting the
+// webhooks registered, runs mvm-controller, trusting the
 // registry certificate authorities of the PEM file registryCAFile when it is named, until the test
 // ends, and returns a client of that API server with the RuntimeClasses mvmd-light, mvmd-computer
 // and runc and the namespaces team-a and team-b in place.
-func startCluster(t *testing.T, maxSandboxes int, registryCAFile string) client.Client {
+func startCluster(t *testing.T, registryCAFile string) client.Client {
 	t.Helper()
 	env := &envtest.Environment{
 		CRDDirectoryPaths:     []string{agentSandboxCRDs(t), filepath.Join("..", "..", "lib", "workspaceapi", "trustpolicies.yaml"), filepath.Join("..", "..", "lib", "workspaceapi", "sandboxsnapshots.yaml")},
@@ -145,7 +145,6 @@ func startCluster(t *testing.T, maxSandboxes int, registryCAFile string) client.
 	done := make(chan error, 1)
 	go func() {
 		done <- app.Run(ctx, restConfig, app.Config{
-			MaxSandboxes:      maxSandboxes,
 			RuntimeClasses:    []string{"mvmd-light", "mvmd-computer"},
 			ImageCheckTimeout: 3 * time.Second,
 			RegistryCAFile:    registryCAFile,
@@ -270,7 +269,7 @@ func sandbox(namespace, name string) *sandboxv1beta1.Sandbox {
 }
 
 func TestWebhooks_PodsOfAnMvmdRuntimeClass(t *testing.T) {
-	c := startCluster(t, 0, "")
+	c := startCluster(t, "")
 	ctx := context.Background()
 
 	refused := []struct {
@@ -308,41 +307,9 @@ func TestWebhooks_PodsOfAnMvmdRuntimeClass(t *testing.T) {
 }
 
 func TestWebhooks_NoSandboxLimit(t *testing.T) {
-	c := startCluster(t, 0, "")
+	c := startCluster(t, "")
 
 	for i := range 5 {
 		require.NoError(t, c.Create(context.Background(), sandbox("team-a", "sandbox-"+strconv.Itoa(i))))
 	}
-}
-
-func TestWebhooks_SandboxLimit(t *testing.T) {
-	c := startCluster(t, 2, "")
-	ctx := context.Background()
-
-	first := sandbox("team-a", "first")
-	require.NoError(t, c.Create(ctx, first))
-	require.NoError(t, c.Create(ctx, sandbox("team-b", "second")))
-
-	t.Run("refuses a create at the limit with 429 machine-limit", func(t *testing.T) {
-		err := c.Create(ctx, sandbox("team-b", "third"))
-
-		require.Error(t, err)
-		assert.Equal(t, metav1.StatusReason("machine-limit"), apierrors.ReasonForError(err), "%v", err)
-		var status apierrors.APIStatus
-		require.ErrorAs(t, err, &status)
-		assert.Equal(t, int32(429), status.Status().Code)
-	})
-
-	t.Run("allows a change to a Sandbox that exists", func(t *testing.T) {
-		require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(first), first))
-		first.Labels = map[string]string{"changed": "true"}
-
-		require.NoError(t, c.Update(ctx, first))
-	})
-
-	t.Run("allows a create again once one is gone", func(t *testing.T) {
-		require.NoError(t, c.Delete(ctx, first))
-
-		require.NoError(t, c.Create(ctx, sandbox("team-b", "third")))
-	})
 }

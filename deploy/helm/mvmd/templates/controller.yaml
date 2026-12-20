@@ -116,7 +116,6 @@ spec:
           image: {{ include "mvmd.image" (dict "image" .Values.controller.image "root" .) }}
           imagePullPolicy: {{ .Values.controller.image.pullPolicy }}
           args:
-            - --max-sandboxes={{ .Values.controller.maxSandboxes }}
             - --runtime-classes={{ join "," .Values.controller.runtimeClasses }}
             - --image-check-timeout={{ .Values.controller.imageCheckTimeout }}
             - --webhook-port={{ .Values.controller.webhook.port }}

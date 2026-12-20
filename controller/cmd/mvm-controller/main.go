@@ -23,7 +23,6 @@ import (
 
 func main() {
 	var (
-		maxSandboxes   = flag.Int("max-sandboxes", 0, "the most Sandboxes the cluster holds; a create past it is refused with 429 machine-limit; 0 is no limit")
 		runtimeClasses = flag.String("runtime-classes", "mvmd-light,mvmd-computer", "comma-separated RuntimeClasses whose Pods carry no probe, hostPath volume or secret reference, and whose images are checked against the TrustPolicy")
 		imageTimeout   = flag.Duration("image-check-timeout", 5*time.Second, "how long one Pod's image check waits on registries; keep it below the image webhooks' timeoutSeconds")
 		registryCAFile = flag.String("registry-ca-file", "", "PEM file of certificate authorities trusted for registries beside the system's")
@@ -49,7 +48,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	err = app.Run(ctx, restConfig, app.Config{
-		MaxSandboxes:      *maxSandboxes,
 		RuntimeClasses:    splitNames(*runtimeClasses),
 		ImageCheckTimeout: *imageTimeout,
 		RegistryCAFile:    *registryCAFile,

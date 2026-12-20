@@ -57,7 +57,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 
 ### The cluster's limit
 
-- Built: `mvm-controller` refuses a Sandbox's create with HTTP 429 and reason `machine-limit`, which garam shows as `Queued` (garam#2869), when the cluster already holds `--max-sandboxes` Sandboxes in all namespaces; 0, the default, is no limit, and a change to a Sandbox that exists is always allowed (ADR 0118 Consequences). The count is the API server's, taken before the create is allowed, so Sandboxes created at the same moment can each see it under the limit and together pass it by as many as came at once. A namespace's count is a ResourceQuota; there is no limit per caller in the first version.
+- Built: a cluster limits its workspaces with the standard `ResourceQuota` on `count/sandboxes.agents.x-k8s.io` in each namespace, not with a limit of mvmd's own; `mvm-controller` has no `--max-sandboxes` and refuses no create for a count (ADR 0193 item 9). The daemon's `MachineLimit`, which `runtime_info` reports, is the node's own physical limit (the VMM UID range and the addresses) and stays.
 - Built: the chart installs `mvm-controller` and registers its webhooks, the `SandboxSnapshot` ones among them; a Pod's webhooks match only a Pod of `--runtime-classes`, so no other Pod waits on `mvm-controller`.
 
 ### Plugins
