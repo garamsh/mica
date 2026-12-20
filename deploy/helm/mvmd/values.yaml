@@ -42,6 +42,19 @@ node:
     # Empty is the chart's appVersion.
     tag: ""
     pullPolicy: IfNotPresent
+  # The node's own kubelet identity (system:node:<name>), which mvm-node reads a Pod's image pull
+  # secrets with: the API server's Node authorizer lets it read only the Secrets of Pods bound to
+  # this node, so no Secret is readable as mvm-node's ServiceAccount. kubeconfig is the kubelet's
+  # kubeconfig on the host and pkiDir the directory of the client certificate it names, both
+  # mounted read-only at the same path. The defaults are Talos's; kubeadm and most other
+  # distributions keep the kubeconfig at /etc/kubernetes/kubelet.conf, so set kubeconfig for any
+  # other distribution (the file must exist on every node, as the mount is a hostPath File). The
+  # certificate is read again when the kubelet rotates it. A node without the file refuses a Pod's
+  # pull when the Pod names an image pull secret, and pulls a Pod that names none. An empty
+  # kubeconfig mounts nothing.
+  kubelet:
+    kubeconfig: /etc/kubernetes/kubeconfig-kubelet
+    pkiDir: /var/lib/kubelet/pki
   # mvmd's state directory on the node, mounted at the same path in the Pods (hostPath), so a path
   # mvmd records is the host's. Each handler's mvmd keeps its state in <stateDir>/<handler>, and the
   # node agent its records in <stateDir>/mvm-node. The image cache under it needs an ext4 with

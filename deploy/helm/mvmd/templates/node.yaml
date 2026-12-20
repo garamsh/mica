@@ -30,6 +30,9 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get]
+  # No Secret is read as this ServiceAccount: a Pod's image pull secrets are read as the node's
+  # own kubelet identity, which the API server's Node authorizer limits to the Secrets of Pods
+  # bound to this node (node.kubelet).
   - apiGroups: [""]
     resources: [pods/resize]
     verbs: [patch]
@@ -318,6 +321,9 @@ spec:
             {{- with .Values.node.idleAfter }}
             - --idle-after={{ . }}
             {{- end }}
+            {{- with .Values.node.kubelet.kubeconfig }}
+            - --kubelet-kubeconfig={{ . }}
+            {{- end }}
             {{- with .Values.node.diskAfter }}
             - --disk-after={{ . }}
             {{- end }}
@@ -379,6 +385,16 @@ spec:
               mountPath: /host
               readOnly: true
               mountPropagation: HostToContainer
+            {{- with .Values.node.kubelet }}
+            {{- if .kubeconfig }}
+            - name: kubelet-kubeconfig
+              mountPath: {{ .kubeconfig }}
+              readOnly: true
+            - name: kubelet-pki
+              mountPath: {{ .pkiDir }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             {{- if $egress }}
             - name: run-gateway
               mountPath: {{ include "mvmd.gatewayRunDir" . }}
@@ -444,6 +460,18 @@ spec:
             name: mvmd-config
         - name: mvmd-rendered-config
           emptyDir: {}
+        {{- with .Values.node.kubelet }}
+        {{- if .kubeconfig }}
+        - name: kubelet-kubeconfig
+          hostPath:
+            path: {{ .kubeconfig }}
+            type: File
+        - name: kubelet-pki
+          hostPath:
+            path: {{ .pkiDir }}
+            type: Directory
+        {{- end }}
+        {{- end }}
         {{- if $egress }}
         - name: run-gateway
           hostPath:

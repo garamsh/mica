@@ -192,9 +192,9 @@ func serveUnix(t *testing.T, srv *grpc.Server) string {
 
 // heldRecords is a state file of a Pod the node agent holds, ns/workspace, whose VM is the
 // running Machine m.
-const heldRecords = `{"version":1,"nextPid":4194305,"containers":{
-"pod":{"id":"pod","kind":"sandbox","sandboxId":"pod","handler":"mvmd-light","bundle":"/b/pod","pod":{"namespace":"ns","name":"workspace","uid":"u"},"process":{"pid":4194304,"status":"running","stdio":{}}},
-"vm":{"id":"vm","kind":"container","sandboxId":"pod","handler":"mvmd-light","bundle":"/b/vm","machineId":"m","process":{"pid":4194305,"status":"running","stdio":{}}}}}`
+const heldRecords = `{"version":2,"nextPid":4194305,"containers":{
+"pod":{"id":"pod","kind":"sandbox","sandboxId":"pod","handler":"mvmd-light","bundle":"/b/pod","pod":{"namespace":"ns","name":"workspace","uid":"u"},"machineId":"m","process":{"pid":4194304,"status":"running","stdio":{}}},
+"vm":{"id":"vm","kind":"container","sandboxId":"pod","handler":"mvmd-light","bundle":"/b/vm","name":"vm","kubernetesName":"ws","process":{"pid":4194305,"status":"running","stdio":{}}}}}`
 
 // allowAll authenticates every caller as one and allows every call.
 type allowAll struct{}

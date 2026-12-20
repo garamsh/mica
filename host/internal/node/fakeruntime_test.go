@@ -73,7 +73,9 @@ type fakeRuntime struct {
 	// onPull, onStart and onRestore, when set, are called first by each
 	// PullImage with its repository and each StartMachine and RestoreMachine
 	// with its machine, outside mu, so a test holds the call where it wants.
-	onPull    func(repository string)
+	onPull func(repository string)
+	// pullCreds are the registry credentials of each PullImage, in order.
+	pullCreds []map[string]*v1alpha2.RegistryCredential
 	onStart   func(id string)
 	onRestore func(id string)
 	// onDelete, onExec and onSignal, when set, are called first by each
@@ -291,6 +293,7 @@ func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageReques
 	defer f.mu.Unlock()
 	f.record("PullImage " + req.GetImage().GetRepository() + "@" + req.GetImage().GetDigest())
 	f.pulled = append(f.pulled, req.GetImage())
+	f.pullCreds = append(f.pullCreds, req.GetRegistryCredentials())
 	return &v1alpha2.PullImageResponse{}, nil
 }
 

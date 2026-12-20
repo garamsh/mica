@@ -294,6 +294,97 @@ func TestChart_NamespacesCarryPodSecurityLabels(t *testing.T) {
 	assert.Equal(t, map[string]string{"enforce": "restricted", "audit": "baseline"}, podSecurity(objs, "mvmd-gateway"), "the gateway's namespace with its values")
 }
 
+// TestChart_NodeReadsPullSecretsAsTheKubelet renders the node agent's image pull secret identity:
+// the kubelet's kubeconfig (Talos's path by default) and its certificate directory are hostPath
+// mounts, read-only at the same path in mvm-node alone, named by --kubelet-kubeconfig; another
+// distribution's value moves them, an empty one mounts nothing; and the node agent's ClusterRole
+// holds no rule on secrets or serviceaccounts (the Node authorizer serves the read).
+func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
+	type mount struct {
+		path     string
+		readOnly bool
+	}
+	pod := func(objs []*unstructured.Unstructured) (args []string, mounts map[string]mount, hostPaths map[string][2]string, others int) {
+		ds := find(t, objs, "DaemonSet", "mvm-node")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		mounts, hostPaths = map[string]mount{}, map[string][2]string{}
+		for _, c := range containers {
+			c := c.(map[string]any)
+			ms, _, _ := unstructured.NestedSlice(c, "volumeMounts")
+			for _, m := range ms {
+				m := m.(map[string]any)
+				name := m["name"].(string)
+				if !strings.HasPrefix(name, "kubelet-") {
+					continue
+				}
+				if c["name"] != "mvm-node" {
+					others++
+					continue
+				}
+				ro, _ := m["readOnly"].(bool)
+				mounts[name] = mount{m["mountPath"].(string), ro}
+			}
+			if c["name"] == "mvm-node" {
+				as, _, _ := unstructured.NestedStringSlice(c, "args")
+				args = as
+			}
+		}
+		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		for _, v := range volumes {
+			v := v.(map[string]any)
+			if name := v["name"].(string); strings.HasPrefix(name, "kubelet-") {
+				path, _, _ := unstructured.NestedString(v, "hostPath", "path")
+				typ, _, _ := unstructured.NestedString(v, "hostPath", "type")
+				hostPaths[name] = [2]string{path, typ}
+			}
+		}
+		return
+	}
+	hasArg := func(args []string, prefix string) (string, bool) {
+		for _, a := range args {
+			if strings.HasPrefix(a, prefix) {
+				return a, true
+			}
+		}
+		return "", false
+	}
+
+	objs := render(t)
+	args, mounts, hostPaths, others := pod(objs)
+	arg, _ := hasArg(args, "--kubelet-kubeconfig")
+	assert.Equal(t, "--kubelet-kubeconfig=/etc/kubernetes/kubeconfig-kubelet", arg)
+	assert.Equal(t, map[string]mount{
+		"kubelet-kubeconfig": {"/etc/kubernetes/kubeconfig-kubelet", true},
+		"kubelet-pki":        {"/var/lib/kubelet/pki", true},
+	}, mounts)
+	assert.Equal(t, map[string][2]string{
+		"kubelet-kubeconfig": {"/etc/kubernetes/kubeconfig-kubelet", "File"},
+		"kubelet-pki":        {"/var/lib/kubelet/pki", "Directory"},
+	}, hostPaths)
+	assert.Zero(t, others, "no container but mvm-node mounts the kubelet's identity")
+
+	role := find(t, objs, "ClusterRole", "mvm-node")
+	rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
+	for _, r := range rules {
+		resources, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "resources")
+		for _, res := range resources {
+			assert.NotContains(t, []string{"secrets", "serviceaccounts", "*"}, res, "mvm-node's ClusterRole")
+		}
+	}
+
+	args, mounts, hostPaths, _ = pod(render(t, "--set", "node.kubelet.kubeconfig=/etc/kubernetes/kubelet.conf", "--set", "node.kubelet.pkiDir=/etc/kubernetes/pki"))
+	arg, _ = hasArg(args, "--kubelet-kubeconfig")
+	assert.Equal(t, "--kubelet-kubeconfig=/etc/kubernetes/kubelet.conf", arg)
+	assert.Equal(t, mount{"/etc/kubernetes/kubelet.conf", true}, mounts["kubelet-kubeconfig"])
+	assert.Equal(t, [2]string{"/etc/kubernetes/pki", "Directory"}, hostPaths["kubelet-pki"])
+
+	args, mounts, hostPaths, _ = pod(render(t, "--set", "node.kubelet.kubeconfig="))
+	_, found := hasArg(args, "--kubelet-kubeconfig")
+	assert.False(t, found, "no flag without a kubeconfig")
+	assert.Empty(t, mounts)
+	assert.Empty(t, hostPaths)
+}
+
 // TestChart_StateDirIsTheNodesPathInThePod renders the test cluster's values: the state directory
 // is a hostPath mounted at the same path in each container that uses it, and each handler's mvmd
 // keeps its state under it with the integrity mode the values name.
