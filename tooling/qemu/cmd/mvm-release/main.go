@@ -1,19 +1,19 @@
-// Command naru-release writes the release assets into a directory: the boot disk, the upgrade bundle, the shared data
+// Command mvm-release writes the release assets into a directory: the boot disk, the upgrade bundle, the shared data
 // disk, the guest manifest, the Node boot set (a kernel, an initramfs and the manifest naming them), a test-only user-data per Node, naru-inputs-<version>.json
 // (the Firecracker digest and the test image's reference), the mvmctl binary, the SPDX SBOM, the tar of the
 // corresponding source of the GPL-family components, and SHA256SUMS. `make image-release` runs it.
 //
-// naru-release compare <published SHA256SUMS> <new SHA256SUMS> exits 0 when a tag's published release and a new build of it agree on
+// mvm-release compare <published SHA256SUMS> <new SHA256SUMS> exits 0 when a tag's published release and a new build of it agree on
 // every asset, and 1 naming each asset that differs (the release workflow refuses to touch a release that does).
 //
-// naru-release previous <tag> reads release tags, one per line, from standard input and prints the one with the highest
+// mvm-release previous <tag> reads release tags, one per line, from standard input and prints the one with the highest
 // SemVer 2.0.0 version below <tag>, or nothing when none is below it.
 //
-// naru-release commit [-root <root>] <component> prints the commit of the component a pin.env under image/ names, resolved
+// mvm-release commit [-root <root>] <component> prints the commit of the component a pin.env under image/ names, resolved
 // from the Go module of its <PREFIX>_COMMIT_FROM when the pin holds none. The image build takes mvmd's commit from it, and
 // so does the SBOM, so the two read one resolver.
 //
-// naru-release notes renders the release notes template with the tag, the commit, the two figures and the build's SHA256SUMS
+// mvm-release notes renders the release notes template with the tag, the commit, the two figures and the build's SHA256SUMS
 // (see -h for the flags) to standard output.
 package main
 
@@ -32,7 +32,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "naru-release:", err)
+		fmt.Fprintln(os.Stderr, "mvm-release:", err)
 		os.Exit(1)
 	}
 }
@@ -99,7 +99,7 @@ func split(s string) []string {
 
 func compare(args []string) error {
 	if len(args) != 2 {
-		return fmt.Errorf("usage: naru-release compare <published SHA256SUMS> <new SHA256SUMS>")
+		return fmt.Errorf("usage: mvm-release compare <published SHA256SUMS> <new SHA256SUMS>")
 	}
 	a, err := os.ReadFile(args[0])
 	if err != nil {
@@ -112,13 +112,13 @@ func compare(args []string) error {
 	if err := release.Compare(a, b); err != nil {
 		return err
 	}
-	fmt.Println("naru-release: the published release and this build agree on every asset")
+	fmt.Println("mvm-release: the published release and this build agree on every asset")
 	return nil
 }
 
 func previous(args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: naru-release previous <tag> < tags")
+		return fmt.Errorf("usage: mvm-release previous <tag> < tags")
 	}
 	var tags []string
 	sc := bufio.NewScanner(in)
@@ -147,7 +147,7 @@ func commit(args []string, out io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: naru-release commit [-root <root>] <component>")
+		return fmt.Errorf("usage: mvm-release commit [-root <root>] <component>")
 	}
 	comps, err := release.ReadComponents(*root)
 	if err != nil {

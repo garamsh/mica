@@ -33,7 +33,7 @@ groups=("${@:-default}")
 : "${NARU_VERSION:?pkgs: NARU_VERSION is the version the image is built for}"
 # The mvmd commit the image carries is this repository's HEAD; a dirty tree does not fail it, for
 # the image labels name the commit built, not the exact tree state. The mvmd module is pinned with a
-# replace directive in the merged repository, so naru-release cannot resolve it as a version.
+# replace directive in the merged repository, so mvm-release cannot resolve it as a version.
 MVMD_COMMIT=${MVMD_COMMIT:-$(git -C "$here/../.." rev-parse HEAD)}
 export MVMD_COMMIT
 docker=${DOCKER:-docker}
