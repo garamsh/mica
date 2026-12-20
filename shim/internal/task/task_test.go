@@ -3,6 +3,7 @@ package task_test
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/containerd/typeurl/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -326,4 +328,129 @@ func TestShutdown_RunsTheShutdownOutsideTheServicesLock(t *testing.T) {
 		t.Fatal("Shutdown waits on the call its shutdown makes")
 	}
 	require.NoError(t, <-connected)
+}
+
+// agent serves fake on a socket of its own, which stop closes and serve opens
+// again, as the node agent's restart does, the fake keeping what it holds as
+// the node agent's records do.
+type agent struct {
+	fake   *shimapifake.Fake
+	socket string
+	srv    *grpc.Server
+}
+
+func newAgent(t *testing.T) *agent {
+	t.Helper()
+	// A Unix socket path is at most 107 bytes, which t.TempDir can exceed.
+	dir, err := os.MkdirTemp("", "shimapi")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	a := &agent{fake: shimapifake.New(), socket: filepath.Join(dir, "shim.sock")}
+	a.serve(t)
+	t.Cleanup(func() { a.srv.Stop() })
+	return a
+}
+
+func (a *agent) serve(t *testing.T) {
+	t.Helper()
+	lis, err := net.Listen("unix", a.socket)
+	require.NoError(t, err)
+	a.srv = grpc.NewServer()
+	v1alpha1.RegisterShimServiceServer(a.srv, a.fake)
+	go func() { _ = a.srv.Serve(lis) }()
+}
+
+// stop ends the node agent as mvm-node's does: a graceful stop, which the Wait
+// in flight outlasts, and then the end of the process.
+func (a *agent) stop() {
+	go a.srv.GracefulStop()
+	time.Sleep(50 * time.Millisecond)
+	a.srv.Stop()
+}
+
+// A node agent's restart is not the end of the processes it holds, so the
+// shim's Wait asks again while it is away and answers only the exit it then
+// gives: containerd takes a failed Wait for the exit and deletes the task with
+// a kill, which ended every Pod's VM at the restart of mvm-node.
+func TestWait_OutlastsTheNodeAgentsRestart(t *testing.T) {
+	a := newAgent(t)
+	events := &recorder{}
+	tel, err := telemetry.NewTracing(t.Context(), task.ServiceName, "")
+	require.NoError(t, err)
+	svc := task.New(t.Context(), events, func() {}, tel)
+	_, err = svc.Create(t.Context(), &taskapi.CreateTaskRequest{
+		ID:      "pod-1",
+		Bundle:  bundle(t, map[string]string{"io.kubernetes.cri.container-type": "sandbox", "io.kubernetes.cri.sandbox-id": "pod-1"}),
+		Rootfs:  []*types.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},
+		Options: options(t, "mvmd-light", a.socket),
+	})
+	require.NoError(t, err)
+	_, err = svc.Start(t.Context(), &taskapi.StartRequest{ID: "pod-1"})
+	require.NoError(t, err)
+
+	type answer struct {
+		resp *taskapi.WaitResponse
+		err  error
+	}
+	waited := make(chan answer, 1)
+	go func() {
+		resp, err := svc.Wait(t.Context(), &taskapi.WaitRequest{ID: "pod-1"})
+		waited <- answer{resp, err}
+	}()
+	// The Wait reaches the node agent before it stops.
+	require.Eventually(t, func() bool {
+		st, err := svc.State(t.Context(), &taskapi.StateRequest{ID: "pod-1"})
+		return err == nil && st.GetStatus() == tasktypes.Status_RUNNING
+	}, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+
+	a.stop()
+	select {
+	case got := <-waited:
+		t.Fatalf("Wait answered while the node agent was away: %v, %v", got.resp, got.err)
+	case <-time.After(2500 * time.Millisecond):
+	}
+	a.serve(t)
+	select {
+	case got := <-waited:
+		t.Fatalf("Wait answered a process the node agent still runs: %v, %v", got.resp, got.err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	topics, _ := events.snapshot()
+	assert.NotContains(t, topics, "/tasks/exit", "nor was the process's exit raised")
+
+	_, err = svc.Kill(t.Context(), &taskapi.KillRequest{ID: "pod-1", Signal: uint32(syscall.SIGTERM)})
+	require.NoError(t, err)
+	select {
+	case got := <-waited:
+		require.NoError(t, got.err)
+		assert.Equal(t, uint32(128+syscall.SIGTERM), got.resp.GetExitStatus(), "the exit Wait answers is the one the node agent gives")
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait did not answer the exit once the node agent was back")
+	}
+}
+
+// A Wait the caller gives up while the node agent is away answers that, and
+// one of a process the node agent does not hold answers NotFound at once.
+func TestWait_AnswersTheCallersEndAndTheNodeAgentsAnswer(t *testing.T) {
+	a := newAgent(t)
+	tel, err := telemetry.NewTracing(t.Context(), task.ServiceName, "")
+	require.NoError(t, err)
+	svc := task.New(t.Context(), &recorder{}, func() {}, tel)
+	_, err = svc.Create(t.Context(), &taskapi.CreateTaskRequest{
+		ID:      "pod-1",
+		Bundle:  bundle(t, map[string]string{"io.kubernetes.cri.container-type": "sandbox", "io.kubernetes.cri.sandbox-id": "pod-1"}),
+		Rootfs:  []*types.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},
+		Options: options(t, "mvmd-light", a.socket),
+	})
+	require.NoError(t, err)
+
+	_, err = svc.Wait(t.Context(), &taskapi.WaitRequest{ID: "missing"})
+	assert.Equal(t, codes.NotFound, code(err))
+
+	a.stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+	defer cancel()
+	_, err = svc.Wait(ctx, &taskapi.WaitRequest{ID: "pod-1"})
+	assert.Equal(t, codes.DeadlineExceeded, code(err))
 }

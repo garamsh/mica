@@ -2,11 +2,14 @@ package task
 
 import (
 	"context"
+	"errors"
 	"os"
+	"time"
 
 	eventstypes "github.com/containerd/containerd/api/events"
 	taskapi "github.com/containerd/containerd/api/runtime/task/v3"
 	tasktypes "github.com/containerd/containerd/api/types/task"
+	"github.com/containerd/log"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -139,17 +142,33 @@ func (s *Service) Kill(ctx context.Context, r *taskapi.KillRequest) (*emptypb.Em
 	return &emptypb.Empty{}, nil
 }
 
-// Wait answers once the node agent says the process has exited.
+// Wait answers once the node agent says the process has exited. A node agent
+// that cannot be reached, as while it restarts, is asked again until it
+// answers, the caller gives up or the shim shuts down: containerd takes a
+// failed Wait for the process's exit and deletes its task with a kill, which
+// would end the VM the restart keeps (ADR 0118 item 2, ADR 0154 item 3).
 func (s *Service) Wait(ctx context.Context, r *taskapi.WaitRequest) (*taskapi.WaitResponse, error) {
 	fwd, err := s.forwarder()
 	if err != nil {
 		return nil, err
 	}
-	exit, err := fwd.Wait(ctx, r.GetID(), r.GetExecID())
-	if err != nil {
-		return nil, toStatus(err)
+	for {
+		exit, err := fwd.Wait(ctx, r.GetID(), r.GetExecID())
+		if err == nil {
+			return &taskapi.WaitResponse{ExitStatus: exit.Status, ExitedAt: timestamppb.New(exit.At)}, nil
+		}
+		if !errors.Is(err, forward.ErrUnavailable) || !s.serving(fwd) {
+			return nil, toStatus(err)
+		}
+		log.G(ctx).WithError(err).WithField("id", r.GetID()).WithField("exec", r.GetExecID()).Warn("wait for the process's exit: the node agent is away; asking again")
+		select {
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		case <-s.ctx.Done():
+			return nil, toStatus(err)
+		case <-time.After(retryWait):
+		}
 	}
-	return &taskapi.WaitResponse{ExitStatus: exit.Status, ExitedAt: timestamppb.New(exit.At)}, nil
 }
 
 // State answers the node agent's state of a process.

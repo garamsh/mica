@@ -17,12 +17,15 @@ import (
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
 )
 
-// The failures a caller branches on, each the node agent's answer.
+// The failures a caller branches on, each the node agent's answer but
+// ErrUnavailable, which is also a node agent that could not be reached, as
+// while it restarts.
 var (
 	ErrNotFound           = errors.New("not found")
 	ErrAlreadyExists      = errors.New("already exists")
 	ErrFailedPrecondition = errors.New("failed precondition")
 	ErrInvalid            = errors.New("invalid")
+	ErrUnavailable        = errors.New("unavailable")
 )
 
 // Stdio names the host paths containerd opened for a process's streams.
@@ -126,6 +129,8 @@ func translate(call string, err error) error {
 		sentinel = ErrFailedPrecondition
 	case codes.InvalidArgument:
 		sentinel = ErrInvalid
+	case codes.Unavailable:
+		sentinel = ErrUnavailable
 	default:
 		return fmt.Errorf("%s: node agent answered %v: %s", call, st.Code(), st.Message())
 	}
