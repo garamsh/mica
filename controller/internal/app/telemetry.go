@@ -22,13 +22,15 @@ func newTelemetry(ctx context.Context) (*telemetry.Telemetry, error) {
 }
 
 // instrumentHook measures and traces each call of the webhook served at path, continuing the
-// trace context the API server sends.
-func instrumentHook(tel *telemetry.Telemetry, path string, hook http.Handler) http.Handler {
+// trace context the API server sends. The server is address, the webhook server's host and port,
+// so that what a caller puts in its Host header is not a series of its own.
+func instrumentHook(tel *telemetry.Telemetry, address, path string, hook http.Handler) http.Handler {
 	return otelhttp.NewHandler(hook, "POST "+path,
 		otelhttp.WithMeterProvider(tel.Meters),
 		otelhttp.WithTracerProvider(tel.Tracers),
 		otelhttp.WithPropagators(tel.Propagator),
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + path }),
+		otelhttp.WithServerName(address),
 	)
 }
 

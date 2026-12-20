@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -128,7 +130,10 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 		return fmt.Errorf("manager: %w", err)
 	}
 	server := mgr.GetWebhookServer()
-	register := func(path string, hook http.Handler) { server.Register(path, instrumentHook(tel, path, hook)) }
+	hookAddress := net.JoinHostPort(cfg.WebhookHost, strconv.Itoa(cfg.WebhookPort))
+	register := func(path string, hook http.Handler) {
+		server.Register(path, instrumentHook(tel, hookAddress, path, hook))
+	}
 	limit := sandboxlimit.New(cfg.MaxSandboxes, kube.NewCounter(mgr.GetAPIReader()))
 	classes := podcheck.NewChecker(cfg.RuntimeClasses)
 	decoder := admission.NewDecoder(scheme)
