@@ -101,14 +101,11 @@ type container struct {
 	// Name is a container's name in the Machine, which is its id unless it
 	// adopted a container the restored Machine already ran; KubernetesName
 	// is its name in the Pod, ImageDigest its image's, and Run the request
-	// that created it as protojson, which the VM's restart makes again.
+	// that created it as protojson, which marks a container the VM's restart starts again.
 	Name           string          `json:"name,omitempty"`
 	KubernetesName string          `json:"kubernetesName,omitempty"`
 	ImageDigest    string          `json:"imageDigest,omitempty"`
 	Run            json.RawMessage `json:"run,omitempty"`
-	// Restarts counts the restarts of the VM, which name the containers made
-	// again for it.
-	Restarts int `json:"restarts,omitempty"`
 	// Swept says the containers the restored Machine ran and no container of
 	// the Pod took were stopped and deleted.
 	Swept bool `json:"swept,omitempty"`

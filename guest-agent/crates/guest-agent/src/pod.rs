@@ -647,6 +647,9 @@ impl Pod for LinuxPod {
         let root = run.join("root");
         let layer = Path::new(DISK_IN_ROOT).join("containers").join(&spec.name);
         let group = Path::new(POD_GROUP).join(&spec.name);
+        // A layer the root disk already holds is what an earlier boot kept; a create that fails
+        // leaves it.
+        let kept = layer.is_dir();
         let made = (|| {
             self.assemble(spec, image, &root, &layer, &run)?;
             let procs = make_group(&group, spec)?;
@@ -660,7 +663,7 @@ impl Pod for LinuxPod {
         let (procs, mount_ns, shared) = match made {
             Ok(made) => made,
             Err(error) => {
-                let _ = remove(&run, &root, &layer, &group);
+                let _ = remove(&run, &root, &layer, &group, kept);
                 return Err(error);
             }
         };
@@ -683,6 +686,18 @@ impl Pod for LinuxPod {
             tree_flags: tree_flags(spec),
             generation: AtomicU64::new(0),
         }))
+    }
+
+    fn remove_layer(&self, name: &str) -> io::Result<()> {
+        remove_layer_in(Path::new(DISK_IN_ROOT), name)
+    }
+}
+
+/// Remove the writable layer of the container `name` from the root disk mounted at `disk`.
+fn remove_layer_in(disk: &Path, name: &str) -> io::Result<()> {
+    match fs::remove_dir_all(disk.join("containers").join(name)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -710,8 +725,8 @@ fn make_group(group: &Path, spec: &ContainerSpec) -> io::Result<File> {
 }
 
 /// Undo what a container's create made, as far as it got: its cgroup, its mounts, its run
-/// directory and its writable layer.
-fn remove(run: &Path, root: &Path, layer: &Path, group: &Path) -> io::Result<()> {
+/// directory and, unless `keep_layer`, its writable layer.
+fn remove(run: &Path, root: &Path, layer: &Path, group: &Path, keep_layer: bool) -> io::Result<()> {
     let deadline = Instant::now() + EMPTY_WAIT;
     loop {
         match fs::remove_dir(group) {
@@ -736,6 +751,14 @@ fn remove(run: &Path, root: &Path, layer: &Path, group: &Path) -> io::Result<()>
     match fs::remove_dir(run) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
+    }
+    discard_layer(layer, keep_layer)
+}
+
+/// Remove the writable layer at `layer`, unless `keep_layer`.
+fn discard_layer(layer: &Path, keep_layer: bool) -> io::Result<()> {
+    if keep_layer {
+        return Ok(());
     }
     match fs::remove_dir_all(layer) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -919,7 +942,7 @@ impl Sandbox for LinuxSandbox {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        remove(&self.run, &self.root, &self.layer, &self.group)
+        remove(&self.run, &self.root, &self.layer, &self.group, false)
     }
 }
 
@@ -927,6 +950,45 @@ impl Sandbox for LinuxSandbox {
 mod tests {
     use super::*;
     use crate::description::Addressing;
+
+    fn layer_with_a_file(disk: &Path) -> PathBuf {
+        let layer = disk.join("containers/web");
+        fs::create_dir_all(layer.join("upper")).unwrap();
+        fs::write(layer.join("upper/kept"), "written").unwrap();
+        layer
+    }
+
+    #[test]
+    fn an_undo_that_keeps_the_layer_leaves_what_it_holds() {
+        let disk = tempfile::tempdir().unwrap();
+        let layer = layer_with_a_file(disk.path());
+        discard_layer(&layer, true).unwrap();
+        assert_eq!(
+            fs::read_to_string(layer.join("upper/kept")).unwrap(),
+            "written"
+        );
+    }
+
+    #[test]
+    fn an_undo_that_does_not_keep_the_layer_removes_it() {
+        let disk = tempfile::tempdir().unwrap();
+        let layer = layer_with_a_file(disk.path());
+        discard_layer(&layer, false).unwrap();
+        assert!(!layer.exists());
+        discard_layer(&layer, false).unwrap();
+    }
+
+    #[test]
+    fn removing_the_layer_of_a_name_removes_that_layer_alone() {
+        let disk = tempfile::tempdir().unwrap();
+        let layer = layer_with_a_file(disk.path());
+        let other = disk.path().join("containers/api");
+        fs::create_dir_all(&other).unwrap();
+        remove_layer_in(disk.path(), "web").unwrap();
+        assert!(!layer.exists());
+        assert!(other.exists());
+        remove_layer_in(disk.path(), "web").unwrap();
+    }
 
     #[test]
     fn a_cpu_bound_is_a_quota_of_the_period() {

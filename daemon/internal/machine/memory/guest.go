@@ -181,6 +181,14 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		g.mu.Unlock()
 		return machine.GuestBooted{}, machine.ErrPodUnsupported
 	}
+	if boot.Pod != nil {
+		// A guest that boots again holds no container: what a container wrote stays in its
+		// writable layer on the root disk, which g.files keeps until DeleteContainer.
+		for name := range g.containers[id] {
+			delete(g.execs, execKey(machine.WithContainer(context.Background(), name), id, entrypointExec))
+		}
+		delete(g.containers, id)
+	}
 	g.boots[id] = append(g.boots[id], boot)
 	var sent int64
 	if boot.Clock != nil {
@@ -515,6 +523,11 @@ func (g *Guest) File(id machine.MachineID, path string) (string, bool) {
 	defer g.mu.Unlock()
 	c, ok := g.files[id][path]
 	return string(c), ok
+}
+
+// ContainerFile is File for the writable layer of a container of the Machine.
+func (g *Guest) ContainerFile(id machine.MachineID, container, path string) (string, bool) {
+	return g.File(scope(machine.WithContainer(context.Background(), container), id), path)
 }
 
 // Owner returns the owner the last write or patch that named one gave the

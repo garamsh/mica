@@ -307,10 +307,12 @@ func (s *Shim) SetWindow(w *Window) { s.window = w }
 // and the container calls (runtime-api.md, RA-180 to RA-190), and
 // imageVolumeRelease the one that added image volumes and the container's
 // no_new_privileges and read_only_root (RA-191, RA-192). A Pod's VM needs
-// release 12, which added the Pod's shared PID namespace and the container's
-// capabilities_set, so the capabilities a spec names are the container's.
+// release 14: release 12 added the Pod's shared PID namespace and the container's
+// capabilities_set, so the capabilities a spec names are the container's, and
+// release 14 has Start container start a container its VM's restart ended on
+// its kept writable layer (RA-196), which the VM's restart for plugins needs.
 const (
-	podFormRelease     = 12
+	podFormRelease     = 14
 	imageVolumeRelease = 11
 )
 

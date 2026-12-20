@@ -359,8 +359,7 @@ func ensureRunning(ctx context.Context, w http.ResponseWriter, target *vm, id st
 
 // writeSleepProblem writes the problem a failed wake or pause answers.
 func writeSleepProblem(w http.ResponseWriter, id string, err error) {
-	var call *runtimeCallError
-	if errors.As(err, &call) {
+	if call, ok := errors.AsType[*runtimeCallError](err); ok {
 		runtimeProblem(w, id, call.op, call.err)
 		return
 	}

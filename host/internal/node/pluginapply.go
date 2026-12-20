@@ -9,11 +9,9 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
@@ -243,7 +241,7 @@ func (h heldVM) applyAll(ctx context.Context, apply []readyPlugin, last string) 
 		groups[r.in] = append(groups[r.in], r)
 	}
 	running := slices.Collect(maps.Values(h.running))
-	for _, entry := range strings.Split(strings.TrimPrefix(last, "applied:"), ";") {
+	for entry := range strings.SplitSeq(strings.TrimPrefix(last, "applied:"), ";") {
 		if in, _, ok := strings.Cut(entry, "/"); ok && slices.Contains(running, in) {
 			if _, named := groups[in]; !named {
 				groups[in] = nil
@@ -363,13 +361,11 @@ func (s *Shim) restartVM(ctx context.Context, h heldVM, hardware *v1alpha2.Hardw
 	return err
 }
 
-// replayContainers runs again the containers that ran in the VM h before its
-// restart, from the run configurations recorded at their creates (ADR 0193
-// item 1.6). The restart ended each container, and a container that ended
-// cannot start again (RA-183) nor be created again under its name while it is
-// held (RA-185), so each is created under a new name, which holds its
-// record's relay. A container that had ended before the restart, an init
-// container that had run, is not run again.
+// replayContainers starts again the containers that ran in the VM h before its
+// restart, each on the writable layer the restart kept (RA-195; ADR 0193 item
+// 1.6): the restart ended each container with its VM, and the runtime starts
+// it again under its name. A container that had ended before the restart, an
+// init container that had run, is not started again.
 func (s *Shim) replayContainers(ctx context.Context, h heldVM) error {
 	s.mu.Lock()
 	var replay []*container
@@ -381,21 +377,9 @@ func (s *Shim) replayContainers(ctx context.Context, h heldVM) error {
 	s.mu.Unlock()
 	var errs []error
 	for _, c := range replay {
-		var req v1alpha2.CreateContainerRequest
-		if err := protojson.Unmarshal(c.Run, &req); err != nil {
-			errs = append(errs, fmt.Errorf("read the run configuration of container %s: %w", c.ID, err))
-			continue
-		}
 		s.mu.Lock()
-		name := c.ID + "-r" + strconv.Itoa(c.Restarts+1)
-		s.mu.Unlock()
-		req.Name, req.RequestId, req.MachineId = name, "create-"+name, h.machineID
-		if _, err := h.runtime.CreateContainer(ctx, &req); err != nil {
-			errs = append(errs, runtimeError("create container "+name+" in machine "+h.machineID, err))
-			continue
-		}
-		s.mu.Lock()
-		c.Name, c.Restarts, c.Proc.Relayed = name, c.Restarts+1, 0
+		name := c.Name
+		c.Proc.Relayed = 0
 		err := s.save()
 		s.mu.Unlock()
 		if err != nil {

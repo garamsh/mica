@@ -4468,7 +4468,10 @@ func (x *CreateContainerResponse) GetMachine() *Machine {
 }
 
 // StartContainerRequest starts the process of a Created container; a Running
-// one is a success with no change, and an Exited one PRECONDITION_FAILED: a
+// one is a success with no change. An Exited one whose process ended in a VM
+// that ended under it (exit 255) starts again once the Machine is Running, on
+// the writable layer the container kept, so what it wrote is there; its exit
+// and end time are cleared. Any other Exited one is PRECONDITION_FAILED: a
 // restart is a new container.
 type StartContainerRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`

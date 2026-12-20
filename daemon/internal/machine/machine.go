@@ -261,6 +261,10 @@ type Machine struct {
 	// Containers are the containers of a Pod-form Machine, ordered by name, in
 	// every state.
 	Containers []Container
+	// DeletedLayers are the names of containers deleted while the Machine was not
+	// running, whose writable layers the root disk still holds. The guest removes
+	// them at the Machine's next boot, before any container is made.
+	DeletedLayers []string
 	// Hardware is what the Machine's last start that named one gave it, kept
 	// for its later starts (ADR 0180 item 7).
 	Hardware Hardware
@@ -370,6 +374,7 @@ func (m Machine) clone() Machine {
 	m.Layers = slices.Clone(m.Layers)
 	m.Images = slices.Clone(m.Images)
 	m.Containers = cloneContainers(m.Containers)
+	m.DeletedLayers = slices.Clone(m.DeletedLayers)
 	if m.EntrypointEnd != nil {
 		end := *m.EntrypointEnd
 		m.EntrypointEnd = &end

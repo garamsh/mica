@@ -267,6 +267,13 @@ pub trait Pod: Send + Sync {
         container: &crate::ContainerSpec,
         image: &Path,
     ) -> io::Result<Arc<dyn Sandbox>>;
+
+    /// Remove the writable layer the root disk keeps for the container `name`, which the agent
+    /// holds no record of because the guest booted again since it was made. Nothing to remove is
+    /// a success.
+    fn remove_layer(&self, _name: &str) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// One container's root, namespaces and cgroup, as `Pod::create` made them.
