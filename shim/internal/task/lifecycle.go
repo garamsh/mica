@@ -213,16 +213,20 @@ func (s *Service) Connect(ctx context.Context, r *taskapi.ConnectRequest) (*task
 }
 
 // Shutdown exits the shim once it serves no container, closing its
-// connection to the node agent.
+// connection to the node agent. The connection is taken under s.mu, and the
+// connection's close and the shim's shutdown run outside it, so neither
+// waits on a call that holds it nor makes one wait on them.
 func (s *Service) Shutdown(ctx context.Context, r *taskapi.ShutdownRequest) (*emptypb.Empty, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(s.containers) > 0 {
+		s.mu.Unlock()
 		return &emptypb.Empty{}, nil
 	}
-	if s.fwd != nil {
-		_ = s.fwd.Close()
-		s.fwd = nil
+	fwd := s.fwd
+	s.fwd = nil
+	s.mu.Unlock()
+	if fwd != nil {
+		_ = fwd.Close()
 	}
 	s.shutdown()
 	return &emptypb.Empty{}, nil

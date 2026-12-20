@@ -171,9 +171,8 @@ func (Manager) Stop(ctx context.Context, id string) (shim.StopStatus, error) {
 	if err != nil {
 		return shim.StopStatus{}, err
 	}
-	// containerd runs delete in the container's bundle, a directory named
-	// for the container beside its Pod's other bundles.
-	return stop(ctx, filepath.Join(filepath.Dir(cwd), id), id)
+	// containerd runs delete in the container's bundle.
+	return stop(ctx, cwd, id)
 }
 
 func stop(ctx context.Context, bundle, id string) (shim.StopStatus, error) {
