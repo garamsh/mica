@@ -64,73 +64,120 @@ func unverifiedSubject(raw string) (string, error) {
 type keyFetcher func(ctx context.Context) (issuer string, keys jose.JSONWebKeySet, err error)
 
 // keySet is an issuer's keys, refetched when a token names a key it does not
-// hold, at most every 5 minutes, and at least hourly.
+// hold, at most every 5 minutes, and at least hourly. Its lock is not held
+// while the keys are fetched: a call that holds keys to verify by is not kept
+// waiting for another's fetch to end, and calls that need a fetch share one.
 type keySet struct {
 	fetch keyFetcher
 	now   func() time.Time
 
-	mu      sync.Mutex
-	issuer  string
-	keys    jose.JSONWebKeySet
-	fetched time.Time
-	tried   time.Time
+	mu       sync.Mutex
+	issuer   string
+	keys     jose.JSONWebKeySet
+	fetched  time.Time
+	tried    time.Time
+	inflight *keyFetch
+}
+
+// keyFetch is a fetch under way, which the calls that need keys wait on.
+type keyFetch struct {
+	done chan struct{}
+	err  error
 }
 
 func newKeySet(fetch keyFetcher) *keySet { return &keySet{fetch: fetch, now: time.Now} }
 
-// refresh fetches the keys; a failure keeps the keys held. Called with mu.
+// refresh fetches the keys, or waits for the fetch under way; a failure keeps
+// the keys held. Called without mu.
 func (k *keySet) refresh(ctx context.Context) error {
-	k.tried = k.now()
+	k.mu.Lock()
+	if f := k.inflight; f != nil {
+		k.mu.Unlock()
+		select {
+		case <-f.done:
+			return f.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	f := &keyFetch{done: make(chan struct{})}
+	k.inflight = f
+	tried := k.now()
+	k.tried = tried
+	k.mu.Unlock()
+	defer func() {
+		k.mu.Lock()
+		k.inflight = nil
+		k.mu.Unlock()
+		close(f.done)
+	}()
 	issuer, keys, err := k.fetch(ctx)
 	if err != nil {
+		f.err = err
 		return err
 	}
-	k.issuer, k.keys, k.fetched = issuer, keys, k.tried
+	k.mu.Lock()
+	k.issuer, k.keys, k.fetched = issuer, keys, tried
+	k.mu.Unlock()
 	return nil
 }
 
 // current answers the issuer and the keys, refetching them when they are an
 // hour old.
 func (k *keySet) current(ctx context.Context) (string, jose.JSONWebKeySet, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
 	if err := k.freshen(ctx); err != nil {
 		return "", jose.JSONWebKeySet{}, err
 	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	return k.issuer, k.keys, nil
 }
 
 // freshen fetches the keys if none are held or they are an hour old. A
-// failed refetch keeps the old keys. Called with mu.
+// failed refetch keeps the old keys; a call that finds keys held while a
+// fetch is under way uses them. Called without mu.
 func (k *keySet) freshen(ctx context.Context) error {
-	if k.fetched.IsZero() && !k.tried.IsZero() && k.now().Sub(k.tried) < firstFetchRetry {
+	k.mu.Lock()
+	held, now := !k.fetched.IsZero(), k.now()
+	switch {
+	case k.inflight != nil && held:
+		k.mu.Unlock()
+		return nil
+	case k.inflight != nil:
+	case !held && !k.tried.IsZero() && now.Sub(k.tried) < firstFetchRetry:
+		k.mu.Unlock()
 		return errors.New("the issuer's keys could not be fetched yet")
-	}
-	if !k.fetched.IsZero() && k.now().Sub(k.fetched) < keysRefetchAtLeast {
+	case held && now.Sub(k.fetched) < keysRefetchAtLeast, held && now.Sub(k.tried) < unknownKeyRefetch:
+		k.mu.Unlock()
 		return nil
 	}
-	if !k.fetched.IsZero() && k.now().Sub(k.tried) < unknownKeyRefetch {
-		return nil
-	}
+	k.mu.Unlock()
 	err := k.refresh(ctx)
-	if err != nil && k.fetched.IsZero() {
+	k.mu.Lock()
+	held = !k.fetched.IsZero()
+	k.mu.Unlock()
+	if err != nil && !held {
 		return fmt.Errorf("fetch the issuer's keys: %w", err)
 	}
 	return nil
 }
 
 // keysFor answers the keys a token's kid names, every key when it names
-// none; an unknown kid refetches the keys if the last try is 5 minutes old.
+// none; an unknown kid refetches the keys if the last try is 5 minutes old,
+// or waits for the fetch under way.
 func (k *keySet) keysFor(ctx context.Context, kid string) ([]jose.JSONWebKey, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
 	if err := k.freshen(ctx); err != nil {
 		return nil, err
 	}
+	k.mu.Lock()
 	match := k.match(kid)
-	if len(match) == 0 && k.now().Sub(k.tried) >= unknownKeyRefetch {
+	again := len(match) == 0 && (k.inflight != nil || k.now().Sub(k.tried) >= unknownKeyRefetch)
+	k.mu.Unlock()
+	if again {
 		_ = k.refresh(ctx)
+		k.mu.Lock()
 		match = k.match(kid)
+		k.mu.Unlock()
 	}
 	if len(match) == 0 {
 		return nil, fmt.Errorf("the issuer has no key %q", kid)
@@ -138,6 +185,7 @@ func (k *keySet) keysFor(ctx context.Context, kid string) ([]jose.JSONWebKey, er
 	return match, nil
 }
 
+// match answers the keys kid names. Called with mu.
 func (k *keySet) match(kid string) []jose.JSONWebKey {
 	if kid == "" {
 		return k.keys.Keys

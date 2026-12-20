@@ -268,6 +268,30 @@ func TestImageHandler_AnUnreadableTrustPolicyRefuses(t *testing.T) {
 	assert.Equal(t, int32(http.StatusServiceUnavailable), validated.Result.Code)
 }
 
+func TestImageHandler_ATrustPolicyThatCannotBeParsedAnswersUnavailable(t *testing.T) {
+	imgs := newImages(t)
+	broken := trustPolicy{spec: workspaceapi.TrustPolicySpec{
+		RequireSignature: true,
+		Cosign:           workspaceapi.CosignTrust{PublicKeys: []string{"not a PEM public key"}},
+	}}
+	pin, validate := imgs.handlers(t, broken)
+	pod := imagePod("mvmd-light", "registry.example/bot:1@"+imgs.signed)
+
+	pinned := pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
+	validated := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
+
+	assert.True(t, pinned.Allowed)
+	assert.Empty(t, pinned.Patches)
+	require.False(t, validated.Allowed)
+	assert.Equal(t, int32(http.StatusServiceUnavailable), validated.Result.Code, "what the policy requires is unknown, so it is not answered as a refusal of the image")
+	assert.Contains(t, validated.Result.Message, "the TrustPolicy")
+	assert.Zero(t, imgs.registry.calls, "no image is read under a policy that cannot be read")
+
+	_, validate = imgs.handlers(t, imgs.policy(true))
+	control := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
+	assert.True(t, control.Allowed, "the control: the same Pod under a policy that parses is allowed")
+}
+
 func TestImageHandlers_AnUpdateChecksOnlyAChangedImage(t *testing.T) {
 	imgs := newImages(t)
 	pin, validate := imgs.handlers(t, imgs.policy(true))
