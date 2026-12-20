@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -314,9 +315,7 @@ func TestChunked_FollowsAnAbsoluteLocation(t *testing.T) {
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := httptest.NewRecorder()
 		reg.ServeHTTP(rec, r)
-		for k, v := range rec.Header() {
-			w.Header()[k] = v
-		}
+		maps.Copy(w.Header(), rec.Header())
 		if l := w.Header().Get("Location"); strings.HasPrefix(l, "/") {
 			w.Header().Set("Location", srv.URL+l)
 		}
@@ -448,9 +447,7 @@ func secretLocations(reg *fakeRegistry, h http.HandlerFunc) http.Handler {
 		case http.MethodPost:
 			rec := httptest.NewRecorder()
 			reg.ServeHTTP(rec, r)
-			for k, v := range rec.Header() {
-				w.Header()[k] = v
-			}
+			maps.Copy(w.Header(), rec.Header())
 			w.Header().Set("Location", rec.Header().Get("Location")+"&token="+secretState)
 			w.WriteHeader(rec.Code)
 		case http.MethodPatch:
