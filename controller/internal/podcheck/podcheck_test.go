@@ -133,3 +133,34 @@ func TestNewChecker_JudgesOnlyTheClassesItNames(t *testing.T) {
 	assert.Empty(t, only.Check(everyRefusedField(new("mvmd-light"))))
 	assert.NotEmpty(t, only.Check(everyRefusedField(new("mvmd-computer"))))
 }
+
+func TestCheck_RefusesHostNamespacesAndPrivilegedContainersNamingTheField(t *testing.T) {
+	privilegedContext := &corev1.SecurityContext{Privileged: ptr.To(true)}
+	tests := []struct {
+		name string
+		spec corev1.PodSpec
+		path string
+	}{
+		{"hostNetwork", corev1.PodSpec{HostNetwork: true}, "spec.hostNetwork"},
+		{"hostPID", corev1.PodSpec{HostPID: true}, "spec.hostPID"},
+		{"hostIPC", corev1.PodSpec{HostIPC: true}, "spec.hostIPC"},
+		{"a privileged container", corev1.PodSpec{Containers: []corev1.Container{{Name: "a"}, {Name: "b", SecurityContext: privilegedContext}}}, "spec.containers[1].securityContext.privileged"},
+		{"a privileged init container", corev1.PodSpec{InitContainers: []corev1.Container{{Name: "i", SecurityContext: privilegedContext}}}, "spec.initContainers[0].securityContext.privileged"},
+		{"a privileged ephemeral container", corev1.PodSpec{EphemeralContainers: []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "e", SecurityContext: privilegedContext}}}}, "spec.ephemeralContainers[0].securityContext.privileged"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.spec.RuntimeClassName = new("mvmd-light")
+
+			refusals := checker.Check(tt.spec)
+
+			if assert.Len(t, refusals, 1) {
+				assert.Equal(t, tt.path, refusals[0].FieldPath)
+			}
+		})
+	}
+	notPrivileged := corev1.PodSpec{RuntimeClassName: new("mvmd-light"), Containers: []corev1.Container{{Name: "a", SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(false)}}}}
+	assert.Empty(t, checker.Check(notPrivileged))
+	other := corev1.PodSpec{RuntimeClassName: new("runc"), HostNetwork: true}
+	assert.Empty(t, checker.Check(other), "a Pod of another RuntimeClass is not looked at")
+}

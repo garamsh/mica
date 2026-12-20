@@ -82,7 +82,7 @@ What the code holds today, on `origin/dev` at the commit of this ADR's branch po
 
 ### 8. The announcement
 
-mvmd announces `multi-container/v1` in each RuntimeClass's `sandbox.garam.sh/capabilities`, once the node agent, the daemon and the Guest Agent of one release serve this ADR. Until then `mvm-controller` refuses at admission a Pod of an mvmd RuntimeClass with a second regular container or an init container, as the spec's BASE-8 asks of a class that does not announce it.
+mvmd announces `multi-container/v1` in each RuntimeClass's `sandbox.garam.sh/capabilities`, once the node agent, the daemon and the Guest Agent of one release serve this ADR. Since then the mvmd classes admit a second regular container, an init container and a sidecar, and `mvm-controller` refuses them only for a class that does not announce it, as the spec's BASE-8 asks. `mvm-controller` refuses at admission, for a Pod of an mvmd RuntimeClass, `hostNetwork`, `hostPID`, `hostIPC` and a container, init container or ephemeral container with `securityContext.privileged` true, naming the field: a VM has no namespace of the node to share, and giving the Pod the VM's own would mislead.
 
 ## What this amends
 
