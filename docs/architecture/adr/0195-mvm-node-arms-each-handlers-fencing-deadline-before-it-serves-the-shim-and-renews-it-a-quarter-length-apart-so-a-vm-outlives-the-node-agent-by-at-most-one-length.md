@@ -17,23 +17,26 @@ mvmd sets no length of its own; the client chooses it (RA-151). Alternatives wei
 
 ## Decision
 
-1. **`mvm-node` is the client of the node's deadline on each handler's mvmd** (`mvmd-light`, `mvmd-computer`). It renews it once for each handler before it serves the shim API, so a Pod's first start finds it armed. A handler whose mvmd does not answer then is logged and tried again every 5 seconds, or every quarter length when that is shorter; the shim API is served meanwhile, and that handler's starts are refused until a renewal reaches it.
+1. **`mvm-node` is the client of the node's deadline on each handler's mvmd** (`mvmd-light`, `mvmd-computer`). It renews it once for each handler before it serves the shim API, so a Pod's first start finds it armed. Handlers are renewed concurrently, each call bounded by 10 seconds or the renewal period when that is shorter, so a handler that hangs delays neither the shim API nor the other handlers. A handler whose mvmd does not answer then is logged and tried again every 5 seconds, or every quarter length when that is shorter; the shim API is served meanwhile, and that handler's starts are refused until a renewal reaches it.
 2. **The length is `--fencing-deadline`, 5 minutes by default, and a renewal goes out every quarter of it**, so up to three renewals in a row can fail before the deadline passes.
 3. **The renewal number continues from mvmd's.** At its first renewal of a handler, `mvm-node` reads the last applied number by Inspect deadline and renews above it (RA-152), so a node agent that restarted, or one that follows another client, is not refused as a replay. A renewal that another client's higher number left unapplied is retried above that number.
 4. **The node agent ending ends nothing.** On SIGTERM it stops renewing and does not shorten the deadline. Its VMs run on until the last renewal's length passes: a node agent back within it renews and they live on (ADR 0118); one that is not leaves mvmd and each Machine's supervisor to stop every Machine by force at the expiry, its disks kept (RA-156, ADR 0003). A renewal that arms the deadline again after it passed is logged as a lapse and starts nothing; containerd learns of each stopped container through the shim API's Wait, as it does for any end of a VM.
+5. **A renewal goes out only while the node agent reaches the API server.** `mvm-node` renews a `coordination.k8s.io/v1` Lease of its own on the same period: one per node, in the node agent's namespace, named after the node, held by the node agent's Pod (`POD_NAME`), its duration the deadline's length. It renews a handler's deadline only if a renewal of that Lease succeeded within the last renewal period plus one retry interval; otherwise it renews none. A node cut off from the API server, while the control plane may already be rescheduling its Pods elsewhere, thus lets the deadline run out, and its VMs stop within one length of the last Lease renewal that succeeded. Once the Lease is renewed again, the next renewal arms the deadline again, as in item 4. A node agent that reaches no API server from its start (no in-cluster configuration, as in a standalone or the e2e run) has no Lease to renew, and renews ungated, warning so at startup.
 
 ## What this amends
 
-- ADR 0118's amendment of ADR 0003 is met for the node's deadline. Its "renews each VM's deadline while its Pod is bound to the node, and stops when the API server no longer has the Pod" is not built: a VM whose Pod is deleted while the node agent runs is ended by the node agent's Delete, not by a lapse.
+- ADR 0118's amendment of ADR 0003 is met for the node's deadline, renewed only while the node agent reaches the API server (item 5). Its "renews each VM's deadline while its Pod is bound to the node, and stops when the API server no longer has the Pod" is met per node, not per VM: a node that cannot reach the API server stops renewing, and a VM whose Pod is deleted while the node agent runs is ended by the node agent's Delete, not by a lapse.
 
 ## Consequences
 
 - A VM outlives a dead node agent by at most the length plus δ (ADR 0003); a node agent restart longer than the length, an upgrade pulling a slow image for one, stops every VM of the node.
-- One renewal per handler every 75 seconds by default, each a durable write and a call to every supervisor on that mvmd (ADR 0003, renewal latency).
+- One renewal per handler every 75 seconds by default, each a durable write and a call to every supervisor on that mvmd (ADR 0003, renewal latency), and one Lease read and write per node on the API server at the same period.
+- An API server unreachable from a node for longer than the length, a control-plane outage included, stops every VM of that node; the node agent's RBAC carries get, create and update on Leases in its namespace.
 - A node whose operator arms the deadline by hand with a longer length loses it at the node agent's next renewal, which sets the node agent's length.
 
 ## Signs the decision was wrong
 
 - Node agent restarts, upgrades included, regularly take longer than 5 minutes, and nodes lose every VM on them.
 - Renewals fail often enough under load that deadlines pass with the node agent running.
+- Control-plane outages shorter than a node's useful life but longer than the length stop VMs that nothing else would have replaced.
 - A Pod deleted from the API server while the node agent cannot act leaves its VM running long enough to matter, which a per-VM fence tied to the Pod would have bounded.
