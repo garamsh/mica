@@ -60,6 +60,9 @@ type Guest struct {
 	services      map[machine.MachineID][]machine.ExecID
 	serviceStarts map[string]int
 	agent         machine.GuestAgent
+	// containers are the containers each Pod-form guest holds.
+	containers map[machine.MachineID]map[string]*guestContainer
+	created    map[machine.MachineID][]machine.GuestContainer
 	// programs is whether Exec runs its command as one of programs.go's.
 	programs bool
 }
@@ -111,7 +114,9 @@ func NewGuest(retention int) *Guest {
 		services:      make(map[machine.MachineID][]machine.ExecID),
 		serviceStarts: make(map[string]int),
 		retention:     retention,
-		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins}},
+		containers:    make(map[machine.MachineID]map[string]*guestContainer),
+		created:       make(map[machine.MachineID][]machine.GuestContainer),
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers}},
 	}
 }
 
@@ -172,6 +177,10 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		return machine.GuestBooted{}, errors.Join(machine.ErrGuestUnreachable, err)
 	}
 	g.mu.Lock()
+	if boot.Pod != nil && !slices.Contains(g.agent.Features, machine.FeatureContainers) {
+		g.mu.Unlock()
+		return machine.GuestBooted{}, machine.ErrPodUnsupported
+	}
 	g.boots[id] = append(g.boots[id], boot)
 	var sent int64
 	if boot.Clock != nil {
@@ -255,7 +264,7 @@ func (g *Guest) RefuseExec(exec machine.ExecID, reason string) {
 }
 
 // Exec implements machine.Guest: the command starts and runs until Finish.
-func (g *Guest) Exec(_ context.Context, id machine.MachineID, exec machine.ExecID, spec machine.ExecSpec) (machine.ExecRecord, error) {
+func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.ExecID, spec machine.ExecSpec) (machine.ExecRecord, error) {
 	if err := g.enter("exec"); err != nil {
 		return machine.ExecRecord{}, err
 	}
@@ -264,14 +273,15 @@ func (g *Guest) Exec(_ context.Context, id machine.MachineID, exec machine.ExecI
 	if reason, ok := g.refused[exec]; ok {
 		return machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}, nil
 	}
-	e, ok := g.execs[exec]
+	key := execKey(ctx, id, exec)
+	e, ok := g.execs[key]
 	if !ok {
 		e = &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}, stdin: spec.Stdin}
 		if spec.Terminal != nil {
 			e.sizes = []machine.TerminalSize{*spec.Terminal}
 		}
 		if g.programs {
-			run, err := g.runOf(id, spec)
+			run, err := g.runOf(ctx, id, spec)
 			if err != nil {
 				return machine.ExecRecord{}, err
 			}
@@ -279,7 +289,7 @@ func (g *Guest) Exec(_ context.Context, id machine.MachineID, exec machine.ExecI
 				e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
 			}
 		}
-		g.execs[exec] = e
+		g.execs[key] = e
 	}
 	if g.loseExec {
 		g.loseExec = false
@@ -346,13 +356,13 @@ func (g *Guest) FinishAt(exec machine.ExecID, exitCode int32, at time.Time) {
 
 // Signal implements machine.Guest: a command that runs takes the signal, which
 // Signals reports, and one that has ended refuses it.
-func (g *Guest) Signal(_ context.Context, _ machine.MachineID, exec machine.ExecID, signal int32) error {
+func (g *Guest) Signal(ctx context.Context, id machine.MachineID, exec machine.ExecID, signal int32) error {
 	if err := g.enter("signal"); err != nil {
 		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	e, ok := g.execs[exec]
+	e, ok := g.execs[execKey(ctx, id, exec)]
 	switch {
 	case !ok:
 		return machine.ErrExecAbsent
@@ -369,13 +379,13 @@ func (g *Guest) Signal(_ context.Context, _ machine.MachineID, exec machine.Exec
 // WriteExecInput implements machine.Guest: a command started with an input
 // takes the bytes, which Input reports, and the same offset again writes
 // nothing twice.
-func (g *Guest) WriteExecInput(_ context.Context, _ machine.MachineID, exec machine.ExecID, offset uint64, data []byte, closeInput bool) (machine.ExecInput, error) {
+func (g *Guest) WriteExecInput(ctx context.Context, id machine.MachineID, exec machine.ExecID, offset uint64, data []byte, closeInput bool) (machine.ExecInput, error) {
 	if err := g.enter("write-exec-input"); err != nil {
 		return machine.ExecInput{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	e, ok := g.execs[exec]
+	e, ok := g.execs[execKey(ctx, id, exec)]
 	switch {
 	case !ok:
 		return machine.ExecInput{}, machine.ErrExecAbsent
@@ -398,13 +408,13 @@ func (g *Guest) WriteExecInput(_ context.Context, _ machine.MachineID, exec mach
 // ResizeTerminal implements machine.Guest: a running command on a terminal
 // takes the size, which TerminalSizes reports, and any other command refuses
 // it.
-func (g *Guest) ResizeTerminal(_ context.Context, _ machine.MachineID, exec machine.ExecID, size machine.TerminalSize) error {
+func (g *Guest) ResizeTerminal(ctx context.Context, id machine.MachineID, exec machine.ExecID, size machine.TerminalSize) error {
 	if err := g.enter("resize-terminal"); err != nil {
 		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	e, ok := g.execs[exec]
+	e, ok := g.execs[execKey(ctx, id, exec)]
 	switch {
 	case !ok:
 		return machine.ErrExecAbsent
@@ -439,12 +449,12 @@ func (g *Guest) Signals(exec machine.ExecID) []int32 {
 }
 
 // ReadExecOutput implements machine.Guest.
-func (g *Guest) ReadExecOutput(_ context.Context, _ machine.MachineID, exec machine.ExecID, after, tail uint64, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
+func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, after, tail uint64, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
 	if err := g.enter("read-exec-output"); err != nil {
 		return machine.ExecRecord{}, err
 	}
 	g.mu.Lock()
-	e, ok := g.execs[exec]
+	e, ok := g.execs[execKey(ctx, id, exec)]
 	if !ok {
 		g.mu.Unlock()
 		return machine.ExecRecord{}, machine.ErrExecAbsent
@@ -540,7 +550,8 @@ func (g *Guest) read(id machine.MachineID, path string) ([]byte, error) {
 }
 
 // ReadFile implements machine.Guest, in chunks of four bytes.
-func (g *Guest) ReadFile(_ context.Context, id machine.MachineID, path string, send func([]byte) error) error {
+func (g *Guest) ReadFile(ctx context.Context, id machine.MachineID, path string, send func([]byte) error) error {
+	id = scope(ctx, id)
 	if err := g.enter("read-file"); err != nil {
 		return err
 	}
@@ -561,7 +572,8 @@ func (g *Guest) ReadFile(_ context.Context, id machine.MachineID, path string, s
 }
 
 // WriteFile implements machine.Guest.
-func (g *Guest) WriteFile(_ context.Context, id machine.MachineID, path string, owner *machine.IDs, content io.Reader) error {
+func (g *Guest) WriteFile(ctx context.Context, id machine.MachineID, path string, owner *machine.IDs, content io.Reader) error {
+	id = scope(ctx, id)
 	if err := g.enter("write-file"); err != nil {
 		return err
 	}
@@ -586,7 +598,8 @@ func (g *Guest) WriteFile(_ context.Context, id machine.MachineID, path string, 
 // the Guest Agent applies one; a diff that does not apply to the file, or that
 // does not bring it to the expected digest, leaves the file as it was and is
 // machine.ErrPatchPrecondition.
-func (g *Guest) PatchFile(_ context.Context, id machine.MachineID, path, base, expected string, owner *machine.IDs, patch []byte) (machine.PatchOutcome, error) {
+func (g *Guest) PatchFile(ctx context.Context, id machine.MachineID, path, base, expected string, owner *machine.IDs, patch []byte) (machine.PatchOutcome, error) {
+	id = scope(ctx, id)
 	if err := g.enter("patch-file"); err != nil {
 		return 0, err
 	}
@@ -617,7 +630,8 @@ func (g *Guest) PatchFile(_ context.Context, id machine.MachineID, path, base, e
 // RemoveFile implements machine.Guest. The substitute holds no directory of
 // its own: a path with files under it is a directory that is not empty, one
 // with none names nothing, and one below a file is below no directory.
-func (g *Guest) RemoveFile(_ context.Context, id machine.MachineID, path string) error {
+func (g *Guest) RemoveFile(ctx context.Context, id machine.MachineID, path string) error {
+	id = scope(ctx, id)
 	if err := g.enter("remove-file"); err != nil {
 		return err
 	}
@@ -650,7 +664,8 @@ const entriesPerMessage = 512
 // ListFiles implements machine.Guest: the files directly under path, and the
 // directories that hold deeper ones, in runs of entriesPerMessage. A path with
 // nothing under it is absent.
-func (g *Guest) ListFiles(_ context.Context, id machine.MachineID, path string, send func([]machine.FileEntry) error) error {
+func (g *Guest) ListFiles(ctx context.Context, id machine.MachineID, path string, send func([]machine.FileEntry) error) error {
+	id = scope(ctx, id)
 	if err := g.enter("list-files"); err != nil {
 		return err
 	}
@@ -707,7 +722,8 @@ func (g *Guest) list(id machine.MachineID, path string) ([]machine.FileEntry, er
 // pattern is the Guest Agent's glob (glob.go). Unlike the agent it finds files
 // only, never a directory. A path that names a file is machine.ErrNotDirectory,
 // and one with nothing under it is machine.ErrFileAbsent, as ListFiles answers.
-func (g *Guest) SearchFiles(_ context.Context, id machine.MachineID, path, pattern string, send func([]string) error) error {
+func (g *Guest) SearchFiles(ctx context.Context, id machine.MachineID, path, pattern string, send func([]string) error) error {
+	id = scope(ctx, id)
 	if err := g.enter("search-files"); err != nil {
 		return err
 	}
@@ -1028,7 +1044,7 @@ func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins 
 			e := &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}}
 			if g.programs {
 				spec := machine.ExecSpec{Command: slices.Clone(svc.Argv)}
-				run, err := g.runOf(id, spec)
+				run, err := g.runOf(ctx, id, spec)
 				if err == nil {
 					if reason := g.startProgram(e, spec, run); reason != "" {
 						e.record = machine.ExecRecord{ID: exec, Status: machine.ExecNotStarted, Reason: reason}
