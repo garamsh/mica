@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -197,4 +198,52 @@ func (k *KubeletAPI) PullSecret(ctx context.Context, namespace, name string) (no
 		return node.PullSecret{}, translate(err, node.ErrPullSecretNotFound)
 	}
 	return node.PullSecret{Type: secret.Type, Data: secret.Data}, nil
+}
+
+// LazyKubeletAPI reads a Pod's image pull secrets as the kubelet's identity
+// from the kubeconfig at path, looking for it at each read until it has found
+// one that holds, so a node whose kubeconfig appears after the node agent
+// starts needs no restart. Until then every read is node.ErrNoPullIdentity,
+// with the cause; what it has found is kept, and it is read again by the
+// KubeletAPI when the certificate rotates.
+type LazyKubeletAPI struct {
+	path string
+	log  *slog.Logger
+
+	mu     sync.Mutex
+	api    *KubeletAPI
+	warned bool
+}
+
+// NewLazyKubeletAPI answers the reader of the kubeconfig at path.
+func NewLazyKubeletAPI(path string, log *slog.Logger) *LazyKubeletAPI {
+	return &LazyKubeletAPI{path: path, log: log}
+}
+
+// PullSecret reads the Secret as the kubelet, after finding its kubeconfig.
+func (l *LazyKubeletAPI) PullSecret(ctx context.Context, namespace, name string) (node.PullSecret, error) {
+	api, err := l.kubelet()
+	if err != nil {
+		return node.PullSecret{}, node.NoPullIdentity{Cause: err}.Err()
+	}
+	return api.PullSecret(ctx, namespace, name)
+}
+
+func (l *LazyKubeletAPI) kubelet() (*KubeletAPI, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.api != nil {
+		return l.api, nil
+	}
+	api, err := NewKubeletAPI(l.path)
+	if err != nil {
+		if !l.warned {
+			l.warned = true
+			l.log.Warn("the node agent has no kubelet identity: a Pod that names an image pull secret has its pulls refused until it has", "kubeconfig", l.path, "error", err)
+		}
+		return nil, err
+	}
+	l.api, l.warned = api, false
+	l.log.Info("the node agent reads image pull secrets as its kubelet", "kubeconfig", l.path)
+	return api, nil
 }

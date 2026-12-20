@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -210,4 +211,28 @@ func TestKubeletAPI_PresentsTheCertificateTheKubeletRotatedTo(t *testing.T) {
 func TestKubeletAPI_AnAbsentKubeconfigIsNotExist(t *testing.T) {
 	_, err := NewKubeletAPI(filepath.Join(t.TempDir(), "kubeconfig"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A node agent started before the kubelet's kubeconfig exists refuses a
+// credentialed pull's read with node.ErrNoPullIdentity, and reads the Secret
+// as the kubelet at the next read once the file is there, with no restart.
+func TestLazyKubeletAPI_FindsAKubeconfigThatAppearsAfterStart(t *testing.T) {
+	ca := newAuthority(t)
+	api := &nodeAuthorizedAPI{bound: map[string][]string{"n1": {"team-a/pull"}}, held: map[string]string{"team-a/pull": pullSecretJSON}}
+	srv := serveNodeAuthorizer(t, ca, api)
+	dir := t.TempDir()
+	lazy := NewLazyKubeletAPI(filepath.Join(dir, "kubeconfig"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	_, err := lazy.PullSecret(t.Context(), "team-a", "pull")
+	require.ErrorIs(t, err, node.ErrNoPullIdentity, "no kubeconfig yet")
+	assert.Empty(t, api.callers, "nothing is read as anything else")
+	_, err = lazy.PullSecret(t.Context(), "team-a", "pull")
+	require.ErrorIs(t, err, node.ErrNoPullIdentity, "and still none")
+
+	writeClientPair(t, dir, ca, "system:node:n1")
+	writeKubeconfig(t, dir, srv, ca)
+	secret, err := lazy.PullSecret(t.Context(), "team-a", "pull")
+	require.NoError(t, err, "the kubeconfig that appeared is found")
+	assert.Equal(t, corev1.SecretTypeDockerConfigJson, secret.Type)
+	assert.Equal(t, []string{"system:node:n1"}, api.callers)
 }

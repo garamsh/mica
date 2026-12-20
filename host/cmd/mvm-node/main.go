@@ -488,17 +488,13 @@ func listenRootOnly(path string) (net.Listener, error) {
 }
 
 // pullSecretReader answers the reader of a Pod's image pull secrets as the
-// node's kubelet identity, from the kubeconfig at path; with none, or one that
-// cannot be read, every pull of a Pod that names a secret is refused, and the
-// node agent says why. It reads them as nothing wider.
+// node's kubelet identity, from the kubeconfig at path, which it looks for
+// again at each read until it has one; with none given, or none yet, every
+// pull of a Pod that names a secret is refused, and the node agent says why.
+// It reads them as nothing wider.
 func pullSecretReader(path string, log *slog.Logger) node.PullSecretReader {
 	if path == "" {
 		return node.NoPullIdentity{Cause: errors.New("the node agent is not given the kubelet's kubeconfig (--kubelet-kubeconfig)")}
 	}
-	kubelet, err := nodeauth.NewKubeletAPI(path)
-	if err != nil {
-		log.Warn("the node agent has no kubelet identity: a Pod that names an image pull secret has its pulls refused", "kubeconfig", path, "error", err)
-		return node.NoPullIdentity{Cause: err}
-	}
-	return kubelet
+	return nodeauth.NewLazyKubeletAPI(path, log)
 }

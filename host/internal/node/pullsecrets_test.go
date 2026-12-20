@@ -15,7 +15,9 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
 // fakePullSecrets holds Secrets by "namespace/name"; err fails every read.
@@ -53,7 +55,7 @@ func TestACredentialIsReadByTheRegistryHostOfItsKey(t *testing.T) {
 		token    string
 	}{
 		"a user and password":     {dockerConfigJSON(`{"registry.example":{"username":"u","password":"p"}}`), "registry.example", "u", "p", ""},
-		"a scheme and a slash":     {dockerConfigJSON(`{"https://Registry.Example/":{"username":"u","password":"p"}}`), "registry.example", "u", "p", ""},
+		"a scheme and a slash":    {dockerConfigJSON(`{"https://Registry.Example/":{"username":"u","password":"p"}}`), "registry.example", "u", "p", ""},
 		"a port":                  {dockerConfigJSON(`{"registry.example:5000":{"username":"u","password":"p"}}`), "registry.example:5000", "u", "p", ""},
 		"an auth":                 {dockerConfigJSON(`{"registry.example":{"auth":"` + auth + `"}}`), "registry.example", "bob", "s3cret", ""},
 		"an identity token":       {dockerConfigJSON(`{"registry.example":{"identitytoken":"tok"}}`), "registry.example", "", "", "tok"},
@@ -288,5 +290,41 @@ func TestWithNoKubeletIdentityAPodWithAPullSecretIsRefused(t *testing.T) {
 		assert.Contains(t, err.Error(), "no kubelet identity", name)
 		assert.Contains(t, err.Error(), "no kubeconfig at /etc/kubernetes/kubeconfig-kubelet", name, "the cause is said")
 		assert.NotContains(t, rt.callsMade(), "PullImage registry.example/ws/base@"+testDigest, name+": nothing was pulled")
+	}
+}
+
+// The Machine a template pass boots outside any Pod pulls its containers'
+// images with the credential of the Pod the template was made from, as that
+// Pod's own pulls do (the control, in the same test).
+func TestATemplatePullCarriesTheCredentialsOfThePodItWasMadeFrom(t *testing.T) {
+	rt := newFakeRuntime()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	cluster := newFakeCluster(map[string]*Pod{})
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, cluster))
+	pod := podWithMemory("uid-1", "1Gi")
+	pod.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}}
+	cluster.mu.Lock()
+	cluster.pods["team-a/ws-1"] = pod
+	cluster.mu.Unlock()
+	shim.SetPullSecrets(&fakePullSecrets{secrets: map[string]PullSecret{"team-a/own": dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-own"}}`)}})
+	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
+		{Namespace: "team-a", Name: "ws-1"}: {ResourceVersion: "1", Annotations: map[string]string{annotationTemplateRef: "base"}},
+	}}
+	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, TemplateOptions{}, slog.New(slog.DiscardHandler))
+
+	startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
+	rt.mu.Lock()
+	podPulls := len(rt.pulled)
+	rt.mu.Unlock()
+	require.NotZero(t, podPulls)
+	templates.pass(t.Context())
+	require.Len(t, shim.recs.Templates, 1)
+
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	require.Greater(t, len(rt.pulled), podPulls, "the template's Machine pulled its images")
+	for i := range rt.pulled {
+		require.Contains(t, rt.pullCreds[i], "registry.example", "pull %d (%s)", i, rt.pulled[i].GetRepository())
+		assert.Equal(t, "hunter2-own", rt.pullCreds[i]["registry.example"].GetPassword(), "pull %d, the Pod's own and the template's alike", i)
 	}
 }

@@ -46,8 +46,11 @@ type NoPullIdentity struct{ Cause error }
 
 // PullSecret refuses the read.
 func (n NoPullIdentity) PullSecret(context.Context, string, string) (PullSecret, error) {
-	return PullSecret{}, fmt.Errorf("%w: %v", ErrNoPullIdentity, n.Cause)
+	return PullSecret{}, n.Err()
 }
+
+// Err is the refusal: ErrNoPullIdentity, with the cause.
+func (n NoPullIdentity) Err() error { return fmt.Errorf("%w: %v", ErrNoPullIdentity, n.Cause) }
 
 // SetPullSecrets sets the reader of the secrets a Pod's image pulls carry
 // credentials from; with none, or with no Pod reader, every pull is anonymous.
