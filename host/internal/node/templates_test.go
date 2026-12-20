@@ -10,10 +10,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
 	"github.com/garamsh/mvmd/lib/trust"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
@@ -136,6 +139,26 @@ func TestTemplateKeyAndHostname(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEqual(t, base, changed, name)
 	}
+	perPod := job
+	perPod.plan = plan(t, func(s *corev1.PodSpec) {
+		for i := range s.Containers {
+			s.Containers[i].TerminationMessagePath = "/dev/termination-log"
+			s.Containers[i].VolumeMounts = []corev1.VolumeMount{
+				{Name: "kube-api-access-x7k2q", MountPath: "/var/run/secrets/kubernetes.io/serviceaccount", ReadOnly: true},
+				{Name: "etc-hosts", MountPath: "/etc/hosts"}, {Name: "h", MountPath: "/etc/hostname"},
+				{Name: "r", MountPath: "/etc/resolv.conf"}, {Name: "t", MountPath: "/dev/termination-log"},
+			}
+		}
+	})
+	withPerPod, err := templateKey(perPod, info)
+	require.NoError(t, err)
+	assert.Equal(t, base, withPerPod, "a Pod's own mounts are not in the key")
+	perPod.plan = plan(t, func(s *corev1.PodSpec) {
+		s.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "kube-api-access-other", MountPath: "/var/run/secrets/kubernetes.io/serviceaccount"}, {Name: "data", MountPath: "/data"}}
+	})
+	dataMount, err := templateKey(perPod, info)
+	require.NoError(t, err)
+	assert.NotEqual(t, base, dataMount, "the control: another mount is in the key")
 	agent, err := templateKey(job, &v1alpha2.GetRuntimeInfoResponse{Drivers: []*v1alpha2.DriverInfo{{Driver: &v1alpha2.Driver{Name: "firecracker", Version: "v1.17.0"}, GuestAgentDigest: "bb"}}})
 	require.NoError(t, err)
 	assert.NotEqual(t, base, agent, "another Guest Agent")
@@ -229,4 +252,64 @@ func TestTemplateSnapshotKeepsTheBootsSnapshotWhenItsPagesCannotBeRecorded(t *te
 	startPodNamed(t, shim, "sb-2", "c-2", "ws-2", "uid-2")
 	require.Contains(t, rt.restores, "sb-2")
 	assert.Equal(t, boot, rt.restores["sb-2"].GetSnapshotId(), "later Sandboxes are restored from it")
+}
+
+// A container whose environment, as the kubelet resolved it, is not the one
+// its template's VM runs with is refused, and the template is not given to
+// another Pod; the control is a Pod with the same environment, restored.
+func TestATemplateIsNotGivenToAPodWithAnotherEnvironment(t *testing.T) {
+	rt := newFakeRuntime()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, newFakeCluster(map[string]*Pod{})))
+	fromTemplate := map[string]string{annotationTemplateRef: "base"}
+	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{}}
+	for _, name := range []string{"ws-1", "ws-2", "ws-3", "ws-4"} {
+		sandboxes.objects[nodeapi.Sandbox{Namespace: "team-a", Name: name}] = &SandboxObject{ResourceVersion: "1", Annotations: fromTemplate}
+	}
+	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, TemplateOptions{}, slog.New(slog.DiscardHandler))
+	ctx := t.Context()
+
+	startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
+	templates.pass(ctx)
+	startPodNamed(t, shim, "sb-2", "c-2", "ws-2", "uid-2")
+	require.Contains(t, rt.restores, "sb-2", "the control: a Pod with the same environment is restored")
+
+	cluster := shim.pods.(*fakeCluster)
+	cluster.mu.Lock()
+	cluster.pods["team-a/ws-3"] = podWithMemory("uid-3", "1Gi")
+	cluster.mu.Unlock()
+	spec := strings.NewReplacer(`"ws-1"`, `"ws-3"`, `"uid-1"`, `"uid-3"`, `HOME=/root`, `HOME=/elsewhere`).Replace(testSpec)
+	_, err := shim.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "sb-3", SandboxId: "sb-3", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(strings.NewReplacer(`"ws-1"`, `"ws-3"`, `"uid-1"`, `"uid-3"`).Replace(testSpec))})
+	require.NoError(t, err)
+	_, err = shim.Start(ctx, &v1alpha1.StartRequest{ContainerId: "sb-3"})
+	require.NoError(t, err)
+	require.Contains(t, rt.restores, "sb-3", "the setup: the Pod's VM is the template's")
+	_, err = shim.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "c-3", SandboxId: "sb-3", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(spec)})
+	require.Error(t, err)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+
+	startPodNamed(t, shim, "sb-4", "c-4", "ws-4", "uid-4")
+	assert.Contains(t, rt.callsMade(), "StartMachine sb-4", "the template is not given to another Pod; it boots")
+}
+
+// A Sandbox restored from a template takes the containers its VM already runs
+// as its Pod's own, by name and image, and creates none of them again.
+func TestARestoredSandboxAdoptsTheTemplatesContainers(t *testing.T) {
+	rt := newFakeRuntime()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, newFakeCluster(map[string]*Pod{})))
+	fromTemplate := map[string]string{annotationTemplateRef: "base"}
+	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
+		{Namespace: "team-a", Name: "ws-1"}: {ResourceVersion: "1", Annotations: fromTemplate},
+		{Namespace: "team-a", Name: "ws-2"}: {ResourceVersion: "1", Annotations: fromTemplate},
+	}}
+	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, TemplateOptions{}, slog.New(slog.DiscardHandler))
+	startPodNamed(t, shim, "sb-1", "c-1", "ws-1", "uid-1")
+	assert.Contains(t, rt.callsMade(), "CreateContainer sb-1 c-1", "the control: the first Sandbox boots and creates its container")
+	templates.pass(t.Context())
+
+	startPodNamed(t, shim, "sb-2", "c-2", "ws-2", "uid-2")
+	require.Contains(t, rt.restores, "sb-2")
+	assert.NotContains(t, rt.callsMade(), "CreateContainer sb-2 c-2", "the restored VM already runs it")
+	assert.Equal(t, "c-1", record(t, shim, "c-2").Name, "the record holds the name the VM runs it under")
 }

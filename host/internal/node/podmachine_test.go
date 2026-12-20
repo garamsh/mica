@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
@@ -149,9 +151,9 @@ func TestNodeAPICallsActInTheNamedContainer(t *testing.T) {
 	}
 
 	require.Equal(t, http.StatusOK, exec("").StatusCode)
-	assert.Equal(t, "c-worker", execContainer(rt), "the main container is the default")
+	assert.Eventually(t, func() bool { return execContainer(rt) == "c-worker" }, 2*time.Second, 5*time.Millisecond, "the main container is the default")
 	require.Equal(t, http.StatusOK, exec("?container=proxy").StatusCode)
-	assert.Equal(t, "c-proxy", execContainer(rt), "a named container is the one the call acts in")
+	assert.Eventually(t, func() bool { return execContainer(rt) == "c-proxy" }, 2*time.Second, 5*time.Millisecond, "a named container is the one the call acts in")
 
 	resp := exec("?container=nope")
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -231,4 +233,137 @@ func TestAFieldRefOtherThanTheNamespaceHasNoTemplate(t *testing.T) {
 	assert.False(t, hasFieldRef(envOf("metadata.namespace")))
 	assert.True(t, hasFieldRef(envOf("metadata.name")))
 	assert.True(t, hasFieldRef(envOf("status.podIP")))
+}
+
+// A node agent that restarts adopts the Pod's running Machine and its
+// containers as they are: it makes none again, a container that had ended,
+// an init container among them, stays ended, and one that ended meanwhile is
+// answered with the exit its Machine recorded.
+func TestARestartedNodeAgentAdoptsTheMachineAndItsContainers(t *testing.T) {
+	rt := newFakeRuntime()
+	client := rt.serve(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	cluster := newFakeCluster(map[string]*Pod{"team-a/ws-1": fourContainerPod()})
+	first, firstShim := serveShim(t, statePath, rt, client)
+	require.NoError(t, firstShim.SetMachineSizing(DefaultMachineDefaults, cluster))
+	api := shimClient(t, first)
+	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
+	_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "sb-1"})
+	require.NoError(t, err)
+	createInPod(t, api, "c-setup", "setup")
+	rt.endContainer("sb-1", "c-setup", "", &v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED})
+	waitFor(t, api, "c-setup", "")
+	for id, name := range map[string]string{"c-proxy": "proxy", "c-worker": "worker"} {
+		createInPod(t, api, id, name)
+	}
+	firstShim.Close()
+	rt.endContainer("sb-1", "c-worker", "", &v1alpha2.ExecRecord{Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: 5})
+	made := len(rt.callsMade())
+
+	second, secondShim := serveShim(t, statePath, rt, client)
+	require.NoError(t, secondShim.SetMachineSizing(DefaultMachineDefaults, cluster))
+	api = shimClient(t, second)
+	assert.Equal(t, uint32(5), waitFor(t, api, "c-worker", "").GetExit().GetStatus(), "the exit the Machine recorded while the node agent was away")
+	assert.Equal(t, uint32(0), waitFor(t, api, "c-setup", "").GetExit().GetStatus(), "an init container that ended stays ended")
+	state, err := api.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "c-proxy"})
+	require.NoError(t, err)
+	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, state.GetStatus(), "the sidecar runs on")
+	for _, call := range rt.callsMade()[made:] {
+		assert.NotRegexp(t, `^(CreateContainer|StartContainer|StopContainer|DeleteContainer|StopMachine|StartMachine|CreateMachine|RestoreMachine) `, call, "nothing is made again")
+	}
+}
+
+func limited(name, cpu, memory string) corev1.Container {
+	return corev1.Container{Name: name, Image: "r/" + name + "@sha256:a", Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+		corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse(memory)}}}
+}
+
+// The Pod limit counts a sidecar init container in the sum with the regular
+// containers, and an init container that is not a sidecar only at its own
+// peak, beside the sidecars started before it (ADR 0193 item 4.1).
+func TestThePodLimitCountsSidecarsInTheSum(t *testing.T) {
+	always := corev1.ContainerRestartPolicyAlways
+	sidecar := limited("side", "1", "1Gi")
+	sidecar.RestartPolicy = &always
+	defaults := DefaultMachineDefaults
+	for name, tc := range map[string]struct {
+		spec          corev1.PodSpec
+		cpu, memoryGi uint64
+	}{
+		"regular containers alone":                        {corev1.PodSpec{Containers: []corev1.Container{limited("a", "2", "2Gi"), limited("b", "1", "1Gi")}}, 3000, 3},
+		"a sidecar is in the sum":                         {corev1.PodSpec{InitContainers: []corev1.Container{sidecar}, Containers: []corev1.Container{limited("a", "2", "2Gi"), limited("b", "1", "1Gi")}}, 4000, 4},
+		"an init container is a peak, not in the sum":     {corev1.PodSpec{InitContainers: []corev1.Container{limited("init", "1", "1Gi")}, Containers: []corev1.Container{limited("a", "2", "2Gi")}}, 2000, 2},
+		"an init container beside the sidecars before it": {corev1.PodSpec{InitContainers: []corev1.Container{sidecar, limited("init", "4", "6Gi")}, Containers: []corev1.Container{limited("a", "1", "1Gi")}}, 5000, 7},
+	} {
+		got := podLimit(tc.spec, defaults)
+		assert.Equal(t, tc.cpu, got.cpu, name)
+		assert.Equal(t, tc.memoryGi<<30, got.memory, name)
+	}
+}
+
+// The template's VM runs the Pod's init containers first, then its sidecars,
+// then its regular containers, whatever order the creates came in.
+func TestATemplateRunsTheInitContainersFirst(t *testing.T) {
+	always := corev1.ContainerRestartPolicyAlways
+	spec := corev1.PodSpec{
+		InitContainers: []corev1.Container{{Name: "init-a", Image: "r/a@sha256:a"}, {Name: "side", Image: "r/s@sha256:a", RestartPolicy: &always}, {Name: "init-b", Image: "r/b@sha256:a"}},
+		Containers:     []corev1.Container{{Name: "main", Image: "r/m@sha256:a"}, {Name: "other", Image: "r/o@sha256:a"}},
+	}
+	var creates []templateCreate
+	for _, n := range []string{"other", "init-b", "main", "side", "init-a"} {
+		creates = append(creates, templateCreate{req: &v1alpha2.CreateContainerRequest{KubernetesName: n}})
+	}
+	var got []string
+	for _, c := range orderCreates(newLayout(spec, nil, nil), creates) {
+		got = append(got, c.req.GetKubernetesName())
+	}
+	assert.Equal(t, []string{"init-a", "side", "init-b", "main", "other"}, got, "the Pod's own order: init containers and sidecars as listed, then the regular ones")
+}
+
+// A restored VM's container is matched to a create by its Kubernetes name and
+// its image digest, and each only once; another image or a name taken is no
+// match.
+func TestARestoredContainerIsMatchedByNameAndImage(t *testing.T) {
+	s := &Shim{recs: &records{Containers: map[string]*container{}}}
+	mk := func(id, kname, digest, name string) *container {
+		c := &container{ID: id, SandboxID: "sb", Kind: kindContainer, Proc: &process{}, KubernetesName: kname, ImageDigest: digest, Name: name}
+		s.recs.Containers[id] = c
+		return c
+	}
+	m := &v1alpha2.Machine{Containers: []*v1alpha2.Container{
+		{Name: "held-1", KubernetesName: "ws", ImageDigest: "sha256:a"},
+		{Name: "held-2", KubernetesName: "ws", ImageDigest: "sha256:a"},
+		{Name: "held-3", KubernetesName: "proxy", ImageDigest: "sha256:b"},
+	}}
+	first := mk("c-1", "ws", "sha256:a", "")
+	assert.Equal(t, "held-1", s.untaken(first, m), "the control: the same name and image")
+	first.Name = "held-1"
+	second := mk("c-2", "ws", "sha256:a", "")
+	assert.Equal(t, "held-2", s.untaken(second, m), "one the first holds is not given twice")
+	assert.Equal(t, "", s.untaken(mk("c-3", "ws", "sha256:z", ""), m), "another image of the same name is no match")
+	assert.Equal(t, "", s.untaken(mk("c-4", "nope", "sha256:a", ""), m), "another name with the same image is no match")
+	assert.Equal(t, "held-3", s.untaken(mk("c-5", "proxy", "sha256:b", ""), m))
+}
+
+// The containers of a sandbox that is stopped end 137, and one whose VM
+// ended under it 255 (ADR 0193 item 6).
+func TestTheContainersOfAStoppedSandboxEnd137(t *testing.T) {
+	rt, shim, api := podMachineFixture(t, fourContainerPod())
+	ctx := t.Context()
+	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
+	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "sb-1"})
+	require.NoError(t, err)
+	createInPod(t, api, "c-worker", "worker")
+	createInPod(t, api, "c-proxy", "proxy")
+
+	_, err = api.Kill(ctx, &v1alpha1.KillRequest{ContainerId: "sb-1", Signal: 15})
+	require.NoError(t, err)
+	waitFor(t, api, "sb-1", "")
+	for _, id := range []string{"c-worker", "c-proxy"} {
+		assert.Equal(t, uint32(137), waitFor(t, api, id, "").GetExit().GetStatus(), id+" ended with its sandbox's stop")
+	}
+	_ = rt
+	_ = shim
 }

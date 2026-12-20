@@ -50,4 +50,5 @@ func TestAStateFileFromBeforeTheOptionalFieldsIsRead(t *testing.T) {
 	assert.ErrorContains(t, err, "format version 3")
 	_, err = loadRecords(write(strings.Replace(string(old), `"version": 2,`, `"version": 1,`, 1)))
 	assert.ErrorContains(t, err, "format version 1", "a file of the one-container records is not read as a Pod's")
+	assert.ErrorContains(t, err, "delete the state file", "the refusal says what to do")
 }
