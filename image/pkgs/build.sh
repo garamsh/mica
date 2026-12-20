@@ -43,9 +43,8 @@ if ! "$docker" version >/dev/null 2>&1; then
 fi
 # The BuildKit container run.sh creates; see there for why it is not the daemon's own BuildKit.
 # NARU_PKGS_BUILDER names an existing builder to build in; unset, the builder of the pinned
-# BUILDKIT_IMAGE is created under a name derived from that image when absent.
-bk=${NARU_PKGS_BUILDER:-naru-buildkit-${BUILDKIT_IMAGE##*:}}
-bk=${bk:0:30}
+# BUILDKIT_IMAGE is created under a name derived from a digest of that image reference when absent.
+bk=${NARU_PKGS_BUILDER:-$("$here/../builder/buildkit-name.sh" "$BUILDKIT_IMAGE")}
 if ! "$docker" buildx inspect "$bk" >/dev/null 2>&1; then
   if [ -n "${NARU_PKGS_BUILDER:-}" ]; then
     echo "builder $NARU_PKGS_BUILDER does not exist" >&2
