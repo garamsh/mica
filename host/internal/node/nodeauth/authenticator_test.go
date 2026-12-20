@@ -298,3 +298,36 @@ func TestKeySet_AFetchUnderWayDoesNotHoldBackACallThatHoldsTheKey(t *testing.T) 
 	require.NoError(t, <-unknown)
 	assert.Equal(t, int32(2), fetches.Load())
 }
+
+func TestKeySet_ACallThatGivesUpDoesNotFailTheCallsWaitingOnItsFetch(t *testing.T) {
+	k1 := newSigner(t, "k1")
+	started, release := make(chan struct{}), make(chan struct{})
+	keys := newKeySet(func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", jose.JSONWebKeySet{}, ctx.Err()
+		}
+		return "iss", jose.JSONWebKeySet{Keys: []jose.JSONWebKey{k1.public()}}, nil
+	})
+
+	first, giveUp := context.WithCancel(t.Context())
+	starter := make(chan error, 1)
+	go func() { _, err := keys.keysFor(first, "k1"); starter <- err }()
+	<-started
+	waiter := make(chan error, 1)
+	go func() { _, err := keys.keysFor(t.Context(), "k1"); waiter <- err }()
+	giveUp()
+	require.ErrorIs(t, <-starter, context.Canceled, "the call that gave up ends")
+	select {
+	case err := <-waiter:
+		t.Fatalf("the waiting call ended with the one that gave up: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	require.NoError(t, <-waiter, "the waiting call gets the keys of the fetch the first call started")
+	_, err := keys.keysFor(t.Context(), "k1")
+	assert.NoError(t, err, "the keys are held for the calls after it")
+}
