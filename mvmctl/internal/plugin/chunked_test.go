@@ -258,3 +258,92 @@ func TestNewChunked_RefusesAChunkThatIsNotPositive(t *testing.T) {
 	_, err := plugin.NewChunked(&remote.Repository{}, 0)
 	assert.Error(t, err)
 }
+
+// tokenRegistry fronts reg with the Bearer flow of a token registry: a request without the token
+// is answered 401 naming the token endpoint, which gives the token to a request for the push scope.
+func tokenRegistry(t *testing.T, reg *fakeRegistry) (*httptest.Server, *[]string) {
+	t.Helper()
+	const token = "chunk-token"
+	var mu sync.Mutex
+	var scopes []string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			mu.Lock()
+			scopes = append(scopes, r.URL.Query().Get("scope"))
+			mu.Unlock()
+			_, _ = io.WriteString(w, `{"token":"`+token+`"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+srv.URL+`/token",service="fake"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &scopes
+}
+
+func TestChunked_AuthenticatesEveryRequestOfTheUploadWithTheToken(t *testing.T) {
+	reg := newFakeRegistry()
+	srv, scopes := tokenRegistry(t, reg)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+	assert.Equal(t, 4, reg.patches, "every chunk got through the token check")
+	assert.Contains(t, strings.Join(*scopes, " "), "repository:plugins/node:pull,push", "the token was asked for the push scope")
+}
+
+func TestChunked_FollowsAnAbsoluteLocation(t *testing.T) {
+	reg := newFakeRegistry()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		reg.ServeHTTP(rec, r)
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		if l := w.Header().Get("Location"); strings.HasPrefix(l, "/") {
+			w.Header().Set("Location", srv.URL+l)
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+	assert.Equal(t, 4, reg.patches)
+}
+
+func TestChunked_ADigestTheRegistryRefusesOnTheClosingPutFailsNamingIt(t *testing.T) {
+	reg := newFakeRegistry()
+	dir, usr := bigLayout(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Query().Get("digest") == digestOf(usr) {
+			http.Error(w, `{"errors":[{"code":"DIGEST_INVALID"}]}`, http.StatusBadRequest)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), digestOf(usr))
+	assert.Contains(t, err.Error(), "closing the upload")
+	assert.Contains(t, err.Error(), "DIGEST_INVALID")
+	assert.NotContains(t, reg.blobs, digestOf(usr))
+}
