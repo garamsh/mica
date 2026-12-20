@@ -24,10 +24,9 @@ spec:
         openAPIV3Schema:
           description: >-
             The cluster's trusted signers of workspace plugins and images, and whether a
-            signature is required. It belongs to the cluster's operator, who writes it; mvmd's
-            node agent and image webhook only read it. garam reads it by default and writes it
-            only where the operator turns that on in garam's chart values, which grant it. A
-            cluster has one, named default.
+            signature is required. It belongs to the cluster's operator, who writes it; the
+            implementation only reads it. A caller may read it, and writes it only where the
+            operator grants that. A cluster has one, named default.
           type: object
           required: [spec]
           x-kubernetes-validations:

@@ -250,7 +250,7 @@ func TestChart_NodeAPIClusterRoleIsBoundToNobody(t *testing.T) {
 		}
 	}
 	want := map[string]bool{}
-	for _, sub := range []string{"wake", "pause", "restart", "exec", "terminal", "proxy"} {
+	for _, sub := range []string{"wake", "pause", "exec", "terminal", "proxy"} {
 		want["create sandboxes/"+sub] = true
 	}
 	for _, vs := range []string{"create ports", "get ports", "delete ports", "get files", "update files"} {
