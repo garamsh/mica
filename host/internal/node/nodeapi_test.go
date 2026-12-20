@@ -138,17 +138,17 @@ func TestNodeAPIPauseAndWake(t *testing.T) {
 	var state nodeapi.StateResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&state))
 	assert.Equal(t, nodeapi.StatePaused, state.State)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-1"))
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-1"))
 	assert.Equal(t, Resource{Sandbox: nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"}, PodUID: "uid-1"}, authz.asked[0])
 
 	resp = call(t, srv, "bob", sandboxPath+"/wake", "")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"))
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"))
 }
 
 func TestNodeAPIExecStreamsOutputAndExit(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 	resp := call(t, srv, "alice", sandboxPath+"/exec", `{"command":["echo","hi","there"]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, nodeapi.ExecContentType, resp.Header.Get("Content-Type"))
@@ -164,7 +164,7 @@ func TestNodeAPIExecStreamsOutputAndExit(t *testing.T) {
 	assert.Equal(t, "hi there\n", string(events[0].Data))
 	require.NotNil(t, events[1].Exit)
 	assert.Equal(t, int32(0), events[1].Exit.Code)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"), "an exec wakes the VM")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"), "an exec wakes the VM")
 }
 
 func TestNodeAPIProblems(t *testing.T) {
@@ -202,7 +202,7 @@ func TestNodeAPIProblems(t *testing.T) {
 // found.
 func TestNodeAPIStoppedVMIsNotRunningNotAbsent(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
 	require.Eventually(t, func() bool {
 		target, _ := shim.vmOf(nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"})
 		return target == nil
@@ -235,7 +235,7 @@ func TestNodeAPIExecOfADisconnectedCallerIsKilled(t *testing.T) {
 		}
 	}()
 	require.Eventually(t, func() bool {
-		return strings.Contains(strings.Join(rt.callsMade(), "\n"), "Exec ctr-1 sleep infinity")
+		return strings.Contains(strings.Join(rt.callsMade(), "\n"), "Exec pod-1 sleep infinity")
 	}, 5*time.Second, 10*time.Millisecond, "the setup: the command started")
 	cancel()
 	assert.Eventually(t, func() bool {

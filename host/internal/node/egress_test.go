@@ -136,7 +136,7 @@ func newEgressWith(t *testing.T, policy string, routes *fakeRoutes, log *slog.Lo
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	startPod(t, shimClient(t, path), "pod-1", "ctr-1")
 	rt.mu.Lock()
-	rt.inspect["ctr-1"] = &v1alpha2.Machine{Addresses: []string{"fd77::5/64", vmAddress.String() + "/24"}}
+	rt.inspect["pod-1"] = &v1alpha2.Machine{Addresses: []string{"fd77::5/64", vmAddress.String() + "/24"}}
 	rt.mu.Unlock()
 	pods := cleanPods()
 	if policy != "" {
@@ -205,7 +205,7 @@ func TestEgress_LeavesOutAVMMvmdDoesNotRun(t *testing.T) {
 	require.Len(t, gw.table(t).Workspaces, 1, "control: the running VM is in the table")
 
 	rt.mu.Lock()
-	delete(rt.machines, "ctr-1")
+	delete(rt.machines, "pod-1")
 	rt.mu.Unlock()
 	require.NoError(t, e.sync(t.Context()))
 	assert.Empty(t, gw.table(t).Workspaces)

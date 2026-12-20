@@ -89,7 +89,7 @@ func (a *NodeAPI) readFile(w http.ResponseWriter, r *http.Request, t *callTarget
 	if !ensureRunning(r.Context(), w, t.vm, t.id) {
 		return
 	}
-	stream, err := t.runtime.ReadFile(r.Context(), &v1alpha2.ReadFileRequest{MachineId: t.machineID, Path: string(t.path)})
+	stream, err := t.runtime.ReadFile(r.Context(), &v1alpha2.ReadFileRequest{MachineId: t.machineID, Container: t.container, Path: string(t.path)})
 	if err != nil {
 		fileProblem(w, t, "read", err)
 		return
@@ -145,7 +145,7 @@ func (a *NodeAPI) writeFile(w http.ResponseWriter, r *http.Request, t *callTarge
 		fileProblem(w, t, "write", err)
 		return
 	}
-	start := &v1alpha2.WriteFileRequest{Part: &v1alpha2.WriteFileRequest_Start{Start: &v1alpha2.WriteFileStart{MachineId: t.machineID, Path: string(t.path), Owner: owner}}}
+	start := &v1alpha2.WriteFileRequest{Part: &v1alpha2.WriteFileRequest_Start{Start: &v1alpha2.WriteFileStart{MachineId: t.machineID, Container: t.container, Path: string(t.path), Owner: owner}}}
 	if err := stream.Send(start); err != nil {
 		_, err = stream.CloseAndRecv()
 		fileProblem(w, t, "write", err)
@@ -221,6 +221,7 @@ func (a *NodeAPI) patchFile(w http.ResponseWriter, r *http.Request, t *callTarge
 	}
 	patch := &v1alpha2.PatchFileRequest{
 		MachineId:      t.machineID,
+		Container:      t.container,
 		Path:           string(t.path),
 		BaseDigest:     req.BaseDigest,
 		ExpectedDigest: req.ExpectedDigest,
@@ -261,7 +262,7 @@ func (a *NodeAPI) removeFile(w http.ResponseWriter, r *http.Request, t *callTarg
 	if !ensureRunning(r.Context(), w, t.vm, t.id) {
 		return
 	}
-	_, err = t.runtime.RemoveFile(r.Context(), &v1alpha2.RemoveFileRequest{MachineId: t.machineID, Path: string(t.path)})
+	_, err = t.runtime.RemoveFile(r.Context(), &v1alpha2.RemoveFileRequest{MachineId: t.machineID, Container: t.container, Path: string(t.path)})
 	if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED {
 		a.removes.forget(t.runtime)
 	}
@@ -301,7 +302,7 @@ func (a *NodeAPI) listFiles(w http.ResponseWriter, r *http.Request, t *callTarge
 	if !ensureRunning(r.Context(), w, t.vm, t.id) {
 		return
 	}
-	stream, err := t.runtime.ListFiles(r.Context(), &v1alpha2.ListFilesRequest{MachineId: t.machineID, Path: string(t.path)})
+	stream, err := t.runtime.ListFiles(r.Context(), &v1alpha2.ListFilesRequest{MachineId: t.machineID, Container: t.container, Path: string(t.path)})
 	if err != nil {
 		fileProblem(w, t, "list", err)
 		return
@@ -338,7 +339,7 @@ func (a *NodeAPI) searchFiles(w http.ResponseWriter, r *http.Request, t *callTar
 	if !ensureRunning(r.Context(), w, t.vm, t.id) {
 		return
 	}
-	stream, err := t.runtime.SearchFiles(r.Context(), &v1alpha2.SearchFilesRequest{MachineId: t.machineID, Path: string(t.path), Pattern: pattern})
+	stream, err := t.runtime.SearchFiles(r.Context(), &v1alpha2.SearchFilesRequest{MachineId: t.machineID, Container: t.container, Path: string(t.path), Pattern: pattern})
 	if err != nil {
 		fileProblem(w, t, "search", err)
 		return

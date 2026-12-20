@@ -5,11 +5,13 @@
 package node
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -78,7 +80,10 @@ type pod struct {
 	UID       string `json:"uid,omitempty"`
 }
 
-// container is a held container and its processes.
+// container is a held sandbox or container and its processes. A sandbox is
+// the Pod's one VM: it holds the Machine, which is named by its id, and its
+// disk sleep, snapshots and plugin layers. A container is one of the Pod's
+// containers, which the Machine runs.
 type container struct {
 	ID         string              `json:"id"`
 	Kind       kind                `json:"kind"`
@@ -90,7 +95,27 @@ type container struct {
 	MachineID  string              `json:"machineId,omitempty"`
 	Proc       *process            `json:"process"`
 	Execs      map[string]*process `json:"execs,omitempty"`
-	// Disk is set while the container's VM sleeps on the node's disk.
+	// Layout is the Pod's containers and main container, read from its spec
+	// at the sandbox's create; nil when the node agent reads no Pod.
+	Layout *podLayout `json:"layout,omitempty"`
+	// Name is a container's name in the Machine, which is its id unless it
+	// adopted a container the restored Machine already ran; KubernetesName
+	// is its name in the Pod, ImageDigest its image's, and Run the request
+	// that created it as protojson, which the VM's restart makes again.
+	Name           string          `json:"name,omitempty"`
+	KubernetesName string          `json:"kubernetesName,omitempty"`
+	ImageDigest    string          `json:"imageDigest,omitempty"`
+	Run            json.RawMessage `json:"run,omitempty"`
+	// Restarts counts the restarts of the VM, which name the containers made
+	// again for it.
+	Restarts int `json:"restarts,omitempty"`
+	// Swept says the containers the restored Machine ran and no container of
+	// the Pod took were stopped and deleted.
+	Swept bool `json:"swept,omitempty"`
+	// Stopping says a Kill of one of the sandbox's containers began the end of
+	// its Pod, so a snapshot taken then is the VM's last state.
+	Stopping bool `json:"stopping,omitempty"`
+	// Disk is set while the sandbox's VM sleeps on the node's disk.
 	Disk *diskSleep `json:"diskSleep,omitempty"`
 	// Restores counts the restores asked for the VM, which name each
 	// restored Machine and its snapshots.
@@ -129,6 +154,10 @@ type templateStart struct {
 	// Pooled says the Sandbox was a warm pool's at the create, so its VM
 	// waits on the node's disk until the Sandbox is claimed or used.
 	Pooled bool `json:"pooled,omitempty"`
+	// Env is the digest of each container's environment the template's VM
+	// runs with, by Kubernetes name, which a container made in the restored
+	// VM must have the same of.
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // templateSnapshot is a template snapshot the node holds (ADR 0172).
@@ -151,6 +180,9 @@ type templateSnapshot struct {
 	// Plugins are the plugins baked into it in the slots they hold, whose
 	// blobs the plugin cache keeps and whose layers its restore attaches.
 	Plugins []templatePlugin `json:"plugins,omitempty"`
+	// Env is the digest of each container's environment, as the kubelet
+	// resolved it for the Pod the template was made from, by Kubernetes name.
+	Env map[string]string `json:"env,omitempty"`
 	// SizeBytes is the snapshot's size as its handler's mvmd lists it, which
 	// the disk budget counts; zero in a record written before it was kept.
 	SizeBytes uint64 `json:"sizeBytes,omitempty"`
@@ -201,13 +233,11 @@ type diskSleep struct {
 }
 
 // podMemory is the node agent's change to the memory request of a Pod's
-// container by in-place resize (ADR 0167 items 3 to 5).
+// containers by in-place resize (ADR 0167 items 3 to 5).
 type podMemory struct {
-	// Container is the Pod's container whose request changes.
-	Container string `json:"container"`
-	// Request is the container's memory request before the shrink, which a
-	// wake grows it back to.
-	Request string `json:"request"`
+	// Requests are the memory requests the shrink changes, by container,
+	// as they were before it, which a wake grows them back to.
+	Requests map[string]string `json:"requests"`
 	// Shrunk says the API server took the shrink.
 	Shrunk bool `json:"shrunk,omitempty"`
 	// Refused is why the request is left as it is: the API server refused
@@ -254,8 +284,11 @@ type suspendSnapshot struct {
 	Handler     string      `json:"handler"`
 	Snapshot    snapshotRef `json:"snapshot"`
 	ImageDigest string      `json:"imageDigest,omitempty"`
+	// Images are the image digests of the Pod's containers when it was taken,
+	// by their Kubernetes names, which the next Pod's must match.
+	Images map[string]string `json:"images,omitempty"`
 	// SandboxUID is the uid of the Sandbox it was taken for, and ContainerID
-	// the container whose VM it was taken of.
+	// the sandbox, the Pod's VM, it was taken of.
 	SandboxUID  string `json:"sandboxUid,omitempty"`
 	ContainerID string `json:"containerId,omitempty"`
 	// TakenAt is when it was taken; Annotated says the Sandbox names it and is
@@ -272,7 +305,7 @@ type suspendSnapshot struct {
 	TermsKept     bool                      `json:"termsKept,omitempty"`
 }
 
-const recordsVersion = 1
+const recordsVersion = 2
 
 // firstPID is the first pid the node agent gives. A VM's process has no pid
 // on the host, so the pid answered is the node agent's own number for it.
@@ -293,7 +326,10 @@ func loadRecords(path string) (*records, error) {
 		return nil, fmt.Errorf("read records %s: %w", path, err)
 	}
 	if r.Version != recordsVersion {
-		return nil, fmt.Errorf("read records %s: format version %d, not %d", path, r.Version, recordsVersion)
+		if r.Version < recordsVersion {
+			return nil, fmt.Errorf("read records %s: format version %d, not %d: the file was written by a node agent that ran a Pod's one container as its VM and cannot be read as a Pod's. Stop mvm-node, delete the state file and start it again; the VMs the old records named are ended by the node agent's reclaim once no record or Pod owns them", path, r.Version, recordsVersion)
+		}
+		return nil, fmt.Errorf("read records %s: format version %d, not %d: the file was written by a newer node agent; run that release again, or stop mvm-node, delete the state file and start it again", path, r.Version, recordsVersion)
 	}
 	if r.Containers == nil {
 		r.Containers = map[string]*container{}
@@ -318,24 +354,35 @@ func (r *records) newPID() uint32 {
 	return r.NextPID
 }
 
-// sandboxContainer answers the container of the Pod whose sandbox is
-// sandboxID, the Pod's one VM.
-func (r *records) sandboxContainer(sandboxID string) *container {
+// byPod answers the sandbox, which holds the VM, of the Pod namespace/name.
+func (r *records) byPod(namespace, name string) *container {
 	for _, c := range r.Containers {
-		if c.Kind == kindContainer && c.SandboxID == sandboxID {
+		if c.Kind == kindSandbox && c.Pod.Namespace == namespace && c.Pod.Name == name {
 			return c
 		}
 	}
 	return nil
 }
 
-// byPod answers the container that runs the VM of the Pod namespace/name.
-func (r *records) byPod(namespace, name string) *container {
+// containersOf answers the containers of the sandbox sandboxID by their ids.
+func (r *records) containersOf(sandboxID string) []*container {
+	var cs []*container
 	for _, c := range r.Containers {
-		if c.Kind != kindSandbox || c.Pod.Namespace != namespace || c.Pod.Name != name {
-			continue
+		if c.Kind == kindContainer && c.SandboxID == sandboxID {
+			cs = append(cs, c)
 		}
-		return r.sandboxContainer(c.ID)
+	}
+	slices.SortFunc(cs, func(a, b *container) int { return cmp.Compare(a.Proc.PID, b.Proc.PID) })
+	return cs
+}
+
+// containerNamed answers the container of sandbox sandboxID the Pod names
+// name.
+func (r *records) containerNamed(sandboxID, name string) *container {
+	for _, c := range r.containersOf(sandboxID) {
+		if c.KubernetesName == name {
+			return c
+		}
 	}
 	return nil
 }

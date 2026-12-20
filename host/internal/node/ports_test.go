@@ -56,7 +56,7 @@ func newPortAPI(t *testing.T) *portAPI {
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	startPod(t, shimClient(t, path), "pod-1", "ctr-1")
 	rt.mu.Lock()
-	rt.inspect["ctr-1"] = &v1alpha2.Machine{Addresses: []string{"127.0.0.1/8"}}
+	rt.inspect["pod-1"] = &v1alpha2.Machine{Addresses: []string{"127.0.0.1/8"}}
 	rt.mu.Unlock()
 	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
 		testSandbox: {UID: sandboxUID, ResourceVersion: "1", Annotations: map[string]string{}},
@@ -231,8 +231,8 @@ func TestNodeAPIProxyWakesTheVMAndKeepsTheTokenFromTheGuest(t *testing.T) {
 	port := previewGuest(t)
 	proxy := sandboxPath + "/ports/" + strconv.Itoa(port) + "/proxy"
 	require.Equal(t, http.StatusOK, send(t, p.srv, http.MethodPut, "alice", sandboxPath+"/ports/"+strconv.Itoa(port), "").StatusCode)
-	p.rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
-	p.shim.sleep.paused("ctr-1", "no use for 10m0s")
+	p.rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	p.shim.sleep.paused("pod-1", "no use for 10m0s")
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, p.srv.URL+proxy+"/src/a%2Fb.ts?import&t=1", strings.NewReader("payload"))
 	require.NoError(t, err)
@@ -247,7 +247,7 @@ func TestNodeAPIProxyWakesTheVMAndKeepsTheTokenFromTheGuest(t *testing.T) {
 		"method": "POST", "path": "/src/a%2Fb.ts", "query": "import&t=1", "authorization": "",
 		"forwardedHost": "5173-x.preview.example", "body": "payload",
 	}, got, "the request reaches the guest port as sent, without the caller's token")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, p.rt.state("ctr-1"), "the request woke the VM")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, p.rt.state("pod-1"), "the request woke the VM")
 	assert.True(t, slices.ContainsFunc(p.authz.properties, func(m map[string]string) bool {
 		return m[nodeapi.PropertyPort] == strconv.Itoa(port)
 	}))
@@ -274,12 +274,12 @@ func TestNodeAPIProxyReachesAVMRestoredFromTheDisk(t *testing.T) {
 		resp := send(t, p.srv, http.MethodGet, "alice", sandboxPath+"/ports/"+strconv.Itoa(port)+"/proxy/app", "")
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Equal(t, "/app", decode[map[string]string](t, resp)["path"], "request %d reaches the guest port", i)
-		assert.Equal(t, time.Duration(0), p.shim.sleep.idleFor("ctr-1"), "request %d is a use of the VM under its container's id", i)
-		_, held := openUses(p.shim, "ctr-1-r1")
+		assert.Equal(t, time.Duration(0), p.shim.sleep.idleFor("pod-1"), "request %d is a use of the VM under its container's id", i)
+		_, held := openUses(p.shim, "pod-1-r1")
 		assert.False(t, held, "the book knows the VM by no Machine's id")
 	}
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, p.rt.state("ctr-1-r1"), "the first request restored the VM")
-	assert.Equal(t, "ctr-1-r1", record(t, p.shim, "ctr-1").MachineID)
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, p.rt.state("pod-1-r1"), "the first request restored the VM")
+	assert.Equal(t, "pod-1-r1", record(t, p.shim, "pod-1").MachineID)
 }
 
 func TestNodeAPIProxyToAPortNothingListensOn(t *testing.T) {
@@ -317,7 +317,7 @@ func TestNodeAPIProxyPassesAWebSocket(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "echo "+msg, reply, "the upgraded connection reaches the guest both ways")
 	}
-	assert.Equal(t, time.Duration(0), p.shim.sleep.idleFor("ctr-1"), "an open WebSocket is a use of the VM")
+	assert.Equal(t, time.Duration(0), p.shim.sleep.idleFor("pod-1"), "an open WebSocket is a use of the VM")
 }
 
 // heldSandboxes holds the first Sandbox read, answering what it read before

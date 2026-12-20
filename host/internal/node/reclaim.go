@@ -351,7 +351,7 @@ func heldKey(handler, id string) string { return handler + "/" + id }
 func (s *Shim) heldLocked() heldIDs {
 	h := heldIDs{machines: map[string]bool{}, snapshots: map[string]bool{}}
 	for _, c := range s.recs.Containers {
-		if c.Kind != kindContainer {
+		if c.Kind != kindSandbox {
 			continue
 		}
 		h.machines[heldKey(c.Handler, c.MachineID)] = true
@@ -436,11 +436,9 @@ func (s *Shim) unowned(listed map[string]listing, own owners) ([]candidate, map[
 			continue
 		}
 		c := candidate{holder: holderMachine, handler: sandbox.Handler, id: id, podUID: uid, pod: true}
-		if vm := s.recs.sandboxContainer(id); vm != nil {
-			c.bytes = sizes[heldKey(vm.Handler, vm.MachineID)]
-			for _, ref := range vm.ownSnapshots() {
-				c.bytes += sizes[heldKey(vm.Handler, ref.ID)]
-			}
+		c.bytes = sizes[heldKey(sandbox.Handler, sandbox.MachineID)]
+		for _, ref := range sandbox.ownSnapshots() {
+			c.bytes += sizes[heldKey(sandbox.Handler, ref.ID)]
 		}
 		found = append(found, c)
 	}
@@ -544,64 +542,62 @@ func deleteSnapshot(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, 
 func (s *Shim) reclaimPod(ctx context.Context, sandboxID, uid string) (bool, error) {
 	s.mu.Lock()
 	sandbox, ok := s.recs.Containers[sandboxID]
-	c := s.recs.sandboxContainer(sandboxID)
 	s.mu.Unlock()
 	if !ok || sandbox.Pod.UID != uid {
 		return false, nil
 	}
-	if c != nil {
-		defer s.sleep.turning(c.ID)()
-	}
+	defer s.sleep.turning(sandboxID)()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.recs.Containers[sandboxID] != sandbox || s.recs.sandboxContainer(sandboxID) != c {
+	if s.recs.Containers[sandboxID] != sandbox {
 		// The records changed while the VM's turning lock was waited on:
-		// the next pass looks again. A container deleted meanwhile leaves
-		// no sleep entry the lock made.
-		if c != nil && s.recs.Containers[c.ID] != c {
-			s.sleep.drop(c.ID)
-		}
+		// the next pass looks again. A sandbox deleted meanwhile leaves no
+		// sleep entry the lock made.
+		s.sleep.drop(sandboxID)
 		return false, nil
 	}
-	if c != nil {
-		k := procKey{c.ID, ""}
-		if s.busy[k] != "" {
-			// A Start or a Delete waits on mvmd for this VM: it is theirs.
-			return false, nil
+	k := procKey{sandboxID, ""}
+	if s.busy[k] != "" {
+		// A Start or a Delete waits on mvmd for this VM: it is theirs.
+		return false, nil
+	}
+	s.busy[k] = "being reclaimed"
+	runtime, machineID := s.runtimes[sandbox.Handler], sandbox.MachineID
+	var disk *diskSleep
+	if sandbox.Disk != nil {
+		d := *sandbox.Disk
+		disk = &d
+	}
+	stale := slices.Clone(sandbox.StaleSnapshots)
+	s.mu.Unlock()
+	ended, left, err := dropDiskSleep(ctx, runtime, machineID, disk, stale)
+	if err == nil {
+		if err = endMachine(ctx, runtime, machineID); err != nil {
+			err = runtimeError("end machine "+machineID, err)
 		}
-		s.busy[k] = "being reclaimed"
-		runtime, machineID := s.runtimes[c.Handler], c.MachineID
-		var disk *diskSleep
-		if c.Disk != nil {
-			d := *c.Disk
-			disk = &d
-		}
-		stale := slices.Clone(c.StaleSnapshots)
-		s.mu.Unlock()
-		ended, left, err := dropDiskSleep(ctx, runtime, machineID, disk, stale)
-		if err == nil {
-			if err = endMachine(ctx, runtime, machineID); err != nil {
-				err = runtimeError("end machine "+machineID, err)
-			}
-		}
-		s.mu.Lock()
-		delete(s.busy, k)
-		if ended {
-			c.Disk = nil
-		}
-		c.StaleSnapshots = left
-		if err != nil {
-			return false, err
-		}
+	}
+	s.mu.Lock()
+	delete(s.busy, k)
+	if ended {
+		sandbox.Disk = nil
+	}
+	sandbox.StaleSnapshots = left
+	if err != nil {
+		return false, err
+	}
+	for _, c := range s.recs.containersOf(sandboxID) {
 		for id, p := range c.Execs {
 			s.stop(c.ID, id, p, exitCutShort)
 		}
 		s.stop(c.ID, "", c.Proc, exitVMFaulted)
 		delete(s.recs.Containers, c.ID)
-		s.sleep.drop(c.ID)
+	}
+	for id, p := range sandbox.Execs {
+		s.stop(sandboxID, id, p, exitCutShort)
 	}
 	s.stop(sandboxID, "", sandbox.Proc, exitVMFaulted)
 	delete(s.recs.Containers, sandboxID)
+	s.sleep.drop(sandboxID)
 	return true, s.save()
 }
 

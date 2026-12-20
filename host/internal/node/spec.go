@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -16,19 +17,53 @@ const (
 	annotationSandboxName      = "io.kubernetes.cri.sandbox-name"
 	annotationSandboxUID       = "io.kubernetes.cri.sandbox-uid"
 	annotationContainerName    = "io.kubernetes.cri.container-name"
+	// The sandbox's figures, which the kubelet states of the Pod.
+	annotationSandboxCPUQuota  = "io.kubernetes.cri.sandbox-cpu-quota"
+	annotationSandboxCPUPeriod = "io.kubernetes.cri.sandbox-cpu-period"
+	annotationSandboxMemory    = "io.kubernetes.cri.sandbox-memory"
 )
 
 // ociSpec is the part of an OCI runtime specification the node agent reads.
 type ociSpec struct {
 	Process     *ociProcess       `json:"process"`
+	Root        *ociRoot          `json:"root"`
 	Linux       *ociLinux         `json:"linux"`
 	Annotations map[string]string `json:"annotations"`
+}
+
+// ociRoot is the part of an OCI root object the node agent reads.
+type ociRoot struct {
+	Readonly bool `json:"readonly"`
+}
+
+// ociCapabilities is an OCI process's capability sets.
+type ociCapabilities struct {
+	Bounding  []string `json:"bounding"`
+	Effective []string `json:"effective"`
+	Permitted []string `json:"permitted"`
 }
 
 // ociLinux is the part of an OCI linux object the node agent reads: the
 // resources the CRI plugin writes from the container's limits and requests.
 type ociLinux struct {
-	Resources *ociResources `json:"resources"`
+	Resources  *ociResources  `json:"resources"`
+	Namespaces []ociNamespace `json:"namespaces"`
+}
+
+// ociNamespace is a namespace an OCI spec names, by its type and, when it
+// joins one, its path.
+type ociNamespace struct {
+	Type string `json:"type"`
+	Path string `json:"path"`
+}
+
+// sharesPID answers whether the spec joins the PID namespace of another
+// process, as a container of a Pod that shares one does.
+func (s *ociSpec) sharesPID() bool {
+	if s.Linux == nil {
+		return false
+	}
+	return slices.ContainsFunc(s.Linux.Namespaces, func(n ociNamespace) bool { return n.Type == "pid" && n.Path != "" })
 }
 
 type ociResources struct {
@@ -53,6 +88,28 @@ type ociProcess struct {
 	Args        []string `json:"args"`
 	Env         []string `json:"env"`
 	Cwd         string   `json:"cwd"`
+	// Capabilities and NoNewPrivileges are what containerd wrote from the
+	// container's security context.
+	Capabilities    *ociCapabilities `json:"capabilities"`
+	NoNewPrivileges bool             `json:"noNewPrivileges"`
+}
+
+// capabilities answers the capabilities the process holds: the union of its
+// bounding, effective and permitted sets, each once, in the order the sets
+// list them. A spec with no sets answers none.
+func (p *ociProcess) capabilities() []string {
+	if p.Capabilities == nil {
+		return nil
+	}
+	var caps []string
+	for _, set := range [][]string{p.Capabilities.Bounding, p.Capabilities.Effective, p.Capabilities.Permitted} {
+		for _, c := range set {
+			if !slices.Contains(caps, c) {
+				caps = append(caps, c)
+			}
+		}
+	}
+	return caps
 }
 
 type ociSize struct {
@@ -157,4 +214,21 @@ func (s *ociSpec) pod() pod {
 		Name:      s.Annotations[annotationSandboxName],
 		UID:       s.Annotations[annotationSandboxUID],
 	}
+}
+
+// containerLimits answers the container's CPU limit in milli-CPUs and its
+// memory limit in bytes, from the spec's linux.resources; a limit the spec does
+// not state is zero.
+func (s *ociSpec) containerLimits() (cpuMillis, memoryBytes uint64, err error) {
+	if s.Linux == nil || s.Linux.Resources == nil {
+		return 0, 0, nil
+	}
+	res := s.Linux.Resources
+	if cpu := res.CPU; cpu != nil && cpu.Quota != nil && *cpu.Quota > 0 && cpu.Period != nil && *cpu.Period > 0 {
+		cpuMillis = uint64(*cpu.Quota) * 1000 / *cpu.Period
+	}
+	if mem := res.Memory; mem != nil && mem.Limit != nil && *mem.Limit > 0 {
+		memoryBytes = uint64(*mem.Limit)
+	}
+	return cpuMillis, memoryBytes, nil
 }

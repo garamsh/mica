@@ -68,6 +68,9 @@ type SandboxSnapshotStatus struct {
 	// ImageDigest is the digest of the image the snapshotted VM runs; a Sandbox created from it
 	// pins the same.
 	ImageDigest string `json:"imageDigest,omitempty"`
+	// Images are the image digests of the Pod's containers the snapshotted VM runs, by their
+	// Kubernetes names; a Sandbox created from it pins the same by name (ADR 0193 item 6.4).
+	Images map[string]string `json:"images,omitempty"`
 	// SizeBytes is the disk space the node's files for the snapshot occupy, as mvmd counts it.
 	SizeBytes int64 `json:"sizeBytes,omitempty"`
 	// TakenAt is when the snapshot was stored.

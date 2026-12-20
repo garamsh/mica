@@ -155,20 +155,14 @@ func (s *Shim) Instrument(meter metric.Meter) error {
 func (s *Shim) sandboxStates() map[string]int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	vms := map[string]*container{}
-	for _, c := range s.recs.Containers {
-		if c.Kind == kindContainer {
-			vms[c.SandboxID] = c
-		}
-	}
 	counts := map[string]int64{}
 	for _, c := range s.recs.Containers {
 		if c.Kind != kindSandbox {
 			continue
 		}
-		vmc := vms[c.ID]
+		vmc := c
 		switch {
-		case vmc == nil || vmc.MachineID == "" || vmc.Proc.Status == statusCreated:
+		case vmc.MachineID == "" || vmc.Proc.Status == statusCreated:
 			counts[stateCreated]++
 		case vmc.Proc.Status == statusStopped:
 			counts[stateStopped]++

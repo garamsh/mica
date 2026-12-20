@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -77,7 +78,11 @@ func (t *Templates) bakedOf(wanted []wantedPlugin, release uint32) ([]readyPlugi
 func combination(baked []readyPlugin) string {
 	names := make([]string, 0, len(baked))
 	for _, r := range baked {
-		names = append(names, r.want.Name+"@"+r.want.Digest.String())
+		name := r.want.Name + "@" + r.want.Digest.String()
+		if r.want.Container != "" {
+			name += "/" + r.want.Container
+		}
+		names = append(names, name)
 	}
 	return strings.Join(names, ",")
 }
@@ -97,20 +102,30 @@ func bakedRecords(baked []readyPlugin) []templatePlugin {
 }
 
 // bake attaches the layers of the plugins a template's VM bakes, in order, and
-// has its guest merge them, which starts their services.
-func bake(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id string, baked []readyPlugin) error {
+// has its guest merge them into their containers' roots, which starts their
+// services. names holds the name in the Machine of each of the Pod's
+// containers by its Kubernetes name, and main the main container's.
+func bake(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id string, baked []readyPlugin, names map[string]string, main string) error {
 	if len(baked) == 0 {
 		return nil
 	}
+	groups := map[string][]readyPlugin{}
 	for _, r := range baked {
 		for _, d := range r.layers() {
 			if _, err := runtime.AttachLayer(ctx, &v1alpha2.AttachLayerRequest{MachineId: id, Digest: d}); err != nil {
 				return runtimeError("attach the layer "+d+" of plugin "+r.want.Name+" to machine "+id, err)
 			}
 		}
+		in, ok := names[cmp.Or(r.want.Container, main)]
+		if !ok {
+			return fmt.Errorf("plugin %s is baked into container %q, which the template's Pod has not", r.want.Name, cmp.Or(r.want.Container, main))
+		}
+		groups[in] = append(groups[in], r)
 	}
-	if _, err := runtime.ApplyPlugins(ctx, &v1alpha2.ApplyPluginsRequest{MachineId: id, Plugins: guestPlugins(baked)}); err != nil {
-		return runtimeError("apply the baked plugins to machine "+id, err)
+	for _, in := range slices.Sorted(maps.Keys(groups)) {
+		if _, err := runtime.ApplyPlugins(ctx, &v1alpha2.ApplyPluginsRequest{MachineId: id, Container: in, Plugins: guestPlugins(groups[in])}); err != nil {
+			return runtimeError("apply the baked plugins to machine "+id, err)
+		}
 	}
 	return nil
 }

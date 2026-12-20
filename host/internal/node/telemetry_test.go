@@ -65,21 +65,21 @@ func TestInstrument_CountsAndMeasuresAPauseAndAWakeFromTheDisk(t *testing.T) {
 
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := shim.sleepToDisk(canceled, "ctr-1", "test")
+	_, err := shim.sleepToDisk(canceled, "pod-1", "test")
 	require.Error(t, err)
 	_, histograms = collected(t, reader)
 	assert.Equal(t, map[attribute.Set]uint64{
 		attribute.NewSet(SleepDepth.String(ReasonNodeSnapshot), ErrorType.String("canceled")): 1,
 	}, histograms[SleepDuration], "a failed move carries error.type")
 
-	_, err = shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	_, err = shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.NoError(t, err)
 	counts, histograms = collected(t, reader)
 	assert.Equal(t, int64(1), counts[ReasonNodeSnapshot])
 	assert.Equal(t, int64(0), counts[ReasonPaused])
 	assert.Equal(t, uint64(1), histograms[SleepDuration][attribute.NewSet(SleepDepth.String(ReasonNodeSnapshot))])
 
-	_, err = shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	_, err = shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.ErrorIs(t, err, errNotAsleep)
 	_, histograms = collected(t, reader)
 	assert.Len(t, histograms[SleepDuration], 2, "a VM already on the disk is no move")

@@ -98,6 +98,9 @@ type wantedPlugin struct {
 	Repository string
 	Digest     trust.Digest
 	Pinned     bool
+	// Container is the Kubernetes name of the container the plugin is
+	// merged into; empty is the main container.
+	Container string
 }
 
 // pluginEntry is a list entry as JSON. An entry without "enabled" is
@@ -107,6 +110,9 @@ type pluginEntry struct {
 	Ref     string          `json:"ref"`
 	Options json.RawMessage `json:"options,omitempty"`
 	Enabled *bool           `json:"enabled,omitempty"`
+	// Container is the Pod's container whose root the plugin is merged
+	// into; empty is the Pod's main container.
+	Container string `json:"container,omitempty"`
 }
 
 // parsePlugins reads a plugin list: a JSON array of at most maxPlugins
@@ -139,7 +145,7 @@ func parsePlugins(value string) ([]wantedPlugin, error) {
 		if e.Ref == "" {
 			return nil, fmt.Errorf("entry %d (%s): no ref", i, e.Name)
 		}
-		p := wantedPlugin{Name: e.Name, Ref: e.Ref, Enabled: e.Enabled == nil || *e.Enabled}
+		p := wantedPlugin{Name: e.Name, Ref: e.Ref, Enabled: e.Enabled == nil || *e.Enabled, Container: e.Container}
 		p.Repository, p.Digest, p.Pinned = splitRef(e.Ref)
 		out = append(out, p)
 	}

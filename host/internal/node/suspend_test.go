@@ -68,6 +68,7 @@ func newSuspendFixture(t *testing.T) *suspendFixture {
 		ws1: {UID: "sb-uid", ResourceVersion: "1", Annotations: map[string]string{}, OperatingMode: "Running", NodeSelectorTerms: []corev1.NodeSelectorTerm{userTerm}},
 	}}}}
 	f.cluster = newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, f.cluster))
 	f.sp = NewSuspender(shim, f.api, f.cluster, testNode, 0, testLog())
 	startPod(t, f.client, "pod-1", "ctr-1")
 	return f
@@ -88,6 +89,7 @@ func (f *suspendFixture) endPod(t *testing.T, sandbox, id string) error {
 	require.NoError(t, err)
 	_, err = f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: sandbox, Signal: 9})
 	require.NoError(t, err)
+	waitFor(t, f.client, sandbox, "")
 	_, err = f.client.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: sandbox})
 	require.NoError(t, err)
 	return nil
@@ -111,27 +113,27 @@ func TestASuspendedSandboxsVMIsRestoredIntoItsNextPod(t *testing.T) {
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 
 	calls := f.rt.callsMade()
-	snap, stop := indexOf(calls, "SnapshotMachine ctr-1 suspend-ctr-1"), indexOf(calls, "StopMachine ctr-1")
+	snap, stop := indexOf(calls, "SnapshotMachine pod-1 suspend-pod-1"), indexOf(calls, "StopMachine pod-1")
 	require.GreaterOrEqual(t, snap, 0, "the VM is snapshotted: %v", calls)
 	assert.Less(t, snap, stop, "before it is stopped: %v", calls)
 	named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
 	require.NoError(t, err)
-	assert.Equal(t, workspaceapi.SuspendSnapshot{Node: testNode, Handler: testHandler, SnapshotID: "suspend-ctr-1", Digest: fakeDigest("suspend-ctr-1"), ImageDigest: testDigest}, named)
+	assert.Equal(t, workspaceapi.SuspendSnapshot{Node: testNode, Handler: testHandler, SnapshotID: "suspend-pod-1", Digest: fakeDigest("suspend-pod-1"), ImageDigest: testDigest, Images: map[string]string{"ws": testDigest}}, named)
 	require.Len(t, f.sandbox().NodeSelectorTerms, 1)
 	pinned := f.sandbox().NodeSelectorTerms[0]
 	assert.Equal(t, userTerm.MatchExpressions, pinned.MatchExpressions, "the Sandbox's own term still applies")
 	assert.Equal(t, []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{testNode}}}, pinned.MatchFields, "and the next Pod is pinned to the node")
 	assert.Contains(t, f.api.events, "ws-1 "+ReasonSuspendSnapshotTaken)
 	f.sp.pass(t.Context())
-	assert.Contains(t, f.rt.heldSnapshots(), "suspend-ctr-1", "the snapshot outlives the Pod")
+	assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "the snapshot outlives the Pod")
 
 	f.sandbox().OperatingMode = "Running"
 	startPod(t, f.client, "pod-2", "ctr-2")
-	restore := f.rt.restores["ctr-2"]
+	restore := f.rt.restores["pod-2"]
 	require.NotNil(t, restore, "the next Pod's VM is restored")
-	assert.Equal(t, "suspend-ctr-1", restore.GetSnapshotId())
-	assert.NotContains(t, f.rt.created, "ctr-2", "and not booted")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("ctr-2"))
+	assert.Equal(t, "suspend-pod-1", restore.GetSnapshotId())
+	assert.NotContains(t, f.rt.created, "pod-2", "and not booted")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-2"))
 
 	f.sp.pass(t.Context())
 	assert.NotContains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot, "the annotation goes once restored")
@@ -142,7 +144,12 @@ func TestASuspendedSandboxsVMIsRestoredIntoItsNextPod(t *testing.T) {
 	waitFor(t, f.client, "ctr-2", "")
 	_, err = f.client.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-2"})
 	require.NoError(t, err)
-	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-ctr-1", "and the snapshot with the restored container")
+	_, err = f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "pod-2", Signal: 9})
+	require.NoError(t, err)
+	waitFor(t, f.client, "pod-2", "")
+	_, err = f.client.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "pod-2"})
+	require.NoError(t, err)
+	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "and the snapshot with the restored VM")
 }
 
 // A snapshot that fails leaves the VM running and the Pod not ended, with a
@@ -156,7 +163,7 @@ func TestASuspendedSandboxsPodDoesNotEndWhenItsSnapshotFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 	assert.Contains(t, err.Error(), "disk full")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("ctr-1"), "the VM runs on")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-1"), "the VM runs on")
 	assert.Empty(t, callsWith(f.rt, "StopMachine"))
 	st, err := f.client.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
@@ -167,7 +174,7 @@ func TestASuspendedSandboxsPodDoesNotEndWhenItsSnapshotFails(t *testing.T) {
 
 	f.rt.snapshotErr = nil
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"), "the kubelet's next Kill keeps it and ends the Pod")
-	assert.Contains(t, f.rt.heldSnapshots(), "suspend-ctr-1")
+	assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 }
 
 // A pin that cannot be written leaves the Pod running too: its next Pod could
@@ -181,21 +188,21 @@ func TestASuspendedSandboxsPodDoesNotEndUnpinned(t *testing.T) {
 	f.api.termsErr = errors.New("forbidden")
 
 	require.Error(t, f.endPod(t, "pod-1", "ctr-1"))
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("ctr-1"))
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-1"))
 	assert.Contains(t, f.api.events, "ws-1 "+ReasonSuspendSnapshotFailed)
 	assert.NotContains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot, "the annotation written before the pin failed is taken off")
-	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-ctr-1", "and the snapshot, older than the VM from now on, deleted")
+	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "and the snapshot, older than the VM from now on, deleted")
 	assert.Empty(t, f.shim.recs.Suspended)
 
 	f.api.termsErr = nil
 	before := len(f.rt.callsMade())
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 	retry := f.rt.callsMade()[before:]
-	assert.Equal(t, []string{"SnapshotMachine ctr-1 suspend-ctr-1"}, slices.DeleteFunc(slices.Clone(retry), func(c string) bool { return !strings.HasPrefix(c, "SnapshotMachine") }), "the next Kill writes the VM again")
-	assert.Less(t, indexOf(retry, "SnapshotMachine"), indexOf(retry, "StopMachine ctr-1"), "%v", retry)
+	assert.Equal(t, []string{"SnapshotMachine pod-1 suspend-pod-1"}, slices.DeleteFunc(slices.Clone(retry), func(c string) bool { return !strings.HasPrefix(c, "SnapshotMachine") }), "the next Kill writes the VM again")
+	assert.Less(t, indexOf(retry, "SnapshotMachine"), indexOf(retry, "StopMachine pod-1"), "%v", retry)
 	named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
 	require.NoError(t, err)
-	assert.Equal(t, "suspend-ctr-1", named.SnapshotID)
+	assert.Equal(t, "suspend-pod-1", named.SnapshotID)
 }
 
 // A snapshot mvmd holds under the id a Kill writes the VM to, which no
@@ -204,16 +211,16 @@ func TestASuspendedSandboxsPodDoesNotEndUnpinned(t *testing.T) {
 func TestASuspendDoesNotKeepAnOlderSnapshotOfTheSameID(t *testing.T) {
 	f := newSuspendFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
-	_, err := f.rt.SnapshotMachine(t.Context(), &v1alpha2.SnapshotMachineRequest{SnapshotId: "suspend-ctr-1", MachineId: "ctr-1"})
+	_, err := f.rt.SnapshotMachine(t.Context(), &v1alpha2.SnapshotMachineRequest{SnapshotId: "suspend-pod-1", MachineId: "pod-1"})
 	require.NoError(t, err)
 	before := len(f.rt.callsMade())
 
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 	calls := f.rt.callsMade()[before:]
-	del, snap := indexOf(calls, "DeleteSnapshot suspend-ctr-1"), indexOf(calls, "SnapshotMachine ctr-1 suspend-ctr-1")
+	del, snap := indexOf(calls, "DeleteSnapshot suspend-pod-1"), indexOf(calls, "SnapshotMachine pod-1 suspend-pod-1")
 	require.GreaterOrEqual(t, del, 0, "the older snapshot is deleted: %v", calls)
 	assert.Less(t, del, snap, "before the VM is written again: %v", calls)
-	assert.Contains(t, f.rt.heldSnapshots(), "suspend-ctr-1")
+	assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 }
 
 // A snapshot whose VM ran on, not ended by its Kill, is older than the VM. Once
@@ -226,7 +233,7 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 	stale := func(t *testing.T) *suspendFixture {
 		f := newSuspendFixture(t)
 		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
-		release, err := f.shim.suspendFirst(t.Context(), "ctr-1")
+		release, err := f.shim.suspendFirst(t.Context(), "pod-1")
 		require.NoError(t, err)
 		release()
 		require.Contains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
@@ -237,7 +244,7 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 		t.Helper()
 		assert.NotContains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
 		assert.Equal(t, []corev1.NodeSelectorTerm{userTerm}, f.sandbox().NodeSelectorTerms)
-		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-ctr-1")
+		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 		assert.Empty(t, f.shim.recs.Suspended)
 	}
 
@@ -246,21 +253,21 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 		require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 		gone(t, f)
 		startPod(t, f.client, "pod-2", "ctr-2")
-		assert.Nil(t, f.rt.restores["ctr-2"], "the next Pod is not restored from it")
-		assert.Contains(t, f.rt.created, "ctr-2", "but booted")
+		assert.Nil(t, f.rt.restores["pod-2"], "the next Pod is not restored from it")
+		assert.Contains(t, f.rt.created, "pod-2", "but booted")
 	})
 	t.Run("a pass", func(t *testing.T) {
 		f := stale(t)
 		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 		f.sp.pass(t.Context())
-		require.Contains(t, f.rt.heldSnapshots(), "suspend-ctr-1", "the control: kept while the Sandbox is Suspended")
+		require.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "the control: kept while the Sandbox is Suspended")
 		f.sandbox().OperatingMode = "Running"
 		f.sp.pass(t.Context())
 		gone(t, f)
 	})
 	t.Run("a restore", func(t *testing.T) {
 		f := stale(t)
-		_, err := f.sp.toRestore(t.Context(), ws1, testHandler, testDigest)
+		_, err := f.sp.toRestore(t.Context(), ws1, testHandler, nil)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		assert.Contains(t, err.Error(), "older than its VM")
 	})
@@ -276,16 +283,16 @@ func TestASuspendSnapshotCutShortByARestartIsDeleted(t *testing.T) {
 	f.rt.onSnapshot = func(string) { recorded = f.shim.suspendRecord(ws1) }
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 	require.NotNil(t, recorded, "the record is written before the snapshot")
-	assert.Equal(t, snapshotRef{ID: "suspend-ctr-1"}, recorded.Snapshot)
+	assert.Equal(t, snapshotRef{ID: "suspend-pod-1"}, recorded.Snapshot)
 
 	// What a node agent that restarted at the snapshot finds.
 	f2 := newSuspendFixture(t)
 	f2.rt.onSnapshot = nil
-	_, err := f2.rt.SnapshotMachine(t.Context(), &v1alpha2.SnapshotMachineRequest{SnapshotId: "suspend-ctr-1", MachineId: "ctr-1"})
+	_, err := f2.rt.SnapshotMachine(t.Context(), &v1alpha2.SnapshotMachineRequest{SnapshotId: "suspend-pod-1", MachineId: "pod-1"})
 	require.NoError(t, err)
 	require.NoError(t, f2.shim.putSuspend(ws1, recorded))
 	f2.sp.pass(t.Context())
-	assert.NotContains(t, f2.rt.heldSnapshots(), "suspend-ctr-1")
+	assert.NotContains(t, f2.rt.heldSnapshots(), "suspend-pod-1")
 	assert.Empty(t, f2.shim.recs.Suspended)
 }
 
@@ -298,7 +305,7 @@ func TestASuspendedSandboxsVMIsSnapshottedWhateverSignalStopsIt(t *testing.T) {
 	require.NoError(t, err)
 	waitFor(t, f.client, "ctr-1", "")
 	calls := f.rt.callsMade()
-	snap, stop := indexOf(calls, "SnapshotMachine ctr-1 suspend-ctr-1"), indexOf(calls, "StopMachine ctr-1")
+	snap, stop := indexOf(calls, "SnapshotMachine pod-1 suspend-pod-1"), indexOf(calls, "StopContainer pod-1 ctr-1")
 	require.GreaterOrEqual(t, snap, 0, "%v", calls)
 	assert.Less(t, snap, stop, "%v", calls)
 }
@@ -311,7 +318,7 @@ func TestTwoKillsOfASuspendedPodTakeOneSnapshot(t *testing.T) {
 	f := newSuspendFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 	// The first Kill's suspend, its signal not delivered yet.
-	release, err := f.shim.suspendFirst(t.Context(), "ctr-1")
+	release, err := f.shim.suspendFirst(t.Context(), "pod-1")
 	require.NoError(t, err)
 	second := make(chan error, 1)
 	go func() {
@@ -332,8 +339,8 @@ func TestTwoKillsOfASuspendedPodTakeOneSnapshot(t *testing.T) {
 	waitFor(t, f.client, "ctr-1", "")
 	assert.Len(t, callsWith(f.rt, "SnapshotMachine"), 1, "%v", f.rt.callsMade())
 	assert.Empty(t, callsWith(f.rt, "DeleteSnapshot"))
-	assert.Contains(t, f.rt.heldSnapshots(), "suspend-ctr-1")
-	assert.True(t, namesSnapshot(*f.sandbox(), "suspend-ctr-1"))
+	assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1")
+	assert.True(t, namesSnapshot(*f.sandbox(), "suspend-pod-1"))
 }
 
 // A Pod that asks for a device, which has no snapshot, ends without its
@@ -384,18 +391,16 @@ func TestARestoreRefusesASuspendSnapshotItCannotRestore(t *testing.T) {
 			f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = tc.value
 			ctx := t.Context()
 			_, err := f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-2", SandboxId: "pod-2", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
-			require.NoError(t, err)
-			_, err = f.client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "ctr-2", SandboxId: "pod-2", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
 			require.Error(t, err)
 			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 			assert.Contains(t, err.Error(), tc.want)
-			assert.NotContains(t, f.rt.created, "ctr-2")
+			assert.NotContains(t, f.rt.created, "pod-2")
 		})
 	}
 	t.Run("the control: none named boots", func(t *testing.T) {
 		f := newSuspendFixture(t)
 		startPod(t, f.client, "pod-2", "ctr-2")
-		assert.Contains(t, f.rt.created, "ctr-2")
+		assert.Contains(t, f.rt.created, "pod-2")
 	})
 }
 
@@ -405,11 +410,11 @@ func TestASuspendSnapshotGoesWithItsSandbox(t *testing.T) {
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 	f.sp.pass(t.Context())
-	require.Contains(t, f.rt.heldSnapshots(), "suspend-ctr-1", "the control: held while its Sandbox names it")
+	require.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "the control: held while its Sandbox names it")
 
 	delete(f.api.objects, ws1)
 	f.sp.pass(t.Context())
-	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-ctr-1")
+	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 	assert.Empty(t, f.shim.recs.Suspended)
 }
 
@@ -446,7 +451,7 @@ func TestTakingThePinOffPutsBackTheSandboxsOwnNodeNameTerm(t *testing.T) {
 
 	f.sandbox().OperatingMode = "Running"
 	startPod(t, f.client, "pod-2", "ctr-2")
-	require.NotNil(t, f.rt.restores["ctr-2"])
+	require.NotNil(t, f.rt.restores["pod-2"])
 	f.sp.pass(t.Context())
 	assert.Equal(t, own, f.sandbox().NodeSelectorTerms)
 }

@@ -78,7 +78,7 @@ func schemaType(t reflect.Type) string {
 		return "string"
 	case reflect.Slice:
 		return "array"
-	case reflect.Struct:
+	case reflect.Struct, reflect.Map:
 		return "object"
 	default:
 		return "unknown " + t.Kind().String()
