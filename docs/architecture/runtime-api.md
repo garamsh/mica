@@ -302,6 +302,7 @@ mvmd's metrics and traces ([ADR 0161](./adr/0161-every-program-of-mvmd-makes-its
 
 ## Open questions
 
+- **A Pod-form Machine and its containers are decided, not built** ([ADR 0193](./adr/0193-a-pod-is-one-vm-that-runs-its-containers-each-in-a-root-of-its-own-over-its-images-read-only-disk-and-the-runtime-api-holds-a-pod-form-machines-containers-superseding-adr-0155.md) item 5.1): release 10 of `v1alpha2` adds a Create Machine form with a root disk and volumes and no entrypoint, the calls Create, Start, Stop and Delete container, `Machine.containers`, and a `container` on the exec, file, plugin and probe calls. The sections above describe release 9 until it lands.
 - **The unit of CPU and memory in Create Machine and Set resources.** The encoding is a vCPU count and a memory size in bytes, the same for the resource ceiling. A change to that encoding follows the version rule under Scope and version.
 - **The format of a patch in Patch file.** The encoding is an opaque byte string. A change to that encoding follows the version rule under Scope and version.
 - **How the console is framed.** The encoding is a bidirectional stream of bytes, the Machine named in the first message. A change to that encoding follows the version rule under Scope and version.
