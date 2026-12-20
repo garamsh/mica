@@ -571,8 +571,8 @@ func (t *Templates) run(ctx context.Context, runtime v1alpha2.RuntimeServiceClie
 	for _, c := range job.creates {
 		req := proto.Clone(c.req).(*v1alpha2.CreateContainerRequest)
 		req.MachineId = id
-		if _, err := runtime.PullImage(ctx, t.shim.pullRequest(ctx, t.shim.podOf(job.sandboxID), &v1alpha2.ImageRef{Repository: c.repository, Digest: req.GetImageDigest()})); err != nil {
-			return runtimeError("pull image "+c.repository+"@"+req.GetImageDigest(), err)
+		if err := t.shim.pullImage(ctx, runtime, t.shim.podOf(job.sandboxID), &v1alpha2.ImageRef{Repository: c.repository, Digest: req.GetImageDigest()}); err != nil {
+			return err
 		}
 		if _, err := runtime.CreateContainer(ctx, req); err != nil {
 			return runtimeError("create container "+req.GetName()+" in machine "+id, err)

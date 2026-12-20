@@ -4,31 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
 )
 
-// fakePullSecrets holds ServiceAccounts' image pull secrets and Secrets by
-// "namespace/name"; err fails every Secret read.
+// fakePullSecrets holds Secrets by "namespace/name"; err fails every read.
 type fakePullSecrets struct {
-	accounts map[string][]string
-	secrets  map[string]PullSecret
-	err      error
-}
-
-func (f *fakePullSecrets) ServiceAccountPullSecrets(_ context.Context, namespace, name string) ([]string, error) {
-	names, ok := f.accounts[namespace+"/"+name]
-	if !ok {
-		return nil, ErrPullSecretNotFound
-	}
-	return names, nil
+	secrets map[string]PullSecret
+	err     error
 }
 
 func (f *fakePullSecrets) PullSecret(_ context.Context, namespace, name string) (PullSecret, error) {
@@ -103,7 +96,7 @@ func TestAnImageHostIsItsFirstComponentOrDockerHub(t *testing.T) {
 }
 
 // A container's image is pulled with the credential of its Pod's image pull
-// secrets, else its ServiceAccount's, for the image's registry alone, and
+// secrets (the ServiceAccount's are the Pod's by admission), for the image's registry alone, and
 // without when no secret holds one or one cannot be read; nothing of a
 // credential is logged.
 func TestAPodsImagePullCarriesItsPullSecretsCredential(t *testing.T) {
@@ -116,14 +109,8 @@ func TestAPodsImagePullCarriesItsPullSecretsCredential(t *testing.T) {
 		"the Pod's own secret": {func(p *Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}} },
 			&fakePullSecrets{secrets: map[string]PullSecret{"team-a/own": dockerConfigJSON(`{"https://registry.example/":{"username":"u","password":"hunter2-own"},"other.example":{"username":"x","password":"hunter2-other"}}`)}},
 			map[string]string{"registry.example": "hunter2-own"}},
-		"the ServiceAccount's": {func(p *Pod) { p.Spec.ServiceAccountName = "robot" },
-			&fakePullSecrets{accounts: map[string][]string{"team-a/robot": {"acct"}}, secrets: map[string]PullSecret{"team-a/acct": dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-acct"}}`)}},
-			map[string]string{"registry.example": "hunter2-acct"}},
-		"the default ServiceAccount's": {func(*Pod) {},
-			&fakePullSecrets{accounts: map[string][]string{"team-a/default": {"acct"}}, secrets: map[string]PullSecret{"team-a/acct": dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-acct"}}`)}},
-			map[string]string{"registry.example": "hunter2-acct"}},
-		"the Pod's before the ServiceAccount's": {func(p *Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}} },
-			&fakePullSecrets{accounts: map[string][]string{"team-a/default": {"acct"}}, secrets: map[string]PullSecret{
+		"the first secret that holds one": {func(p *Pod) { p.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "own"}, {Name: "acct"}} },
+			&fakePullSecrets{secrets: map[string]PullSecret{
 				"team-a/own":  dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-own"}}`),
 				"team-a/acct": dockerConfigJSON(`{"registry.example":{"username":"u","password":"hunter2-acct"}}`)}},
 			map[string]string{"registry.example": "hunter2-own"}},
@@ -188,5 +175,46 @@ func TestAnImageVolumesPullCarriesItsRegistrysCredential(t *testing.T) {
 		} else {
 			assert.Empty(t, rt.pullCreds[i], "another registry gets none")
 		}
+	}
+}
+
+// A node agent with no kubelet identity refuses the pull of a Pod that names
+// an image pull secret, as a failed precondition that says why, and pulls a
+// Pod that names none, as before.
+func TestWithNoKubeletIdentityAPodWithAPullSecretIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct {
+		secrets []corev1.LocalObjectReference
+		refused bool
+	}{
+		"a Pod that names a secret": {[]corev1.LocalObjectReference{{Name: "own"}}, true},
+		"a Pod that names none":     {nil, false},
+	} {
+		rt := newFakeRuntime()
+		_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+		cluster := newFakeCluster(map[string]*Pod{})
+		require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, cluster))
+		pod := podWithMemory("uid-1", "1Gi")
+		pod.Spec.ImagePullSecrets = tc.secrets
+		cluster.mu.Lock()
+		cluster.pods["team-a/ws-1"] = pod
+		cluster.mu.Unlock()
+		shim.SetPullSecrets(NoPullIdentity{Cause: errors.New("no kubeconfig at /var/lib/kubelet/kubeconfig")})
+
+		ctx := t.Context()
+		spec := []byte(testSpec)
+		_, err := shim.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec})
+		require.NoError(t, err, name)
+		_, err = shim.Start(ctx, &v1alpha1.StartRequest{ContainerId: "sb-1"})
+		require.NoError(t, err, name)
+		_, err = shim.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "c-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec})
+		if !tc.refused {
+			require.NoError(t, err, name+": the control: a Pod with no pull secret pulls")
+			continue
+		}
+		require.Error(t, err, name)
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err), name)
+		assert.Contains(t, err.Error(), "no kubelet identity", name)
+		assert.Contains(t, err.Error(), "no kubeconfig at /var/lib/kubelet/kubeconfig", name, "the cause is said")
+		assert.NotContains(t, rt.callsMade(), "PullImage registry.example/ws/base@"+testDigest, name+": nothing was pulled")
 	}
 }

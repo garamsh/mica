@@ -535,8 +535,8 @@ func (s *Shim) makeContainer(ctx context.Context, runtime v1alpha2.RuntimeServic
 		}
 		s.mu.Unlock()
 	}
-	if _, err := runtime.PullImage(ctx, s.pullRequest(ctx, s.podOf(c.SandboxID), &v1alpha2.ImageRef{Repository: repository, Digest: c.ImageDigest})); err != nil {
-		return false, runtimeError("pull image "+repository+"@"+c.ImageDigest, err)
+	if err := s.pullImage(ctx, runtime, s.podOf(c.SandboxID), &v1alpha2.ImageRef{Repository: repository, Digest: c.ImageDigest}); err != nil {
+		return false, err
 	}
 	if _, err := runtime.CreateContainer(ctx, req); err != nil {
 		return false, runtimeError("create container "+req.GetName()+" in machine "+req.GetMachineId(), err)
@@ -742,8 +742,8 @@ type machineMake struct {
 
 func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, m machineMake) error {
 	for _, ref := range m.pulls {
-		if _, err := runtime.PullImage(ctx, s.pullRequest(ctx, m.pod, ref)); err != nil {
-			return runtimeError("pull image "+ref.GetRepository()+"@"+ref.GetDigest(), err)
+		if err := s.pullImage(ctx, runtime, m.pod, ref); err != nil {
+			return err
 		}
 	}
 	req := &v1alpha2.CreateMachineRequest{

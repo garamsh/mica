@@ -5,9 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
@@ -23,13 +26,26 @@ type PullSecret struct {
 	Data map[string][]byte
 }
 
-// PullSecretReader reads what a Pod's image pulls are given credentials from,
-// as the node agent's own ServiceAccount: the image pull secrets of a
-// ServiceAccount, and a Secret by name. What is not held is
-// ErrPullSecretNotFound.
+// ErrNoPullIdentity is a node agent that cannot read a Pod's image pull
+// secrets as its node: it has no kubelet identity to read them with, and it
+// does not read them as anything wider.
+var ErrNoPullIdentity = errors.New("the node agent has no kubelet identity to read image pull secrets with")
+
+// PullSecretReader reads a Secret a Pod names as an image pull secret, by
+// name, as the node's own kubelet identity (system:node:<name>), which the
+// API server's Node authorizer allows only the Secrets of Pods bound to the
+// node. What is not held is ErrPullSecretNotFound.
 type PullSecretReader interface {
-	ServiceAccountPullSecrets(ctx context.Context, namespace, name string) ([]string, error)
 	PullSecret(ctx context.Context, namespace, name string) (PullSecret, error)
+}
+
+// NoPullIdentity is the reader of a node agent that has no kubelet identity:
+// every read is ErrNoPullIdentity, with cause.
+type NoPullIdentity struct{ Cause error }
+
+// PullSecret refuses the read.
+func (n NoPullIdentity) PullSecret(context.Context, string, string) (PullSecret, error) {
+	return PullSecret{}, fmt.Errorf("%w: %v", ErrNoPullIdentity, n.Cause)
 }
 
 // SetPullSecrets sets the reader of the secrets a Pod's image pulls carry
@@ -65,28 +81,48 @@ func registryName(name string) string {
 	return name
 }
 
+// pullImage pulls ref on the runtime for a container of the Pod p with the
+// credential its image pull secrets hold. A node agent with no kubelet
+// identity refuses it, as a failed precondition, when the Pod names a secret.
+func (s *Shim) pullImage(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, p pod, ref *v1alpha2.ImageRef) error {
+	req, err := s.pullRequest(ctx, p, ref)
+	if err != nil {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
+	if _, err := runtime.PullImage(ctx, req); err != nil {
+		return runtimeError("pull image "+ref.GetRepository()+"@"+ref.GetDigest(), err)
+	}
+	return nil
+}
+
 // pullRequest answers the request that pulls ref for a container of the Pod p,
-// carrying the credential its Pod's image pull secrets, and its
-// ServiceAccount's, hold for ref's registry. A secret that cannot be read, or
-// holds none for the registry, leaves the pull anonymous, as the kubelet does;
-// a credential is read for the call, not kept, and nothing of one is logged.
-func (s *Shim) pullRequest(ctx context.Context, p pod, ref *v1alpha2.ImageRef) *v1alpha2.PullImageRequest {
+// carrying the credential its image pull secrets hold for ref's registry (the
+// Pod's own, which the ServiceAccount admission controller filled in from its
+// ServiceAccount's). A Pod with none pulls anonymously. A secret that cannot
+// be read leaves the pull anonymous, as the kubelet does, but a node agent
+// with no kubelet identity refuses the pull of a Pod that names a secret with
+// ErrNoPullIdentity. A credential is read for the call, not kept, and nothing
+// of one is logged.
+func (s *Shim) pullRequest(ctx context.Context, p pod, ref *v1alpha2.ImageRef) (*v1alpha2.PullImageRequest, error) {
 	req := &v1alpha2.PullImageRequest{Image: ref}
 	if s.pullSecrets == nil || s.pods == nil || p.Namespace == "" || p.Name == "" {
-		return req
+		return req, nil
 	}
 	host := imageHost(ref.GetRepository())
 	creds, err := s.registryCredentials(ctx, p, host)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrNoPullIdentity):
+		return nil, fmt.Errorf("pull image %s for Pod %s/%s, which names an image pull secret: %w", ref.GetRepository(), p.Namespace, p.Name, err)
+	case err != nil:
 		s.log.Warn("image pull secrets not read; the pull is anonymous", "namespace", p.Namespace, "pod", p.Name, "registry", host, "error", err)
-		return req
+		return req, nil
 	}
 	req.RegistryCredentials = creds
-	return req
+	return req, nil
 }
 
 // registryCredentials answers the credential for host from the Pod's image
-// pull secrets, then its ServiceAccount's, the first that holds one winning.
+// pull secrets, the first that holds one winning.
 func (s *Shim) registryCredentials(ctx context.Context, p pod, host string) (map[string]*v1alpha2.RegistryCredential, error) {
 	pod, err := s.pods.Pod(ctx, p.Namespace, p.Name)
 	if err != nil {
@@ -95,26 +131,13 @@ func (s *Shim) registryCredentials(ctx context.Context, p pod, host string) (map
 	if p.UID != "" && pod.UID != p.UID {
 		return nil, errors.New("the Pod is another than the one this node runs")
 	}
-	var names []string
-	for _, r := range pod.Spec.ImagePullSecrets {
-		names = append(names, r.Name)
-	}
-	account := pod.Spec.ServiceAccountName
-	if account == "" {
-		account = "default"
-	}
-	fromAccount, err := s.pullSecrets.ServiceAccountPullSecrets(ctx, p.Namespace, account)
-	if err != nil && !errors.Is(err, ErrPullSecretNotFound) {
-		return nil, err
-	}
-	names = append(names, fromAccount...)
 	seen := map[string]bool{}
-	for _, name := range names {
-		if name == "" || seen[name] {
+	for _, ref := range pod.Spec.ImagePullSecrets {
+		if ref.Name == "" || seen[ref.Name] {
 			continue
 		}
-		seen[name] = true
-		secret, err := s.pullSecrets.PullSecret(ctx, p.Namespace, name)
+		seen[ref.Name] = true
+		secret, err := s.pullSecrets.PullSecret(ctx, p.Namespace, ref.Name)
 		if errors.Is(err, ErrPullSecretNotFound) {
 			continue
 		}

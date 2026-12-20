@@ -84,6 +84,7 @@ func run() error {
 		statePath  = flag.String("state", "/var/lib/mvm-node/state.json", "the file the node agent keeps its records of Pods and VMs in")
 		configPath = flag.String("node-api-config", "", "the node agent's configuration file, whose nodeAPI section sets the node API's TLS, authentication and authorization and whose metricsAddress the address its metrics are served on; without it neither is served")
 		apiAddress = flag.String("node-api-address", ":7443", "the TCP address the node API is served on")
+		kubeletCfg = flag.String("kubelet-kubeconfig", "", "the kubelet's kubeconfig on the host, whose client certificate (system:node:<name>) reads a Pod's image pull secrets; without it, or when it is absent, a Pod that names an image pull secret has its pulls refused")
 		nodeName   = flag.String("node-name", os.Getenv("NODE_NAME"), "the node's name, in each authorization decision's context")
 		idleAfter  = flag.Duration("idle-after", 0, "pause a VM in memory once it has had no node API call, wake-port connection or exec for this long; 0 never pauses one for being idle")
 		diskAfter  = flag.Duration("disk-after", 0, "move a VM paused in memory this long to the node's disk, ending its VMM; 0 moves one only when the wake reserve runs short")
@@ -170,8 +171,8 @@ func run() error {
 		log.Warn("the node agent reaches no API server: it writes nothing on Sandboxes, every VM takes the default root disk, and the node API refuses exec, files and the terminal", "error", apiErr)
 	} else {
 		pods = api
-		shim.SetPullSecrets(api)
 	}
+	shim.SetPullSecrets(pullSecretReader(*kubeletCfg, log))
 	if err := shim.SetMachineSizing(defaults, pods); err != nil {
 		return err
 	}
@@ -484,4 +485,20 @@ func listenRootOnly(path string) (net.Listener, error) {
 		return nil, fmt.Errorf("listen on %s: %w", path, err)
 	}
 	return lis, nil
+}
+
+// pullSecretReader answers the reader of a Pod's image pull secrets as the
+// node's kubelet identity, from the kubeconfig at path; with none, or one that
+// cannot be read, every pull of a Pod that names a secret is refused, and the
+// node agent says why. It reads them as nothing wider.
+func pullSecretReader(path string, log *slog.Logger) node.PullSecretReader {
+	if path == "" {
+		return node.NoPullIdentity{Cause: errors.New("the node agent is not given the kubelet's kubeconfig (--kubelet-kubeconfig)")}
+	}
+	kubelet, err := nodeauth.NewKubeletAPI(path)
+	if err != nil {
+		log.Warn("the node agent has no kubelet identity: a Pod that names an image pull secret has its pulls refused", "kubeconfig", path, "error", err)
+		return node.NoPullIdentity{Cause: err}
+	}
+	return kubelet
 }
