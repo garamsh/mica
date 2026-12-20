@@ -70,7 +70,9 @@ func PodForm(t *testing.T, cfg Config) {
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "an image volume of an image the node does not hold")
 
 	volumes := []*v1alpha2.Volume{{Name: "scratch"}, {Name: "data", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE, ImageDigest: cfg.ImageDigest}, {Name: "cache", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY, SizeBytes: 16 << 20}}
-	resp, err := r.c.CreateMachine(r.ctx(), r.podRequest(id, volumes))
+	shared := r.podRequest(id, volumes)
+	shared.Pod.ShareProcessNamespace = true
+	resp, err := r.c.CreateMachine(r.ctx(), shared)
 	require.NoError(t, err, "create a Pod-form Machine")
 	t.Cleanup(func() { r.remove(id) })
 	pod := resp.GetMachine()
@@ -82,13 +84,16 @@ func PodForm(t *testing.T, cfg Config) {
 	assert.Equal(t, v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY.String(), pod.GetPod().GetVolumes()[2].GetMedium().String())
 	assert.EqualValues(t, 16<<20, pod.GetPod().GetVolumes()[2].GetSizeBytes())
 	assert.Equal(t, cfg.ImageDigest, pod.GetPod().GetVolumes()[1].GetImageDigest(), "an image volume reports its image")
+	assert.True(t, pod.GetPod().GetShareProcessNamespace(), "the Machine reports that its Pod shares a PID namespace")
 	assert.Empty(t, pod.GetContainers())
 
-	again, err := r.c.CreateMachine(r.ctx(), r.podRequest(id, volumes))
+	again, err := r.c.CreateMachine(r.ctx(), shared)
 	require.NoError(t, err, "the same request again")
 	assert.Equal(t, pod.GetId(), again.GetMachine().GetId())
 	_, err = r.c.CreateMachine(r.ctx(), r.podRequest(id, volumes[:1]))
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "the same Machine with other volumes")
+	_, err = r.c.CreateMachine(r.ctx(), r.podRequest(id, volumes))
+	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "the same Machine with another share_process_namespace")
 
 	started := r.start(id)
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), started.GetState().String())
@@ -149,6 +154,7 @@ func Containers(t *testing.T, cfg Config) {
 
 	web.Env = []*v1alpha2.EnvVar{{Name: "ROLE", Value: "web"}}
 	web.NoNewPrivileges, web.ReadOnlyRoot = true, true
+	web.Capabilities, web.CapabilitiesSet = nil, true // none kept, which is not the guest's default
 	web.Mounts = []*v1alpha2.ContainerMount{{Volume: "shared", Path: "/data", SubPath: "web"}}
 	web.Probes = []*v1alpha2.Probe{{Name: "up", Kind: &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{Port: 8080}}}}
 	created, err := r.c.CreateContainer(r.ctx(), web)

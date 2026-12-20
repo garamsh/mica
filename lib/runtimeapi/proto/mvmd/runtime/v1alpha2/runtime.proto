@@ -766,6 +766,9 @@ message DeleteMachineResponse {}
 message PodForm {
   // At most 64, each name used once.
   repeated Volume volumes = 1;
+  // Kubernetes' shareProcessNamespace: every container's process and execs
+  // share one PID namespace of the Pod. Release 12 (runtime-api.md, RA-193).
+  bool share_process_namespace = 2;
 }
 
 enum VolumeMedium {
@@ -890,6 +893,11 @@ message CreateContainerRequest {
   // Mount the container's root read-only, as readOnlyRootFilesystem asks; its
   // mounts keep their own flag. Release 11.
   bool read_only_root = 21;
+  // Whether `capabilities` is the set the container keeps, an empty one
+  // meaning none. False with an empty `capabilities` leaves the set to the
+  // guest's default; a non-empty `capabilities` is the set whatever this is.
+  // Release 12 (runtime-api.md, RA-194).
+  bool capabilities_set = 22;
 }
 
 message CreateContainerResponse {
