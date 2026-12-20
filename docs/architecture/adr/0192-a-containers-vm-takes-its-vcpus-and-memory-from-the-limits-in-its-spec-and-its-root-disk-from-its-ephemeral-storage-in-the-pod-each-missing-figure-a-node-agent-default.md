@@ -1,4 +1,4 @@
-# ADR 0191: A container's VM takes its vCPUs and memory from the limits in its spec and its root disk from its ephemeral storage in the Pod, each missing figure a node agent default
+# ADR 0192: A container's VM takes its vCPUs and memory from the limits in its spec and its root disk from its ephemeral storage in the Pod, each missing figure a node agent default
 
 > Status: accepted
 > Date: 2026-12-20

@@ -2,7 +2,7 @@
 # containerd runtime handler of type io.containerd.mvmd.v2 of the same name, placed
 # on a node with the shim; the overhead covers what runs beside the guest's memory
 # in the Pod's cgroup, at least what mvmd adds to its VMM's cgroup beside the guest,
-# which each Driver's test checks (ADR 0191), and the node selector keeps a Pod off
+# which each Driver's test checks (ADR 0192), and the node selector keeps a Pod off
 # nodes without the shim.
 apiVersion: node.k8s.io/v1
 kind: RuntimeClass

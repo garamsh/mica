@@ -21,7 +21,7 @@ import (
 // packaging/kubernetes/runtimeclasses.yaml, which the chart's test holds its
 // RuntimeClasses equal to. A Driver's test holds the overhead its VMM's cgroup
 // is given within it, since that cgroup is below the Pod's, which the kubelet
-// sizes by the Pod's limits and this overhead (ADR 0191).
+// sizes by the Pod's limits and this overhead (ADR 0192).
 func RuntimeClassOverhead(t *testing.T, name string) (memoryBytes uint64, cpus float64) {
 	t.Helper()
 	_, here, _, ok := runtime.Caller(0)
