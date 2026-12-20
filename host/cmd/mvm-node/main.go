@@ -174,7 +174,7 @@ func run() error {
 			APIServer:  func() (*nodeauth.APIServer, error) { return api, apiErr },
 			Pods:       pods,
 			Log:        log,
-			Middleware: nodeAPIMiddleware(tel),
+			Middleware: nodeAPIMiddleware(tel, *apiAddress),
 		})
 		if err != nil {
 			return fmt.Errorf("the node API: %w", err)

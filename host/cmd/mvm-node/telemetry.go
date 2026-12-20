@@ -9,6 +9,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 
 	"github.com/garamsh/mvmd/host/internal/node"
@@ -46,23 +48,53 @@ func shimServerOptions(tel *telemetry.Telemetry) []grpc.ServerOption {
 
 // nodeAPIMiddleware measures and traces each node API call under its route,
 // the call's pattern in lib/nodeapi, continuing the caller's trace context.
-func nodeAPIMiddleware(tel *telemetry.Telemetry) func(http.Handler) http.Handler {
+// The server is address, the one the node API is served on, so that what a
+// caller puts in its Host header is not a series of its own; and a call whose
+// route ends in a wildcard, the port proxy's, carries its route as url.path,
+// since the rest of its path is the guest app's and may hold what the app
+// keeps secret.
+func nodeAPIMiddleware(tel *telemetry.Telemetry, address string) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
-		return otelhttp.NewHandler(h, "node API",
+		return otelhttp.NewHandler(shortenProxiedPath(h), "node API",
 			otelhttp.WithMeterProvider(tel.Meters),
 			otelhttp.WithTracerProvider(tel.Tracers),
 			otelhttp.WithPropagators(tel.Propagator),
 			otelhttp.WithSpanNameFormatter(spanName),
+			otelhttp.WithServerName(address),
 		)
 	}
+}
+
+// shortenProxiedPath has the span of a call whose route ends in a wildcard
+// carry the route as its url.path in place of the path the caller sent. The
+// route is known once h has served the call, and the span is still open then.
+func shortenProxiedPath(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r)
+		if route := route(r); strings.HasSuffix(route, "...}") {
+			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String(urlPath, route))
+		}
+	})
+}
+
+// urlPath is the span attribute of OpenTelemetry's HTTP conventions that holds
+// the path a call was sent to.
+const urlPath = "url.path"
+
+// route is the path part of the call's pattern, empty before it is known.
+func route(r *http.Request) string {
+	if i := strings.IndexByte(r.Pattern, '/'); i >= 0 {
+		return r.Pattern[i:]
+	}
+	return ""
 }
 
 // spanName names a node API call's span as OpenTelemetry's HTTP
 // conventions do: its method and its route once the route is known, and its
 // method alone before.
 func spanName(_ string, r *http.Request) string {
-	if i := strings.IndexByte(r.Pattern, '/'); i >= 0 {
-		return r.Method + " " + r.Pattern[i:]
+	if route := route(r); route != "" {
+		return r.Method + " " + route
 	}
 	return r.Method
 }

@@ -232,7 +232,7 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	_, err = v1alpha1.NewShimServiceClient(shimConn).State(ctx, &v1alpha1.StateRequest{ContainerId: "vm"})
 	require.NoError(t, err)
 
-	api := httptest.NewServer(nodeAPIMiddleware(tel)(node.NewNodeAPI(shim, allowAll{}, allowAll{}, nil, node.PortOptions{}, log)))
+	api := httptest.NewServer(nodeAPIMiddleware(tel, ":7443")(node.NewNodeAPI(shim, allowAll{}, allowAll{}, nil, node.PortOptions{}, log)))
 	t.Cleanup(api.Close)
 	for _, call := range []string{"pause", "wake", "pause"} {
 		resp, err := http.Post(api.URL+"/v1/namespaces/ns/sandboxes/workspace/"+call, "application/json", nil)
