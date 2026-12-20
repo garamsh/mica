@@ -15,6 +15,14 @@ tolerations: []
 # chart's way.
 createNamespace: false
 
+# The Pod Security Admission labels (pod-security.kubernetes.io/<mode>) of the release's namespace,
+# when the chart makes it (createNamespace). The node agent's Pod is privileged and on the host's
+# network and PID namespace, which only the level privileged admits; a mode set to "" puts no label.
+podSecurity:
+  enforce: privileged
+  audit: privileged
+  warn: privileged
+
 # Pull secrets of every Pod the chart makes, by name in its namespace.
 imagePullSecrets: []
 
@@ -117,6 +125,13 @@ controller:
 gateway:
   enabled: true
   namespace: mvmd-gateway
+  # The Pod Security Admission labels of the gateway's namespace. sluice runs on the host's network
+  # (hostNetwork) with hostPath volumes, which the level baseline refuses, so the lowest level that
+  # admits it is privileged; a mode set to "" puts no label.
+  podSecurity:
+    enforce: privileged
+    audit: privileged
+    warn: privileged
   image:
     repository: registry.garam.sh/sluice
     # The sluice release mvmd pins (host/go.mod's sluice egressapi); the chart test holds the two equal.

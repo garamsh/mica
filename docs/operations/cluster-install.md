@@ -10,6 +10,7 @@ Checked by reading `deploy/helm/mvmd/`, `.github/workflows/release.yml` and `lib
 - The Secrets the operator makes
 - Values
 - Install
+- Pod Security
 - The signing policy
 - Plugins in your own registry
 - Connecting the cluster to garam
@@ -78,6 +79,7 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `node.handlers.<handler>.config` | each handler's mvmd configuration beside what the chart sets: the VMM, kernels, initrds and network |
 | `node.nodeAPI` | the node API's serving pair, authentication, authorization (an AuthZEN decision server in `authorization.authzen.url`, optional) and preview URL template |
 | `gateway.listenAddress` | the node address the gateway listens on; set, the node agent sets the gateway's table |
+| `gateway.podSecurity`, `podSecurity` | the Pod Security Admission labels `enforce`, `audit` and `warn` of the gateway's namespace and of the release's namespace (§Pod Security), each `privileged` by default; a mode set to `""` puts no label |
 | `gateway.events.sink` | the CloudEvents sink of the gateway's usage and limits |
 | `tokenBroker.address`, `tokenBroker.audience` | the app token broker the operator's caller runs, and the audience of the gateway's ServiceAccount token for it ([ADR 0174](../architecture/adr/0174-the-egress-gateway-asks-a-token-broker-its-caller-runs-for-a-short-lived-access-token-of-an-app-an-organization-connected-and-the-node-agent-gives-it-each-vms-sandbox-and-principal.md) item 8); empty, no broker is set |
 | `tokenBroker.ca.configMap`, `tokenBroker.ca.key` (`ca.crt`) | a ConfigMap in `gateway.namespace` holding the PEM roots a `dns:///` broker's certificate chains to, mounted on the gateway as `--token-broker-ca-file`; empty, the gateway trusts the host's roots (§The token broker's CA) |
@@ -148,6 +150,13 @@ helm install mvmd mvmd-chart-<tag>.tgz --namespace mvmd-system --create-namespac
 `deploy/helm/mvmd` in a checkout is the same chart at version `0.0.0-dev`, whose images no release built.
 
 The chart installs the CRDs, the RuntimeClasses, agent-sandbox's controller, `mvm-controller` and its webhooks, the node agent DaemonSet and the gateway DaemonSet. mvmd's CRDs carry `helm.sh/resource-policy: keep`, so an uninstall leaves them and the objects of their kinds.
+
+## Pod Security
+
+The node agent's Pod is privileged and uses the host's network and PID namespaces, and the gateway's Pod uses the host's network and `hostPath` volumes (`deploy/helm/mvmd/templates/node.yaml`, `gateway.yaml`). The level `baseline` refuses `hostNetwork`, `hostPID`, `hostPath` and privileged containers (Kubernetes' Pod Security Standards), so a cluster that enforces `baseline` or `restricted` by default refuses these Pods in a namespace without a label that admits them. The chart labels the namespaces it makes `pod-security.kubernetes.io/enforce`, `audit` and `warn` at `privileged`, the one level that admits them, and `gateway.podSecurity` and `podSecurity` set each mode.
+
+- The gateway's namespace, `gateway.namespace`, is always made by the chart and carries `gateway.podSecurity`.
+- The release's namespace carries `podSecurity` only when the chart makes it, `createNamespace: true` (the plain manifests). `helm install --create-namespace` makes it without the chart's labels: label it yourself, `kubectl label namespace mvmd-system pod-security.kubernetes.io/enforce=privileged`, or make it first.
 
 ## The signing policy
 
