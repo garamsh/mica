@@ -184,6 +184,19 @@ pub trait Users: Send + Sync {
     /// The passwd and group files of the root the agent now runs in.
     fn accounts(&self) -> io::Result<Accounts>;
 
+    /// The passwd and group files of the root at `root`, a container's, every link in their path
+    /// followed within it.
+    fn accounts_in(&self, root: &std::path::Path) -> io::Result<Accounts> {
+        let read = |path: &str| -> io::Result<String> {
+            let resolved = crate::mounts::resolve_within(root, path)?;
+            read_or_empty(&resolved)
+        };
+        Ok(Accounts {
+            passwd: read("/etc/passwd")?,
+            group: read("/etc/group")?,
+        })
+    }
+
     /// Make `command` start with `identity`: `setgroups`, `setgid` and then `setuid`.
     fn run_as(&self, command: &mut Command, identity: &Identity);
 }
@@ -192,7 +205,7 @@ pub trait Users: Send + Sync {
 #[derive(Debug, Default)]
 pub struct LinuxUsers;
 
-fn read_or_empty(path: &str) -> io::Result<String> {
+fn read_or_empty(path: impl AsRef<std::path::Path>) -> io::Result<String> {
     match std::fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         other => other,

@@ -517,7 +517,7 @@ async fn exec_run(argv: &[String], context: &Context) -> Outcome {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = match command.spawn() {
+    let mut child = match context.execs.spawn(&mut command) {
         Ok(child) => child,
         Err(error) => return Outcome::failed(format!("cannot start {program}: {error}")),
     };

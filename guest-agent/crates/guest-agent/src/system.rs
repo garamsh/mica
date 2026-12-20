@@ -218,6 +218,81 @@ pub trait Resources: Send + Sync {
     fn online_vcpus(&self, target: u32) -> io::Result<GuestSize>;
 }
 
+/// Where a Pod's volume keeps its data (ADR 0193 item 7.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Medium {
+    /// The directory `volumes/<name>` of the root disk.
+    Disk,
+    /// A tmpfs of the guest.
+    Memory,
+    /// An image volume: the attached EROFS of this filesystem UUID, read-only.
+    Image(crate::Uuid),
+}
+
+/// A Pod's `emptyDir` volume, parsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeSpec {
+    /// The name containers bind it by.
+    pub name: String,
+    /// Where its data lives.
+    pub medium: Medium,
+    /// Its bound in bytes; 0 for none, which a memory volume takes as half the guest's memory.
+    pub size_bytes: u64,
+}
+
+/// The kernel side of a Pod-form guest (ADR 0193 item 3): its own root, its cgroups, its volumes
+/// and each container's root and namespaces.
+pub trait Pod: Send + Sync {
+    /// Mount the root disk's ext4 from `device` with project quotas enforced.
+    fn mount_root_disk(&self, device: &Path) -> io::Result<()>;
+
+    /// Make a tmpfs of the agent's own the root, with the root disk and the pseudo filesystems
+    /// moved into it, so each container's mount namespace can `pivot_root` out of it.
+    fn switch_root(&self) -> io::Result<()>;
+
+    /// Mount cgroup v2 with its `pod` group, the Pod's `/dev/shm`, write `/etc/hosts` and
+    /// `/etc/hostname` from `network` and the kernel's hostname, and make `volumes`.
+    fn prepare(&self, volumes: &[VolumeSpec], network: &crate::NetworkConfig) -> io::Result<()>;
+
+    /// Make the root of `container` over the image mounted at `image`, its cgroup and its mount
+    /// namespace. Nothing runs in it yet.
+    fn create(
+        &self,
+        container: &crate::ContainerSpec,
+        image: &Path,
+    ) -> io::Result<Arc<dyn Sandbox>>;
+}
+
+/// One container's root, namespaces and cgroup, as `Pod::create` made them.
+pub trait Sandbox: Send + Sync {
+    /// The container's root, as the agent reaches it; its file calls resolve beneath it.
+    fn root(&self) -> &Path;
+
+    /// Make `command` start in the container: in its mount namespace, its cgroup, with its
+    /// capabilities and `no_new_privs`, in `working_dir` (`/` when empty). `process` is set for the
+    /// container's own process, which mounts the container's `/proc` as PID 1 of its namespace.
+    /// It runs before the command takes on its user.
+    fn enter(&self, command: &mut std::process::Command, working_dir: &str, process: bool);
+
+    /// Spawn `command`, which `enter` prepared, in the container's PID namespace: a new one for
+    /// its `process`, the process's for any other.
+    fn spawn(
+        &self,
+        command: &mut tokio::process::Command,
+        process: bool,
+    ) -> io::Result<tokio::process::Child>;
+
+    /// Kill every process of the container's cgroup.
+    fn kill(&self) -> io::Result<()>;
+
+    /// Make `tree`, one of `MERGED_TREES`, of the container's root the overlay of `lowers` over
+    /// the image's own tree, as `Layers::merge` does for the guest's.
+    fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()>;
+
+    /// Remove the container's root, its writable layer and its cgroup. Its processes have ended.
+    fn delete(&self) -> io::Result<()>;
+}
+
 /// Where the agent writes the lines that say why it ended, which the VMM's console carries to
 /// the daemon.
 pub trait Console: Send + Sync {
@@ -252,6 +327,8 @@ pub struct System {
     pub command_line: Arc<dyn KernelCommandLine>,
     /// The guest's accounts, and how a command takes on a user.
     pub users: Arc<dyn Users>,
+    /// The kernel side of a Pod-form guest.
+    pub pod: Arc<dyn Pod>,
     /// The method that ends the Machine, set once the agent has read `command_line`.
     pub end_method: EndMethodCell,
 }

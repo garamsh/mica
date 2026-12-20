@@ -149,6 +149,7 @@ impl Harness {
     ) -> std::result::Result<(), tonic::Status> {
         let mut parts = vec![WriteFileRequest {
             part: Some(write_file_request::Part::Start(WriteFileStart {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
                 owner,
             })),
@@ -169,6 +170,7 @@ impl Harness {
         let mut stream = self
             .client
             .read_file(ReadFileRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
             })
             .await?
@@ -202,6 +204,7 @@ impl Harness {
         let response = self
             .client
             .patch_file(PatchFileRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
                 base_digest: digest_of(base),
                 expected_digest: digest_of(expected),
@@ -215,6 +218,7 @@ impl Harness {
     async fn remove(&mut self, path: &Path) -> std::result::Result<(), tonic::Status> {
         self.client
             .remove_file(RemoveFileRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
             })
             .await?;
@@ -229,6 +233,7 @@ impl Harness {
         let mut stream = self
             .client
             .list_files(ListFilesRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
             })
             .await?
@@ -249,6 +254,7 @@ impl Harness {
         let mut stream = self
             .client
             .search_files(SearchFilesRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
                 pattern: pattern.into(),
             })
@@ -557,6 +563,7 @@ async fn a_tail_with_an_offset_is_refused_and_a_tail_alone_is_accepted() -> Resu
     let refused = h
         .client
         .read_exec_output(ReadExecOutputRequest {
+            container: String::new(),
             exec_id: "e1".into(),
             after_offset: 2,
             tail_bytes: 4,
@@ -595,6 +602,7 @@ async fn signal_ends_a_running_command_and_the_record_names_it() -> Result {
 
     h.client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "e1".into(),
             signal: 15,
         })
@@ -607,6 +615,7 @@ async fn signal_ends_a_running_command_and_the_record_names_it() -> Result {
     let again = h
         .client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "e1".into(),
             signal: 15,
         })
@@ -644,6 +653,7 @@ async fn write_input(
 ) -> std::result::Result<guest_agent::v1alpha1::WriteExecInputResponse, tonic::Status> {
     Ok(h.client
         .write_exec_input(WriteExecInputRequest {
+            container: String::new(),
             exec_id: id.into(),
             offset,
             data: data.to_vec(),
@@ -860,6 +870,7 @@ async fn a_signal_after_the_command_was_reaped_does_not_reach_a_process_id() -> 
     let late = h
         .client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "e1".into(),
             signal: 15,
         })
@@ -872,6 +883,7 @@ async fn a_signal_after_the_command_was_reaped_does_not_reach_a_process_id() -> 
     h.exec("e2", &["/bin/sleep", "30"]).await?;
     h.client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "e2".into(),
             signal: 15,
         })
@@ -1059,6 +1071,7 @@ async fn a_write_stream_that_ends_before_its_end_message_leaves_the_old_content(
     let parts = vec![
         WriteFileRequest {
             part: Some(write_file_request::Part::Start(WriteFileStart {
+                container: String::new(),
                 path: file.to_str().ok_or("path")?.into(),
                 owner: None,
             })),
@@ -1356,6 +1369,7 @@ async fn two_patches_from_one_base_apply_once_and_the_other_is_refused() -> Resu
         std::fs::write(&file, BEFORE)?;
         let (mut first, mut second) = (h.client.clone(), h.client.clone());
         let request = |expected: &[u8], diff: &str| PatchFileRequest {
+            container: String::new(),
             path: file.to_str().unwrap_or_default().into(),
             base_digest: digest_of(BEFORE),
             expected_digest: digest_of(expected),
@@ -1944,6 +1958,7 @@ async fn a_request_over_the_size_limit_is_refused_and_one_under_it_is_served() -
     let file = h.path("f");
     std::fs::write(&file, BEFORE)?;
     let patch_of = |size: usize| PatchFileRequest {
+        container: String::new(),
         path: file.to_str().unwrap_or_default().into(),
         base_digest: digest_of(BEFORE),
         expected_digest: digest_of(AFTER),
@@ -2089,6 +2104,7 @@ async fn resize(
 ) -> std::result::Result<(), tonic::Status> {
     h.client
         .resize_terminal(ResizeTerminalRequest {
+            container: String::new(),
             exec_id: id.into(),
             size: Some(TerminalSize { rows, columns }),
         })
@@ -2160,6 +2176,7 @@ async fn a_terminal_session_ends_with_its_command_and_then_takes_no_resize_or_in
     // The terminal's hangup ends the shell, as closing a terminal window does.
     h.client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "t1".into(),
             signal: 1,
         })
