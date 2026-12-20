@@ -19,6 +19,7 @@ mod plugins;
 mod pod;
 mod probes;
 mod reap;
+mod reaper;
 mod resources;
 mod restore;
 mod service;
@@ -50,6 +51,7 @@ pub use layers::LinuxLayers;
 pub use mounts::LinuxMounts;
 pub use network::LinuxNetwork;
 pub use pod::LinuxPod;
+pub use reaper::{REAPER, run_reaper, start_reaper};
 pub use resources::LinuxResources;
 pub use restore::{LinuxClock, LinuxEntropy, LinuxIdentity};
 pub use system::{
