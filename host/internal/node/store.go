@@ -326,7 +326,10 @@ func loadRecords(path string) (*records, error) {
 		return nil, fmt.Errorf("read records %s: %w", path, err)
 	}
 	if r.Version != recordsVersion {
-		return nil, fmt.Errorf("read records %s: format version %d, not %d", path, r.Version, recordsVersion)
+		if r.Version < recordsVersion {
+			return nil, fmt.Errorf("read records %s: format version %d, not %d: the file was written by a node agent that ran a Pod's one container as its VM and cannot be read as a Pod's. Stop mvm-node, delete the state file and start it again; the VMs the old records named are ended by the node agent's reclaim once no record or Pod owns them", path, r.Version, recordsVersion)
+		}
+		return nil, fmt.Errorf("read records %s: format version %d, not %d: the file was written by a newer node agent; run that release again, or stop mvm-node, delete the state file and start it again", path, r.Version, recordsVersion)
 	}
 	if r.Containers == nil {
 		r.Containers = map[string]*container{}
