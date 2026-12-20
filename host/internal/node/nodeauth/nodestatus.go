@@ -70,13 +70,23 @@ const eventComponent = "mvm-node"
 // object's uid is the Node's name, as the kubelet's events on a Node carry,
 // which `kubectl describe node` finds.
 func (a *APIServer) RecordNodeEvent(ctx context.Context, node, reason, message string) error {
+	return a.recordNodeEvent(ctx, node, corev1.EventTypeNormal, reason, message)
+}
+
+// RecordNodeWarning creates an Event of type Warning on the Node named node,
+// as RecordNodeEvent does.
+func (a *APIServer) RecordNodeWarning(ctx context.Context, node, reason, message string) error {
+	return a.recordNodeEvent(ctx, node, corev1.EventTypeWarning, reason, message)
+}
+
+func (a *APIServer) recordNodeEvent(ctx context.Context, node, kind, reason, message string) error {
 	now := metav1.NewTime(time.Now())
 	event := corev1.Event{
 		ObjectMeta:     metav1.ObjectMeta{GenerateName: node + ".", Namespace: metav1.NamespaceDefault},
 		InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: node, UID: types.UID(node)},
 		Reason:         reason,
 		Message:        message,
-		Type:           corev1.EventTypeNormal,
+		Type:           kind,
 		Source:         corev1.EventSource{Component: eventComponent, Host: node},
 		FirstTimestamp: now,
 		LastTimestamp:  now,

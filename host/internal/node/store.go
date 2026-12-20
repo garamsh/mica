@@ -277,6 +277,10 @@ type records struct {
 	// not taken it off, so a restarted node agent takes it off one whose
 	// Pod left the node meanwhile.
 	Reported []nodeapi.Sandbox `json:"reported,omitempty"`
+	// ShimRelease is the release the last shim to call Info stated, so a
+	// restarted node agent still knows the shim of the Pods it holds, which
+	// do not call Info again (ADR 0200).
+	ShimRelease string `json:"shimRelease,omitempty"`
 }
 
 // suspendSnapshot is the snapshot a Suspended Sandbox's VM was written to
