@@ -50,6 +50,12 @@ type record struct {
 	// Layers is absent from a record written before layers were recorded, and
 	// from one whose Machine attached none (ADR 0184).
 	Layers []recordLayer `json:"layers,omitempty"`
+	// Pod, Images and Containers are absent from a record written before the
+	// Pod form existed (ADR 0193), and from one of any other Machine: its
+	// volumes, the images it attached, and its containers as they stood.
+	Pod        *recordPod        `json:"pod,omitempty"`
+	Images     []recordLayer     `json:"images,omitempty"`
+	Containers []recordContainer `json:"containers,omitempty"`
 	// CreatedUnixNano is when the snapshot was stored, in nanoseconds since the
 	// Unix epoch. It is absent from a record written before it was recorded.
 	CreatedUnixNano int64 `json:"created_unix_nano,omitempty"`
@@ -190,6 +196,18 @@ func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) 
 	for _, l := range s.Layers {
 		layers = append(layers, recordLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
 	}
+	var images []recordLayer
+	for _, l := range s.Images {
+		images = append(images, recordLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	pod, err := encodePod(s.Spec.Pod)
+	if err != nil {
+		return nil, err
+	}
+	containers, err := encodeContainers(s.Containers)
+	if err != nil {
+		return nil, err
+	}
 	var env []recordEnv
 	for _, e := range s.Spec.Env {
 		env = append(env, recordEnv{Name: e.Name, Value: e.Value})
@@ -240,6 +258,9 @@ func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) 
 		State:              state,
 		Disks:              disks,
 		Layers:             layers,
+		Pod:                pod,
+		Images:             images,
+		Containers:         containers,
 		CreatedUnixNano:    created,
 		Command:            s.Spec.Command,
 		Args:               s.Spec.Args,
@@ -297,6 +318,18 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 	for _, l := range r.Layers {
 		layers = append(layers, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
 	}
+	var images []machine.Layer
+	for _, l := range r.Images {
+		images = append(images, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	pod, err := decodePod(r.Pod)
+	if err != nil {
+		return machine.Snapshot{}, record{}, err
+	}
+	containers, err := decodeContainers(r.Containers)
+	if err != nil {
+		return machine.Snapshot{}, record{}, err
+	}
 	var env []machine.EnvVar
 	for _, e := range r.Env {
 		env = append(env, machine.EnvVar{Name: e.Name, Value: e.Value})
@@ -336,6 +369,7 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 			WorkingDir:      r.WorkingDir,
 			Probes:          probes,
 			Annotations:     r.Annotations,
+			Pod:             pod,
 		},
 		RootDiskUUID: r.RootDiskUUID,
 		MAC:          r.MAC,
@@ -346,6 +380,7 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 		},
 		Disks:  disks,
 		Layers: layers,
+		Images: images, Containers: containers,
 	}, r, nil
 }
 
