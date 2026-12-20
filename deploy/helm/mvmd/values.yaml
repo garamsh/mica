@@ -15,7 +15,7 @@ tolerations: []
 # by class name, as the comma-separated list the specification defines. A class not named here
 # announces what its nodes serve: node-api and node-wake once node.nodeAPI.tlsSecretName is set,
 # egress once the gateway's table is set (gateway.listenAddress), and always suspend-memory,
-# snapshot, template-restore, plugins, display and trust-policy. An empty string announces none.
+# snapshot, template-restore, plugins, display, trust-policy and multi-container. An empty string announces none.
 # Never list grow-disk, which mvmd does not do.
 runtimeClassCapabilities: {}
 

@@ -61,6 +61,13 @@ func command(name string, args []string) {
 		for {
 			time.Sleep(time.Hour)
 		}
+	case "append":
+		appendLine(args)
+	case "append-wait":
+		appendLine(args)
+		for {
+			time.Sleep(time.Hour)
+		}
 	case "getenv":
 		value, ok := os.LookupEnv(args[0])
 		if !ok {
@@ -357,4 +364,21 @@ func listen(ports []string) {
 		}()
 	}
 	wg.Wait()
+}
+
+// appendLine appends the line args[1:] to the file args[0], creating it.
+func appendLine(args []string) {
+	file, err := os.OpenFile(args[0], os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if _, err := file.WriteString(strings.Join(args[1:], " ") + "\n"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if err := file.Close(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 }

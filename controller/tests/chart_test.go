@@ -217,9 +217,9 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 	for _, class := range []string{"mvmd-light", "mvmd-computer"} {
 		got, ok := announced(render(t), class)
 		require.True(t, ok)
-		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1", got, "no node API and no gateway table: %s", class)
+		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1,multi-container/v1", got, "no node API and no gateway table: %s", class)
 		got, _ = announced(render(t, allOnValues...), class)
-		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1", got, class)
+		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1", got, class)
 		assert.NotContains(t, got, "grow-disk")
 	}
 	objs := render(t, "--set", "runtimeClassCapabilities.mvmd-light=snapshot/v1,runtimeClassCapabilities.mvmd-computer=")
