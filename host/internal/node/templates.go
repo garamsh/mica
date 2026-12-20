@@ -398,10 +398,16 @@ func (t *Templates) held(key string) (*templateSnapshot, bool) {
 
 // envDigest answers a digest of a container's environment as its create
 // carries it, which the kubelet resolved: references, expansions and the
-// variables of its Services included.
+// variables of its Services included, and not HOSTNAME, which containerd sets
+// to the Pod's name: a restore gives the guest the new Pod's name as its
+// hostname, and a process already running from the template keeps the
+// template's HOSTNAME.
 func envDigest(env []*v1alpha2.EnvVar) string {
 	pairs := make([]string, 0, len(env))
 	for _, e := range env {
+		if e.GetName() == "HOSTNAME" {
+			continue
+		}
 		pairs = append(pairs, e.GetName()+"="+e.GetValue())
 	}
 	slices.Sort(pairs)

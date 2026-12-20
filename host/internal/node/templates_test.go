@@ -313,3 +313,40 @@ func TestARestoredSandboxAdoptsTheTemplatesContainers(t *testing.T) {
 	assert.NotContains(t, rt.callsMade(), "CreateContainer sb-2 c-2", "the restored VM already runs it")
 	assert.Equal(t, "c-1", record(t, shim, "c-2").Name, "the record holds the name the VM runs it under")
 }
+
+// Two Pods whose containers differ only in the HOSTNAME containerd sets, the
+// Pod's name, share a template: the restore gives the guest the new Pod's
+// name as its hostname.
+func TestPodsDifferingOnlyInHostnameShareATemplate(t *testing.T) {
+	rt := newFakeRuntime()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, newFakeCluster(map[string]*Pod{})))
+	fromTemplate := map[string]string{annotationTemplateRef: "base"}
+	sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
+		{Namespace: "team-a", Name: "ws-1"}: {ResourceVersion: "1", Annotations: fromTemplate},
+		{Namespace: "team-a", Name: "ws-2"}: {ResourceVersion: "1", Annotations: fromTemplate},
+	}}
+	templates := NewTemplates(shim, sandboxes, fakeTemplates{map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}}, TemplateOptions{}, slog.New(slog.DiscardHandler))
+	ctx := t.Context()
+	start := func(sandbox, id, name, uid string, extra string) error {
+		cluster := shim.pods.(*fakeCluster)
+		cluster.mu.Lock()
+		cluster.pods["team-a/"+name] = podWithMemory(uid, "1Gi")
+		cluster.mu.Unlock()
+		spec := strings.NewReplacer(`"ws-1"`, `"`+name+`"`, `"uid-1"`, `"`+uid+`"`, `"HOME=/root"`, `"HOME=/root","HOSTNAME=`+name+`"`+extra).Replace(testSpec)
+		_, err := shim.Create(ctx, &v1alpha1.CreateRequest{ContainerId: sandbox, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(spec)})
+		require.NoError(t, err)
+		_, err = shim.Start(ctx, &v1alpha1.StartRequest{ContainerId: sandbox})
+		require.NoError(t, err)
+		_, err = shim.Create(ctx, &v1alpha1.CreateRequest{ContainerId: id, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(spec)})
+		return err
+	}
+	require.NoError(t, start("sb-1", "c-1", "ws-1", "uid-1", ""))
+	templates.pass(ctx)
+	require.NoError(t, start("sb-2", "c-2", "ws-2", "uid-2", ""), "the HOSTNAME of another Pod is not another environment")
+	require.Contains(t, rt.restores, "sb-2", "the second Pod is restored from the template")
+	assert.Equal(t, "ws-2", rt.restores["sb-2"].GetHostname(), "the guest takes the new Pod's name as its hostname")
+
+	err := start("sb-3", "c-3", "ws-1", "uid-3", `,"EXTRA=1"`)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "the control: another variable is another environment")
+}
