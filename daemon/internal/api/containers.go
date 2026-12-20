@@ -24,7 +24,7 @@ func podOf(in *v1alpha2.PodForm) *machine.PodSpec {
 	if in == nil {
 		return nil
 	}
-	pod := &machine.PodSpec{}
+	pod := &machine.PodSpec{ShareProcessNamespace: in.GetShareProcessNamespace()}
 	for _, v := range in.GetVolumes() {
 		medium := volumeMedia[v.GetMedium()]
 		if v.GetMedium() == v1alpha2.VolumeMedium_VOLUME_MEDIUM_UNSPECIFIED {
@@ -39,7 +39,7 @@ func podOf(in *v1alpha2.PodForm) *machine.PodSpec {
 
 // podToWire is a Pod-form Machine's volumes as the runtime API reports them.
 func podToWire(p *machine.PodSpec) *v1alpha2.PodForm {
-	out := &v1alpha2.PodForm{}
+	out := &v1alpha2.PodForm{ShareProcessNamespace: p.ShareProcessNamespace}
 	for _, v := range p.Volumes {
 		wire := &v1alpha2.Volume{Name: v.Name, SizeBytes: v.SizeBytes, ImageDigest: string(v.Image)}
 		for w, m := range volumeMedia {
@@ -66,6 +66,7 @@ func containerSpecOf(req *v1alpha2.CreateContainerRequest) machine.ContainerSpec
 		WorkingDir:         req.GetWorkingDir(),
 		Probes:             probesOf(req.GetProbes()),
 		Capabilities:       req.GetCapabilities(),
+		CapabilitiesSet:    req.GetCapabilitiesSet() || len(req.GetCapabilities()) > 0,
 		CPUMillis:          req.GetCpuLimitMillis(),
 		MemoryBytes:        req.GetMemoryLimitBytes(),
 		WritableLayerBytes: req.GetWritableLayerBytes(),

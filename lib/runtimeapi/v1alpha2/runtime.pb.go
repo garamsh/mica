@@ -3873,9 +3873,12 @@ func (*DeleteMachineResponse) Descriptor() ([]byte, []int) {
 type PodForm struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// At most 64, each name used once.
-	Volumes       []*Volume `protobuf:"bytes,1,rep,name=volumes,proto3" json:"volumes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Volumes []*Volume `protobuf:"bytes,1,rep,name=volumes,proto3" json:"volumes,omitempty"`
+	// Kubernetes' shareProcessNamespace: every container's process and execs
+	// share one PID namespace of the Pod. Release 12 (runtime-api.md, RA-193).
+	ShareProcessNamespace bool `protobuf:"varint,2,opt,name=share_process_namespace,json=shareProcessNamespace,proto3" json:"share_process_namespace,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *PodForm) Reset() {
@@ -3913,6 +3916,13 @@ func (x *PodForm) GetVolumes() []*Volume {
 		return x.Volumes
 	}
 	return nil
+}
+
+func (x *PodForm) GetShareProcessNamespace() bool {
+	if x != nil {
+		return x.ShareProcessNamespace
+	}
+	return false
 }
 
 // Volume is a directory the containers of a Pod-form Machine share. It lives
@@ -4219,9 +4229,14 @@ type CreateContainerRequest struct {
 	NoNewPrivileges bool `protobuf:"varint,20,opt,name=no_new_privileges,json=noNewPrivileges,proto3" json:"no_new_privileges,omitempty"`
 	// Mount the container's root read-only, as readOnlyRootFilesystem asks; its
 	// mounts keep their own flag. Release 11.
-	ReadOnlyRoot  bool `protobuf:"varint,21,opt,name=read_only_root,json=readOnlyRoot,proto3" json:"read_only_root,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ReadOnlyRoot bool `protobuf:"varint,21,opt,name=read_only_root,json=readOnlyRoot,proto3" json:"read_only_root,omitempty"`
+	// Whether `capabilities` is the set the container keeps, an empty one
+	// meaning none. False with an empty `capabilities` leaves the set to the
+	// guest's default; a non-empty `capabilities` is the set whatever this is.
+	// Release 12 (runtime-api.md, RA-194).
+	CapabilitiesSet bool `protobuf:"varint,22,opt,name=capabilities_set,json=capabilitiesSet,proto3" json:"capabilities_set,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateContainerRequest) Reset() {
@@ -4397,6 +4412,13 @@ func (x *CreateContainerRequest) GetNoNewPrivileges() bool {
 func (x *CreateContainerRequest) GetReadOnlyRoot() bool {
 	if x != nil {
 		return x.ReadOnlyRoot
+	}
+	return false
+}
+
+func (x *CreateContainerRequest) GetCapabilitiesSet() bool {
+	if x != nil {
+		return x.CapabilitiesSet
 	}
 	return false
 }
@@ -11870,9 +11892,10 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x14DeleteMachineRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\"\x17\n" +
-	"\x15DeleteMachineResponse\"B\n" +
+	"\x15DeleteMachineResponse\"z\n" +
 	"\aPodForm\x127\n" +
-	"\avolumes\x18\x01 \x03(\v2\x1d.mvmd.runtime.v1alpha2.VolumeR\avolumes\"\x9b\x01\n" +
+	"\avolumes\x18\x01 \x03(\v2\x1d.mvmd.runtime.v1alpha2.VolumeR\avolumes\x126\n" +
+	"\x17share_process_namespace\x18\x02 \x01(\bR\x15shareProcessNamespace\"\x9b\x01\n" +
 	"\x06Volume\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12;\n" +
 	"\x06medium\x18\x02 \x01(\x0e2#.mvmd.runtime.v1alpha2.VolumeMediumR\x06medium\x12\x1d\n" +
@@ -11892,7 +11915,7 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x06volume\x18\x01 \x01(\tR\x06volume\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
 	"\bsub_path\x18\x03 \x01(\tR\asubPath\x12\x1b\n" +
-	"\tread_only\x18\x04 \x01(\bR\breadOnly\"\xc9\x06\n" +
+	"\tread_only\x18\x04 \x01(\bR\breadOnly\"\xf4\x06\n" +
 	"\x16CreateContainerRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x1d\n" +
@@ -11918,7 +11941,8 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x05stdin\x18\x12 \x01(\bR\x05stdin\x12=\n" +
 	"\x06mounts\x18\x13 \x03(\v2%.mvmd.runtime.v1alpha2.ContainerMountR\x06mounts\x12*\n" +
 	"\x11no_new_privileges\x18\x14 \x01(\bR\x0fnoNewPrivileges\x12$\n" +
-	"\x0eread_only_root\x18\x15 \x01(\bR\freadOnlyRoot\"S\n" +
+	"\x0eread_only_root\x18\x15 \x01(\bR\freadOnlyRoot\x12)\n" +
+	"\x10capabilities_set\x18\x16 \x01(\bR\x0fcapabilitiesSet\"S\n" +
 	"\x17CreateContainerResponse\x128\n" +
 	"\amachine\x18\x01 \x01(\v2\x1e.mvmd.runtime.v1alpha2.MachineR\amachine\"J\n" +
 	"\x15StartContainerRequest\x12\x1d\n" +

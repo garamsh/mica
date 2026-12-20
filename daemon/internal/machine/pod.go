@@ -53,13 +53,16 @@ type Volume struct {
 // PodSpec is what a Pod-form Machine holds besides what every Machine does.
 type PodSpec struct {
 	Volumes []Volume
+	// ShareProcessNamespace has every container run in one PID namespace of
+	// the Pod.
+	ShareProcessNamespace bool
 }
 
 func (p *PodSpec) clone() *PodSpec {
 	if p == nil {
 		return nil
 	}
-	return &PodSpec{Volumes: cloneNonEmpty(p.Volumes)}
+	return &PodSpec{Volumes: cloneNonEmpty(p.Volumes), ShareProcessNamespace: p.ShareProcessNamespace}
 }
 
 func (p *PodSpec) volume(name string) (Volume, bool) {
@@ -105,8 +108,11 @@ type ContainerSpec struct {
 	Files          []PlacedFile
 	WorkingDir     string
 	Probes         []Probe
-	// Capabilities are the names the container keeps; none keeps every one.
+	// Capabilities are the names the container keeps when CapabilitiesSet,
+	// none of them included; a container without CapabilitiesSet has the
+	// guest's default set.
 	Capabilities       []string
+	CapabilitiesSet    bool
 	CPUMillis          uint64
 	MemoryBytes        uint64
 	WritableLayerBytes uint64
@@ -197,7 +203,8 @@ func ContainerOf(ctx context.Context) string {
 
 // GuestPod is what a Pod-form guest is booted with besides its root disk.
 type GuestPod struct {
-	Volumes []GuestVolume
+	Volumes               []GuestVolume
+	ShareProcessNamespace bool
 }
 
 // GuestVolume is a volume as the guest takes it: an image volume by the
@@ -612,7 +619,7 @@ func (s *service) plugImagesAtStart(ctx context.Context, m Machine) (Machine, er
 // guestPod is the Pod the guest is booted with: the volumes, an image volume
 // by the filesystem UUID of its image.
 func (m Machine) guestPod() (*GuestPod, error) {
-	pod := &GuestPod{}
+	pod := &GuestPod{ShareProcessNamespace: m.Pod.ShareProcessNamespace}
 	for _, v := range m.Pod.Volumes {
 		gv := GuestVolume{Name: v.Name, Medium: v.Medium, SizeBytes: v.SizeBytes}
 		if v.Medium == VolumeImage {

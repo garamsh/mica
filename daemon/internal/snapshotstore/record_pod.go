@@ -13,7 +13,8 @@ import (
 // existed.
 
 type recordPod struct {
-	Volumes []recordVolume `json:"volumes,omitempty"`
+	Volumes               []recordVolume `json:"volumes,omitempty"`
+	ShareProcessNamespace bool           `json:"share_process_namespace,omitempty"`
 }
 
 type recordVolume struct {
@@ -50,6 +51,7 @@ type recordContainer struct {
 	WorkingDir         string        `json:"working_dir,omitempty"`
 	Probes             []recordProbe `json:"probes,omitempty"`
 	Capabilities       []string      `json:"capabilities,omitempty"`
+	CapabilitiesSet    bool          `json:"capabilities_set,omitempty"`
 	CPUMillis          uint64        `json:"cpu_millis,omitempty"`
 	MemoryBytes        uint64        `json:"memory_bytes,omitempty"`
 	WritableLayerBytes uint64        `json:"writable_layer_bytes,omitempty"`
@@ -108,7 +110,7 @@ func encodePod(p *machine.PodSpec) (*recordPod, error) {
 	if p == nil {
 		return nil, nil
 	}
-	out := &recordPod{}
+	out := &recordPod{ShareProcessNamespace: p.ShareProcessNamespace}
 	for _, v := range p.Volumes {
 		medium, err := nameOf(mediumNames, v.Medium, "volume medium")
 		if err != nil {
@@ -123,7 +125,7 @@ func decodePod(p *recordPod) (*machine.PodSpec, error) {
 	if p == nil {
 		return nil, nil
 	}
-	out := &machine.PodSpec{}
+	out := &machine.PodSpec{ShareProcessNamespace: p.ShareProcessNamespace}
 	for _, v := range p.Volumes {
 		medium, err := valueOf(mediumNames, v.Medium, "volume medium")
 		if err != nil {
@@ -139,7 +141,7 @@ func encodeContainers(in []machine.Container) ([]recordContainer, error) {
 	for _, c := range in {
 		rc := recordContainer{
 			Name: c.Name, KubernetesName: c.KubernetesName, Image: string(c.Image), Command: c.Command, Args: c.Args, User: c.User,
-			WorkingDir: c.WorkingDir, Capabilities: c.Capabilities, CPUMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes,
+			WorkingDir: c.WorkingDir, Capabilities: c.Capabilities, CapabilitiesSet: c.CapabilitiesSet, CPUMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes,
 			WritableLayerBytes: c.WritableLayerBytes, Stdin: c.Stdin, NoNewPrivileges: c.NoNewPrivileges, ReadOnlyRoot: c.ReadOnlyRoot,
 			Request: string(c.Request), StartedUnixNano: unixNano(c.StartedAt), EndedUnixNano: unixNano(c.EndedAt),
 		}
@@ -184,7 +186,7 @@ func decodeContainers(in []recordContainer) ([]machine.Container, error) {
 		c := machine.Container{
 			ContainerSpec: machine.ContainerSpec{
 				Name: rc.Name, KubernetesName: rc.KubernetesName, Image: machine.ImageDigest(rc.Image), Command: rc.Command, Args: rc.Args, User: rc.User,
-				WorkingDir: rc.WorkingDir, Capabilities: rc.Capabilities, CPUMillis: rc.CPUMillis, MemoryBytes: rc.MemoryBytes,
+				WorkingDir: rc.WorkingDir, Capabilities: rc.Capabilities, CapabilitiesSet: rc.CapabilitiesSet, CPUMillis: rc.CPUMillis, MemoryBytes: rc.MemoryBytes,
 				WritableLayerBytes: rc.WritableLayerBytes, Stdin: rc.Stdin, NoNewPrivileges: rc.NoNewPrivileges, ReadOnlyRoot: rc.ReadOnlyRoot,
 			},
 			Request: machine.RequestID(rc.Request), StartedAt: fromUnixNano(rc.StartedUnixNano), EndedAt: fromUnixNano(rc.EndedUnixNano),

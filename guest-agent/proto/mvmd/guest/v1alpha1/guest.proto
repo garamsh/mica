@@ -226,6 +226,11 @@ message BootRequest {
 message PodForm {
   // The Pod's volumes, each name unique; at most 64.
   repeated Volume volumes = 1;
+  // Kubernetes' shareProcessNamespace: every container's process and execs
+  // run in one PID namespace of the Pod, whose PID 1 is a reaper the agent
+  // starts at the boot. Unset gives each container a PID namespace of its
+  // own, its process PID 1 in it.
+  bool share_process_namespace = 2;
 }
 
 // Where a volume's data lives.
@@ -304,7 +309,9 @@ message CreateContainerRequest {
   // entrypoint, exec probes in the container; WatchProbes names the
   // container.
   repeated Probe probes = 11;
-  // Absent keeps every capability; present keeps only those it names.
+  // Present keeps only those it names; absent keeps containerd's default
+  // set (CHOWN, DAC_OVERRIDE, FSETID, FOWNER, MKNOD, NET_RAW, SETGID, SETUID,
+  // SETFCAP, SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL, AUDIT_WRITE).
   Capabilities capabilities = 12;
   // The cgroup's CPU bound, in thousandths of a vCPU, as its cpu.max; 0 for
   // none.

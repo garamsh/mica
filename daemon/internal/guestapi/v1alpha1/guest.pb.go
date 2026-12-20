@@ -667,9 +667,14 @@ func (x *BootRequest) GetPod() *PodForm {
 type PodForm struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The Pod's volumes, each name unique; at most 64.
-	Volumes       []*Volume `protobuf:"bytes,1,rep,name=volumes,proto3" json:"volumes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Volumes []*Volume `protobuf:"bytes,1,rep,name=volumes,proto3" json:"volumes,omitempty"`
+	// Kubernetes' shareProcessNamespace: every container's process and execs
+	// run in one PID namespace of the Pod, whose PID 1 is a reaper the agent
+	// starts at the boot. Unset gives each container a PID namespace of its
+	// own, its process PID 1 in it.
+	ShareProcessNamespace bool `protobuf:"varint,2,opt,name=share_process_namespace,json=shareProcessNamespace,proto3" json:"share_process_namespace,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *PodForm) Reset() {
@@ -707,6 +712,13 @@ func (x *PodForm) GetVolumes() []*Volume {
 		return x.Volumes
 	}
 	return nil
+}
+
+func (x *PodForm) GetShareProcessNamespace() bool {
+	if x != nil {
+		return x.ShareProcessNamespace
+	}
+	return false
 }
 
 // A Pod's emptyDir volume (ADR 0193 item 7.1), or an image volume, which
@@ -934,7 +946,9 @@ type CreateContainerRequest struct {
 	// entrypoint, exec probes in the container; WatchProbes names the
 	// container.
 	Probes []*Probe `protobuf:"bytes,11,rep,name=probes,proto3" json:"probes,omitempty"`
-	// Absent keeps every capability; present keeps only those it names.
+	// Present keeps only those it names; absent keeps containerd's default
+	// set (CHOWN, DAC_OVERRIDE, FSETID, FOWNER, MKNOD, NET_RAW, SETGID, SETUID,
+	// SETFCAP, SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL, AUDIT_WRITE).
 	Capabilities *Capabilities `protobuf:"bytes,12,opt,name=capabilities,proto3" json:"capabilities,omitempty"`
 	// The cgroup's CPU bound, in thousandths of a vCPU, as its cpu.max; 0 for
 	// none.
@@ -5936,9 +5950,10 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\anetwork\x18\x04 \x01(\v2\".mvmd.guest.v1alpha1.NetworkConfigR\anetwork\x12&\n" +
 	"\x0fhost_unix_nanos\x18\x05 \x01(\x03R\rhostUnixNanos\x12I\n" +
 	"\x0ehost_directory\x18\x06 \x01(\v2\".mvmd.guest.v1alpha1.HostDirectoryR\rhostDirectory\x12.\n" +
-	"\x03pod\x18\a \x01(\v2\x1c.mvmd.guest.v1alpha1.PodFormR\x03pod\"@\n" +
+	"\x03pod\x18\a \x01(\v2\x1c.mvmd.guest.v1alpha1.PodFormR\x03pod\"x\n" +
 	"\aPodForm\x125\n" +
-	"\avolumes\x18\x01 \x03(\v2\x1b.mvmd.guest.v1alpha1.VolumeR\avolumes\"\x95\x01\n" +
+	"\avolumes\x18\x01 \x03(\v2\x1b.mvmd.guest.v1alpha1.VolumeR\avolumes\x126\n" +
+	"\x17share_process_namespace\x18\x02 \x01(\bR\x15shareProcessNamespace\"\x95\x01\n" +
 	"\x06Volume\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x129\n" +
 	"\x06medium\x18\x02 \x01(\x0e2!.mvmd.guest.v1alpha1.VolumeMediumR\x06medium\x12\x1d\n" +

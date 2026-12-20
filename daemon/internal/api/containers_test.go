@@ -45,7 +45,7 @@ func TestContainerSpecOf_CarriesEveryFieldOfTheRequest(t *testing.T) {
 	assert.Equal(t, machine.ContainerSpec{
 		Name: "web", KubernetesName: "k-web", Image: "sha256:abc",
 		Command: []string{"serve"}, Args: []string{"--x"}, Env: []machine.EnvVar{{Name: "A", Value: "b"}},
-		User: "1000", WorkingDir: "/srv", Capabilities: []string{"NET_BIND_SERVICE"},
+		User: "1000", WorkingDir: "/srv", Capabilities: []string{"NET_BIND_SERVICE"}, CapabilitiesSet: true,
 		CPUMillis: 500, MemoryBytes: 1 << 20, WritableLayerBytes: 2 << 20,
 		Terminal: &machine.TerminalSize{Rows: 24, Columns: 80}, Stdin: true,
 		Mounts:          []machine.ContainerMount{{Volume: "v", Path: "/data", SubPath: "web", ReadOnly: true}},
@@ -72,4 +72,19 @@ func TestContainerToWire_ReportsStateExitAndTimes(t *testing.T) {
 	created := containerToWire(machine.Container{ContainerSpec: machine.ContainerSpec{Name: "x"}, State: machine.ContainerCreated})
 	assert.Nil(t, created.GetExit())
 	assert.Nil(t, created.GetStartedAt())
+}
+
+func TestContainerSpecOf_TellsNoCapabilitiesFromTheDefault(t *testing.T) {
+	unset := containerSpecOf(&v1alpha2.CreateContainerRequest{Name: "a"})
+	assert.False(t, unset.CapabilitiesSet, "no capabilities and not set leaves the guest's default")
+	none := containerSpecOf(&v1alpha2.CreateContainerRequest{Name: "a", CapabilitiesSet: true})
+	assert.True(t, none.CapabilitiesSet, "set with no names keeps none")
+	assert.Empty(t, none.Capabilities)
+}
+
+func TestPodOf_CarriesShareProcessNamespaceBothWays(t *testing.T) {
+	pod := podOf(&v1alpha2.PodForm{ShareProcessNamespace: true})
+	assert.True(t, pod.ShareProcessNamespace)
+	assert.True(t, podToWire(pod).GetShareProcessNamespace())
+	assert.False(t, podOf(&v1alpha2.PodForm{}).ShareProcessNamespace)
 }
