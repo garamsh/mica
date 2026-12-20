@@ -285,7 +285,7 @@ func run() error {
 	if api != nil {
 		reporter := node.NewReporter(shim, api, apiEndpoint, 0, log)
 		go reporter.Run(ctx)
-		wake := node.NewWakeProxy(shim, api, *wakeHost, 0, log)
+		wake := node.NewWakeProxy(shim, api, *wakeHost, *hostRoot, 0, log)
 		go wake.Run(ctx)
 		go plugins.Run(ctx)
 	}

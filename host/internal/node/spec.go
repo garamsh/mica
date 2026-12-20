@@ -216,6 +216,21 @@ func (s *ociSpec) pod() pod {
 	}
 }
 
+// networkNamespace answers the path of the network namespace the spec
+// joins, which for a Pod's sandbox is the one the CRI plugin made and the
+// CNI set up; empty when it joins none.
+func (s *ociSpec) networkNamespace() string {
+	if s.Linux == nil {
+		return ""
+	}
+	for _, n := range s.Linux.Namespaces {
+		if n.Type == "network" {
+			return n.Path
+		}
+	}
+	return ""
+}
+
 // containerLimits answers the container's CPU limit in milli-CPUs and its
 // memory limit in bytes, from the spec's linux.resources; a limit the spec does
 // not state is zero.

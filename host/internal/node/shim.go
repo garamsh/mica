@@ -346,7 +346,7 @@ func (s *Shim) Create(ctx context.Context, req *v1alpha1.CreateRequest) (*v1alph
 		Proc:       &process{Status: statusCreated, Stdio: fromProtoStdio(req.GetStdio())},
 	}
 	if req.GetKind() == v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX {
-		c.Kind, c.Pod, c.MachineID = kindSandbox, spec.pod(), c.ID
+		c.Kind, c.Pod, c.MachineID, c.NetNS = kindSandbox, spec.pod(), c.ID, spec.networkNamespace()
 		return s.createSandbox(ctx, runtime, c, spec)
 	}
 	c.Kind = kindContainer
