@@ -85,6 +85,10 @@ func TestE2E_APodFormMachineRunsAnInitContainerAMainContainerAndASidecarOverShar
 			require.NoError(t, err)
 			out.Write(msg.GetChunk().GetData())
 			if rec := msg.GetRecord(); rec != nil {
+				// A command that never started has no exit code, which reads as 0.
+				if rec.GetStatus() != v1alpha2.ExecStatus_EXEC_STATUS_EXITED {
+					return out.String() + rec.GetStatus().String() + ": " + rec.GetReason(), -1
+				}
 				return out.String(), rec.GetExitCode()
 			}
 		}
