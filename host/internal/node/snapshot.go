@@ -221,7 +221,10 @@ func (s *Snapshotter) fail(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 // this node's mvmd, blobs and all, and only then takes its finalizer off. A
 // SandboxSnapshot no node took holds nothing, and any node lets it go; nor
 // does one taken on a node the cluster no longer holds, whose snapshot went
-// with the node, and any node lets it go too. Only the snapshot of its own
+// with the node, and any node lets it go too. A node registered again under
+// that name before it was let go, its mvmd still holding the snapshot, has
+// its Reclaimer delete it once no SandboxSnapshot of its uid is left (ADR
+// 0176). Only the snapshot of its own
 // uid is deleted: a status naming another, which may be another
 // namespace's, has its own deleted by identifier alone.
 func (s *Snapshotter) release(ctx context.Context, snap *workspaceapi.SandboxSnapshot) error {
