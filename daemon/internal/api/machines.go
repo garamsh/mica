@@ -26,6 +26,9 @@ func (s *Server) view(ctx context.Context, id machine.MachineID) (*v1alpha2.Mach
 }
 
 func (s *Server) CreateMachine(ctx context.Context, req *v1alpha2.CreateMachineRequest) (*v1alpha2.CreateMachineResponse, error) {
+	if err := refusePodForm(req); err != nil {
+		return nil, err
+	}
 	spec, err := specOf(req)
 	if err != nil {
 		return nil, rejected("%v", err)

@@ -383,3 +383,117 @@ func TestApplyPluginsRequest_Validate(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateMachineRequest_Validate_APodFormNeedsNoImage(t *testing.T) {
+	pod := &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r", Pod: &v1alpha2.PodForm{}, RootDiskBytes: 1 << 30}
+	assert.NoError(t, pod.Validate())
+
+	none := &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r"}
+	assert.Error(t, none.Validate(), "a Machine of no form needs an image")
+}
+
+func TestCheckPodForm(t *testing.T) {
+	pod := func(mutate func(*v1alpha2.CreateMachineRequest)) *v1alpha2.CreateMachineRequest {
+		r := &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r", Pod: &v1alpha2.PodForm{}, RootDiskBytes: 1 << 30}
+		mutate(r)
+		return r
+	}
+	assert.NoError(t, v1alpha2.CheckPodForm(pod(func(*v1alpha2.CreateMachineRequest) {})))
+
+	tests := map[string]func(*v1alpha2.CreateMachineRequest){
+		"image_digest":    func(r *v1alpha2.CreateMachineRequest) { r.ImageDigest = digest },
+		"command":         func(r *v1alpha2.CreateMachineRequest) { r.Command = []string{"x"} },
+		"args":            func(r *v1alpha2.CreateMachineRequest) { r.Args = []string{"x"} },
+		"env":             func(r *v1alpha2.CreateMachineRequest) { r.Env = []*v1alpha2.EnvVar{{Name: "A"}} },
+		"user":            func(r *v1alpha2.CreateMachineRequest) { r.User = "1000" },
+		"files":           func(r *v1alpha2.CreateMachineRequest) { r.Files = []*v1alpha2.File{{Path: "/f"}} },
+		"working_dir":     func(r *v1alpha2.CreateMachineRequest) { r.WorkingDir = "/tmp" },
+		"probes":          func(r *v1alpha2.CreateMachineRequest) { r.Probes = []*v1alpha2.Probe{{Name: "p"}} },
+		"os_boot":         func(r *v1alpha2.CreateMachineRequest) { r.OsBoot = &v1alpha2.OsBoot{} },
+		"root_disk_bytes": func(r *v1alpha2.CreateMachineRequest) { r.RootDiskBytes = 0 },
+	}
+	for field, mutate := range tests {
+		t.Run(field, func(t *testing.T) {
+			err := v1alpha2.CheckPodForm(pod(mutate))
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), field, "the refusal names the field")
+			}
+		})
+	}
+}
+
+func TestValidateVolumes(t *testing.T) {
+	tests := []struct {
+		name    string
+		volumes []*v1alpha2.Volume
+		valid   bool
+	}{
+		{"none", nil, true},
+		{"a disk and a memory volume", []*v1alpha2.Volume{{Name: "a"}, {Name: "b-1", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY, SizeBytes: 1 << 20}}, true},
+		{"a name that is not a DNS label", []*v1alpha2.Volume{{Name: "Not_A_Label"}}, false},
+		{"an empty name", []*v1alpha2.Volume{{}}, false},
+		{"a name twice", []*v1alpha2.Volume{{Name: "a"}, {Name: "a"}}, false},
+		{"a medium out of range", []*v1alpha2.Volume{{Name: "a", Medium: 99}}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := v1alpha2.ValidateVolumes(tc.volumes)
+			if tc.valid {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
+
+	many := make([]*v1alpha2.Volume, v1alpha2.MaxVolumes+1)
+	for i := range many {
+		many[i] = &v1alpha2.Volume{Name: "v" + strings.Repeat("a", i%5) + string(rune('a'+i%26)) + string(rune('a'+i/26))}
+	}
+	assert.Error(t, v1alpha2.ValidateVolumes(many), "more than MaxVolumes")
+}
+
+func TestCreateContainerRequest_Validate(t *testing.T) {
+	good := func(mutate func(*v1alpha2.CreateContainerRequest)) *v1alpha2.CreateContainerRequest {
+		r := &v1alpha2.CreateContainerRequest{MachineId: "m", RequestId: "r", Name: "web", KubernetesName: "web", ImageDigest: digest}
+		mutate(r)
+		return r
+	}
+	assert.NoError(t, good(func(*v1alpha2.CreateContainerRequest) {}).Validate())
+
+	tests := map[string]func(*v1alpha2.CreateContainerRequest){
+		"no machine":                  func(r *v1alpha2.CreateContainerRequest) { r.MachineId = "" },
+		"no request id":               func(r *v1alpha2.CreateContainerRequest) { r.RequestId = "" },
+		"a name with a slash":         func(r *v1alpha2.CreateContainerRequest) { r.Name = "a/b" },
+		"an empty name":               func(r *v1alpha2.CreateContainerRequest) { r.Name = "" },
+		"a name over 128":             func(r *v1alpha2.CreateContainerRequest) { r.Name = strings.Repeat("a", 129) },
+		"a Kubernetes name, no label": func(r *v1alpha2.CreateContainerRequest) { r.KubernetesName = "Not A Label" },
+		"an image that is a tag":      func(r *v1alpha2.CreateContainerRequest) { r.ImageDigest = "latest" },
+		"a capability in lower case":  func(r *v1alpha2.CreateContainerRequest) { r.Capabilities = []string{"cap_net_admin"} },
+		"a capability with no prefix": func(r *v1alpha2.CreateContainerRequest) { r.Capabilities = []string{"NET_ADMIN"} },
+		"a mount of a relative path": func(r *v1alpha2.CreateContainerRequest) {
+			r.Mounts = []*v1alpha2.ContainerMount{{Volume: "v", Path: "data"}}
+		},
+		"a mount path twice": func(r *v1alpha2.CreateContainerRequest) {
+			r.Mounts = []*v1alpha2.ContainerMount{{Volume: "v", Path: "/d"}, {Volume: "w", Path: "/d"}}
+		},
+		"a sub path that leaves": func(r *v1alpha2.CreateContainerRequest) {
+			r.Mounts = []*v1alpha2.ContainerMount{{Volume: "v", Path: "/d", SubPath: "../x"}}
+		},
+		"a terminal of no rows": func(r *v1alpha2.CreateContainerRequest) { r.Terminal = &v1alpha2.TerminalSize{Columns: 80} },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Error(t, good(mutate).Validate())
+		})
+	}
+}
+
+func TestContainerRequests_Validate(t *testing.T) {
+	assert.NoError(t, (&v1alpha2.StartContainerRequest{MachineId: "m", Name: "web"}).Validate())
+	assert.Error(t, (&v1alpha2.StartContainerRequest{MachineId: "m"}).Validate())
+	assert.Error(t, (&v1alpha2.DeleteContainerRequest{Name: "web"}).Validate())
+	assert.NoError(t, (&v1alpha2.StopContainerRequest{MachineId: "m", Name: "web", Signal: 64, GracePeriod: durationpb.New(time.Second)}).Validate())
+	assert.Error(t, (&v1alpha2.StopContainerRequest{MachineId: "m", Name: "web", Signal: 65}).Validate(), "a signal over 64")
+	assert.Error(t, (&v1alpha2.StopContainerRequest{MachineId: "m", Name: "web", GracePeriod: durationpb.New(-time.Second)}).Validate(), "a negative grace period")
+}
