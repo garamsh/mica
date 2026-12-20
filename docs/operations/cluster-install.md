@@ -179,7 +179,7 @@ The fields are in `lib/workspaceapi/trustpolicies.yaml`: cosign public keys or k
 
 ## Plugins in your own registry
 
-Plugins your workspaces use come from the registry their references name. To serve them from a registry of your own, copy a build's OCI layout there with `mvmctl plugin push <layout> <repository>`. A blob over `--chunk-bytes`, 50 MiB by default, is uploaded in chunks of that size, so no request body is larger. A registry behind a proxy with a smaller body limit needs `--chunk-bytes` below it: Cloudflare's edge refuses a body over 100 MB. The registry has to take the OCI distribution's chunked upload, which zot and the CNCF distribution registry do.
+Plugins your workspaces use come from the registry their references name. To serve them from a registry of your own, copy a build's OCI layout there with `mvmctl plugin push <layout> <repository>`. A blob over `--chunk-bytes`, 50 MiB by default, is uploaded in chunks of that size, so no request body is larger. A registry behind a proxy with a smaller body limit needs `--chunk-bytes` below it: Cloudflare's edge refuses a body over 100 MB, so `--chunk-bytes` over 100000000 is refused. The registry has to take the OCI distribution's chunked upload, which zot and the CNCF distribution registry do.
 
 ## Connecting the cluster to garam
 

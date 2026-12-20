@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,8 +17,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	oraserr "oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
@@ -122,6 +126,14 @@ func (f *fakeRegistry) upload(w http.ResponseWriter, r *http.Request, id string,
 		id = strconv.Itoa(f.posts)
 		f.uploads[id] = []byte{}
 		next(id)
+	case http.MethodGet:
+		if _, ok := f.uploads[id]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Location", "/v2/plugins/node/blobs/uploads/"+id+"?state="+strconv.Itoa(len(f.uploads[id])))
+		w.Header().Set("Range", fmt.Sprintf("0-%d", max(len(f.uploads[id])-1, 0)))
+		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPatch:
 		if f.failPatch > 0 {
 			f.failPatch--
@@ -257,4 +269,319 @@ func TestPush_WithoutChunksIsRefusedOverTheBodyLimit(t *testing.T) {
 func TestNewChunked_RefusesAChunkThatIsNotPositive(t *testing.T) {
 	_, err := plugin.NewChunked(&remote.Repository{}, 0)
 	assert.Error(t, err)
+}
+
+// tokenRegistry fronts reg with the Bearer flow of a token registry: a request without the token
+// is answered 401 naming the token endpoint, which gives the token to a request for the push scope.
+func tokenRegistry(t *testing.T, reg *fakeRegistry) (*httptest.Server, *[]string) {
+	t.Helper()
+	const token = "chunk-token"
+	var mu sync.Mutex
+	var scopes []string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			mu.Lock()
+			scopes = append(scopes, r.URL.Query().Get("scope"))
+			mu.Unlock()
+			_, _ = io.WriteString(w, `{"token":"`+token+`"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+srv.URL+`/token",service="fake"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &scopes
+}
+
+func TestChunked_AuthenticatesEveryRequestOfTheUploadWithTheToken(t *testing.T) {
+	reg := newFakeRegistry()
+	srv, scopes := tokenRegistry(t, reg)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+	assert.Equal(t, 4, reg.patches, "every chunk got through the token check")
+	assert.Contains(t, strings.Join(*scopes, " "), "repository:plugins/node:pull,push", "the token was asked for the push scope")
+}
+
+func TestChunked_FollowsAnAbsoluteLocation(t *testing.T) {
+	reg := newFakeRegistry()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		reg.ServeHTTP(rec, r)
+		maps.Copy(w.Header(), rec.Header())
+		if l := w.Header().Get("Location"); strings.HasPrefix(l, "/") {
+			w.Header().Set("Location", srv.URL+l)
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+	assert.Equal(t, 4, reg.patches)
+}
+
+func TestChunked_ADigestTheRegistryRefusesOnTheClosingPutFailsNamingIt(t *testing.T) {
+	reg := newFakeRegistry()
+	dir, usr := bigLayout(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Query().Get("digest") == digestOf(usr) {
+			http.Error(w, `{"errors":[{"code":"DIGEST_INVALID"}]}`, http.StatusBadRequest)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), digestOf(usr))
+	assert.Contains(t, err.Error(), "closing the upload")
+	assert.Contains(t, err.Error(), "DIGEST_INVALID")
+	assert.NotContains(t, reg.blobs, digestOf(usr))
+}
+
+// A chunk the registry stored but answered 416, as when the answer was lost: the upload status
+// says it holds the chunk, so the push goes on with the next.
+func TestChunked_ResumesFromTheRegistrysOffsetAfterA416ForAChunkItHolds(t *testing.T) {
+	reg := newFakeRegistry()
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.Header.Get("Content-Range") == "1048576-2097151" {
+			lost := false
+			once.Do(func() { lost = true })
+			if lost {
+				reg.ServeHTTP(httptest.NewRecorder(), r)
+				http.Error(w, "range", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+	assert.Equal(t, 4, reg.patches, "the chunk the registry held was not sent again")
+}
+
+// A registry that keeps half of a chunk and says so in its Range: the rest of the chunk is sent.
+func TestChunked_SendsTheRestOfAChunkTheRegistryKeptHalfOf(t *testing.T) {
+	reg := newFakeRegistry()
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.Header.Get("Content-Range") == "1048576-2097151" {
+			short := false
+			once.Do(func() { short = true })
+			if short {
+				body, _ := io.ReadAll(r.Body)
+				half := body[:len(body)/2]
+				r.Body = io.NopCloser(strings.NewReader(string(half)))
+				r.ContentLength = int64(len(half))
+				r.Header.Set("Content-Range", fmt.Sprintf("1048576-%d", 1048576+len(half)-1))
+			}
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+}
+
+// A registry that holds fewer bytes than the chunk starts at has lost what the push no longer has.
+func TestChunked_FailsWhenTheRegistryHoldsLessThanTheChunkStartsAt(t *testing.T) {
+	reg := newFakeRegistry()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.Header.Get("Content-Range") == "2097152-3145727" {
+			w.Header().Set("Location", r.URL.String())
+			http.Error(w, "range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/uploads/") {
+			w.Header().Set("Range", "0-99")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, _ := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the registry holds 100 bytes")
+	assert.Contains(t, err.Error(), "the chunk at 2097152")
+}
+
+// secretState is the state token a registry puts in the Location of an upload.
+const secretState = "s3cr3t-upload-state"
+
+func secretLocations(reg *fakeRegistry, h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			rec := httptest.NewRecorder()
+			reg.ServeHTTP(rec, r)
+			maps.Copy(w.Header(), rec.Header())
+			w.Header().Set("Location", rec.Header().Get("Location")+"&token="+secretState)
+			w.WriteHeader(rec.Code)
+		case http.MethodPatch:
+			h(w, r)
+		default:
+			reg.ServeHTTP(w, r)
+		}
+	})
+}
+
+func TestChunked_AnErrorNamesThePathOfTheLocationAndNotItsQuery(t *testing.T) {
+	reg := newFakeRegistry()
+	dir, _ := bigLayout(t)
+	for name, handler := range map[string]http.HandlerFunc{
+		"a refused chunk": func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "no", http.StatusForbidden)
+		},
+		"a broken connection": func(w http.ResponseWriter, r *http.Request) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			require.NoError(t, err)
+			_ = conn.Close()
+		},
+		"an answer without a Location": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+		},
+		"an unparsable Location": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", "http://[bad/?token="+secretState)
+			w.WriteHeader(http.StatusAccepted)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(secretLocations(reg, handler))
+			t.Cleanup(srv.Close)
+			repo := repository(t, srv)
+			repo.Client = &auth.Client{Client: http.DefaultClient}
+			target, err := plugin.NewChunked(repo, bodyLimit)
+			require.NoError(t, err)
+
+			_, err = plugin.Push(t.Context(), dir, target, nil)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "/v2/plugins/node/blobs/uploads/")
+			assert.NotContains(t, err.Error(), secretState)
+			assert.NotContains(t, err.Error(), "token=")
+		})
+	}
+}
+
+func TestNewChunked_RefusesAChunkOverCloudflaresBodyLimit(t *testing.T) {
+	_, err := plugin.NewChunked(&remote.Repository{}, plugin.MaxChunkBytes+1)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Cloudflare")
+	assert.Contains(t, err.Error(), "100 MB")
+
+	_, err = plugin.NewChunked(&remote.Repository{}, plugin.MaxChunkBytes)
+	assert.NoError(t, err, "a chunk of the limit itself is taken")
+}
+
+// A registry that keeps a quarter of a chunk each time takes it in four sends: three resumes.
+func TestChunked_ResumesAChunkUpToThreeTimes(t *testing.T) {
+	reg := newFakeRegistry()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var from, to int
+		if _, err := fmt.Sscanf(r.Header.Get("Content-Range"), "%d-%d", &from, &to); err == nil && r.Method == http.MethodPatch && from >= 1048576 && from < 2097152 {
+			body, _ := io.ReadAll(r.Body)
+			quarter := body[:min(len(body), 262144)]
+			r.Body = io.NopCloser(strings.NewReader(string(quarter)))
+			r.ContentLength = int64(len(quarter))
+			r.Header.Set("Content-Range", fmt.Sprintf("%d-%d", from, from+len(quarter)-1))
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+}
+
+// An upload that holds nothing answers "0-0", which is not a byte held.
+func TestChunked_ReadsAnEmptyUploadsStatusAsNothingHeld(t *testing.T) {
+	reg := newFakeRegistry()
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && r.Header.Get("Content-Range") == "0-1048575" {
+			refuse := false
+			once.Do(func() { refuse = true })
+			if refuse {
+				w.Header().Set("Location", r.URL.String())
+				http.Error(w, "range", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
+		}
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/uploads/") {
+			rec := httptest.NewRecorder()
+			reg.ServeHTTP(rec, r)
+			w.Header().Set("Location", rec.Header().Get("Location"))
+			w.Header().Set("Range", "0-0")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	dir, usr := bigLayout(t)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	_, err = plugin.Push(t.Context(), dir, target, nil)
+	require.NoError(t, err)
+	assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+}
+
+// Content whose digest is not the descriptor's is not committed.
+func TestChunked_RefusesContentWhoseDigestIsNotTheDescriptors(t *testing.T) {
+	reg := newFakeRegistry()
+	srv := httptest.NewServer(reg)
+	t.Cleanup(srv.Close)
+	content := make([]byte, 3<<19)
+	_, _ = rand.Read(content)
+	other := make([]byte, len(content))
+	_, _ = rand.Read(other)
+	target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+	require.NoError(t, err)
+
+	err = target.Push(t.Context(), ocispec.Descriptor{
+		MediaType: "application/octet-stream", Digest: digest.Digest(digestOf(content)), Size: int64(len(content)),
+	}, strings.NewReader(string(other)))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, oraserr.ErrMismatchedDigest)
+	assert.Empty(t, reg.blobs)
 }
