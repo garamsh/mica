@@ -54,6 +54,7 @@ func TestCheck_RefusesProbesHostPathAndSecretsInAnMvmdPod(t *testing.T) {
 		paths[i] = refusal.FieldPath
 	}
 	assert.Equal(t, []string{
+		"spec.initContainers",
 		"spec.containers[0].livenessProbe",
 		"spec.containers[0].readinessProbe",
 		"spec.containers[0].startupProbe",
@@ -62,6 +63,31 @@ func TestCheck_RefusesProbesHostPathAndSecretsInAnMvmdPod(t *testing.T) {
 		"spec.containers[0].env[0]",
 		"spec.volumes[1].secret",
 	}, paths)
+}
+
+func TestCheck_RefusesASecondContainerAndAnInitContainerNamingTheCapability(t *testing.T) {
+	tests := []struct {
+		name string
+		spec corev1.PodSpec
+		path string
+	}{
+		{"a second container", corev1.PodSpec{Containers: []corev1.Container{{Name: "a"}, {Name: "b"}}}, "spec.containers"},
+		{"an init container", corev1.PodSpec{Containers: []corev1.Container{{Name: "a"}}, InitContainers: []corev1.Container{{Name: "i"}}}, "spec.initContainers"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.spec.RuntimeClassName = new("mvmd-light")
+
+			refusals := checker.Check(tt.spec)
+
+			if assert.Len(t, refusals, 1) {
+				assert.Equal(t, tt.path, refusals[0].FieldPath)
+				assert.Contains(t, refusals[0].Reason, "does not announce multi-container")
+			}
+		})
+	}
+	other := corev1.PodSpec{RuntimeClassName: new("runc"), Containers: []corev1.Container{{Name: "a"}, {Name: "b"}}}
+	assert.Empty(t, checker.Check(other), "a Pod of another RuntimeClass is not looked at")
 }
 
 func TestCheck_RefusalsNameNoValueOfTheSpec(t *testing.T) {

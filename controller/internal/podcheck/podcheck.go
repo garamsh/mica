@@ -1,6 +1,7 @@
 // Package podcheck decides which Pods of an mvmd RuntimeClass mvm-controller refuses at admission:
 // one with a liveness, readiness or startup probe, which a paused VM would fail (ADR 0118 item 2),
-// one with a hostPath volume (ADR 0118 item 11), and one that holds a secret reference, as
+// one with a hostPath volume (ADR 0118 item 11), one with more than one regular container or with
+// an init container, which the class does not announce multi-container for (ADR 0193 item 10), and one that holds a secret reference, as
 // lib/podpolicy judges it (ADR 0118 item 9, ADR 0119 item 4). A Pod of any other RuntimeClass, or
 // of none, is not looked at.
 package podcheck
@@ -36,8 +37,8 @@ func (c Checker) Applies(spec corev1.PodSpec) bool {
 	return ok
 }
 
-// Check returns one Refusal for every probe, hostPath volume and secret reference in spec when
-// spec names one of the Checker's RuntimeClasses, and none otherwise. The probes come first, in
+// Check returns one Refusal for a second container, for init containers, and for every probe, hostPath volume and secret reference in spec when
+// spec names one of the Checker's RuntimeClasses, and none otherwise. The container refusals come first, then the probes, in
 // containers and then init containers, then the hostPath volumes, then the secret references in
 // lib/podpolicy's order. A Refusal holds a field path and a reason, never a value of the spec.
 func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
@@ -45,6 +46,12 @@ func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
 		return nil
 	}
 	var refusals []podpolicy.Refusal
+	if len(spec.Containers) > 1 {
+		refusals = append(refusals, podpolicy.Refusal{FieldPath: "spec.containers", Reason: multiContainerReason})
+	}
+	if len(spec.InitContainers) > 0 {
+		refusals = append(refusals, podpolicy.Refusal{FieldPath: "spec.initContainers", Reason: multiContainerReason})
+	}
 	for i, container := range spec.Containers {
 		refusals = append(refusals, probes(container, fmt.Sprintf("spec.containers[%d]", i))...)
 	}
@@ -61,6 +68,11 @@ func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
 	}
 	return append(refusals, podpolicy.CheckSecrets(spec)...)
 }
+
+// multiContainerReason is why a second container or an init container is refused: the RuntimeClass
+// runs one container in a sandbox and does not announce multi-container in
+// sandbox.garam.sh/capabilities.
+const multiContainerReason = "this RuntimeClass does not announce multi-container: a Pod of an mvmd RuntimeClass has one container and no init container"
 
 // probeReason is why a probe is refused: the VM under a sleeping Pod is paused, and kubelet would
 // restart or unready a workspace that is only asleep.
