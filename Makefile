@@ -336,7 +336,9 @@ envtest-assets:
 # kernel and on the Driver E2E_DRIVER selects (firecracker, the default, or cloud-hypervisor) over
 # its pinned VMM binary, with the Guest Agent's and the converter's initrds, against a registry the
 # tests serve themselves. The tests pull images through the runtime API, read what the converter
-# microVM made, and check the pre-boot check of the cache. They run as root, and under passwordless
+# microVM made, and check the pre-boot check of the cache. One runs a Pod through the pinned
+# containerd's CRI plugin and crictl (tooling/containerd/fetch.sh), the built shim and the built
+# mvm-node onto that mvmd, as on a cluster node. They run as root, and under passwordless
 # sudo when this user is not; they need read and write access to /dev/kvm, under Cloud Hypervisor
 # the host's virtiofsd at /usr/libexec/virtiofsd, and a Linux with fs-verity on ext4 and loop
 # mounts. Like test-firecracker, it is not part of ci and a missing
@@ -357,6 +359,12 @@ test-e2e: guest-initrd converter-initrd
 	@set -e; \
 	mkdir -p e2e/target; \
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd ./cmd/mvmd && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd-supervisor ./cmd/mvmd-supervisor); \
+	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mvmd-v2 ./cmd/containerd-shim-mvmd-v2); \
+	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvm-node ./cmd/mvm-node); \
+	tooling/containerd/fetch.sh tooling/containerd/target; \
+	set -a; . tooling/containerd/target/inputs.env; set +a; \
+	export MVMD_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mvmd-v2; \
+	export MVMD_E2E_MVM_NODE=$(CURDIR)/e2e/target/mvm-node; \
 	case "$(E2E_DRIVER)" in firecracker|cloud-hypervisor) ;; *) echo "$@: E2E_DRIVER is \"$(E2E_DRIVER)\", not firecracker or cloud-hypervisor" >&2; exit 1;; esac; \
 	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	set -a; . tooling/firecracker/target/inputs.env; set +a; \

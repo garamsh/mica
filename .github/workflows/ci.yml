@@ -132,6 +132,7 @@ jobs:
               - *check-host
             go-e2e:
               - e2e/**
+              - packaging/containerd/20-mvmd.toml
               - packaging/systemd/mvmd.service
               - *lib-runtimeapi
               - *check-host
@@ -267,6 +268,13 @@ jobs:
               - e2e/**
               - tooling/firecracker/**
               - tooling/cloud-hypervisor/**
+              # The containerd path's test runs the built shim and mvm-node under the handlers'
+              # containerd drop-in, on the pinned containerd and crictl.
+              - host/**
+              - shim/**
+              - *lib-shimapi
+              - packaging/containerd/20-mvmd.toml
+              - tooling/containerd/**
               - *kvm
       # The paths no job reads: the documents, the files of the repository's own housekeeping and
       # the workflows other than this one. Any other path is one this file has not classified, and
@@ -660,18 +668,22 @@ jobs:
             lib/runtimeapi/go.sum
             daemon/go.sum
             e2e/go.sum
+            host/go.sum
+            shim/go.sum
             tooling/protogen/go.sum
       - uses: ./.github/actions/erofs-downloads
-      # The downloads of both fetch.sh scripts: the tests run under each Driver and fetch the
-      # Firecracker kernel under both.
+      # The downloads of both Drivers' fetch.sh scripts, since the tests run under each Driver and
+      # fetch the Firecracker kernel under both, and of the containerd and crictl the containerd
+      # path's test runs.
       - name: Name the pinned downloads
         id: pins
-        run: echo "key=$(cat tooling/firecracker/fetch.sh tooling/cloud-hypervisor/fetch.sh | grep -E '^[A-Za-z0-9_]+=[0-9a-f]{64}$' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(cat tooling/firecracker/fetch.sh tooling/cloud-hypervisor/fetch.sh tooling/containerd/fetch.sh | grep -E '^[A-Za-z0-9_]+=[0-9a-f]{64}$' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             tooling/firecracker/target/dl
             tooling/cloud-hypervisor/target/dl
+            tooling/containerd/target/dl
           key: e2e-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
       # The built virtiofsd is kept under its version, so only a new version builds it again.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
