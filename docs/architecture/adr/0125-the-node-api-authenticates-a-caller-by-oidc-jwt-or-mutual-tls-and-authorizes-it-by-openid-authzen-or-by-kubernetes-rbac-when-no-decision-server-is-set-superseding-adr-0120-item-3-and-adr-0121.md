@@ -1,6 +1,6 @@
 # ADR 0125: The node API authenticates a caller by OIDC/JWT or mutual TLS and authorizes it by OpenID AuthZEN, or by Kubernetes RBAC when no decision server is set, superseding ADR 0120 item 3 and ADR 0121
 
-> Status: accepted; items 6 and 7 amended by [ADR 0166](./0166-the-node-api-records-a-sandboxs-exposed-ports-in-an-annotation-answers-each-ports-url-from-the-nodeapi-sections-template-and-passes-http-and-websocket-to-it-as-the-action-sandbox-port-proxy-amending-adr-0125-items-6-and-7.md); item 2 amended by [ADR 0203](./0203-the-node-api-reads-the-outermost-act-of-a-callers-token-as-its-actor-and-logs-the-caller-and-actor-of-every-allowed-call-amending-adr-0125-item-2.md)
+> Status: accepted; items 6 and 7 amended by [ADR 0166](./0166-the-node-api-records-a-sandboxs-exposed-ports-in-an-annotation-answers-each-ports-url-from-the-nodeapi-sections-template-and-passes-http-and-websocket-to-it-as-the-action-sandbox-port-proxy-amending-adr-0125-items-6-and-7.md); item 2 amended by [ADR 0203](./0203-the-node-api-reads-the-outermost-act-of-a-callers-token-as-its-actor-and-logs-the-caller-and-actor-of-every-allowed-call-amending-adr-0125-item-2.md); items 6 and 8 amended by [ADR 0204](./0204-the-node-api-passes-the-callers-actor-to-the-decision-server-in-context-actor-and-caches-a-decision-per-actor-amending-adr-0125-items-6-and-8.md)
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

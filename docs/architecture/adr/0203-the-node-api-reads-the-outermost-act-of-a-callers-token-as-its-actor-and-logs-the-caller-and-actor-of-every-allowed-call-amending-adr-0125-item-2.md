@@ -1,6 +1,6 @@
 # ADR 0203: The node API reads the outermost `act` of a caller's token as its actor and logs the caller and actor of every allowed call, amending ADR 0125 item 2
 
-> Status: accepted
+> Status: accepted; item 4 amended by [ADR 0204](./0204-the-node-api-passes-the-callers-actor-to-the-decision-server-in-context-actor-and-caches-a-decision-per-actor-amending-adr-0125-items-6-and-8.md)
 > Date: 2026-12-21
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
