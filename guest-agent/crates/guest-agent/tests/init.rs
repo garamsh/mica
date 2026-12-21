@@ -552,9 +552,25 @@ impl Pod for TestPod {
         Ok(())
     }
 
-    fn prepare(&self, volumes: &[VolumeSpec], _network: &NetworkConfig) -> io::Result<()> {
+    fn prepare(
+        &self,
+        volumes: &[VolumeSpec],
+        _network: &NetworkConfig,
+        share_process_namespace: bool,
+    ) -> io::Result<()> {
         let names: Vec<&str> = volumes.iter().map(|volume| volume.name.as_str()).collect();
-        self.log.push(format!("pod prepare [{}]", names.join(" ")));
+        let shared = if share_process_namespace {
+            " sharing processes"
+        } else {
+            ""
+        };
+        self.log
+            .push(format!("pod prepare [{}]{shared}", names.join(" ")));
+        Ok(())
+    }
+
+    fn remove_layer(&self, name: &str) -> io::Result<()> {
+        self.log.push(format!("pod remove layer {name}"));
         Ok(())
     }
 
@@ -4582,6 +4598,7 @@ impl Agent {
                     size_bytes: 0,
                     image_uuid: String::new(),
                 }],
+                share_process_namespace: false,
             }),
             ..BootRequest::default()
         }
@@ -4687,6 +4704,26 @@ async fn a_pod_boot_mounts_the_root_disk_alone_and_runs_nothing_until_a_containe
             .any(|entry| entry.starts_with("console:")),
         "{:?}",
         agent.log.entries()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pod_that_shares_its_process_namespace_has_it_made_at_the_boot() -> Result {
+    let mut agent = Agent::start().await?;
+    let mut request = agent.pod_request();
+    if let Some(pod) = request.pod.as_mut() {
+        pod.share_process_namespace = true;
+    }
+
+    agent.client.boot(request).await?;
+
+    assert!(
+        agent
+            .pod_calls()
+            .contains(&"pod prepare [shared] sharing processes".to_owned()),
+        "{:?}",
+        agent.pod_calls()
     );
     Ok(())
 }
@@ -4972,6 +5009,32 @@ async fn plugins_for_a_container_merge_over_its_trees_and_run_its_services_in_it
         .await
         .unwrap_err();
     assert_eq!(refused.code(), Code::FailedPrecondition);
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_container_the_agent_does_not_hold_removes_its_kept_layer() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let delete = |name: &str| DeleteContainerRequest { name: name.into() };
+
+    agent.client.delete_container(delete("gone")).await?;
+    let refused = agent
+        .client
+        .delete_container(delete("../escape"))
+        .await
+        .unwrap_err();
+
+    let calls = agent.pod_calls();
+    assert!(
+        calls.contains(&"pod remove layer gone".to_owned()),
+        "{calls:?}"
+    );
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    assert!(
+        !calls.iter().any(|call| call.contains("escape")),
+        "{calls:?}"
+    );
     Ok(())
 }
 

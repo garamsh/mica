@@ -185,6 +185,18 @@ func (m Machine) container(name string) (Container, bool) {
 // (runtime-api.md, RA-181).
 const ExitUnderneath = 255
 
+// The reasons of the end a container's Machine's end gives it, which tell it from an end of the
+// container's own: a container so ended is the one a restart of the Machine starts again.
+const (
+	reasonEndedUnderneath = "the Machine ended under the container"
+	reasonEndedUnstarted  = "the Machine ended before the container started"
+)
+
+// cutShort is whether the container's end is the one its Machine's end gave it.
+func (c Container) cutShort() bool {
+	return c.State == ContainerExited && c.Exit != nil && (c.Exit.Reason == reasonEndedUnderneath || c.Exit.Reason == reasonEndedUnstarted)
+}
+
 // ContainerScope is a call's container, carried in its context: the guest
 // calls of a Machine act on the guest's own root, or on a container's.
 type containerKey struct{}
@@ -223,8 +235,7 @@ type GuestContainer struct {
 	ImageUUID string
 	// Run is the command line, environment, user and working directory the
 	// container's spec and its image make together.
-	Run  ExecSpec
-	User string
+	Run ExecSpec
 }
 
 // GuestContainerStatus is what the guest answers of a container.
@@ -433,7 +444,8 @@ func (s *service) guestContainer(c ContainerSpec, located LocatedImage, uuid str
 	if err != nil {
 		return GuestContainer{}, err
 	}
-	return GuestContainer{ContainerSpec: c, ImageUUID: uuid, Run: run, User: user}, nil
+	run.User = user
+	return GuestContainer{ContainerSpec: c, ImageUUID: uuid, Run: run}, nil
 }
 
 func (s *service) locateImage(ctx context.Context, digest ImageDigest) (LocatedImage, error) {
@@ -635,8 +647,10 @@ func (m Machine) guestPod() (*GuestPod, error) {
 }
 
 // StartContainer starts the process of a Created container; a Running one is a
-// success, and an Exited one is ErrPreconditionFailed: a restart is a new
-// container.
+// success. An Exited one the guest still holds is ErrPreconditionFailed: a
+// restart is a new container. An Exited one the guest no longer holds, because
+// the Machine ended and has started again, is made again in the guest over the
+// writable layer the root disk kept, and started.
 func (s *service) StartContainer(ctx context.Context, id MachineID, name string) error {
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, 0)
@@ -653,7 +667,7 @@ func (s *service) StartContainer(ctx context.Context, id MachineID, name string)
 	case ContainerRunning:
 		return nil
 	case ContainerExited:
-		return fail(ErrPreconditionFailed, "container %q has exited; a restart is a new container", name)
+		return s.restartContainer(ctx, rec, m, c)
 	}
 	status, err := s.guest.StartContainer(ctx, id, name)
 	if err != nil {
@@ -663,6 +677,53 @@ func (s *service) StartContainer(ctx context.Context, id MachineID, name string)
 	i := slices.IndexFunc(next.Containers, func(x Container) bool { return x.Name == name })
 	next.Containers[i].StartedAt = s.clock.Now()
 	next.Containers[i].applyStatus(status, s.clock.Now())
+	if err := s.commit(ctx, rec, next); err != nil {
+		return s.unrecorded(rec, err)
+	}
+	return nil
+}
+
+// restartContainer starts an Exited container again on the writable layer its
+// Machine's root disk kept. The guest answers a container it still holds as it
+// stands, Exited: its process ended in a guest that kept running, and that is a
+// new container, not a restart. One it does not hold is Created over the layer
+// its name has on the root disk.
+func (s *service) restartContainer(ctx context.Context, rec *Record, m Machine, c Container) error {
+	refused := fail(ErrPreconditionFailed, "container %q has exited; a restart is a new container", c.Name)
+	if !c.cutShort() {
+		// Its process ended of itself, as an init container's does.
+		return refused
+	}
+	defer s.catalog.HoldImage(c.Image)()
+	located, err := s.locateImage(ctx, c.Image)
+	if err != nil {
+		return err
+	}
+	l, ok := m.image(c.Image)
+	if !ok {
+		return refused
+	}
+	gc, err := s.guestContainer(c.ContainerSpec, located, l.UUID)
+	if err != nil {
+		return err
+	}
+	status, err := s.guest.CreateContainer(ctx, m.ID, gc)
+	if err != nil {
+		return guestFailure(err, "restart container")
+	}
+	if status.State != ContainerCreated {
+		return refused
+	}
+	status, err = s.guest.StartContainer(ctx, m.ID, c.Name)
+	if err != nil {
+		return guestFailure(err, "start container")
+	}
+	next := m.clone()
+	i := slices.IndexFunc(next.Containers, func(x Container) bool { return x.Name == c.Name })
+	now := s.clock.Now()
+	next.Containers[i].State, next.Containers[i].Exit, next.Containers[i].EndedAt = ContainerCreated, nil, time.Time{}
+	next.Containers[i].StartedAt = now
+	next.Containers[i].applyStatus(status, now)
 	if err := s.commit(ctx, rec, next); err != nil {
 		return s.unrecorded(rec, err)
 	}
@@ -760,6 +821,10 @@ func (s *service) DeleteContainer(ctx context.Context, id MachineID, name string
 	}
 	next := m.clone()
 	next.Containers = slices.DeleteFunc(next.Containers, func(x Container) bool { return x.Name == name })
+	if !running && !slices.Contains(next.DeletedLayers, name) {
+		// The guest is not there to remove the layer: the next boot does.
+		next.DeletedLayers = append(next.DeletedLayers, name)
+	}
 	s.unfollowContainerProbes(id, name)
 	if !next.imageUsed(c.Image, "") {
 		if _, attached := next.image(c.Image); attached {
@@ -807,12 +872,15 @@ func (s *service) settleContainers(ctx context.Context, id MachineID) {
 		if c.State != ContainerRunning {
 			continue
 		}
-		record, err := s.guest.ReadExecOutput(WithContainer(ctx, c.Name), id, entrypointExec, 0, 1, func(OutputChunk) error { return nil })
-		if err != nil || record.Status == ExecStarted {
+		// A repeated start of a started container answers it as it is and
+		// starts nothing (guest.proto, StartContainer). Reading its process's
+		// output would not do: that stream follows the output and ends only
+		// when the process does.
+		status, err := s.guest.StartContainer(ctx, id, c.Name)
+		if err != nil || status.State != ContainerExited {
 			continue
 		}
-		next.Containers[i].State = ContainerExited
-		next.Containers[i].applyStatus(GuestContainerStatus{State: ContainerExited, Process: &record}, s.clock.Now())
+		next.Containers[i].applyStatus(status, s.clock.Now())
 		changed = true
 	}
 	if changed {
@@ -831,11 +899,11 @@ func (m Machine) endContainers(now time.Time) Machine {
 		switch c.State {
 		case ContainerRunning:
 			m.Containers[i].State = ContainerExited
-			m.Containers[i].Exit = &ExecRecord{ID: entrypointExec, Status: ExecExited, ExitCode: ExitUnderneath}
+			m.Containers[i].Exit = &ExecRecord{ID: entrypointExec, Status: ExecExited, ExitCode: ExitUnderneath, Reason: reasonEndedUnderneath}
 			m.Containers[i].EndedAt = now
 		case ContainerCreated:
 			m.Containers[i].State = ContainerExited
-			m.Containers[i].Exit = &ExecRecord{ID: entrypointExec, Status: ExecNotStarted, Reason: "the Machine ended before the container started"}
+			m.Containers[i].Exit = &ExecRecord{ID: entrypointExec, Status: ExecNotStarted, Reason: reasonEndedUnstarted}
 		}
 	}
 	return m

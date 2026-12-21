@@ -26,6 +26,9 @@ type SuspendSnapshot struct {
 	Digest     string `json:"digest"`
 	// ImageDigest is the image of the VM the snapshot was taken of.
 	ImageDigest string `json:"imageDigest,omitempty"`
+	// Images are the image digests of the Pod's containers the snapshot was taken of, by their
+	// Kubernetes names; a Pod restored from it runs the same images by name (ADR 0193 item 6.4).
+	Images map[string]string `json:"images,omitempty"`
 }
 
 // ParseSuspendSnapshot reads the value of AnnotationSuspendSnapshot, refusing one that does not

@@ -74,6 +74,25 @@ const CAPABILITIES: [&str; 41] = [
     "CHECKPOINT_RESTORE",
 ];
 
+/// The capabilities a container keeps when its request names none: containerd's default set, so
+/// an unset field never keeps `SYS_ADMIN` and the like.
+const DEFAULT_CAPABILITIES: [&str; 14] = [
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FSETID",
+    "FOWNER",
+    "MKNOD",
+    "NET_RAW",
+    "SETGID",
+    "SETUID",
+    "SETFCAP",
+    "SETPCAP",
+    "NET_BIND_SERVICE",
+    "SYS_CHROOT",
+    "KILL",
+    "AUDIT_WRITE",
+];
+
 /// A volume bound into a container, parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VolumeMount {
@@ -110,8 +129,9 @@ pub struct ContainerSpec {
     pub files: Vec<BootFile>,
     /// The probes run against its process.
     pub probes: Vec<ProbeSpec>,
-    /// The capabilities its process keeps, by number; `None` keeps every one.
-    pub capabilities: Option<Vec<u8>>,
+    /// The capabilities its process keeps, by number: those named, or [`DEFAULT_CAPABILITIES`]
+    /// when the request names none.
+    pub capabilities: Vec<u8>,
     /// Its cgroup's CPU bound in thousandths of a vCPU; 0 for none.
     pub cpu_millis: u64,
     /// Its cgroup's memory bound in bytes; 0 for none.
@@ -185,15 +205,17 @@ impl ContainerSpec {
         if let Some(size) = &request.terminal {
             crate::terminal::window(size)?;
         }
-        let capabilities = request
-            .capabilities
-            .map(|kept| {
-                kept.names
-                    .iter()
-                    .map(|name| capability(name))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .transpose()?;
+        let capabilities = match &request.capabilities {
+            Some(kept) => kept
+                .names
+                .iter()
+                .map(|name| capability(name))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => DEFAULT_CAPABILITIES
+                .iter()
+                .map(|name| capability(name))
+                .collect::<Result<Vec<_>, _>>()?,
+        };
         let mut mounts = Vec::with_capacity(request.mounts.len());
         for mount in request.mounts {
             if !volumes.iter().any(|volume| volume.name == mount.volume) {
@@ -633,7 +655,10 @@ impl Containers {
     pub(crate) async fn delete(&self, host: &Host, name: &str) -> Result<(), Error> {
         let _turn = self.changes.lock().await;
         let Some(container) = self.find(name) else {
-            return Ok(());
+            // A guest that booted again holds no container, and the root disk still has its layer.
+            check_name(name)?;
+            let (pod, name) = (host.pod.clone(), name.to_owned());
+            return blocking("remove the writable layer", move || pod.remove_layer(&name)).await;
         };
         if container.running() {
             return Err(Error::PreconditionFailed(format!(
@@ -753,16 +778,24 @@ mod tests {
         };
         let spec =
             ContainerSpec::parse(with(&["CAP_NET_BIND_SERVICE", "chown"]), &volumes()).unwrap();
-        assert_eq!(spec.capabilities, Some(vec![10, 0]));
+        assert_eq!(spec.capabilities, vec![10, 0]);
         assert!(matches!(
             ContainerSpec::parse(with(&["CAP_FLY"]), &volumes()),
             Err(Error::Invalid(_))
         ));
-        assert_eq!(
-            ContainerSpec::parse(request(), &volumes())
+        // An unset field keeps containerd's default set, never every capability.
+        let default = ContainerSpec::parse(request(), &volumes())
+            .unwrap()
+            .capabilities;
+        assert_eq!(default.len(), DEFAULT_CAPABILITIES.len());
+        assert!(default.contains(&27), "MKNOD is in the default set");
+        assert!(!default.contains(&21), "SYS_ADMIN is not");
+        // An empty list keeps none.
+        assert!(
+            ContainerSpec::parse(with(&[]), &volumes())
                 .unwrap()
-                .capabilities,
-            None
+                .capabilities
+                .is_empty()
         );
     }
 

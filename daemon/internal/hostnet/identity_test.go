@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -185,10 +186,13 @@ func TestApply_RefusesAMachineThatHoldsNoIdentity(t *testing.T) {
 }
 
 func TestTapName_IsStableDistinctAndFitsADevice(t *testing.T) {
-	assert.Equal(t, tapName("a"), tapName("a"))
-	assert.NotEqual(t, tapName("a"), tapName("b"))
-	assert.LessOrEqual(t, len(tapName("a-very-long-machine-identifier-indeed")), 15, "a device name is at most 15 bytes")
-	assert.Contains(t, tapName("a"), tapPrefix)
+	nm := namesOf(DefaultName)
+	assert.Equal(t, nm.tapName("a"), nm.tapName("a"))
+	assert.NotEqual(t, nm.tapName("a"), nm.tapName("b"))
+	assert.LessOrEqual(t, len(nm.tapName("a-very-long-machine-identifier-indeed")), 15, "a device name is at most 15 bytes")
+	assert.True(t, strings.HasPrefix(nm.tapName("a"), "mvmd"), "the default name keeps the taps every daemon made before")
+	assert.True(t, strings.HasPrefix(nm.slotName(0), "mvms"), "and the slots")
+	assert.Equal(t, "mvmd", nm.tables().inet.Name, "and the tables")
 }
 
 func TestLinkLocalOf_IsTheEUI64AddressOfTheMAC(t *testing.T) {

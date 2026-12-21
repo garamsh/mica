@@ -905,7 +905,10 @@ message CreateContainerResponse {
 }
 
 // StartContainerRequest starts the process of a Created container; a Running
-// one is a success with no change, and an Exited one PRECONDITION_FAILED: a
+// one is a success with no change. An Exited one whose process ended in a VM
+// that ended under it (exit 255) starts again once the Machine is Running, on
+// the writable layer the container kept, so what it wrote is there; its exit
+// and end time are cleared. Any other Exited one is PRECONDITION_FAILED: a
 // restart is a new container.
 message StartContainerRequest {
   string machine_id = 1;
@@ -1869,6 +1872,26 @@ message ConsoleResponse {
 
 message PullImageRequest {
   ImageRef image = 1;
+  // What the pull may present to a registry, by the registry's host or
+  // host:port as the repository of `image` names it: the `auths` of a
+  // Kubernetes dockerconfigjson Secret. At most 16. Release 13
+  // (runtime-api.md, RA-195). Input only: the node uses an entry for the
+  // pull of this call alone, only at the registry it is named for, and never
+  // records it, logs it or returns it.
+  map<string, RegistryCredential> registry_credentials = 2;
+}
+
+// RegistryCredential is a username and password, or an identity token, for
+// one registry. Its secrets carry debug_redact, which the protobuf runtimes
+// that implement it honour; Go's does not, so a Go program does not print a
+// request holding one.
+message RegistryCredential {
+  // With a password; empty with an identity token.
+  string username = 1;
+  string password = 2 [debug_redact = true];
+  // A registry's identity (refresh) token, in place of a username and
+  // password.
+  string identity_token = 3 [debug_redact = true];
 }
 
 message PullImageResponse {}

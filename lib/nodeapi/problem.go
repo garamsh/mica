@@ -31,6 +31,9 @@ const (
 	// ProblemSandboxNotRunning: the Sandbox's VM is in a state the call does
 	// not act on, such as stopped.
 	ProblemSandboxNotRunning ProblemName = "sandbox-not-running"
+	// ProblemContainerNotFound: the container a call names is neither a
+	// regular container nor a sidecar of the Sandbox's Pod.
+	ProblemContainerNotFound ProblemName = "container-not-found"
 	// ProblemRuntimeUnavailable: the node's runtime did not answer.
 	ProblemRuntimeUnavailable ProblemName = "runtime-unavailable"
 	// ProblemRuntimeFailed: the node's runtime refused or failed the call.
@@ -72,6 +75,7 @@ var problemStatus = map[ProblemName]int{
 	ProblemInvalidRequest:           http.StatusBadRequest,
 	ProblemSandboxNotFound:          http.StatusNotFound,
 	ProblemSandboxNotRunning:        http.StatusConflict,
+	ProblemContainerNotFound:        http.StatusNotFound,
 	ProblemRuntimeUnavailable:       http.StatusServiceUnavailable,
 	ProblemRuntimeFailed:            http.StatusBadGateway,
 	ProblemFileNotFound:             http.StatusNotFound,
@@ -92,6 +96,7 @@ var problemTitle = map[ProblemName]string{
 	ProblemInvalidRequest:           "The request breaks the call's rules",
 	ProblemSandboxNotFound:          "The node runs no VM for this Sandbox",
 	ProblemSandboxNotRunning:        "The Sandbox's VM is not in a state this call acts on",
+	ProblemContainerNotFound:        "The Pod has no regular container or sidecar of this name",
 	ProblemRuntimeUnavailable:       "The node's runtime did not answer",
 	ProblemRuntimeFailed:            "The node's runtime refused or failed the call",
 	ProblemFileNotFound:             "The guest path names nothing",

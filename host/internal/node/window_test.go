@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,10 +79,28 @@ func (f fakeReleases) ControllerRelease(_ context.Context, rc string) (string, e
 	return f[rc], nil
 }
 
-type fakeNodeConditions struct{ written []corev1.NodeCondition }
+type fakeNodeConditions struct{ all []corev1.NodeCondition }
 
 func (f *fakeNodeConditions) SetNodeCondition(_ context.Context, _ string, c corev1.NodeCondition) error {
-	f.written = append(f.written, c)
+	f.all = append(f.all, c)
+	return nil
+}
+
+// of answers the conditions of type t written, in order.
+func (f *fakeNodeConditions) of(t corev1.NodeConditionType) []corev1.NodeCondition {
+	var out []corev1.NodeCondition
+	for _, c := range f.all {
+		if c.Type == t {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+type fakeWarnings struct{ reasons, messages []string }
+
+func (f *fakeWarnings) RecordNodeWarning(_ context.Context, _, reason, message string) error {
+	f.reasons, f.messages = append(f.reasons, reason), append(f.messages, message)
 	return nil
 }
 
@@ -91,33 +110,114 @@ func TestWindowReporterWritesTheReleaseWindowOnTheNode(t *testing.T) {
 	w := NewWindow("v0.3.0")
 	releases := fakeReleases{"mvmd-computer": "v0.3.2"}
 	nodes := &fakeNodeConditions{}
-	r := NewWindowReporter(w, releases, nodes, "node-1", []string{"mvmd-computer", "mvmd-light"}, 0, testLog())
+	r := NewWindowReporter(w, releases, nodes, nil, "node-1", []string{"mvmd-computer", "mvmd-light"}, 0, testLog())
 	require.NoError(t, w.Shim("v0.3.0"))
 
 	r.pass(t.Context())
-	require.Len(t, nodes.written, 1)
-	assert.Equal(t, WindowConditionType, nodes.written[0].Type)
-	assert.Equal(t, corev1.ConditionTrue, nodes.written[0].Status)
-	assert.Equal(t, "node agent v0.3.0, shim v0.3.0, controller v0.3.2", nodes.written[0].Message)
+	require.Len(t, nodes.of(WindowConditionType), 1)
+	assert.Equal(t, WindowConditionType, nodes.of(WindowConditionType)[0].Type)
+	assert.Equal(t, corev1.ConditionTrue, nodes.of(WindowConditionType)[0].Status)
+	assert.Equal(t, "node agent v0.3.0, shim v0.3.0, controller v0.3.2", nodes.of(WindowConditionType)[0].Message)
 	r.pass(t.Context())
-	assert.Len(t, nodes.written, 1, "an unchanged window is not written again")
+	assert.Len(t, nodes.of(WindowConditionType), 1, "an unchanged window is not written again")
 
 	releases["mvmd-computer"] = "v0.5.0"
 	r.pass(t.Context())
-	require.Len(t, nodes.written, 2)
-	assert.Equal(t, corev1.ConditionFalse, nodes.written[1].Status)
-	assert.Equal(t, ReasonControllerOutside, nodes.written[1].Reason)
+	require.Len(t, nodes.of(WindowConditionType), 2)
+	assert.Equal(t, corev1.ConditionFalse, nodes.of(WindowConditionType)[1].Status)
+	assert.Equal(t, ReasonControllerOutside, nodes.of(WindowConditionType)[1].Reason)
 	assert.Error(t, w.Refusal())
 
 	releases["mvmd-computer"], releases["mvmd-light"] = errRead, errRead
 	r.pass(t.Context())
-	assert.Len(t, nodes.written, 2, "a failed read leaves the condition as it was")
+	assert.Len(t, nodes.of(WindowConditionType), 2, "a failed read leaves the condition as it was")
 	assert.Error(t, w.Refusal(), "a failed read keeps the refusal of the last release known")
 
 	releases["mvmd-light"] = ""
 	delete(releases, "mvmd-computer")
 	r.pass(t.Context())
-	require.Len(t, nodes.written, 3)
-	assert.Equal(t, corev1.ConditionUnknown, nodes.written[2].Status, "a controller that wrote no release is not checked")
+	require.Len(t, nodes.of(WindowConditionType), 3)
+	assert.Equal(t, corev1.ConditionUnknown, nodes.of(WindowConditionType)[2].Status, "a controller that wrote no release is not checked")
 	assert.NoError(t, w.Refusal())
+}
+
+// The shim's release is checked against the first that outlasts a restart of
+// the node agent: an earlier one is False, an unknown one Unknown.
+func TestShimCurrentIsFalseForAShimThatEndsVMsAtARestart(t *testing.T) {
+	for _, tc := range []struct {
+		shim   string
+		status corev1.ConditionStatus
+		reason string
+	}{
+		{"", corev1.ConditionUnknown, ReasonReleaseWindowUnstated},
+		{"not-a-release", corev1.ConditionUnknown, ReasonReleaseWindowUnstated},
+		{"v0.1.0-dev.9", corev1.ConditionFalse, ReasonShimBehind},
+		{"v0.1.0-dev.14", corev1.ConditionFalse, ReasonShimBehind},
+		{"v0.1.0-dev.15", corev1.ConditionTrue, ReasonShimCurrent},
+		{"v0.1.0-dev.17", corev1.ConditionTrue, ReasonShimCurrent},
+		{"v0.1.0", corev1.ConditionTrue, ReasonShimCurrent},
+	} {
+		w := NewWindow("v0.1.0-dev.17")
+		_ = w.Shim(tc.shim)
+		status, reason, message := w.ShimCurrent()
+		assert.Equal(t, tc.status, status, tc.shim)
+		assert.Equal(t, tc.reason, reason, tc.shim)
+		if tc.status == corev1.ConditionFalse {
+			assert.Contains(t, message, "the shim is of "+tc.shim+", before "+RestartSafeShim, tc.shim)
+		}
+	}
+}
+
+// The reporter writes whether the shim outlasts a restart on the Node, and
+// records one Warning Event when it turns False, not one at every pass.
+func TestWindowReporterWarnsOnTheNodeOfAShimThatEndsVMsAtARestart(t *testing.T) {
+	w := NewWindow("v0.1.0-dev.17")
+	nodes, warnings := &fakeNodeConditions{}, &fakeWarnings{}
+	r := NewWindowReporter(w, fakeReleases{"mvmd-light": "v0.1.0-dev.17"}, nodes, warnings, "node-1", []string{"mvmd-light"}, 0, testLog())
+
+	r.pass(t.Context())
+	require.Len(t, nodes.of(ShimCurrentConditionType), 1)
+	assert.Equal(t, corev1.ConditionUnknown, nodes.of(ShimCurrentConditionType)[0].Status, "no shim has stated its release yet")
+	assert.Empty(t, warnings.reasons)
+
+	require.NoError(t, w.Shim("v0.1.0-dev.9"))
+	select {
+	case <-w.seen:
+	default:
+		t.Fatal("a shim's Info does not wake the reporter")
+	}
+	r.pass(t.Context())
+	r.pass(t.Context())
+	written := nodes.of(ShimCurrentConditionType)
+	require.Len(t, written, 2, "an unchanged condition is not written again")
+	assert.Equal(t, corev1.ConditionFalse, written[1].Status)
+	assert.Equal(t, ReasonShimBehind, written[1].Reason)
+	assert.Equal(t, []string{ReasonShimBehind}, warnings.reasons, "one Warning Event, when it turned False")
+	assert.Contains(t, warnings.messages[0], "v0.1.0-dev.9")
+
+	require.NoError(t, w.Shim("v0.1.0-dev.17"))
+	r.pass(t.Context())
+	written = nodes.of(ShimCurrentConditionType)
+	require.Len(t, written, 3)
+	assert.Equal(t, corev1.ConditionTrue, written[2].Status)
+	assert.Len(t, warnings.reasons, 1)
+}
+
+// A restarted node agent still knows the shim of the Pods it holds, which do
+// not call Info again: the release the last shim stated is in its records.
+func TestARestartedNodeAgentKeepsTheShimsRelease(t *testing.T) {
+	rt := newFakeRuntime()
+	state := t.TempDir() + "/state.json"
+	path, _ := serveShim(t, state, rt, rt.serve(t))
+	_, err := shimClient(t, path).Info(t.Context(), &v1alpha1.InfoRequest{Release: "v0.1.0-dev.9"})
+	require.NoError(t, err)
+
+	restarted, err := NewShim(state, Runtimes{testHandler: rt.serve(t)}, testLog(), time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
+	w := NewWindow("v0.1.0-dev.17")
+	restarted.SetWindow(w)
+	assert.Equal(t, "v0.1.0-dev.9", w.ShimRelease())
+	status, _, _ := w.ShimCurrent()
+	assert.Equal(t, corev1.ConditionFalse, status)
 }

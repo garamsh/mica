@@ -99,7 +99,7 @@ func guestCondition(t *testing.T, f *fakeSandboxes) *metav1.Condition {
 
 func TestReporterWritesTheEndpointAndGuestReady(t *testing.T) {
 	r, rt, sandboxes, _ := newReporter(t)
-	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1.4.0"},
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1.4.0"},
 		&v1alpha2.ProbeResult{Name: "http", Status: v1alpha2.ProbeStatus_PROBE_STATUS_PASSING})
 	r.report(t.Context())
 
@@ -116,7 +116,7 @@ func TestReporterWritesTheEndpointAndGuestReady(t *testing.T) {
 	r.report(t.Context())
 	assert.Equal(t, writes, sandboxes.writes, "an unchanged report is not written again")
 
-	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1.4.0"},
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1.4.0"},
 		&v1alpha2.ProbeResult{Name: "http", Status: v1alpha2.ProbeStatus_PROBE_STATUS_FAILING, LastFailure: "connection refused"})
 	r.now = func() time.Time { return time.Now().Add(time.Minute) }
 	r.report(t.Context())
@@ -152,7 +152,7 @@ func TestGuestReady(t *testing.T) {
 
 func TestReporterWithdrawsWhenThePodLeaves(t *testing.T) {
 	r, rt, sandboxes, client := newReporter(t)
-	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1"})
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1"})
 	r.report(t.Context())
 	require.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint])
 
@@ -166,7 +166,7 @@ func TestReporterWithdrawsWhenThePodLeaves(t *testing.T) {
 
 func TestReporterLeavesAnotherNodesEndpoint(t *testing.T) {
 	r, rt, sandboxes, client := newReporter(t)
-	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1"})
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1"})
 	r.report(t.Context())
 	// The Pod moved: another node wrote its endpoint and condition.
 	sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint] = "https://10.0.0.6:7443"
@@ -180,7 +180,7 @@ func TestReporterLeavesAnotherNodesEndpoint(t *testing.T) {
 
 func TestReporterRetriesAfterAConflict(t *testing.T) {
 	r, rt, sandboxes, _ := newReporter(t)
-	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1"})
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1"})
 	real := sandboxes.objects[ws1]
 	sandboxes.objects[ws1] = &SandboxObject{ResourceVersion: real.ResourceVersion, Annotations: real.Annotations, Conditions: real.Conditions}
 	r.sandboxes = conflictOnce{fakeSandboxes: sandboxes}
@@ -228,7 +228,7 @@ func TestReporterWithdrawsAfterARestartWhenThePodLeft(t *testing.T) {
 			client := shimClient(t, path)
 			startPod(t, client, "pod-1", "ctr-1")
 			sandboxes := &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{ws1: {ResourceVersion: "1", Annotations: map[string]string{}}}}
-			rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1"})
+			rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1"})
 			NewReporter(shim, sandboxes, "https://10.0.0.5:7443", time.Hour, testLog()).report(t.Context())
 			require.Equal(t, "https://10.0.0.5:7443", sandboxes.objects[ws1].Annotations[AnnotationNodeEndpoint], "the setup: the report is written")
 			if left {

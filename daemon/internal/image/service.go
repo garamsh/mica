@@ -64,6 +64,9 @@ func WithPullTimeout(d time.Duration) Option {
 type pullCall struct {
 	done chan struct{}
 	err  error
+	// creds is the hash of the credentials the pull brought for the image's
+	// registry, "" for none. Only a call with the same hash joins it.
+	creds string
 }
 
 type service struct {
@@ -74,6 +77,8 @@ type service struct {
 	driver     machine.Driver
 	supervisor machine.Supervision
 	settings   Settings
+
+	provenance Provenance
 
 	pullTimeout time.Duration
 	// joined is called, when set, by each Pull that waits for a pull already
@@ -104,6 +109,7 @@ func NewService(registry Registry, converter Converter, store Store, uids *machi
 		settings:    settings,
 		pullTimeout: DefaultPullTimeout,
 		pulls:       make(map[machine.ImageDigest]*pullCall),
+		provenance:  &memoryProvenance{},
 	}
 	for _, o := range options {
 		o(s)

@@ -208,12 +208,14 @@ test-rust:
 
 test-scripts:
 	packaging/release-index-test.sh
+	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
 	packaging/bundle/talos-image-test.sh
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
+	plugins/git-trailer/install-test.sh
 	plugins/node/install-test.sh
 	plugins/python/install-test.sh
 	plugins/go/install-test.sh
@@ -254,7 +256,7 @@ test-cgroup:
 test-display:
 	plugins/display/display-test.sh
 
-# test-plugins installs the Features of the default plugins node, python, go, rust and docker for
+# test-plugins installs the Features of the default plugins node, python, go, rust, docker and git-trailer for
 # real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
 # checks that each wrote nothing a plugin build refuses and runs what it installed as a user
 # (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.
@@ -262,19 +264,33 @@ test-display:
 test-plugins:
 	plugins/real-install-test.sh
 
-# test-firecracker boots the pinned Firecracker on the pinned kernel with the Guest Agent's initrd,
+# GUEST_VMLINUX is the guest kernel the Driver tests and the e2e tests boot: the one make guest-kernel
+# builds from image/pkgs/kernel/guest-naru, the kernel a release ships, so a test boots what the
+# Guest Agent's Pod form needs (project quotas, cgroups). It is a file rule with no prerequisites:
+# a missing kernel is built, and a kernel that is there is not, so CI keeps it between runs under
+# a key over the files it is built from, and a developer rebuilds by make guest-kernel after a change.
+GUEST_KERNEL := $(BUILD)/guest-kernel
+GUEST_VMLINUX := $(GUEST_KERNEL)/kernel-guest-naru/vmlinux
+$(GUEST_VMLINUX):
+	$(MAKE) guest-kernel
+
+# guest_kernel_env names the kernel and its digest to a test as MVMD_KERNEL and MVMD_KERNEL_SHA256.
+guest_kernel_env = export MVMD_KERNEL=$(GUEST_VMLINUX) MVMD_KERNEL_SHA256=$$(sha256sum $(GUEST_VMLINUX) | cut -d' ' -f1)
+
+# test-firecracker boots the pinned Firecracker on the guest kernel with the Guest Agent's initrd,
 # through the Driver, as the user running it. It needs read and write access to /dev/kvm, and it is
 # not part of ci: a runner without KVM would fail it, so the pipeline runs it as a job of its own.
-# tooling/firecracker/fetch.sh fetches the two inputs by their pinned digests; a missing input fails
-# the tests and never skips them.
+# tooling/firecracker/fetch.sh fetches Firecracker by its pinned digest, and the kernel is
+# GUEST_VMLINUX; a missing input fails the tests and never skips them.
 .PHONY: guest-initrd test-firecracker test-cloud-hypervisor
 guest-initrd:
 	$(call initrd_twice,guest-agent,)
 
-test-firecracker: guest-initrd
+test-firecracker: guest-initrd $(GUEST_VMLINUX)
 	@set -e; \
 	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	set -a; . tooling/firecracker/target/inputs.env; set +a; \
+	$(guest_kernel_env); \
 	export MVMD_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
 	export MVMD_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
@@ -284,14 +300,13 @@ test-firecracker: guest-initrd
 	echo "$@: $$n test(s) passed, selected by -run '^TestReal_' under the firecracker_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
-# test-cloud-hypervisor does the same for the pinned Cloud Hypervisor, through its Driver. The kernel
-# is the one tooling/firecracker/fetch.sh pins, so that script runs for it as well; the two inputs
-# files are sourced together. Like test-firecracker it is not part of ci and a missing input fails.
-test-cloud-hypervisor: guest-initrd
+# test-cloud-hypervisor does the same for the pinned Cloud Hypervisor, through its Driver, on the
+# same kernel; Firecracker's fetch.sh does not run for it, only the Cloud Hypervisor one. Like test-firecracker it is not part of ci and a missing input fails.
+test-cloud-hypervisor: guest-initrd $(GUEST_VMLINUX)
 	@set -e; \
-	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	tooling/cloud-hypervisor/fetch.sh tooling/cloud-hypervisor/target; \
-	set -a; . tooling/firecracker/target/inputs.env; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
+	set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
+	$(guest_kernel_env); \
 	export MVMD_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
 	export MVMD_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
@@ -336,7 +351,9 @@ envtest-assets:
 # kernel and on the Driver E2E_DRIVER selects (firecracker, the default, or cloud-hypervisor) over
 # its pinned VMM binary, with the Guest Agent's and the converter's initrds, against a registry the
 # tests serve themselves. The tests pull images through the runtime API, read what the converter
-# microVM made, and check the pre-boot check of the cache. They run as root, and under passwordless
+# microVM made, and check the pre-boot check of the cache. One runs a Pod through the pinned
+# containerd's CRI plugin and crictl (tooling/containerd/fetch.sh), the built shim and the built
+# mvm-node onto that mvmd, as on a cluster node. They run as root, and under passwordless
 # sudo when this user is not; they need read and write access to /dev/kvm, under Cloud Hypervisor
 # the host's virtiofsd at /usr/libexec/virtiofsd, and a Linux with fs-verity on ext4 and loop
 # mounts. Like test-firecracker, it is not part of ci and a missing
@@ -353,13 +370,20 @@ E2E_TIMEOUT ?= 30m
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
 
-test-e2e: guest-initrd converter-initrd
+test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	@set -e; \
 	mkdir -p e2e/target; \
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd ./cmd/mvmd && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd-supervisor ./cmd/mvmd-supervisor); \
+	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mvmd-v2 ./cmd/containerd-shim-mvmd-v2); \
+	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvm-node ./cmd/mvm-node); \
+	tooling/containerd/fetch.sh tooling/containerd/target; \
+	set -a; . tooling/containerd/target/inputs.env; set +a; \
+	export MVMD_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mvmd-v2; \
+	export MVMD_E2E_MVM_NODE=$(CURDIR)/e2e/target/mvm-node; \
 	case "$(E2E_DRIVER)" in firecracker|cloud-hypervisor) ;; *) echo "$@: E2E_DRIVER is \"$(E2E_DRIVER)\", not firecracker or cloud-hypervisor" >&2; exit 1;; esac; \
 	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	set -a; . tooling/firecracker/target/inputs.env; set +a; \
+	$(guest_kernel_env); \
 	if [ "$(E2E_DRIVER)" = cloud-hypervisor ]; then \
 		tooling/cloud-hypervisor/fetch.sh tooling/cloud-hypervisor/target; \
 		set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
@@ -475,7 +499,6 @@ builder-check:
 # guest-kernel builds the guest kernel the mvm-guest package carries, the image's kernel-guest-naru
 # package (naru ADR 0075), in BuildKit with image/pkgs/build.sh, which needs the Docker daemon, and
 # unpacks it into $(GUEST_KERNEL)/kernel-guest-naru: vmlinux, and kernel.config, its .config.
-GUEST_KERNEL := $(BUILD)/guest-kernel
 guest-kernel:
 	image/pkgs/build.sh $(GUEST_KERNEL)/pkgs guest-kernel
 	cd tooling/disk && $(GOBUILD) -o $(GUEST_KERNEL)/naru-pkg ./cmd/naru-pkg
@@ -518,7 +541,7 @@ packages: guest-initrd converter-initrd guest-kernel
 	cp $(GUEST_KERNEL)/kernel-guest-naru/vmlinux $(GUEST_KERNEL)/kernel-guest-naru/kernel.config $(PACKAGE_INPUTS)/guest/; \
 	cp guest-agent/target/initrd.cpio $(PACKAGE_INPUTS)/guest/guest-initrd.cpio; \
 	cp converter/target/initrd.cpio $(PACKAGE_INPUTS)/guest/converter-initrd.cpio; \
-	tooling/firecracker/fetch.sh --firecracker-only $(VMM_FETCH)/firecracker; \
+	tooling/firecracker/fetch.sh $(VMM_FETCH)/firecracker; \
 	tooling/cloud-hypervisor/fetch.sh $(VMM_FETCH)/cloud-hypervisor; \
 	mkdir -p $(PACKAGE_INPUTS)/vmm/firecracker $(PACKAGE_INPUTS)/vmm/cloud_hypervisor; \
 	. $(VMM_FETCH)/firecracker/inputs.env; . $(VMM_FETCH)/cloud-hypervisor/inputs.env; \

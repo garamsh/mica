@@ -191,6 +191,7 @@ func (s *Snapshotter) take(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 	}
 	snap.Status.Digest = held1.GetDigest()
 	snap.Status.ImageDigest = held1.GetImageDigest()
+	snap.Status.Images = s.shim.podImages(sandbox)
 	snap.Status.SizeBytes = int64(min(held1.GetSizeBytes(), uint64(1<<63-1)))
 	taken := metav1.NewTime(s.now())
 	if held1.GetCreatedAt() != nil {
@@ -321,7 +322,7 @@ func heldSnapshot(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id
 // names a snapshot not of its own uid, is held on another node or handler,
 // or is of another image is refused as a failed precondition, and an API
 // server that cannot be read as unavailable, so the kubelet tries again.
-func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler, imageDigest string) (*snapshotRef, error) {
+func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler string, images map[string]string) (*snapshotRef, error) {
 	obj, err := s.sandboxes.Sandbox(ctx, sandbox)
 	if errors.Is(err, ErrSandboxNotFound) {
 		return nil, nil
@@ -354,15 +355,16 @@ func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.San
 		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s is stored on node %s, not %s", sandbox.Namespace, name, snap.Status.Node, s.node)
 	case snap.Status.Handler != handler:
 		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s is of runtime handler %s, the Pod of %s", sandbox.Namespace, name, snap.Status.Handler, handler)
-	case snap.Status.ImageDigest != "" && snap.Status.ImageDigest != imageDigest:
-		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s is of image %s, the Pod's container of %s", sandbox.Namespace, name, snap.Status.ImageDigest, imageDigest)
+	}
+	if why := imagesMismatch(snap.Status.Images, snap.Status.ImageDigest, images); why != "" {
+		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s does not match the Pod's images: %s", sandbox.Namespace, name, why)
 	}
 	return &snapshotRef{ID: snap.Status.SnapshotID, Digest: snap.Status.Digest}, nil
 }
 
 // restoreSource answers the snapshot a new Pod's VM is restored from.
 type restoreSource interface {
-	snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler, imageDigest string) (*snapshotRef, error)
+	snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler string, images map[string]string) (*snapshotRef, error)
 }
 
 // errNotHeld is a Sandbox whose Pod's VM this node does not run.

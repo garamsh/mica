@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
 	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
@@ -62,20 +65,38 @@ type TemplateReader interface {
 	SandboxTemplate(ctx context.Context, namespace, name string) (TemplateObject, error)
 }
 
-// templateJob is a template VM to boot and snapshot: the parameters every
-// Sandbox of the template would boot with, and the plugins baked into it.
+// templateJob is a template VM to boot and snapshot: the Pod every Sandbox of
+// the template runs, its containers as the first Pod's creates made them, and
+// the plugins baked into it.
 type templateJob struct {
-	key, template, handler string
-	proc                   *ociProcess
-	env                    map[string]string
-	probes                 []*v1alpha2.Probe
-	size                   machineSize
-	repository, digest     string
+	// key names the job's snapshot, and base the one of the same Pod with no
+	// plugin baked, whose containers' creates the job takes.
+	key, base, template, handler string
+	// sandboxID is the sandbox that asked for the job.
+	sandboxID string
+	plan      *podPlan
 	// generation is the SandboxTemplate's when the job was queued.
 	generation int64
 	// baked are the plugins merged into the template's VM before its
 	// snapshot, in the list's order (ADR 0184).
 	baked []readyPlugin
+	// creates are the Pod's containers in the order the template's VM runs
+	// them: init containers, then the others; set when the job is taken.
+	creates []templateCreate
+}
+
+// templateCreate is a container's create as the first Pod made it, and the
+// repository its image is pulled from.
+type templateCreate struct {
+	req        *v1alpha2.CreateContainerRequest
+	repository string
+}
+
+// templatePlan collects the creates of the first Pod's containers, of which a
+// template's VM runs the same.
+type templatePlan struct {
+	total   int
+	creates []templateCreate
 }
 
 // TemplateOptions is how the Templates make and keep template snapshots.
@@ -105,6 +126,10 @@ type Templates struct {
 
 	mu      sync.Mutex
 	pending map[string]templateJob
+	// plans holds the creates of the first Pod of each base key, and owners
+	// the base key each sandbox collects them for.
+	plans  map[string]*templatePlan
+	owners map[string]string
 	// asks holds when each key was asked for by a container's create in the
 	// last day; prebakes the combinations a template's sandbox.garam.sh/prebake
 	// lists that wait for their plugins' pulls.
@@ -120,7 +145,7 @@ func NewTemplates(shim *Shim, sandboxes SandboxWriter, templates TemplateReader,
 	}
 	t := &Templates{
 		shim: shim, sandboxes: sandboxes, templates: templates, plugins: opts.Plugins, budget: opts.DiskBudget, interval: opts.Interval, log: log, now: time.Now,
-		pending: map[string]templateJob{}, asks: map[string][]time.Time{}, prebakes: map[string]prebake{},
+		pending: map[string]templateJob{}, plans: map[string]*templatePlan{}, owners: map[string]string{}, asks: map[string][]time.Time{}, prebakes: map[string]prebake{},
 	}
 	shim.mu.Lock()
 	shim.templates = t
@@ -155,7 +180,7 @@ func (t *Templates) pass(ctx context.Context) {
 		if _, pooled := obj.Labels[labelWarmPool]; pooled && err == nil {
 			continue
 		}
-		if err := t.shim.wakeFor(ctx, sandbox.container); err != nil {
+		if err := t.shim.wakeFor(ctx, sandbox.id); err != nil {
 			t.log.Warn("restore a claimed Sandbox from its template snapshot", "sandbox", sandbox.ref, "error", err)
 		}
 	}
@@ -174,11 +199,11 @@ func (t *Templates) pass(ctx context.Context) {
 }
 
 type pooledVM struct {
-	ref       nodeapi.Sandbox
-	container string
+	ref nodeapi.Sandbox
+	id  string
 }
 
-// pooled lists the containers whose VM waits on the node's disk as a warm
+// pooled lists the sandboxes whose VM waits on the node's disk as a warm
 // pool's.
 func (t *Templates) pooled() []pooledVM {
 	s := t.shim
@@ -187,12 +212,10 @@ func (t *Templates) pooled() []pooledVM {
 	var out []pooledVM
 	for _, id := range slices.Sorted(maps.Keys(s.recs.Containers)) {
 		c := s.recs.Containers[id]
-		if c.FromTemplate == nil || !c.FromTemplate.Pooled || c.Disk == nil || c.Proc.Status != statusRunning {
+		if c.Kind != kindSandbox || c.FromTemplate == nil || !c.FromTemplate.Pooled || c.Disk == nil || c.Proc.Status != statusRunning || c.Pod.Name == "" {
 			continue
 		}
-		if sandbox, ok := s.recs.Containers[c.SandboxID]; ok && sandbox.Pod.Name != "" {
-			out = append(out, pooledVM{ref: nodeapi.Sandbox{Namespace: sandbox.Pod.Namespace, Name: sandbox.Pod.Name}, container: c.ID})
-		}
+		out = append(out, pooledVM{ref: nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}, id: c.ID})
 	}
 	return out
 }
@@ -213,13 +236,65 @@ func (t *Templates) making() map[string]bool {
 	return ids
 }
 
+// next answers the first queued job whose Pod's containers have all been
+// created once, with their creates.
 func (t *Templates) next() (templateJob, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, key := range slices.Sorted(maps.Keys(t.pending)) {
-		return t.pending[key], true
+		job := t.pending[key]
+		plan := t.plans[job.base]
+		if plan == nil || len(plan.creates) < plan.total {
+			continue
+		}
+		job.creates = orderCreates(job.plan.layout, plan.creates)
+		return job, true
 	}
 	return templateJob{}, false
+}
+
+// orderCreates sorts creates into the order the template's VM runs the
+// containers: init containers, sidecars, then the regular ones, each in the
+// Pod's order.
+func orderCreates(layout *podLayout, creates []templateCreate) []templateCreate {
+	index := func(c templateCreate) int {
+		for i, l := range layout.Containers {
+			if l.Name == c.req.GetKubernetesName() {
+				return i
+			}
+		}
+		return len(layout.Containers)
+	}
+	out := slices.Clone(creates)
+	slices.SortStableFunc(out, func(a, b templateCreate) int { return index(a) - index(b) })
+	return out
+}
+
+// own has the sandbox's container creates collected for base's Pod, unless
+// they are already collected or another sandbox collects them.
+func (t *Templates) own(sandboxID, base string, total int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.plans[base]; !ok {
+		t.plans[base] = &templatePlan{total: total}
+		t.owners[sandboxID] = base
+	}
+}
+
+// collect takes the create of a container of the sandbox, which its Pod's
+// template runs the same, until the Pod's containers are all taken.
+func (t *Templates) collect(sandboxID string, req *v1alpha2.CreateContainerRequest, repository string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	base, ok := t.owners[sandboxID]
+	if !ok {
+		return
+	}
+	plan := t.plans[base]
+	plan.creates = append(plan.creates, templateCreate{req: req, repository: repository})
+	if len(plan.creates) >= plan.total {
+		delete(t.owners, sandboxID)
+	}
 }
 
 // start answers how a new container of a Sandbox starts from a template
@@ -266,6 +341,8 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 	if job.key, err = templateKey(job, info); err != nil {
 		return nil, err
 	}
+	job.base = job.key
+	t.own(job.sandboxID, job.base, len(job.plan.layout.Containers))
 	t.notePrebakes(job, info, tmpl.Annotations)
 	base := job
 	list, ok := obj.Annotations[annotationPlugins]
@@ -282,7 +359,7 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 	_, pooled := obj.Labels[labelWarmPool]
 	if held, ok := t.held(job.key); ok {
 		t.asked(job.key)
-		return &templateStart{Key: job.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled}, nil
+		return &templateStart{Key: job.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled, Env: held.Env}, nil
 	}
 	if len(job.baked) > 0 && t.asked(job.key) >= bakeAsks {
 		t.queue(job)
@@ -293,7 +370,7 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 		return nil, nil
 	}
 	t.asked(base.key)
-	return &templateStart{Key: base.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled}, nil
+	return &templateStart{Key: base.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled, Env: held.Env}, nil
 }
 
 // queue asks for job's template snapshot to be made, once.
@@ -312,41 +389,99 @@ func (t *Templates) held(key string) (*templateSnapshot, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	held, ok := s.recs.Templates[key]
-	if !ok || !t.present(held) {
+	if !ok || held.Superseded || !t.present(held) {
 		return nil, false
 	}
 	held.LastUsed = t.now()
 	return held, true
 }
 
+// envDigest answers a digest of a container's environment as its create
+// carries it, which the kubelet resolved: references, expansions and the
+// variables of its Services included, and not HOSTNAME, which containerd sets
+// to the Pod's name: a restore gives the guest the new Pod's name as its
+// hostname, and a process already running from the template keeps the
+// template's HOSTNAME.
+func envDigest(env []*v1alpha2.EnvVar) string {
+	pairs := make([]string, 0, len(env))
+	for _, e := range env {
+		if e.GetName() == "HOSTNAME" {
+			continue
+		}
+		pairs = append(pairs, e.GetName()+"="+e.GetValue())
+	}
+	slices.Sort(pairs)
+	sum := sha256.Sum256([]byte(strings.Join(pairs, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+// envDigests answers the digest of each create's environment by its
+// container's Kubernetes name.
+func envDigests(creates []templateCreate) map[string]string {
+	out := make(map[string]string, len(creates))
+	for _, c := range creates {
+		out[c.req.GetKubernetesName()] = envDigest(c.req.GetEnv())
+	}
+	return out
+}
+
+// perPodMountPaths are the paths every Pod's containers have mounted from the
+// Pod itself: the host's files, and the termination message.
+var perPodMountPaths = []string{"/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/dev/termination-log"}
+
+// perPodMount answers whether a volumeMount is one of the Pod's own, whose
+// name or contents differ from one Pod to the next: the projected
+// service-account token (kube-api-access-<random>), or a file of perPodMountPaths.
+func perPodMount(m corev1.VolumeMount) bool {
+	return strings.HasPrefix(m.Name, "kube-api-access-") || slices.Contains(perPodMountPaths, path.Clean(m.MountPath))
+}
+
+// keyed answers containers as the template key sees them: without the mounts
+// that are each Pod's own and the termination message path, which would make
+// every Pod's key its own. The image, command, args, environment, other
+// mounts and resources stay.
+func keyed(containers []corev1.Container) []corev1.Container {
+	out := make([]corev1.Container, len(containers))
+	for i, c := range containers {
+		c.VolumeMounts = slices.DeleteFunc(slices.Clone(c.VolumeMounts), perPodMount)
+		c.TerminationMessagePath = ""
+		out[i] = c
+	}
+	return out
+}
+
 // templateKey is the hex SHA-256 of everything a template's VM depends on:
-// the handler, its drivers' versions and the Guest Agent they boot, the
-// image, the run configuration, probes, vCPUs, memory and root disk every
-// Sandbox of the template boots with, and the plugins baked into it (ADR 0122 item 7, ADR 0184). A change to
-// any of them is another template snapshot; a plugin of tools only, attached
-// after a restore, is none.
+// the handler, its drivers' versions and the Guest Agent they boot, the Pod's
+// containers (each's role and spec, so an image, command, environment or
+// limit that changes is another key), its volumes, the vCPUs, memory and root
+// disk every Sandbox of the template boots with, and the plugins baked into it
+// (ADR 0122 item 7, ADR 0184). A change to any of them is another template
+// snapshot; a plugin of tools only, attached after a restore, is none.
 func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string, error) {
 	var drivers []string
 	for _, d := range info.GetDrivers() {
 		drivers = append(drivers, d.GetDriver().GetName()+"@"+d.GetDriver().GetVersion()+"@"+d.GetCpuModel()+"@"+d.GetGuestAgentDigest())
 	}
-	var probes []json.RawMessage
-	for _, p := range job.probes {
-		raw, err := protojson.Marshal(p)
+	var volumes []json.RawMessage
+	for _, v := range job.plan.volumes {
+		raw, err := protojson.Marshal(v)
 		if err != nil {
-			return "", fmt.Errorf("encode a probe: %w", err)
+			return "", fmt.Errorf("encode a volume: %w", err)
 		}
-		probes = append(probes, raw)
+		volumes = append(volumes, raw)
 	}
+	spec := job.plan.spec
 	raw, err := json.Marshal(struct {
-		Template, Handler, Image, User, Cwd, Plugins string
-		Drivers, Args                                []string
-		Env                                          map[string]string
-		Probes                                       []json.RawMessage
-		CPUs                                         uint32
-		MemoryBytes, RootDiskBytes                   uint64
-	}{job.template, job.handler, job.repository + "@" + job.digest, job.proc.user(), job.proc.Cwd, combination(job.baked), drivers, job.proc.Args, job.env, probes,
-		job.size.resources.GetCpuCount(), job.size.resources.GetMemoryBytes(), job.size.rootDiskBytes})
+		Template, Handler, Plugins string
+		Drivers                    []string
+		Init, Containers           []corev1.Container
+		Volumes                    []json.RawMessage
+		Roles                      []layoutContainer
+		Share                      bool
+		CPUs                       uint32
+		MemoryBytes, RootDiskBytes uint64
+	}{job.template, job.handler, combination(job.baked), drivers, keyed(spec.InitContainers), keyed(spec.Containers), volumes, job.plan.layout.Containers, job.plan.share,
+		job.plan.size.resources.GetCpuCount(), job.plan.size.resources.GetMemoryBytes(), job.plan.size.rootDiskBytes})
 	if err != nil {
 		return "", fmt.Errorf("encode the template's key: %w", err)
 	}
@@ -375,11 +510,10 @@ func templateID(key string) string { return "template-" + key[:16] }
 func (t *Templates) make(ctx context.Context, job templateJob) error {
 	runtime := t.shim.runtimes[job.handler]
 	id := templateID(job.key)
-	vm := &container{ID: id, MachineID: id, Handler: job.handler}
 	if err := endMachine(ctx, runtime, id); err != nil {
 		return err
 	}
-	if err := t.shim.createMachine(ctx, runtime, vm, job.proc, job.env, job.probes, job.size, job.repository, job.digest); err != nil {
+	if err := t.shim.createMachine(ctx, runtime, machineMake{id: id, pod: t.shim.podOf(job.sandboxID), handler: job.handler, size: job.plan.size, volumes: job.plan.volumes, pulls: job.plan.pulls, share: job.plan.share}); err != nil {
 		return err
 	}
 	defer func() {
@@ -390,7 +524,14 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 	if _, err := runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: id}); err != nil {
 		return runtimeError("start machine "+id, err)
 	}
-	if err := bake(ctx, runtime, id, job.baked); err != nil {
+	if err := t.run(ctx, runtime, id, job); err != nil {
+		return err
+	}
+	names := map[string]string{}
+	for _, c := range job.creates {
+		names[c.req.GetKubernetesName()] = c.req.GetName()
+	}
+	if err := bake(ctx, runtime, id, job.baked, names, job.plan.layout.Main); err != nil {
 		return err
 	}
 	m, err := t.ready(ctx, runtime, id)
@@ -417,10 +558,62 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 	}
 	s.recs.Templates[job.key] = &templateSnapshot{
 		Template: job.template, Handler: job.handler, Snapshot: snap, MemoryBytes: m.GetResources().GetMemoryBytes(), Generation: job.generation,
-		Combination: combination(job.baked), Plugins: bakedRecords(job.baked), SizeBytes: size, LastUsed: t.now(),
+		Combination: combination(job.baked), Plugins: bakedRecords(job.baked), Env: envDigests(job.creates), SizeBytes: size, LastUsed: t.now(),
 	}
 	t.log.Info("made a template snapshot", "template", job.template, "snapshot", snap.ID)
 	return s.save()
+}
+
+// run creates the Pod's containers in the template's Machine as the first Pod
+// created them and starts them: each init container to its exit with status
+// zero, before the next, then the sidecars and the regular containers.
+func (t *Templates) run(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id string, job templateJob) error {
+	for _, c := range job.creates {
+		req := proto.Clone(c.req).(*v1alpha2.CreateContainerRequest)
+		req.MachineId = id
+		if err := t.shim.pullImage(ctx, runtime, t.shim.podOf(job.sandboxID), &v1alpha2.ImageRef{Repository: c.repository, Digest: req.GetImageDigest()}); err != nil {
+			return err
+		}
+		if _, err := runtime.CreateContainer(ctx, req); err != nil {
+			return runtimeError("create container "+req.GetName()+" in machine "+id, err)
+		}
+		if _, err := runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: id, Name: req.GetName()}); err != nil {
+			return runtimeError("start container "+req.GetName()+" in machine "+id, err)
+		}
+		if l, _ := job.plan.layout.find(req.GetKubernetesName()); l.Role == roleInit {
+			if err := t.exited(ctx, runtime, id, req.GetName()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// exited waits until the container ends, and fails unless its exit status is
+// zero.
+func (t *Templates) exited(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, templateReadyTimeout)
+	defer cancel()
+	for {
+		resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: id})
+		if err != nil {
+			return runtimeError("inspect machine "+id, err)
+		}
+		for _, held := range resp.GetMachine().GetContainers() {
+			if held.GetName() != name || held.GetState() != v1alpha2.ContainerState_CONTAINER_STATE_EXITED {
+				continue
+			}
+			if code := held.GetExit().GetExitCode(); code != 0 || held.GetExit().GetTermSignal() != 0 {
+				return fmt.Errorf("the template's init container %s ended with status %d", name, code)
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the template's init container %s did not end within %s: %w", name, templateReadyTimeout, ctx.Err())
+		case <-time.After(t.interval / 2):
+		}
+	}
 }
 
 // bootSnapshotSuffix names the template's first snapshot, the one of its boot,
@@ -524,28 +717,25 @@ func (t *Templates) dropSuperseded(ctx context.Context) {
 // The caller holds s.mu.
 func (s *Shim) waitsOn(snapshot snapshotRef) bool {
 	for _, c := range s.recs.Containers {
-		if c.FromTemplate != nil && c.FromTemplate.Snapshot == snapshot && (c.Proc.Status == statusCreated || c.Disk != nil && c.Disk.Template) {
+		if c.Kind == kindSandbox && c.FromTemplate != nil && c.FromTemplate.Snapshot == snapshot && (c.Proc.Status == statusCreated || c.Disk != nil && c.Disk.Template) {
 			return true
 		}
 	}
 	return false
 }
 
-// templateStartFor answers how a new container starts from its template's
-// snapshot, or nil when it boots or the node agent runs outside a cluster.
-func (s *Shim) templateStartFor(ctx context.Context, c *container, job templateJob) (*templateStart, error) {
+// templateStartFor answers how a new sandbox starts from its template's
+// snapshot, or nil when it boots, the node agent runs outside a cluster, the
+// Pod's spec is not read, or the Pod has a field reference the template's VM
+// cannot know the value of.
+func (s *Shim) templateStartFor(ctx context.Context, c *container, plan *podPlan) (*templateStart, error) {
 	s.mu.Lock()
 	templates := s.templates
-	sandbox, ok := s.recs.Containers[c.SandboxID]
-	var p pod
-	if ok {
-		p = sandbox.Pod
-	}
 	s.mu.Unlock()
-	if templates == nil || p.Namespace == "" || p.Name == "" {
+	if templates == nil || c.Pod.Namespace == "" || c.Pod.Name == "" || plan.spec == nil || hasFieldRef(*plan.spec) {
 		return nil, nil
 	}
-	return templates.start(ctx, nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}, job)
+	return templates.start(ctx, nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}, templateJob{handler: c.Handler, plan: plan, sandboxID: c.ID})
 }
 
 // templateDisk answers the VM of a template's snapshot as one asleep on the

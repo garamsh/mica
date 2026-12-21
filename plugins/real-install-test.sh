@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # real-install-test.sh installs each default plugin's Feature that this script names (node, python,
-# go, rust and docker) for real in a container of each base, debian:bookworm and ubuntu:24.04 by
+# go, rust, docker and git-trailer) for real in a container of each base, debian:bookworm and ubuntu:24.04 by
 # default or the images given as arguments, with the network, as root as mvmctl plugin build runs
 # it. For each it checks that the install wrote nothing outside /usr, /opt and /etc but the trees a
 # build drops, compared as the build compares them (ADR 0152 item 3), so a build would not refuse
@@ -21,10 +21,11 @@ declare -A checks=(
   [go]='cd "$(mktemp -d)" && printf "package main\nfunc main() { println(\"ok\") }\n" >m.go && go run m.go'
   [rust]='cd "$(mktemp -d)" && cargo new -q hello && cd hello && cargo run -q'
   [docker]='docker --version && docker compose version && dockerd --version && test -x /usr/local/bin/mvmd-docker && /usr/sbin/iptables --version | grep -q legacy'
+  [git-trailer]='cd "$(mktemp -d)" && git init -q && git config user.name n && git config user.email n@example.test && echo a >a && git add a && COMMIT_TRAILERS="Acting-As: bot" git commit -q -m m && git log -1 --format=%B | grep -qx "Acting-As: bot"'
 )
 
 for base in "$@"; do
-  for id in ${IDS:-node python go rust docker}; do
+  for id in ${IDS:-node python go rust docker git-trailer}; do
     # The Feature's containerEnv, as the plugin's /etc/profile.d script exports it.
     env_sh=$(python3 -I -c 'import json, sys
 for k, v in json.load(open(sys.argv[1])).get("containerEnv", {}).items():

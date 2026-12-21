@@ -75,13 +75,14 @@ func (a *Authorizer) labelsOf(ctx context.Context, r node.Resource) (map[string]
 }
 
 // decisionKey is what a decision is cached by: the caller's source, issuer,
-// name, groups and attributes, the action and its guest path or port, and the
+// name, actor, groups and attributes, the action and its guest path or port, and the
 // Sandbox, by uid where the node runs it and by its labels, so a decision
 // made on groups or labels since changed is not reused (ADR 0125 item 8, ADR
 // 0159). The groups and attributes are what both deciders are given besides
 // the name.
 type decisionKey struct {
 	source, issuer, name string
+	actorIssuer, actor   string
 	groups, attributes   string
 	action               string
 	path, port           string
@@ -97,18 +98,20 @@ func keyOf(a node.Access) decisionKey {
 	// The order of a caller's groups decides nothing.
 	groups, _ := json.Marshal(slices.Sorted(slices.Values(a.Caller.Groups)))
 	return decisionKey{
-		labels:     string(labels),
-		groups:     string(groups),
-		attributes: string(attributes),
-		source:     a.Caller.Source,
-		issuer:     a.Caller.Issuer,
-		name:       a.Caller.Name,
-		action:     string(a.Action),
-		path:       a.ActionProperties[nodeapi.PropertyPath],
-		port:       a.ActionProperties[nodeapi.PropertyPort],
-		namespace:  a.Resource.Namespace,
-		sandbox:    a.Resource.Name,
-		uid:        a.Resource.PodUID,
+		labels:      string(labels),
+		groups:      string(groups),
+		attributes:  string(attributes),
+		source:      a.Caller.Source,
+		issuer:      a.Caller.Issuer,
+		name:        a.Caller.Name,
+		actorIssuer: a.Caller.Actor.Issuer,
+		actor:       a.Caller.Actor.Subject,
+		action:      string(a.Action),
+		path:        a.ActionProperties[nodeapi.PropertyPath],
+		port:        a.ActionProperties[nodeapi.PropertyPort],
+		namespace:   a.Resource.Namespace,
+		sandbox:     a.Resource.Name,
+		uid:         a.Resource.PodUID,
 	}
 }
 

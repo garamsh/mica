@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/prototext"
 
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
@@ -293,6 +295,16 @@ func PullImage(t *testing.T, cfg Config) {
 		_, err := r.c.PullImage(r.ctx(), &v1alpha2.PullImageRequest{Image: bad})
 		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "pull "+bad.GetRepository()+" "+bad.GetDigest())
 	}
+	const secret = "conformance-secret-7f3a"
+	for name, creds := range map[string]map[string]*v1alpha2.RegistryCredential{
+		"a registry named with a scheme":      {"https://registry.example": {Username: "u", Password: secret}},
+		"a credential with no password":       {"registry.example": {Username: "u"}},
+		"a password beside an identity token": {"registry.example": {Username: "u", Password: secret, IdentityToken: secret}},
+	} {
+		_, err := r.c.PullImage(r.ctx(), &v1alpha2.PullImageRequest{Image: ref, RegistryCredentials: creds})
+		r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "pull with "+name)
+		assert.NotContains(t, fmt.Sprint(err), secret, "a refusal does not repeat a secret")
+	}
 	b := make([]byte, 32)
 	copy(b, []byte(r.name("conf-pull-absent")))
 	absent := "sha256:" + hex.EncodeToString(b)
@@ -301,8 +313,11 @@ func PullImage(t *testing.T, cfg Config) {
 	assert.Nil(t, r.image(absent), "a failed pull lists nothing")
 	require.Nil(t, r.image(ref.GetDigest()), "the setup: Config.PullImage is an image the node does not hold")
 
-	_, err = r.c.PullImage(r.ctx(), &v1alpha2.PullImageRequest{Image: ref})
-	require.NoError(t, err, "pull the image")
+	// Credentials for a registry the image is not pulled from are not used and do not fail the pull.
+	_, err = r.c.PullImage(r.ctx(), &v1alpha2.PullImageRequest{Image: ref, RegistryCredentials: map[string]*v1alpha2.RegistryCredential{
+		"unrelated.invalid": {Username: "u", Password: secret}, "unrelated.invalid:5000": {IdentityToken: secret},
+	}})
+	require.NoError(t, err, "pull the image with credentials for another registry")
 	t.Cleanup(func() { _, _ = r.c.RemoveImage(r.ctx(), &v1alpha2.RemoveImageRequest{Digest: ref.GetDigest()}) })
 	pulled := r.image(ref.GetDigest())
 	require.NotNil(t, pulled, "a pull lists the image")
@@ -312,6 +327,7 @@ func PullImage(t *testing.T, cfg Config) {
 	require.NoError(t, err, "pull an image the node holds")
 	list, err := r.c.ListImages(r.ctx(), &v1alpha2.ListImagesRequest{})
 	require.NoError(t, err)
+	assert.NotContains(t, prototext.Format(list), secret, "registry credentials are input only: no response returns one")
 	n := 0
 	for _, im := range list.GetImages() {
 		if im.GetDigest() == ref.GetDigest() {

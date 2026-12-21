@@ -41,9 +41,15 @@ type fakeRuntime struct {
 	// "entrypoint" reads, and ends the entrypoint end Inspect reports.
 	entrypoints map[string]*fakeExec
 	ends        map[string]*v1alpha2.ExecRecord
-	release     uint32
-	files       map[string][]byte
-	patches     []*v1alpha2.PatchFileRequest
+	// ctrs are each machine's containers, in the order they were created;
+	// the machine's entrypoint is its first container started.
+	ctrs map[string][]*fakeCtr
+	// snapCtrs are the containers each snapshot held, which a restore of it
+	// runs again.
+	snapCtrs map[string][]*fakeCtr
+	release  uint32
+	files    map[string][]byte
+	patches  []*v1alpha2.PatchFileRequest
 	// patchErr, when set, is what a patch of an existing file answers, after
 	// onPatch runs.
 	patchErr error
@@ -64,10 +70,16 @@ type fakeRuntime struct {
 	// when set, is called with each SnapshotMachine's snapshot id first.
 	snapshotErr error
 	onSnapshot  func(id string)
+	// snapshotting is the id of a snapshot a SnapshotMachine is still
+	// writing, as mvmd's of a caller that stopped waiting is: unlisted, and
+	// its DeleteSnapshot refused.
+	snapshotting string
 	// onPull, onStart and onRestore, when set, are called first by each
 	// PullImage with its repository and each StartMachine and RestoreMachine
 	// with its machine, outside mu, so a test holds the call where it wants.
-	onPull    func(repository string)
+	onPull func(repository string)
+	// pullCreds are the registry credentials of each PullImage, in order.
+	pullCreds []map[string]*v1alpha2.RegistryCredential
 	onStart   func(id string)
 	onRestore func(id string)
 	// onDelete, onExec and onSignal, when set, are called first by each
@@ -117,6 +129,14 @@ type fakeRuntime struct {
 // fakeMemory is every fake machine's memory.
 const fakeMemory = 512 << 20
 
+// fakeCtr is a container of a fake Pod-form machine: its create, and the
+// entrypoint exec once it is started.
+type fakeCtr struct {
+	req   *v1alpha2.CreateContainerRequest
+	exec  *fakeExec
+	state v1alpha2.ContainerState
+}
+
 type fakeExec struct {
 	req    *v1alpha2.ExecRequest
 	output []byte
@@ -129,7 +149,7 @@ func newFakeRuntime() *fakeRuntime {
 	return &fakeRuntime{
 		created: map[string]*v1alpha2.CreateMachineRequest{}, machines: map[string]v1alpha2.MachineState{},
 		inspect: map[string]*v1alpha2.Machine{}, execs: map[string]*fakeExec{}, files: map[string][]byte{},
-		entrypoints: map[string]*fakeExec{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
+		entrypoints: map[string]*fakeExec{}, ctrs: map[string][]*fakeCtr{}, snapCtrs: map[string][]*fakeCtr{}, ends: map[string]*v1alpha2.ExecRecord{}, release: v1alpha2.Release,
 		snapshots: map[string]string{}, restores: map[string]*v1alpha2.RestoreMachineRequest{}, policies: map[string]*v1alpha2.NetworkPolicy{},
 		annotations: map[string]map[string]string{},
 		layers:      map[string][]fakeLayer{}, hardware: map[string]*v1alpha2.Hardware{}, merged: map[string][]*v1alpha2.Plugin{},
@@ -174,9 +194,100 @@ func (f *fakeRuntime) setState(id string, s v1alpha2.MachineState) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.machines[id] = s
-	if e, ok := f.entrypoints[id]; ok && e.record == nil && s != v1alpha2.MachineState_MACHINE_STATE_RUNNING && s != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
-		e.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT})
+	if s != v1alpha2.MachineState_MACHINE_STATE_RUNNING && s != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+		f.endContainers(id)
 	}
+}
+
+// endContainers ends the running containers of a machine that went down, as
+// mvmd does: each exits 255.
+func (f *fakeRuntime) endContainers(id string) {
+	for _, c := range f.ctrs[id] {
+		if c.exec != nil && c.exec.record == nil {
+			c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT, Reason: "the Machine stopped"})
+		}
+	}
+}
+
+// container answers a machine's container by name. The caller holds f.mu.
+func (f *fakeRuntime) container(machine, name string) *fakeCtr {
+	for _, c := range f.ctrs[machine] {
+		if c.req.GetName() == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func (f *fakeRuntime) CreateContainer(_ context.Context, req *v1alpha2.CreateContainerRequest) (*v1alpha2.CreateContainerResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("CreateContainer " + req.GetMachineId() + " " + req.GetName())
+	if _, ok := f.machines[req.GetMachineId()]; !ok {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+req.GetMachineId())
+	}
+	if err := f.running(req.GetMachineId()); err != nil {
+		return nil, err
+	}
+	if f.container(req.GetMachineId(), req.GetName()) != nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "container exists")
+	}
+	f.ctrs[req.GetMachineId()] = append(f.ctrs[req.GetMachineId()], &fakeCtr{req: req, state: v1alpha2.ContainerState_CONTAINER_STATE_CREATED})
+	return &v1alpha2.CreateContainerResponse{}, nil
+}
+
+func (f *fakeRuntime) StartContainer(_ context.Context, req *v1alpha2.StartContainerRequest) (*v1alpha2.StartContainerResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("StartContainer " + req.GetMachineId() + " " + req.GetName())
+	c := f.container(req.GetMachineId(), req.GetName())
+	if c == nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "container "+req.GetName())
+	}
+	if err := f.running(req.GetMachineId()); err != nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container not startable")
+	}
+	// A container the Machine's end cut short starts again on its kept layer (RA-195).
+	if c.exec != nil && c.exec.record != nil && c.exec.record.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT {
+		c.exec = nil
+	}
+	if c.exec != nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container not startable")
+	}
+	c.exec = &fakeExec{req: &v1alpha2.ExecRequest{MachineId: req.GetMachineId(), ExecId: entrypointExec, Container: req.GetName()}, done: make(chan struct{})}
+	if f.entrypoints[req.GetMachineId()] == nil || f.entrypoints[req.GetMachineId()].record != nil {
+		f.entrypoints[req.GetMachineId()] = c.exec
+	}
+	return &v1alpha2.StartContainerResponse{}, nil
+}
+
+func (f *fakeRuntime) StopContainer(_ context.Context, req *v1alpha2.StopContainerRequest) (*v1alpha2.StopContainerResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("StopContainer " + req.GetMachineId() + " " + req.GetName())
+	c := f.container(req.GetMachineId(), req.GetName())
+	if c == nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "container "+req.GetName())
+	}
+	if c.exec != nil && c.exec.record == nil {
+		c.exec.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, TermSignal: req.GetSignal()})
+	}
+	return &v1alpha2.StopContainerResponse{}, nil
+}
+
+func (f *fakeRuntime) DeleteContainer(_ context.Context, req *v1alpha2.DeleteContainerRequest) (*v1alpha2.DeleteContainerResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("DeleteContainer " + req.GetMachineId() + " " + req.GetName())
+	c := f.container(req.GetMachineId(), req.GetName())
+	if c == nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "container "+req.GetName())
+	}
+	if c.exec != nil && c.exec.record == nil {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container running")
+	}
+	f.ctrs[req.GetMachineId()] = slices.DeleteFunc(f.ctrs[req.GetMachineId()], func(o *fakeCtr) bool { return o == c })
+	return &v1alpha2.DeleteContainerResponse{}, nil
 }
 
 func (f *fakeRuntime) callsMade() []string {
@@ -193,6 +304,7 @@ func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageReques
 	defer f.mu.Unlock()
 	f.record("PullImage " + req.GetImage().GetRepository() + "@" + req.GetImage().GetDigest())
 	f.pulled = append(f.pulled, req.GetImage())
+	f.pullCreds = append(f.pullCreds, req.GetRegistryCredentials())
 	return &v1alpha2.PullImageResponse{}, nil
 }
 
@@ -225,16 +337,8 @@ func (f *fakeRuntime) transition(call, id string, state v1alpha2.MachineState) (
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+id)
 	}
 	f.machines[id] = state
-	if state == v1alpha2.MachineState_MACHINE_STATE_RUNNING {
-		if e, ok := f.entrypoints[id]; !ok || e.record != nil {
-			f.entrypoints[id] = &fakeExec{req: &v1alpha2.ExecRequest{MachineId: id, ExecId: entrypointExec}, done: make(chan struct{})}
-		}
-		delete(f.ends, id)
-	}
 	if state == v1alpha2.MachineState_MACHINE_STATE_STOPPED {
-		if e, ok := f.entrypoints[id]; ok && e.record == nil {
-			e.finish(&v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT})
-		}
+		f.endContainers(id)
 		for _, e := range f.execs {
 			if e.req.GetMachineId() == id && e.record == nil {
 				e.finish(&v1alpha2.ExecRecord{ExecId: e.req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT})
@@ -290,6 +394,16 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
 		GuestAgent: &v1alpha2.GuestAgent{Version: "fake", Features: []string{"terminal/v1"}},
 	}
+	for _, c := range f.ctrs[req.GetMachineId()] {
+		held := &v1alpha2.Container{Name: c.req.GetName(), KubernetesName: c.req.GetKubernetesName(), ImageDigest: c.req.GetImageDigest(), State: v1alpha2.ContainerState_CONTAINER_STATE_CREATED}
+		if c.exec != nil {
+			held.State = v1alpha2.ContainerState_CONTAINER_STATE_RUNNING
+			if c.exec.record != nil {
+				held.State, held.Exit = v1alpha2.ContainerState_CONTAINER_STATE_EXITED, c.exec.record
+			}
+		}
+		m.Containers = append(m.Containers, held)
+	}
 	if !f.noPlugins[req.GetMachineId()] {
 		m.GuestAgent.Features = append(m.GuestAgent.Features, "plugins/v1")
 	}
@@ -301,7 +415,11 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	}
 	// A probe the guest has sent no result for is UNKNOWN, as mvmd reports it
 	// (RA-42).
-	for _, p := range f.created[req.GetMachineId()].GetProbes() {
+	var probes []*v1alpha2.Probe
+	for _, c := range f.ctrs[req.GetMachineId()] {
+		probes = append(probes, c.req.GetProbes()...)
+	}
+	for _, p := range probes {
 		m.Probes = append(m.Probes, &v1alpha2.ProbeResult{Name: p.GetName(), Status: v1alpha2.ProbeStatus_PROBE_STATUS_UNKNOWN})
 	}
 	if extra, ok := f.inspect[req.GetMachineId()]; ok {
@@ -334,6 +452,7 @@ func (f *fakeRuntime) DeleteMachine(_ context.Context, req *v1alpha2.DeleteMachi
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "machine "+req.GetMachineId())
 	}
 	delete(f.machines, req.GetMachineId())
+	delete(f.ctrs, req.GetMachineId())
 	return &v1alpha2.DeleteMachineResponse{}, nil
 }
 
@@ -366,6 +485,13 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	}
 	f.snapshots[req.GetSnapshotId()] = req.GetMachineId()
 	f.annotations["snapshot/"+req.GetSnapshotId()] = f.annotations["machine/"+req.GetMachineId()]
+	for _, c := range f.ctrs[req.GetMachineId()] {
+		held := &fakeCtr{req: c.req, state: c.state}
+		if c.exec != nil && c.exec.record == nil {
+			held.exec = &fakeExec{output: c.exec.output}
+		}
+		f.snapCtrs[req.GetSnapshotId()] = append(f.snapCtrs[req.GetSnapshotId()], held)
+	}
 	f.snapLayers[req.GetSnapshotId()] = slices.Clone(f.layers[req.GetMachineId()])
 	f.snapMerged[req.GetSnapshotId()] = slices.Clone(f.merged[req.GetMachineId()])
 	return &v1alpha2.SnapshotMachineResponse{SnapshotId: req.GetSnapshotId(), Digest: fakeDigest(req.GetSnapshotId())}, nil
@@ -384,7 +510,7 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 	if f.restoreErr != nil {
 		return nil, f.restoreErr
 	}
-	from, ok := f.snapshots[req.GetSnapshotId()]
+	_, ok := f.snapshots[req.GetSnapshotId()]
 	if !ok || req.GetSnapshotDigest() != fakeDigest(req.GetSnapshotId()) {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "snapshot "+req.GetSnapshotId())
 	}
@@ -403,11 +529,18 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 	f.annotations["machine/"+id] = f.annotations["snapshot/"+req.GetSnapshotId()]
 	f.policies[id] = req.GetNetworkPolicy()
 	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_RUNNING
-	e := &fakeExec{req: &v1alpha2.ExecRequest{MachineId: id, ExecId: entrypointExec}, done: make(chan struct{})}
-	if old, ok := f.entrypoints[from]; ok {
-		e.output = old.output
+	delete(f.entrypoints, id)
+	f.ctrs[id] = nil
+	for _, held := range f.snapCtrs[req.GetSnapshotId()] {
+		c := &fakeCtr{req: held.req, state: held.state}
+		if held.exec != nil {
+			c.exec = &fakeExec{req: &v1alpha2.ExecRequest{MachineId: id, ExecId: entrypointExec, Container: c.req.GetName()}, output: held.exec.output, done: make(chan struct{})}
+			if f.entrypoints[id] == nil {
+				f.entrypoints[id] = c.exec
+			}
+		}
+		f.ctrs[id] = append(f.ctrs[id], c)
 	}
-	f.entrypoints[id] = e
 	m := &v1alpha2.Machine{Id: id, State: v1alpha2.MachineState_MACHINE_STATE_RUNNING}
 	if extra, ok := f.inspect[id]; ok {
 		m.Addresses = extra.GetAddresses()
@@ -422,9 +555,13 @@ func (f *fakeRuntime) DeleteSnapshot(_ context.Context, req *v1alpha2.DeleteSnap
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("DeleteSnapshot " + req.GetSnapshotId())
+	if req.GetSnapshotId() == f.snapshotting {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "snapshot "+req.GetSnapshotId()+" is in use by a snapshot call")
+	}
 	delete(f.snapshots, req.GetSnapshotId())
 	delete(f.snapLayers, req.GetSnapshotId())
 	delete(f.snapMerged, req.GetSnapshotId())
+	delete(f.snapCtrs, req.GetSnapshotId())
 	return &v1alpha2.DeleteSnapshotResponse{}, nil
 }
 
@@ -438,7 +575,7 @@ func (f *fakeRuntime) ListSnapshots(context.Context, *v1alpha2.ListSnapshotsRequ
 		machine := f.snapshots[id]
 		resp.Snapshots = append(resp.Snapshots, &v1alpha2.Snapshot{
 			Id: id, MachineId: machine, Digest: fakeDigest(id), SizeBytes: fakeMemory,
-			ImageDigest: f.created[machine].GetImageDigest(),
+			ImageDigest: f.snapshotImage(id),
 		})
 	}
 	return resp, nil
@@ -506,8 +643,11 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 	e, ok := f.execs[req.GetExecId()]
 	earliest, gone := uint64(0), false
 	if req.GetExecId() == entrypointExec {
-		e, ok = f.entrypoints[req.GetMachineId()]
 		earliest, gone = f.outputGone[req.GetMachineId()]
+		e, ok = f.entrypoints[req.GetMachineId()]
+		if c := f.container(req.GetMachineId(), req.GetContainer()); c != nil {
+			e, ok = c.exec, c.exec != nil
+		}
 	}
 	f.mu.Unlock()
 	if gone && req.GetAfterOffset() < earliest {
@@ -710,8 +850,8 @@ func (f *fakeRuntime) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRe
 	return &v1alpha2.GetRuntimeInfoResponse{Release: f.release, MachinePrefixes: f.prefixes}, nil
 }
 
-// endEntrypoint ends a running machine's entrypoint as its guest would, with
-// output written before it: the machine stops on its own and reports end.
+// endEntrypoint ends a machine's first started container as its process
+// would, with output written before it; the machine keeps running.
 func (f *fakeRuntime) endEntrypoint(id string, output string, end *v1alpha2.ExecRecord) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -719,8 +859,26 @@ func (f *fakeRuntime) endEntrypoint(id string, output string, end *v1alpha2.Exec
 	e.output = []byte(output)
 	end.ExecId = entrypointExec
 	e.finish(end)
-	f.machines[id] = v1alpha2.MachineState_MACHINE_STATE_STOPPED
-	f.ends[id] = end
+}
+
+// endContainer ends the named container of a machine, as endEntrypoint does.
+func (f *fakeRuntime) endContainer(id, name, output string, end *v1alpha2.ExecRecord) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.container(id, name).exec
+	e.output = []byte(output)
+	end.ExecId = entrypointExec
+	e.finish(end)
+}
+
+// ctrRequest answers the create of a machine's container.
+func (f *fakeRuntime) ctrRequest(id, name string) *v1alpha2.CreateContainerRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c := f.container(id, name); c != nil {
+		return c.req
+	}
+	return nil
 }
 
 func (f *fakeRuntime) AttachLayer(_ context.Context, req *v1alpha2.AttachLayerRequest) (*v1alpha2.AttachLayerResponse, error) {
@@ -798,4 +956,13 @@ func (f *fakeRuntime) pluginState(id string) ([]fakeLayer, []string) {
 		names = append(names, p.GetName())
 	}
 	return slices.Clone(f.layers[id]), names
+}
+
+// snapshotImage answers the image digest of the first container a snapshot
+// held.
+func (f *fakeRuntime) snapshotImage(id string) string {
+	for _, c := range f.snapCtrs[id] {
+		return c.req.GetImageDigest()
+	}
+	return ""
 }

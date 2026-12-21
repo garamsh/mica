@@ -11,6 +11,7 @@ Checked against the files this document names in the repository, by reading them
 - Debian 13 with k3s
 - The NodeReady condition
 - Metrics and traces
+- Snapshot chart of dev
 
 ## The node's requirements
 
@@ -76,6 +77,23 @@ k3s renders its containerd's configuration from a template of its own under `/va
 
 The template is for a k3s release whose containerd is 2, which reads `config-v3.toml.tmpl`; a k3s whose containerd is 1.7 does not meet the containerd 2 requirement.
 
+On a cloud kernel, such as Debian 13 genericcloud's, tun, vhost_vsock and nf_tables are modules that had to be loaded (garamsh/mvmd#1119). Load them now and at each boot:
+
+```
+printf 'tun\nvhost_vsock\nnf_tables\n' | sudo tee /etc/modules-load.d/mvmd.conf
+sudo modprobe -a tun vhost_vsock nf_tables
+```
+
+k3s keeps the kubelet's credentials and containerd's run directory elsewhere than the chart's defaults, so set these values at the install ([cluster-install.md](./cluster-install.md) §Values):
+
+```yaml
+node:
+  kubelet:
+    kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
+    pkiDir: /var/lib/rancher/k3s/agent
+  containerdRunDir: /run/k3s/containerd
+```
+
 ## The NodeReady condition
 
 The node agent `mvm-node`, which the install bundle runs on each labelled node, checks the requirements at start and every 5 minutes after, and writes the Node condition `mvmd.garam.sh/NodeReady`:
@@ -98,3 +116,7 @@ Each program serves its metrics to Prometheus and sends metrics and spans over O
 | `mvm-controller` | `--metrics-bind-address`, `:8080` by default, `0` for none, beside controller-runtime's own families | its Pod's `OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER` and `OTEL_EXPORTER_OTLP_*` | [workspace.md](../architecture/workspace.md) §mvm-controller's telemetry |
 
 A Pod's trace runs from containerd through the shim and the node agent to mvmd when each of them exports spans: containerd's own tracing (its plugin `otlp` of type `io.containerd.tracing.processor.v1`, which reads the same `OTEL_` environment, `pkg/tracing/plugin/otlp.go` of containerd v2.2.10, read) starts it, and each program continues the W3C `traceparent` it is sent. On Talos the shim inherits the environment Talos gives containerd; that is not checked.
+
+## Snapshot chart of dev
+
+Each push to `dev` that changes more than documents publishes, with no release tag, the chart `oci://registry.garam.sh/mvmd/dev/charts/mvmd` at version `0.1.0-snapshot.<run number>.sha-<12 characters of the commit>`, and the images `registry.garam.sh/mvmd/dev/mvm-node` and `registry.garam.sh/mvmd/dev/mvm-controller` tagged `sha-<12 characters of the commit>`. The chart's `node.image` and `controller.image` name those two images by repository and by digest, so `helm install mvmd oci://registry.garam.sh/mvmd/dev/charts/mvmd --version <version>` runs the commit's own images; the registry's pull credentials go in `imagePullSecrets`. The run's job summary (`.github/workflows/snapshot.yml`) lists the versions and digests. A snapshot is neither signed nor supported, and only the latest push to `dev` is built; use a release for anything that outlives a test. This was not run: it rests on reading the workflow and the chart.

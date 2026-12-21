@@ -38,6 +38,7 @@ func newBakeFixture(t *testing.T, extra map[string]string) *bakeFixture {
 	t.Helper()
 	rt := newFakeRuntime()
 	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, newFakeCluster(map[string]*Pod{})))
 	reg := &fakeRegistry{blobs: map[string][]byte{}, reads: map[string]int{}}
 	f := &bakeFixture{
 		rt: rt, shim: shim, sandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{}},
@@ -66,8 +67,8 @@ func (f *bakeFixture) start(t *testing.T) string {
 	f.n++
 	name := fmt.Sprintf("ws-%d", f.n)
 	f.sandboxes.objects[nodeapi.Sandbox{Namespace: "team-a", Name: name}] = &SandboxObject{ResourceVersion: "1", Annotations: map[string]string{annotationTemplateRef: "base"}}
-	id := fmt.Sprintf("c-%d", f.n)
-	startPodNamed(t, f.shim, fmt.Sprintf("sb-%d", f.n), id, name, fmt.Sprintf("uid-%d", f.n))
+	id := fmt.Sprintf("sb-%d", f.n)
+	startPodNamed(t, f.shim, id, fmt.Sprintf("c-%d", f.n), name, fmt.Sprintf("uid-%d", f.n))
 	return id
 }
 
@@ -232,7 +233,7 @@ func TestTemplateSnapshot_KeepsWithinTheDiskBudget(t *testing.T) {
 	a, b, c, d := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
 	shim.mu.Lock()
 	shim.recs.Templates = map[string]*templateSnapshot{a: held(a, time.Minute), b: held(b, time.Hour), c: held(c, 2*time.Hour), d: held(d, 3*time.Hour)}
-	shim.recs.Containers["waiting"] = &container{ID: "waiting", FromTemplate: &templateStart{Key: d, Snapshot: shim.recs.Templates[d].Snapshot}, Proc: &process{Status: statusCreated}}
+	shim.recs.Containers["waiting"] = &container{ID: "waiting", Kind: kindSandbox, FromTemplate: &templateStart{Key: d, Snapshot: shim.recs.Templates[d].Snapshot}, Proc: &process{Status: statusCreated}}
 	shim.mu.Unlock()
 	templates.asks[a] = []time.Time{now.Add(-time.Hour)}
 	templates.asks[b] = []time.Time{now.Add(-time.Hour), now.Add(-2 * time.Hour)}

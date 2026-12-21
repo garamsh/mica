@@ -202,11 +202,14 @@ impl Mounts for LinuxMounts {
         )?;
         // /usr, /opt and /etc are overlays of their own from the first boot, so a plugin's layers
         // can be merged in and out of them while the guest runs (ADR 0122 item 4).
-        merge_at_boot(&Paths {
-            image: IMAGE.into(),
-            disk: DISK.into(),
-            root: ROOT.into(),
-        })
+        merge_at_boot(
+            &Paths {
+                image: IMAGE.into(),
+                disk: DISK.into(),
+                root: ROOT.into(),
+            },
+            MsFlags::empty(),
+        )
     }
 
     fn switch_root(&self) -> io::Result<()> {

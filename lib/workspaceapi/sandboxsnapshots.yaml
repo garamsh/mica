@@ -80,6 +80,11 @@ spec:
                 imageDigest:
                   description: The digest of the image the snapshotted VM runs.
                   type: string
+                images:
+                  description: The image digests of the Pod's containers the snapshotted VM runs, by their Kubernetes names.
+                  type: object
+                  additionalProperties:
+                    type: string
                 sizeBytes:
                   description: The disk space the node's files for the snapshot occupy.
                   type: integer

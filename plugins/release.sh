@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # release.sh builds and publishes the default plugins every release publishes (ADR 0122 item 14):
-# node, python, go, rust, docker and display, each from its Feature in plugins/<id>/ with its
+# node, python, go, rust, docker, display and git-trailer, each from its Feature in plugins/<id>/ with its
 # options and services pinned below, on each base below, amd64 only.
 #
 #   release.sh node-start <dir>   starts mvmd as root on this KVM host from the release's installed
@@ -40,7 +40,7 @@ bases=(
   docker.io/library/ubuntu@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 # 24.04
 )
 suffixes=(debian-12-amd64 ubuntu-24.04-amd64)
-all=(node python go rust docker display)
+all=(node python go rust docker display git-trailer)
 read -r -a ids <<<"${IDS:-${all[*]}}"
 # Each plugin's options and services, as mvmctl plugin build's flags.
 declare -A flags=(
@@ -50,6 +50,7 @@ declare -A flags=(
   [rust]="--option version=1.100.1"
   [docker]="--service mvmd-docker"
   [display]="--option resolution=1280x800 --option depth=24 --service mvmd-display-screen --service mvmd-display-wm --service mvmd-display-vnc --service mvmd-display-web"
+  [git-trailer]=""
 )
 # The names the Features download from, which build's resolve check resolves first.
 resolved=(deb.debian.org archive.ubuntu.com nodejs.org dl.google.com static.rust-lang.org download.docker.com github.com)

@@ -251,8 +251,14 @@ pub trait Pod: Send + Sync {
     fn switch_root(&self) -> io::Result<()>;
 
     /// Mount cgroup v2 with its `pod` group, the Pod's `/dev/shm`, write `/etc/hosts` and
-    /// `/etc/hostname` from `network` and the kernel's hostname, and make `volumes`.
-    fn prepare(&self, volumes: &[VolumeSpec], network: &crate::NetworkConfig) -> io::Result<()>;
+    /// `/etc/hostname` from `network` and the kernel's hostname, and make `volumes`. With
+    /// `share_process_namespace`, start the reaper that is PID 1 of the Pod's one PID namespace.
+    fn prepare(
+        &self,
+        volumes: &[VolumeSpec],
+        network: &crate::NetworkConfig,
+        share_process_namespace: bool,
+    ) -> io::Result<()>;
 
     /// Make the root of `container` over the image mounted at `image`, its cgroup and its mount
     /// namespace. Nothing runs in it yet.
@@ -261,6 +267,13 @@ pub trait Pod: Send + Sync {
         container: &crate::ContainerSpec,
         image: &Path,
     ) -> io::Result<Arc<dyn Sandbox>>;
+
+    /// Remove the writable layer the root disk keeps for the container `name`, which the agent
+    /// holds no record of because the guest booted again since it was made. Nothing to remove is
+    /// a success.
+    fn remove_layer(&self, _name: &str) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// One container's root, namespaces and cgroup, as `Pod::create` made them.
@@ -274,8 +287,8 @@ pub trait Sandbox: Send + Sync {
     /// It runs before the command takes on its user.
     fn enter(&self, command: &mut std::process::Command, working_dir: &str, process: bool);
 
-    /// Spawn `command`, which `enter` prepared, in the container's PID namespace: a new one for
-    /// its `process`, the process's for any other.
+    /// Spawn `command`, which `enter` prepared, in the container's PID namespace: the Pod's one
+    /// when it shares one, otherwise a new one for its `process` and the process's for any other.
     fn spawn(
         &self,
         command: &mut tokio::process::Command,

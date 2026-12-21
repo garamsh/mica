@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -17,6 +18,11 @@ import (
 
 	"github.com/garamsh/mvmd/host/internal/node"
 )
+
+// jwksAccept is the Accept of a key set's fetch: the API server's JWKS
+// endpoint serves application/jwk-set+json alone and answers 406 to a request
+// that accepts application/json only.
+const jwksAccept = "application/jwk-set+json, application/json"
 
 // Rules of ADR 0125 item 3.
 const (
@@ -33,6 +39,9 @@ const (
 	serviceAccountUserPrefix = "system:serviceaccount:"
 	// systemPrefix is Kubernetes' own names, which no other issuer may map to.
 	systemPrefix = "system:"
+	// maxActorLength bounds the bytes of an act claim's sub and iss, which the
+	// log and the decision cache hold; a longer one refuses the token.
+	maxActorLength = 1024
 )
 
 // signingAlgorithms are the asymmetric algorithms a token may be signed by;
@@ -86,6 +95,13 @@ type keySet struct {
 type keyFetch struct {
 	done chan struct{}
 	err  error
+}
+
+// held answers whether keys have ever been fetched.
+func (k *keySet) held() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return !k.fetched.IsZero()
 }
 
 func newKeySet(fetch keyFetcher) *keySet { return &keySet{fetch: fetch, now: time.Now} }
@@ -201,8 +217,9 @@ func (k *keySet) match(kid string) []jose.JSONWebKey {
 // claims is what a verified token says: its registered claims and all of
 // them by name.
 type claims struct {
-	std jwt.Claims
-	all map[string]any
+	std   jwt.Claims
+	all   map[string]any
+	actor node.Actor
 }
 
 // verifyToken checks tok's signature by keys and its registered claims: iss,
@@ -238,7 +255,37 @@ func verifyToken(ctx context.Context, tok *jwt.JSONWebToken, keys *keySet, issue
 	if lifetime := c.std.Expiry.Time().Sub(c.std.IssuedAt.Time()); lifetime > maxLifetime {
 		return claims{}, fmt.Errorf("the token lasts %s, longer than the issuer's %s", lifetime, maxLifetime)
 	}
+	if c.actor, err = actorOf(c.all); err != nil {
+		return claims{}, err
+	}
 	return c, nil
+}
+
+// actorOf answers the actor of a token's claims: the iss and sub of its
+// outermost act claim (RFC 8693 section 4.1), whose own nested act, the
+// earlier actors, decides nothing and is ignored. A token without act has
+// none; an act that is not an object with a non-empty string sub, and an iss
+// that is present but not a non-empty string, refuses the token.
+func actorOf(all map[string]any) (node.Actor, error) {
+	raw, ok := all["act"]
+	if !ok {
+		return node.Actor{}, nil
+	}
+	act, ok := raw.(map[string]any)
+	if !ok {
+		return node.Actor{}, errors.New(`the claim "act" is not an object`)
+	}
+	sub, ok := act["sub"].(string)
+	if !ok || sub == "" || len(sub) > maxActorLength {
+		return node.Actor{}, fmt.Errorf(`the claim "act" has no non-empty string "sub" of at most %d bytes`, maxActorLength)
+	}
+	a := node.Actor{Subject: sub}
+	if raw, present := act["iss"]; present {
+		if a.Issuer, ok = raw.(string); !ok || a.Issuer == "" || len(a.Issuer) > maxActorLength {
+			return node.Actor{}, fmt.Errorf(`the claim "act" has an "iss" that is not a non-empty string of at most %d bytes`, maxActorLength)
+		}
+	}
+	return a, nil
 }
 
 // tokenIssuer is one issuer whose tokens are accepted.
@@ -280,7 +327,7 @@ func newOIDCIssuer(cfg JWTIssuer) (*oidcIssuer, error) {
 	}
 	fetch := func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
 		var doc discoveryDocument
-		if err := getJSON(ctx, client, discovery, &doc); err != nil {
+		if err := getJSON(ctx, client, discovery, "application/json", &doc); err != nil {
 			return "", jose.JSONWebKeySet{}, err
 		}
 		if doc.Issuer != cfg.Issuer.URL {
@@ -290,7 +337,7 @@ func newOIDCIssuer(cfg JWTIssuer) (*oidcIssuer, error) {
 			return "", jose.JSONWebKeySet{}, fmt.Errorf("jwks_uri: %w", err)
 		}
 		var keys jose.JSONWebKeySet
-		if err := getJSON(ctx, client, doc.JWKSURI, &keys); err != nil {
+		if err := getJSON(ctx, client, doc.JWKSURI, jwksAccept, &keys); err != nil {
 			return "", jose.JSONWebKeySet{}, err
 		}
 		return doc.Issuer, keys, nil
@@ -298,12 +345,12 @@ func newOIDCIssuer(cfg JWTIssuer) (*oidcIssuer, error) {
 	return &oidcIssuer{cfg: cfg, keys: newKeySet(fetch)}, nil
 }
 
-func getJSON(ctx context.Context, client *http.Client, url string, out any) error {
+func getJSON(ctx context.Context, client *http.Client, url, accept string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	return doJSON(client, req, out)
 }
 
@@ -319,7 +366,7 @@ func (o *oidcIssuer) authenticate(ctx context.Context, tok *jwt.JSONWebToken, no
 	if !ok || user == "" {
 		return node.Caller{}, fmt.Errorf("the claim %q is not a non-empty string", m.Username.Claim)
 	}
-	caller := node.Caller{Name: *m.Username.Prefix + user, Source: sourceOIDC, Issuer: o.cfg.Issuer.URL}
+	caller := node.Caller{Name: *m.Username.Prefix + user, Source: sourceOIDC, Issuer: o.cfg.Issuer.URL, Actor: c.actor}
 	if m.Groups != nil {
 		groups, err := stringsClaim(c.all, m.Groups.Claim)
 		if err != nil {
@@ -389,6 +436,33 @@ func refuseSystem(c node.Caller) error {
 type serviceAccountIssuer struct {
 	cfg  ServiceAccountIssuer
 	keys *keySet
+	log  *slog.Logger
+
+	// failure is the last failed fetch, zero once one succeeds; a change of
+	// its kind is logged.
+	failMu  sync.Mutex
+	failure fetchFailure
+}
+
+// fetchFailure is a failed fetch: kind is stable across tries of the same
+// failure, text is the error as last seen.
+type fetchFailure struct{ kind, text string }
+
+// failureKind answers what stays the same when a fetch fails the same way
+// again: the HTTP status of an answer refused, else the type of the error at
+// the bottom of the chain, so that a changing address, port or duration in its
+// text does not read as a new cause.
+func failureKind(err error) string {
+	if status, ok := errors.AsType[*statusError](err); ok {
+		return fmt.Sprintf("status %d", status.code)
+	}
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = next
+	}
 }
 
 // serviceAccountClaims is the kubernetes.io claim of a ServiceAccount token.
@@ -404,8 +478,9 @@ type objectRef struct {
 	UID  string `json:"uid"`
 }
 
-func newServiceAccountIssuer(cfg ServiceAccountIssuer, api *APIServer) *serviceAccountIssuer {
-	fetch := func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
+func newServiceAccountIssuer(cfg ServiceAccountIssuer, api *APIServer, log *slog.Logger) *serviceAccountIssuer {
+	s := &serviceAccountIssuer{cfg: cfg, log: log}
+	read := func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
 		var doc discoveryDocument
 		if err := api.do(ctx, http.MethodGet, "/.well-known/openid-configuration", nil, &doc); err != nil {
 			return "", jose.JSONWebKeySet{}, err
@@ -414,12 +489,55 @@ func newServiceAccountIssuer(cfg ServiceAccountIssuer, api *APIServer) *serviceA
 			return "", jose.JSONWebKeySet{}, errors.New("the API server's discovery document names no issuer")
 		}
 		var keys jose.JSONWebKeySet
-		if err := api.do(ctx, http.MethodGet, "/openid/v1/jwks", nil, &keys); err != nil {
+		if err := api.doAccepting(ctx, http.MethodGet, "/openid/v1/jwks", jwksAccept, nil, &keys); err != nil {
 			return "", jose.JSONWebKeySet{}, err
 		}
 		return doc.Issuer, keys, nil
 	}
-	return &serviceAccountIssuer{cfg: cfg, keys: newKeySet(fetch)}
+	// The cause of a failed fetch is kept and logged once per change, since
+	// the caller only learns that the issuer is not known.
+	s.keys = newKeySet(func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
+		issuer, keys, err := read(ctx)
+		s.noteFetch(err)
+		return issuer, keys, err
+	})
+	return s
+}
+
+// noteFetch records the outcome of a fetch of the issuer's discovery document
+// and keys, and logs a failure whose kind differs from the last one. The cause
+// is the error of the API server's answer, never the token.
+func (s *serviceAccountIssuer) noteFetch(err error) {
+	s.failMu.Lock()
+	defer s.failMu.Unlock()
+	if err == nil {
+		if s.failure != (fetchFailure{}) {
+			s.log.Info("the cluster's ServiceAccount issuer is read from the API server again")
+		}
+		s.failure = fetchFailure{}
+		return
+	}
+	last := s.failure
+	s.failure = fetchFailure{kind: failureKind(err), text: err.Error()}
+	if s.failure.kind == last.kind {
+		return
+	}
+	if s.keys.held() {
+		s.log.Warn("the cluster's ServiceAccount issuer's keys cannot be read again from the API server: the keys held are used until it can", "error", err)
+		return
+	}
+	s.log.Warn("the cluster's ServiceAccount issuer cannot be read from the API server: every ServiceAccount token is refused until it can", "error", err)
+}
+
+// unknownCause answers why the issuer is not known, "" when it is known or
+// no fetch has failed.
+func (s *serviceAccountIssuer) unknownCause() string {
+	if s.keys.held() {
+		return ""
+	}
+	s.failMu.Lock()
+	defer s.failMu.Unlock()
+	return s.failure.text
 }
 
 func (s *serviceAccountIssuer) name(ctx context.Context) string {
@@ -471,5 +589,6 @@ func (s *serviceAccountIssuer) authenticate(ctx context.Context, tok *jwt.JSONWe
 		Issuer:     issuer,
 		Groups:     []string{serviceAccountGroup, serviceAccountGroup + ":" + sa.Namespace},
 		Attributes: attributes,
+		Actor:      c.actor,
 	}, nil
 }

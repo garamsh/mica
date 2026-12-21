@@ -108,7 +108,7 @@ func (r *rig) calls(step string) int {
 	switch step {
 	case "locate", "stage", "lend", "reclaim", "put-layer", "seal", "record", "publish", "publish-sync", "replace-run", "replace-run-sync", "discard", "sweep":
 		return r.store.Calls(step)
-	case "manifest", "config", "layer":
+	case "manifest", "config", "layer", "check":
 		return r.registry.Calls(step)
 	case "describe", "boot":
 		return r.driver.Calls(step)
@@ -135,7 +135,7 @@ func (r *rig) failures(step string) *machinememory.Failures {
 	switch step {
 	case "locate", "stage", "lend", "reclaim", "put-layer", "seal", "record", "publish", "publish-sync", "replace-run", "replace-run-sync", "discard", "sweep":
 		return &r.store.Failures
-	case "manifest", "config", "layer":
+	case "manifest", "config", "layer", "check":
 		return &r.registry.Failures
 	case "describe", "boot":
 		return &r.driver.Failures

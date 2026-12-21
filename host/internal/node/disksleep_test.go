@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -47,7 +48,7 @@ func podWithMemory(uid, memory string) *Pod {
 	return &Pod{
 		UID: uid,
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{
-			Name: "ws", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: q}},
+			Name: "ws", Image: "registry.example/ws/base@" + testDigest, Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: q}},
 		}}},
 		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{
 			Name: "ws", Resources: &corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: q}},
@@ -64,7 +65,7 @@ func (f *fakeCluster) Pod(_ context.Context, namespace, name string) (Pod, error
 	if !ok {
 		return Pod{}, ErrPodNotFound
 	}
-	return Pod{UID: p.UID, Spec: *p.Spec.DeepCopy(), Status: *p.Status.DeepCopy()}, nil
+	return Pod{UID: p.UID, Annotations: maps.Clone(p.Annotations), Spec: *p.Spec.DeepCopy(), Status: *p.Status.DeepCopy()}, nil
 }
 
 func (f *fakeCluster) ResizeMemory(_ context.Context, namespace, name, container string, request resource.Quantity) error {
@@ -146,6 +147,13 @@ func record(t *testing.T, shim *Shim, id string) container {
 func startPodNamed(t *testing.T, api *Shim, sandbox, id, name, uid string) {
 	t.Helper()
 	spec := []byte(strings.NewReplacer(`"ws-1"`, `"`+name+`"`, `"uid-1"`, `"`+uid+`"`).Replace(testSpec))
+	if cluster, ok := api.pods.(*fakeCluster); ok {
+		cluster.mu.Lock()
+		if _, held := cluster.pods["team-a/"+name]; !held {
+			cluster.pods["team-a/"+name] = podWithMemory(uid, "1Gi")
+		}
+		cluster.mu.Unlock()
+	}
 	ctx := t.Context()
 	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: sandbox, SandboxId: sandbox, Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec})
 	require.NoError(t, err)
@@ -180,14 +188,14 @@ func TestSnapshotShrinkGrowRestore(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cluster)
 	policy := &v1alpha2.NetworkPolicy{Egress: []*v1alpha2.NetworkRule{{Prefix: "10.1.0.0/16", Protocol: v1alpha2.Protocol_PROTOCOL_TCP}}}
 	rt.mu.Lock()
-	rt.policies["ctr-1"] = policy
+	rt.policies["pod-1"] = policy
 	rt.mu.Unlock()
 	clock := newTestClock()
 	shim.sleep.now = clock.now
 	sandboxes := sandboxesWithWs1()
 	r := NewReporter(shim, sandboxes, "", time.Hour, testLog())
 	r.now = clock.now
-	rt.setGuest("ctr-1", &v1alpha2.GuestAgent{Version: "1.4.0"})
+	rt.setGuest("pod-1", &v1alpha2.GuestAgent{Version: "1.4.0"})
 	r.report(t.Context())
 	d := NewDiskSleeper(shim, DiskSleeperOptions{
 		After: 30 * time.Minute, Reserve: 1 << 30, SleepRequest: resource.MustParse("16Mi"),
@@ -197,19 +205,19 @@ func TestSnapshotShrinkGrowRestore(t *testing.T) {
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
 	clock.advance(29 * time.Minute)
 	d.pass(t.Context())
-	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-1"), "a VM asleep for less than the disk time stays in memory")
+	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-1"), "a VM asleep for less than the disk time stays in memory")
 	assert.Equal(t, "1Gi", cluster.request("team-a/ws-1"))
 
 	clock.advance(time.Minute)
 	movedAt := clock.now()
 	d.pass(t.Context())
-	assert.False(t, rt.exists("ctr-1"), "the snapshotted Machine is ended")
-	assert.Equal(t, []string{"ctr-1-s0"}, rt.heldSnapshots())
+	assert.False(t, rt.exists("pod-1"), "the snapshotted Machine is ended")
+	assert.Equal(t, []string{"pod-1-s0"}, rt.heldSnapshots())
 	assert.Equal(t, "16Mi", cluster.request("team-a/ws-1"), "the Pod's request is shrunk")
-	rec := record(t, shim, "ctr-1")
+	rec := record(t, shim, "pod-1")
 	require.NotNil(t, rec.Disk)
 	assert.True(t, rec.Disk.Ended)
-	assert.Equal(t, &podMemory{Container: "ws", Request: "1Gi", Shrunk: true}, rec.Memory)
+	assert.Equal(t, &podMemory{Requests: map[string]string{"ws": "1Gi"}, Shrunk: true}, rec.Memory)
 
 	r.report(t.Context())
 	c := meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, ConditionSleep)
@@ -226,31 +234,31 @@ func TestSnapshotShrinkGrowRestore(t *testing.T) {
 
 	clock.advance(time.Hour)
 	require.Equal(t, http.StatusOK, call(t, srv, "bob", sandboxPath+"/wake", "").StatusCode)
-	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1-r1"))
+	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1-r1"))
 	rt.mu.Lock()
-	restore := rt.restores["ctr-1-r1"]
+	restore := rt.restores["pod-1-r1"]
 	rt.mu.Unlock()
-	assert.Equal(t, fakeDigest("ctr-1-s0"), restore.GetSnapshotDigest())
+	assert.Equal(t, fakeDigest("pod-1-s0"), restore.GetSnapshotDigest())
 	assert.Equal(t, policy.GetEgress()[0].GetPrefix(), restore.GetNetworkPolicy().GetEgress()[0].GetPrefix(), "the restore applies the Machine's policy")
-	rec = record(t, shim, "ctr-1")
+	rec = record(t, shim, "pod-1")
 	assert.Nil(t, rec.Disk)
-	assert.Equal(t, "ctr-1-r1", rec.MachineID)
+	assert.Equal(t, "pod-1-r1", rec.MachineID)
 	assert.Equal(t, uint64(fakeMemory), rec.Memory.Reserve, "the woken VM runs on the reserve")
 	assert.Equal(t, "16Mi", cluster.request("team-a/ws-1"), "the wake does not wait for the grow")
 
 	events := execLines(t, call(t, srv, "alice", sandboxPath+"/exec", `{"command":["echo","back"]}`))
 	require.Len(t, events, 2)
 	assert.Equal(t, "back\n", string(events[0].Data))
-	assert.Contains(t, rt.callsMade(), "Exec ctr-1-r1 echo back")
+	assert.Contains(t, rt.callsMade(), "Exec pod-1-r1 echo back")
 
 	d.pass(t.Context())
 	assert.Equal(t, "1Gi", cluster.request("team-a/ws-1"), "the grow is asked")
 	assert.Empty(t, rt.heldSnapshots(), "the restored VM's snapshot is deleted")
-	assert.Equal(t, uint64(fakeMemory), record(t, shim, "ctr-1").Memory.Reserve, "the VM stays on the reserve until kubelet holds the grow")
+	assert.Equal(t, uint64(fakeMemory), record(t, shim, "pod-1").Memory.Reserve, "the VM stays on the reserve until kubelet holds the grow")
 
 	cluster.kubelet("team-a/ws-1", "")
 	d.pass(t.Context())
-	assert.Nil(t, record(t, shim, "ctr-1").Memory, "a grow in effect takes the VM off the reserve")
+	assert.Nil(t, record(t, shim, "pod-1").Memory, "a grow in effect takes the VM off the reserve")
 
 	r.report(t.Context())
 	assert.Nil(t, meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, ConditionSleep))
@@ -287,28 +295,28 @@ func TestAShortReserveMovesTheLongestSleeperToTheDisk(t *testing.T) {
 	pause("ws-3")
 	clock.advance(time.Minute)
 	pause("ws-1")
-	_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.NoError(t, err)
 	d.pass(t.Context())
-	require.True(t, rt.exists("ctr-2"), "a reserve not overdrawn moves nothing")
+	require.True(t, rt.exists("pod-2"), "a reserve not overdrawn moves nothing")
 	require.Equal(t, "16Mi", cluster.request("team-a/ws-1"))
 
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
 	d.pass(t.Context())
 	assert.Equal(t, "1Gi", cluster.request("team-a/ws-1"), "the grow is asked")
-	assert.False(t, rt.exists("ctr-2"), "the longest sleeper is moved to the disk")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-3"), "one VM's memory covers the woken one")
-	require.NotNil(t, record(t, shim, "ctr-1").Memory)
-	assert.True(t, record(t, shim, "ctr-1").Memory.Covered)
+	assert.False(t, rt.exists("pod-2"), "the longest sleeper is moved to the disk")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-3"), "one VM's memory covers the woken one")
+	require.NotNil(t, record(t, shim, "pod-1").Memory)
+	assert.True(t, record(t, shim, "pod-1").Memory.Covered)
 
 	cluster.kubelet("team-a/ws-1", corev1.PodReasonDeferred)
 	d.pass(t.Context())
 	assert.Equal(t, "16Mi", cluster.request("team-a/ws-2"), "the moved VM's Pod is shrunk")
-	rec := record(t, shim, "ctr-1")
+	rec := record(t, shim, "pod-1")
 	require.NotNil(t, rec.Memory)
 	assert.Equal(t, uint64(fakeMemory), rec.Memory.Reserve, "a Deferred grow keeps the VM on the reserve")
 	assert.Empty(t, cluster.suspendedSandboxes())
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-3"), "a covered VM moves no other")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-3"), "a covered VM moves no other")
 
 	cluster.kubelet("team-a/ws-1", corev1.PodReasonInfeasible)
 	d.pass(t.Context())
@@ -323,20 +331,20 @@ func TestAShortReserveMovesTheLongestSleeperToTheDisk(t *testing.T) {
 func TestAWakeAdoptsARestoreTheRecordsLost(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-	_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.NoError(t, err)
-	shim.update("ctr-1", func(c *container) {
+	shim.update("pod-1", func(c *container) {
 		c.Restores++
 		c.Disk.Restoring = restoredID(c)
 	})
 	client := rt.serve(t)
-	_, err = client.RestoreMachine(t.Context(), &v1alpha2.RestoreMachineRequest{MachineId: "ctr-1-r1", RequestId: "lost", SnapshotId: "ctr-1-s0", SnapshotDigest: fakeDigest("ctr-1-s0")})
+	_, err = client.RestoreMachine(t.Context(), &v1alpha2.RestoreMachineRequest{MachineId: "pod-1-r1", RequestId: "lost", SnapshotId: "pod-1-s0", SnapshotDigest: fakeDigest("pod-1-s0")})
 	require.NoError(t, err)
 
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
 	restores := slices.DeleteFunc(rt.callsMade(), func(call string) bool { return !strings.HasPrefix(call, "RestoreMachine ") })
-	assert.Equal(t, []string{"RestoreMachine ctr-1-r1 ctr-1-s0"}, restores, "the wake restores nothing more")
-	assert.Equal(t, "ctr-1-r1", record(t, shim, "ctr-1").MachineID)
+	assert.Equal(t, []string{"RestoreMachine pod-1-r1 pod-1-s0"}, restores, "the wake restores nothing more")
+	assert.Equal(t, "pod-1-r1", record(t, shim, "pod-1").MachineID)
 }
 
 // TestAWakeRestoresIntoTheContainersCgroup wakes a VM from the disk: the
@@ -353,17 +361,17 @@ func TestAWakeRestoresIntoTheContainersCgroup(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
-			shim.update("ctr-1", func(c *container) { c.CgroupPath = cgroup })
+			shim.update("pod-1", func(c *container) { c.CgroupPath = cgroup })
 			rt.mu.Lock()
 			rt.release = c.release
 			rt.mu.Unlock()
 			require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-			_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+			_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 			require.NoError(t, err)
 
 			require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
 			rt.mu.Lock()
-			restore := rt.restores["ctr-1-r1"]
+			restore := rt.restores["pod-1-r1"]
 			rt.mu.Unlock()
 			require.NotNil(t, restore, "the wake restores the VM")
 			assert.Equal(t, c.want, restore.GetCgroup())
@@ -372,14 +380,14 @@ func TestAWakeRestoresIntoTheContainersCgroup(t *testing.T) {
 }
 
 // TestAContainerOnTheDiskIsKilledAndDeletedWithItsSnapshot kills a container
-// whose VM sleeps on the disk: it ends with the signal at once, and its
-// delete deletes the snapshot.
+// whose VM sleeps on the disk: it ends with the signal at once, and the
+// delete of its sandbox deletes the snapshot.
 func TestAContainerOnTheDiskIsKilledAndDeletedWithItsSnapshot(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-	_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.NoError(t, err)
-	require.Equal(t, []string{"ctr-1-s0"}, rt.heldSnapshots())
+	require.Equal(t, []string{"pod-1-s0"}, rt.heldSnapshots())
 
 	ctx := t.Context()
 	_, err = shim.Kill(ctx, &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 9})
@@ -391,6 +399,13 @@ func TestAContainerOnTheDiskIsKilledAndDeletedWithItsSnapshot(t *testing.T) {
 	assert.Equal(t, uint32(137), waited.GetExit().GetStatus())
 	_, err = shim.Delete(ctx, &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
+	assert.NotEmpty(t, rt.heldSnapshots(), "the VM is the sandbox's")
+	_, err = shim.Kill(ctx, &v1alpha1.KillRequest{ContainerId: "pod-1", Signal: 9})
+	require.NoError(t, err)
+	_, err = shim.Wait(waitCtx, &v1alpha1.WaitRequest{ContainerId: "pod-1"})
+	require.NoError(t, err)
+	_, err = shim.Delete(ctx, &v1alpha1.DeleteRequest{ContainerId: "pod-1"})
+	require.NoError(t, err)
 	assert.Empty(t, rt.heldSnapshots())
 }
 
@@ -398,15 +413,15 @@ func TestAContainerOnTheDiskIsKilledAndDeletedWithItsSnapshot(t *testing.T) {
 // the control.
 func TestOnlyAPausedVMGoesToTheDisk(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
-	_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.ErrorIs(t, err, errNotAsleep)
-	assert.True(t, rt.exists("ctr-1"))
+	assert.True(t, rt.exists("pod-1"))
 	assert.Empty(t, rt.heldSnapshots())
 
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-	_, err = shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	_, err = shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.NoError(t, err)
-	assert.False(t, rt.exists("ctr-1"))
+	assert.False(t, rt.exists("pod-1"))
 }
 
 // TestAVMInUseStaysInMemory keeps a paused VM with a use open in memory past
@@ -417,31 +432,43 @@ func TestAVMInUseStaysInMemory(t *testing.T) {
 	shim.sleep.now = clock.now
 	d := NewDiskSleeper(shim, DiskSleeperOptions{After: time.Minute, Interval: time.Hour}, testLog())
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-	done := shim.sleep.use("ctr-1")
+	done := shim.sleep.use("pod-1")
 	clock.advance(time.Hour)
 	d.pass(t.Context())
-	assert.True(t, rt.exists("ctr-1"), "an open use keeps the VM in memory")
+	assert.True(t, rt.exists("pod-1"), "an open use keeps the VM in memory")
 	done()
 	d.pass(t.Context())
-	assert.False(t, rt.exists("ctr-1"))
+	assert.False(t, rt.exists("pod-1"))
 }
 
 func TestShrinkable(t *testing.T) {
 	sleep := resource.MustParse("16Mi")
-	name, request, refused := shrinkable(*podWithMemory("u", "1Gi"), sleep)
+	requests, refused := shrinkable(*podWithMemory("u", "1Gi"), sleep)
 	assert.Equal(t, "", refused, "the control: a Pod of one container requesting more than the sleep request")
-	assert.Equal(t, "ws", name)
-	assert.Equal(t, "1Gi", request.String())
+	require.Len(t, requests, 1)
+	oneGi := requests["ws"]
+	assert.Equal(t, "1Gi", oneGi.String())
 
+	// A Pod of two containers shrinks the main one to the sleep request and
+	// the other to 1Mi.
 	two := podWithMemory("u", "1Gi")
-	two.Spec.Containers = append(two.Spec.Containers, corev1.Container{Name: "side"})
+	side := corev1.Container{Name: "side", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")}}}
+	two.Spec.Containers = append(two.Spec.Containers, side)
+	requests, refused = shrinkable(*two, sleep)
+	assert.Empty(t, refused)
+	assert.Equal(t, []string{"side", "ws"}, slices.Sorted(maps.Keys(requests)))
+	assert.Equal(t, sleep, sleepTarget("ws", "ws", sleep), "the main container's")
+	assert.Equal(t, resource.MustParse("1Mi"), sleepTarget("side", "ws", sleep), "any other's")
+	two.Annotations = map[string]string{annotationDefaultContainer: "side"}
+	assert.Equal(t, sleep, sleepTarget("side", newLayout(two.Spec, two.Annotations, nil).Main, sleep), "the annotation names the main container")
+
 	restarts := podWithMemory("u", "1Gi")
 	restarts.Spec.Containers[0].ResizePolicy = []corev1.ContainerResizePolicy{{ResourceName: corev1.ResourceMemory, RestartPolicy: corev1.RestartContainer}}
 	none := podWithMemory("u", "1Gi")
 	none.Spec.Containers[0].Resources.Requests = nil
 	small := podWithMemory("u", "16Mi")
-	for name, pod := range map[string]*Pod{"two containers": two, "restart on resize": restarts, "no request": none, "no more than the sleep request": small} {
-		_, _, refused := shrinkable(*pod, sleep)
+	for name, pod := range map[string]*Pod{"restart on resize": restarts, "no request": none, "no more than the sleep request": small} {
+		_, refused := shrinkable(*pod, sleep)
 		assert.NotEmpty(t, refused, name)
 	}
 }
@@ -454,18 +481,18 @@ func TestARefusedShrinkIsNotAskedAgain(t *testing.T) {
 	srv, _, _, shim := newNodeAPIWith(t, cluster)
 	d := NewDiskSleeper(shim, DiskSleeperOptions{SleepRequest: resource.MustParse("16Mi"), Pods: cluster, Resizer: cluster, Interval: time.Hour}, testLog())
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-	_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+	_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 	require.NoError(t, err)
 	d.pass(t.Context())
 	d.pass(t.Context())
-	rec := record(t, shim, "ctr-1")
+	rec := record(t, shim, "pod-1")
 	require.NotNil(t, rec.Memory)
 	assert.Contains(t, rec.Memory.Refused, "QoS")
 	assert.False(t, rec.Memory.Shrunk)
 	assert.Empty(t, cluster.resizes)
 
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
-	assert.Nil(t, record(t, shim, "ctr-1").Memory, "a Pod never shrunk has nothing to grow")
+	assert.Nil(t, record(t, shim, "pod-1").Memory, "a Pod never shrunk has nothing to grow")
 }
 
 // A Machine a restore made, which the records lost as a node agent ended
@@ -478,25 +505,25 @@ func TestAPassAdoptsARestoreTheRecordsLost(t *testing.T) {
 			srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
 			d := NewDiskSleeper(shim, DiskSleeperOptions{Interval: time.Hour}, testLog())
 			require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-			_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+			_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 			require.NoError(t, err)
-			shim.update("ctr-1", func(c *container) {
+			shim.update("pod-1", func(c *container) {
 				c.Restores++
 				c.Disk.Restoring = restoredID(c)
 			})
 			if lost {
-				_, err = rt.serve(t).RestoreMachine(t.Context(), &v1alpha2.RestoreMachineRequest{MachineId: "ctr-1-r1", RequestId: "lost", SnapshotId: "ctr-1-s0", SnapshotDigest: fakeDigest("ctr-1-s0")})
+				_, err = rt.serve(t).RestoreMachine(t.Context(), &v1alpha2.RestoreMachineRequest{MachineId: "pod-1-r1", RequestId: "lost", SnapshotId: "pod-1-s0", SnapshotDigest: fakeDigest("pod-1-s0")})
 				require.NoError(t, err)
 			}
 
 			d.pass(t.Context())
-			rec := record(t, shim, "ctr-1")
+			rec := record(t, shim, "pod-1")
 			if lost {
 				assert.Nil(t, rec.Disk, "the VM runs: it is not asleep on the disk")
-				assert.Equal(t, "ctr-1-r1", rec.MachineID)
+				assert.Equal(t, "pod-1-r1", rec.MachineID)
 			} else {
 				assert.NotNil(t, rec.Disk)
-				assert.Equal(t, "ctr-1", rec.MachineID)
+				assert.Equal(t, "pod-1", rec.MachineID)
 			}
 		})
 	}
@@ -509,16 +536,16 @@ func TestAPassAdoptsARestoreTheRecordsLost(t *testing.T) {
 func TestAResumedVMWhosePodIsShrunkRunsOnTheReserve(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-	shim.update("ctr-1", func(c *container) {
-		c.Disk = &diskSleep{Snapshot: snapshotRef{ID: "ctr-1-s0", Digest: fakeDigest("ctr-1-s0")}, MemoryBytes: fakeMemory}
-		c.Memory = &podMemory{Container: "ws", Request: "1Gi", Shrunk: true}
+	shim.update("pod-1", func(c *container) {
+		c.Disk = &diskSleep{Snapshot: snapshotRef{ID: "pod-1-s0", Digest: fakeDigest("pod-1-s0")}, MemoryBytes: fakeMemory}
+		c.Memory = &podMemory{Requests: map[string]string{"ws": "1Gi"}, Shrunk: true}
 	})
-	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-1"), "the setup: the snapshotted Machine is not ended")
+	require.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-1"), "the setup: the snapshotted Machine is not ended")
 
 	require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/wake", "").StatusCode)
-	rec := record(t, shim, "ctr-1")
+	rec := record(t, shim, "pod-1")
 	require.Nil(t, rec.Disk)
-	assert.Equal(t, "ctr-1", rec.MachineID, "the Machine is resumed, not restored")
+	assert.Equal(t, "pod-1", rec.MachineID, "the Machine is resumed, not restored")
 	require.NotNil(t, rec.Memory)
 	assert.True(t, rec.Memory.Shrunk)
 	assert.Equal(t, uint64(fakeMemory), rec.Memory.Reserve, "a VM above its shrunk request runs on the reserve")
@@ -551,7 +578,7 @@ func TestAGrowThatCannotLandIsNotAskedAgain(t *testing.T) {
 			srv, _, _, shim := newNodeAPIWith(t, cluster)
 			d := NewDiskSleeper(shim, DiskSleeperOptions{Reserve: 1 << 40, SleepRequest: resource.MustParse("16Mi"), Pods: cluster, Resizer: cluster, Interval: time.Hour}, testLog())
 			require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-			_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+			_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 			require.NoError(t, err)
 			d.pass(t.Context())
 			require.Equal(t, "16Mi", cluster.request("team-a/ws-1"), "the setup: the Pod's request is shrunk")
@@ -581,7 +608,7 @@ func TestARefusedGrowIsAskedAgainAfterTheNextWake(t *testing.T) {
 	d := NewDiskSleeper(shim, DiskSleeperOptions{Reserve: 1 << 40, SleepRequest: resource.MustParse("16Mi"), Pods: cluster, Resizer: cluster, Interval: time.Hour}, testLog())
 	toDiskAndBack := func() {
 		require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-		_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+		_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 		require.NoError(t, err)
 		d.pass(t.Context())
 		require.Equal(t, "16Mi", cluster.request("team-a/ws-1"))
@@ -593,7 +620,7 @@ func TestARefusedGrowIsAskedAgainAfterTheNextWake(t *testing.T) {
 	cluster.mu.Unlock()
 	d.pass(t.Context())
 	d.pass(t.Context())
-	require.NotEmpty(t, record(t, shim, "ctr-1").Memory.Refused, "the setup: the grow is refused and recorded")
+	require.NotEmpty(t, record(t, shim, "pod-1").Memory.Refused, "the setup: the grow is refused and recorded")
 	require.Equal(t, "16Mi", cluster.request("team-a/ws-1"))
 
 	cluster.mu.Lock()
@@ -624,7 +651,7 @@ func TestAGrowCutShortByTheDiskIsShrunkAgain(t *testing.T) {
 			d := NewDiskSleeper(shim, DiskSleeperOptions{Reserve: 1 << 40, SleepRequest: resource.MustParse("16Mi"), Pods: cluster, Resizer: cluster, Interval: time.Hour}, testLog())
 			toDisk := func() {
 				require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
-				_, err := shim.sleepToDisk(t.Context(), "ctr-1", "test")
+				_, err := shim.sleepToDisk(t.Context(), "pod-1", "test")
 				require.NoError(t, err)
 				d.pass(t.Context())
 			}
@@ -635,15 +662,15 @@ func TestAGrowCutShortByTheDiskIsShrunkAgain(t *testing.T) {
 			if c.grow {
 				d.pass(t.Context())
 				require.Equal(t, "1Gi", cluster.request("team-a/ws-1"), "the setup: the grow is taken")
-				require.True(t, record(t, shim, "ctr-1").Memory.Grown, "the setup: the grow is recorded")
+				require.True(t, record(t, shim, "pod-1").Memory.Grown, "the setup: the grow is recorded")
 			}
 
 			toDisk()
 			assert.Equal(t, "16Mi", cluster.request("team-a/ws-1"), "the request on the disk is the shrunk one")
-			mem := record(t, shim, "ctr-1").Memory
+			mem := record(t, shim, "pod-1").Memory
 			require.NotNil(t, mem)
 			assert.True(t, mem.Shrunk)
-			assert.Equal(t, "1Gi", mem.Request, "the request before the shrink is still the one a wake grows back to")
+			assert.Equal(t, map[string]string{"ws": "1Gi"}, mem.Requests, "the request before the shrink is still the one a wake grows back to")
 			cluster.mu.Lock()
 			asked := cluster.asked
 			cluster.mu.Unlock()

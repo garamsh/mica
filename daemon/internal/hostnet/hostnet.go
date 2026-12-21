@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/garamsh/mvmd/daemon/internal/machine"
@@ -23,6 +24,12 @@ import (
 
 // Config is what the node's configuration says about its network (ADR 0011).
 type Config struct {
+	// Name is the daemon's network name on the node, three lowercase letters:
+	// its taps start with it and "d", its free slots with it and "s", and its
+	// nftables tables are named as its taps start. Each daemon of a node needs a
+	// name of its own, or each one's restart removes the other's taps and
+	// rules. Empty is DefaultName.
+	Name string
 	// IPv4Prefix and IPv6Prefix are the node's prefixes. An invalid one means
 	// the node does not serve that family, and its taps drop it entirely.
 	IPv4Prefix, IPv6Prefix netip.Prefix
@@ -34,6 +41,10 @@ type Config struct {
 	// VMMUIDRange is the node's range of VMM users, whose own sockets may send
 	// no IP traffic (ADR 0015).
 	VMMUIDRange machine.UIDRange
+	// ClientMark is the socket mark that admits the client's own TCP
+	// connections from the node to its Machines ahead of their ingress
+	// policy (ADR 0200). Zero admits none.
+	ClientMark uint32
 	// NoMasquerade are destination prefixes, each in a family the node serves,
 	// that a Machine's traffic reaches with its own source address (ADR 0049).
 	NoMasquerade []netip.Prefix
@@ -104,6 +115,8 @@ func (g Gateway) validate(servesIPv4 bool) error {
 // Network implements machine.Network on the host it runs on.
 type Network struct {
 	cfg Config
+	// names are the names of the daemon's taps and tables, from cfg.Name.
+	names names
 
 	// mu serialises every call: each is a short sequence of kernel changes
 	// that must not interleave with another's.
@@ -127,11 +140,18 @@ func New(cfg Config) (*Network, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return &Network{cfg: cfg, held: make(map[machine.MachineID]machine.NetworkIdentity), taken: make(map[machine.MachineID]slot)}, nil
+	name := cfg.Name
+	if name == "" {
+		name = DefaultName
+	}
+	return &Network{cfg: cfg, names: namesOf(name), held: make(map[machine.MachineID]machine.NetworkIdentity), taken: make(map[machine.MachineID]slot)}, nil
 }
 
 // Validate refuses a configuration no node can serve.
 func (c Config) Validate() error {
+	if c.Name != "" && (len(c.Name) != 3 || strings.Trim(c.Name, "abcdefghijklmnopqrstuvwxyz") != "") {
+		return fmt.Errorf("network name %q is not three lowercase letters", c.Name)
+	}
 	v4, v6 := c.IPv4Prefix.IsValid(), c.IPv6Prefix.IsValid()
 	switch {
 	case !v4 && !v6:
@@ -258,7 +278,7 @@ func (n *Network) Replace(ctx context.Context, id machine.MachineID, policy mach
 	if _, ok := n.held[id]; !ok {
 		return fmt.Errorf("Machine %q holds no network identity on this node", id)
 	}
-	if err := replacePolicy(ctx, tapName(id), policy); err != nil {
+	if err := n.replacePolicy(ctx, n.names.tapName(id), policy); err != nil {
 		return fmt.Errorf("replace the network policy of Machine %q: %w", id, err)
 	}
 	return nil
@@ -295,7 +315,7 @@ func (n *Network) Release(ctx context.Context, id machine.MachineID) error {
 // returned to the slot's state, is no longer the Machine's: its addresses are
 // then the Machine's alone, freed at its Release. Callers hold n.mu.
 func (n *Network) withdrawMachine(id machine.MachineID) error {
-	name, err := n.withdraw(tapName(id))
+	name, err := n.withdraw(n.names.tapName(id))
 	s, ok := n.taken[id]
 	switch {
 	case !ok:

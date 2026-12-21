@@ -42,6 +42,13 @@ fn listen() -> io::Result<(
 }
 
 fn main() {
+    // The agent runs itself again as the reaper of a Pod that shares one PID namespace.
+    if std::env::args_os()
+        .next()
+        .is_some_and(|name| name == guest_agent::REAPER)
+    {
+        guest_agent::run_reaper();
+    }
     let system = guest_agent::System {
         mounts: Arc::new(guest_agent::LinuxMounts),
         network: Arc::new(guest_agent::LinuxNetwork::default()),

@@ -446,13 +446,16 @@ func TestCgroup_ASupervisorStartedAfterCgroupKillRuns(t *testing.T) {
 
 // A Machine created with a cgroup runs its supervisor in "supervisor" below
 // that cgroup, made under its parent, and its VMM's cgroup is "vmm" beside it;
-// the three are removed once the VMM has ended. A parent that does not exist
-// fails the start and leaves nothing.
+// the three are removed once the VMM has ended. The parent is as the kubelet
+// leaves a Pod's cgroup, its controllers enabled for none of its children. A
+// parent that does not exist fails the start and leaves nothing.
 func TestCgroup_AMachinesOwnCgroupHoldsItsSupervisorAndVMM(t *testing.T) {
 	pod := filepath.Join("/sys/fs/cgroup", "mvmd-test-pod-"+strconv.Itoa(os.Getpid()))
 	require.NoError(t, os.Mkdir(pod, 0o755), "the test creates a cgroup, which needs a writable cgroup v2 mount")
 	t.Cleanup(func() { _ = os.Remove(pod) })
-	require.NoError(t, os.WriteFile(filepath.Join(pod, "cgroup.subtree_control"), []byte("+cpu +memory +pids"), 0o644))
+	enabled, err := os.ReadFile(filepath.Join(pod, "cgroup.subtree_control"))
+	require.NoError(t, err)
+	require.Empty(t, strings.TrimSpace(string(enabled)), "the Pod's cgroup enables no controller for its children")
 
 	cfg := adapterConfig(shortDir(t))
 	a, err := supervision.New(cfg)

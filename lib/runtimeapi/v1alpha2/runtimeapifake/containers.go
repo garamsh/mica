@@ -24,6 +24,9 @@ type podContainer struct {
 	guestScope
 	pb      *v1alpha2.Container
 	created *v1alpha2.CreateContainerRequest
+	// forgotten is set when the Machine's VM ended under the container: the guest that boots next
+	// holds no such container, and its writable layer, which is guestScope's files, is kept.
+	forgotten bool
 }
 
 // scopes are the roots of the guest: its own and each container's.
@@ -84,6 +87,7 @@ func (m *machine) endContainers(now time.Time) {
 			c.pb.State = v1alpha2.ContainerState_CONTAINER_STATE_EXITED
 			c.pb.Exit = &v1alpha2.ExecRecord{ExecId: entrypointExec, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, ExitCode: exitUnderneath, EndedAt: timestamppb.New(now)}
 			c.pb.EndedAt = timestamppb.New(now)
+			c.forgotten = true
 		}
 	}
 }
@@ -230,7 +234,17 @@ func (s *Server) StartContainer(_ context.Context, req *v1alpha2.StartContainerR
 	case v1alpha2.ContainerState_CONTAINER_STATE_RUNNING:
 		return &v1alpha2.StartContainerResponse{Machine: proto.CloneOf(m.pb)}, nil
 	case v1alpha2.ContainerState_CONTAINER_STATE_EXITED:
-		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container "+req.GetName()+" has exited; a restart is a new container")
+		if !c.forgotten {
+			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "container "+req.GetName()+" has exited; a restart is a new container")
+		}
+		if err := needRunning(m); err != nil {
+			return nil, err
+		}
+		// The Machine's VM ended under it and has started again: the container starts anew on
+		// the writable layer it kept.
+		c.forgotten = false
+		c.pb.State, c.pb.Exit, c.pb.EndedAt = v1alpha2.ContainerState_CONTAINER_STATE_CREATED, nil, nil
+		delete(c.execs, entrypointExec)
 	}
 	if err := needRunning(m); err != nil {
 		return nil, err

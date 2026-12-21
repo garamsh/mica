@@ -119,40 +119,40 @@ func TestReclaimDeletesOnlyWhatNothingOwnsOnceTheGraceHasPassed(t *testing.T) {
 	f := newReclaimFixture(t, templateStore{}, sandboxSnapshot("team-a", "kept", "ws-1", "uid-kept"))
 	f.machine("lost", map[string]string{annotationSandboxID: "sb-lost"})
 	f.machine("foreign", nil)
-	f.snapshot("c-lost-s0", "c-lost-r2")
-	f.snapshot("c-1-s0", "c-1")
-	f.snapshot("sandbox-snapshot-uid-gone", "c-1")
-	f.snapshot("sandbox-snapshot-uid-kept", "c-1")
+	f.snapshot("sb-lost-s0", "sb-lost-r2")
+	f.snapshot("sb-1-s0", "sb-1")
+	f.snapshot("sandbox-snapshot-uid-gone", "sb-1")
+	f.snapshot("sandbox-snapshot-uid-kept", "sb-1")
 	f.snapshot("template-0123456789abcdef", "template-0123456789abcdef")
 	f.snapshot("foreign-snap", "foreign")
 	f.shim.mu.Lock()
-	f.shim.recs.Containers["c-1"].StaleSnapshots = []snapshotRef{{ID: "c-1-s0", Digest: fakeDigest("c-1-s0")}}
+	f.shim.recs.Containers["sb-1"].StaleSnapshots = []snapshotRef{{ID: "sb-1-s0", Digest: fakeDigest("sb-1-s0")}}
 	f.shim.mu.Unlock()
 	f.deletePod("ws-2")
-	reclaimed := []string{"c-lost-s0", "sandbox-snapshot-uid-gone", "template-0123456789abcdef"}
-	everything := append([]string{"c-1-s0", "foreign-snap", "sandbox-snapshot-uid-kept"}, reclaimed...)
+	reclaimed := []string{"sb-lost-s0", "sandbox-snapshot-uid-gone", "template-0123456789abcdef"}
+	everything := append([]string{"sb-1-s0", "foreign-snap", "sandbox-snapshot-uid-kept"}, reclaimed...)
 
 	f.passAt(t, 0)
 	f.passAt(t, testGrace-time.Second)
 
 	assert.ElementsMatch(t, everything, f.rt.heldSnapshots(), "nothing goes within the grace")
-	for _, id := range []string{"lost", "foreign", "c-1", "c-2"} {
+	for _, id := range []string{"lost", "foreign", "sb-1", "sb-2"} {
 		assert.True(t, f.rt.exists(id), "machine %s within the grace", id)
 	}
-	assert.Contains(t, f.shim.recs.Containers, "c-2")
+	assert.Contains(t, f.shim.recs.Containers, "sb-2")
 	assert.Empty(t, f.events.recorded())
 
 	f.passAt(t, testGrace)
 
-	assert.ElementsMatch(t, []string{"c-1-s0", "foreign-snap", "sandbox-snapshot-uid-kept"}, f.rt.heldSnapshots(),
+	assert.ElementsMatch(t, []string{"sb-1-s0", "foreign-snap", "sandbox-snapshot-uid-kept"}, f.rt.heldSnapshots(),
 		"the orphans go; a snapshot a record holds, one of a SandboxSnapshot still there and one the node agent did not name stay")
 	assert.False(t, f.rt.exists("lost"), "a Machine of the node agent's that no record holds goes")
-	assert.False(t, f.rt.exists("c-2"), "the VM of a Pod the API server no longer has goes")
-	assert.NotContains(t, f.shim.recs.Containers, "c-2")
+	assert.False(t, f.rt.exists("sb-2"), "the VM of a Pod the API server no longer has goes")
 	assert.NotContains(t, f.shim.recs.Containers, "sb-2")
-	assert.True(t, f.rt.exists("c-1"), "the VM of a Pod still there stays")
+	assert.NotContains(t, f.shim.recs.Containers, "sb-2")
+	assert.True(t, f.rt.exists("sb-1"), "the VM of a Pod still there stays")
 	assert.True(t, f.rt.exists("foreign"), "a Machine the node agent did not name stays")
-	assert.Contains(t, f.shim.recs.Containers, "c-1")
+	assert.Contains(t, f.shim.recs.Containers, "sb-1")
 	assert.Len(t, f.events.recorded(), 5)
 	for _, e := range f.events.recorded() {
 		assert.Contains(t, e, testNode+" "+ReasonReclaimed+": reclaimed ")
@@ -174,33 +174,33 @@ func TestReclaimTakesAPodOfAnotherUIDAsGone(t *testing.T) {
 	f.passAt(t, 0)
 	f.passAt(t, testGrace)
 
-	assert.False(t, f.rt.exists("c-2"))
-	assert.True(t, f.rt.exists("c-1"), "the control: the Pod of the uid recorded keeps its VM")
+	assert.False(t, f.rt.exists("sb-2"))
+	assert.True(t, f.rt.exists("sb-1"), "the control: the Pod of the uid recorded keeps its VM")
 }
 
 // The VM of a Pod the reclaim takes leaves no entry in the sleep book, as a
 // Delete leaves none: with no IdlePauser running, nothing else forgets it.
 func TestReclaimLeavesNoSleepEntry(t *testing.T) {
 	f := newReclaimFixture(t, templateStore{})
-	f.shim.sleep.use("c-1")()
-	f.shim.sleep.use("c-2")()
+	f.shim.sleep.use("sb-1")()
+	f.shim.sleep.use("sb-2")()
 	f.deletePod("ws-2")
 
 	f.passAt(t, 0)
 	f.passAt(t, testGrace)
 
-	require.False(t, f.rt.exists("c-2"), "the setup: the VM of the deleted Pod is reclaimed")
+	require.False(t, f.rt.exists("sb-2"), "the setup: the VM of the deleted Pod is reclaimed")
 	f.shim.sleep.mu.Lock()
 	defer f.shim.sleep.mu.Unlock()
-	assert.NotContains(t, f.shim.sleep.vms, "c-2")
-	assert.Contains(t, f.shim.sleep.vms, "c-1", "the control: the VM of a Pod still there keeps its entry")
+	assert.NotContains(t, f.shim.sleep.vms, "sb-2")
+	assert.Contains(t, f.shim.sleep.vms, "sb-1", "the control: the VM of a Pod still there keeps its entry")
 }
 
 // An owner that comes back restarts the grace: what is unowned must be so
 // for the whole grace, pass after pass.
 func TestReclaimRestartsTheGraceWhenAnOwnerComesBack(t *testing.T) {
 	f := newReclaimFixture(t, templateStore{})
-	f.snapshot("sandbox-snapshot-uid-x", "c-1")
+	f.snapshot("sandbox-snapshot-uid-x", "sb-1")
 
 	f.passAt(t, 0)
 	f.snapshots.add(sandboxSnapshot("team-a", "x", "ws-1", "uid-x"))
@@ -235,8 +235,8 @@ func TestReclaimDeletesAStaleTemplateSnapshotNothingWaitsOn(t *testing.T) {
 		f.snapshot(id, id)
 		f.shim.recs.Templates[name] = &templateSnapshot{Template: "team-a/" + name, Handler: testHandler, Snapshot: snapshotRef{ID: id, Digest: fakeDigest(id)}, Generation: 1}
 	}
-	f.shim.recs.Containers["c-waits"] = &container{
-		ID: "c-waits", Kind: kindContainer, SandboxID: "sb-waits", Handler: testHandler, MachineID: "c-waits",
+	f.shim.recs.Containers["sb-waits"] = &container{
+		ID: "sb-waits", Kind: kindSandbox, SandboxID: "sb-waits", Handler: testHandler, MachineID: "sb-waits",
 		Proc:         &process{Status: statusCreated},
 		FromTemplate: &templateStart{Key: "waited", Snapshot: snapshotRef{ID: "template-waited", Digest: fakeDigest("template-waited")}},
 	}
@@ -261,8 +261,8 @@ func keys[V any](m map[string]V) []string {
 // reclaims are counted by what held what went.
 func TestReclaimReportsTheDiskUsageByHolder(t *testing.T) {
 	f := newReclaimFixture(t, templateStore{}, sandboxSnapshot("team-a", "kept", "ws-1", "uid-kept"))
-	f.snapshot("sandbox-snapshot-uid-kept", "c-1")
-	f.snapshot("c-lost-s0", "c-lost")
+	f.snapshot("sandbox-snapshot-uid-kept", "sb-1")
+	f.snapshot("sb-lost-s0", "sb-lost")
 	f.machine("foreign", nil)
 
 	f.passAt(t, 0)
@@ -322,7 +322,7 @@ func TestAReclaimHoldsNoShimCallBack(t *testing.T) {
 		name, held string
 		snapshot   bool
 	}{
-		{name: "the VM of a deleted Pod", held: "c-2"},
+		{name: "the VM of a deleted Pod", held: "sb-2"},
 		{name: "a Machine no record holds", held: "lost"},
 		{name: "the snapshot of a SandboxSnapshot gone", held: "sandbox-snapshot-uid-gone", snapshot: true},
 		{name: "a stale template snapshot", held: "template-gone", snapshot: true},
@@ -331,7 +331,7 @@ func TestAReclaimHoldsNoShimCallBack(t *testing.T) {
 			f := newReclaimFixture(t, templateStore{})
 			f.deletePod("ws-2")
 			f.machine("lost", map[string]string{annotationSandboxID: "sb-lost"})
-			f.snapshot("sandbox-snapshot-uid-gone", "c-1")
+			f.snapshot("sandbox-snapshot-uid-gone", "sb-1")
 			f.snapshot("template-gone", "template-gone")
 			f.shim.mu.Lock()
 			f.shim.recs.Templates = map[string]*templateSnapshot{"gone": {Template: "team-a/gone", Handler: testHandler, Snapshot: snapshotRef{ID: "template-gone", Digest: fakeDigest("template-gone")}}}
@@ -352,7 +352,7 @@ func TestAReclaimHoldsNoShimCallBack(t *testing.T) {
 			<-held
 			answered := make(chan error, 1)
 			go func() {
-				_, err := f.shim.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "c-1"})
+				_, err := f.shim.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "sb-1"})
 				answered <- err
 			}()
 			select {
@@ -367,9 +367,9 @@ func TestAReclaimHoldsNoShimCallBack(t *testing.T) {
 			}
 			close(release)
 			<-passed
-			assert.False(t, f.rt.exists("c-2") || f.rt.exists("lost"), "the control: the held reclaim ends what it names")
+			assert.False(t, f.rt.exists("sb-2") || f.rt.exists("lost"), "the control: the held reclaim ends what it names")
 			assert.NotContains(t, f.rt.heldSnapshots(), tc.held)
-			assert.NotContains(t, f.shim.recs.Containers, "c-2")
+			assert.NotContains(t, f.shim.recs.Containers, "sb-2")
 			assert.Empty(t, f.shim.recs.Templates)
 		})
 	}

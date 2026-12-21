@@ -23,18 +23,16 @@ const entrypointExec = "entrypoint"
 // output is in its stdio paths before the exit is answered.
 const relayGrace = 5 * time.Second
 
-// watch relays a running container's own output to its stdio paths and looks
-// at its VM every s.watchInterval until it is stopped, faulted or gone, and
-// then records the container's process as ended with the exit mvmd recorded
-// for its entrypoint. A VM that sleeps on the node's disk, or whose Machine
-// was ended for it, has not ended: the VM is looked at again under the
-// Machine the records name. The caller holds s.mu.
-func (s *Shim) watch(containerID string) {
-	c := s.recs.Containers[containerID]
+// watch looks at a running sandbox's VM every s.watchInterval until it is
+// stopped, faulted or gone, records the end of each container the Machine
+// reports ended, and then records the sandbox's process as ended and every
+// container the VM took with it. A VM that sleeps on the node's disk, or
+// whose Machine was ended for it, has not ended: the VM is looked at again
+// under the Machine the records name. The caller holds s.mu.
+func (s *Shim) watch(sandboxID string) {
+	c := s.recs.Containers[sandboxID]
 	runtime := s.runtimes[c.Handler]
-	done := s.done[procKey{containerID, ""}]
-	relayed := make(chan struct{})
-	s.relayEntrypoint(containerID, done, relayed)
+	done := s.done[procKey{sandboxID, ""}]
 	s.wg.Go(func() {
 		ticker := time.NewTicker(s.watchInterval)
 		defer ticker.Stop()
@@ -46,11 +44,12 @@ func (s *Shim) watch(containerID string) {
 				return
 			case <-ticker.C:
 			}
-			machineID, epoch, awake := s.awakeMachine(containerID)
+			machineID, epoch, awake := s.awakeMachine(sandboxID)
 			if !awake {
 				continue
 			}
-			m, err := runtime.InspectMachine(s.ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID})
+			resp, err := runtime.InspectMachine(s.ctx, &v1alpha2.InspectMachineRequest{MachineId: machineID})
+			m := resp.GetMachine()
 			var exitStatus uint32
 			var faulted string
 			switch {
@@ -59,31 +58,39 @@ func (s *Shim) watch(containerID string) {
 			case err != nil:
 				// mvmd is away; the VM is looked at again on the next tick.
 				continue
-			case m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_STOPPED:
-				exitStatus, faulted = stoppedExit(m.GetMachine())
-			case m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_FAULTED:
-				exitStatus, faulted = exitVMFaulted, "the Machine is faulted: "+m.GetMachine().GetLastFailureReason()
+			case m.GetState() == v1alpha2.MachineState_MACHINE_STATE_STOPPED:
+				exitStatus, faulted = exitVMFaulted, "the Machine stopped by a call this node agent did not make"
+			case m.GetState() == v1alpha2.MachineState_MACHINE_STATE_FAULTED:
+				exitStatus, faulted = exitVMFaulted, "the Machine is faulted: "+m.GetLastFailureReason()
 			default:
+				s.settle(sandboxID, machineID, m)
 				continue
 			}
-			if s.movedOn(containerID, machineID, epoch) {
+			if s.movedOn(sandboxID, machineID, epoch) {
 				continue
 			}
-			select {
-			case <-relayed:
-			case <-time.After(relayGrace):
-			case <-s.ctx.Done():
-				return
-			}
+			s.settle(sandboxID, machineID, m)
 			s.mu.Lock()
-			if cur, ok := s.recs.Containers[containerID]; ok && cur.Proc.Status == statusRunning && cur.Disk == nil && cur.MachineID == machineID {
+			if cur, ok := s.recs.Containers[sandboxID]; ok && cur.Proc.Status == statusRunning && cur.Disk == nil && cur.MachineID == machineID {
 				if cur.Proc.Signalled != 0 {
 					exitStatus = signalExitOffset + cur.Proc.Signalled
 				} else if exitStatus == exitVMFaulted {
 					// Nothing the workload chose: the cause is only here.
-					s.log.Warn("container ended with no exit of its own", "container", containerID, "machine", machineID, "exit_status", exitStatus, "reason", faulted)
+					s.log.Warn("sandbox ended with no exit of its own", "sandbox", sandboxID, "machine", machineID, "exit_status", exitStatus, "reason", faulted)
 				}
-				s.stop(containerID, "", cur.Proc, exitStatus)
+				for _, ctr := range s.recs.containersOf(sandboxID) {
+					if ctr.Proc.Status != statusRunning {
+						continue
+					}
+					if cur.Proc.Signalled != 0 {
+						// The sandbox's stop ended it.
+						s.stop(ctr.ID, "", ctr.Proc, exitSandboxStopped)
+						continue
+					}
+					s.log.Warn("container ended with no exit of its own", "container", ctr.ID, "machine", machineID, "exit_status", exitVMFaulted, "reason", faulted)
+					s.stop(ctr.ID, "", ctr.Proc, exitVMFaulted)
+				}
+				s.stop(sandboxID, "", cur.Proc, exitStatus)
 				if err := s.save(); err != nil {
 					s.log.Warn("save records", "error", err)
 				}
@@ -94,12 +101,60 @@ func (s *Shim) watch(containerID string) {
 	})
 }
 
-// awakeMachine answers the Machine the records name for a container's VM,
-// and false while the VM sleeps on the node's disk or the container is gone.
-func (s *Shim) awakeMachine(containerID string) (string, uint64, bool) {
+// settle records the end of each running container of the sandbox whose
+// process Machine m, the sandbox's as the machineID of it, reports Exited, with
+// the exit it recorded, once the relay of the container's output has reached
+// the end mvmd holds, so the output is in its stdio paths before the exit is
+// answered.
+func (s *Shim) settle(sandboxID, machineID string, m *v1alpha2.Machine) {
+	for _, held := range m.GetContainers() {
+		if held.GetState() != v1alpha2.ContainerState_CONTAINER_STATE_EXITED {
+			continue
+		}
+		s.mu.Lock()
+		var ended *container
+		var relayed chan struct{}
+		for _, c := range s.recs.containersOf(sandboxID) {
+			if c.Name == held.GetName() && c.Proc.Status == statusRunning && s.busy[procKey{c.ID, ""}] == "" {
+				ended, relayed = c, s.relayed[c.ID]
+			}
+		}
+		s.mu.Unlock()
+		if ended == nil {
+			continue
+		}
+		if relayed != nil {
+			select {
+			case <-relayed:
+			case <-time.After(relayGrace):
+			case <-s.ctx.Done():
+				return
+			}
+		}
+		s.mu.Lock()
+		if cur, ok := s.recs.Containers[ended.ID]; ok && cur == ended && cur.Proc.Status == statusRunning {
+			code, faulted := containerExit(held.GetExit())
+			if cur.Proc.Signalled != 0 && faulted != "" {
+				code, faulted = signalExitOffset+cur.Proc.Signalled, ""
+			}
+			if faulted != "" {
+				s.log.Warn("container ended with no exit of its own", "container", cur.ID, "machine", machineID, "exit_status", code, "reason", faulted)
+			}
+			s.stop(cur.ID, "", cur.Proc, code)
+			if err := s.save(); err != nil {
+				s.log.Warn("save records", "error", err)
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+// awakeMachine answers the Machine the records name for a sandbox's VM, and
+// false while the VM sleeps on the node's disk or the sandbox is gone.
+func (s *Shim) awakeMachine(sandboxID string) (string, uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.recs.Containers[containerID]
+	c, ok := s.recs.Containers[sandboxID]
 	if !ok || c.Disk != nil {
 		return "", 0, false
 	}
@@ -107,46 +162,31 @@ func (s *Shim) awakeMachine(containerID string) (string, uint64, bool) {
 	return c.MachineID, epoch, epoch%2 == 0
 }
 
-// movedOn answers whether a container's VM is no longer machineID's: it
-// sleeps on the node's disk, or a restore made it another Machine. A
-// Machine ended for the disk depth is such a one, and its end is not the
-// container's. So is a Machine the node agent restarts or restarted since
-// epoch, the count of its restarts read before it was looked at.
-func (s *Shim) movedOn(containerID, machineID string, epoch uint64) bool {
+// movedOn answers whether a sandbox's VM is no longer machineID's: it sleeps
+// on the node's disk, or a restore made it another Machine. A Machine ended
+// for the disk depth is such a one, and its end is not the sandbox's. So is a
+// Machine the node agent restarts or restarted since epoch, the count of its
+// restarts read before it was looked at.
+func (s *Shim) movedOn(sandboxID, machineID string, epoch uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.recs.Containers[containerID]
+	c, ok := s.recs.Containers[sandboxID]
 	return ok && (c.Disk != nil || c.MachineID != machineID || s.restarts[machineID] != epoch)
 }
 
-// stoppedExit answers the shim API's exit status of a container whose VM is
-// stopped: its entrypoint's, as mvmd recorded it when the VM ended on its own
-// (runtime-api.md, RA-162). A VM stopped with no such record, which was
-// killed, crashed or stopped by a call this node agent did not make, is
-// exitVMFaulted, since nothing says the workload succeeded; the second value
-// then says why.
-func stoppedExit(m *v1alpha2.Machine) (uint32, string) {
-	end := m.GetEntrypointEnd()
-	switch {
-	case end == nil:
-		return exitVMFaulted, "the Machine stopped with no end of its entrypoint"
-	case end.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
-		return exitVMFaulted, "the entrypoint was cut short: " + end.GetReason()
-	default:
-		return execExitStatus(end), ""
-	}
-}
-
-// relayEntrypoint copies a running container's own output, its VM's
-// entrypoint's, to its stdout and stderr paths from where an earlier relay
+// relayEntrypoint copies a running container's own output, its entrypoint's in
+// its Pod's VM, to its stdout and stderr paths from where an earlier relay
 // stopped, until mvmd answers the entrypoint's record, the VM is gone or the
-// container's process ends, and then closes relayed. A VM that is not running
-// for a while, such as one that sleeps, is read again on the next tick; one
-// restored from the node's disk is read under its new Machine, from the
-// same offset, since its guest keeps the output. The caller holds s.mu.
-func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed chan<- struct{}) {
+// container's process ends, and then closes the channel settle waits on. A VM
+// that is not running for a while, such as one that sleeps, is read again on
+// the next tick; one restored from the node's disk is read under its new
+// Machine, from the same offset, since its guest keeps the output. The caller
+// holds s.mu.
+func (s *Shim) relayEntrypoint(containerID string) {
 	c := s.recs.Containers[containerID]
-	runtime, streams := s.runtimes[c.Handler], c.Proc.Stdio
+	runtime, streams, done := s.runtimes[c.Handler], c.Proc.Stdio, s.done[procKey{containerID, ""}]
+	relayed := make(chan struct{})
+	s.relayed[containerID] = relayed
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.wg.Go(func() {
 		select {
@@ -161,13 +201,15 @@ func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed
 		for {
 			s.mu.Lock()
 			cur, ok := s.recs.Containers[containerID]
-			var after uint64
-			var machineID string
-			var epoch uint64
+			var after, epoch uint64
+			var sandboxID, machineID, name string
 			onDisk := false
 			if ok {
-				after, machineID, onDisk = cur.Proc.Relayed, cur.MachineID, cur.Disk != nil
-				epoch = s.restarts[machineID]
+				sandbox := s.recs.Containers[cur.SandboxID]
+				if ok = sandbox != nil; ok {
+					after, sandboxID, machineID, name, onDisk = cur.Proc.Relayed, sandbox.ID, sandbox.MachineID, cur.Name, sandbox.Disk != nil
+					epoch = s.restarts[machineID]
+				}
 			}
 			s.mu.Unlock()
 			if !ok {
@@ -175,7 +217,7 @@ func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed
 			}
 			var err error
 			if !onDisk {
-				_, err = s.relayOutput(ctx, runtime, containerID, "", machineID, entrypointExec, streams, after)
+				_, err = s.relayOutput(ctx, runtime, containerID, "", machineID, name, entrypointExec, streams, after)
 				if ctx.Err() != nil {
 					return
 				}
@@ -185,12 +227,12 @@ func (s *Shim) relayEntrypoint(containerID string, done <-chan struct{}, relayed
 					}
 					continue
 				}
-				if !s.movedOn(containerID, machineID, epoch) {
+				if !s.movedOn(sandboxID, machineID, epoch) {
 					if err == nil {
 						return
 					}
 					if v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
-						s.log.Warn("relay container output", "machine", machineID, "error", err)
+						s.log.Warn("relay container output", "machine", machineID, "container", name, "error", err)
 						return
 					}
 				}
@@ -230,20 +272,20 @@ func (s *Shim) setRelayed(containerID, execID string, offset uint64) error {
 func (s *Shim) relay(containerID, execID string) {
 	c := s.recs.Containers[containerID]
 	p := c.Execs[execID]
-	runtime, machineID, runtimeExecID := s.runtimes[c.Handler], c.MachineID, p.RuntimeExecID
+	runtime, machineID, name, runtimeExecID := s.runtimes[c.Handler], s.recs.Containers[c.SandboxID].MachineID, c.Name, p.RuntimeExecID
 	streams := p.Stdio
 	after, inputAt := p.Relayed, p.InputWritten
 	ctx, cancel := context.WithCancel(s.ctx)
-	used := s.sleep.use(containerID)
+	used := s.sleep.use(c.SandboxID)
 	if streams.Stdin != "" {
 		s.wg.Go(func() {
-			s.relayInput(ctx, runtime, containerID, execID, machineID, runtimeExecID, streams.Stdin, inputAt)
+			s.relayInput(ctx, runtime, containerID, execID, machineID, name, runtimeExecID, streams.Stdin, inputAt)
 		})
 	}
 	s.wg.Go(func() {
 		defer cancel()
 		defer used()
-		record, err := s.relayOutput(ctx, runtime, containerID, execID, machineID, runtimeExecID, streams, after)
+		record, err := s.relayOutput(ctx, runtime, containerID, execID, machineID, name, runtimeExecID, streams, after)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				s.log.Warn("relay exec output", "machine", machineID, "exec", runtimeExecID, "error", err)
@@ -261,6 +303,21 @@ func (s *Shim) relay(containerID, execID string) {
 			}
 		}
 	})
+}
+
+// containerExit answers the shim API's exit status of a container mvmd
+// reports Exited with the exit given: its process's. An exit mvmd does not
+// hold, or one cut short, is exitVMFaulted, since nothing says the workload
+// succeeded; the second value then says why.
+func containerExit(r *v1alpha2.ExecRecord) (uint32, string) {
+	switch {
+	case r == nil:
+		return exitVMFaulted, "mvmd holds no exit of the container"
+	case r.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
+		return exitVMFaulted, "the container was cut short: " + r.GetReason()
+	default:
+		return execExitStatus(r), ""
+	}
 }
 
 // execExitStatus answers the shim API's exit status of an ended exec.
@@ -284,7 +341,7 @@ func openOutput(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY, 0)
 }
 
-func (s *Shim) relayOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, runtimeExecID string, streams stdio, after uint64) (*v1alpha2.ExecRecord, error) {
+func (s *Shim) relayOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, name, runtimeExecID string, streams stdio, after uint64) (*v1alpha2.ExecRecord, error) {
 	stdout, err := openOutput(streams.Stdout)
 	if err != nil {
 		return nil, err
@@ -299,7 +356,7 @@ func (s *Shim) relayOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 	if stderr != nil {
 		defer stderr.Close()
 	}
-	return v1alpha2.ReadExecOutput(ctx, runtime, machineID, runtimeExecID, after, func(chunk *v1alpha2.OutputChunk) error {
+	return v1alpha2.ReadContainerOutput(ctx, runtime, machineID, name, runtimeExecID, after, func(chunk *v1alpha2.OutputChunk) error {
 		dst := stdout
 		if chunk.GetStream() == v1alpha2.OutputStream_OUTPUT_STREAM_STDERR {
 			dst = stderr
@@ -313,7 +370,7 @@ func (s *Shim) relayOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 	})
 }
 
-func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, runtimeExecID, path string, offset uint64) {
+func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, name, runtimeExecID, path string, offset uint64) {
 	in, err := openInput(ctx, path)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -336,7 +393,7 @@ func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 		if n == 0 && !closing {
 			continue
 		}
-		req := &v1alpha2.WriteExecInputRequest{MachineId: machineID, ExecId: runtimeExecID, Offset: offset, Data: buf[:n], Close: closing}
+		req := &v1alpha2.WriteExecInputRequest{MachineId: machineID, Container: name, ExecId: runtimeExecID, Offset: offset, Data: buf[:n], Close: closing}
 		if _, err := runtime.WriteExecInput(ctx, req); err != nil {
 			if ctx.Err() == nil {
 				s.log.Warn("write exec input", "exec", runtimeExecID, "error", err)

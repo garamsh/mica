@@ -116,7 +116,7 @@ func testMachine(v4, v6 bool) machineNet {
 
 func planOf(t *testing.T, m machineNet) []message {
 	t.Helper()
-	plan, err := newTables().plan(m)
+	plan, err := namesOf(DefaultName).tables().plan(m)
 	require.NoError(t, err)
 	return sent(t, plan.add)
 }
@@ -223,7 +223,7 @@ func TestPlan_RefusesAPolicyItCannotExpress(t *testing.T) {
 			} else {
 				m.policy.Ingress = []machine.NetworkRule{tc.rule}
 			}
-			_, err := newTables().plan(m)
+			_, err := namesOf(DefaultName).tables().plan(m)
 			if tc.ok {
 				assert.NoError(t, err, "%s, egress %v", tc.name, egress)
 			} else {
@@ -271,7 +271,7 @@ func TestAddBase_AddsTheTablesTheBaseChainsAndTheRulesNoMachineOwns(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			n, err := New(tc.cfg)
 			require.NoError(t, err)
-			msgs := sent(t, func(c *nftables.Conn) { n.addBase(c, newTables()) })
+			msgs := sent(t, func(c *nftables.Conn) { n.addBase(c, namesOf(DefaultName).tables()) })
 
 			assert.Len(t, only(msgs, "table"), 2, "a netdev table and an inet table")
 			var chains []string
@@ -299,7 +299,7 @@ func TestAddBase_AddsOneAcceptBeforeTheMasqueradeForEachNoMasqueradePrefix(t *te
 	}
 	n, err := New(cfg)
 	require.NoError(t, err)
-	rules := rulesIn(sent(t, func(c *nftables.Conn) { n.addBase(c, newTables()) }), inet, "postrouting")
+	rules := rulesIn(sent(t, func(c *nftables.Conn) { n.addBase(c, namesOf(DefaultName).tables()) }), inet, "postrouting")
 	require.Len(t, rules, 4, "an accept for each prefix, then the masquerade of each family")
 	for i, p := range cfg.NoMasquerade {
 		assert.True(t, bytes.Contains(rules[i].raw, p.Addr().AsSlice()), "rule %d names %s", i, p)
@@ -324,7 +324,7 @@ func baseRules(t *testing.T, cfg Config) []message {
 	t.Helper()
 	n, err := New(cfg)
 	require.NoError(t, err)
-	return sent(t, func(c *nftables.Conn) { n.addBase(c, newTables()) })
+	return sent(t, func(c *nftables.Conn) { n.addBase(c, namesOf(DefaultName).tables()) })
 }
 
 func TestAddBase_DropsANewConnectionToEachPrivateRangeFromAMachineInForwardAndInput(t *testing.T) {
@@ -371,9 +371,9 @@ func TestAddBase_AddsNoRuleForARangeAnExceptionHoldsWholeOrAFamilyTheNodeDoesNot
 func TestAddBase_PutsThePrivateRangeDropsBeforeEveryMachinesJump(t *testing.T) {
 	n, err := New(privateConfig())
 	require.NoError(t, err)
-	plan, err := newTables().plan(testMachine(true, true))
+	plan, err := namesOf(DefaultName).tables().plan(testMachine(true, true))
 	require.NoError(t, err)
-	msgs := sent(t, func(c *nftables.Conn) { n.addBase(c, newTables()); plan.add(c) })
+	msgs := sent(t, func(c *nftables.Conn) { n.addBase(c, namesOf(DefaultName).tables()); plan.add(c) })
 	forward := rulesIn(msgs, inet, "forward")
 	require.Len(t, forward, len(privateRanges)+2)
 	for _, r := range forward[:len(privateRanges)] {

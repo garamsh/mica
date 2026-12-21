@@ -47,6 +47,7 @@ var driver vmm
 var requiredInputs = []string{
 	envMvmd, envSupervisor, envConverterInitrd, envDriver,
 	envKernel, envKernelSHA, envGuestInitrd, envGuestInitrdSHA, envConverterSHA, envFsckErofs,
+	envContainerd, envCrictl, envShim, envNodeAgent,
 }
 
 // TestMain checks the inputs, then runs the tests as root. The daemon starts supervisors, makes

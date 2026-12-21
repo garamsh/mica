@@ -11,12 +11,6 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
-// The table mvmd owns is two kernel tables of one name: nftables gives a table
-// one family, and ADR 0012 puts a netdev chain at each tap and inet chains
-// for the policy. Both are created, replaced and changed in one transaction,
-// and neither carries the owner flag, so they outlive the process.
-const tableName = "mvmd"
-
 // The inet table's base chains, shared by every Machine.
 const (
 	chainForward     = "forward"
@@ -44,12 +38,21 @@ const (
 
 type tables struct {
 	netdev, inet *nftables.Table
+	// tap starts the name of every tap of the daemon, which the rules that
+	// concern all of its Machines match by.
+	tap string
 }
 
-func newTables() tables {
+// tables are the daemon's two tables, named as its taps start. The table a
+// daemon owns is two kernel tables of one name: nftables gives a table one
+// family, and ADR 0012 puts a netdev chain at each tap and inet chains for the
+// policy. Both are created, replaced and changed in one transaction, and
+// neither carries the owner flag, so they outlive the process.
+func (nm names) tables() tables {
 	return tables{
-		netdev: &nftables.Table{Family: nftables.TableFamilyNetdev, Name: tableName},
-		inet:   &nftables.Table{Family: nftables.TableFamilyINet, Name: tableName},
+		netdev: &nftables.Table{Family: nftables.TableFamilyNetdev, Name: nm.tap},
+		inet:   &nftables.Table{Family: nftables.TableFamilyINet, Name: nm.tap},
+		tap:    nm.tap,
 	}
 }
 
@@ -63,7 +66,8 @@ func egressChain(tap string) string  { return "eg_" + tap }
 func ingressChain(tap string) string { return "in_" + tap }
 
 // addBase adds the tables, the base chains and the rules that do not belong to
-// one Machine: the VMM users' output drop (ADR 0015), the drop of a Machine's new
+// one Machine: the VMM users' output drop (ADR 0015), the accept of the
+// client's marked connections to its Machines (ADR 0200), the drop of a Machine's new
 // connections to private ranges (ADR 0114) and the masquerade of
 // what leaves the node (ADR 0011). Adding a table that exists changes nothing.
 func (n *Network) addBase(c *nftables.Conn, t tables) {
@@ -88,6 +92,16 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 		Table: t.inet, Chain: output,
 		Exprs: join(skuidIn(r.First, r.First+r.Count-1), verdict(expr.VerdictDrop)),
 	})
+	// The client's own connection to a port of a Machine, such as a Pod's
+	// port-forward the node agent passes on, is admitted whatever the
+	// Machine's ingress policy says (ADR 0200). It follows the VMM users' drop
+	// and comes before every Machine's jump to its ingress chain.
+	if m := n.cfg.ClientMark; m != 0 {
+		c.AddRule(&nftables.Rule{
+			Table: t.inet, Chain: output,
+			Exprs: join(oifnameStarting(t.tap), l4protoIs(unix.IPPROTO_TCP), markHas(m), verdict(expr.VerdictAccept)),
+		})
+	}
 	if n.cfg.Gateway.On() {
 		n.addGateway(c, t)
 	}
@@ -108,7 +122,7 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 		}
 		c.AddRule(&nftables.Rule{
 			Table: t.inet, Chain: post,
-			Exprs: join(nfprotoIs(familyOf(p.Addr())), addrIn(p, false), addrOutside(p, true), oifnameNotStarting(tapPrefix), []expr.Any{&expr.Masq{}}),
+			Exprs: join(nfprotoIs(familyOf(p.Addr())), addrIn(p, false), addrOutside(p, true), oifnameNotStarting(t.tap), []expr.Any{&expr.Masq{}}),
 		})
 	}
 }
@@ -124,7 +138,7 @@ func (n *Network) addGateway(c *nftables.Conn, t tables) {
 		Table: t.inet, Name: chainPrerouting, Type: nftables.ChainTypeNAT,
 		Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityNATDest,
 	})
-	fromTap := join(iifnameStarting(tapPrefix), nfprotoIs(unix.NFPROTO_IPV4))
+	fromTap := join(iifnameStarting(t.tap), nfprotoIs(unix.NFPROTO_IPV4))
 	for _, r := range []struct {
 		proto    byte
 		port, to uint16
@@ -323,7 +337,7 @@ func (p *machinePlan) baseRules(t tables, m machineNet) {
 			node = m.node6
 		}
 		p.rule(t.inet, t.inetChain(chainPostrouting), tag,
-			join(nfprotoIs(familyOf(rp.Addr())), addrIn(rp, false), addrOutside(node, true), oifnameNotStarting(tapPrefix), []expr.Any{&expr.Masq{}}))
+			join(nfprotoIs(familyOf(rp.Addr())), addrIn(rp, false), addrOutside(node, true), oifnameNotStarting(t.tap), []expr.Any{&expr.Masq{}}))
 	}
 }
 
