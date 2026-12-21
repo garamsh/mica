@@ -37,6 +37,9 @@ or the render with the reason; none makes an object.
 {{- if and .Values.tokenBroker.ca.configMap (not (hasPrefix "dns:///" .Values.tokenBroker.address)) -}}
 {{- fail "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address: the gateway reaches only a dns:/// broker over TLS" -}}
 {{- end -}}
+{{- if and .Values.tokenBroker.clientCertificate.secret (not (hasPrefix "dns:///" .Values.tokenBroker.address)) -}}
+{{- fail "tokenBroker.clientCertificate.secret is set without a dns:/// tokenBroker.address: the gateway shows a client certificate to a dns:/// broker over TLS alone" -}}
+{{- end -}}
 {{- /*
 A dns:/// broker with no CA is verified against the host's roots, which a broker with a certificate of
 its own, as garam's connector's, does not chain to. The install goes on, since a broker may hold one the
