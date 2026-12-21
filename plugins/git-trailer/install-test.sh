@@ -4,7 +4,11 @@
 # configuration it wrote. It checks that COMMIT_TRAILERS's lines are in a commit once, also
 # after an amend, that a commit made with the variable unset or empty has the message it was given,
 # that a line that is not a trailer is left out, that a repository's own prepare-commit-msg and
-# pre-commit hooks still run and get the arguments and standard input git gave a commit-msg and a pre-push, that a message with only comments still aborts the commit, that a core.hooksPath of the repository or the user replaces the hooks with no trailer and nothing broken, that a failing pre-commit hook of the repository still stops the commit,
+# pre-commit hooks still run and get the arguments and standard input git gave a commit-msg and a
+# pre-push, that a message of only comments given to the editor still aborts the commit while a -m
+# message that starts with # gets the trailer, that a core.hooksPath of the repository or the user
+# replaces the hooks with no trailer and nothing broken, that a failing pre-commit hook of the
+# repository still stops the commit,
 # that git is asked of apt only where the base lacks it, and the Feature's members.
 set -euo pipefail
 feature=$(cd "$(dirname "$0")" && pwd)
@@ -77,6 +81,11 @@ echo f >>a
 if git commit -q -a -m fourth 2>/dev/null; then fail "a failing pre-commit hook of the repository did not stop the commit"; fi
 
 rm .git/hooks/pre-commit
+# A -m message that starts with # is text, not a comment.
+echo i >>a
+COMMIT_TRAILERS=$trailer git commit -q -a -m '#1337 add the plugin'
+[ "$(count "$trailer")" = 1 ] || fail "a message starting with # has the trailer $(count "$trailer") times: $(git log -1 --format=%B)"
+
 # A message that is empty but for comments and whitespace is still empty: the commit aborts.
 echo g >>a
 if COMMIT_TRAILERS=$trailer GIT_EDITOR=true git commit -q -a 2>/dev/null; then fail "a commit with an empty message was made: $(git log -1 --format=%B)"; fi

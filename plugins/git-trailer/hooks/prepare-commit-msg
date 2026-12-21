@@ -17,9 +17,15 @@ while IFS= read -r line; do
     echo "prepare-commit-msg: a line of the environment variable COMMIT_TRAILERS is not a trailer and is left out: $line" >&2
   fi
 done <<<"${COMMIT_TRAILERS:-}"
-# A message with nothing but comments and whitespace is empty, and git aborts a commit with an empty
-# message: a trailer written into it would make the commit.
-if [ ${#trailers[@]} -gt 0 ] && [ -n "$(git stripspace --strip-comments <"$message")" ]; then
+# A message with nothing in it is empty, and git aborts a commit with an empty message: a trailer
+# written into it would make the commit. A message given with -m or -F ($2 is "message") keeps a line
+# that starts with # as text; one the editor is opened on has its comment lines removed.
+if [ "${2:-}" = message ]; then
+  content=$(git stripspace <"$message")
+else
+  content=$(git stripspace --strip-comments <"$message")
+fi
+if [ ${#trailers[@]} -gt 0 ] && [ -n "$content" ]; then
   git interpret-trailers --in-place --if-exists addIfDifferent --if-missing add "${trailers[@]}" "$message"
 fi
 
