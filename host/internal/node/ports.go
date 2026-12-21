@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"log/slog"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -260,12 +261,15 @@ func (a *NodeAPI) closePort(w http.ResponseWriter, r *http.Request, t *callTarge
 var forwardedHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"}
 
 // newGuestTransport answers the transport proxied requests go to guest ports
-// on: no proxy from the environment, a dial bounded as a wake-port
-// connection's, and no time limit on an answer, which a long poll or a
-// stream may take.
-func newGuestTransport() *http.Transport {
+// on: no proxy from the environment, a dial that carries the client mark
+// (ADR 0200) and is bounded as a wake-port connection's, and no time limit
+// on an answer, which a long poll or a stream may take. A dial that cannot
+// be marked is refused and logged through log.
+func newGuestTransport(log *slog.Logger) *http.Transport {
 	return &http.Transport{
-		DialContext:         (&net.Dialer{Timeout: wakeTimeout}).DialContext,
+		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+			return dialMarked(ctx, log, net.Dialer{Timeout: wakeTimeout}, address)
+		},
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     90 * time.Second,
 	}

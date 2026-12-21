@@ -64,7 +64,9 @@ func newPortAPI(t *testing.T) *portAPI {
 	urls, err := nodeapi.ParseURLTemplate("https://{port}-{sandbox}.preview.example/")
 	require.NoError(t, err)
 	authz := &namespaceAuthz{owns: map[string]string{"alice": "team-a", "mallory": "team-b"}}
-	srv := httptest.NewTLSServer(NewNodeAPI(shim, bearerAuthn{}, authz, cleanPods(), PortOptions{Book: NewPortBook(sandboxes), URLs: urls}, testLog()))
+	api := NewNodeAPI(shim, bearerAuthn{}, authz, cleanPods(), PortOptions{Book: NewPortBook(sandboxes), URLs: urls}, testLog())
+	api.guest.DialContext = unmarkedGuestDial
+	srv := httptest.NewTLSServer(api)
 	t.Cleanup(srv.Close)
 	return &portAPI{srv: srv, rt: rt, shim: shim, authz: authz, sandboxes: sandboxes}
 }
@@ -136,6 +138,7 @@ func TestNodeAPIPortsAreReadBackAfterARestart(t *testing.T) {
 func TestNodeAPIPortsWithoutATemplateAnswerNoURL(t *testing.T) {
 	p := newPortAPI(t)
 	api := NewNodeAPI(p.shim, bearerAuthn{}, p.authz, cleanPods(), PortOptions{Book: NewPortBook(p.sandboxes)}, testLog())
+	api.guest.DialContext = unmarkedGuestDial
 	srv := httptest.NewTLSServer(api)
 	t.Cleanup(srv.Close)
 	resp := send(t, srv, http.MethodPut, "alice", sandboxPath+"/ports/8080", "")
@@ -377,4 +380,10 @@ func TestAnExposeDuringTheFirstReadIsKept(t *testing.T) {
 	e, err := book.exposed(t.Context(), testSandbox, "uid-1")
 	require.NoError(t, err)
 	assert.Equal(t, []int{8080}, e.ports)
+}
+
+// unmarkedGuestDial stands in for the node API's marked dial, which needs
+// CAP_NET_ADMIN, where the guest is a loopback port no rule guards.
+func unmarkedGuestDial(ctx context.Context, _, address string) (net.Conn, error) {
+	return dialUnmarked(ctx, address)
 }

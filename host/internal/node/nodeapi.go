@@ -140,7 +140,7 @@ type callTarget struct {
 // Sandbox's Pod for the secret check; nil refuses every call that runs in
 // the guest as pod-policy-unavailable. ports serves the port calls.
 func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReader, ports PortOptions, log *slog.Logger) *NodeAPI {
-	a := &NodeAPI{shim: shim, authn: authn, authz: authz, policy: newPodPolicy(pods), ports: ports, guest: newGuestTransport(), log: log, mux: http.NewServeMux()}
+	a := &NodeAPI{shim: shim, authn: authn, authz: authz, policy: newPodPolicy(pods), ports: ports, guest: newGuestTransport(log), log: log, mux: http.NewServeMux()}
 	handlers := map[nodeapi.Call]served{
 		nodeapi.CallWake:       {serve: a.wake},
 		nodeapi.CallPause:      {serve: a.pause},
