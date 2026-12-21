@@ -15,7 +15,7 @@ fail() { echo "release-test: $*" >&2; exit 1; }
 
 DRY_RUN=1 MKFS_EROFS=/m/mkfs.erofs "$here/release.sh" build /run/n.sock /out >"$work/build"
 ids=$(awk '{print $4}' "$work/build" | xargs -n1 basename | sort | tr '\n' ' ')
-[ "$ids" = "display docker go node python resolve-check rust " ] || fail "build names the plugins $ids"
+[ "$ids" = "display docker git-trailer go node python resolve-check rust " ] || fail "build names the plugins $ids"
 read -r _ _ _ first _ <"$work/build"
 [ "$(basename "$first")" = resolve-check ] || fail "build begins with $first, not the resolve check"
 grep -q -- '--option hosts=deb.debian.org ' "$work/build" || fail "the resolve check does not resolve deb.debian.org first"
@@ -38,13 +38,13 @@ grep -q -- '--service mvmd-docker' "$work/build" || fail "docker's build names n
   "mvmd-display-screen mvmd-display-wm mvmd-display-vnc mvmd-display-web " ] || fail "display's services are not the screen, wm, vnc and web in order"
 
 tags=$("$here/release.sh" tags r.example/plugins/ | tr '\n' ' ')
-for id in node python go rust docker display; do
+for id in node python go rust docker display git-trailer; do
   version=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$here/$id/devcontainer-feature.json")
   for want in "r.example/plugins/$id:$version-debian-12-amd64" "r.example/plugins/$id:$version-ubuntu-24.04-amd64"; do
     [[ " $tags" == *" $want "* ]] || fail "tags lacks $want: $tags"
   done
 done
-[ "$(wc -w <<<"$tags")" -eq 12 ] || fail "tags printed $(wc -w <<<"$tags") tags, not 12"
+[ "$(wc -w <<<"$tags")" -eq 14 ] || fail "tags printed $(wc -w <<<"$tags") tags, not 14"
 [ "$(IDS="go display" DRY_RUN=1 "$here/release.sh" build /s /o | tail -n +2 | awk '{print $4}' | xargs -n1 basename | tr '\n' ' ')" = "go display " ] \
   || fail "IDS does not choose the plugins built"
 
@@ -58,7 +58,7 @@ STUB
 chmod +x "$work/bin/mvmctl"
 mkdir -p "$work/layouts"
 PATH="$work/bin:$PATH" "$here/release.sh" push "$work/layouts" r.example/plugins/ >"$work/pushed"
-[ "$(wc -l <"$work/pushed")" -eq 12 ] || fail "push printed $(wc -l <"$work/pushed") plugins, not 12"
+[ "$(wc -l <"$work/pushed")" -eq 14 ] || fail "push printed $(wc -l <"$work/pushed") plugins, not 14"
 grep -qx "r.example/plugins/node@sha256:$(printf '%064d' 2)" "$work/pushed" || fail "push printed $(head -2 "$work/pushed")"
 if PATH="$work/bin:$PATH" PUSHED=$'r/node:1 notadigest unsigned\n' "$here/release.sh" push "$work/layouts" r >/dev/null 2>&1; then
   fail "push took a line without a digest"
@@ -80,4 +80,4 @@ if "$here/release.sh" node-config "$work/node" 192.0.2.1 >/dev/null 2>&1; then
   fail "node-config took an empty template"
 fi
 
-echo "release-test: release.sh builds the resolve check and then the six default plugins on both bases with their pinned options and services, and push names each plugin it pushed by digest, and node-config writes the node's configuration"
+echo "release-test: release.sh builds the resolve check and then the seven default plugins on both bases with their pinned options and services, and push names each plugin it pushed by digest, and node-config writes the node's configuration"

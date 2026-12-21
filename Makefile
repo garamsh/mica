@@ -215,6 +215,7 @@ test-scripts:
 	packaging/bundle/talos-image-test.sh
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
+	plugins/git-trailer/install-test.sh
 	plugins/node/install-test.sh
 	plugins/python/install-test.sh
 	plugins/go/install-test.sh
@@ -255,7 +256,7 @@ test-cgroup:
 test-display:
 	plugins/display/display-test.sh
 
-# test-plugins installs the Features of the default plugins node, python, go, rust and docker for
+# test-plugins installs the Features of the default plugins node, python, go, rust, docker and git-trailer for
 # real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
 # checks that each wrote nothing a plugin build refuses and runs what it installed as a user
 # (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.

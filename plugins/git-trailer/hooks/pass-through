@@ -1,0 +1,15 @@
+#!/bin/sh
+# pass-through is installed under the name of every git hook the plugin does not use itself: it runs
+# the repository's own hook of that name with the arguments and the standard input git gave, so a
+# repository's hooks keep working beside the system hooks path. It does nothing where the repository
+# has none, or none yet.
+set -eu
+
+# git runs reference-transaction while it creates a repository, before there is one to ask for its
+# hooks; there is then none to run. --git-path would name this directory, which core.hooksPath
+# replaces the repository's own with.
+common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+repo_hook=$common/hooks/$(basename "$0")
+if [ -f "$repo_hook" ] && [ -x "$repo_hook" ]; then
+  exec "$repo_hook" "$@"
+fi
