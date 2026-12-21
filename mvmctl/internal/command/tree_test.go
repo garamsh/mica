@@ -27,7 +27,7 @@ func TestTree_EveryCommandAnswersHelpWithExitZero(t *testing.T) {
 	walk(newRoot(), func(c *cobra.Command) {
 		paths = append(paths, strings.Fields(strings.TrimPrefix(c.CommandPath(), "mvmctl")))
 	})
-	req.Greater(t, len(paths), 10, "the walk found the whole tree")
+	req.Greater(t, len(paths), 9, "the walk found the whole tree")
 	for _, p := range paths {
 		var out, errOut bytes.Buffer
 		err := Run(append(append([]string{}, p...), "-h"), &out, &errOut)
@@ -42,7 +42,7 @@ func TestTree_EveryCommandAnswersHelpWithExitZero(t *testing.T) {
 func TestTree_UsageNamesTheCommandsTheOldUsageForgot(t *testing.T) {
 	var buf bytes.Buffer
 	req.NoError(t, Run([]string{"host", "-h"}, &buf, &buf))
-	for _, sub := range []string{"check", "image-cache", "install-seed"} {
+	for _, sub := range []string{"check", "image-cache"} {
 		assert.Contains(t, buf.String(), sub)
 	}
 	buf.Reset()

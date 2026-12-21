@@ -3,12 +3,11 @@ module github.com/garamsh/mvmd/mvmctl
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/iso9660 v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
-	go.yaml.in/yaml/v3 v3.0.6
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	k8s.io/api v0.37.4
 	k8s.io/client-go v0.37.4
 )
@@ -120,14 +119,11 @@ require (
 
 require (
 	github.com/garamsh/mvmd/lib/atomicfile v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/wire v0.0.0-00010101000000-000000000000
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 )
 
 replace github.com/garamsh/mvmd/lib/identity => ../lib/identity
-
-replace github.com/garamsh/mvmd/lib/iso9660 => ../lib/iso9660
 
 replace github.com/garamsh/mvmd/lib/release => ../lib/release
 
