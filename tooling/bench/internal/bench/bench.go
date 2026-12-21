@@ -71,6 +71,8 @@ type TrafficBackend interface {
 	// FirstByte connects to the wake port of name, made with Spec.WakePort, asks the guest port
 	// for an answer and returns once its first byte comes back.
 	FirstByte(ctx context.Context, name string) error
+	// Listening waits until the guest port of name's wake port answers.
+	Listening(ctx context.Context, name string) error
 }
 
 // SuspendBackend is a Backend whose Machine can be made Suspended, its Pod ended with its VM kept
@@ -204,12 +206,12 @@ func RunDisk(ctx context.Context, b DiskBackend, spec Spec, n int) *DiskScenario
 }
 
 // RunTraffic runs the traffic scenario n times on one Sandbox made with spec's wake port: it is
-// created and answers an exec once, then every round puts it to sleep in memory and waits until it
-// sleeps, which is not timed, and times the round from its connection to the wake port until the
-// guest's first byte comes back.
+// created, answers an exec once and then its guest port, then every round puts it to sleep in
+// memory and waits until it sleeps, which is not timed, and times the round from its connection to
+// the wake port until the guest's first byte comes back.
 func RunTraffic(ctx context.Context, b TrafficBackend, spec Spec, n int) *Scenario {
 	sc := &Scenario{}
-	runRounds(ctx, b, trafficName, spec, n, sc, func() (float64, error) {
+	runRounds(ctx, listeningBackend{b}, trafficName, spec, n, sc, func() (float64, error) {
 		if err := sleep(ctx, b, trafficName); err != nil {
 			return 0, err
 		}
@@ -221,6 +223,18 @@ func RunTraffic(ctx context.Context, b TrafficBackend, spec Spec, n int) *Scenar
 	})
 	finalize(sc)
 	return sc
+}
+
+// listeningBackend is a TrafficBackend whose Machine counts as up once its guest port answers. An
+// exec answers as soon as the image's process is started, which may not listen yet, and a Machine
+// paused then has the first connection that wakes it refused.
+type listeningBackend struct{ TrafficBackend }
+
+func (b listeningBackend) FirstResponse(ctx context.Context, name string) error {
+	if err := b.TrafficBackend.FirstResponse(ctx, name); err != nil {
+		return err
+	}
+	return b.Listening(ctx, name)
 }
 
 // RunSuspend runs the suspend scenario n times on one Sandbox: it is created and answers an exec

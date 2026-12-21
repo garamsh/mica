@@ -61,6 +61,9 @@ type fakeWorld struct {
 	cluster   *httptest.Server
 	wakePort  int
 	firstByte int
+	// unlistened is how many connections to the wake port are closed unanswered, as by a guest
+	// that does not listen yet.
+	unlistened int
 	// resumes counts the Sandboxes made Running after Suspended.
 	resumes int
 	// keepPods keeps a Suspended Sandbox's Pod running, as the node agent does when its VM's
@@ -312,6 +315,11 @@ func (w *fakeWorld) serveWakePort(lis net.Listener) {
 				return
 			}
 			w.mu.Lock()
+			if w.unlistened > 0 {
+				w.unlistened--
+				w.mu.Unlock()
+				return
+			}
 			for _, sb := range w.sandboxes {
 				annotations, _ := sb.object["spec"].(map[string]any)["podTemplate"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]any)
 				if annotations[annotationWakePorts] == strconv.Itoa(w.wakePort)+":8080" {
@@ -485,9 +493,22 @@ func TestSandbox_RunTraffic(t *testing.T) {
 	require.Zero(t, sc.Failed)
 	requireStatsFilled(t, sc)
 	w.mu.Lock()
-	require.Equal(t, 3, w.firstByte, "each round wakes the VM by a connection")
+	require.Equal(t, 4, w.firstByte, "one answer before the first round, then one for each round's wake")
 	w.mu.Unlock()
 	require.Equal(t, []string{trafficName}, w.deletedNames())
+}
+
+func TestSandbox_RunTrafficWaitsForTheGuestPortBeforeItsFirstRound(t *testing.T) {
+	w := newFakeWorld(t)
+	w.unlistened = 2
+	b := w.backend(t, testToken)
+	spec := testSpec()
+	spec.WakePort = strconv.Itoa(w.wakePort) + ":8080"
+
+	sc := RunTraffic(t.Context(), b, spec, 3)
+
+	require.Equal(t, 3, sc.Runs, "errors: %v", sc.Errors)
+	require.Zero(t, sc.Failed)
 }
 
 func TestSandbox_TrafficNeedsAWakePort(t *testing.T) {
