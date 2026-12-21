@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the git-trailer plugin: a git hooks directory under <prefix>/lib/git-trailer/hooks that
 # the system git configuration (<root>/etc/gitconfig) names as core.hooksPath. Its prepare-commit-msg
-# adds the trailer lines MVMD_COMMIT_TRAILERS names to each commit message, and every other hook git
+# adds the trailer lines COMMIT_TRAILERS names to each commit message, and every other hook git
 # knows is a script that runs the repository's own hook of that name, so a repository's hooks keep
 # working. git comes from the base's apt where the base lacks it.
 set -euo pipefail

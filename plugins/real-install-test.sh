@@ -21,7 +21,7 @@ declare -A checks=(
   [go]='cd "$(mktemp -d)" && printf "package main\nfunc main() { println(\"ok\") }\n" >m.go && go run m.go'
   [rust]='cd "$(mktemp -d)" && cargo new -q hello && cd hello && cargo run -q'
   [docker]='docker --version && docker compose version && dockerd --version && test -x /usr/local/bin/mvmd-docker && /usr/sbin/iptables --version | grep -q legacy'
-  [git-trailer]='cd "$(mktemp -d)" && git init -q && git config user.name n && git config user.email n@example.test && echo a >a && git add a && MVMD_COMMIT_TRAILERS="Acting-As: bot" git commit -q -m m && git log -1 --format=%B | grep -qx "Acting-As: bot"'
+  [git-trailer]='cd "$(mktemp -d)" && git init -q && git config user.name n && git config user.email n@example.test && echo a >a && git add a && COMMIT_TRAILERS="Acting-As: bot" git commit -q -m m && git log -1 --format=%B | grep -qx "Acting-As: bot"'
 )
 
 for base in "$@"; do

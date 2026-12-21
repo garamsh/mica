@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install-test.sh runs the git-trailer Feature's install.sh as a build runs it, with the prefix and
 # the root in a temporary directory, and then makes commits with the real git against the system
-# configuration it wrote. It checks that MVMD_COMMIT_TRAILERS's lines are in a commit once, also
+# configuration it wrote. It checks that COMMIT_TRAILERS's lines are in a commit once, also
 # after an amend, that a commit made with the variable unset or empty has the message it was given,
 # that a line that is not a trailer is left out, that a repository's own prepare-commit-msg and
 # pre-commit hooks still run, that a failing pre-commit hook of the repository still stops the commit,
@@ -27,7 +27,7 @@ done
 export GIT_CONFIG_SYSTEM=$p/etc/gitconfig GIT_CONFIG_GLOBAL=/dev/null HOME=$work
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
 export PATH=$git_path:$PATH
-unset MVMD_COMMIT_TRAILERS
+unset COMMIT_TRAILERS
 repo=$work/repo
 git init -q "$repo"
 cd "$repo"
@@ -37,18 +37,18 @@ count() { git log -1 --format=%B | grep -cxF "$1" || true; }
 
 trailer='Acting-As: bot-1'
 echo a >a; git add a
-MVMD_COMMIT_TRAILERS=$trailer git commit -q -m first
+COMMIT_TRAILERS=$trailer git commit -q -m first
 [ "$(count "$trailer")" = 1 ] || fail "the commit has the trailer $(count "$trailer") times: $(git log -1 --format=%B)"
 echo b >>a
-MVMD_COMMIT_TRAILERS=$trailer git commit -q -a --amend --no-edit
+COMMIT_TRAILERS=$trailer git commit -q -a --amend --no-edit
 [ "$(count "$trailer")" = 1 ] || fail "the amended commit has the trailer $(count "$trailer") times: $(git log -1 --format=%B)"
 echo c >>a
-MVMD_COMMIT_TRAILERS=$trailer git commit -q -a --amend -m 'a new message'
+COMMIT_TRAILERS=$trailer git commit -q -a --amend -m 'a new message'
 [ "$(count "$trailer")" = 1 ] || fail "the reworded commit has the trailer $(count "$trailer") times: $(git log -1 --format=%B)"
 
 # Two lines, one of them already in the message, and a line that is not a trailer.
 echo d >>a
-MVMD_COMMIT_TRAILERS=$'Acting-As: bot-1\nSigned-Off-By: x <x@example.test>\nnot a trailer' \
+COMMIT_TRAILERS=$'Acting-As: bot-1\nSigned-Off-By: x <x@example.test>\nnot a trailer' \
   git commit -q -a -m $'second\n\nAnother-Key: v\nAnother-Key: w'
 [ "$(count "$trailer")" = 1 ] && [ "$(count 'Signed-Off-By: x <x@example.test>')" = 1 ] || fail "two lines: $(git log -1 --format=%B)"
 if git log -1 --format=%B | grep -q 'not a trailer'; then fail "a line that is not a trailer was written"; fi
@@ -58,7 +58,7 @@ echo unset >>a
 git commit -q -a -m "message unset"
 [ "$(git log -1 --format=%B)" = "message unset" ] || fail "the unset variable changed the message to $(git log -1 --format=%B)"
 echo empty >>a
-MVMD_COMMIT_TRAILERS= git commit -q -a -m "message empty"
+COMMIT_TRAILERS= git commit -q -a -m "message empty"
 [ "$(git log -1 --format=%B)" = "message empty" ] || fail "the empty variable changed the message to $(git log -1 --format=%B)"
 
 # The repository's own hooks run, with the arguments git gave, and its failure stops the commit.
@@ -68,7 +68,7 @@ printf '#!/bin/sh\necho "repo pre-commit" >>"%s/hook.log"\n' "$work" >.git/hooks
 chmod +x .git/hooks/*
 : >"$work/hook.log"
 echo e >>a
-MVMD_COMMIT_TRAILERS=$trailer git commit -q -a -m third
+COMMIT_TRAILERS=$trailer git commit -q -a -m third
 [ "$(count "$trailer")" = 1 ] || fail "the trailer is not in a commit that runs the repository's hooks: $(git log -1 --format=%B)"
 grep -q '^repo prepare ' "$work/hook.log" || fail "the repository's prepare-commit-msg did not run: $(cat "$work/hook.log")"
 grep -qx 'repo pre-commit' "$work/hook.log" || fail "the repository's pre-commit did not run: $(cat "$work/hook.log")"
