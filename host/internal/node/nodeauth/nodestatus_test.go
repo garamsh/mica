@@ -119,6 +119,25 @@ func TestRecordNodeEventCreatesANormalEventOnTheNode(t *testing.T) {
 	assert.Equal(t, int32(1), body.Count)
 }
 
+func TestRecordNodeWarningCreatesAWarningEventOnTheNode(t *testing.T) {
+	var body corev1.Event
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/namespaces/default/events", func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{}`)
+	})
+	api := newNodeAPI(t, mux)
+
+	err := api.RecordNodeWarning(context.Background(), "node-1", "ShimEndsVMsAtRestart", "the shim is of v0.1.0-dev.9")
+
+	require.NoError(t, err)
+	assert.Equal(t, corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: "node-1", UID: "node-1"}, body.InvolvedObject)
+	assert.Equal(t, corev1.EventTypeWarning, body.Type)
+	assert.Equal(t, "ShimEndsVMsAtRestart", body.Reason)
+	assert.Equal(t, "the shim is of v0.1.0-dev.9", body.Message)
+}
+
 func TestRecordSandboxEventCreatesAnEventOnTheSandboxInItsNamespace(t *testing.T) {
 	var body corev1.Event
 	mux := http.NewServeMux()

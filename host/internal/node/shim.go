@@ -294,6 +294,14 @@ func protoExit(e *exit) *v1alpha1.Exit {
 // Info answers the shim API version and the release the node agent serves,
 // refusing a shim of a release more than one minor from its own (ADR 0188).
 func (s *Shim) Info(_ context.Context, req *v1alpha1.InfoRequest) (*v1alpha1.InfoResponse, error) {
+	s.mu.Lock()
+	if s.recs.ShimRelease != req.GetRelease() {
+		s.recs.ShimRelease = req.GetRelease()
+		if err := s.save(); err != nil {
+			s.log.Warn("record the shim's release", "release", req.GetRelease(), "error", err)
+		}
+	}
+	s.mu.Unlock()
 	if err := s.window.Shim(req.GetRelease()); err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "%v: the shim of %s and the node agent of %s: %v; upgrade one to the other's minor release or the one before it (ADR 0188)", shimapi.ErrOutsideWindow, req.GetRelease(), s.window.self, err)
 	}
@@ -301,10 +309,20 @@ func (s *Shim) Info(_ context.Context, req *v1alpha1.InfoRequest) (*v1alpha1.Inf
 }
 
 // SetWindow has the node agent check its release window with w: the shim's at
-// Info, and the controller's at Create. Without it the window is of the
+// Info, starting from the release the last shim stated before a restart, and
+// the controller's at Create. Without it the window is of the
 // node agent's own release and the controller's is not known. It is called
 // before the shim API is served.
-func (s *Shim) SetWindow(w *Window) { s.window = w }
+func (s *Shim) SetWindow(w *Window) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.window = w
+	if s.recs.ShimRelease != "" {
+		// The Pods held keep the shim they started with, and it does not
+		// call Info again.
+		_ = w.Shim(s.recs.ShimRelease)
+	}
+}
 
 // podFormRelease is the release of the runtime API that added the Pod form
 // and the container calls (runtime-api.md, RA-180 to RA-190), and

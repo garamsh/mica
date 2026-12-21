@@ -121,10 +121,31 @@ const startTimeout = 120 * time.Second
 
 // startNodeAgent runs the built mvm-node with the node's mvmd as the handler's runtime, as the
 // chart's DaemonSet does with no API server to reach, and returns once it serves the shim API.
-func startNodeAgent(t *testing.T, n *node, handler string) {
+func startNodeAgent(t *testing.T, n *node, handler string) *nodeAgent {
 	t.Helper()
 	dir := filepath.Join(n.work, "node-agent")
 	require.NoError(t, os.Mkdir(dir, 0o700))
+	a := runNodeAgent(t, n, handler, "mvm-node.log")
+	a.waitServing(t)
+	shimConfig, err := json.Marshal(map[string]string{"runtimeHandler": handler, "socket": a.socket})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(n.work, handler+".json"), shimConfig, 0o600))
+	return a
+}
+
+// nodeAgent is a running mvm-node of the node.
+type nodeAgent struct {
+	cmd     *exec.Cmd
+	exited  <-chan struct{}
+	socket  string
+	logFile string
+}
+
+// runNodeAgent starts mvm-node on the node's node-agent directory, its output in logName, and
+// returns without waiting for it to serve.
+func runNodeAgent(t *testing.T, n *node, handler, logName string) *nodeAgent {
+	t.Helper()
+	dir := filepath.Join(n.work, "node-agent")
 	socket := filepath.Join(dir, "shim.sock")
 	cmd := exec.Command(os.Getenv(envNodeAgent),
 		"--runtime", handler+"="+n.socket,
@@ -135,11 +156,14 @@ func startNodeAgent(t *testing.T, n *node, handler string) {
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, "KUBERNETES_") || strings.HasPrefix(kv, "NODE_NAME=")
 	})
-	logFile := startLogged(t, cmd, filepath.Join(n.work, "mvm-node.log"))
-	waitSocket(t, socket, cmd, logFile)
-	shimConfig, err := json.Marshal(map[string]string{"runtimeHandler": handler, "socket": socket})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(n.work, handler+".json"), shimConfig, 0o600))
+	logFile, exited := startLogged(t, cmd, filepath.Join(n.work, logName))
+	return &nodeAgent{cmd: cmd, exited: exited, socket: socket, logFile: logFile}
+}
+
+// waitServing returns once the node agent serves the shim API.
+func (a *nodeAgent) waitServing(t *testing.T) {
+	t.Helper()
+	waitSocket(t, a.socket, a.cmd, a.logFile)
 }
 
 // crictlClient runs crictl against the test's containerd.
@@ -208,7 +232,7 @@ imports = [%[3]q]
 		killProcessesOf(t, os.Getenv(envShim))
 		unmountUnder(t, dir)
 	})
-	logFile := startLogged(t, cmd, filepath.Join(n.work, "containerd.log"))
+	logFile, _ := startLogged(t, cmd, filepath.Join(n.work, "containerd.log"))
 	waitSocket(t, socket, cmd, logFile)
 	crictlConfig := filepath.Join(dir, "crictl.yaml")
 	require.NoError(t, os.WriteFile(crictlConfig, fmt.Appendf(nil, "runtime-endpoint: unix://%s\nimage-endpoint: unix://%s\ntimeout: 600\n", socket, socket), 0o600))
@@ -287,8 +311,8 @@ func makePodCgroup(t *testing.T, n *node) string {
 }
 
 // startLogged starts cmd with its output in a file of the node's directory, printed when the test
-// fails, and ends it at cleanup.
-func startLogged(t *testing.T, cmd *exec.Cmd, path string) string {
+// fails, and ends it at cleanup. It answers the file and a channel closed once cmd has exited.
+func startLogged(t *testing.T, cmd *exec.Cmd, path string) (string, <-chan struct{}) {
 	t.Helper()
 	logFile, err := os.Create(path)
 	require.NoError(t, err)
@@ -311,7 +335,7 @@ func startLogged(t *testing.T, cmd *exec.Cmd, path string) string {
 			}
 		}
 	})
-	return path
+	return path, exited
 }
 
 // waitSocket returns once the socket accepts a connection, and fails if the process exits first.
