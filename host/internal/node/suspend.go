@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
@@ -50,6 +51,26 @@ const DefaultSuspendInterval = 2 * time.Second
 
 // nodeNameField is the node field a pin's node affinity term matches.
 const nodeNameField = "metadata.name"
+
+// The bound on keeping a VM's memory (ADR 0202): once this many suspends of
+// one VM have failed, or its Pod's termination grace period has passed since
+// the first did, the Pod ends without its memory.
+const (
+	maxSuspendAttempts = 3
+	// defaultSuspendGrace is the bound when the Pod and its grace period
+	// cannot be read, the Kubernetes default.
+	defaultSuspendGrace = corev1.DefaultTerminationGracePeriodSeconds * time.Second
+)
+
+// suspendTakeTimeout bounds a suspend's snapshot, record and annotation, which
+// run on a context of their own: mvmd finishes a snapshot whose caller has
+// gone, so a take the kubelet's deadline cut would leave a snapshot no record
+// names a digest of. suspendCleanupTimeout bounds what a failed suspend puts
+// right and the event it records.
+const (
+	suspendTakeTimeout    = 5 * time.Minute
+	suspendCleanupTimeout = 30 * time.Second
+)
 
 // Suspender keeps the memory of a Sandbox made Suspended (ADR 0118 item 2,
 // ADR 0187): before the node agent stops the VM of its Pod, it writes the VM
@@ -156,8 +177,59 @@ func (s *Shim) stopping(containerID string) bool {
 // of this VM before, which a Kill that was refused left, is older than the
 // VM: it is deleted and the VM written again, or, when the Sandbox is no
 // longer Suspended, taken off the Sandbox so no Pod is restored from it.
+// A suspend that fails refuses the Kill until it has failed
+// maxSuspendAttempts times or the Pod's grace period has passed since it
+// first did; then the Pod ends without its memory (see endOrRetry).
 // The caller holds sp.mu.
 func (sp *Suspender) suspend(ctx context.Context, ref nodeapi.Sandbox, containerID, handler string) error {
+	if sp.shim.suspendGaveUp(ref, containerID) {
+		return nil
+	}
+	err := sp.keep(ctx, ref, containerID, handler)
+	if failed, ok := errors.AsType[*suspendFailure](err); ok {
+		return sp.endOrRetry(ctx, ref, containerID, failed)
+	}
+	if err == nil {
+		sp.shim.forgetSuspendFailures(ref)
+	}
+	return err
+}
+
+// suspendFailure is why a suspend did not keep its VM: of the Sandbox of uid,
+// whose Pod has the termination grace period grace.
+type suspendFailure struct {
+	uid, why string
+	grace    time.Duration
+}
+
+func (f *suspendFailure) Error() string { return f.why }
+
+// endOrRetry records a failed suspend of containerID and answers the Kill's
+// error, which leaves the Pod running for the kubelet to try again, while
+// the attempts and the grace period allow; past them it records a Warning
+// event and answers nil, and the Pod ends without its memory and its next
+// Pod boots cold, as every later Kill of the VM does too.
+func (sp *Suspender) endOrRetry(ctx context.Context, ref nodeapi.Sandbox, containerID string, f *suspendFailure) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suspendCleanupTimeout)
+	defer cancel()
+	now := sp.now().UTC()
+	attempts, since, err := sp.shim.suspendFailed(ref, containerID, now)
+	if err != nil {
+		return sp.failed(ctx, ref, f.uid, f.why+"; "+err.Error())
+	}
+	if attempts < maxSuspendAttempts && now.Sub(since) < f.grace {
+		return sp.failed(ctx, ref, f.uid, f.why)
+	}
+	if err := sp.shim.giveUpSuspend(ref, containerID); err != nil {
+		return sp.failed(ctx, ref, f.uid, f.why+"; "+err.Error())
+	}
+	sp.event(ctx, ref, f.uid, ReasonSuspendMemoryNotKept, fmt.Sprintf("the Pod ends without its VM's memory, which %d attempts in %s failed to keep, and its next Pod boots cold: %s", attempts, now.Sub(since).Round(time.Second), f.why), true)
+	return nil
+}
+
+// keep is suspend's attempt to keep the VM, answering a *suspendFailure when
+// it did not.
+func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID, handler string) error {
 	id := suspendSnapshotID(containerID)
 	rec := sp.shim.suspendRecord(ref)
 	if rec != nil && rec.Snapshot.ID == id && rec.Annotated && sp.shim.stopping(containerID) {
@@ -165,13 +237,20 @@ func (sp *Suspender) suspend(ctx context.Context, ref nodeapi.Sandbox, container
 		// as the kubelet's SIGKILL after the grace, ends it.
 		return nil
 	}
+	fail := &suspendFailure{grace: defaultSuspendGrace}
+	failed := func(why string) error {
+		f := *fail
+		f.why = why
+		return &f
+	}
 	obj, err := sp.api.Sandbox(ctx, ref)
 	if errors.Is(err, ErrSandboxNotFound) {
 		return nil
 	}
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "read the Sandbox %s/%s, which says whether its VM is kept before the Pod ends: %v", ref.Namespace, ref.Name, err)
+		return failed(fmt.Sprintf("read the Sandbox %s/%s, which says whether its VM is kept before the Pod ends: %v", ref.Namespace, ref.Name, err))
 	}
+	fail.uid = obj.UID
 	if obj.Deleting || obj.OperatingMode != workspaceapi.OperatingModeSuspended {
 		if rec != nil && !rec.Restored && rec.ContainerID == containerID {
 			if err := sp.discard(ctx, ref, *rec, true); err != nil {
@@ -185,18 +264,25 @@ func (sp *Suspender) suspend(ctx context.Context, ref nodeapi.Sandbox, container
 		switch {
 		case errors.Is(err, ErrPodNotFound):
 		case err != nil:
-			return status.Errorf(codes.Unavailable, "read the Pod %s/%s, whose devices have no snapshot: %v", ref.Namespace, ref.Name, err)
+			return failed(fmt.Sprintf("read the Pod %s/%s, whose devices have no snapshot: %v", ref.Namespace, ref.Name, err))
 		default:
 			if refused := deviceRefusal(pod.Spec); refused != "" {
 				sp.event(ctx, ref, obj.UID, ReasonSuspendMemoryNotKept, "the Pod ends without its VM's memory: "+refused, true)
 				return nil
 			}
+			if s := pod.Spec.TerminationGracePeriodSeconds; s != nil {
+				fail.grace = time.Duration(*s) * time.Second
+			}
 		}
 	}
 	runtime, ok := sp.shim.runtimes[handler]
 	if !ok {
-		return sp.failed(ctx, ref, obj.UID, "the VM is on handler "+handler+", which this node does not serve")
+		return failed("the VM is on handler " + handler + ", which this node does not serve")
 	}
+	// From here what is taken, recorded and written runs to its end or its
+	// own bound, not the Kill's (see suspendTakeTimeout).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suspendTakeTimeout)
+	defer cancel()
 	if rec != nil {
 		// The record of an earlier Pod that was restored is released, and
 		// any other, of a Kill refused before or of a Pod never restored, is
@@ -208,43 +294,43 @@ func (sp *Suspender) suspend(ctx context.Context, ref nodeapi.Sandbox, container
 			}
 		}
 		if err := release(ctx, ref, *rec, true); err != nil {
-			return sp.failed(ctx, ref, obj.UID, "take the earlier suspend snapshot "+rec.Snapshot.ID+" off: "+err.Error())
+			return failed("take the earlier suspend snapshot " + rec.Snapshot.ID + " off: " + err.Error())
 		}
 	}
 	// A snapshot of the id no record names, such as one a node agent of an
 	// earlier version took, is older than the VM too.
 	if held, err := heldSnapshot(ctx, runtime, id); err != nil {
-		return sp.failed(ctx, ref, obj.UID, status.Convert(err).Message())
+		return failed(status.Convert(err).Message())
 	} else if held != nil {
 		if err := deleteSnapshot(ctx, runtime, snapshotRef{ID: id, Digest: held.GetDigest()}); err != nil {
-			return sp.failed(ctx, ref, obj.UID, status.Convert(err).Message())
+			return failed(status.Convert(err).Message())
 		}
 	}
 	rec = &suspendSnapshot{Handler: handler, Snapshot: snapshotRef{ID: id}, ContainerID: containerID, SandboxUID: obj.UID, TakenAt: sp.now().UTC()}
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
-		return sp.failed(ctx, ref, obj.UID, err.Error())
+		return failed(err.Error())
 	}
-	digest, err := sp.shim.snapshotSandbox(ctx, ref, id)
+	digest, err := sp.take(ctx, runtime, ref, id)
 	if err != nil {
-		return sp.abandon(ctx, ref, obj.UID, *rec, "snapshot the VM: "+status.Convert(err).Message())
+		return sp.abandon(ctx, ref, *rec, failed("snapshot the VM: "+status.Convert(err).Message()))
 	}
 	held, err := heldSnapshot(ctx, runtime, id)
 	if err != nil {
-		return sp.abandon(ctx, ref, obj.UID, *rec, status.Convert(err).Message())
+		return sp.abandon(ctx, ref, *rec, failed(status.Convert(err).Message()))
 	}
 	if held == nil || held.GetDigest() != digest {
-		return sp.abandon(ctx, ref, obj.UID, *rec, "mvmd does not list the snapshot it took, "+id)
+		return sp.abandon(ctx, ref, *rec, failed("mvmd does not list the snapshot it took, "+id))
 	}
 	rec.Snapshot.Digest, rec.ImageDigest, rec.Images = digest, held.GetImageDigest(), sp.shim.podImages(ref)
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
-		return sp.abandon(ctx, ref, obj.UID, *rec, err.Error())
+		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
 	}
 	if err := sp.annotate(ctx, ref, rec); err != nil {
-		return sp.abandon(ctx, ref, obj.UID, *rec, "name the snapshot on the Sandbox and pin it to node "+sp.node+": "+err.Error())
+		return sp.abandon(ctx, ref, *rec, failed("name the snapshot on the Sandbox and pin it to node "+sp.node+": "+err.Error()))
 	}
 	rec.Annotated = true
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
-		return sp.abandon(ctx, ref, obj.UID, *rec, err.Error())
+		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
 	}
 	sp.event(ctx, ref, obj.UID, ReasonSuspendSnapshotTaken, fmt.Sprintf("the VM's memory and disk are kept in snapshot %s, %d bytes, on node %s; the next Pod runs there and is restored from it", id, held.GetSizeBytes(), sp.node), false)
 	return nil
@@ -258,14 +344,38 @@ func (sp *Suspender) failed(ctx context.Context, ref nodeapi.Sandbox, uid, why s
 	return status.Error(codes.Unavailable, message)
 }
 
+// take writes the VM of ref to snapshot id and answers its digest. A snapshot
+// mvmd already holds under id, which an earlier take of this VM left when it
+// stopped waiting and mvmd finished it, is older than the VM: it is deleted
+// and the VM written again.
+func (sp *Suspender) take(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, ref nodeapi.Sandbox, id string) (string, error) {
+	digest, err := sp.shim.snapshotSandbox(ctx, ref, id)
+	if v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT {
+		return digest, err
+	}
+	held, herr := heldSnapshot(ctx, runtime, id)
+	if herr != nil {
+		return "", herr
+	}
+	if held != nil {
+		if err := deleteSnapshot(ctx, runtime, snapshotRef{ID: id, Digest: held.GetDigest()}); err != nil {
+			return "", err
+		}
+	}
+	return sp.shim.snapshotSandbox(ctx, ref, id)
+}
+
 // abandon takes a snapshot whose suspend did not finish off the Sandbox and
-// deletes it, since the VM runs on and outdates it, then fails the Kill. What
-// cannot be taken off now, a pass takes off, the record being unannotated.
-func (sp *Suspender) abandon(ctx context.Context, ref nodeapi.Sandbox, uid string, rec suspendSnapshot, why string) error {
+// deletes it, since the VM runs on and outdates it, then answers failure.
+// What cannot be taken off now, a pass takes off, the record being
+// unannotated.
+func (sp *Suspender) abandon(ctx context.Context, ref nodeapi.Sandbox, rec suspendSnapshot, failure error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suspendCleanupTimeout)
+	defer cancel()
 	if err := sp.discard(ctx, ref, rec, true); err != nil {
 		sp.log.Warn("take an unfinished suspend snapshot off", "namespace", ref.Namespace, "name", ref.Name, "snapshot", rec.Snapshot.ID, "error", err)
 	}
-	return sp.failed(ctx, ref, uid, why)
+	return failure
 }
 
 func (sp *Suspender) event(ctx context.Context, ref nodeapi.Sandbox, uid, reason, message string, warning bool) {
@@ -373,6 +483,74 @@ func (s *Shim) putSuspend(ref nodeapi.Sandbox, rec *suspendSnapshot) error {
 	}
 	cp := *rec
 	s.recs.Suspended[suspendKey(ref)] = &cp
+	return s.recs.save(s.path)
+}
+
+// suspendFailed records one more failed suspend of the Sandbox's VM
+// containerID at now and answers how many there have been since the first,
+// and when that was.
+func (s *Shim) suspendFailed(ref nodeapi.Sandbox, containerID string, now time.Time) (int, time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recs.SuspendFailures == nil {
+		s.recs.SuspendFailures = map[string]*suspendFailures{}
+	}
+	f, ok := s.recs.SuspendFailures[suspendKey(ref)]
+	if !ok || f.ContainerID != containerID {
+		f = &suspendFailures{ContainerID: containerID, Since: now}
+		s.recs.SuspendFailures[suspendKey(ref)] = f
+	}
+	f.Attempts++
+	return f.Attempts, f.Since, s.recs.save(s.path)
+}
+
+// giveUpSuspend records that the Sandbox's VM containerID ends without its
+// memory.
+func (s *Shim) giveUpSuspend(ref nodeapi.Sandbox, containerID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f, ok := s.recs.SuspendFailures[suspendKey(ref)]; ok && f.ContainerID == containerID {
+		f.GaveUp = true
+	}
+	return s.recs.save(s.path)
+}
+
+// suspendGaveUp says whether the Sandbox's VM containerID ends without its
+// memory.
+func (s *Shim) suspendGaveUp(ref nodeapi.Sandbox, containerID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, ok := s.recs.SuspendFailures[suspendKey(ref)]
+	return ok && f.ContainerID == containerID && f.GaveUp
+}
+
+// forgetSuspendFailures drops the failed suspends of the Sandbox's VM, once
+// one succeeded.
+func (s *Shim) forgetSuspendFailures(ref nodeapi.Sandbox) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.recs.SuspendFailures[suspendKey(ref)]; !ok {
+		return
+	}
+	delete(s.recs.SuspendFailures, suspendKey(ref))
+	if err := s.recs.save(s.path); err != nil {
+		s.log.Warn("save records", "error", err)
+	}
+}
+
+// forgetEndedSuspendFailures drops the failed suspends of each VM the node
+// no longer holds.
+func (s *Shim) forgetEndedSuspendFailures() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := len(s.recs.SuspendFailures)
+	maps.DeleteFunc(s.recs.SuspendFailures, func(_ string, f *suspendFailures) bool {
+		_, held := s.recs.Containers[f.ContainerID]
+		return !held
+	})
+	if len(s.recs.SuspendFailures) == n {
+		return nil
+	}
 	return s.recs.save(s.path)
 }
 
@@ -516,6 +694,9 @@ func (sp *Suspender) pass(ctx context.Context) {
 		recs[key] = *rec
 	}
 	sp.shim.mu.Unlock()
+	if err := sp.shim.forgetEndedSuspendFailures(); err != nil {
+		sp.log.Warn("forget the failed suspends of ended VMs", "error", err)
+	}
 	for _, key := range slices.Sorted(maps.Keys(recs)) {
 		rec := recs[key]
 		ref := sandboxOfKey(key)
@@ -605,8 +786,7 @@ func (sp *Suspender) discard(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 }
 
 // deleteSnapshot deletes rec's snapshot from mvmd. A record written before
-// its snapshot was answered has no digest, which is read from mvmd's list;
-// one mvmd does not list is gone.
+// its snapshot was answered has no digest, which is read from mvmd's list.
 func (sp *Suspender) deleteSnapshot(ctx context.Context, rec suspendSnapshot) error {
 	runtime, ok := sp.shim.runtimes[rec.Handler]
 	if !ok {
@@ -615,11 +795,16 @@ func (sp *Suspender) deleteSnapshot(ctx context.Context, rec suspendSnapshot) er
 	ref := rec.Snapshot
 	if ref.Digest == "" {
 		held, err := heldSnapshot(ctx, runtime, ref.ID)
-		if err != nil || held == nil {
+		if err != nil {
 			return err
 		}
-		ref.Digest = held.GetDigest()
+		if held != nil {
+			ref.Digest = held.GetDigest()
+		}
 	}
+	// One mvmd does not list is deleted by its id all the same: mvmd refuses
+	// that while a snapshot call of the id runs, which a take cut short by a
+	// restart may have left, so the record stays until the snapshot is done.
 	return deleteSnapshot(ctx, runtime, ref)
 }
 

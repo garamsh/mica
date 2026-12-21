@@ -273,6 +273,10 @@ type records struct {
 	// Sandbox's namespace and name, which hold them until a Pod is restored
 	// from them or the Sandbox no longer names them (ADR 0187).
 	Suspended map[string]*suspendSnapshot `json:"suspended,omitempty"`
+	// SuspendFailures are the failed suspends of a Sandbox's VM, by the
+	// Sandbox's namespace and name, which bound how long its Pod is kept
+	// from ending (ADR 0202).
+	SuspendFailures map[string]*suspendFailures `json:"suspendFailures,omitempty"`
 	// Reported are the Sandboxes the Reporter wrote its report on and has
 	// not taken it off, so a restarted node agent takes it off one whose
 	// Pod left the node meanwhile.
@@ -308,6 +312,15 @@ type suspendSnapshot struct {
 	// TermsKept says they were read, and the pin may have been written.
 	OriginalTerms []corev1.NodeSelectorTerm `json:"originalTerms,omitempty"`
 	TermsKept     bool                      `json:"termsKept,omitempty"`
+}
+
+// suspendFailures counts the suspends of the VM ContainerID that failed, the
+// first at Since; GaveUp says its Pod ends without its memory.
+type suspendFailures struct {
+	ContainerID string    `json:"containerId"`
+	Attempts    int       `json:"attempts"`
+	Since       time.Time `json:"since"`
+	GaveUp      bool      `json:"gaveUp,omitempty"`
 }
 
 const recordsVersion = 2

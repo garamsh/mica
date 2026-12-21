@@ -70,6 +70,10 @@ type fakeRuntime struct {
 	// when set, is called with each SnapshotMachine's snapshot id first.
 	snapshotErr error
 	onSnapshot  func(id string)
+	// snapshotting is the id of a snapshot a SnapshotMachine is still
+	// writing, as mvmd's of a caller that stopped waiting is: unlisted, and
+	// its DeleteSnapshot refused.
+	snapshotting string
 	// onPull, onStart and onRestore, when set, are called first by each
 	// PullImage with its repository and each StartMachine and RestoreMachine
 	// with its machine, outside mu, so a test holds the call where it wants.
@@ -551,6 +555,9 @@ func (f *fakeRuntime) DeleteSnapshot(_ context.Context, req *v1alpha2.DeleteSnap
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("DeleteSnapshot " + req.GetSnapshotId())
+	if req.GetSnapshotId() == f.snapshotting {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "snapshot "+req.GetSnapshotId()+" is in use by a snapshot call")
+	}
 	delete(f.snapshots, req.GetSnapshotId())
 	delete(f.snapLayers, req.GetSnapshotId())
 	delete(f.snapMerged, req.GetSnapshotId())
