@@ -2,7 +2,11 @@
 
 The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md).
 
-## 1.0.0-rc.3 (unreleased)
+## 1.0.0-rc.4
+
+- The spec folder is a Go module, `github.com/garamsh/garam/specs/sandbox-capabilities`, tagged `specs/sandbox-capabilities/v1.0.0-rc.4`, so an implementation can pin the spec by version. It holds no Go code yet, and any Go code added to it depends on the standard library and Kubernetes types alone, never on garam code. No capability, name or behaviour changes.
+
+## 1.0.0-rc.3
 
 Known implementations, and the wording that follows mvmd's own.
 
