@@ -28,7 +28,21 @@ type Caller struct {
 	Issuer     string
 	Groups     []string
 	Attributes map[string][]string
+	// Actor is who acts for the caller, from the token's outermost act claim
+	// (RFC 8693 section 4.1); the zero value is none.
+	Actor Actor
 }
+
+// Actor is the party that acts for a Caller: the issuer and subject of a
+// token's outermost act claim, opaque to the node API. Nothing in the
+// authorization decides by it yet.
+type Actor struct {
+	Issuer  string
+	Subject string
+}
+
+// IsZero answers whether there is no actor.
+func (a Actor) IsZero() bool { return a == Actor{} }
 
 // AuthenticationError is a request that carried no credential, two, or one
 // that does not verify. TokenGiven says a bearer token was among them.
@@ -230,13 +244,16 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 			RequestID:        id,
 			RemoteAddress:    r.RemoteAddr,
 		})
+		if err == nil && allowed {
+			a.log.Info("node API call allowed", "request_id", id, "caller", caller.Name, "actor_issuer", caller.Actor.Issuer, "actor", caller.Actor.Subject, "action", action)
+		}
 		switch {
 		case err != nil:
-			a.log.Warn("node API authorization failed", "request_id", id, "action", action, "error", err)
+			a.log.Warn("node API authorization failed", "request_id", id, "caller", caller.Name, "actor_issuer", caller.Actor.Issuer, "actor", caller.Actor.Subject, "action", action, "error", err)
 			problem(nodeapi.ProblemAuthorizationUnavailable, "no decision could be had; the call was refused")
 			return
 		case !allowed:
-			a.log.Info("node API request forbidden", "request_id", id, "caller", caller.Name, "action", action)
+			a.log.Info("node API request forbidden", "request_id", id, "caller", caller.Name, "actor_issuer", caller.Actor.Issuer, "actor", caller.Actor.Subject, "action", action)
 			problem(nodeapi.ProblemForbidden, fmt.Sprintf("%s is not allowed on %s/%s", action, sandbox.Namespace, sandbox.Name))
 			return
 		case target == nil && a.shim.holdsPod(sandbox):

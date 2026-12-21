@@ -78,6 +78,61 @@ func TestAuthenticate_OIDCTokenMapsItsClaims(t *testing.T) {
 	}, caller)
 }
 
+func TestAuthenticate_ActorIsTheOutermostAct(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	claims := stdClaims(issuer.srv.URL, "alice", "node", 10*time.Minute)
+	withAct := func(act any) string { return key.sign(t, claims, map[string]any{"act": act}) }
+
+	caller, err := a.Authenticate(bearer(withAct(map[string]any{"iss": "https://bots.example", "sub": "bot-b"})))
+	require.NoError(t, err)
+	assert.Equal(t, "idp:alice", caller.Name)
+	assert.Equal(t, node.Actor{Issuer: "https://bots.example", Subject: "bot-b"}, caller.Actor)
+
+	nested := map[string]any{"iss": "https://bots.example", "sub": "bot-b", "act": map[string]any{"iss": "https://bots.example", "sub": "bot-a"}}
+	caller, err = a.Authenticate(bearer(withAct(nested)))
+	require.NoError(t, err)
+	assert.Equal(t, node.Actor{Issuer: "https://bots.example", Subject: "bot-b"}, caller.Actor)
+
+	caller, err = a.Authenticate(bearer(withAct(map[string]any{"sub": "bot-c"})))
+	require.NoError(t, err)
+	assert.Equal(t, node.Actor{Subject: "bot-c"}, caller.Actor, "iss is optional in RFC 8693")
+
+	// A nested act that is no object decides nothing either.
+	caller, err = a.Authenticate(bearer(withAct(map[string]any{"iss": "i", "sub": "s", "act": "x"})))
+	require.NoError(t, err)
+	assert.Equal(t, node.Actor{Issuer: "i", Subject: "s"}, caller.Actor)
+}
+
+func TestAuthenticate_TokenWithoutActHasNoActor(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	caller, err := a.Authenticate(bearer(key.sign(t, stdClaims(issuer.srv.URL, "alice", "node", 10*time.Minute), nil)))
+	require.NoError(t, err)
+	assert.True(t, caller.Actor.IsZero())
+}
+
+func TestAuthenticate_MalformedActRefusesTheToken(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	claims := stdClaims(issuer.srv.URL, "alice", "node", 10*time.Minute)
+	for name, act := range map[string]any{
+		"a string":              "bot-1",
+		"a list":                []any{"bot-1"},
+		"null":                  nil,
+		"empty":                 map[string]any{},
+		"a sub over the limit":  map[string]any{"iss": "i", "sub": strings.Repeat("s", maxActorLength+1)},
+		"an iss over the limit": map[string]any{"iss": strings.Repeat("i", maxActorLength+1), "sub": "bot-1"},
+		"an empty iss":          map[string]any{"iss": "", "sub": "bot-1"},
+		"no sub":                map[string]any{"iss": "https://bots.example"},
+		"an empty sub":          map[string]any{"iss": "https://bots.example", "sub": ""},
+		"a number sub":          map[string]any{"iss": "https://bots.example", "sub": 7},
+		"a list iss":            map[string]any{"iss": []any{"a"}, "sub": "bot-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := a.Authenticate(bearer(key.sign(t, claims, map[string]any{"act": act})))
+			assert.True(t, refusal(t, err).TokenGiven)
+		})
+	}
+}
+
 func TestAuthenticate_OIDCTokenRefusals(t *testing.T) {
 	a, issuer, key := oidcSetup(t, "idp:")
 	other := newSigner(t, "k1")
@@ -169,6 +224,7 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 	}})
 	caller, err := a.Authenticate(bearer(token))
 	require.NoError(t, err)
+	assert.True(t, caller.Actor.IsZero(), "a ServiceAccount token has no act")
 	assert.Equal(t, node.Caller{
 		Name:   "system:serviceaccount:team-a:manager",
 		Source: "oidc",
@@ -355,11 +411,13 @@ func TestAuthenticate_ClientCertificates(t *testing.T) {
 	caller, err := a.Authenticate(withCerts(bearerless(), alice))
 	require.NoError(t, err)
 	assert.Equal(t, node.Caller{Name: "corp:alice", Source: "x509", Issuer: "corp"}, caller)
+	assert.True(t, caller.Actor.IsZero(), "a certificate has no act")
 
 	svid, _ := clientCert(t, spire, "", "spiffe://example.org/ns/team-a/sa/manager")
 	caller, err = a.Authenticate(withCerts(bearerless(), svid))
 	require.NoError(t, err)
 	assert.Equal(t, node.Caller{Name: "spiffe://example.org/ns/team-a/sa/manager", Source: "spiffe", Issuer: "example.org"}, caller)
+	assert.True(t, caller.Actor.IsZero(), "a certificate has no act")
 
 	stranger, _ := clientCert(t, newTestCA(t, "other"), "alice")
 	serverOnly, _ := corp.issue(t, &x509.Certificate{ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})

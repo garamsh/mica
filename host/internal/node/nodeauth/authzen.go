@@ -133,6 +133,17 @@ func (z *authZEN) evaluationOf(a node.Access, now time.Time) evaluation {
 	if labels == nil {
 		labels = map[string]string{}
 	}
+	evalContext := map[string]any{
+		"time": now.UTC().Format(time.RFC3339), "request_id": a.RequestID,
+		"remote_address": a.RemoteAddress, "node": z.node,
+	}
+	if !a.Caller.Actor.IsZero() {
+		bot := map[string]any{"type": "bot", "id": a.Caller.Actor.Subject}
+		if a.Caller.Actor.Issuer != "" {
+			bot["properties"] = map[string]any{"iss": a.Caller.Actor.Issuer}
+		}
+		evalContext["actor"] = bot
+	}
 	return evaluation{
 		Subject: entity{Type: "caller", ID: a.Caller.Name, Properties: map[string]any{
 			"source": a.Caller.Source, "issuer": a.Caller.Issuer, "groups": groups, "attributes": attributes,
@@ -140,11 +151,8 @@ func (z *authZEN) evaluationOf(a node.Access, now time.Time) evaluation {
 		Resource: entity{Type: "sandbox", ID: a.Resource.Namespace + "/" + a.Resource.Name, Properties: map[string]any{
 			"namespace": a.Resource.Namespace, "name": a.Resource.Name, "uid": a.Resource.PodUID, "labels": labels,
 		}},
-		Action: action{Name: string(a.Action), Properties: actionProperties(a.ActionProperties)},
-		Context: map[string]any{
-			"time": now.UTC().Format(time.RFC3339), "request_id": a.RequestID,
-			"remote_address": a.RemoteAddress, "node": z.node,
-		},
+		Action:  action{Name: string(a.Action), Properties: actionProperties(a.ActionProperties)},
+		Context: evalContext,
 	}
 }
 
