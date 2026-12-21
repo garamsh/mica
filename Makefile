@@ -1,4 +1,4 @@
-.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries test-cgroup build build-go build-bin build-rust build-initrd audit generate generate-check ci release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check ci release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work.
 export GOTOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.work)
@@ -231,23 +231,6 @@ test-go:
 	$(call each_module, $(count_packages))
 	go test -race -count=1 -timeout $(TEST_TIMEOUT) $(addsuffix /...,$(MODULES))
 
-# test-cgroup runs the tests that use real cgroups, in a cgroup the user
-# delegates to itself with systemd-run --user. They are not part of ci: a
-# runner without a user systemd would fail them. It fails, and never skips,
-# when the test did not run.
-test-cgroup:
-	@set -e; \
-	bin=$$(mktemp -d); trap 'rm -rf "$$bin"' EXIT; \
-	(cd lib/init && go test -c -o "$$bin/linux.test" ./linux); \
-	log=$$(mktemp); trap 'rm -rf "$$bin" "$$log"' EXIT; \
-	if ! systemd-run --user --scope --quiet -p Delegate=yes sh -c \
-	  'NARU_TEST_CGROUP_ROOT=/sys/fs/cgroup$$(cut -d: -f3 /proc/self/cgroup) exec "$$0" -test.v -test.run "^TestCgroups_" -test.count=1' \
-	  "$$bin/linux.test" >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
-	cat "$$log"; \
-	n=$$(grep -c '^--- PASS: TestCgroups_' "$$log" || true); \
-	echo "$@: $$n test(s) passed, selected by -test.run '^TestCgroups_' in a delegated cgroup"; \
-	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
-
 # test-display installs the display plugin's Feature for real in a container of a Debian base, with
 # its packages from the network, starts its services and reads the VNC server's version over
 # websockify (plugins/display/display-test.sh). It needs docker and the network, so it is not part
@@ -405,11 +388,9 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 
 # build builds every module on its own, outside the workspace, so a module that builds only with
 # go.work's help fails here. Its output goes to /dev/null: a module of one main package would
-# otherwise leave the binary in its folder. naru-init (both) is static: each is carried by an
-# initramfs with no libc. mvmctl is static too: an operator runs it on any Linux amd64
-# host.
-# build is its parts in order: build-go over the modules MODULES names, build-bin over the three
-# binaries of host, node and mvmctl, build-rust over the workspaces RUST_WORKSPACES names, and
+# otherwise leave the binary in its folder. mvmctl is static: an operator runs it on any Linux
+# amd64 host.
+# build is its parts in order: build-go over the modules MODULES names, build-bin over mvmctl, build-rust over the workspaces RUST_WORKSPACES names, and
 # build-initrd, which builds each initrd twice and compares.
 build: build-go build-bin build-rust build-initrd
 
@@ -417,12 +398,8 @@ build-go:
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
 
 build-bin:
-	CGO_ENABLED=0 go build -trimpath -o $(BIN)/host/naru-init ./host/cmd/naru-init
-	CGO_ENABLED=0 go build -trimpath -o $(BIN)/node/naru-init ./node/cmd/naru-init
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(BIN)/mvmctl ./mvmctl/cmd/mvmctl
-	@for b in host/naru-init node/naru-init mvmctl; do \
-	  echo "$@: $(BIN)/$$b: $$(file -b $(BIN)/$$b | cut -d, -f1-4)"; \
-	done
+	@echo "$@: $(BIN)/mvmctl: $$(file -b $(BIN)/mvmctl | cut -d, -f1-4)"
 
 build-rust:
 	$(call each_rust, $(count_members); $(CARGO) build --workspace --locked; \
@@ -774,98 +751,5 @@ image-repro:
 	  done; \
 	  image/repro.sh $(BUILD)/repro/1/image-release/SHA256SUMS $(BUILD)/repro/2/image-release/SHA256SUMS $(BUILD)/repro/1/pkgs $(BUILD)/repro/2/pkgs; \
 	fi
-
-# nodes boots N (default 2) Nodes of the image under QEMU on one network, as
-# the user, and keeps them up until interrupted. Their disks and consoles are
-# under $(BUILD)/nodes.
-N ?= 2
-nodes: disk
-	rm -rf $(BUILD)/nodes
-	cd tooling/qemu && go run ./cmd/naru-nodes -n $(N) -root $(CURDIR) -image $(IMAGE) -guest $(GUEST) -dir $(BUILD)/nodes
-
-# judge-serial reads the serial logs of two Nodes, node-1 first, and exits 0 only when they show
-# what the QEMU tests assert (tooling/qemu/internal/judge). The logs are raw captures: Proxmox's
-# termproxy or `qm terminal`, or the console.log of a `make nodes` run started with -probe. With
-# JUDGE_RELEASE=1 they are the logs of Nodes started from the release's naru-node-<n>.test.yaml,
-# which run mvmd and the registry in place of the stand-ins and the probe. JUDGE_NODE_API=listening|off also requires init's Node API
-# line on both Nodes, that it serves the API or that it says the API is off (the release's test
-# user-data has no spec.api, so off); left out, the line is not judged.
-judge-serial:
-	@test -n "$(NODE1)" -a -n "$(NODE2)" || { echo "judge-serial: usage: make judge-serial NODE1=<log> NODE2=<log>" >&2; exit 2; }
-	cd tooling/qemu && go run ./cmd/naru-judge $(if $(JUDGE_RELEASE),-release) $(if $(JUDGE_NODE_API),-node-api $(JUDGE_NODE_API)) -node1 "$(abspath $(NODE1))" -node2 "$(abspath $(NODE2))"
-
-# in-builder-image-release writes the assets of a deployment into $(IMAGE_RELEASE): naru-host-<version>.qcow2 (the boot disk),
-# naru-host-upgrade-<version>.tar (the upgrade bundle: the kernel and a manifest of its digest),
-# naru-node-kernel-<version>, naru-node-initramfs-<version> and naru-node-<version>.json (the Node boot
-# set a host takes with `mvmctl host boot-set add`, naru ADR 0046), naru-data-<version>.qcow2 (the one data
-# disk both Nodes attach), naru-guest-<version>.json,
-# naru-inputs-<version>.json (the inputs tree of the data disk, which the release-upgrade tests read),
-# naructl-<version>-linux-amd64 (the operator's tool, which also writes the test user-data below),
-# naru-node-1.test.yaml and naru-node-2.test.yaml (example user-data for Proxmox, which carry no key)
-# and SHA256SUMS. $(BUILD)/release-figures.env,
-# outside $(IMAGE_RELEASE) because every file there is an asset, holds the ESP size and the largest in-place
-# upgrade kernel, which the release workflow puts in the notes. IMAGE_VERSION is defined above image.
-# PREV_MANIFEST is the path of the manifest.json of the previous release's upgrade bundle: the
-# release is refused when its kernel would not fit the trial slot of a Node installed from that
-# release's image (naru ADR 0037), unless RECREATE=1, which says the release's notes tell those Nodes to
-# be recreated. Without PREV_MANIFEST nothing is checked, and the command says so.
-IMAGE_RELEASE := $(BUILD)/image-release
-PREV_MANIFEST ?=
-RECREATE ?=
-in-builder-image-release: in-builder-disk
-	rm -rf $(IMAGE_RELEASE)
-	mkdir -p $(BUILD)/mvmctl
-	rm -rf $(PKGROOT)/naru
-	$(BUILD)/naru-pkg unpack $(PKGROOT) $(PKGS)/naru.tar
-	cd mvmctl && $(GOBUILD) -o $(abspath $(BUILD))/mvmctl/mvmctl ./cmd/mvmctl
-	cd tooling/qemu && go run ./cmd/mvm-release -root $(CURDIR) -image $(IMAGE) -disk $(IMAGE) -guest $(GUEST) -mvmctl $(BUILD)/mvmctl/mvmctl -out $(IMAGE_RELEASE) -version $(IMAGE_VERSION) -notes-figures $(BUILD)/release-figures.env -epoch $$(. $(CURDIR)/image/build.env && echo $$SOURCE_DATE_EPOCH) -binaries $(PKGROOT)/naru/usr/bin -archives $(IMAGE)/initramfs.cpio.gz,$(IMAGE)/node-initrd.cpio.gz -source-archive $(SOURCE_ARCHIVE) $(if $(PREV_MANIFEST),-prev-manifest $(abspath $(PREV_MANIFEST))) $(if $(RECREATE),-requires-recreation)
-
-# test-qemu boots Nodes of the image under QEMU, as the user, and reads their consoles. It needs
-# /dev/kvm with nested virtualization and the host's mkfs.ext4 (for the data disk), and fails,
-# never skips, when no test ran. It runs on a test image: the release's image with a throwaway
-# root appended to the bundle (TEST_ROOT, naru ADR 0026), made here and read by the test that has a
-# Node trust a root through the bundle. `make image` and `make image-release` build the image with no
-# such root.
-TESTROOT := $(BUILD)/testroot
-test-qemu:
-	@set -e; \
-	(cd tooling/qemu && go run ./cmd/naru-testroot -out $(TESTROOT)); \
-	$(MAKE) --no-print-directory disk image-upgrade TEST_ROOT=$(TESTROOT)/ca.pem; \
-	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd tooling/qemu && MVM_ROOT=$(CURDIR) MVM_IMAGE_DIR=$(IMAGE) MVM_GUEST_DIR=$(GUEST) MVM_UPGRADE_DIR=$(UPGRADE) MVM_TESTROOT=$(TESTROOT) go test -tags qemu_real -count=1 -v -timeout 60m -run '^TestNode_' ./tests) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
-	cat "$$log"; \
-	$(MAKE) --no-print-directory test-count TARGET=$@ LOG="$$log" PATTERN='TestNode_'
-
-# test-count judges the log of a `go test -v` run of the QEMU tests, for the targets above and
-# below: it prints how many tests matching PATTERN passed and how many skipped, and fails when none
-# passed or when a test skipped that SKIP_ALLOW (test names, space-separated) does not name. Nothing
-# is allowed to skip now. Usage: make test-count TARGET=<name> LOG=<file> PATTERN=<test name prefix>
-SKIP_ALLOW :=
-test-count:
-	@test -n "$(TARGET)" -a -n "$(LOG)" -a -n "$(PATTERN)" || { echo "usage: make $@ TARGET=<name> LOG=<go test -v log> PATTERN=<test name prefix, as -run takes it without ^>" >&2; exit 2; }
-	@set -e; \
-	pass=$$(grep -Ec '^--- PASS: $(PATTERN)' "$(LOG)" || true); \
-	skipped=$$(grep -E '^ *--- SKIP: $(PATTERN)' "$(LOG)" | sed -E 's/^ *--- SKIP: ([^ ]+).*/\1/' || true); \
-	skip=0; bad=""; \
-	for s in $$skipped; do \
-	  skip=$$((skip+1)); \
-	  case " $(SKIP_ALLOW) " in *" $$s "*) ;; *) bad="$$bad $$s" ;; esac; \
-	done; \
-	echo "$(TARGET): $$pass test(s) passed, $$skip skipped, selected by -run '^$(PATTERN)' with -tags qemu_real"; \
-	if [ -n "$$bad" ]; then echo "$(TARGET): skipped, and not in SKIP_ALLOW:$$bad" >&2; exit 1; fi; \
-	if [ "$$pass" -eq 0 ]; then echo "$(TARGET): no test ran" >&2; exit 1; fi
-
-# test-release-upgrade installs the release in FROM and upgrades the Node in place to the release in
-# TO, both directories as `gh release download <tag>` writes them (docs/architecture/naru/image.md). It
-# is run before a release is cut, on the previous release and the candidate. It needs what test-qemu
-# needs, builds nothing and fails when no test passed or when a test skipped but the control-host
-# one, which skips for a FROM that predates naru ADR 0084 (fixture.FirstCarriedExtensions).
-test-release-upgrade:
-	@test -n "$(FROM)" -a -n "$(TO)" || { echo "usage: make $@ FROM=<release dir> TO=<release dir>" >&2; exit 2; }
-	@set -e; \
-	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
-	if ! (cd tooling/qemu && MVM_FROM_RELEASE_DIR=$(abspath $(FROM)) MVM_TO_RELEASE_DIR=$(abspath $(TO)) go test -tags qemu_real -count=1 -v -timeout 30m -run '^TestRelease_' ./tests) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
-	cat "$$log"; \
-	$(MAKE) --no-print-directory test-count TARGET=$@ LOG="$$log" PATTERN='TestRelease_' SKIP_ALLOW=TestRelease_AControlHostRunningTheExtensionUpgradesWithTheBundleAloneAndMountsTheNewImage
 
 ci: lint lint-imports lint-modules format generate-check test build

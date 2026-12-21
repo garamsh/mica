@@ -81,7 +81,6 @@ require (
 	github.com/transparency-dev/formats v0.1.1 // indirect
 	github.com/transparency-dev/merkle v0.0.2 // indirect
 	github.com/veraison/go-cose v1.3.0 // indirect
-	github.com/vishvananda/netlink v1.3.1 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
@@ -115,7 +114,6 @@ require (
 )
 
 require (
-	github.com/garamsh/mvmd/lib/identity v0.0.0-00010101000000-000000000000 // indirect
 	github.com/garamsh/mvmd/lib/metrics v0.0.0-00010101000000-000000000000
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.64.0 // indirect
@@ -124,16 +122,9 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/identity => ../lib/identity
-
-replace github.com/garamsh/mvmd/lib/iso9660 => ../lib/iso9660
-
 replace github.com/garamsh/mvmd/lib/metrics => ../lib/metrics
 
-replace github.com/garamsh/mvmd/lib/init => ../lib/init
-
 require (
-	github.com/garamsh/mvmd/lib/init v0.0.0-00010101000000-000000000000
 	github.com/garamsh/sluice/sealed v0.1.0-dev.5
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/opencontainers/go-digest v1.0.0
@@ -156,16 +147,11 @@ require (
 	github.com/garamsh/mvmd/lib/podpolicy v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/telemetry v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/trust v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/wire v0.0.0-00010101000000-000000000000 // indirect
 	github.com/garamsh/sluice/egressapi v0.1.0-dev.5
-	github.com/vishvananda/netns v0.0.5 // indirect
-	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 )
 
 replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
-
-replace github.com/garamsh/mvmd/lib/wire => ../lib/wire
 
 replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
 

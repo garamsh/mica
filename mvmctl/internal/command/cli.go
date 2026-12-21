@@ -51,7 +51,10 @@ func parent(use, short string, subs ...*cobra.Command) *cobra.Command {
 				names = append(names, s.Name())
 			}
 		}
-		list := strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+		list := names[len(names)-1]
+		if len(names) > 1 {
+			list = strings.Join(names[:len(names)-1], ", ") + " or " + list
+		}
 		if len(args) == 0 {
 			return fmt.Errorf("%s needs %s", c.CommandPath(), list)
 		}
@@ -66,10 +69,4 @@ func positional(args []string, n int) error {
 		return fmt.Errorf("%d argument(s) expected, got %d", n, len(args))
 	}
 	return nil
-}
-
-// serverNameFlag declares --server-name, which every command that dials a Node API or a host API
-// takes: the name the server's certificate is verified against in place of its address.
-func serverNameFlag(fs *pflag.FlagSet) *string {
-	return fs.String("server-name", "", "the name to verify the server's certificate against instead of its address: the host ID h-<id> of a host that joined from the install seed")
 }

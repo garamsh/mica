@@ -69,12 +69,8 @@ jobs:
               - lib/atomicfile/**
             lib-identity: &lib-identity
               - lib/identity/**
-            lib-init: &lib-init
-              - lib/init/**
             lib-iso9660: &lib-iso9660
               - lib/iso9660/**
-            lib-layout: &lib-layout
-              - lib/layout/**
             lib-metrics: &lib-metrics
               - lib/metrics/**
             lib-nodeapi: &lib-nodeapi
@@ -140,9 +136,6 @@ jobs:
               - host/**
               - docs/architecture/workspace.md
               - *lib-atomicfile
-              - *lib-identity
-              - *lib-init
-              - *lib-iso9660
               - *lib-metrics
               - *lib-nodeapi
               - *lib-plugin
@@ -152,29 +145,15 @@ jobs:
               - *lib-shimapi
               - *lib-telemetry
               - *lib-trust
-              - *lib-wire
               - *lib-workspaceapi
-              - *check-host
-            go-node: &go-node
-              - node/**
-              - *lib-atomicfile
-              - *lib-identity
-              - *lib-init
-              - *lib-metrics
-              - *lib-wire
               - *check-host
             go-mvmctl: &go-mvmctl
               - mvmctl/**
-              - *go-node
               - converter/mkfs-erofs/**
               - docs/**
               - packaging/mvmd.json.tmpl
               - *lib-atomicfile
-              - *lib-identity
-              - *lib-init
               - *lib-iso9660
-              - *lib-layout
-              - *lib-metrics
               - *lib-plugin
               - *lib-release
               - *lib-runtimeapi
@@ -194,19 +173,6 @@ jobs:
               - image/host/disk/disk.env
               - '!lib/initrd/**'
               - *check-host
-            go-tooling-qemu:
-              - tooling/qemu/**
-              - *go-mvmctl
-              - docs/operations/naru/release-notes.md.tmpl
-              - image/pkgs/**
-              - *lib-atomicfile
-              - *lib-identity
-              - *lib-init
-              - *lib-iso9660
-              - *lib-metrics
-              - *lib-runtimeapi
-              - *lib-wire
-              - *check-host
             go-tooling-disk:
               - tooling/disk/**
               - image/pkgs/**
@@ -218,7 +184,6 @@ jobs:
               - tooling/bench/**
               - tooling/importcheck/**
               - tooling/packages/**
-              - tooling/probe/**
               - *lib-nodeapi
               - *lib-runtimeapi
               - *check-host
@@ -313,7 +278,6 @@ jobs:
               - '!image/**'
               - '!lib/**'
               - '!mvmctl/**'
-              - '!node/**'
               - '!packaging/**'
               - '!plugins/**'
               - '!shim/**'
@@ -356,12 +320,10 @@ jobs:
             {"name":"e2e","modules":"./e2e","sums":"e2e/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"host","modules":"./host","sums":"host/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"mvmctl","modules":"./mvmctl","sums":"mvmctl/go.sum\ngo.work.sum","prep":"erofs-utils","rust":"false"},
-            {"name":"node","modules":"./node","sums":"node/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"shim","modules":"./shim","sums":"shim/go.sum\ngo.work.sum","prep":"","rust":"false"},
-            {"name":"lib","modules":"./lib/atomicfile ./lib/identity ./lib/init ./lib/iso9660 ./lib/layout ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/wire ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
-            {"name":"tooling-qemu","modules":"./tooling/qemu","sums":"tooling/qemu/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"lib","modules":"./lib/atomicfile ./lib/identity ./lib/iso9660 ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/wire ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"tooling-disk","modules":"./tooling/disk","sums":"tooling/disk/go.sum\ngo.work.sum","prep":"","rust":"false"},
-            {"name":"tooling-other","modules":"./tooling/bench ./tooling/importcheck ./tooling/packages ./tooling/probe","sums":"tooling/*/go.sum\ngo.work.sum","prep":"","rust":"false"}
+            {"name":"tooling-other","modules":"./tooling/bench ./tooling/importcheck ./tooling/packages","sums":"tooling/*/go.sum\ngo.work.sum","prep":"","rust":"false"}
           ]'
           rust_groups='[
             {"name":"guest-agent","ws":"guest-agent","prep":"","initrd":"guest-initrd"},
@@ -438,7 +400,7 @@ jobs:
   # The checks that read the whole repository, which a unit's or a tool's change can break: no unit
   # imports another, lib imports no unit, the modules agree on every dependency, the scripts of
   # image/ and packaging/ pass shellcheck, no Go test reads a file that its group's path filter
-  # leaves out, the three binaries of host, node and mvmctl build, and the glob
+  # leaves out, mvmctl builds as the static binary it ships as, and the glob
   # cases of the Guest Agent and of the daemon's in-memory Guest are one file.
   repo:
     needs: changes
@@ -454,7 +416,6 @@ jobs:
           cache-dependency-path: |
             go.work.sum
             host/go.sum
-            node/go.sum
             mvmctl/go.sum
             tooling/importcheck/go.sum
           rust: "false"
