@@ -41,7 +41,7 @@ type PluginOptions struct {
 }
 
 // Plugins brings the plugins of each Sandbox whose VM the node runs to its
-// list (ADR 0122 items 2, 9, 10): the Sandbox's mvmd.garam.sh/plugins, or its
+// list (ADR 0122 items 2, 9, 10): the Sandbox's sandbox.garam.sh/plugins, or its
 // SandboxTemplate's when the Sandbox has none. It pulls each enabled plugin
 // pinned by digest into the node's cache once its signatures pass the
 // TrustPolicy, attaches its layers to the VM and has the guest merge the list

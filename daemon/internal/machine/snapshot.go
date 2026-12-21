@@ -115,14 +115,16 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 	}
 	spec := SnapshotSpec{
 		Image: m.Image, Resources: m.Resources, Ceiling: m.Ceiling, BootMemoryBytes: m.BootMemoryBytes, RootDiskBytes: m.RootDiskBytes,
-		Command: cloneNonEmpty(m.Command), Args: cloneNonEmpty(m.Args), Env: cloneNonEmpty(m.Env), User: m.Spec.User, Files: cloneFiles(m.Files), WorkingDir: m.WorkingDir, Probes: cloneProbes(m.Probes), Annotations: cloneAnnotations(m.Annotations),
+		Command: cloneNonEmpty(m.Command), Args: cloneNonEmpty(m.Args), Env: cloneNonEmpty(m.Env), User: m.Spec.User, Files: cloneFiles(m.Files), WorkingDir: m.WorkingDir, Probes: cloneProbes(m.Probes), Annotations: cloneAnnotations(m.Annotations), Pod: m.Pod.clone(),
 	}
 	record := Snapshot{
 		ID: snapshot, Machine: m.ID, Request: request, Spec: spec, RootDiskUUID: m.RootDiskUUID, MAC: m.Network.MAC, Entrypoint: m.Entrypoint, Agent: m.Agent.clone(),
-		Compat:    SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
-		Disks:     disks,
-		Layers:    slices.Clone(m.Layers),
-		CreatedAt: s.clock.Now(),
+		Compat:     SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
+		Disks:      disks,
+		Layers:     slices.Clone(m.Layers),
+		Images:     slices.Clone(m.Images),
+		Containers: cloneContainers(m.Containers),
+		CreatedAt:  s.clock.Now(),
 	}
 	switch err := s.snapshots.Put(ctx, record, SnapshotFiles{State: taken.Files, RootDisk: disk}); {
 	case errors.Is(err, ErrSnapshotExists):
@@ -250,15 +252,28 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return fail(ErrPreconditionFailed, "snapshot %q was made with a kernel of digest %q, which the node does not offer", snapshot, held.Compat.KernelDigest)
 	}
 	// Shared until the record is set, as Create holds it.
-	defer s.catalog.HoldImage(held.Spec.Image)()
-	if _, err := s.images.Locate(ctx, held.Spec.Image); err != nil {
-		return locateFailure(err, ErrImageAbsent, "image %s", held.Spec.Image)
+	var images []BlockDevice
+	if held.Spec.Pod != nil {
+		for _, l := range held.Images {
+			defer s.catalog.HoldImage(ImageDigest(l.Digest))()
+			located, err := s.images.Locate(ctx, ImageDigest(l.Digest))
+			if err != nil {
+				return fail(ErrPreconditionFailed, "snapshot %q recorded the image %s, which the node does not hold: %v", snapshot, l.Digest, err)
+			}
+			images = append(images, imageDevice(ImageDigest(l.Digest), located))
+		}
+	} else {
+		defer s.catalog.HoldImage(held.Spec.Image)()
+		if _, err := s.images.Locate(ctx, held.Spec.Image); err != nil {
+			return locateFailure(err, ErrImageAbsent, "image %s", held.Spec.Image)
+		}
 	}
 
 	layers, err := s.restoredLayers(ctx, snapshot, held.Layers)
 	if err != nil {
 		return err
 	}
+	layers = append(layers, images...)
 
 	if err := s.permitter.PermitStart(ctx, id); err != nil {
 		return fail(ErrPreconditionFailed, "restoring is not permitted: %v", err)
@@ -295,7 +310,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	spec := Spec{
 		Image: held.Spec.Image, Resources: held.Spec.Resources, Ceiling: held.Spec.Ceiling, RootDiskBytes: held.Spec.RootDiskBytes, Kernel: kernel, Policy: policy.clone(),
 		Command: cloneNonEmpty(held.Spec.Command), Args: cloneNonEmpty(held.Spec.Args), Env: cloneNonEmpty(held.Spec.Env), User: held.Spec.User, Files: cloneFiles(held.Spec.Files), WorkingDir: held.Spec.WorkingDir, Probes: cloneProbes(held.Spec.Probes), Annotations: cloneAnnotations(held.Spec.Annotations),
-		RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname,
+		RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname, Pod: held.Spec.Pod.clone(),
 	}
 	// The root disk's name is held before its file is published, so Delete
 	// disk cannot remove it between the two.
@@ -318,6 +333,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: root, RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
 
 	m.Layers = slices.Clone(held.Layers)
+	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
 	plan := s.restorePlan(m, request, files)
 	plan.restoredLayers = layers
 	res := s.bringUp(ctx, plan)

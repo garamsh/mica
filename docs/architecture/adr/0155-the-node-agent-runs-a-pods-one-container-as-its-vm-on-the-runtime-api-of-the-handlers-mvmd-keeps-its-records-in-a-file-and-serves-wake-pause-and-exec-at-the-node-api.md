@@ -1,6 +1,6 @@
 # ADR 0155: The node agent runs a Pod's one container as its VM on the runtime API of the handler's mvmd, keeps its records in a file, and serves wake, pause and exec at the node API
 
-> Status: accepted ([decision on garamsh/mvmd#1085](https://github.com/garamsh/mvmd/issues/1085#issuecomment-7806884011), 2026-12-17)
+> Status: superseded by ADR-0193 (accepted, [decision on garamsh/mvmd#1085](https://github.com/garamsh/mvmd/issues/1085#issuecomment-7806884011), 2026-12-17)
 > Date: 2026-12-17
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

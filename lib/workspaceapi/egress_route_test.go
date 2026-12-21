@@ -58,5 +58,5 @@ func TestRoutePlaceholder_HoldsNoOtherRoutesPlaceholder(t *testing.T) {
 	a, ab, abA := workspaceapi.RoutePlaceholder("a"), workspaceapi.RoutePlaceholder("ab"), workspaceapi.RoutePlaceholder("b-a")
 	assert.False(t, strings.Contains(ab, a), "%s holds %s", ab, a)
 	assert.False(t, strings.Contains(abA, a), "%s holds %s", abA, a)
-	assert.Equal(t, "{mvmd-route:a}", a)
+	assert.Equal(t, "{sandbox-route:a}", a)
 }

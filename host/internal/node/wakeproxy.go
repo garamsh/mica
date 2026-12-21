@@ -13,16 +13,21 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
 
 // AnnotationWakePorts is the Pod annotation that names the node ports the
 // node agent serves for the Pod's VM, as comma-separated nodePort:guestPort
 // pairs such as "30080:8080". A connection to a node port wakes the VM if it
 // sleeps and is then passed to the guest port (ADR 0189).
-const AnnotationWakePorts = "mvmd.garam.sh/wake-ports"
+const AnnotationWakePorts = "sandbox.garam.sh/wake-ports"
 
 // wakeTimeout bounds the wake and the dial a connection waits for.
 const wakeTimeout = 30 * time.Second
@@ -59,22 +64,45 @@ type wakeTarget struct {
 	guest   int
 }
 
-// WakeProxy serves the node ports each Pod's AnnotationWakePorts names: it
-// holds each connection while it wakes the Pod's VM, then passes it to the
-// guest port at the VM's address. A connection is a use of the VM while it
-// is open, so the IdlePauser leaves the VM running.
+// podPorts is what the node agent serves of one Pod: the node ports its
+// annotation names and the TCP ports its containers declare.
+type podPorts struct {
+	wake      []wakePort
+	container []int
+}
+
+// forwardKey is one declared port of one Pod.
+type forwardKey struct {
+	uid  string
+	port int
+}
+
+// WakeProxy serves the node ports each Pod's AnnotationWakePorts names, and
+// each TCP port a Pod's containers declare on 127.0.0.1 in the Pod's network
+// namespace, where the CRI plugin's port-forward dials it: it holds each
+// connection while it wakes the Pod's VM, then passes it to the guest port at
+// the VM's address. A connection is a use of the VM while it is open, so the
+// IdlePauser leaves the VM running.
 type WakeProxy struct {
 	shim     *Shim
 	pods     PodReader
 	host     string
+	hostRoot string
 	interval time.Duration
 	log      *slog.Logger
+	// listenIn listens on an address in the network namespace at a path.
+	listenIn func(path, address string) (net.Listener, error)
+	// dialGuest dials a port of a VM, marked as the client's own connection.
+	dialGuest func(ctx context.Context, address string) (net.Conn, error)
 
-	// ports holds, by Pod uid, the ports its annotation names, read once.
-	ports map[string][]wakePort
+	// ports holds, by Pod uid, the ports it names, read once.
+	ports map[string]podPorts
 	// serving holds, by node port, the listener and what it serves.
 	serving map[int]*wakeListener
-	conns   sync.WaitGroup
+	// forwarding holds, by Pod and declared port, the listener in the Pod's
+	// network namespace.
+	forwarding map[forwardKey]*wakeListener
+	conns      sync.WaitGroup
 }
 
 type wakeListener struct {
@@ -83,13 +111,46 @@ type wakeListener struct {
 }
 
 // NewWakeProxy answers a WakeProxy over shim's VMs, listening on host (empty
-// for every address of the node) and reading each Pod's annotation through
-// pods. interval zero is DefaultWakeInterval.
-func NewWakeProxy(shim *Shim, pods PodReader, host string, interval time.Duration, log *slog.Logger) *WakeProxy {
+// for every address of the node), reading each Pod through pods and finding
+// a Pod's network namespace under hostRoot, where the host's root file
+// system is. interval zero is DefaultWakeInterval.
+func NewWakeProxy(shim *Shim, pods PodReader, host, hostRoot string, interval time.Duration, log *slog.Logger) *WakeProxy {
 	if interval == 0 {
 		interval = DefaultWakeInterval
 	}
-	return &WakeProxy{shim: shim, pods: pods, host: host, interval: interval, log: log, ports: map[string][]wakePort{}, serving: map[int]*wakeListener{}}
+	p := &WakeProxy{
+		shim: shim, pods: pods, host: host, hostRoot: hostRoot, interval: interval, log: log, listenIn: listenInNetNS,
+		ports: map[string]podPorts{}, serving: map[int]*wakeListener{}, forwarding: map[forwardKey]*wakeListener{},
+	}
+	p.dialGuest = func(ctx context.Context, address string) (net.Conn, error) {
+		return dialMarked(ctx, log, net.Dialer{}, address)
+	}
+	return p
+}
+
+// dialMarked dials address with the runtime's client mark on the socket, so
+// the node's rules admit the connection to the VM ahead of its ingress
+// policy (ADR 0200), which admits nothing the node agent's Pods declare. A
+// mark that cannot be set, as by a node agent without CAP_NET_ADMIN, refuses
+// the connection and is logged as an error through log: unmarked, it would be
+// dropped at the VM's tap and look like a guest that does not answer. It
+// serves every dial the node agent makes to a VM: a wake port, a port-forward
+// and the node API's port proxy.
+func dialMarked(ctx context.Context, log *slog.Logger, d net.Dialer, address string) (net.Conn, error) {
+	d.Control = func(_, _ string, rc syscall.RawConn) error {
+		var markErr error
+		if err := rc.Control(func(fd uintptr) {
+			markErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, int(v1alpha2.ClientConnectionMark))
+		}); err != nil {
+			return err
+		}
+		if markErr != nil {
+			log.Error("mark the connection to the VM: the node agent needs CAP_NET_ADMIN, and the connection is refused", "address", address, "error", markErr)
+			return fmt.Errorf("set the client mark: %w", markErr)
+		}
+		return nil
+	}
+	return d.DialContext(ctx, "tcp", address)
 }
 
 // Run serves the node ports until ctx ends, then closes them and waits for
@@ -105,6 +166,10 @@ func (p *WakeProxy) Run(ctx context.Context) {
 				_ = l.lis.Close()
 				delete(p.serving, port)
 			}
+			for key, l := range p.forwarding {
+				_ = l.lis.Close()
+				delete(p.forwarding, key)
+			}
 			p.conns.Wait()
 			return
 		case <-tick.C:
@@ -112,10 +177,13 @@ func (p *WakeProxy) Run(ctx context.Context) {
 	}
 }
 
-// sync listens on the node ports the held Pods name and closes the rest.
+// sync listens on the node ports the held Pods name and on their declared
+// ports, and closes the rest.
 func (p *WakeProxy) sync(ctx context.Context) {
 	want := map[int]wakeTarget{}
 	named := map[int][]wakeTarget{}
+	forward := map[forwardKey]wakeTarget{}
+	netns := map[string]string{}
 	held := p.shim.heldVMs()
 	uids := map[string]bool{}
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
@@ -129,8 +197,15 @@ func (p *WakeProxy) sync(ctx context.Context) {
 			p.log.Warn("wake ports of the Pod", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 			continue
 		}
-		for _, port := range ports {
+		for _, port := range ports.wake {
 			named[port.node] = append(named[port.node], wakeTarget{sandbox: sandbox, uid: h.podUID, guest: port.guest})
+		}
+		if h.netns == "" {
+			continue
+		}
+		netns[h.podUID] = h.netns
+		for _, port := range ports.container {
+			forward[forwardKey{h.podUID, port}] = wakeTarget{sandbox: sandbox, uid: h.podUID, guest: port}
 		}
 	}
 	// A port named by two Pods stays with the one it serves while that one
@@ -150,7 +225,7 @@ func (p *WakeProxy) sync(ctx context.Context) {
 			}
 		}
 	}
-	maps.DeleteFunc(p.ports, func(uid string, _ []wakePort) bool { return !uids[uid] })
+	maps.DeleteFunc(p.ports, func(uid string, _ podPorts) bool { return !uids[uid] })
 	for port, l := range p.serving {
 		if target, ok := want[port]; !ok || target != l.target {
 			_ = l.lis.Close()
@@ -170,27 +245,67 @@ func (p *WakeProxy) sync(ctx context.Context) {
 		p.serving[port] = l
 		go p.accept(ctx, l)
 	}
+	p.syncForwarded(ctx, forward, netns)
 }
 
-// portsOf answers the ports a Pod's annotation names, reading the Pod once
-// per uid.
-func (p *WakeProxy) portsOf(ctx context.Context, sandbox nodeapi.Sandbox, uid string) ([]wakePort, error) {
+// syncForwarded listens on 127.0.0.1 at each port of forward in its Pod's
+// network namespace, netns by Pod uid, and closes the rest. The CRI plugin
+// serves a Pod's port-forward by dialing localhost at the port in that
+// namespace, which the Pod's VM is not in.
+func (p *WakeProxy) syncForwarded(ctx context.Context, forward map[forwardKey]wakeTarget, netns map[string]string) {
+	for key, l := range p.forwarding {
+		if target, ok := forward[key]; !ok || target != l.target {
+			_ = l.lis.Close()
+			delete(p.forwarding, key)
+		}
+	}
+	for key, target := range forward {
+		if _, ok := p.forwarding[key]; ok {
+			continue
+		}
+		path, err := inHostRoot(p.hostRoot, netns[key.uid])
+		if err == nil {
+			var lis net.Listener
+			if lis, err = p.listenIn(path, net.JoinHostPort("127.0.0.1", strconv.Itoa(key.port))); err == nil {
+				l := &wakeListener{target: target, lis: lis}
+				p.forwarding[key] = l
+				go p.accept(ctx, l)
+				continue
+			}
+		}
+		p.log.Warn("listen on a declared port in the Pod's network namespace", "namespace", target.sandbox.Namespace, "name", target.sandbox.Name,
+			"port", key.port, "netns", netns[key.uid], "error", err)
+	}
+}
+
+// portsOf answers the ports a Pod's annotation names and the TCP ports its
+// containers declare, reading the Pod once per uid.
+func (p *WakeProxy) portsOf(ctx context.Context, sandbox nodeapi.Sandbox, uid string) (podPorts, error) {
 	if ports, ok := p.ports[uid]; ok {
 		return ports, nil
 	}
 	pod, err := p.pods.Pod(ctx, sandbox.Namespace, sandbox.Name)
 	if err != nil {
-		return nil, err
+		return podPorts{}, err
 	}
 	if pod.UID != uid {
-		return nil, fmt.Errorf("the API server holds Pod %s, not %s", pod.UID, uid)
+		return podPorts{}, fmt.Errorf("the API server holds Pod %s, not %s", pod.UID, uid)
 	}
-	var ports []wakePort
+	var ports podPorts
 	if value, ok := pod.Annotations[AnnotationWakePorts]; ok {
-		if ports, err = parseWakePorts(value); err != nil {
-			return nil, fmt.Errorf("%s: %w", AnnotationWakePorts, err)
+		if ports.wake, err = parseWakePorts(value); err != nil {
+			return podPorts{}, fmt.Errorf("%s: %w", AnnotationWakePorts, err)
 		}
 	}
+	for _, c := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
+		for _, port := range c.Ports {
+			if port.Protocol == "" || port.Protocol == corev1.ProtocolTCP {
+				ports.container = append(ports.container, int(port.ContainerPort))
+			}
+		}
+	}
+	slices.Sort(ports.container)
+	ports.container = slices.Compact(ports.container)
 	p.ports[uid] = ports
 	return ports, nil
 }
@@ -230,8 +345,7 @@ func (p *WakeProxy) pass(ctx context.Context, conn net.Conn, target wakeTarget) 
 		p.log.Warn("reach the VM for a connection", "namespace", target.sandbox.Namespace, "name", target.sandbox.Name, "error", err)
 		return
 	}
-	var d net.Dialer
-	guest, err := d.DialContext(wakeCtx, "tcp", net.JoinHostPort(addr.String(), strconv.Itoa(target.guest)))
+	guest, err := p.dialGuest(wakeCtx, net.JoinHostPort(addr.String(), strconv.Itoa(target.guest)))
 	if err != nil {
 		p.log.Info("dial the guest port", "namespace", target.sandbox.Namespace, "name", target.sandbox.Name, "port", target.guest, "error", err)
 		return

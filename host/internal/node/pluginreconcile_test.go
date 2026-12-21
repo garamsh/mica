@@ -442,11 +442,11 @@ func TestPlugins_KeepsTheBlobsOfAVMNotRunningAfterARestart(t *testing.T) {
 			f.sandboxes.objects[ws1].Annotations = listOf(entry("node", "registry.test/plugins/node@"+node.manifest, true))
 			f.settle(t)
 			require.Equal(t, PluginApplied, f.state(t, "node").State)
-			require.Contains(t, record(t, f.plugins.shim, "ctr-1").PluginLayers, node.usr, "the setup: the records keep the VM's layers")
+			require.Contains(t, record(t, f.plugins.shim, "pod-1").PluginLayers, node.usr, "the setup: the records keep the VM's layers")
 
 			f.rt.setState(f.machine(t, ws1), v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 			if !recorded {
-				f.plugins.shim.update("ctr-1", func(c *container) { c.PluginLayers = nil })
+				f.plugins.shim.update("pod-1", func(c *container) { c.PluginLayers = nil })
 			}
 			f.sandboxes.objects[ws1].Annotations = map[string]string{}
 			restarted, err := NewPlugins(f.plugins.shim, f.sandboxes, f.templates, PluginOptions{Registry: f.reg, Policies: f.policy, Dir: f.dir, Interval: time.Hour}, testLog())

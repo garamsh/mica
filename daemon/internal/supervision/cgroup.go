@@ -79,6 +79,13 @@ func (a *Adapter) placeCgroups(id machine.MachineID, stateDir, cgroup string) (c
 			return cgroupPlacement{}, fmt.Errorf("remove the cgroup an earlier VMM left: %w", err)
 		}
 	}
+	// The kubelet enables the controllers of a Pod's ancestors and not of the
+	// Pod's cgroup, which holds no process; an OCI runtime enables them there
+	// as it makes a container's cgroup, and mvmd does the same, or the
+	// Machine's cgroup has none to enable for its children.
+	if err := os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte(vmmControllers), 0o644); err != nil {
+		return cgroupPlacement{}, fmt.Errorf("enable %q in %s: %w", vmmControllers, parent, err)
+	}
 	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return cgroupPlacement{}, fmt.Errorf("create the Machine's cgroup %s: %w", dir, err)
 	}

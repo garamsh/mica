@@ -12,7 +12,7 @@ import (
 
 func TestAPIServer_ListsEgressPoliciesOfEveryNamespacePageByPage(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /apis/mvmd.garam.sh/v1alpha1/egresspolicies", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /apis/sandbox.garam.sh/v1alpha1/egresspolicies", func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "500", r.URL.Query().Get("limit"))
 		if r.URL.Query().Get("continue") == "" {
 			_, _ = io.WriteString(w, `{"metadata":{"continue":"page-2"},"items":[{"metadata":{"namespace":"team-a","name":"web"},"spec":{"hosts":["example.org"]}}]}`)

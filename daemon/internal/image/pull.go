@@ -44,24 +44,39 @@ func (s *service) Pull(ctx context.Context, ref Reference) error {
 		return machine.NewError(machine.ErrInvalid, "image reference %q does not name a sha256 digest", ref.Digest)
 	}
 
-	s.mu.Lock()
-	call, running := s.pulls[ref.Digest]
-	if !running {
-		call = &pullCall{done: make(chan struct{})}
-		s.pulls[ref.Digest] = call
-		pullCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.pullTimeout)
-		go s.run(pullCtx, cancel, ref, call)
-	}
-	s.mu.Unlock()
-	if running && s.joined != nil {
-		s.joined()
-	}
-
-	select {
-	case <-call.done:
-		return call.err
-	case <-ctx.Done():
-		return ctx.Err()
+	// A pull joins one running for the digest only when it brings the same
+	// credentials: the outcome of a pull made with other credentials says
+	// nothing about what these may read. Any other waits for it to end, and
+	// then finds the image present, where its credentials are checked, or
+	// pulls it itself.
+	creds := RegistryCredentialsFrom(ctx).HashFor(ref.Repository)
+	for {
+		s.mu.Lock()
+		call, running := s.pulls[ref.Digest]
+		if !running {
+			call = &pullCall{done: make(chan struct{}), creds: creds}
+			s.pulls[ref.Digest] = call
+			pullCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.pullTimeout)
+			go s.run(pullCtx, cancel, ref, call)
+		}
+		s.mu.Unlock()
+		if running && call.creds != creds {
+			select {
+			case <-call.done:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if running && s.joined != nil {
+			s.joined()
+		}
+		select {
+		case <-call.done:
+			return call.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 
@@ -84,12 +99,21 @@ func (s *service) pull(ctx context.Context, ref Reference) error {
 	// Step 2.
 	located, err := s.store.Locate(ctx, ref.Digest)
 	switch {
-	case err == nil && located.Run.Joined:
-		return s.replaceRun(ctx, ref)
 	case err == nil:
+		if verr := s.verifyAccess(ctx, ref); verr != nil {
+			return verr
+		}
+		if located.Run.Joined {
+			return s.replaceRun(ctx, ref)
+		}
 		return nil
 	case !errors.Is(err, machine.ErrImageAbsent):
 		return failed("look for the image in the cache", err)
+	}
+	// The record comes before the image: a pull that fails after it leaves a
+	// record with no image, which the next pull of the image replaces.
+	if err := s.provenance.Put(ctx, ref.Digest, s.pulledWith(ctx, ref)); err != nil {
+		return failed("record how the image was pulled", err)
 	}
 	// A converter an earlier pull of the image could not end still holds the
 	// conversion's identifier, under which the supervision starts no second
@@ -115,6 +139,47 @@ func (s *service) pull(ctx context.Context, ref Reference) error {
 	ctx, cancel := compensating(ctx)
 	defer cancel()
 	_ = s.store.Discard(ctx, staging)
+	return nil
+}
+
+// pulledWith is the record of an image this pull makes present.
+func (s *service) pulledWith(ctx context.Context, ref Reference) Pulled {
+	if hash := RegistryCredentialsFrom(ctx).HashFor(ref.Repository); hash != "" {
+		return Pulled{Hashes: []string{s.provenance.Key(hash)}}
+	}
+	return Pulled{Public: true}
+}
+
+// verifyAccess is what a pull of an image already on the node does before it
+// uses it (KEP-2535). An image that came anonymously or with the node's own
+// credentials, or with the credentials this pull brings, is used as it is.
+// Otherwise the registry is asked, with this pull's credentials, for the
+// image's manifest, and a refusal fails the pull: the credentials may not read
+// what another pull's did. An accepted pull is recorded, so the registry is
+// not asked again for the same credentials.
+func (s *service) verifyAccess(ctx context.Context, ref Reference) *machine.Error {
+	pulled, err := s.provenance.Get(ctx, ref.Digest)
+	if err != nil {
+		return failed("read how the image was pulled", err)
+	}
+	hash := RegistryCredentialsFrom(ctx).HashFor(ref.Repository)
+	if hash != "" {
+		hash = s.provenance.Key(hash)
+	}
+	if pulled.Public || (hash != "" && slices.Contains(pulled.Hashes, hash)) {
+		return nil
+	}
+	if err := s.registry.Check(ctx, ref); err != nil {
+		return failed("verify that the pull may read the image", err)
+	}
+	if hash == "" {
+		pulled = Pulled{Public: true}
+	} else {
+		pulled = pulled.AddHash(hash)
+	}
+	if err := s.provenance.Put(ctx, ref.Digest, pulled); err != nil {
+		return failed("record how the image was pulled", err)
+	}
 	return nil
 }
 

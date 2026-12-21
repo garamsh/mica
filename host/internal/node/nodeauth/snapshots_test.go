@@ -19,7 +19,7 @@ func newSnapshotAPI(t *testing.T) (*fakeCluster, *APIServer) {
 	t.Helper()
 	f := &fakeCluster{}
 	mux := http.NewServeMux()
-	const base = "/apis/mvmd.garam.sh/v1alpha1"
+	const base = "/apis/sandbox.garam.sh/v1alpha1"
 	mux.HandleFunc("GET "+base+"/sandboxsnapshots", func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "500", r.URL.Query().Get("limit"))
 		if r.URL.Query().Get("continue") == "" {
@@ -29,7 +29,7 @@ func newSnapshotAPI(t *testing.T) (*fakeCluster, *APIServer) {
 		_, _ = io.WriteString(w, `{"metadata":{},"items":[{"metadata":{"namespace":"team-b","name":"two"},"spec":{"sandboxName":"ws-2"},"status":{"node":"n1","digest":"sha256:aa"}}]}`)
 	})
 	mux.HandleFunc("GET "+base+"/namespaces/team-a/sandboxsnapshots/one", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"metadata":{"namespace":"team-a","name":"one","resourceVersion":"7","finalizers":["mvmd.garam.sh/snapshot"]},"spec":{"sandboxName":"ws-1"}}`)
+		_, _ = io.WriteString(w, `{"metadata":{"namespace":"team-a","name":"one","resourceVersion":"7","finalizers":["sandbox.garam.sh/snapshot"]},"spec":{"sandboxName":"ws-1"}}`)
 	})
 	patch := func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -86,6 +86,6 @@ func TestAPIServer_WritesASandboxSnapshotAgainstTheVersionRead(t *testing.T) {
 	require.Len(t, f.patches, 3)
 	assert.Equal(t, "application/merge-patch+json", f.patches[0].contentType)
 	assert.Equal(t, []any{}, f.patches[0].body["metadata"].(map[string]any)["finalizers"], "an empty list takes every finalizer off")
-	assert.Equal(t, "/apis/mvmd.garam.sh/v1alpha1/namespaces/team-a/sandboxsnapshots/one/status", f.patches[1].path)
+	assert.Equal(t, "/apis/sandbox.garam.sh/v1alpha1/namespaces/team-a/sandboxsnapshots/one/status", f.patches[1].path)
 	assert.Equal(t, "n1", f.patches[1].body["status"].(map[string]any)["node"])
 }

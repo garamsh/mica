@@ -36,15 +36,42 @@ func (c Checker) Applies(spec corev1.PodSpec) bool {
 	return ok
 }
 
-// Check returns one Refusal for every probe, hostPath volume and secret reference in spec when
-// spec names one of the Checker's RuntimeClasses, and none otherwise. The probes come first, in
-// containers and then init containers, then the hostPath volumes, then the secret references in
+// Check returns one Refusal for every hostNetwork, hostPID and hostIPC, every privileged container, probe, hostPath volume and secret reference in spec when
+// spec names one of the Checker's RuntimeClasses, and none otherwise. A second container, an init
+// container and a sidecar are admitted: the RuntimeClasses announce multi-container/v1 (ADR 0193).
+// The probes come first, in containers and then init containers, then the hostPath volumes, then the secret references in
 // lib/podpolicy's order. A Refusal holds a field path and a reason, never a value of the spec.
 func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
 	if !c.Applies(spec) {
 		return nil
 	}
 	var refusals []podpolicy.Refusal
+	for _, host := range []struct {
+		field string
+		set   bool
+	}{
+		{"hostNetwork", spec.HostNetwork},
+		{"hostPID", spec.HostPID},
+		{"hostIPC", spec.HostIPC},
+	} {
+		if host.set {
+			refusals = append(refusals, podpolicy.Refusal{FieldPath: "spec." + host.field, Reason: hostNamespaceReason})
+		}
+	}
+	for _, group := range []struct {
+		path       string
+		containers []corev1.Container
+	}{
+		{"spec.containers", spec.Containers},
+		{"spec.initContainers", spec.InitContainers},
+	} {
+		for i, container := range group.containers {
+			refusals = append(refusals, privileged(container.SecurityContext, fmt.Sprintf("%s[%d]", group.path, i))...)
+		}
+	}
+	for i, container := range spec.EphemeralContainers {
+		refusals = append(refusals, privileged(container.SecurityContext, fmt.Sprintf("spec.ephemeralContainers[%d]", i))...)
+	}
 	for i, container := range spec.Containers {
 		refusals = append(refusals, probes(container, fmt.Sprintf("spec.containers[%d]", i))...)
 	}
@@ -60,6 +87,21 @@ func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
 		}
 	}
 	return append(refusals, podpolicy.CheckSecrets(spec)...)
+}
+
+// hostNamespaceReason is why hostNetwork, hostPID and hostIPC are refused: a Pod is a VM, which has
+// no namespace of the node to share, and giving it the VM's own would mislead.
+const hostNamespaceReason = "a Pod of an mvmd RuntimeClass runs in a VM and shares no network, PID or IPC namespace of the node"
+
+// privilegedReason is why a privileged container is refused: the VM cannot honour the node's privilege.
+const privilegedReason = "a container of a Pod of an mvmd RuntimeClass is not privileged"
+
+// privileged refuses a container whose securityContext sets privileged.
+func privileged(sc *corev1.SecurityContext, path string) []podpolicy.Refusal {
+	if sc == nil || sc.Privileged == nil || !*sc.Privileged {
+		return nil
+	}
+	return []podpolicy.Refusal{{FieldPath: path + ".securityContext.privileged", Reason: privilegedReason}}
 }
 
 // probeReason is why a probe is refused: the VM under a sleeping Pod is paused, and kubelet would

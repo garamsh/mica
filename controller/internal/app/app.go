@@ -32,8 +32,6 @@ import (
 	"github.com/garamsh/mvmd/controller/internal/imagecheck/oci"
 	"github.com/garamsh/mvmd/controller/internal/podcheck"
 	"github.com/garamsh/mvmd/controller/internal/releasemark"
-	"github.com/garamsh/mvmd/controller/internal/sandboxlimit"
-	"github.com/garamsh/mvmd/controller/internal/sandboxlimit/kube"
 	"github.com/garamsh/mvmd/controller/internal/snapshotref"
 	snapshotkube "github.com/garamsh/mvmd/controller/internal/snapshotref/kube"
 	"github.com/garamsh/mvmd/controller/internal/snapshotrelease"
@@ -44,8 +42,6 @@ import (
 
 // Config is what the operator sets on mvm-controller.
 type Config struct {
-	// MaxSandboxes is the cluster's limit on Sandboxes, 0 for none.
-	MaxSandboxes int
 	// RuntimeClasses names the RuntimeClasses whose Pods the Pod and image webhooks judge.
 	RuntimeClasses []string
 	// ImageCheckTimeout bounds the registry calls of one Pod's image check; it stays below the
@@ -71,9 +67,6 @@ type Config struct {
 
 func (c Config) validate() error {
 	var errs []error
-	if c.MaxSandboxes < 0 {
-		errs = append(errs, fmt.Errorf("the Sandbox limit is %d; it is 0 for none or above", c.MaxSandboxes))
-	}
 	if len(c.RuntimeClasses) == 0 {
 		errs = append(errs, errors.New("no RuntimeClass is named"))
 	}
@@ -139,7 +132,6 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	register := func(path string, hook http.Handler) {
 		server.Register(path, instrumentHook(tel, hookAddress, path, hook))
 	}
-	limit := sandboxlimit.New(cfg.MaxSandboxes, kube.NewCounter(mgr.GetAPIReader()))
 	classes := podcheck.NewChecker(cfg.RuntimeClasses)
 	decoder := admission.NewDecoder(scheme)
 	register(webhook.PodPath, &ctrlwebhook.Admission{Handler: webhook.NewPodHandler(classes, decoder)})
@@ -148,7 +140,7 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	register(webhook.ImagePinPath, &ctrlwebhook.Admission{Handler: webhook.NewImagePinHandler(classes, images, decoder)})
 	register(webhook.ImagePath, &ctrlwebhook.Admission{Handler: webhook.NewImageHandler(classes, images, decoder)})
 	snapshots := snapshotref.NewChecker(snapshotkube.NewReader(mgr.GetAPIReader()))
-	register(webhook.SandboxPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxHandler(limit, snapshots)})
+	register(webhook.SandboxPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxHandler(snapshots)})
 	register(webhook.SandboxSnapshotPath, &ctrlwebhook.Admission{Handler: webhook.NewSandboxSnapshotHandler(snapshots)})
 	register(webhook.SnapshotPinPath, &ctrlwebhook.Admission{Handler: webhook.NewSnapshotPinHandler(classes, snapshots, decoder)})
 	// The node agents read the controller's release from its RuntimeClasses

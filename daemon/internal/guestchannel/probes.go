@@ -79,7 +79,7 @@ func probeResult(r *guestv1alpha1.ProbeResult) (machine.ProbeResult, error) {
 // current results on open.
 func (g *Guest) WatchProbes(ctx context.Context, id machine.MachineID, send func(machine.ProbeResult) error) error {
 	return g.run(ctx, id, opProbes, func(c guestv1alpha1.GuestServiceClient) error {
-		stream, err := c.WatchProbes(ctx, &guestv1alpha1.WatchProbesRequest{})
+		stream, err := c.WatchProbes(ctx, &guestv1alpha1.WatchProbesRequest{Container: machine.ContainerOf(ctx)})
 		if err != nil {
 			return err
 		}

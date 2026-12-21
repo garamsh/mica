@@ -20,11 +20,11 @@ import (
 
 func TestNodeAPIFileWriteThenRead(t *testing.T) {
 	srv, rt, authz := newNodeAPI(t)
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 	content := strings.Repeat("x", fileChunkBytes+10)
 	resp := send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt&owner=1000:100", content)
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"), "a file call wakes the VM")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"), "a file call wakes the VM")
 	assert.Equal(t, map[string]string{nodeapi.PropertyPath: "/work/a.txt"}, authz.properties[len(authz.properties)-1], "the path is the action's property")
 
 	resp = send(t, srv, http.MethodGet, "bob", sandboxPath+"/file?path=/work/a.txt", "")
@@ -93,11 +93,11 @@ func TestNodeAPIFileRemove(t *testing.T) {
 	for _, p := range []string{"/work/a.txt", "/work/sub/b.txt"} {
 		require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path="+p, "data").StatusCode)
 	}
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 
 	resp := send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "")
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"), "a removal wakes the VM")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"), "a removal wakes the VM")
 	assert.Equal(t, map[string]string{nodeapi.PropertyPath: "/work/a.txt"}, authz.properties[len(authz.properties)-1], "the path is the action's property")
 	assert.Equal(t, http.StatusNotFound, send(t, srv, http.MethodGet, "alice", sandboxPath+"/file?path=/work/a.txt", "").StatusCode, "the file is gone")
 	assert.Equal(t, http.StatusNoContent, send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/a.txt", "").StatusCode, "a repeat succeeds")
@@ -116,7 +116,7 @@ func TestNodeAPIFileRemove(t *testing.T) {
 func TestNodeAPIFileRemoveNeedsTheReleaseThatAddedIt(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
 	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.txt", "data").StatusCode)
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 	rt.mu.Lock()
 	rt.release = removeFileRelease - 1
 	rt.mu.Unlock()
@@ -127,7 +127,7 @@ func TestNodeAPIFileRemoveNeedsTheReleaseThatAddedIt(t *testing.T) {
 	assert.Equal(t, nodeapi.ProblemRuntimeFailed.TypeURI(), p.Type)
 	assert.Contains(t, p.Detail, "release 3")
 	assert.Empty(t, rt.removes, "mvmd is not asked")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-1"), "the VM is not woken")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-1"), "the VM is not woken")
 
 	// Control: the release that added it removes.
 	rt.mu.Lock()
@@ -227,8 +227,27 @@ func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemFileNotRemovable.TypeURI(), problemOf(t, resp).Type, "the control: a running VM's refusal is the file's")
 
-	rt.onRemove = func(string) { rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	rt.onRemove = func(string) { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
 	resp = send(t, srv, http.MethodDelete, "alice", sandboxPath+"/file?path=/work/sub/b.txt", "")
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
+}
+
+// A patch whose file is at neither digest is file-conflict, and a patch mvmd
+// refuses because the VM stopped after it was woken is sandbox-not-running.
+func TestNodeAPIFilePatchConflict(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	require.Equal(t, http.StatusNoContent, send(t, srv, http.MethodPut, "alice", sandboxPath+"/file?path=/work/a.go", "data").StatusCode)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	body := `{"baseDigest":"` + digest + `","expectedDigest":"` + digest + `","patch":"cGF0Y2g="}`
+	rt.patchErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the file is at neither the base nor the expected digest")
+
+	resp := send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	assert.Equal(t, nodeapi.ProblemFileConflict.TypeURI(), problemOf(t, resp).Type)
+
+	rt.onPatch = func() { rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED) }
+	resp = send(t, srv, http.MethodPatch, "alice", sandboxPath+"/file?path=/work/a.go", body)
 	require.Equal(t, http.StatusConflict, resp.StatusCode)
 	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
 }

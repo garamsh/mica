@@ -1,13 +1,17 @@
 package nodeauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -72,6 +76,61 @@ func TestAuthenticate_OIDCTokenMapsItsClaims(t *testing.T) {
 		Groups:     []string{"idp:ops", "idp:dev"},
 		Attributes: map[string][]string{"example.com/team": {"infra"}},
 	}, caller)
+}
+
+func TestAuthenticate_ActorIsTheOutermostAct(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	claims := stdClaims(issuer.srv.URL, "alice", "node", 10*time.Minute)
+	withAct := func(act any) string { return key.sign(t, claims, map[string]any{"act": act}) }
+
+	caller, err := a.Authenticate(bearer(withAct(map[string]any{"iss": "https://bots.example", "sub": "bot-b"})))
+	require.NoError(t, err)
+	assert.Equal(t, "idp:alice", caller.Name)
+	assert.Equal(t, node.Actor{Issuer: "https://bots.example", Subject: "bot-b"}, caller.Actor)
+
+	nested := map[string]any{"iss": "https://bots.example", "sub": "bot-b", "act": map[string]any{"iss": "https://bots.example", "sub": "bot-a"}}
+	caller, err = a.Authenticate(bearer(withAct(nested)))
+	require.NoError(t, err)
+	assert.Equal(t, node.Actor{Issuer: "https://bots.example", Subject: "bot-b"}, caller.Actor)
+
+	caller, err = a.Authenticate(bearer(withAct(map[string]any{"sub": "bot-c"})))
+	require.NoError(t, err)
+	assert.Equal(t, node.Actor{Subject: "bot-c"}, caller.Actor, "iss is optional in RFC 8693")
+
+	// A nested act that is no object decides nothing either.
+	caller, err = a.Authenticate(bearer(withAct(map[string]any{"iss": "i", "sub": "s", "act": "x"})))
+	require.NoError(t, err)
+	assert.Equal(t, node.Actor{Issuer: "i", Subject: "s"}, caller.Actor)
+}
+
+func TestAuthenticate_TokenWithoutActHasNoActor(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	caller, err := a.Authenticate(bearer(key.sign(t, stdClaims(issuer.srv.URL, "alice", "node", 10*time.Minute), nil)))
+	require.NoError(t, err)
+	assert.True(t, caller.Actor.IsZero())
+}
+
+func TestAuthenticate_MalformedActRefusesTheToken(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	claims := stdClaims(issuer.srv.URL, "alice", "node", 10*time.Minute)
+	for name, act := range map[string]any{
+		"a string":              "bot-1",
+		"a list":                []any{"bot-1"},
+		"null":                  nil,
+		"empty":                 map[string]any{},
+		"a sub over the limit":  map[string]any{"iss": "i", "sub": strings.Repeat("s", maxActorLength+1)},
+		"an iss over the limit": map[string]any{"iss": strings.Repeat("i", maxActorLength+1), "sub": "bot-1"},
+		"an empty iss":          map[string]any{"iss": "", "sub": "bot-1"},
+		"no sub":                map[string]any{"iss": "https://bots.example"},
+		"an empty sub":          map[string]any{"iss": "https://bots.example", "sub": ""},
+		"a number sub":          map[string]any{"iss": "https://bots.example", "sub": 7},
+		"a list iss":            map[string]any{"iss": []any{"a"}, "sub": "bot-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := a.Authenticate(bearer(key.sign(t, claims, map[string]any{"act": act})))
+			assert.True(t, refusal(t, err).TokenGiven)
+		})
+	}
 }
 
 func TestAuthenticate_OIDCTokenRefusals(t *testing.T) {
@@ -151,11 +210,11 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 	const clusterIssuer = "https://kubernetes.default.svc.cluster.local"
 	_, api := newFakeAPIServer(t, clusterIssuer, key.public())
 	a, err := NewAuthenticator(t.Context(), Authentication{
-		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"mvmd-node-api"}, MaxTokenLifetime: time.Hour},
+		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
 	}, api, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 
-	claims := stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "mvmd-node-api", 10*time.Minute)
+	claims := stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute)
 	claims.ID = "jti-1"
 	token := key.sign(t, claims, map[string]any{"kubernetes.io": map[string]any{
 		"namespace":      "team-a",
@@ -165,6 +224,7 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 	}})
 	caller, err := a.Authenticate(bearer(token))
 	require.NoError(t, err)
+	assert.True(t, caller.Actor.IsZero(), "a ServiceAccount token has no act")
 	assert.Equal(t, node.Caller{
 		Name:   "system:serviceaccount:team-a:manager",
 		Source: "oidc",
@@ -184,6 +244,145 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 	}})
 	_, err = a.Authenticate(bearer(wrongAudience))
 	refusal(t, err)
+}
+
+func TestAuthenticate_ServiceAccountIssuerNotReadSaysWhy(t *testing.T) {
+	key := newSigner(t, "sa")
+	const clusterIssuer = "https://kubernetes.default.svc.cluster.local"
+	f, _ := newFakeAPIServer(t, clusterIssuer, key.public())
+	// An identity the API server refuses discovery to, as the kubelet's is.
+	dir := t.TempDir()
+	stranger := key.sign(t, stdClaims(clusterIssuer, "system:node:bot-1", "https://kubernetes.default.svc", time.Hour), nil)
+	api, err := NewAPIServer(f.srv.URL, writeFile(t, dir, "ca.crt", certPEM(f.srv.Certificate())), writeFile(t, dir, "token", []byte(stranger)), "mvmd")
+	require.NoError(t, err)
+	var logged bytes.Buffer
+	a, err := NewAuthenticator(t.Context(), Authentication{
+		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
+	}, api, slog.New(slog.NewTextHandler(&logged, nil)))
+	require.NoError(t, err)
+
+	token := key.sign(t, stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute), map[string]any{"kubernetes.io": map[string]any{
+		"namespace": "team-a", "serviceaccount": map[string]string{"name": "manager"},
+	}})
+	_, err = a.Authenticate(bearer(token))
+	refused := refusal(t, err)
+	assert.Contains(t, refused.Reason, "401 Unauthorized", "the 401 says why the issuer is not known")
+	assert.Contains(t, logged.String(), "level=WARN")
+	assert.Contains(t, logged.String(), "401 Unauthorized")
+	assert.NotContains(t, logged.String(), stranger, "the token is never logged")
+
+	// The same cause is logged once.
+	logged.Reset()
+	a.issuers[0].(*serviceAccountIssuer).keys.now = func() time.Time { return time.Now().Add(time.Minute) }
+	_, err = a.Authenticate(bearer(token))
+	refusal(t, err)
+	assert.Empty(t, logged.String())
+}
+
+// saIssuerSetup is an authenticator over the cluster's issuer read from a fake
+// API server, its clock the returned pointer's.
+func saIssuerSetup(t *testing.T) (*Authenticator, *fakeAPIServer, signer, *time.Time, *bytes.Buffer) {
+	t.Helper()
+	key := newSigner(t, "sa")
+	f, api := newFakeAPIServer(t, saTestIssuer, key.public())
+	var logged bytes.Buffer
+	a, err := NewAuthenticator(t.Context(), Authentication{
+		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
+	}, api, slog.New(slog.NewTextHandler(&logged, nil)))
+	require.NoError(t, err)
+	clock := time.Now()
+	a.issuers[0].(*serviceAccountIssuer).keys.now = func() time.Time { return clock }
+	a.now = func() time.Time { return clock }
+	return a, f, key, &clock, &logged
+}
+
+const saTestIssuer = "https://kubernetes.default.svc.cluster.local"
+
+func saToken(t *testing.T, key signer, iss string) string {
+	t.Helper()
+	return saTokenAt(t, key, iss, time.Now())
+}
+
+// saTokenAt is a token issued at at.
+func saTokenAt(t *testing.T, key signer, iss string, at time.Time) string {
+	t.Helper()
+	std := stdClaims(iss, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute)
+	std.IssuedAt, std.Expiry = jwt.NewNumericDate(at), jwt.NewNumericDate(at.Add(10*time.Minute))
+	std.NotBefore = jwt.NewNumericDate(at)
+	return key.sign(t, std, map[string]any{"kubernetes.io": map[string]any{
+		"namespace": "team-a", "serviceaccount": map[string]string{"name": "manager"},
+	}})
+}
+
+func TestServiceAccountIssuer_RetriesRecoversAndLogsAChangedCause(t *testing.T) {
+	a, f, key, clock, logged := saIssuerSetup(t)
+	token := saToken(t, key, saTestIssuer)
+
+	f.discoveryStatus.Store(http.StatusServiceUnavailable)
+	_, err := a.Authenticate(bearer(token))
+	assert.Contains(t, refusal(t, err).Reason, "503")
+	assert.Equal(t, 1, strings.Count(logged.String(), "level=WARN"))
+	require.Equal(t, int32(1), f.discoveryCalls.Load())
+
+	_, err = a.Authenticate(bearer(token))
+	refusal(t, err)
+	assert.Equal(t, int32(1), f.discoveryCalls.Load(), "no fetch within 10 seconds of a failed first one")
+
+	*clock = clock.Add(11 * time.Second)
+	_, err = a.Authenticate(bearer(token))
+	refusal(t, err)
+	assert.Equal(t, int32(2), f.discoveryCalls.Load(), "the fetch is tried again after 10 seconds")
+	assert.Equal(t, 1, strings.Count(logged.String(), "level=WARN"), "the same cause is logged once")
+
+	f.discoveryStatus.Store(http.StatusInternalServerError)
+	*clock = clock.Add(11 * time.Second)
+	_, err = a.Authenticate(bearer(token))
+	refusal(t, err)
+	assert.Equal(t, 2, strings.Count(logged.String(), "level=WARN"), "a changed cause is logged again")
+
+	f.discoveryStatus.Store(0)
+	*clock = clock.Add(11 * time.Second)
+	_, err = a.Authenticate(bearer(token))
+	require.NoError(t, err)
+	assert.Contains(t, logged.String(), "is read from the API server again")
+
+	// Failing again after a recovery is a new failure, logged.
+	f.discoveryStatus.Store(http.StatusInternalServerError)
+	*clock = clock.Add(2 * time.Hour)
+	_, err = a.Authenticate(bearer(saTokenAt(t, key, saTestIssuer, *clock)))
+	require.NoError(t, err, "the keys held still verify")
+	assert.Equal(t, 3, strings.Count(logged.String(), "level=WARN"))
+}
+
+func TestServiceAccountIssuer_FailedHourlyRefetchKeepsTheKeysAndSaysSo(t *testing.T) {
+	a, f, key, clock, logged := saIssuerSetup(t)
+	_, err := a.Authenticate(bearer(saToken(t, key, saTestIssuer)))
+	require.NoError(t, err)
+
+	f.discoveryStatus.Store(http.StatusServiceUnavailable)
+	*clock = clock.Add(2 * time.Hour)
+	_, err = a.Authenticate(bearer(saToken(t, key, "https://stranger.example")))
+	reason := refusal(t, err).Reason
+	assert.Contains(t, reason, "no configured issuer")
+	assert.NotContains(t, reason, "not known", "the issuer is known by the keys held")
+	assert.Contains(t, logged.String(), "keys held are used")
+	assert.NotContains(t, logged.String(), "every ServiceAccount token is refused")
+}
+
+func TestFailureKind_IgnoresWhatVariesBetweenTries(t *testing.T) {
+	status := func(code int, url string) error {
+		return fmt.Errorf("fetch: %w", &statusError{method: "GET", url: url, status: http.StatusText(code), code: code})
+	}
+	assert.Equal(t, failureKind(status(401, "https://a:1")), failureKind(status(401, "https://b:2")))
+	assert.NotEqual(t, failureKind(status(401, "x")), failureKind(status(406, "x")))
+	assert.Equal(t, failureKind(&net.OpError{Op: "dial", Err: errors.New("refused 10.0.0.1")}), failureKind(&net.OpError{Op: "dial", Err: errors.New("refused 10.0.0.2")}))
+}
+
+func TestOIDCIssuer_JWKSFetchAcceptsAJWKSet(t *testing.T) {
+	a, issuer, key := oidcSetup(t, "idp:")
+	_, err := a.Authenticate(bearer(key.sign(t, stdClaims(issuer.srv.URL, "alice", "node", time.Minute), nil)))
+	require.NoError(t, err)
+	assert.Contains(t, issuer.jwksAccept.Load(), "application/jwk-set+json")
 }
 
 // certSetup is an authenticator over an X.509 CA source and a SPIFFE trust
@@ -212,11 +411,13 @@ func TestAuthenticate_ClientCertificates(t *testing.T) {
 	caller, err := a.Authenticate(withCerts(bearerless(), alice))
 	require.NoError(t, err)
 	assert.Equal(t, node.Caller{Name: "corp:alice", Source: "x509", Issuer: "corp"}, caller)
+	assert.True(t, caller.Actor.IsZero(), "a certificate has no act")
 
 	svid, _ := clientCert(t, spire, "", "spiffe://example.org/ns/team-a/sa/manager")
 	caller, err = a.Authenticate(withCerts(bearerless(), svid))
 	require.NoError(t, err)
 	assert.Equal(t, node.Caller{Name: "spiffe://example.org/ns/team-a/sa/manager", Source: "spiffe", Issuer: "example.org"}, caller)
+	assert.True(t, caller.Actor.IsZero(), "a certificate has no act")
 
 	stranger, _ := clientCert(t, newTestCA(t, "other"), "alice")
 	serverOnly, _ := corp.issue(t, &x509.Certificate{ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})

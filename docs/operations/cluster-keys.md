@@ -20,7 +20,7 @@ Checked by reading `lib/workspaceapi/egressroutes.yaml`, `deploy/helm/mvmd/` and
 | The node agent | `get` on the Secrets of that namespace, and each key in its memory only while it seals it to its gateway's key | the key in a log, event, status or record |
 | The egress gateway | its private key, and each key sealed, opened only to put it in a request | |
 | garam and the caller | the names of the routes, by `get`, `list` and `watch` on `egressroutes` (`lib/workspaceapi/egressroutes-reader.yaml`) | a Secret, or anything in the gateway's namespace |
-| A workspace | the placeholder `{mvmd-route:<name>}` | the key: its Pod mounts only Secrets of its own namespace |
+| A workspace | the placeholder `{sandbox-route:<name>}` | the key: its Pod mounts only Secrets of its own namespace |
 
 Write a key only into its Secret: not into a value of the chart, an `EgressRoute`, an `EgressPolicy`, a shell history or a ticket.
 
@@ -38,7 +38,7 @@ The gateway reads its keys once, at start (sluice v0.1.0-dev.3), so to replace t
 
 ## Registering a route
 
-A route is a cluster-scoped `EgressRoute`, `mvmd.garam.sh/v1alpha1`, whose name, a DNS label, is what a workspace's `EgressPolicy` names in its `routes`. Its `secretRef` names a Secret of the gateway's namespace and a key in it, and no namespace.
+A route is a cluster-scoped `EgressRoute`, `sandbox.garam.sh/v1alpha1`, whose name, a DNS label, is what a workspace's `EgressPolicy` names in its `routes`. Its `secretRef` names a Secret of the gateway's namespace and a key in it, and no namespace.
 
 1. Write the Secret:
 
@@ -49,7 +49,7 @@ A route is a cluster-scoped `EgressRoute`, `mvmd.garam.sh/v1alpha1`, whose name,
 2. Write the route. A model route has `llm`: its key is put in only at the gateway's LLM listener, for a model in `allowedModels`, within its `limits`:
 
    ```yaml
-   apiVersion: mvmd.garam.sh/v1alpha1
+   apiVersion: sandbox.garam.sh/v1alpha1
    kind: EgressRoute
    metadata:
      name: claude
@@ -69,7 +69,7 @@ A route is a cluster-scoped `EgressRoute`, `mvmd.garam.sh/v1alpha1`, whose name,
    An API route has no `llm`; its key replaces the placeholder in a header of a request to its `hosts`, narrowed to a path by an optional `pathPrefix`:
 
    ```yaml
-   apiVersion: mvmd.garam.sh/v1alpha1
+   apiVersion: sandbox.garam.sh/v1alpha1
    kind: EgressRoute
    metadata:
      name: github-org

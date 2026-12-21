@@ -28,7 +28,21 @@ type Caller struct {
 	Issuer     string
 	Groups     []string
 	Attributes map[string][]string
+	// Actor is who acts for the caller, from the token's outermost act claim
+	// (RFC 8693 section 4.1); the zero value is none.
+	Actor Actor
 }
+
+// Actor is the party that acts for a Caller: the issuer and subject of a
+// token's outermost act claim, opaque to the node API. Nothing in the
+// authorization decides by it yet.
+type Actor struct {
+	Issuer  string
+	Subject string
+}
+
+// IsZero answers whether there is no actor.
+func (a Actor) IsZero() bool { return a == Actor{} }
 
 // AuthenticationError is a request that carried no credential, two, or one
 // that does not verify. TokenGiven says a bearer token was among them.
@@ -108,23 +122,25 @@ type served struct {
 }
 
 // callTarget is what a call acts on once it is allowed: the VM, the Sandbox
-// and its Pod's uid, the guest path or port the call names, the request id
-// and who called.
+// and its Pod's uid, the container a call that runs in the guest acts in (its
+// name in the Machine; empty for a call that takes none), the guest path or
+// port the call names, the request id and who called.
 type callTarget struct {
 	*vm
-	sandbox nodeapi.Sandbox
-	podUID  string
-	path    nodeapi.GuestPath
-	port    int
-	id      string
-	caller  string
+	sandbox   nodeapi.Sandbox
+	podUID    string
+	container string
+	path      nodeapi.GuestPath
+	port      int
+	id        string
+	caller    string
 }
 
 // NewNodeAPI answers the node API's handler over shim's VMs. pods reads a
 // Sandbox's Pod for the secret check; nil refuses every call that runs in
 // the guest as pod-policy-unavailable. ports serves the port calls.
 func NewNodeAPI(shim *Shim, authn Authenticator, authz Authorizer, pods PodReader, ports PortOptions, log *slog.Logger) *NodeAPI {
-	a := &NodeAPI{shim: shim, authn: authn, authz: authz, policy: newPodPolicy(pods), ports: ports, guest: newGuestTransport(), log: log, mux: http.NewServeMux()}
+	a := &NodeAPI{shim: shim, authn: authn, authz: authz, policy: newPodPolicy(pods), ports: ports, guest: newGuestTransport(log), log: log, mux: http.NewServeMux()}
 	handlers := map[nodeapi.Call]served{
 		nodeapi.CallWake:       {serve: a.wake},
 		nodeapi.CallPause:      {serve: a.pause},
@@ -228,13 +244,16 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 			RequestID:        id,
 			RemoteAddress:    r.RemoteAddr,
 		})
+		if err == nil && allowed {
+			a.log.Info("node API call allowed", "request_id", id, "caller", caller.Name, "actor_issuer", caller.Actor.Issuer, "actor", caller.Actor.Subject, "action", action)
+		}
 		switch {
 		case err != nil:
-			a.log.Warn("node API authorization failed", "request_id", id, "action", action, "error", err)
+			a.log.Warn("node API authorization failed", "request_id", id, "caller", caller.Name, "actor_issuer", caller.Actor.Issuer, "actor", caller.Actor.Subject, "action", action, "error", err)
 			problem(nodeapi.ProblemAuthorizationUnavailable, "no decision could be had; the call was refused")
 			return
 		case !allowed:
-			a.log.Info("node API request forbidden", "request_id", id, "caller", caller.Name, "action", action)
+			a.log.Info("node API request forbidden", "request_id", id, "caller", caller.Name, "actor_issuer", caller.Actor.Issuer, "actor", caller.Actor.Subject, "action", action)
 			problem(nodeapi.ProblemForbidden, fmt.Sprintf("%s is not allowed on %s/%s", action, sandbox.Namespace, sandbox.Name))
 			return
 		case target == nil && a.shim.holdsPod(sandbox):
@@ -244,7 +263,14 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 			problem(nodeapi.ProblemSandboxNotFound, fmt.Sprintf("this node runs no VM for %s/%s", sandbox.Namespace, sandbox.Name))
 			return
 		}
+		var container string
 		if h.inGuest {
+			var name nodeapi.ProblemName
+			var detail string
+			if container, name, detail = a.shim.containerFor(sandbox, r.URL.Query().Get(nodeapi.QueryContainer)); name != "" {
+				problem(name, detail)
+				return
+			}
 			if name, detail := a.policy.check(r.Context(), sandbox, podUID); name != "" {
 				if name == nodeapi.ProblemPodPolicyUnavailable {
 					a.log.Warn("node API pod policy check", "request_id", id, "detail", detail)
@@ -254,7 +280,7 @@ func (a *NodeAPI) guard(action nodeapi.Action, h served) http.Handler {
 			}
 		}
 		defer target.sleep.use(target.key)()
-		h.serve(w, r, &callTarget{vm: target, sandbox: sandbox, podUID: podUID, path: guestPath, port: port, id: id, caller: caller.Name})
+		h.serve(w, r, &callTarget{vm: target, sandbox: sandbox, podUID: podUID, container: container, path: guestPath, port: port, id: id, caller: caller.Name})
 	})
 }
 
@@ -267,7 +293,38 @@ func (s *Shim) vmOf(sandbox nodeapi.Sandbox) (*vm, string) {
 	if c == nil || c.Proc.Status != statusRunning {
 		return nil, ""
 	}
-	return s.vmLocked(c), s.recs.Containers[c.SandboxID].Pod.UID
+	return s.vmLocked(c), c.Pod.UID
+}
+
+// containerFor answers the name in the Pod's Machine of the container a call
+// acts in: the one named by its Kubernetes name, or the Pod's main container
+// when none is. It answers a problem when the Pod has no such container
+// (container-not-found) or the container does not run (sandbox-not-running);
+// an init container that is not a sidecar is not one a call acts in.
+func (s *Shim) containerFor(sandbox nodeapi.Sandbox, name string) (string, nodeapi.ProblemName, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.recs.byPod(sandbox.Namespace, sandbox.Name)
+	if sb == nil {
+		return "", nodeapi.ProblemSandboxNotFound, fmt.Sprintf("this node runs no VM for %s/%s", sandbox.Namespace, sandbox.Name)
+	}
+	if name == "" {
+		if name = s.mainLocked(sb); name == "" {
+			return "", nodeapi.ProblemSandboxNotRunning, fmt.Sprintf("%s/%s has no container yet", sandbox.Namespace, sandbox.Name)
+		}
+	}
+	c := s.recs.containerNamed(sb.ID, name)
+	known := c != nil
+	if sb.Layout != nil {
+		known = sb.Layout.has(name)
+	}
+	switch {
+	case !known:
+		return "", nodeapi.ProblemContainerNotFound, fmt.Sprintf("%s/%s has no container %q", sandbox.Namespace, sandbox.Name, name)
+	case c == nil || c.Proc.Status != statusRunning:
+		return "", nodeapi.ProblemSandboxNotRunning, fmt.Sprintf("container %q of %s/%s is not running", name, sandbox.Namespace, sandbox.Name)
+	}
+	return c.Name, "", ""
 }
 
 // holdsPod answers whether the node holds a container for the Pod a Sandbox
@@ -319,8 +376,7 @@ func ensureRunning(ctx context.Context, w http.ResponseWriter, target *vm, id st
 
 // writeSleepProblem writes the problem a failed wake or pause answers.
 func writeSleepProblem(w http.ResponseWriter, id string, err error) {
-	var call *runtimeCallError
-	if errors.As(err, &call) {
+	if call, ok := errors.AsType[*runtimeCallError](err); ok {
 		runtimeProblem(w, id, call.op, call.err)
 		return
 	}
@@ -368,6 +424,7 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		ExecId:         execID,
 		RequestId:      execID,
 		MachineId:      target.machineID,
+		Container:      t.container,
 		Command:        req.Command,
 		Env:            req.Env,
 		WorkingDir:     req.WorkingDir,
@@ -391,7 +448,7 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		}
 		return nil
 	}
-	record, err := v1alpha2.ReadExecOutput(r.Context(), target.runtime, target.machineID, execID, 0, func(chunk *v1alpha2.OutputChunk) error {
+	record, err := v1alpha2.ReadContainerOutput(r.Context(), target.runtime, target.machineID, t.container, execID, 0, func(chunk *v1alpha2.OutputChunk) error {
 		stream := nodeapi.StreamStdout
 		if chunk.GetStream() == v1alpha2.OutputStream_OUTPUT_STREAM_STDERR {
 			stream = nodeapi.StreamStderr
@@ -402,7 +459,7 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		if r.Context().Err() != nil {
 			// The caller is gone, and nothing reads the command's output or
 			// exit: it is killed rather than left to run in the VM.
-			a.killExec(target, execID, id)
+			a.killExec(target, t.container, execID, id)
 			return
 		}
 		a.log.Warn("node API exec output", "request_id", id, "error", err)
@@ -415,10 +472,10 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 const execKillTimeout = 10 * time.Second
 
 // killExec kills a node API command whose caller disconnected.
-func (a *NodeAPI) killExec(target *vm, execID, id string) {
+func (a *NodeAPI) killExec(target *vm, container, execID, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), execKillTimeout)
 	defer cancel()
-	_, err := target.runtime.SignalExec(ctx, &v1alpha2.SignalExecRequest{MachineId: target.machineID, ExecId: execID, Signal: int32(sigKill)})
+	_, err := target.runtime.SignalExec(ctx, &v1alpha2.SignalExecRequest{MachineId: target.machineID, Container: container, ExecId: execID, Signal: int32(sigKill)})
 	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
 		a.log.Warn("node API exec: kill the command of a caller that disconnected", "request_id", id, "error", err)
 	}

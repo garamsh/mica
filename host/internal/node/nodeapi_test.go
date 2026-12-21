@@ -34,7 +34,13 @@ func (bearerAuthn) Authenticate(r *http.Request) (Caller, error) {
 	if name == "bad" {
 		return Caller{}, &AuthenticationError{TokenGiven: true, Reason: "does not verify"}
 	}
-	return Caller{Name: name, Source: "oidc", Issuer: "test"}, nil
+	// "alice@bot-1" is the caller alice acted for by the actor bot-1.
+	name, actor, _ := strings.Cut(name, "@")
+	caller := Caller{Name: name, Source: "oidc", Issuer: "test"}
+	if actor != "" {
+		caller.Actor = Actor{Issuer: "actor-issuer", Subject: actor}
+	}
+	return caller, nil
 }
 
 // tableAuthz allows what its table holds, and fails for the caller "broken".
@@ -88,6 +94,11 @@ func newNodeAPI(t *testing.T) (*httptest.Server, *fakeRuntime, *tableAuthz) {
 
 func newNodeAPIWith(t *testing.T, pods PodReader) (*httptest.Server, *fakeRuntime, *tableAuthz, *Shim) {
 	t.Helper()
+	return newNodeAPILogged(t, pods, slog.New(slog.DiscardHandler))
+}
+
+func newNodeAPILogged(t *testing.T, pods PodReader, log *slog.Logger) (*httptest.Server, *fakeRuntime, *tableAuthz, *Shim) {
+	t.Helper()
 	rt := newFakeRuntime()
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	startPod(t, shimClient(t, path), "pod-1", "ctr-1")
@@ -96,7 +107,7 @@ func newNodeAPIWith(t *testing.T, pods PodReader) (*httptest.Server, *fakeRuntim
 		"bob":   {nodeapi.ActionWake, nodeapi.ActionFileRead},
 	}}
 	// HTTP/2 over TLS, as the node API is served: a terminal is full duplex.
-	srv := httptest.NewUnstartedServer(NewNodeAPI(shim, bearerAuthn{}, authz, pods, PortOptions{}, slog.New(slog.DiscardHandler)))
+	srv := httptest.NewUnstartedServer(NewNodeAPI(shim, bearerAuthn{}, authz, pods, PortOptions{}, log))
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -138,17 +149,56 @@ func TestNodeAPIPauseAndWake(t *testing.T) {
 	var state nodeapi.StateResponse
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&state))
 	assert.Equal(t, nodeapi.StatePaused, state.State)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("ctr-1"))
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-1"))
 	assert.Equal(t, Resource{Sandbox: nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"}, PodUID: "uid-1"}, authz.asked[0])
 
 	resp = call(t, srv, "bob", sandboxPath+"/wake", "")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"))
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"))
+}
+
+func TestNodeAPILogsEachAllowedCallWithItsCallerAndActor(t *testing.T) {
+	var out syncBuffer
+	srv, _, _, _ := newNodeAPILogged(t, cleanPods(), slog.New(slog.NewJSONHandler(&out, nil)))
+	resp := call(t, srv, "alice@bot-1", sandboxPath+"/pause", "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp = call(t, srv, "bob", sandboxPath+"/pause", "")
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	resp = call(t, srv, "broken@bot-9", sandboxPath+"/pause", "")
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+
+	var allowed, forbidden, failed map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &rec))
+		switch rec["msg"] {
+		case "node API call allowed":
+			allowed = rec
+		case "node API request forbidden":
+			forbidden = rec
+		case "node API authorization failed":
+			failed = rec
+		}
+	}
+	require.NotNil(t, allowed)
+	assert.Equal(t, "alice", allowed["caller"])
+	assert.Equal(t, "bot-1", allowed["actor"])
+	assert.Equal(t, "actor-issuer", allowed["actor_issuer"])
+	assert.Equal(t, string(nodeapi.ActionPause), allowed["action"])
+	assert.NotEmpty(t, allowed["request_id"])
+	assert.NotContains(t, allowed, "token")
+	require.NotNil(t, forbidden)
+	assert.Equal(t, "bob", forbidden["caller"])
+	assert.Equal(t, "", forbidden["actor"])
+	require.NotNil(t, failed)
+	assert.Equal(t, "broken", failed["caller"])
+	assert.Equal(t, "bot-9", failed["actor"])
+	assert.Equal(t, "actor-issuer", failed["actor_issuer"])
 }
 
 func TestNodeAPIExecStreamsOutputAndExit(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_PAUSED)
 	resp := call(t, srv, "alice", sandboxPath+"/exec", `{"command":["echo","hi","there"]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Equal(t, nodeapi.ExecContentType, resp.Header.Get("Content-Type"))
@@ -164,7 +214,7 @@ func TestNodeAPIExecStreamsOutputAndExit(t *testing.T) {
 	assert.Equal(t, "hi there\n", string(events[0].Data))
 	require.NotNil(t, events[1].Exit)
 	assert.Equal(t, int32(0), events[1].Exit.Code)
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("ctr-1"), "an exec wakes the VM")
+	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"), "an exec wakes the VM")
 }
 
 func TestNodeAPIProblems(t *testing.T) {
@@ -202,7 +252,7 @@ func TestNodeAPIProblems(t *testing.T) {
 // found.
 func TestNodeAPIStoppedVMIsNotRunningNotAbsent(t *testing.T) {
 	srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
-	rt.setState("ctr-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	rt.setState("pod-1", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
 	require.Eventually(t, func() bool {
 		target, _ := shim.vmOf(nodeapi.Sandbox{Namespace: "team-a", Name: "ws-1"})
 		return target == nil
@@ -235,7 +285,7 @@ func TestNodeAPIExecOfADisconnectedCallerIsKilled(t *testing.T) {
 		}
 	}()
 	require.Eventually(t, func() bool {
-		return strings.Contains(strings.Join(rt.callsMade(), "\n"), "Exec ctr-1 sleep infinity")
+		return strings.Contains(strings.Join(rt.callsMade(), "\n"), "Exec pod-1 sleep infinity")
 	}, 5*time.Second, 10*time.Millisecond, "the setup: the command started")
 	cancel()
 	assert.Eventually(t, func() bool {

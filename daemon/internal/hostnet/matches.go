@@ -50,6 +50,11 @@ func oifnameNotStarting(prefix string) []expr.Any {
 	return []expr.Any{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, cmp(expr.CmpOpNeq, []byte(prefix))}
 }
 
+// oifnameStarting matches an output interface whose name starts with prefix.
+func oifnameStarting(prefix string) []expr.Any {
+	return []expr.Any{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, cmp(expr.CmpOpEq, []byte(prefix))}
+}
+
 // iifnameStarting matches an input interface whose name starts with prefix.
 func iifnameStarting(prefix string) []expr.Any {
 	return []expr.Any{&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1}, cmp(expr.CmpOpEq, []byte(prefix))}
@@ -163,6 +168,16 @@ func ctStateIs(states uint32) []expr.Any {
 		&expr.Ct{Register: 1, Key: expr.CtKeySTATE},
 		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: binaryutil.NativeEndian.PutUint32(states), Xor: make([]byte, 4)},
 		cmp(expr.CmpOpNeq, make([]byte, 4)),
+	}
+}
+
+// markHas matches a packet whose mark holds every bit of mark.
+func markHas(mark uint32) []expr.Any {
+	m := binaryutil.NativeEndian.PutUint32(mark)
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: m, Xor: make([]byte, 4)},
+		cmp(expr.CmpOpEq, m),
 	}
 }
 

@@ -10,11 +10,11 @@ import (
 // AnnotationFromSnapshot, on a Sandbox, names a SandboxSnapshot of the Sandbox's own namespace
 // that its VM is restored from instead of booted (ADR 0118 item 8, ADR 0169 item 5). It is a
 // name, never a namespace and a name.
-const AnnotationFromSnapshot = "mvmd.garam.sh/from-snapshot"
+const AnnotationFromSnapshot = "sandbox.garam.sh/from-snapshot"
 
 // SnapshotFinalizer holds a SandboxSnapshot until the node that holds its snapshot has deleted
 // it, blobs and all (ADR 0169 item 4).
-const SnapshotFinalizer = "mvmd.garam.sh/snapshot"
+const SnapshotFinalizer = "sandbox.garam.sh/snapshot"
 
 // ConditionReady is a SandboxSnapshot's condition: True once its snapshot is stored on a node and
 // can be restored, False when taking it failed, which is not tried again.
@@ -68,6 +68,9 @@ type SandboxSnapshotStatus struct {
 	// ImageDigest is the digest of the image the snapshotted VM runs; a Sandbox created from it
 	// pins the same.
 	ImageDigest string `json:"imageDigest,omitempty"`
+	// Images are the image digests of the Pod's containers the snapshotted VM runs, by their
+	// Kubernetes names; a Sandbox created from it pins the same by name (ADR 0193 item 6.4).
+	Images map[string]string `json:"images,omitempty"`
 	// SizeBytes is the disk space the node's files for the snapshot occupy, as mvmd counts it.
 	SizeBytes int64 `json:"sizeBytes,omitempty"`
 	// TakenAt is when the snapshot was stored.

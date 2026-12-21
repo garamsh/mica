@@ -158,7 +158,7 @@ func TestRunResumeContinuesAfterAFailedRound(t *testing.T) {
 	require.Equal(t, 1, sc.Failed)
 	require.Len(t, sc.RunMS, 2)
 	require.Len(t, sc.Errors, 1)
-	require.Contains(t, sc.Errors[0], "sleep")
+	require.Contains(t, sc.Errors[0], "round 1 of 3: sleep")
 	require.Equal(t, []string{resumeName}, b.created)
 	require.Equal(t, []string{resumeName}, b.deleted)
 }

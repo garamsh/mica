@@ -30,6 +30,9 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get]
+  # No Secret is read as this ServiceAccount: a Pod's image pull secrets are read as the node's
+  # own kubelet identity, which the API server's Node authorizer limits to the Secrets of Pods
+  # bound to this node (node.kubelet).
   - apiGroups: [""]
     resources: [pods/resize]
     verbs: [patch]
@@ -54,19 +57,19 @@ rules:
   - apiGroups: [extensions.agents.x-k8s.io]
     resources: [sandboxtemplates]
     verbs: [get]
-  - apiGroups: [mvmd.garam.sh]
+  - apiGroups: [sandbox.garam.sh]
     resources: [sandboxsnapshots]
     verbs: [get, list, patch]
-  - apiGroups: [mvmd.garam.sh]
+  - apiGroups: [sandbox.garam.sh]
     resources: [sandboxsnapshots/status]
     verbs: [patch]
-  - apiGroups: [mvmd.garam.sh]
+  - apiGroups: [sandbox.garam.sh]
     resources: [egresspolicies, egressroutes]
     verbs: [list]
-  - apiGroups: [mvmd.garam.sh]
+  - apiGroups: [sandbox.garam.sh]
     resources: [egressroutes/status]
     verbs: [patch]
-  - apiGroups: [mvmd.garam.sh]
+  - apiGroups: [sandbox.garam.sh]
     resources: [trustpolicies]
     verbs: [get]
   - apiGroups: [authorization.k8s.io]
@@ -103,6 +106,11 @@ rules:
     resources: [serviceaccounts/token]
     resourceNames: [mvm-node]
     verbs: [create]
+  # Each node's Lease, renewed as proof the node reaches the API server
+  # before it renews its handlers' fencing deadline (ADR 0195).
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -318,6 +326,9 @@ spec:
             {{- with .Values.node.idleAfter }}
             - --idle-after={{ . }}
             {{- end }}
+            {{- with .Values.node.kubelet.kubeconfig }}
+            - --kubelet-kubeconfig={{ . }}
+            {{- end }}
             {{- with .Values.node.diskAfter }}
             - --disk-after={{ . }}
             {{- end }}
@@ -357,6 +368,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: NODE_IP
               valueFrom:
                 fieldRef:
@@ -375,10 +390,23 @@ spec:
               mountPath: {{ $state }}
             - name: run-mvmd
               mountPath: /run/mvmd
+            - name: containerd-run
+              mountPath: {{ .Values.node.containerdRunDir }}
+              mountPropagation: HostToContainer
             - name: host-root
               mountPath: /host
               readOnly: true
               mountPropagation: HostToContainer
+            {{- with .Values.node.kubelet }}
+            {{- if .kubeconfig }}
+            - name: kubelet-kubeconfig
+              mountPath: {{ .kubeconfig }}
+              readOnly: true
+            - name: kubelet-pki
+              mountPath: {{ .pkiDir }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             {{- if $egress }}
             - name: run-gateway
               mountPath: {{ include "mvmd.gatewayRunDir" . }}
@@ -423,6 +451,10 @@ spec:
           hostPath:
             path: /run/mvmd
             type: DirectoryOrCreate
+        - name: containerd-run
+          hostPath:
+            path: {{ .Values.node.containerdRunDir }}
+            type: Directory
         - name: host-root
           hostPath:
             path: /
@@ -444,6 +476,18 @@ spec:
             name: mvmd-config
         - name: mvmd-rendered-config
           emptyDir: {}
+        {{- with .Values.node.kubelet }}
+        {{- if .kubeconfig }}
+        - name: kubelet-kubeconfig
+          hostPath:
+            path: {{ .kubeconfig }}
+            type: File
+        - name: kubelet-pki
+          hostPath:
+            path: {{ .pkiDir }}
+            type: Directory
+        {{- end }}
+        {{- end }}
         {{- if $egress }}
         - name: run-gateway
           hostPath:
@@ -458,3 +502,26 @@ spec:
           secret:
             secretName: {{ .Values.node.nodeAPI.tlsSecretName }}
         {{- end }}
+---
+{{- /*
+The rights to call the node API by Kubernetes RBAC, bound to nobody (sandbox-capabilities NAPI-19,
+ADR 0194 item 5). It does not aggregate into edit or admin: an operator binds it by a RoleBinding in
+each namespace whose Sandboxes the program reaches. It holds no sandboxes/restart: the node API
+serves no restart call, and the name is reserved by the specification.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sandbox-node-api
+  labels:
+    {{- include "mvmd.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy]
+    verbs: [create]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/ports]
+    verbs: [create, get, delete]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/files]
+    verbs: [get, update]

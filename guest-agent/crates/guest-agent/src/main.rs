@@ -42,6 +42,13 @@ fn listen() -> io::Result<(
 }
 
 fn main() {
+    // The agent runs itself again as the reaper of a Pod that shares one PID namespace.
+    if std::env::args_os()
+        .next()
+        .is_some_and(|name| name == guest_agent::REAPER)
+    {
+        guest_agent::run_reaper();
+    }
     let system = guest_agent::System {
         mounts: Arc::new(guest_agent::LinuxMounts),
         network: Arc::new(guest_agent::LinuxNetwork::default()),
@@ -55,6 +62,7 @@ fn main() {
         layers: Arc::new(guest_agent::LinuxLayers::default()),
         command_line: Arc::new(guest_agent::LinuxCommandLine),
         users: Arc::new(guest_agent::LinuxUsers),
+        pod: Arc::new(guest_agent::LinuxPod::default()),
         end_method: Arc::default(),
     };
     // A panic from here on ends the Machine, the runtime failing to build included.

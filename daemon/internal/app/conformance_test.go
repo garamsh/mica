@@ -80,6 +80,7 @@ func TestConformance_TheDaemonPassesTheRuntimeAPISuite(t *testing.T) {
 		HostDirectory:    share,
 		BootSet:          &runtimeapitest.BootSetFiles{Kernel: []byte("the conformance kernel"), Initrd: []byte("the conformance initrd")},
 		ConsoleEchoes:    true,
+		Pods:             true,
 		Layers:           layers,
 		CorruptLayer:     corrupt,
 	})

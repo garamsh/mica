@@ -116,10 +116,10 @@ func TestDir_RefusesAK3sTemplateWhoseHandlerDoesNotPassTheProbesAnnotation(t *te
 
 	deb := filepath.Join(built, "mvmd-node_0.1.0~rc.1_amd64.deb")
 	rewriteDebFile(t, deb, "./usr/share/mvmd-node/k3s/config-v3.toml.tmpl", func(s string) string {
-		return strings.Replace(s, `  pod_annotations = ["mvmd.garam.sh/probes"]`+"\n", "", 1)
+		return strings.Replace(s, `  pod_annotations = ["sandbox.garam.sh/probes"]`+"\n", "", 1)
 	})
 	_, err = check.Dir(built, tag)
-	require.ErrorContains(t, err, `mvmd-node: /usr/share/mvmd-node/k3s/config-v3.toml.tmpl has no line pod_annotations = ["mvmd.garam.sh/probes"] in [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light]`)
+	require.ErrorContains(t, err, `mvmd-node: /usr/share/mvmd-node/k3s/config-v3.toml.tmpl has no line pod_annotations = ["sandbox.garam.sh/probes"] in [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light]`)
 	require.NotContains(t, err.Error(), "runtimes.mvmd-computer]", "the other handler's lines are as built")
 }
 

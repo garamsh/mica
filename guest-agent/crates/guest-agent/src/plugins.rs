@@ -416,6 +416,7 @@ impl Applied {
                 stdin: false,
                 timeout_seconds: 0,
                 terminal: None,
+                container: String::new(),
             },
             None,
         )?;
@@ -455,6 +456,13 @@ impl Applied {
             }
         }
         Ok(mounted)
+    }
+
+    /// Detach every layer mounted for the plugins applied, once their root is gone.
+    pub(crate) async fn release(&mut self, context: &Context) {
+        let layers: Vec<Uuid> = self.mounted.keys().copied().collect();
+        self.unmount(context, layers.into_iter()).await;
+        self.mounted.clear();
     }
 
     /// Detach `layers`, as far as each can be: a layer that does not detach is left mounted,
@@ -567,7 +575,10 @@ mod tests {
     const B: &str = "bbbbbbbb-0000-0000-0000-000000000001";
 
     fn parsed(plugins: Vec<proto::Plugin>) -> Result<Vec<Plugin>, Error> {
-        parse(proto::ApplyPluginsRequest { plugins })
+        parse(proto::ApplyPluginsRequest {
+            plugins,
+            container: String::new(),
+        })
     }
 
     #[test]

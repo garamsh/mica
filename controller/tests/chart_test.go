@@ -122,9 +122,11 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 	}{
 		{"an unknown image cache integrity", "node.imageStore.integrity=none", "node.imageStore.integrity must be fs-verity or digest-at-pull"},
 		{"a relative state directory", "node.stateDir=var/lib/mvmd", "node.stateDir must be an absolute path"},
+		{"a gateway address without a transparent port", "gateway.listenAddress=10.77.0.1,gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
 		{"a dns token broker without an audience", "tokenBroker.address=dns:///broker:443", "tokenBroker.audience must be set"},
 		{"a token audience without a broker", "tokenBroker.audience=broker", "tokenBroker.audience is set without tokenBroker.address"},
 		{"a broker CA without a broker", "tokenBroker.ca.configMap=broker-ca", "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address"},
+		{"a client certificate without a broker", "tokenBroker.clientCertificate.secret=svid", "tokenBroker.clientCertificate.secret is set without a dns:/// tokenBroker.address"},
 		{"a broker CA for a unix broker", "tokenBroker.address=unix:///run/broker.sock,tokenBroker.ca.configMap=broker-ca", "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -151,7 +153,7 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 	mine, crds := 0, 0
 	for _, o := range objs {
 		group, _, _ := unstructured.NestedString(o.Object, "spec", "group")
-		isCRD := o.GetKind() == "CustomResourceDefinition" && group == "mvmd.garam.sh"
+		isCRD := o.GetKind() == "CustomResourceDefinition" && group == "sandbox.garam.sh"
 		if o.GetLabels()["app.kubernetes.io/part-of"] != "mvmd" && !isCRD {
 			continue
 		}
@@ -184,7 +186,7 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 // TestChart_RuntimeClassesAreThePackagedOnes holds the default render of the RuntimeClasses to
 // packaging/kubernetes/runtimeclasses.yaml, the chart adding its labels alone.
 func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
-	objs := render(t)
+	objs := render(t, allOnValues...)
 	b, err := os.ReadFile(filepath.Join("..", "..", "packaging", "kubernetes", "runtimeclasses.yaml"))
 	require.NoError(t, err)
 	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096)
@@ -202,6 +204,68 @@ func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
 		n++
 	}
 	assert.Equal(t, 2, n)
+}
+
+// TestChart_RuntimeClassesAnnounceWhatTheirNodesServe holds the annotation sandbox.garam.sh/capabilities
+// of each RuntimeClass (ADR 0194 item 6): the node API's and egress's entries only when the node
+// serves them, a value overriding a class's list, an empty one leaving the annotation out, and
+// grow-disk in none.
+func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
+	announced := func(objs []*unstructured.Unstructured, class string) (string, bool) {
+		v, ok, err := unstructured.NestedString(find(t, objs, "RuntimeClass", class).Object, "metadata", "annotations", "sandbox.garam.sh/capabilities")
+		require.NoError(t, err)
+		return v, ok
+	}
+	for _, class := range []string{"mvmd-light", "mvmd-computer"} {
+		got, ok := announced(render(t), class)
+		require.True(t, ok)
+		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1,multi-container/v1", got, "no node API and no gateway table: %s", class)
+		got, _ = announced(render(t, allOnValues...), class)
+		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1", got, class)
+		assert.NotContains(t, got, "grow-disk")
+	}
+	objs := render(t, "--set", "runtimeClassCapabilities.mvmd-light=snapshot/v1,runtimeClassCapabilities.mvmd-computer=")
+	got, ok := announced(objs, "mvmd-light")
+	assert.True(t, ok)
+	assert.Equal(t, "snapshot/v1", got)
+	_, ok = announced(objs, "mvmd-computer")
+	assert.False(t, ok, "an empty list leaves the annotation out")
+}
+
+// TestChart_NodeAPIClusterRoleIsBoundToNobody holds the ClusterRole sandbox-node-api (NAPI-19 of the
+// sandbox-capabilities specification): the verb on each Sandbox subresource the node API's calls are
+// authorized as, and no binding of it, so no one holds the rights until the operator binds them.
+func TestChart_NodeAPIClusterRoleIsBoundToNobody(t *testing.T) {
+	objs := render(t)
+	role := find(t, objs, "ClusterRole", "sandbox-node-api")
+	rules, found, err := unstructured.NestedSlice(role.Object, "rules")
+	require.NoError(t, err)
+	require.True(t, found)
+	got := map[string]bool{}
+	for _, r := range rules {
+		rule := r.(map[string]any)
+		assert.Equal(t, []any{"agents.x-k8s.io"}, rule["apiGroups"])
+		for _, res := range rule["resources"].([]any) {
+			for _, verb := range rule["verbs"].([]any) {
+				got[verb.(string)+" "+res.(string)] = true
+			}
+		}
+	}
+	want := map[string]bool{}
+	for _, sub := range []string{"wake", "pause", "exec", "terminal", "proxy"} {
+		want["create sandboxes/"+sub] = true
+	}
+	for _, vs := range []string{"create ports", "get ports", "delete ports", "get files", "update files"} {
+		verb, sub, _ := strings.Cut(vs, " ")
+		want[verb+" sandboxes/"+sub] = true
+	}
+	assert.Equal(t, want, got)
+	for _, o := range objs {
+		if o.GetKind() == "ClusterRoleBinding" || o.GetKind() == "RoleBinding" {
+			ref, _, _ := unstructured.NestedString(o.Object, "roleRef", "name")
+			assert.NotEqual(t, "sandbox-node-api", ref, "%s %s binds it", o.GetKind(), o.GetName())
+		}
+	}
 }
 
 // TestChart_NamespacesCarryPodSecurityLabels holds the Pod Security Admission labels of the two
@@ -230,6 +294,97 @@ func TestChart_NamespacesCarryPodSecurityLabels(t *testing.T) {
 		"--set", "gateway.podSecurity.enforce=restricted,gateway.podSecurity.audit=baseline,gateway.podSecurity.warn=")
 	assert.Equal(t, map[string]string{"enforce": "baseline", "audit": "privileged"}, podSecurity(objs, releaseNamespace), "the release's namespace with its values")
 	assert.Equal(t, map[string]string{"enforce": "restricted", "audit": "baseline"}, podSecurity(objs, "mvmd-gateway"), "the gateway's namespace with its values")
+}
+
+// TestChart_NodeReadsPullSecretsAsTheKubelet renders the node agent's image pull secret identity:
+// the kubelet's kubeconfig (Talos's path by default) and its certificate directory are hostPath
+// mounts, read-only at the same path in mvm-node alone, named by --kubelet-kubeconfig; another
+// distribution's value moves them, an empty one mounts nothing; and the node agent's ClusterRole
+// holds no rule on secrets or serviceaccounts (the Node authorizer serves the read).
+func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
+	type mount struct {
+		path     string
+		readOnly bool
+	}
+	pod := func(objs []*unstructured.Unstructured) (args []string, mounts map[string]mount, hostPaths map[string][2]string, others int) {
+		ds := find(t, objs, "DaemonSet", "mvm-node")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		mounts, hostPaths = map[string]mount{}, map[string][2]string{}
+		for _, c := range containers {
+			c := c.(map[string]any)
+			ms, _, _ := unstructured.NestedSlice(c, "volumeMounts")
+			for _, m := range ms {
+				m := m.(map[string]any)
+				name := m["name"].(string)
+				if !strings.HasPrefix(name, "kubelet-") {
+					continue
+				}
+				if c["name"] != "mvm-node" {
+					others++
+					continue
+				}
+				ro, _ := m["readOnly"].(bool)
+				mounts[name] = mount{m["mountPath"].(string), ro}
+			}
+			if c["name"] == "mvm-node" {
+				as, _, _ := unstructured.NestedStringSlice(c, "args")
+				args = as
+			}
+		}
+		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		for _, v := range volumes {
+			v := v.(map[string]any)
+			if name := v["name"].(string); strings.HasPrefix(name, "kubelet-") {
+				path, _, _ := unstructured.NestedString(v, "hostPath", "path")
+				typ, _, _ := unstructured.NestedString(v, "hostPath", "type")
+				hostPaths[name] = [2]string{path, typ}
+			}
+		}
+		return
+	}
+	hasArg := func(args []string, prefix string) (string, bool) {
+		for _, a := range args {
+			if strings.HasPrefix(a, prefix) {
+				return a, true
+			}
+		}
+		return "", false
+	}
+
+	objs := render(t)
+	args, mounts, hostPaths, others := pod(objs)
+	arg, _ := hasArg(args, "--kubelet-kubeconfig")
+	assert.Equal(t, "--kubelet-kubeconfig=/etc/kubernetes/kubeconfig-kubelet", arg)
+	assert.Equal(t, map[string]mount{
+		"kubelet-kubeconfig": {"/etc/kubernetes/kubeconfig-kubelet", true},
+		"kubelet-pki":        {"/var/lib/kubelet/pki", true},
+	}, mounts)
+	assert.Equal(t, map[string][2]string{
+		"kubelet-kubeconfig": {"/etc/kubernetes/kubeconfig-kubelet", "File"},
+		"kubelet-pki":        {"/var/lib/kubelet/pki", "Directory"},
+	}, hostPaths)
+	assert.Zero(t, others, "no container but mvm-node mounts the kubelet's identity")
+
+	role := find(t, objs, "ClusterRole", "mvm-node")
+	rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
+	for _, r := range rules {
+		resources, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "resources")
+		for _, res := range resources {
+			assert.NotContains(t, []string{"secrets", "serviceaccounts", "*"}, res, "mvm-node's ClusterRole")
+		}
+	}
+
+	args, mounts, hostPaths, _ = pod(render(t, "--set", "node.kubelet.kubeconfig=/etc/kubernetes/kubelet.conf", "--set", "node.kubelet.pkiDir=/etc/kubernetes/pki"))
+	arg, _ = hasArg(args, "--kubelet-kubeconfig")
+	assert.Equal(t, "--kubelet-kubeconfig=/etc/kubernetes/kubelet.conf", arg)
+	assert.Equal(t, mount{"/etc/kubernetes/kubelet.conf", true}, mounts["kubelet-kubeconfig"])
+	assert.Equal(t, [2]string{"/etc/kubernetes/pki", "Directory"}, hostPaths["kubelet-pki"])
+
+	args, mounts, hostPaths, _ = pod(render(t, "--set", "node.kubelet.kubeconfig="))
+	_, found := hasArg(args, "--kubelet-kubeconfig")
+	assert.False(t, found, "no flag without a kubeconfig")
+	assert.Empty(t, mounts)
+	assert.Empty(t, hostPaths)
 }
 
 // TestChart_StateDirIsTheNodesPathInThePod renders the test cluster's values: the state directory
@@ -276,6 +431,33 @@ func TestChart_StateDirIsTheNodesPathInThePod(t *testing.T) {
 		assert.Equal(t, "digest-at-pull", cfg["image_store"].(map[string]any)["integrity"], h)
 		assert.Equal(t, "/var/mnt/mvmd-state/mvm-node/plugins/sha256", cfg["layers"].(map[string]any)["directory"], h+" attaches layers from mvm-node's plugin cache")
 	}
+}
+
+// TestChart_GatewaySecurityContextIsAValue checks that the gateway's Pod and container
+// securityContext come from gateway.podSecurityContext and gateway.securityContext, and that the
+// defaults run as root with no capability and a read-only root filesystem: the gateway's hostPath
+// directories are root's, and the gateway writes them.
+func TestChart_GatewaySecurityContextIsAValue(t *testing.T) {
+	contexts := func(objs []*unstructured.Unstructured) (pod, container map[string]any) {
+		ds := find(t, objs, "DaemonSet", "sluice")
+		pod, _, _ = unstructured.NestedMap(ds.Object, "spec", "template", "spec", "securityContext")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		container, _ = containers[0].(map[string]any)["securityContext"].(map[string]any)
+		return pod, container
+	}
+
+	pod, container := contexts(render(t))
+	assert.Equal(t, map[string]any{"runAsUser": float64(0), "runAsGroup": float64(0), "seccompProfile": map[string]any{"type": "RuntimeDefault"}}, pod)
+	assert.Equal(t, map[string]any{"allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true, "capabilities": map[string]any{"drop": []any{"ALL"}}}, container)
+
+	pod, container = contexts(render(t,
+		"--set", "gateway.podSecurityContext.runAsUser=65532,gateway.podSecurityContext.runAsGroup=65532,gateway.podSecurityContext.runAsNonRoot=true",
+		"--set", "gateway.securityContext.readOnlyRootFilesystem=false"))
+	assert.EqualValues(t, 65532, pod["runAsUser"])
+	assert.EqualValues(t, 65532, pod["runAsGroup"])
+	assert.Equal(t, true, pod["runAsNonRoot"])
+	assert.Equal(t, false, container["readOnlyRootFilesystem"], "a value overrides the default")
+	assert.Equal(t, false, container["allowPrivilegeEscalation"], "the rest of the default stays")
 }
 
 // TestChart_TokenBrokerIsSetOnlyWhenNamed checks ADR 0174 item 8: the gateway asks the broker the
@@ -493,32 +675,36 @@ func assertAccess(t *testing.T, cl client.Client) {
 		attr authorizationv1.ResourceAttributes
 		want bool
 	}{
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "egresspolicies", Verb: "list"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "egressroutes", Verb: "list"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "egressroutes", Subresource: "status", Verb: "patch", Name: "anthropic"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egresspolicies", Verb: "list"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Verb: "list"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Subresource: "status", Verb: "patch", Name: "anthropic"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "mvmd-gateway", Name: "anthropic-key"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "team-a", Name: "anthropic-key"}, false},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "egressroutes", Verb: "update", Name: "anthropic"}, false},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Verb: "update", Name: "anthropic"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "get", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "extensions.agents.x-k8s.io", Resource: "sandboxtemplates", Verb: "get", Namespace: "team-a"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "update", Name: "default"}, false},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "list"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "trustpolicies", Verb: "update", Name: "default"}, false},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "list"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "pods", Subresource: "resize", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "nodes", Subresource: "status", Verb: "patch"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "events", Verb: "create", Namespace: "default"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "serviceaccounts", Subresource: "token", Verb: "create", Namespace: releaseNamespace, Name: "mvm-node"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "serviceaccounts", Subresource: "token", Verb: "create", Namespace: releaseNamespace, Name: "mvm-controller"}, false},
+		{node, authorizationv1.ResourceAttributes{Group: "coordination.k8s.io", Resource: "leases", Verb: "get", Namespace: releaseNamespace, Name: "node-1"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "coordination.k8s.io", Resource: "leases", Verb: "create", Namespace: releaseNamespace}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "coordination.k8s.io", Resource: "leases", Verb: "update", Namespace: releaseNamespace, Name: "node-1"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "coordination.k8s.io", Resource: "leases", Verb: "update", Namespace: "kube-node-lease", Name: "node-1"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "authorization.k8s.io", Resource: "subjectaccessreviews", Verb: "create"}, true},
 		{controller, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "list"}, true},
-		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
-		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "get", Namespace: "team-a"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "get", Namespace: "team-a"}, true},
 		// A gone node's SandboxSnapshot (ADR 0191): the controller watches Nodes and
 		// SandboxSnapshots and takes the finalizer off, with an event; it changes no Node.
-		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "watch"}, true},
-		{controller, authorizationv1.ResourceAttributes{Group: "mvmd.garam.sh", Resource: "sandboxsnapshots", Verb: "patch", Namespace: "team-a"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "watch"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "patch", Namespace: "team-a"}, true},
 		{controller, authorizationv1.ResourceAttributes{Resource: "nodes", Verb: "watch"}, true},
 		{controller, authorizationv1.ResourceAttributes{Resource: "nodes", Verb: "patch"}, false},
 		{controller, authorizationv1.ResourceAttributes{Group: "events.k8s.io", Resource: "events", Verb: "create", Namespace: "team-a"}, true},
@@ -568,4 +754,163 @@ func TestChart_CertManagerModeRendersNoPrivateKey(t *testing.T) {
 	secret := find(t, render(t), "Secret", "mvm-controller-tls")
 	key, _, _ := unstructured.NestedString(secret.Object, "data", "tls.key")
 	assert.NotEmpty(t, key, "the default render holds the pair it made")
+}
+
+// TestChart_NodeAgentMountsContainerdsRunDirectory checks that mvm-node mounts the node's
+// containerd run directory at the same path, receiving what is mounted under it later, because it
+// relays a container's stdio through the FIFOs the CRI makes there and exec and logs open them at
+// the host's path; and that node.containerdRunDir moves it.
+func TestChart_NodeAgentMountsContainerdsRunDirectory(t *testing.T) {
+	mounted := func(dir string, args ...string) {
+		ds := find(t, render(t, args...), "DaemonSet", "mvm-node")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		var mount map[string]any
+		for _, c := range containers {
+			if c.(map[string]any)["name"] != "mvm-node" {
+				continue
+			}
+			mounts, _, _ := unstructured.NestedSlice(c.(map[string]any), "volumeMounts")
+			for _, m := range mounts {
+				if m.(map[string]any)["mountPath"] == dir {
+					mount = m.(map[string]any)
+				}
+			}
+		}
+		require.NotNil(t, mount, "mvm-node mounts %s", dir)
+		assert.Equal(t, "HostToContainer", mount["mountPropagation"])
+		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		for _, v := range volumes {
+			if v.(map[string]any)["name"] == mount["name"] {
+				assert.Equal(t, map[string]any{"path": dir, "type": "Directory"}, v.(map[string]any)["hostPath"])
+				return
+			}
+		}
+		require.Fail(t, "no volume", "%v", mount["name"])
+	}
+	mounted("/run/containerd")
+	mounted("/run/k3s/containerd", "--set", "node.containerdRunDir=/run/k3s/containerd")
+}
+
+// TestChart_GatewayKeysAreRegularFilesNotLinks checks that sluice reads its keys from a directory
+// of regular files: a Secret volume's files are links into ..data, which sluice refuses, so the
+// Secret is mounted apart and an init container copies each key file into a memory volume at
+// /etc/sluice/keys, mode 0400, under the securityContext sluice runs with.
+func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
+	ds := find(t, render(t), "DaemonSet", "sluice")
+	spec, _, _ := unstructured.NestedMap(ds.Object, "spec", "template", "spec")
+	containers := spec["containers"].([]any)
+	sluice := containers[0].(map[string]any)
+	assert.Contains(t, sluice["args"], "--keys=/etc/sluice/keys")
+
+	volumes := map[string]map[string]any{}
+	for _, v := range spec["volumes"].([]any) {
+		volumes[v.(map[string]any)["name"].(string)] = v.(map[string]any)
+	}
+	mountOf := func(c map[string]any, dir string) string {
+		for _, m := range c["volumeMounts"].([]any) {
+			if m.(map[string]any)["mountPath"] == dir {
+				return m.(map[string]any)["name"].(string)
+			}
+		}
+		return ""
+	}
+	keys := mountOf(sluice, "/etc/sluice/keys")
+	require.NotEmpty(t, keys, "sluice reads /etc/sluice/keys")
+	assert.Equal(t, map[string]any{"medium": "Memory"}, volumes[keys]["emptyDir"], "the keys sluice reads are in memory")
+
+	inits := spec["initContainers"].([]any)
+	require.Len(t, inits, 1)
+	init := inits[0].(map[string]any)
+	secret := mountOf(init, "/etc/sluice/keys-secret")
+	require.NotEmpty(t, secret)
+	assert.Equal(t, "sluice-keys", volumes[secret]["secret"].(map[string]any)["secretName"], "the Secret is mounted apart from sluice")
+	assert.Equal(t, keys, mountOf(init, "/etc/sluice/keys"), "the init container writes where sluice reads")
+	assert.Equal(t, sluice["securityContext"], init["securityContext"], "the copies are the user sluice runs as's")
+	assert.Equal(t, "sh", init["command"].([]any)[0], "the image has a shell: sluice's own has none")
+	assert.Contains(t, init["command"].([]any)[2], "install -m 0400", "install follows the links and sets the mode")
+}
+
+// TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway checks that
+// gateway.listenAddress with no other value gives each handler's mvmd a network.gateway naming the
+// address, the transparent listeners sluice is started with and its proxy and LLM ports, and that
+// without the address no handler has one.
+func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *testing.T) {
+	configs := func(args ...string) map[string]string {
+		cm := find(t, render(t, args...), "ConfigMap", "mvmd-config")
+		data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
+		require.Len(t, data, 2)
+		return data
+	}
+	gateway := regexp.MustCompile(`"gateway": \{\s*"address": "10\.77\.255\.1",\s*"dns_port": 3053,\s*"http_port": 3180,\s*"ports": \[\s*3128,\s*3129\s*\],\s*"tls_port": 3443\s*\}`)
+	for name, doc := range configs("--set", "gateway.listenAddress=10.77.255.1") {
+		assert.Regexp(t, gateway, doc, name)
+	}
+	for name, doc := range configs() {
+		assert.NotContains(t, doc, `"gateway": {`, name)
+	}
+	sluice := find(t, render(t, "--set", "gateway.listenAddress=10.77.255.1"), "DaemonSet", "sluice")
+	containers, _, _ := unstructured.NestedSlice(sluice.Object, "spec", "template", "spec", "containers")
+	args := containers[0].(map[string]any)["args"]
+	for _, want := range []string{"--transparent-http-port=3180", "--transparent-tls-port=3443", "--transparent-dns-port=3053"} {
+		assert.Contains(t, args, want)
+	}
+}
+
+// TestChart_TokenBrokerClientCertificateIsMountedOnlyWhenNamed checks garamsh/mvmd#1336: with
+// tokenBroker.clientCertificate the gateway mounts that Secret's two keys read-only and passes them
+// as --token-broker-cert-file and --token-broker-key-file (sluice ADR 0016), and without it the
+// gateway has neither, as before.
+func TestChart_TokenBrokerClientCertificateIsMountedOnlyWhenNamed(t *testing.T) {
+	gateway := func(objs []*unstructured.Unstructured) (args []string, mount, volume map[string]any) {
+		ds := find(t, objs, "DaemonSet", "sluice")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		container := containers[0].(map[string]any)
+		args, _, _ = unstructured.NestedStringSlice(container, "args")
+		mounts, _, _ := unstructured.NestedSlice(container, "volumeMounts")
+		for _, m := range mounts {
+			if m.(map[string]any)["name"] == "token-broker-client" {
+				mount = m.(map[string]any)
+			}
+		}
+		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		for _, v := range volumes {
+			if v.(map[string]any)["name"] == "token-broker-client" {
+				volume = v.(map[string]any)
+			}
+		}
+		return args, mount, volume
+	}
+
+	for _, c := range []struct{ name, set, cert, key string }{
+		{"the default keys", "tokenBroker.clientCertificate.secret=svid", "tls.crt", "tls.key"},
+		{"keys named", "tokenBroker.clientCertificate.secret=svid,tokenBroker.clientCertificate.certKey=svid.pem,tokenBroker.clientCertificate.keyKey=svid-key.pem", "svid.pem", "svid-key.pem"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args, mount, volume := gateway(render(t, append(slices.Clone(allOnValues), "--set", c.set)...))
+			assert.Contains(t, args, "--token-broker-cert-file=/etc/sluice/token-broker-client/tls.crt")
+			assert.Contains(t, args, "--token-broker-key-file=/etc/sluice/token-broker-client/tls.key")
+			require.NotNil(t, mount, "the certificate is mounted")
+			assert.Equal(t, "/etc/sluice/token-broker-client", mount["mountPath"])
+			assert.Equal(t, true, mount["readOnly"])
+			require.NotNil(t, volume, "the certificate's volume is rendered")
+			name, _, _ := unstructured.NestedString(volume, "secret", "secretName")
+			assert.Equal(t, "svid", name)
+			items, _, _ := unstructured.NestedSlice(volume, "secret", "items")
+			assert.Equal(t, []any{
+				map[string]any{"key": c.cert, "path": "tls.crt"},
+				map[string]any{"key": c.key, "path": "tls.key"},
+			}, items)
+		})
+	}
+
+	// The control: a broker without one, and no broker, give the gateway neither flag.
+	for _, args := range [][]string{allOnValues, nil} {
+		got, mount, volume := gateway(render(t, args...))
+		for _, a := range got {
+			assert.NotContains(t, a, "--token-broker-cert-file")
+			assert.NotContains(t, a, "--token-broker-key-file")
+		}
+		assert.Nil(t, mount, "no certificate is mounted")
+		assert.Nil(t, volume, "no certificate volume is rendered")
+	}
 }

@@ -49,7 +49,7 @@ func (s *Server) ApplyPlugins(ctx context.Context, req *v1alpha2.ApplyPluginsReq
 			Services: services,
 		})
 	}
-	execs, err := s.machines.ApplyPlugins(ctx, id, plugins)
+	execs, err := s.machines.ApplyPlugins(machine.WithContainer(ctx, req.GetContainer()), id, plugins)
 	if err != nil {
 		return nil, status(err)
 	}

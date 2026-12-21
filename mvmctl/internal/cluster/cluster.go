@@ -112,7 +112,7 @@ func NewPlan(s State, target string) (Plan, error) {
 	}
 
 	if len(s.CRDs) == 0 {
-		p.Refusals = append(p.Refusals, "the release of mvmd's CRDs cannot be read: the cluster has no CRD of mvmd.garam.sh")
+		p.Refusals = append(p.Refusals, "the release of mvmd's CRDs cannot be read: the cluster has no CRD of sandbox.garam.sh")
 	}
 	var crds []string
 	for _, c := range s.CRDs {

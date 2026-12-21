@@ -220,6 +220,27 @@ func TestAuthZEN_SendsTheAccessEvaluationOfADR0125(t *testing.T) {
 	assert.Equal(t, int32(1), p.tokens.Load(), "the access token is reused while it lasts")
 }
 
+func TestAuthZEN_ContextCarriesTheCallersActorWhenItHasOne(t *testing.T) {
+	p := newFakePDP(t)
+	z := newTestAuthZEN(t, p)
+	with := access("alice", nodeapi.ActionExec)
+	with.Caller.Actor = node.Actor{Issuer: "https://bots.example", Subject: "bot-1"}
+	_, err := z.decide(t.Context(), with)
+	require.NoError(t, err)
+	_, err = z.decide(t.Context(), access("alice", nodeapi.ActionExec))
+	require.NoError(t, err)
+	noIssuer := access("alice", nodeapi.ActionExec)
+	noIssuer.Caller.Actor = node.Actor{Subject: "bot-2"}
+	_, err = z.decide(t.Context(), noIssuer)
+	require.NoError(t, err)
+	require.Len(t, p.asked, 3)
+	assert.Equal(t, map[string]any{"type": "bot", "id": "bot-1", "properties": map[string]any{"iss": "https://bots.example"}}, p.asked[0].Context["actor"])
+	assert.Equal(t, map[string]any{"type": "bot", "id": "bot-2"}, p.asked[2].Context["actor"])
+	assert.Equal(t, "alice", p.asked[0].Subject.ID, "the subject is the caller either way")
+	assert.NotContains(t, p.asked[1].Context, "actor")
+	assert.Equal(t, "alice", p.asked[1].Subject.ID)
+}
+
 func TestAuthZEN_FileActionCarriesItsPath(t *testing.T) {
 	p := newFakePDP(t)
 	z := newTestAuthZEN(t, p)
@@ -437,4 +458,34 @@ func TestAuthorizer_ADecisionIsNotReusedForACallerOfOtherGroupsOrAttributes(t *t
 	_, err = authz.Authorize(t.Context(), as([]string{"admins"}, map[string][]string{"team": {"infra"}}))
 	require.NoError(t, err)
 	assert.Equal(t, 4, d.calls, "other attributes are another decision")
+}
+
+func TestAuthorizer_ADecisionIsNotReusedForAnotherActorOfTheSameCaller(t *testing.T) {
+	var asked atomic.Int32
+	authz := newAuthorizer(deciderFunc(func(_ context.Context, a node.Access) (bool, error) {
+		asked.Add(1)
+		return a.Caller.Actor.Subject == "bot-1", nil
+	}), nil, time.Second, cacheConfig(time.Minute, time.Minute, 10))
+	as := func(issuer, actor string) node.Access {
+		a := access("alice", nodeapi.ActionWake)
+		a.Caller.Actor = node.Actor{Issuer: issuer, Subject: actor}
+		return a
+	}
+
+	allowed, err := authz.Authorize(t.Context(), as("https://bots.example", "bot-1"))
+	require.NoError(t, err)
+	require.True(t, allowed)
+	allowed, err = authz.Authorize(t.Context(), as("https://bots.example", "bot-2"))
+	require.NoError(t, err)
+	assert.False(t, allowed, "the allow of bot-1 is not given to bot-2 of the same owner")
+	allowed, err = authz.Authorize(t.Context(), as("", ""))
+	require.NoError(t, err)
+	assert.False(t, allowed, "nor to the owner without an actor")
+	assert.Equal(t, int32(3), asked.Load())
+	_, err = authz.Authorize(t.Context(), as("https://other.example", "bot-1"))
+	require.NoError(t, err)
+	assert.Equal(t, int32(4), asked.Load(), "an actor of another issuer is another actor")
+	_, err = authz.Authorize(t.Context(), as("https://bots.example", "bot-1"))
+	require.NoError(t, err)
+	assert.Equal(t, int32(4), asked.Load(), "the same actor reuses its decision")
 }

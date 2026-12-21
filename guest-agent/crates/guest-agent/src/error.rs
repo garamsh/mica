@@ -158,6 +158,8 @@ pub enum BootStep {
     ApplyUser,
     /// Starting the entrypoint.
     Entrypoint,
+    /// Making a Pod-form guest's cgroups, shared memory, `/etc` files and volumes.
+    Volumes,
 }
 
 impl fmt::Display for BootStep {
@@ -174,6 +176,7 @@ impl fmt::Display for BootStep {
             Self::MountDisks => "mount the disks",
             Self::ApplyUser => "apply the user",
             Self::Entrypoint => "start the entrypoint",
+            Self::Volumes => "make the volumes",
         })
     }
 }

@@ -15,6 +15,7 @@ Checked by reading `deploy/helm/mvmd/`, `.github/workflows/release.yml` and `lib
 - Plugins in your own registry
 - Connecting the cluster to garam
 - Plain manifests
+- Uninstall
 
 ## The release's bundle
 
@@ -29,7 +30,7 @@ Each release carries the install bundle at the tag's one version ([ADR 0178](../
 | the `mvmd-node` package | the release's apt and dnf repositories, `https://dl.garam.sh/mvmd/apt/`, for a release that is not a pre-release | the shim and its runtime handlers for a node that is not Talos ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) |
 | the `mvmctl` package | the release store and the same repositories | the operator's command, which `cluster-upgrade.md` uses; it needs no access to a node |
 
-`https://dl.garam.sh/mvmd/index.json` lists the releases; a release's entry names each file with its `sha256`, and under `images` each image's and the chart's reference and digest. Check what you install against what the release workflow signed:
+`https://dl.garam.sh/mvmd/index.json` lists the releases; a release's entry names each file with its `sha256`, and under `images` the reference and digest of each image, the chart and the Talos extension. Check what you install against what the release workflow signed:
 
 1. The files: `SHA256SUMS` with its cosign bundle, then each file against it, as [install.md](./install.md) §Install the packages does for the packages:
 
@@ -40,7 +41,20 @@ Each release carries the install bundle at the tag's one version ([ADR 0178](../
    sha256sum --check --ignore-missing SHA256SUMS
    ```
 
-2. Each image and the chart, by the digest the index entry names, with the same identity: `cosign verify --certificate-identity 'https://github.com/garamsh/mvmd/.github/workflows/release.yml@refs/tags/<tag>' --certificate-oidc-issuer https://token.actions.githubusercontent.com registry.garam.sh/mvmd/mvm-node@<digest>`; the extension's image is checked the same way. The release workflow runs the same check on each before it ends (`.github/workflows/release.yml`, "Check the signatures").
+2. The two images, the chart and the Talos extension. Each is signed by its digest in the registry, with the same identity. The tag's entry in the index lists them under `images` as `mvm-node`, `mvm-controller`, `mvmd-chart` and `mvmd-shim-talos-extension`, each with its reference and digest; check each by that digest:
+
+   ```
+   curl -fsS https://dl.garam.sh/mvmd/index.json \
+     | jq -r --arg tag '<tag>' '.releases[] | select(.version == $tag) | .images[] | "\(.reference | sub(":[^:/]*$"; ""))@\(.digest)"' \
+     | while read -r ref; do
+         cosign verify \
+           --certificate-identity 'https://github.com/garamsh/mvmd/.github/workflows/release.yml@refs/tags/<tag>' \
+           --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null \
+           && echo "verified $ref" || echo "NOT VERIFIED $ref"
+       done
+   ```
+
+   The references checked are `registry.garam.sh/mvmd/mvm-node@<digest>`, `registry.garam.sh/mvmd/mvm-controller@<digest>`, `registry.garam.sh/mvmd/charts/mvmd@<digest>` and `registry.garam.sh/mvmd/talos/mvmd-shim@<digest>`. The release workflow runs the same check on each before it ends (`.github/workflows/release.yml`, "Check the signatures").
 
 To have the cluster itself refuse an unsigned image, name that identity in the signing policy (§The signing policy).
 
@@ -78,11 +92,12 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `node.stateDir`, `node.imageStore` | the state directory on the node, mounted at the same path in the Pod, and the image cache's integrity mode |
 | `node.handlers.<handler>.config` | each handler's mvmd configuration over the chart's defaults: the defaults name the image's VMM, kernel and initrds, whose paths and digests the handler's init container reads from the image's `guest.json` and `vmm.json` at each start of the Pod, so a value here only overrides; `vmm_uid_range` and `network` are each handler's own |
 | `node.nodeAPI` | the node API's serving pair, authentication, authorization (an AuthZEN decision server in `authorization.authzen.url`, optional) and preview URL template |
-| `gateway.listenAddress` | the node address the gateway listens on; set, the node agent sets the gateway's table |
+| `gateway.listenAddress` | the node address the gateway listens on; set, the node agent sets the gateway's table and each handler's mvmd sends its workspaces there, to the ports of `gateway.transparent` |
 | `gateway.podSecurity`, `podSecurity` | the Pod Security Admission labels `enforce`, `audit` and `warn` of the gateway's namespace and of the release's namespace (§Pod Security), each `privileged` by default; a mode set to `""` puts no label |
 | `gateway.events.sink` | the CloudEvents sink of the gateway's usage and limits |
 | `tokenBroker.address`, `tokenBroker.audience` | the app token broker the operator's caller runs, and the audience of the gateway's ServiceAccount token for it ([ADR 0174](../architecture/adr/0174-the-egress-gateway-asks-a-token-broker-its-caller-runs-for-a-short-lived-access-token-of-an-app-an-organization-connected-and-the-node-agent-gives-it-each-vms-sandbox-and-principal.md) item 8); empty, no broker is set |
 | `tokenBroker.ca.configMap`, `tokenBroker.ca.key` (`ca.crt`) | a ConfigMap in `gateway.namespace` holding the PEM roots a `dns:///` broker's certificate chains to, mounted on the gateway as `--token-broker-ca-file`; empty, the gateway trusts the host's roots (§The token broker's CA) |
+| `tokenBroker.clientCertificate.secret`, `.certKey` (`tls.crt`), `.keyKey` (`tls.key`) | a Secret in `gateway.namespace` holding the PEM certificate and key the gateway shows a `dns:///` broker, such as the cluster's X.509-SVID, mounted as `--token-broker-cert-file` and `--token-broker-key-file`; sluice reads them again at each new connection; empty, the gateway shows none and the projected ServiceAccount token alone authenticates it |
 
 ### Callers outside the cluster
 
@@ -96,7 +111,7 @@ node:
       jwt:
         - issuer:
             url: https://idp.example.com        # https only; its discovery document is read from here
-            audiences: [mvmd-node-api]
+            audiences: [sandbox-node-api]
           claimMappings:
             username: {claim: sub, prefix: "idp:"}      # a prefix is required, if only ""
             groups: {claim: groups, prefix: "idp:"}     # optional
@@ -133,7 +148,7 @@ kubectl -n <broker-namespace> get configmap <broker-ca> -o jsonpath='{.data.ca\.
 kubectl -n mvmd-gateway create configmap broker-ca --from-file=ca.crt=broker-ca.crt
 ```
 
-and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. garam's connector issues a new certificate each time it starts and replaces it every 60 days. sluice releases after v0.1.0-dev.3 read the CA file again at each new connection to the broker and keep the connections open (garamsh/sluice#23), so the gateway follows the ConfigMap with no restart once `host/go.mod` pins such a release. sluice v0.1.0-dev.3, which this chart's `gateway.image.tag` names until then, reads the file once, at start: restart it after the CA changes, `kubectl -n mvmd-gateway rollout restart daemonset/sluice`.
+and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. garam's connector issues a new certificate each time it starts and replaces it every 60 days. sluice v0.1.0-dev.5, which this chart's `gateway.image.tag` names and `host/go.mod` pins, reads the CA file again at each new connection to the broker and keeps the connections open (garamsh/sluice#23, #25), so the gateway follows the ConfigMap with no restart. sluice v0.1.0-dev.3 and earlier read the file once, at start: a cluster that sets `gateway.image.tag` to one of them restarts it after the CA changes, `kubectl -n mvmd-gateway rollout restart daemonset/sluice`.
 
 Our own test cluster's values are `deploy/helm/mvmd/ci/test-cluster-values.yaml`: Talos nodes with the state on a user volume at `/var/mnt/mvmd-state` without verity, and the taint `mvmd.garam.sh/bot`.
 
@@ -163,7 +178,7 @@ The node agent's Pod is privileged and uses the host's network and PID namespace
 The cluster's signing policy is the operator's ([ADR 0149](../architecture/adr/0149-a-clusters-trustpolicy-is-one-cluster-scoped-resource-named-default-and-lib-trust-checks-a-sigstore-bundle-or-a-notation-signature-the-caller-fetched-refusing-nothing-unless-a-signature-is-required.md)): one cluster-scoped `TrustPolicy` named `default`, which the node agent reads before it runs a workspace plugin and `mvm-controller`'s image webhook reads before it admits an image. No policy trusts nothing and requires nothing, so a signature is checked and reported and nothing is refused. Name the signers you trust, and set `requireSignature` once every image and plugin your workspaces use is signed by one of them:
 
 ```yaml
-apiVersion: mvmd.garam.sh/v1alpha1
+apiVersion: sandbox.garam.sh/v1alpha1
 kind: TrustPolicy
 metadata:
   name: default
@@ -188,3 +203,21 @@ mvmd does not connect to garam, and garam has no access to the cluster through m
 ## Plain manifests
 
 `make manifests VERSION=<tag>` packages the chart at that version and renders it into `deploy/manifests/mvmd-<tag>.yaml`, with the namespace `mvmd-system` and the webhook's pair from cert-manager, so the file holds no private key. Apply it with `kubectl apply --server-side -f`. The file is rendered without a cluster, so the node check above does not run: check `kubectl get node -o jsonpath='{.items[*].status.runtimeHandlers[*].name}'` names `mvmd-light` and `mvmd-computer` first.
+
+## Uninstall
+
+The rehearsal on a k3s node (garamsh/mvmd#1119) ran `helm uninstall` and `apt purge mvmd-node` and found the k3s template, `/var/lib/mvmd`, `/run/mvmd` and the CRDs left. The commands below that remove those were not run.
+
+1. Delete the workspaces (`SandboxClaim`s, `SandboxWarmPool`s and `Sandbox`es) while the chart still runs.
+2. `helm uninstall mvmd --namespace mvmd-system`. It deletes the gateway's namespace with the Secrets in it, the gateway's key and the routes' keys among them, so keep a copy of any you need.
+3. On each node, remove the package where one was installed, `sudo apt purge mvmd-node` or `sudo dnf remove mvmd-node`, then the directories the chart's Pods wrote: `sudo rm -rf /var/lib/mvmd /run/mvmd /var/lib/sluice/state /run/sluice`. Where you set `node.stateDir`, remove that directory in place of `/var/lib/mvmd`. A Talos node has no shell, and this step does not cover it.
+4. On a k3s node, remove the template you copied, `sudo rm /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`, or only the two `runtimes` tables you added to a template of your own, then restart `k3s` or `k3s-agent`. On a kubeadm node, restart containerd.
+5. Delete the CRDs, which Helm keeps. **Deleting a CRD deletes every object of its kind in the cluster.** Leave agent-sandbox's four, the last four below, where anything else uses them.
+
+   ```
+   kubectl delete crd \
+     egresspolicies.sandbox.garam.sh egressroutes.sandbox.garam.sh \
+     sandboxsnapshots.sandbox.garam.sh trustpolicies.sandbox.garam.sh \
+     sandboxes.agents.x-k8s.io sandboxclaims.extensions.agents.x-k8s.io \
+     sandboxtemplates.extensions.agents.x-k8s.io sandboxwarmpools.extensions.agents.x-k8s.io
+   ```

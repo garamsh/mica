@@ -20,11 +20,11 @@ import (
 
 // AnnotationNodeEndpoint is the Sandbox annotation that holds the address of
 // the node API serving the Sandbox's VM (ADR 0118 item 4).
-const AnnotationNodeEndpoint = "mvmd.garam.sh/node-endpoint"
+const AnnotationNodeEndpoint = "sandbox.garam.sh/node-endpoint"
 
 // ConditionGuestReady is the Sandbox condition that reports the VM's Guest
 // Agent and its probes (ADR 0118 item 2, ADR 0057).
-const ConditionGuestReady = "mvmd.garam.sh/GuestReady"
+const ConditionGuestReady = "sandbox.garam.sh/GuestReady"
 
 // The reasons ConditionGuestReady is given.
 const (
@@ -155,11 +155,18 @@ type heldVM struct {
 	key       string
 	machineID string
 	podUID    string
+	netns     string
 	stopped   bool
 	disk      *diskSleep
 	memory    *podMemory
 	stale     []snapshotRef
 	layers    []string
+	// main is the Kubernetes name of the Pod's main container, layout its
+	// containers, and running the name in the Machine of each that runs, by
+	// Kubernetes name.
+	main    string
+	layout  *podLayout
+	running map[string]string
 }
 
 // vm answers the VM a call acts on, kept in s's records.
@@ -167,7 +174,7 @@ func (h heldVM) vm(s *Shim) *vm {
 	return &vm{runtime: h.runtime, key: h.key, machineID: h.machineID, sleep: s.sleep, shim: s}
 }
 
-// vmLocked answers the VM of a container, kept in s's records. The caller
+// vmLocked answers the VM of a sandbox, kept in s's records. The caller
 // holds s.mu.
 func (s *Shim) vmLocked(c *container) *vm {
 	return &vm{runtime: s.runtimes[c.Handler], key: c.ID, machineID: c.MachineID, sleep: s.sleep, shim: s}
@@ -182,13 +189,19 @@ func (s *Shim) heldVMs() map[nodeapi.Sandbox]heldVM {
 		if c.Kind != kindSandbox || c.Pod.Namespace == "" || c.Pod.Name == "" {
 			continue
 		}
-		vmc := s.recs.sandboxContainer(c.ID)
-		if vmc == nil || vmc.MachineID == "" {
+		vmc := c
+		if vmc.MachineID == "" {
 			continue
 		}
 		h := heldVM{
-			runtime: s.runtimes[vmc.Handler], key: vmc.ID, machineID: vmc.MachineID, podUID: c.Pod.UID, stopped: vmc.Proc.Status == statusStopped,
+			runtime: s.runtimes[vmc.Handler], key: vmc.ID, machineID: vmc.MachineID, podUID: c.Pod.UID, netns: vmc.NetNS, stopped: vmc.Proc.Status == statusStopped,
 			stale: slices.Clone(vmc.StaleSnapshots), layers: slices.Clone(vmc.PluginLayers),
+		}
+		h.main, h.layout, h.running = s.mainLocked(vmc), vmc.Layout, map[string]string{}
+		for _, k := range s.recs.containersOf(vmc.ID) {
+			if k.Proc.Status == statusRunning {
+				h.running[k.KubernetesName] = k.Name
+			}
 		}
 		if vmc.Disk != nil {
 			d := *vmc.Disk

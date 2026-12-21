@@ -22,12 +22,23 @@ type machine struct {
 	// console is closed when the Machine's VMM ends, which ends its console sessions; nil while
 	// no session has opened since the VMM started.
 	console chan struct{}
+	// guestScope is the guest's own root: for an image-form Machine its one root, for a Pod-form
+	// one what lies outside every container.
+	guestScope
+	fence *fence
+	// containers are the containers of a Pod-form Machine, by name; their reports are in pb.
+	containers map[string]*podContainer
+}
+
+// guestScope is one root of a guest the calls reach: the guest's own, or a container's.
+type guestScope struct {
 	// user is the user the entrypoint runs as, in the form Create Machine takes it.
 	user string
-	// env is the Machine's environment as Create Machine recorded it or the last Start gave it.
-	env   map[string]string
-	fence *fence
-	// files is the guest's filesystem, which the file calls reach while the Machine is Running.
+	// env is the environment as Create Machine recorded it or the last Start gave it.
+	env map[string]string
+	// workingDir and imageDigest are what a command takes its defaults from, below env and user.
+	workingDir, imageDigest string
+	// files is the filesystem, which the file calls reach while the Machine is Running.
 	files *guestFiles
 	// execs are the commands the guest was asked to run, by exec identifier.
 	execs map[string]*guestExec
@@ -35,6 +46,10 @@ type machine struct {
 	// often each "<plugin>/<service>" started; a Machine that leaves Running merges none.
 	plugins       []*v1alpha2.Plugin
 	serviceStarts map[string]int
+}
+
+func newScope(user string, env map[string]string, workingDir, imageDigest string) guestScope {
+	return guestScope{user: user, env: env, workingDir: workingDir, imageDigest: imageDigest, files: newGuestFiles(), execs: map[string]*guestExec{}}
 }
 
 func (m *machine) running() bool {
@@ -53,11 +68,17 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		if m.pb.GetGuestAgent() == nil && m.pb.GetOsBoot() == nil {
 			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal, featurePlugins}}
+			if m.pb.GetPod() != nil {
+				m.pb.GuestAgent.Features = append(m.pb.GuestAgent.Features, featureContainers)
+			}
 		}
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 	default:
+		m.endContainers(s.now())
 		m.cutShort("the Machine left Running")
-		m.plugins = nil
+		for _, sc := range m.scopes() {
+			sc.plugins = nil
+		}
 		if m.console != nil {
 			close(m.console)
 			m.console = nil
@@ -130,6 +151,13 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 		if _, ok := s.bootSets[req.GetOsBoot().GetBootSet()]; !ok {
 			return nil, invalid("the node offers no boot set " + req.GetOsBoot().GetBootSet())
 		}
+	} else if req.GetPod() != nil {
+		// A Pod-form Machine has no image, and an image volume's image is the node's.
+		for _, v := range req.GetPod().GetVolumes() {
+			if _, ok := s.images[v.GetImageDigest()]; v.GetMedium() == v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE && !ok {
+				return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "image "+v.GetImageDigest()+" of volume "+v.GetName()+" is not on the node")
+			}
+		}
 	} else if _, ok := s.images[req.GetImageDigest()]; !ok {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "image "+req.GetImageDigest()+" is not on the node")
 	}
@@ -148,7 +176,7 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 			return nil, invalid("disk " + a.GetDiskId() + " has no ext4 to mount at " + a.GetMountPath())
 		}
 	}
-	m := &machine{pb: describe(req), user: req.GetUser(), env: envOf(req.GetEnv()), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
+	m := &machine{pb: describe(req), guestScope: newScope(req.GetUser(), envOf(req.GetEnv()), req.GetWorkingDir(), req.GetImageDigest()), created: proto.CloneOf(req), request: req.GetRequestId(), containers: map[string]*podContainer{}}
 	if address != "" {
 		m.pb.Addresses = []string{address}
 	}
@@ -172,7 +200,12 @@ func (s *Server) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineReq
 
 // validateSpec refuses what this node cannot give a Machine before anything is taken.
 func validateSpec(req *v1alpha2.CreateMachineRequest) error {
-	if req.GetOsBoot() != nil {
+	if err := v1alpha2.CheckPodForm(req); err != nil {
+		return invalid(err.Error())
+	}
+	if req.GetPod() != nil {
+		// The Pod form's own rules were checked above.
+	} else if req.GetOsBoot() != nil {
 		if err := validateOSForm(req); err != nil {
 			return err
 		}
@@ -251,6 +284,7 @@ func describe(req *v1alpha2.CreateMachineRequest) *v1alpha2.Machine {
 		pb.OsBoot = proto.CloneOf(req.GetOsBoot())
 		pb.Kernel = ""
 	}
+	pb.Pod = proto.CloneOf(req.GetPod())
 	for _, e := range req.GetEnv() {
 		pb.EnvNames = append(pb.EnvNames, e.GetName())
 	}
@@ -318,6 +352,8 @@ func (s *Server) StartMachine(_ context.Context, req *v1alpha2.StartMachineReque
 	}
 	if m.pb.GetOsBoot() == nil {
 		m.pb.KernelDigest = KernelDigest
+	}
+	if m.pb.GetOsBoot() == nil && m.pb.GetPod() == nil {
 		uid, gid, err := resolveUser(m.user)
 		if err != nil {
 			return nil, err

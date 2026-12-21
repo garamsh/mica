@@ -2,8 +2,8 @@
 The egress gateway, sluice at the release mvmd pins (ADR 0151), one per selected node on the host's
 network, in a namespace of its own that holds its key Secret and the EgressRoutes' Secrets
 (ADR 0175). It reads no API object; its control socket, which mvm-node sets the table on, is on the
-node at /run/sluice. It runs as root with no capability, so it owns the node directories it writes
-and reads its keys at mode 0400.
+node at /run/sluice. It runs as root with no capability by default (gateway.podSecurityContext and
+gateway.securityContext), so it owns the node directories it writes and reads its keys at mode 0400.
 */ -}}
 {{- if .Values.gateway.enabled -}}
 {{- $gw := .Values.gateway -}}
@@ -65,10 +65,31 @@ spec:
         {{- end }}
       {{- end }}
       securityContext:
-        runAsUser: 0
-        runAsGroup: 0
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml $gw.podSecurityContext | nindent 8 }}
+      {{- /*
+      sluice refuses a key file that is a link, and each file of a Secret volume is a link into
+      ..data. The Secret is mounted apart, and an init container of the node agent's image, which
+      has a shell (sluice's own image is distroless and has none), copies each regular key file,
+      the links followed and the dot entries skipped, into a memory volume at mode 0400 as
+      sluice's own user, where sluice reads them. A key put in the Secret later is read at the
+      next start of the Pod: roll the DaemonSet out.
+      */}}
+      initContainers:
+        - name: copy-keys
+          image: {{ include "mvmd.image" (dict "image" .Values.node.image "root" .) }}
+          imagePullPolicy: {{ .Values.node.image.pullPolicy }}
+          command:
+            - sh
+            - -ec
+            - for f in /etc/sluice/keys-secret/*; do [ -f "$f" ] && install -m 0400 "$f" /etc/sluice/keys/; done
+          securityContext:
+            {{- toYaml $gw.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: keys-secret
+              mountPath: /etc/sluice/keys-secret
+              readOnly: true
+            - name: keys
+              mountPath: /etc/sluice/keys
       containers:
         - name: sluice
           image: {{ printf "%s:%s" $gw.image.repository $gw.image.tag }}
@@ -103,11 +124,12 @@ spec:
             {{- if .Values.tokenBroker.ca.configMap }}
             - --token-broker-ca-file=/etc/sluice/token-broker-ca/ca.crt
             {{- end }}
+            {{- if .Values.tokenBroker.clientCertificate.secret }}
+            - --token-broker-cert-file=/etc/sluice/token-broker-client/tls.crt
+            - --token-broker-key-file=/etc/sluice/token-broker-client/tls.key
+            {{- end }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
+            {{- toYaml $gw.securityContext | nindent 12 }}
           {{- with $gw.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
@@ -135,6 +157,11 @@ spec:
               mountPath: /etc/sluice/token-broker-ca
               readOnly: true
             {{- end }}
+            {{- if .Values.tokenBroker.clientCertificate.secret }}
+            - name: token-broker-client
+              mountPath: /etc/sluice/token-broker-client
+              readOnly: true
+            {{- end }}
       volumes:
         - name: run
           hostPath:
@@ -145,10 +172,13 @@ spec:
           hostPath:
             path: /var/lib/sluice/state
             type: DirectoryOrCreate
-        - name: keys
+        - name: keys-secret
           secret:
             secretName: {{ $gw.keySecretName }}
             defaultMode: 0400
+        - name: keys
+          emptyDir:
+            medium: Memory
         {{- if $gw.events.tokenSecretName }}
         - name: events-token
           secret:
@@ -178,6 +208,20 @@ spec:
             items:
               - key: {{ required "tokenBroker.ca.key must name the CA's key in tokenBroker.ca.configMap" .key }}
                 path: ca.crt
+        {{- end }}
+        {{- end }}
+        {{- with .Values.tokenBroker.clientCertificate }}
+        {{- if .secret }}
+        {{- /* The gateway's client certificate and key for the broker, such as the cluster's X.509-SVID, from a Secret the operator keeps in this namespace; the gateway reads them again at each new connection. */}}
+        - name: token-broker-client
+          secret:
+            secretName: {{ .secret }}
+            defaultMode: 0400
+            items:
+              - key: {{ required "tokenBroker.clientCertificate.certKey must name the certificate's key in tokenBroker.clientCertificate.secret" .certKey }}
+                path: tls.crt
+              - key: {{ required "tokenBroker.clientCertificate.keyKey must name the private key's key in tokenBroker.clientCertificate.secret" .keyKey }}
+                path: tls.key
         {{- end }}
         {{- end }}
 {{- end }}

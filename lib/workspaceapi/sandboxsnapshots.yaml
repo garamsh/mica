@@ -3,9 +3,9 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: sandboxsnapshots.mvmd.garam.sh
+  name: sandboxsnapshots.sandbox.garam.sh
 spec:
-  group: mvmd.garam.sh
+  group: sandbox.garam.sh
   scope: Namespaced
   names:
     kind: SandboxSnapshot
@@ -39,7 +39,7 @@ spec:
           description: >-
             A snapshot of a Sandbox's VM, its memory and its disks. Creating one takes the
             snapshot on the node that runs the Sandbox, deleting one deletes the snapshot there,
-            and a Sandbox of the same namespace annotated mvmd.garam.sh/from-snapshot with its
+            and a Sandbox of the same namespace annotated sandbox.garam.sh/from-snapshot with its
             name is restored from it on that node.
           type: object
           required: [spec]
@@ -66,13 +66,13 @@ spec:
               type: object
               properties:
                 node:
-                  description: The node whose mvmd holds the snapshot.
+                  description: The node that holds the snapshot.
                   type: string
                 handler:
-                  description: The runtime handler, the RuntimeClass, of the mvmd that holds it.
+                  description: The runtime handler that holds it. Opaque to a caller.
                   type: string
                 snapshotID:
-                  description: The snapshot's identifier on that mvmd.
+                  description: The snapshot's identifier on that node. Opaque to a caller.
                   type: string
                 digest:
                   description: The digest of the snapshot's OCI manifest, its reference.
@@ -80,6 +80,11 @@ spec:
                 imageDigest:
                   description: The digest of the image the snapshotted VM runs.
                   type: string
+                images:
+                  description: The image digests of the Pod's containers the snapshotted VM runs, by their Kubernetes names.
+                  type: object
+                  additionalProperties:
+                    type: string
                 sizeBytes:
                   description: The disk space the node's files for the snapshot occupy.
                   type: integer

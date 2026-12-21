@@ -10,7 +10,7 @@ import (
 // Sandbox was made Suspended and its Pod ended, which the Sandbox's next Pod is restored from
 // (ADR 0118 item 2, ADR 0187). The node agent writes it, as JSON of SuspendSnapshot, and takes it
 // off once a Pod has been restored from it.
-const AnnotationSuspendSnapshot = "mvmd.garam.sh/suspend-snapshot"
+const AnnotationSuspendSnapshot = "sandbox.garam.sh/suspend-snapshot"
 
 // OperatingModeSuspended is the value of a Sandbox's spec.operatingMode that ends its Pod.
 const OperatingModeSuspended = "Suspended"
@@ -26,6 +26,9 @@ type SuspendSnapshot struct {
 	Digest     string `json:"digest"`
 	// ImageDigest is the image of the VM the snapshot was taken of.
 	ImageDigest string `json:"imageDigest,omitempty"`
+	// Images are the image digests of the Pod's containers the snapshot was taken of, by their
+	// Kubernetes names; a Pod restored from it runs the same images by name (ADR 0193 item 6.4).
+	Images map[string]string `json:"images,omitempty"`
 }
 
 // ParseSuspendSnapshot reads the value of AnnotationSuspendSnapshot, refusing one that does not

@@ -15,11 +15,11 @@ import (
 
 // AnnotationPluginsStatus is the Sandbox annotation in which the node agent
 // writes the state of each plugin the Sandbox lists (ADR 0122 item 10).
-const AnnotationPluginsStatus = "mvmd.garam.sh/plugins-status"
+const AnnotationPluginsStatus = "sandbox.garam.sh/plugins-status"
 
 // ConditionPlugins is the Sandbox condition that is true when every plugin
 // the Sandbox wants is applied, its reason the first that is not.
-const ConditionPlugins = "mvmd.garam.sh/Plugins"
+const ConditionPlugins = "sandbox.garam.sh/Plugins"
 
 // maxPlugins is how many plugins a list may name, the most the Guest Agent
 // merges.
@@ -98,6 +98,9 @@ type wantedPlugin struct {
 	Repository string
 	Digest     trust.Digest
 	Pinned     bool
+	// Container is the Kubernetes name of the container the plugin is
+	// merged into; empty is the main container.
+	Container string
 }
 
 // pluginEntry is a list entry as JSON. An entry without "enabled" is
@@ -107,6 +110,9 @@ type pluginEntry struct {
 	Ref     string          `json:"ref"`
 	Options json.RawMessage `json:"options,omitempty"`
 	Enabled *bool           `json:"enabled,omitempty"`
+	// Container is the Pod's container whose root the plugin is merged
+	// into; empty is the Pod's main container.
+	Container string `json:"container,omitempty"`
 }
 
 // parsePlugins reads a plugin list: a JSON array of at most maxPlugins
@@ -139,7 +145,7 @@ func parsePlugins(value string) ([]wantedPlugin, error) {
 		if e.Ref == "" {
 			return nil, fmt.Errorf("entry %d (%s): no ref", i, e.Name)
 		}
-		p := wantedPlugin{Name: e.Name, Ref: e.Ref, Enabled: e.Enabled == nil || *e.Enabled}
+		p := wantedPlugin{Name: e.Name, Ref: e.Ref, Enabled: e.Enabled == nil || *e.Enabled, Container: e.Container}
 		p.Repository, p.Digest, p.Pinned = splitRef(e.Ref)
 		out = append(out, p)
 	}

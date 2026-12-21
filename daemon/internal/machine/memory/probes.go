@@ -40,9 +40,17 @@ func (g *Guest) feed(id machine.MachineID) *probeFeed {
 // current is what a stream sends on open: the result of every probe of the
 // last boot description in its order, or, where the guest took none, of every
 // probe it holds a result of, in the order they were first set.
-func (g *Guest) current(id machine.MachineID, f *probeFeed) []machine.ProbeResult {
+func (g *Guest) current(ctx context.Context, id machine.MachineID, f *probeFeed) []machine.ProbeResult {
 	var names []string
-	if boots := g.boots[id]; len(boots) > 0 {
+	if name := machine.ContainerOf(ctx); name != "" {
+		if c := g.containers[id][name]; c != nil {
+			for _, p := range c.spec.Probes {
+				names = append(names, p.Name)
+			}
+		} else {
+			names = f.order
+		}
+	} else if boots := g.boots[id]; len(boots) > 0 {
 		for _, p := range boots[len(boots)-1].Probes {
 			names = append(names, p.Name)
 		}
@@ -124,10 +132,10 @@ func (g *Guest) WatchProbes(ctx context.Context, id machine.MachineID, send func
 	}
 	stream := &probeStream{changes: make(chan machine.ProbeResult, probeFeedBuffer), end: make(chan error, 1)}
 	g.mu.Lock()
-	f := g.feed(id)
+	f := g.feed(scope(ctx, id))
 	f.opens++
 	f.streams[stream] = true
-	initial := g.current(id, f)
+	initial := g.current(ctx, id, f)
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
@@ -151,4 +159,10 @@ func (g *Guest) WatchProbes(ctx context.Context, id machine.MachineID, send func
 			return ctx.Err()
 		}
 	}
+}
+
+// SetContainerProbeResult is SetProbeResult for a probe of the container of a
+// Pod-form Machine, whose stream is its own.
+func (g *Guest) SetContainerProbeResult(id machine.MachineID, container string, result machine.ProbeResult) {
+	g.SetProbeResult(scope(machine.WithContainer(context.Background(), container), id), result)
 }

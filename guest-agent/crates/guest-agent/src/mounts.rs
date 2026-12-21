@@ -36,7 +36,7 @@ const OVERLAY_OPTIONS: &str = "lowerdir=/mnt/image,upperdir=/mnt/disk/upper,work
 #[derive(Debug, Default)]
 pub struct LinuxMounts;
 
-fn mount_at(
+pub(crate) fn mount_at(
     source: Option<&str>,
     target: &Path,
     fstype: Option<&str>,
@@ -48,7 +48,7 @@ fn mount_at(
 }
 
 /// Create `dir`, which may already hold what an earlier boot of this root disk left.
-fn create_dir_if_absent(dir: &str) -> io::Result<()> {
+pub(crate) fn create_dir_if_absent(dir: impl AsRef<Path>) -> io::Result<()> {
     match fs::create_dir(dir) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
         _ => Ok(()),
@@ -58,7 +58,7 @@ fn create_dir_if_absent(dir: &str) -> io::Result<()> {
 /// Delete the files of the initramfs at `root`, as `switch_root(8)` does, leaving every mount.
 ///
 /// Nothing is deleted unless `root` is a ramfs or a tmpfs: a root on a disk is not ours to empty.
-fn free_initramfs(root: &Path) -> io::Result<()> {
+pub(crate) fn free_initramfs(root: &Path) -> io::Result<()> {
     const RAMFS_MAGIC: u64 = 0x8584_58f6;
     const TMPFS_MAGIC: u64 = 0x0102_1994;
     let kind = u64::try_from(nix::sys::statfs::statfs(root)?.filesystem_type().0).unwrap_or(0);
@@ -202,11 +202,14 @@ impl Mounts for LinuxMounts {
         )?;
         // /usr, /opt and /etc are overlays of their own from the first boot, so a plugin's layers
         // can be merged in and out of them while the guest runs (ADR 0122 item 4).
-        merge_at_boot(&Paths {
-            image: IMAGE.into(),
-            disk: DISK.into(),
-            root: ROOT.into(),
-        })
+        merge_at_boot(
+            &Paths {
+                image: IMAGE.into(),
+                disk: DISK.into(),
+                root: ROOT.into(),
+            },
+            MsFlags::empty(),
+        )
     }
 
     fn switch_root(&self) -> io::Result<()> {
@@ -290,7 +293,7 @@ fn create_store(store: &Path) -> io::Result<()> {
 ///
 /// The file under `root` is created empty where missing, and an existing one is shadowed, never
 /// written. An error names the file's path and nothing of its content.
-fn place_files_in(root: &Path, store: &Path, files: &[BootFile]) -> io::Result<()> {
+pub(crate) fn place_files_in(root: &Path, store: &Path, files: &[BootFile]) -> io::Result<()> {
     if let Some(parent) = store.parent() {
         create_parents(parent)?;
     }
@@ -319,7 +322,7 @@ const MAX_LINKS: usize = 40;
 /// The path `path` names in `root`, as a path under `root`: every link in it, the last included,
 /// is followed with an absolute target read from `root`, not from the agent's own. A part that
 /// does not exist ends the walk, and what follows it is kept as given.
-fn resolve_within(root: &Path, path: &str) -> io::Result<PathBuf> {
+pub(crate) fn resolve_within(root: &Path, path: &str) -> io::Result<PathBuf> {
     use std::collections::VecDeque;
     use std::path::Component;
     let mut rest: VecDeque<std::ffi::OsString> = Path::new(path)

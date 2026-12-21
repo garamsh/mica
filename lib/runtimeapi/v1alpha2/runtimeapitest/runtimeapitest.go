@@ -84,6 +84,11 @@ type Config struct {
 	// CorruptLayer is the digest of a file the node's layer directory holds whose content does
 	// not hash to it, which Layers checks an attach refuses. A node with Layers needs one.
 	CorruptLayer string
+
+	// Pods is set by a node that serves the Pod form of Create Machine and the container calls
+	// (release 10). PodForm and Containers run only then, and are skipped on a node that does not
+	// serve them yet.
+	Pods bool
 	// Timeout bounds each call and each wait for an event; zero is 5 minutes, room for a boot of
 	// a real guest.
 	Timeout time.Duration
@@ -137,6 +142,8 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("BootSets", func(t *testing.T) { BootSets(t, cfg) })
 	t.Run("Layers", func(t *testing.T) { Layers(t, cfg) })
 	t.Run("Hardware", func(t *testing.T) { Hardware(t, cfg) })
+	t.Run("PodForm", func(t *testing.T) { PodForm(t, cfg) })
+	t.Run("Containers", func(t *testing.T) { Containers(t, cfg) })
 }
 
 // armedFor is the length the scenarios renew the deadline to: longer than any run of them.

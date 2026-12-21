@@ -7,9 +7,10 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use guest_agent::{
-    Accounts, BootFile, Clock, Console, DiskDevice, DiskError, DiskMount, Disks, EndMethod,
-    Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers, MachineIdentity, Mounts,
-    Network, NetworkConfig, Power, Resources, System, Users, Uuid,
+    Accounts, BootFile, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount, Disks,
+    EndMethod, Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers,
+    MachineIdentity, Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, System, Users,
+    Uuid, VolumeSpec,
 };
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -71,6 +72,21 @@ impl Mounts for Unused {
     }
     fn mount_host_directory(&self, _: &str, _: &str) -> io::Result<()> {
         Ok(())
+    }
+}
+
+impl Pod for Unused {
+    fn mount_root_disk(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+    fn switch_root(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn prepare(&self, _: &[VolumeSpec], _: &NetworkConfig, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+    fn create(&self, _: &ContainerSpec, _: &Path) -> io::Result<Arc<dyn Sandbox>> {
+        Err(io::Error::other("no containers here"))
     }
 }
 
@@ -172,6 +188,7 @@ impl Layers for Unused {
 
 fn system(log: &Log) -> System {
     System {
+        pod: Arc::new(Unused),
         mounts: Arc::new(Unused),
         network: Arc::new(Unused),
         power: Arc::new(Recorder(log.clone())),

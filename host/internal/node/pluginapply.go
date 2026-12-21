@@ -1,9 +1,11 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -20,8 +22,8 @@ import (
 // the VM by giving AnnotationRestartRequested a new value, and the node agent
 // records the value it acted on in AnnotationRestartObserved.
 const (
-	AnnotationRestartRequested = "mvmd.garam.sh/restart-requested"
-	AnnotationRestartObserved  = "mvmd.garam.sh/restart-observed"
+	AnnotationRestartRequested = "sandbox.garam.sh/restart-requested"
+	AnnotationRestartObserved  = "sandbox.garam.sh/restart-observed"
 )
 
 // featurePlugins is the Guest Agent feature Apply plugins needs (ADR 0122
@@ -41,6 +43,9 @@ type readyPlugin struct {
 	at     int
 	want   wantedPlugin
 	pulled pulledPlugin
+	// in is the name in the Machine of the container whose root the plugin
+	// is merged into, once it is known.
+	in string
 }
 
 // layers are the digests of the plugin's usr layer and, when it has one, its
@@ -104,7 +109,16 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 			// Offered again it is refused again, and the list merged twice.
 			set(r, PluginFailed, ReasonBaseMismatch, "%s", p.refused[h.machineID][pluginKey(r)])
 		default:
-			apply = append(apply, r)
+			name := cmp.Or(r.want.Container, h.main)
+			switch {
+			case h.layout != nil && !h.layout.has(name):
+				set(r, PluginFailed, ReasonApplyFailed, "the Pod has no container %q to merge it into", name)
+			case h.running[name] == "":
+				set(r, PluginPulling, ReasonWaitingForVM, "%s is on the node; container %q is not running", r.want.Ref, name)
+			default:
+				r.in = h.running[name]
+				apply = append(apply, r)
+			}
 		}
 	}
 	attached := map[string]bool{}
@@ -136,7 +150,7 @@ func (p *Plugins) applyPlugins(ctx context.Context, h heldVM, ready []readyPlugi
 		if known && last == key || !known && len(apply) == 0 && len(attached) == 0 {
 			break
 		}
-		_, err := h.runtime.ApplyPlugins(ctx, &v1alpha2.ApplyPluginsRequest{MachineId: h.machineID, Plugins: guestPlugins(apply)})
+		err := h.applyAll(ctx, apply, last)
 		if err == nil {
 			p.applied[h.machineID] = key
 			break
@@ -212,9 +226,37 @@ func appliedKey(apply []readyPlugin) string {
 	var b strings.Builder
 	b.WriteString("applied:")
 	for _, r := range apply {
-		b.WriteString(pluginKey(r) + ";")
+		b.WriteString(r.in + "/" + pluginKey(r) + ";")
 	}
 	return b.String()
+}
+
+// applyAll has the guest merge apply into the roots of their containers, each
+// container its own plugins in order, and unmerge every plugin of a container
+// last named, which apply no longer names. A VM whose list is empty and never
+// merged one has its main container's unmerged.
+func (h heldVM) applyAll(ctx context.Context, apply []readyPlugin, last string) error {
+	groups := map[string][]readyPlugin{}
+	for _, r := range apply {
+		groups[r.in] = append(groups[r.in], r)
+	}
+	running := slices.Collect(maps.Values(h.running))
+	for entry := range strings.SplitSeq(strings.TrimPrefix(last, "applied:"), ";") {
+		if in, _, ok := strings.Cut(entry, "/"); ok && slices.Contains(running, in) {
+			if _, named := groups[in]; !named {
+				groups[in] = nil
+			}
+		}
+	}
+	if len(groups) == 0 {
+		groups[h.running[h.main]] = nil
+	}
+	for _, in := range slices.Sorted(maps.Keys(groups)) {
+		if _, err := h.runtime.ApplyPlugins(ctx, &v1alpha2.ApplyPluginsRequest{MachineId: h.machineID, Container: in, Plugins: guestPlugins(groups[in])}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // pluginKey names one plugin by its name and manifest digest.
@@ -303,16 +345,51 @@ func (s *Shim) restartVM(ctx context.Context, h heldVM, hardware *v1alpha2.Hardw
 		return fmt.Errorf("stop the VM: %w", err)
 	}
 	_, err := h.runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: h.machineID, Hardware: hardware})
-	if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED {
-		if _, err := h.runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: h.machineID, Hardware: &v1alpha2.Hardware{}}); err != nil {
+	unsupported := v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED
+	if unsupported {
+		refused := err
+		if _, err = h.runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: h.machineID, Hardware: &v1alpha2.Hardware{}}); err != nil {
 			return fmt.Errorf("start the VM without the hardware it was refused: %w", err)
 		}
-		return fmt.Errorf("%w: %v", errHardwareUnsupported, err)
-	}
-	if err != nil {
+		err = fmt.Errorf("%w: %v", errHardwareUnsupported, refused)
+	} else if err != nil {
 		return fmt.Errorf("start the VM: %w", err)
 	}
-	return nil
+	if rerr := s.replayContainers(ctx, h); rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	return err
+}
+
+// replayContainers starts again the containers that ran in the VM h before its
+// restart, each on the writable layer the restart kept (RA-195; ADR 0193 item
+// 1.6): the restart ended each container with its VM, and the runtime starts
+// it again under its name. A container that had ended before the restart, an
+// init container that had run, is not started again.
+func (s *Shim) replayContainers(ctx context.Context, h heldVM) error {
+	s.mu.Lock()
+	var replay []*container
+	for _, c := range s.recs.containersOf(h.key) {
+		if c.Proc.Status == statusRunning && len(c.Run) > 0 {
+			replay = append(replay, c)
+		}
+	}
+	s.mu.Unlock()
+	var errs []error
+	for _, c := range replay {
+		s.mu.Lock()
+		name := c.Name
+		c.Proc.Relayed = 0
+		err := s.save()
+		s.mu.Unlock()
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if _, err := h.runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: h.machineID, Name: name}); err != nil {
+			errs = append(errs, runtimeError("start container "+name+" in machine "+h.machineID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // restartIfAsked restarts the VM h once per value of the Sandbox's

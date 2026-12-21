@@ -19,7 +19,7 @@ func TestParse_AppliesTheDefaults(t *testing.T) {
 	c, err := Parse([]byte(minimalConfig))
 	require.NoError(t, err)
 	assert.True(t, c.Authentication.ServiceAccount.On())
-	assert.Equal(t, []string{"mvmd-node-api"}, c.Authentication.ServiceAccount.Audiences)
+	assert.Equal(t, []string{"sandbox-node-api"}, c.Authentication.ServiceAccount.Audiences)
 	assert.Equal(t, time.Hour, c.Authentication.ServiceAccount.MaxTokenLifetime)
 	assert.Equal(t, 5*time.Second, *c.Authorization.Cache.AllowTTL)
 	assert.Equal(t, 5*time.Second, *c.Authorization.Cache.DenyTTL)

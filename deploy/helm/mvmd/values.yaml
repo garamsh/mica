@@ -11,6 +11,14 @@ nodeSelector:
 # scheduling, for nodes the operator keeps for workspaces with a taint.
 tolerations: []
 
+# The capabilities each RuntimeClass announces in sandbox.garam.sh/capabilities (ADR 0194 item 6),
+# by class name, as the comma-separated list the specification defines. A class not named here
+# announces what its nodes serve: node-api and node-wake once node.nodeAPI.tlsSecretName is set,
+# egress once the gateway's table is set (gateway.listenAddress), and always suspend-memory,
+# snapshot, template-restore, plugins, display, trust-policy and multi-container. An empty string announces none.
+# Never list grow-disk, which mvmd does not do.
+runtimeClassCapabilities: {}
+
 # Make the release's namespace, as the plain manifests do; helm install --create-namespace is the
 # chart's way.
 createNamespace: false
@@ -34,11 +42,28 @@ node:
     # Empty is the chart's appVersion.
     tag: ""
     pullPolicy: IfNotPresent
+  # The node's own kubelet identity (system:node:<name>), which mvm-node reads a Pod's image pull
+  # secrets with: the API server's Node authorizer lets it read only the Secrets of Pods bound to
+  # this node, so no Secret is readable as mvm-node's ServiceAccount. kubeconfig is the kubelet's
+  # kubeconfig on the host and pkiDir the directory of the client certificate it names, both
+  # mounted read-only at the same path. The defaults are Talos's; kubeadm and most other
+  # distributions keep the kubeconfig at /etc/kubernetes/kubelet.conf, so set kubeconfig for any
+  # other distribution (the file must exist on every node, as the mount is a hostPath File). The
+  # certificate is read again when the kubelet rotates it. A node without the file refuses a Pod's
+  # pull when the Pod names an image pull secret, and pulls a Pod that names none. An empty
+  # kubeconfig mounts nothing.
+  kubelet:
+    kubeconfig: /etc/kubernetes/kubeconfig-kubelet
+    pkiDir: /var/lib/kubelet/pki
   # mvmd's state directory on the node, mounted at the same path in the Pods (hostPath), so a path
   # mvmd records is the host's. Each handler's mvmd keeps its state in <stateDir>/<handler>, and the
   # node agent its records in <stateDir>/mvm-node. The image cache under it needs an ext4 with
   # fs-verity unless imageStore.integrity is digest-at-pull (ADR 0171).
   stateDir: /var/lib/mvmd
+  # containerd's run directory on the node, mounted at the same path in mvm-node, which relays a
+  # container's stdio through the FIFOs the CRI makes under it (<dir>/io.containerd.grpc.v1.cri/
+  # containers/<id>/io/); without it exec and logs have nothing to open.
+  containerdRunDir: /run/containerd
   # image_store of each handler's mvmd: integrity is fs-verity or digest-at-pull (ADR 0171), and
   # rehashOnBoot, under digest-at-pull alone, measures an image's file again before each boot.
   imageStore:
@@ -50,13 +75,15 @@ node:
   # the Driver's section (firecracker or cloud_hypervisor) with the image's VMM, kernel and initrd
   # and their digests, conversion with the image's converter initrd, disk.mkfs and supervision, its
   # VMM cgroups under /sys/fs/cgroup/<handler>-vmm. vmm_uid_range and network have no default:
-  # two handlers on one node take ranges and prefixes that do not overlap.
+  # two handlers on one node take ranges and prefixes that do not overlap, and network names of
+  # their own, which their taps and nftables tables are named by.
   handlers:
     mvmd-light:
       driver: firecracker
       config:
         vmm_uid_range: {first: 100000, count: 4096}
         network:
+          name: mvl
           ipv4_prefix: 10.77.0.0/24
           ipv4_gateway: 10.77.0.1
           resolvers: [10.77.0.1]
@@ -65,6 +92,7 @@ node:
       config:
         vmm_uid_range: {first: 104096, count: 4096}
         network:
+          name: mvc
           ipv4_prefix: 10.77.1.0/24
           ipv4_gateway: 10.77.1.1
           resolvers: [10.77.1.1]
@@ -112,8 +140,6 @@ controller:
     tag: ""
     pullPolicy: IfNotPresent
   replicas: 1
-  # The most Sandboxes the cluster holds; 0 is no limit.
-  maxSandboxes: 0
   runtimeClasses: [mvmd-light, mvmd-computer]
   imageCheckTimeout: 5s
   # A ConfigMap of PEM registry certificate authorities trusted beside the system's, by name, with
@@ -148,7 +174,7 @@ gateway:
   image:
     repository: registry.garam.sh/sluice
     # The sluice release mvmd pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
-    tag: v0.1.0-dev.3
+    tag: v0.1.0-dev.5
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
@@ -159,17 +185,33 @@ gateway:
   listenAddress: ""
   proxyPort: 3128
   llmPort: 3129
-  # The transparent listeners, 0 for none; a port here turns on mvmd's network.gateway for it
-  # (ADR 0173). The pinned sluice release predates them.
+  # The gateway's listeners mvmd sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173),
+  # 0 for none. With listenAddress set all three are needed: they turn on each handler's
+  # network.gateway, without which no workspace reaches the gateway.
   transparent:
-    httpPort: 0
-    tlsPort: 0
-    dnsPort: 0
+    httpPort: 3180
+    tlsPort: 3443
+    dnsPort: 3053
   # The CloudEvents sink the gateway sends usage and limits to (ADR 0118 item 6), and a Secret in
   # the gateway's namespace whose key token is the bearer token sent with them; empty sends none.
   events:
     sink: ""
     tokenSecretName: ""
+  # The Pod's and the container's securityContext, as the Pod and the container take them. The
+  # defaults run as root with no capability and a read-only root filesystem, because the gateway's
+  # hostPath directories (/run/sluice and /var/lib/sluice/state) are made by the kubelet and owned
+  # by root, and the gateway writes both. The image's own user is 65532; running as it needs those
+  # directories owned by it first.
+  podSecurityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
   resources: {}
 
 # The app token broker the caller runs (ADR 0174): its address, unix:///<path> or
@@ -187,6 +229,15 @@ tokenBroker:
   ca:
     configMap: ""
     key: ca.crt
+  # clientCertificate is a Secret in gateway.namespace holding the certificate and private key, PEM,
+  # the gateway shows a dns:/// broker (sluice ADR 0016), such as the cluster's X.509-SVID; mounted
+  # read-only and passed as --token-broker-cert-file and --token-broker-key-file, which sluice reads
+  # again at each new connection. The operator, or a tool such as cert-manager, keeps the Secret.
+  # Empty, the gateway shows none and the projected ServiceAccount token alone authenticates it.
+  clientCertificate:
+    secret: ""
+    certKey: tls.crt
+    keyKey: tls.key
 
 # agent-sandbox's chart, at the version controller/go.mod pins, with its extensions on.
 agent-sandbox:

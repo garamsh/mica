@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -77,6 +77,7 @@ const (
 	opDisk
 	opProbes
 	opResize
+	opContainer
 )
 
 // errCut is a stream that ended before its last message: the connection
@@ -188,6 +189,9 @@ func mapError(op operation, err error) error {
 	if errors.Is(err, errCut) {
 		return fmt.Errorf("%w: %v", machine.ErrGuestUnreachable, err)
 	}
+	if errors.Is(err, machine.ErrPodUnsupported) {
+		return err
+	}
 	var ended *dialError
 	if errors.As(err, &ended) {
 		return fmt.Errorf("%w: the agent VMM has ended: %w", machine.ErrGuestUnreachable, machine.ErrVMMEnded)
@@ -243,6 +247,8 @@ func mapError(op operation, err error) error {
 			return fmt.Errorf("%w: %s", machine.ErrFileAbsent, msg)
 		case opDisk:
 			return fmt.Errorf("%w: %s", machine.ErrDiskUnknown, msg)
+		case opContainer:
+			return fmt.Errorf("%w: %s", machine.ErrContainerAbsent, msg)
 		}
 	case codes.FailedPrecondition:
 		if !notBooted {
@@ -361,6 +367,11 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		},
 		Network: networkConfig(boot.Network),
 	}
+	if p := boot.Pod; p != nil {
+		req.Pod = podForm(p)
+		req.ImageUuid = ""
+		req.Run = nil
+	}
 	if d := boot.HostDirectory; d != nil {
 		req.HostDirectory = &guestv1alpha1.HostDirectory{Tag: machine.HostDirectoryTag, MountPath: d.MountPath}
 	}
@@ -375,6 +386,9 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 				hello.GetAgentVersion(), hello.GetApiVersions(), apiVersion)
 		}
 		booted.Agent = machine.GuestAgent{Version: hello.GetAgentVersion(), Features: commonFeatures(hello.GetFeatures())}
+		if boot.Pod != nil && !slices.Contains(booted.Agent.Features, machine.FeatureContainers) {
+			return machine.ErrPodUnsupported
+		}
 		// The time is read here, after the agent has answered: the agent
 		// listens some time after the VMM starts.
 		req.HostUnixNanos = hostUnixNanos(boot.Clock)
@@ -458,6 +472,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 	err := g.run(ctx, id, opExec, func(c guestv1alpha1.GuestServiceClient) error {
 		resp, err := c.Exec(ctx, &guestv1alpha1.ExecRequest{
 			ExecId:         string(exec),
+			Container:      machine.ContainerOf(ctx),
 			Argv:           spec.Command,
 			Env:            spec.Env,
 			WorkingDir:     spec.WorkingDir,
@@ -487,7 +502,7 @@ func terminalSize(t *machine.TerminalSize) *guestv1alpha1.TerminalSize {
 // may repeat it.
 func (g *Guest) ResizeTerminal(ctx context.Context, id machine.MachineID, exec machine.ExecID, size machine.TerminalSize) error {
 	return g.run(ctx, id, opResize, func(c guestv1alpha1.GuestServiceClient) error {
-		_, err := c.ResizeTerminal(ctx, &guestv1alpha1.ResizeTerminalRequest{ExecId: string(exec), Size: terminalSize(&size)})
+		_, err := c.ResizeTerminal(ctx, &guestv1alpha1.ResizeTerminalRequest{ExecId: string(exec), Container: machine.ContainerOf(ctx), Size: terminalSize(&size)})
 		return err
 	})
 }
@@ -499,7 +514,7 @@ func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec m
 	next := after
 	var passed bool
 	err := g.run(ctx, id, opExec, func(c guestv1alpha1.GuestServiceClient) error {
-		req := &guestv1alpha1.ReadExecOutputRequest{ExecId: string(exec), AfterOffset: next}
+		req := &guestv1alpha1.ReadExecOutputRequest{ExecId: string(exec), Container: machine.ContainerOf(ctx), AfterOffset: next}
 		if !passed {
 			req.TailBytes = tail
 		}
@@ -545,7 +560,7 @@ func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec m
 func (g *Guest) ReadFile(ctx context.Context, id machine.MachineID, path string, send func(chunk []byte) error) error {
 	var sent uint64
 	return g.run(ctx, id, opFile, func(c guestv1alpha1.GuestServiceClient) error {
-		stream, err := c.ReadFile(ctx, &guestv1alpha1.ReadFileRequest{Path: path})
+		stream, err := c.ReadFile(ctx, &guestv1alpha1.ReadFileRequest{Path: path, Container: machine.ContainerOf(ctx)})
 		if err != nil {
 			return err
 		}
@@ -589,7 +604,7 @@ func (g *Guest) WriteFile(ctx context.Context, id machine.MachineID, path string
 		if err != nil {
 			return err
 		}
-		if err := stream.Send(&guestv1alpha1.WriteFileRequest{Part: &guestv1alpha1.WriteFileRequest_Start{Start: &guestv1alpha1.WriteFileStart{Path: path, Owner: idsToWire(owner)}}}); err != nil {
+		if err := stream.Send(&guestv1alpha1.WriteFileRequest{Part: &guestv1alpha1.WriteFileRequest_Start{Start: &guestv1alpha1.WriteFileStart{Path: path, Container: machine.ContainerOf(ctx), Owner: idsToWire(owner)}}}); err != nil {
 			return sendFailure(stream, err)
 		}
 		hash := sha256.New()
@@ -644,6 +659,7 @@ func (g *Guest) PatchFile(ctx context.Context, id machine.MachineID, path, baseD
 	err := g.run(ctx, id, opPatch, func(c guestv1alpha1.GuestServiceClient) error {
 		resp, err := c.PatchFile(ctx, &guestv1alpha1.PatchFileRequest{
 			Path:           path,
+			Container:      machine.ContainerOf(ctx),
 			BaseDigest:     baseDigest,
 			ExpectedDigest: expectedDigest,
 			Patch:          patch,
@@ -668,7 +684,7 @@ func (g *Guest) PatchFile(ctx context.Context, id machine.MachineID, path, baseD
 // RemoveFile implements machine.Guest.
 func (g *Guest) RemoveFile(ctx context.Context, id machine.MachineID, path string) error {
 	return g.run(ctx, id, opRemove, func(c guestv1alpha1.GuestServiceClient) error {
-		_, err := c.RemoveFile(ctx, &guestv1alpha1.RemoveFileRequest{Path: path})
+		_, err := c.RemoveFile(ctx, &guestv1alpha1.RemoveFileRequest{Path: path, Container: machine.ContainerOf(ctx)})
 		return err
 	})
 }
@@ -692,7 +708,7 @@ func (g *Guest) FindDisk(ctx context.Context, id machine.MachineID, a machine.Di
 
 // ApplyPlugins implements machine.Guest (ADR 0180 item 4).
 func (g *Guest) ApplyPlugins(ctx context.Context, id machine.MachineID, plugins []machine.GuestPlugin) ([]machine.PluginServiceExec, error) {
-	req := &guestv1alpha1.ApplyPluginsRequest{Plugins: make([]*guestv1alpha1.Plugin, 0, len(plugins))}
+	req := &guestv1alpha1.ApplyPluginsRequest{Container: machine.ContainerOf(ctx), Plugins: make([]*guestv1alpha1.Plugin, 0, len(plugins))}
 	for _, p := range plugins {
 		services := make([]*guestv1alpha1.PluginService, 0, len(p.Services))
 		for _, svc := range p.Services {
@@ -758,7 +774,7 @@ func (g *Guest) ReleaseDisk(ctx context.Context, id machine.MachineID, disk mach
 // Signal implements machine.Guest.
 func (g *Guest) Signal(ctx context.Context, id machine.MachineID, exec machine.ExecID, signal int32) error {
 	return g.run(ctx, id, opSignal, func(c guestv1alpha1.GuestServiceClient) error {
-		_, err := c.Signal(ctx, &guestv1alpha1.SignalRequest{ExecId: string(exec), Signal: signal})
+		_, err := c.Signal(ctx, &guestv1alpha1.SignalRequest{ExecId: string(exec), Container: machine.ContainerOf(ctx), Signal: signal})
 		return err
 	})
 }
@@ -768,7 +784,7 @@ func (g *Guest) Signal(ctx context.Context, id machine.MachineID, exec machine.E
 func (g *Guest) WriteExecInput(ctx context.Context, id machine.MachineID, exec machine.ExecID, offset uint64, data []byte, closeInput bool) (machine.ExecInput, error) {
 	var taken machine.ExecInput
 	err := g.run(ctx, id, opInput, func(c guestv1alpha1.GuestServiceClient) error {
-		resp, err := c.WriteExecInput(ctx, &guestv1alpha1.WriteExecInputRequest{ExecId: string(exec), Offset: offset, Data: data, Close: closeInput})
+		resp, err := c.WriteExecInput(ctx, &guestv1alpha1.WriteExecInputRequest{ExecId: string(exec), Container: machine.ContainerOf(ctx), Offset: offset, Data: data, Close: closeInput})
 		if err != nil {
 			return err
 		}
@@ -793,7 +809,7 @@ func (g *Guest) ListFiles(ctx context.Context, id machine.MachineID, path string
 	var last string
 	var sent bool
 	return g.run(ctx, id, opFile, func(c guestv1alpha1.GuestServiceClient) error {
-		stream, err := c.ListFiles(ctx, &guestv1alpha1.ListFilesRequest{Path: path})
+		stream, err := c.ListFiles(ctx, &guestv1alpha1.ListFilesRequest{Path: path, Container: machine.ContainerOf(ctx)})
 		if err != nil {
 			return err
 		}
@@ -833,7 +849,7 @@ func (g *Guest) SearchFiles(ctx context.Context, id machine.MachineID, path, pat
 	var last string
 	var sent bool
 	return g.run(ctx, id, opSearch, func(c guestv1alpha1.GuestServiceClient) error {
-		stream, err := c.SearchFiles(ctx, &guestv1alpha1.SearchFilesRequest{Path: path, Pattern: pattern})
+		stream, err := c.SearchFiles(ctx, &guestv1alpha1.SearchFilesRequest{Path: path, Container: machine.ContainerOf(ctx), Pattern: pattern})
 		if err != nil {
 			return err
 		}
@@ -860,5 +876,121 @@ func (g *Guest) SearchFiles(ctx context.Context, id machine.MachineID, path, pat
 			}
 			last, sent = run[len(run)-1], true
 		}
+	})
+}
+
+// podForm is the Pod-form part of a boot as the agent takes it.
+func podForm(p *machine.GuestPod) *guestv1alpha1.PodForm {
+	form := &guestv1alpha1.PodForm{ShareProcessNamespace: p.ShareProcessNamespace}
+	for _, v := range p.Volumes {
+		var medium guestv1alpha1.VolumeMedium
+		switch v.Medium {
+		case machine.VolumeDisk:
+			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_DISK
+		case machine.VolumeMemory:
+			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_MEMORY
+		case machine.VolumeImage:
+			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_IMAGE
+		}
+		form.Volumes = append(form.Volumes, &guestv1alpha1.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, ImageUuid: v.ImageUUID})
+	}
+	return form
+}
+
+// containerStatus is a container as the agent answers it.
+func containerStatus(c *guestv1alpha1.Container) (machine.GuestContainerStatus, error) {
+	var status machine.GuestContainerStatus
+	switch c.GetState() {
+	case guestv1alpha1.ContainerState_CONTAINER_STATE_CREATED:
+		status.State = machine.ContainerCreated
+	case guestv1alpha1.ContainerState_CONTAINER_STATE_RUNNING:
+		status.State = machine.ContainerRunning
+	case guestv1alpha1.ContainerState_CONTAINER_STATE_EXITED:
+		status.State = machine.ContainerExited
+	default:
+		return status, fmt.Errorf("the guest agent sent container state %v, which this daemon does not know", c.GetState())
+	}
+	if p := c.GetProcess(); p != nil {
+		rec, err := execRecord(p)
+		if err != nil {
+			return status, err
+		}
+		status.Process = &rec
+	}
+	return status, nil
+}
+
+// CreateContainer implements machine.Guest.
+func (g *Guest) CreateContainer(ctx context.Context, id machine.MachineID, c machine.GuestContainer) (machine.GuestContainerStatus, error) {
+	req := &guestv1alpha1.CreateContainerRequest{
+		Name:               c.Name,
+		KubernetesName:     c.KubernetesName,
+		ImageUuid:          c.ImageUUID,
+		ImageDigest:        string(c.Image),
+		Command:            c.Run.Command,
+		Env:                c.Run.Env,
+		User:               c.Run.User,
+		WorkingDir:         c.Run.WorkingDir,
+		Files:              runFiles(c.Files),
+		Probes:             runProbes(c.Probes),
+		CpuMillis:          c.CPUMillis,
+		MemoryBytes:        c.MemoryBytes,
+		WritableLayerBytes: c.WritableLayerBytes,
+		Terminal:           terminalSize(c.Terminal),
+		Stdin:              c.Stdin,
+		NoNewPrivileges:    c.NoNewPrivileges,
+		ReadOnlyRoot:       c.ReadOnlyRoot,
+	}
+	if c.CapabilitiesSet || len(c.Capabilities) > 0 {
+		req.Capabilities = &guestv1alpha1.Capabilities{Names: c.Capabilities}
+	}
+	for _, m := range c.Mounts {
+		req.Mounts = append(req.Mounts, &guestv1alpha1.VolumeMount{Volume: m.Volume, Path: m.Path, SubPath: m.SubPath, ReadOnly: m.ReadOnly})
+	}
+	var status machine.GuestContainerStatus
+	err := g.run(ctx, id, opContainer, func(cl guestv1alpha1.GuestServiceClient) error {
+		resp, err := cl.CreateContainer(ctx, req)
+		if err != nil {
+			return err
+		}
+		status, err = containerStatus(resp.GetContainer())
+		return err
+	})
+	return status, err
+}
+
+// StartContainer implements machine.Guest.
+func (g *Guest) StartContainer(ctx context.Context, id machine.MachineID, name string) (machine.GuestContainerStatus, error) {
+	var status machine.GuestContainerStatus
+	err := g.run(ctx, id, opContainer, func(cl guestv1alpha1.GuestServiceClient) error {
+		resp, err := cl.StartContainer(ctx, &guestv1alpha1.StartContainerRequest{Name: name})
+		if err != nil {
+			return err
+		}
+		status, err = containerStatus(resp.GetContainer())
+		return err
+	})
+	return status, err
+}
+
+// StopContainer implements machine.Guest.
+func (g *Guest) StopContainer(ctx context.Context, id machine.MachineID, name string, signal int32, grace time.Duration) (machine.GuestContainerStatus, error) {
+	var status machine.GuestContainerStatus
+	err := g.run(ctx, id, opContainer, func(cl guestv1alpha1.GuestServiceClient) error {
+		resp, err := cl.StopContainer(ctx, &guestv1alpha1.StopContainerRequest{Name: name, Signal: signal, Grace: protoDuration(grace)})
+		if err != nil {
+			return err
+		}
+		status, err = containerStatus(resp.GetContainer())
+		return err
+	})
+	return status, err
+}
+
+// DeleteContainer implements machine.Guest.
+func (g *Guest) DeleteContainer(ctx context.Context, id machine.MachineID, name string) error {
+	return g.run(ctx, id, opContainer, func(cl guestv1alpha1.GuestServiceClient) error {
+		_, err := cl.DeleteContainer(ctx, &guestv1alpha1.DeleteContainerRequest{Name: name})
+		return err
 	})
 }

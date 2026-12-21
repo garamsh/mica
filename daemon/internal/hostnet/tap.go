@@ -94,15 +94,16 @@ func hostNet(a netip.Addr) *net.IPNet {
 	return &net.IPNet{IP: a.AsSlice(), Mask: net.CIDRMask(a.BitLen(), a.BitLen())}
 }
 
-// ours lists the taps of the adapter in the namespace, by name.
-func ours() (map[string]netlink.Link, error) {
+// ours lists the taps of the daemon in the namespace, by name. Another
+// daemon's taps, whose names start otherwise, are not listed.
+func (nm names) ours() (map[string]netlink.Link, error) {
 	links, err := netlink.LinkList()
 	if err != nil {
 		return nil, fmt.Errorf("list links: %w", err)
 	}
 	taps := make(map[string]netlink.Link)
 	for _, l := range links {
-		if l.Type() == "tuntap" && isTapName(l.Attrs().Name) {
+		if l.Type() == "tuntap" && nm.isTapName(l.Attrs().Name) {
 			taps[l.Attrs().Name] = l
 		}
 	}
@@ -112,8 +113,8 @@ func ours() (map[string]netlink.Link, error) {
 // isTapName reports whether the name has the exact form tapName makes: the
 // prefix and 11 lowercase hexadecimal characters. A device of any other name,
 // "mvmd0" among them, is the operator's.
-func isTapName(name string) bool {
-	rest, ok := strings.CutPrefix(name, tapPrefix)
+func (nm names) isTapName(name string) bool {
+	rest, ok := strings.CutPrefix(name, nm.tap)
 	if !ok || len(rest) != tapHexLen {
 		return false
 	}

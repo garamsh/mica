@@ -3,9 +3,9 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: egressroutes.mvmd.garam.sh
+  name: egressroutes.sandbox.garam.sh
 spec:
-  group: mvmd.garam.sh
+  group: sandbox.garam.sh
   scope: Cluster
   names:
     kind: EgressRoute
@@ -38,7 +38,7 @@ spec:
             a credential is put in for, the models an LLM route allows, and where the credential
             comes from, a Secret of the egress gateway's namespace or an app connection, never
             the credential itself. An EgressPolicy names it by its name, which is a DNS label. A
-            workspace sends "{mvmd-route:<name>}" in place of the credential.
+            workspace sends "{sandbox-route:<name>}" in place of the credential.
           type: object
           required: [spec]
           properties:

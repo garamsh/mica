@@ -585,3 +585,54 @@ func TestChunked_RefusesContentWhoseDigestIsNotTheDescriptors(t *testing.T) {
 	assert.ErrorIs(t, err, oraserr.ErrMismatchedDigest)
 	assert.Empty(t, reg.blobs)
 }
+
+// A registry that keeps a fifth of a chunk each time would need a fourth resume: the push stops after
+// the third, four sends of the chunk in all, naming the chunk and what the registry holds. The
+// control keeps a quarter, which three resumes finish.
+func TestChunked_FailsAChunkThatNeedsMoreThanThreeResumes(t *testing.T) {
+	for name, c := range map[string]struct {
+		keep    int
+		wantErr bool
+	}{
+		"a quarter kept each time": {keep: 262144},
+		"a fifth kept each time":   {keep: 209715, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := newFakeRegistry()
+			var mu sync.Mutex
+			sends := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var from, to int
+				if _, err := fmt.Sscanf(r.Header.Get("Content-Range"), "%d-%d", &from, &to); err == nil && r.Method == http.MethodPatch && from >= 1048576 && from < 2097152 {
+					mu.Lock()
+					sends++
+					mu.Unlock()
+					body, _ := io.ReadAll(r.Body)
+					kept := body[:min(len(body), c.keep)]
+					r.Body = io.NopCloser(strings.NewReader(string(kept)))
+					r.ContentLength = int64(len(kept))
+					r.Header.Set("Content-Range", fmt.Sprintf("%d-%d", from, from+len(kept)-1))
+				}
+				reg.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			dir, usr := bigLayout(t)
+			target, err := plugin.NewChunked(repository(t, srv), bodyLimit)
+			require.NoError(t, err)
+
+			_, err = plugin.Push(t.Context(), dir, target, nil)
+			mu.Lock()
+			assert.Equal(t, 4, sends, "the chunk is sent once and resumed three times")
+			mu.Unlock()
+			if !c.wantErr {
+				require.NoError(t, err)
+				assert.Equal(t, usr, reg.blobs[digestOf(usr)])
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "the chunk at 1048576")
+			assert.Contains(t, err.Error(), fmt.Sprintf("the registry holds %d bytes again after resuming this chunk 3 times", 1048576+4*c.keep))
+			assert.NotContains(t, reg.blobs, digestOf(usr), "no blob is closed")
+		})
+	}
+}

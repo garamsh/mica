@@ -1,4 +1,4 @@
-// Package workspaceapi holds the Kubernetes resources of mvmd's own group, mvmd.garam.sh, that a
+// Package workspaceapi holds the Kubernetes resources of mvmd's own group, sandbox.garam.sh, that a
 // workspace's cluster serves: their Go types and the CustomResourceDefinitions beside them.
 package workspaceapi
 
@@ -9,7 +9,7 @@ import (
 )
 
 // GroupVersion is the group and version of every resource in this package.
-var GroupVersion = schema.GroupVersion{Group: "mvmd.garam.sh", Version: "v1alpha1"}
+var GroupVersion = schema.GroupVersion{Group: "sandbox.garam.sh", Version: "v1alpha1"}
 
 // AddToScheme registers this package's resources in a scheme, as a client of the API server needs.
 func AddToScheme(s *runtime.Scheme) error {

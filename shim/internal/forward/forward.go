@@ -7,22 +7,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/status"
 
 	"github.com/garamsh/mvmd/lib/shimapi"
 	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
 )
 
-// The failures a caller branches on, each the node agent's answer.
+// The failures a caller branches on, each the node agent's answer but
+// ErrUnavailable, which is also a node agent that could not be reached, as
+// while it restarts.
 var (
 	ErrNotFound           = errors.New("not found")
 	ErrAlreadyExists      = errors.New("already exists")
 	ErrFailedPrecondition = errors.New("failed precondition")
 	ErrInvalid            = errors.New("invalid")
+	ErrUnavailable        = errors.New("unavailable")
 )
 
 // Stdio names the host paths containerd opened for a process's streams.
@@ -90,10 +95,21 @@ type Forwarder struct {
 	handler string
 }
 
+// ReachBound is how long a call waits for the node agent to be reachable, as
+// while it restarts, before it fails with ErrUnavailable (ADR 0205).
+const ReachBound = 30 * time.Second
+
 // Connect dials the node agent's socket that cfg names and checks that it
 // serves the shim API version this shim speaks. opts are added to the
-// connection's own, such as the stats handler that traces each call.
+// connection's own, such as the stats handler that traces each call. Each call
+// the Forwarder makes waits up to ReachBound for the node agent to be
+// reachable.
 func Connect(ctx context.Context, cfg Config, opts ...grpc.DialOption) (*Forwarder, error) {
+	return connect(ctx, cfg, ReachBound, opts...)
+}
+
+func connect(ctx context.Context, cfg Config, bound time.Duration, opts ...grpc.DialOption) (*Forwarder, error) {
+	opts = append(opts, grpc.WithChainUnaryInterceptor(waitReachable(bound)))
 	conn, err := shimapi.Dial(ctx, cfg.Socket, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("connect to the node agent: %w", err)
@@ -104,6 +120,33 @@ func Connect(ctx context.Context, cfg Config, opts ...grpc.DialOption) (*Forward
 // Close closes the connection to the node agent.
 func (f *Forwarder) Close() error {
 	return f.conn.Close()
+}
+
+// waitReachable makes a call wait for the node agent, where it would fail on a
+// missing socket or a refused connection. It waits before the call is sent,
+// for the connection to be ready, up to bound from the call's start or until
+// the call's context ends, whichever is sooner. It then sends the call once and
+// answers what the call answers, an Unavailable among them: a call is never
+// sent again, since the node agent may have carried it out before the
+// connection broke. The call itself is not bounded, so a Wait runs as long as
+// its context lives.
+func waitReachable(bound time.Duration) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		waitCtx, cancel := context.WithTimeout(ctx, bound)
+		defer cancel()
+		for state := cc.GetState(); state != connectivity.Ready; state = cc.GetState() {
+			if state == connectivity.Idle {
+				cc.Connect()
+			}
+			if !cc.WaitForStateChange(waitCtx, state) {
+				if ctx.Err() != nil {
+					return status.FromContextError(ctx.Err()).Err()
+				}
+				return status.Errorf(codes.Unavailable, "the node agent at %s was not reachable within %s", strings.TrimPrefix(cc.Target(), "passthrough:///"), bound)
+			}
+		}
+		return invoker(ctx, method, req, reply, cc, opts...)
+	}
 }
 
 // translate turns the node agent's status into the sentinel a caller branches
@@ -126,6 +169,8 @@ func translate(call string, err error) error {
 		sentinel = ErrFailedPrecondition
 	case codes.InvalidArgument:
 		sentinel = ErrInvalid
+	case codes.Unavailable:
+		sentinel = ErrUnavailable
 	default:
 		return fmt.Errorf("%s: node agent answered %v: %s", call, st.Code(), st.Message())
 	}

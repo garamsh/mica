@@ -33,6 +33,9 @@ type ExecSpec struct {
 	// written with WriteExecInput, whatever Stdin says. It needs a guest whose
 	// agent serves FeatureTerminal.
 	Terminal *TerminalSize
+	// Container is the container of a Pod-form Machine whose root the command
+	// runs in; empty is the guest's own root.
+	Container string
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -196,6 +199,12 @@ const (
 
 // The errors a Guest returns, which the lifecycle maps to outcome kinds.
 var (
+	// ErrPodUnsupported is what Boot returns for a Pod-form boot description
+	// sent to an agent that does not serve FeatureContainers: it would mount
+	// nothing of the Pod, so the boot is refused before the description is sent.
+	ErrPodUnsupported = errors.New("the Guest Agent does not serve " + FeatureContainers + ", which a Pod-form Machine needs")
+	// ErrContainerAbsent is a container the guest does not hold.
+	ErrContainerAbsent = errors.New("the guest holds no such container")
 	// ErrGuestUnreachable is a call that did not reach the Guest Agent.
 	ErrGuestUnreachable = errors.New("the Guest Agent is not reachable")
 	// ErrExecAbsent is an exec the guest holds no record of.
@@ -296,6 +305,9 @@ type GuestBoot struct {
 	// the reading (ADR 0044). A nil Clock sends no time and leaves the guest's
 	// clock as its kernel set it.
 	Clock WallClock
+	// Pod is set for a Pod-form Machine, whose guest mounts the root disk
+	// alone, takes no image and runs nothing: ImageUUID and Run are then unset.
+	Pod *GuestPod
 }
 
 // IDs are a uid and a gid as a guest numbers them: the user a Machine's
@@ -324,6 +336,11 @@ type GuestSize struct {
 	MemoryBytes uint64
 }
 
+// Every call of Guest that acts inside the guest's root acts on a container's
+// root instead when its context names one (WithContainer): the exec calls, the
+// file calls, ApplyPlugins and WatchProbes. A context that names none acts on
+// the guest's own root.
+//
 // Guest is the conversation with the Guest Agent inside a Machine, over the
 // channel the Driver's VMM provides. Calls other than Health reach a guest that
 // is Running; the lifecycle checks that and the port does not. A call that did
@@ -336,6 +353,17 @@ type Guest interface {
 	// gid the guest resolved the entrypoint's user to. Repeating it is safe,
 	// and a repeat does not move the guest's clock again.
 	Boot(ctx context.Context, id MachineID, boot GuestBoot) (GuestBooted, error)
+	// CreateContainer, StartContainer, StopContainer and DeleteContainer are
+	// the container calls of a Pod-form guest (guest.md; feature
+	// FeatureContainers). Each answers with the container as the guest holds it,
+	// but DeleteContainer, which answers nothing, and returns
+	// ErrContainerAbsent for a container the guest does not hold. StopContainer
+	// signals the container's process (zero is SIGTERM) and kills every process
+	// of its cgroup when the grace period passes.
+	CreateContainer(ctx context.Context, id MachineID, container GuestContainer) (GuestContainerStatus, error)
+	StartContainer(ctx context.Context, id MachineID, name string) (GuestContainerStatus, error)
+	StopContainer(ctx context.Context, id MachineID, name string, signal int32, grace time.Duration) (GuestContainerStatus, error)
+	DeleteContainer(ctx context.Context, id MachineID, name string) error
 	// CatchUp brings a restored guest up to date and returns when it has caught
 	// up. Repeating it with the same restore ID is safe (ADR 0016).
 	CatchUp(ctx context.Context, id MachineID, catchUp CatchUp) error

@@ -44,19 +44,21 @@ func createContainer(t *testing.T, api v1alpha1.ShimServiceClient, sandbox, id s
 }
 
 // A VM that is slow to start holds back no other container's call, and its
-// own container cannot be deleted or started again meanwhile.
+// own sandbox cannot be deleted or started again meanwhile.
 func TestAStartingVMHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
-	hook, held, release := holdCall("ctr-2")
+	hook, held, release := holdCall("pod-2")
 	rt.onStart = hook
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
-	createContainer(t, api, "pod-2", "ctr-2")
+	ctx := t.Context()
+	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-2", SandboxId: "pod-2", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
 
 	started := make(chan error, 1)
 	go func() {
-		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-2"})
+		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "pod-2"})
 		started <- err
 	}()
 	<-held
@@ -65,14 +67,14 @@ func TestAStartingVMHoldsNoOtherContainerBack(t *testing.T) {
 	st, err := api.State(ctx, &v1alpha1.StateRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err, "another container's call is answered while the VM starts")
 	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, st.GetStatus())
-	_, err = api.Delete(ctx, &v1alpha1.DeleteRequest{ContainerId: "ctr-2"})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a starting container is not deleted")
-	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "ctr-2"})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a starting container is not started twice")
+	_, err = api.Delete(ctx, &v1alpha1.DeleteRequest{ContainerId: "pod-2"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a starting sandbox is not deleted")
+	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "pod-2"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a starting sandbox is not started twice")
 
 	close(release)
 	require.NoError(t, <-started, "the control: the held Start succeeds")
-	st, err = api.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "ctr-2"})
+	st, err = api.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "pod-2"})
 	require.NoError(t, err)
 	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, st.GetStatus())
 }
@@ -81,24 +83,25 @@ func TestAStartingVMHoldsNoOtherContainerBack(t *testing.T) {
 // VM started for it is stopped.
 func TestAKillWhileTheVMStartsStopsIt(t *testing.T) {
 	rt := newFakeRuntime()
-	hook, held, release := holdCall("ctr-1")
+	hook, held, release := holdCall("pod-1")
 	rt.onStart = hook
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
-	createContainer(t, api, "pod-1", "ctr-1")
+	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "pod-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
 
 	started := make(chan error, 1)
 	go func() {
-		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1"})
+		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "pod-1"})
 		started <- err
 	}()
 	<-held
-	_, err := api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 9})
+	_, err = api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "pod-1", Signal: 9})
 	require.NoError(t, err)
 	close(release)
 	assert.Equal(t, codes.FailedPrecondition, status.Code(<-started))
-	assert.Equal(t, uint32(137), waitFor(t, api, "ctr-1", "").GetExit().GetStatus())
-	assert.Eventually(t, func() bool { return rt.state("ctr-1") == v1alpha2.MachineState_MACHINE_STATE_STOPPED }, 5*time.Second, 10*time.Millisecond, "the VM started for the killed container is stopped")
+	assert.Equal(t, uint32(137), waitFor(t, api, "pod-1", "").GetExit().GetStatus())
+	assert.Eventually(t, func() bool { return rt.state("pod-1") == v1alpha2.MachineState_MACHINE_STATE_STOPPED }, 5*time.Second, 10*time.Millisecond, "the VM started for the killed container is stopped")
 }
 
 // A Delete of a process that never ran wakes its waiters, which are told it
@@ -134,9 +137,9 @@ func TestDeleteWakesTheWaitersOfAProcessThatNeverRan(t *testing.T) {
 	}
 }
 
-// A Delete while the container's image is pulled leaves no VM behind: the VM
-// made after it is deleted and the Create is refused.
-func TestADeleteWhileTheImageIsPulledLeavesNoVM(t *testing.T) {
+// A Delete while the container's image is pulled leaves no container behind:
+// the Create is refused and the runtime is not asked to create it.
+func TestADeleteWhileTheImageIsPulledLeavesNoContainer(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("registry.example/ws/base")
 	rt.onPull = hook
@@ -144,6 +147,8 @@ func TestADeleteWhileTheImageIsPulledLeavesNoVM(t *testing.T) {
 	api := shimClient(t, path)
 	ctx := t.Context()
 	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
+	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "pod-1"})
 	require.NoError(t, err)
 
 	created := make(chan error, 1)
@@ -156,8 +161,8 @@ func TestADeleteWhileTheImageIsPulledLeavesNoVM(t *testing.T) {
 	require.NoError(t, err)
 	close(release)
 	assert.Equal(t, codes.Aborted, status.Code(<-created))
-	assert.Contains(t, rt.callsMade(), "CreateMachine ctr-1", "the setup: the VM was made after the Delete")
-	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_UNSPECIFIED, rt.state("ctr-1"), "no VM is left without its container")
+	assert.Contains(t, rt.callsMade(), "CreateContainer pod-1 ctr-1", "the setup: the container was made after the Delete")
+	assert.Contains(t, rt.callsMade(), "DeleteContainer pod-1 ctr-1", "what was made is deleted")
 }
 
 // A VM restored from a template snapshot holds back no other container's
@@ -165,22 +170,23 @@ func TestADeleteWhileTheImageIsPulledLeavesNoVM(t *testing.T) {
 // restore once released.
 func TestARestoreFromATemplateHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
-	hook, held, release := holdCall("ctr-2")
+	hook, held, release := holdCall("pod-2")
 	rt.onRestore = hook
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
-	createContainer(t, api, "pod-2", "ctr-2")
+	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "pod-2", SandboxId: "pod-2", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
 	rt.mu.Lock()
-	rt.snapshots["tpl"] = "ctr-1"
+	rt.snapshots["tpl"] = "pod-1"
 	rt.mu.Unlock()
 	shim.mu.Lock()
-	shim.recs.Containers["ctr-2"].FromTemplate = &templateStart{Key: "k", Snapshot: snapshotRef{ID: "tpl", Digest: fakeDigest("tpl")}, Hostname: "ws-2"}
+	shim.recs.Containers["pod-2"].FromTemplate = &templateStart{Key: "k", Snapshot: snapshotRef{ID: "tpl", Digest: fakeDigest("tpl")}, Hostname: "ws-2"}
 	shim.mu.Unlock()
 
 	started := make(chan error, 1)
 	go func() {
-		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-2"})
+		_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "pod-2"})
 		started <- err
 	}()
 	<-held
@@ -193,7 +199,7 @@ func TestARestoreFromATemplateHoldsNoOtherContainerBack(t *testing.T) {
 	close(release)
 	require.NoError(t, <-started, "the control: the held Start succeeds")
 	rt.mu.Lock()
-	restore := rt.restores["ctr-2"]
+	restore := rt.restores["pod-2"]
 	rt.mu.Unlock()
 	require.NotNil(t, restore, "the setup: the container is restored from the template")
 	assert.Equal(t, "tpl", restore.GetSnapshotId())
@@ -250,40 +256,45 @@ func answeredMeanwhile(t *testing.T, api v1alpha1.ShimServiceClient, other strin
 }
 
 // A Delete whose VM is slow to end holds back no other container's call,
-// and its own container cannot be started or deleted again meanwhile.
+// and its own sandbox cannot be started or deleted again meanwhile.
 func TestADeleteHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
-	hook, held, release := holdCall("ctr-2")
+	hook, held, release := holdCall("pod-2")
 	rt.onDelete = hook
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
 	createContainer(t, api, "pod-2", "ctr-2")
+	_, err := api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-2"})
+	require.NoError(t, err)
+	_, err = api.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "pod-2", Signal: 9})
+	require.NoError(t, err)
+	waitFor(t, api, "pod-2", "")
 
 	deleted := make(chan error, 1)
 	go func() {
-		_, err := api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-2"})
+		_, err := api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "pod-2"})
 		deleted <- err
 	}()
 	<-held
 	answeredMeanwhile(t, api, "ctr-1")
-	_, err := api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-2"})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a container being deleted is not started")
-	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-2"})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a container being deleted is not deleted twice")
+	_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "pod-2"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a sandbox being deleted is not started")
+	_, err = api.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "pod-2"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a sandbox being deleted is not deleted twice")
 
 	close(release)
 	require.NoError(t, <-deleted, "the control: the held Delete succeeds")
-	_, err = api.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "ctr-2"})
+	_, err = api.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "pod-2"})
 	assert.Equal(t, codes.NotFound, status.Code(err))
-	assert.Contains(t, rt.callsMade(), "DeleteMachine ctr-2")
+	assert.Contains(t, rt.callsMade(), "DeleteMachine pod-2")
 }
 
 // An exec slow to start holds back no other container's call, and cannot be
 // started twice or deleted meanwhile.
 func TestAnExecStartHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
-	hook, held, release := holdCall("ctr-1")
+	hook, held, release := holdCall("pod-1")
 	rt.onExec = hook
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
@@ -315,7 +326,7 @@ func TestAnExecStartHoldsNoOtherContainerBack(t *testing.T) {
 // started for it is killed.
 func TestAKillWhileAnExecStartsKillsIt(t *testing.T) {
 	rt := newFakeRuntime()
-	hook, held, release := holdCall("ctr-1")
+	hook, held, release := holdCall("pod-1")
 	rt.onExec = hook
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
@@ -343,7 +354,7 @@ func TestAKillWhileAnExecStartsKillsIt(t *testing.T) {
 // container's call.
 func TestASignalToAnExecHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
-	hook, held, release := holdCall("ctr-1")
+	hook, held, release := holdCall("pod-1")
 	rt.onSignal = hook
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)

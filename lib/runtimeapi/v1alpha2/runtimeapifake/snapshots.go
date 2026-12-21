@@ -17,10 +17,12 @@ type snapshot struct {
 	pb      *v1alpha2.Snapshot
 	machine *v1alpha2.Machine
 	// user is the source Machine's user, which a Machine restored from the snapshot runs as.
-	user    string
-	env     map[string]string
-	created proto.Message
-	request string
+	user string
+	env  map[string]string
+	// containers are the requests that made the source Machine's containers, by name.
+	containers map[string]*v1alpha2.CreateContainerRequest
+	created    proto.Message
+	request    string
 }
 
 // SnapshotMachine implements v1alpha2.RuntimeServiceServer. The snapshot's digest is the SHA-256
@@ -72,7 +74,11 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 	sum := sha256.Sum256(append(manifest, state...))
 	pb.Digest = "sha256:" + hex.EncodeToString(sum[:])
 	pb.SizeBytes = uint64(len(state))
-	s.snapshots[pb.GetId()] = &snapshot{pb: pb, machine: proto.CloneOf(m.pb), user: m.user, env: maps.Clone(m.env), created: proto.CloneOf(req), request: req.GetRequestId()}
+	requests := map[string]*v1alpha2.CreateContainerRequest{}
+	for name, c := range m.containers {
+		requests[name] = proto.CloneOf(c.created)
+	}
+	s.snapshots[pb.GetId()] = &snapshot{pb: pb, machine: proto.CloneOf(m.pb), user: m.user, env: maps.Clone(m.env), containers: requests, created: proto.CloneOf(req), request: req.GetRequestId()}
 	return &v1alpha2.SnapshotMachineResponse{SnapshotId: pb.GetId(), Digest: pb.GetDigest()}, nil
 }
 
@@ -159,7 +165,8 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	pb.Fenced = false
 	pb.FenceLapsedAt = nil
 	pb.LastFailureReason = ""
-	m := &machine{pb: pb, user: snap.user, env: maps.Clone(snap.env), created: proto.CloneOf(req), request: req.GetRequestId(), files: newGuestFiles(), execs: map[string]*guestExec{}}
+	m := &machine{pb: pb, guestScope: newScope(snap.user, maps.Clone(snap.env), pb.GetWorkingDir(), pb.GetImageDigest()), created: proto.CloneOf(req), request: req.GetRequestId()}
+	s.restoreContainers(m, snap.containers)
 	s.machines[pb.GetId()] = m
 	s.disks[root] = &disk{pb: &v1alpha2.Disk{Id: root, SizeBytes: pb.GetRootDiskBytes(), HolderMachineId: pb.GetId(), Filesystem: v1alpha2.Filesystem_FILESYSTEM_EXT4}}
 	for _, a := range pb.GetDisks() {

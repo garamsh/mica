@@ -15,7 +15,7 @@ import (
 // "period":"5s"}]. A Pod carries it from its Sandbox's or SandboxTemplate's
 // podTemplate, and containerd copies it into the container's spec, where
 // the runtime handler's pod_annotations names it (ADR 0170).
-const AnnotationProbes = "mvmd.garam.sh/probes"
+const AnnotationProbes = "sandbox.garam.sh/probes"
 
 // probes answers the probes AnnotationProbes holds in the spec, nil when the
 // spec has none, and refuses a value that is not a JSON array of Probe

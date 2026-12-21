@@ -2,6 +2,7 @@ package memory
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"strconv"
@@ -52,9 +53,17 @@ type programRun struct {
 
 // runOf layers the exec over the Machine's last boot description, as the
 // Guest Agent does. g.mu is held.
-func (g *Guest) runOf(id machine.MachineID, spec machine.ExecSpec) (programRun, error) {
+func (g *Guest) runOf(ctx context.Context, id machine.MachineID, spec machine.ExecSpec) (programRun, error) {
 	var boot machine.GuestBoot
-	if boots := g.boots[id]; len(boots) > 0 {
+	if name := machine.ContainerOf(ctx); name != "" {
+		// A container's command runs in the environment, working directory
+		// and user its creation gave it, which a restored guest that holds no
+		// record of the container leaves empty.
+		if c := g.containers[id][name]; c != nil {
+			boot.Run = machine.ExecSpec{Env: c.spec.Run.Env, WorkingDir: c.spec.Run.WorkingDir}
+			boot.User = c.spec.Run.User
+		}
+	} else if boots := g.boots[id]; len(boots) > 0 {
 		boot = boots[len(boots)-1]
 	}
 	env := maps.Clone(boot.Run.Env)

@@ -80,7 +80,7 @@ func (s *Shim) sleepToDisk(ctx context.Context, key, cause string) (_ uint64, er
 	}()
 	s.mu.Lock()
 	c, ok := s.recs.Containers[key]
-	if !ok || c.Kind != kindContainer || c.Proc.Status != statusRunning || c.Disk != nil {
+	if !ok || c.Kind != kindSandbox || c.Proc.Status != statusRunning || c.Disk != nil {
 		s.mu.Unlock()
 		return 0, errNotAsleep
 	}
@@ -319,6 +319,7 @@ func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeSe
 	if !disk.Template {
 		cur.StaleSnapshots = append(cur.StaleSnapshots, disk.Snapshot)
 	}
+	claimed := cur.FromTemplate != nil && cur.FromTemplate.Pooled
 	if cur.FromTemplate != nil {
 		cur.FromTemplate.Pooled = false
 	}
@@ -339,7 +340,53 @@ func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeSe
 	case s.deepen <- struct{}{}:
 	default:
 	}
+	if claimed {
+		err = errors.Join(err, s.adoptRecorded(ctx, runtime, target.key, m))
+	}
 	return err
+}
+
+// adoptRecorded gives the containers a warm pool's Pod made while its VM
+// waited on the disk their place in the restored Machine m: one the Machine
+// holds, by Kubernetes name and image digest, is adopted, and one it does not
+// is created from its run configuration and, when it started, started.
+func (s *Shim) adoptRecorded(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, sandboxID string, m *v1alpha2.Machine) error {
+	s.mu.Lock()
+	recorded := s.recs.containersOf(sandboxID)
+	var errs []error
+	var create []*container
+	for _, c := range recorded {
+		if held := s.untaken(c, m); held != "" {
+			c.Name = held
+		} else if len(c.Run) > 0 {
+			create = append(create, c)
+		}
+	}
+	err := s.save()
+	machineID := m.GetId()
+	s.mu.Unlock()
+	errs = append(errs, err)
+	for _, c := range create {
+		var req v1alpha2.CreateContainerRequest
+		if err := protojson.Unmarshal(c.Run, &req); err != nil {
+			errs = append(errs, fmt.Errorf("read the run configuration of container %s: %w", c.ID, err))
+			continue
+		}
+		req.MachineId = machineID
+		if _, err := runtime.CreateContainer(ctx, &req); err != nil {
+			errs = append(errs, runtimeError("create container "+req.GetName()+" in machine "+machineID, err))
+			continue
+		}
+		s.mu.Lock()
+		started := c.Proc.Status == statusRunning
+		s.mu.Unlock()
+		if started {
+			if _, err := runtime.StartContainer(ctx, &v1alpha2.StartContainerRequest{MachineId: machineID, Name: req.GetName()}); err != nil {
+				errs = append(errs, runtimeError("start container "+req.GetName()+" in machine "+machineID, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // dropDiskSleep ends what a container's disk depth, disk, holds on mvmd: a
@@ -583,26 +630,47 @@ func (d *DiskSleeper) pod(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM
 	return pod, pod.UID == h.podUID
 }
 
-// shrinkable answers the Pod's one container and its memory request, or why
-// its request is not shrunk to sleepRequest.
-func shrinkable(pod Pod, sleepRequest resource.Quantity) (string, resource.Quantity, string) {
-	if n := len(pod.Spec.Containers); n != 1 {
-		return "", resource.Quantity{}, fmt.Sprintf("the Pod has %d containers, and only a Pod's one is resized", n)
-	}
-	c := pod.Spec.Containers[0]
-	for _, p := range c.ResizePolicy {
-		if p.ResourceName == corev1.ResourceMemory && p.RestartPolicy == corev1.RestartContainer {
-			return "", resource.Quantity{}, "the container's resize policy restarts it for a change of memory"
+// sleepFloor is the memory request of a Pod's container other than its main
+// one, once the Pod's VM sleeps on the node's disk.
+var sleepFloor = resource.MustParse("1Mi")
+
+// shrinkable answers the memory request each regular container of the Pod
+// has shrunk, by name, or why none is: the main container's to sleepRequest
+// and every other's to sleepFloor. A container that requests no memory, or
+// not more than its target, is left as it is; one whose resize policy
+// restarts it for a change of memory refuses the whole Pod's.
+func shrinkable(pod Pod, sleepRequest resource.Quantity) (map[string]resource.Quantity, string) {
+	main := newLayout(pod.Spec, pod.Annotations, nil).Main
+	out := map[string]resource.Quantity{}
+	reason := "the Pod has no container that requests memory"
+	for _, c := range pod.Spec.Containers {
+		for _, p := range c.ResizePolicy {
+			if p.ResourceName == corev1.ResourceMemory && p.RestartPolicy == corev1.RestartContainer {
+				return nil, "the resize policy of container " + c.Name + " restarts it for a change of memory"
+			}
 		}
+		request, ok := c.Resources.Requests[corev1.ResourceMemory]
+		if !ok {
+			continue
+		}
+		if target := sleepTarget(c.Name, main, sleepRequest); request.Cmp(target) <= 0 {
+			reason = fmt.Sprintf("container %s requests %s, not more than %s", c.Name, request.String(), target.String())
+			continue
+		}
+		out[c.Name] = request
 	}
-	request, ok := c.Resources.Requests[corev1.ResourceMemory]
-	if !ok {
-		return "", resource.Quantity{}, "the container requests no memory"
+	if len(out) == 0 {
+		return nil, reason
 	}
-	if request.Cmp(sleepRequest) <= 0 {
-		return "", resource.Quantity{}, fmt.Sprintf("the container requests %s, not more than %s", request.String(), sleepRequest.String())
+	return out, ""
+}
+
+// sleepTarget is the memory request the named container is shrunk to.
+func sleepTarget(name, main string, sleepRequest resource.Quantity) resource.Quantity {
+	if name == main {
+		return sleepRequest
 	}
-	return c.Name, request, ""
+	return sleepFloor
 }
 
 // shrink asks for the Pod's memory request of a VM on the disk to be
@@ -612,18 +680,31 @@ func (d *DiskSleeper) shrink(ctx context.Context, sandbox nodeapi.Sandbox, h hel
 	if !ok {
 		return
 	}
-	name, request, refused := shrinkable(pod, d.opts.SleepRequest)
-	mem := &podMemory{Container: name, Request: request.String(), Refused: refused}
+	requests, refused := shrinkable(pod, d.opts.SleepRequest)
+	mem := &podMemory{Requests: map[string]string{}, Refused: refused}
+	main := newLayout(pod.Spec, pod.Annotations, nil).Main
 	if refused == "" {
-		err := d.opts.Resizer.ResizeMemory(ctx, sandbox.Namespace, sandbox.Name, name, d.opts.SleepRequest)
-		switch {
-		case errors.Is(err, ErrResizeRefused):
-			mem.Refused = err.Error()
-		case err != nil:
-			d.log.Warn("shrink the memory request of a Pod whose VM sleeps on the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-			return
-		default:
-			mem.Shrunk = true
+		for _, name := range slices.Sorted(maps.Keys(requests)) {
+			err := d.opts.Resizer.ResizeMemory(ctx, sandbox.Namespace, sandbox.Name, name, sleepTarget(name, main, d.opts.SleepRequest))
+			switch {
+			case errors.Is(err, ErrResizeRefused):
+				// What was shrunk is grown back at the wake; a refusal
+				// before any is the Pod's.
+				if !mem.Shrunk {
+					mem.Refused = err.Error()
+				}
+			case err != nil:
+				d.log.Warn("shrink the memory request of a Pod whose VM sleeps on the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "container", name, "error", err)
+				if !mem.Shrunk {
+					return
+				}
+			default:
+				mem.Shrunk = true
+				request := requests[name]
+				mem.Requests[name] = request.String()
+				continue
+			}
+			break
 		}
 	}
 	if mem.Refused != "" {
@@ -649,16 +730,19 @@ func (d *DiskSleeper) grow(ctx context.Context, sandbox nodeapi.Sandbox, h heldV
 	if !ok {
 		return
 	}
-	want, err := resource.ParseQuantity(h.memory.Request)
-	if err != nil {
-		d.log.Warn("the recorded memory request is not a quantity", "namespace", sandbox.Namespace, "name", sandbox.Name, "request", h.memory.Request, "error", err)
-		return
-	}
-	i := slices.IndexFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == h.memory.Container })
-	if i < 0 {
-		d.log.Warn("the Pod no longer has the container whose memory was shrunk", "namespace", sandbox.Namespace, "name", sandbox.Name, "container", h.memory.Container)
-		d.shim.update(h.key, func(c *container) { c.Memory = nil })
-		return
+	wants := map[string]resource.Quantity{}
+	for name, request := range h.memory.Requests {
+		want, err := resource.ParseQuantity(request)
+		if err != nil {
+			d.log.Warn("the recorded memory request is not a quantity", "namespace", sandbox.Namespace, "name", sandbox.Name, "container", name, "request", request, "error", err)
+			return
+		}
+		if !slices.ContainsFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == name }) {
+			d.log.Warn("the Pod no longer has the container whose memory was shrunk", "namespace", sandbox.Namespace, "name", sandbox.Name, "container", name)
+			d.shim.update(h.key, func(c *container) { c.Memory = nil })
+			return
+		}
+		wants[name] = want
 	}
 	// grownSpec records the Pod's spec as grown; a VM back on the disk
 	// meanwhile has its request shrunk again, as for one new there.
@@ -671,22 +755,32 @@ func (d *DiskSleeper) grow(ctx context.Context, sandbox nodeapi.Sandbox, h heldV
 			c.Memory.Grown = true
 		}
 	}
-	if spec := pod.Spec.Containers[i].Resources.Requests[corev1.ResourceMemory]; spec.Cmp(want) != 0 {
-		err := d.opts.Resizer.ResizeMemory(ctx, sandbox.Namespace, sandbox.Name, h.memory.Container, want)
+	asked := false
+	for _, name := range slices.Sorted(maps.Keys(wants)) {
+		want := wants[name]
+		i := slices.IndexFunc(pod.Spec.Containers, func(c corev1.Container) bool { return c.Name == name })
+		if spec := pod.Spec.Containers[i].Resources.Requests[corev1.ResourceMemory]; spec.Cmp(want) == 0 {
+			continue
+		}
+		asked = true
+		err := d.opts.Resizer.ResizeMemory(ctx, sandbox.Namespace, sandbox.Name, name, want)
 		switch {
 		case errors.Is(err, ErrResizeRefused):
 			// Asked again it is refused again: the VM stays on the reserve.
-			d.log.Warn("the grow of the memory request of a Pod whose VM woke from the node's disk is refused; it is not asked again", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+			d.log.Warn("the grow of the memory request of a Pod whose VM woke from the node's disk is refused; it is not asked again", "namespace", sandbox.Namespace, "name", sandbox.Name, "container", name, "error", err)
 			d.shim.update(h.key, func(c *container) {
 				if c.Memory != nil {
 					c.Memory.Refused = err.Error()
 				}
 			})
+			return
 		case err != nil:
-			d.log.Warn("grow the memory request of a Pod whose VM woke from the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-		default:
-			d.shim.update(h.key, grownSpec)
+			d.log.Warn("grow the memory request of a Pod whose VM woke from the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "container", name, "error", err)
+			return
 		}
+	}
+	if asked {
+		d.shim.update(h.key, grownSpec)
 		return
 	}
 	if !h.memory.Grown {
@@ -713,7 +807,7 @@ func (d *DiskSleeper) grow(ctx context.Context, sandbox nodeapi.Sandbox, h heldV
 		})
 	case pending:
 		d.log.Debug("the grow of a Pod's memory waits", "namespace", sandbox.Namespace, "name", sandbox.Name, "reason", reason, "message", message)
-	case grown(pod, h.memory.Container, want):
+	case grown(pod, wants):
 		d.shim.update(h.key, func(c *container) {
 			if c.Disk == nil {
 				c.Memory = nil
@@ -733,21 +827,24 @@ func resizePending(pod Pod) (string, string, bool) {
 	return "", "", false
 }
 
-// grown answers whether the kubelet holds want as the container's memory
-// request: no resize is in progress, and the container's status, where the
+// grown answers whether the kubelet holds each container's wanted memory
+// request: no resize is in progress, and each container's status, where the
 // kubelet reports it, has the request.
-func grown(pod Pod, container string, want resource.Quantity) bool {
+func grown(pod Pod, wants map[string]resource.Quantity) bool {
 	for _, c := range pod.Status.Conditions {
 		if c.Type == corev1.PodResizeInProgress && c.Status == corev1.ConditionTrue {
 			return false
 		}
 	}
 	for _, st := range pod.Status.ContainerStatuses {
-		if st.Name != container || st.Resources == nil {
+		want, ok := wants[st.Name]
+		if !ok || st.Resources == nil {
 			continue
 		}
 		have := st.Resources.Requests[corev1.ResourceMemory]
-		return have.Cmp(want) == 0
+		if have.Cmp(want) != 0 {
+			return false
+		}
 	}
 	return true
 }

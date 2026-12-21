@@ -1,0 +1,146 @@
+name: snapshot
+
+# A push to dev, or a dispatch on dev, publishes snapshot images and the chart to the registry's dev
+# repository, with no release tag: <IMAGE_PREFIX>/mvm-node and <IMAGE_PREFIX>/mvm-controller tagged
+# sha-<12 characters of the commit>, built as release.yml's images job builds them (make packages,
+# then packaging/bundle/images.sh), and the OCI chart <IMAGE_PREFIX>/charts/mvmd at version
+# 0.1.0-snapshot.<run number>.sha-<12 characters>, whose image values name those two images by
+# repository, tag and digest. Nothing is signed, and release.yml is not involved. The digests are in
+# the run's job summary.
+#
+# It never runs on a pull request, so no code a pull request brings reaches the secrets. The
+# environment `dev-snapshots` limits its deployment branches to dev and holds the secrets
+# SNAPSHOT_REGISTRY_USERNAME and SNAPSHOT_REGISTRY_PASSWORD; when either is not set the run ends
+# with a notice and pushes nothing. A push that changes only documents does not run it. Only the
+# latest push to dev waits: a run in progress finishes, and of the runs queued behind it only the
+# newest stays. A newer push does not cancel a run in progress, because dev takes pushes more often
+# than a build lasts and every run would be cancelled before it pushed.
+on:
+  push:
+    branches: [dev]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+permissions: read-all
+
+concurrency:
+  group: snapshot
+  cancel-in-progress: false
+
+env:
+  IMAGE_PREFIX: registry.garam.sh/mvmd/dev
+
+jobs:
+  snapshot:
+    if: github.ref == 'refs/heads/dev'
+    # A hosted runner label cannot be pinned. It names the version, and the first step records what
+    # it resolved to. Moved by: the PM, when GitHub announces the label's retirement.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: dev-snapshots
+    permissions:
+      contents: read
+    env:
+      REGISTRY_USERNAME: ${{ secrets.SNAPSHOT_REGISTRY_USERNAME }}
+      REGISTRY_PASSWORD: ${{ secrets.SNAPSHOT_REGISTRY_PASSWORD }}
+    steps:
+      # Before anything is built: without the secrets there is nothing to push.
+      - name: Check the registry secrets are set
+        id: gate
+        run: |
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_PASSWORD" ]; then
+            echo "::notice::The environment dev-snapshots lacks SNAPSHOT_REGISTRY_USERNAME or SNAPSHOT_REGISTRY_PASSWORD; nothing was built or pushed"
+            echo "push=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "push=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Record what the runner resolved to
+        if: steps.gate.outputs.push == 'true'
+        run: |
+          test -n "$ImageOS" || { echo "ImageOS is empty"; exit 1; }
+          test -n "$ImageVersion" || { echo "ImageVersion is empty"; exit 1; }
+          echo "runner image: $ImageOS $ImageVersion"
+          uname -r
+          helm version --short
+          yq --version
+
+      # The programs' version is a pre-release of letters, digits and dots (packaging/build.sh), so it
+      # has no "-" before the commit; the chart's version, which helm checks as semver, has one.
+      - name: Name the snapshot
+        if: steps.gate.outputs.push == 'true'
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          sha12=${GITHUB_SHA:0:12}
+          {
+            echo "IMAGE_TAG=sha-$sha12"
+            echo "VERSION=v0.1.0-snapshot.$RUN_NUMBER.sha$sha12"
+            echo "CHART_VERSION=0.1.0-snapshot.$RUN_NUMBER.sha-$sha12"
+          } >>"$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.push == 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # The Go and Rust toolchains, set up as .github/actions/setup describes.
+      - uses: ./.github/actions/setup
+        if: steps.gate.outputs.push == 'true'
+        with:
+          cache-dependency-path: |
+            **/go.sum
+
+      # The .deb files the node image holds, built as release.yml's build job builds them.
+      - name: Build the packages
+        if: steps.gate.outputs.push == 'true'
+        run: make packages VERSION="$VERSION"
+
+      - name: Log in to the registry
+        if: steps.gate.outputs.push == 'true'
+        run: |
+          registry=${IMAGE_PREFIX%%/*}
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$registry" --username "$REGISTRY_USERNAME" --password-stdin
+          printf '%s' "$REGISTRY_PASSWORD" | helm registry login "$registry" --username "$REGISTRY_USERNAME" --password-stdin
+          docker buildx create --name snapshot --driver docker-container --use
+
+      - name: Build and push the images
+        if: steps.gate.outputs.push == 'true'
+        run: packaging/bundle/images.sh "$VERSION" build/packages images "$IMAGE_PREFIX"
+
+      # The chart of the commit with its two images named by repository, tag and digest. The tag
+      # carries the digest after it (sha-<12>@sha256:...), which the chart's image helper prints as
+      # <repository>:<tag> and a runtime resolves by the digest.
+      - name: Push the chart
+        if: steps.gate.outputs.push == 'true'
+        run: |
+          node=$(jq -r '.images[] | select(.name == "mvm-node") | .digest' images/images.json)
+          controller=$(jq -r '.images[] | select(.name == "mvm-controller") | .digest' images/images.json)
+          for d in "$node" "$controller"; do
+            case "$d" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "snapshot: not a digest: $d" >&2; exit 1 ;; esac
+          done
+          cp -r deploy/helm/mvmd chart
+          NODE_REPOSITORY="$IMAGE_PREFIX/mvm-node" NODE_TAG="$IMAGE_TAG@$node" \
+          CONTROLLER_REPOSITORY="$IMAGE_PREFIX/mvm-controller" CONTROLLER_TAG="$IMAGE_TAG@$controller" \
+            yq -i '
+              .node.image.repository = strenv(NODE_REPOSITORY) |
+              .node.image.tag = strenv(NODE_TAG) |
+              .controller.image.repository = strenv(CONTROLLER_REPOSITORY) |
+              .controller.image.tag = strenv(CONTROLLER_TAG)
+            ' chart/values.yaml
+          helm package chart --version "$CHART_VERSION" --app-version "$VERSION" --destination packaged
+          helm push "packaged/mvmd-$CHART_VERSION.tgz" "oci://$IMAGE_PREFIX/charts" 2>&1 | tee helm-push.out
+          chart=$(sed -n 's/^Digest: *//p' helm-push.out)
+          case "$chart" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "snapshot: the chart has no digest: $chart" >&2; exit 1 ;; esac
+          {
+            echo "### Snapshot $IMAGE_TAG"
+            echo
+            echo "| Artifact | Reference | Digest |"
+            echo "|---|---|---|"
+            echo "| mvm-node | \`$IMAGE_PREFIX/mvm-node:$IMAGE_TAG\` | \`$node\` |"
+            echo "| mvm-controller | \`$IMAGE_PREFIX/mvm-controller:$IMAGE_TAG\` | \`$controller\` |"
+            echo "| chart | \`oci://$IMAGE_PREFIX/charts/mvmd\` version \`$CHART_VERSION\` | \`$chart\` |"
+          } >>"$GITHUB_STEP_SUMMARY"

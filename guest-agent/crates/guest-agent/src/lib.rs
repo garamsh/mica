@@ -3,6 +3,7 @@
 //! vsock; tests hand it a Unix socket.
 
 mod boot;
+mod containers;
 mod description;
 mod digest;
 mod disks;
@@ -15,8 +16,10 @@ mod layers;
 mod mounts;
 mod network;
 mod plugins;
+mod pod;
 mod probes;
 mod reap;
+mod reaper;
 mod resources;
 mod restore;
 mod service;
@@ -38,6 +41,7 @@ use tonic::transport::Server;
 use tonic::transport::server::Connected;
 
 pub use boot::ENTRYPOINT;
+pub use containers::{ContainerSpec, VolumeMount};
 pub use description::{Addressing, BootFile, NetworkConfig};
 pub use disks::LinuxDisks;
 pub use end_method::{EndMethod, EndMethodCell, LinuxCommandLine};
@@ -46,12 +50,14 @@ pub use init::{end_on_panic, fail, run};
 pub use layers::LinuxLayers;
 pub use mounts::LinuxMounts;
 pub use network::LinuxNetwork;
+pub use pod::LinuxPod;
+pub use reaper::{REAPER, run_reaper, start_reaper};
 pub use resources::LinuxResources;
 pub use restore::{LinuxClock, LinuxEntropy, LinuxIdentity};
 pub use system::{
     Clock, Console, DiskDevice, DiskError, DiskMount, Disks, Entropy, GuestSize, KernelCommandLine,
-    Layers, LinuxConsole, LinuxPower, MERGED_TREES, MachineIdentity, Mounts, Network, Power,
-    Resources, System,
+    Layers, LinuxConsole, LinuxPower, MERGED_TREES, MachineIdentity, Medium, Mounts, Network, Pod,
+    Power, Resources, Sandbox, System, VolumeSpec,
 };
 pub use user::{Accounts, Identity, LinuxUsers, Users};
 pub use uuid::{Filesystem, Uuid};

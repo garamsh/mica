@@ -114,7 +114,7 @@ func setTrustPolicy(t *testing.T, c client.Client, required bool, key signtest.K
 
 func TestWebhooks_ImageSignatures(t *testing.T) {
 	reg := startRegistry(t)
-	c := startCluster(t, 0, reg.caFile)
+	c := startCluster(t, reg.caFile)
 	ctx := context.Background()
 	trusted, stranger := signtest.NewKey(t), signtest.NewKey(t)
 	signedDigest, sbomRef := reg.push(t, "team/bot", &trusted, true)

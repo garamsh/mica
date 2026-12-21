@@ -18,18 +18,22 @@ use std::time::{Duration, SystemTime};
 use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
     ApplyPluginsRequest, BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest,
-    DiskInUse, ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest,
-    GrowDiskRequest, GuestIdentity as WireIdentity, HealthRequest, HelloRequest, Ids, Ipv4Config,
-    Ipv6Config, ListFilesRequest, NetworkConfig as WireNetworkConfig, NotBooted,
-    OnlineVcpusRequest, PatchFileRequest, Plugin, PluginBase, PluginRefused, PluginService,
+    Container, ContainerState, CreateContainerRequest, DeleteContainerRequest, DiskInUse,
+    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest, GrowDiskRequest,
+    GuestIdentity as WireIdentity, HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config,
+    ListFilesRequest, NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest,
+    PatchFileRequest, Plugin, PluginBase, PluginRefused, PluginService, PodForm,
     ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig, SearchFilesRequest,
-    SignalRequest, TerminateRequest, UpdateNetworkRequest, WatchProbesRequest, WatchProbesResponse,
-    WriteFileRequest, WriteFileStart, read_exec_output_response, write_file_request,
+    SignalRequest, StartContainerRequest, StopContainerRequest, StopContainerResponse,
+    TerminateRequest, UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount, WatchProbesRequest,
+    WatchProbesResponse, WriteFileRequest, WriteFileStart, read_exec_output_response,
+    write_file_request,
 };
 use guest_agent::{
-    Accounts, BootFile, BootStep, Clock, Console, DiskDevice, DiskError, DiskMount, Disks, Entropy,
-    Filesystem, GuestSize, Identity, KernelCommandLine, Layers, MachineIdentity, Mounts, Network,
-    NetworkConfig, Power, Resources, System, Users, Uuid,
+    Accounts, BootFile, BootStep, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount,
+    Disks, Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers, MachineIdentity,
+    Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, System, Users, Uuid,
+    VolumeSpec,
 };
 use hyper_util::rt::TokioIo;
 use nix::sys::signal::Signal;
@@ -528,6 +532,135 @@ impl Layers for TestLayers {
     }
 }
 
+/// The kernel side of a Pod-form guest: each container's root is a directory of the test's, and
+/// its commands run on the host in it.
+struct TestPod {
+    log: Log,
+    /// Where the containers' roots are, by name.
+    dir: PathBuf,
+}
+
+impl Pod for TestPod {
+    fn mount_root_disk(&self, device: &Path) -> io::Result<()> {
+        self.log
+            .push(format!("pod mount root disk {}", device.display()));
+        Ok(())
+    }
+
+    fn switch_root(&self) -> io::Result<()> {
+        self.log.push("pod switch root");
+        Ok(())
+    }
+
+    fn prepare(
+        &self,
+        volumes: &[VolumeSpec],
+        _network: &NetworkConfig,
+        share_process_namespace: bool,
+    ) -> io::Result<()> {
+        let names: Vec<&str> = volumes.iter().map(|volume| volume.name.as_str()).collect();
+        let shared = if share_process_namespace {
+            " sharing processes"
+        } else {
+            ""
+        };
+        self.log
+            .push(format!("pod prepare [{}]{shared}", names.join(" ")));
+        Ok(())
+    }
+
+    fn remove_layer(&self, name: &str) -> io::Result<()> {
+        self.log.push(format!("pod remove layer {name}"));
+        Ok(())
+    }
+
+    fn create(&self, spec: &ContainerSpec, image: &Path) -> io::Result<Arc<dyn Sandbox>> {
+        self.log.push(format!(
+            "pod create {} over {}",
+            spec.name,
+            image.file_name().unwrap_or_default().display()
+        ));
+        let root = self.dir.join(&spec.name);
+        fs::create_dir_all(&root)?;
+        // What tells one root from another.
+        fs::write(root.join("name"), &spec.name)?;
+        Ok(Arc::new(TestSandbox {
+            log: self.log.clone(),
+            name: spec.name.clone(),
+            root,
+            process: Mutex::default(),
+        }))
+    }
+}
+
+struct TestSandbox {
+    log: Log,
+    name: String,
+    root: PathBuf,
+    /// The process ID of the container's process, once spawned.
+    process: Mutex<Option<u32>>,
+}
+
+impl Sandbox for TestSandbox {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn enter(&self, command: &mut Command, working_dir: &str, process: bool) {
+        self.log
+            .push(format!("sandbox {} enter process={process}", self.name));
+        command.current_dir(self.root.join(working_dir.trim_start_matches('/')));
+    }
+
+    fn spawn(
+        &self,
+        command: &mut tokio::process::Command,
+        process: bool,
+    ) -> io::Result<tokio::process::Child> {
+        let child = command.spawn()?;
+        if process {
+            *lock(&self.process) = child.id();
+        }
+        Ok(child)
+    }
+
+    fn kill(&self) -> io::Result<()> {
+        self.log.push(format!("sandbox {} kill", self.name));
+        if let Some(pid) = *lock(&self.process) {
+            let pid = nix::unistd::Pid::from_raw(i32::try_from(pid).map_err(io::Error::other)?);
+            // A process that has ended is killed already, as an empty cgroup is.
+            match nix::sys::signal::kill(pid, Signal::SIGKILL) {
+                Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
+                Err(errno) => return Err(errno.into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()> {
+        let names: Vec<String> = lowers
+            .iter()
+            .filter_map(|lower| {
+                let mut parts = lower.iter().rev();
+                let tree = parts.next()?.to_string_lossy().into_owned();
+                let layer = parts.next()?.to_string_lossy().into_owned();
+                Some(format!("{layer}/{tree}"))
+            })
+            .collect();
+        self.log.push(format!(
+            "sandbox {} merge {tree} [{}]",
+            self.name,
+            names.join(" ")
+        ));
+        Ok(())
+    }
+
+    fn delete(&self) -> io::Result<()> {
+        self.log.push(format!("sandbox {} delete", self.name));
+        fs::remove_dir_all(&self.root)
+    }
+}
+
 /// A console that keeps its lines in the log, as `console: <line>`.
 struct TestConsole(Log);
 
@@ -656,7 +789,12 @@ impl Agent {
             dir: dir.path().join("layers"),
             releases: Mutex::default(),
         });
+        let pod = Arc::new(TestPod {
+            log: log.clone(),
+            dir: dir.path().join("containers"),
+        });
         let system = System {
+            pod: pod.clone(),
             mounts: mounts.clone(),
             users: users.clone(),
             network: network.clone(),
@@ -727,6 +865,7 @@ impl Agent {
     /// The boot description of a Machine whose entrypoint is `script` run by `sh`.
     fn boot_request(&self, script: &str) -> BootRequest {
         BootRequest {
+            pod: None,
             image_uuid: IMAGE_UUID.into(),
             root_disk_uuid: DISK_UUID.into(),
             run: Some(RunConfig {
@@ -1142,7 +1281,10 @@ async fn a_boot_dropped_mid_step_still_finishes_and_a_repeat_finds_its_outcome()
     // The repeat is served as a booted guest.
     agent
         .client
-        .list_files(ListFilesRequest { path: "/".into() })
+        .list_files(ListFilesRequest {
+            container: String::new(),
+            path: "/".into(),
+        })
         .await?;
     Ok(())
 }
@@ -1470,7 +1612,10 @@ async fn the_guest_is_served_only_once_it_has_booted_except_health_and_hello() -
             .map(|_| ()),
         agent
             .client
-            .list_files(ListFilesRequest { path: "/".into() })
+            .list_files(ListFilesRequest {
+                container: String::new(),
+                path: "/".into(),
+            })
             .await
             .map(|_| ()),
         agent
@@ -1504,7 +1649,10 @@ async fn the_guest_is_served_only_once_it_has_booted_except_health_and_hello() -
     );
     agent
         .client
-        .list_files(ListFilesRequest { path: "/".into() })
+        .list_files(ListFilesRequest {
+            container: String::new(),
+            path: "/".into(),
+        })
         .await?;
     Ok(())
 }
@@ -1515,6 +1663,7 @@ type Refusal = std::result::Result<(), tonic::Status>;
 async fn gated_calls(client: &mut GuestServiceClient<Channel>) -> Vec<(&'static str, Refusal)> {
     let write = vec![WriteFileRequest {
         part: Some(write_file_request::Part::Start(WriteFileStart {
+            container: String::new(),
             path: "/no/such/dir/file".into(),
             owner: None,
         })),
@@ -1524,6 +1673,7 @@ async fn gated_calls(client: &mut GuestServiceClient<Channel>) -> Vec<(&'static 
             "signal",
             client
                 .signal(SignalRequest {
+                    container: String::new(),
                     exec_id: "x".into(),
                     signal: 15,
                 })
@@ -1545,6 +1695,7 @@ async fn gated_calls(client: &mut GuestServiceClient<Channel>) -> Vec<(&'static 
             "read_file",
             client
                 .read_file(ReadFileRequest {
+                    container: String::new(),
                     path: "/no/such/file".into(),
                 })
                 .await
@@ -1571,6 +1722,7 @@ async fn gated_calls(client: &mut GuestServiceClient<Channel>) -> Vec<(&'static 
             "search_files",
             client
                 .search_files(SearchFilesRequest {
+                    container: String::new(),
                     path: "/no/such/dir".into(),
                     pattern: "*".into(),
                 })
@@ -1579,7 +1731,12 @@ async fn gated_calls(client: &mut GuestServiceClient<Channel>) -> Vec<(&'static 
         ),
         (
             "watch_probes",
-            client.watch_probes(WatchProbesRequest {}).await.map(|_| ()),
+            client
+                .watch_probes(WatchProbesRequest {
+                    container: String::new(),
+                })
+                .await
+                .map(|_| ()),
         ),
     ]
 }
@@ -1991,6 +2148,7 @@ async fn a_client_that_never_finishes_cannot_keep_the_machine_on() -> Result {
     keep_open
         .send(WriteFileRequest {
             part: Some(write_file_request::Part::Start(WriteFileStart {
+                container: String::new(),
                 path: target.display().to_string(),
                 owner: None,
             })),
@@ -3672,7 +3830,9 @@ mod probe_tests {
     async fn watch(agent: &mut Agent) -> Result<Streaming<WatchProbesResponse>> {
         Ok(agent
             .client
-            .watch_probes(WatchProbesRequest {})
+            .watch_probes(WatchProbesRequest {
+                container: String::new(),
+            })
             .await?
             .into_inner())
     }
@@ -4180,7 +4340,10 @@ fn plugin(name: &str, n: u8, services: &[(&str, &str)]) -> Plugin {
 }
 
 fn plugins(list: Vec<Plugin>) -> ApplyPluginsRequest {
-    ApplyPluginsRequest { plugins: list }
+    ApplyPluginsRequest {
+        container: String::new(),
+        plugins: list,
+    }
 }
 
 impl Agent {
@@ -4416,5 +4579,539 @@ async fn a_layer_whose_extension_release_names_another_base_is_refused() -> Resu
             .iter()
             .any(|call| call.starts_with("layers merge"))
     );
+    Ok(())
+}
+
+const IMAGE_A: &str = "aaaaaaaa-1111-1111-1111-111111111111";
+const IMAGE_B: &str = "bbbbbbbb-1111-1111-1111-111111111111";
+
+impl Agent {
+    /// The boot description of a Pod-form Machine with one disk volume, `shared`.
+    fn pod_request(&self) -> BootRequest {
+        BootRequest {
+            root_disk_uuid: DISK_UUID.into(),
+            network: Some(network_config("10.1.2.3/32", "fd00::2/128")),
+            pod: Some(PodForm {
+                volumes: vec![Volume {
+                    name: "shared".into(),
+                    medium: VolumeMedium::Disk.into(),
+                    size_bytes: 0,
+                    image_uuid: String::new(),
+                }],
+                share_process_namespace: false,
+            }),
+            ..BootRequest::default()
+        }
+    }
+
+    /// Boot the Pod form.
+    async fn boot_pod(&mut self) -> Result {
+        let request = self.pod_request();
+        self.client.boot(request).await?;
+        Ok(())
+    }
+
+    /// The calls on the Pod, its sandboxes and the layers, in order.
+    fn pod_calls(&self) -> Vec<String> {
+        self.log
+            .entries()
+            .into_iter()
+            .filter(|entry| {
+                ["pod ", "sandbox ", "layers "]
+                    .iter()
+                    .any(|head| entry.starts_with(head))
+            })
+            .collect()
+    }
+
+    /// The root of the container `name`, as the test Pod makes it.
+    fn container_root(&self, name: &str) -> PathBuf {
+        self.dir.path().join("containers").join(name)
+    }
+
+    /// Create and start the container `name` over `image`, its process `script` run by `sh`,
+    /// and answer the container once its process has started.
+    async fn run_container(&mut self, name: &str, image: &str, script: &str) -> Result<Container> {
+        self.client
+            .create_container(container_request(name, image, script))
+            .await?;
+        let started = self
+            .client
+            .start_container(StartContainerRequest { name: name.into() })
+            .await?
+            .into_inner();
+        Ok(started.container.ok_or("no container")?)
+    }
+
+    /// What the process of the container `name` printed, and its final record.
+    async fn container_output(&mut self, name: &str) -> Result<(String, ExecRecord)> {
+        let mut stream = self
+            .client
+            .read_exec_output(ReadExecOutputRequest {
+                exec_id: "entrypoint".into(),
+                container: name.into(),
+                ..ReadExecOutputRequest::default()
+            })
+            .await?
+            .into_inner();
+        let (output, record) = within(read_to_record(&mut stream, None)).await??;
+        Ok((output, record.ok_or("no final record")?))
+    }
+}
+
+fn container_request(name: &str, image: &str, script: &str) -> CreateContainerRequest {
+    CreateContainerRequest {
+        name: name.into(),
+        kubernetes_name: format!("k8s-{name}"),
+        image_uuid: image.into(),
+        image_digest: format!("sha256:{name}"),
+        command: vec![SH.into(), "-c".into()],
+        args: vec![script.into()],
+        env: HashMap::from([("ROLE".to_owned(), name.to_owned())]),
+        mounts: vec![VolumeMount {
+            volume: "shared".into(),
+            path: "/shared".into(),
+            ..VolumeMount::default()
+        }],
+        ..CreateContainerRequest::default()
+    }
+}
+
+#[tokio::test]
+async fn a_pod_boot_mounts_the_root_disk_alone_and_runs_nothing_until_a_container_starts() -> Result
+{
+    let mut agent = Agent::start().await?;
+
+    agent.boot_pod().await?;
+
+    assert_eq!(
+        agent.pod_calls(),
+        [
+            format!("pod mount root disk {DISK_DEVICE}"),
+            "pod switch root".to_owned(),
+            "pod prepare [shared]".to_owned(),
+        ]
+    );
+    // No image is mounted and no overlay made, and with no entrypoint the guest stays up.
+    let entries = agent.log.entries();
+    assert!(!entries.iter().any(|entry| entry.contains("mount_image")));
+    agent.client.health(HealthRequest {}).await?;
+    assert!(
+        !agent
+            .log
+            .entries()
+            .iter()
+            .any(|entry| entry.starts_with("console:")),
+        "{:?}",
+        agent.log.entries()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pod_that_shares_its_process_namespace_has_it_made_at_the_boot() -> Result {
+    let mut agent = Agent::start().await?;
+    let mut request = agent.pod_request();
+    if let Some(pod) = request.pod.as_mut() {
+        pod.share_process_namespace = true;
+    }
+
+    agent.client.boot(request).await?;
+
+    assert!(
+        agent
+            .pod_calls()
+            .contains(&"pod prepare [shared] sharing processes".to_owned()),
+        "{:?}",
+        agent.pod_calls()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_containers_from_two_images_each_run_in_a_root_of_their_own() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+
+    let a = agent
+        .run_container("a", IMAGE_A, r#"cat name; echo " $ROLE""#)
+        .await?;
+    let b = agent
+        .run_container("b", IMAGE_B, r#"cat name; echo " $ROLE""#)
+        .await?;
+
+    assert_eq!(a.kubernetes_name, "k8s-a");
+    assert_eq!(a.image_digest, "sha256:a");
+    assert_eq!(b.image_digest, "sha256:b");
+    assert_eq!(agent.container_output("a").await?.0, "a a\n");
+    assert_eq!(agent.container_output("b").await?.0, "b b\n");
+    let calls = agent.pod_calls();
+    for expected in [
+        format!("layers mount {IMAGE_A}"),
+        format!("pod create a over {IMAGE_A}"),
+        "sandbox a enter process=true".to_owned(),
+        format!("layers mount {IMAGE_B}"),
+        format!("pod create b over {IMAGE_B}"),
+        "sandbox b enter process=true".to_owned(),
+    ] {
+        assert!(calls.contains(&expected), "{expected} not in {calls:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_containers_exit_is_its_processs_code_or_the_signal_that_ended_it() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    agent.run_container("code", IMAGE_A, "exit 3").await?;
+    // SIGKILL is what a memory kill ends a container with, which a client reports as 137.
+    agent.run_container("killed", IMAGE_A, "kill -9 $$").await?;
+
+    let (_, code) = agent.container_output("code").await?;
+    let (_, killed) = agent.container_output("killed").await?;
+
+    assert_eq!((code.exit_code, code.term_signal), (3, 0));
+    assert_eq!((killed.exit_code, killed.term_signal), (0, 9));
+    let answered = agent
+        .client
+        .start_container(StartContainerRequest {
+            name: "code".into(),
+        })
+        .await?
+        .into_inner()
+        .container
+        .ok_or("no container")?;
+    // A start after the end restarts nothing: the agent never restarts a container.
+    assert_eq!(answered.state(), ContainerState::Exited);
+    assert_eq!(answered.process.map(|record| record.exit_code), Some(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn stop_signals_the_process_and_kills_the_container_once_the_grace_has_passed() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    agent
+        .run_container("polite", IMAGE_A, "exec sleep 30")
+        .await?;
+    agent
+        .run_container(
+            "stubborn",
+            IMAGE_A,
+            "trap '' TERM; sleep 30 & while :; do wait; done",
+        )
+        .await?;
+    let stop = |name: &str| StopContainerRequest {
+        name: name.into(),
+        signal: 0,
+        grace: Some(prost_types::Duration {
+            seconds: 0,
+            nanos: 300_000_000,
+        }),
+    };
+
+    let polite = agent
+        .client
+        .stop_container(stop("polite"))
+        .await?
+        .into_inner();
+    let stubborn = agent
+        .client
+        .stop_container(stop("stubborn"))
+        .await?
+        .into_inner();
+
+    let signal_of = |stopped: StopContainerResponse| {
+        stopped
+            .container
+            .and_then(|container| container.process)
+            .map(|record| record.term_signal)
+    };
+    assert_eq!(signal_of(polite), Some(15));
+    assert_eq!(signal_of(stubborn), Some(9));
+    let calls = agent.pod_calls();
+    assert!(
+        calls.contains(&"sandbox stubborn kill".to_owned()),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.contains(&"sandbox polite kill".to_owned()),
+        "{calls:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_exec_runs_in_the_named_container_from_its_process_s_configuration() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    agent.run_container("a", IMAGE_A, "sleep 30").await?;
+    agent.run_container("b", IMAGE_A, "sleep 30").await?;
+    let mut exec = sh_exec("look", r#"cat name; echo " $ROLE""#);
+    exec.container = "b".into();
+
+    let output = exec_output_in(&mut agent, exec).await?;
+
+    assert_eq!(output, "b b\n");
+    assert!(
+        agent
+            .pod_calls()
+            .contains(&"sandbox b enter process=false".to_owned())
+    );
+    // The container's process is started by StartContainer alone, and a name the guest does not
+    // hold is not found.
+    let mut entrypoint = sh_exec("entrypoint", "true");
+    entrypoint.container = "a".into();
+    let refused = agent.client.exec(entrypoint).await.unwrap_err();
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    let mut unknown = sh_exec("look", "true");
+    unknown.container = "nobody".into();
+    assert_eq!(
+        agent.client.exec(unknown).await.unwrap_err().code(),
+        Code::NotFound
+    );
+    Ok(())
+}
+
+/// What an exec of `request` prints in its container, once it has ended.
+async fn exec_output_in(agent: &mut Agent, request: ExecRequest) -> Result<String> {
+    let (id, container) = (request.exec_id.clone(), request.container.clone());
+    agent.client.exec(request).await?;
+    let mut stream = agent
+        .client
+        .read_exec_output(ReadExecOutputRequest {
+            exec_id: id,
+            container,
+            ..ReadExecOutputRequest::default()
+        })
+        .await?
+        .into_inner();
+    Ok(within(read_to_record(&mut stream, None)).await??.0)
+}
+
+#[tokio::test]
+async fn the_container_s_user_is_resolved_in_its_own_root() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let mut request = container_request("app", IMAGE_A, "true");
+    request.user = "app".into();
+    agent.client.create_container(request).await?;
+    let etc = agent.container_root("app").join("etc");
+    fs::create_dir_all(&etc)?;
+    fs::write(etc.join("passwd"), "app:x:1000:3000::/home/app:/bin/sh\n")?;
+
+    let started = agent
+        .client
+        .start_container(StartContainerRequest { name: "app".into() })
+        .await?
+        .into_inner()
+        .container
+        .ok_or("no container")?;
+
+    assert_eq!(
+        started.user,
+        Some(Ids {
+            uid: 1000,
+            gid: 3000
+        })
+    );
+    assert_eq!(
+        lock(&agent.users.ran_as).clone(),
+        [identity(1000, 3000, &[], Some("/home/app"))]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn file_calls_on_a_container_resolve_beneath_its_root_and_no_other() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    agent.run_container("a", IMAGE_A, "sleep 30").await?;
+    agent.run_container("b", IMAGE_A, "sleep 30").await?;
+    // A link to the root, as code in the container can plant: it leads to the container's root.
+    std::os::unix::fs::symlink("/", agent.container_root("a").join("up"))?;
+
+    let read = |container: &str| ReadFileRequest {
+        path: "/name".into(),
+        container: container.into(),
+    };
+    let mut a = agent.client.read_file(read("a")).await?.into_inner();
+    let first = a.message().await?.ok_or("no chunk")?;
+    let listed = agent
+        .client
+        .list_files(ListFilesRequest {
+            path: "/up".into(),
+            container: "a".into(),
+        })
+        .await?
+        .into_inner()
+        .message()
+        .await?
+        .ok_or("no listing")?;
+    let missing = agent
+        .client
+        .list_files(ListFilesRequest {
+            path: "/up".into(),
+            container: "b".into(),
+        })
+        .await;
+
+    assert_eq!(first.chunk, b"a");
+    let paths: Vec<&str> = listed
+        .entries
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect();
+    assert!(paths.contains(&"/up/name"), "{paths:?}");
+    assert_eq!(
+        missing.err().map(|status| status.code()),
+        Some(Code::NotFound)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn plugins_for_a_container_merge_over_its_trees_and_run_its_services_in_it() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let image = agent.dir.path().join("layers").join(IMAGE_A).join("etc");
+    fs::create_dir_all(&image)?;
+    fs::write(image.join("os-release"), DEBIAN_12)?;
+    agent.run_container("a", IMAGE_A, "sleep 30").await?;
+    let node = plugin("node", 1, &[("daemon", "sleep 30")]);
+    let mut request = plugins(vec![node.clone()]);
+    request.container = "a".into();
+
+    let services = agent.client.apply_plugins(request).await?.into_inner();
+
+    let usr = &node.usr_layer_uuid;
+    let calls = agent.pod_calls();
+    for expected in [
+        format!("sandbox a merge usr [{usr}/usr]"),
+        format!("sandbox a merge opt [{usr}/opt]"),
+    ] {
+        assert!(calls.contains(&expected), "{expected} not in {calls:?}");
+    }
+    assert!(!calls.iter().any(|call| call.starts_with("layers merge")));
+    assert_eq!(services.services.len(), 1);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| *call == "sandbox a enter process=false")
+            .count(),
+        1,
+        "{calls:?}"
+    );
+    // The guest's own root has no trees to merge into in the Pod form.
+    let refused = agent
+        .client
+        .apply_plugins(plugins(vec![node]))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_container_the_agent_does_not_hold_removes_its_kept_layer() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let delete = |name: &str| DeleteContainerRequest { name: name.into() };
+
+    agent.client.delete_container(delete("gone")).await?;
+    let refused = agent
+        .client
+        .delete_container(delete("../escape"))
+        .await
+        .unwrap_err();
+
+    let calls = agent.pod_calls();
+    assert!(
+        calls.contains(&"pod remove layer gone".to_owned()),
+        "{calls:?}"
+    );
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    assert!(
+        !calls.iter().any(|call| call.contains("escape")),
+        "{calls:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_refuses_a_running_container_and_detaches_its_image_with_its_last_user() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    agent.run_container("a", IMAGE_A, "exit 0").await?;
+    agent.run_container("c", IMAGE_A, "sleep 30").await?;
+    agent.container_output("a").await?;
+    let delete = |name: &str| DeleteContainerRequest { name: name.into() };
+
+    let running = agent
+        .client
+        .delete_container(delete("c"))
+        .await
+        .unwrap_err();
+    agent.client.delete_container(delete("a")).await?;
+    let after_first = agent.pod_calls();
+    agent
+        .client
+        .stop_container(StopContainerRequest {
+            name: "c".into(),
+            ..StopContainerRequest::default()
+        })
+        .await?;
+    agent.client.delete_container(delete("c")).await?;
+    // A name the guest no longer holds succeeds.
+    agent.client.delete_container(delete("c")).await?;
+
+    assert_eq!(running.code(), Code::FailedPrecondition);
+    let unmount = format!("layers unmount {IMAGE_A}");
+    assert!(after_first.contains(&"sandbox a delete".to_owned()));
+    assert!(!after_first.contains(&unmount), "{after_first:?}");
+    let calls = agent.pod_calls();
+    assert_eq!(calls.iter().filter(|call| **call == unmount).count(), 1);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| **call == format!("layers mount {IMAGE_A}"))
+            .count(),
+        1,
+        "{calls:?}"
+    );
+    assert!(!agent.container_root("a").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_container_calls_and_field_are_refused_on_an_image_form_guest() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot("sleep 30").await?;
+
+    let create = agent
+        .client
+        .create_container(container_request("a", IMAGE_A, "true"))
+        .await
+        .unwrap_err();
+    let field = agent
+        .client
+        .read_file(ReadFileRequest {
+            path: "/name".into(),
+            container: "a".into(),
+        })
+        .await
+        .unwrap_err();
+    let hello = agent
+        .client
+        .hello(HelloRequest {
+            features: vec!["containers/v1".into()],
+            ..HelloRequest::default()
+        })
+        .await?
+        .into_inner();
+
+    assert_eq!(create.code(), Code::FailedPrecondition);
+    assert_eq!(field.code(), Code::InvalidArgument);
+    assert_eq!(hello.features, ["containers/v1"]);
     Ok(())
 }

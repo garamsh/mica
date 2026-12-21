@@ -126,10 +126,12 @@ func (s *Server) DetachLayer(_ context.Context, req *v1alpha2.DetachLayerRequest
 // mergedLayers are the digests of the layers the Machine's merged plugins name.
 func (m *machine) mergedLayers() []string {
 	var digests []string
-	for _, p := range m.plugins {
-		digests = append(digests, p.GetUsrLayer())
-		if p.GetEtcLayer() != "" {
-			digests = append(digests, p.GetEtcLayer())
+	for _, sc := range m.scopes() {
+		for _, p := range sc.plugins {
+			digests = append(digests, p.GetUsrLayer())
+			if p.GetEtcLayer() != "" {
+				digests = append(digests, p.GetEtcLayer())
+			}
 		}
 	}
 	return digests
@@ -145,7 +147,7 @@ func (s *Server) ApplyPlugins(_ context.Context, req *v1alpha2.ApplyPluginsReque
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, err := s.runningGuest(req.GetMachineId())
+	m, sc, err := s.runningGuest(req.GetMachineId(), req.GetContainer())
 	if err != nil {
 		return nil, err
 	}
@@ -163,23 +165,23 @@ func (s *Server) ApplyPlugins(_ context.Context, req *v1alpha2.ApplyPluginsReque
 	if len(missing) > 0 {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" has not attached the layers "+strings.Join(missing, ", "))
 	}
-	for id, e := range m.execs {
+	for id, e := range sc.execs {
 		if strings.HasPrefix(id, "service/") && e.running() {
 			e.end(0, 15, false)
 		}
 	}
-	if m.serviceStarts == nil {
-		m.serviceStarts = map[string]int{}
+	if sc.serviceStarts == nil {
+		sc.serviceStarts = map[string]int{}
 	}
 	resp := &v1alpha2.ApplyPluginsResponse{}
 	for _, p := range req.GetPlugins() {
 		for _, svc := range p.GetServices() {
 			key := p.GetName() + "/" + svc.GetName()
-			m.serviceStarts[key]++
-			id := "service/" + key + "/" + strconv.Itoa(m.serviceStarts[key])
-			asked := &v1alpha2.ExecRequest{MachineId: m.pb.GetId(), ExecId: id, Command: slices.Clone(svc.GetArgv())}
+			sc.serviceStarts[key]++
+			id := "service/" + key + "/" + strconv.Itoa(sc.serviceStarts[key])
+			asked := &v1alpha2.ExecRequest{MachineId: m.pb.GetId(), Container: req.GetContainer(), ExecId: id, Command: slices.Clone(svc.GetArgv())}
 			e := &guestExec{record: &v1alpha2.ExecRecord{ExecId: id, Status: v1alpha2.ExecStatus_EXEC_STATUS_STARTED}, asked: asked}
-			run, err := s.execRun(m, asked)
+			run, err := s.execRun(sc, asked)
 			reason := ""
 			if err != nil {
 				reason = err.Error()
@@ -189,10 +191,10 @@ func (s *Server) ApplyPlugins(_ context.Context, req *v1alpha2.ApplyPluginsReque
 			if reason != "" {
 				e.record = &v1alpha2.ExecRecord{ExecId: id, Status: v1alpha2.ExecStatus_EXEC_STATUS_NOT_STARTED, Reason: reason}
 			}
-			m.execs[id] = e
+			sc.execs[id] = e
 			resp.Services = append(resp.Services, &v1alpha2.PluginServiceExec{Plugin: p.GetName(), Service: svc.GetName(), ExecId: id})
 		}
 	}
-	m.plugins = proto.CloneOf(req).GetPlugins()
+	sc.plugins = proto.CloneOf(req).GetPlugins()
 	return resp, nil
 }

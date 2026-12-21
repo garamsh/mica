@@ -1,4 +1,4 @@
-.PHONY: lint lint-imports lint-modules format format-apply test test-cgroup build audit generate generate-check ci release guest-kernel builder-check packages repository
+.PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries test-cgroup build build-go build-bin build-rust build-initrd audit generate generate-check ci release guest-kernel builder-check packages repository
 
 # The one statement of the Go toolchain is the toolchain line of go.work.
 export GOTOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.work)
@@ -80,7 +80,12 @@ GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
 # scripts of image/ and packaging/ (it must be installed; the GitHub-hosted runner has it); and
 # govulncheck over every module, with REAL_TAGS. No golangci-lint is configured: the repository holds no //nolint
 # directive.
-lint:
+lint: lint-go lint-rust lint-shell lint-vuln lint-filters
+
+# The five parts of lint, each a name of its own so that a pipeline runs only the parts a change
+# needs: lint-go and lint-vuln over the modules MODULES names (every module of go.work by default),
+# lint-rust over the workspaces RUST_WORKSPACES names, lint-shell over the scripts, lint-filters over the CI path filters.
+lint-go:
 	$(call each_module, (cd "$$dir" && go mod tidy -diff))
 	$(call each_module, $(count_packages); (cd "$$dir" && go vet ./... && go vet -tags $(REAL_TAGS) ./... && \
 	  { fix=$$(go fix -diff -tags $(REAL_TAGS) ./... 2>&1) || { echo "$$fix" >&2; echo "$@: $$dir: go fix would change the files above; run go fix with the tags" >&2; exit 1; }; } && \
@@ -92,18 +97,31 @@ lint:
 	    echo "$@: $$dir: protobuf runtime and protoc-gen-go are both $$lib"; \
 	    $(BUF) lint && echo "$@: $$dir: buf lint ok"; \
 	  fi))
+
+lint-rust:
 	$(call each_rust, $(count_members); \
 	  $(CARGO) clippy --workspace --all-targets --locked -- -D warnings; \
 	  if [ -f buf.yaml ]; then \
 	    (cd $(CURDIR)/tooling/protogen && $(BUF) lint "$(CURDIR)/$$ws") && echo "$@: $$ws: buf lint ok"; \
 	  fi)
+
+lint-shell:
 	@set -e; \
 	command -v shellcheck >/dev/null || { echo "$@: shellcheck is not installed" >&2; exit 1; }; \
 	n=$$(git ls-files --cached --others --exclude-standard -z -- 'image/*.sh' 'packaging/*.sh' | tr -cd '\0' | wc -c); \
 	echo "$@: $$(shellcheck --version | sed -n 2p): $$n script(s) selected by git ls-files --cached --others --exclude-standard 'image/*.sh' 'packaging/*.sh'"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no script under image/ or packaging/" >&2; exit 1; fi; \
 	git ls-files --cached --others --exclude-standard -z -- 'image/*.sh' 'packaging/*.sh' | xargs -0 shellcheck -x -P SCRIPTDIR
+
+lint-vuln:
 	$(call each_module, (cd "$$dir" && go run $(GOVULNCHECK) -tags $(REAL_TAGS) ./...))
+
+# lint-filters fails when a Go test reads a file outside its own module that the path filter of the
+# CI group running it does not list: a pull request that changes only that file would skip the test.
+# It reads the literal paths of the test files and the filters of .github/workflows/ci.yml, and
+# prints how many reads it compared. A script because no maintained tool reads a workflow's filters.
+lint-filters:
+	python3 -I .github/scripts/check-filters.py $(CURDIR)
 
 # lint-imports fails when a unit imports another unit, when lib/ imports a unit
 # (docs/architecture/structure.md), or when a module under the root is neither in go.work's use list
@@ -119,13 +137,17 @@ PUBLISHED_MODULES := lib/runtimeapi
 lint-modules:
 	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
 
-format:
+format: format-go format-rust
+
+format-go:
 	$(call each_module, \
 	files=$$(cd "$$dir" && git ls-files --cached --others --exclude-standard -z -- '*.go' | tr -cd '\0' | wc -c); \
 	echo "$@: $$dir: $$files .go file(s) selected by git ls-files --cached --others --exclude-standard"; \
 	if [ "$$files" -eq 0 ]; then echo "$@: $$dir: no .go files" >&2; exit 1; fi; \
 	bad=$$(cd "$$dir" && git ls-files --cached --others --exclude-standard -z -- '*.go' | xargs -0 gofmt -l); \
 	if [ -n "$$bad" ]; then echo "$$bad" >&2; echo "$@: $$dir: unformatted files above" >&2; exit 1; fi)
+
+format-rust:
 	$(call each_rust, \
 	  files=$$($(CARGO) fmt --all --check -- -v 2>&1 | grep -c '^Formatting ' || true); \
 	  echo "$@: $$ws: cargo fmt follows the module tree and checked $$files .rs file(s)"; \
@@ -147,14 +169,14 @@ rebuild-erofs-utils:
 	@converter/mkfs-erofs/build.sh $(EROFS_UTILS_BUILD) $(EROFS_UTILS) --rebuild
 
 # The converter's tests convert with the pinned mkfs.erofs and read the result with fsck.erofs.
-test: export MKFS_EROFS := $(CURDIR)/$(EROFS_UTILS)/mkfs.erofs
-test: export FSCK_EROFS := $(CURDIR)/$(EROFS_UTILS)/fsck.erofs
+test test-rust test-go: export MKFS_EROFS := $(CURDIR)/$(EROFS_UTILS)/mkfs.erofs
+test test-rust test-go: export FSCK_EROFS := $(CURDIR)/$(EROFS_UTILS)/fsck.erofs
 # The daemon's channel tests run the host-side Guest Agent binary, which the line below builds for
 # the host and names to them.
-test: export GUEST_AGENT_CHANNEL := $(CURDIR)/guest-agent/target/debug/guest-agent-channel
+test test-rust test-go: export GUEST_AGENT_CHANNEL := $(CURDIR)/guest-agent/target/debug/guest-agent-channel
 # The daemon's Converter channel tests run the host-side converter binary, built and named the same
 # way.
-test: export CONVERTER_CHANNEL := $(CURDIR)/converter/target/debug/converter-channel
+test test-rust test-go: export CONVERTER_CHANNEL := $(CURDIR)/converter/target/debug/converter-channel
 # The glob cases the Guest Agent and the daemon's in-memory Guest are each held to are one file in
 # two places, since a unit reads only its own files. The first step of test fails unless the two are
 # equal.
@@ -170,25 +192,42 @@ TEST_TIMEOUT ?= 60m
 # every dirty page of the machine: on a machine others write to, one build took 40 minutes. One go
 # test run takes every module's packages, so its package pool is shared: a module's slowest package
 # does not wait for the previous module's.
-test: erofs-utils
+# test is its parts in order, each a name of its own so that a pipeline runs only the parts a change
+# needs: test-glob and test-scripts over the repository, test-rust over the workspaces
+# RUST_WORKSPACES names, channel-binaries and test-go over the modules MODULES names. test-rust
+# reads erofs-utils and test-go, for mvmctl, reads it too, so a run of either names erofs-utils
+# before it; channel-binaries is for the daemon's tests.
+test: erofs-utils test-glob test-rust test-scripts channel-binaries test-go
+
+test-glob:
 	@cmp $(GLOB_CASES)
 	@echo "$@: the glob cases of the Guest Agent and of the in-memory Guest are one file of $$(grep -vc '^#' $(firstword $(GLOB_CASES))) case(s)"
+
+test-rust:
 	$(call each_rust, $(count_members); $(CARGO) test --workspace --locked)
+
+test-scripts:
 	packaging/release-index-test.sh
+	packaging/purge-cache-test.sh
 	packaging/repository-inputs-test.sh
 	packaging/talos/build-test.sh
 	packaging/bundle/bundle-test.sh
 	packaging/bundle/talos-image-test.sh
 	plugins/engines/install-test.sh
 	plugins/display/install-test.sh
+	plugins/git-trailer/install-test.sh
 	plugins/node/install-test.sh
 	plugins/python/install-test.sh
 	plugins/go/install-test.sh
 	plugins/rust/install-test.sh
 	plugins/docker/install-test.sh
 	plugins/release-test.sh
+
+channel-binaries:
 	cd guest-agent && $(CARGO) build --locked -p guest-agent --bin guest-agent-channel
 	cd converter && $(CARGO) build --locked -p converter --bin converter-channel
+
+test-go:
 	$(call each_module, $(count_packages))
 	go test -race -count=1 -timeout $(TEST_TIMEOUT) $(addsuffix /...,$(MODULES))
 
@@ -217,7 +256,7 @@ test-cgroup:
 test-display:
 	plugins/display/display-test.sh
 
-# test-plugins installs the Features of the default plugins node, python, go, rust and docker for
+# test-plugins installs the Features of the default plugins node, python, go, rust, docker and git-trailer for
 # real in containers of debian:bookworm and ubuntu:24.04, with their downloads from the network,
 # checks that each wrote nothing a plugin build refuses and runs what it installed as a user
 # (plugins/real-install-test.sh). It needs docker and the network, so it is not part of ci.
@@ -225,19 +264,33 @@ test-display:
 test-plugins:
 	plugins/real-install-test.sh
 
-# test-firecracker boots the pinned Firecracker on the pinned kernel with the Guest Agent's initrd,
+# GUEST_VMLINUX is the guest kernel the Driver tests and the e2e tests boot: the one make guest-kernel
+# builds from image/pkgs/kernel/guest-naru, the kernel a release ships, so a test boots what the
+# Guest Agent's Pod form needs (project quotas, cgroups). It is a file rule with no prerequisites:
+# a missing kernel is built, and a kernel that is there is not, so CI keeps it between runs under
+# a key over the files it is built from, and a developer rebuilds by make guest-kernel after a change.
+GUEST_KERNEL := $(BUILD)/guest-kernel
+GUEST_VMLINUX := $(GUEST_KERNEL)/kernel-guest-naru/vmlinux
+$(GUEST_VMLINUX):
+	$(MAKE) guest-kernel
+
+# guest_kernel_env names the kernel and its digest to a test as MVMD_KERNEL and MVMD_KERNEL_SHA256.
+guest_kernel_env = export MVMD_KERNEL=$(GUEST_VMLINUX) MVMD_KERNEL_SHA256=$$(sha256sum $(GUEST_VMLINUX) | cut -d' ' -f1)
+
+# test-firecracker boots the pinned Firecracker on the guest kernel with the Guest Agent's initrd,
 # through the Driver, as the user running it. It needs read and write access to /dev/kvm, and it is
 # not part of ci: a runner without KVM would fail it, so the pipeline runs it as a job of its own.
-# tooling/firecracker/fetch.sh fetches the two inputs by their pinned digests; a missing input fails
-# the tests and never skips them.
+# tooling/firecracker/fetch.sh fetches Firecracker by its pinned digest, and the kernel is
+# GUEST_VMLINUX; a missing input fails the tests and never skips them.
 .PHONY: guest-initrd test-firecracker test-cloud-hypervisor
 guest-initrd:
 	$(call initrd_twice,guest-agent,)
 
-test-firecracker: guest-initrd
+test-firecracker: guest-initrd $(GUEST_VMLINUX)
 	@set -e; \
 	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	set -a; . tooling/firecracker/target/inputs.env; set +a; \
+	$(guest_kernel_env); \
 	export MVMD_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
 	export MVMD_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
@@ -247,14 +300,13 @@ test-firecracker: guest-initrd
 	echo "$@: $$n test(s) passed, selected by -run '^TestReal_' under the firecracker_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
-# test-cloud-hypervisor does the same for the pinned Cloud Hypervisor, through its Driver. The kernel
-# is the one tooling/firecracker/fetch.sh pins, so that script runs for it as well; the two inputs
-# files are sourced together. Like test-firecracker it is not part of ci and a missing input fails.
-test-cloud-hypervisor: guest-initrd
+# test-cloud-hypervisor does the same for the pinned Cloud Hypervisor, through its Driver, on the
+# same kernel; Firecracker's fetch.sh does not run for it, only the Cloud Hypervisor one. Like test-firecracker it is not part of ci and a missing input fails.
+test-cloud-hypervisor: guest-initrd $(GUEST_VMLINUX)
 	@set -e; \
-	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	tooling/cloud-hypervisor/fetch.sh tooling/cloud-hypervisor/target; \
-	set -a; . tooling/firecracker/target/inputs.env; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
+	set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
+	$(guest_kernel_env); \
 	export MVMD_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
 	export MVMD_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
@@ -299,7 +351,9 @@ envtest-assets:
 # kernel and on the Driver E2E_DRIVER selects (firecracker, the default, or cloud-hypervisor) over
 # its pinned VMM binary, with the Guest Agent's and the converter's initrds, against a registry the
 # tests serve themselves. The tests pull images through the runtime API, read what the converter
-# microVM made, and check the pre-boot check of the cache. They run as root, and under passwordless
+# microVM made, and check the pre-boot check of the cache. One runs a Pod through the pinned
+# containerd's CRI plugin and crictl (tooling/containerd/fetch.sh), the built shim and the built
+# mvm-node onto that mvmd, as on a cluster node. They run as root, and under passwordless
 # sudo when this user is not; they need read and write access to /dev/kvm, under Cloud Hypervisor
 # the host's virtiofsd at /usr/libexec/virtiofsd, and a Linux with fs-verity on ext4 and loop
 # mounts. Like test-firecracker, it is not part of ci and a missing
@@ -316,13 +370,20 @@ E2E_TIMEOUT ?= 30m
 converter-initrd: erofs-utils
 	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
 
-test-e2e: guest-initrd converter-initrd
+test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	@set -e; \
 	mkdir -p e2e/target; \
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd ./cmd/mvmd && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd-supervisor ./cmd/mvmd-supervisor); \
+	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mvmd-v2 ./cmd/containerd-shim-mvmd-v2); \
+	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvm-node ./cmd/mvm-node); \
+	tooling/containerd/fetch.sh tooling/containerd/target; \
+	set -a; . tooling/containerd/target/inputs.env; set +a; \
+	export MVMD_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mvmd-v2; \
+	export MVMD_E2E_MVM_NODE=$(CURDIR)/e2e/target/mvm-node; \
 	case "$(E2E_DRIVER)" in firecracker|cloud-hypervisor) ;; *) echo "$@: E2E_DRIVER is \"$(E2E_DRIVER)\", not firecracker or cloud-hypervisor" >&2; exit 1;; esac; \
 	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	set -a; . tooling/firecracker/target/inputs.env; set +a; \
+	$(guest_kernel_env); \
 	if [ "$(E2E_DRIVER)" = cloud-hypervisor ]; then \
 		tooling/cloud-hypervisor/fetch.sh tooling/cloud-hypervisor/target; \
 		set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
@@ -347,14 +408,23 @@ test-e2e: guest-initrd converter-initrd
 # otherwise leave the binary in its folder. naru-init (both) is static: each is carried by an
 # initramfs with no libc. mvmctl is static too: an operator runs it on any Linux amd64
 # host.
-build: rebuild-erofs-utils
+# build is its parts in order: build-go over the modules MODULES names, build-bin over the three
+# binaries of host, node and mvmctl, build-rust over the workspaces RUST_WORKSPACES names, and
+# build-initrd, which builds each initrd twice and compares.
+build: build-go build-bin build-rust build-initrd
+
+build-go:
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
+
+build-bin:
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/host/naru-init ./host/cmd/naru-init
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/node/naru-init ./node/cmd/naru-init
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(BIN)/mvmctl ./mvmctl/cmd/mvmctl
 	@for b in host/naru-init node/naru-init mvmctl; do \
-	  echo "build: $(BIN)/$$b: $$(file -b $(BIN)/$$b | cut -d, -f1-4)"; \
+	  echo "$@: $(BIN)/$$b: $$(file -b $(BIN)/$$b | cut -d, -f1-4)"; \
 	done
+
+build-rust:
 	$(call each_rust, $(count_members); $(CARGO) build --workspace --locked; \
 	  for pair in $(RUST_BINARIES); do \
 	    if [ "$${pair%%:*}" = "$$ws" ]; then \
@@ -363,8 +433,8 @@ build: rebuild-erofs-utils
 	      echo "$@: $$ws: built $$bin for $(RUST_TARGET)"; \
 	    fi; \
 	  done)
-	$(call initrd_twice,guest-agent,)
-	$(call initrd_twice,converter,"$$workspace/target/erofs-utils/mkfs.erofs")
+
+build-initrd: rebuild-erofs-utils guest-initrd converter-initrd
 
 # Each initrd is part of build: it is written to <workspace>/target/initrd.cpio and its digest
 # printed. The binary is built a second time in a fresh target directory, and build fails unless
@@ -429,7 +499,6 @@ builder-check:
 # guest-kernel builds the guest kernel the mvm-guest package carries, the image's kernel-guest-naru
 # package (naru ADR 0075), in BuildKit with image/pkgs/build.sh, which needs the Docker daemon, and
 # unpacks it into $(GUEST_KERNEL)/kernel-guest-naru: vmlinux, and kernel.config, its .config.
-GUEST_KERNEL := $(BUILD)/guest-kernel
 guest-kernel:
 	image/pkgs/build.sh $(GUEST_KERNEL)/pkgs guest-kernel
 	cd tooling/disk && $(GOBUILD) -o $(GUEST_KERNEL)/naru-pkg ./cmd/naru-pkg
@@ -472,7 +541,7 @@ packages: guest-initrd converter-initrd guest-kernel
 	cp $(GUEST_KERNEL)/kernel-guest-naru/vmlinux $(GUEST_KERNEL)/kernel-guest-naru/kernel.config $(PACKAGE_INPUTS)/guest/; \
 	cp guest-agent/target/initrd.cpio $(PACKAGE_INPUTS)/guest/guest-initrd.cpio; \
 	cp converter/target/initrd.cpio $(PACKAGE_INPUTS)/guest/converter-initrd.cpio; \
-	tooling/firecracker/fetch.sh --firecracker-only $(VMM_FETCH)/firecracker; \
+	tooling/firecracker/fetch.sh $(VMM_FETCH)/firecracker; \
 	tooling/cloud-hypervisor/fetch.sh $(VMM_FETCH)/cloud-hypervisor; \
 	mkdir -p $(PACKAGE_INPUTS)/vmm/firecracker $(PACKAGE_INPUTS)/vmm/cloud_hypervisor; \
 	. $(VMM_FETCH)/firecracker/inputs.env; . $(VMM_FETCH)/cloud-hypervisor/inputs.env; \

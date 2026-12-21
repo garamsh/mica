@@ -97,7 +97,9 @@ func createPodWithSpec(t *testing.T, api v1alpha1.ShimServiceClient, spec []byte
 	t.Helper()
 	ctx := t.Context()
 	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec})
-	require.NoError(t, err)
+	if err != nil {
+		return err
+	}
 	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "pod-1"})
 	require.NoError(t, err)
 	if _, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "ctr-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: spec}); err != nil {
@@ -114,7 +116,7 @@ func TestCreateGivesTheVMThePodsProbes(t *testing.T) {
 	rt := newFakeRuntime()
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	require.NoError(t, createPodWithSpec(t, shimClient(t, path), specWithProbes(t, testProbes)))
-	req := rt.created["ctr-1"]
+	req := rt.ctrRequest("pod-1", "ctr-1")
 	require.NotNil(t, req)
 	assertProbes(t, wantTestProbes(), req.GetProbes())
 
@@ -127,7 +129,7 @@ func TestCreateGivesTheVMThePodsProbes(t *testing.T) {
 	_, err = api.State(t.Context(), &v1alpha1.StateRequest{ContainerId: "ctr-1"})
 	assert.Equal(t, codes.NotFound, status.Code(err), "a refused create holds nothing")
 	assert.Empty(t, rt.pulled, "a refused create pulls nothing")
-	assert.Empty(t, rt.created)
+	assert.Empty(t, rt.ctrs["pod-1"], "a refused create makes no container")
 }
 
 // GuestReady follows the probes the Pod gave its VM: pending until the guest
@@ -148,14 +150,14 @@ func TestGuestReadyFollowsThePodsProbes(t *testing.T) {
 		failing = v1alpha2.ProbeStatus_PROBE_STATUS_FAILING
 	)
 
-	rt.setGuest("ctr-1", agent)
+	rt.setGuest("pod-1", agent)
 	r.report(t.Context())
 	c := guestCondition(t, sandboxes)
 	assert.Equal(t, metav1.ConditionUnknown, c.Status)
 	assert.Equal(t, ReasonProbePending, c.Reason)
 	assert.Equal(t, "no result yet: http, agent, ssh", c.Message)
 
-	rt.setGuest("ctr-1", agent, result("http", failing, "status 503"), result("agent", passing, ""), result("ssh", passing, ""))
+	rt.setGuest("pod-1", agent, result("http", failing, "status 503"), result("agent", passing, ""), result("ssh", passing, ""))
 	r.now = func() time.Time { return time.Now().Add(time.Minute) }
 	r.report(t.Context())
 	c = guestCondition(t, sandboxes)
@@ -163,7 +165,7 @@ func TestGuestReadyFollowsThePodsProbes(t *testing.T) {
 	assert.Equal(t, ReasonProbeFailing, c.Reason)
 	assert.Equal(t, "failing: http (status 503)", c.Message)
 
-	rt.setGuest("ctr-1", agent, result("http", passing, ""), result("agent", passing, ""), result("ssh", passing, ""))
+	rt.setGuest("pod-1", agent, result("http", passing, ""), result("agent", passing, ""), result("ssh", passing, ""))
 	r.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
 	r.report(t.Context())
 	c = guestCondition(t, sandboxes)

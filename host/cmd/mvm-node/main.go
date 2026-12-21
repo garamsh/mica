@@ -1,6 +1,7 @@
 // Command mvm-node is the node agent of a cluster node (ADR 0155): it serves
 // the shim API containerd's shim calls (ADR 0126), keeps each Pod's VM on
-// the mvmd of the Pod's runtime handler, serves the node API on those VMs
+// the mvmd of the Pod's runtime handler, whose fencing deadline it arms and
+// renews (ADR 0195), serves the node API on those VMs
 // over TLS 1.3 (ADR 0125), writes on each VM's Sandbox the node API's
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
 // VM in memory or on the node's disk (ADR 0167), gives the egress gateway
@@ -84,6 +85,7 @@ func run() error {
 		statePath  = flag.String("state", "/var/lib/mvm-node/state.json", "the file the node agent keeps its records of Pods and VMs in")
 		configPath = flag.String("node-api-config", "", "the node agent's configuration file, whose nodeAPI section sets the node API's TLS, authentication and authorization and whose metricsAddress the address its metrics are served on; without it neither is served")
 		apiAddress = flag.String("node-api-address", ":7443", "the TCP address the node API is served on")
+		kubeletCfg = flag.String("kubelet-kubeconfig", "", "the kubelet's kubeconfig on the host, whose client certificate (system:node:<name>) reads a Pod's image pull secrets; without it, or when it is absent, a Pod that names an image pull secret has its pulls refused")
 		nodeName   = flag.String("node-name", os.Getenv("NODE_NAME"), "the node's name, in each authorization decision's context")
 		idleAfter  = flag.Duration("idle-after", 0, "pause a VM in memory once it has had no node API call, wake-port connection or exec for this long; 0 never pauses one for being idle")
 		diskAfter  = flag.Duration("disk-after", 0, "move a VM paused in memory this long to the node's disk, ending its VMM; 0 moves one only when the wake reserve runs short")
@@ -95,11 +97,13 @@ func run() error {
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which mvmd's network.gateway.address names; required with --egress-control")
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's mvmd reports, such as the node's LAN")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
+		keepGrace  = flag.Duration("suspend-keep-grace", node.DefaultSuspendKeepGrace, "how long after a Suspended Sandbox's VM was kept the node agent keeps its snapshot though the Sandbox read does not yet name it or show it Suspended; above zero")
 		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's mvmd; above zero")
 		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")
 		vcpus      = flag.Uint("default-vcpus", uint(node.DefaultMachineDefaults.VCPUs), "the vCPUs of a container's VM whose container has no CPU limit")
 		memory     = flag.String("default-memory", "1Gi", "the memory, as a Kubernetes quantity in whole multiples of 2Mi, of a container's VM whose container has no memory limit")
 		rootDisk   = flag.String("default-root-disk", "16Gi", "the root disk, as a Kubernetes quantity in whole multiples of 1Mi, of a container's VM whose container has no ephemeral-storage limit or request")
+		fenceFor   = flag.Duration("fencing-deadline", node.DefaultDeadlineLength, "the length the node agent renews each handler's fencing deadline to, a quarter of it apart: a VM outlives the node agent by at most this much, and outlives a restart of it shorter than this (ADR 0195); above zero")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
@@ -118,6 +122,9 @@ func run() error {
 	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden, *secretsNS)
 	if err != nil {
 		return err
+	}
+	if *keepGrace <= 0 {
+		return fmt.Errorf("--suspend-keep-grace %s is not above zero", *keepGrace)
 	}
 	if *reclaimAt <= 0 {
 		return fmt.Errorf("--reclaim-after %s is not above zero: nothing is deleted without a grace", *reclaimAt)
@@ -145,12 +152,15 @@ func run() error {
 
 	clients := node.Runtimes{}
 	for name, socket := range runtimes {
-		conn, err := runtimeapi.Dial(ctx, socket, runtimeDialOptions(tel)...)
+		conn, err := dialRuntime(ctx, name, socket, runtimeDialOptions(tel), runtimeRetry, log)
 		if err != nil {
 			return fmt.Errorf("runtime of handler %s: %w", name, err)
 		}
 		defer conn.Close()
 		clients[name] = v1alpha2.NewRuntimeServiceClient(conn)
+	}
+	if *fenceFor <= 0 {
+		return fmt.Errorf("--fencing-deadline %s is not above zero", *fenceFor)
 	}
 	if err := os.MkdirAll(filepath.Dir(*statePath), 0o700); err != nil {
 		return fmt.Errorf("state directory: %w", err)
@@ -171,8 +181,18 @@ func run() error {
 	} else {
 		pods = api
 	}
+	shim.SetPullSecrets(pullSecretReader(*kubeletCfg, log))
 	if err := shim.SetMachineSizing(defaults, pods); err != nil {
 		return err
+	}
+	fencer, lease, err := newFencer(ctx, clients, *fenceFor, api, *nodeName, log)
+	if err != nil {
+		return err
+	}
+	// Armed before the shim API is served, so a Pod's first start is not
+	// refused for a deadline not yet armed (ADR 0195).
+	if err := fencer.Arm(ctx); err != nil {
+		log.Warn("the fencing deadline is not armed on every handler: its mvmd refuses a start until a renewal reaches it, which is tried again", "error", err)
 	}
 	var nodeAPI *nodeauth.Server
 	apiEndpoint := ""
@@ -205,7 +225,7 @@ func run() error {
 	shim.SetWindow(window)
 	var windows *node.WindowReporter
 	if api != nil && *nodeName != "" {
-		windows = node.NewWindowReporter(window, api, api, *nodeName, slices.Sorted(maps.Keys(clients)), 0, log)
+		windows = node.NewWindowReporter(window, api, api, api, *nodeName, slices.Sorted(maps.Keys(clients)), 0, log)
 	}
 	switch {
 	case api == nil:
@@ -217,7 +237,7 @@ func run() error {
 		snapshots = node.NewSnapshotter(shim, api, api, api, *nodeName, 0, log)
 		// Made before the shim API is served too, so a Pod's create already
 		// restores from its Suspended Sandbox's snapshot (ADR 0187).
-		suspends = node.NewSuspender(shim, api, api, *nodeName, 0, log)
+		suspends = node.NewSuspender(shim, api, api, *nodeName, 0, *keepGrace, log)
 	}
 	var templates *node.Templates
 	var reclaimer *node.Reclaimer
@@ -252,7 +272,7 @@ func run() error {
 	errs := make(chan error, 3)
 	go func() {
 		<-ctx.Done()
-		srv.GracefulStop()
+		stopWithin(srv, shimStopGrace)
 	}()
 	go func() {
 		log.Info("serving the shim API", "socket", *shimSocket, "handlers", runtimes.String())
@@ -262,10 +282,14 @@ func run() error {
 		}
 		errs <- nil
 	}()
+	if lease != nil {
+		go lease.Run(ctx)
+	}
+	go fencer.Run(ctx)
 	if api != nil {
 		reporter := node.NewReporter(shim, api, apiEndpoint, 0, log)
 		go reporter.Run(ctx)
-		wake := node.NewWakeProxy(shim, api, *wakeHost, 0, log)
+		wake := node.NewWakeProxy(shim, api, *wakeHost, *hostRoot, 0, log)
 		go wake.Run(ctx)
 		go plugins.Run(ctx)
 	}
@@ -324,6 +348,35 @@ func run() error {
 		cancel()
 	}
 	return first
+}
+
+// newFencer answers the fencer of the handlers' deadlines (ADR 0195) and, with
+// an API server, the node's Lease it renews by, renewed once already. Without
+// an API server the node is in no cluster that could run its Pods elsewhere,
+// and the deadline is renewed while the node agent runs.
+func newFencer(ctx context.Context, clients node.Runtimes, length time.Duration, api *nodeauth.APIServer, nodeName string, log *slog.Logger) (*node.Fencer, *node.NodeLease, error) {
+	if api == nil {
+		log.Warn("the node agent reaches no API server: the fencing deadline is renewed while the node agent runs, with no Lease to prove the cluster reaches the node")
+		f, err := node.NewFencer(clients, length, nil, log)
+		return f, nil, err
+	}
+	if nodeName == "" {
+		return nil, nil, errors.New("neither --node-name nor NODE_NAME names the node: the node's Lease, which the fencing deadline is renewed by, is named by it")
+	}
+	holder := os.Getenv("POD_NAME")
+	if holder == "" {
+		var err error
+		if holder, err = os.Hostname(); err != nil {
+			return nil, nil, fmt.Errorf("the node's Lease holder: neither POD_NAME nor the host name: %w", err)
+		}
+	}
+	lease := node.NewNodeLease(api, nodeName, holder, length, log)
+	f, err := node.NewFencer(clients, length, lease, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = lease.Renew(ctx)
+	return f, lease, nil
 }
 
 // diskSleeperOptions answers the node-disk depth's settings from its flags.
@@ -483,4 +536,72 @@ func listenRootOnly(path string) (net.Listener, error) {
 		return nil, fmt.Errorf("listen on %s: %w", path, err)
 	}
 	return lis, nil
+}
+
+// pullSecretReader answers the reader of a Pod's image pull secrets as the
+// node's kubelet identity, from the kubeconfig at path, which it looks for
+// again at each read until it has one; with none given, or none yet, every
+// pull of a Pod that names a secret is refused, and the node agent says why.
+// It reads them as nothing wider.
+func pullSecretReader(path string, log *slog.Logger) node.PullSecretReader {
+	if path == "" {
+		return node.NoPullIdentity{Cause: errors.New("the node agent is not given the kubelet's kubeconfig (--kubelet-kubeconfig)")}
+	}
+	return nodeauth.NewLazyKubeletAPI(path, log)
+}
+
+// runtimeRetry is how long the node agent waits between dials of a handler's
+// runtime socket that is not served yet, as while its mvmd starts beside it
+// (ADR 0201).
+const runtimeRetry = time.Second
+
+// dialRuntime dials the runtime socket of handler, asking again every retry
+// until it is served or ctx ends: the handlers' mvmd start beside the node
+// agent and serve their socket only once their Machines are restored, so a
+// socket not served yet is waited for, not a failure.
+func dialRuntime(ctx context.Context, handler, socket string, opts []grpc.DialOption, retry time.Duration, log *slog.Logger) (*grpc.ClientConn, error) {
+	waiting := false
+	for {
+		conn, err := runtimeapi.Dial(ctx, socket, opts...)
+		if err == nil {
+			if waiting {
+				log.Info("the runtime socket is served", "handler", handler, "socket", socket)
+			}
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		if !waiting {
+			log.Info("waiting for the runtime socket", "handler", handler, "socket", socket, "error", err)
+			waiting = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: %w", ctx.Err(), err)
+		case <-time.After(retry):
+		}
+	}
+}
+
+// shimStopGrace is how long the node agent's stop lets the shim API's calls
+// in progress finish before it closes their connections. A shim's Wait is
+// open for its process's life and never finishes on its own, so a graceful
+// stop alone lasts until the kubelet kills the node agent at the end of the
+// Pod's termination grace (ADR 0201).
+const shimStopGrace = 5 * time.Second
+
+// stopWithin stops srv gracefully, and outright once grace has passed.
+func stopWithin(srv *grpc.Server, grace time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(grace):
+		srv.Stop()
+		<-done
+	}
 }

@@ -44,6 +44,9 @@ type state struct {
 	dropOnConnect func(n int) bool
 	// fail is the status a method answers with, by method name.
 	fail map[string]error
+	// containerCalls are the container calls the agent took, as "method name".
+	containerCalls []string
+	created        *guestv1alpha1.CreateContainerRequest
 
 	// apiVersions are the contract versions Hello reports, "v1alpha1" alone
 	// when it is unset.
@@ -775,7 +778,7 @@ func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
 			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
 			require.NoError(t, err)
 			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
-			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
 		})
 	}
 }
