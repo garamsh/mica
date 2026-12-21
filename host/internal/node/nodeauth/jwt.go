@@ -33,6 +33,9 @@ const (
 	serviceAccountUserPrefix = "system:serviceaccount:"
 	// systemPrefix is Kubernetes' own names, which no other issuer may map to.
 	systemPrefix = "system:"
+	// maxActorLength bounds the bytes of an act claim's sub and iss, which the
+	// log and the decision cache hold; a longer one refuses the token.
+	maxActorLength = 1024
 )
 
 // signingAlgorithms are the asymmetric algorithms a token may be signed by;
@@ -201,8 +204,9 @@ func (k *keySet) match(kid string) []jose.JSONWebKey {
 // claims is what a verified token says: its registered claims and all of
 // them by name.
 type claims struct {
-	std jwt.Claims
-	all map[string]any
+	std   jwt.Claims
+	all   map[string]any
+	actor node.Actor
 }
 
 // verifyToken checks tok's signature by keys and its registered claims: iss,
@@ -238,7 +242,37 @@ func verifyToken(ctx context.Context, tok *jwt.JSONWebToken, keys *keySet, issue
 	if lifetime := c.std.Expiry.Time().Sub(c.std.IssuedAt.Time()); lifetime > maxLifetime {
 		return claims{}, fmt.Errorf("the token lasts %s, longer than the issuer's %s", lifetime, maxLifetime)
 	}
+	if c.actor, err = actorOf(c.all); err != nil {
+		return claims{}, err
+	}
 	return c, nil
+}
+
+// actorOf answers the actor of a token's claims: the iss and sub of its
+// outermost act claim (RFC 8693 section 4.1), whose own nested act, the
+// earlier actors, decides nothing and is ignored. A token without act has
+// none; an act that is not an object with a non-empty string sub, and an iss
+// that is present but not a non-empty string, refuses the token.
+func actorOf(all map[string]any) (node.Actor, error) {
+	raw, ok := all["act"]
+	if !ok {
+		return node.Actor{}, nil
+	}
+	act, ok := raw.(map[string]any)
+	if !ok {
+		return node.Actor{}, errors.New(`the claim "act" is not an object`)
+	}
+	sub, ok := act["sub"].(string)
+	if !ok || sub == "" || len(sub) > maxActorLength {
+		return node.Actor{}, fmt.Errorf(`the claim "act" has no non-empty string "sub" of at most %d bytes`, maxActorLength)
+	}
+	a := node.Actor{Subject: sub}
+	if raw, present := act["iss"]; present {
+		if a.Issuer, ok = raw.(string); !ok || a.Issuer == "" || len(a.Issuer) > maxActorLength {
+			return node.Actor{}, fmt.Errorf(`the claim "act" has an "iss" that is not a non-empty string of at most %d bytes`, maxActorLength)
+		}
+	}
+	return a, nil
 }
 
 // tokenIssuer is one issuer whose tokens are accepted.
@@ -319,7 +353,7 @@ func (o *oidcIssuer) authenticate(ctx context.Context, tok *jwt.JSONWebToken, no
 	if !ok || user == "" {
 		return node.Caller{}, fmt.Errorf("the claim %q is not a non-empty string", m.Username.Claim)
 	}
-	caller := node.Caller{Name: *m.Username.Prefix + user, Source: sourceOIDC, Issuer: o.cfg.Issuer.URL}
+	caller := node.Caller{Name: *m.Username.Prefix + user, Source: sourceOIDC, Issuer: o.cfg.Issuer.URL, Actor: c.actor}
 	if m.Groups != nil {
 		groups, err := stringsClaim(c.all, m.Groups.Claim)
 		if err != nil {
@@ -471,5 +505,6 @@ func (s *serviceAccountIssuer) authenticate(ctx context.Context, tok *jwt.JSONWe
 		Issuer:     issuer,
 		Groups:     []string{serviceAccountGroup, serviceAccountGroup + ":" + sa.Namespace},
 		Attributes: attributes,
+		Actor:      c.actor,
 	}, nil
 }
