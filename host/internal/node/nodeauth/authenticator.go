@@ -43,7 +43,7 @@ func NewAuthenticator(ctx context.Context, cfg Authentication, api *APIServer, l
 		if api == nil {
 			return nil, errors.New("the cluster's ServiceAccount issuer needs the API server")
 		}
-		a.issuers = append(a.issuers, newServiceAccountIssuer(cfg.ServiceAccount, api))
+		a.issuers = append(a.issuers, newServiceAccountIssuer(cfg.ServiceAccount, api, log))
 	}
 	for _, x := range cfg.X509 {
 		src, err := newCASource(x)
@@ -112,6 +112,15 @@ func (a *Authenticator) fromToken(ctx context.Context, authorization []string) (
 	for _, issuer := range a.issuers {
 		if name := issuer.name(ctx); name != "" && name == unverified.Issuer {
 			return issuer.authenticate(ctx, tok, a.now())
+		}
+	}
+	// An issuer whose name is not known cannot be told from a stranger, so its
+	// cause is said here rather than left for the log alone.
+	for _, issuer := range a.issuers {
+		if sa, ok := issuer.(*serviceAccountIssuer); ok {
+			if cause := sa.unknownCause(); cause != "" {
+				return node.Caller{}, fmt.Errorf("no configured issuer is %q; the cluster's ServiceAccount issuer is not known: %s", unverified.Issuer, cause)
+			}
 		}
 	}
 	return node.Caller{}, fmt.Errorf("no configured issuer is %q", unverified.Issuer)

@@ -144,7 +144,9 @@ type fakeIssuer struct {
 	srv       *httptest.Server
 	keys      atomic.Pointer[jose.JSONWebKeySet]
 	jwksCalls atomic.Int32
-	caFile    string
+	// jwksAccept is the Accept of the last JWKS request.
+	jwksAccept atomic.Value
+	caFile     string
 }
 
 func newFakeIssuer(t *testing.T, keys ...jose.JSONWebKey) *fakeIssuer {
@@ -157,8 +159,9 @@ func newFakeIssuer(t *testing.T, keys ...jose.JSONWebKey) *fakeIssuer {
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": f.srv.URL, "jwks_uri": f.srv.URL + "/keys"})
 	})
-	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, r *http.Request) {
 		f.jwksCalls.Add(1)
+		f.jwksAccept.Store(r.Header.Get("Accept"))
 		_ = json.NewEncoder(w).Encode(f.keys.Load())
 	})
 	f.caFile = writeFile(t, t.TempDir(), "issuer-ca.pem", certPEM(f.srv.Certificate()))
