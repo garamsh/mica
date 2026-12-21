@@ -123,13 +123,9 @@ require (
 	golang.org/x/crypto v0.60.0 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/identity => ../lib/identity
-
 replace github.com/garamsh/mvmd/lib/release => ../lib/release
 
 replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
-
-replace github.com/garamsh/mvmd/lib/wire => ../lib/wire
 
 replace github.com/garamsh/mvmd/lib/plugin => ../lib/plugin
 
