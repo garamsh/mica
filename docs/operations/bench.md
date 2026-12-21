@@ -2,7 +2,7 @@
 
 `mvm-bench`, in `tooling/bench`, measures how long a cluster takes to bring a Sandbox up and the node agent to wake it from memory, from the node's disk, by a connection or from `Suspended`, and writes a JSON report of the results. The measurement basis is the one fast-sandbox and other sandboxes are measured by: from a caller's call until its first answer comes back — here, from the create or the wake call until the Machine answers an exec of `true`. It runs the scenarios `cold`, `resume`, `disk` and `traffic` on Sandboxes through the API server and the node API. Its `machine` backend, which ran `cold` and `resume` on a Machine API, was removed with the Machine API (garamsh/mvmd#1148). Each scenario does `-runs` runs (10 by default) and reports the times by the nearest-rank method.
 
-Checked by reading garamsh/mvmd at commit 48bd5fcdf227e451560f0ecdbdd74530eb6f6a7a with the changes of the pull request for #1081, and at 0342adb8 with those for #1185 and #1196, and at 7e1910dc with those for #1090. The command was built and its tests run against a fake API server and a fake node API in `tooling/bench/internal/bench`; nothing here was run against a real cluster yet, and no measurements are recorded yet — the first values are taken on aurora's bot nodes.
+Checked by reading garamsh/mvmd at commit 48bd5fcdf227e451560f0ecdbdd74530eb6f6a7a with the changes of the pull request for #1081, and at 0342adb8 with those for #1185 and #1196, and at 7e1910dc with those for #1090, and at 54b78cdbaa39fe6193cb5bf159547d3b0ff03835 with those for the traffic wait and round names of #1119. The command was built and its tests run against a fake API server and a fake node API in `tooling/bench/internal/bench`; nothing here was run against a real cluster yet, and no measurements are recorded yet — the first values are taken on aurora's bot nodes.
 
 ## Build and run
 
@@ -54,7 +54,7 @@ The **disk** scenario creates `bench-disk` and, every round, pauses it, waits �
 
 The **suspend** scenario creates `bench-suspend` and, every round, sets its `spec.operatingMode` to `Suspended` and waits — untimed, every 250 ms for at most 120 s — until its Pod is gone and the Sandbox carries the annotation `sandbox.garam.sh/suspend-snapshot`, which the node agent writes once the VM's snapshot is taken ([ADR 0187](../architecture/adr/0187-a-suspended-sandboxs-vm-is-snapshotted-by-the-node-agent-before-its-pods-kill-named-in-an-annotation-and-restored-into-the-next-pod-pinned-to-the-node-by-required-node-affinity-amending-adr-0118-item-2.md)), then times the round from setting `spec.operatingMode` back to `Running` until its first exec answer, on the cold scenario's poll, which covers the controller's new Pod, scheduling to the pinned node and the restore.
 
-A run that fails is counted with its error and left out of the statistics; the report says how many failed. A poll stops at once on a node API answer no retry changes — a 4xx other than 404, 409 and 429, the ones a Sandbox still starting is answered with — and on a `-token` the node endpoint would carry over plain `http`, which is not sent.
+A run that fails is counted with its error and left out of the statistics; the report says how many failed, and in `resume`, `disk`, `traffic` and `suspend` each failed round's error names it, as `round 1 of 10`. A poll stops at once on a node API answer no retry changes — a 4xx other than 404, 409 and 429, the ones a Sandbox still starting is answered with — and on a `-token` the node endpoint would carry over plain `http`, which is not sent.
 
 ## The report
 
