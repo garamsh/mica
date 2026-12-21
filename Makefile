@@ -21,12 +21,11 @@ OUTSIDE_WORK := tooling/protogen tooling/nfpm
 # read the files behind them in a pass of their own.
 REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,qemu_real,envtest_real
 
-# Where build puts the static binaries of naru's units.
+# Where build puts the static binary of mvmctl.
 BIN := $(CURDIR)/bin
 
-# Where the image targets keep their downloads, sources and outputs; git ignores it.
+# Where the guest kernel, package and release targets keep their downloads and outputs; git ignores it.
 BUILD := $(CURDIR)/build
-IMAGE := $(BUILD)/image
 
 define each_module
 @set -e; \
@@ -473,14 +472,11 @@ generate-check:
 builder-check:
 	image/builder/run.sh true
 
-# guest-kernel builds the guest kernel the mvm-guest package carries, the image's kernel-guest-naru
-# package (naru ADR 0075), in BuildKit with image/pkgs/build.sh, which needs the Docker daemon, and
-# unpacks it into $(GUEST_KERNEL)/kernel-guest-naru: vmlinux, and kernel.config, its .config.
+# guest-kernel builds the guest kernel the mvm-guest package carries in BuildKit, with
+# image/pkgs/build.sh, which needs the Docker daemon, into $(GUEST_KERNEL)/kernel-guest-naru:
+# vmlinux, and kernel.config, its .config.
 guest-kernel:
-	image/pkgs/build.sh $(GUEST_KERNEL)/pkgs guest-kernel
-	cd tooling/disk && $(GOBUILD) -o $(GUEST_KERNEL)/naru-pkg ./cmd/naru-pkg
-	rm -rf $(GUEST_KERNEL)/kernel-guest-naru
-	$(GUEST_KERNEL)/naru-pkg unpack $(GUEST_KERNEL) $(GUEST_KERNEL)/pkgs/kernel-guest-naru.tar
+	image/pkgs/build.sh $(GUEST_KERNEL)
 	ls -l $(GUEST_KERNEL)/kernel-guest-naru
 
 # RELEASES_URL is where the release store serves a release's files, without the version, which the
@@ -644,112 +640,5 @@ SIGN_TIME ?= $(shell git log -1 --format=%ct HEAD)
 sign-release:
 	@test -n "$(VERSION)" || { echo "$@: VERSION is not set; it is the tag of the release in $(RELEASE_DIR)" >&2; exit 2; }
 	cd tooling/packages && go run ./cmd/mvm-pkgsign -time "$(SIGN_TIME)" $(CURDIR)/$(RELEASE_DIR) "$(VERSION)"
-
-# The image targets run in the builder container (docs/architecture/naru/image.md §The builder, naru ADR 0063):
-# image, image-upgrade, disk, image-release and image-repro start image/builder/run.sh, which runs the
-# target of the same name with the in-builder- prefix in the container with the repository mounted
-# at /naru. Those prefixed targets are the recipes; run them by hand only inside the builder.
-# in_builder runs one of them with the variables the recipes read. A path given in a variable must
-# be inside the repository, and the container sees it under /naru.
-.PHONY: image image-upgrade disk image-release image-repro source-archive nodes judge-serial test-qemu test-count test-release-upgrade in-builder-image in-builder-image-upgrade in-builder-disk in-builder-image-release
-BUILDER := image/builder/run.sh
-container_path = $(if $(1),$(if $(filter $(CURDIR)/%,$(abspath $(1))),/naru/$(patsubst $(CURDIR)/%,%,$(abspath $(1))),$(error $(1) is outside the repository, which is all the builder container sees)))
-in_builder = $(BUILDER) make $(1) IMAGE_VERSION='$(IMAGE_VERSION)' TEST_ROOT='$(call container_path,$(TEST_ROOT))' PREV_MANIFEST='$(call container_path,$(PREV_MANIFEST))' RECREATE='$(RECREATE)' $(2)
-
-# The packages of image/pkgs are the build (naru ADR 0075): every program, kernel and archive of the image
-# is one package, built from pinned sources in BuildKit by image/pkgs/build.sh, which needs the Docker
-# daemon and so runs on the host before the builder container starts. in-builder-image lays them out
-# into $(IMAGE) (image/pkgs/layout.sh): bzImage (the kernel with the initramfs inside it, naru ADR 0020;
-# bzImage.bare is the kernel before that), initramfs.cpio.gz, node-initrd.cpio.gz, boot-sets.json,
-# inputs.env (the Firecracker pin the tests read), guest/ (guest.json and what it names, which the
-# initramfs carries of the guests) and extensions/ (the naru-orch system extension, naru ADR 0055).
-GUEST := $(IMAGE)/guest
-# TEST_ROOT, empty for the release, is the PEM file of a throwaway root appended to the bundle: the
-# test image's, which test-qemu builds and no release carries.
-TEST_ROOT ?=
-# PKGS holds the packages as OCI tars, which image/pkgs/build.sh writes, and PKGROOT what naru-pkg
-# unpacks from them.
-PKGS := $(BUILD)/pkgs
-# GOBUILD builds one static program of this repository with the builder's Go: nothing but the flags and
-# the sources enters the bytes.
-GOBUILD := CGO_ENABLED=0 GOFLAGS=-mod=readonly go build -trimpath -buildvcs=false -ldflags='-s -w'
-PKGROOT := $(BUILD)/pkgroot
-# PKGS_GROUPS names the groups of image/pkgs/docker-bake.hcl that build.sh builds: default is what
-# make image needs and upgrade adds the kernels of make image-upgrade.
-PKGS_GROUPS := default
-image-upgrade: PKGS_GROUPS := default upgrade
-# IMAGE_VERSION is the version naru-init reports on the Node API and the image's release assets
-# carry: `git describe --tags --always`, or IMAGE_VERSION=. It is not VERSION, which `make release` takes
-# and which has no default.
-IMAGE_VERSION ?= $(shell git describe --tags --always)
-export MVM_VERSION := $(IMAGE_VERSION)
-# image/pkgs reads the version under its older name until image/ goes.
-export NARU_VERSION := $(IMAGE_VERSION)
-# source-archive writes the git archive of HEAD that the release's sources tar carries (naru ADR 0076). It runs on the
-# host: a worktree's .git is outside the builder container's view of the repository.
-SOURCE_ARCHIVE := $(CURDIR)/build/source.tar
-source-archive:
-	mkdir -p $(dir $(SOURCE_ARCHIVE))
-	git archive --format=tar -o $(SOURCE_ARCHIVE) HEAD
-
-image-release: source-archive
-image image-upgrade disk image-release:
-	NARU_TEST_ROOT='$(if $(TEST_ROOT),$(abspath $(TEST_ROOT)))' image/pkgs/build.sh $(PKGS) $(PKGS_GROUPS)
-	$(call in_builder,in-builder-$@)
-
-in-builder-image:
-	cd tooling/disk && $(GOBUILD) -o $(abspath $(BUILD))/naru-pkg ./cmd/naru-pkg
-	image/pkgs/layout.sh $(BUILD)/naru-pkg $(PKGS) $(PKGROOT) $(IMAGE)
-
-# in-builder-image-upgrade lays out the two kernels the upgrade tests (naru ADR 0025) put on a running Node,
-# which the upgrade group of image/pkgs builds from the programs and the kernel of the image:
-# next/bzImage is the same tree with the version $(IMAGE_VERSION)-next stamped in, refuse/bzImage a
-# naru-init that cannot find its data disk (the linker flag is REFUSE_LDFLAGS of the bake file), so a
-# trial boot of it refuses, with a seed or without, and rolls back by itself, and guest/bzImage the
-# tree with the version $(IMAGE_VERSION)-guest on a guest initrd of another digest, with its guest.json
-# beside it, which the test of a changed guest manifest compares with the image's (naru ADR 0106). next/extensions/ is the
-# naru-orch extension built for that version, which a bundle of it carries (naru ADR 0084); so does
-# refuse/extensions/.
-UPGRADE := $(BUILD)/upgrade
-in-builder-image-upgrade: in-builder-image
-	@set -e; \
-	for v in next refuse guest; do \
-	  rm -rf $(UPGRADE)/$$v; mkdir -p $(UPGRADE)/$$v; \
-	  $(BUILD)/naru-pkg unpack $(PKGROOT) $(PKGS)/bzImage-$$v.tar; \
-	  cp $(PKGROOT)/bzImage-$$v/bzImage $(UPGRADE)/$$v/; \
-	  $(BUILD)/naru-pkg unpack $(PKGROOT) $(PKGS)/extension-$$v.tar; \
-	  cp -r $(PKGROOT)/extension-$$v/extensions $(UPGRADE)/$$v/extensions; \
-	done; \
-	$(BUILD)/naru-pkg unpack $(PKGROOT) $(PKGS)/initramfs-host-guest.tar; \
-	cp $(PKGROOT)/initramfs-host-guest/guest/guest.json $(UPGRADE)/guest/guest.json
-
-# in-builder-disk builds the UEFI disk image from image's outputs: naru.img, a raw GPT
-# disk whose ESP holds the kernel as \EFI\BOOT\BOOTX64.EFI and has room for a second one, and
-# naru.qcow2, the same disk for Proxmox's import_from. It needs mkfs.fat,
-# sgdisk and qemu-img, and neither root nor mtools.
-in-builder-disk: in-builder-image
-	image/host/disk/build.sh $(BUILD)/disk $(IMAGE)
-
-# image-repro shows that the release assets do not depend on the machine. Without REFERENCE it runs
-# `make image-release` twice, in two builder containers with empty build directories, and fails unless the
-# SHA256SUMS of both agree (image/repro.sh names the assets that are not reproducible, and why).
-# With REFERENCE=<the SHA256SUMS of a release another machine built from this commit> and the
-# IMAGE_VERSION of that release, it builds once and compares with that file: `gh release download <tag>
-# --pattern SHA256SUMS` fetches the release workflow's.
-REFERENCE ?=
-image-repro:
-	@set -e; \
-	$(MAKE) source-archive; \
-	if [ -n "$(REFERENCE)" ]; then \
-	  $(MAKE) image-release; \
-	  image/repro.sh "$(REFERENCE)" $(IMAGE_RELEASE)/SHA256SUMS; \
-	else \
-	  for i in 1 2; do \
-	    rm -rf $(BUILD)/repro/$$i; \
-	    NARU_PKGS_NO_CACHE=1 image/pkgs/build.sh $(BUILD)/repro/$$i/pkgs; \
-	    $(call in_builder,in-builder-image-release,BUILD=/naru/build/repro/$$i); \
-	  done; \
-	  image/repro.sh $(BUILD)/repro/1/image-release/SHA256SUMS $(BUILD)/repro/2/image-release/SHA256SUMS $(BUILD)/repro/1/pkgs $(BUILD)/repro/2/pkgs; \
-	fi
 
 ci: lint lint-imports lint-modules format generate-check test build

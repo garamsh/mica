@@ -170,7 +170,6 @@ jobs:
               - *check-host
             go-lib:
               - lib/**
-              - image/host/disk/disk.env
               - '!lib/initrd/**'
               - *check-host
             go-tooling-disk:
@@ -284,7 +283,6 @@ jobs:
               - '!tooling/**'
               - '!*.md'
               - '!.gitignore'
-              - '!.dockerignore'
               - '!Makefile'
               - '!go.work'
               - '!go.work.sum'
