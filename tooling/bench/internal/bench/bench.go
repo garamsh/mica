@@ -262,8 +262,9 @@ func RunSuspend(ctx context.Context, b SuspendBackend, spec Spec, n int) *Scenar
 }
 
 // runRounds creates the Machine name of spec and waits for its first exec answer, then runs round
-// n times, recording each in sc, a failed one's error naming which round it was. A round that fails is counted with its error and left out of the
-// statistics; the Machine is deleted at the end, failed rounds and a cancel included.
+// n times, recording each in sc, a failed one's error naming which round it was. A round that fails
+// is counted with its error and left out of the statistics; the Machine is deleted at the end,
+// failed rounds and a cancel included.
 func runRounds(ctx context.Context, b Backend, name string, spec Spec, n int, sc *Scenario, round func() (float64, error)) {
 	err := func() error {
 		if err := b.Create(ctx, name, spec); err != nil {
