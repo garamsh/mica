@@ -48,15 +48,13 @@ func newRoot() *cobra.Command {
 	return root
 }
 
-// hostCommands is host: the check of the host mvmctl runs on, the image cache of a packaged host and
-// the installer's seed.
+// hostCommands is host: the check of the host mvmctl runs on and the image cache of a packaged host.
 func hostCommands() *cobra.Command {
-	return parent("host", "check the host this runs on, put its image cache in place, and write an installer's seed",
+	return parent("host", "check the host this runs on and put its image cache in place",
 		described(leaf("check", "check that the host this runs on meets the conditions naru runs under", hostCheck),
 			"check reads the host it runs on: the kernel release, Landlock, cgroup v2 and its controllers, nf_tables, IPv4 forwarding, KVM, tun, WireGuard and the file system of mvmd's image cache (naru ADR 0143, ADR 0087). It prints one line per condition, ok or missing with what meets it, and exits 1 when one is missing. It needs no client file.", ""),
 		described(leaf("image-cache", "put mvmd's image cache on an ext4 with fs-verity in a file, where the host's file system has none", hostImageCache),
 			"image-cache runs on the host, as root. Where the file system of /var/lib/mvmd/images takes no fs-verity, such as a desktop's ext4, it makes /var/lib/mvmd/images.ext4, a sparse ext4 with the verity feature, and starts var-lib-mvmd-images.mount, which the mvmd package ships and which mounts it there at every boot before mvmd starts (ADR 0087). Where the file exists it only starts the unit, and where the cache's file system takes fs-verity it does nothing, so it is safe to run again. It refuses to mount over an image cache that holds entries.", ""),
-		leaf("install-seed", "write the NoCloud drive a new host boots the installer with (offline)", hostInstallSeed),
 	)
 }
 

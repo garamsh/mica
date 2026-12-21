@@ -69,8 +69,6 @@ jobs:
               - lib/atomicfile/**
             lib-identity: &lib-identity
               - lib/identity/**
-            lib-iso9660: &lib-iso9660
-              - lib/iso9660/**
             lib-metrics: &lib-metrics
               - lib/metrics/**
             lib-nodeapi: &lib-nodeapi
@@ -153,7 +151,6 @@ jobs:
               - docs/**
               - packaging/mvmd.json.tmpl
               - *lib-atomicfile
-              - *lib-iso9660
               - *lib-plugin
               - *lib-release
               - *lib-runtimeapi
@@ -171,10 +168,6 @@ jobs:
             go-lib:
               - lib/**
               - '!lib/initrd/**'
-              - *check-host
-            go-tooling-disk:
-              - tooling/disk/**
-              - image/pkgs/**
               - *check-host
             go-tooling-other:
               # tooling/packages builds packages from the checkout's packaging/ with nfpm.
@@ -319,8 +312,7 @@ jobs:
             {"name":"host","modules":"./host","sums":"host/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"mvmctl","modules":"./mvmctl","sums":"mvmctl/go.sum\ngo.work.sum","prep":"erofs-utils","rust":"false"},
             {"name":"shim","modules":"./shim","sums":"shim/go.sum\ngo.work.sum","prep":"","rust":"false"},
-            {"name":"lib","modules":"./lib/atomicfile ./lib/identity ./lib/iso9660 ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/wire ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
-            {"name":"tooling-disk","modules":"./tooling/disk","sums":"tooling/disk/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"lib","modules":"./lib/atomicfile ./lib/identity ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/wire ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"tooling-other","modules":"./tooling/bench ./tooling/importcheck ./tooling/packages","sums":"tooling/*/go.sum\ngo.work.sum","prep":"","rust":"false"}
           ]'
           rust_groups='[

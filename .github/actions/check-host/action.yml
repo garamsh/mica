@@ -13,11 +13,10 @@ runs:
     - name: Allow unprivileged user namespaces
       shell: bash
       run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-    # Unit tests under tooling/disk build disks with qemu-img, and
-    # the signing tests under tooling/packages sign and check .rpm files with rpmsign and rpmkeys;
-    # the runner image carries none of them. They are the distribution's packages, not pinned.
-    - name: Install qemu-utils and rpm
+    # The signing tests under tooling/packages sign and check .rpm files with rpmsign and rpmkeys,
+    # which the runner image does not carry. It is the distribution's package, not pinned.
+    - name: Install rpm
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends qemu-utils rpm
+        sudo apt-get install -y --no-install-recommends rpm

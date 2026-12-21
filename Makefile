@@ -17,9 +17,9 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e, test-controller and the QEMU targets. vet, go fix and govulncheck
+# test-cloud-hypervisor, test-e2e and test-controller. vet, go fix and govulncheck
 # read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,qemu_real,envtest_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real
 
 # Where build puts the static binary of mvmctl.
 BIN := $(CURDIR)/bin
@@ -184,13 +184,9 @@ GLOB_CASES := guest-agent/crates/guest-agent/testdata/glob_cases.tsv daemon/inte
 # runs past it and fails it. ci.yml sets it below the job's timeout, so a hung test is named in the log.
 TEST_TIMEOUT ?= 60m
 
-# The Go tests need neither root nor a VM. Those that need a delegated cgroup are skipped here and
-# run by test-cgroup; those that need PID 1 run in the QEMU tests of the image; those that need KVM
-# run in test-firecracker, test-cloud-hypervisor and test-e2e. The timeout is above go test's 10
-# minutes because tooling/disk builds four disks and sgdisk ends each with sync(2), which waits for
-# every dirty page of the machine: on a machine others write to, one build took 40 minutes. One go
-# test run takes every module's packages, so its package pool is shared: a module's slowest package
-# does not wait for the previous module's.
+# The Go tests need neither root nor a VM; those that need KVM run in test-firecracker,
+# test-cloud-hypervisor and test-e2e. One go test run takes every module's packages, so its package
+# pool is shared: a module's slowest package does not wait for the previous module's.
 # test is its parts in order, each a name of its own so that a pipeline runs only the parts a change
 # needs: test-glob and test-scripts over the repository, test-rust over the workspaces
 # RUST_WORKSPACES names, channel-binaries and test-go over the modules MODULES names. test-rust

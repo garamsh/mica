@@ -10,7 +10,6 @@ use (
 	./host
 	./lib/atomicfile
 	./lib/identity
-	./lib/iso9660
 	./lib/metrics
 	./lib/nodeapi
 	./lib/plugin
@@ -25,7 +24,6 @@ use (
 	./mvmctl
 	./shim
 	./tooling/bench
-	./tooling/disk
 	./tooling/importcheck
 	./tooling/packages
 )
