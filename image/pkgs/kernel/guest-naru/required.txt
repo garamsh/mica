@@ -25,6 +25,8 @@ CONFIG_VIRTIO_FS=y
 CONFIG_IPV6=y
 CONFIG_VMGENID=y
 CONFIG_ACPI=y
+## System V IPC (shmget), which x11vnc of the display plugin, PostgreSQL and browsers use for shared memory.
+CONFIG_SYSVIPC=y
 # CONFIG_MODULES is not set
 ## moby's contrib/check-config.sh, generally necessary on a cgroup v2 kernel after 5.2, for the docker plugin.
 CONFIG_NAMESPACES=y
