@@ -67,8 +67,6 @@ jobs:
               - .github/actions/kvm/**
             lib-atomicfile: &lib-atomicfile
               - lib/atomicfile/**
-            lib-identity: &lib-identity
-              - lib/identity/**
             lib-metrics: &lib-metrics
               - lib/metrics/**
             lib-nodeapi: &lib-nodeapi
@@ -87,8 +85,6 @@ jobs:
               - lib/telemetry/**
             lib-trust: &lib-trust
               - lib/trust/**
-            lib-wire: &lib-wire
-              - lib/wire/**
             lib-workspaceapi: &lib-workspaceapi
               - lib/workspaceapi/**
             lib-initrd: &lib-initrd
@@ -155,7 +151,6 @@ jobs:
               - *lib-release
               - *lib-runtimeapi
               - *lib-trust
-              - *lib-wire
               - *lib-workspaceapi
               - *check-host
             go-shim:
@@ -312,7 +307,7 @@ jobs:
             {"name":"host","modules":"./host","sums":"host/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"mvmctl","modules":"./mvmctl","sums":"mvmctl/go.sum\ngo.work.sum","prep":"erofs-utils","rust":"false"},
             {"name":"shim","modules":"./shim","sums":"shim/go.sum\ngo.work.sum","prep":"","rust":"false"},
-            {"name":"lib","modules":"./lib/atomicfile ./lib/identity ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/wire ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
+            {"name":"lib","modules":"./lib/atomicfile ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"tooling-other","modules":"./tooling/bench ./tooling/importcheck ./tooling/packages","sums":"tooling/*/go.sum\ngo.work.sum","prep":"","rust":"false"}
           ]'
           rust_groups='[

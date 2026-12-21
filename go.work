@@ -9,7 +9,6 @@ use (
 	./e2e
 	./host
 	./lib/atomicfile
-	./lib/identity
 	./lib/metrics
 	./lib/nodeapi
 	./lib/plugin
@@ -19,7 +18,6 @@ use (
 	./lib/shimapi
 	./lib/telemetry
 	./lib/trust
-	./lib/wire
 	./lib/workspaceapi
 	./mvmctl
 	./shim
