@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -17,6 +18,11 @@ import (
 
 	"github.com/garamsh/mvmd/host/internal/node"
 )
+
+// jwksAccept is the Accept of a key set's fetch: the API server's JWKS
+// endpoint serves application/jwk-set+json alone and answers 406 to a request
+// that accepts application/json only.
+const jwksAccept = "application/jwk-set+json, application/json"
 
 // Rules of ADR 0125 item 3.
 const (
@@ -280,7 +286,7 @@ func newOIDCIssuer(cfg JWTIssuer) (*oidcIssuer, error) {
 	}
 	fetch := func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
 		var doc discoveryDocument
-		if err := getJSON(ctx, client, discovery, &doc); err != nil {
+		if err := getJSON(ctx, client, discovery, "application/json", &doc); err != nil {
 			return "", jose.JSONWebKeySet{}, err
 		}
 		if doc.Issuer != cfg.Issuer.URL {
@@ -290,7 +296,7 @@ func newOIDCIssuer(cfg JWTIssuer) (*oidcIssuer, error) {
 			return "", jose.JSONWebKeySet{}, fmt.Errorf("jwks_uri: %w", err)
 		}
 		var keys jose.JSONWebKeySet
-		if err := getJSON(ctx, client, doc.JWKSURI, &keys); err != nil {
+		if err := getJSON(ctx, client, doc.JWKSURI, jwksAccept, &keys); err != nil {
 			return "", jose.JSONWebKeySet{}, err
 		}
 		return doc.Issuer, keys, nil
@@ -298,12 +304,12 @@ func newOIDCIssuer(cfg JWTIssuer) (*oidcIssuer, error) {
 	return &oidcIssuer{cfg: cfg, keys: newKeySet(fetch)}, nil
 }
 
-func getJSON(ctx context.Context, client *http.Client, url string, out any) error {
+func getJSON(ctx context.Context, client *http.Client, url, accept string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	return doJSON(client, req, out)
 }
 
@@ -389,6 +395,12 @@ func refuseSystem(c node.Caller) error {
 type serviceAccountIssuer struct {
 	cfg  ServiceAccountIssuer
 	keys *keySet
+	log  *slog.Logger
+
+	// failure is the cause of the last failed fetch, "" once one succeeds;
+	// a change to it is logged.
+	failMu  sync.Mutex
+	failure string
 }
 
 // serviceAccountClaims is the kubernetes.io claim of a ServiceAccount token.
@@ -404,8 +416,9 @@ type objectRef struct {
 	UID  string `json:"uid"`
 }
 
-func newServiceAccountIssuer(cfg ServiceAccountIssuer, api *APIServer) *serviceAccountIssuer {
-	fetch := func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
+func newServiceAccountIssuer(cfg ServiceAccountIssuer, api *APIServer, log *slog.Logger) *serviceAccountIssuer {
+	s := &serviceAccountIssuer{cfg: cfg, log: log}
+	read := func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
 		var doc discoveryDocument
 		if err := api.do(ctx, http.MethodGet, "/.well-known/openid-configuration", nil, &doc); err != nil {
 			return "", jose.JSONWebKeySet{}, err
@@ -414,12 +427,45 @@ func newServiceAccountIssuer(cfg ServiceAccountIssuer, api *APIServer) *serviceA
 			return "", jose.JSONWebKeySet{}, errors.New("the API server's discovery document names no issuer")
 		}
 		var keys jose.JSONWebKeySet
-		if err := api.do(ctx, http.MethodGet, "/openid/v1/jwks", nil, &keys); err != nil {
+		if err := api.doAccepting(ctx, http.MethodGet, "/openid/v1/jwks", jwksAccept, nil, &keys); err != nil {
 			return "", jose.JSONWebKeySet{}, err
 		}
 		return doc.Issuer, keys, nil
 	}
-	return &serviceAccountIssuer{cfg: cfg, keys: newKeySet(fetch)}
+	// The cause of a failed fetch is kept and logged once per change, since
+	// the caller only learns that the issuer is not known.
+	s.keys = newKeySet(func(ctx context.Context) (string, jose.JSONWebKeySet, error) {
+		issuer, keys, err := read(ctx)
+		s.noteFetch(err)
+		return issuer, keys, err
+	})
+	return s
+}
+
+// noteFetch records the outcome of a fetch of the issuer's discovery document
+// and keys, and logs a failure whose cause differs from the last one. The
+// cause is the error of the API server's answer, never the token.
+func (s *serviceAccountIssuer) noteFetch(err error) {
+	s.failMu.Lock()
+	defer s.failMu.Unlock()
+	switch {
+	case err == nil:
+		if s.failure != "" {
+			s.log.Info("the cluster's ServiceAccount issuer is read from the API server")
+		}
+		s.failure = ""
+	case err.Error() != s.failure:
+		s.failure = err.Error()
+		s.log.Warn("the cluster's ServiceAccount issuer cannot be read from the API server: every ServiceAccount token is refused until it can", "error", err)
+	}
+}
+
+// unknownCause answers why the issuer is not known, "" when it is or no
+// fetch has failed.
+func (s *serviceAccountIssuer) unknownCause() string {
+	s.failMu.Lock()
+	defer s.failMu.Unlock()
+	return s.failure
 }
 
 func (s *serviceAccountIssuer) name(ctx context.Context) string {

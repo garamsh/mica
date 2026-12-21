@@ -1,6 +1,7 @@
 package nodeauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -184,6 +185,39 @@ func TestAuthenticate_ServiceAccountTokenMapsAsTheAPIServerDoes(t *testing.T) {
 	}})
 	_, err = a.Authenticate(bearer(wrongAudience))
 	refusal(t, err)
+}
+
+func TestAuthenticate_ServiceAccountIssuerNotReadSaysWhy(t *testing.T) {
+	key := newSigner(t, "sa")
+	const clusterIssuer = "https://kubernetes.default.svc.cluster.local"
+	f, _ := newFakeAPIServer(t, clusterIssuer, key.public())
+	// An identity the API server refuses discovery to, as the kubelet's is.
+	dir := t.TempDir()
+	stranger := key.sign(t, stdClaims(clusterIssuer, "system:node:bot-1", "https://kubernetes.default.svc", time.Hour), nil)
+	api, err := NewAPIServer(f.srv.URL, writeFile(t, dir, "ca.crt", certPEM(f.srv.Certificate())), writeFile(t, dir, "token", []byte(stranger)), "mvmd")
+	require.NoError(t, err)
+	var logged bytes.Buffer
+	a, err := NewAuthenticator(t.Context(), Authentication{
+		ServiceAccount: ServiceAccountIssuer{Audiences: []string{"sandbox-node-api"}, MaxTokenLifetime: time.Hour},
+	}, api, slog.New(slog.NewTextHandler(&logged, nil)))
+	require.NoError(t, err)
+
+	token := key.sign(t, stdClaims(clusterIssuer, "system:serviceaccount:team-a:manager", "sandbox-node-api", 10*time.Minute), map[string]any{"kubernetes.io": map[string]any{
+		"namespace": "team-a", "serviceaccount": map[string]string{"name": "manager"},
+	}})
+	_, err = a.Authenticate(bearer(token))
+	refused := refusal(t, err)
+	assert.Contains(t, refused.Reason, "401 Unauthorized", "the 401 says why the issuer is not known")
+	assert.Contains(t, logged.String(), "level=WARN")
+	assert.Contains(t, logged.String(), "401 Unauthorized")
+	assert.NotContains(t, logged.String(), stranger, "the token is never logged")
+
+	// The same cause is logged once.
+	logged.Reset()
+	a.issuers[0].(*serviceAccountIssuer).keys.now = func() time.Time { return time.Now().Add(time.Minute) }
+	_, err = a.Authenticate(bearer(token))
+	refusal(t, err)
+	assert.Empty(t, logged.String())
 }
 
 // certSetup is an authenticator over an X.509 CA source and a SPIFFE trust

@@ -90,7 +90,7 @@ func (z *authZEN) evaluationEndpoint(ctx context.Context) (string, error) {
 	var meta struct {
 		Endpoint string `json:"access_evaluation_endpoint"`
 	}
-	if err := getJSON(ctx, z.client, strings.TrimSuffix(z.cfg.URL, "/")+"/.well-known/authzen-configuration", &meta); err != nil {
+	if err := getJSON(ctx, z.client, strings.TrimSuffix(z.cfg.URL, "/")+"/.well-known/authzen-configuration", "application/json", &meta); err != nil {
 		return "", fmt.Errorf("the decision server's metadata: %w", err)
 	}
 	if err := httpsURL(meta.Endpoint); err != nil {
