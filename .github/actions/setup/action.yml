@@ -31,7 +31,7 @@ runs:
     # for it, so a run reads only the pinned inputs; build-warnings is empty so CI sets no cargo
     # flag that a local run lacks. A run on a pull request restores the cache a push to dev saved
     # and saves none, so a pull request's build never reaches another's.
-    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+    - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       if: ${{ inputs.rust == 'true' }}
       with:
         rust-src-dir: guest-agent
