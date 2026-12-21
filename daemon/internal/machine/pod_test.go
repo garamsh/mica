@@ -108,6 +108,25 @@ func TestContainers_AttachTheirImageOnceAndReleaseItWithTheLastOne(t *testing.T)
 	require.NoError(t, e.catalog.RemoveImage(ctx, image), "an image no Machine holds is removed")
 }
 
+// The guest is told the user a container's process runs as: the container's
+// own, else its image's, as it is told the entrypoint's.
+func TestContainers_TheGuestIsToldTheUserTheProcessRunsAs(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	e.images.ProvideWith(image, machine.LocatedImage{UUID: "u", Run: machine.ImageRun{Entrypoint: []string{"/ep"}, User: "65532:65532"}})
+	spec := podSpec()
+	spec.Pod.Volumes = spec.Pod.Volumes[:1]
+	e.podRunning(t, "p", spec)
+
+	e.createContainer(t, "p", "image-user")
+	require.NoError(t, e.svc.CreateContainer(ctx, "p", "req-own", machine.ContainerSpec{Name: "own-user", KubernetesName: "own-user", Image: image, User: "1000:0"}))
+
+	created := e.guest.Created("p")
+	require.Len(t, created, 2)
+	assert.Equal(t, "65532:65532", created[0].Run.User, "a container that names no user runs as its image's")
+	assert.Equal(t, "1000:0", created[1].Run.User, "a container's own user replaces its image's")
+}
+
 func TestContainers_DeleteOnAPausedMachineKeepsTheImageAttachedAndRecorded(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(podCaps...)

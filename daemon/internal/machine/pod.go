@@ -235,8 +235,7 @@ type GuestContainer struct {
 	ImageUUID string
 	// Run is the command line, environment, user and working directory the
 	// container's spec and its image make together.
-	Run  ExecSpec
-	User string
+	Run ExecSpec
 }
 
 // GuestContainerStatus is what the guest answers of a container.
@@ -445,7 +444,8 @@ func (s *service) guestContainer(c ContainerSpec, located LocatedImage, uuid str
 	if err != nil {
 		return GuestContainer{}, err
 	}
-	return GuestContainer{ContainerSpec: c, ImageUUID: uuid, Run: run, User: user}, nil
+	run.User = user
+	return GuestContainer{ContainerSpec: c, ImageUUID: uuid, Run: run}, nil
 }
 
 func (s *service) locateImage(ctx context.Context, digest ImageDigest) (LocatedImage, error) {
