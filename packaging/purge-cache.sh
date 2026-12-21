@@ -9,6 +9,7 @@
 # The call fails the script on a status that is not 200 or on "success": false. A 429, a 5xx and a
 # connection that gave no status are retried, three times, with a pause that doubles.
 #
+# Each URL is logged before the first call.
 # CLOUDFLARE_PURGE_TOKEN (secret) and CLOUDFLARE_ZONE_ID are the environment. The token reaches curl
 # through its standard input and no argument, and nothing here traces or prints it.
 # CLOUDFLARE_API (default https://api.cloudflare.com/client/v4) and PURGE_RETRY_DELAY (seconds,
@@ -35,6 +36,8 @@ if [ "$total" -eq 0 ]; then
   echo "purge-cache: no URL to purge" >&2
   exit 1
 fi
+# The URLs are public, and a failed run is purged by hand from this list.
+sed "s/^/purge-cache: purging /" "$work/urls"
 split -l 30 -d -a 4 "$work/urls" "$work/batch."
 
 # call <batch>: one purge call, tried up to four times.
