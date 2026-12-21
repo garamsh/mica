@@ -86,6 +86,14 @@ echo i >>a
 COMMIT_TRAILERS=$trailer git commit -q -a -m '#1337 add the plugin'
 [ "$(count "$trailer")" = 1 ] || fail "a message starting with # has the trailer $(count "$trailer") times: $(git log -1 --format=%B)"
 
+# -e opens the editor on a -m message, and one that is empty is still empty there.
+echo j >>a
+if COMMIT_TRAILERS=$trailer GIT_EDITOR=true git commit -q -a -e -m '' 2>/dev/null; then fail "a commit with -e and an empty -m message was made: $(git log -1 --format=%B)"; fi
+git reset -q
+echo k >>a
+COMMIT_TRAILERS=$trailer GIT_EDITOR=true git commit -q -a -e -m 'with an editor'
+[ "$(count "$trailer")" = 1 ] || fail "a -e commit has the trailer $(count "$trailer") times: $(git log -1 --format=%B)"
+
 # A message that is empty but for comments and whitespace is still empty: the commit aborts.
 echo g >>a
 if COMMIT_TRAILERS=$trailer GIT_EDITOR=true git commit -q -a 2>/dev/null; then fail "a commit with an empty message was made: $(git log -1 --format=%B)"; fi

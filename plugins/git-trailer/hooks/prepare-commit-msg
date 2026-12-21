@@ -17,13 +17,33 @@ while IFS= read -r line; do
     echo "prepare-commit-msg: a line of the environment variable COMMIT_TRAILERS is not a trailer and is left out: $line" >&2
   fi
 done <<<"${COMMIT_TRAILERS:-}"
+# editing says whether git opens the editor on the message: no $2, or a message given with -m or -F
+# and the -e or --edit that opens the editor on it, which only the arguments of git commit, this
+# hook's parent, show. A value of -m, -F, -c or -C is not an option.
+editing() {
+  local arg skip=0
+  [ "${2:-}" = message ] || return 0
+  [ -r "/proc/$PPID/cmdline" ] || return 1
+  while IFS= read -r -d '' arg; do
+    if [ $skip = 1 ]; then skip=0; continue; fi
+    case $arg in
+      -m | -F | -c | -C | --message | --file) skip=1 ;;
+      --edit) return 0 ;;
+      --*) ;;
+      -*e*) return 0 ;;
+    esac
+  done <"/proc/$PPID/cmdline"
+  return 1
+}
+
 # A message with nothing in it is empty, and git aborts a commit with an empty message: a trailer
-# written into it would make the commit. A message given with -m or -F ($2 is "message") keeps a line
-# that starts with # as text; one the editor is opened on has its comment lines removed.
-if [ "${2:-}" = message ]; then
-  content=$(git stripspace <"$message")
-else
+# written into it would make the commit. A message the editor is opened on has its comment lines
+# removed before that is judged, and one given with -m or -F alone keeps a line that starts with #
+# as text.
+if editing "$@"; then
   content=$(git stripspace --strip-comments <"$message")
+else
+  content=$(git stripspace <"$message")
 fi
 if [ ${#trailers[@]} -gt 0 ] && [ -n "$content" ]; then
   git interpret-trailers --in-place --if-exists addIfDifferent --if-missing add "${trailers[@]}" "$message"
