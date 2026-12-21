@@ -4,7 +4,7 @@
 # configuration it wrote. It checks that COMMIT_TRAILERS's lines are in a commit once, also
 # after an amend, that a commit made with the variable unset or empty has the message it was given,
 # that a line that is not a trailer is left out, that a repository's own prepare-commit-msg and
-# pre-commit hooks still run, that a failing pre-commit hook of the repository still stops the commit,
+# pre-commit hooks still run and get the arguments and standard input git gave a commit-msg and a pre-push, that a message with only comments still aborts the commit, that a core.hooksPath of the repository or the user replaces the hooks with no trailer and nothing broken, that a failing pre-commit hook of the repository still stops the commit,
 # that git is asked of apt only where the base lacks it, and the Feature's members.
 set -euo pipefail
 feature=$(cd "$(dirname "$0")" && pwd)
@@ -75,6 +75,43 @@ grep -qx 'repo pre-commit' "$work/hook.log" || fail "the repository's pre-commit
 printf '#!/bin/sh\nexit 1\n' >.git/hooks/pre-commit
 echo f >>a
 if git commit -q -a -m fourth 2>/dev/null; then fail "a failing pre-commit hook of the repository did not stop the commit"; fi
+
+rm .git/hooks/pre-commit
+# A message that is empty but for comments and whitespace is still empty: the commit aborts.
+echo g >>a
+if COMMIT_TRAILERS=$trailer GIT_EDITOR=true git commit -q -a 2>/dev/null; then fail "a commit with an empty message was made: $(git log -1 --format=%B)"; fi
+git reset -q
+
+# Every other hook gets its arguments and standard input through the pass-through. A repository's
+# commit-msg gets its message file, and its pre-push the remote's name and URL and, on standard
+# input, the refs to push.
+printf '#!/bin/sh\ncat "$1" >"%s/commit-msg.seen"\n' "$work" >.git/hooks/commit-msg
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >"%s/pre-push.args"\ncat >"%s/pre-push.stdin"\n' "$work" "$work" >.git/hooks/pre-push
+printf '#!/bin/sh\nexit 0\n' >.git/hooks/pre-commit
+chmod +x .git/hooks/*
+git init -q --bare "$work/remote.git"
+echo h >>a
+git commit -q -a -m 'to push'
+grep -q '^to push$' "$work/commit-msg.seen" || fail "the repository's commit-msg did not get its message file: $(cat "$work/commit-msg.seen")"
+git push -q "$work/remote.git" HEAD:refs/heads/main
+[ "$(cat "$work/pre-push.args")" = "$work/remote.git $work/remote.git" ] || fail "the repository's pre-push got the arguments $(cat "$work/pre-push.args")"
+[ "$(cut -d' ' -f1,3 "$work/pre-push.stdin")" = "HEAD refs/heads/main" ] || fail "the repository's pre-push got the standard input $(cat "$work/pre-push.stdin")"
+
+# A repository with a core.hooksPath of its own replaces the system one, as a global one does: its
+# hooks run, the commit is made, and no trailer is added.
+mkdir "$work/own-hooks"
+printf '#!/bin/sh\necho ran >>"%s/own.log"\n' "$work" >"$work/own-hooks/pre-commit"
+chmod +x "$work/own-hooks/pre-commit"
+for scope in --local --global; do
+  [ "$scope" = --global ] && export GIT_CONFIG_GLOBAL=$work/global.gitconfig
+  git config "$scope" core.hooksPath "$work/own-hooks"
+  : >"$work/own.log"
+  echo "$scope" >>a
+  COMMIT_TRAILERS=$trailer git commit -q -a -m "own $scope" || fail "a commit under a $scope core.hooksPath failed"
+  [ "$(cat "$work/own.log")" = ran ] || fail "the pre-commit of a $scope core.hooksPath did not run"
+  [ "$(git log -1 --format=%B)" = "own $scope" ] || fail "a $scope core.hooksPath left $(git log -1 --format=%B)"
+  [ "$scope" = --local ] && git config --unset core.hooksPath
+done
 
 # A base without git has apt-get install it.
 cd "$feature"

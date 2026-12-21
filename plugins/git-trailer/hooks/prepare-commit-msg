@@ -14,10 +14,12 @@ while IFS= read -r line; do
   if [[ $line =~ ^[A-Za-z0-9][A-Za-z0-9-]*:\ [^[:space:]] ]]; then
     trailers+=(--trailer "$line")
   else
-    echo "prepare-commit-msg: a line of COMMIT_TRAILERS is not a trailer and is left out: $line" >&2
+    echo "prepare-commit-msg: a line of the environment variable COMMIT_TRAILERS is not a trailer and is left out: $line" >&2
   fi
 done <<<"${COMMIT_TRAILERS:-}"
-if [ ${#trailers[@]} -gt 0 ]; then
+# A message with nothing but comments and whitespace is empty, and git aborts a commit with an empty
+# message: a trailer written into it would make the commit.
+if [ ${#trailers[@]} -gt 0 ] && [ -n "$(git stripspace --strip-comments <"$message")" ]; then
   git interpret-trailers --in-place --if-exists addIfDifferent --if-missing add "${trailers[@]}" "$message"
 fi
 

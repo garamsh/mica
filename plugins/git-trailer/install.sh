@@ -48,7 +48,8 @@ apt_install() {
   rm -rf "$state"
 }
 
-# Every hook git runs, but the one this plugin uses itself.
+# The hooks of git 2.56 (githooks(5)) but the one this plugin uses itself. A hook a later git adds is
+# not here until it is added.
 passed=(applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit commit-msg post-commit
   pre-rebase post-checkout post-merge pre-push pre-receive update proc-receive post-receive post-update
   reference-transaction push-to-checkout pre-auto-gc post-rewrite sendemail-validate fsmonitor-watchman
