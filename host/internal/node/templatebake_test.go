@@ -1,7 +1,9 @@
 package node
 
 import (
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -64,9 +66,20 @@ func newBakeFixture(t *testing.T, extra map[string]string) *bakeFixture {
 // container.
 func (f *bakeFixture) start(t *testing.T) string {
 	t.Helper()
+	return f.startListing(t, "", nil)
+}
+
+// startListing is start with a plugin list of the Sandbox's own, "" for the
+// template's, and labels.
+func (f *bakeFixture) startListing(t *testing.T, plugins string, labels map[string]string) string {
+	t.Helper()
 	f.n++
 	name := fmt.Sprintf("ws-%d", f.n)
-	f.sandboxes.objects[nodeapi.Sandbox{Namespace: "team-a", Name: name}] = &SandboxObject{ResourceVersion: "1", Annotations: map[string]string{annotationTemplateRef: "base"}}
+	annotations := map[string]string{annotationTemplateRef: "base"}
+	if plugins != "" {
+		annotations[annotationPlugins] = plugins
+	}
+	f.sandboxes.objects[nodeapi.Sandbox{Namespace: "team-a", Name: name}] = &SandboxObject{ResourceVersion: "1", Annotations: annotations, Labels: labels}
 	id := fmt.Sprintf("sb-%d", f.n)
 	startPodNamed(t, f.shim, id, fmt.Sprintf("c-%d", f.n), name, fmt.Sprintf("uid-%d", f.n))
 	return id
@@ -185,6 +198,55 @@ func TestTemplateSnapshot_MakesAPrebakedCombination(t *testing.T) {
 	id := f.start(t)
 	assert.Equal(t, templateID(key), f.restoredFrom(t, id))
 	assert.Equal(t, []string{f.docker.usr}, f.attached(id))
+}
+
+// Each start of a Sandbox's VM logs where the VM came from: a cold boot, the
+// template's own snapshot or a plugin combination's, a warm pool's VM when its
+// claim restores it.
+func TestTemplateSnapshot_LogsWhatEachVMStartedFrom(t *testing.T) {
+	f := newBakeFixture(t, map[string]string{workspaceapi.AnnotationPrebake: `[["docker"]]`})
+	var logged syncBuffer
+	f.shim.log = slog.New(slog.NewJSONHandler(&logged, nil))
+	// starts answers the lines logged about where the VM of the Sandbox came from.
+	starts := func(sandbox string) []map[string]any {
+		var out []map[string]any
+		for line := range strings.Lines(logged.String()) {
+			var entry map[string]any
+			require.NoError(t, json.Unmarshal([]byte(line), &entry))
+			msg, _ := entry["msg"].(string)
+			if entry["sandbox"] == sandbox && (strings.HasPrefix(msg, "restored a Sandbox's VM") || strings.HasPrefix(msg, "booted a Sandbox's VM")) {
+				assert.Equal(t, "INFO", entry["level"])
+				assert.Equal(t, "team-a", entry["namespace"])
+				delete(entry, "time")
+				delete(entry, "level")
+				delete(entry, "namespace")
+				delete(entry, "sandbox")
+				out = append(out, entry)
+			}
+		}
+		return out
+	}
+	const restored = "restored a Sandbox's VM from a template snapshot"
+
+	f.start(t)
+	assert.Equal(t, []map[string]any{{"msg": "booted a Sandbox's VM cold"}}, starts("ws-1"))
+	f.settle(t)
+	f.pass(t, 3)
+	baseKey, _ := f.record(t, "")
+	key, _ := f.record(t, f.dockerCombination(t))
+	fromCombination := []map[string]any{{"msg": restored, "source": "combination", "combination": f.dockerCombination(t), "snapshot": templateID(key), "template": "team-a/base"}}
+
+	f.start(t)
+	assert.Equal(t, fromCombination, starts("ws-2"))
+
+	f.startListing(t, "[]", nil)
+	assert.Equal(t, []map[string]any{{"msg": restored, "source": "template", "snapshot": templateID(baseKey), "template": "team-a/base"}}, starts("ws-3"))
+
+	f.startListing(t, "", map[string]string{labelWarmPool: "h"})
+	assert.Empty(t, starts("ws-4"), "a warm pool's VM waits on the node's disk")
+	delete(f.sandboxes.objects[nodeapi.Sandbox{Namespace: "team-a", Name: "ws-4"}].Labels, labelWarmPool)
+	f.templates.pass(t.Context())
+	assert.Equal(t, fromCombination, starts("ws-4"))
 }
 
 // A combination's snapshot whose baked layer left the plugin cache is not

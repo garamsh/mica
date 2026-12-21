@@ -945,6 +945,7 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 	}
 	k := procKey{c.ID, ""}
 	s.busy[k] = "starting"
+	of, template := c.Pod, c.FromTemplate
 	s.mu.Unlock()
 	var err error
 	if restore != nil {
@@ -959,6 +960,14 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 	delete(s.busy, k)
 	if err != nil {
 		return err
+	}
+	switch {
+	case template != nil:
+		s.logTemplateRestore(of, *template)
+	case restore != nil:
+		s.log.Info("restored a Sandbox's VM from a snapshot", "snapshot", restore.Snapshot.ID, "namespace", of.Namespace, "sandbox", of.Name)
+	default:
+		s.log.Info("booted a Sandbox's VM cold", "namespace", of.Namespace, "sandbox", of.Name)
 	}
 	if s.recs.Containers[c.ID] == c && c.Proc.Status == statusCreated {
 		return nil
