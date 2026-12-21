@@ -66,6 +66,12 @@ By default the implementation asks the Kubernetes API with a SubjectAccessReview
 
 An implementation MAY let the operator use an external decision service instead (for example OpenID AuthZEN), with the action names above; a file action then carries `path`, and a port action `port`, as a property.
 
+When the caller's token carries an `act` claim (RFC 8693 section 4.1), the AuthZEN Access Evaluation request carries `context.actor`, built from the outermost `act` only; a nested `act` is not passed on. It is an AuthZEN entity, `type` is `bot`, `id` is the `sub` of that `act`, and `properties.iss` is its `iss`; `properties` is left out when that `act` carries no `iss`. A token without `act` gives a request without `context.actor`. The request's subject is the same either way.
+
+```json
+{"context": {"actor": {"type": "bot", "id": "<act.sub>", "properties": {"iss": "<act.iss>"}}}}
+```
+
 Every failure refuses: a decision that cannot be had is `authorization-unavailable` (503). A refusal is `forbidden` (403). A Sandbox the node does not run is `sandbox-not-found` (404), told only to a caller allowed the action.
 
 ## Errors
