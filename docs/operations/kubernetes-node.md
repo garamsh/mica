@@ -77,6 +77,23 @@ k3s renders its containerd's configuration from a template of its own under `/va
 
 The template is for a k3s release whose containerd is 2, which reads `config-v3.toml.tmpl`; a k3s whose containerd is 1.7 does not meet the containerd 2 requirement.
 
+On a cloud kernel, such as Debian 13 genericcloud's, tun, vhost_vsock and nf_tables are modules that had to be loaded (garamsh/mvmd#1119). Load them now and at each boot:
+
+```
+printf 'tun\nvhost_vsock\nnf_tables\n' | sudo tee /etc/modules-load.d/mvmd.conf
+sudo modprobe -a tun vhost_vsock nf_tables
+```
+
+k3s keeps the kubelet's credentials and containerd's run directory elsewhere than the chart's defaults, so set these values at the install ([cluster-install.md](./cluster-install.md) §Values):
+
+```yaml
+node:
+  kubelet:
+    kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
+    pkiDir: /var/lib/rancher/k3s/agent
+  containerdRunDir: /run/k3s/containerd
+```
+
 ## The NodeReady condition
 
 The node agent `mvm-node`, which the install bundle runs on each labelled node, checks the requirements at start and every 5 minutes after, and writes the Node condition `mvmd.garam.sh/NodeReady`:
