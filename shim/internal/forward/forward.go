@@ -7,12 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/garamsh/mvmd/lib/shimapi"
@@ -123,43 +123,30 @@ func (f *Forwarder) Close() error {
 }
 
 // waitReachable makes a call wait for the node agent, where it would fail on a
-// missing socket or a refused connection. Only the wait is bounded, by bound
-// and the call's context: a call the node agent has taken, a Wait among them,
-// runs as long as its context lives. A status the node agent answers is
-// returned at once; an Unavailable that came with no response header from the
-// node agent is the connection lost, as at the node agent's stop, and the call
-// waits and is sent again.
+// missing socket or a refused connection. It waits before the call is sent,
+// for the connection to be ready, up to bound from the call's start or until
+// the call's context ends, whichever is sooner. It then sends the call once and
+// answers what the call answers, an Unavailable among them: a call is never
+// sent again, since the node agent may have carried it out before the
+// connection broke. The call itself is not bounded, so a Wait runs as long as
+// its context lives.
 func waitReachable(bound time.Duration) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
-		for {
-			if err := awaitReady(ctx, cc, bound); err != nil {
-				return err
+		waitCtx, cancel := context.WithTimeout(ctx, bound)
+		defer cancel()
+		for state := cc.GetState(); state != connectivity.Ready; state = cc.GetState() {
+			if state == connectivity.Idle {
+				cc.Connect()
 			}
-			var answered metadata.MD
-			err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&answered))...)
-			if status.Code(err) != codes.Unavailable || len(answered) > 0 || ctx.Err() != nil {
-				return err
+			if !cc.WaitForStateChange(waitCtx, state) {
+				if ctx.Err() != nil {
+					return status.FromContextError(ctx.Err()).Err()
+				}
+				return status.Errorf(codes.Unavailable, "the node agent at %s was not reachable within %s", strings.TrimPrefix(cc.Target(), "passthrough:///"), bound)
 			}
 		}
+		return invoker(ctx, method, req, reply, cc, opts...)
 	}
-}
-
-// awaitReady waits up to bound for cc to be ready.
-func awaitReady(ctx context.Context, cc *grpc.ClientConn, bound time.Duration) error {
-	waitCtx, cancel := context.WithTimeout(ctx, bound)
-	defer cancel()
-	for state := cc.GetState(); state != connectivity.Ready; state = cc.GetState() {
-		if state == connectivity.Idle {
-			cc.Connect()
-		}
-		if !cc.WaitForStateChange(waitCtx, state) {
-			if ctx.Err() != nil {
-				return status.FromContextError(ctx.Err()).Err()
-			}
-			return status.Errorf(codes.Unavailable, "the node agent was not reachable within %s", bound)
-		}
-	}
-	return nil
 }
 
 // translate turns the node agent's status into the sentinel a caller branches

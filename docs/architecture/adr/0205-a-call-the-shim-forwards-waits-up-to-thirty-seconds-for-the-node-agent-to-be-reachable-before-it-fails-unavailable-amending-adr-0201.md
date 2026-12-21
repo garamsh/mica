@@ -11,9 +11,9 @@ While `mvm-node` restarts, its shim API socket `/run/mvmd/node/shim.sock` is gon
 
 ## Decision
 
-1. **Every call the shim forwards waits for the node agent to be reachable.** A call made while the socket is missing or refuses the connection waits for the connection to be ready instead of failing. This is gRPC's wait-for-ready, with the wait bounded as item 2 says; it is kept in the shim's client, so every forwarded call has it and none names it.
-2. **The wait is bounded by the call's context and by `forward.ReachBound`, 30 seconds.** After the bound the call fails `Unavailable` as before. The bound is on the wait for the node agent, not on the call: a call the node agent has taken, a `Wait` among them, runs as long as its context lives. A call whose connection is lost in flight, with no answer from the node agent, waits again and is sent again.
-3. **An answer the node agent gives is passed on at once.** A status from the server (`NOT_FOUND`, `FAILED_PRECONDITION` and the rest) never waits; only "cannot reach it" does.
+1. **Every call the shim forwards waits for the node agent to be reachable before it is sent.** A call made while the socket is missing or refuses the connection waits for the connection to be ready instead of failing. The wait is in the shim's client, so every forwarded call has it and none names it.
+2. **The wait is bounded once, by `forward.ReachBound`, 30 seconds, from the call's start, and by the call's context if that ends sooner.** The bound does not restart when the connection changes state. If the connection is not ready by then, the call is not sent and fails `Unavailable`, naming the socket. The bound is on the wait for the node agent, not on the call: a call the node agent has taken, a `Wait` among them, runs as long as its context lives.
+3. **A call is sent once, and its answer is the call's.** A status the node agent answers (`NOT_FOUND`, `FAILED_PRECONDITION`, an `UNAVAILABLE` of its own) returns at once. A call whose connection breaks after it was sent fails `Unavailable` and is not sent again, since the node agent may have carried it out; the caller, containerd, asks again, and `Wait` is asked again by the shim ([ADR 0197](./0197-the-shims-wait-asks-the-node-agent-again-while-it-cannot-be-reached-so-a-node-agent-restart-is-not-taken-for-the-exit-of-every-process-amending-adr-0154-item-3.md)).
 
 ## What this amends
 
@@ -23,7 +23,7 @@ While `mvm-node` restarts, its shim API socket `/run/mvmd/node/shim.sock` is gon
 
 - A rollout of `mvm-node` is not seen by a caller whose call falls in the few seconds the socket is gone; it is slower by that wait.
 - A node agent that stays away holds each forwarded call for `ReachBound`, or for its caller's context if that ends sooner, before `Unavailable`.
-- A call the node agent took and lost to a restart is sent again, so a mutating call it had already carried out answers `ALREADY_EXISTS` or `NOT_FOUND` on the second send; containerd meets the same answer when it retries such a call itself.
+- A call lost in flight, sent just as the node agent stops, still fails `Unavailable`, as before: only the wait before the send is new. The window is the moment the connection breaks, not the seconds the socket is gone.
 
 ## Signs the decision was wrong
 
