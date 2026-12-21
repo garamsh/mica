@@ -455,6 +455,9 @@ func (s *Shim) createContainer(ctx context.Context, runtime v1alpha2.RuntimeServ
 	}
 	c.Name, c.KubernetesName, c.ImageDigest = c.ID, name, digest
 	req, err := s.containerRequest(c, spec, env, probes)
+	if errors.Is(err, errNonRoot) {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if err != nil {
 		return nil, invalid(err)
 	}
@@ -649,6 +652,9 @@ func (s *Shim) containerRequest(c *container, spec *ociSpec, env map[string]stri
 	}
 	if layout != nil {
 		if held, ok := layout.find(c.KubernetesName); ok {
+			if held.RunAsNonRoot && proc.User.UID == 0 {
+				return nil, errRunsAsRoot(c.KubernetesName)
+			}
 			req.WritableLayerBytes = held.Ephemeral
 			for _, m := range held.Mounts {
 				req.Mounts = append(req.Mounts, &v1alpha2.ContainerMount{Volume: m.Volume, Path: m.Path, SubPath: m.SubPath, ReadOnly: m.ReadOnly})
@@ -656,6 +662,15 @@ func (s *Shim) containerRequest(c *container, spec *ociSpec, env map[string]stri
 		}
 	}
 	return req, nil
+}
+
+// errNonRoot is a container whose runAsNonRoot its process's uid 0 breaks.
+var errNonRoot = errors.New("runAsNonRoot")
+
+// errRunsAsRoot refuses the start of a container with runAsNonRoot whose
+// process would run as uid 0, in the kubelet's words for the same refusal.
+func errRunsAsRoot(name string) error {
+	return fmt.Errorf("%w: container %q has runAsNonRoot and its process would run as root (uid 0)", errNonRoot, name)
 }
 
 // mainLocked answers the Kubernetes name of the main container of the Pod of
