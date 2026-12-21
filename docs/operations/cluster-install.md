@@ -15,6 +15,7 @@ Checked by reading `deploy/helm/mvmd/`, `.github/workflows/release.yml` and `lib
 - Plugins in your own registry
 - Connecting the cluster to garam
 - Plain manifests
+- Uninstall
 
 ## The release's bundle
 
@@ -202,3 +203,21 @@ mvmd does not connect to garam, and garam has no access to the cluster through m
 ## Plain manifests
 
 `make manifests VERSION=<tag>` packages the chart at that version and renders it into `deploy/manifests/mvmd-<tag>.yaml`, with the namespace `mvmd-system` and the webhook's pair from cert-manager, so the file holds no private key. Apply it with `kubectl apply --server-side -f`. The file is rendered without a cluster, so the node check above does not run: check `kubectl get node -o jsonpath='{.items[*].status.runtimeHandlers[*].name}'` names `mvmd-light` and `mvmd-computer` first.
+
+## Uninstall
+
+The rehearsal on a k3s node (garamsh/mvmd#1119) ran `helm uninstall` and `apt purge mvmd-node` and found the k3s template, `/var/lib/mvmd`, `/run/mvmd` and the CRDs left. The commands below that remove those were not run.
+
+1. Delete the workspaces (`SandboxClaim`s, `SandboxWarmPool`s and `Sandbox`es) while the chart still runs.
+2. `helm uninstall mvmd --namespace mvmd-system`. It deletes the gateway's namespace with the Secrets in it, the gateway's key and the routes' keys among them, so keep a copy of any you need.
+3. On each node, remove the package where one was installed, `sudo apt purge mvmd-node` or `sudo dnf remove mvmd-node`, then the directories the chart's Pods wrote: `sudo rm -rf /var/lib/mvmd /run/mvmd /var/lib/sluice/state /run/sluice`. Where you set `node.stateDir`, remove that directory in place of `/var/lib/mvmd`. A Talos node has no shell, and this step does not cover it.
+4. On a k3s node, remove the template you copied, `sudo rm /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`, or only the two `runtimes` tables you added to a template of your own, then restart `k3s` or `k3s-agent`. On a kubeadm node, restart containerd.
+5. Delete the CRDs, which Helm keeps. **Deleting a CRD deletes every object of its kind in the cluster.** Leave agent-sandbox's four, the last four below, where anything else uses them.
+
+   ```
+   kubectl delete crd \
+     egresspolicies.sandbox.garam.sh egressroutes.sandbox.garam.sh \
+     sandboxsnapshots.sandbox.garam.sh trustpolicies.sandbox.garam.sh \
+     sandboxes.agents.x-k8s.io sandboxclaims.extensions.agents.x-k8s.io \
+     sandboxtemplates.extensions.agents.x-k8s.io sandboxwarmpools.extensions.agents.x-k8s.io
+   ```

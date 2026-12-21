@@ -31,3 +31,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 - Owners lose memory they expected to keep: a mismatch that a retry would have settled, such as an image digest the node had not yet resolved, discards a snapshot.
 - Owners ask for the Pod to wait instead of boot, so a mismatch they caused stays a refused create they can see.
+
+## Errata
+
+- 2026-12-22. The decision stands. §Decision item 4 says a suspend that did not finish is still refused, which holds only where nothing mismatches: a mismatch seen while a suspend of the same snapshot id is still unfinished, its record not yet annotated, deletes that snapshot too, because `toRestore` judges the mismatch before it asks whether the suspend finished (`host/internal/node/suspend.go` at 54b78cdbaa39fe6193cb5bf159547d3b0ff03835).

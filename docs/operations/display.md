@@ -32,7 +32,7 @@ mvmctl plugin push ./out <repository>/display --sign-key cosign.key
 The template lists the plugin and prebakes it, so its snapshot is taken with the screen up:
 
 ```yaml
-apiVersion: extensions.agents.x-k8s.io/v1alpha1
+apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
 metadata:
   name: desktop
@@ -50,7 +50,30 @@ spec:
           image: <base image>@sha256:<digest>
 ```
 
-A Sandbox of the template restores from that snapshot. The caller exposes port 6080 through the node API and connects a VNC client that speaks WebSocket, such as noVNC, to the port's proxy:
+A Sandbox is made from the template through a warm pool: a `SandboxClaim` names a pool in `warmPoolRef`, which is required, and the pool names the template in `sandboxTemplateRef`:
+
+```yaml
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: desktop
+  namespace: bots
+spec:
+  replicas: 1
+  sandboxTemplateRef:
+    name: desktop
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata:
+  name: desktop-1
+  namespace: bots
+spec:
+  warmPoolRef:
+    name: desktop
+```
+
+The claim's `status.sandbox.name` is the Sandbox's name, `<name>` below. A Sandbox of the template restores from that snapshot. The caller exposes port 6080 through the node API and connects a VNC client that speaks WebSocket, such as noVNC, to the port's proxy:
 
 ```sh
 curl -X PUT https://<node API>/v1/namespaces/bots/sandboxes/<name>/ports/6080
