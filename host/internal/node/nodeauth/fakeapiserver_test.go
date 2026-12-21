@@ -27,6 +27,10 @@ type fakeAPIServer struct {
 	reviews   []sarBody
 	sarCalls  atomic.Int32
 	tokenAuds []string
+	// discoveryStatus, when not 0, answers every discovery request instead;
+	// discoveryCalls counts them.
+	discoveryStatus atomic.Int32
+	discoveryCalls  atomic.Int32
 	// nodeToken is the node agent's own token, the only one answered.
 	nodeToken string
 	// sandboxes holds each Sandbox's labels by namespace/name; one not held
@@ -53,6 +57,11 @@ func newFakeAPIServer(t *testing.T, issuer string, keys ...jose.JSONWebKey) (*fa
 	}))
 	t.Cleanup(f.srv.Close)
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		f.discoveryCalls.Add(1)
+		if status := int(f.discoveryStatus.Load()); status != 0 {
+			http.Error(w, http.StatusText(status), status)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": f.issuer, "jwks_uri": f.issuer + "/openid/v1/jwks"})
 	})
 	// The real endpoint serves application/jwk-set+json alone.

@@ -94,6 +94,13 @@ type keyFetch struct {
 	err  error
 }
 
+// held answers whether keys have ever been fetched.
+func (k *keySet) held() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return !k.fetched.IsZero()
+}
+
 func newKeySet(fetch keyFetcher) *keySet { return &keySet{fetch: fetch, now: time.Now} }
 
 // refresh fetches the keys, or waits for the fetch under way; a failure keeps
@@ -397,10 +404,31 @@ type serviceAccountIssuer struct {
 	keys *keySet
 	log  *slog.Logger
 
-	// failure is the cause of the last failed fetch, "" once one succeeds;
-	// a change to it is logged.
+	// failure is the last failed fetch, zero once one succeeds; a change of
+	// its kind is logged.
 	failMu  sync.Mutex
-	failure string
+	failure fetchFailure
+}
+
+// fetchFailure is a failed fetch: kind is stable across tries of the same
+// failure, text is the error as last seen.
+type fetchFailure struct{ kind, text string }
+
+// failureKind answers what stays the same when a fetch fails the same way
+// again: the HTTP status of an answer refused, else the type of the error at
+// the bottom of the chain, so that a changing address, port or duration in its
+// text does not read as a new cause.
+func failureKind(err error) string {
+	if status, ok := errors.AsType[*statusError](err); ok {
+		return fmt.Sprintf("status %d", status.code)
+	}
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = next
+	}
 }
 
 // serviceAccountClaims is the kubernetes.io claim of a ServiceAccount token.
@@ -443,29 +471,39 @@ func newServiceAccountIssuer(cfg ServiceAccountIssuer, api *APIServer, log *slog
 }
 
 // noteFetch records the outcome of a fetch of the issuer's discovery document
-// and keys, and logs a failure whose cause differs from the last one. The
-// cause is the error of the API server's answer, never the token.
+// and keys, and logs a failure whose kind differs from the last one. The cause
+// is the error of the API server's answer, never the token.
 func (s *serviceAccountIssuer) noteFetch(err error) {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
-	switch {
-	case err == nil:
-		if s.failure != "" {
-			s.log.Info("the cluster's ServiceAccount issuer is read from the API server")
+	if err == nil {
+		if s.failure != (fetchFailure{}) {
+			s.log.Info("the cluster's ServiceAccount issuer is read from the API server again")
 		}
-		s.failure = ""
-	case err.Error() != s.failure:
-		s.failure = err.Error()
-		s.log.Warn("the cluster's ServiceAccount issuer cannot be read from the API server: every ServiceAccount token is refused until it can", "error", err)
+		s.failure = fetchFailure{}
+		return
 	}
+	last := s.failure
+	s.failure = fetchFailure{kind: failureKind(err), text: err.Error()}
+	if s.failure.kind == last.kind {
+		return
+	}
+	if s.keys.held() {
+		s.log.Warn("the cluster's ServiceAccount issuer's keys cannot be read again from the API server: the keys held are used until it can", "error", err)
+		return
+	}
+	s.log.Warn("the cluster's ServiceAccount issuer cannot be read from the API server: every ServiceAccount token is refused until it can", "error", err)
 }
 
-// unknownCause answers why the issuer is not known, "" when it is or no
-// fetch has failed.
+// unknownCause answers why the issuer is not known, "" when it is known or
+// no fetch has failed.
 func (s *serviceAccountIssuer) unknownCause() string {
+	if s.keys.held() {
+		return ""
+	}
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
-	return s.failure
+	return s.failure.text
 }
 
 func (s *serviceAccountIssuer) name(ctx context.Context) string {
