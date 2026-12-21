@@ -316,6 +316,42 @@ func TestWakeProxyRefusesAConnectionItCannotMark(t *testing.T) {
 	_ = conn.Close()
 }
 
+// The node API's connection to a guest port carries the same mark, so a Pod's
+// Machine, created with no ingress policy, answers it (ADR 0200).
+func TestNodeAPIMarksItsConnectionToAGuestPort(t *testing.T) {
+	if !inOwnNamespace(t) {
+		return
+	}
+	require.NoError(t, loopbackUp())
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer lis.Close()
+
+	conn, err := newGuestTransport(testLog()).DialContext(context.Background(), "tcp", lis.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+	rc, err := conn.(*net.TCPConn).SyscallConn()
+	require.NoError(t, err)
+	var mark int
+	var markErr error
+	require.NoError(t, rc.Control(func(fd uintptr) { mark, markErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK) }))
+	require.NoError(t, markErr)
+	assert.Equal(t, int(v1alpha2.ClientConnectionMark), mark)
+}
+
+// A node API that cannot mark its connection to a guest port refuses it.
+func TestNodeAPIRefusesAGuestConnectionItCannotMark(t *testing.T) {
+	if !inOwnUserNamespace(t) {
+		return
+	}
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer lis.Close()
+
+	_, err = newGuestTransport(testLog()).DialContext(context.Background(), "tcp", lis.Addr().String())
+	assert.ErrorIs(t, err, unix.EPERM)
+}
+
 // inOwnUserNamespace is inOwnNamespace with a user namespace of the test's own
 // and the network namespace it was started in, where it holds no capability.
 func inOwnUserNamespace(t *testing.T) bool {

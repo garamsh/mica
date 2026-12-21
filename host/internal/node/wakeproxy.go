@@ -122,7 +122,9 @@ func NewWakeProxy(shim *Shim, pods PodReader, host, hostRoot string, interval ti
 		shim: shim, pods: pods, host: host, hostRoot: hostRoot, interval: interval, log: log, listenIn: listenInNetNS,
 		ports: map[string]podPorts{}, serving: map[int]*wakeListener{}, forwarding: map[forwardKey]*wakeListener{},
 	}
-	p.dialGuest = p.dialMarked
+	p.dialGuest = func(ctx context.Context, address string) (net.Conn, error) {
+		return dialMarked(ctx, log, net.Dialer{}, address)
+	}
 	return p
 }
 
@@ -130,10 +132,12 @@ func NewWakeProxy(shim *Shim, pods PodReader, host, hostRoot string, interval ti
 // the node's rules admit the connection to the VM ahead of its ingress
 // policy (ADR 0200), which admits nothing the node agent's Pods declare. A
 // mark that cannot be set, as by a node agent without CAP_NET_ADMIN, refuses
-// the connection and is logged as an error: unmarked, it would be dropped at
-// the VM's tap and look like a guest that does not answer.
-func (p *WakeProxy) dialMarked(ctx context.Context, address string) (net.Conn, error) {
-	d := net.Dialer{Control: func(_, _ string, rc syscall.RawConn) error {
+// the connection and is logged as an error through log: unmarked, it would be
+// dropped at the VM's tap and look like a guest that does not answer. It
+// serves every dial the node agent makes to a VM: a wake port, a port-forward
+// and the node API's port proxy.
+func dialMarked(ctx context.Context, log *slog.Logger, d net.Dialer, address string) (net.Conn, error) {
+	d.Control = func(_, _ string, rc syscall.RawConn) error {
 		var markErr error
 		if err := rc.Control(func(fd uintptr) {
 			markErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, int(v1alpha2.ClientConnectionMark))
@@ -141,11 +145,11 @@ func (p *WakeProxy) dialMarked(ctx context.Context, address string) (net.Conn, e
 			return err
 		}
 		if markErr != nil {
-			p.log.Error("mark the connection to the VM: the node agent needs CAP_NET_ADMIN, and the connection is refused", "address", address, "error", markErr)
+			log.Error("mark the connection to the VM: the node agent needs CAP_NET_ADMIN, and the connection is refused", "address", address, "error", markErr)
 			return fmt.Errorf("set the client mark: %w", markErr)
 		}
 		return nil
-	}}
+	}
 	return d.DialContext(ctx, "tcp", address)
 }
 
