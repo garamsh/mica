@@ -1,6 +1,6 @@
 # ADR 0100: A Node's API takes a signer-issued certificate's role from its unit through the table the host API reads, and a joined host's client CA holds orch's callers' authorities beside the profile's, amending ADR 0080
 
-> Status: accepted; items 3 and 4 superseded by [ADR 0145](./0145-the-host-api-is-internal-to-one-release-and-the-node-api-ends-with-init.md)
+> Status: retired by PR #1355: the Node API was removed with init
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

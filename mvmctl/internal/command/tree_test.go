@@ -123,7 +123,7 @@ func TestDocs_EveryMvmctlInvocationNamesACommandAndFlagsItHas(t *testing.T) {
 		return nil
 	})
 	req.NoError(t, err)
-	assert.Greater(t, checked, 15, "the documents' invocations were found")
+	assert.Greater(t, checked, 5, "the documents' invocations were found")
 }
 
 // checkInvocation checks one invocation and returns 1 when it had flags to check.

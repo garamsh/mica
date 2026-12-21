@@ -1,6 +1,6 @@
 # ADR 0062: every naru TLS peer is checked against the signed revocation list by one verifier in lib/identity and fails closed when the list is older than its max age
 
-> Status: accepted
+> Status: retired by PR #1355: lib/identity was removed
 > Date: 2026-11-15
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -1,6 +1,6 @@
 # ADR 0070: shared constants are defined once in the leaf module `lib/wire`, one rule says when a disk is blank, and a test parses what the layout writes
 
-> Status: accepted; items 3 and 4 superseded by [ADR 0142](./0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md)
+> Status: retired by PR #1355: lib/wire was removed
 > Date: 2026-11-15
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

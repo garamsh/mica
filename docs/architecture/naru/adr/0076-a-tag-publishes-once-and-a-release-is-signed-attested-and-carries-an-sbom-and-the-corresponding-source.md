@@ -1,6 +1,6 @@
 # ADR 0076: A tag publishes once, and a release is signed, attested, and carries an SBOM and the corresponding source
 
-> Status: accepted
+> Status: retired by PR #1355: the image's release tool, mvm-release, was removed with tooling/qemu
 > Date: 2026-11-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

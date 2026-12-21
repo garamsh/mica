@@ -1,6 +1,6 @@
 # ADR 0005: Configuration is a YAML file on a labelled ext4 disk, in the shape of gaon's resources
 
-> Status: superseded by [ADR 0008](./0008-a-node-reads-its-configuration-and-network-from-a-cloud-init-nocloud-drive.md) as to delivery
+> Status: retired by PR #1355: the configuration file a Node boots from was removed with init
 > Date: 2026-11-11
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
