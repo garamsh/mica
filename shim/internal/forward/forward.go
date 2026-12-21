@@ -11,6 +11,8 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/garamsh/mvmd/lib/shimapi"
@@ -93,10 +95,21 @@ type Forwarder struct {
 	handler string
 }
 
+// ReachBound is how long a call waits for the node agent to be reachable, as
+// while it restarts, before it fails with ErrUnavailable (ADR 0205).
+const ReachBound = 30 * time.Second
+
 // Connect dials the node agent's socket that cfg names and checks that it
 // serves the shim API version this shim speaks. opts are added to the
-// connection's own, such as the stats handler that traces each call.
+// connection's own, such as the stats handler that traces each call. Each call
+// the Forwarder makes waits up to ReachBound for the node agent to be
+// reachable.
 func Connect(ctx context.Context, cfg Config, opts ...grpc.DialOption) (*Forwarder, error) {
+	return connect(ctx, cfg, ReachBound, opts...)
+}
+
+func connect(ctx context.Context, cfg Config, bound time.Duration, opts ...grpc.DialOption) (*Forwarder, error) {
+	opts = append(opts, grpc.WithChainUnaryInterceptor(waitReachable(bound)))
 	conn, err := shimapi.Dial(ctx, cfg.Socket, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("connect to the node agent: %w", err)
@@ -107,6 +120,46 @@ func Connect(ctx context.Context, cfg Config, opts ...grpc.DialOption) (*Forward
 // Close closes the connection to the node agent.
 func (f *Forwarder) Close() error {
 	return f.conn.Close()
+}
+
+// waitReachable makes a call wait for the node agent, where it would fail on a
+// missing socket or a refused connection. Only the wait is bounded, by bound
+// and the call's context: a call the node agent has taken, a Wait among them,
+// runs as long as its context lives. A status the node agent answers is
+// returned at once; an Unavailable that came with no response header from the
+// node agent is the connection lost, as at the node agent's stop, and the call
+// waits and is sent again.
+func waitReachable(bound time.Duration) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		for {
+			if err := awaitReady(ctx, cc, bound); err != nil {
+				return err
+			}
+			var answered metadata.MD
+			err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&answered))...)
+			if status.Code(err) != codes.Unavailable || len(answered) > 0 || ctx.Err() != nil {
+				return err
+			}
+		}
+	}
+}
+
+// awaitReady waits up to bound for cc to be ready.
+func awaitReady(ctx context.Context, cc *grpc.ClientConn, bound time.Duration) error {
+	waitCtx, cancel := context.WithTimeout(ctx, bound)
+	defer cancel()
+	for state := cc.GetState(); state != connectivity.Ready; state = cc.GetState() {
+		if state == connectivity.Idle {
+			cc.Connect()
+		}
+		if !cc.WaitForStateChange(waitCtx, state) {
+			if ctx.Err() != nil {
+				return status.FromContextError(ctx.Err()).Err()
+			}
+			return status.Errorf(codes.Unavailable, "the node agent was not reachable within %s", bound)
+		}
+	}
+	return nil
 }
 
 // translate turns the node agent's status into the sentinel a caller branches
