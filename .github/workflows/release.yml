@@ -388,19 +388,26 @@ jobs:
           put SHA256SUMS
 
       # The URLs the step above put, and the index, are purged from the CDN's cache. A job that put
-      # nothing (the tag's release is published already) purges nothing.
+      # nothing (the tag's release is published already) purges nothing. The checkout goes to src/:
+      # the workspace holds release/ and published/, which a checkout of the root would clean away.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.existing.outputs.identical != 'true'
         with:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          path: src
           persist-credentials: false
 
       - name: Purge the cache of the uploaded files
         if: steps.existing.outputs.identical != 'true'
         env:
           CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
+        # The files are uploaded already, so a failed purge warns and does not fail the release.
         run: |
-          { cat "$RUNNER_TEMP/purge-urls"; echo "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json"; } | packaging/purge-cache.sh
+          if ! { cat "$RUNNER_TEMP/purge-urls"; echo "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json"; } | src/packaging/purge-cache.sh
+          then
+            echo "::warning::the cache purge failed; the files are uploaded and stale copies may be served until they expire"
+            echo "The cache purge of ${{ github.job }} failed after the upload. Purge by hand the URLs the job's log lists." >>"$GITHUB_STEP_SUMMARY"
+          fi
 
       # What a user is told to check: a file is the one SHA256SUMS lists, and SHA256SUMS the one this
       # workflow signed, with cosign and, when the files are signed, with the published mvmd.asc
@@ -684,7 +691,13 @@ jobs:
       - name: Purge the cache of the index
         env:
           CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
-        run: echo "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json" | packaging/purge-cache.sh
+        # The index is put already, so a failed purge warns and does not fail the release.
+        run: |
+          if ! echo "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json" | packaging/purge-cache.sh
+          then
+            echo "::warning::the cache purge failed; the files are uploaded and stale copies may be served until they expire"
+            echo "The cache purge of ${{ github.job }} failed after the upload. Purge by hand the URLs the job's log lists." >>"$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Check the published index
         run: |
@@ -772,8 +785,13 @@ jobs:
       - name: Purge the cache of the uploaded files
         env:
           CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
+        # The files are uploaded already, so a failed purge warns and does not fail the release.
         run: |
-          { cat "$RUNNER_TEMP/purge-urls"; echo "$STORE/index.json"; } | packaging/purge-cache.sh
+          if ! { cat "$RUNNER_TEMP/purge-urls"; echo "$STORE/index.json"; } | packaging/purge-cache.sh
+          then
+            echo "::warning::the cache purge failed; the files are uploaded and stale copies may be served until they expire"
+            echo "The cache purge of ${{ github.job }} failed after the upload. Purge by hand the URLs the job's log lists." >>"$GITHUB_STEP_SUMMARY"
+          fi
 
       # What a host checks, from the public address and with the key alone: apt's InRelease and
       # dnf's repomd.xml against the key the repository publishes.
