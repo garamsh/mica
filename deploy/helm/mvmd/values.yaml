@@ -174,7 +174,7 @@ gateway:
   image:
     repository: registry.garam.sh/sluice
     # The sluice release mvmd pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
-    tag: v0.1.0-dev.4
+    tag: v0.1.0-dev.5
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
@@ -229,6 +229,15 @@ tokenBroker:
   ca:
     configMap: ""
     key: ca.crt
+  # clientCertificate is a Secret in gateway.namespace holding the certificate and private key, PEM,
+  # the gateway shows a dns:/// broker (sluice ADR 0016), such as the cluster's X.509-SVID; mounted
+  # read-only and passed as --token-broker-cert-file and --token-broker-key-file, which sluice reads
+  # again at each new connection. The operator, or a tool such as cert-manager, keeps the Secret.
+  # Empty, the gateway shows none and the projected ServiceAccount token alone authenticates it.
+  clientCertificate:
+    secret: ""
+    certKey: tls.crt
+    keyKey: tls.key
 
 # agent-sandbox's chart, at the version controller/go.mod pins, with its extensions on.
 agent-sandbox:

@@ -96,6 +96,7 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `gateway.events.sink` | the CloudEvents sink of the gateway's usage and limits |
 | `tokenBroker.address`, `tokenBroker.audience` | the app token broker the operator's caller runs, and the audience of the gateway's ServiceAccount token for it ([ADR 0174](../architecture/adr/0174-the-egress-gateway-asks-a-token-broker-its-caller-runs-for-a-short-lived-access-token-of-an-app-an-organization-connected-and-the-node-agent-gives-it-each-vms-sandbox-and-principal.md) item 8); empty, no broker is set |
 | `tokenBroker.ca.configMap`, `tokenBroker.ca.key` (`ca.crt`) | a ConfigMap in `gateway.namespace` holding the PEM roots a `dns:///` broker's certificate chains to, mounted on the gateway as `--token-broker-ca-file`; empty, the gateway trusts the host's roots (§The token broker's CA) |
+| `tokenBroker.clientCertificate.secret`, `.certKey` (`tls.crt`), `.keyKey` (`tls.key`) | a Secret in `gateway.namespace` holding the PEM certificate and key the gateway shows a `dns:///` broker, such as the cluster's X.509-SVID, mounted as `--token-broker-cert-file` and `--token-broker-key-file`; sluice reads them again at each new connection; empty, the gateway shows none and the projected ServiceAccount token alone authenticates it |
 
 ### Callers outside the cluster
 
@@ -146,7 +147,7 @@ kubectl -n <broker-namespace> get configmap <broker-ca> -o jsonpath='{.data.ca\.
 kubectl -n mvmd-gateway create configmap broker-ca --from-file=ca.crt=broker-ca.crt
 ```
 
-and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. garam's connector issues a new certificate each time it starts and replaces it every 60 days. sluice v0.1.0-dev.4, which this chart's `gateway.image.tag` names and `host/go.mod` pins, reads the CA file again at each new connection to the broker and keeps the connections open (garamsh/sluice#23, #25), so the gateway follows the ConfigMap with no restart. sluice v0.1.0-dev.3 and earlier read the file once, at start: a cluster that sets `gateway.image.tag` to one of them restarts it after the CA changes, `kubectl -n mvmd-gateway rollout restart daemonset/sluice`.
+and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. garam's connector issues a new certificate each time it starts and replaces it every 60 days. sluice v0.1.0-dev.5, which this chart's `gateway.image.tag` names and `host/go.mod` pins, reads the CA file again at each new connection to the broker and keeps the connections open (garamsh/sluice#23, #25), so the gateway follows the ConfigMap with no restart. sluice v0.1.0-dev.3 and earlier read the file once, at start: a cluster that sets `gateway.image.tag` to one of them restarts it after the CA changes, `kubectl -n mvmd-gateway rollout restart daemonset/sluice`.
 
 Our own test cluster's values are `deploy/helm/mvmd/ci/test-cluster-values.yaml`: Talos nodes with the state on a user volume at `/var/mnt/mvmd-state` without verity, and the taint `mvmd.garam.sh/bot`.
 

@@ -126,6 +126,7 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 		{"a dns token broker without an audience", "tokenBroker.address=dns:///broker:443", "tokenBroker.audience must be set"},
 		{"a token audience without a broker", "tokenBroker.audience=broker", "tokenBroker.audience is set without tokenBroker.address"},
 		{"a broker CA without a broker", "tokenBroker.ca.configMap=broker-ca", "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address"},
+		{"a client certificate without a broker", "tokenBroker.clientCertificate.secret=svid", "tokenBroker.clientCertificate.secret is set without a dns:/// tokenBroker.address"},
 		{"a broker CA for a unix broker", "tokenBroker.address=unix:///run/broker.sock,tokenBroker.ca.configMap=broker-ca", "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -852,5 +853,64 @@ func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *t
 	args := containers[0].(map[string]any)["args"]
 	for _, want := range []string{"--transparent-http-port=3180", "--transparent-tls-port=3443", "--transparent-dns-port=3053"} {
 		assert.Contains(t, args, want)
+	}
+}
+
+// TestChart_TokenBrokerClientCertificateIsMountedOnlyWhenNamed checks garamsh/mvmd#1336: with
+// tokenBroker.clientCertificate the gateway mounts that Secret's two keys read-only and passes them
+// as --token-broker-cert-file and --token-broker-key-file (sluice ADR 0016), and without it the
+// gateway has neither, as before.
+func TestChart_TokenBrokerClientCertificateIsMountedOnlyWhenNamed(t *testing.T) {
+	gateway := func(objs []*unstructured.Unstructured) (args []string, mount, volume map[string]any) {
+		ds := find(t, objs, "DaemonSet", "sluice")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		container := containers[0].(map[string]any)
+		args, _, _ = unstructured.NestedStringSlice(container, "args")
+		mounts, _, _ := unstructured.NestedSlice(container, "volumeMounts")
+		for _, m := range mounts {
+			if m.(map[string]any)["name"] == "token-broker-client" {
+				mount = m.(map[string]any)
+			}
+		}
+		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		for _, v := range volumes {
+			if v.(map[string]any)["name"] == "token-broker-client" {
+				volume = v.(map[string]any)
+			}
+		}
+		return args, mount, volume
+	}
+
+	for _, c := range []struct{ name, set, cert, key string }{
+		{"the default keys", "tokenBroker.clientCertificate.secret=svid", "tls.crt", "tls.key"},
+		{"keys named", "tokenBroker.clientCertificate.secret=svid,tokenBroker.clientCertificate.certKey=svid.pem,tokenBroker.clientCertificate.keyKey=svid-key.pem", "svid.pem", "svid-key.pem"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args, mount, volume := gateway(render(t, append(slices.Clone(allOnValues), "--set", c.set)...))
+			assert.Contains(t, args, "--token-broker-cert-file=/etc/sluice/token-broker-client/tls.crt")
+			assert.Contains(t, args, "--token-broker-key-file=/etc/sluice/token-broker-client/tls.key")
+			require.NotNil(t, mount, "the certificate is mounted")
+			assert.Equal(t, "/etc/sluice/token-broker-client", mount["mountPath"])
+			assert.Equal(t, true, mount["readOnly"])
+			require.NotNil(t, volume, "the certificate's volume is rendered")
+			name, _, _ := unstructured.NestedString(volume, "secret", "secretName")
+			assert.Equal(t, "svid", name)
+			items, _, _ := unstructured.NestedSlice(volume, "secret", "items")
+			assert.Equal(t, []any{
+				map[string]any{"key": c.cert, "path": "tls.crt"},
+				map[string]any{"key": c.key, "path": "tls.key"},
+			}, items)
+		})
+	}
+
+	// The control: a broker without one, and no broker, give the gateway neither flag.
+	for _, args := range [][]string{allOnValues, nil} {
+		got, mount, volume := gateway(render(t, args...))
+		for _, a := range got {
+			assert.NotContains(t, a, "--token-broker-cert-file")
+			assert.NotContains(t, a, "--token-broker-key-file")
+		}
+		assert.Nil(t, mount, "no certificate is mounted")
+		assert.Nil(t, volume, "no certificate volume is rendered")
 	}
 }
