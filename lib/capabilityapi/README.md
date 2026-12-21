@@ -28,7 +28,7 @@ The words MUST, MUST NOT, SHOULD and MAY are used as RFC 2119 defines them.
 | [node-api.md](node-api.md), [openapi.yaml](openapi.yaml) | The workspace node API v1 |
 | [conformance.md](conformance.md) | Checkable statements an implementation must pass |
 | [CHANGELOG.md](CHANGELOG.md) | Spec versions |
-| [AGENTS.md](AGENTS.md) | Rules for editing this repository |
+| [AGENTS.md](AGENTS.md) | Rules for editing this spec |
 
 ## Scope
 

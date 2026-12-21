@@ -1,4 +1,4 @@
-# Rules for editing this repository
+# Rules for editing this spec
 
 This is a public spec. A change here is a promise to every caller and implementation.
 
