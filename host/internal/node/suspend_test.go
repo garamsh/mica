@@ -742,6 +742,17 @@ func TestAPassKeepsAJustFinishedSuspendUntilTheSandboxShowsALaterState(t *testin
 		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "deleted past it once the Sandbox still names none")
 		assert.Nil(t, f.shim.suspendRecord(ws1))
 	})
+	t.Run("no annotation, the Sandbox still Suspended", func(t *testing.T) {
+		f := finished(t)
+		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+		f.sp.pass(t.Context())
+		require.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "the setup: kept within the grace")
+
+		f.sp.now = func() time.Time { return time.Now().Add(DefaultSuspendKeepGrace) }
+		f.sp.pass(t.Context())
+		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "deleted past it")
+		assert.Nil(t, f.shim.suspendRecord(ws1))
+	})
 	t.Run("another snapshot named", func(t *testing.T) {
 		f := finished(t)
 		f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = workspaceapi.SuspendSnapshot{Node: testNode, Handler: testHandler, SnapshotID: "suspend-later", Digest: fakeDigest("suspend-later")}.String()
