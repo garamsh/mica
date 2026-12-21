@@ -371,3 +371,31 @@ func TestContainers_ASnapshotKeepsThemAndARestoreRunsBoth(t *testing.T) {
 	require.NoError(t, e.svc.Delete(ctx, "q"))
 	require.ErrorIs(t, e.catalog.RemoveImage(ctx, image), machine.ErrPreconditionFailed, "a snapshot that records the image holds it")
 }
+
+func TestPodForm_ASharedProcessNamespaceIsBootedAfterARestartAndARestore(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	spec := podSpec()
+	spec.Pod.ShareProcessNamespace = true
+	e.podRunning(t, "p", spec)
+	shares := func(id machine.MachineID, boot int) bool {
+		boots := e.guest.Boots(id)
+		require.Len(t, boots, boot, "the setup: boots of %s", id)
+		require.NotNil(t, boots[boot-1].Pod)
+		return boots[boot-1].Pod.ShareProcessNamespace
+	}
+	require.True(t, shares("p", 1))
+
+	require.NoError(t, e.svc.Stop(ctx, "p", 0))
+	svc := e.reopened(t)
+	require.NoError(t, svc.Start(ctx, "p"))
+	assert.True(t, shares("p", 2), "after a restart of the daemon and the Machine")
+
+	require.NoError(t, svc.Snapshot(ctx, "p", "snap", "r-snap"))
+	m, err := svc.Inspect(ctx, "p")
+	require.NoError(t, err)
+	require.NoError(t, svc.RestoreSnapshot(ctx, "q", "r-q", "snap", m.Policy))
+	require.NoError(t, svc.Stop(ctx, "q", 0))
+	require.NoError(t, svc.Start(ctx, "q"))
+	assert.True(t, shares("q", 1), "at the restored Machine's first boot of its own")
+}
