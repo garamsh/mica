@@ -157,6 +157,9 @@ func (s *Service) Wait(ctx context.Context, r *taskapi.WaitRequest) (*taskapi.Wa
 		if err == nil {
 			return &taskapi.WaitResponse{ExitStatus: exit.Status, ExitedAt: timestamppb.New(exit.At)}, nil
 		}
+		if ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
 		if !errors.Is(err, forward.ErrUnavailable) || !s.serving(fwd) {
 			return nil, toStatus(err)
 		}
