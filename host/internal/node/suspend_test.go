@@ -26,6 +26,7 @@ import (
 type fakeSuspendAPI struct {
 	*fakeSandboxes
 	events    []string
+	warnings  []string
 	podEvents []podEvent
 	termsErr  error
 	// sandboxErr, when set, answers every read of a Sandbox, as an API
@@ -52,8 +53,11 @@ func (f *fakeSuspendAPI) SetNodeSelectorTerms(_ context.Context, ref nodeapi.San
 	return o.ResourceVersion, nil
 }
 
-func (f *fakeSuspendAPI) RecordSandboxEvent(_ context.Context, ref nodeapi.Sandbox, _, reason, _ string, _ bool) error {
+func (f *fakeSuspendAPI) RecordSandboxEvent(_ context.Context, ref nodeapi.Sandbox, _, reason, _ string, warning bool) error {
 	f.events = append(f.events, ref.Name+" "+reason)
+	if warning {
+		f.warnings = append(f.warnings, ref.Name+" "+reason)
+	}
 	return nil
 }
 
@@ -90,7 +94,7 @@ func newSuspendFixture(t *testing.T) *suspendFixture {
 	}}}}
 	f.cluster = newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})
 	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, f.cluster))
-	f.sp = NewSuspender(shim, f.api, f.cluster, testNode, 0, testLog())
+	f.sp = NewSuspender(shim, f.api, f.cluster, testNode, 0, 0, testLog())
 	startPod(t, f.client, "pod-1", "ctr-1")
 	return f
 }
@@ -283,6 +287,9 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 		f.sp.pass(t.Context())
 		require.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "the control: kept while the Sandbox is Suspended")
 		f.sandbox().OperatingMode = "Running"
+		f.sp.pass(t.Context())
+		require.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "and within the keep grace, though the Sandbox reads Running")
+		f.sp.now = func() time.Time { return time.Now().Add(DefaultSuspendKeepGrace) }
 		f.sp.pass(t.Context())
 		gone(t, f)
 	})
@@ -597,7 +604,9 @@ func TestASuspendThatKeepsFailingEndsThePodAfterItsAttempts(t *testing.T) {
 			assert.NotContains(t, f.api.events, "ws-1 "+ReasonSuspendMemoryNotKept)
 
 			require.NoError(t, f.endPod(t, "pod-1", "ctr-1"), "the last attempt ends the Pod")
-			assert.Contains(t, f.api.events, "ws-1 "+ReasonSuspendMemoryNotKept, "with a Warning event")
+			assert.Contains(t, f.api.warnings, "ws-1 "+ReasonSuspendMemoryNotKept, "with a Warning event")
+			assert.Len(t, slices.DeleteFunc(slices.Clone(f.api.events), func(e string) bool { return e != "ws-1 "+ReasonSuspendMemoryNotKept }), 1,
+				"and the sandbox's Kill after it does not try again: %v", f.api.events)
 			assert.NotContains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot, "and nothing for its next Pod to restore")
 			assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 		})
@@ -662,4 +671,81 @@ func TestAPassKeepsTheRecordOfASnapshotMvmdIsStillWriting(t *testing.T) {
 	f.sp.pass(t.Context())
 	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "and the snapshot goes once written")
 	assert.Nil(t, f.shim.suspendRecord(ws1))
+}
+
+// Once a suspend gave up, the VM's later Kills, such as the sandbox's, take
+// no snapshot though one would now succeed, so nothing names the VM's
+// half-stopped memory: the annotation the Sandbox's owner set is left as it
+// is, and the next Pod boots cold.
+func TestAfterASuspendGivesUpTheNextPodBootsCold(t *testing.T) {
+	f := newSuspendFixture(t)
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	owners := workspaceapi.SuspendSnapshot{Node: "node-b", Handler: testHandler, SnapshotID: "suspend-old", Digest: fakeDigest("suspend-old")}.String()
+	f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = owners
+	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full")
+	kill := func(id string, signal uint32) error {
+		_, err := f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: id, Signal: signal})
+		return err
+	}
+	for attempt := 1; attempt < maxSuspendAttempts; attempt++ {
+		require.Error(t, kill("ctr-1", 15))
+	}
+	require.NoError(t, kill("ctr-1", 15), "the last attempt gives up")
+	require.Contains(t, f.api.warnings, "ws-1 "+ReasonSuspendMemoryNotKept, "the setup: the suspend gave up")
+	waitFor(t, f.client, "ctr-1", "")
+	_, err := f.client.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
+	require.NoError(t, err)
+
+	f.rt.snapshotErr = nil
+	before := len(callsWith(f.rt, "SnapshotMachine"))
+	require.NoError(t, kill("pod-1", 9))
+	waitFor(t, f.client, "pod-1", "")
+	_, err = f.client.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "pod-1"})
+	require.NoError(t, err)
+	assert.Len(t, callsWith(f.rt, "SnapshotMachine"), before, "the sandbox's Kill takes no snapshot")
+	assert.Equal(t, owners, f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot], "the owner's annotation is left as it is")
+	assert.Equal(t, []corev1.NodeSelectorTerm{userTerm}, f.sandbox().NodeSelectorTerms, "and the Sandbox is not pinned")
+
+	startPod(t, f.client, "pod-2", "ctr-2")
+	assert.Nil(t, f.rt.restores["pod-2"], "the next Pod is not restored")
+	assert.Contains(t, f.rt.created, "pod-2", "but boots cold")
+}
+
+// A suspend that just finished is kept by a pass while the Sandbox read does
+// not yet name it, as when its owner has not recorded it or the read lags,
+// and while the Sandbox cannot be read. Once the keep grace has passed, a
+// Sandbox that still names no snapshot deletes it; one that names another
+// snapshot deletes it at once.
+func TestAPassKeepsAJustFinishedSuspendUntilTheSandboxShowsALaterState(t *testing.T) {
+	finished := func(t *testing.T) *suspendFixture {
+		f := newSuspendFixture(t)
+		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+		require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+		require.Contains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot, "the setup: the suspend finished")
+		delete(f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
+		f.sandbox().OperatingMode = "Running"
+		return f
+	}
+	t.Run("no annotation yet", func(t *testing.T) {
+		f := finished(t)
+		f.sp.pass(t.Context())
+		assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "kept within the grace")
+		assert.NotNil(t, f.shim.suspendRecord(ws1))
+
+		f.sp.now = func() time.Time { return time.Now().Add(DefaultSuspendKeepGrace) }
+		f.api.sandboxErr = context.DeadlineExceeded
+		f.sp.pass(t.Context())
+		assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "and past it while the Sandbox cannot be read")
+
+		f.api.sandboxErr = nil
+		f.sp.pass(t.Context())
+		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "deleted past it once the Sandbox still names none")
+		assert.Nil(t, f.shim.suspendRecord(ws1))
+	})
+	t.Run("another snapshot named", func(t *testing.T) {
+		f := finished(t)
+		f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = workspaceapi.SuspendSnapshot{Node: testNode, Handler: testHandler, SnapshotID: "suspend-later", Digest: fakeDigest("suspend-later")}.String()
+		f.sp.pass(t.Context())
+		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "deleted within the grace")
+	})
 }

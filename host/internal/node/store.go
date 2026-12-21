@@ -307,6 +307,9 @@ type suspendSnapshot struct {
 	TakenAt   time.Time `json:"takenAt"`
 	Annotated bool      `json:"annotated,omitempty"`
 	Restored  bool      `json:"restored,omitempty"`
+	// AnnotatedAt is when the suspend finished, which a pass keeps the
+	// snapshot for a grace after (ADR 0202); zero in a record written before.
+	AnnotatedAt time.Time `json:"annotatedAt,omitzero"`
 	// OriginalTerms are the required node affinity terms of the Sandbox's
 	// podTemplate before the pin, which taking the pin off puts back;
 	// TermsKept says they were read, and the pin may have been written.

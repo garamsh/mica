@@ -97,6 +97,7 @@ func run() error {
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which mvmd's network.gateway.address names; required with --egress-control")
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's mvmd reports, such as the node's LAN")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
+		keepGrace  = flag.Duration("suspend-keep-grace", node.DefaultSuspendKeepGrace, "how long after a Suspended Sandbox's VM was kept the node agent keeps its snapshot though the Sandbox read does not yet name it or show it Suspended; above zero")
 		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's mvmd; above zero")
 		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")
 		vcpus      = flag.Uint("default-vcpus", uint(node.DefaultMachineDefaults.VCPUs), "the vCPUs of a container's VM whose container has no CPU limit")
@@ -121,6 +122,9 @@ func run() error {
 	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden, *secretsNS)
 	if err != nil {
 		return err
+	}
+	if *keepGrace <= 0 {
+		return fmt.Errorf("--suspend-keep-grace %s is not above zero", *keepGrace)
 	}
 	if *reclaimAt <= 0 {
 		return fmt.Errorf("--reclaim-after %s is not above zero: nothing is deleted without a grace", *reclaimAt)
@@ -233,7 +237,7 @@ func run() error {
 		snapshots = node.NewSnapshotter(shim, api, api, api, *nodeName, 0, log)
 		// Made before the shim API is served too, so a Pod's create already
 		// restores from its Suspended Sandbox's snapshot (ADR 0187).
-		suspends = node.NewSuspender(shim, api, api, *nodeName, 0, log)
+		suspends = node.NewSuspender(shim, api, api, *nodeName, 0, *keepGrace, log)
 	}
 	var templates *node.Templates
 	var reclaimer *node.Reclaimer

@@ -49,6 +49,11 @@ const (
 // the Suspended Sandboxes it holds.
 const DefaultSuspendInterval = 2 * time.Second
 
+// DefaultSuspendKeepGrace is how long after a suspend finished a pass keeps
+// its snapshot though the Sandbox read does not yet name it or show it
+// Suspended (ADR 0202).
+const DefaultSuspendKeepGrace = 5 * time.Minute
+
 // nodeNameField is the node field a pin's node affinity term matches.
 const nodeNameField = "metadata.name"
 
@@ -84,8 +89,11 @@ type Suspender struct {
 	pods     PodReader
 	node     string
 	interval time.Duration
-	log      *slog.Logger
-	now      func() time.Time
+	// keepGrace is how long after its suspend finished a snapshot is kept
+	// while the Sandbox shows no later state (see pass).
+	keepGrace time.Duration
+	log       *slog.Logger
+	now       func() time.Time
 	// mu runs one Kill's suspend and signal, or one pass, at a time, so none
 	// sees another's record half written: of two Kills of one container, such
 	// as the kubelet's TERM and its KILL, the second sees the VM signalled.
@@ -94,12 +102,15 @@ type Suspender struct {
 
 // NewSuspender answers the Suspender of shim's VMs on the node named node and
 // has shim's Kill and Create use it. interval zero is
-// DefaultSuspendInterval.
-func NewSuspender(shim *Shim, api SuspendResources, pods PodReader, node string, interval time.Duration, log *slog.Logger) *Suspender {
+// DefaultSuspendInterval, and keepGrace zero DefaultSuspendKeepGrace.
+func NewSuspender(shim *Shim, api SuspendResources, pods PodReader, node string, interval, keepGrace time.Duration, log *slog.Logger) *Suspender {
 	if interval == 0 {
 		interval = DefaultSuspendInterval
 	}
-	s := &Suspender{shim: shim, api: api, pods: pods, node: node, interval: interval, log: log, now: time.Now}
+	if keepGrace == 0 {
+		keepGrace = DefaultSuspendKeepGrace
+	}
+	s := &Suspender{shim: shim, api: api, pods: pods, node: node, interval: interval, keepGrace: keepGrace, log: log, now: time.Now}
 	shim.mu.Lock()
 	shim.suspends = s
 	shim.mu.Unlock()
@@ -328,7 +339,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 	if err := sp.annotate(ctx, ref, rec); err != nil {
 		return sp.abandon(ctx, ref, *rec, failed("name the snapshot on the Sandbox and pin it to node "+sp.node+": "+err.Error()))
 	}
-	rec.Annotated = true
+	rec.Annotated, rec.AnnotatedAt = true, sp.now().UTC()
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
 	}
@@ -682,9 +693,12 @@ func (sp *Suspender) Run(ctx context.Context) {
 // container to delete. It deletes each suspend snapshot whose Sandbox is
 // gone or is another of the same name; and takes off the Sandbox and deletes
 // each whose suspend did not finish (a Kill refused, or the node agent
-// restarted before it was annotated), whose Sandbox no longer names it, or
-// that is older than its VM, which still runs, not stopped by a Kill, while
-// the Sandbox is no longer Suspended.
+// restarted before it was annotated), whose Sandbox names another, and, once
+// keepGrace has passed since its suspend finished, each the Sandbox no longer
+// names or that is older than its VM, which still runs, not stopped by a
+// Kill, while the Sandbox is no longer Suspended. Within keepGrace a Sandbox
+// read that names no snapshot or another mode is not taken as later than the
+// suspend, and a Sandbox that cannot be read deletes nothing.
 func (sp *Suspender) pass(ctx context.Context) {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
@@ -709,7 +723,10 @@ func (sp *Suspender) pass(ctx context.Context) {
 			err = sp.discard(ctx, ref, rec, false)
 		case rec.Restored:
 			err = sp.release(ctx, ref, rec)
-		case !rec.Annotated, !namesSnapshot(obj, rec.Snapshot.ID):
+		case !rec.Annotated, namesAnother(obj, rec.Snapshot.ID):
+			err = sp.discard(ctx, ref, rec, true)
+		case sp.now().Before(rec.AnnotatedAt.Add(sp.keepGrace)):
+		case !namesSnapshot(obj, rec.Snapshot.ID):
 			err = sp.discard(ctx, ref, rec, true)
 		case obj.OperatingMode != workspaceapi.OperatingModeSuspended && !sp.shim.stopping(rec.ContainerID):
 			err = sp.discard(ctx, ref, rec, true)
@@ -723,6 +740,13 @@ func (sp *Suspender) pass(ctx context.Context) {
 func sandboxOfKey(key string) nodeapi.Sandbox {
 	namespace, name, _ := strings.Cut(key, "/")
 	return nodeapi.Sandbox{Namespace: namespace, Name: name}
+}
+
+// namesAnother says whether a Sandbox's suspend annotation names a snapshot
+// other than id, such as one a later suspend took.
+func namesAnother(obj SandboxObject, id string) bool {
+	named, err := workspaceapi.ParseSuspendSnapshot(obj.Annotations[workspaceapi.AnnotationSuspendSnapshot])
+	return err == nil && named.SnapshotID != id
 }
 
 // namesSnapshot says whether a Sandbox's suspend annotation names id.
