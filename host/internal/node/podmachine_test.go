@@ -121,6 +121,42 @@ func TestThePodMachineSharesItsPIDNamespaceAndKeepsCapabilities(t *testing.T) {
 	assert.False(t, rt2.created["sb-1"].GetPod().GetShareProcessNamespace(), "a Pod that does not share has no shared namespace")
 }
 
+// A container with runAsNonRoot, its own or its Pod's, whose process the spec
+// runs as uid 0 is refused before anything is made, as the kubelet refuses
+// it; one whose spec runs it as another uid is made with that user, and a
+// container that sets runAsNonRoot false overrides its Pod's.
+func TestAContainerWithRunAsNonRootIsRefusedAsRoot(t *testing.T) {
+	yes, no := true, false
+	pod := fourContainerPod()
+	pod.Spec.SecurityContext = &corev1.PodSecurityContext{RunAsNonRoot: &yes}
+	pod.Spec.Containers[1].SecurityContext = &corev1.SecurityContext{RunAsNonRoot: &no}
+	rt, _, api := podMachineFixture(t, pod)
+	ctx := t.Context()
+	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	require.NoError(t, err)
+	_, err = api.Start(ctx, &v1alpha1.StartRequest{ContainerId: "sb-1"})
+	require.NoError(t, err)
+	asRoot := func(name string) []byte {
+		return []byte(strings.Replace(string(containerSpec(name)), `"user":{"uid":1000,"gid":1000}`, `"user":{"uid":0,"gid":0}`, 1))
+	}
+	require.Contains(t, string(asRoot("ws")), `"user":{"uid":0,"gid":0}`, "the spec runs the process as root")
+
+	_, err = api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "c-ws", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: asRoot("ws")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.ErrorContains(t, err, "runAsNonRoot")
+	assert.Nil(t, rt.ctrRequest("sb-1", "c-ws"), "nothing is made for the refused container")
+
+	// Control: the same container as uid 1000 is made, with that user.
+	createInPod(t, api, "c-ws", "ws")
+	require.NotNil(t, rt.ctrRequest("sb-1", "c-ws"))
+	assert.Equal(t, "1000:1000", rt.ctrRequest("sb-1", "c-ws").GetUser())
+
+	// A container's runAsNonRoot false overrides its Pod's true.
+	_, err = api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "c-worker", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: asRoot("worker")})
+	require.NoError(t, err)
+	assert.Equal(t, "0:0", rt.ctrRequest("sb-1", "c-worker").GetUser())
+}
+
 // execContainer answers the container the runtime API's last exec ran in.
 func execContainer(rt *fakeRuntime) string {
 	rt.mu.Lock()

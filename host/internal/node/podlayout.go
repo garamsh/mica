@@ -42,6 +42,9 @@ type layoutContainer struct {
 	// none.
 	Mounts    []layoutMount `json:"mounts,omitempty"`
 	Ephemeral uint64        `json:"ephemeral,omitempty"`
+	// RunAsNonRoot is the container's runAsNonRoot, else its Pod's: its
+	// process may not run as uid 0.
+	RunAsNonRoot bool `json:"runAsNonRoot,omitempty"`
 }
 
 // layoutMount is a container's mount of one of the Machine's volumes.
@@ -96,7 +99,7 @@ func newLayout(spec corev1.PodSpec, annotations map[string]string, volumes []*v1
 	l := &podLayout{}
 	add := func(c corev1.Container, r role) {
 		_, digest := splitDigest(c.Image)
-		l.Containers = append(l.Containers, layoutContainer{Name: c.Name, Role: r, Image: c.Image, Digest: digest, Mounts: mountsOf(c, volumes), Ephemeral: ephemeralOf(c, 0)})
+		l.Containers = append(l.Containers, layoutContainer{Name: c.Name, Role: r, Image: c.Image, Digest: digest, Mounts: mountsOf(c, volumes), Ephemeral: ephemeralOf(c, 0), RunAsNonRoot: runAsNonRoot(spec.SecurityContext, c.SecurityContext)})
 	}
 	for _, c := range spec.InitContainers {
 		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
@@ -119,6 +122,15 @@ func newLayout(spec corev1.PodSpec, annotations map[string]string, volumes []*v1
 		}
 	}
 	return l
+}
+
+// runAsNonRoot answers a container's runAsNonRoot: its own where it sets one,
+// else its Pod's, as the kubelet reads it.
+func runAsNonRoot(pod *corev1.PodSecurityContext, c *corev1.SecurityContext) bool {
+	if c != nil && c.RunAsNonRoot != nil {
+		return *c.RunAsNonRoot
+	}
+	return pod != nil && pod.RunAsNonRoot != nil && *pod.RunAsNonRoot
 }
 
 // splitDigest answers the repository and the digest of an image reference

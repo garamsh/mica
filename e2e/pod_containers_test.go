@@ -21,13 +21,15 @@ import (
 // init container runs to its end before the main container and the sidecar start; the containers
 // share an emptyDir volume, each seeing what the others wrote; a command runs in the container the
 // request names, and one with no container runs in the guest's own root; an image volume is
-// mounted read-only; and the Machine paused and resumed keeps both containers running.
+// mounted read-only; every container's process and every command in it runs as the image's user
+// when the request names none; and the Machine paused and resumed keeps both containers running.
 func TestE2E_APodFormMachineRunsAnInitContainerAMainContainerAndASidecarOverSharedVolumes(t *testing.T) {
 	n := startNode(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	n.arm(t)
-	pulled := n.pullBootable(t, "multi", layer(dir("srv"), file("srv/seed", "from the image volume")))
+	// The image's configuration names a user, and no container's request names one.
+	pulled := n.pullEntryAs(t, "multi", "65532:65532", nil, layer(dir("srv"), file("srv/seed", "from the image volume")))
 
 	req := createRequest("pod", "")
 	req.Pod = &v1alpha2.PodForm{Volumes: []*v1alpha2.Volume{
@@ -113,8 +115,23 @@ func TestE2E_APodFormMachineRunsAnInitContainerAMainContainerAndASidecarOverShar
 		return code == 0 && out == "init\nsidecar\nmain\n"
 	}, time.Minute, time.Second, "the init container wrote before the sidecar and the main container")
 
+	// Every process runs as the image's user: the init container's wrote /shared/order, each
+	// container's process is PID 1 of its own PID namespace, and a command runs as it too.
+	out, code := execIn("main", "init-owner", "/bin/entry", "stat", "/shared/order")
+	require.EqualValues(t, 0, code, out)
+	assert.Contains(t, out, "uid=65532 gid=65532", "the init container ran as the image's user")
+	for _, name := range []string{"sidecar", "main"} {
+		out, code := execIn(name, name+"-pid1", "/bin/entry", "cat", "/proc/1/status")
+		require.EqualValues(t, 0, code, out)
+		assert.Contains(t, out, "Uid:\t65532\t65532\t65532\t65532\n", "%s's process runs as the image's user", name)
+		assert.Contains(t, out, "Gid:\t65532\t65532\t65532\t65532\n", "%s's process runs as the image's group", name)
+		out, code = execIn(name, name+"-id", "/bin/entry", "id")
+		require.EqualValues(t, 0, code, out)
+		assert.Equal(t, "uid=65532 gid=65532\n", out, "a command in %s runs as the image's user", name)
+	}
+
 	// The emptyDir is one directory to every container, and the guest's own root has none of it.
-	out, code := execIn("sidecar", "shared-write", "/bin/entry", "append", "/shared/note", "from the sidecar")
+	out, code = execIn("sidecar", "shared-write", "/bin/entry", "append", "/shared/note", "from the sidecar")
 	require.EqualValues(t, 0, code, out)
 	out, code = execIn("main", "shared-read", "/bin/entry", "cat", "/shared/note")
 	require.EqualValues(t, 0, code, out)
