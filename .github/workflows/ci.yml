@@ -500,7 +500,7 @@ jobs:
 
   # The builder every package starts from is pinned by the config digest of builder.env, which a
   # change to its Dockerfile moves. The job builds it and fails when the two disagree, so that
-  # make packages and make image do not stop on a stale pin after the change has merged.
+  # make packages does not stop on a stale pin after the change has merged.
   builder:
     needs: changes
     if: ${{ needs.changes.outputs.builder == 'true' }}

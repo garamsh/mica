@@ -1,9 +1,7 @@
-# The environment every step of `make image` and `make image-release` runs in (docs/architecture/naru/image.md
-# §The builder, naru ADR 0063). Every input is a digest, a checksum or a version fixed by a dated archive
+# The environment the guest kernel is built in (docs/architecture/naru/image.md, naru ADR 0063). Every input is a digest, a checksum or a version fixed by a dated archive
 # snapshot, so two machines that build this file get the same compiler, libc and tools.
 #
-# Moved by: the PM, in a pull request that rebuilds the image and compares its SHA256SUMS with a
-# second machine's, when an advisory is published for a package below or at each Go release.
+# Moved by: the PM, in a pull request that rebuilds the guest kernel, when an advisory is published for a package below or at each Go release.
 # No bot proposes it.
 
 # ubuntu:24.04, the index digest of its multi-platform manifest list.
@@ -65,8 +63,7 @@ RUN curl --fail --silent --show-error --location --retry 4 --output /tmp/go.tar.
  && tar -xzf /tmp/go.tar.gz -C /usr/local \
  && rm /tmp/go.tar.gz
 
-# rustup-init, which image/host/guest/build.sh runs to install the Rust toolchain that mvmd's
-# rust-toolchain.toml names, into the cache directory below.
+# rustup-init. The guest kernel build does not run it; removing it moves BUILDER_CONFIG_DIGEST.
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 RUN curl --fail --silent --show-error --location --retry 4 --output /usr/local/bin/rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \

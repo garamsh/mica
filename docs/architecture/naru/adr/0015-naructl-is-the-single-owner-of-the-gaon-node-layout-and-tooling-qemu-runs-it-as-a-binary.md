@@ -1,6 +1,6 @@
 # ADR 0015: naructl is the single owner of the gaon Node layout, and tooling/qemu runs it as a binary
 
-> Status: accepted
+> Status: retired by PR #1355: the Node layout and tooling/qemu were removed
 > Date: 2026-11-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

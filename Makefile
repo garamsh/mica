@@ -462,7 +462,7 @@ generate-check:
 
 # builder-check builds the builder image from image/builder/Dockerfile and fails unless its config
 # digest is the one of image/builder/builder.env, which image/pkgs/build.sh checks again for the
-# stage 0 of every package. The pull request that changes the Dockerfile carries the new digest, so
+# stage 0 of the kernel. The pull request that changes the Dockerfile carries the new digest, so
 # CI runs this on every pull request. A machine that holds the image does not rebuild it, so run
 # `docker rmi naru-builder:<digest>` first to check from scratch.
 builder-check:

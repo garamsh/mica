@@ -1,6 +1,6 @@
 # Check a host
 
-How an operator checks that a Linux host meets the conditions naru runs under, and what to change when one is missing. [naru ADR 0143](../../architecture/naru/adr/0143-a-host-runs-naru-when-its-kernel-meets-a-checked-list-of-conditions-and-the-first-distributions-are-debian-13-ubuntu-fedora-and-the-rhel-10-family.md) decides the conditions; [config.md](../../architecture/naru/config.md) §Operator tooling: mvmctl says what the command reads.
+How an operator checks that a Linux host meets the conditions naru runs under, and what to change when one is missing. [naru ADR 0143](../../architecture/naru/adr/0143-a-host-runs-naru-when-its-kernel-meets-a-checked-list-of-conditions-and-the-first-distributions-are-debian-13-ubuntu-fedora-and-the-rhel-10-family.md) decides the conditions;
 
 ## Run the check
 

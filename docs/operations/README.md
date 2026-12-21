@@ -40,7 +40,6 @@ naru's operator steps that still apply, for checking and upgrading a host and ve
 | File | Covers |
 |---|---|
 | [naru/check-a-host.md](./naru/check-a-host.md) | Checking that a host meets the conditions naru runs under |
-| [naru/upgrade-a-host.md](./naru/upgrade-a-host.md) | Upgrading a host |
 | [naru/verify-a-release.md](./naru/verify-a-release.md) | Verifying a naru release |
 
 ## What mvmd keeps

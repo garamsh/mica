@@ -1,6 +1,6 @@
 # ADR 0115: init issues no certificates, and spec.pki is removed
 
-> Status: accepted
+> Status: retired by PR #1355: init was removed
 > Date: 2026-11-24
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
