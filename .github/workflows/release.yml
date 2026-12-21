@@ -53,8 +53,8 @@ name: release
 # built or pushed again, and the chart's values name the registry the release pushes to or the
 # build fails.
 #
-# The plugins job builds the default plugins (ADR 0122 item 14: node, python, go, rust, docker and
-# display, plugins/release.sh), each on debian:bookworm and ubuntu:24.04 by digest, amd64 only, with
+# The plugins job builds the default plugins (ADR 0122 item 14: node, python, go, rust, docker,
+# display and git-trailer, plugins/release.sh), each on debian:bookworm and ubuntu:24.04 by digest, amd64 only, with
 # mvmctl plugin build against this release's own mvmd, which it installs from the release's packages
 # and starts on the runner's KVM; pushes them to <PLUGIN_PREFIX>/<id> under lib/plugin's tag
 # (ADR 0182) and signs each by its digest with cosign, keyless, as the images. A plugin whose tags

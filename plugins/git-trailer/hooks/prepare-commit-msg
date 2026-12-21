@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# prepare-commit-msg adds each line of MVMD_COMMIT_TRAILERS, a trailer such as "Token: value", to the
+# message in the file $1, once: a line the message already carries is not added again, so an amend
+# keeps one. With the variable unset or empty the message is not touched. It then runs the
+# repository's own prepare-commit-msg with the arguments git gave. The trailer is advisory: a commit
+# made with --no-verify runs no hook.
+set -euo pipefail
+
+message=$1
+trailers=()
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  # A line that is not a trailer, a token and a value, is left out rather than written as prose.
+  if [[ $line =~ ^[A-Za-z0-9][A-Za-z0-9-]*:\ [^[:space:]] ]]; then
+    trailers+=(--trailer "$line")
+  else
+    echo "prepare-commit-msg: a line of MVMD_COMMIT_TRAILERS is not a trailer and is left out: $line" >&2
+  fi
+done <<<"${MVMD_COMMIT_TRAILERS:-}"
+if [ ${#trailers[@]} -gt 0 ]; then
+  git interpret-trailers --in-place --if-exists addIfDifferent --if-missing add "${trailers[@]}" "$message"
+fi
+
+# --git-path would name this directory, which core.hooksPath replaces the repository's with.
+repo_hook=$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg
+if [ -f "$repo_hook" ] && [ -x "$repo_hook" ]; then
+  exec "$repo_hook" "$@"
+fi
