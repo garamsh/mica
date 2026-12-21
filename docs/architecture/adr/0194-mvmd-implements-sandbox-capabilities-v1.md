@@ -48,3 +48,7 @@ Each of these ADRs names something item 3, item 5 or item 7 renames; its body st
 
 - A capability the specification names cannot be served the same way by a second implementation, so the specification has taken mvmd's shape rather than a neutral one.
 - Operators override the announcement often enough that it is not read from what the class does.
+
+## Errata
+
+- 2026-12-21. The decision stands. Item 1 says the specification is "a repository of its own" and names garamsh/sandbox-capabilities; that repository is archived, and the specification lives in the garamsh/garam repository, in the folder `specs/sandbox-capabilities/`, as its own versioned module (tags `specs/sandbox-capabilities/v1.0.0-rc.1` to `rc.4`; module path `github.com/garamsh/garam/specs/sandbox-capabilities`, which has its `go.mod` since `v1.0.0-rc.4`). A specification that belongs to one system lives in that system's repository, and only a project that runs on its own (mvmd, sluice, codehub) has a repository of its own. mvmd imports the specification only as that module and still knows nothing of garam's code. Item 1's "this repository does not copy it" and the versioning stand; the pinned tag of item 1 is `specs/sandbox-capabilities/v1.0.0-rc.2`.
