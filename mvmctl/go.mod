@@ -3,9 +3,7 @@ module github.com/garamsh/mvmd/mvmctl
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/identity v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/iso9660 v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/layout v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
@@ -16,7 +14,6 @@ require (
 )
 
 require (
-	github.com/garamsh/mvmd/lib/init v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/plugin v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
 	github.com/garamsh/mvmd/lib/trust v0.0.0-00010101000000-000000000000
@@ -100,7 +97,6 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
-	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.37.0 // indirect
@@ -133,15 +129,11 @@ replace github.com/garamsh/mvmd/lib/identity => ../lib/identity
 
 replace github.com/garamsh/mvmd/lib/iso9660 => ../lib/iso9660
 
-replace github.com/garamsh/mvmd/lib/layout => ../lib/layout
-
 replace github.com/garamsh/mvmd/lib/release => ../lib/release
 
 replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
 
 replace github.com/garamsh/mvmd/lib/wire => ../lib/wire
-
-replace github.com/garamsh/mvmd/lib/init => ../lib/init
 
 replace github.com/garamsh/mvmd/lib/plugin => ../lib/plugin
 

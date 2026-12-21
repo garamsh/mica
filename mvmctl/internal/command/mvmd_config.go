@@ -9,16 +9,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"text/template"
 
 	"github.com/spf13/pflag"
 
 	"github.com/garamsh/mvmd/lib/atomicfile"
-	"github.com/garamsh/mvmd/lib/init/config"
 )
 
 // genMvmdConfig renders mvmd's configuration on a packaged host (ADR 0080): the operator's template
-// executed over the installed guest manifest, the same template language init renders a naru host's
-// mvmd configuration in. guest.json is the one place the mvm-guest package names its kernel, initrds
+// executed over the installed guest manifest. guest.json is the one place the mvm-guest package names its kernel, initrds
 // and their digests, and each mvm-vmm-* package's vmm.json the one place it names its VMM binary and
 // digest (ADR 0090), so an upgrade that changes them changes the configuration at the next start of
 // mvmd.service and the operator's template never carries a digest to drift.
@@ -39,8 +39,11 @@ func genMvmdConfig(fs *pflag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
-		f := config.File{Path: out, Content: string(content), Template: config.TemplateGuest}
-		b, err := f.Render(func() ([]byte, error) { return templateData(guest, vmmDir) })
+		data, err := templateData(guest, vmmDir)
+		if err != nil {
+			return fmt.Errorf("%s: read the guest manifest: %w", out, err)
+		}
+		b, err := render(out, string(content), data)
 		if err != nil {
 			return err
 		}
@@ -54,6 +57,33 @@ func genMvmdConfig(fs *pflag.FlagSet) runner {
 		return nil
 	}
 }
+
+// render is content executed over data, a JSON object. The template's json function writes a value
+// as JSON, so a kernel map or a digest lands in the file as the JSON it is and no quoting is the
+// template's. A key the template names and data lacks is an error.
+func render(path, content string, data []byte) ([]byte, error) {
+	t, err := template.New(path).Option("missingkey=error").Funcs(template.FuncMap{
+		"json": func(v any) (string, error) {
+			b, err := json.Marshal(v)
+			return string(b), err
+		},
+	}).Parse(content)
+	if err != nil {
+		return nil, fmt.Errorf("%s: content is not a template: %w", path, err)
+	}
+	var values map[string]any
+	if err := json.Unmarshal(data, &values); err != nil {
+		return nil, fmt.Errorf("%s: the guest manifest is not JSON: %w", path, err)
+	}
+	var b bytes.Buffer
+	if err := t.Execute(&b, values); err != nil {
+		return nil, fmt.Errorf("%s: render from the guest manifest: %w", path, err)
+	}
+	return b.Bytes(), nil
+}
+
+// sha256RE is a SHA-256 digest as a vmm.json writes it.
+var sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // templateData is what the template is executed over, as JSON: the guest manifest at guest and,
 // when vmmDir is given, the key vmm with the VMMs installed there.
