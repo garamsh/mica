@@ -300,6 +300,21 @@ func (b *Sandbox) FirstByte(ctx context.Context, name string) error {
 	return nil
 }
 
+// Listening waits until a FirstByte of the Sandbox name succeeds, retrying one that fails until
+// waitCap passes.
+func (b *Sandbox) Listening(ctx context.Context, name string) error {
+	if h, ok := b.held[name]; !ok || h.nodePort == 0 {
+		return fmt.Errorf("the Sandbox %s was not made with a wake port", name)
+	}
+	if err := until(ctx, retryWait, waitCap, func() (bool, error) {
+		err := b.FirstByte(ctx, name)
+		return err == nil, err
+	}); err != nil {
+		return fmt.Errorf("the guest port: %w", err)
+	}
+	return nil
+}
+
 // Suspend sets the Sandbox name's spec.operatingMode to Suspended and waits until its Pod is gone
 // and the node agent has named the snapshot it kept the VM in on the Sandbox.
 func (b *Sandbox) Suspend(ctx context.Context, name string) error {
