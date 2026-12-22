@@ -18,14 +18,14 @@ const upgradeCheckLong = "upgrade-check reads the cluster the kubeconfig names: 
 
 const suspendNodeLong = "suspend-node cordons the node, recording on it that it did, and makes each running Sandbox whose Pod of an mvmd RuntimeClass runs there Suspended, marked mvmd.garam.sh/suspended-for-node, so its VM is written to the node's disk and its Pod ends (ADR 0187, ADR 0188 item 9). It waits until each such Pod is gone and its Sandbox names its snapshot, and exits 1 naming each Sandbox that did not get there within --timeout, with its last SuspendSnapshotFailed event. A Sandbox already Suspended is left as it is. It reboots nothing: reboot or upgrade the node with your own tool, then run resume-node."
 
-const resumeNodeLong = "resume-node sets each Sandbox suspend-node marked for the node Running again and removes the mark, and uncordons the node if suspend-node cordoned it; a node that was cordoned before stays cordoned. Each Sandbox's next Pod is pinned to the node, where its VM is restored from the snapshot (ADR 0187, ADR 0188 item 9)."
+const resumeNodeLong = "resume-node sets each Sandbox suspend-node marked for the node Running again and uncordons the node if suspend-node cordoned it; a node that was cordoned before stays cordoned, and no Pod is scheduled on it until you uncordon it. Each Sandbox's next Pod is pinned to the node, where its VM is restored from the snapshot (ADR 0187, ADR 0188 item 9). It waits until each Sandbox's Pod runs, then removes the mark, and exits 1 naming each Sandbox whose Pod does not run within --timeout, with the Pod's last Warning event (ADR 0210). Run it again to wait again."
 
 // clusterCommands is cluster: reading and preparing a Kubernetes cluster that runs mvmd's chart.
 func clusterCommands() *cobra.Command {
 	return parent("cluster", "check an upgrade of mvmd on a Kubernetes cluster and suspend a node's workspaces across its reboot",
 		described(leaf("upgrade-check", "print an upgrade's steps in order and refuse one out of order or outside the window", upgradeCheck), upgradeCheckLong, "mvmctl cluster upgrade-check --to v0.2.0"),
 		described(leaf("suspend-node <node>", "cordon a node and suspend its running Sandboxes, keeping their VMs on its disk, before it reboots", suspendNode), suspendNodeLong, "mvmctl cluster suspend-node worker-1"),
-		described(leaf("resume-node <node>", "set the Sandboxes suspend-node suspended Running again and uncordon the node it cordoned", resumeNode), resumeNodeLong, "mvmctl cluster resume-node worker-1"),
+		described(leaf("resume-node <node>", "set the Sandboxes suspend-node suspended Running again, uncordon the node it cordoned and wait until they run", resumeNode), resumeNodeLong, "mvmctl cluster resume-node worker-1"),
 	)
 }
 
@@ -67,12 +67,13 @@ func upgradeCheck(fs *pflag.FlagSet) runner {
 	}
 }
 
-// suspendTimeout is how long suspend-node waits by default for the node's Sandboxes to be kept.
-const suspendTimeout = 10 * time.Minute
+// nodeTimeout is how long suspend-node waits by default for the node's Sandboxes to be kept, and
+// resume-node for them to run.
+const nodeTimeout = 10 * time.Minute
 
 func suspendNode(fs *pflag.FlagSet) runner {
 	kube := newKubeFlags(fs)
-	timeout := fs.Duration("timeout", suspendTimeout, "how long to wait for each Sandbox's Pod to end and its snapshot to be named")
+	timeout := fs.Duration("timeout", nodeTimeout, "how long to wait for each Sandbox's Pod to end and its snapshot to be named")
 	return func(args []string, stdout, _ io.Writer) error {
 		if err := positional(args, 1); err != nil {
 			return err
@@ -89,6 +90,7 @@ func suspendNode(fs *pflag.FlagSet) runner {
 
 func resumeNode(fs *pflag.FlagSet) runner {
 	kube := newKubeFlags(fs)
+	timeout := fs.Duration("timeout", nodeTimeout, "how long to wait for each Sandbox's Pod to run")
 	return func(args []string, stdout, _ io.Writer) error {
 		if err := positional(args, 1); err != nil {
 			return err
@@ -97,9 +99,9 @@ func resumeNode(fs *pflag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), clusterTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), *timeout+clusterTimeout)
 		defer cancel()
-		return s.ResumeNode(ctx, args[0])
+		return s.ResumeNode(ctx, args[0], *timeout)
 	}
 }
 
