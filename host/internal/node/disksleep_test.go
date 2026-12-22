@@ -357,7 +357,7 @@ func TestAWakeRestoresIntoTheContainersCgroup(t *testing.T) {
 		want    string
 	}{
 		"current release": {v1alpha2.Release, cgroup},
-		"release 4":       {restoreCgroupRelease - 1, ""},
+		fmt.Sprintf("release %d", restoreCgroupRelease-1): {restoreCgroupRelease - 1, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
