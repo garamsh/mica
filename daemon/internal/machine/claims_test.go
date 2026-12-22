@@ -332,6 +332,46 @@ func TestClaims_ABackupPutBackAndWrittenIsNotTheSnapshotsDisk(t *testing.T) {
 	requireStale(t, e.restoreClaim("q", claimPath), "data")
 }
 
+// A micad that ends during a restore leaves a VMM that has the claim locked. The
+// next start ends it, unlike an orphan, so the claim is free for the next Pod.
+func TestClaims_ARestoreCutShortIsEndedAtTheNextStart(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	e.suspended(t)
+	resuming, release := e.driver.Hold("resume")
+	ended := make(chan error, 1)
+	go func() { ended <- e.restoreClaim("q", claimPath) }()
+	<-resuming
+	live, err := e.sup.Live(ctx)
+	require.NoError(t, err)
+	require.Contains(t, live, machine.MachineID("q"), "the setup: the VMM runs")
+
+	next := e.reopenedWith(t, machine.WithClaims(e.claims))
+	live, err = e.sup.Live(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, live, machine.MachineID("q"))
+	assert.Empty(t, next.Orphans(ctx))
+	_, err = next.Inspect(ctx, "q")
+	require.ErrorIs(t, err, machine.ErrNotFound)
+	state, err := e.sup.ListState(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, state, machine.MachineID("q"))
+	release()
+	<-ended
+}
+
+// A refused restore is not remembered, also when it had begun.
+func TestClaims_ARestoreRefusedAfterItBeganIsForgotten(t *testing.T) {
+	e := newEnv(podCaps...)
+	e.suspended(t)
+	e.net.FailAt("apply", errBoom)
+	require.ErrorIs(t, e.restoreClaim("q", claimPath), machine.ErrPreconditionFailed)
+	_, recorded := e.store.Record("q")
+	assert.False(t, recorded)
+	e.net.Heal("apply")
+	require.NoError(t, e.restoreClaim("q", claimPath))
+}
+
 // A load that fails has run nothing, so the snapshot still restores; once the
 // VM may have run, it does not.
 func TestClaims_AFailedLoadLeavesTheSnapshotGood(t *testing.T) {

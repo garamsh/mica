@@ -364,6 +364,15 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
 	plan := s.restorePlan(m, request, files)
 	plan.restoredLayers, plan.claims = layers, claims
+	if len(claims) > 0 {
+		// A VMM no record holds outlives a micad that ends here (ADR 0071), with
+		// the claims locked. This record has the next start end it.
+		interrupted := asked
+		interrupted.Failure, interrupted.FailedAt = fail(ErrFailed, "micad ended during the restore"), s.clock.Now()
+		if err := s.store.Save(ctx, Record{ID: id, Request: interrupted}); err != nil {
+			return s.failRestore(ctx, id, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("record the restore: %v", err))))
+		}
+	}
 	res := s.bringUp(ctx, plan)
 	if res.failure != nil {
 		return s.restoreFailed(ctx, m, t, asked, res)
@@ -515,9 +524,21 @@ func (s *service) restoreFailed(ctx context.Context, m Machine, t *taken, asked 
 	if res.failure.Kind == ErrPreconditionFailed {
 		// Nothing was begun that a repeat could not begin again, so the
 		// refusal is not remembered, as Start's is not.
+		if len(m.Pod.claimVolumes()) > 0 {
+			if err := s.forgetRestore(ctx, m.ID); err != nil {
+				reason += fmt.Sprintf("; the attempt could not be forgotten: %v", err)
+			}
+		}
 		return fail(ErrPreconditionFailed, "%s", reason)
 	}
 	return s.failRestore(ctx, m.ID, asked, fail(res.failure.Kind, "%s", reason))
+}
+
+// forgetRestore removes the record of a restore with claims that had begun.
+func (s *service) forgetRestore(ctx context.Context, id MachineID) error {
+	ctx, cancel := s.compensating(ctx)
+	defer cancel()
+	return s.store.Remove(ctx, id)
 }
 
 // faultedRestore is the outcome of a failed restore whose VMM could not be

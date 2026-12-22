@@ -204,7 +204,8 @@ func (s *service) sweepState(ctx context.Context) error {
 	}
 	var errs []error
 	for _, id := range ids {
-		if _, recorded := s.lookup(id); recorded || s.isOrphan(id) {
+		// The record of a failed attempt holds no Machine.
+		if rec, recorded := s.lookup(id); recorded && rec.Machine != nil || s.isOrphan(id) {
 			continue
 		}
 		err := s.supervisor.RemoveState(ctx, id)
