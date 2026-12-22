@@ -3,7 +3,7 @@ The chart's checks before anything is installed (ADR 0120 items 4 and 5). Each r
 or the render with the reason; none makes an object.
 */ -}}
 {{- if semverCompare "<1.35.0-0" .Capabilities.KubeVersion.Version -}}
-{{- fail (printf "mvmd needs Kubernetes 1.35 or later, where in-place Pod resize is GA, for a workspace's node-disk sleep; this cluster is %s" .Capabilities.KubeVersion.Version) -}}
+{{- fail (printf "micad needs Kubernetes 1.35 or later, where in-place Pod resize is GA, for a workspace's node-disk sleep; this cluster is %s" .Capabilities.KubeVersion.Version) -}}
 {{- end -}}
 {{- if not (isAbs .Values.node.stateDir) -}}
 {{- fail (printf "node.stateDir must be an absolute path on the node, not %q" .Values.node.stateDir) -}}
@@ -18,8 +18,8 @@ or the render with the reason; none makes an object.
 {{- fail "gateway.keySecretName must name the Secret of the gateway's keys" -}}
 {{- end -}}
 {{- with .Values.gateway.transparent -}}
-{{- if and (include "mvmd.egressControl" $) (not (and .httpPort .tlsPort .dnsPort)) -}}
-{{- fail "gateway.transparent.httpPort, tlsPort and dnsPort must each be set with gateway.listenAddress: mvmd opens the gateway to a workspace only with all three" -}}
+{{- if and (include "mica.egressControl" $) (not (and .httpPort .tlsPort .dnsPort)) -}}
+{{- fail "gateway.transparent.httpPort, tlsPort and dnsPort must each be set with gateway.listenAddress: micad opens the gateway to a workspace only with all three" -}}
 {{- end -}}
 {{- end -}}
 {{- if and .Values.tokenBroker.address (not .Values.gateway.enabled) -}}
@@ -45,12 +45,12 @@ A dns:/// broker with no CA is verified against the host's roots, which a broker
 its own, as garam's connector's, does not chain to. The install goes on, since a broker may hold one the
 host trusts; the warning is in the rendered manifest and in the notes helm install prints.
 */ -}}
-{{- with include "mvmd.tokenBrokerCAWarning" . }}
+{{- with include "mica.tokenBrokerCAWarning" . }}
 # WARNING: {{ . }}
 {{- end }}
 {{- /*
-Each labelled node that reports its runtime handlers must have mvmd's: the shim's, from the Talos
-extension or the mvmd-node package (docs/operations/kubernetes-node.md). lookup reads the cluster at
+Each labelled node that reports its runtime handlers must have micad's: the shim's, from the Talos
+extension or the mica-node package (docs/operations/kubernetes-node.md). lookup reads the cluster at
 install and upgrade; helm template and a dry run read nothing, so they check nothing here.
 */ -}}
 {{- $nodes := lookup "v1" "Node" "" "" -}}
@@ -64,7 +64,7 @@ install and upgrade; helm template and a dry run read nothing, so they check not
 {{- if and $selected $handlers -}}
 {{- range $h, $_ := $.Values.node.handlers -}}
 {{- if not (has $h $handlers) -}}
-{{- fail (printf "node %s is selected for mvmd but its kubelet reports no runtime handler %s; add the mvmd Talos extension or the mvmd-node package and restart containerd" $node.metadata.name $h) -}}
+{{- fail (printf "node %s is selected for MICA but its kubelet reports no runtime handler %s; add the MICA Talos extension or the mica-node package and restart containerd" $node.metadata.name $h) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

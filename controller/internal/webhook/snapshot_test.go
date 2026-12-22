@@ -15,10 +15,10 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/snapshotref"
-	"github.com/garamsh/mvmd/controller/internal/webhook"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/podcheck"
+	"github.com/garamsh/mica/controller/internal/snapshotref"
+	"github.com/garamsh/mica/controller/internal/webhook"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // snapshotReader holds one ready SandboxSnapshot, team-a/snap on node-1, and the Sandboxes
@@ -100,13 +100,13 @@ func TestSandboxSnapshotHandler_RefusesASandboxOfAnotherNamespace(t *testing.T) 
 func TestSnapshotPinHandler_PinsAPodOfASandboxCreatedFromASnapshotToItsNode(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
-	handler := webhook.NewSnapshotPinHandler(podcheck.NewChecker([]string{"mvmd-light"}), noSnapshots(), admission.NewDecoder(scheme))
+	handler := webhook.NewSnapshotPinHandler(podcheck.NewChecker([]string{"mica-light"}), noSnapshots(), admission.NewDecoder(scheme))
 	yes := true
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "restored", OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "restored", Controller: &yes,
 		}}},
-		Spec: corev1.PodSpec{RuntimeClassName: new("mvmd-light"), Containers: []corev1.Container{{Name: "main"}}},
+		Spec: corev1.PodSpec{RuntimeClassName: new("mica-light"), Containers: []corev1.Container{{Name: "main"}}},
 	}
 
 	response := handler.Handle(t.Context(), podRequest(t, admissionv1.Create, pod))

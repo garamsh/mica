@@ -18,12 +18,12 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck"
-	"github.com/garamsh/mvmd/controller/internal/imagecheck/signtest"
-	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/webhook"
-	"github.com/garamsh/mvmd/lib/trust"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/imagecheck"
+	"github.com/garamsh/mica/controller/internal/imagecheck/signtest"
+	"github.com/garamsh/mica/controller/internal/podcheck"
+	"github.com/garamsh/mica/controller/internal/webhook"
+	"github.com/garamsh/mica/lib/trust"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // imageRegistry answers an artifact by the image's normalized name, or fails for every image when
@@ -100,7 +100,7 @@ func (i images) handlers(t *testing.T, policy trustPolicy) (pin, validate admiss
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	decoder := admission.NewDecoder(scheme)
-	classes := podcheck.NewChecker([]string{"mvmd-light"})
+	classes := podcheck.NewChecker([]string{"mica-light"})
 	checker := imagecheck.NewChecker(policy, noSecrets{}, i.registry, time.Second, time.Now)
 	return webhook.NewImagePinHandler(classes, checker, decoder), webhook.NewImageHandler(classes, checker, decoder)
 }
@@ -151,7 +151,7 @@ func patched(t *testing.T, pod *corev1.Pod, response admission.Response) *corev1
 func TestImagePinHandler_PinsASignedTagAndRecordsItsSBOM(t *testing.T) {
 	imgs := newImages(t)
 	pin, _ := imgs.handlers(t, imgs.policy(false))
-	pod := imagePod("mvmd-light", "registry.example/bot:1", "registry.example/bare:1")
+	pod := imagePod("mica-light", "registry.example/bot:1", "registry.example/bare:1")
 	pod.Annotations = map[string]string{webhook.AnnotationSBOM: `{"main":"forged"}`}
 
 	got := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
@@ -164,7 +164,7 @@ func TestImagePinHandler_PinsASignedTagAndRecordsItsSBOM(t *testing.T) {
 func TestImagePinHandler_LeavesTheSBOMAnnotationEmptyWithoutOne(t *testing.T) {
 	imgs := newImages(t)
 	pin, _ := imgs.handlers(t, imgs.policy(true))
-	pod := imagePod("mvmd-light", "registry.example/bare:1")
+	pod := imagePod("mica-light", "registry.example/bare:1")
 
 	got := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
 
@@ -178,7 +178,7 @@ func TestImagePinHandler_ChangesNothingWhenTheRegistryFails(t *testing.T) {
 	imgs := newImages(t)
 	imgs.registry.err = errors.New("connection refused")
 	pin, _ := imgs.handlers(t, imgs.policy(true))
-	pod := imagePod("mvmd-light", "registry.example/bot:1")
+	pod := imagePod("mica-light", "registry.example/bot:1")
 
 	got := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
 
@@ -214,7 +214,7 @@ func TestImageHandler_RequiredSignatures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			response := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, imagePod("mvmd-light", tt.image)))
+			response := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, imagePod("mica-light", tt.image)))
 
 			if tt.refusal == "" {
 				assert.True(t, response.Allowed, "%v", response.Result)
@@ -232,9 +232,9 @@ func TestImageHandler_WithoutTheRequirementAllowsAndWarns(t *testing.T) {
 	imgs := newImages(t)
 	_, validate := imgs.handlers(t, imgs.policy(false))
 
-	unsigned := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, imagePod("mvmd-light", "registry.example/bare:1")))
+	unsigned := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, imagePod("mica-light", "registry.example/bare:1")))
 	imgs.registry.err = errors.New("connection refused")
-	unreachable := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, imagePod("mvmd-light", "registry.example/bot:1")))
+	unreachable := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, imagePod("mica-light", "registry.example/bot:1")))
 
 	assert.True(t, unsigned.Allowed)
 	assert.Equal(t, []string{"spec.containers[0].image: " + imgs.bare + " is Unsigned"}, unsigned.Warnings)
@@ -248,7 +248,7 @@ func TestImageHandler_ARegistryFailureRefusesWhenRequired(t *testing.T) {
 	imgs.registry.err = errors.New("connection refused")
 	_, validate := imgs.handlers(t, imgs.policy(true))
 
-	response := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, imagePod("mvmd-light", "registry.example/bot:1@"+imgs.signed)))
+	response := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, imagePod("mica-light", "registry.example/bot:1@"+imgs.signed)))
 
 	require.False(t, response.Allowed)
 	assert.Contains(t, response.Result.Message, "connection refused")
@@ -257,7 +257,7 @@ func TestImageHandler_ARegistryFailureRefusesWhenRequired(t *testing.T) {
 func TestImageHandler_AnUnreadableTrustPolicyRefuses(t *testing.T) {
 	imgs := newImages(t)
 	pin, validate := imgs.handlers(t, trustPolicy{err: errors.New("forbidden")})
-	pod := imagePod("mvmd-light", "registry.example/bot:1")
+	pod := imagePod("mica-light", "registry.example/bot:1")
 
 	pinned := pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
 	validated := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
@@ -279,7 +279,7 @@ func brokenPolicy(required bool) trustPolicy {
 func TestImageHandler_ATrustPolicyWhoseSignersCannotBeReadRefusesWhenRequired(t *testing.T) {
 	imgs := newImages(t)
 	pin, validate := imgs.handlers(t, brokenPolicy(true))
-	pod := imagePod("mvmd-light", "registry.example/bot:1@"+imgs.signed)
+	pod := imagePod("mica-light", "registry.example/bot:1@"+imgs.signed)
 
 	got := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
 	validated := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
@@ -297,7 +297,7 @@ func TestImageHandler_ATrustPolicyWhoseSignersCannotBeReadRefusesWhenRequired(t 
 func TestImageHandler_ATrustPolicyWhoseSignersCannotBeReadAllowsAndWarnsWhenNotRequired(t *testing.T) {
 	imgs := newImages(t)
 	pin, validate := imgs.handlers(t, brokenPolicy(false))
-	pod := imagePod("mvmd-light", "registry.example/bot:1")
+	pod := imagePod("mica-light", "registry.example/bot:1")
 
 	got := patched(t, pod, pin.Handle(context.Background(), podRequest(t, admissionv1.Create, pod)))
 	validated := validate.Handle(context.Background(), podRequest(t, admissionv1.Create, pod))
@@ -316,7 +316,7 @@ func TestImageHandler_ATrustPolicyWhoseSignersCannotBeReadAllowsAndWarnsWhenNotR
 func TestImageHandlers_AnUpdateChecksOnlyAChangedImage(t *testing.T) {
 	imgs := newImages(t)
 	pin, validate := imgs.handlers(t, imgs.policy(true))
-	old := imagePod("mvmd-light", "registry.example/bare:1")
+	old := imagePod("mica-light", "registry.example/bare:1")
 	old.Annotations = map[string]string{webhook.AnnotationSBOM: `{"main":"` + sbomRef + `"}`}
 	relabelled := old.DeepCopy()
 	relabelled.Labels = map[string]string{"changed": "true"}

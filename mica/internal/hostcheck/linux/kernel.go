@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck"
+	"github.com/garamsh/mica/mica/internal/hostcheck"
 )
 
 // Kernel is the running kernel.
@@ -66,12 +66,12 @@ func (Kernel) FileSystem(dir string) (hostcheck.FileSystem, error) {
 // VerityEnables makes a file in dir, turns fs-verity on for it and removes it. The file system
 // refusing the ioctl is false; any other failure is an error.
 func (Kernel) VerityEnables(dir string) (bool, error) {
-	f, err := os.CreateTemp(dir, ".mvmctl-host-check-")
+	f, err := os.CreateTemp(dir, ".mica-host-check-")
 	if err != nil {
 		return false, err
 	}
 	defer os.Remove(f.Name())
-	_, werr := f.WriteString("mvmctl host check\n")
+	_, werr := f.WriteString("mica host check\n")
 	if err := errors.Join(werr, f.Close()); err != nil {
 		return false, err
 	}

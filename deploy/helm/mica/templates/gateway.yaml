@@ -1,7 +1,7 @@
 {{- /*
-The egress gateway, sluice at the release mvmd pins (ADR 0151), one per selected node on the host's
+The egress gateway, sluice at the release MICA pins (ADR 0151), one per selected node on the host's
 network, in a namespace of its own that holds its key Secret and the EgressRoutes' Secrets
-(ADR 0175). It reads no API object; its control socket, which mvm-node sets the table on, is on the
+(ADR 0175). It reads no API object; its control socket, which mica-node sets the table on, is on the
 node at /run/sluice. It runs as root with no capability by default (gateway.podSecurityContext and
 gateway.securityContext), so it owns the node directories it writes and reads its keys at mode 0400.
 */ -}}
@@ -12,8 +12,8 @@ kind: Namespace
 metadata:
   name: {{ $gw.namespace }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
-    {{- include "mvmd.podSecurityLabels" $gw.podSecurity | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
+    {{- include "mica.podSecurityLabels" $gw.podSecurity | nindent 4 }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -21,7 +21,7 @@ metadata:
   name: sluice
   namespace: {{ $gw.namespace }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
@@ -30,7 +30,7 @@ metadata:
   name: sluice
   namespace: {{ $gw.namespace }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 spec:
   selector:
     matchLabels:
@@ -76,7 +76,7 @@ spec:
       */}}
       initContainers:
         - name: copy-keys
-          image: {{ include "mvmd.image" (dict "image" .Values.node.image "root" .) }}
+          image: {{ include "mica.image" (dict "image" .Values.node.image "root" .) }}
           imagePullPolicy: {{ .Values.node.image.pullPolicy }}
           command:
             - sh
@@ -95,7 +95,7 @@ spec:
           image: {{ printf "%s:%s" $gw.image.repository $gw.image.tag }}
           imagePullPolicy: {{ $gw.image.pullPolicy }}
           args:
-            - --control={{ include "mvmd.gatewayRunDir" . }}/control.sock
+            - --control={{ include "mica.gatewayRunDir" . }}/control.sock
             - --keys=/etc/sluice/keys
             - --state=/var/lib/sluice/state
             - --proxy-port={{ $gw.proxyPort }}
@@ -119,7 +119,7 @@ spec:
             - --token-broker={{ . }}
             {{- end }}
             {{- if .Values.tokenBroker.audience }}
-            - --token-broker-token-file=/var/run/secrets/mvmd.garam.sh/token-broker/token
+            - --token-broker-token-file=/var/run/secrets/mica.garam.sh/token-broker/token
             {{- end }}
             {{- if .Values.tokenBroker.ca.configMap }}
             - --token-broker-ca-file=/etc/sluice/token-broker-ca/ca.crt
@@ -136,7 +136,7 @@ spec:
           {{- end }}
           volumeMounts:
             - name: run
-              mountPath: {{ include "mvmd.gatewayRunDir" . }}
+              mountPath: {{ include "mica.gatewayRunDir" . }}
             - name: state
               mountPath: /var/lib/sluice/state
             - name: keys
@@ -149,7 +149,7 @@ spec:
             {{- end }}
             {{- if .Values.tokenBroker.audience }}
             - name: token-broker
-              mountPath: /var/run/secrets/mvmd.garam.sh/token-broker
+              mountPath: /var/run/secrets/mica.garam.sh/token-broker
               readOnly: true
             {{- end }}
             {{- if .Values.tokenBroker.ca.configMap }}
@@ -165,7 +165,7 @@ spec:
       volumes:
         - name: run
           hostPath:
-            path: {{ include "mvmd.gatewayRunDir" . }}
+            path: {{ include "mica.gatewayRunDir" . }}
             type: DirectoryOrCreate
         {{- /* Each workspace's CA, kept on the node so that a workspace's trust outlives the gateway's restart. */}}
         - name: state

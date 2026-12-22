@@ -23,8 +23,8 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 
-	libplugin "github.com/garamsh/mvmd/lib/plugin"
-	"github.com/garamsh/mvmd/lib/trust"
+	libplugin "github.com/garamsh/mica/lib/plugin"
+	"github.com/garamsh/mica/lib/trust"
 )
 
 // Layer is one built EROFS file and its media type.

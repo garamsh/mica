@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/telemetry"
+	"github.com/garamsh/mica/lib/telemetry"
 )
 
 func families(t *testing.T, reg *prometheus.Registry) map[string]string {
@@ -24,7 +24,7 @@ func families(t *testing.T, reg *prometheus.Registry) map[string]string {
 
 func newTelemetry(t *testing.T, reg *prometheus.Registry) *telemetry.Telemetry {
 	t.Helper()
-	tel, err := telemetry.New(context.Background(), telemetry.Config{Service: "mvmd-test", Version: "1.2.3", Registry: reg})
+	tel, err := telemetry.New(context.Background(), telemetry.Config{Service: "mica-test", Version: "1.2.3", Registry: reg})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, tel.Shutdown(context.Background())) })
 	return tel
@@ -34,12 +34,12 @@ func TestNew_ExposesTheMetersInstrumentsInTheRegistry(t *testing.T) {
 	t.Setenv(telemetry.MetricsExporter, "")
 	reg := prometheus.NewRegistry()
 	tel := newTelemetry(t, reg)
-	calls, err := tel.Meters.Meter("test").Int64Counter("mvmd.test.calls")
+	calls, err := tel.Meters.Meter("test").Int64Counter("mica.test.calls")
 	require.NoError(t, err)
 	calls.Add(context.Background(), 2)
 
 	got := families(t, reg)
-	assert.Equal(t, "COUNTER", got["mvmd_test_calls_total"])
+	assert.Equal(t, "COUNTER", got["mica_test_calls_total"])
 	assert.Equal(t, "GAUGE", got["target_info"])
 
 	gathered, err := reg.Gather()
@@ -52,7 +52,7 @@ func TestNew_ExposesTheMetersInstrumentsInTheRegistry(t *testing.T) {
 		for _, l := range f.GetMetric()[0].GetLabel() {
 			labels[l.GetName()] = l.GetValue()
 		}
-		assert.Equal(t, "mvmd-test", labels["service_name"])
+		assert.Equal(t, "mica-test", labels["service_name"])
 		assert.Equal(t, "1.2.3", labels["service_version"])
 	}
 }
@@ -99,7 +99,7 @@ func TestNewTracing_RecordsSpansAsNewDoesAndNoMetric(t *testing.T) {
 	_, span := tel.Tracers.Tracer("test").Start(context.Background(), "op")
 	assert.False(t, span.IsRecording())
 	span.End()
-	calls, err := tel.Meters.Meter("test").Int64Counter("mvmd.test.calls")
+	calls, err := tel.Meters.Meter("test").Int64Counter("mica.test.calls")
 	require.NoError(t, err)
 	assert.False(t, calls.Enabled(context.Background()))
 	require.NoError(t, tel.Shutdown(context.Background()))

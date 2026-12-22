@@ -1,6 +1,6 @@
 // Package supervision is the adapter behind fencing.Supervisors: it starts one
-// mvmd-supervisor per Machine, passes it expiries, kills it through a pidfd,
-// and finds the supervisors that outlived an mvmd through their sockets in the
+// micad-supervisor per Machine, passes it expiries, kills it through a pidfd,
+// and finds the supervisors that outlived a micad through their sockets in the
 // Machines' state directories (ADR 0003). It speaks the supervisor API over
 // each supervisor's Unix socket.
 package supervision
@@ -27,21 +27,21 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/runlink"
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
-	"github.com/garamsh/mvmd/daemon/internal/supervisor"
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
-	"github.com/garamsh/mvmd/daemon/internal/vmconsole"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/runlink"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/supervisor"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/vmconsole"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 const (
 	// DefaultVMMCgroup is the parent of the VMMs' cgroups when Config names
-	// none: a child of the cgroup v2 root, outside mvmd's own cgroup.
-	DefaultVMMCgroup = "/sys/fs/cgroup/mvmd-vmm"
+	// none: a child of the cgroup v2 root, outside micad's own cgroup.
+	DefaultVMMCgroup = "/sys/fs/cgroup/mica-vmm"
 	// DefaultCgroupRoot is where the cgroup v2 hierarchy is mounted when Config
 	// names no other.
 	DefaultCgroupRoot = "/sys/fs/cgroup"
@@ -53,18 +53,18 @@ const (
 
 // Config places the supervisors.
 type Config struct {
-	// Binary is the absolute path of mvmd-supervisor.
+	// Binary is the absolute path of micad-supervisor.
 	Binary string
 	// Dir holds one state directory per Machine, named by its identifier; each
 	// supervisor's socket is in its Machine's.
 	Dir string
 	// Cgroup, when set, is a cgroup v2 directory each supervisor is started
-	// in, so that it is outside mvmd's cgroup and a service manager stopping
-	// mvmd does not stop it (ADR 0003). Empty leaves it in mvmd's.
+	// in, so that it is outside micad's cgroup and a service manager stopping
+	// micad does not stop it (ADR 0003). Empty leaves it in micad's.
 	Cgroup string
 	// VMMCgroup is the cgroup v2 directory under which each VMM gets a cgroup
 	// of its own, created before its supervisor starts and removed after the
-	// VMM has ended (ADR 0015). It must be outside mvmd's cgroup. Empty means
+	// VMM has ended (ADR 0015). It must be outside micad's cgroup. Empty means
 	// DefaultVMMCgroup.
 	VMMCgroup string
 	// CgroupRoot is the mount point of the cgroup v2 hierarchy, which the
@@ -73,7 +73,7 @@ type Config struct {
 	CgroupRoot string
 }
 
-// Adapter is a fencing.Supervisors over mvmd-supervisor processes.
+// Adapter is a fencing.Supervisors over micad-supervisor processes.
 type Adapter struct {
 	cfg Config
 
@@ -88,7 +88,7 @@ type Adapter struct {
 var _ fencing.Supervisors = (*Adapter)(nil)
 
 // New returns an Adapter. The supervisors it starts need what ADR 0003 lists:
-// CAP_SYS_ADMIN of mvmd for the PID namespace, and CAP_SYS_NICE and
+// CAP_SYS_ADMIN of micad for the PID namespace, and CAP_SYS_NICE and
 // CAP_IPC_LOCK of the supervisor.
 func New(cfg Config) (*Adapter, error) {
 	switch {
@@ -489,14 +489,14 @@ func (a *Adapter) Live(ctx context.Context) ([]fencing.Supervisor, error) {
 	return out, nil
 }
 
-// Speaks reports whether this mvmd speaks the supervisor API a supervisor
+// Speaks reports whether this micad speaks the supervisor API a supervisor
 // reports (ADR 0070): the version of its own release, and the earlier releases'
 // that did not report one, which spoke v1alpha1 as every later release does.
 func Speaks(apiVersion string) bool {
 	return apiVersion == "" || apiVersion == supervisor.APIVersion
 }
 
-// IncompatibleError is what Incompatible returns for a supervisor this mvmd
+// IncompatibleError is what Incompatible returns for a supervisor this micad
 // does not speak to.
 type IncompatibleError struct {
 	Machine    machine.MachineID
@@ -504,11 +504,11 @@ type IncompatibleError struct {
 }
 
 func (e *IncompatibleError) Error() string {
-	return fmt.Sprintf("the supervisor of Machine %q speaks supervisor API %q, which this mvmd (%q) does not: nothing was changed; stop that Machine with the mvmd that started it, or wait for its fencing expiry, and start again", e.Machine, e.APIVersion, supervisor.APIVersion)
+	return fmt.Sprintf("the supervisor of Machine %q speaks supervisor API %q, which this micad (%q) does not: nothing was changed; stop that Machine with the micad that started it, or wait for its fencing expiry, and start again", e.Machine, e.APIVersion, supervisor.APIVersion)
 }
 
 // Incompatible returns an *IncompatibleError for the first, by Machine
-// identifier, of the supervisors that reports an API version this mvmd does not
+// identifier, of the supervisors that reports an API version this micad does not
 // speak, or nil. It only reads.
 func Incompatible(live []fencing.Supervisor) error {
 	sorted := slices.SortedFunc(slices.Values(live), func(x, y fencing.Supervisor) int { return cmp.Compare(x.Machine, y.Machine) })

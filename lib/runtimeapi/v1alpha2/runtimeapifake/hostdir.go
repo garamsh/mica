@@ -3,7 +3,7 @@ package runtimeapifake
 import (
 	"strings"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // checkHostDirectory refuses a create's host directory as runtime-api.md's Host directory says
@@ -27,7 +27,7 @@ func (s *Server) checkHostDirectory(req *v1alpha2.CreateMachineRequest) error {
 	if !cleanAbsolute(mount) || mount == "/" {
 		return invalid("the host directory's mount path " + mount + " is not an absolute, clean path other than /")
 	}
-	for _, reserved := range []string{"/proc", "/sys", "/dev", "/run/mvmd"} {
+	for _, reserved := range []string{"/proc", "/sys", "/dev", "/run/mica"} {
 		if within(reserved, mount) {
 			return invalid("the host directory's mount path " + mount + " is under " + reserved)
 		}

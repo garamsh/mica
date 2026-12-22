@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	libplugin "github.com/garamsh/mvmd/lib/plugin"
+	libplugin "github.com/garamsh/mica/lib/plugin"
 )
 
 // Machines is what a build asks of the node that runs its builder VM: Runtime, on its runtime API.
@@ -50,7 +50,7 @@ type ExecResult struct {
 const stepTimeout = 10 * time.Minute
 
 // work is the builder's directory, under /tmp, a scratch tree the diff drops.
-const work = "/tmp/mvmd-plugin"
+const work = "/tmp/mica-plugin"
 
 // Builder is a builder VM's shape.
 type Builder struct {
@@ -211,7 +211,7 @@ func (b Builder) install(ctx context.Context, name string, i int, s Step, envs [
 
 // snapshot reads a snapshot file of the VM.
 func (b Builder) snapshot(ctx context.Context, name, guestPath string) (map[string]Entry, error) {
-	f, err := os.CreateTemp("", "mvmctl-plugin-snapshot-")
+	f, err := os.CreateTemp("", "mica-plugin-snapshot-")
 	if err != nil {
 		return nil, err
 	}

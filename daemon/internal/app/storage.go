@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskfile"
-	"github.com/garamsh/mvmd/daemon/internal/disksnapshotstore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/snapshotstore"
+	"github.com/garamsh/mica/daemon/internal/diskfile"
+	"github.com/garamsh/mica/daemon/internal/disksnapshotstore"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/snapshotstore"
 )
 
 // realStorage constructs the Disk and the Snapshot Store of a node that runs

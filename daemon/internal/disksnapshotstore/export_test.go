@@ -1,6 +1,6 @@
 package disksnapshotstore
 
-import "github.com/garamsh/mvmd/daemon/internal/sparsecopy"
+import "github.com/garamsh/mica/daemon/internal/sparsecopy"
 
 // WithFault makes the store ask fault before each step of Put and Remove.
 func (s *Store) WithFault(fault func(step string) error) { s.fault = fault }

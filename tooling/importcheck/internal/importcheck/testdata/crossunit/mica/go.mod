@@ -1,3 +1,3 @@
-module fixture.test/crossunit/mvmctl
+module fixture.test/crossunit/mica
 
 go 1.26.0

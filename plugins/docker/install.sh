@@ -3,7 +3,7 @@
 # a Debian or Ubuntu base, as Docker's install guide does, with the repository's key checked
 # against Docker's published fingerprint. The repository is named to apt for this install only,
 # so the layer's /etc/apt names no source the workspace's apt would read. The plugin's service is
-# <prefix>/bin/mvmd-docker, which mounts the cgroup v2 hierarchy where it is missing and runs
+# <prefix>/bin/mica-docker, which mounts the cgroup v2 hierarchy where it is missing and runs
 # dockerd; dockerd makes /var/lib/docker on the workspace's root disk when it starts. iptables and
 # ip6tables are the legacy x_tables ones, which the guest kernel carries, not the nf_tables ones.
 set -euo pipefail
@@ -17,11 +17,11 @@ fail() { echo "docker: $*" >&2; exit 1; }
 # apt_install installs the base's packages named with apt-get and then puts back what their scripts
 # changed outside /usr, /opt and /etc, the trees a build drops (ADR 0152 item 3) and this Feature's
 # own directory, since a plugin layer keeps only those and a build refuses any other write (ADR
-# 0122 item 5). apt_options are given to each apt-get call. MVMD_PLUGIN_ROOT, empty in a build, is
+# 0122 item 5). apt_options are given to each apt-get call. MICA_PLUGIN_ROOT, empty in a build, is
 # where that root is; the tests set it.
 apt_options=()
 apt_install() {
-  local root=${MVMD_PLUGIN_ROOT:-} here prune=() p state
+  local root=${MICA_PLUGIN_ROOT:-} here prune=() p state
   command -v apt-get >/dev/null || fail "the base has no apt-get to install $*"
   here=$(cd "$(dirname "$0")" && pwd)
   for p in proc sys dev usr opt etc tmp run var/tmp var/run var/cache var/log var/lib/apt var/lib/dpkg \
@@ -52,7 +52,7 @@ apt_install() {
 
 command -v apt-get >/dev/null || fail "the base has no apt-get; the docker plugin installs Docker's Debian or Ubuntu packages"
 # shellcheck source=/dev/null
-. "${MVMD_PLUGIN_ROOT:-}/etc/os-release"
+. "${MICA_PLUGIN_ROOT:-}/etc/os-release"
 case ${ID:-} in
   debian | ubuntu) ;;
   *) fail "the base is ${ID:-unknown}, not Debian or Ubuntu" ;;
@@ -77,7 +77,7 @@ chmod 0644 "$work/docker.gpg"
 arch=$(dpkg --print-architecture)
 # The base's own sources and Docker's, which apt reads from a directory of this install's.
 mkdir "$work/sources"
-for f in "${MVMD_PLUGIN_ROOT:-}"/etc/apt/sources.list.d/*; do
+for f in "${MICA_PLUGIN_ROOT:-}"/etc/apt/sources.list.d/*; do
   [ -e "$f" ] && ln -s "$f" "$work/sources/"
 done
 echo "deb [arch=$arch signed-by=$work/docker.gpg] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" >"$work/sources/docker.list"
@@ -86,5 +86,5 @@ apt_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-co
 update-alternatives --set iptables /usr/sbin/iptables-legacy
 update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 mkdir -p "$prefix/bin"
-install -m 0755 "$(cd "$(dirname "$0")" && pwd)/mvmd-docker" "$prefix/bin/mvmd-docker"
+install -m 0755 "$(cd "$(dirname "$0")" && pwd)/mica-docker" "$prefix/bin/mica-docker"
 echo "docker: $(dockerd --version)"

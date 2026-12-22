@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 const issuer = "https://token.actions.githubusercontent.com"

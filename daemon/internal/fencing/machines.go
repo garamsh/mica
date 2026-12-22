@@ -3,7 +3,7 @@ package fencing
 import (
 	"context"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Machines is the lifecycle as the deadline needs it: the Machines to bring

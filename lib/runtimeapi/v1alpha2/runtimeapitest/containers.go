@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // PodForm checks the Pod form of Create Machine (runtime-api.md, Pod-form Machines): a request

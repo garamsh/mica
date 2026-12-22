@@ -1,5 +1,5 @@
-// Command mvm-controller is mvmd's cluster controller: for now its admission webhooks, the
-// cluster's Sandbox limit and the refusal of a Pod of an mvmd RuntimeClass that carries a
+// Command mica-controller is MICA's cluster controller: for now its admission webhooks, the
+// cluster's Sandbox limit and the refusal of a Pod of a MICA RuntimeClass that carries a
 // probe, a hostPath volume or a secret reference (ADR 0118, #1079), and the check of its images'
 // signatures against the cluster's TrustPolicy (ADR 0118 item 15, #1072), and the checks of a
 // SandboxSnapshot's references and the pinning of a Pod restored from one to its node (ADR 0169).
@@ -18,17 +18,17 @@ import (
 	"github.com/go-logr/logr"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	"github.com/garamsh/mvmd/controller/internal/app"
+	"github.com/garamsh/mica/controller/internal/app"
 )
 
 func main() {
 	var (
-		runtimeClasses = flag.String("runtime-classes", "mvmd-light,mvmd-computer", "comma-separated RuntimeClasses whose Pods carry no probe, hostPath volume or secret reference, and whose images are checked against the TrustPolicy")
+		runtimeClasses = flag.String("runtime-classes", "mica-light,mica-computer", "comma-separated RuntimeClasses whose Pods carry no probe, hostPath volume or secret reference, and whose images are checked against the TrustPolicy")
 		imageTimeout   = flag.Duration("image-check-timeout", 5*time.Second, "how long one Pod's image check waits on registries; keep it below the image webhooks' timeoutSeconds")
 		registryCAFile = flag.String("registry-ca-file", "", "PEM file of certificate authorities trusted for registries beside the system's")
 		webhookHost    = flag.String("webhook-host", "", "address the webhook server listens on; empty is every address")
 		webhookPort    = flag.Int("webhook-port", 9443, "port the webhook server listens on")
-		certDir        = flag.String("cert-dir", "/etc/mvm-controller/tls", "directory of the webhook server's certificate and key, read again whenever they change")
+		certDir        = flag.String("cert-dir", "/etc/mica-controller/tls", "directory of the webhook server's certificate and key, read again whenever they change")
 		certName       = flag.String("cert-name", "tls.crt", "the certificate's file name in --cert-dir")
 		keyName        = flag.String("key-name", "tls.key", "the key's file name in --cert-dir")
 		metricsAddress = flag.String("metrics-bind-address", ":8080", "address of the Prometheus metrics; 0 serves none")
@@ -60,7 +60,7 @@ func main() {
 		HealthAddress:     *healthAddress,
 	})
 	if err != nil {
-		logger.Error("mvm-controller stopped", "error", err)
+		logger.Error("mica-controller stopped", "error", err)
 		stop()
 		os.Exit(1)
 	}

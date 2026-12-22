@@ -8,6 +8,6 @@ kind: Namespace
 metadata:
   name: {{ .Release.Namespace }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
-    {{- include "mvmd.podSecurityLabels" .Values.podSecurity | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
+    {{- include "mica.podSecurityLabels" .Values.podSecurity | nindent 4 }}
 {{- end }}

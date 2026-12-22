@@ -7,9 +7,9 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#17 and decided in review of the pull request that adds this ADR.
+Raised as garamsh/mica#17 and decided in review of the pull request that adds this ADR.
 
-`runtime.md` §Open questions left the enforcement technology open, naming nftables and eBPF from garamsh/discussions#2 §6 item 10 (discussioncomment-19288322). The rules it must keep: a Machine does not start until its policy is applied, the default blocks all external traffic (#2 §4, discussioncomment-19288320), and the policy is enforced outside the guest (#2 §3, discussioncomment-19288319). Each Machine's traffic crosses one routed tap ([ADR 0011](./0011-each-machine-gets-a-routed-tap-and-addresses-mvmd-assigns.md)).
+`runtime.md` §Open questions left the enforcement technology open, naming nftables and eBPF from garamsh/discussions#2 §6 item 10 (discussioncomment-19288322). The rules it must keep: a Machine does not start until its policy is applied, the default blocks all external traffic (#2 §4, discussioncomment-19288320), and the policy is enforced outside the guest (#2 §3, discussioncomment-19288319). Each Machine's traffic crosses one routed tap ([ADR 0011](./0011-each-machine-gets-a-routed-tap-and-addresses-micad-assigns.md)).
 
 From nftables 1.1.7's documentation (`doc/nft.txt`, `doc/statements.txt` and `doc/data-types.txt`, as packaged in Debian `nftables` 1.1.7-3):
 
@@ -31,8 +31,8 @@ From iproute2 v6.12.0, `man/man8/tc-bpf.8`: eBPF classifiers and actions can be 
 
 Candidates weighed:
 
-- **nftables, one table owned by mvmd, with a netdev chain per tap and inet chains for the policy** — chosen.
-- **eBPF programs on each tap through tc.** As well placed as a netdev chain, and more programmable. mvmd would own a BPF program and its loader, keep it working across the kernels nodes run, and build in C what nftables already has: connection tracking for replies, address and port sets, NAT, and an all-or-nothing update.
+- **nftables, one table owned by micad, with a netdev chain per tap and inet chains for the policy** — chosen.
+- **eBPF programs on each tap through tc.** As well placed as a netdev chain, and more programmable. micad would own a BPF program and its loader, keep it working across the kernels nodes run, and build in C what nftables already has: connection tracking for replies, address and port sets, NAT, and an all-or-nothing update.
 - **iptables and ebtables.** The ARP and anti-spoofing checks and the IP policy would be split between tools, with no single transaction covering both.
 - **A firewall in the guest.** The guest is untrusted (#2 §5, security).
 - **A VMM's own rate limiter.** It shapes traffic and filters nothing.
@@ -40,11 +40,11 @@ Candidates weighed:
 
 ## Decision
 
-mvmd enforces every Machine's network policy with nftables in the host kernel, in one table it owns, changed only by transactions. A Machine's rules are committed before its tap's link comes up, so no packet crosses the tap before its policy.
+micad enforces every Machine's network policy with nftables in the host kernel, in one table it owns, changed only by transactions. A Machine's rules are committed before its tap's link comes up, so no packet crosses the tap before its policy.
 
 - **At the tap (netdev ingress).** Every frame the guest sends must carry the Machine's MAC. By family, for each family the node serves; a family it does not serve is dropped entirely:
   - **IPv4.** ARP is accepted only as a request for the IPv4 gateway or a reply, with the Machine's MAC and IPv4 address as sender. IPv4 packets are accepted only from the Machine's IPv4 address.
-  - **IPv6.** Packets are accepted only from the Machine's IPv6 address or from its EUI-64 link-local address ([ADR 0011](./0011-each-machine-gets-a-routed-tap-and-addresses-mvmd-assigns.md)).
+  - **IPv6.** Packets are accepted only from the Machine's IPv6 address or from its EUI-64 link-local address ([ADR 0011](./0011-each-machine-gets-a-routed-tap-and-addresses-micad-assigns.md)).
   - **ICMPv6 neighbour discovery.** `nd-neighbor-solicit` and `nd-neighbor-advert` are accepted with hop limit 255 from those sources, which is all the guest needs to resolve `fe80::1` and to be resolved.
   - **Dropped ICMPv6.** `nd-router-advert` and `nd-redirect` are dropped, so no guest can announce itself as a router or redirect another's traffic. `nd-router-solicit` is dropped too: no router advertisement service exists to answer it. MLD messages are dropped, since a point-to-point tap has no multicast group to manage.
   - **Everything else** is dropped: other ethertypes, other sources, and DAD probes from the unspecified address, which the agent turns off. No guest can send as another.
@@ -53,15 +53,15 @@ mvmd enforces every Machine's network policy with nftables in the host kernel, i
 - **Leaving the node.** One inet postrouting rule masquerades accepted traffic, of either family, whose destination is outside the node's prefixes (ADR 0011).
 - **Order at Start and Restore.** Create the tap with its link down; commit the Machine's chains in one transaction; bring the link up; start the VMM. A transaction that fails changes nothing, the tap is deleted, and the call fails in its prior state, so the Machine never runs unfiltered.
 - **Order at the end.** After the VMM process has ended, one transaction removes the Machine's chains, and the tap is deleted.
-- **Across restarts of mvmd.** The table is created without the `owner` flag, so it stays in the kernel while mvmd is down and the running Machines stay filtered. Before serving any call, mvmd replaces the table in one transaction with the one its durable state describes.
+- **Across restarts of mica.** The table is created without the `owner` flag, so it stays in the kernel while micad is down and the running Machines stay filtered. Before serving any call, micad replaces the table in one transaction with the one its durable state describes.
 - **Guarantee and its limit.** No path from a guest to the network bypasses the tap's chains. A privileged host process that deletes or alters the table is outside the guarantee, as it is for the fencing supervisor ([ADR 0003](./0003-a-per-machine-supervisor-enforces-the-fencing-expiry.md)).
 
 ## Consequences
 
-- The enforcement is the kernel's: mvmd writes declarative rules, and no packet is handled by a mvmd process.
+- The enforcement is the kernel's: micad writes declarative rules, and no packet is handled by a micad process.
 - Applying a policy costs one transaction per Start or Restore, so start latency includes it.
-- The host needs nftables in its kernel (`CONFIG_NF_TABLES`, the netdev and inet families, connection tracking and NAT) and mvmd needs `CAP_NET_ADMIN`.
-- Another tool that flushes the whole ruleset removes every Machine's filtering until mvmd's next start; deployments keep other firewall management out of mvmd's table.
+- The host needs nftables in its kernel (`CONFIG_NF_TABLES`, the netdev and inet families, connection tracking and NAT) and micad needs `CAP_NET_ADMIN`.
+- Another tool that flushes the whole ruleset removes every Machine's filtering until micad's next start; deployments keep other firewall management out of micad's table.
 - A policy cannot name anything nftables cannot match in the kernel, such as a DNS name, without a further mechanism.
 
 ## Signs the decision was wrong
@@ -74,4 +74,4 @@ mvmd enforces every Machine's network policy with nftables in the host kernel, i
 
 ## Errata
 
-- 2026-11-09. The decision stands. §Decision and §Context describe "one table" that holds a netdev chain at each tap and inet chains for the policy. A table of nftables has exactly one family: the netlink message that adds a table, and the one that adds a chain to it, each carry a single family (github.com/google/nftables v0.3.0, `table.go` `AddTable` and `chain.go` `AddChain`, which write the table's `Family` into the message header), and the ADR's own context says the `netdev` family has its own hooks and the `inet` family its own. So the netdev chains and the inet chains cannot share a table. It was found while implementing the adapter (#27): mvmd's table is two tables of one name, `mvmd`, a netdev table and an inet table. Both are created, replaced and changed in the same transaction (§Decision, "Changed only by transactions" and "Across restarts"), neither carries the owner flag, and mvmd owns both, so what the decision rests on, one owner and an all-or-nothing change, holds.
+- 2026-11-09. The decision stands. §Decision and §Context describe "one table" that holds a netdev chain at each tap and inet chains for the policy. A table of nftables has exactly one family: the netlink message that adds a table, and the one that adds a chain to it, each carry a single family (github.com/google/nftables v0.3.0, `table.go` `AddTable` and `chain.go` `AddChain`, which write the table's `Family` into the message header), and the ADR's own context says the `netdev` family has its own hooks and the `inet` family its own. So the netdev chains and the inet chains cannot share a table. It was found while implementing the adapter (#27): micad's table is two tables of one name, `micad`, a netdev table and an inet table. Both are created, replaced and changed in the same transaction (§Decision, "Changed only by transactions" and "Across restarts"), neither carries the owner flag, and micad owns both, so what the decision rests on, one owner and an all-or-nothing change, holds.

@@ -1,4 +1,4 @@
-# What make guest-kernel builds (docs/architecture/naru/image.md): the guest kernel the mvm-guest
+# What make guest-kernel builds (docs/architecture/naru/image.md): the guest kernel the mica-guest
 # package carries (ADR 0080), and the builder it starts from, whose config digest build.sh checks.
 # build.sh runs this file in the pinned BuildKit of image/builder/builder.env, with the working
 # directory image/pkgs, and sets the variables. Timestamps are rewritten to SOURCE_DATE_EPOCH and the

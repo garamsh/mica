@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 // hostFile writes a file the VMM's user can read, on the file system the

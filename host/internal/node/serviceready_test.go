@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	v1alpha2 "github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // The guest's socket tables as /proc writes them: port 6080 listens on every

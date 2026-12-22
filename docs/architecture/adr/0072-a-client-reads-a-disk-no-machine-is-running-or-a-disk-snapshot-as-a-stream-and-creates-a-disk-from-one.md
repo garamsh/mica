@@ -11,7 +11,7 @@ A disk is node-local (ADR 0036) and a disk snapshot is a file beside the disks (
 
 ## Decision
 
-**Read disk is a server-streaming call, and Create disk from a stream is a client-streaming call**, as Add boot set is (ADR 0063): mvmd opens no path a client names. Read disk names a disk or a disk snapshot, exactly one (invalid otherwise), and sends a header with the size and filesystem, then extents, then the SHA-256 in hex of the disk's whole logical content. An extent is an offset and bytes; a hole and a block of zeros are not sent, so a sparse disk is sent sparse. The digest covers the full size, a hole and a skipped block counting as zeros, so the digest does not depend on how the file is laid out.
+**Read disk is a server-streaming call, and Create disk from a stream is a client-streaming call**, as Add boot set is (ADR 0063): micad opens no path a client names. Read disk names a disk or a disk snapshot, exactly one (invalid otherwise), and sends a header with the size and filesystem, then extents, then the SHA-256 in hex of the disk's whole logical content. An extent is an offset and bytes; a hole and a block of zeros are not sent, so a sparse disk is sent sparse. The digest covers the full size, a hole and a skipped block counting as zeros, so the digest does not depend on how the file is laid out.
 
 **A read takes the disk as a Machine's snapshot of it does not.** A disk no Machine holds is held for the call, so no attach, delete, resize or snapshot takes it meanwhile. A disk a Created or Stopped Machine holds is read under that Machine's lock, so a start waits for the read. A disk a Running, Paused or Faulted Machine holds is precondition failed, because a read of a file a guest is writing has no digest that means anything. A snapshot is read under a shared hold of the catalog's lease on it (ADR 0067), so Delete disk snapshot is refused while a read runs. An unknown disk or snapshot is not found. A disk is read through a hold on the disk itself, and not by snapshotting it and reading the snapshot: Snapshot disk copies the whole disk, so a read through the snapshot path would double the disk's space for the length of the read, and a disk is moved because the node is short of room.
 
@@ -23,7 +23,7 @@ A disk is node-local (ADR 0036) and a disk snapshot is a file beside the disks (
 
 **A node removes the temporary files an ended process left in `disks/` when it starts.** The temporary files are named `tmp-`, which no disk identifier may begin with.
 
-**The digest is the only integrity check, and it is the client's to compare.** mvmd compares the received bytes with the digest the stream ended with; whether that digest is the source's is the caller's, who has Read disk's.
+**The digest is the only integrity check, and it is the client's to compare.** micad compares the received bytes with the digest the stream ended with; whether that digest is the source's is the caller's, who has Read disk's.
 
 ## Consequences
 

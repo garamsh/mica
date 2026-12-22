@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/shim
+module github.com/garamsh/mica/shim
 
 go 1.26.0
 
@@ -11,7 +11,7 @@ require (
 	github.com/containerd/plugin v1.0.0
 	github.com/containerd/ttrpc v1.2.10
 	github.com/containerd/typeurl/v2 v2.3.0
-	github.com/garamsh/mvmd/lib/shimapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/shimapi v0.0.0-00010101000000-000000000000
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0
 	go.opentelemetry.io/otel v1.48.0
@@ -26,7 +26,7 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000 // indirect
+	github.com/garamsh/mica/lib/release v0.0.0-00010101000000-000000000000 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -67,7 +67,7 @@ require (
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/containerd/fifo v1.1.0 // indirect
 	github.com/containerd/go-runc v1.1.0 // indirect
-	github.com/garamsh/mvmd/lib/telemetry v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/telemetry v0.0.0-00010101000000-000000000000
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/mdlayher/socket v0.6.0 // indirect
@@ -88,8 +88,8 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/shimapi => ../lib/shimapi
+replace github.com/garamsh/mica/lib/shimapi => ../lib/shimapi
 
-replace github.com/garamsh/mvmd/lib/telemetry => ../lib/telemetry
+replace github.com/garamsh/mica/lib/telemetry => ../lib/telemetry
 
-replace github.com/garamsh/mvmd/lib/release => ../lib/release
+replace github.com/garamsh/mica/lib/release => ../lib/release

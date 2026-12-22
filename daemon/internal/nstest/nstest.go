@@ -27,7 +27,7 @@ import (
 	"testing"
 )
 
-const inNamespaceEnv = "MVMD_TEST_IN_NAMESPACE"
+const inNamespaceEnv = "MICA_TEST_IN_NAMESPACE"
 
 // Run runs body in a fresh network namespace.
 func Run(t *testing.T, body func(t *testing.T)) {
@@ -83,7 +83,7 @@ func reexec(self string, args []string, out io.Writer) error {
 	}
 	// The binary is copied where the mapped root can enter: a test binary is
 	// built in a directory only its builder may.
-	dir, err := os.MkdirTemp("", "mvmd-nstest")
+	dir, err := os.MkdirTemp("", "mica-nstest")
 	if err != nil {
 		return err
 	}

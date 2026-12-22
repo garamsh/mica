@@ -18,7 +18,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/garamsh/mvmd/lib/release"
+	"github.com/garamsh/mica/lib/release"
 )
 
 // saveVMs puts on world's cluster one VM saved in each way on n1, a Sandbox
@@ -32,12 +32,12 @@ func saveVMs(t *testing.T, cs *fake.Clientset, dyn *dynamicfake.FakeDynamicClien
 		return sb
 	}
 	kept := sandbox("kept", "Suspended")
-	kept.SetAnnotations(map[string]string{"sandbox.garam.sh/suspend-snapshot": `{"node":"n1","handler":"mvmd-light","snapshotId":"s","digest":"sha256:1"}`})
+	kept.SetAnnotations(map[string]string{"sandbox.garam.sh/suspend-snapshot": `{"node":"n1","handler":"mica-light","snapshotId":"s","digest":"sha256:1"}`})
 	for _, sb := range []*unstructured.Unstructured{kept, sleeping("disk", "NodeSnapshot"), sleeping("paused", "Paused")} {
 		_, err := dyn.Resource(sandboxResource).Namespace("ws").Create(ctx, sb, metav1.CreateOptions{})
 		require.NoError(t, err)
 	}
-	for _, p := range []*corev1.Pod{podOf("disk-pod", "disk", "n1", "mvmd-computer"), podOf("paused-pod", "paused", "n1", "mvmd-light")} {
+	for _, p := range []*corev1.Pod{podOf("disk-pod", "disk", "n1", "mica-computer"), podOf("paused-pod", "paused", "n1", "mica-light")} {
 		_, err := cs.CoreV1().Pods("ws").Create(ctx, p, metav1.CreateOptions{})
 		require.NoError(t, err)
 	}
@@ -46,7 +46,7 @@ func saveVMs(t *testing.T, cs *fake.Clientset, dyn *dynamicfake.FakeDynamicClien
 			"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "SandboxSnapshot",
 			"metadata": map[string]any{"name": name, "namespace": "ws"},
 			"spec":     map[string]any{"sandboxName": "a"},
-			"status": map[string]any{"node": "n1", "handler": "mvmd-light", "digest": "sha256:2",
+			"status": map[string]any{"node": "n1", "handler": "mica-light", "digest": "sha256:2",
 				"conditions": []any{map[string]any{"type": "Ready", "status": ready, "reason": "x", "message": "", "lastTransitionTime": "2026-12-22T00:00:00Z"}}},
 		}}, metav1.CreateOptions{})
 		require.NoError(t, err)
@@ -58,15 +58,15 @@ func saveVMs(t *testing.T, cs *fake.Clientset, dyn *dynamicfake.FakeDynamicClien
 func runAgent(t *testing.T, cs *fake.Clientset, rel, wrote string) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := cs.CoreV1().Pods("mvmd").Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mvm-node-x", Namespace: "mvmd", Labels: map[string]string{labelName: agentName, labelVersion: rel}}, Spec: corev1.PodSpec{NodeName: "n1"}}, metav1.CreateOptions{})
+	_, err := cs.CoreV1().Pods("micad").Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mica-node-x", Namespace: "micad", Labels: map[string]string{labelName: agentName, labelVersion: rel}}, Spec: corev1.PodSpec{NodeName: "n1"}}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	if wrote == "" {
 		return
 	}
 	n, err := cs.CoreV1().Nodes().Get(ctx, "n1", metav1.GetOptions{})
 	require.NoError(t, err)
-	metav1.SetMetaDataAnnotation(&n.ObjectMeta, "mvmd.garam.sh/vmms", release.NodeVMMs{Release: wrote, Handlers: map[string]release.VMM{
-		"mvmd-light": {Name: "firecracker", Version: "1.17.0"}, "mvmd-computer": {Name: "cloud-hypervisor", Version: "54.0"},
+	metav1.SetMetaDataAnnotation(&n.ObjectMeta, "mica.garam.sh/vmms", release.NodeVMMs{Release: wrote, Handlers: map[string]release.VMM{
+		"mica-light": {Name: "firecracker", Version: "1.17.0"}, "mica-computer": {Name: "cloud-hypervisor", Version: "54.0"},
 	}}.String())
 	_, err = cs.CoreV1().Nodes().Update(ctx, n, metav1.UpdateOptions{})
 	require.NoError(t, err)
@@ -85,15 +85,15 @@ func TestUpgradeCheck_WarnsOfTheSavedVMsATargetsVMMDoesNotRestore(t *testing.T) 
 	}{
 		{"the control: the same VMMs", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}}, nil},
 		{"one handler's VMM changes", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.1", "cloud-hypervisor": "54.0"}},
-			[]string{"node n1: handler mvmd-light runs firecracker 1.17.0 and v0.2.0 ships 1.17.1: a VM saved before the upgrade is not restored after it, nor is one started before it and suspended after; saved there: Sandbox ws/kept (suspended), SandboxSnapshot ws/snap", vmmAdvice}},
+			[]string{"node n1: handler mica-light runs firecracker 1.17.0 and v0.2.0 ships 1.17.1: a VM saved before the upgrade is not restored after it, nor is one started before it and suspended after; saved there: Sandbox ws/kept (suspended), SandboxSnapshot ws/snap", vmmAdvice}},
 		{"a VMM the target does not name", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0"}},
-			[]string{"handler mvmd-computer runs cloud-hypervisor 54.0, which that release does not name; saved there: Sandbox ws/disk (asleep on disk)", vmmAdvice}},
+			[]string{"handler mica-computer runs cloud-hypervisor 54.0, which that release does not name; saved there: Sandbox ws/disk (asleep on disk)", vmmAdvice}},
 		{"a node agent too old to write them", "", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}},
 			[]string{"node n1: cannot tell whether a saved VM is restored after the upgrade to v0.2.0: its node agent is too old", vmmAdvice}},
 		{"written by a node agent gone back from", "v0.2.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}},
 			[]string{`written by a node agent of release "v0.2.0", not by the one running, of "v0.1.0"`, vmmAdvice}},
-		{"an mvmctl of another release", "v0.1.0", ShippedBy("v0.2.0"),
-			[]string{"cannot tell whether the VMs saved on the nodes are restored after the upgrade: this program was built from a checkout and is of no release; run the mvmctl of v0.2.0"}},
+		{"an mica of another release", "v0.1.0", ShippedBy("v0.2.0"),
+			[]string{"cannot tell whether the VMs saved on the nodes are restored after the upgrade: this program was built from a checkout and is of no release; run the mica of v0.2.0"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cs, dyn := world(t, false)
@@ -138,8 +138,8 @@ func TestSuspendNode_WarnsBeforeItSuspendsOfAVMMTheUpgradeChanges(t *testing.T) 
 		{"the VMM changes", "v0.1.0", "v0.1.0", changed, "saved there: Sandbox ws/a (to be suspended)"},
 		{"the control: the same VMMs", "v0.1.0", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}}, ""},
 		{"a node agent too old to write them", "v0.1.0", "", changed, "cannot tell whether a saved VM is restored"},
-		{"a node agent newer than mvmctl", "v0.3.0", "v0.3.0", changed, "is of v0.3.0, newer than this mvmctl of v0.2.0"},
-		{"an mvmctl of no release", "v0.1.0", "v0.1.0", ShippedBy(""), "cannot tell whether the VMs of node n1"},
+		{"a node agent newer than mica", "v0.3.0", "v0.3.0", changed, "is of v0.3.0, newer than this mica of v0.2.0"},
+		{"an mica of no release", "v0.1.0", "v0.1.0", ShippedBy(""), "cannot tell whether the VMs of node n1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cs, dyn := world(t, false)
@@ -174,7 +174,7 @@ func refuse(f interface {
 
 func anyList(k8stesting.ListAction) bool { return true }
 
-// A handler whose mvmd never answered, or a node agent that names none, is
+// A handler whose micad never answered, or a node agent that names none, is
 // said though no VM is saved there now.
 func TestUpgradeCheck_CannotTellOfAHandlerThatNamedNoVMM(t *testing.T) {
 	light := release.VMM{Name: "firecracker", Version: "1.17.0"}
@@ -183,11 +183,11 @@ func TestUpgradeCheck_CannotTellOfAHandlerThatNamedNoVMM(t *testing.T) {
 		handlers map[string]release.VMM
 		want     string
 	}{
-		{"one handler", map[string]release.VMM{"mvmd-light": light, "mvmd-computer": {}}, "its node agent has no answer of handler mvmd-computer that names its VMM; none is saved there now"},
-		{"no handler", nil, "its node agent names no handler in mvmd.garam.sh/vmms; none is saved there now"},
+		{"one handler", map[string]release.VMM{"mica-light": light, "mica-computer": {}}, "its node agent has no answer of handler mica-computer that names its VMM; none is saved there now"},
+		{"no handler", nil, "its node agent names no handler in mica.garam.sh/vmms; none is saved there now"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			n := corev1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"mvmd.garam.sh/vmms": release.NodeVMMs{Release: "v0.1.0", Handlers: c.handlers}.String()}}}
+			n := corev1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"mica.garam.sh/vmms": release.NodeVMMs{Release: "v0.1.0", Handlers: c.handlers}.String()}}}
 			warnings := vmmWarnings(Node{Name: "n1", VMMs: vmmsOf(n, Part{Release: "v0.1.0"})}, Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}})
 			require.Len(t, warnings, 1)
 			assert.Contains(t, warnings[0], "node n1: cannot tell whether a saved VM is restored after the upgrade to v0.2.0: "+c.want)
@@ -239,12 +239,12 @@ func TestAListRefusedIsSaidAndStopsNoCommand(t *testing.T) {
 }
 
 // A running VM of a VMM its node has replaced is named before it is suspended,
-// even by an mvmctl that knows no release's VMMs.
+// even by an mica that knows no release's VMMs.
 func TestSuspendNode_WarnsOfAVMWhoseVMMTheNodeReplaced(t *testing.T) {
 	for _, status := range []string{"True", "False"} {
 		cs, dyn := world(t, false)
 		sb := getSandbox(t, dyn, "a")
-		sb.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "mvmd.garam.sh/VMMReplaced", "status": status, "message": "it runs in firecracker 1.17.0"}}}
+		sb.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "mica.garam.sh/VMMReplaced", "status": status, "message": "it runs in firecracker 1.17.0"}}}
 		_, err := dyn.Resource(sandboxResource).Namespace("ws").Update(context.Background(), sb, metav1.UpdateOptions{})
 		require.NoError(t, err)
 		go keepVM(t, cs, dyn, "a")

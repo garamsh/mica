@@ -15,10 +15,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fakeSuspendAPI is fakeSandboxes with the podTemplate's node affinity terms
@@ -81,7 +81,7 @@ type suspendFixture struct {
 }
 
 // userTerm is a node affinity term the Sandbox's own podTemplate has.
-var userTerm = corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "mvmd.garam.sh/node", Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}}}}
+var userTerm = corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "mica.garam.sh/node", Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}}}}
 
 // newSuspendFixture runs Pod team-a/ws-1 as pod-1 and ctr-1, its Sandbox
 // Running with a node affinity term of its own.
@@ -205,7 +205,7 @@ func TestASuspendedSandboxsPodDoesNotEndWhenItsSnapshotFails(t *testing.T) {
 // A pin that cannot be written leaves the Pod running too: its next Pod could
 // otherwise land where the snapshot is not. The snapshot already taken is
 // taken off the Sandbox and deleted, since the VM runs on, and the kubelet's
-// next Kill writes the VM again rather than keeping the snapshot mvmd holds
+// next Kill writes the VM again rather than keeping the snapshot micad holds
 // under the same id.
 func TestASuspendedSandboxsPodDoesNotEndUnpinned(t *testing.T) {
 	f := newSuspendFixture(t)
@@ -230,9 +230,9 @@ func TestASuspendedSandboxsPodDoesNotEndUnpinned(t *testing.T) {
 	assert.Equal(t, "suspend-pod-1", named.SnapshotID)
 }
 
-// A snapshot mvmd holds under the id a Kill writes the VM to, which no
+// A snapshot micad holds under the id a Kill writes the VM to, which no
 // finished suspend names, is older than the VM: the Kill deletes it and
-// writes the VM again instead of taking mvmd's conflict as its own snapshot.
+// writes the VM again instead of taking micad's conflict as its own snapshot.
 func TestASuspendDoesNotKeepAnOlderSnapshotOfTheSameID(t *testing.T) {
 	f := newSuspendFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
@@ -410,7 +410,7 @@ func TestAPodBootsColdWhenItsSuspendSnapshotDoesNotMatch(t *testing.T) {
 		value, want string
 	}{
 		"of another node":    {value: workspaceapi.SuspendSnapshot{Node: "node-2", Handler: testHandler, SnapshotID: "suspend-x", Digest: "sha256:x"}.String(), want: "node-2"},
-		"of another handler": {value: workspaceapi.SuspendSnapshot{Node: testNode, Handler: "mvmd-computer", SnapshotID: "suspend-x", Digest: "sha256:x"}.String(), want: "mvmd-computer"},
+		"of another handler": {value: workspaceapi.SuspendSnapshot{Node: testNode, Handler: "mica-computer", SnapshotID: "suspend-x", Digest: "sha256:x"}.String(), want: "mica-computer"},
 		"of another image":   {value: workspaceapi.SuspendSnapshot{Node: testNode, Handler: testHandler, SnapshotID: "suspend-x", Digest: "sha256:x", ImageDigest: "sha256:other"}.String(), want: "sha256:other"},
 		"not parsed":         {value: "not json", want: workspaceapi.AnnotationSuspendSnapshot},
 		"not held":           {value: held.String(), want: "holds no suspend snapshot suspend-x"},
@@ -515,7 +515,7 @@ func TestTakingThePinOffPutsBackTheSandboxsOwnNodeNameTerm(t *testing.T) {
 	assert.Equal(t, own, f.sandbox().NodeSelectorTerms)
 }
 
-// The kubelet's Kill ends at its deadline, but mvmd finishes the snapshot it
+// The kubelet's Kill ends at its deadline, but micad finishes the snapshot it
 // was asked for all the same. The take, its record and the annotation run to
 // their end on a bound of their own, so the VM is kept and its Pod ends,
 // rather than leaving a snapshot no record names a digest of.
@@ -551,9 +551,9 @@ func TestASuspendOutlivesTheKillsDeadline(t *testing.T) {
 	assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 }
 
-// A snapshot mvmd finished under the id after an earlier take stopped waiting
-// for it lands between the Kill's look at mvmd's list and its snapshot, which
-// mvmd answers as taken under another request ID. The Kill deletes it and
+// A snapshot micad finished under the id after an earlier take stopped waiting
+// for it lands between the Kill's look at micad's list and its snapshot, which
+// micad answers as taken under another request ID. The Kill deletes it and
 // writes the VM again instead of failing on it.
 func TestASuspendReplacesASnapshotAnEarlierTakeLeftUnderItsID(t *testing.T) {
 	f := newSuspendFixture(t)
@@ -651,18 +651,18 @@ func TestASuspendThatFailsPastThePodsGraceEndsThePod(t *testing.T) {
 }
 
 // A record written before its snapshot was answered names no digest. While
-// mvmd still writes that snapshot, unlisted, a pass keeps the record rather
+// micad still writes that snapshot, unlisted, a pass keeps the record rather
 // than taking the snapshot for gone, and deletes it once it is written.
-func TestAPassKeepsTheRecordOfASnapshotMvmdIsStillWriting(t *testing.T) {
+func TestAPassKeepsTheRecordOfASnapshotMicadIsStillWriting(t *testing.T) {
 	f := newSuspendFixture(t)
 	f.rt.mu.Lock()
 	f.rt.snapshotting = "suspend-pod-1"
 	f.rt.mu.Unlock()
 	require.NoError(t, f.shim.putSuspend(ws1, &suspendSnapshot{Handler: testHandler, Snapshot: snapshotRef{ID: "suspend-pod-1"}, ContainerID: "pod-1", SandboxUID: "sb-uid"}))
-	require.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "the setup: mvmd does not list it yet")
+	require.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "the setup: micad does not list it yet")
 
 	f.sp.pass(t.Context())
-	assert.NotNil(t, f.shim.suspendRecord(ws1), "the record stays while mvmd writes the snapshot")
+	assert.NotNil(t, f.shim.suspendRecord(ws1), "the record stays while micad writes the snapshot")
 
 	f.rt.mu.Lock()
 	f.rt.snapshotting = ""

@@ -1,13 +1,13 @@
 # ADR 0117: orch appends the records of each host's egress gateway to its callers' event logs as use events, with a bound of their own and the cursor in the same transaction, amending ADR 0104 item 10
 
-> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-12-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
 ## Context
 
-Raised as garamsh/mvmd#1031, second of its two pull requests. [ADR 0104](./0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mvm-egress-opens-it-amending-adr-0081-item-6.md) item 10 decides that orch reads each host's use records after a cursor and appends them to the caller's log as Machine events of a new type, with a bound of their own, and that single-host hostd appends them to its own log. The first pull request built the records, hostd's numbered ledger and `GET /v1/egress/records?after=N`. What item 10 leaves open is the names of the events, where orch keeps its cursor, what the bound is, and what orch does when the host dropped records it had not read. hostd keeps at most 20000 records and drops the oldest past that.
+Raised as garamsh/mica#1031, second of its two pull requests. [ADR 0104](./0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mica-egress-opens-it-amending-adr-0081-item-6.md) item 10 decides that orch reads each host's use records after a cursor and appends them to the caller's log as Machine events of a new type, with a bound of their own, and that single-host hostd appends them to its own log. The first pull request built the records, hostd's numbered ledger and `GET /v1/egress/records?after=N`. What item 10 leaves open is the names of the events, where orch keeps its cursor, what the bound is, and what orch does when the host dropped records it had not read. hostd keeps at most 20000 records and drops the oldest past that.
 
 Candidates weighed for the bound:
 

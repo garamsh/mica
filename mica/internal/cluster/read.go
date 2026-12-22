@@ -14,10 +14,10 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/garamsh/mvmd/lib/release"
+	"github.com/garamsh/mica/lib/release"
 )
 
-// The labels of mvmd's chart (ADR 0188 item 6) and the group of its CRDs.
+// The labels of MICA's chart (ADR 0188 item 6) and the group of its CRDs.
 const (
 	labelVersion = "app.kubernetes.io/version"
 	labelPartOf  = "app.kubernetes.io/part-of"
@@ -26,12 +26,12 @@ const (
 	// gatewayName and agentName are the chart's DaemonSets of the gateway and
 	// the node agent, the latter also its Pods' name label.
 	gatewayName = "sluice"
-	agentName   = "mvm-node"
+	agentName   = "mica-node"
 )
 
 var crdResource = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 
-// Read reads the releases of mvmd's parts on a cluster, and each node's VMMs
+// Read reads the releases of MICA's parts on a cluster, and each node's VMMs
 // and saved VMs.
 func Read(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (State, error) {
 	var s State
@@ -47,7 +47,7 @@ func Read(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (
 	}
 	slices.SortFunc(s.CRDs, func(a, b Part) int { return strings.Compare(a.Name, b.Name) })
 
-	mine := metav1.ListOptions{LabelSelector: labelPartOf + "=mvmd"}
+	mine := metav1.ListOptions{LabelSelector: labelPartOf + "=micad"}
 	classes, err := cs.NodeV1().RuntimeClasses().List(ctx, mine)
 	if err != nil {
 		return State{}, fmt.Errorf("list the RuntimeClasses: %w", err)
@@ -108,12 +108,12 @@ func labelled(name string, labels map[string]string) Part {
 	return p
 }
 
-// controller is mvm-controller's release, the annotation it writes on each of
+// controller is mica-controller's release, the annotation it writes on each of
 // its RuntimeClasses: read only where every one carries the same.
 func controller(classes []nodev1.RuntimeClass) Part {
-	p := Part{Name: "mvm-controller"}
+	p := Part{Name: "mica-controller"}
 	if len(classes) == 0 {
-		p.Problem = "the cluster has no RuntimeClass of mvmd"
+		p.Problem = "the cluster has no RuntimeClass of micad"
 		return p
 	}
 	seen := map[string]bool{}
@@ -122,9 +122,9 @@ func controller(classes []nodev1.RuntimeClass) Part {
 	}
 	switch {
 	case seen[""]:
-		p.Problem = "a RuntimeClass of mvmd carries no " + release.AnnotationControllerRelease + " annotation; mvm-controller writes it at its start"
+		p.Problem = "a RuntimeClass of MICA carries no " + release.AnnotationControllerRelease + " annotation; mica-controller writes it at its start"
 	case len(seen) > 1:
-		p.Problem = "the RuntimeClasses of mvmd carry different releases, as while mvm-controller is being replaced"
+		p.Problem = "the RuntimeClasses of micad carry different releases, as while mica-controller is being replaced"
 	default:
 		for r := range seen {
 			p.Release = r

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # talos-image-test.sh checks packaging/bundle/talos-image.sh with a skopeo and a docker that record
-# their calls: the extension is copied from its OCI layout tar to <prefix>/talos/mvmd-shim:<version>,
-# its digest joins the images list as mvmd-shim-talos-extension, a tag in the registry already is
+# their calls: the extension is copied from its OCI layout tar to <prefix>/talos/mica-shim:<version>,
+# its digest joins the images list as mica-shim-talos-extension, a tag in the registry already is
 # not pushed again, and a missing tar or an answer that is no digest fails.
 set -euo pipefail
 
@@ -12,12 +12,12 @@ trap 'rm -rf "$work"' EXIT
 fail() { echo "talos-image-test: $*" >&2; exit 1; }
 
 v=v0.4.0
-prefix=registry.example/mvmd
+prefix=registry.example/mica
 sum=sha256:$(printf pushed | sha256sum | cut -d' ' -f1)
 old=sha256:$(printf old | sha256sum | cut -d' ' -f1)
 
 mkdir -p "$work/bin" "$work/release"
-printf 'tar' >"$work/release/mvmd-shim-talos-extension-$v-linux-amd64.oci.tar"
+printf 'tar' >"$work/release/mica-shim-talos-extension-$v-linux-amd64.oci.tar"
 # skopeo copy --digestfile <file> <src> <dst>: records src and dst, writes $FAKE_DIGEST
 cat >"$work/bin/skopeo" <<'SH'
 #!/usr/bin/env bash
@@ -34,16 +34,16 @@ SH
 chmod +x "$work/bin/skopeo" "$work/bin/docker"
 export PATH="$work/bin:$PATH" FAKE_LOG="$work/log"
 
-images() { printf '{"images":[{"name":"mvm-node","reference":"r/mvm-node:%s","digest":"sha256:aa"}]}' "$v" >"$work/bundle.json"; }
+images() { printf '{"images":[{"name":"mica-node","reference":"r/mica-node:%s","digest":"sha256:aa"}]}' "$v" >"$work/bundle.json"; }
 
 # pushed
 images
 : >"$work/log"
 FAKE_DIGEST=$sum "$tool" $v "$work/release" "$work/bundle.json" $prefix 2>"$work/err" >/dev/null || fail "the push failed: $(cat "$work/err")"
-grep -q "^skopeo copy --digestfile .* oci-archive:$work/release/mvmd-shim-talos-extension-$v-linux-amd64.oci.tar docker://$prefix/talos/mvmd-shim:$v\$" "$work/log" \
-  || fail "skopeo did not copy the tar to $prefix/talos/mvmd-shim:$v: $(cat "$work/log")"
-[ "$(jq -r '.images | map(.name) | join(" ")' "$work/bundle.json")" = "mvm-node mvmd-shim-talos-extension" ] || fail "the entry was not added"
-[ "$(jq -r '.images[1] | "\(.reference) \(.digest)"' "$work/bundle.json")" = "$prefix/talos/mvmd-shim:$v $sum" ] || fail "the entry has the wrong reference or digest"
+grep -q "^skopeo copy --digestfile .* oci-archive:$work/release/mica-shim-talos-extension-$v-linux-amd64.oci.tar docker://$prefix/talos/mica-shim:$v\$" "$work/log" \
+  || fail "skopeo did not copy the tar to $prefix/talos/mica-shim:$v: $(cat "$work/log")"
+[ "$(jq -r '.images | map(.name) | join(" ")' "$work/bundle.json")" = "mica-node mica-shim-talos-extension" ] || fail "the entry was not added"
+[ "$(jq -r '.images[1] | "\(.reference) \(.digest)"' "$work/bundle.json")" = "$prefix/talos/mica-shim:$v $sum" ] || fail "the entry has the wrong reference or digest"
 
 # published already: nothing is pushed, the registry's digest is taken
 images

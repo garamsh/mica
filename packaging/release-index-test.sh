@@ -53,9 +53,9 @@ mkdir "$work/empty"
 if "$tool" "$work/none.json" v0.3.0 c3 "$work/empty" >/dev/null 2>&1; then fail "a release with no SHA256SUMS was taken"; fi
 
 # the images of the install bundle go in the entry, and a differing digest of a version is refused
-printf '%s' '{"images":[{"name":"mvm-node","reference":"r/mvm-node:v0.4.0","digest":"sha256:aa"}]}' >"$work/images.json"
+printf '%s' '{"images":[{"name":"mica-node","reference":"r/mica-node:v0.4.0","digest":"sha256:aa"}]}' >"$work/images.json"
 "$tool" "$work/none.json" v0.4.0 c4 "$work/r1" "$work/images.json" >"$work/i5.json"
-[ "$(jq -r '.releases[0].images[0] | "\(.name) \(.reference) \(.digest)"' "$work/i5.json")" = "mvm-node r/mvm-node:v0.4.0 sha256:aa" ] \
+[ "$(jq -r '.releases[0].images[0] | "\(.name) \(.reference) \(.digest)"' "$work/i5.json")" = "mica-node r/mica-node:v0.4.0 sha256:aa" ] \
   || fail "the entry does not carry the image"
 sed 's/aa/bb/' "$work/images.json" >"$work/images2.json"
 if "$tool" "$work/i5.json" v0.4.0 c4 "$work/r1" "$work/images2.json" >/dev/null 2>&1; then fail "a differing image digest was taken"; fi

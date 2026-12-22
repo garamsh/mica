@@ -1,3 +1,3 @@
-module fixture.test/layers/mvmctl
+module fixture.test/layers/mica
 
 go 1.26.0

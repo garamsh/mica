@@ -12,10 +12,10 @@ import (
 
 	"github.com/spf13/pflag"
 
-	libplugin "github.com/garamsh/mvmd/lib/plugin"
-	"github.com/garamsh/mvmd/lib/runtimeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/mvmctl/internal/plugin"
+	libplugin "github.com/garamsh/mica/lib/plugin"
+	"github.com/garamsh/mica/lib/runtimeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/mica/internal/plugin"
 )
 
 // pluginTimeout bounds a whole build or push: each Feature's install.sh may run ten minutes.
@@ -25,7 +25,7 @@ var baseImage = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 
 const pluginBuildLong = `build installs a devcontainer Feature, a directory holding devcontainer-feature.json and
 install.sh or an OCI reference such as ghcr.io/devcontainers/features/node:1, with the Features it
-dependsOn, in a builder VM on each --base, through the runtime API of the mvmd whose socket
+dependsOn, in a builder VM on each --base, through the runtime API of the micad whose socket
 --runtime names, on the node it runs on (ADR 0185). The VM is created fenced and its own fence is
 renewed while the build runs, so a build that ends without deleting it leaves it at most two
 minutes; the node's deadline is its client's, and a node whose deadline is not armed is refused.
@@ -38,7 +38,7 @@ setting. The builder VM reaches the internet and is deleted at the end. The base
 find, tar and coreutils; the EROFS is made here with --mkfs-erofs, the converter's pinned
 mkfs.erofs where make built it.`
 
-// pluginBuild is mvmctl plugin build.
+// pluginBuild is mica plugin build.
 func pluginBuild(fs *pflag.FlagSet) runner {
 	var bases, options, services, listens list
 	fs.Var(&bases, "base", "a base image, repository@sha256:<digest>, repeatable: one plugin is built on each")
@@ -46,7 +46,7 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 	fs.Var(&services, "service", "a service the plugin starts, repeatable")
 	fs.Var(&listens, "listen", "tcp:<port> or unix:<path>, an address the plugin's services listen on, which a template snapshot waits for, repeatable")
 	output := fs.String("output", "", "the OCI image layout directory the plugins are added to")
-	socket := fs.String("runtime", "", "the runtime API socket of the mvmd the builder VM runs on, such as /run/mvmd/light/mvmd.sock")
+	socket := fs.String("runtime", "", "the runtime API socket of the micad the builder VM runs on, such as /run/mica/light/micad.sock")
 	mkfs := fs.String("mkfs-erofs", "mkfs.erofs", "the mkfs.erofs program")
 	cpu := fs.Uint32("cpu", 2, "the builder VM's vCPUs")
 	memory := fs.Uint64("memory-bytes", 4<<30, "the builder VM's memory")
@@ -127,7 +127,7 @@ them afterwards. A blob over --chunk-bytes, 50 MiB by default, is uploaded in ch
 so no request body exceeds it: a registry behind Cloudflare refuses a body over 100 MB, so a
 --chunk-bytes over 100000000 is refused.`
 
-// pluginPush is mvmctl plugin push.
+// pluginPush is mica plugin push.
 func pluginPush(fs *pflag.FlagSet) runner {
 	keyFile := fs.String("sign-key", "", "a PEM private key to sign each plugin with")
 	chunk := fs.Int64("chunk-bytes", plugin.DefaultChunkBytes, "the largest request body sent: a larger blob is uploaded in chunks of it")

@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
-	"github.com/garamsh/mvmd/daemon/internal/vmconsole"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/vmconsole"
 )
 
 // runDir is a run directory under a state directory of its own, as the

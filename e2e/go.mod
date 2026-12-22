@@ -1,9 +1,9 @@
-module github.com/garamsh/mvmd/e2e
+module github.com/garamsh/mica/e2e
 
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
+	github.com/garamsh/mica/lib/runtimeapi v0.0.0
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/sys v0.50.0
 	google.golang.org/grpc v1.86.0
@@ -17,4 +17,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
+replace github.com/garamsh/mica/lib/runtimeapi => ../lib/runtimeapi

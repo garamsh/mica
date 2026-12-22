@@ -8,8 +8,8 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // defaultDiskStreamIdle is how long a disk stream may wait on its peer for one

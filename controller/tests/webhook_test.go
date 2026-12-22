@@ -26,9 +26,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	"github.com/garamsh/mvmd/controller/internal/app"
-	"github.com/garamsh/mvmd/controller/internal/webhook"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/app"
+	"github.com/garamsh/mica/controller/internal/webhook"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // agentSandboxCRDs is the CRD directory of the agent-sandbox module this module requires, so the
@@ -48,20 +48,20 @@ var podRule = admissionregistrationv1.RuleWithOperations{
 // server.
 func serviceAt(path string) admissionregistrationv1.WebhookClientConfig {
 	return admissionregistrationv1.WebhookClientConfig{Service: &admissionregistrationv1.ServiceReference{
-		Namespace: "mvmd-system",
-		Name:      "mvm-controller",
+		Namespace: "mica-system",
+		Name:      "mica-controller",
 		Path:      new(path),
 	}}
 }
 
-// mutatingRegistration is a MutatingWebhookConfiguration of mvm-controller's two mutating
+// mutatingRegistration is a MutatingWebhookConfiguration of mica-controller's two mutating
 // webhooks: the image pinning, called again when a later mutating webhook changes the Pod, and the
 // pinning of a Pod restored from a SandboxSnapshot to its node.
 func mutatingRegistration() *admissionregistrationv1.MutatingWebhookConfiguration {
 	return &admissionregistrationv1.MutatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{Name: "mvm-controller"},
+		ObjectMeta: metav1.ObjectMeta{Name: "mica-controller"},
 		Webhooks: []admissionregistrationv1.MutatingWebhook{{
-			Name:                    "pod-images.mvmd.garam.sh",
+			Name:                    "pod-images.mica.garam.sh",
 			ClientConfig:            serviceAt(webhook.ImagePinPath),
 			Rules:                   []admissionregistrationv1.RuleWithOperations{podRule},
 			FailurePolicy:           ptr.To(admissionregistrationv1.Fail),
@@ -70,7 +70,7 @@ func mutatingRegistration() *admissionregistrationv1.MutatingWebhookConfiguratio
 			TimeoutSeconds:          ptr.To[int32](10),
 			AdmissionReviewVersions: []string{"v1"},
 		}, {
-			Name:         "pod-snapshot-node.mvmd.garam.sh",
+			Name:         "pod-snapshot-node.mica.garam.sh",
 			ClientConfig: serviceAt(webhook.SnapshotPinPath),
 			Rules: []admissionregistrationv1.RuleWithOperations{{
 				Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create},
@@ -83,7 +83,7 @@ func mutatingRegistration() *admissionregistrationv1.MutatingWebhookConfiguratio
 	}
 }
 
-// registration is a ValidatingWebhookConfiguration of mvm-controller's four validating webhooks.
+// registration is a ValidatingWebhookConfiguration of mica-controller's four validating webhooks.
 // The chart's own (#1112) is not here yet; envtest points this one's service at the local server.
 func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 	hook := func(name, path string, rule admissionregistrationv1.RuleWithOperations) admissionregistrationv1.ValidatingWebhook {
@@ -97,11 +97,11 @@ func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 		}
 	}
 	return &admissionregistrationv1.ValidatingWebhookConfiguration{
-		ObjectMeta: metav1.ObjectMeta{Name: "mvm-controller"},
+		ObjectMeta: metav1.ObjectMeta{Name: "mica-controller"},
 		Webhooks: []admissionregistrationv1.ValidatingWebhook{
-			hook("pods.mvmd.garam.sh", webhook.PodPath, podRule),
-			hook("pod-images.mvmd.garam.sh", webhook.ImagePath, podRule),
-			hook("sandboxsnapshots.mvmd.garam.sh", webhook.SandboxSnapshotPath, admissionregistrationv1.RuleWithOperations{
+			hook("pods.mica.garam.sh", webhook.PodPath, podRule),
+			hook("pod-images.mica.garam.sh", webhook.ImagePath, podRule),
+			hook("sandboxsnapshots.mica.garam.sh", webhook.SandboxSnapshotPath, admissionregistrationv1.RuleWithOperations{
 				Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create},
 				Rule: admissionregistrationv1.Rule{
 					APIGroups:   []string{workspaceapi.GroupVersion.Group},
@@ -109,7 +109,7 @@ func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 					Resources:   []string{"sandboxsnapshots"},
 				},
 			}),
-			hook("sandboxes.mvmd.garam.sh", webhook.SandboxPath, admissionregistrationv1.RuleWithOperations{
+			hook("sandboxes.mica.garam.sh", webhook.SandboxPath, admissionregistrationv1.RuleWithOperations{
 				Operations: []admissionregistrationv1.OperationType{admissionregistrationv1.Create, admissionregistrationv1.Update},
 				Rule: admissionregistrationv1.Rule{
 					APIGroups:   []string{sandboxv1beta1.GroupVersion.Group},
@@ -122,9 +122,9 @@ func registration() *admissionregistrationv1.ValidatingWebhookConfiguration {
 }
 
 // startCluster starts an API server with agent-sandbox's CRDs, the TrustPolicy CRD and the
-// webhooks registered, runs mvm-controller, trusting the
+// webhooks registered, runs mica-controller, trusting the
 // registry certificate authorities of the PEM file registryCAFile when it is named, until the test
-// ends, and returns a client of that API server with the RuntimeClasses mvmd-light, mvmd-computer
+// ends, and returns a client of that API server with the RuntimeClasses mica-light, mica-computer
 // and runc and the namespaces team-a and team-b in place.
 func startCluster(t *testing.T, registryCAFile string) client.Client {
 	t.Helper()
@@ -145,7 +145,7 @@ func startCluster(t *testing.T, registryCAFile string) client.Client {
 	done := make(chan error, 1)
 	go func() {
 		done <- app.Run(ctx, restConfig, app.Config{
-			RuntimeClasses:    []string{"mvmd-light", "mvmd-computer"},
+			RuntimeClasses:    []string{"mica-light", "mica-computer"},
 			ImageCheckTimeout: 3 * time.Second,
 			RegistryCAFile:    registryCAFile,
 			WebhookHost:       webhooks.LocalServingHost,
@@ -169,7 +169,7 @@ func startCluster(t *testing.T, registryCAFile string) client.Client {
 	require.NoError(t, workspaceapi.AddToScheme(scheme))
 	c, err := client.New(restConfig, client.Options{Scheme: scheme})
 	require.NoError(t, err)
-	for _, name := range []string{"mvmd-light", "mvmd-computer", "runc"} {
+	for _, name := range []string{"mica-light", "mica-computer", "runc"} {
 		require.NoError(t, c.Create(context.Background(), &nodev1.RuntimeClass{
 			ObjectMeta: metav1.ObjectMeta{Name: name},
 			Handler:    name,
@@ -182,7 +182,7 @@ func startCluster(t *testing.T, registryCAFile string) client.Client {
 }
 
 // waitForWebhookServer waits until the webhook server answers TLS with a certificate of envtest's
-// authority, or fails the test when mvm-controller stops first.
+// authority, or fails the test when mica-controller stops first.
 func waitForWebhookServer(t *testing.T, host string, port int, caData []byte, done <-chan error) {
 	t.Helper()
 	roots := x509.NewCertPool()
@@ -198,7 +198,7 @@ func waitForWebhookServer(t *testing.T, host string, port int, caData []byte, do
 		}
 		select {
 		case runErr := <-done:
-			require.FailNow(t, "mvm-controller stopped before its webhook server answered", "%v", runErr)
+			require.FailNow(t, "mica-controller stopped before its webhook server answered", "%v", runErr)
 		default:
 		}
 		require.True(t, time.Now().Before(deadline), "the webhook server did not answer at %s: %v", address, err)
@@ -262,13 +262,13 @@ func withEverything(spec *corev1.PodSpec) {
 func sandbox(namespace, name string) *sandboxv1beta1.Sandbox {
 	s := &sandboxv1beta1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
 	s.Spec.PodTemplate.Spec = corev1.PodSpec{
-		RuntimeClassName: new("mvmd-light"),
+		RuntimeClassName: new("mica-light"),
 		Containers:       []corev1.Container{{Name: "main", Image: "registry.example/bot:1"}},
 	}
 	return s
 }
 
-func TestWebhooks_PodsOfAnMvmdRuntimeClass(t *testing.T) {
+func TestWebhooks_PodsOfAMicaRuntimeClass(t *testing.T) {
 	c := startCluster(t, "")
 	ctx := context.Background()
 
@@ -284,7 +284,7 @@ func TestWebhooks_PodsOfAnMvmdRuntimeClass(t *testing.T) {
 	}
 	for i, tt := range refused {
 		t.Run("refuses "+tt.name, func(t *testing.T) {
-			err := c.Create(ctx, pod("team-a", "refused-"+strconv.Itoa(i), "mvmd-light", tt.change))
+			err := c.Create(ctx, pod("team-a", "refused-"+strconv.Itoa(i), "mica-light", tt.change))
 
 			require.Error(t, err)
 			assert.True(t, apierrors.IsForbidden(err), "%v", err)
@@ -294,7 +294,7 @@ func TestWebhooks_PodsOfAnMvmdRuntimeClass(t *testing.T) {
 	}
 
 	t.Run("allows one without them", func(t *testing.T) {
-		require.NoError(t, c.Create(ctx, pod("team-a", "clean", "mvmd-computer", nil)))
+		require.NoError(t, c.Create(ctx, pod("team-a", "clean", "mica-computer", nil)))
 	})
 
 	t.Run("leaves a Pod of another RuntimeClass alone", func(t *testing.T) {

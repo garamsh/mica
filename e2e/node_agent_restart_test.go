@@ -14,15 +14,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// A rollout of the mvm-node DaemonSet restarts the node agent and the handler's mvmd beside it,
+// A rollout of the mica-node DaemonSet restarts the node agent and the handler's micad beside it,
 // and a running Pod's VM outlives it (ADR 0118 item 2, ADR 0197, ADR 0201): the node agent's stop
-// does not wait on the shim's open Waits, the new node agent starts while mvmd is still down and
+// does not wait on the shim's open Waits, the new node agent starts while micad is still down and
 // waits for its socket, and containerd, through the shim, takes neither the sandbox nor its
 // container for ended. The Pod's VM is the same Machine, still running, and an exec reaches it.
-func TestE2E_APodsVMOutlivesARestartOfTheNodeAgentAndItsMvmd(t *testing.T) {
+func TestE2E_APodsVMOutlivesARestartOfTheNodeAgentAndItsMicad(t *testing.T) {
 	n := startNode(t)
 	handler := handlers[driver.driver]
 	require.NotEmpty(t, handler, "the handler of Driver %s", driver.driver)
@@ -68,12 +68,12 @@ func TestE2E_APodsVMOutlivesARestartOfTheNodeAgentAndItsMvmd(t *testing.T) {
 	assert.Less(t, time.Since(began), 15*time.Second, "the node agent's stop closes the shim's calls after its grace")
 	n.stopDaemon()
 
-	// The new node agent starts before mvmd serves its socket, as beside it in the DaemonSet's Pod.
-	restarted := runNodeAgent(t, n, handler, "mvm-node-restarted.log")
+	// The new node agent starts before micad serves its socket, as beside it in the DaemonSet's Pod.
+	restarted := runNodeAgent(t, n, handler, "mica-node-restarted.log")
 	time.Sleep(2 * time.Second)
 	select {
 	case <-restarted.exited:
-		t.Fatal("the node agent exits while its handler's mvmd is not serving yet")
+		t.Fatal("the node agent exits while its handler's micad is not serving yet")
 	default:
 	}
 	n.startDaemon()

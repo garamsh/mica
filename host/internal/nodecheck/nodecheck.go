@@ -1,6 +1,6 @@
-// Package nodecheck checks a cluster node against the requirements of mvmd's
+// Package nodecheck checks a cluster node against the requirements of MICA's
 // RuntimeClasses (ADR 0120 item 5) and reports them on the Node as the
-// condition mvmd.garam.sh/NodeReady, which names each requirement the node
+// condition mica.garam.sh/NodeReady, which names each requirement the node
 // does not meet.
 package nodecheck
 
@@ -14,7 +14,7 @@ import (
 )
 
 // ConditionType is the Node condition the node agent writes.
-const ConditionType = "mvmd.garam.sh/NodeReady"
+const ConditionType = "mica.garam.sh/NodeReady"
 
 // The condition's reasons.
 const (
@@ -23,11 +23,11 @@ const (
 )
 
 // Modules are the kernel modules a node needs: KVM, the taps, the guest's
-// vsock and mvmd's nftables table.
+// vsock and micad's nftables table.
 var Modules = []string{"kvm", "tun", "vhost_vsock", "nf_tables"}
 
-// Handlers are the containerd runtime handlers of mvmd's RuntimeClasses.
-var Handlers = []string{"mvmd-light", "mvmd-computer"}
+// Handlers are the containerd runtime handlers of MICA's RuntimeClasses.
+var Handlers = []string{"mica-light", "mica-computer"}
 
 // Result is one requirement and, when the node does not meet it, what is
 // missing and what meets it.
@@ -87,7 +87,7 @@ func (r Report) Condition() (status, reason, message string) {
 		if r.Virtualization == VirtualizationNested {
 			how = "in a virtual machine, on nested virtualization, which is slower than bare metal"
 		}
-		return "True", ReasonMet, "the node meets mvmd's requirements and runs its VMs " + how
+		return "True", ReasonMet, "the node meets micad's requirements and runs its VMs " + how
 	}
 	var missing []string
 	for _, res := range r.Results {
@@ -100,7 +100,7 @@ func (r Report) Condition() (status, reason, message string) {
 
 // Check reads the host and the runtime the kubelet reports and answers each
 // requirement: x86_64, /dev/kvm, the kernel modules, cgroup v2, containerd 2
-// and, where the kubelet reports runtime handlers, mvmd's two. A nil rt,
+// and, where the kubelet reports runtime handlers, micad's two. A nil rt,
 // where the Node could not be read, checks the host alone.
 func Check(h Host, rt *Runtime) Report {
 	c := checker{root: h.Root, modules: map[string]bool{}}
@@ -138,7 +138,7 @@ func architecture(machine string) Result {
 	if machine == "x86_64" {
 		return Result{Requirement: r}
 	}
-	return Result{r, fmt.Sprintf("the node is %s; mvmd's packages and VMMs are built for x86_64 alone", machine)}
+	return Result{r, fmt.Sprintf("the node is %s; MICA's packages and VMMs are built for x86_64 alone", machine)}
 }
 
 func (c *checker) kvm() Result {
@@ -241,7 +241,7 @@ func containerd(version string) Result {
 		return Result{r, fmt.Sprintf("the container runtime version %s is not one this check reads", version)}
 	}
 	if major < 2 {
-		return Result{r, fmt.Sprintf("the node runs containerd %s; mvmd's shim and runtime handlers need containerd 2", v)}
+		return Result{r, fmt.Sprintf("the node runs containerd %s; MICA's shim and runtime handlers need containerd 2", v)}
 	}
 	return Result{Requirement: r}
 }
@@ -252,7 +252,7 @@ func handler(name string, served []string) Result {
 	if slices.Contains(served, name) {
 		return Result{Requirement: r}
 	}
-	return Result{r, "containerd does not serve it: install the mvmd-node package or the Talos extension mvmd-shim, and restart containerd"}
+	return Result{r, "containerd does not serve it: install the mica-node package or the Talos extension mica-shim, and restart containerd"}
 }
 
 // virtualization is nested when a processor's flags include hypervisor,

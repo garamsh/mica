@@ -40,7 +40,7 @@ enum Ended {
 /// entrypoint. One that arrives when the entrypoint is not running ends the Machine, since there
 /// is nothing to terminate.
 ///
-/// The agent serves `incoming`, boots the guest when mvmd describes it and supervises the
+/// The agent serves `incoming`, boots the guest when micad describes it and supervises the
 /// entrypoint. When the entrypoint ends, or the agent cannot go on, it writes one line to the
 /// console saying why, stops accepting calls, waits up to `Config::shutdown_grace` for the
 /// connected clients, and ends the Machine by the method the kernel command line names (power off
@@ -61,7 +61,7 @@ where
 }
 
 fn failure_line(context: &str, error: impl std::fmt::Display) -> String {
-    format!("mvmd-guest-agent: failed to {context}: {error}")
+    format!("mica-guest-agent: failed to {context}: {error}")
 }
 
 /// End the Machine from async code: by the method the command line names, then by the other, then
@@ -110,7 +110,7 @@ fn read_end_method(system: &System) {
         .map_err(|error| failure_line("read the kernel command line", error))
         .and_then(|line| {
             EndMethod::from_command_line(&line)
-                .map_err(|error| format!("mvmd-guest-agent: {error}; ending by power off"))
+                .map_err(|error| format!("mica-guest-agent: {error}; ending by power off"))
         });
     let method = method.unwrap_or_else(|line| {
         system.console.line(&line);
@@ -143,7 +143,7 @@ pub fn end_on_panic(system: System) {
     std::panic::set_hook(Box::new(move |info| {
         system
             .console
-            .line(&format!("mvmd-guest-agent: panic: {info}"));
+            .line(&format!("mica-guest-agent: panic: {info}"));
         end_now(&system);
     }));
 }
@@ -180,7 +180,7 @@ async fn serve_and_supervise<I, IO>(
     }
     let (incoming, mut terminate) = match setup() {
         Ok(listening) => listening,
-        Err(error) => return console.line(&failure_line("listen for mvmd", error)),
+        Err(error) => return console.line(&failure_line("listen for micad", error)),
     };
     let mut children = match signal(SignalKind::child()) {
         Ok(children) => children,
@@ -281,25 +281,25 @@ fn ended_at(record: &ExecRecord) -> String {
 /// The line the console carries about why the agent is ending.
 fn describe(ended: &Ended) -> String {
     match ended {
-        Ended::Terminated => "mvmd-guest-agent: terminated before the entrypoint ran".into(),
+        Ended::Terminated => "mica-guest-agent: terminated before the entrypoint ran".into(),
         Ended::Failed(line) => line.clone(),
         Ended::Entrypoint(record) => match record.status() {
             ExecStatus::Exited if record.term_signal != 0 => format!(
-                "mvmd-guest-agent: entrypoint exited signal={}{}",
+                "mica-guest-agent: entrypoint exited signal={}{}",
                 record.term_signal,
                 ended_at(record)
             ),
             ExecStatus::Exited => format!(
-                "mvmd-guest-agent: entrypoint exited code={}{}",
+                "mica-guest-agent: entrypoint exited code={}{}",
                 record.exit_code,
                 ended_at(record)
             ),
             ExecStatus::NotStarted => format!(
-                "mvmd-guest-agent: entrypoint not started reason={}",
+                "mica-guest-agent: entrypoint not started reason={}",
                 record.reason
             ),
             _ => format!(
-                "mvmd-guest-agent: entrypoint ended reason={}",
+                "mica-guest-agent: entrypoint ended reason={}",
                 record.reason
             ),
         },
@@ -320,7 +320,7 @@ mod tests {
 
         assert_eq!(
             describe(&Ended::Entrypoint(record)),
-            "mvmd-guest-agent: entrypoint ended reason=the agent lost the command: no child"
+            "mica-guest-agent: entrypoint ended reason=the agent lost the command: no child"
         );
     }
 
@@ -335,7 +335,7 @@ mod tests {
 
         assert_eq!(
             describe(&Ended::Entrypoint(record)),
-            "mvmd-guest-agent: entrypoint not started reason=no such file"
+            "mica-guest-agent: entrypoint not started reason=no such file"
         );
     }
 }

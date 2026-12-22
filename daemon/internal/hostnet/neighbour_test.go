@@ -12,8 +12,8 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // defaultRouterVia reports whether the host holds an IPv6 default route out of

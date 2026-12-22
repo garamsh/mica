@@ -8,7 +8,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
-	libplugin "github.com/garamsh/mvmd/lib/plugin"
+	libplugin "github.com/garamsh/mica/lib/plugin"
 )
 
 // Options are what a build is asked for beyond its Feature.
@@ -36,7 +36,7 @@ func Build(ctx context.Context, b Builder, steps []Step, o Options) ([]ocispec.D
 	env := MergeEnv(steps)
 	var out []ocispec.Descriptor
 	for _, image := range o.Bases {
-		tmp, err := os.MkdirTemp("", "mvmctl-plugin-")
+		tmp, err := os.MkdirTemp("", "mica-plugin-")
 		if err != nil {
 			return out, err
 		}
@@ -71,7 +71,7 @@ func buildOn(ctx context.Context, b Builder, steps []Step, o Options, image, tmp
 		return ocispec.Descriptor{}, err
 	}
 	defer func() { _ = etc.Close() }()
-	profile := "mvmd-plugin-" + root.Feature.Metadata.ID + ".sh"
+	profile := "mica-plugin-" + root.Feature.Metadata.ID + ".sh"
 	etcHolds, err := Split(in, built.Diff.Kept, env, profile, usr, etc)
 	if err != nil {
 		return ocispec.Descriptor{}, err

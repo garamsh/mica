@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/trust
+module github.com/garamsh/mica/lib/trust
 
 go 1.26.0
 
@@ -105,7 +105,7 @@ require (
 )
 
 require (
-	github.com/garamsh/mvmd/lib/workspaceapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/workspaceapi v0.0.0-00010101000000-000000000000
 	github.com/google/go-containerregistry v0.21.7
 	github.com/notaryproject/notation-core-go v1.3.0
 	github.com/opencontainers/image-spec v1.1.1
@@ -115,4 +115,4 @@ require (
 	oras.land/oras-go/v2 v2.7.0
 )
 
-replace github.com/garamsh/mvmd/lib/workspaceapi => ../workspaceapi
+replace github.com/garamsh/mica/lib/workspaceapi => ../workspaceapi

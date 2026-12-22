@@ -12,9 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/sign"
-	"github.com/garamsh/mvmd/tooling/packages/internal/signature"
-	"github.com/garamsh/mvmd/tooling/packages/internal/standin"
+	"github.com/garamsh/mica/tooling/packages/internal/sign"
+	"github.com/garamsh/mica/tooling/packages/internal/signature"
+	"github.com/garamsh/mica/tooling/packages/internal/standin"
 )
 
 const tag = "v0.1.0-rc.1"
@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 }
 
 func run(m *testing.M) (int, error) {
-	dir, err := os.MkdirTemp("", "mvm-signature-test-")
+	dir, err := os.MkdirTemp("", "mica-signature-test-")
 	if err != nil {
 		return 0, err
 	}
@@ -85,12 +85,12 @@ func resign(t *testing.T, dir string, k standin.Key) {
 	require.NoError(t, err)
 }
 
-// one returns the path of the one file of dir whose name starts with mvmctl and ends with suffix.
+// one returns the path of the one file of dir whose name starts with mica and ends with suffix.
 func one(t *testing.T, dir, suffix string) string {
 	t.Helper()
-	m, err := filepath.Glob(filepath.Join(dir, "mvmctl*"+suffix))
+	m, err := filepath.Glob(filepath.Join(dir, "mica*"+suffix))
 	require.NoError(t, err)
-	require.Len(t, m, 1, "mvmctl's %s file", suffix)
+	require.Len(t, m, 1, "mica's %s file", suffix)
 	return m[0]
 }
 
@@ -166,9 +166,9 @@ func TestRelease_RefusesAFileChangedOrSignedOtherwiseAfterSigning(t *testing.T) 
 		{"an Arch package's .sig gone", func(t *testing.T, dir string) {
 			require.NoError(t, os.Remove(one(t, dir, ".pkg.tar.zst")+".sig"))
 		}, true, ".pkg.tar.zst.sig is not listed in SHA256SUMS"},
-		{"mvmd.asc another key", func(t *testing.T, dir string) {
+		{"mica.asc another key", func(t *testing.T, dir string) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, signature.PublicKey), publicKey(t, other), 0o644))
-		}, true, "mvmd.asc is not the key"},
+		}, true, "mica.asc is not the key"},
 		{"SHA256SUMS.asc by another key", func(t *testing.T, dir string) {
 			resign(t, dir, other)
 		}, false, "SHA256SUMS.asc is not a good signature"},

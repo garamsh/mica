@@ -11,14 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // storedBytes reads the raw value of a Machine's record, and of each of its
 // exec entries, from a closed database.
 func storedBytes(t *testing.T, dir string, id string) (record string, execs map[string]string) {
 	t.Helper()
-	raw, err := bolt.Open(filepath.Join(dir, "mvmd.db"), 0o600, nil)
+	raw, err := bolt.Open(filepath.Join(dir, "micad.db"), 0o600, nil)
 	require.NoError(t, err)
 	defer raw.Close()
 	execs = map[string]string{}

@@ -14,9 +14,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // AnnotationNodeEndpoint is the Sandbox annotation that holds the address of
@@ -294,7 +294,7 @@ func compareSandbox(a, b nodeapi.Sandbox) int {
 	return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)
 }
 
-// wanted answers the report a VM calls for; false when mvmd could not be
+// wanted answers the report a VM calls for; false when micad could not be
 // asked, so the last report stands.
 func (r *Reporter) wanted(ctx context.Context, h heldVM) (report, bool) {
 	want := report{endpoint: r.endpoint}

@@ -16,12 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/host/internal/node/nodeauth"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node/nodeauth"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// lightRuntime is an mvmd that answers its Driver alone.
+// lightRuntime is a micad that answers its Driver alone.
 type lightRuntime struct{ v1alpha2.RuntimeServiceClient }
 
 func (lightRuntime) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest, ...grpc.CallOption) (*v1alpha2.GetRuntimeInfoResponse, error) {
@@ -38,16 +38,16 @@ func TestStartVMMReporter_WritesTheHandlersVMMsOnTheNode(t *testing.T) {
 			Metadata struct{ Annotations map[string]string }
 		}
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-		wrote <- write{r.Method + " " + r.URL.Path, body.Metadata.Annotations["mvmd.garam.sh/vmms"]}
+		wrote <- write{r.Method + " " + r.URL.Path, body.Metadata.Annotations["mica.garam.sh/vmms"]}
 		_, _ = w.Write([]byte("{}"))
 	}))
 	t.Cleanup(srv.Close)
 	ca, token := filepath.Join(t.TempDir(), "ca.crt"), filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600))
 	require.NoError(t, os.WriteFile(token, []byte("t"), 0o600))
-	api, err := nodeauth.NewAPIServer(srv.URL, ca, token, "mvmd")
+	api, err := nodeauth.NewAPIServer(srv.URL, ca, token, "micad")
 	require.NoError(t, err)
-	runtimes := node.Runtimes{"mvmd-light": lightRuntime{}}
+	runtimes := node.Runtimes{"mica-light": lightRuntime{}}
 
 	startVMMReporter(t.Context(), runtimes, api, "", slog.New(slog.DiscardHandler))
 	startVMMReporter(t.Context(), runtimes, nil, "node-0", slog.New(slog.DiscardHandler))
@@ -55,7 +55,7 @@ func TestStartVMMReporter_WritesTheHandlersVMMsOnTheNode(t *testing.T) {
 	select {
 	case w := <-wrote:
 		assert.Equal(t, "PATCH /api/v1/nodes/node-1/status", w.path)
-		assert.JSONEq(t, `{"release":"","handlers":{"mvmd-light":{"name":"firecracker","version":"1.17.0"}}}`, w.value)
+		assert.JSONEq(t, `{"release":"","handlers":{"mica-light":{"name":"firecracker","version":"1.17.0"}}}`, w.value)
 	case <-time.After(10 * time.Second):
 		t.Fatal("nothing was written on the Node")
 	}

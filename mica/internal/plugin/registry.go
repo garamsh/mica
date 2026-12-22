@@ -17,7 +17,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/credentials"
 	"oras.land/oras-go/v2/registry/remote/retry"
 
-	libplugin "github.com/garamsh/mvmd/lib/plugin"
+	libplugin "github.com/garamsh/mica/lib/plugin"
 )
 
 // Repository is the remote repository of ref, authenticated with the credentials of the Docker

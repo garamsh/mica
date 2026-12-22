@@ -13,10 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/cloudhypervisor"
-	"github.com/garamsh/mvmd/daemon/internal/drivertest"
-	"github.com/garamsh/mvmd/daemon/internal/guestchannel"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/cloudhypervisor"
+	"github.com/garamsh/mica/daemon/internal/drivertest"
+	"github.com/garamsh/mica/daemon/internal/guestchannel"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // newc writes an initrd of one file and no init, in the cpio format the kernel
@@ -57,8 +57,8 @@ func TestReal_AGuestThatPanicsEndsItsVMMAndAGuestThatStaysUpDoesNot(t *testing.T
 
 	driver := func(initrd, initrdSHA256 string) machine.Driver {
 		d, err := cloudhypervisor.New(cloudhypervisor.Config{
-			Binary: input(t, "MVMD_CLOUD_HYPERVISOR"), BinarySHA256: input(t, "MVMD_CLOUD_HYPERVISOR_SHA256"),
-			Kernels: []machine.KernelFile{{Path: input(t, "MVMD_KERNEL"), SHA256: input(t, "MVMD_KERNEL_SHA256")}},
+			Binary: input(t, "MICA_CLOUD_HYPERVISOR"), BinarySHA256: input(t, "MICA_CLOUD_HYPERVISOR_SHA256"),
+			Kernels: []machine.KernelFile{{Path: input(t, "MICA_KERNEL"), SHA256: input(t, "MICA_KERNEL_SHA256")}},
 			Initrd:  initrd, InitrdSHA256: initrdSHA256,
 			Dirs: dirs,
 		})
@@ -75,7 +75,7 @@ func TestReal_AGuestThatPanicsEndsItsVMMAndAGuestThatStaysUpDoesNot(t *testing.T
 		require.NoError(t, os.WriteFile(disk, nil, 0o600))
 		require.NoError(t, os.Truncate(disk, 16<<20))
 		spec := machine.BootSpec{
-			Kernel:    machine.KernelFile{Path: input(t, "MVMD_KERNEL"), SHA256: input(t, "MVMD_KERNEL_SHA256")},
+			Kernel:    machine.KernelFile{Path: input(t, "MICA_KERNEL"), SHA256: input(t, "MICA_KERNEL_SHA256")},
 			Devices:   []machine.BlockDevice{{Disk: "root", Path: disk}},
 			Resources: machine.Resources{VCPUs: 2, MemoryBytes: 256 << 20},
 			RunDir:    run,
@@ -99,7 +99,7 @@ func TestReal_AGuestThatPanicsEndsItsVMMAndAGuestThatStaysUpDoesNot(t *testing.T
 		return proc, spec, logPath
 	}
 
-	good := driver(input(t, "MVMD_INITRD"), input(t, "MVMD_INITRD_SHA256"))
+	good := driver(input(t, "MICA_INITRD"), input(t, "MICA_INITRD_SHA256"))
 	control, controlSpec, _ := start("control", good)
 	require.NoError(t, good.Boot(ctx, "control", controlSpec))
 	panicProc, _, panicLog := start("panics", driver(noInit, sum(newc("not-init", []byte("x")))))

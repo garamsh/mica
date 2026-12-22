@@ -24,10 +24,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/lib/shimapi/shimapifake"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/lib/telemetry"
-	"github.com/garamsh/mvmd/shim/internal/task"
+	"github.com/garamsh/mica/lib/shimapi/shimapifake"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/telemetry"
+	"github.com/garamsh/mica/shim/internal/task"
 )
 
 // spanRow is the start of a row of shim-api.md §Telemetry's table: a span's name, with <Call>
@@ -106,7 +106,7 @@ func TestTelemetry_ATaskCallIsTracedToTheNodeAgent(t *testing.T) {
 		ID:      "pod-1",
 		Bundle:  bundle(t, map[string]string{"io.kubernetes.cri.container-type": "sandbox", "io.kubernetes.cri.sandbox-id": "pod-1"}),
 		Rootfs:  []*types.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},
-		Options: options(t, "mvmd-light", nodeLis.Addr().String()),
+		Options: options(t, "mica-light", nodeLis.Addr().String()),
 	})
 	require.NoError(t, err)
 	containerd.End()
@@ -117,7 +117,7 @@ func TestTelemetry_ATaskCallIsTracedToTheNodeAgent(t *testing.T) {
 		assert.Equal(t, containerd.SpanContext().TraceID(), s.SpanContext().TraceID(), "%s is in containerd's trace", s.Name())
 		key := s.Name() + " " + s.SpanKind().String()
 		byName[key] = s
-		if s.SpanKind() == trace.SpanKindServer && strings.HasPrefix(s.Name(), "containerd.task.") || s.SpanKind() == trace.SpanKindClient && strings.HasPrefix(s.Name(), "mvmd.shim.") {
+		if s.SpanKind() == trace.SpanKindServer && strings.HasPrefix(s.Name(), "containerd.task.") || s.SpanKind() == trace.SpanKindClient && strings.HasPrefix(s.Name(), "mica.shim.") {
 			call := s.Name()[strings.LastIndexByte(s.Name(), '/')+1:]
 			if p := strings.TrimSuffix(s.Name(), call) + "<Call> " + s.SpanKind().String(); !slices.Contains(shimSpans, p) {
 				shimSpans = append(shimSpans, p)
@@ -130,10 +130,10 @@ func TestTelemetry_ATaskCallIsTracedToTheNodeAgent(t *testing.T) {
 	taskSpan := byName["containerd.task.v3.Task/Create server"]
 	require.NotNil(t, taskSpan, "spans: %v", byName)
 	assert.Equal(t, byName["containerd.task.v3.Task/Create client"].SpanContext().SpanID(), taskSpan.Parent().SpanID(), "the shim continues containerd's span")
-	shimCall := byName["mvmd.shim.v1alpha1.ShimService/Create client"]
+	shimCall := byName["mica.shim.v1alpha1.ShimService/Create client"]
 	require.NotNil(t, shimCall, "spans: %v", byName)
 	assert.Equal(t, taskSpan.SpanContext().SpanID(), shimCall.Parent().SpanID(), "the shim API call is within the Task API call")
-	nodeCall := byName["mvmd.shim.v1alpha1.ShimService/Create server"]
+	nodeCall := byName["mica.shim.v1alpha1.ShimService/Create server"]
 	require.NotNil(t, nodeCall, "spans: %v", byName)
 	assert.Equal(t, shimCall.SpanContext().SpanID(), nodeCall.Parent().SpanID(), "the node agent continues the shim's span")
 }

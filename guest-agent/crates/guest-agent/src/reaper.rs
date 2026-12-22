@@ -28,7 +28,7 @@ use nix::unistd::{
 };
 
 /// The name the reaper runs under, its first argument; the binary's `main` takes it as the mode.
-pub const REAPER: &str = "mvm-reaper";
+pub const REAPER: &str = "mica-reaper";
 
 /// The descriptor the reaper reports on: it writes one byte there once it has given up its
 /// privileges.

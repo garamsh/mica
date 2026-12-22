@@ -8,19 +8,19 @@ import (
 
 func TestPluginBuild_RefusesABaseWithoutADigest(t *testing.T) {
 	_, err := run(t, "plugin", "build", t.TempDir(), "--base", "debian:12", "--output", t.TempDir(),
-		"--runtime", "/nonexistent/mvmd.sock")
+		"--runtime", "/nonexistent/micad.sock")
 	require.ErrorContains(t, err, "repository@sha256")
 }
 
 func TestPluginBuild_RefusesAnOptionWithoutAValue(t *testing.T) {
 	_, err := run(t, "plugin", "build", t.TempDir(), "--base", "r/b@sha256:"+zeros, "--option", "version",
-		"--output", t.TempDir(), "--runtime", "/nonexistent/mvmd.sock")
+		"--output", t.TempDir(), "--runtime", "/nonexistent/micad.sock")
 	require.ErrorContains(t, err, "<id>=<value>")
 }
 
 func TestPluginBuild_RefusesAListenThatIsNoAddress(t *testing.T) {
 	_, err := run(t, "plugin", "build", t.TempDir(), "--base", "r/b@sha256:"+zeros, "--listen", "6080",
-		"--output", t.TempDir(), "--runtime", "/nonexistent/mvmd.sock")
+		"--output", t.TempDir(), "--runtime", "/nonexistent/micad.sock")
 	require.ErrorContains(t, err, "tcp:<port>")
 }
 

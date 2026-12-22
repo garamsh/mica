@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Start and Restore are refused while the node's fencing deadline is not armed (RA-155), so a Machine never runs where nothing can fence it ([ADR 0003](./0003-a-per-machine-supervisor-enforces-the-fencing-expiry.md)). [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) made the node agent the client that renews it on a cluster. runtime-api.md left open whether a standalone or development node may run without a deadline (garamsh/mvmd#832). The length is already any positive duration (RA-151), but the node added it to the boot clock in 64-bit nanoseconds, so a length near the largest the wire carries wrapped to an expiry already passed.
+Start and Restore are refused while the node's fencing deadline is not armed (RA-155), so a Machine never runs where nothing can fence it ([ADR 0003](./0003-a-per-machine-supervisor-enforces-the-fencing-expiry.md)). [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-a-mica-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) made the node agent the client that renews it on a cluster. runtime-api.md left open whether a standalone or development node may run without a deadline (garamsh/mica#832). The length is already any positive duration (RA-151), but the node added it to the boot clock in 64-bit nanoseconds, so a length near the largest the wire carries wrapped to an expiry already passed.
 
 Alternatives:
 
@@ -17,9 +17,9 @@ Alternatives:
 
 ## Decision
 
-1. **mvmd has no mode without the fencing deadline.** Start and Restore stay refused while it is not armed, on every node.
+1. **micad has no mode without the fencing deadline.** Start and Restore stay refused while it is not armed, on every node.
 2. **A client that does not fence arms it once with a long length**, a thousand years for instance. A length longer than the node's boot clock can count from the moment of receipt is held as the furthest expiry it can count, about 292 years after the host's boot, and the deadline is armed (RA-168). A later renewal with a greater number sets any length again, shorter included (RA-151).
-3. **The node agent and mvm-hostd stay the renewing clients** of a cluster node and a single host; this decision changes nothing of how they renew.
+3. **The node agent and mica-hostd stay the renewing clients** of a cluster node and a single host; this decision changes nothing of how they renew.
 
 ## Consequences
 

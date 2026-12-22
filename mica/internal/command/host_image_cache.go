@@ -7,9 +7,9 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck/linux"
-	"github.com/garamsh/mvmd/mvmctl/internal/imagecache"
-	"github.com/garamsh/mvmd/mvmctl/internal/system"
+	"github.com/garamsh/mica/mica/internal/hostcheck/linux"
+	"github.com/garamsh/mica/mica/internal/imagecache"
+	"github.com/garamsh/mica/mica/internal/system"
 )
 
 // hostImageCache is host image-cache: the image cache of the packages' state directory on an ext4

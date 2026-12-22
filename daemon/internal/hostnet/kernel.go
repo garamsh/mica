@@ -12,7 +12,7 @@ import (
 	"github.com/google/nftables"
 	"github.com/vishvananda/netlink"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // kernelView is which of the adapter's tables and chains the kernel holds.
@@ -261,7 +261,7 @@ func (n *Network) removeRules(tap string) error {
 }
 
 // Reconcile implements machine.Network: it takes the identities of every
-// Machine the inside holds, replaces mvmd's tables in one transaction with the
+// Machine the inside holds, replaces micad's tables in one transaction with the
 // rules their records describe, and deletes every tap that belongs to no
 // Machine that may still have a VMM.
 //
@@ -350,7 +350,7 @@ func (n *Network) reconcile(machines []machine.Machine, lost *[]machine.MachineI
 	n.held = held
 	n.free, n.taken = nil, make(map[machine.MachineID]slot)
 
-	// The routes belong to the tap and outlive mvmd with it; making them again
+	// The routes belong to the tap and outlive micad with it; making them again
 	// from the records costs nothing and covers one that was removed.
 	for _, mn := range keptNets {
 		if err := routeRouted(taps[mn.tap], mn); err != nil {

@@ -1,4 +1,4 @@
-// Package webhook serves mvm-controller's admission webhooks: the Pod checks of podcheck, the
+// Package webhook serves mica-controller's admission webhooks: the Pod checks of podcheck, the
 // the image pinning and signature check of imagecheck,
 // and the SandboxSnapshot references of snapshotref. It is the one place that turns their answers into admission responses, patches and
 // HTTP codes.
@@ -17,9 +17,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/snapshotref"
-	"github.com/garamsh/mvmd/lib/podpolicy"
+	"github.com/garamsh/mica/controller/internal/podcheck"
+	"github.com/garamsh/mica/controller/internal/snapshotref"
+	"github.com/garamsh/mica/lib/podpolicy"
 )
 
 // The paths the webhooks are served at, which the registration's clientConfig names.
@@ -30,7 +30,7 @@ const (
 	SnapshotPinPath     = "/mutate-pod-snapshot-node"
 )
 
-// NewPodHandler returns the handler that refuses a created or updated Pod of an mvmd RuntimeClass
+// NewPodHandler returns the handler that refuses a created or updated Pod of a MICA RuntimeClass
 // when checker finds a probe, a hostPath volume or a secret reference in it. An update is refused
 // only for what the Pod before it did not already hold, so a Pod made before a rule was added can
 // still be updated. Every other operation, and every other Pod, is allowed.

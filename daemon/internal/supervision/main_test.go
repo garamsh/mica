@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/supervision"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/supervision"
 )
 
 // The tests start real supervisors, which need CAP_SYS_ADMIN (the PID
@@ -30,9 +30,9 @@ import (
 // executable, since the root a VMM runs in holds no libraries.
 
 const (
-	supervisorEnv = "MVMD_SUPERVISOR_BIN"
-	probeEnv      = "MVMD_PROBE_BIN"
-	cgroupEnv     = "MVMD_VMM_CGROUP"
+	supervisorEnv = "MICA_SUPERVISOR_BIN"
+	probeEnv      = "MICA_PROBE_BIN"
+	cgroupEnv     = "MICA_VMM_CGROUP"
 )
 
 var (
@@ -43,8 +43,8 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "__mvmd__" {
-		mvmd(os.Args[2:])
+	if len(os.Args) > 1 && os.Args[1] == "__micad__" {
+		micad(os.Args[2:])
 		return
 	}
 	if os.Geteuid() != 0 {
@@ -62,9 +62,9 @@ func run(m *testing.M) int {
 			return 1
 		}
 		defer os.RemoveAll(dir)
-		supervisorBin, probeBin = filepath.Join(dir, "mvmd-supervisor"), filepath.Join(dir, "probe")
+		supervisorBin, probeBin = filepath.Join(dir, "micad-supervisor"), filepath.Join(dir, "probe")
 	}
-	vmmCgroup = filepath.Join("/sys/fs/cgroup", "mvmd-test-vmm-"+strconv.Itoa(os.Getpid()))
+	vmmCgroup = filepath.Join("/sys/fs/cgroup", "mica-test-vmm-"+strconv.Itoa(os.Getpid()))
 	vmmBareCgroup = vmmCgroup + "-bare"
 	if err := os.Mkdir(vmmCgroup, 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, "create a cgroup, which needs a writable cgroup v2 mount:", err)
@@ -91,7 +91,7 @@ func run(m *testing.M) int {
 // a directory every user can enter, since the control runs of the probe are not
 // root's.
 func buildBinaries() (string, error) {
-	dir, err := os.MkdirTemp("", "mvmd-supervisor-bin")
+	dir, err := os.MkdirTemp("", "micad-supervisor-bin")
 	if err != nil {
 		return "", err
 	}
@@ -99,7 +99,7 @@ func buildBinaries() (string, error) {
 		return "", err
 	}
 	for _, b := range []struct{ out, pkg, env string }{
-		{"mvmd-supervisor", "../../cmd/mvmd-supervisor", "GOFLAGS="},
+		{"micad-supervisor", "../../cmd/micad-supervisor", "GOFLAGS="},
 		{"probe", "../supervisor/testdata/probe", "CGO_ENABLED=0"},
 	} {
 		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, b.out), b.pkg)
@@ -126,7 +126,7 @@ func reexecUnderSudo() int {
 	}
 	defer os.RemoveAll(dir)
 	args := append([]string{"-n", "env",
-		supervisorEnv + "=" + filepath.Join(dir, "mvmd-supervisor"),
+		supervisorEnv + "=" + filepath.Join(dir, "micad-supervisor"),
 		probeEnv + "=" + filepath.Join(dir, "probe"),
 		os.Args[0]}, os.Args[1:]...)
 	cmd := exec.Command("sudo", args...)
@@ -141,9 +141,9 @@ func reexecUnderSudo() int {
 	return 0
 }
 
-// mvmd is the test binary acting as mvmd: it starts a supervisor through the
+// micad is the test binary acting as micad: it starts a supervisor through the
 // adapter, reports it, and waits to be killed.
-func mvmd(args []string) {
+func micad(args []string) {
 	dir, id, expiry := args[0], args[1], args[2]
 	n, _ := strconv.ParseInt(expiry, 10, 64)
 	a, err := supervision.New(supervision.Config{
@@ -322,7 +322,7 @@ func members(ns string) map[int]int {
 // supervisorOf returns the host process id of the Machine's supervisor.
 func supervisorOf(t testing.TB, id string) int {
 	t.Helper()
-	pids := processes("mvmd-supervisor", "--machine "+id+" ")
+	pids := processes("micad-supervisor", "--machine "+id+" ")
 	if len(pids) != 1 {
 		t.Fatalf("want one supervisor of %q, found %v", id, pids)
 	}

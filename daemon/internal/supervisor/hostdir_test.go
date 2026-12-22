@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 func hostDirectoryRequest(runDir string) *pb.StartRequest {
@@ -135,7 +135,7 @@ func TestOpenBeneath(t *testing.T) {
 	}
 }
 
-// A directory replaced by a link after mvmd resolved and the supervisor checked
+// A directory replaced by a link after micad resolved and the supervisor checked
 // the request is refused where the supervisor opens it, before a socket is made
 // or virtiofsd started: the check and the open are one act (ADR 0110).
 func TestStartVirtiofsd_RefusesALinkPutInThePathAfterTheCheck(t *testing.T) {
@@ -154,7 +154,7 @@ func TestStartVirtiofsd_RefusesALinkPutInThePathAfterTheCheck(t *testing.T) {
 	assert.ErrorIs(t, statErr, os.ErrNotExist, "no socket is made for a directory that was refused")
 }
 
-// A link that stays inside the root is refused as well: the path mvmd resolved
+// A link that stays inside the root is refused as well: the path micad resolved
 // has none, so one that is there now was put there.
 func TestStartVirtiofsd_RefusesALinkThatStaysInsideTheRoot(t *testing.T) {
 	root, shared, _ := shareTree(t)

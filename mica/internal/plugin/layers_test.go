@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/plugin"
+	"github.com/garamsh/mica/mica/internal/plugin"
 )
 
 // tarOf is a tar of regular files, a name ending in / being a directory.
@@ -58,13 +58,13 @@ func TestSplit_SeparatesUsrAndOptFromEtcAndAddsTheEnvironment(t *testing.T) {
 	in := tarOf(t, map[string]string{"usr/": "", "usr/bin/": "", "usr/bin/node": "elf", "opt/": "", "opt/x": "x", "etc/": "", "etc/bash.bashrc": "rc"})
 	kept := []string{"etc", "etc/bash.bashrc", "opt", "opt/x", "usr", "usr/bin", "usr/bin/node"}
 	var usr, etc bytes.Buffer
-	holds, err := plugin.Split(in, kept, map[string]string{"PATH": "/usr/local/share/nvm/current/bin:${PATH}"}, "mvmd-plugin-node.sh", &usr, &etc)
+	holds, err := plugin.Split(in, kept, map[string]string{"PATH": "/usr/local/share/nvm/current/bin:${PATH}"}, "mica-plugin-node.sh", &usr, &etc)
 	require.NoError(t, err)
 	assert.True(t, holds)
 	assert.Equal(t, map[string]string{"usr/": "", "usr/bin/": "", "usr/bin/node": "elf", "opt/": "", "opt/x": "x"}, names(t, &usr))
 	assert.Equal(t, map[string]string{
 		"etc/": "", "etc/bash.bashrc": "rc", "etc/profile.d/": "",
-		"etc/profile.d/mvmd-plugin-node.sh": "# The environment of a workspace plugin, from its Features' containerEnv.\nexport PATH=\"/usr/local/share/nvm/current/bin:${PATH}\"\n",
+		"etc/profile.d/mica-plugin-node.sh": "# The environment of a workspace plugin, from its Features' containerEnv.\nexport PATH=\"/usr/local/share/nvm/current/bin:${PATH}\"\n",
 	}, names(t, &etc))
 }
 

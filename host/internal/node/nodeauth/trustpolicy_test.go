@@ -20,7 +20,7 @@ func TestAPIServer_ReadsTheTrustPolicyNamedDefault(t *testing.T) {
 	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	api, err := NewAPIServer(srv.URL, writeFile(t, dir, "ca.crt", certPEM(srv.Certificate())), writeFile(t, dir, "token", []byte("node-token\n")), "mvmd")
+	api, err := NewAPIServer(srv.URL, writeFile(t, dir, "ca.crt", certPEM(srv.Certificate())), writeFile(t, dir, "token", []byte("node-token\n")), "micad")
 	require.NoError(t, err)
 
 	spec, found, err := api.TrustPolicy(t.Context())

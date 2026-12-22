@@ -13,8 +13,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // holdCall makes a hook that holds each call for the id given until release
@@ -245,13 +245,13 @@ func TestWaitersOfAnExitedProcessGetItsExitAfterADelete(t *testing.T) {
 }
 
 // answeredMeanwhile checks that another container's call is answered while
-// a call to mvmd is held.
+// a call to micad is held.
 func answeredMeanwhile(t *testing.T, api v1alpha1.ShimServiceClient, other string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	st, err := api.State(ctx, &v1alpha1.StateRequest{ContainerId: other})
-	require.NoError(t, err, "another container's call is answered while mvmd's answer is waited on")
+	require.NoError(t, err, "another container's call is answered while micad's answer is waited on")
 	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, st.GetStatus())
 }
 

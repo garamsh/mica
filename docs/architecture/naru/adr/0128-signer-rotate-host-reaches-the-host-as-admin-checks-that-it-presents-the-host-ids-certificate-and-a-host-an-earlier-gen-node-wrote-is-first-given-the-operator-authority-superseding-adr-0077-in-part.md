@@ -1,6 +1,6 @@
 # ADR 0128: signer rotate-host reaches the host as --admin, checks that it presents the host ID's certificate, and a host an earlier gen node wrote is first given the operator authority, superseding ADR 0077 in part
 
-> Status: retired by PR #1250: mvm-signer was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: mica-signer was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-11-29
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -1,6 +1,6 @@
 # ADR 0058: a host boots from a join form that names an orch and an enrollment key, and init applies the configuration hostd brings back
 
-> Status: retired by PR #1250: a host's enrollment with orch was removed with orch (garamsh/mvmd#1148); it was accepted; items 2, 3 and 5 to 8 superseded by [ADR 0142](./0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md)
+> Status: retired by PR #1250: a host's enrollment with orch was removed with orch (garamsh/mica#1148); it was accepted; items 2, 3 and 5 to 8 superseded by [ADR 0142](./0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md)
 > Date: 2026-11-15
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

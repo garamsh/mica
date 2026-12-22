@@ -18,7 +18,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // The EROFS superblock starts 1024 bytes into the file; its magic is its first
@@ -59,7 +59,7 @@ type identity struct {
 var _ machine.Layers = (*Directory)(nil)
 
 // New returns the layer directory at dir, which must be an absolute path. It
-// may not exist yet, since the client that fills it can start after mvmd; a
+// may not exist yet, since the client that fills it can start after micad; a
 // path that exists and is not a directory is refused.
 func New(dir string) (*Directory, error) {
 	if !filepath.IsAbs(dir) {

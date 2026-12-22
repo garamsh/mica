@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostcpu"
+	"github.com/garamsh/mica/daemon/internal/hostcpu"
 )
 
 func TestModelOf_NamesTheFirstProcessorByItsIdentity(t *testing.T) {

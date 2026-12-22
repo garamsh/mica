@@ -3,7 +3,7 @@ package hostnet_test
 import (
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/nstest"
+	"github.com/garamsh/mica/daemon/internal/nstest"
 )
 
 // inNamespace runs a test that changes the kernel's network configuration in a

@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-// execLedger is the exec entries mvmd keeps, by identifier, and their State
+// execLedger is the exec entries micad keeps, by identifier, and their State
 // Store copy. It records an entry, cuts it short, drops it, restores it and
 // settles it on read; the guest holds the output. An entry is replaced and
 // never changed, so one read under mu is whole.
@@ -111,7 +111,7 @@ func (l *execLedger) start(ctx context.Context, id MachineID, exec ExecID, reque
 	return started, nil
 }
 
-// recordOf is the record mvmd holds of the exec of the Machine: ErrNotFound for
+// recordOf is the record micad holds of the exec of the Machine: ErrNotFound for
 // one it has no entry of, and a failure for one the State Store could not
 // decode. An entry the guest never answered is taken to run until the guest
 // says otherwise.

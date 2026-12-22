@@ -21,8 +21,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // The annotations suspend-node writes (ADR 0188 item 9).
@@ -30,10 +30,10 @@ const (
 	// AnnotationSuspendedForNode, on a Sandbox, names the node whose reboot
 	// suspend-node made the Sandbox Suspended for, so resume-node sets
 	// Running again only the Sandboxes it suspended.
-	AnnotationSuspendedForNode = "mvmd.garam.sh/suspended-for-node"
+	AnnotationSuspendedForNode = "mica.garam.sh/suspended-for-node"
 	// AnnotationCordonedForReboot, on a Node, records that suspend-node
 	// cordoned it, so resume-node uncordons only a node it cordoned.
-	AnnotationCordonedForReboot = "mvmd.garam.sh/cordoned-for-reboot"
+	AnnotationCordonedForReboot = "mica.garam.sh/cordoned-for-reboot"
 )
 
 const (
@@ -54,7 +54,7 @@ type Suspend struct {
 	Out     io.Writer
 	// Poll is how often a wait reads the cluster again.
 	Poll time.Duration
-	// Shipped is what the release of this mvmctl ships, the upgrade a
+	// Shipped is what the release of this mica ships, the upgrade a
 	// suspended node is taken to be about to get.
 	Shipped Shipped
 }
@@ -74,7 +74,7 @@ type suspending struct {
 func (s suspending) String() string { return s.namespace + "/" + s.name }
 
 // SuspendNode cordons node, recording that it did, marks each running
-// Sandbox whose Pod of an mvmd RuntimeClass runs there and sets it Suspended,
+// Sandbox whose Pod of a MICA RuntimeClass runs there and sets it Suspended,
 // so ADR 0187 keeps its VM on the node's disk, and waits until each such Pod
 // is gone and its Sandbox names its snapshot. It answers an error naming each
 // Sandbox that did not get there within timeout, with its last
@@ -131,13 +131,13 @@ func (s Suspend) SuspendNode(ctx context.Context, node string, timeout time.Dura
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	s.say("node %s holds no running Sandbox of mvmd; reboot it, then run mvmctl cluster resume-node %s", node, node)
+	s.say("node %s holds no running Sandbox of micad; reboot it, then run mica cluster resume-node %s", node, node)
 	return nil
 }
 
 // warnVMMs says which VMs node n would not restore once suspended, since they
 // run in a VMM it has replaced, and which VMs, saved on it or about to be, are
-// not restored once it runs this mvmctl's release, or that it cannot tell. It
+// not restored once it runs this mica's release, or that it cannot tell. It
 // warns and no more, so nothing it fails to read stops the suspension.
 func (s Suspend) warnVMMs(ctx context.Context, n corev1.Node, targets []suspending) {
 	for _, t := range targets {
@@ -158,7 +158,7 @@ func (s Suspend) warnVMMs(ctx context.Context, n corev1.Node, targets []suspendi
 	}
 	if now, err := release.Parse(agent.Release); err == nil {
 		if to, err := release.Parse(s.Shipped.Release); err == nil && release.Compare(now, to) > 0 {
-			s.say("warning: cannot tell whether the VMs of node %s are restored after an upgrade: its node agent is of %s, newer than this mvmctl of %s", n.Name, agent.Release, s.Shipped.Release)
+			s.say("warning: cannot tell whether the VMs of node %s are restored after an upgrade: its node agent is of %s, newer than this mica of %s", n.Name, agent.Release, s.Shipped.Release)
 			return
 		}
 	}
@@ -330,17 +330,17 @@ func (s Suspend) whyNotRunning(ctx context.Context, t suspending) string {
 }
 
 // running finds, once each, the Sandboxes suspend-node waits on: each running
-// Sandbox whose Pod of an mvmd RuntimeClass runs on node, and each Sandbox an
+// Sandbox whose Pod of a MICA RuntimeClass runs on node, and each Sandbox an
 // earlier suspend-node marked for node, whatever its mode, so a run again
 // after a timeout or a failed snapshot waits for or reports it again.
 func (s Suspend) running(ctx context.Context, node string) ([]suspending, error) {
-	classes, err := s.Kube.NodeV1().RuntimeClasses().List(ctx, metav1.ListOptions{LabelSelector: labelPartOf + "=mvmd"})
+	classes, err := s.Kube.NodeV1().RuntimeClasses().List(ctx, metav1.ListOptions{LabelSelector: labelPartOf + "=micad"})
 	if err != nil {
 		return nil, fmt.Errorf("list the RuntimeClasses: %w", err)
 	}
-	mvmd := map[string]bool{}
+	micad := map[string]bool{}
 	for _, c := range classes.Items {
-		mvmd[c.Name] = true
+		micad[c.Name] = true
 	}
 	pods, err := s.Kube.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{FieldSelector: fields.OneTermEqualSelector("spec.nodeName", node).String()})
 	if err != nil {
@@ -348,7 +348,7 @@ func (s Suspend) running(ctx context.Context, node string) ([]suspending, error)
 	}
 	found := map[string]suspending{}
 	for _, p := range pods.Items {
-		if p.Spec.NodeName != node || p.Spec.RuntimeClassName == nil || !mvmd[*p.Spec.RuntimeClassName] || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+		if p.Spec.NodeName != node || p.Spec.RuntimeClassName == nil || !micad[*p.Spec.RuntimeClassName] || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
 			continue
 		}
 		owner := sandboxOwner(p)

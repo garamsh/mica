@@ -11,14 +11,14 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Host resolves a requested directory against the one root the node allows.
 type Host struct {
 	root      string
 	virtiofsd string
-	// forbidden are the directories of mvmd's own state; a share may be none of
+	// forbidden are the directories of micad's own state; a share may be none of
 	// them and neither inside nor above one.
 	forbidden []string
 }
@@ -27,7 +27,7 @@ var _ machine.HostDirectories = (*Host)(nil)
 
 // New returns the Host for root, which is resolved once, here: it must be an
 // absolute path of an existing directory other than "/". virtiofsd is the
-// absolute path of the virtiofsd binary. forbidden are the directories of mvmd's
+// absolute path of the virtiofsd binary. forbidden are the directories of micad's
 // state, run files, disks and snapshots, which no share may touch.
 func New(root, virtiofsd string, forbidden ...string) (*Host, error) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(virtiofsd) {
@@ -84,7 +84,7 @@ func (h *Host) Resolve(_ context.Context, path string) (machine.ResolvedDirector
 	}
 	for _, f := range h.forbidden {
 		if within(f, resolved) || within(resolved, f) {
-			return refuse("%q holds or lies inside mvmd's own files", path)
+			return refuse("%q holds or lies inside micad's own files", path)
 		}
 	}
 	if err := h.refuseWritableAbove(resolved); err != nil {

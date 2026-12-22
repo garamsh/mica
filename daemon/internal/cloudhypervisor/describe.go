@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/diskdevice"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmboot"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 const (
@@ -42,15 +42,15 @@ var rebootingEvent = []byte(`"event": "rebooting"`)
 // reboots on a reset, which the supervisor ends (ADR 0026, ADR 0032).
 func cmdline(goarch string) string {
 	if goarch == "arm64" {
-		return osParams(goarch) + " mvmd.end=poweroff"
+		return osParams(goarch) + " mica.end=poweroff"
 	}
-	return osParams(goarch) + " memhp_default_state=online memory_hotplug.online_policy=auto-movable mvmd.end=poweroff"
+	return osParams(goarch) + " memhp_default_state=online memory_hotplug.online_policy=auto-movable mica.end=poweroff"
 }
 
 // osCmdline is the kernel command line of an OS-form boot: the serial console
 // and the reset parameters of cmdline, which the i8042 ones follow on x86_64,
 // then the client's line. It carries neither the hot-plug policy, since a
-// resize needs the Guest Agent, nor mvmd.end, which only the agent reads
+// resize needs the Guest Agent, nor mica.end, which only the agent reads
 // (ADR 0059).
 func osCmdline(goarch, client string) string {
 	return machine.OSCommandLine(osParams(goarch), client)

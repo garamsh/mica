@@ -6,18 +6,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/release"
+	"github.com/garamsh/mica/lib/release"
 )
 
 // cluster is a cluster whose every part runs rel and whose nodes' windows
 // hold, on the VMMs plan's target ships.
 func cluster(rel string) State {
 	within := &Window{Status: "True", Reason: "WithinWindow"}
-	vmms := NodeVMMs{Handlers: map[string]release.VMM{"mvmd-light": {Name: "firecracker", Version: "1.17.0"}}}
+	vmms := NodeVMMs{Handlers: map[string]release.VMM{"mica-light": {Name: "firecracker", Version: "1.17.0"}}}
 	gw := Part{Name: "the gateway", Release: rel}
 	return State{
 		CRDs:       []Part{{Name: "CRD egresspolicies.sandbox.garam.sh", Release: rel}, {Name: "CRD trustpolicies.sandbox.garam.sh", Release: rel}},
-		Controller: Part{Name: "mvm-controller", Release: rel},
+		Controller: Part{Name: "mica-controller", Release: rel},
 		Gateway:    &gw,
 		Nodes: []Node{
 			{Name: "a", Agent: Part{Name: "the node agent on a", Release: rel}, Window: within, VMMs: vmms},
@@ -43,7 +43,7 @@ func TestNewPlan_OrdersCRDsControllerGatewayThenEachNode(t *testing.T) {
 	}
 	assert.Equal(t, []string{"CRDs", "controller and webhook", "gateway", "node a", "node b (rebooting)"}, titles)
 	assert.Empty(t, p.Steps[3].Note)
-	assert.Contains(t, p.Steps[4].Note, "mvmctl cluster suspend-node b", "a Talos node is suspended before its reboot")
+	assert.Contains(t, p.Steps[4].Note, "mica cluster suspend-node b", "a Talos node is suspended before its reboot")
 
 	s := cluster("v0.1.0")
 	s.Gateway = nil
@@ -60,8 +60,8 @@ func TestNewPlan_RefusesAPartNewerThanOneUpgradedBeforeIt(t *testing.T) {
 		edit func(*State)
 		want string
 	}{
-		{"the controller before the CRDs", func(s *State) { s.Controller.Release = "v0.2.0" }, "mvm-controller of v0.2.0 is newer than CRD egresspolicies.sandbox.garam.sh of v0.1.0"},
-		{"the gateway before the controller", func(s *State) { s.Gateway.Release = "v0.1.1" }, "the gateway of v0.1.1 is newer than mvm-controller of v0.1.0"},
+		{"the controller before the CRDs", func(s *State) { s.Controller.Release = "v0.2.0" }, "mica-controller of v0.2.0 is newer than CRD egresspolicies.sandbox.garam.sh of v0.1.0"},
+		{"the gateway before the controller", func(s *State) { s.Gateway.Release = "v0.1.1" }, "the gateway of v0.1.1 is newer than mica-controller of v0.1.0"},
 		{"a node before the gateway", func(s *State) {
 			s.Nodes[1].Agent.Release = "v0.1.0-dev.3"
 			s.Gateway.Release = "v0.1.0-dev.2"
@@ -105,10 +105,10 @@ func TestNewPlan_RefusesAReleaseItCannotRead(t *testing.T) {
 		want string
 	}{
 		{"a CRD without its label", func(s *State) { s.CRDs[1] = Part{Name: "CRD trustpolicies.sandbox.garam.sh", Problem: "no label"} }, "the release of CRD trustpolicies.sandbox.garam.sh cannot be read: no label"},
-		{"no CRD", func(s *State) { s.CRDs = nil }, "the release of mvmd's CRDs cannot be read: the cluster has no CRD of sandbox.garam.sh"},
-		{"the controller without its annotation", func(s *State) { s.Controller = Part{Name: "mvm-controller", Problem: "no annotation"} }, "the release of mvm-controller cannot be read: no annotation"},
+		{"no CRD", func(s *State) { s.CRDs = nil }, "the release of MICA's CRDs cannot be read: the cluster has no CRD of sandbox.garam.sh"},
+		{"the controller without its annotation", func(s *State) { s.Controller = Part{Name: "mica-controller", Problem: "no annotation"} }, "the release of mica-controller cannot be read: no annotation"},
 		{"a node agent of no release", func(s *State) { s.Nodes[0].Agent.Release = "dev" }, `the release of the node agent on a cannot be read: release "dev" is not v<major>.<minor>.<patch>`},
-		{"a node without its window", func(s *State) { s.Nodes[1].Window = nil }, "the release of node b's shim cannot be read: the Node carries no mvmd.garam.sh/ReleaseWindow condition"},
+		{"a node without its window", func(s *State) { s.Nodes[1].Window = nil }, "the release of node b's shim cannot be read: the Node carries no mica.garam.sh/ReleaseWindow condition"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := cluster("v0.1.0")

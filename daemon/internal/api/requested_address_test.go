@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 func requestedRequest(id, ipv4, ipv6 string) *v1alpha2.CreateMachineRequest {

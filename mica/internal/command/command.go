@@ -1,4 +1,4 @@
-// Package command is mvmctl's command line: mvmd's configuration on a packaged host, the host check,
+// Package command is mica's command line: micad's configuration on a packaged host, the host check,
 // the image cache, the cluster upgrade commands and workspace plugins.
 package command
 

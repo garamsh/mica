@@ -10,9 +10,9 @@ import (
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // Create Machine takes annotations, and Create, Inspect and List answer them

@@ -21,7 +21,7 @@ import (
 	"strconv"
 	"strings"
 
-	libplugin "github.com/garamsh/mvmd/lib/plugin"
+	libplugin "github.com/garamsh/mica/lib/plugin"
 )
 
 // MediaTypeFeatureLayer is the layer of a Feature published as an OCI artifact, a tar of its

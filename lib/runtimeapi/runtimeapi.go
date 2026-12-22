@@ -1,4 +1,4 @@
-// Package runtimeapi dials the mvmd runtime API on its Unix socket. The
+// Package runtimeapi dials the micad runtime API on its Unix socket. The
 // service stubs live in the version packages beside it, such as v1alpha2.
 package runtimeapi
 

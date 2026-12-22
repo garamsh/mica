@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 const oldMarker = "OLD-VALUE-77aa03"
@@ -135,7 +135,7 @@ func TestStartWith_ARefusedUpdateChangesNothingAndEchoesNoSecret(t *testing.T) {
 		{"env name twice", machine.RunUpdate{Env: []machine.EnvVar{{Name: "A", Value: marker}, {Name: "A", Value: marker}}}, "env"},
 		{"relative path", files(file("etc/x")), "files"},
 		{"under /proc", files(file("/proc/x")), "files"},
-		{"under /run/mvmd", files(file("/run/mvmd/x")), "files"},
+		{"under /run/mica", files(file("/run/mica/x")), "files"},
 		{"mode above 07777", files(machine.PlacedFile{Path: "/etc/x", Content: []byte(marker), Mode: 0o10000}), "files"},
 		{"path twice", files(file("/etc/x"), file("/etc/x")), "files"},
 		{"65 files", files(manyFiles(65)...), "files"},

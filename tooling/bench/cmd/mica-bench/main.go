@@ -1,4 +1,4 @@
-// Command mvm-bench measures the latency of Sandboxes through the API server and the node API: the
+// Command mica-bench measures the latency of Sandboxes through the API server and the node API: the
 // cold scenario times a Sandbox's whole life from its create call until its first exec answer comes
 // back, the resume scenario times waking a sleeping one, from its wake call until its first exec
 // answer comes back, the disk scenario a wake from the node's disk the same way, and the traffic
@@ -29,13 +29,13 @@ import (
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/garamsh/mvmd/tooling/bench/internal/bench"
+	"github.com/garamsh/mica/tooling/bench/internal/bench"
 )
 
-// backendSandbox is the backend mvm-bench runs on, as its report names it.
+// backendSandbox is the backend mica-bench runs on, as its report names it.
 const backendSandbox = "sandbox"
 
-// scenarios are the scenarios mvm-bench runs.
+// scenarios are the scenarios mica-bench runs.
 var scenarios = []string{bench.ScenarioCold, bench.ScenarioResume, bench.ScenarioDisk, bench.ScenarioTraffic, bench.ScenarioSuspend}
 
 // imageRef is the shape of -image.
@@ -46,11 +46,11 @@ func main() {
 }
 
 func run(args []string, out, errOut io.Writer) int {
-	fs := flag.NewFlagSet("mvm-bench", flag.ContinueOnError)
+	fs := flag.NewFlagSet("mica-bench", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	kubeconfig := fs.String("kubeconfig", "", "the kubeconfig; left out, $KUBECONFIG, ~/.kube/config or the Pod's own ServiceAccount")
 	namespace := fs.String("namespace", "", "the namespace the Sandboxes are made in; left out, the kubeconfig's")
-	runtimeClass := fs.String("runtime-class", "mvmd-light", "the RuntimeClass of the Sandboxes")
+	runtimeClass := fs.String("runtime-class", "mica-light", "the RuntimeClass of the Sandboxes")
 	token := fs.String("token", "", "a file holding the bearer token sent to the node API, such as a ServiceAccount token of audience sandbox-node-api")
 	wakePort := fs.String("wake-port", "", "nodePort:guestPort the traffic scenario's Sandbox is woken through; the guest port must answer a connection")
 	cert := fs.String("cert", "", "the caller's TLS certificate for the node API; with -key the client speaks mTLS, without them plain TLS")
@@ -66,7 +66,7 @@ func run(args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	usage := func(msg string) int {
-		fmt.Fprintln(errOut, "mvm-bench:", msg)
+		fmt.Fprintln(errOut, "mica-bench:", msg)
 		return 2
 	}
 	chosen := strings.Split(*scenario, ",")
@@ -75,7 +75,7 @@ func run(args []string, out, errOut io.Writer) int {
 	}
 	for _, sc := range chosen {
 		if !slices.Contains(scenarios, sc) {
-			return usage(fmt.Sprintf("-scenario %q: mvm-bench runs %s", sc, strings.Join(scenarios, ", ")))
+			return usage(fmt.Sprintf("-scenario %q: mica-bench runs %s", sc, strings.Join(scenarios, ", ")))
 		}
 	}
 	if slices.Contains(chosen, bench.ScenarioTraffic) {
@@ -113,7 +113,7 @@ func run(args []string, out, errOut io.Writer) int {
 	report := bench.Report{Backend: backendSandbox}
 	b, err := sandboxBackend(*kubeconfig, *namespace, *runtimeClass, *token, httpClient)
 	if err != nil {
-		fmt.Fprintln(errOut, "mvm-bench:", err)
+		fmt.Fprintln(errOut, "mica-bench:", err)
 		return 1
 	}
 
@@ -136,19 +136,19 @@ func run(args []string, out, errOut io.Writer) int {
 
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
-		fmt.Fprintln(errOut, "mvm-bench:", err)
+		fmt.Fprintln(errOut, "mica-bench:", err)
 		return 1
 	}
 	data = append(data, '\n')
 	if *outPath == "" {
 		if _, err := out.Write(data); err != nil {
-			fmt.Fprintln(errOut, "mvm-bench:", err)
+			fmt.Fprintln(errOut, "mica-bench:", err)
 			return 1
 		}
 		return 0
 	}
 	if err := os.WriteFile(*outPath, data, 0o644); err != nil {
-		fmt.Fprintln(errOut, "mvm-bench:", err)
+		fmt.Fprintln(errOut, "mica-bench:", err)
 		return 1
 	}
 	return 0

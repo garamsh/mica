@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/supervision"
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/supervision"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 var ctx = context.Background()
@@ -74,10 +74,10 @@ func TestSupervisorKilled_EndsTheProcessTreeAtOnce(t *testing.T) {
 	assert.Less(t, d, 500*time.Millisecond, "the tree ends at once")
 }
 
-func TestMvmdGone_TheSupervisorStillEndsTheTreeAtExpiry(t *testing.T) {
+func TestMicadGone_TheSupervisorStillEndsTheTreeAtExpiry(t *testing.T) {
 	dir := shortDir(t)
 	expiry := boottime(t) + int64(2500*time.Millisecond)
-	cmd := exec.Command(os.Args[0], "__mvmd__", dir, "m", strconv.FormatInt(expiry, 10))
+	cmd := exec.Command(os.Args[0], "__micad__", dir, "m", strconv.FormatInt(expiry, 10))
 	out, err := cmd.StdoutPipe()
 	require.NoError(t, err)
 	cmd.Stderr = os.Stderr
@@ -89,15 +89,15 @@ func TestMvmdGone_TheSupervisorStillEndsTheTreeAtExpiry(t *testing.T) {
 	ns := namespaceOf(supervisorOf(t, "m"))
 	requireTree(t, ns)
 
-	// Control: with mvmd alive the supervisor is its child.
+	// Control: with micad alive the supervisor is its child.
 	assert.Equal(t, cmd.Process.Pid, parentOf(t, supervisorOf(t, "m")))
 
 	require.NoError(t, cmd.Process.Kill())
 	_ = cmd.Wait()
 	time.Sleep(200 * time.Millisecond)
-	assert.NotEmpty(t, members(ns), "the tree outlives mvmd's side")
+	assert.NotEmpty(t, members(ns), "the tree outlives micad's side")
 
-	d := untilEnds(t, "mvmd's side gone", ns, expiry)
+	d := untilEnds(t, "micad's side gone", ns, expiry)
 	assert.Less(t, d, time.Second)
 }
 
@@ -273,7 +273,7 @@ func TestStart_RefusesRootAsTheMachinesUser(t *testing.T) {
 	_, _ = n.run(t, "m", time.Hour)
 }
 
-// mvmd holds a pidfd to the VMM as well as to the supervisor: a new adapter
+// micad holds a pidfd to the VMM as well as to the supervisor: a new adapter
 // that attaches finds both, and its Terminate returns only once the VMM has
 // gone too.
 func TestVMMPidfd_TerminateWaitsForTheVMM(t *testing.T) {
@@ -342,12 +342,12 @@ func TestStart_RefusesAnIdentifierThatIsNotADirectoryName(t *testing.T) {
 	_, _ = n.run(t, "ordinary", time.Hour)
 }
 
-// A supervisor starts in the configured cgroup, outside the one mvmd is in; the
-// control is a supervisor started with no cgroup, which shares mvmd's.
-func TestCgroup_TheSupervisorStartsOutsideMvmdsCgroup(t *testing.T) {
+// A supervisor starts in the configured cgroup, outside the one micad is in; the
+// control is a supervisor started with no cgroup, which shares micad's.
+func TestCgroup_TheSupervisorStartsOutsideMicadsCgroup(t *testing.T) {
 	own, err := os.ReadFile("/proc/self/cgroup")
 	require.NoError(t, err)
-	dir := filepath.Join("/sys/fs/cgroup", "mvmd-test-"+strconv.Itoa(os.Getpid()))
+	dir := filepath.Join("/sys/fs/cgroup", "mica-test-"+strconv.Itoa(os.Getpid()))
 	require.NoError(t, os.Mkdir(dir, 0o755), "the test creates a cgroup, which needs a writable cgroup v2 mount")
 	t.Cleanup(func() { _ = os.Remove(dir) })
 
@@ -358,7 +358,7 @@ func TestCgroup_TheSupervisorStartsOutsideMvmdsCgroup(t *testing.T) {
 	}
 	plain := newNode(t)
 	plain.run(t, "plain", time.Hour)
-	assert.Equal(t, strings.TrimSpace(string(own)), cgroupOf(supervisorOf(t, "plain")), "control: without a cgroup the supervisor is in mvmd's")
+	assert.Equal(t, strings.TrimSpace(string(own)), cgroupOf(supervisorOf(t, "plain")), "control: without a cgroup the supervisor is in micad's")
 
 	cfg := adapterConfig(shortDir(t))
 	cfg.Cgroup = dir
@@ -367,7 +367,7 @@ func TestCgroup_TheSupervisorStartsOutsideMvmdsCgroup(t *testing.T) {
 	require.NoError(t, a.Start(ctx, "placed", vmmProcess(runDir(cfg.Dir, "placed")), vmmUser, fencing.BootTime(boottime(t)+int64(time.Hour))))
 	t.Cleanup(func() { _ = a.Terminate(ctx, "placed") })
 	got := cgroupOf(supervisorOf(t, "placed"))
-	assert.Contains(t, got, "mvmd-test-")
+	assert.Contains(t, got, "mica-test-")
 	assert.NotEqual(t, strings.TrimSpace(string(own)), got)
 }
 
@@ -401,10 +401,10 @@ func TestStart_AFailedStartRemovesTheVMMCgroup(t *testing.T) {
 
 // A supervisor started in the supervisors' cgroup after cgroup.kill was
 // written to it, and to the VMM's cgroup, runs the Machine again: the
-// supervisors' cgroup outlives mvmd, and an operator may end its processes
+// supervisors' cgroup outlives micad, and an operator may end its processes
 // that way (#745).
 func TestCgroup_ASupervisorStartedAfterCgroupKillRuns(t *testing.T) {
-	supervisors := filepath.Join("/sys/fs/cgroup", "mvmd-test-kill-"+strconv.Itoa(os.Getpid()))
+	supervisors := filepath.Join("/sys/fs/cgroup", "mica-test-kill-"+strconv.Itoa(os.Getpid()))
 	require.NoError(t, os.Mkdir(supervisors, 0o755), "the test creates a cgroup, which needs a writable cgroup v2 mount")
 	t.Cleanup(func() { _ = os.Remove(supervisors) })
 
@@ -450,7 +450,7 @@ func TestCgroup_ASupervisorStartedAfterCgroupKillRuns(t *testing.T) {
 // leaves a Pod's cgroup, its controllers enabled for none of its children. A
 // parent that does not exist fails the start and leaves nothing.
 func TestCgroup_AMachinesOwnCgroupHoldsItsSupervisorAndVMM(t *testing.T) {
-	pod := filepath.Join("/sys/fs/cgroup", "mvmd-test-pod-"+strconv.Itoa(os.Getpid()))
+	pod := filepath.Join("/sys/fs/cgroup", "mica-test-pod-"+strconv.Itoa(os.Getpid()))
 	require.NoError(t, os.Mkdir(pod, 0o755), "the test creates a cgroup, which needs a writable cgroup v2 mount")
 	t.Cleanup(func() { _ = os.Remove(pod) })
 	enabled, err := os.ReadFile(filepath.Join(pod, "cgroup.subtree_control"))
@@ -475,7 +475,7 @@ func TestCgroup_AMachinesOwnCgroupHoldsItsSupervisorAndVMM(t *testing.T) {
 	assert.NoDirExists(t, own, "the Machine's cgroup is removed once its VMM has ended")
 
 	process = vmmProcess(runDir(cfg.Dir, "orphan"))
-	process.Cgroup = "/mvmd-test-absent-" + strconv.Itoa(os.Getpid()) + "/ctr-1"
+	process.Cgroup = "/mica-test-absent-" + strconv.Itoa(os.Getpid()) + "/ctr-1"
 	err = a.Start(ctx, "orphan", process, vmmUser, fencing.BootTime(boottime(t)+int64(time.Hour)))
 	require.ErrorContains(t, err, "is not a cgroup on this host")
 }

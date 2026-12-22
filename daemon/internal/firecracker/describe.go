@@ -4,9 +4,9 @@ import (
 	"context"
 	"runtime"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmboot"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 const (
@@ -30,13 +30,13 @@ func bootParams(goarch string) string {
 // on, so the plain power off is used.
 func bootArgs(goarch string) string {
 	if goarch == "amd64" {
-		return bootParams(goarch) + " mvmd.end=reset"
+		return bootParams(goarch) + " mica.end=reset"
 	}
-	return bootParams(goarch) + " mvmd.end=poweroff"
+	return bootParams(goarch) + " mica.end=poweroff"
 }
 
 // osBootArgs is the kernel command line of an OS-form boot: bootParams, then
-// the client's line. No Guest Agent reads mvmd.end (ADR 0059).
+// the client's line. No Guest Agent reads mica.end (ADR 0059).
 func osBootArgs(goarch, client string) string {
 	return machine.OSCommandLine(bootParams(goarch), client)
 }

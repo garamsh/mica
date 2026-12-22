@@ -5,9 +5,9 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskfile"
-	"github.com/garamsh/mvmd/daemon/internal/pinnedfile"
-	"github.com/garamsh/mvmd/daemon/internal/supervisor"
+	"github.com/garamsh/mica/daemon/internal/diskfile"
+	"github.com/garamsh/mica/daemon/internal/pinnedfile"
+	"github.com/garamsh/mica/daemon/internal/supervisor"
 )
 
 // CheckHost checks what a start would check of the host and the files the

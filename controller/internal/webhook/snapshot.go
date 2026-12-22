@@ -10,9 +10,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/snapshotref"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/podcheck"
+	"github.com/garamsh/mica/controller/internal/snapshotref"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // NewSandboxSnapshotHandler returns the handler that refuses a SandboxSnapshot's create when its
@@ -45,7 +45,7 @@ func (h *sandboxSnapshotHandler) Handle(ctx context.Context, req admission.Reque
 	return admission.Allowed("")
 }
 
-// NewSnapshotPinHandler returns the mutating handler that, on the create of a Pod of an mvmd
+// NewSnapshotPinHandler returns the mutating handler that, on the create of a Pod of a MICA
 // RuntimeClass whose controlling Sandbox is created from a SandboxSnapshot, pins the Pod to the
 // node that stores the snapshot, and refuses it while that SandboxSnapshot cannot be restored.
 // Every other Pod and operation is left as it is.

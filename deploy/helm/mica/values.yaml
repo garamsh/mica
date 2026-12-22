@@ -1,11 +1,11 @@
-# The values of mvmd's install bundle. Every value is the operator's: nothing here names a service
+# The values of MICA's install bundle. Every value is the operator's: nothing here names a service
 # of garam's or of anyone else's (ADR 0120 items 1 and 2). No value holds a secret: a secret is a
 # Secret the operator makes, which a value names.
 
-# The nodes mvmd runs on, which the operator labels (docs/operations/kubernetes-node.md): the
+# The nodes micad runs on, which the operator labels (docs/operations/kubernetes-node.md): the
 # RuntimeClasses' scheduling and the node agent's and the gateway's DaemonSets select them.
 nodeSelector:
-  mvmd.garam.sh/node: "true"
+  mica.garam.sh/node: "true"
 
 # Tolerations of the node agent's and the gateway's DaemonSets, and of the RuntimeClasses'
 # scheduling, for nodes the operator keeps for workspaces with a taint.
@@ -16,7 +16,7 @@ tolerations: []
 # announces what its nodes serve: node-api and node-wake once node.nodeAPI.tlsSecretName is set,
 # egress once the gateway's table is set (gateway.listenAddress), and always suspend-memory,
 # snapshot, template-restore, plugins, display, trust-policy and multi-container. An empty string announces none.
-# Never list grow-disk, which mvmd does not do.
+# Never list grow-disk, which micad does not do.
 runtimeClassCapabilities: {}
 
 # Make the release's namespace, as the plain manifests do; helm install --create-namespace is the
@@ -34,17 +34,17 @@ podSecurity:
 # Pull secrets of every Pod the chart makes, by name in its namespace.
 imagePullSecrets: []
 
-# The node agent DaemonSet: mvm-node, and one mvmd with its supervisor per RuntimeClass handler,
+# The node agent DaemonSet: mica-node, and one micad with its supervisor per RuntimeClass handler,
 # in one privileged Pod per node (ADR 0120 item 4).
 node:
   image:
-    repository: registry.garam.sh/mvmd/mvm-node
+    repository: registry.garam.sh/mica/mica-node
     # Empty is the chart's appVersion.
     tag: ""
     pullPolicy: IfNotPresent
-  # The node's own kubelet identity (system:node:<name>), which mvm-node reads a Pod's image pull
+  # The node's own kubelet identity (system:node:<name>), which mica-node reads a Pod's image pull
   # secrets with: the API server's Node authorizer lets it read only the Secrets of Pods bound to
-  # this node, so no Secret is readable as mvm-node's ServiceAccount. kubeconfig is the kubelet's
+  # this node, so no Secret is readable as mica-node's ServiceAccount. kubeconfig is the kubelet's
   # kubeconfig on the host and pkiDir the directory of the client certificate it names, both
   # mounted read-only at the same path. The defaults are Talos's; kubeadm and most other
   # distributions keep the kubeconfig at /etc/kubernetes/kubelet.conf, so set kubeconfig for any
@@ -55,21 +55,21 @@ node:
   kubelet:
     kubeconfig: /etc/kubernetes/kubeconfig-kubelet
     pkiDir: /var/lib/kubelet/pki
-  # mvmd's state directory on the node, mounted at the same path in the Pods (hostPath), so a path
-  # mvmd records is the host's. Each handler's mvmd keeps its state in <stateDir>/<handler>, and the
-  # node agent its records in <stateDir>/mvm-node. The image cache under it needs an ext4 with
+  # micad's state directory on the node, mounted at the same path in the Pods (hostPath), so a path
+  # micad records is the host's. Each handler's micad keeps its state in <stateDir>/<handler>, and the
+  # node agent its records in <stateDir>/mica-node. The image cache under it needs an ext4 with
   # fs-verity unless imageStore.integrity is digest-at-pull (ADR 0171).
-  stateDir: /var/lib/mvmd
-  # containerd's run directory on the node, mounted at the same path in mvm-node, which relays a
+  stateDir: /var/lib/mica
+  # containerd's run directory on the node, mounted at the same path in mica-node, which relays a
   # container's stdio through the FIFOs the CRI makes under it (<dir>/io.containerd.grpc.v1.cri/
   # containers/<id>/io/); without it exec and logs have nothing to open.
   containerdRunDir: /run/containerd
-  # image_store of each handler's mvmd: integrity is fs-verity or digest-at-pull (ADR 0171), and
+  # image_store of each handler's micad: integrity is fs-verity or digest-at-pull (ADR 0171), and
   # rehashOnBoot, under digest-at-pull alone, measures an image's file again before each boot.
   imageStore:
     integrity: fs-verity
     rehashOnBoot: false
-  # Each RuntimeClass handler's mvmd: its Driver and the rest of its configuration, merged over the
+  # Each RuntimeClass handler's micad: its Driver and the rest of its configuration, merged over the
   # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers
   # and network.gateway), which a value here does not override. The defaults are the image's files:
   # the Driver's section (firecracker or cloud_hypervisor) with the image's VMM, kernel and initrd
@@ -78,26 +78,26 @@ node:
   # two handlers on one node take ranges and prefixes that do not overlap, and network names of
   # their own, which their taps and nftables tables are named by.
   handlers:
-    mvmd-light:
+    mica-light:
       driver: firecracker
       config:
         vmm_uid_range: {first: 100000, count: 4096}
         network:
-          name: mvl
+          name: mcl
           ipv4_prefix: 10.77.0.0/24
           ipv4_gateway: 10.77.0.1
           resolvers: [10.77.0.1]
-    mvmd-computer:
+    mica-computer:
       driver: cloud-hypervisor
       config:
         vmm_uid_range: {first: 104096, count: 4096}
         network:
-          name: mvc
+          name: mcc
           ipv4_prefix: 10.77.1.0/24
           ipv4_gateway: 10.77.1.1
           resolvers: [10.77.1.1]
-  # mvm-node's sleep and reclaim flags (docs/architecture/workspace.md); empty or 0 leaves a flag
-  # at mvm-node's default.
+  # mica-node's sleep and reclaim flags (docs/architecture/workspace.md); empty or 0 leaves a flag
+  # at mica-node's default.
   idleAfter: ""
   diskAfter: ""
   wakeReserve: ""
@@ -108,19 +108,19 @@ node:
   templateDiskBudget: ""
   # What a container's VM takes where its Pod states no figure (docs/architecture/workspace.md):
   # vcpus without a CPU limit, memory (a multiple of 2Mi) without a memory limit, rootDisk (a
-  # multiple of 1Mi) without an ephemeral-storage limit or request. Empty leaves mvm-node's default.
+  # multiple of 1Mi) without an ephemeral-storage limit or request. Empty leaves mica-node's default.
   machineDefaults:
     vcpus: 1
     memory: 1Gi
     rootDisk: 16Gi
   # Prefixes no destination of the gateway's may resolve into, such as the nodes' LAN.
   egressForbidden: []
-  # The address mvm-node's metrics are served on, host:port; empty serves none.
+  # The address mica-node's metrics are served on, host:port; empty serves none.
   metricsAddress: ""
   resources: {}
   # The node API (ADR 0125, ADR 0158): its port, the address a Sandbox's annotation names (empty
   # is https://$NODE_IP:<port>), the Secret of kind kubernetes.io/tls holding its serving pair,
-  # which the operator's CA issues, and the nodeAPI sections of mvm-node's configuration by the
+  # which the operator's CA issues, and the nodeAPI sections of mica-node's configuration by the
   # same names. authorization.authzen.url is the AuthZEN decision server, optional; without it a
   # call is authorized by a SubjectAccessReview. preview.urlTemplate is the preview URL of an
   # exposed port, optional ({port} and {sandbox}).
@@ -133,14 +133,14 @@ node:
     preview:
       urlTemplate: ""
 
-# mvm-controller and its admission webhooks.
+# mica-controller and its admission webhooks.
 controller:
   image:
-    repository: registry.garam.sh/mvmd/mvm-controller
+    repository: registry.garam.sh/mica/mica-controller
     tag: ""
     pullPolicy: IfNotPresent
   replicas: 1
-  runtimeClasses: [mvmd-light, mvmd-computer]
+  runtimeClasses: [mica-light, mica-computer]
   imageCheckTimeout: 5s
   # A ConfigMap of PEM registry certificate authorities trusted beside the system's, by name, with
   # the key ca.crt; empty trusts the system's alone.
@@ -163,7 +163,7 @@ controller:
 # its key Secret and the EgressRoutes' Secrets (ADR 0175).
 gateway:
   enabled: true
-  namespace: mvmd-gateway
+  namespace: mica-gateway
   # The Pod Security Admission labels of the gateway's namespace. sluice runs on the host's network
   # (hostNetwork) with hostPath volumes, which the level baseline refuses, so the lowest level that
   # admits it is privileged; a mode set to "" puts no label.
@@ -173,19 +173,19 @@ gateway:
     warn: privileged
   image:
     repository: registry.garam.sh/sluice
-    # The sluice release mvmd pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
+    # The sluice release MICA pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
     tag: v0.1.0-dev.5
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
   keySecretName: sluice-keys
-  # The IPv4 address on each node the gateway listens on, which mvm-node gives the gateway's table
-  # and each handler's mvmd sends a workspace's traffic to. Empty starts no egress control: the
+  # The IPv4 address on each node the gateway listens on, which mica-node gives the gateway's table
+  # and each handler's micad sends a workspace's traffic to. Empty starts no egress control: the
   # node agent sets no table.
   listenAddress: ""
   proxyPort: 3128
   llmPort: 3129
-  # The gateway's listeners mvmd sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173),
+  # The gateway's listeners micad sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173),
   # 0 for none. With listenAddress set all three are needed: they turn on each handler's
   # network.gateway, without which no workspace reaches the gateway.
   transparent:

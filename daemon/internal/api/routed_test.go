@@ -8,10 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/daemon/internal/api"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/api"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 func routedRequest(id string, prefixes ...string) *v1alpha2.CreateMachineRequest {

@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // decider answers one decision; an error is no decision.

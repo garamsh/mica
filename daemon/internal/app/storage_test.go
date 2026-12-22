@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/daemon/internal/nstest"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/nstest"
 )
 
 func TestStorage_TheFirecrackerNodeKeepsDisksAndSnapshotsInItsStateDirectory(t *testing.T) {
@@ -82,7 +82,7 @@ func TestStorage_ANodeWhoseRunDirectoriesAreOnAnotherFileSystemStarts(t *testing
 	nstest.Run(t, func(t *testing.T) {
 		cfg := firecrackerConfig(t)
 		require.NoError(t, os.MkdirAll(cfg.StateDir, 0o700))
-		other, err := os.MkdirTemp("/dev/shm", "mvmd-runs-")
+		other, err := os.MkdirTemp("/dev/shm", "mica-runs-")
 		require.NoError(t, err, "this test needs a second file system, and /dev/shm is it")
 		t.Cleanup(func() { _ = os.RemoveAll(other) })
 		require.NotEqual(t, deviceOf(t, other), deviceOf(t, cfg.StateDir), "the run directories must be on a different file system than the state directory")
@@ -100,7 +100,7 @@ func TestStorage_ANodeWhoseDiskSnapshotsAreOnAnotherFileSystemDoesNotStart(t *te
 		require.NoError(t, os.MkdirAll(cfg.StateDir, 0o700))
 		// /dev/shm is a tmpfs, so a link out of the disk directory into it
 		// fails with EXDEV, as it does between any two file systems.
-		other, err := os.MkdirTemp("/dev/shm", "mvmd-disk-snapshots-")
+		other, err := os.MkdirTemp("/dev/shm", "mica-disk-snapshots-")
 		require.NoError(t, err, "this test needs a second file system, and /dev/shm is it")
 		t.Cleanup(func() { _ = os.RemoveAll(other) })
 		require.NotEqual(t, deviceOf(t, other), deviceOf(t, cfg.StateDir), "the snapshots must be on a different file system than the disks")

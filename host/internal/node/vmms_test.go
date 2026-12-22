@@ -13,11 +13,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// vmmRuntime is a handler's mvmd that answers its Driver alone, or fails while
+// vmmRuntime is a handler's micad that answers its Driver alone, or fails while
 // down and answers nothing until its caller gives up where it hangs.
 type vmmRuntime struct {
 	v1alpha2.RuntimeServiceClient
@@ -62,7 +62,7 @@ func writes(t *testing.T, nodes *fakeAnnotations) []release.NodeVMMs {
 	t.Helper()
 	var out []release.NodeVMMs
 	for _, value := range nodes.values {
-		written, ok := strings.CutPrefix(value, "node-1 mvmd.garam.sh/vmms ")
+		written, ok := strings.CutPrefix(value, "node-1 mica.garam.sh/vmms ")
 		require.True(t, ok, value)
 		v, err := release.ParseNodeVMMs(written)
 		require.NoError(t, err)
@@ -74,17 +74,17 @@ func writes(t *testing.T, nodes *fakeAnnotations) []release.NodeVMMs {
 func TestVMMReporter_WritesEachHandlersVMMAtEveryPass(t *testing.T) {
 	computer := &vmmRuntime{name: "cloud-hypervisor", version: "54.0"}
 	nodes := &fakeAnnotations{err: status.Error(codes.Unavailable, "no API server")}
-	r := NewVMMReporter("v0.2.0", Runtimes{"mvmd-computer": computer}, nodes, "node-1", 0, testLog())
+	r := NewVMMReporter("v0.2.0", Runtimes{"mica-computer": computer}, nodes, "node-1", 0, testLog())
 	last := func() release.VMM {
 		written := writes(t, nodes)
-		return written[len(written)-1].Handlers["mvmd-computer"]
+		return written[len(written)-1].Handlers["mica-computer"]
 	}
 
 	assert.False(t, r.pass(t.Context(), false), "a write that failed is tried again")
 	assert.Empty(t, nodes.values)
 	nodes.err = nil
 	assert.True(t, r.pass(t.Context(), false))
-	assert.Equal(t, []release.NodeVMMs{{Release: "v0.2.0", Handlers: map[string]release.VMM{"mvmd-computer": {Name: "cloud-hypervisor", Version: "54.0"}}}}, writes(t, nodes))
+	assert.Equal(t, []release.NodeVMMs{{Release: "v0.2.0", Handlers: map[string]release.VMM{"mica-computer": {Name: "cloud-hypervisor", Version: "54.0"}}}}, writes(t, nodes))
 
 	computer.down = true
 	assert.True(t, r.pass(t.Context(), false))
@@ -93,7 +93,7 @@ func TestVMMReporter_WritesEachHandlersVMMAtEveryPass(t *testing.T) {
 
 	computer.down, computer.version = false, "55.0"
 	assert.True(t, r.pass(t.Context(), false))
-	assert.Equal(t, "55.0", last().Version, "an mvmd replaced under the node agent is read again")
+	assert.Equal(t, "55.0", last().Version, "a micad replaced under the node agent is read again")
 }
 
 // What the Node carries stands until every handler has answered, which is
@@ -118,12 +118,12 @@ func TestVMMReporter_WaitsForEveryHandlerButNotForEver(t *testing.T) {
 				second := c.second
 				second.name, second.version, second.since = computer.Name, computer.Version, time.Now()
 				nodes := &fakeAnnotations{}
-				r := NewVMMReporter("v0.2.0", Runtimes{"mvmd-light": &vmmRuntime{name: light.Name, version: light.Version}, "mvmd-computer": &second}, nodes, "node-1", 0, testLog())
+				r := NewVMMReporter("v0.2.0", Runtimes{"mica-light": &vmmRuntime{name: light.Name, version: light.Version}, "mica-computer": &second}, nodes, "node-1", 0, testLog())
 				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 				defer cancel()
 				start := time.Now()
 				r.Run(ctx)
-				assert.Equal(t, []release.NodeVMMs{{Release: "v0.2.0", Handlers: map[string]release.VMM{"mvmd-light": light, "mvmd-computer": c.want}}}, writes(t, nodes), "once: the next is an interval later")
+				assert.Equal(t, []release.NodeVMMs{{Release: "v0.2.0", Handlers: map[string]release.VMM{"mica-light": light, "mica-computer": c.want}}}, writes(t, nodes), "once: the next is an interval later")
 				assert.Equal(t, c.at, nodes.at.Sub(start))
 			})
 		})

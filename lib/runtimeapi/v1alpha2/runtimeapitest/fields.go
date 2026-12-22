@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // RuntimeFigures checks the figures of runtime info: the capacity's four totals (RA-91), the
@@ -21,7 +21,7 @@ func RuntimeFigures(t *testing.T, cfg Config) {
 	r := begin(t, cfg)
 	info := r.info()
 	c := info.GetCapacity()
-	assert.Positive(t, c.GetCpus(), "the logical CPUs mvmd may run on")
+	assert.Positive(t, c.GetCpus(), "the logical CPUs micad may run on")
 	assert.Positive(t, c.GetMemoryBytes(), "the host's total memory")
 	assert.Positive(t, c.GetStateTotalBytes(), "the size of the state directory's filesystem")
 	assert.LessOrEqual(t, c.GetStateAvailableBytes(), c.GetStateTotalBytes(), "the available bytes are within the filesystem's size")

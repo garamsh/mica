@@ -11,13 +11,13 @@ import (
 // ArtifactType: a later format is a new artifact type, and a store reads the
 // formats in readFormats.
 const (
-	ArtifactType    = "application/vnd.garam.mvmd.snapshot.v1"
-	ConfigMediaType = "application/vnd.garam.mvmd.snapshot.config.v1+json"
+	ArtifactType    = "application/vnd.garam.mica.snapshot.v1"
+	ConfigMediaType = "application/vnd.garam.mica.snapshot.config.v1+json"
 	// StateMediaType is a chunk of one of the Driver's state files, the
 	// guest's memory among them.
-	StateMediaType = "application/vnd.garam.mvmd.snapshot.state.chunk.v1"
+	StateMediaType = "application/vnd.garam.mica.snapshot.state.chunk.v1"
 	// DiskMediaType is a chunk of the root disk.
-	DiskMediaType = "application/vnd.garam.mvmd.snapshot.disk.chunk.v1"
+	DiskMediaType = "application/vnd.garam.mica.snapshot.disk.chunk.v1"
 
 	manifestMediaType = "application/vnd.oci.image.manifest.v1+json"
 	indexMediaType    = "application/vnd.oci.image.index.v1+json"
@@ -59,8 +59,8 @@ func formatOf(m manifest) (format, error) {
 
 // The annotations of a chunk: the file it is part of and where in it.
 const (
-	annotationFile   = "sh.garam.mvmd.snapshot.file"
-	annotationOffset = "sh.garam.mvmd.snapshot.offset"
+	annotationFile   = "sh.garam.mica.snapshot.file"
+	annotationOffset = "sh.garam.mica.snapshot.offset"
 	// annotationRefName names a snapshot in the layout's index by its
 	// identifier, as OCI Image Layout names a manifest.
 	annotationRefName = "org.opencontainers.image.ref.name"

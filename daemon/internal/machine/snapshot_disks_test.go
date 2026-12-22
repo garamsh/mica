@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var snapshotDiskCaps = []machine.Capability{machine.CapabilitySnapshot, machine.CapabilityDiskHotplug}
@@ -208,8 +208,8 @@ func TestRestoreSnapshot_AFailureAfterTheDisksWereTakenReleasesThem(t *testing.T
 			e.requireNoDiskHolder(t, "d1", "d2")
 			_, owned1 := e.disks.Owner("d1")
 			_, owned2 := e.disks.Owner("d2")
-			assert.False(t, owned1, "the file of d1 is mvmd's again")
-			assert.False(t, owned2, "the file of d2 is mvmd's again")
+			assert.False(t, owned1, "the file of d1 is micad's again")
+			assert.False(t, owned2, "the file of d2 is micad's again")
 
 			// Control: the disks are free to be taken, by the restore itself.
 			tt.heal(e)
@@ -252,7 +252,7 @@ func TestRestoreSnapshot_RepeatWithDisksReturnsTheOriginalOutcome(t *testing.T) 
 }
 
 // A refusal after the disks' slots were claimed and before any file was given
-// releases the slots and leaves the files mvmd's, and a restore after the cause
+// releases the slots and leaves the files micad's, and a restore after the cause
 // is gone succeeds.
 func TestRestoreSnapshot_ARefusalAfterTheDisksWereClaimedReleasesThem(t *testing.T) {
 	ctx := context.Background()
@@ -264,8 +264,8 @@ func TestRestoreSnapshot_ARefusalAfterTheDisksWereClaimedReleasesThem(t *testing
 		e.requireNoDiskHolder(t, "d1", "d2")
 		_, owned1 := e.disks.Owner("d1")
 		_, owned2 := e.disks.Owner("d2")
-		assert.False(t, owned1, "the file of d1 is mvmd's")
-		assert.False(t, owned2, "the file of d2 is mvmd's")
+		assert.False(t, owned1, "the file of d1 is micad's")
+		assert.False(t, owned2, "the file of d2 is micad's")
 	}
 
 	t.Run("the UID range is used up", func(t *testing.T) {

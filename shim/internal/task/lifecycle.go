@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/garamsh/mvmd/shim/internal/forward"
+	"github.com/garamsh/mica/shim/internal/forward"
 )
 
 // Create forwards a create with the bundle containerd made, keeps the

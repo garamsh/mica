@@ -23,13 +23,13 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
 
-	"github.com/garamsh/mvmd/lib/telemetry"
-	"github.com/garamsh/mvmd/shim/internal/forward"
+	"github.com/garamsh/mica/lib/telemetry"
+	"github.com/garamsh/mica/shim/internal/forward"
 )
 
 // BundleConfig is the file in a container's bundle that holds the handler
-// configuration it was created with, for `containerd-shim-mvmd-v2 delete`.
-const BundleConfig = "mvmd-shim.json"
+// configuration it was created with, for `containerd-shim-mica-v2 delete`.
+const BundleConfig = "mica-shim.json"
 
 var (
 	_ shim.TTRPCService             = (*Service)(nil)

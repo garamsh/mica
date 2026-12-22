@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/keyedlock"
+	"github.com/garamsh/mica/daemon/internal/keyedlock"
 )
 
 // Service is what the Machine lifecycle offers a driving adapter. Every call
@@ -295,7 +295,7 @@ type service struct {
 	mu      sync.Mutex
 	records map[MachineID]*Record
 	locks   map[MachineID]*machineLock
-	// execs are the exec entries mvmd keeps and their State Store copy.
+	// execs are the exec entries micad keeps and their State Store copy.
 	execs *execLedger
 	// snapLocks serializes Snapshot against the restores of the same snapshot.
 	// A call takes a Machine's lock before a snapshot's, and a snapshot's
@@ -633,7 +633,7 @@ func (s *service) record(ctx context.Context, rec *Record, next Machine) error {
 }
 
 // unrecorded handles an effect that happened but whose state could not be
-// recorded: mvmd cannot establish the Machine's state, so it is Faulted.
+// recorded: micad cannot establish the Machine's state, so it is Faulted.
 func (s *service) unrecorded(rec *Record, err error) error {
 	faulted := rec.Machine.clone()
 	faulted.State = StateFaulted

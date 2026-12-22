@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/plugin"
-	"github.com/garamsh/mvmd/lib/trust"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/plugin"
+	"github.com/garamsh/mica/lib/trust"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // The bounds on what a plugin's pull reads before it is written to the cache.

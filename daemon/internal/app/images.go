@@ -8,16 +8,16 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/convertchannel"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	imagememory "github.com/garamsh/mvmd/daemon/internal/image/memory"
-	"github.com/garamsh/mvmd/daemon/internal/imagestore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
-	"github.com/garamsh/mvmd/daemon/internal/ociregistry"
-	"github.com/garamsh/mvmd/daemon/internal/pullrecord"
-	"github.com/garamsh/mvmd/daemon/internal/supervision"
+	"github.com/garamsh/mica/daemon/internal/convertchannel"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/image"
+	imagememory "github.com/garamsh/mica/daemon/internal/image/memory"
+	"github.com/garamsh/mica/daemon/internal/imagestore"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/ociregistry"
+	"github.com/garamsh/mica/daemon/internal/pullrecord"
+	"github.com/garamsh/mica/daemon/internal/supervision"
 )
 
 // conversionSupervision is the supervision the converter VMs run under
@@ -75,9 +75,9 @@ type images struct {
 	driver machine.Driver
 }
 
-// reap ends the converter VMs a previous mvmd left running, before anything is
-// served. The VMM of a conversion can outlive mvmd, and the user it runs as was
-// allocated in the memory of the mvmd that is gone: the allocator of this one
+// reap ends the converter VMs a previous micad left running, before anything is
+// served. The VMM of a conversion can outlive micad, and the user it runs as was
+// allocated in the memory of the micad that is gone: the allocator of this one
 // holds nothing for it, so that user could be handed to a Machine while the VMM
 // still runs as it. Ending the VMM frees the user without the allocator having
 // to learn it. The conversion's staging area is what the sweep removes next
@@ -85,7 +85,7 @@ type images struct {
 func (i images) reap(ctx context.Context) error {
 	live, err := i.conversions.Live(ctx)
 	if err != nil {
-		return fmt.Errorf("list the conversions that outlived mvmd: %w", err)
+		return fmt.Errorf("list the conversions that outlived micad: %w", err)
 	}
 	var errs []error
 	for _, id := range live {

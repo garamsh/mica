@@ -1,4 +1,4 @@
-# ADR 0201: mvm-node waits for its handlers' sockets, closes the shim's open calls five seconds into its stop, and writes on the Node whether its shim outlasts a restart
+# ADR 0201: mica-node waits for its handlers' sockets, closes the shim's open calls five seconds into its stop, and writes on the Node whether its shim outlasts a restart
 
 > Status: proposed
 > Date: 2026-12-21
@@ -7,14 +7,14 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-A rollout of the `mvm-node` DaemonSet replaces the Pod that holds the node agent and both handlers' mvmd. The VMs are meant to outlive it ([ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 2). Their supervisors and VMMs run in the cgroup of their own Pod's container, not in the DaemonSet Pod's, each supervisor in a PID namespace and process group of its own, and a restarted mvmd reattaches to them ([ADR 0003](./0003-a-per-machine-supervisor-enforces-the-fencing-expiry.md)).
+A rollout of the `mica-node` DaemonSet replaces the Pod that holds the node agent and both handlers' micad. The VMs are meant to outlive it ([ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-a-mica-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) item 2). Their supervisors and VMMs run in the cgroup of their own Pod's container, not in the DaemonSet Pod's, each supervisor in a PID namespace and process group of its own, and a restarted micad reattaches to them ([ADR 0003](./0003-a-per-machine-supervisor-enforces-the-fencing-expiry.md)).
 
-On garam-dev (v0.1.0-dev.17), deleting the `mvm-node` Pod on bot-3 at 23:08:24Z still ended the VM of `leo-pc-check/leo-mc`. bot-3's containerd log and processes show why:
+On garam-dev (v0.1.0-dev.17), deleting the `mica-node` Pod on bot-3 at 23:08:24Z still ended the VM of `leo-pc-check/leo-mc`. bot-3's containerd log and processes show why:
 
 - The node's shim was of v0.1.0-dev.9. It ships as a Talos system extension, which a rollout of the chart does not change, so the node ran a shim from before [ADR 0197](./0197-the-shims-wait-asks-the-node-agent-again-while-it-cannot-be-reached-so-a-node-agent-restart-is-not-taken-for-the-exit-of-every-process-amending-adr-0154-item-3.md).
-- `mvm-node` did not end at its SIGTERM. Its shim server's graceful stop waited for the shim's `Wait` calls, which a running process never answers, until the kubelet killed it at the end of the 30-second grace (23:08:54Z).
-- The old shim then answered each `Wait` as failed. containerd took both sandboxes and their containers for exited, with status 255, and queued a delete with a kill. The delete failed until the new `mvm-node` served the shim API (23:09:11Z), and the kill retried at 23:09:30Z stopped the Machine. The new `mvm-node` logged no Machine ending on its own, as it does when a VMM has died.
-- The new `mvm-node`'s first two starts exited, `dial /run/mvmd/mvmd-computer/mvmd.sock: no such file or directory`: it starts beside the mvmd, which serve their socket only once their Machines are restored.
+- `mica-node` did not end at its SIGTERM. Its shim server's graceful stop waited for the shim's `Wait` calls, which a running process never answers, until the kubelet killed it at the end of the 30-second grace (23:08:54Z).
+- The old shim then answered each `Wait` as failed. containerd took both sandboxes and their containers for exited, with status 255, and queued a delete with a kill. The delete failed until the new `mica-node` served the shim API (23:09:11Z), and the kill retried at 23:09:30Z stopped the Machine. The new `mica-node` logged no Machine ending on its own, as it does when a VMM has died.
+- The new `mica-node`'s first two starts exited, `dial /run/mica/mica-computer/micad.sock: no such file or directory`: it starts beside the micad, which serve their socket only once their Machines are restored.
 
 Nothing on the node said its shim would end its VMs at the next rollout.
 
@@ -22,7 +22,7 @@ Nothing on the node said its shim would end its VMs at the next rollout.
 
 1. **The node agent waits for each handler's runtime socket.** At start it dials each handler's socket again every second until it is served or the node agent is stopped, and logs the wait once.
 2. **The node agent's stop closes the shim's open calls after five seconds.** The shim API server stops gracefully, and is stopped outright once 5 seconds have passed. A shim of ADR 0197 asks its `Wait` again until the node agent is back.
-3. **The node agent writes on the Node whether its shim outlasts a restart.** The condition `mvmd.garam.sh/ShimCurrent` is:
+3. **The node agent writes on the Node whether its shim outlasts a restart.** The condition `mica.garam.sh/ShimCurrent` is:
    - `False`, reason `ShimEndsVMsAtRestart`, while the shim's release is before v0.1.0-dev.15, the first that carries ADR 0197, with a message naming the release and the upgrade;
    - `True`, reason `ShimOutlastsRestart`, from v0.1.0-dev.15;
    - `Unknown`, reason `NotChecked`, while no shim has stated a stamped release.
@@ -39,5 +39,5 @@ Nothing on the node said its shim would end its VMs at the next rollout.
 
 ## Signs the decision was wrong
 
-- A rollout ends VMs on a node whose `mvmd.garam.sh/ShimCurrent` is `True`.
+- A rollout ends VMs on a node whose `mica.garam.sh/ShimCurrent` is `True`.
 - A node agent waits for a handler's socket that never comes, and the Pod looks Running while no shim call is served.

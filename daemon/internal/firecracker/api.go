@@ -9,7 +9,7 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
 )
 
 // apiError is Firecracker's refusal of a request: its status and the

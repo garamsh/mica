@@ -1,4 +1,4 @@
-# The EgressPolicy CRD (ADR 0118 items 6 and 7). mvmd's chart installs it (#1112); the Go type is
+# The EgressPolicy CRD (ADR 0118 items 6 and 7). MICA's chart installs it (#1112); the Go type is
 # egress_policy.go, and egress_policy_test.go holds the two to the same fields.
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition

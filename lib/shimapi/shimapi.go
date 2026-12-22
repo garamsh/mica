@@ -1,4 +1,4 @@
-// Package shimapi dials the mvmd shim API on the node agent's Unix socket.
+// Package shimapi dials the MICA shim API on the node agent's Unix socket.
 // The service stubs live in the version packages beside it, such as v1alpha1.
 package shimapi
 
@@ -18,15 +18,15 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // Version is the shim API version this module's client speaks.
 const Version = "v1alpha1"
 
 // DefaultSocket is where the node agent serves the shim API on a node.
-const DefaultSocket = "/run/mvmd/node/shim.sock"
+const DefaultSocket = "/run/mica/node/shim.sock"
 
 // ErrVersionNotServed is returned by Dial when the node agent does not serve
 // Version.

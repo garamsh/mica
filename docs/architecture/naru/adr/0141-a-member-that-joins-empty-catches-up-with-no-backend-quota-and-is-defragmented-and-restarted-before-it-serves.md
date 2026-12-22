@@ -1,6 +1,6 @@
 # ADR 0141: a member that joins empty catches up with no backend quota and is defragmented and restarted before it serves
 
-> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-12-06
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

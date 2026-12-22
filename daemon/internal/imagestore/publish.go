@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/image"
 )
 
 // Publish implements image.Store. A failure before the rename of index.json

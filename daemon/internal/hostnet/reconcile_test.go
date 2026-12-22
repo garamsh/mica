@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netlink"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // record is the inside's record of a Machine the test made.
@@ -19,7 +19,7 @@ func record(g *guest, state machine.State, policy machine.NetworkPolicy) machine
 	return machine.Machine{ID: g.id, State: state, Spec: machine.Spec{Policy: policy}, User: vmmUser, Network: g.identity}
 }
 
-// restarted is an adapter that knows nothing, as after mvmd's restart.
+// restarted is an adapter that knows nothing, as after micad's restart.
 func restarted(t *testing.T, l *lab) *hostnet.Network {
 	t.Helper()
 	n, err := hostnet.New(l.cfg)
@@ -31,8 +31,8 @@ func dropTables(t *testing.T) {
 	t.Helper()
 	c, err := nftables.New()
 	require.NoError(t, err)
-	c.DelTable(&nftables.Table{Family: nftables.TableFamilyNetdev, Name: "mvmd"})
-	c.DelTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "mvmd"})
+	c.DelTable(&nftables.Table{Family: nftables.TableFamilyNetdev, Name: "mcad"})
+	c.DelTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "mcad"})
 	require.NoError(t, c.Flush())
 	require.Empty(t, allChains(), "setup: the tables are gone")
 }
@@ -54,9 +54,9 @@ func TestReconcile_ReplacesTheTableFromTheRecordsAndRemovesTheStale(t *testing.T
 		{"the table holds a chain no Machine owns", func(t *testing.T) {
 			c, err := nftables.New()
 			require.NoError(t, err)
-			c.AddChain(&nftables.Chain{Table: &nftables.Table{Family: nftables.TableFamilyINet, Name: "mvmd"}, Name: "eg_mvmdghost"})
+			c.AddChain(&nftables.Chain{Table: &nftables.Table{Family: nftables.TableFamilyINet, Name: "mcad"}, Name: "eg_mcadghost"})
 			require.NoError(t, c.Flush())
-			require.Contains(t, allChains(), "eg_mvmdghost", "setup: the stray chain exists")
+			require.Contains(t, allChains(), "eg_mcadghost", "setup: the stray chain exists")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,11 +65,11 @@ func TestReconcile_ReplacesTheTableFromTheRecordsAndRemovesTheStale(t *testing.T
 				running := l.start("running", policy)
 				stopped := l.start("stopped", policy)
 				tc.damage(t)
-				staleTap(t, "mvmd0123456789a")
+				staleTap(t, "mcad0123456789a")
 				// Devices that are the operator's, with names that start as
 				// the adapter's do, are not the adapter's to delete.
-				staleTap(t, "mvmd0")
-				staleTap(t, "mvmdABCDEF01234")
+				staleTap(t, "mcad0")
+				staleTap(t, "mcadABCDEF01234")
 
 				n := restarted(t, l)
 				lost, err := n.Reconcile(context.Background(), []machine.Machine{
@@ -78,15 +78,15 @@ func TestReconcile_ReplacesTheTableFromTheRecordsAndRemovesTheStale(t *testing.T
 				})
 				require.NoError(t, err)
 				assert.Empty(t, lost)
-				assert.NotNil(t, linkNamed(t, "mvmd0"), "a tap named mvmd0 is not the adapter's")
-				assert.NotNil(t, linkNamed(t, "mvmdABCDEF01234"), "nor is one whose name is not in the adapter's form")
+				assert.NotNil(t, linkNamed(t, "mcad0"), "a tap named mvmd0 is not the adapter's")
+				assert.NotNil(t, linkNamed(t, "mcadABCDEF01234"), "nor is one whose name is not in the adapter's form")
 
 				netdev, inet := chainsOf(t)
 				assert.ElementsMatch(t, []string{running.tap}, netdev, "one tap chain, the Running Machine's")
 				assert.ElementsMatch(t, []string{"forward", "input", "output", "postrouting", "eg_" + running.tap, "in_" + running.tap}, inet)
 				assert.NotNil(t, linkNamed(t, running.tap), "the Running Machine's tap stays")
 				assert.Nil(t, linkNamed(t, stopped.tap), "a Stopped Machine's tap is stale")
-				assert.Nil(t, linkNamed(t, "mvmd0123456789a"), "so is one that belongs to no Machine")
+				assert.Nil(t, linkNamed(t, "mcad0123456789a"), "so is one that belongs to no Machine")
 
 				// The Machine is filtered by the new table as it was by the old.
 				assert.True(t, running.reaches(t, running.to4(outside4, 5000), outside4, 5000), "control: what the policy allows passes")

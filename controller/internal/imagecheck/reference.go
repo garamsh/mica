@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/garamsh/mvmd/lib/trust"
+	"github.com/garamsh/mica/lib/trust"
 )
 
 // Reference is a container image's name as Kubernetes and containerd read it: a registry host, a

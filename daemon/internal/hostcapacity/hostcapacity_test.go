@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostcapacity"
+	"github.com/garamsh/mica/daemon/internal/hostcapacity"
 )
 
 // allowedCPUs counts the CPUs in the Cpus_allowed_list of /proc/self/status,

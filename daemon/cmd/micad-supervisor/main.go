@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/garamsh/mvmd/daemon/internal/supervisor"
+	"github.com/garamsh/mica/daemon/internal/supervisor"
 )
 
 func main() {

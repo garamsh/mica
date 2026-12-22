@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/catalog"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/catalog"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // ADR 0056: a disk is snapshotted, and a new disk is made from the snapshot.

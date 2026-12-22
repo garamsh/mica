@@ -14,11 +14,11 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/lib/trust"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/trust"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fakeTemplates answers one annotation set for every SandboxTemplate.
@@ -31,7 +31,7 @@ func (f fakeTemplates) SandboxTemplate(context.Context, string, string) (Templat
 // A Sandbox of an annotated template boots while the node has no snapshot of
 // it, after which the node boots the template once in a Machine of its own,
 // snapshots it when ready and ends it. Later Sandboxes are restored from that
-// snapshot, each given the hostname of its own Pod, which mvmd turns into a
+// snapshot, each given the hostname of its own Pod, which micad turns into a
 // new identity; a warm pool's waits on the node's disk with no VM until its
 // claim takes the pool label off, then is restored the same way, and the
 // template snapshot outlives both (ADR 0172).
@@ -63,7 +63,7 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 		filterCalls(rt.callsMade(), id, "CreateMachine", "StartMachine", "SnapshotMachine", "RestoreMachine"),
 		"the boot's snapshot is restored once, with a new identity, and snapshotted again once ready (ADR 0181)")
 	require.Contains(t, rt.restores, id)
-	assert.Equal(t, id, rt.restores[id].GetHostname(), "a new identity, so the handler's mvmd records the pages the guest touches")
+	assert.Equal(t, id, rt.restores[id].GetHostname(), "a new identity, so the handler's micad records the pages the guest touches")
 	assert.Contains(t, rt.callsMade(), "DeleteSnapshot "+boot, "the boot's snapshot goes once the second exists")
 	assert.NotContains(t, rt.heldSnapshots(), boot)
 	assert.False(t, rt.exists(id), "the template's own Machine is ended once snapshotted")

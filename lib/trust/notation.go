@@ -15,7 +15,7 @@ import (
 	_ "github.com/notaryproject/notation-core-go/signature/jws"
 	nx509 "github.com/notaryproject/notation-core-go/x509"
 
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // mediaTypeNotationPayload is the payload a Notation signature signs: the target's descriptor.

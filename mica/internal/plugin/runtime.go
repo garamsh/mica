@@ -11,11 +11,11 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // FenceLength is how long the builder VM's own fence runs past each renewal, and FenceEvery how
-// often Runtime renews it: a build whose mvmctl is gone leaves its VM running at most FenceLength.
+// often Runtime renews it: a build whose mica is gone leaves its VM running at most FenceLength.
 const (
 	FenceLength = 2 * time.Minute
 	FenceEvery  = 30 * time.Second

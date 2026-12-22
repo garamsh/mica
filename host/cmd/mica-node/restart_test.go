@@ -15,20 +15,20 @@ import (
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // socketPath answers a Unix socket path short enough for the 107 bytes a
 // socket's path may take, which t.TempDir can exceed.
 func socketPath(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "mvm-node")
+	dir, err := os.MkdirTemp("", "mica-node")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return filepath.Join(dir, "mvmd.sock")
+	return filepath.Join(dir, "micad.sock")
 }
 
-// A handler's runtime socket that is not served yet, as while its mvmd starts
+// A handler's runtime socket that is not served yet, as while its micad starts
 // beside the node agent, is waited for, not a failure of the node agent.
 func TestDialRuntime_WaitsForTheSocketToBeServed(t *testing.T) {
 	socket := socketPath(t)
@@ -49,7 +49,7 @@ func TestDialRuntime_WaitsForTheSocketToBeServed(t *testing.T) {
 		_ = srv.Serve(lis)
 	}()
 
-	conn, err := dialRuntime(t.Context(), "mvmd-light", socket, []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, 50*time.Millisecond, slog.New(slog.DiscardHandler))
+	conn, err := dialRuntime(t.Context(), "mica-light", socket, []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, 50*time.Millisecond, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	<-served
@@ -60,7 +60,7 @@ func TestDialRuntime_WaitsForTheSocketToBeServed(t *testing.T) {
 func TestDialRuntime_EndsWithTheNodeAgentsStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	_, err := dialRuntime(ctx, "mvmd-light", socketPath(t), nil, 20*time.Millisecond, slog.New(slog.DiscardHandler))
+	_, err := dialRuntime(ctx, "mica-light", socketPath(t), nil, 20*time.Millisecond, slog.New(slog.DiscardHandler))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }

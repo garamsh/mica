@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// suspend-node is given what mvmctl's release ships, or why it is not known,
+// suspend-node is given what mica's release ships, or why it is not known,
 // as in this test's build, which is of no release.
 func TestClusterSuspendNode_IsGivenTheVMMsItsReleaseShips(t *testing.T) {
 	mux := http.NewServeMux()

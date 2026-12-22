@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/plugin"
+	"github.com/garamsh/mica/mica/internal/plugin"
 )
 
 // snapshot writes entries as SnapshotScript's find does: path, type, then size and time.

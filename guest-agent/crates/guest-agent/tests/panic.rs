@@ -235,7 +235,7 @@ fn a_panic_on_any_thread_ends_the_machine_through_the_end_path() {
     let entries = entries(&log);
     assert_eq!(entries.len(), 6, "{entries:?}");
     assert!(
-        entries[0].starts_with("console: mvmd-guest-agent: panic: ")
+        entries[0].starts_with("console: mica-guest-agent: panic: ")
             && entries[0].contains("a thread of the agent failed"),
         "{entries:?}"
     );
@@ -243,9 +243,9 @@ fn a_panic_on_any_thread_ends_the_machine_through_the_end_path() {
         entries[1..],
         [
             "restart",
-            "console: mvmd-guest-agent: failed to restart: injected failure",
+            "console: mica-guest-agent: failed to restart: injected failure",
             "power_off",
-            "console: mvmd-guest-agent: failed to power off: injected failure",
+            "console: mica-guest-agent: failed to power off: injected failure",
             "halt",
         ]
     );

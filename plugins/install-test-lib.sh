@@ -1,7 +1,7 @@
 # install-test-lib.sh is sourced by a plugin's install-test.sh: it runs the plugin's install.sh as a
 # build runs it, its options as variables, with only the commands it needs on PATH, a stand-in curl
 # that serves files the test put in place of the network, a stand-in apt-get that logs its
-# arguments, and the prefix and the root (MVMD_PLUGIN_ROOT) in a temporary directory.
+# arguments, and the prefix and the root (MICA_PLUGIN_ROOT) in a temporary directory.
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # feature is the sourcing test's Feature directory
 
@@ -51,7 +51,7 @@ run() {
   (
     cd "$feature"
     env -i PATH="$path" LOG="$work/log" SERVE="$work/serve" TMPDIR="$work" PREFIX="$prefix" \
-      MVMD_PLUGIN_ROOT="$prefix" "$@" bash ./install.sh >"$work/out" 2>&1
+      MICA_PLUGIN_ROOT="$prefix" "$@" bash ./install.sh >"$work/out" 2>&1
   ) || { cat "$work/out" >&2; return 1; }
   echo "$prefix"
 }

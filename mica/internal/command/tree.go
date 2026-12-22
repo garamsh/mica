@@ -7,7 +7,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Run runs mvmctl with args, the command line without the program's name.
+// Run runs mica with args, the command line without the program's name.
 func Run(args []string, stdout, stderr io.Writer) error {
 	root := newRoot()
 	root.SetArgs(append([]string{}, args...))
@@ -16,13 +16,13 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	return root.Execute()
 }
 
-// newRoot is the tree of mvmctl's commands. Every command is built afresh, so the values its flags
+// newRoot is the tree of mica's commands. Every command is built afresh, so the values its flags
 // hold are those of one run.
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
-		Use:           "mvmctl",
-		Short:         "the operator's tool for mvmd's hosts and workspace plugins",
-		Long:          "mvmctl writes mvmd's configuration on a packaged host, checks a host, upgrades a cluster and builds and pushes workspace plugins.",
+		Use:           "mica",
+		Short:         "the operator's tool for MICA's hosts and workspace plugins",
+		Long:          "mica writes micad's configuration on a packaged host, checks a host, upgrades a cluster and builds and pushes workspace plugins.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.ArbitraryArgs,
@@ -48,19 +48,19 @@ func newRoot() *cobra.Command {
 	return root
 }
 
-// hostCommands is host: the check of the host mvmctl runs on and the image cache of a packaged host.
+// hostCommands is host: the check of the host mica runs on and the image cache of a packaged host.
 func hostCommands() *cobra.Command {
 	return parent("host", "check the host this runs on and put its image cache in place",
 		described(leaf("check", "check that the host this runs on meets the conditions naru runs under", hostCheck),
-			"check reads the host it runs on: the kernel release, Landlock, cgroup v2 and its controllers, nf_tables, IPv4 forwarding, KVM, tun, WireGuard and the file system of mvmd's image cache (naru ADR 0143, ADR 0087). It prints one line per condition, ok or missing with what meets it, and exits 1 when one is missing. It needs no client file.", ""),
-		described(leaf("image-cache", "put mvmd's image cache on an ext4 with fs-verity in a file, where the host's file system has none", hostImageCache),
-			"image-cache runs on the host, as root. Where the file system of /var/lib/mvmd/images takes no fs-verity, such as a desktop's ext4, it makes /var/lib/mvmd/images.ext4, a sparse ext4 with the verity feature, and starts var-lib-mvmd-images.mount, which the mvmd package ships and which mounts it there at every boot before mvmd starts (ADR 0087). Where the file exists it only starts the unit, and where the cache's file system takes fs-verity it does nothing, so it is safe to run again. It refuses to mount over an image cache that holds entries.", ""),
+			"check reads the host it runs on: the kernel release, Landlock, cgroup v2 and its controllers, nf_tables, IPv4 forwarding, KVM, tun, WireGuard and the file system of MICA's image cache (naru ADR 0143, ADR 0087). It prints one line per condition, ok or missing with what meets it, and exits 1 when one is missing. It needs no client file.", ""),
+		described(leaf("image-cache", "put MICA's image cache on an ext4 with fs-verity in a file, where the host's file system has none", hostImageCache),
+			"image-cache runs on the host, as root. Where the file system of /var/lib/mica/images takes no fs-verity, such as a desktop's ext4, it makes /var/lib/mica/images.ext4, a sparse ext4 with the verity feature, and starts var-lib-mica-images.mount, which the micad package ships and which mounts it there at every boot before micad starts (ADR 0087). Where the file exists it only starts the unit, and where the cache's file system takes fs-verity it does nothing, so it is safe to run again. It refuses to mount over an image cache that holds entries.", ""),
 	)
 }
 
 // genCommands is gen: what writes files, offline.
 func genCommands() *cobra.Command {
 	return parent("gen", "write a package host's configuration",
-		leaf("mvmd-config", "render mvmd's configuration on a packaged host from a template and the guest manifest", genMvmdConfig),
+		leaf("micad-config", "render micad's configuration on a packaged host from a template and the guest manifest", genMicadConfig),
 	)
 }

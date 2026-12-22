@@ -5,7 +5,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: mvmd-egressroute-reader
+  name: mica-egressroute-reader
 rules:
   - apiGroups: [sandbox.garam.sh]
     resources: [egressroutes]

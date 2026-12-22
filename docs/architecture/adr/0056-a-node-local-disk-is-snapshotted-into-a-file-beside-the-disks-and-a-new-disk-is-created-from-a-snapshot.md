@@ -1,6 +1,6 @@
 # ADR 0056: A node-local disk is snapshotted into a file beside the disks, and a new disk is created from a snapshot
 
-> Status: accepted; amended by [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) (a snapshot is an OCI artifact) and [ADR 0150](./0150-a-machine-snapshot-is-stored-as-an-oci-artifact-of-4-mib-chunks-in-the-nodes-image-layout-unpacked-once-for-a-restore-and-named-to-clients-by-its-manifest-digest.md) (its form on the node)
+> Status: accepted; amended by [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-a-mica-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) (a snapshot is an OCI artifact) and [ADR 0150](./0150-a-machine-snapshot-is-stored-as-an-oci-artifact-of-4-mib-chunks-in-the-nodes-image-layout-unpacked-once-for-a-restore-and-named-to-clients-by-its-manifest-digest.md) (its form on the node)
 > Date: 2026-11-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

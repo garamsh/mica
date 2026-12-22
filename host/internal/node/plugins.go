@@ -10,7 +10,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/trust"
+	"github.com/garamsh/mica/lib/trust"
 )
 
 // AnnotationPluginsStatus is the Sandbox annotation in which the node agent

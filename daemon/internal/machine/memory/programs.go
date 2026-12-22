@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // The programs a Guest runs once RunsPrograms is called, by the first element

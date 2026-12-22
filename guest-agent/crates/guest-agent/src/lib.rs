@@ -1,4 +1,4 @@
-//! The Guest Agent: the service of `mvmd.guest.v1alpha1` (exec, the file API and the boot) served
+//! The Guest Agent: the service of `mica.guest.v1alpha1` (exec, the file API and the boot) served
 //! over any incoming connection stream, and the duties of the guest's init. Production hands it
 //! vsock; tests hand it a Unix socket.
 
@@ -69,7 +69,7 @@ pub mod v1alpha1 {
         clippy::allow_attributes_without_reason,
         reason = "tonic-prost-build writes #[allow] without a reason"
     )]
-    tonic::include_proto!("mvmd.guest.v1alpha1");
+    tonic::include_proto!("mica.guest.v1alpha1");
 }
 
 /// What the agent is configured with.

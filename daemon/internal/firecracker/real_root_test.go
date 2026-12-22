@@ -5,7 +5,7 @@ package firecracker_test
 import (
 	"testing"
 
-	"github.com/garamsh/mvmd/daemon/internal/drivertest"
+	"github.com/garamsh/mica/daemon/internal/drivertest"
 )
 
 // The real tests run in a root of the supervisor's shape (drivertest).

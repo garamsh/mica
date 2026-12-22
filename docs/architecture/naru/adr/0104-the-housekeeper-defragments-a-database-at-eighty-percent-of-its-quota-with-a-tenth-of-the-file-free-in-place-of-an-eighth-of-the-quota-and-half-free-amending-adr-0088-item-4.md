@@ -1,6 +1,6 @@
 # ADR 0104: the housekeeper defragments a database at 80% of its quota with a tenth of the file free, in place of an eighth of the quota and half free, amending ADR 0088 item 4
 
-> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted; item 2's alarm condition superseded in part (an armed member over half its quota is defragmented whatever it counts in use) by [ADR 0131](./0131-the-housekeeper-defragments-an-armed-member-over-half-its-quota-whatever-it-counts-in-use-and-judges-an-armed-members-live-data-only-from-a-defragmentations-count-superseding-adr-0088-and-0104-in-part.md)
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mica#1148); it was accepted; item 2's alarm condition superseded in part (an armed member over half its quota is defragmented whatever it counts in use) by [ADR 0131](./0131-the-housekeeper-defragments-an-armed-member-over-half-its-quota-whatever-it-counts-in-use-and-judges-an-armed-members-live-data-only-from-a-defragmentations-count-superseding-adr-0088-and-0104-in-part.md)
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

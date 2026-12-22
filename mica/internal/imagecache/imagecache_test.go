@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck"
-	"github.com/garamsh/mvmd/mvmctl/internal/imagecache"
+	"github.com/garamsh/mica/mica/internal/hostcheck"
+	"github.com/garamsh/mica/mica/internal/imagecache"
 )
 
 const size = 64 << 30
@@ -41,8 +41,8 @@ func (d *desktop) host() imagecache.Host {
 	return imagecache.Host{Root: d.root, Kernel: d, Commands: d}
 }
 
-func (d *desktop) cache() string { return filepath.Join(d.root, "var/lib/mvmd/images") }
-func (d *desktop) file() string  { return filepath.Join(d.root, "var/lib/mvmd/images.ext4") }
+func (d *desktop) cache() string { return filepath.Join(d.root, "var/lib/mica/images") }
+func (d *desktop) file() string  { return filepath.Join(d.root, "var/lib/mica/images.ext4") }
 
 func (d *desktop) Run(_ context.Context, name string, args ...string) (string, error) {
 	d.calls = append(d.calls, name+" "+strings.Join(args, " "))
@@ -93,8 +93,8 @@ func TestEnsure_MakesAnExt4WithVerityInAFileAndMountsItAtTheCache(t *testing.T) 
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{
-		"mkfs.ext4 -q -F -O verity -m 0 -L mvmd-images " + d.file(),
-		"systemctl start var-lib-mvmd-images.mount",
+		"mkfs.ext4 -q -F -O verity -m 0 -L mica-images " + d.file(),
+		"systemctl start var-lib-mica-images.mount",
 	}, d.calls)
 	info, err := os.Stat(d.file())
 	require.NoError(t, err)
@@ -102,8 +102,8 @@ func TestEnsure_MakesAnExt4WithVerityInAFileAndMountsItAtTheCache(t *testing.T) 
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	dir, err := os.Stat(d.cache())
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o700), dir.Mode().Perm(), "the cache keeps mvmd's mode")
-	assert.Equal(t, "made "+d.file()+", a sparse ext4 of 64 GiB with the verity feature, and mounted it at "+d.cache()+" with var-lib-mvmd-images.mount", said)
+	assert.Equal(t, os.FileMode(0o700), dir.Mode().Perm(), "the cache keeps micad's mode")
+	assert.Equal(t, "made "+d.file()+", a sparse ext4 of 64 GiB with the verity feature, and mounted it at "+d.cache()+" with var-lib-mica-images.mount", said)
 }
 
 func TestEnsure_DoesNothingMoreWhenRunAgain(t *testing.T) {
@@ -126,8 +126,8 @@ func TestEnsure_MountsAFileItMadeBeforeWithoutMakingItAgain(t *testing.T) {
 
 	said, err := d.host().Ensure(context.Background(), size)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"systemctl start var-lib-mvmd-images.mount"}, d.calls)
-	assert.Equal(t, "mounted "+d.file()+" at "+d.cache()+" with var-lib-mvmd-images.mount", said)
+	assert.Equal(t, []string{"systemctl start var-lib-mica-images.mount"}, d.calls)
+	assert.Equal(t, "mounted "+d.file()+" at "+d.cache()+" with var-lib-mica-images.mount", said)
 }
 
 func TestEnsure_MakesNothingWhereTheHostsFileSystemTakesVerity(t *testing.T) {

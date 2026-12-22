@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/lib/runtimeapi"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/lib/runtimeapi"
 )
 
 // otherGroup returns a group of the current user that is not its primary one,
@@ -94,14 +94,14 @@ func TestSocket_ReplacesAStaleSocketAndRefusesOtherFiles(t *testing.T) {
 }
 
 // A socket under a directory nothing made, as a handler's under a fresh
-// /run/mvmd in the node agent's Pod, is served: its missing directories are
-// made 0750 and of the socket's group (garamsh/mvmd#1286). A directory that
+// /run/mica in the node agent's Pod, is served: its missing directories are
+// made 0750 and of the socket's group (garamsh/mica#1286). A directory that
 // exists keeps its mode.
 func TestSocket_MakesItsMissingDirectories(t *testing.T) {
 	cfg := testConfig(t)
 	base := filepath.Dir(cfg.Socket.Path)
 	require.NoError(t, os.Chmod(base, 0o711))
-	cfg.Socket.Path = filepath.Join(base, "run", "mvmd-light", "mvmd.sock")
+	cfg.Socket.Path = filepath.Join(base, "run", "mica-light", "micad.sock")
 	cfg.Socket.Group, _ = otherGroup(t)
 	_, wantGID := otherGroup(t)
 	_, err := os.Stat(filepath.Dir(cfg.Socket.Path))
@@ -111,7 +111,7 @@ func TestSocket_MakesItsMissingDirectories(t *testing.T) {
 	info, err := os.Lstat(cfg.Socket.Path)
 	require.NoError(t, err)
 	assert.Equal(t, fs.ModeSocket, info.Mode().Type())
-	for _, d := range []string{filepath.Join(base, "run"), filepath.Join(base, "run", "mvmd-light")} {
+	for _, d := range []string{filepath.Join(base, "run"), filepath.Join(base, "run", "mica-light")} {
 		info, err := os.Stat(d)
 		require.NoError(t, err)
 		assert.Equal(t, fs.FileMode(0o750), info.Mode().Perm(), d)
@@ -124,7 +124,7 @@ func TestSocket_MakesItsMissingDirectories(t *testing.T) {
 
 func TestSocket_UnknownGroupIsRefused(t *testing.T) {
 	cfg := testConfig(t)
-	cfg.Socket.Group = "no-such-group-mvmd"
+	cfg.Socket.Group = "no-such-group-micad"
 	a, err := app.New(cfg)
 	require.NoError(t, err)
 	require.ErrorContains(t, a.Serve(context.Background()), "socket.group")

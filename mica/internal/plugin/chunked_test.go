@@ -26,8 +26,8 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
 
-	libplugin "github.com/garamsh/mvmd/lib/plugin"
-	"github.com/garamsh/mvmd/mvmctl/internal/plugin"
+	libplugin "github.com/garamsh/mica/lib/plugin"
+	"github.com/garamsh/mica/mica/internal/plugin"
 )
 
 const bodyLimit = 1 << 20

@@ -1,25 +1,25 @@
 {{- /*
-mvm-controller and its admission webhooks (ADR 0118 Consequences, ADR 0157, ADR 0169). It reads
+mica-controller and its admission webhooks (ADR 0118 Consequences, ADR 0157, ADR 0169). It reads
 through the API server directly, never a cache: Sandboxes it counts, the SandboxSnapshot and Sandbox
 a create names, the TrustPolicy, and a Pod's pull Secrets.
 */ -}}
-{{- $svc := include "mvmd.webhookService" . -}}
-{{- $secret := include "mvmd.webhookSecret" . -}}
+{{- $svc := include "mica.webhookService" . -}}
+{{- $secret := include "mica.webhookSecret" . -}}
 {{- $ns := .Release.Namespace -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: mvm-controller
+  name: mica-controller
   namespace: {{ $ns }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: mvm-controller
+  name: mica-controller
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 rules:
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes]
@@ -49,16 +49,16 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: mvm-controller
+  name: mica-controller
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: mvm-controller
+  name: mica-controller
 subjects:
   - kind: ServiceAccount
-    name: mvm-controller
+    name: mica-controller
     namespace: {{ $ns }}
 ---
 apiVersion: v1
@@ -67,10 +67,10 @@ metadata:
   name: {{ $svc }}
   namespace: {{ $ns }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 spec:
   selector:
-    app.kubernetes.io/name: mvm-controller
+    app.kubernetes.io/name: mica-controller
     app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
     - name: webhook
@@ -83,24 +83,24 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: mvm-controller
+  name: mica-controller
   namespace: {{ $ns }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.controller.replicas }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: mvm-controller
+      app.kubernetes.io/name: mica-controller
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: mvm-controller
+        app.kubernetes.io/name: mica-controller
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
     spec:
-      serviceAccountName: mvm-controller
+      serviceAccountName: mica-controller
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- range . }}
@@ -112,16 +112,16 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: mvm-controller
-          image: {{ include "mvmd.image" (dict "image" .Values.controller.image "root" .) }}
+        - name: mica-controller
+          image: {{ include "mica.image" (dict "image" .Values.controller.image "root" .) }}
           imagePullPolicy: {{ .Values.controller.image.pullPolicy }}
           args:
             - --runtime-classes={{ join "," .Values.controller.runtimeClasses }}
             - --image-check-timeout={{ .Values.controller.imageCheckTimeout }}
             - --webhook-port={{ .Values.controller.webhook.port }}
-            - --cert-dir=/etc/mvm-controller/tls
+            - --cert-dir=/etc/mica-controller/tls
             {{- if .Values.controller.registryCAConfigMap }}
-            - --registry-ca-file=/etc/mvm-controller/registry-ca/ca.crt
+            - --registry-ca-file=/etc/mica-controller/registry-ca/ca.crt
             {{- end }}
           ports:
             - name: webhook
@@ -149,11 +149,11 @@ spec:
           {{- end }}
           volumeMounts:
             - name: tls
-              mountPath: /etc/mvm-controller/tls
+              mountPath: /etc/mica-controller/tls
               readOnly: true
             {{- if .Values.controller.registryCAConfigMap }}
             - name: registry-ca
-              mountPath: /etc/mvm-controller/registry-ca
+              mountPath: /etc/mica-controller/registry-ca
               readOnly: true
             {{- end }}
       volumes:
@@ -173,15 +173,15 @@ makes once and keeps: an upgrade reads them back from the Secret it made.
 {{- if .Values.controller.webhook.certManager.enabled }}
 {{- $issuer := .Values.controller.webhook.certManager.issuerRef }}
 {{- if not $issuer.name }}
-{{- $issuer = dict "kind" "Issuer" "name" "mvm-controller-selfsigned" }}
+{{- $issuer = dict "kind" "Issuer" "name" "mica-controller-selfsigned" }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
-  name: mvm-controller-selfsigned
+  name: mica-controller-selfsigned
   namespace: {{ $ns }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 spec:
   selfSigned: {}
 {{- end }}
@@ -189,10 +189,10 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: mvm-controller
+  name: mica-controller
   namespace: {{ $ns }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 spec:
   secretName: {{ $secret }}
   dnsNames:
@@ -207,7 +207,7 @@ spec:
 {{- $crt = index $existing.data "tls.crt" }}
 {{- $key = index $existing.data "tls.key" }}
 {{- else }}
-{{- $ca := genCA "mvm-controller-ca" 3650 }}
+{{- $ca := genCA "mica-controller-ca" 3650 }}
 {{- $cert := genSignedCert (printf "%s.%s.svc" $svc $ns) nil (list (printf "%s.%s.svc" $svc $ns)) 3650 $ca }}
 {{- $caBundle = $ca.Cert | b64enc }}
 {{- $crt = $cert.Cert | b64enc }}
@@ -220,7 +220,7 @@ metadata:
   name: {{ $secret }}
   namespace: {{ $ns }}
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
 type: kubernetes.io/tls
 data:
   ca.crt: {{ $caBundle }}
@@ -231,24 +231,24 @@ data:
 {{- if $caBundle }}{{- $_ := set $client "caBundle" $caBundle }}{{- end }}
 {{- $podRule := dict "operations" (list "CREATE" "UPDATE") "apiGroups" (list "") "apiVersions" (list "v1") "resources" (list "pods") }}
 {{- /*
-A Pod's webhooks are called only for a Pod of mvmd's RuntimeClasses, which are all they judge, so
-no other Pod, mvm-controller's own among them, waits on mvm-controller.
+A Pod's webhooks are called only for a Pod of MICA's RuntimeClasses, which are all they judge, so
+no other Pod, mica-controller's own among them, waits on mica-controller.
 */}}
-{{- $podMatch := list (dict "name" "mvmd-runtime-class" "expression" (printf "has(object.spec.runtimeClassName) && object.spec.runtimeClassName in %s" (toJson .Values.controller.runtimeClasses))) }}
+{{- $podMatch := list (dict "name" "mica-runtime-class" "expression" (printf "has(object.spec.runtimeClassName) && object.spec.runtimeClassName in %s" (toJson .Values.controller.runtimeClasses))) }}
 {{- $common := dict "failurePolicy" "Fail" "sideEffects" "None" "admissionReviewVersions" (list "v1") "timeoutSeconds" (int .Values.controller.webhook.timeoutSeconds) }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingWebhookConfiguration
 metadata:
-  name: mvm-controller
+  name: mica-controller
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
   {{- if .Values.controller.webhook.certManager.enabled }}
   annotations:
-    cert-manager.io/inject-ca-from: {{ $ns }}/mvm-controller
+    cert-manager.io/inject-ca-from: {{ $ns }}/mica-controller
   {{- end }}
 webhooks:
-  - name: pod-images.mvmd.garam.sh
+  - name: pod-images.mica.garam.sh
     clientConfig:
       {{- toYaml (merge (dict "service" (merge (dict "path" "/mutate-pod-image") $client.service)) (omit $client "service")) | nindent 6 }}
     rules:
@@ -257,7 +257,7 @@ webhooks:
     matchConditions:
       {{- toYaml $podMatch | nindent 6 }}
     {{- toYaml $common | nindent 4 }}
-  - name: pod-snapshot-node.mvmd.garam.sh
+  - name: pod-snapshot-node.mica.garam.sh
     clientConfig:
       {{- toYaml (merge (dict "service" (merge (dict "path" "/mutate-pod-snapshot-node") $client.service)) (omit $client "service")) | nindent 6 }}
     rules:
@@ -272,19 +272,19 @@ webhooks:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
-  name: mvm-controller
+  name: mica-controller
   labels:
-    {{- include "mvmd.labels" . | nindent 4 }}
+    {{- include "mica.labels" . | nindent 4 }}
   {{- if .Values.controller.webhook.certManager.enabled }}
   annotations:
-    cert-manager.io/inject-ca-from: {{ $ns }}/mvm-controller
+    cert-manager.io/inject-ca-from: {{ $ns }}/mica-controller
   {{- end }}
 webhooks:
   {{- $hooks := list
-    (list "pods.mvmd.garam.sh" "/validate-pod" $podRule)
-    (list "pod-images.mvmd.garam.sh" "/validate-pod-image" $podRule)
-    (list "sandboxsnapshots.mvmd.garam.sh" "/validate-sandboxsnapshot" (dict "operations" (list "CREATE") "apiGroups" (list "sandbox.garam.sh") "apiVersions" (list "v1alpha1") "resources" (list "sandboxsnapshots")))
-    (list "sandboxes.mvmd.garam.sh" "/validate-sandbox" (dict "operations" (list "CREATE" "UPDATE") "apiGroups" (list "agents.x-k8s.io") "apiVersions" (list "v1beta1") "resources" (list "sandboxes")))
+    (list "pods.mica.garam.sh" "/validate-pod" $podRule)
+    (list "pod-images.mica.garam.sh" "/validate-pod-image" $podRule)
+    (list "sandboxsnapshots.mica.garam.sh" "/validate-sandboxsnapshot" (dict "operations" (list "CREATE") "apiGroups" (list "sandbox.garam.sh") "apiVersions" (list "v1alpha1") "resources" (list "sandboxsnapshots")))
+    (list "sandboxes.mica.garam.sh" "/validate-sandbox" (dict "operations" (list "CREATE" "UPDATE") "apiGroups" (list "agents.x-k8s.io") "apiVersions" (list "v1beta1") "resources" (list "sandboxes")))
   }}
   {{- range $hooks }}
   - name: {{ index . 0 }}

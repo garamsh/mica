@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/mvmd#1019. It replaces the last paragraph of [ADR 0074](./0074-the-guest-agents-write-and-patch-follow-no-link-and-a-write-creates-the-missing-directories-of-its-path.md)'s Decision, "A read, a listing and a search still follow links", for the read; the rest of that ADR stands.
+Drafted for garamsh/mica#1019. It replaces the last paragraph of [ADR 0074](./0074-the-guest-agents-write-and-patch-follow-no-link-and-a-write-creates-the-missing-directories-of-its-path.md)'s Decision, "A read, a listing and a search still follow links", for the read; the rest of that ADR stands.
 
 ## Context
 

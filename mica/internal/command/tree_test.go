@@ -25,13 +25,13 @@ func walk(c *cobra.Command, f func(*cobra.Command)) {
 func TestTree_EveryCommandAnswersHelpWithExitZero(t *testing.T) {
 	var paths [][]string
 	walk(newRoot(), func(c *cobra.Command) {
-		paths = append(paths, strings.Fields(strings.TrimPrefix(c.CommandPath(), "mvmctl")))
+		paths = append(paths, strings.Fields(strings.TrimPrefix(c.CommandPath(), "mica")))
 	})
 	req.Greater(t, len(paths), 9, "the walk found the whole tree")
 	for _, p := range paths {
 		var out, errOut bytes.Buffer
 		err := Run(append(append([]string{}, p...), "-h"), &out, &errOut)
-		name := "mvmctl " + strings.Join(p, " ")
+		name := "mica " + strings.Join(p, " ")
 		req.NoError(t, err, name)
 		text := out.String() + errOut.String()
 		assert.NotContains(t, text, "help requested", name)
@@ -55,7 +55,7 @@ func TestTree_CompletionIsGeneratedForBashAndZsh(t *testing.T) {
 		var out, errOut bytes.Buffer
 		req.NoError(t, Run([]string{"completion", shell}, &out, &errOut), shell)
 		assert.Contains(t, out.String(), marker, shell)
-		assert.Contains(t, out.String(), "mvmctl", shell)
+		assert.Contains(t, out.String(), "mica", shell)
 	}
 }
 
@@ -87,18 +87,18 @@ func runString(args ...string) (string, error) {
 	return out.String() + errOut.String(), err
 }
 
-// The patterns find a mvmctl command in a document: in a code span, or alone on a line.
+// The patterns find a mica command in a document: in a code span, or alone on a line.
 var (
-	spanOrLine = regexp.MustCompile("`(mvmctl [^`]+)`|^\\s*(mvmctl [^`]+)$")
+	spanOrLine = regexp.MustCompile("`(mica [^`]+)`|^\\s*(mica [^`]+)$")
 	wordsOnly  = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	flagToken  = regexp.MustCompile(`(?:^|[\s\[|(])(--[a-z][a-z0-9-]*)`)
 )
 
-// TestDocs_EveryMvmctlInvocationNamesACommandAndFlagsItHas reads each document under docs/ and
-// checks that the mvmctl commands it shows exist and take the flags it gives them. An ADR is left
+// TestDocs_EveryMicaInvocationNamesACommandAndFlagsItHas reads each document under docs/ and
+// checks that the mica commands it shows exist and take the flags it gives them. An ADR is left
 // out: its body is frozen once merged (docs/architecture/README.md §Rules 2), so it keeps naming a
 // command a later ADR removed.
-func TestDocs_EveryMvmctlInvocationNamesACommandAndFlagsItHas(t *testing.T) {
+func TestDocs_EveryMicaInvocationNamesACommandAndFlagsItHas(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "docs")
 	if _, err := os.Stat(root); err != nil {
 		t.Skip("the documents are not beside this module")
@@ -129,7 +129,7 @@ func TestDocs_EveryMvmctlInvocationNamesACommandAndFlagsItHas(t *testing.T) {
 // checkInvocation checks one invocation and returns 1 when it had flags to check.
 func checkInvocation(t *testing.T, path, inv string) int {
 	t.Helper()
-	fields := strings.Fields(strings.TrimPrefix(inv, "mvmctl "))
+	fields := strings.Fields(strings.TrimPrefix(inv, "mica "))
 	var words []string
 	for _, f := range fields {
 		if !wordsOnly.MatchString(f) {

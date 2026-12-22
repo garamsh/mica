@@ -18,15 +18,15 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // Runtimes maps each containerd runtime handler the node serves, such as
-// mvmd-light, to the runtime API of the mvmd that runs its VMM (ADR 0155
+// mica-light, to the runtime API of the micad that runs its VMM (ADR 0155
 // item 2).
 type Runtimes map[string]v1alpha2.RuntimeServiceClient
 
@@ -41,7 +41,7 @@ const (
 )
 
 // StopGrace is how long a VM is given to stop after a signal other than
-// SIGKILL before mvmd ends its VMM.
+// SIGKILL before micad ends its VMM.
 const StopGrace = 30 * time.Second
 
 // DefaultWatchInterval is how often a running container's VM is looked at to
@@ -74,10 +74,10 @@ const (
 // CRI sandbox of its Pod; a template's Machine carries it empty. A restored
 // Machine keeps its snapshot's annotations, so it marks the node agent's
 // Machines to the Reclaimer.
-const annotationSandboxID = "mvmd.garam.sh/sandbox-id"
+const annotationSandboxID = "mica.garam.sh/sandbox-id"
 
-// Shim serves the shim API (ADR 0126) on the node's mvmd: a Pod's sandbox is
-// the Pod's one VM, a Pod-form Machine on the mvmd its handler names, and each
+// Shim serves the shim API (ADR 0126) on the node's micad: a Pod's sandbox is
+// the Pod's one VM, a Pod-form Machine on the micad its handler names, and each
 // of the Pod's containers a container of that Machine (ADR 0193).
 type Shim struct {
 	v1alpha1.UnimplementedShimServiceServer
@@ -109,10 +109,10 @@ type Shim struct {
 	// state read across it as the container's end.
 	restarts map[string]uint64
 	// relayed holds, per running container, a channel closed once the relay
-	// of its output has reached the end mvmd holds.
+	// of its output has reached the end micad holds.
 	relayed map[string]chan struct{}
 	// busy holds, per process, what a call does to it outside s.mu while it
-	// waits on mvmd: a Start booting or restoring a container's VM or
+	// waits on micad: a Start booting or restoring a container's VM or
 	// starting an exec, or a Delete ending a container's VM. A second Start
 	// or a Delete of that process is refused meanwhile.
 	busy map[procKey]string
@@ -381,7 +381,7 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 		return nil, runtimeError("read runtime info", err)
 	}
 	if info.GetRelease() < podFormRelease {
-		return nil, status.Errorf(codes.FailedPrecondition, "the mvmd of runtime handler %q serves release %d of the runtime API; a Pod's one VM needs release %d", c.Handler, info.GetRelease(), podFormRelease)
+		return nil, status.Errorf(codes.FailedPrecondition, "the micad of runtime handler %q serves release %d of the runtime API; a Pod's one VM needs release %d", c.Handler, info.GetRelease(), podFormRelease)
 	}
 	// The Pod's probes are the main container's, but their annotation is the
 	// Pod's, so a malformed one is refused before a VM is made or restored.
@@ -396,7 +396,7 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 		return nil, invalid(err)
 	}
 	if len(plan.pulls) > 0 && info.GetRelease() < imageVolumeRelease {
-		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has an image volume, which needs release %d of the runtime API; the mvmd of runtime handler %q serves release %d", imageVolumeRelease, c.Handler, info.GetRelease())
+		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has an image volume, which needs release %d of the runtime API; the micad of runtime handler %q serves release %d", imageVolumeRelease, c.Handler, info.GetRelease())
 	}
 	c.Layout = plan.layout
 	from, err := s.restoredSnapshot(ctx, c, plan.images())
@@ -792,7 +792,7 @@ func (s *Shim) createMachine(ctx context.Context, runtime v1alpha2.RuntimeServic
 		Pod:           &v1alpha2.PodForm{Volumes: m.volumes, ShareProcessNamespace: m.share},
 		Annotations:   map[string]string{annotationSandboxID: m.sandboxID},
 	}
-	cgroup, err := s.podCgroup(ctx, runtime, m.handler, m.cgroup, cgroupRelease, "the VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before the cgroup")
+	cgroup, err := s.podCgroup(ctx, runtime, m.handler, m.cgroup, cgroupRelease, "the VM does not run in the Pod's cgroup: the handler's micad serves a release of the runtime API before the cgroup")
 	if err != nil {
 		return runtimeError("read runtime info", err)
 	}
@@ -980,9 +980,9 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 	return status.Errorf(codes.FailedPrecondition, "sandbox %q ended while it started", c.ID)
 }
 
-// endVM ends what a sandbox being deleted holds on mvmd, its VM and its
+// endVM ends what a sandbox being deleted holds on micad, its VM and its
 // snapshots, outside s.mu, which the caller holds and holds again on return,
-// so no other call waits on mvmd's answers. The sandbox is busy meanwhile,
+// so no other call waits on micad's answers. The sandbox is busy meanwhile,
 // and what was ended is recorded on return, an error's included.
 func (s *Shim) endVM(ctx context.Context, c *container) error {
 	k := procKey{c.ID, ""}
@@ -1033,7 +1033,7 @@ func (s *Shim) wakeFor(ctx context.Context, sandboxID string) error {
 }
 
 // startExec starts a registered exec in its container outside s.mu, which the
-// caller holds and holds again on return, so no other call waits on mvmd's
+// caller holds and holds again on return, so no other call waits on micad's
 // answer. A Kill of the exec meanwhile is answered first: the command started
 // for it is killed and the Start is refused. A second Start or a Delete of the
 // exec is refused until the start returns.
@@ -1054,7 +1054,7 @@ func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *pr
 		return status.Errorf(codes.FailedPrecondition, "sandbox %q is not held", c.SandboxID)
 	}
 	// The runtime's exec id is new for each start, so an exec id containerd
-	// uses again after a delete is a new command on mvmd too.
+	// uses again after a delete is a new command on micad too.
 	p.RuntimeExecID = fmt.Sprintf("%s-%d", execID, p.PID)
 	req := &v1alpha2.ExecRequest{
 		ExecId:     p.RuntimeExecID,
@@ -1170,7 +1170,7 @@ func (s *Shim) Kill(ctx context.Context, req *v1alpha1.KillRequest) (*v1alpha1.K
 	err = s.save()
 	s.mu.Unlock()
 	// The signals to running execs are sent once the records' lock is let
-	// go, so no other call waits on mvmd's answers.
+	// go, so no other call waits on micad's answers.
 	for _, signal := range signals {
 		err = errors.Join(err, signal(ctx))
 	}

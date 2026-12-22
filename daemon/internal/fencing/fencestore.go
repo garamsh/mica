@@ -3,10 +3,10 @@ package fencing
 import (
 	"context"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
-// FenceStore is mvmd's durable record of each fenced Machine's own fence. A
+// FenceStore is micad's durable record of each fenced Machine's own fence. A
 // record that was never renewed has no expiry and no renewal number: the
 // Machine is enrolled and its fence not armed.
 type FenceStore interface {

@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/runlink"
-	"github.com/garamsh/mvmd/daemon/internal/supervisor"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/runlink"
+	"github.com/garamsh/mica/daemon/internal/supervisor"
 )
 
 // The VMM of a real test sees the files of its description at the fixed
@@ -34,8 +34,8 @@ import (
 // mount namespace of root's.
 
 const (
-	rootEnv      = "MVMD_REAL_ROOT"
-	rootCheckEnv = "MVMD_REAL_ROOT_CHECK"
+	rootEnv      = "MICA_REAL_ROOT"
+	rootCheckEnv = "MICA_REAL_ROOT_CHECK"
 )
 
 // Main is the TestMain of a Driver's real test, which runs the tests inside the

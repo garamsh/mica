@@ -1,6 +1,6 @@
 # ADR 0124: a person renews its certificate for a new key in its last 90 days, the renewal revokes the old one, a person is revoked by name, and a person's authority files trust the authority by its key, superseding ADR 0121 in part
 
-> Status: retired by PR #1250: mvm-signer was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: mica-signer was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-11-28
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

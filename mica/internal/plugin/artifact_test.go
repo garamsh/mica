@@ -18,10 +18,10 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/memory"
 
-	libplugin "github.com/garamsh/mvmd/lib/plugin"
-	"github.com/garamsh/mvmd/lib/trust"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
-	"github.com/garamsh/mvmd/mvmctl/internal/plugin"
+	libplugin "github.com/garamsh/mica/lib/plugin"
+	"github.com/garamsh/mica/lib/trust"
+	"github.com/garamsh/mica/lib/workspaceapi"
+	"github.com/garamsh/mica/mica/internal/plugin"
 )
 
 func config() libplugin.Config {

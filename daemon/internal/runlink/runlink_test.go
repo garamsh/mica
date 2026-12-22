@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/runlink"
+	"github.com/garamsh/mica/daemon/internal/runlink"
 )
 
 func inode(t *testing.T, path string) uint64 {

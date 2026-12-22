@@ -1,13 +1,13 @@
 # ADR 0042: the groups engine plans from observation alone and replaces a stateful member only after its fence has passed
 
-> Status: retired by PR #1250: orch's groups engine was removed with orch (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: orch's groups engine was removed with orch (garamsh/mica#1148); it was accepted
 > Date: 2026-11-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
 ## Context
 
-orch keeps groups of microVMs on hosts it reaches through the host API (aurora#811, #113 phase O3). Three questions decide its shape. What the engine remembers between passes: a remembered intent survives an orch restart only if it is persisted, and then it can disagree with the hosts. When a rolling update, a drain or a lost host may remove a member: a bound has to be stated once. When a stateful member may be replaced: its data lives on one host, and a second instance beside a running first one is worse than a short outage. mvmd now ends a Machine's VMM when its own fence deadline lapses, even with mvmd down (garamsh/mvmd#747), and reports `fence_lapsed_at`.
+orch keeps groups of microVMs on hosts it reaches through the host API (aurora#811, #113 phase O3). Three questions decide its shape. What the engine remembers between passes: a remembered intent survives an orch restart only if it is persisted, and then it can disagree with the hosts. When a rolling update, a drain or a lost host may remove a member: a bound has to be stated once. When a stateful member may be replaced: its data lives on one host, and a second instance beside a running first one is worse than a short outage. micad now ends a Machine's VMM when its own fence deadline lapses, even with micad down (garamsh/mica#747), and reports `fence_lapsed_at`.
 
 ## Decision
 

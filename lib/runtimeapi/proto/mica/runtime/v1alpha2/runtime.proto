@@ -1,13 +1,13 @@
-// The mvmd runtime API, version v1alpha2. Its meaning is fixed by
+// The micad runtime API, version v1alpha2. Its meaning is fixed by
 // docs/architecture/runtime-api.md; this file is the encoding.
 syntax = "proto3";
 
-package mvmd.runtime.v1alpha2;
+package mica.runtime.v1alpha2;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2;v1alpha2";
+option go_package = "github.com/garamsh/mica/lib/runtimeapi/v1alpha2;v1alpha2";
 
 // RuntimeService is the whole runtime API. Every call ends in an outcome kind
 // (OutcomeKind). A success is an OK status; every other kind is a non-OK
@@ -213,7 +213,7 @@ message DiskAttachment {
   // Where the guest mounts the disk's filesystem before the entrypoint runs,
   // read-only when read_only is set. Empty mounts nothing. The path is
   // absolute and clean, not "/", and not under /proc, /sys, /dev or
-  // /run/mvmd, and the disk's filesystem is ext4, or the call is rejected.
+  // /run/mica, and the disk's filesystem is ext4, or the call is rejected.
   string mount_path = 3;
 }
 
@@ -376,7 +376,7 @@ message HostDirectory {
   // holds is CONFLICT naming it.
   string path = 1;
   // Where the guest mounts it: absolute and clean, not "/", not under /proc,
-  // /sys, /dev or /run/mvmd, and not a mount path of a disk of the Machine.
+  // /sys, /dev or /run/mica, and not a mount path of a disk of the Machine.
   string mount_path = 2;
   // Set by the node in Inspect and List: the uid and gid of the directory's
   // owner, which every write of the guest lands as. Ignored at Create.
@@ -478,7 +478,7 @@ message ProbeResult {
   string container = 8;
 }
 
-// An environment variable of the entrypoint. The value may be secret: mvmd
+// An environment variable of the entrypoint. The value may be secret: micad
 // never logs it, puts it in an error or returns it.
 message EnvVar {
   string name = 1;
@@ -488,9 +488,9 @@ message EnvVar {
 // A file placed in the guest before the entrypoint runs.
 message File {
   // Absolute and clean (no "." or ".." element, no empty element, no trailing
-  // slash), not "/", and not under /proc, /sys, /dev or /run/mvmd.
+  // slash), not "/", and not under /proc, /sys, /dev or /run/mica.
   string path = 1;
-  // The content. It may be secret: mvmd never logs it, puts it in an error or
+  // The content. It may be secret: micad never logs it, puts it in an error or
   // returns it.
   bytes content = 2;
   // The permission bits, at most 07777.
@@ -574,9 +574,9 @@ message CreateMachineRequest {
   // naming the prefix. A prefix that overlaps the node's Machine prefix or an
   // address or prefix another Machine holds is CONFLICT naming the prefix. The
   // prefixes are fixed for the Machine's life and released at Delete Machine.
-  // mvmd does not configure them in the guest.
+  // micad does not configure them in the guest.
   repeated string routed_prefixes = 18;
-  // Optional, default false; both forms accept it (ADR 0062). When set, mvmd
+  // Optional, default false; both forms accept it (ADR 0062). When set, micad
   // starts the Machine again at the first arming of the fencing deadline in a
   // new host boot if it was Running, or being started, when the host went down
   // and no Stop, Pause or Delete was asked for it since. A Machine whose VMM
@@ -585,7 +585,7 @@ message CreateMachineRequest {
   // Optional, default false; both forms accept it (ADR 0064). The Machine has a
   // deadline of its own that the client renews with RenewDeadline naming the
   // Machine. It is not armed at creation, and the Machine is refused Start
-  // until it is. When it lapses mvmd ends this Machine's VMM and no other.
+  // until it is. When it lapses micad ends this Machine's VMM and no other.
   bool fenced = 20;
   // Optional (ADR 0069). The IPv4 address the Machine is to have, in place of
   // the one the node would choose, so that a client can know it before it
@@ -603,7 +603,7 @@ message CreateMachineRequest {
   // outcomes. Empty leaves the choice to the node.
   string requested_ipv6 = 22;
   // Optional (ADR 0073). Text the client keeps with the Machine, opaque to
-  // mvmd: it is written here, never changed, and reported by Inspect and List
+  // micad: it is written here, never changed, and reported by Inspect and List
   // in every state, so a client can read back what it created. A key and a
   // value are valid UTF-8 with no NUL, and a key is not empty. The keys and
   // values together are at most 16384 bytes, counted in bytes and not in
@@ -631,7 +631,7 @@ message CreateMachineRequest {
   // "<prefix>-<name>.scope" under the slice's path ("a-b.slice" is
   // "/a.slice/a-b.slice"). Any other text, and a systemd form whose slice is
   // not a slice name, is REJECTED, naming the field. The cgroup's parent must
-  // exist when the Machine starts; mvmd makes the cgroup itself at each start,
+  // exist when the Machine starts; micad makes the cgroup itself at each start,
   // with "vmm" and "supervisor" below it, and removes the three once the VMM
   // has ended. A start whose parent is gone fails and leaves the Machine
   // Stopped. Empty keeps the node's own parents. Both forms of Machine accept
@@ -1308,15 +1308,15 @@ message DriverLimits {
 
 // NodeCapacity is what the node has, as totals it measures. It is not what is
 // left after the Machines' share: a client derives that from List, which
-// reports each Machine's resources. mvmd admits no call by the measured
+// reports each Machine's resources. micad admits no call by the measured
 // figures; machine_limit is a configured count, which a call finds spent.
 message NodeCapacity {
   // The logical CPUs the node's processes may run on, as the kernel's
-  // sched_getaffinity reports them for mvmd, which its VMMs inherit.
+  // sched_getaffinity reports them for micad, which its VMMs inherit.
   uint32 cpus = 1;
   // The host's total memory in bytes: MemTotal of /proc/meminfo.
   uint64 memory_bytes = 2;
-  // The total size in bytes of the filesystem of mvmd's state directory, which
+  // The total size in bytes of the filesystem of micad's state directory, which
   // holds the disks, the snapshots and the image store: statfs f_blocks times
   // f_frsize.
   uint64 state_total_bytes = 3;
@@ -1397,7 +1397,7 @@ message RemoveBootSetResponse {}
 
 message GetRuntimeInfoResponse {
   // The API versions served, as package identifiers (for example
-  // "mvmd.runtime.v1alpha2").
+  // "mica.runtime.v1alpha2").
   repeated string api_versions = 1;
   repeated DriverInfo drivers = 2;
   NodeCapacity capacity = 3;
@@ -1423,7 +1423,7 @@ message GetRuntimeInfoResponse {
   uint32 release = 8;
   // How many of its latest events the node holds for a watcher that resumes
   // (release 3, ADR 0164): a WatchEvents after any of the latest
-  // event_retention sequences this run of mvmd emitted is served without
+  // event_retention sequences this run of micad emitted is served without
   // resync_required, unless the watcher reads too slowly. Zero is a node
   // older than release 3, which states none.
   uint32 event_retention = 9;
@@ -1626,7 +1626,7 @@ enum OutputStream {
 
 // OutputChunk is output of the command. offset is the position of the chunk's
 // first byte in the exec's output as one sequence, stdout and stderr in the
-// order mvmd received them.
+// order micad received them.
 message OutputChunk {
   OutputStream stream = 1;
   uint64 offset = 2;
@@ -1662,7 +1662,7 @@ message SignalExecResponse {}
 // WriteExecInputRequest writes to the input of a command that was started
 // with ExecRequest.stdin or ExecRequest.terminal, at a byte offset of the
 // input as one sequence, and optionally closes it. A repeat is safe: the bytes
-// before the offset mvmd has taken are skipped.
+// before the offset micad has taken are skipped.
 message WriteExecInputRequest {
   string machine_id = 1;
   string exec_id = 2;

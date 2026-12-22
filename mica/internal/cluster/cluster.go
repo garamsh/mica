@@ -1,7 +1,7 @@
-// Package cluster is mvmctl's reading of a Kubernetes cluster that runs mvmd,
-// through the operator's kubeconfig: the order an upgrade replaces mvmd's parts
+// Package cluster is mica's reading of a Kubernetes cluster that runs micad,
+// through the operator's kubeconfig: the order an upgrade replaces micad's parts
 // in (ADR 0120 item 6, ADR 0188 item 8), and a node's Sandboxes suspended
-// across its reboot (ADR 0188 item 9). It reads and writes only what mvmd's
+// across its reboot (ADR 0188 item 9). It reads and writes only what MICA's
 // chart installed and what its Sandboxes are; it upgrades and reboots nothing.
 package cluster
 
@@ -12,16 +12,16 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/garamsh/mvmd/lib/release"
+	"github.com/garamsh/mica/lib/release"
 )
 
 // State is what a cluster's parts are, as read from it. A Release left empty
 // was not readable, and Problem says why.
 type State struct {
-	// CRDs are mvmd's own CustomResourceDefinitions, each by its release
+	// CRDs are micad's own CustomResourceDefinitions, each by its release
 	// label.
 	CRDs []Part
-	// Controller is mvm-controller, by the annotation it writes on its
+	// Controller is mica-controller, by the annotation it writes on its
 	// RuntimeClasses.
 	Controller Part
 	// Gateway is the egress gateway's DaemonSet by its release label, or nil
@@ -31,14 +31,14 @@ type State struct {
 	Nodes []Node
 }
 
-// Part is one part of mvmd and its release.
+// Part is one part of MICA and its release.
 type Part struct {
 	Name    string
 	Release string
 	Problem string
 }
 
-// Node is a node mvmd runs on: its node agent, by its Pod's release label, and
+// Node is a node micad runs on: its node agent, by its Pod's release label, and
 // its window with its shim and the controller, by the Node's condition.
 type Node struct {
 	Name  string
@@ -121,7 +121,7 @@ func NewPlan(s State, shipped Shipped) (Plan, error) {
 	}
 
 	if len(s.CRDs) == 0 {
-		p.Refusals = append(p.Refusals, "the release of mvmd's CRDs cannot be read: the cluster has no CRD of sandbox.garam.sh")
+		p.Refusals = append(p.Refusals, "the release of MICA's CRDs cannot be read: the cluster has no CRD of sandbox.garam.sh")
 	}
 	var crds []string
 	for _, c := range s.CRDs {
@@ -159,7 +159,7 @@ func NewPlan(s State, shipped Shipped) (Plan, error) {
 		}
 		if n.Talos {
 			step.Title += " (rebooting)"
-			step.Note = fmt.Sprintf("Talos reboots this node: run mvmctl cluster suspend-node %s before its upgrade and mvmctl cluster resume-node %s after", n.Name, n.Name)
+			step.Note = fmt.Sprintf("Talos reboots this node: run mica cluster suspend-node %s before its upgrade and mica cluster resume-node %s after", n.Name, n.Name)
 		}
 		p.Steps = append(p.Steps, step)
 		if shipped.VMMs != nil {
@@ -168,7 +168,7 @@ func NewPlan(s State, shipped Shipped) (Plan, error) {
 	}
 	switch {
 	case shipped.VMMs == nil:
-		p.Warnings = []string{fmt.Sprintf("cannot tell whether the VMs saved on the nodes are restored after the upgrade: %s; run the mvmctl of %s", shipped.Problem, target)}
+		p.Warnings = []string{fmt.Sprintf("cannot tell whether the VMs saved on the nodes are restored after the upgrade: %s; run the mica of %s", shipped.Problem, target)}
 	case len(p.Warnings) > 0:
 		p.Warnings = append(p.Warnings, vmmAdvice)
 	}

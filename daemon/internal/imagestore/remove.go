@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // List implements machine.ImageStore: every listed image, ordered by the

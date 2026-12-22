@@ -1,6 +1,6 @@
 #!/bin/bash
 # Fetches the pinned containerd and crictl the e2e test of the containerd path runs: containerd with
-# its CRI plugin runs containerd-shim-mvmd-v2 for a Pod of an mvmd handler, and crictl drives that
+# its CRI plugin runs containerd-shim-mica-v2 for a Pod of a MICA handler, and crictl drives that
 # containerd as the kubelet does. Each tarball is verified by SHA-256 before it is unpacked. The
 # digests are the ones each release publishes beside the asset (containerd's .sha256sum, crictl's
 # .sha256), checked against the files as downloaded.
@@ -78,6 +78,6 @@ install -m 0755 "$work/crictl" "$out/crictl"
 echo "fetch.sh: containerd $CONTAINERD_VERSION and crictl $CRICTL_VERSION, from their pinned tarballs"
 
 {
-  echo "MVMD_E2E_CONTAINERD=$out/containerd"
-  echo "MVMD_E2E_CRICTL=$out/crictl"
+  echo "MICA_E2E_CONTAINERD=$out/containerd"
+  echo "MICA_E2E_CRICTL=$out/crictl"
 } >"$out/inputs.env"

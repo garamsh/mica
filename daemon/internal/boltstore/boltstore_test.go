@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/garamsh/mvmd/daemon/internal/boltstore"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/boltstore"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func spec() machine.Spec {
@@ -139,7 +139,7 @@ func TestStore_OneProcessHoldsTheFile(t *testing.T) {
 	defer db.Close()
 	_, err = boltstore.Open(dir)
 	require.Error(t, err, "a second open of the same file does not wait for the first")
-	assert.FileExists(t, filepath.Join(dir, "mvmd.db"))
+	assert.FileExists(t, filepath.Join(dir, "micad.db"))
 }
 
 func TestStore_UndecodableRecordIsReturnedUnreadableBesideTheOthers(t *testing.T) {
@@ -150,7 +150,7 @@ func TestStore_UndecodableRecordIsReturnedUnreadableBesideTheOthers(t *testing.T
 	require.NoError(t, db.Machines().Save(ctx, records()[0]))
 	require.NoError(t, db.Close())
 
-	raw, err := bolt.Open(filepath.Join(dir, "mvmd.db"), 0o600, nil)
+	raw, err := bolt.Open(filepath.Join(dir, "micad.db"), 0o600, nil)
 	require.NoError(t, err)
 	require.NoError(t, raw.Update(func(tx *bolt.Tx) error {
 		return tx.Bucket([]byte("machines")).Put([]byte("a-broken"), []byte("{not json"))

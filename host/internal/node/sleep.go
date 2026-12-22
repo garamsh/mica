@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // ConditionSleep is the Sandbox condition that reports a VM sleeping under

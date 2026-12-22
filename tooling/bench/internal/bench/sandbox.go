@@ -21,7 +21,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // SandboxResource is the kubernetes-sigs/agent-sandbox Sandbox a workspace is (ADR 0118 item 1).
@@ -45,8 +45,8 @@ const (
 // containerName is the benchmark Pod's one container, the VM the node agent runs.
 const containerName = "bench"
 
-// benchLabel marks every Sandbox mvm-bench makes, so an operator finds one a killed run left.
-var benchLabel = map[string]any{"app.kubernetes.io/name": "mvm-bench"}
+// benchLabel marks every Sandbox mica-bench makes, so an operator finds one a killed run left.
+var benchLabel = map[string]any{"app.kubernetes.io/name": "mica-bench"}
 
 // Sandbox is the Backend that runs the scenarios on Sandboxes: each is made and deleted through
 // the API server, and put to sleep, woken and asked an exec through the node API at the endpoint

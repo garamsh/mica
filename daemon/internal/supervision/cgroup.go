@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/statedir"
 )
 
 // vmmControllers are the controllers a VMM's cgroup limits it with (ADR 0015).
@@ -38,7 +38,7 @@ func (a *Adapter) createVMMCgroup(id machine.MachineID) (string, error) {
 	return path, nil
 }
 
-// Names of the two cgroups mvmd makes below a Machine's own cgroup: the
+// Names of the two cgroups micad makes below a Machine's own cgroup: the
 // cgroup v2 rule that a cgroup with controllers enabled for its children holds
 // no process of its own puts the VMM and its supervisor in children of it.
 const (
@@ -47,7 +47,7 @@ const (
 )
 
 // cgroupPlacement is where a Machine's supervisor and VMM run: the
-// supervisor's cgroup ("" for mvmd's own) and the VMM's.
+// supervisor's cgroup ("" for micad's own) and the VMM's.
 type cgroupPlacement struct {
 	supervisor, vmm string
 }
@@ -81,7 +81,7 @@ func (a *Adapter) placeCgroups(id machine.MachineID, stateDir, cgroup string) (c
 	}
 	// The kubelet enables the controllers of a Pod's ancestors and not of the
 	// Pod's cgroup, which holds no process; an OCI runtime enables them there
-	// as it makes a container's cgroup, and mvmd does the same, or the
+	// as it makes a container's cgroup, and micad does the same, or the
 	// Machine's cgroup has none to enable for its children.
 	if err := os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte(vmmControllers), 0o644); err != nil {
 		return cgroupPlacement{}, fmt.Errorf("enable %q in %s: %w", vmmControllers, parent, err)

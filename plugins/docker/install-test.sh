@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # install-test.sh runs the docker Feature's install.sh as a build runs it, against stand-ins of
 # apt-get, curl, gpg, dpkg and update-alternatives, with /etc, /var, os-release and the prefix in a
-# temporary directory (MVMD_PLUGIN_ROOT). It checks the packages asked for, that Docker's source is named to apt with
+# temporary directory (MICA_PLUGIN_ROOT). It checks the packages asked for, that Docker's source is named to apt with
 # the key fetched for the base's ID and with the base's own sources beside it while /etc/apt is
 # left as it was, that a write the packages' scripts make under /var outside the trees a build
 # drops is put back while one inside them is left, and that a key of another fingerprint, a base
 # that is neither Debian nor Ubuntu and a base without apt-get fail the install, that iptables and
-# ip6tables are set to the legacy ones, and that the service program mvmd-docker is installed. It
+# ip6tables are set to the legacy ones, and that the service program mica-docker is installed. It
 # checks that devcontainer-feature.json names its directory as its id and none of the members a plugin layer
 # cannot carry (ADR 0152 item 3).
 set -euo pipefail
@@ -34,10 +34,10 @@ case " $* " in
     for arg in "$@"; do
       case $arg in Dir::Etc::sourceparts=*) ls "${arg#*=}" >"$LOG.sources"; cat "${arg#*=}/docker.list" >"$LOG.list" ;; esac
     done
-    mkdir -p "$MVMD_PLUGIN_ROOT/var/lib/docker" "$MVMD_PLUGIN_ROOT/var/lib/apt/lists"
-    echo state >"$MVMD_PLUGIN_ROOT/var/lib/docker/engine-id"
-    echo changed >"$MVMD_PLUGIN_ROOT/var/lib/pam/seen"
-    echo list >"$MVMD_PLUGIN_ROOT/var/lib/apt/lists/docker"
+    mkdir -p "$MICA_PLUGIN_ROOT/var/lib/docker" "$MICA_PLUGIN_ROOT/var/lib/apt/lists"
+    echo state >"$MICA_PLUGIN_ROOT/var/lib/docker/engine-id"
+    echo changed >"$MICA_PLUGIN_ROOT/var/lib/pam/seen"
+    echo list >"$MICA_PLUGIN_ROOT/var/lib/apt/lists/docker"
     ;;
 esac
 STUB
@@ -79,7 +79,7 @@ run() {
   : >"$work/log"; : >"$work/log.curl"; : >"$work/log.alternatives"
   (
     cd "$here"
-    env -i PATH="$path" LOG="$work/log" TMPDIR="$work" MVMD_PLUGIN_ROOT="$root" PREFIX="$root/usr/local" "$@" bash ./install.sh >"$work/out" 2>&1
+    env -i PATH="$path" LOG="$work/log" TMPDIR="$work" MICA_PLUGIN_ROOT="$root" PREFIX="$root/usr/local" "$@" bash ./install.sh >"$work/out" 2>&1
   ) || { cat "$work/out" >&2; return 1; }
   echo "$root"
 }
@@ -102,7 +102,7 @@ grep -Eq '^deb \[arch=amd64 signed-by=[^]]*/docker.gpg\] https://download.docker
 [ ! -e "$r/var/lib/docker" ] || fail "the new /var/lib/docker was left"
 [ "$(cat "$work/log.alternatives")" = $'--set iptables /usr/sbin/iptables-legacy\n--set ip6tables /usr/sbin/ip6tables-legacy' ] \
   || fail "iptables was set as $(cat "$work/log.alternatives")"
-cmp -s "$r/usr/local/bin/mvmd-docker" "$here/mvmd-docker" && [ -x "$r/usr/local/bin/mvmd-docker" ] || fail "mvmd-docker was not installed"
+cmp -s "$r/usr/local/bin/mica-docker" "$here/mica-docker" && [ -x "$r/usr/local/bin/mica-docker" ] || fail "mica-docker was not installed"
 [ "$(cat "$r/var/lib/pam/seen")" = seen ] || fail "the changed /var/lib/pam/seen was not put back"
 [ "$(date -r "$r/var/lib/pam/seen" +%Y)" = 2020 ] || fail "/var/lib/pam/seen was put back with another time"
 [ "$(cat "$r/var/lib/apt/lists/docker")" = list ] || fail "a write under /var/lib/apt, which a build drops, was undone"

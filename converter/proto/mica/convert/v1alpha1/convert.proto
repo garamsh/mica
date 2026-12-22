@@ -4,7 +4,7 @@
 // this file is the encoding.
 syntax = "proto3";
 
-package mvmd.convert.v1alpha1;
+package mica.convert.v1alpha1;
 
 // ConvertService is the converter's channel. The converter serves it over
 // vsock, on port 1025, in the converter microVM, and serves one conversion.

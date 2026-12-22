@@ -3,7 +3,7 @@
 # ($1, debian:bookworm by default) with the base's packages from the network, as root as a build
 # runs it, and starts its four services in the order the plugin names them, as the Guest Agent
 # does. It checks that the install wrote nothing outside /usr, /opt and /etc but the trees a build
-# drops, compared as mvmctl plugin build compares them (ADR 0152 item 3), so a build would not
+# drops, compared as mica plugin build compares them (ADR 0152 item 3), so a build would not
 # refuse it; that a WebSocket client of port 6080 gets the VNC server's RFB version string; and
 # that the VNC port answers on the loopback only. It needs docker and the network, so make test
 # does not run it: make test-display does.
@@ -31,7 +31,7 @@ entries >/tmp/after
 diff /tmp/before /tmp/after || fail "the install wrote outside /usr, /opt and /etc and the trees a build drops"
 
 for service in screen wm vnc web; do
-  "/usr/local/bin/mvmd-display-$service" >"/tmp/$service.log" 2>&1 &
+  "/usr/local/bin/mica-display-$service" >"/tmp/$service.log" 2>&1 &
 done
 
 python3 -I - <<'PY' || { tail -n 5 /tmp/*.log; fail "no RFB version string over websockify"; }

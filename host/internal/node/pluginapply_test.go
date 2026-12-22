@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/plugin"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/plugin"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // addPluginOf puts in reg a plugin built for base that needs requires and runs services.

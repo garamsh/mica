@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/podpolicy
+module github.com/garamsh/mica/lib/podpolicy
 
 go 1.26.0
 

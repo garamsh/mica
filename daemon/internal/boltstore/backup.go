@@ -13,11 +13,11 @@ import (
 // the file dest, which it does not overwrite, and returns the bytes written
 // (ADR 0071). It opens the database read-only and makes no change to it, and
 // it fails after a second, as Open does, while another process holds the file:
-// a running mvmd holds it, so the copy is made with mvmd stopped. The copy is
+// a running micad holds it, so the copy is made with micad stopped. The copy is
 // made beside dest and renamed into place after it is synced, so a failure
 // leaves no partial file named dest.
 func Backup(dir, dest string) (int64, error) {
-	path := filepath.Join(dir, "mvmd.db")
+	path := filepath.Join(dir, "micad.db")
 	if _, err := os.Stat(dest); err == nil {
 		return 0, fmt.Errorf("%s exists and is not overwritten", dest)
 	}
@@ -26,7 +26,7 @@ func Backup(dir, dest string) (int64, error) {
 		return 0, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer db.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(dest), ".mvmd-backup-")
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".mica-backup-")
 	if err != nil {
 		return 0, fmt.Errorf("make the copy beside %s: %w", dest, err)
 	}

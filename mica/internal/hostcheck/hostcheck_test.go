@@ -11,14 +11,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck"
+	"github.com/garamsh/mica/mica/internal/hostcheck"
 )
 
 const (
 	release    = "6.12.57+deb13-amd64"
-	stateDir   = "/var/lib/mvmd"
-	imageCache = "/var/lib/mvmd/images"
-	cacheCond  = "mvmd's image cache /var/lib/mvmd/images on a file system with fs-verity"
+	stateDir   = "/var/lib/mica"
+	imageCache = "/var/lib/mica/images"
+	cacheCond  = "micad's image cache /var/lib/mica/images on a file system with fs-verity"
 	landlockC  = "Landlock ABI 6 or later, with landlock in the active LSM list"
 )
 
@@ -160,7 +160,7 @@ func TestCheck_NamesTheOneConditionAHostMisses(t *testing.T) {
 			f.kernel.abi = 0
 		}, landlockC, "the kernel offers no Landlock"},
 		{"Landlock ABI 5", func(f fixture) { f.kernel.abi = 5 },
-			landlockC, "the kernel reports Landlock ABI 5, which lacks ABI 6's scoping of abstract Unix sockets and signals that mvmd's supervisor confines each VMM with, so mvmd refuses to start: boot a 6.12 or later kernel"},
+			landlockC, "the kernel reports Landlock ABI 5, which lacks ABI 6's scoping of abstract Unix sockets and signals that micad's supervisor confines each VMM with, so micad refuses to start: boot a 6.12 or later kernel"},
 		{"a kernel built without Landlock", func(f fixture) {
 			setConfig(f, "CONFIG_SECURITY_LANDLOCK", "")
 			f.root["sys/kernel/security/lsm"] = &fstest.MapFile{Data: []byte("lockdown,capability,yama,selinux,bpf\n")}
@@ -168,7 +168,7 @@ func TestCheck_NamesTheOneConditionAHostMisses(t *testing.T) {
 		}, landlockC, "the kernel is built without CONFIG_SECURITY_LANDLOCK, so no lsm= boot parameter turns Landlock on"},
 		{"IPv4 forwarding off", func(f fixture) {
 			f.root["proc/sys/net/ipv4/ip_forward"] = &fstest.MapFile{Data: []byte("0\n")}
-		}, "IPv4 forwarding, net.ipv4.ip_forward = 1", "reads \"0\": the mvmd package's /usr/lib/sysctl.d/60-mvmd.conf sets it at boot"},
+		}, "IPv4 forwarding, net.ipv4.ip_forward = 1", "reads \"0\": the micad package's /usr/lib/sysctl.d/60-mica.conf sets it at boot"},
 		{"cgroup v1 or hybrid at /sys/fs/cgroup", func(f fixture) {
 			f.root["proc/self/mountinfo"] = &fstest.MapFile{Data: []byte(strings.Replace(fitMountinfo, "- cgroup2 cgroup2", "- tmpfs tmpfs", 1))}
 		}, "cgroup v2 as the unified hierarchy at /sys/fs/cgroup", "systemd.unified_cgroup_hierarchy=1"},
@@ -208,12 +208,12 @@ func TestCheck_NamesTheOneConditionAHostMisses(t *testing.T) {
 		{"no WireGuard", func(f fixture) { setConfig(f, "CONFIG_WIREGUARD", "") },
 			"WireGuard", "built without CONFIG_WIREGUARD"},
 		{"an image cache on XFS", func(f fixture) { f.kernel.fs.Type = "xfs" },
-			cacheCond, "is on XFS, which has no fs-verity: put the image cache on an ext4 with the verity feature in a file, as mvmctl host image-cache does"},
+			cacheCond, "is on XFS, which has no fs-verity: put the image cache on an ext4 with the verity feature in a file, as mica host image-cache does"},
 		{"an image cache on tmpfs", func(f fixture) { f.kernel.fs.Type = "tmpfs" },
 			cacheCond, "is on tmpfs"},
 		{"ext4 without verity, read at the nearest directory", func(f fixture) {
 			f.kernel.fs.Dir, f.kernel.verity = "/var/lib", false
-		}, cacheCond, "(read at /var/lib, the nearest directory that exists) is on ext2, ext3 or ext4 without the verity feature: put the image cache on an ext4 with the verity feature in a file, as mvmctl host image-cache does for the state directory /var/lib/mvmd, or turn the feature on with tune2fs -O verity"},
+		}, cacheCond, "(read at /var/lib, the nearest directory that exists) is on ext2, ext3 or ext4 without the verity feature: put the image cache on an ext4 with the verity feature in a file, as mica host image-cache does for the state directory /var/lib/mica, or turn the feature on with tune2fs -O verity"},
 		{"f2fs without verity", func(f fixture) { f.kernel.fs.Type, f.kernel.verity = "f2fs", false },
 			cacheCond, "mkfs.f2fs -O verity"},
 		{"btrfs without fs-verity", func(f fixture) { f.kernel.fs.Type, f.kernel.verity = "btrfs", false },
@@ -287,11 +287,11 @@ func TestCheck_NamesWhatADesktopKernelLacks(t *testing.T) {
 	}{
 		{"Ubuntu 24.04's general-availability kernel, 6.8 with ABI 4", "6.8.0-88-generic", ubuntu, 4, "lockdown,capability,landlock,yama,apparmor", true, map[string]string{
 			"Linux 6.12 or later": "the kernel is 6.8.0-88-generic: " + hwe,
-			landlockC:             "the kernel reports Landlock ABI 4, which lacks ABI 6's scoping of abstract Unix sockets and signals that mvmd's supervisor confines each VMM with, so mvmd refuses to start: " + hwe,
+			landlockC:             "the kernel reports Landlock ABI 4, which lacks ABI 6's scoping of abstract Unix sockets and signals that micad's supervisor confines each VMM with, so micad refuses to start: " + hwe,
 		}},
 		{"Ubuntu 24.04's HWE kernel before 24.04.3, 6.11 with ABI 5", "6.11.0-29-generic", ubuntu, 5, "lockdown,capability,landlock,yama,apparmor", true, map[string]string{
 			"Linux 6.12 or later": "the kernel is 6.11.0-29-generic: " + hwe,
-			landlockC:             "the kernel reports Landlock ABI 5, which lacks ABI 6's scoping of abstract Unix sockets and signals that mvmd's supervisor confines each VMM with, so mvmd refuses to start: " + hwe,
+			landlockC:             "the kernel reports Landlock ABI 5, which lacks ABI 6's scoping of abstract Unix sockets and signals that micad's supervisor confines each VMM with, so micad refuses to start: " + hwe,
 		}},
 		{"Ubuntu 24.04's HWE kernel from 24.04.3, 6.14 with ABI 6", "6.14.0-37-generic", ubuntu, 6, "lockdown,capability,landlock,yama,apparmor", true, map[string]string{}},
 		{"a RHEL 10 family kernel with Landlock outside the LSM list", "6.12.0-55.9.1.el10_0.x86_64", rhel, 0, "lockdown,capability,yama,selinux,bpf", true, map[string]string{

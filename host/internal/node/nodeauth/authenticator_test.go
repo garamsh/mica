@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node"
 )
 
 func bearer(token string) *http.Request {
@@ -253,7 +253,7 @@ func TestAuthenticate_ServiceAccountIssuerNotReadSaysWhy(t *testing.T) {
 	// An identity the API server refuses discovery to, as the kubelet's is.
 	dir := t.TempDir()
 	stranger := key.sign(t, stdClaims(clusterIssuer, "system:node:bot-1", "https://kubernetes.default.svc", time.Hour), nil)
-	api, err := NewAPIServer(f.srv.URL, writeFile(t, dir, "ca.crt", certPEM(f.srv.Certificate())), writeFile(t, dir, "token", []byte(stranger)), "mvmd")
+	api, err := NewAPIServer(f.srv.URL, writeFile(t, dir, "ca.crt", certPEM(f.srv.Certificate())), writeFile(t, dir, "token", []byte(stranger)), "micad")
 	require.NoError(t, err)
 	var logged bytes.Buffer
 	a, err := NewAuthenticator(t.Context(), Authentication{

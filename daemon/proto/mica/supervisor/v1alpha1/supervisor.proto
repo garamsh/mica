@@ -1,15 +1,15 @@
-// The conversation between mvmd and one per-Machine supervisor, version
+// The conversation between micad and one per-Machine supervisor, version
 // v1alpha1, on the supervisor's Unix socket in the Machine's state directory.
 // Its meaning is fixed by ADR 0003 and docs/architecture/runtime.md §Fencing.
 //
-// Supervisors outlive an mvmd upgrade, so mvmd speaks to a supervisor of an
+// Supervisors outlive a micad upgrade, so micad speaks to a supervisor of an
 // earlier release: a field is only ever added, and a reader treats an absent
 // field as unknown.
 syntax = "proto3";
 
-package mvmd.supervisor.v1alpha1;
+package mica.supervisor.v1alpha1;
 
-option go_package = "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1;supervisorv1alpha1";
+option go_package = "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1;supervisorv1alpha1";
 
 // SupervisorService is the whole conversation. The expiry the supervisor counts
 // is given at its own start, on its command line, so no call can start a VMM
@@ -77,7 +77,7 @@ message StartRequest {
   // start where either is zero: root is never a Machine's user.
   uint32 uid = 2;
   uint32 gid = 3;
-  // What mvmd, not the Driver, decides for the process (ADR 0015). The
+  // What micad, not the Driver, decides for the process (ADR 0015). The
   // supervisor confines the process from these and the description alone.
   //
   // The Machine's tap, empty for a process with no network device. It is opened
@@ -93,7 +93,7 @@ message StartRequest {
   // The Machine's run directory on the host: absolute and owned by the
   // Machine's user.
   string run_dir = 7;
-  // The cgroup v2 directory mvmd created for this process, with the memory,
+  // The cgroup v2 directory micad created for this process, with the memory,
   // pids and cpu controllers enabled for it. The process starts in it.
   string cgroup = 8;
   // The path the run directory has in the process's root, where it is mounted
@@ -127,7 +127,7 @@ message PageServer {
 message HostDirectory {
   // The absolute path of the virtiofsd executable on the host.
   string virtiofsd = 1;
-  // The directory to serve: absolute, clean, already resolved by mvmd and
+  // The directory to serve: absolute, clean, already resolved by micad and
   // strictly below root.
   string path = 2;
   // The host user and group every write of the guest lands as: neither zero.

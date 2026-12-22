@@ -8,11 +8,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
-	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/diskdevice"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/vmmboot"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 // Boot implements machine.Driver: it configures the started VMM from the boot

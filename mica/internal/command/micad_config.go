@@ -14,26 +14,26 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/garamsh/mvmd/lib/atomicfile"
+	"github.com/garamsh/mica/lib/atomicfile"
 )
 
-// genMvmdConfig renders mvmd's configuration on a packaged host (ADR 0080): the operator's template
-// executed over the installed guest manifest. guest.json is the one place the mvm-guest package names its kernel, initrds
-// and their digests, and each mvm-vmm-* package's vmm.json the one place it names its VMM binary and
+// genMicadConfig renders micad's configuration on a packaged host (ADR 0080): the operator's template
+// executed over the installed guest manifest. guest.json is the one place the mica-guest package names its kernel, initrds
+// and their digests, and each mica-vmm-* package's vmm.json the one place it names its VMM binary and
 // digest (ADR 0090), so an upgrade that changes them changes the configuration at the next start of
-// mvmd.service and the operator's template never carries a digest to drift.
-func genMvmdConfig(fs *pflag.FlagSet) runner {
+// micad.service and the operator's template never carries a digest to drift.
+func genMicadConfig(fs *pflag.FlagSet) runner {
 	var tmpl, guest, vmmDir, out string
-	fs.StringVar(&tmpl, "template", "", "the operator's template of mvmd's configuration, a Go text/template whose json function writes a value as JSON")
-	fs.StringVar(&guest, "guest", "", "the guest manifest the template is executed over (the mvm-guest package installs /usr/lib/mvmd/guest/guest.json)")
-	fs.StringVar(&vmmDir, "vmm-dir", "", "the directory of the installed VMMs, each a subdirectory holding vmm.json, which the template reads as .vmm.<subdirectory> (the mvm-vmm-* packages install /usr/lib/mvmd/vmm/<name>/vmm.json); without it the template has no .vmm")
+	fs.StringVar(&tmpl, "template", "", "the operator's template of micad's configuration, a Go text/template whose json function writes a value as JSON")
+	fs.StringVar(&guest, "guest", "", "the guest manifest the template is executed over (the mica-guest package installs /usr/lib/mica/guest/guest.json)")
+	fs.StringVar(&vmmDir, "vmm-dir", "", "the directory of the installed VMMs, each a subdirectory holding vmm.json, which the template reads as .vmm.<subdirectory> (the mica-vmm-* packages install /usr/lib/mica/vmm/<name>/vmm.json); without it the template has no .vmm")
 	fs.StringVar(&out, "out", "", "the configuration to write, 0600, replaced whole")
 	return func(args []string, stdout, stderr io.Writer) error {
 		if err := require(fs, "template", "guest", "out"); err != nil {
 			return err
 		}
 		if fs.NArg() != 0 {
-			return errors.New("gen mvmd-config takes no argument")
+			return errors.New("gen micad-config takes no argument")
 		}
 		content, err := os.ReadFile(tmpl)
 		if err != nil {
@@ -107,7 +107,7 @@ func templateData(guest, vmmDir string) ([]byte, error) {
 	return json.Marshal(data)
 }
 
-// vmmManifest is the vmm.json an mvm-vmm-* package installs: the upstream version it carries and
+// vmmManifest is the vmm.json a mica-vmm-* package installs: the upstream version it carries and
 // the binary's path and SHA-256 (ADR 0090).
 type vmmManifest struct {
 	Version string `json:"version"`

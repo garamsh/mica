@@ -7,13 +7,13 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-[ADR 0188](./0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mvmctl-checks-upgrades-and-suspends-a-rebooting-node.md) item 9 has `mvmctl cluster resume-node` set each Sandbox `suspend-node` marked `Running`, remove the mark, uncordon the node and return. On garam-dev on 2026-12-22 it exited 0 while the Sandbox's Pod was refused by the node agent and never started, so the operator was told a workspace was back that was not.
+[ADR 0188](./0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mica-checks-upgrades-and-suspends-a-rebooting-node.md) item 9 has `mica cluster resume-node` set each Sandbox `suspend-node` marked `Running`, remove the mark, uncordon the node and return. On garam-dev on 2026-12-22 it exited 0 while the Sandbox's Pod was refused by the node agent and never started, so the operator was told a workspace was back that was not.
 
 ## Decision
 
 1. **`resume-node` waits until each Sandbox it resumed runs**, for at most `--timeout`, 10 minutes by default as `suspend-node`'s. A Sandbox runs once a Pod it owns, not being deleted, has the phase `Running`.
 2. **It exits 1 naming each Sandbox that does not run in time**, with the phase of its Pod and the Pod's last Warning event, which is where the kubelet puts the node agent's refusal.
-3. **The mark `mvmd.garam.sh/suspended-for-node` comes off a Sandbox once it runs**, not when it is set `Running`, so `resume-node` run again waits again for each that did not.
+3. **The mark `mica.garam.sh/suspended-for-node` comes off a Sandbox once it runs**, not when it is set `Running`, so `resume-node` run again waits again for each that did not.
 4. **The node is uncordoned before the wait**, since a Pod is not scheduled on a cordoned node.
 
 ## Options considered

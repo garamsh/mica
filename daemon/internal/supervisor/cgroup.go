@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 // cpuPeriod is the bandwidth period of cpu.max, in microseconds: the kernel's

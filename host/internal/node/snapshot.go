@@ -16,9 +16,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // ErrSnapshotNotFound is a SandboxSnapshot the API server does not hold.
@@ -47,7 +47,7 @@ type SnapshotResources interface {
 const DefaultSnapshotInterval = 2 * time.Second
 
 // Snapshotter takes, for each SandboxSnapshot of a Sandbox whose VM this
-// node runs, a snapshot of that VM on the node's mvmd and writes where it is
+// node runs, a snapshot of that VM on the node's micad and writes where it is
 // in the status; deletes the snapshot of each SandboxSnapshot being deleted
 // whose snapshot this node holds, before it lets the SandboxSnapshot go; and
 // answers which snapshot a new Sandbox's VM is restored from (ADR 0118 item
@@ -120,7 +120,7 @@ func (s *Snapshotter) pass(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// snapshotIDOf is the identifier of a SandboxSnapshot's snapshot on mvmd,
+// snapshotIDOf is the identifier of a SandboxSnapshot's snapshot on micad,
 // made of its uid, so a pass that repeats a lost attempt names the same.
 func snapshotIDOf(snap *workspaceapi.SandboxSnapshot) string {
 	return "sandbox-snapshot-" + string(snap.UID)
@@ -172,7 +172,7 @@ func (s *Snapshotter) take(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 	digest, err := s.shim.snapshotSandbox(ctx, sandbox, snap.Status.SnapshotID)
 	switch {
 	case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT:
-		// A pass the status did not record took it: its digest is mvmd's.
+		// A pass the status did not record took it: its digest is micad's.
 		digest, err = "", nil
 	case errors.Is(err, errNotAwake), errors.Is(err, errNotHeld):
 		return s.fail(ctx, snap, workspaceapi.ReasonVMNotRunning, err.Error())
@@ -187,7 +187,7 @@ func (s *Snapshotter) take(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 		return err
 	}
 	if held1 == nil || (digest != "" && held1.GetDigest() != digest) {
-		return s.fail(ctx, snap, workspaceapi.ReasonSnapshotFailed, "mvmd does not list the snapshot it took")
+		return s.fail(ctx, snap, workspaceapi.ReasonSnapshotFailed, "micad does not list the snapshot it took")
 	}
 	snap.Status.Digest = held1.GetDigest()
 	snap.Status.ImageDigest = held1.GetImageDigest()
@@ -217,11 +217,11 @@ func (s *Snapshotter) fail(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 }
 
 // release deletes the snapshot a SandboxSnapshot being deleted names on
-// this node's mvmd, blobs and all, and only then takes its finalizer off. A
+// this node's micad, blobs and all, and only then takes its finalizer off. A
 // SandboxSnapshot no node took holds nothing, and any node lets it go. One
 // taken on another node is left to that node, or, once the cluster no longer
-// holds that node, to mvm-controller (ADR 0191); a node
-// registered again under that name before it was let go, its mvmd still
+// holds that node, to mica-controller (ADR 0191); a node
+// registered again under that name before it was let go, its micad still
 // holding the snapshot, has its Reclaimer delete it once no SandboxSnapshot
 // of its uid is left (ADR 0176). Only the snapshot of its own uid is
 // deleted: a status naming another, which may be another namespace's, has
@@ -302,7 +302,7 @@ func isDevice(name corev1.ResourceName) bool {
 	return !strings.HasPrefix(string(name), corev1.ResourceHugePagesPrefix)
 }
 
-// heldSnapshot answers the snapshot mvmd lists by id, or nil.
+// heldSnapshot answers the snapshot micad lists by id, or nil.
 func heldSnapshot(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id string) (*v1alpha2.Snapshot, error) {
 	resp, err := runtime.ListSnapshots(ctx, &v1alpha2.ListSnapshotsRequest{})
 	if err != nil {

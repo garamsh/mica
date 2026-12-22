@@ -3,7 +3,7 @@
 # and then every default plugin of ADR 0122 item 14 once, built on both bases by digest with the
 # runtime socket, the layout and the mkfs.erofs given, and each option it pins is one its Feature declares; IDS
 # chooses the plugins; tags names each plugin's tag on each base as lib/plugin's Tag does; push turns
-# what a stand-in mvmctl plugin push prints into <prefix>/<id>@<digest> lines, and fails on a line
+# what a stand-in mica plugin push prints into <prefix>/<id>@<digest> lines, and fails on a line
 # without a digest or a layout that pushed nothing.
 set -euo pipefail
 
@@ -33,9 +33,9 @@ while read -r line; do
       "$here/$id/devcontainer-feature.json" "$option" || fail "$id pins the option $option, which its Feature does not declare"
   done
 done <"$work/build"
-grep -q -- '--service mvmd-docker' "$work/build" || fail "docker's build names no mvmd-docker service"
-[ "$(grep -oE -- '--service mvmd-display-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = \
-  "mvmd-display-screen mvmd-display-wm mvmd-display-vnc mvmd-display-web " ] || fail "display's services are not the screen, wm, vnc and web in order"
+grep -q -- '--service mica-docker' "$work/build" || fail "docker's build names no mica-docker service"
+[ "$(grep -oE -- '--service mica-display-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = \
+  "mica-display-screen mica-display-wm mica-display-vnc mica-display-web " ] || fail "display's services are not the screen, wm, vnc and web in order"
 [ "$(grep -oE -- '--listen [^ ]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = "unix:/var/run/docker.sock tcp:5900 tcp:6080 " ] \
   || fail "docker is not declared to listen on its socket, and display on 5900 and 6080"
 
@@ -50,14 +50,14 @@ done
 [ "$(IDS="go display" DRY_RUN=1 "$here/release.sh" build /s /o | tail -n +2 | awk '{print $4}' | xargs -n1 basename | tr '\n' ' ')" = "go display " ] \
   || fail "IDS does not choose the plugins built"
 
-# The stand-in mvmctl prints what plugin push prints for two bases, or $PUSHED when it is set.
+# The stand-in mica prints what plugin push prints for two bases, or $PUSHED when it is set.
 mkdir -p "$work/bin"
-cat >"$work/bin/mvmctl" <<'STUB'
+cat >"$work/bin/mica" <<'STUB'
 #!/bin/sh
 if [ -n "${PUSHED+set}" ]; then printf '%s' "$PUSHED"; exit 0; fi
 printf '%s:1.0.0-debian-12-amd64 sha256:%064d unsigned\n%s:1.0.0-ubuntu-24.04-amd64 sha256:%064d unsigned\n' "$4" 1 "$4" 2
 STUB
-chmod +x "$work/bin/mvmctl"
+chmod +x "$work/bin/mica"
 mkdir -p "$work/layouts"
 PATH="$work/bin:$PATH" "$here/release.sh" push "$work/layouts" r.example/plugins/ >"$work/pushed"
 [ "$(wc -l <"$work/pushed")" -eq 14 ] || fail "push printed $(wc -l <"$work/pushed") plugins, not 14"
@@ -74,7 +74,7 @@ fi
 mkdir -p "$work/node"
 echo '{"socket": {"mode": "0600"}, "image_store": {}, "network": {}}' >"$work/node/template.json"
 "$here/release.sh" node-config "$work/node" 192.0.2.1 192.0.2.2
-jq -e --arg d "$work/node" '.socket.path == $d + "/mvmd.sock" and .state_dir == $d + "/state"
+jq -e --arg d "$work/node" '.socket.path == $d + "/micad.sock" and .state_dir == $d + "/state"
   and .network.resolvers == ["192.0.2.1", "192.0.2.2"] and .socket.mode == "0600"' "$work/node/config.json" >/dev/null \
   || fail "node-config wrote $(cat "$work/node/config.json")"
 : >"$work/node/template.json"

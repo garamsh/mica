@@ -1,4 +1,4 @@
-// Package supervisor is the mvmd-supervisor process: the init of a PID
+// Package supervisor is the micad-supervisor process: the init of a PID
 // namespace that counts one Machine's fencing expiry, starts the Machine's VMM
 // inside the namespace and ends the namespace at the expiry or when the VMM
 // ends (ADR 0003). It holds nothing of the inside but the VMM's serial bytes in
@@ -24,15 +24,15 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/daemon/internal/pageserver"
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/pageserver"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
 )
 
 // APIVersion is the supervisor API this release speaks.
 const APIVersion = "v1alpha1"
 
-// Config is what mvmd gives a supervisor when it starts it.
+// Config is what micad gives a supervisor when it starts it.
 type Config struct {
 	// Socket is the Unix socket the supervisor listens on, in its Machine's
 	// state directory.
@@ -275,7 +275,7 @@ func (s *server) Inspect(context.Context, *pb.InspectRequest) (*pb.InspectRespon
 	return resp, nil
 }
 
-// Main is the binary: it reads the flags mvmd starts it with and runs until
+// Main is the binary: it reads the flags micad starts it with and runs until
 // the namespace ends. It returns the process's exit code.
 func Main(args []string, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == confineCommand {
@@ -287,7 +287,7 @@ func Main(args []string, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == pageServeCommand {
 		return pageserver.Main(args[1:])
 	}
-	fs := flag.NewFlagSet("mvmd-supervisor", flag.ContinueOnError)
+	fs := flag.NewFlagSet("micad-supervisor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cfg Config
 	fs.StringVar(&cfg.Socket, "socket", "", "the Unix socket to listen on")
@@ -297,7 +297,7 @@ func Main(args []string, stderr io.Writer) int {
 		return 2
 	}
 	if err := Run(context.Background(), cfg); err != nil {
-		fmt.Fprintln(stderr, "mvmd-supervisor:", err)
+		fmt.Fprintln(stderr, "micad-supervisor:", err)
 		return 1
 	}
 	return 0

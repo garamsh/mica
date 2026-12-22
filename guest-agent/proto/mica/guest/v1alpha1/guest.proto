@@ -3,7 +3,7 @@
 // (Guest access); this file is the encoding.
 syntax = "proto3";
 
-package mvmd.guest.v1alpha1;
+package mica.guest.v1alpha1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
@@ -121,7 +121,7 @@ service GuestService {
   // sends SIGTERM again.
   rpc Terminate(TerminateRequest) returns (TerminateResponse);
 
-  // Find the block device of a disk mvmd has just hot-plugged: the agent asks
+  // Find the block device of a disk micad has just hot-plugged: the agent asks
   // the kernel to rescan the PCI bus, since the VMM sends no hotplug
   // notification, and takes the one virtio block device that appears. It
   // records disk_id against that device and returns it. A repeat for a
@@ -138,7 +138,7 @@ service GuestService {
   // is made a repeat does not make it again.
   rpc FindDisk(FindDiskRequest) returns (FindDiskResponse);
 
-  // Release the device FindDisk recorded under disk_id so that mvmd can
+  // Release the device FindDisk recorded under disk_id so that micad can
   // unplug it: the agent opens the block device exclusively, which the kernel
   // refuses while the device or a partition of it is mounted or otherwise
   // claimed, and that is FAILED_PRECONDITION with a DiskInUse detail;
@@ -150,7 +150,7 @@ service GuestService {
   // served before Boot has succeeded.
   rpc ReleaseDisk(ReleaseDiskRequest) returns (ReleaseDiskResponse);
 
-  // Read the size of a found disk again, after mvmd has grown its backing,
+  // Read the size of a found disk again, after micad has grown its backing,
   // and grow the ext4 filesystem the agent mounted for it online to fill the
   // device (EXT4_IOC_RESIZE_FS). It returns the device's size in bytes. A
   // disk with no mount only has its size read. A repeat grows nothing. A
@@ -173,7 +173,7 @@ service GuestService {
   // Make the plugins listed the ones merged over /usr, /opt and /etc, in the
   // order given, the first lowest (ADR 0122 item 4). The agent mounts each
   // layer's EROFS, found by its filesystem UUID among the block devices, which
-  // mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+  // micad has hot-plugged and named to FindDisk first; it refuses a plugin built
   // for another base, by the request's base and by the extension-release file
   // the layer may carry, with a PluginRefused detail and nothing changed. It
   // stops the services of the plugins that leave, mounts each tree's new
@@ -538,7 +538,7 @@ message WatchProbesResponse {
 // A file placed in the booted root.
 message File {
   // Absolute and clean (no "." or ".." element, no empty element, no trailing
-  // slash), not "/", and not under /proc, /sys, /dev or /run/mvmd. Missing
+  // slash), not "/", and not under /proc, /sys, /dev or /run/mica. Missing
   // parent directories are created (0755, root), and an empty target file
   // where none exists.
   string path = 1;
@@ -916,11 +916,11 @@ message TerminateRequest {}
 message TerminateResponse {}
 
 message FindDiskRequest {
-  // The ID mvmd attached the disk under.
+  // The ID micad attached the disk under.
   string disk_id = 1;
   // Where to mount the device's ext4 filesystem in the booted root; empty
   // mounts nothing. The path is absolute and clean, not "/", and not under
-  // /proc, /sys, /dev or /run/mvmd, or the call is INVALID_ARGUMENT. The
+  // /proc, /sys, /dev or /run/mica, or the call is INVALID_ARGUMENT. The
   // agent creates the directory (0755, root) and mounts with nodev and
   // nosuid.
   string mount_path = 2;
@@ -939,14 +939,14 @@ message FindDiskResponse {
 }
 
 message ReleaseDiskRequest {
-  // The ID mvmd attached the disk under.
+  // The ID micad attached the disk under.
   string disk_id = 1;
 }
 
 message ReleaseDiskResponse {}
 
 message GrowDiskRequest {
-  // The ID mvmd attached the disk under.
+  // The ID micad attached the disk under.
   string disk_id = 1;
 }
 
@@ -1117,7 +1117,7 @@ enum BootState {
   BOOT_STATE_UNSPECIFIED = 0;
   // Boot has not been called, or its steps are still running.
   BOOT_STATE_PENDING = 1;
-  // A boot step failed; the guest stays as it is until mvmd stops the Machine.
+  // A boot step failed; the guest stays as it is until micad stops the Machine.
   BOOT_STATE_FAILED = 2;
 }
 

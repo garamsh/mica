@@ -11,7 +11,7 @@ import (
 )
 
 // hostPID maps the number a supervisor gives its child to the child's id in
-// mvmd's namespace. This is internal because the mapping is the seam: a child
+// micad's namespace. This is internal because the mapping is the seam: a child
 // in a new PID namespace is its init, number 1 there.
 func TestHostPID_MapsAChildOfTheSupervisorToItsHostID(t *testing.T) {
 	child := exec.Command("/bin/sleep", "100")

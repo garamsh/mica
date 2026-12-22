@@ -8,23 +8,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/shimapi"
-	"github.com/garamsh/mvmd/shim/internal/forward"
+	"github.com/garamsh/mica/lib/shimapi"
+	"github.com/garamsh/mica/shim/internal/forward"
 )
 
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "mvmd-light.json")
+	path := filepath.Join(t.TempDir(), "mica-light.json")
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 	return path
 }
 
 func TestLoadConfig(t *testing.T) {
-	cfg, err := forward.LoadConfig(writeConfig(t, `{"runtimeHandler":"mvmd-light"}`))
+	cfg, err := forward.LoadConfig(writeConfig(t, `{"runtimeHandler":"mica-light"}`))
 	require.NoError(t, err)
-	assert.Equal(t, forward.Config{RuntimeHandler: "mvmd-light", Socket: shimapi.DefaultSocket}, cfg)
+	assert.Equal(t, forward.Config{RuntimeHandler: "mica-light", Socket: shimapi.DefaultSocket}, cfg)
 
-	cfg, err = forward.LoadConfig(writeConfig(t, `{"runtimeHandler":"mvmd-computer","socket":"/run/other.sock"}`))
+	cfg, err = forward.LoadConfig(writeConfig(t, `{"runtimeHandler":"mica-computer","socket":"/run/other.sock"}`))
 	require.NoError(t, err)
 	assert.Equal(t, "/run/other.sock", cfg.Socket)
 }
@@ -32,9 +32,9 @@ func TestLoadConfig(t *testing.T) {
 func TestLoadConfig_Refuses(t *testing.T) {
 	tests := []struct{ name, body string }{
 		{"no runtime handler", `{}`},
-		{"an unknown field", `{"runtimeHandler":"mvmd-light","class":"light"}`},
-		{"a relative socket", `{"runtimeHandler":"mvmd-light","socket":"forward.sock"}`},
-		{"not JSON", `runtimeHandler: mvmd-light`},
+		{"an unknown field", `{"runtimeHandler":"mica-light","class":"light"}`},
+		{"a relative socket", `{"runtimeHandler":"mica-light","socket":"forward.sock"}`},
+		{"not JSON", `runtimeHandler: mica-light`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -45,8 +45,8 @@ func TestLoadConfig_Refuses(t *testing.T) {
 }
 
 func TestSaveConfig_RoundTrips(t *testing.T) {
-	want := forward.Config{RuntimeHandler: "mvmd-computer", Socket: "/run/other.sock"}
-	path := filepath.Join(t.TempDir(), "mvmd-shim.json")
+	want := forward.Config{RuntimeHandler: "mica-computer", Socket: "/run/other.sock"}
+	path := filepath.Join(t.TempDir(), "mica-shim.json")
 	require.NoError(t, forward.SaveConfig(path, want))
 	got, err := forward.LoadConfig(path)
 	require.NoError(t, err)

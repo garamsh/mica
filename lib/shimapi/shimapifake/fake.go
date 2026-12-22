@@ -19,8 +19,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/garamsh/mvmd/lib/shimapi"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // Fake serves the shim API from memory.

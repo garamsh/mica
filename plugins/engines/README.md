@@ -1,6 +1,6 @@
 # Engine plugins
 
-Devcontainer Features that put an agent engine into a workspace VM on a cluster, where the engine runs inside the VM with its own tools ([ADR 0123](../../docs/architecture/adr/0123-the-guest-agent-serves-the-workspace-mcp-shell-files-terminal-and-ports-to-an-engine-on-the-pc-or-in-the-vm-with-a-short-token-the-node-agent-issues-and-a-desktop-engine-runs-on-the-pc-amending-adr-0118-item-11-and-adr-0119-item-3.md) item 7, [ADR 0124](../../docs/architecture/adr/0124-the-first-version-of-mvmd-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mvmd-run-on-its-own-with-a-unix-socket-per-workspace.md) item 9). Each is built into a plugin by `mvmctl plugin build` ([ADR 0152](../../docs/architecture/adr/0152-mvmctl-plugin-build-installs-a-feature-in-a-builder-machine-keeps-its-writes-under-usr-opt-and-etc-by-a-snapshot-diff-and-plugin-push-signs-with-a-key-as-a-sigstore-bundle-referrer.md)); which of them a release publishes is decided per vendor licence and is not made here.
+Devcontainer Features that put an agent engine into a workspace VM on a cluster, where the engine runs inside the VM with its own tools ([ADR 0123](../../docs/architecture/adr/0123-the-guest-agent-serves-the-workspace-mcp-shell-files-terminal-and-ports-to-an-engine-on-the-pc-or-in-the-vm-with-a-short-token-the-node-agent-issues-and-a-desktop-engine-runs-on-the-pc-amending-adr-0118-item-11-and-adr-0119-item-3.md) item 7, [ADR 0124](../../docs/architecture/adr/0124-the-first-version-of-mica-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mica-run-on-its-own-with-a-unix-socket-per-workspace.md) item 9). Each is built into a plugin by `mica plugin build` ([ADR 0152](../../docs/architecture/adr/0152-mica-plugin-build-installs-a-feature-in-a-builder-machine-keeps-its-writes-under-usr-opt-and-etc-by-a-snapshot-diff-and-plugin-push-signs-with-a-key-as-a-sigstore-bundle-referrer.md)); which of them a release publishes is decided per vendor licence and is not made here.
 
 - `claude-code/` — Anthropic's Claude Code, by its official installer, the binary copied out of the installer's home unchanged; the auto-updater is off, since the layer is read-only.
 - `codex/` — OpenAI's Codex CLI, its official statically linked release binary, unchanged.
@@ -12,8 +12,8 @@ Both take `version` (the vendor's channel or a release) and `prefix` (`/usr/loca
 
 ```sh
 api="--machine-api <url> --cert caller.pem --key caller-key.pem --ca ca.pem"
-mvmctl plugin build ./plugins/engines/claude-code --base <image>@sha256:<digest> --output ./out $api
-mvmctl plugin build ./plugins/engines/codex --option version=0.46.0 --base <image>@sha256:<digest> --output ./out $api
+mica plugin build ./plugins/engines/claude-code --base <image>@sha256:<digest> --output ./out $api
+mica plugin build ./plugins/engines/codex --option version=0.46.0 --base <image>@sha256:<digest> --output ./out $api
 ```
 
 ## Run settings
@@ -25,7 +25,7 @@ The administrator's part, once per cluster:
 ```yaml
 apiVersion: v1
 kind: Secret
-metadata: {name: anthropic-key, namespace: mvmd-gateway}
+metadata: {name: anthropic-key, namespace: mica-gateway}
 stringData: {key: <the organization's Anthropic API key>}
 ---
 apiVersion: sandbox.garam.sh/v1alpha1
@@ -38,7 +38,7 @@ spec:
 ---
 apiVersion: v1
 kind: Secret
-metadata: {name: openai-key, namespace: mvmd-gateway}
+metadata: {name: openai-key, namespace: mica-gateway}
 stringData: {key: <the organization's OpenAI API key>}
 ---
 apiVersion: sandbox.garam.sh/v1alpha1
@@ -73,7 +73,7 @@ spec:
     metadata:
       annotations: {sandbox.garam.sh/egress-policy: engines}
     spec:
-      runtimeClassName: mvmd-light
+      runtimeClassName: mica-light
       containers:
         - name: workspace
           image: <base image>@sha256:<digest>

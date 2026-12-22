@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/plugin"
+	"github.com/garamsh/mica/mica/internal/plugin"
 )
 
 // nodeLike is devcontainer-feature.json shaped as the official node Feature's.

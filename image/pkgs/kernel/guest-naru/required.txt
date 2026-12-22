@@ -1,6 +1,6 @@
 ## Each line is an extended regular expression that must match a whole line of the final .config.
-## The conditions are the bullet "Kernel conditions" of mvmd's docs/architecture/naru/guest.md at the
-## commit image/pkgs/mvmd/pin.env names, with what its naru ADR 0010, 0011 and 0016 add.
+## The conditions are the bullet "Kernel conditions" of MICA's docs/architecture/naru/guest.md at the
+## commit image/pkgs/mica/pin.env names, with what its naru ADR 0010, 0011 and 0016 add.
 CONFIG_BLK_DEV_INITRD=y
 CONFIG_VIRTIO_BLK=y
 CONFIG_VIRTIO_VSOCKETS=y
@@ -62,7 +62,7 @@ CONFIG_IP6_NF_RAW=y
 CONFIG_IP6_NF_NAT=y
 CONFIG_POSIX_MQUEUE=y
 CONFIG_CGROUP_BPF=y
-## The Pod form's runner, mvmd ADR 0193 item 3: namespaces, cgroup v2 memory, CPU bandwidth and pids, ext4 quota.
+## The Pod form's runner, MICA ADR 0193 item 3: namespaces, cgroup v2 memory, CPU bandwidth and pids, ext4 quota.
 CONFIG_SHMEM=y
 CONFIG_TMPFS=y
 CONFIG_FAIR_GROUP_SCHED=y

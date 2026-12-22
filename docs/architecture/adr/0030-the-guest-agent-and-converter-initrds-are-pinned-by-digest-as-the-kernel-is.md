@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised while reviewing the Cloud Hypervisor Driver's restore (garamsh/mvmd#141) and filed as garamsh/mvmd#175.
+Raised while reviewing the Cloud Hypervisor Driver's restore (garamsh/mica#141) and filed as garamsh/mica#175.
 
 [ADR 0010](./0010-a-machine-boots-a-pinned-kernel-and-the-guest-agent-initrd-from-raw-block-devices.md) pins the kernel by digest and says the initrd is the Guest Agent's, or the converter's, without pinning it. Each Driver's configuration named the initrd by path and checked only that the file exists, and the boot description listed it with no digest, so the supervisor checked the kernel it presented to the VMM and not the initrd beside it.
 
@@ -19,7 +19,7 @@ Candidates weighed:
 
 - **Pin each initrd by SHA-256 in the node's configuration, as the kernel is, and carry the digest in every description that lists the initrd** — chosen.
 - **Leave the initrd unpinned.** The files the VMM opens would be checked for the kernel and not for the program that runs first.
-- **Pin only at the Driver's start.** [ADR 0019](./0019-a-vmm-sees-its-machines-files-at-fixed-paths-in-its-root.md) puts the check of record on the file the supervisor presents to the VMM, since a path hashed by mvmd can be replaced before the supervisor opens it.
+- **Pin only at the Driver's start.** [ADR 0019](./0019-a-vmm-sees-its-machines-files-at-fixed-paths-in-its-root.md) puts the check of record on the file the supervisor presents to the VMM, since a path hashed by micad can be replaced before the supervisor opens it.
 
 ## Decision
 

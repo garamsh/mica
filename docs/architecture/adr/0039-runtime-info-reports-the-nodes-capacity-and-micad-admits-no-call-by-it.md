@@ -1,4 +1,4 @@
-# ADR 0039: Runtime info reports the node's capacity, and mvmd admits no call by it
+# ADR 0039: Runtime info reports the node's capacity, and micad admits no call by it
 
 > Status: accepted
 > Date: 2026-11-11
@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#279. Runtime info reported the API versions and the Drivers with their capabilities and CPU model, and nothing of what the node has. A client that places Machines (gaon's Node Agent) could not tell from mvmd whether a Create Machine, Create disk or Restore would fit, so it had to read the host behind mvmd's back. Which Machine runs where is the client's decision ([runtime.md](../runtime.md) §Boundary with the client).
+Raised as garamsh/mica#279. Runtime info reported the API versions and the Drivers with their capabilities and CPU model, and nothing of what the node has. A client that places Machines (gaon's Node Agent) could not tell from micad whether a Create Machine, Create disk or Restore would fit, so it had to read the host behind micad's back. Which Machine runs where is the client's decision ([runtime.md](../runtime.md) §Boundary with the client).
 
 The forces:
 
@@ -18,15 +18,15 @@ The forces:
 Candidates weighed for who decides whether a call fits:
 
 - **The node reports its totals and admits every call; the client decides** — chosen.
-- **mvmd enforces capacity at admission**, refusing a Create Machine, Create disk or Restore that would exceed it. It needs an overcommit ratio and a host reserve, which are placement policy the node has no basis for, and it would refuse a call the client chose to make, for instance on a host whose memory is ballooned or whose disks are sparse.
+- **micad enforces capacity at admission**, refusing a Create Machine, Create disk or Restore that would exceed it. It needs an overcommit ratio and a host reserve, which are placement policy the node has no basis for, and it would refuse a call the client chose to make, for instance on a host whose memory is ballooned or whose disks are sparse.
 - **Report the sum of what Machines are given**, beside the totals. A second figure could only disagree with the List the client already holds, and it would be one more figure for the node to keep current.
 
 ## Decision
 
-1. **Runtime info gains a capacity of four totals the node measures**: the logical CPUs mvmd may run on (the affinity set the kernel reports for mvmd, which its VMMs inherit), the host's total memory in bytes (`MemTotal` of `/proc/meminfo`), and for the filesystem of mvmd's state directory its total bytes and the bytes available to an unprivileged process (`statfs`).
+1. **Runtime info gains a capacity of four totals the node measures**: the logical CPUs micad may run on (the affinity set the kernel reports for micad, which its VMMs inherit), the host's total memory in bytes (`MemTotal` of `/proc/meminfo`), and for the filesystem of micad's state directory its total bytes and the bytes available to an unprivileged process (`statfs`).
 2. **The figures are read through a Node capacity port**, with an adapter on the kernel and an in-memory substitute. The available bytes are read at each call and never cached.
 3. **A capacity that cannot be read fails the call**; runtime info does not report zeros for it.
-4. **mvmd reports the sum of what Machines are given nowhere, and admits no call by capacity.** Create Machine, Create disk and Restore are not refused for exceeding the figures. Overcommit and the host's own reserve are the client's policy. A host that really runs out of a resource fails the call as it does today.
+4. **micad reports the sum of what Machines are given nowhere, and admits no call by capacity.** Create Machine, Create disk and Restore are not refused for exceeding the figures. Overcommit and the host's own reserve are the client's policy. A host that really runs out of a resource fails the call as it does today.
 5. **The version stays `v1alpha2`**: the capacity is an added optional field ([runtime-api.md](../runtime-api.md) §Scope and version).
 
 ## Consequences

@@ -9,7 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck"
+	"github.com/garamsh/mica/controller/internal/imagecheck"
 )
 
 func dockerConfigSecret(name, config string) *corev1.Secret {

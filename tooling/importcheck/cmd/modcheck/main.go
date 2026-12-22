@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/garamsh/mvmd/tooling/importcheck/internal/modcheck"
+	"github.com/garamsh/mica/tooling/importcheck/internal/modcheck"
 )
 
 func main() {

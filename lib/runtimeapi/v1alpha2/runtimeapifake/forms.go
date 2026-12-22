@@ -17,7 +17,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // bootSet is a boot set a client added: what runtime info lists of it.
@@ -90,7 +90,7 @@ func validateFiles(files []*v1alpha2.File) error {
 		switch {
 		case !cleanAbsolute(p) || p == "/":
 			return invalid(fmt.Sprintf("files: the path %q is not absolute and clean", p))
-		case under(p, "/proc", "/sys", "/dev", "/run/mvmd"):
+		case under(p, "/proc", "/sys", "/dev", "/run/mica"):
 			return invalid(fmt.Sprintf("files: the path %q is under a directory the node keeps", p))
 		case seen[p]:
 			return invalid(fmt.Sprintf("files: the path %q is given twice", p))

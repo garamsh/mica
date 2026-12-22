@@ -17,8 +17,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // The Sandbox condition the node agent writes while a VM sleeps, and its
@@ -43,7 +43,7 @@ type Shipped struct {
 	Problem string
 }
 
-// ShippedBy answers what release tag ships, as far as this mvmctl knows it.
+// ShippedBy answers what release tag ships, as far as this mica knows it.
 func ShippedBy(tag string) Shipped {
 	vmms, err := release.ShippedVMMs(tag)
 	if err != nil {
@@ -72,7 +72,7 @@ type SavedVM struct {
 func vmmsOf(n corev1.Node, agent Part) NodeVMMs {
 	value, ok := n.Annotations[release.AnnotationNodeVMMs]
 	if !ok {
-		return NodeVMMs{Problem: "its node agent is too old to write its VMMs' versions on the Node; compare version in /usr/lib/mvmd/vmm/*/vmm.json of the two releases' mvm-node images"}
+		return NodeVMMs{Problem: "its node agent is too old to write its VMMs' versions on the Node; compare version in /usr/lib/mica/vmm/*/vmm.json of the two releases' mica-node images"}
 	}
 	v, err := release.ParseNodeVMMs(value)
 	switch {

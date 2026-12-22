@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/garamsh/mvmd/daemon/internal/ociregistry"
+	"github.com/garamsh/mica/daemon/internal/ociregistry"
 )
 
 // validate checks the keys of the section that need no file.

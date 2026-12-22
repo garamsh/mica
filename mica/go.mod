@@ -1,9 +1,9 @@
-module github.com/garamsh/mvmd/mvmctl
+module github.com/garamsh/mica/mica
 
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/release v0.0.0-00010101000000-000000000000
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
@@ -13,10 +13,10 @@ require (
 )
 
 require (
-	github.com/garamsh/mvmd/lib/plugin v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
-	github.com/garamsh/mvmd/lib/trust v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/workspaceapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/plugin v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/runtimeapi v0.0.0
+	github.com/garamsh/mica/lib/trust v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/workspaceapi v0.0.0-00010101000000-000000000000
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/sigstore/protobuf-specs v0.5.1
@@ -118,19 +118,19 @@ require (
 )
 
 require (
-	github.com/garamsh/mvmd/lib/atomicfile v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/atomicfile v0.0.0-00010101000000-000000000000
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/release => ../lib/release
+replace github.com/garamsh/mica/lib/release => ../lib/release
 
-replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
+replace github.com/garamsh/mica/lib/atomicfile => ../lib/atomicfile
 
-replace github.com/garamsh/mvmd/lib/plugin => ../lib/plugin
+replace github.com/garamsh/mica/lib/plugin => ../lib/plugin
 
-replace github.com/garamsh/mvmd/lib/trust => ../lib/trust
+replace github.com/garamsh/mica/lib/trust => ../lib/trust
 
-replace github.com/garamsh/mvmd/lib/workspaceapi => ../lib/workspaceapi
+replace github.com/garamsh/mica/lib/workspaceapi => ../lib/workspaceapi
 
-replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
+replace github.com/garamsh/mica/lib/runtimeapi => ../lib/runtimeapi

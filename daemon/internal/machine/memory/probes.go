@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // probeFeed is what the guest of one Machine holds of its probes, and the

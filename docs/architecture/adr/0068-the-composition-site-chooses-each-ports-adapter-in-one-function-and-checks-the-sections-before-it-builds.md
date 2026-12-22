@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-The architecture scan of garamsh/mvmd#784 named the composition site's choice, per port, between an in-memory substitute and a real adapter (candidate A4). `daemon/internal/app/app.go` builds every substitute, then replaces each by the section of the configuration that selects the real one. Six error exits each closed the database by hand, and which combinations of sections are valid is checked in `config.go`, apart from where the sections are used. The scan tied the shape to no bug.
+The architecture scan of garamsh/mica#784 named the composition site's choice, per port, between an in-memory substitute and a real adapter (candidate A4). `daemon/internal/app/app.go` builds every substitute, then replaces each by the section of the configuration that selects the real one. Six error exits each closed the database by hand, and which combinations of sections are valid is checked in `config.go`, apart from where the sections are used. The scan tied the shape to no bug.
 
 ## Decision
 

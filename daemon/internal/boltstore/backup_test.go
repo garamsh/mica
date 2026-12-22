@@ -9,11 +9,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/boltstore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/boltstore"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
-func TestBackup_CopiesTheRecordsAndRefusesWhileMvmdHoldsTheFileOrWhenTheCopyExists(t *testing.T) {
+func TestBackup_CopiesTheRecordsAndRefusesWhileMicadHoldsTheFileOrWhenTheCopyExists(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	db, err := boltstore.Open(dir)
@@ -23,7 +23,7 @@ func TestBackup_CopiesTheRecordsAndRefusesWhileMvmdHoldsTheFileOrWhenTheCopyExis
 
 	dest := filepath.Join(t.TempDir(), "copy.db")
 	_, err = boltstore.Backup(dir, dest)
-	require.Error(t, err, "mvmd holds the file, so no copy is made")
+	require.Error(t, err, "micad holds the file, so no copy is made")
 	assert.NoFileExists(t, dest, "and no partial file is left")
 
 	require.NoError(t, db.Close())
@@ -35,7 +35,7 @@ func TestBackup_CopiesTheRecordsAndRefusesWhileMvmdHoldsTheFileOrWhenTheCopyExis
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 
 	restored := t.TempDir()
-	require.NoError(t, os.Rename(dest, filepath.Join(restored, "mvmd.db")))
+	require.NoError(t, os.Rename(dest, filepath.Join(restored, "micad.db")))
 	copyDB, err := boltstore.Open(restored)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = copyDB.Close() })
@@ -44,6 +44,6 @@ func TestBackup_CopiesTheRecordsAndRefusesWhileMvmdHoldsTheFileOrWhenTheCopyExis
 	require.Len(t, records, 1)
 	assert.Equal(t, machine.MachineID("m"), records[0].ID, "the copy holds the record")
 
-	_, err = boltstore.Backup(dir, filepath.Join(restored, "mvmd.db"))
+	_, err = boltstore.Backup(dir, filepath.Join(restored, "micad.db"))
 	assert.ErrorContains(t, err, "not overwritten", "control: a copy that exists is not overwritten")
 }

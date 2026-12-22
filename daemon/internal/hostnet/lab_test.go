@@ -12,8 +12,8 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // port is the far end of a device the test drives: a tap the guest is on, or
@@ -220,7 +220,7 @@ func newLab(t *testing.T, cfg hostnet.Config) *lab {
 	return l
 }
 
-// guest is a Machine as the test sees it: what mvmd assigned, and the tap's
+// guest is a Machine as the test sees it: what micad assigned, and the tap's
 // far end, which the test drives as the guest.
 type guest struct {
 	l        *lab

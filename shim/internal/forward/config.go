@@ -8,14 +8,14 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/garamsh/mvmd/lib/shimapi"
+	"github.com/garamsh/mica/lib/shimapi"
 )
 
 // Config is the shim's configuration for one containerd runtime handler: the
 // JSON file the handler's runtime options name (ADR 0126 item 3).
 type Config struct {
 	// RuntimeHandler is the handler's name, which is the RuntimeClass's,
-	// such as "mvmd-light".
+	// such as "mica-light".
 	RuntimeHandler string `json:"runtimeHandler"`
 	// Socket is the node agent's shim API socket; shimapi.DefaultSocket when
 	// empty.
@@ -49,7 +49,7 @@ func LoadConfig(path string) (Config, error) {
 
 // SaveConfig writes cfg to path as LoadConfig reads it, readable by root
 // alone: the shim keeps it in a container's bundle so that a later
-// `containerd-shim-mvmd-v2 delete`, which containerd runs without the
+// `containerd-shim-mica-v2 delete`, which containerd runs without the
 // handler's options, finds the node agent the container was created on.
 func SaveConfig(path string, cfg Config) error {
 	data, err := json.Marshal(cfg)

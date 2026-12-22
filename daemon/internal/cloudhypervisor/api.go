@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
 )
 
 // apiBase is the prefix of every path of the API (docs/api.md).

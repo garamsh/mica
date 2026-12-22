@@ -17,13 +17,13 @@ import (
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/garamsh/mvmd/controller/internal/snapshotrelease"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/snapshotrelease"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 func snapshotSandbox(namespace, name, fromSnapshot string) *sandboxv1beta1.Sandbox {
 	s := &sandboxv1beta1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
-	s.Spec.PodTemplate.Spec = corev1.PodSpec{RuntimeClassName: new("mvmd-light"), Containers: []corev1.Container{{Name: "main", Image: "registry.example/bot@sha256:" + sha("bot")}}}
+	s.Spec.PodTemplate.Spec = corev1.PodSpec{RuntimeClassName: new("mica-light"), Containers: []corev1.Container{{Name: "main", Image: "registry.example/bot@sha256:" + sha("bot")}}}
 	if fromSnapshot != "" {
 		s.Annotations = map[string]string{workspaceapi.AnnotationFromSnapshot: fromSnapshot}
 	}
@@ -40,14 +40,14 @@ func sha(seed string) string {
 }
 
 // TestWebhooks_SandboxSnapshot takes a SandboxSnapshot through its life on a real API server, the
-// node's part played as mvm-node plays it: it is refused for a Sandbox not in its namespace, its
+// node's part played as mica-node plays it: it is refused for a Sandbox not in its namespace, its
 // spec does not change, a Sandbox from it waits until it is ready and is refused from another
 // namespace, a Pod of that Sandbox is pinned to the node that stores it, and the finalizer holds it
 // until the node lets it go.
 func TestWebhooks_SandboxSnapshot(t *testing.T) {
 	c := startCluster(t, "")
 	ctx := context.Background()
-	// The node that takes it is held, so its mvm-node, not mvm-controller, lets it go.
+	// The node that takes it is held, so its mica-node, not mica-controller, lets it go.
 	require.NoError(t, c.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}))
 	require.NoError(t, c.Create(ctx, snapshotSandbox("team-a", "bot", "")))
 
@@ -69,7 +69,7 @@ func TestWebhooks_SandboxSnapshot(t *testing.T) {
 	// The node takes it: the finalizer, then the status.
 	snap.Finalizers = []string{workspaceapi.SnapshotFinalizer}
 	require.NoError(t, c.Update(ctx, snap))
-	snap.Status = workspaceapi.SandboxSnapshotStatus{Node: "node-1", Handler: "mvmd-light", SnapshotID: "sandbox-snapshot-" + string(snap.UID), Digest: "sha256:" + sha("snap"), ImageDigest: "sha256:" + sha("bot")}
+	snap.Status = workspaceapi.SandboxSnapshotStatus{Node: "node-1", Handler: "mica-light", SnapshotID: "sandbox-snapshot-" + string(snap.UID), Digest: "sha256:" + sha("snap"), ImageDigest: "sha256:" + sha("bot")}
 	meta.SetStatusCondition(&snap.Status.Conditions, metav1.Condition{Type: workspaceapi.ConditionReady, Status: metav1.ConditionTrue, Reason: workspaceapi.ReasonTaken, Message: "stored on node node-1"})
 	require.NoError(t, c.Status().Update(ctx, snap))
 
@@ -84,7 +84,7 @@ func TestWebhooks_SandboxSnapshot(t *testing.T) {
 	assert.Error(t, c.Update(ctx, copied), "the annotation does not change")
 
 	yes := true
-	p := pod("team-a", "copy", "mvmd-light", nil)
+	p := pod("team-a", "copy", "mica-light", nil)
 	p.Spec.Containers[0].Image = "registry.example/bot@sha256:" + sha("bot")
 	p.OwnerReferences = []metav1.OwnerReference{{APIVersion: sandboxv1beta1.GroupVersion.String(), Kind: "Sandbox", Name: "copy", UID: copied.UID, Controller: &yes}}
 	require.NoError(t, c.Create(ctx, p))
@@ -104,8 +104,8 @@ func TestWebhooks_SandboxSnapshot(t *testing.T) {
 }
 
 // TestWebhooks_SandboxSnapshotOfADeletedNodeIsLetGo deletes SandboxSnapshots taken on Nodes, with
-// mvm-controller running as the binary wires it. One whose Node the cluster does not hold is let go
-// with the event NodeGone; one whose Node is held is left to that node's mvm-node until the Node is
+// mica-controller running as the binary wires it. One whose Node the cluster does not hold is let go
+// with the event NodeGone; one whose Node is held is left to that node's mica-node until the Node is
 // deleted, and is then let go (ADR 0191).
 func TestWebhooks_SandboxSnapshotOfADeletedNodeIsLetGo(t *testing.T) {
 	c := startCluster(t, "")
@@ -119,7 +119,7 @@ func TestWebhooks_SandboxSnapshotOfADeletedNodeIsLetGo(t *testing.T) {
 			Spec:       workspaceapi.SandboxSnapshotSpec{SandboxName: "bot"},
 		}
 		require.NoError(t, c.Create(ctx, snap))
-		snap.Status = workspaceapi.SandboxSnapshotStatus{Node: node, Handler: "mvmd-light", SnapshotID: "sandbox-snapshot-" + string(snap.UID)}
+		snap.Status = workspaceapi.SandboxSnapshotStatus{Node: node, Handler: "mica-light", SnapshotID: "sandbox-snapshot-" + string(snap.UID)}
 		require.NoError(t, c.Status().Update(ctx, snap))
 		return client.ObjectKeyFromObject(snap)
 	}

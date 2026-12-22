@@ -12,7 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/garamsh/mvmd/controller/internal/releasemark"
+	"github.com/garamsh/mica/controller/internal/releasemark"
 )
 
 func runtimeClass(name string, annotations map[string]string) *nodev1.RuntimeClass {
@@ -35,23 +35,23 @@ func TestMarkWritesTheReleaseOnEachRuntimeClass(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-		runtimeClass("mvmd-light", map[string]string{"operator": "kept"}),
-		runtimeClass("mvmd-computer", map[string]string{releasemark.Annotation: "v0.2.0"}),
+		runtimeClass("mica-light", map[string]string{"operator": "kept"}),
+		runtimeClass("mica-computer", map[string]string{releasemark.Annotation: "v0.2.0"}),
 		runtimeClass("runc", nil),
 	).Build()
 
-	require.NoError(t, releasemark.Mark(context.Background(), c, []string{"mvmd-light", "mvmd-computer", "absent"}, "v0.3.0"))
-	for _, name := range []string{"mvmd-light", "mvmd-computer"} {
+	require.NoError(t, releasemark.Mark(context.Background(), c, []string{"mica-light", "mica-computer", "absent"}, "v0.3.0"))
+	for _, name := range []string{"mica-light", "mica-computer"} {
 		v, _ := annotationOf(t, c, name)
 		assert.Equal(t, "v0.3.0", v, name)
 	}
 	rc := &nodev1.RuntimeClass{}
-	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "mvmd-light"}, rc))
+	require.NoError(t, c.Get(context.Background(), client.ObjectKey{Name: "mica-light"}, rc))
 	assert.Equal(t, "kept", rc.Annotations["operator"])
 	_, ok := annotationOf(t, c, "runc")
 	assert.False(t, ok, "a RuntimeClass not the controller's is not written")
 
-	require.NoError(t, releasemark.Mark(context.Background(), c, []string{"mvmd-light"}, ""))
-	_, ok = annotationOf(t, c, "mvmd-light")
+	require.NoError(t, releasemark.Mark(context.Background(), c, []string{"mica-light"}, ""))
+	_, ok = annotationOf(t, c, "mica-light")
 	assert.False(t, ok, "an unstamped controller takes an earlier controller's release off")
 }

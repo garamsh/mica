@@ -1,4 +1,4 @@
-package mvmctl
+package mica
 
 import (
 	_ "fixture.test/layers/lib/nodeapi"

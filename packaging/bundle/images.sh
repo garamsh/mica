@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # images.sh builds the container images of the install bundle's chart (ADR 0120 item 4, ADR 0178),
-# mvm-node and mvm-controller, at a release's version, and writes <out>/images.json, the list the
+# mica-node and mica-controller, at a release's version, and writes <out>/images.json, the list the
 # release index carries:
 #
-#   {"images": [{"name": "mvm-node", "reference": "<repository>/mvm-node:v0.1.0", "digest": "sha256:..."}, ...]}
+#   {"images": [{"name": "mica-node", "reference": "<repository>/mica-node:v0.1.0", "digest": "sha256:..."}, ...]}
 #
 #   images.sh <version> <packages dir> <out> [<repository prefix>]
 #
 # <packages dir> holds the .deb files `make packages` built; the programs are built here, as release
 # builds. With no repository prefix each image is written as an OCI image layout tar,
-# <out>/<name>-<version>.oci.tar, and nothing is pushed. With one, such as registry.example/mvmd,
+# <out>/<name>-<version>.oci.tar, and nothing is pushed. With one, such as registry.example/mica,
 # an image is pushed as <prefix>/<name>:<version>, unless that tag exists already, which is a
 # release published once: its digest is read and nothing is pushed or built. Every image is built
 # with SOURCE_DATE_EPOCH, the commit's time, so a build of one commit gives one digest. The builder
@@ -40,16 +40,16 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # build_program <module> <output> <program>: one of the images' programs, built as a release build,
-# stamped with the release it is of, which the node agent and mvm-controller check their release
+# stamped with the release it is of, which the node agent and mica-controller check their release
 # window by (ADR 0188).
 build_program() {
   (cd "$root/$1" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false \
-    -ldflags="-s -w -X github.com/garamsh/mvmd/lib/release.version=$version" -o "$2" "./cmd/$3")
+    -ldflags="-s -w -X github.com/garamsh/mica/lib/release.version=$version" -o "$2" "./cmd/$3")
 }
 mkdir -p "$work/node/debs" "$work/controller"
-build_program host "$work/node/mvm-node" mvm-node
-build_program controller "$work/controller/mvm-controller" mvm-controller
-for p in mvmd mvmctl mvm-guest mvm-vmm-firecracker mvm-vmm-cloud-hypervisor; do
+build_program host "$work/node/mica-node" mica-node
+build_program controller "$work/controller/mica-controller" mica-controller
+for p in micad mica mica-guest mica-vmm-firecracker mica-vmm-cloud-hypervisor; do
   set -- "$packages/${p}_"*.deb
   if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
     echo "images: $packages holds no single ${p}_*.deb" >&2
@@ -69,10 +69,10 @@ fi
 ref() { printf '%s/%s:%s' "$prefix" "$1" "$tag"; }
 
 entries=()
-for name in mvm-node mvm-controller; do
+for name in mica-node mica-controller; do
   case "$name" in
-    mvm-node) ctx=$work/node dockerfile=$here/node.Dockerfile ;;
-    mvm-controller) ctx=$work/controller dockerfile=$here/controller.Dockerfile ;;
+    mica-node) ctx=$work/node dockerfile=$here/node.Dockerfile ;;
+    mica-controller) ctx=$work/controller dockerfile=$here/controller.Dockerfile ;;
   esac
   meta=$work/$name.meta.json
   if [ -n "$prefix" ]; then

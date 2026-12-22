@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // DeadlineStore is an in-memory fencing.DeadlineStore. Its steps are "load"

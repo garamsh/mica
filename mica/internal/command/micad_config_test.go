@@ -12,13 +12,13 @@ import (
 )
 
 const mvmdGuest = `{
-  "kernels": {"naru": {"path": "/usr/lib/mvmd/guest/kernels/naru/vmlinux", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}},
+  "kernels": {"naru": {"path": "/usr/lib/mica/guest/kernels/naru/vmlinux", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}},
   "default_kernel": "naru",
-  "guest_initrd": {"path": "/usr/lib/mvmd/guest/guest-initrd.cpio", "sha256": "2222222222222222222222222222222222222222222222222222222222222222"},
-  "converter_initrd": {"path": "/usr/lib/mvmd/guest/converter-initrd.cpio", "sha256": "3333333333333333333333333333333333333333333333333333333333333333"}
+  "guest_initrd": {"path": "/usr/lib/mica/guest/guest-initrd.cpio", "sha256": "2222222222222222222222222222222222222222222222222222222222222222"},
+  "converter_initrd": {"path": "/usr/lib/mica/guest/converter-initrd.cpio", "sha256": "3333333333333333333333333333333333333333333333333333333333333333"}
 }`
 
-const firecrackerManifest = `{"version": "v1.17.0", "path": "/usr/lib/mvmd/vmm/firecracker/firecracker", "sha256": "4444444444444444444444444444444444444444444444444444444444444444"}`
+const firecrackerManifest = `{"version": "v1.17.0", "path": "/usr/lib/mica/vmm/firecracker/firecracker", "sha256": "4444444444444444444444444444444444444444444444444444444444444444"}`
 
 func writeIn(t *testing.T, dir, name, content string) string {
 	t.Helper()
@@ -28,16 +28,16 @@ func writeIn(t *testing.T, dir, name, content string) string {
 	return p
 }
 
-// The template the mvmd package ships renders over the guest manifest and the VMM the
-// mvm-vmm-firecracker package names into mvmd's configuration, carrying their paths and digests.
-func TestGenMvmdConfig_RendersThePackagedTemplate(t *testing.T) {
+// The template the micad package ships renders over the guest manifest and the VMM the
+// mica-vmm-firecracker package names into micad's configuration, carrying their paths and digests.
+func TestGenMicadConfig_RendersThePackagedTemplate(t *testing.T) {
 	dir := t.TempDir()
 	guest := writeIn(t, dir, "guest.json", mvmdGuest)
 	writeIn(t, dir, "vmm/firecracker/vmm.json", firecrackerManifest)
-	out := filepath.Join(dir, "run", "mvmd.json")
+	out := filepath.Join(dir, "run", "micad.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(out), 0o755))
 
-	got, err := run(t, "gen", "mvmd-config", "--template", "../../../packaging/mvmd.json.tmpl", "--guest", guest,
+	got, err := run(t, "gen", "micad-config", "--template", "../../../packaging/micad.json.tmpl", "--guest", guest,
 		"--vmm-dir", filepath.Join(dir, "vmm"), "--out", out)
 	require.NoError(t, err, got)
 	assert.Equal(t, "wrote "+out+"\n", got)
@@ -63,26 +63,26 @@ func TestGenMvmdConfig_RendersThePackagedTemplate(t *testing.T) {
 		} `json:"conversion"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &cfg))
-	assert.Equal(t, "/usr/lib/mvmd/vmm/firecracker/firecracker", cfg.Firecracker.Binary)
+	assert.Equal(t, "/usr/lib/mica/vmm/firecracker/firecracker", cfg.Firecracker.Binary)
 	assert.Equal(t, "4444444444444444444444444444444444444444444444444444444444444444", cfg.Firecracker.BinarySHA256)
 	assert.Equal(t, "naru", cfg.Firecracker.DefaultKernel)
-	assert.Equal(t, "/usr/lib/mvmd/guest/kernels/naru/vmlinux", cfg.Firecracker.Kernels["naru"].Path)
-	assert.Equal(t, "/usr/lib/mvmd/guest/guest-initrd.cpio", cfg.Firecracker.Initrd)
+	assert.Equal(t, "/usr/lib/mica/guest/kernels/naru/vmlinux", cfg.Firecracker.Kernels["naru"].Path)
+	assert.Equal(t, "/usr/lib/mica/guest/guest-initrd.cpio", cfg.Firecracker.Initrd)
 	assert.Equal(t, "2222222222222222222222222222222222222222222222222222222222222222", cfg.Firecracker.InitrdSHA256)
-	assert.Equal(t, "/usr/lib/mvmd/guest/kernels/naru/vmlinux", cfg.Conversion.Kernel)
+	assert.Equal(t, "/usr/lib/mica/guest/kernels/naru/vmlinux", cfg.Conversion.Kernel)
 	assert.Equal(t, "1111111111111111111111111111111111111111111111111111111111111111", cfg.Conversion.KernelSHA256)
-	assert.Equal(t, "/usr/lib/mvmd/guest/converter-initrd.cpio", cfg.Conversion.Initrd)
+	assert.Equal(t, "/usr/lib/mica/guest/converter-initrd.cpio", cfg.Conversion.Initrd)
 }
 
 // A template that names a key the manifest lacks, or that renders something other than JSON, writes
 // nothing and leaves the configuration of the last start as it was. The control is the same
 // template with the key the manifest has, written as JSON, which replaces the file.
-func TestGenMvmdConfig_Refuses(t *testing.T) {
+func TestGenMicadConfig_Refuses(t *testing.T) {
 	dir := t.TempDir()
 	guest := writeIn(t, dir, "guest.json", mvmdGuest)
 	control := writeIn(t, dir, "control.tmpl", `{"kernel": {{json .default_kernel}}}`)
-	out := writeIn(t, dir, "mvmd.json", "last start")
-	got, err := run(t, "gen", "mvmd-config", "--template", control, "--guest", guest, "--out", out)
+	out := writeIn(t, dir, "micad.json", "last start")
+	got, err := run(t, "gen", "micad-config", "--template", control, "--guest", guest, "--out", out)
 	require.NoError(t, err, got)
 	raw, err := os.ReadFile(out)
 	require.NoError(t, err)
@@ -95,10 +95,10 @@ func TestGenMvmdConfig_Refuses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			guest := writeIn(t, dir, "guest.json", mvmdGuest)
-			tmpl := writeIn(t, dir, "mvmd.json.tmpl", tc.template)
-			out := writeIn(t, dir, "mvmd.json", "last start")
+			tmpl := writeIn(t, dir, "micad.json.tmpl", tc.template)
+			out := writeIn(t, dir, "micad.json", "last start")
 
-			got, err := run(t, "gen", "mvmd-config", "--template", tmpl, "--guest", guest, "--out", out)
+			got, err := run(t, "gen", "micad-config", "--template", tmpl, "--guest", guest, "--out", out)
 			require.Error(t, err)
 			assert.Contains(t, got, tc.want)
 			raw, err := os.ReadFile(out)
@@ -112,33 +112,33 @@ func TestGenMvmdConfig_Refuses(t *testing.T) {
 // beside it, so a template can name either. A --vmm-dir that does not exist is a host with no VMM
 // package: the packaged template, which names Firecracker's, then fails naming the key. Without
 // --vmm-dir the template is executed over the guest manifest alone, as before ADR 0090.
-func TestGenMvmdConfig_OffersEachInstalledVMMByItsDirectory(t *testing.T) {
+func TestGenMicadConfig_OffersEachInstalledVMMByItsDirectory(t *testing.T) {
 	dir := t.TempDir()
 	guest := writeIn(t, dir, "guest.json", mvmdGuest)
 	writeIn(t, dir, "vmm/firecracker/vmm.json", firecrackerManifest)
 	writeIn(t, dir, "vmm/cloud_hypervisor/vmm.json",
-		`{"version": "v54.0", "path": "/usr/lib/mvmd/vmm/cloud_hypervisor/cloud-hypervisor", "sha256": "5555555555555555555555555555555555555555555555555555555555555555"}`)
+		`{"version": "v54.0", "path": "/usr/lib/mica/vmm/cloud_hypervisor/cloud-hypervisor", "sha256": "5555555555555555555555555555555555555555555555555555555555555555"}`)
 	writeIn(t, dir, "vmm/README", "a file beside the directories is not a VMM")
-	tmpl := writeIn(t, dir, "mvmd.json.tmpl",
+	tmpl := writeIn(t, dir, "micad.json.tmpl",
 		`{"fc": {{json .vmm.firecracker.path}}, "ch": {{json .vmm.cloud_hypervisor.sha256}}, "v": {{json .vmm.cloud_hypervisor.version}}, "k": {{json .default_kernel}}}`)
-	out := filepath.Join(dir, "mvmd.json")
+	out := filepath.Join(dir, "micad.json")
 
-	got, err := run(t, "gen", "mvmd-config", "--template", tmpl, "--guest", guest, "--vmm-dir", filepath.Join(dir, "vmm"), "--out", out)
+	got, err := run(t, "gen", "micad-config", "--template", tmpl, "--guest", guest, "--vmm-dir", filepath.Join(dir, "vmm"), "--out", out)
 	require.NoError(t, err, got)
 	raw, err := os.ReadFile(out)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"fc": "/usr/lib/mvmd/vmm/firecracker/firecracker",
+	assert.JSONEq(t, `{"fc": "/usr/lib/mica/vmm/firecracker/firecracker",
 		"ch": "5555555555555555555555555555555555555555555555555555555555555555", "v": "v54.0", "k": "naru"}`, string(raw))
 
-	got, err = run(t, "gen", "mvmd-config", "--template", "../../../packaging/mvmd.json.tmpl", "--guest", guest,
+	got, err = run(t, "gen", "micad-config", "--template", "../../../packaging/micad.json.tmpl", "--guest", guest,
 		"--vmm-dir", filepath.Join(dir, "none"), "--out", out)
 	require.Error(t, err)
 	assert.Contains(t, got, `map has no entry for key "firecracker"`)
 
 	plain := writeIn(t, dir, "plain.tmpl", `{"k": {{json .default_kernel}}}`)
-	got, err = run(t, "gen", "mvmd-config", "--template", plain, "--guest", guest, "--out", out)
+	got, err = run(t, "gen", "micad-config", "--template", plain, "--guest", guest, "--out", out)
 	require.NoError(t, err, got)
-	got, err = run(t, "gen", "mvmd-config", "--template", tmpl, "--guest", guest, "--out", out)
+	got, err = run(t, "gen", "micad-config", "--template", tmpl, "--guest", guest, "--out", out)
 	require.Error(t, err)
 	assert.Contains(t, got, `map has no entry for key "vmm"`)
 }
@@ -146,7 +146,7 @@ func TestGenMvmdConfig_OffersEachInstalledVMMByItsDirectory(t *testing.T) {
 // A VMM directory without a manifest, or with one that names no version, a path that is not
 // absolute or a digest that is not one, writes nothing, nor does a guest manifest that has the key
 // --vmm-dir gives.
-func TestGenMvmdConfig_RefusesAVMMItCannotRead(t *testing.T) {
+func TestGenMicadConfig_RefusesAVMMItCannotRead(t *testing.T) {
 	for name, tc := range map[string]struct{ guest, manifest, want string }{
 		"no manifest":     {mvmdGuest, "", "vmm.json: no such file or directory"},
 		"not a manifest":  {mvmdGuest, `{"path": "/x", "sha256": "` + strings.Repeat("4", 64) + `", "version": "v1", "extra": 1}`, `unknown field "extra"`},
@@ -163,10 +163,10 @@ func TestGenMvmdConfig_RefusesAVMMItCannotRead(t *testing.T) {
 			if tc.manifest != "" {
 				writeIn(t, dir, "vmm/firecracker/vmm.json", tc.manifest)
 			}
-			tmpl := writeIn(t, dir, "mvmd.json.tmpl", `{"k": {{json .default_kernel}}}`)
-			out := writeIn(t, dir, "mvmd.json", "last start")
+			tmpl := writeIn(t, dir, "micad.json.tmpl", `{"k": {{json .default_kernel}}}`)
+			out := writeIn(t, dir, "micad.json", "last start")
 
-			got, err := run(t, "gen", "mvmd-config", "--template", tmpl, "--guest", guest, "--vmm-dir", filepath.Join(dir, "vmm"), "--out", out)
+			got, err := run(t, "gen", "micad-config", "--template", tmpl, "--guest", guest, "--vmm-dir", filepath.Join(dir, "vmm"), "--out", out)
 			require.Error(t, err)
 			assert.Contains(t, got, tc.want)
 			raw, err := os.ReadFile(out)
@@ -176,7 +176,7 @@ func TestGenMvmdConfig_RefusesAVMMItCannotRead(t *testing.T) {
 	}
 }
 
-func TestGenMvmdConfig_NeedsEveryFlag(t *testing.T) {
-	_, err := run(t, "gen", "mvmd-config", "--template", "t", "--guest", "g")
+func TestGenMicadConfig_NeedsEveryFlag(t *testing.T) {
+	_, err := run(t, "gen", "micad-config", "--template", "t", "--guest", "g")
 	require.EqualError(t, err, "--out is required")
 }

@@ -7,11 +7,11 @@ import (
 	"github.com/containerd/plugin"
 	"github.com/containerd/plugin/registry"
 
-	"github.com/garamsh/mvmd/lib/telemetry"
+	"github.com/garamsh/mica/lib/telemetry"
 )
 
 // ServiceName is the shim's service.name in its spans' resource.
-const ServiceName = "containerd-shim-mvmd-v2"
+const ServiceName = "containerd-shim-mica-v2"
 
 // Register registers the Task API with containerd's shim library as its ttrpc
 // plugin "task", built from the library's event publisher and shutdown

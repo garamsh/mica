@@ -13,8 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // mergePatch is a JSON merge patch's media type (RFC 7386).

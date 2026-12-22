@@ -8,10 +8,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/app"
 )
 
-const goodConfig = `{"socket":{"path":"/run/mvmd.sock","mode":"0660","group":"mvmd"},"state_dir":"/var/lib/mvmd","driver":"memory","vmm_uid_range":{"first":1000,"count":65536}}`
+const goodConfig = `{"socket":{"path":"/run/micad.sock","mode":"0660","group":"mica"},"state_dir":"/var/lib/mica","driver":"memory","vmm_uid_range":{"first":1000,"count":65536}}`
 
 // networkConfig is goodConfig with the network section.
 func networkConfig(section string) string {
@@ -30,16 +30,16 @@ func TestConfig_Parses(t *testing.T) {
 	cfg, err := app.ParseConfig([]byte(goodConfig))
 	require.NoError(t, err)
 	assert.Equal(t, app.Config{
-		Socket:      app.SocketConfig{Path: "/run/mvmd.sock", Mode: "0660", Group: "mvmd"},
-		StateDir:    "/var/lib/mvmd",
+		Socket:      app.SocketConfig{Path: "/run/micad.sock", Mode: "0660", Group: "mica"},
+		StateDir:    "/var/lib/mica",
 		Driver:      "memory",
 		VMMUIDRange: app.VMMUIDRangeConfig{First: 1000, Count: 65536},
 	}, cfg)
 
 	// Control for the supervision refusals: a well-formed section is accepted.
-	withSupervision, err := app.ParseConfig([]byte(`{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/usr/libexec/mvmd-supervisor","cgroup":"/sys/fs/cgroup/mvmd-supervisors"}}`))
+	withSupervision, err := app.ParseConfig([]byte(`{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/usr/libexec/micad-supervisor","cgroup":"/sys/fs/cgroup/mica-supervisors"}}`))
 	require.NoError(t, err)
-	assert.Equal(t, &app.SupervisionConfig{Binary: "/usr/libexec/mvmd-supervisor", Cgroup: "/sys/fs/cgroup/mvmd-supervisors"}, withSupervision.Supervision)
+	assert.Equal(t, &app.SupervisionConfig{Binary: "/usr/libexec/micad-supervisor", Cgroup: "/sys/fs/cgroup/mica-supervisors"}, withSupervision.Supervision)
 
 	// Control for the supervision.dir refusals: the default, the machines
 	// directory under the state directory, and a path outside it are accepted.
@@ -49,9 +49,9 @@ func TestConfig_Parses(t *testing.T) {
 	}
 
 	// A valid absolute vmm_cgroup is parsed into the struct.
-	withVMMCgroup, err := app.ParseConfig([]byte(`{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/usr/libexec/mvmd-supervisor","vmm_cgroup":"/sys/fs/cgroup/mvmd-vmm"}}`))
+	withVMMCgroup, err := app.ParseConfig([]byte(`{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/usr/libexec/micad-supervisor","vmm_cgroup":"/sys/fs/cgroup/mica-vmm"}}`))
 	require.NoError(t, err)
-	assert.Equal(t, &app.SupervisionConfig{Binary: "/usr/libexec/mvmd-supervisor", VMMCgroup: "/sys/fs/cgroup/mvmd-vmm"}, withVMMCgroup.Supervision)
+	assert.Equal(t, &app.SupervisionConfig{Binary: "/usr/libexec/micad-supervisor", VMMCgroup: "/sys/fs/cgroup/mica-vmm"}, withVMMCgroup.Supervision)
 
 	// Control for the network refusals: a well-formed section is accepted.
 	for _, section := range []string{
@@ -82,7 +82,7 @@ func TestConfig_Parses(t *testing.T) {
 		assert.Equal(t, d, withTimeout.CallTimeout)
 	}
 
-	path := filepath.Join(t.TempDir(), "mvmd.json")
+	path := filepath.Join(t.TempDir(), "micad.json")
 	require.NoError(t, os.WriteFile(path, []byte(goodConfig), 0o600))
 	loaded, err := app.LoadConfig(path)
 	require.NoError(t, err)
@@ -98,7 +98,7 @@ func TestConfig_Refuses(t *testing.T) {
 		{"a mode above 0777", `{"socket":{"path":"/s","mode":"1777"},"state_dir":"/v","driver":"memory"}`, "socket.mode"},
 		{"no mode", `{"socket":{"path":"/s"},"state_dir":"/v","driver":"memory"}`, "socket.mode"},
 		{"an unknown driver", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"qemu"}`, "is not one of"},
-		{"a relative supervisor binary", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"mvmd-supervisor"}}`, "supervision.binary"},
+		{"a relative supervisor binary", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"micad-supervisor"}}`, "supervision.binary"},
 		{"a relative supervisor directory", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"d"}}`, "supervision.dir"},
 		{"a supervisor directory that is the state directory itself", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v/s","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/v/s"}}`, "supervision.dir"},
 		{"a supervisor directory that is the state directory spelled with a dot", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v/s","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/v/s/."}}`, "supervision.dir"},
@@ -106,7 +106,7 @@ func TestConfig_Refuses(t *testing.T) {
 		{"a supervisor directory that is the root directory", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v/s","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/"}}`, "supervision.dir"},
 		{"a supervisor directory that is a path inside the state directory", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v/s","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/v/s/other"}}`, "supervision.dir"},
 		{"a supervisor directory that is a path below the machines directory", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v/s","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/v/s/machines/m"}}`, "supervision.dir"},
-		{"a supervisor directory that is an ancestor above a state directory path component named like ..data", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/srv/..data/mvmd","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/srv"}}`, "supervision.dir"},
+		{"a supervisor directory that is an ancestor above a state directory path component named like ..data", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/srv/..data/mica","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/srv"}}`, "supervision.dir"},
 		{"a supervisor directory inside the state directory named like ..runs", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v/s","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/v/s/..runs"}}`, "supervision.dir"},
 		{"a relative supervisor cgroup", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","cgroup":"c"}}`, "supervision.cgroup"},
 		{"a relative vmm cgroup", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","vmm_cgroup":"vmm"}}`, "supervision.vmm_cgroup"},

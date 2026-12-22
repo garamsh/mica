@@ -1,6 +1,6 @@
 version: v2
 modules:
-  - path: mvmd
+  - path: mica
 lint:
   use:
     - STANDARD

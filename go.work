@@ -19,7 +19,7 @@ use (
 	./lib/telemetry
 	./lib/trust
 	./lib/workspaceapi
-	./mvmctl
+	./mica
 	./shim
 	./tooling/bench
 	./tooling/importcheck

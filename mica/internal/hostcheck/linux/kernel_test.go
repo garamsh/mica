@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck/linux"
+	"github.com/garamsh/mica/mica/internal/hostcheck/linux"
 )
 
 func TestFileSystem_ReadsTheNearestDirectoryThatExists(t *testing.T) {

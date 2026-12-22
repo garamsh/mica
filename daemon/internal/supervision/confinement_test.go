@@ -21,10 +21,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 // The confinement tests start the probe as the VMM, ask it what it can do, and
@@ -247,7 +247,7 @@ func TestConfinement_TheVMMStartsInItsOwnCgroupWithTheLimits(t *testing.T) {
 		return strings.TrimSpace(string(raw))
 	}
 	dir := filepath.Join(vmmCgroup, "m")
-	assert.Equal(t, "0::"+strings.TrimPrefix(dir, "/sys/fs/cgroup"), cgroupOf(vmm), "the VMM is in the cgroup mvmd made for it")
+	assert.Equal(t, "0::"+strings.TrimPrefix(dir, "/sys/fs/cgroup"), cgroupOf(vmm), "the VMM is in the cgroup micad made for it")
 	assert.NotEqual(t, cgroupOf(vmm), cgroupOf(sup), "control: the supervisor is not in it")
 
 	read := func(f string) string {
@@ -352,7 +352,7 @@ func TestConfinement_TheBaselineAnswersTheNamespaceCalls(t *testing.T) {
 }
 
 func TestConfinement_TheVMMReachesNoAbstractSocketOfTheHost(t *testing.T) {
-	name := "mvmd-confine-" + strconv.Itoa(os.Getpid())
+	name := "mica-confine-" + strconv.Itoa(os.Getpid())
 	l, err := net.Listen("unix", "@"+name)
 	require.NoError(t, err)
 	t.Cleanup(func() { l.Close() })
@@ -373,7 +373,7 @@ func TestConfinement_TheVMMReachesNoAbstractSocketOfTheHost(t *testing.T) {
 	// no network device has a namespace of its own, where there is no such
 	// socket.
 	rep := reportOf(t, n.started(t, "byname", vmmUser, []string{try}, func(p *machine.ProcessDescription) {
-		p.Tap = "mvmdt-byname"
+		p.Tap = "mcadt-byname"
 	}))
 	isolated := reportOf(t, n.started(t, "notap", vmmUser, []string{try}, nil))
 	ctl := outside(t, vmmUser.UID, try).report
@@ -536,7 +536,7 @@ func TestStart_AFailedStepFailsTheStartBeforeTheVMMRuns(t *testing.T) {
 }
 
 // The VMM's output goes to a file in its run directory, not to the log of the
-// supervisor, which mvmd quotes in its errors and a compromised VMM must not
+// supervisor, which micad quotes in its errors and a compromised VMM must not
 // write. A symlink a former VMM left in the run directory is not followed.
 func TestConfinement_TheVMMWritesItsOwnLogAndNotTheSupervisors(t *testing.T) {
 	n := newNode(t)

@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#508. It amends [ADR 0106](./0106-mvmds-guest-digests-are-rendered-at-each-write-from-the-booted-images-guest-json-so-an-upgrade-that-changes-the-guest-manifest-needs-no-new-configuration-amending-adrs-0010-and-0059.md) in part: the consequence that a stored fleet profile with a `guest:` key is refused and orch admits no host until a new one is put.
+Drafted for garamsh/naru#508. It amends [ADR 0106](./0106-micads-guest-digests-are-rendered-at-each-write-from-the-booted-images-guest-json-so-an-upgrade-that-changes-the-guest-manifest-needs-no-new-configuration-amending-adrs-0010-and-0059.md) in part: the consequence that a stored fleet profile with a `guest:` key is refused and orch admits no host until a new one is put.
 
 ## Context
 

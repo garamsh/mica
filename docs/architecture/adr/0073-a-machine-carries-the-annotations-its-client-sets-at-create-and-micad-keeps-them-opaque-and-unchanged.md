@@ -1,4 +1,4 @@
-# ADR 0073: a Machine carries the annotations its client sets at create, and mvmd keeps them opaque and unchanged
+# ADR 0073: a Machine carries the annotations its client sets at create, and micad keeps them opaque and unchanged
 
 > Status: accepted
 > Date: 2026-11-29
@@ -7,13 +7,13 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Recorded for garamsh/mvmd#851. A client that drives mvmd has facts about a Machine that mvmd has no use for and no field for: which of the client's objects the Machine belongs to, who asked for it, and the like. The client can keep them itself, but then a Machine mvmd reports and a record the client lost the connection before writing are two things to reconcile. [runtime-api.md](../runtime-api.md) §Calling rules has the client choose every identifier so that it can look up what a dropped call made; a client-held fact about the same Machine has the same need.
+Recorded for garamsh/mica#851. A client that drives micad has facts about a Machine that micad has no use for and no field for: which of the client's objects the Machine belongs to, who asked for it, and the like. The client can keep them itself, but then a Machine micad reports and a record the client lost the connection before writing are two things to reconcile. [runtime-api.md](../runtime-api.md) §Calling rules has the client choose every identifier so that it can look up what a dropped call made; a client-held fact about the same Machine has the same need.
 
-The runtime API names nothing of its client ([runtime-api.md](../runtime-api.md) §Scope and version), so mvmd cannot be given fields shaped like the client's facts. It can keep a client's text it does not read.
+The runtime API names nothing of its client ([runtime-api.md](../runtime-api.md) §Scope and version), so micad cannot be given fields shaped like the client's facts. It can keep a client's text it does not read.
 
 ## Decision
 
-`CreateMachineRequest` takes an optional `annotations`, a map of string to string, and `Machine` reports it. mvmd stores it with the Machine and never reads, orders, rewrites or acts on a key or a value.
+`CreateMachineRequest` takes an optional `annotations`, a map of string to string, and `Machine` reports it. micad stores it with the Machine and never reads, orders, rewrites or acts on a key or a value.
 
 - **Written at create, never changed.** There is no call that changes it. A Machine's annotations are what its Create Machine call set, in every state, through Stop, Start, Pause, Resume, a restart of the daemon, and a snapshot and its restore. Inspect and List answer them byte for byte. A Machine created without them reports none.
 - **Both forms take it.** The image form and the OS form.
@@ -27,8 +27,8 @@ The runtime API names nothing of its client ([runtime-api.md](../runtime-api.md)
 
 - A client reads its facts back from Inspect or List with the Machine, and a repeat of a create it lost the answer to returns them.
 - A Machine's record, and a snapshot's, hold one more map, absent from those written before this decision and read as none.
-- A client that needs to change an annotation creates another Machine or keeps the changed fact itself; mvmd offers no update.
-- mvmd holds up to 16 KiB more per Machine and per snapshot, and copies it into every Inspect and List answer.
+- A client that needs to change an annotation creates another Machine or keeps the changed fact itself; micad offers no update.
+- micad holds up to 16 KiB more per Machine and per snapshot, and copies it into every Inspect and List answer.
 
 ## Signs the decision was wrong
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs a virtual screen (Xvfb), a light window manager (Openbox), a VNC server (x11vnc) and
 # websockify from the base's apt packages, the programs of services/ (the four services and the
-# wait two of them share) under the prefix, and the screen's settings in /etc/mvmd-display.conf, which the services read. A plugin layer keeps
+# wait two of them share) under the prefix, and the screen's settings in /etc/mica-display.conf, which the services read. A plugin layer keeps
 # only /usr, /opt and /etc and a build refuses any other write (ADR 0122 item 5), so what the
 # packages' scripts change elsewhere, such as under /var, is put back as it was.
 set -euo pipefail
@@ -9,9 +9,9 @@ set -euo pipefail
 resolution=${RESOLUTION:-1280x800}
 depth=${DEPTH:-24}
 prefix=${PREFIX:-/usr/local}
-# MVMD_DISPLAY_ROOT, empty in a build, is where /etc and /var are; the tests set it.
-root=${MVMD_DISPLAY_ROOT:-}
-conf=$root/etc/mvmd-display.conf
+# MICA_DISPLAY_ROOT, empty in a build, is where /etc and /var are; the tests set it.
+root=${MICA_DISPLAY_ROOT:-}
+conf=$root/etc/mica-display.conf
 
 fail() { echo "display: $*" >&2; exit 1; }
 
@@ -53,7 +53,7 @@ if [ -s "$work/changed" ]; then
 fi
 
 mkdir -p "$prefix/bin"
-for program in "$here"/services/mvmd-display-*; do
+for program in "$here"/services/mica-display-*; do
   install -m 0755 "$program" "$prefix/bin/"
 done
 mkdir -p "$(dirname "$conf")"

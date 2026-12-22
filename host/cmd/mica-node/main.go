@@ -1,12 +1,12 @@
-// Command mvm-node is the node agent of a cluster node (ADR 0155): it serves
+// Command mica-node is the node agent of a cluster node (ADR 0155): it serves
 // the shim API containerd's shim calls (ADR 0126), keeps each Pod's VM on
-// the mvmd of the Pod's runtime handler, whose fencing deadline it arms and
+// the micad of the Pod's runtime handler, whose fencing deadline it arms and
 // renews (ADR 0195), serves the node API on those VMs
 // over TLS 1.3 (ADR 0125), writes on each VM's Sandbox the node API's
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
 // VM in memory or on the node's disk (ADR 0167), gives the egress gateway
 // its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7) and
-// the EgressRoutes those name (ADR 0175), reclaims from each handler's mvmd
+// the EgressRoutes those name (ADR 0175), reclaims from each handler's micad
 // what nothing owns any more after a grace (ADR 0176), and serves its metrics
 // and exports its spans as ADR 0161 says.
 package main
@@ -36,16 +36,16 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/host/internal/node/nodeauth"
-	"github.com/garamsh/mvmd/host/internal/node/oci"
-	"github.com/garamsh/mvmd/host/internal/nodecheck"
-	"github.com/garamsh/mvmd/lib/metrics"
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/runtimeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node/nodeauth"
+	"github.com/garamsh/mica/host/internal/node/oci"
+	"github.com/garamsh/mica/host/internal/nodecheck"
+	"github.com/garamsh/mica/lib/metrics"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/runtimeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // handlerSockets is the repeated --runtime flag: handler=socket pairs.
@@ -73,7 +73,7 @@ func (h handlerSockets) Set(v string) error {
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("mvm-node", "error", err)
+		slog.Error("mica-node", "error", err)
 		os.Exit(1)
 	}
 }
@@ -82,7 +82,7 @@ func run() error {
 	runtimes := handlerSockets{}
 	var (
 		shimSocket = flag.String("shim-socket", shimapi.DefaultSocket, "the Unix socket the shim API is served on, reachable by root alone")
-		statePath  = flag.String("state", "/var/lib/mvm-node/state.json", "the file the node agent keeps its records of Pods and VMs in")
+		statePath  = flag.String("state", "/var/lib/mica-node/state.json", "the file the node agent keeps its records of Pods and VMs in")
 		configPath = flag.String("node-api-config", "", "the node agent's configuration file, whose nodeAPI section sets the node API's TLS, authentication and authorization and whose metricsAddress the address its metrics are served on; without it neither is served")
 		apiAddress = flag.String("node-api-address", ":7443", "the TCP address the node API is served on")
 		kubeletCfg = flag.String("kubelet-kubeconfig", "", "the kubelet's kubeconfig on the host, whose client certificate (system:node:<name>) reads a Pod's image pull secrets; without it, or when it is absent, a Pod that names an image pull secret has its pulls refused")
@@ -94,11 +94,11 @@ func run() error {
 		wakeHost   = flag.String("wake-host", "", "the address the node ports a Pod's "+node.AnnotationWakePorts+" annotation names are served on; empty is every address of the node")
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
 		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
-		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which mvmd's network.gateway.address names; required with --egress-control")
-		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's mvmd reports, such as the node's LAN")
+		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which micad's network.gateway.address names; required with --egress-control")
+		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's micad reports, such as the node's LAN")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
 		keepGrace  = flag.Duration("suspend-keep-grace", node.DefaultSuspendKeepGrace, "how long after a Suspended Sandbox's VM was kept the node agent keeps its snapshot though the Sandbox read does not yet name it or show it Suspended; above zero")
-		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's mvmd; above zero")
+		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's micad; above zero")
 		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")
 		vcpus      = flag.Uint("default-vcpus", uint(node.DefaultMachineDefaults.VCPUs), "the vCPUs of a container's VM whose container has no CPU limit")
 		memory     = flag.String("default-memory", "1Gi", "the memory, as a Kubernetes quantity in whole multiples of 2Mi, of a container's VM whose container has no memory limit")
@@ -106,7 +106,7 @@ func run() error {
 		fenceFor   = flag.Duration("fencing-deadline", node.DefaultDeadlineLength, "the length the node agent renews each handler's fencing deadline to, a quarter of it apart: a VM outlives the node agent by at most this much, and outlives a restart of it shorter than this (ADR 0195); above zero")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
-	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the mvmd that runs the VMs of a containerd runtime handler, such as mvmd-light=/run/mvmd/light/mvmd.sock; repeated, one per handler")
+	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the micad that runs the VMs of a containerd runtime handler, such as mica-light=/run/mica/light/micad.sock; repeated, one per handler")
 	flag.Parse()
 	if len(runtimes) == 0 {
 		return errors.New("no --runtime is given: the node serves no handler")
@@ -192,7 +192,7 @@ func run() error {
 	// Armed before the shim API is served, so a Pod's first start is not
 	// refused for a deadline not yet armed (ADR 0195).
 	if err := fencer.Arm(ctx); err != nil {
-		log.Warn("the fencing deadline is not armed on every handler: its mvmd refuses a start until a renewal reaches it, which is tried again", "error", err)
+		log.Warn("the fencing deadline is not armed on every handler: its micad refuses a start until a renewal reaches it, which is tried again", "error", err)
 	}
 	var nodeAPI *nodeauth.Server
 	apiEndpoint := ""
@@ -258,7 +258,7 @@ func run() error {
 			return err
 		}
 	} else {
-		log.Warn("the node agent reaches no API server: nothing is reclaimed from the handlers' mvmd, since no owner can be read")
+		log.Warn("the node agent reaches no API server: nothing is reclaimed from the handlers' micad, since no owner can be read")
 	}
 
 	lis, err := listenRootOnly(*shimSocket)
@@ -471,7 +471,7 @@ func startNodeCheck(ctx context.Context, root, nodeName string, api *nodeauth.AP
 		report := nodecheck.Check(host, nil)
 		for _, res := range report.Results {
 			if !res.Met() {
-				log.Warn("the node does not meet a requirement of mvmd", "requirement", res.Requirement, "missing", res.Missing)
+				log.Warn("the node does not meet a requirement of micad", "requirement", res.Requirement, "missing", res.Missing)
 			}
 		}
 		if api == nil {
@@ -561,12 +561,12 @@ func pullSecretReader(path string, log *slog.Logger) node.PullSecretReader {
 }
 
 // runtimeRetry is how long the node agent waits between dials of a handler's
-// runtime socket that is not served yet, as while its mvmd starts beside it
+// runtime socket that is not served yet, as while its micad starts beside it
 // (ADR 0201).
 const runtimeRetry = time.Second
 
 // dialRuntime dials the runtime socket of handler, asking again every retry
-// until it is served or ctx ends: the handlers' mvmd start beside the node
+// until it is served or ctx ends: the handlers' micad start beside the node
 // agent and serve their socket only once their Machines are restored, so a
 // socket not served yet is waited for, not a failure.
 func dialRuntime(ctx context.Context, handler, socket string, opts []grpc.DialOption, retry time.Duration, log *slog.Logger) (*grpc.ClientConn, error) {

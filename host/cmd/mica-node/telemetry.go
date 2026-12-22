@@ -13,8 +13,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/telemetry"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/telemetry"
 )
 
 // newTelemetry builds the node agent's providers on reg, the registry its
@@ -23,11 +23,11 @@ import (
 // below put on their servers and clients. workspace.md §The node agent's
 // telemetry catalogues them.
 func newTelemetry(ctx context.Context, reg *prometheus.Registry) (*telemetry.Telemetry, error) {
-	return telemetry.New(ctx, telemetry.Config{Service: "mvm-node", Version: node.Version, Registry: reg})
+	return telemetry.New(ctx, telemetry.Config{Service: "mica-node", Version: node.Version, Registry: reg})
 }
 
 // runtimeDialOptions measure and trace each runtime API call the node agent
-// makes, sending the call's W3C trace context to mvmd.
+// makes, sending the call's W3C trace context to micad.
 func runtimeDialOptions(tel *telemetry.Telemetry) []grpc.DialOption {
 	return []grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler(
 		otelgrpc.WithMeterProvider(tel.Meters),

@@ -1,11 +1,11 @@
-# ADR 0096: mvm-guest also declares zlib's licence for the mkfs.erofs it carries and states that musl and zig's runtime add no other, amending ADR 0093 item 1
+# ADR 0096: mica-guest also declares zlib's licence for the mkfs.erofs it carries and states that musl and zig's runtime add no other, amending ADR 0093 item 1
 
 > Status: accepted
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for #981. It amends item 1 of [ADR 0093](0093-mvm-guest-declares-the-licences-of-the-mkfs-erofs-its-converter-initrd-carries-beside-the-kernels-and-its-own-amending-adr-0085-item-1.md), whose body is not edited, and whose Options considered left zlib, musl and zig's runtime for this issue.
+Drafted for #981. It amends item 1 of [ADR 0093](0093-mica-guest-declares-the-licences-of-the-mkfs-erofs-its-converter-initrd-carries-beside-the-kernels-and-its-own-amending-adr-0085-item-1.md), whose body is not edited, and whose Options considered left zlib, musl and zig's runtime for this issue.
 
 ## Context
 
@@ -16,10 +16,10 @@ Drafted for #981. It amends item 1 of [ADR 0093](0093-mvm-guest-declares-the-lic
 
 ## Decision
 
-**`mvm-guest`'s licence is `GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND Unlicense AND Zlib AND LicenseRef-Proprietary`, and `build.sh` states `ZLIB_LICENSE=Zlib` and, in a comment, what musl and zig add.**
+**`mica-guest`'s licence is `GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND Unlicense AND Zlib AND LicenseRef-Proprietary`, and `build.sh` states `ZLIB_LICENSE=Zlib` and, in a comment, what musl and zig add.**
 
 1. **The expression** (replaces ADR 0093 item 1's value). `Zlib` is added; musl's `MIT` and TRE's `BSD-2-Clause`, and zig's runtime's `MIT`, are the identifiers ADR 0093 already names.
-2. **The pins.** `ZLIB_LICENSE` and the comment beside `EROFS_LICENSE` move with their pins; `check.go` holds the same value, which `mvm-pkgcheck` compares with the `.rpm` and Arch package.
+2. **The pins.** `ZLIB_LICENSE` and the comment beside `EROFS_LICENSE` move with their pins; `check.go` holds the same value, which `mica-pkgcheck` compares with the `.rpm` and Arch package.
 
 ## Options considered
 
@@ -28,7 +28,7 @@ Drafted for #981. It amends item 1 of [ADR 0093](0093-mvm-guest-declares-the-lic
 
 ## Consequences
 
-- An `.rpm` and an Arch package of `mvm-guest` show the expression with `Zlib`.
+- An `.rpm` and an Arch package of `mica-guest` show the expression with `Zlib`.
 - Another toolchain or libc, or a new library `mkfs.erofs` links, needs its licence read the same way.
 
 ## Signs the decision was wrong

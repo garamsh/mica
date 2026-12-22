@@ -9,8 +9,8 @@ import (
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/garamsh/mvmd/controller/internal/snapshotref"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/snapshotref"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // Reader reads straight from the API server, so a SandboxSnapshot that just became ready is seen.

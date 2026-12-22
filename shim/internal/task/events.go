@@ -10,7 +10,7 @@ import (
 	"github.com/containerd/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/garamsh/mvmd/shim/internal/forward"
+	"github.com/garamsh/mica/shim/internal/forward"
 )
 
 // retryWait is how long a watch waits before asking again after the node

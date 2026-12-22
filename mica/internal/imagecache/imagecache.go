@@ -1,6 +1,6 @@
-// Package imagecache puts mvmd's image cache on a file system of its own with fs-verity, an ext4
+// Package imagecache puts MICA's image cache on a file system of its own with fs-verity, an ext4
 // with the verity feature in a file of the state directory, on a host whose own file system takes
-// no fs-verity, such as a desktop's ext4 (ADR 0087 item 1). The mvmd package's mount unit mounts
+// no fs-verity, such as a desktop's ext4 (ADR 0087 item 1). The micad package's mount unit mounts
 // the file at the image cache; this package makes the file and starts the unit.
 package imagecache
 
@@ -12,19 +12,19 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck"
-	"github.com/garamsh/mvmd/mvmctl/internal/system"
+	"github.com/garamsh/mica/mica/internal/hostcheck"
+	"github.com/garamsh/mica/mica/internal/system"
 )
 
 const (
 	// File is the ext4 the mount unit mounts, beside the image cache in the packages' state
 	// directory.
 	File = hostcheck.DefaultStateDir + "/images.ext4"
-	// Unit is the mvmd package's mount unit, which mounts File at the image cache when File
+	// Unit is the micad package's mount unit, which mounts File at the image cache when File
 	// exists.
-	Unit = "var-lib-mvmd-images.mount"
+	Unit = "var-lib-mica-images.mount"
 	// Label is the ext4's label.
-	Label = "mvmd-images"
+	Label = "mica-images"
 	// MinBytes is the least size of the file system: the configuration template's conversion
 	// output, output_bytes, which a pull stages in the cache, is 8 GiB.
 	MinBytes = 8 << 30
@@ -67,7 +67,7 @@ func (h Host) Ensure(ctx context.Context, size int64) (string, error) {
 	if _, err := h.Commands.Run(ctx, "systemctl", "start", Unit); err != nil {
 		return "", fmt.Errorf("mount %s at %s: %w", file, dir, err)
 	}
-	// The mounted file system's root is the cache's directory, which mvmd keeps at 0700.
+	// The mounted file system's root is the cache's directory, which micad keeps at 0700.
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return "", err
 	}

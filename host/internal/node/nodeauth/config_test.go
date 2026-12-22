@@ -12,7 +12,7 @@ import (
 
 const minimalConfig = `
 nodeAPI:
-  tls: {certFile: /etc/mvm-node/tls.crt, keyFile: /etc/mvm-node/tls.key}
+  tls: {certFile: /etc/mica-node/tls.crt, keyFile: /etc/mica-node/tls.key}
 `
 
 func TestParse_AppliesTheDefaults(t *testing.T) {
@@ -48,7 +48,7 @@ nodeAPI:
     authzen:
       url: https://pdp.example.com
       timeout: 100ms
-      client: {oauth2: {tokenURL: "https://idp.example.com/token", clientID: mvm-node, clientSecretFile: /s, scopes: [authzen]}}
+      client: {oauth2: {tokenURL: "https://idp.example.com/token", clientID: mica-node, clientSecretFile: /s, scopes: [authzen]}}
     cache: {allowTTL: 0s, denyTTL: 30s, size: 10}
 `))
 	require.NoError(t, err)
@@ -133,5 +133,5 @@ func TestLoadMetricsAddress(t *testing.T) {
 
 	c, err := Parse([]byte("metricsAddress: 127.0.0.1:9465\n" + minimalConfig))
 	require.NoError(t, err, "the nodeAPI section reads beside metricsAddress")
-	assert.Equal(t, "/etc/mvm-node/tls.crt", c.TLS.CertFile)
+	assert.Equal(t, "/etc/mica-node/tls.crt", c.TLS.CertFile)
 }

@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // The media types and annotations of a MachineImage. At stage v1 the format is
@@ -19,14 +19,14 @@ import (
 const (
 	ociManifestType      = "application/vnd.oci.image.manifest.v1+json"
 	ociIndexType         = "application/vnd.oci.image.index.v1+json"
-	machineImageType     = "application/vnd.mvmd.machineimage.v1"
-	machineImageConfig   = "application/vnd.mvmd.machineimage.config.v1+json"
-	machineImageFilesys  = "application/vnd.mvmd.machineimage.erofs.v1"
-	verityAnnotation     = "io.mvmd.fsverity.digest"
-	integrityAnnotation  = "io.mvmd.image.integrity"
-	mtimeAnnotation      = "io.mvmd.image.mtime"
-	pulledByAnnotation   = "io.mvmd.image.digest"
-	createdAnnotation    = "io.mvmd.image.created"
+	machineImageType     = "application/vnd.mica.machineimage.v1"
+	machineImageConfig   = "application/vnd.mica.machineimage.config.v1+json"
+	machineImageFilesys  = "application/vnd.mica.machineimage.erofs.v1"
+	verityAnnotation     = "io.mica.fsverity.digest"
+	integrityAnnotation  = "io.mica.image.integrity"
+	mtimeAnnotation      = "io.mica.image.mtime"
+	pulledByAnnotation   = "io.mica.image.digest"
+	createdAnnotation    = "io.mica.image.created"
 	layoutVersionContent = `{"imageLayoutVersion":"1.0.0"}`
 )
 

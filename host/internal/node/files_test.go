@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 func TestNodeAPIFileWriteThenRead(t *testing.T) {
@@ -106,12 +106,12 @@ func TestNodeAPIFileRemove(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, resp.StatusCode)
 	p := problemOf(t, resp)
 	assert.Equal(t, nodeapi.ProblemFileNotRemovable.TypeURI(), p.Type)
-	assert.Contains(t, p.Detail, "not empty", "the detail carries mvmd's reason")
+	assert.Contains(t, p.Detail, "not empty", "the detail carries micad's reason")
 	assert.Equal(t, http.StatusOK, send(t, srv, http.MethodGet, "alice", sandboxPath+"/file?path=/work/sub/b.txt", "").StatusCode, "a refused removal removes nothing")
 	assert.Equal(t, []string{"/work/a.txt", "/work/a.txt", "/work/sub"}, rt.removes)
 }
 
-// A handler whose mvmd serves a release before Remove file is not sent it,
+// A handler whose micad serves a release before Remove file is not sent it,
 // and the VM is not woken for it.
 func TestNodeAPIFileRemoveNeedsTheReleaseThatAddedIt(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
@@ -126,7 +126,7 @@ func TestNodeAPIFileRemoveNeedsTheReleaseThatAddedIt(t *testing.T) {
 	p := problemOf(t, resp)
 	assert.Equal(t, nodeapi.ProblemRuntimeFailed.TypeURI(), p.Type)
 	assert.Contains(t, p.Detail, "release 3")
-	assert.Empty(t, rt.removes, "mvmd is not asked")
+	assert.Empty(t, rt.removes, "micad is not asked")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_PAUSED, rt.state("pod-1"), "the VM is not woken")
 
 	// Control: the release that added it removes.
@@ -216,7 +216,7 @@ func TestNodeAPIRefusesAGuestCallWhenThePodCannotBeRead(t *testing.T) {
 	})
 }
 
-// A removal mvmd refuses because the VM stopped after it was woken is
+// A removal micad refuses because the VM stopped after it was woken is
 // sandbox-not-running, not file-not-removable. The control is a directory
 // that is not empty, which the running VM refuses as file-not-removable.
 func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
@@ -233,7 +233,7 @@ func TestNodeAPIFileRemoveOfAStoppedVMIsNotRunning(t *testing.T) {
 	assert.Equal(t, nodeapi.ProblemSandboxNotRunning.TypeURI(), problemOf(t, resp).Type)
 }
 
-// A patch whose file is at neither digest is file-conflict, and a patch mvmd
+// A patch whose file is at neither digest is file-conflict, and a patch micad
 // refuses because the VM stopped after it was woken is sandbox-not-running.
 func TestNodeAPIFilePatchConflict(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)
@@ -253,7 +253,7 @@ func TestNodeAPIFilePatchConflict(t *testing.T) {
 }
 
 // A removal reads the handler's release once, not at every call, and reads
-// it again once mvmd answers the call unsupported, as an mvmd rolled back
+// it again once micad answers the call unsupported, as a micad rolled back
 // does.
 func TestNodeAPIFileRemoveReadsTheReleaseOnce(t *testing.T) {
 	srv, rt, _ := newNodeAPI(t)

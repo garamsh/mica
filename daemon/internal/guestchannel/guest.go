@@ -23,8 +23,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	guestv1alpha1 "github.com/garamsh/mvmd/daemon/internal/guestapi/v1alpha1"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	guestv1alpha1 "github.com/garamsh/mica/daemon/internal/guestapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // apiVersion is the Guest Agent contract version this adapter speaks: the

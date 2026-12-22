@@ -14,8 +14,8 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck"
-	"github.com/garamsh/mvmd/lib/trust"
+	"github.com/garamsh/mica/controller/internal/imagecheck"
+	"github.com/garamsh/mica/lib/trust"
 )
 
 // sbomArtifactTypes are the referrers' artifact types taken for an SBOM: SPDX, CycloneDX and Syft.

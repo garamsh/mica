@@ -10,8 +10,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/controller/internal/snapshotref"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/snapshotref"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fakeReader holds SandboxSnapshots and Sandboxes' annotations by namespace/name.

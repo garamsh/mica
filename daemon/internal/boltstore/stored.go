@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // The types below are the form the database holds. They are this package's:

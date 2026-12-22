@@ -1,8 +1,8 @@
 package app
 
 import (
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/pinnedfile"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/pinnedfile"
 )
 
 // pinnedBootFiles is the machine.BootFileChecker that reads the file on the

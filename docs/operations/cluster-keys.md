@@ -2,7 +2,7 @@
 
 How the operator gives a cluster's workspaces a model's or an API's key without any workspace, garam or the caller holding it: the egress gateway's own key, a route registered as an `EgressRoute` with its key in a Secret, replacing and removing a key, and a Secret kept by External Secrets ([ADR 0175](../architecture/adr/0175-a-clusters-administrator-registers-a-model-or-api-route-as-a-cluster-scoped-egressroute-whose-key-is-a-secret-of-the-gateways-namespace-which-the-node-agent-seals-to-its-gateways-key-and-the-caller-sees-only-its-name.md), [ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 2). Installing the chart is [cluster-install.md](./cluster-install.md).
 
-Checked by reading `lib/workspaceapi/egressroutes.yaml`, `deploy/helm/mvmd/` and ADR 0175, and `cmd/sluice/main.go` of garamsh/sluice at tag v0.1.0-dev.3 for how the gateway reads its keys. No step was run on a cluster.
+Checked by reading `lib/workspaceapi/egressroutes.yaml`, `deploy/helm/mica/` and ADR 0175, and `cmd/sluice/main.go` of garamsh/sluice at tag v0.1.0-dev.3 for how the gateway reads its keys. No step was run on a cluster.
 
 ## Contents
 - Who holds what
@@ -16,7 +16,7 @@ Checked by reading `lib/workspaceapi/egressroutes.yaml`, `deploy/helm/mvmd/` and
 
 | Who | Holds | Never holds |
 |---|---|---|
-| The cluster's administrator | each key, in a Secret of the gateway's namespace (`gateway.namespace`, `mvmd-gateway` by default), and the `EgressRoute`s | |
+| The cluster's administrator | each key, in a Secret of the gateway's namespace (`gateway.namespace`, `mica-gateway` by default), and the `EgressRoute`s | |
 | The node agent | `get` on the Secrets of that namespace, and each key in its memory only while it seals it to its gateway's key | the key in a log, event, status or record |
 | The egress gateway | its private key, and each key sealed, opened only to put it in a request | |
 | garam and the caller | the names of the routes, by `get`, `list` and `watch` on `egressroutes` (`lib/workspaceapi/egressroutes-reader.yaml`) | a Secret, or anything in the gateway's namespace |
@@ -30,11 +30,11 @@ The node agent seals every key to its gateway's X25519 key, which the Secret `ga
 
 ```
 openssl genpkey -algorithm X25519 -out gateway.pem
-kubectl -n mvmd-gateway create secret generic sluice-keys --from-file=gateway.pem=gateway.pem
+kubectl -n mica-gateway create secret generic sluice-keys --from-file=gateway.pem=gateway.pem
 shred -u gateway.pem
 ```
 
-The gateway reads its keys once, at start (sluice v0.1.0-dev.3), so to replace the key, replace the file in the Secret and restart the gateway: `kubectl -n mvmd-gateway rollout restart daemonset/sluice`. The node agent seals each route again when its gateway answers a different key, at its next 5-second pass (ADR 0175 item 3).
+The gateway reads its keys once, at start (sluice v0.1.0-dev.3), so to replace the key, replace the file in the Secret and restart the gateway: `kubectl -n mica-gateway rollout restart daemonset/sluice`. The node agent seals each route again when its gateway answers a different key, at its next 5-second pass (ADR 0175 item 3).
 
 ## Registering a route
 
@@ -43,7 +43,7 @@ A route is a cluster-scoped `EgressRoute`, `sandbox.garam.sh/v1alpha1`, whose na
 1. Write the Secret:
 
    ```
-   kubectl -n mvmd-gateway create secret generic anthropic-team --from-file=api-key=<file holding the key>
+   kubectl -n mica-gateway create secret generic anthropic-team --from-file=api-key=<file holding the key>
    ```
 
 2. Write the route. A model route has `llm`: its key is put in only at the gateway's LLM listener, for a model in `allowedModels`, within its `limits`:
@@ -90,7 +90,7 @@ A route whose credential is a short-lived token of an app connection names `conn
 Write the new key into the same Secret and key; nothing else changes:
 
 ```
-kubectl -n mvmd-gateway create secret generic anthropic-team --from-file=api-key=<file holding the new key> \
+kubectl -n mica-gateway create secret generic anthropic-team --from-file=api-key=<file holding the new key> \
   --dry-run=client -o yaml | kubectl apply -f -
 ```
 
@@ -102,7 +102,7 @@ Delete the route first, then its Secret:
 
 ```
 kubectl delete egressroute claude
-kubectl -n mvmd-gateway delete secret anthropic-team
+kubectl -n mica-gateway delete secret anthropic-team
 ```
 
 A workspace binds only a route that exists and is ready, and the gateway's table carries a route only while a running workspace binds it (ADR 0175 item 4), so from the node agents' next pass the gateway holds the key no longer; a workspace whose `EgressPolicy` still names the route binds nothing for that name. Deleting the Secret first leaves the route `False` `KeyMissing` until the route goes too.
@@ -116,7 +116,7 @@ apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: anthropic-team
-  namespace: mvmd-gateway
+  namespace: mica-gateway
 spec:
   refreshInterval: 1h
   secretStoreRef:
@@ -131,4 +131,4 @@ spec:
         property: api-key
 ```
 
-The route is the one of §Registering a route, unchanged. External Secrets is the operator's install, and mvmd's chart neither installs nor needs it.
+The route is the one of §Registering a route, unchanged. External Secrets is the operator's install, and MICA's chart neither installs nor needs it.

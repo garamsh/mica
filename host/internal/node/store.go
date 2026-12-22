@@ -1,7 +1,7 @@
 // Package node is the node agent's core: the shim API server that keeps one
-// VM per Pod on the node's mvmd (ADR 0126, ADR 0155) and the node API's calls
+// VM per Pod on the node's micad (ADR 0126, ADR 0155) and the node API's calls
 // on those VMs (ADR 0125). The records it keeps outlive the node agent's
-// process, and the VMs outlive it too: mvmd holds them, not the node agent.
+// process, and the VMs outlive it too: micad holds them, not the node agent.
 package node
 
 import (
@@ -16,8 +16,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/atomicfile"
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/lib/atomicfile"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // kind is what a held container is in its Pod.
@@ -60,13 +60,13 @@ type process struct {
 	// Process is an exec's OCI process object, JSON; empty for a container's
 	// own process.
 	Process json.RawMessage `json:"process,omitempty"`
-	// RuntimeExecID is the exec id the process runs under on mvmd, set once
+	// RuntimeExecID is the exec id the process runs under on micad, set once
 	// it started.
 	RuntimeExecID string `json:"runtimeExecId,omitempty"`
 	// Relayed is how many output bytes were written to the stdio paths, so a
 	// relay started again after a restart writes none twice.
 	Relayed uint64 `json:"relayed,omitempty"`
-	// InputWritten is how many input bytes were sent to mvmd.
+	// InputWritten is how many input bytes were sent to micad.
 	InputWritten uint64 `json:"inputWritten,omitempty"`
 	// Signalled is the last signal Kill delivered to a container's VM, so a
 	// VM seen stopped after it is answered as that signal ended it.
@@ -125,7 +125,7 @@ type container struct {
 	// asked for at the create, or a change of it is being asked.
 	Memory *podMemory `json:"podMemory,omitempty"`
 	// StaleSnapshots are snapshots of the VM no longer needed and not yet
-	// deleted on mvmd.
+	// deleted on micad.
 	StaleSnapshots []snapshotRef `json:"staleSnapshots,omitempty"`
 	// PluginLayers are the plugin layers the VM had attached when the node
 	// agent last saw it run, so their blobs stay in the cache while it is
@@ -189,7 +189,7 @@ type templateSnapshot struct {
 	// Env is the digest of each container's environment, as the kubelet
 	// resolved it for the Pod the template was made from, by Kubernetes name.
 	Env map[string]string `json:"env,omitempty"`
-	// SizeBytes is the snapshot's size as its handler's mvmd lists it, which
+	// SizeBytes is the snapshot's size as its handler's micad lists it, which
 	// the disk budget counts; zero in a record written before it was kept.
 	SizeBytes uint64 `json:"sizeBytes,omitempty"`
 	// LastUsed is when a container last started from it.
@@ -205,7 +205,7 @@ type templatePlugin struct {
 	Layers []string `json:"layers"`
 }
 
-// snapshotRef names a snapshot on mvmd by its identifier and digest.
+// snapshotRef names a snapshot on micad by its identifier and digest.
 type snapshotRef struct {
 	ID     string `json:"id"`
 	Digest string `json:"digest"`
@@ -308,7 +308,7 @@ type suspendSnapshot struct {
 	// TakenAt is when it was taken; Annotated says the Sandbox names it and is
 	// pinned to the node, and Restored that a Pod's VM was restored from it.
 	// A record is written before the snapshot is taken, its digest empty
-	// until mvmd answers it, so a snapshot cut short by a restart is found.
+	// until micad answers it, so a snapshot cut short by a restart is found.
 	TakenAt   time.Time `json:"takenAt"`
 	Annotated bool      `json:"annotated,omitempty"`
 	Restored  bool      `json:"restored,omitempty"`
@@ -369,7 +369,7 @@ func loadRecords(path string, now time.Time) (recs *records, setAside string, er
 		}
 		return emptyRecords(), setAside, nil
 	default:
-		return nil, "", fmt.Errorf("read records %s: format version %d, not %d: the file was written by a newer node agent; run that release again, or stop mvm-node, delete the state file and start it again", path, r.Version, recordsVersion)
+		return nil, "", fmt.Errorf("read records %s: format version %d, not %d: the file was written by a newer node agent; run that release again, or stop mica-node, delete the state file and start it again", path, r.Version, recordsVersion)
 	}
 	if r.Containers == nil {
 		r.Containers = map[string]*container{}

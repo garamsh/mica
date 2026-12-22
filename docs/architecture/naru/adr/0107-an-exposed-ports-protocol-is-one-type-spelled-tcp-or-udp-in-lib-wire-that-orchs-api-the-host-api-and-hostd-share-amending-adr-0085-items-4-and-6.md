@@ -1,6 +1,6 @@
 # ADR 0107: an exposed port's protocol is one type, spelled TCP or UDP, in lib/wire, that orch's API, the host API and hostd share, amending ADR 0085 items 4 and 6
 
-> Status: retired by PR #1250: exposures and their protocol type were removed with orch and mvm-hostd (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: exposures and their protocol type were removed with orch and mica-hostd (garamsh/mica#1148); it was accepted
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -32,7 +32,7 @@ Drafted for garamsh/naru#365, part of goal garamsh/naru#262. It amends items 4 a
 - A lease hostd stored in the old spelling (`tcp`, `udp`) fails validation when hostd loads its state file, and is dropped at `Warn` with `protocol "tcp"`, the warning of a lease the host's rules no longer accept. Orch renews every lease on every pass (ADR 0085 item 5), so its next pass, within 5 s, puts the lease again in the new spelling and the host takes the address again. aurora's hosts hold such leases from earlier snapshots; they need nothing done.
 - A hostd of this change and an orch from before it agree: that orch already sent `TCP`. An orch of this change and a hostd from before it do not, as before this change.
 - An operator's file that writes `protocol: tcp` is refused by orch with 400, as before.
-- The network policy rules of a microVM (`networkPolicy`, `protocol` of a rule) are mvmd's and keep their own lower-case spelling; they are not an exposure's protocol.
+- The network policy rules of a microVM (`networkPolicy`, `protocol` of a rule) are micad's and keep their own lower-case spelling; they are not an exposure's protocol.
 
 ## Signs the decision was wrong
 

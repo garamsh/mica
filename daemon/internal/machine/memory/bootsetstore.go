@@ -8,7 +8,7 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // BootSetStore is an in-memory machine.BootSetStore: it checks each file's

@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#278. Start and Restore bring a VMM up by the same sequence, and the guest step that ends it was bounded differently. Start's `Boot` runs under the lifecycle's own `boot_timeout`, which holds when the Guest adapter ignores its context (`runtime-api.md`, the note "Start waits for the guest's `Boot`"). Restore's `CatchUp` ran on the call's context, so its bound was the call's `call_timeout`, and only if the adapter honoured the context. A guest that never answers `CatchUp` kept the Machine's lock for the whole call bound, and an adapter that ignored its context kept it past that.
+Raised as garamsh/mica#278. Start and Restore bring a VMM up by the same sequence, and the guest step that ends it was bounded differently. Start's `Boot` runs under the lifecycle's own `boot_timeout`, which holds when the Guest adapter ignores its context (`runtime-api.md`, the note "Start waits for the guest's `Boot`"). Restore's `CatchUp` ran on the call's context, so its bound was the call's `call_timeout`, and only if the adapter honoured the context. A guest that never answers `CatchUp` kept the Machine's lock for the whole call bound, and an adapter that ignored its context kept it past that.
 
 [ADR 0016](./0016-a-restored-guest-reseeds-from-host-entropy-and-takes-its-time-from-the-host.md) makes the Machine not Running until the guest has caught up, so a catch-up that does not return is a restore that does not end.
 

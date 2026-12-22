@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2/runtimeapifake"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2/runtimeapifake"
 )
 
 // fencedImage is the digest of the image the fencing tests' Machines run.
@@ -27,7 +27,7 @@ const fencedImage = "sha256:1111111111111111111111111111111111111111111111111111
 
 // downableRuntime is the fake node of the runtime API, which refuses a start
 // while its deadline is not armed and stops every Machine when it passes, as
-// mvmd does, and whose deadline calls fail as unavailable while down is set.
+// micad does, and whose deadline calls fail as unavailable while down is set.
 type downableRuntime struct {
 	*runtimeapifake.Server
 	down atomic.Bool
@@ -96,16 +96,16 @@ func deadlineOf(t *testing.T, ctx context.Context, client v1alpha2.RuntimeServic
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// Arm arms the deadline of every handler, so a start the handler's mvmd
+// Arm arms the deadline of every handler, so a start the handler's micad
 // refused before it is permitted after it.
 func TestFencer_ArmArmsEachHandlersDeadlineSoAStartIsPermitted(t *testing.T) {
 	ctx := context.Background()
 	_, light := serveFencedRuntime(t)
 	_, computer := serveFencedRuntime(t)
-	fencer, err := NewFencer(Runtimes{"mvmd-light": light, "mvmd-computer": computer}, time.Hour, nil, quietLog())
+	fencer, err := NewFencer(Runtimes{"mica-light": light, "mica-computer": computer}, time.Hour, nil, quietLog())
 	require.NoError(t, err)
 
-	for name, client := range map[string]v1alpha2.RuntimeServiceClient{"mvmd-light": light, "mvmd-computer": computer} {
+	for name, client := range map[string]v1alpha2.RuntimeServiceClient{"mica-light": light, "mica-computer": computer} {
 		createFenced(t, ctx, client, "m")
 		err := startFenced(ctx, client, "m")
 		require.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, v1alpha2.KindOf(err), "%s refuses a start before the deadline is armed: %v", name, err)
@@ -113,7 +113,7 @@ func TestFencer_ArmArmsEachHandlersDeadlineSoAStartIsPermitted(t *testing.T) {
 
 	require.NoError(t, fencer.Arm(ctx))
 
-	for name, client := range map[string]v1alpha2.RuntimeServiceClient{"mvmd-light": light, "mvmd-computer": computer} {
+	for name, client := range map[string]v1alpha2.RuntimeServiceClient{"mica-light": light, "mica-computer": computer} {
 		st := deadlineOf(t, ctx, client)
 		assert.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED, st.GetPhase(), name)
 		assert.Equal(t, time.Hour, st.GetLength().AsDuration(), name)
@@ -122,14 +122,14 @@ func TestFencer_ArmArmsEachHandlersDeadlineSoAStartIsPermitted(t *testing.T) {
 }
 
 // A node agent that restarted lost its renewal number; it reads the number
-// the handler's mvmd last applied and renews above it, which a renewal from 1
+// the handler's micad last applied and renews above it, which a renewal from 1
 // would not.
 func TestFencer_ArmRenewsAboveTheNumberTheHandlerLastApplied(t *testing.T) {
 	ctx := context.Background()
 	_, client := serveFencedRuntime(t)
 	_, err := client.RenewDeadline(ctx, &v1alpha2.RenewDeadlineRequest{Length: durationpb.New(time.Minute), RenewalNumber: 7})
 	require.NoError(t, err)
-	fencer, err := NewFencer(Runtimes{"mvmd-light": client}, time.Hour, nil, quietLog())
+	fencer, err := NewFencer(Runtimes{"mica-light": client}, time.Hour, nil, quietLog())
 	require.NoError(t, err)
 
 	require.NoError(t, fencer.Arm(ctx))
@@ -156,7 +156,7 @@ func TestFencer_RunRenewsTheDeadlineBeforeItPasses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			_, client := serveFencedRuntime(t)
-			fencer, err := NewFencer(Runtimes{"mvmd-light": client}, length, nil, quietLog())
+			fencer, err := NewFencer(Runtimes{"mica-light": client}, length, nil, quietLog())
 			require.NoError(t, err)
 			require.NoError(t, fencer.Arm(ctx))
 			armedAt := time.Now()
@@ -175,19 +175,19 @@ func TestFencer_RunRenewsTheDeadlineBeforeItPasses(t *testing.T) {
 	}
 }
 
-// A handler whose mvmd did not answer at Arm is named in Arm's error and
+// A handler whose micad did not answer at Arm is named in Arm's error and
 // armed by Run once it answers, without waiting a whole period.
 func TestFencer_RunArmsAHandlerThatDidNotAnswerAtArm(t *testing.T) {
 	ctx := t.Context()
 	_, light := serveFencedRuntime(t)
 	down, computer := serveFencedRuntime(t)
 	down.down.Store(true)
-	fencer, err := NewFencer(Runtimes{"mvmd-light": light, "mvmd-computer": computer}, time.Hour, nil, quietLog())
+	fencer, err := NewFencer(Runtimes{"mica-light": light, "mica-computer": computer}, time.Hour, nil, quietLog())
 	require.NoError(t, err)
 
 	err = fencer.Arm(ctx)
-	require.ErrorContains(t, err, "handler mvmd-computer")
-	assert.NotContains(t, err.Error(), "handler mvmd-light")
+	require.ErrorContains(t, err, "handler mica-computer")
+	assert.NotContains(t, err.Error(), "handler mica-light")
 	assert.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED, deadlineOf(t, ctx, light).GetPhase())
 
 	go fencer.Run(ctx)
@@ -224,7 +224,7 @@ func TestFencer_RenewsOnlyWhileTheLeaseIsFresh(t *testing.T) {
 	ctx := t.Context()
 	_, client := serveFencedRuntime(t)
 	reach := &fixedReach{}
-	fencer, err := NewFencer(Runtimes{"mvmd-light": client}, time.Hour, reach, quietLog())
+	fencer, err := NewFencer(Runtimes{"mica-light": client}, time.Hour, reach, quietLog())
 	require.NoError(t, err)
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	fencer.now = func() time.Time { return now }
@@ -239,7 +239,7 @@ func TestFencer_RenewsOnlyWhileTheLeaseIsFresh(t *testing.T) {
 
 	now = now.Add(time.Second)
 	require.ErrorIs(t, fencer.Arm(ctx), errUnreached, "a Lease older than a period and a retry")
-	assert.Equal(t, uint64(1), deadlineOf(t, ctx, client).GetLastRenewalNumber(), "the withheld renewal reached no mvmd")
+	assert.Equal(t, uint64(1), deadlineOf(t, ctx, client).GetLastRenewalNumber(), "the withheld renewal reached no micad")
 }
 
 // flakyLease is a LeaseWriter that fails while down is set.
@@ -261,9 +261,9 @@ func TestFencer_RunLetsTheDeadlinePassWhileTheLeaseFailsAndArmsItWhenItReturns(t
 	ctx := t.Context()
 	_, client := serveFencedRuntime(t)
 	writer := &flakyLease{}
-	lease := NewNodeLease(writer, "node-1", "mvm-node-abc", length, quietLog())
+	lease := NewNodeLease(writer, "node-1", "mica-node-abc", length, quietLog())
 	lease.retry = 100 * time.Millisecond
-	fencer, err := NewFencer(Runtimes{"mvmd-light": client}, length, lease, quietLog())
+	fencer, err := NewFencer(Runtimes{"mica-light": client}, length, lease, quietLog())
 	require.NoError(t, err)
 	require.NoError(t, lease.Renew(ctx))
 	require.NoError(t, fencer.Arm(ctx))

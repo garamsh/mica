@@ -14,7 +14,7 @@ use crate::service::{Converter, serve};
 use crate::system::System;
 
 fn failure_line(context: &str, error: impl std::fmt::Display) -> String {
-    format!("mvmd-converter: failed to {context}: {error}")
+    format!("mica-converter: failed to {context}: {error}")
 }
 
 /// Run as the VM's init, and never return.
@@ -62,7 +62,7 @@ where
     })
     .await
     .map_err(|error| failure_line("prepare the VM", error))??;
-    let incoming = setup().map_err(|error| failure_line("listen for mvmd", error))?;
+    let incoming = setup().map_err(|error| failure_line("listen for micad", error))?;
     let converter = Converter {
         mkfs: Mkfs::new(mkfs_erofs),
         output,
@@ -114,7 +114,7 @@ pub fn end_on_panic(system: System) {
     std::panic::set_hook(Box::new(move |info| {
         system
             .console
-            .line(&format!("mvmd-converter: panic: {info}"));
+            .line(&format!("mica-converter: panic: {info}"));
         end_now(&system);
     }));
 }

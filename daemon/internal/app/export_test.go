@@ -3,8 +3,8 @@ package app
 import (
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // NewWithClock is New with the clock the fencing deadline and the boot

@@ -18,7 +18,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 func sandbox(name, mode string) *unstructured.Unstructured {
@@ -38,7 +38,7 @@ func podOf(name, sandbox, node, class string) *corev1.Pod {
 	}
 }
 
-// world is a world of one node, n1, holding the Sandbox "a" running in an mvmd
+// world is a world of one node, n1, holding the Sandbox "a" running in a MICA
 // RuntimeClass, and the Sandboxes no suspend-node may touch: "own", which its
 // user suspended, "runc", whose Pod is of another RuntimeClass, and "far",
 // which runs on another node.
@@ -46,12 +46,12 @@ func world(t *testing.T, cordoned bool) (*fake.Clientset, *dynamicfake.FakeDynam
 	t.Helper()
 	cs := fake.NewClientset(
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: corev1.NodeSpec{Unschedulable: cordoned}},
-		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "mvmd-light", Labels: map[string]string{labelPartOf: "mvmd"}}},
+		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "mica-light", Labels: map[string]string{labelPartOf: "micad"}}},
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "runc"}},
-		podOf("a-pod", "a", "n1", "mvmd-light"),
-		podOf("own-pod", "own", "n1", "mvmd-light"),
+		podOf("a-pod", "a", "n1", "mica-light"),
+		podOf("own-pod", "own", "n1", "mica-light"),
 		podOf("runc-pod", "runc", "n1", "runc"),
-		podOf("far-pod", "far", "n2", "mvmd-light"),
+		podOf("far-pod", "far", "n2", "mica-light"),
 	)
 	// The fake would guess the resource of kind Sandbox as "sandboxs", so the
 	// Sandboxes are made through the client rather than given to it.
@@ -101,7 +101,7 @@ func keepVM(t *testing.T, cs *fake.Clientset, dyn *dynamicfake.FakeDynamicClient
 func runPod(t *testing.T, cs *fake.Clientset, dyn *dynamicfake.FakeDynamicClient, name string, phase corev1.PodPhase) {
 	for range 500 {
 		if modeOf(t, dyn, name) == operatingModeRunning {
-			p := podOf(name+"-next", name, "n1", "mvmd-light")
+			p := podOf(name+"-next", name, "n1", "mica-light")
 			p.Status.Phase = phase
 			_, err := cs.CoreV1().Pods("ws").Create(context.Background(), p, metav1.CreateOptions{})
 			assert.NoError(t, err)
@@ -131,7 +131,7 @@ func TestSuspendNode_SuspendsTheNodesRunningSandboxesAndResumeNodeUndoesOnlyThat
 	for _, untouched := range []string{"own", "runc", "far"} {
 		assert.NotContains(t, getSandbox(t, dyn, untouched).GetAnnotations(), AnnotationSuspendedForNode, untouched)
 	}
-	assert.Equal(t, "Running", modeOf(t, dyn, "runc"), "a Pod of another RuntimeClass is not mvmd's")
+	assert.Equal(t, "Running", modeOf(t, dyn, "runc"), "a Pod of another RuntimeClass is not micad's")
 	assert.Equal(t, "Running", modeOf(t, dyn, "far"), "a Sandbox of another node is not suspended")
 
 	done = make(chan struct{})

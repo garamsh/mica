@@ -1,13 +1,13 @@
-// The mvmd shim API, version v1alpha1: what containerd's shim for mvmd asks the
+// The MICA shim API, version v1alpha1: what containerd's shim for micad asks the
 // node agent on its node. Its meaning is fixed by docs/architecture/shim-api.md;
 // this file is the encoding.
 syntax = "proto3";
 
-package mvmd.shim.v1alpha1;
+package mica.shim.v1alpha1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/garamsh/mvmd/lib/shimapi/v1alpha1;v1alpha1";
+option go_package = "github.com/garamsh/mica/lib/shimapi/v1alpha1;v1alpha1";
 
 // ShimService is the whole shim API. Every call names a container by the id
 // containerd gave it, and a process of that container by an exec id, empty
@@ -98,7 +98,7 @@ message CreateRequest {
   ContainerKind kind = 3;
   // The sandbox the container belongs to; a sandbox names itself.
   string sandbox_id = 4;
-  // The containerd runtime handler the Pod runs under, such as "mvmd-light".
+  // The containerd runtime handler the Pod runs under, such as "mica-light".
   string runtime_handler = 5;
   // The cgroup the container's processes are accounted in, below the Pod's,
   // as the bundle's linux.cgroupsPath states it; the node agent runs the VMM

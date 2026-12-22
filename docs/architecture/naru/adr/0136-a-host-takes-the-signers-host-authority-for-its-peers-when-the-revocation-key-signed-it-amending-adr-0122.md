@@ -1,6 +1,6 @@
 # ADR 0136: a host takes the signer's host authority for its peers when the revocation key signed it, amending ADR 0122
 
-> Status: retired by PR #1250: mvm-hostd and the signer were removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: mica-hostd and the signer were removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-12-06
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

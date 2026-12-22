@@ -3,7 +3,7 @@ package memory
 import (
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/fencing"
 )
 
 // Events is an in-memory fencing.Events that records what it was told.

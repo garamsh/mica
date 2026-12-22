@@ -25,11 +25,11 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
 
-	"github.com/garamsh/mvmd/lib/shimapi/shimapifake"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/lib/telemetry"
-	"github.com/garamsh/mvmd/shim/internal/forward"
-	"github.com/garamsh/mvmd/shim/internal/task"
+	"github.com/garamsh/mica/lib/shimapi/shimapifake"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/telemetry"
+	"github.com/garamsh/mica/shim/internal/forward"
+	"github.com/garamsh/mica/shim/internal/task"
 )
 
 // recorder is a Publisher that keeps what it was given.
@@ -111,7 +111,7 @@ func (h *harness) create(t *testing.T, id string) string {
 		Bundle:  dir,
 		Rootfs:  []*types.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},
 		Stdout:  "/run/fifo/out",
-		Options: options(t, "mvmd-light", h.socket),
+		Options: options(t, "mica-light", h.socket),
 	})
 	require.NoError(t, err)
 	return dir
@@ -127,7 +127,7 @@ func TestCreate_ForwardsAndKeepsTheHandlerConfigInTheBundle(t *testing.T) {
 
 	req, ok := h.fake.Created("pod-1")
 	require.True(t, ok)
-	assert.Equal(t, "mvmd-light", req.GetRuntimeHandler())
+	assert.Equal(t, "mica-light", req.GetRuntimeHandler())
 	assert.Equal(t, v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, req.GetKind())
 	assert.Equal(t, "kubepods-pod1.slice:cri-containerd:pod-1", req.GetCgroupPath())
 	assert.Equal(t, "/run/fifo/out", req.GetStdio().GetStdout())
@@ -136,7 +136,7 @@ func TestCreate_ForwardsAndKeepsTheHandlerConfigInTheBundle(t *testing.T) {
 
 	saved, err := forward.LoadConfig(filepath.Join(dir, task.BundleConfig))
 	require.NoError(t, err)
-	assert.Equal(t, forward.Config{RuntimeHandler: "mvmd-light", Socket: h.socket}, saved)
+	assert.Equal(t, forward.Config{RuntimeHandler: "mica-light", Socket: h.socket}, saved)
 
 	topics, evs := h.events.snapshot()
 	require.Equal(t, []string{"/tasks/create"}, topics)
@@ -162,7 +162,7 @@ func TestCreate_RefusesMissingOrOtherHandlerOptions(t *testing.T) {
 	// Control: the same create with the handler's options is accepted, and
 	// a later one naming another handler is refused by this shim.
 	h.create(t, "pod-1")
-	_, err = h.svc.Create(t.Context(), &taskapi.CreateTaskRequest{ID: "b", Bundle: bundle(t, nil), Options: options(t, "mvmd-computer", h.socket)})
+	_, err = h.svc.Create(t.Context(), &taskapi.CreateTaskRequest{ID: "b", Bundle: bundle(t, nil), Options: options(t, "mica-computer", h.socket)})
 	assert.Equal(t, codes.InvalidArgument, code(err), "other handler: %v", err)
 	_, ok = h.fake.Created("b")
 	assert.False(t, ok)
@@ -171,7 +171,7 @@ func TestCreate_RefusesMissingOrOtherHandlerOptions(t *testing.T) {
 func TestCreate_RefusesCheckpointRestore(t *testing.T) {
 	h := newHarness(t)
 	_, err := h.svc.Create(t.Context(), &taskapi.CreateTaskRequest{
-		ID: "pod-1", Bundle: bundle(t, nil), Checkpoint: "/ckpt", Options: options(t, "mvmd-light", h.socket),
+		ID: "pod-1", Bundle: bundle(t, nil), Checkpoint: "/ckpt", Options: options(t, "mica-light", h.socket),
 	})
 	assert.Equal(t, codes.Unimplemented, code(err))
 	_, ok := h.fake.Created("pod-1")
@@ -360,7 +360,7 @@ func (a *agent) serve(t *testing.T) {
 	go func() { _ = a.srv.Serve(lis) }()
 }
 
-// stop ends the node agent as mvm-node's does: a graceful stop, which the Wait
+// stop ends the node agent as mica-node's does: a graceful stop, which the Wait
 // in flight outlasts, and then the end of the process.
 func (a *agent) stop() {
 	go a.srv.GracefulStop()
@@ -371,7 +371,7 @@ func (a *agent) stop() {
 // A node agent's restart is not the end of the processes it holds, so the
 // shim's Wait asks again while it is away and answers only the exit it then
 // gives: containerd takes a failed Wait for the exit and deletes the task with
-// a kill, which ended every Pod's VM at the restart of mvm-node.
+// a kill, which ended every Pod's VM at the restart of mica-node.
 func TestWait_OutlastsTheNodeAgentsRestart(t *testing.T) {
 	a := newAgent(t)
 	events := &recorder{}
@@ -382,7 +382,7 @@ func TestWait_OutlastsTheNodeAgentsRestart(t *testing.T) {
 		ID:      "pod-1",
 		Bundle:  bundle(t, map[string]string{"io.kubernetes.cri.container-type": "sandbox", "io.kubernetes.cri.sandbox-id": "pod-1"}),
 		Rootfs:  []*types.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},
-		Options: options(t, "mvmd-light", a.socket),
+		Options: options(t, "mica-light", a.socket),
 	})
 	require.NoError(t, err)
 	_, err = svc.Start(t.Context(), &taskapi.StartRequest{ID: "pod-1"})
@@ -441,7 +441,7 @@ func TestWait_AnswersTheCallersEndAndTheNodeAgentsAnswer(t *testing.T) {
 		ID:      "pod-1",
 		Bundle:  bundle(t, map[string]string{"io.kubernetes.cri.container-type": "sandbox", "io.kubernetes.cri.sandbox-id": "pod-1"}),
 		Rootfs:  []*types.Mount{{Type: "overlay", Source: "overlay", Options: []string{"ro"}}},
-		Options: options(t, "mvmd-light", a.socket),
+		Options: options(t, "mica-light", a.socket),
 	})
 	require.NoError(t, err)
 

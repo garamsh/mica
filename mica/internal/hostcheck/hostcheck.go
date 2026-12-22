@@ -1,5 +1,5 @@
 // Package hostcheck checks a host against the conditions its kernel, its network settings and
-// mvmd's image cache meet for naru to run on it (naru ADR 0143 item 1, ADR 0087), and names each
+// MICA's image cache meet for naru to run on it (naru ADR 0143 item 1, ADR 0087), and names each
 // one that is unmet with what meets it.
 package hostcheck
 
@@ -41,11 +41,11 @@ var cgroupControllers = []string{"memory", "pids", "cpu"}
 // symbol is a kernel configuration option and, for a tristate one, the module it builds.
 type symbol struct{ option, module string }
 
-// ImageCache is the image cache of mvmd whose state directory is stateDir: images under it
+// ImageCache is the image cache of micad whose state directory is stateDir: images under it
 // (image.md §Layout), the one directory of it that needs fs-verity (ADR 0008).
 func ImageCache(stateDir string) string { return path.Join(stateDir, "images") }
 
-// Integrity is the image_store.integrity of mvmd's configuration (ADR 0171).
+// Integrity is the image_store.integrity of micad's configuration (ADR 0171).
 type Integrity string
 
 const (
@@ -60,26 +60,26 @@ func (i Integrity) Valid() bool { return i == FSVerity || i == DigestAtPull }
 
 // DigestAtPullWarning is what an image cache checked by a digest taken at pull does not guard
 // against (ADR 0171 item 4).
-const DigestAtPullWarning = `image_store.integrity is "digest-at-pull", so no check covers a read: a block changed on disk after mvmd's check before a boot, by a disk fault or by anyone with root on the host, reaches the guest unnoticed, and root can restore a file's modification time (ADR 0171 item 4); on a kernel built with CONFIG_FS_VERITY and an image cache that holds fs-verity files, leave image_store.integrity at "fs-verity" for the kernel to check every read`
+const DigestAtPullWarning = `image_store.integrity is "digest-at-pull", so no check covers a read: a block changed on disk after micad's check before a boot, by a disk fault or by anyone with root on the host, reaches the guest unnoticed, and root can restore a file's modification time (ADR 0171 item 4); on a kernel built with CONFIG_FS_VERITY and an image cache that holds fs-verity files, leave image_store.integrity at "fs-verity" for the kernel to check every read`
 
 // KVM is the condition of /dev/kvm, which a host without virtualization can never meet.
 const KVM = "/dev/kvm (KVM with VT-x or AMD-V)"
 
-// ImageCacheCondition is the condition of the image cache of mvmd whose state directory is
-// stateDir, which mvmctl host image-cache meets on a host whose file system takes no fs-verity.
+// ImageCacheCondition is the condition of the image cache of micad whose state directory is
+// stateDir, which mica host image-cache meets on a host whose file system takes no fs-verity.
 func ImageCacheCondition(stateDir string) string {
-	return fmt.Sprintf("mvmd's image cache %s on a file system with fs-verity", ImageCache(stateDir))
+	return fmt.Sprintf("micad's image cache %s on a file system with fs-verity", ImageCache(stateDir))
 }
 
-// DigestAtPullCondition is the condition of the image cache of mvmd whose state directory is
+// DigestAtPullCondition is the condition of the image cache of micad whose state directory is
 // stateDir under image_store.integrity "digest-at-pull", which any file system meets (ADR 0171).
 func DigestAtPullCondition(stateDir string) string {
-	return fmt.Sprintf("mvmd's image cache %s, checked by a digest taken at pull", ImageCache(stateDir))
+	return fmt.Sprintf("micad's image cache %s, checked by a digest taken at pull", ImageCache(stateDir))
 }
 
 // Check reads the host whose file tree is root (os.DirFS("/") for the running one) and whose
 // kernel is k, and returns every condition in ADR 0143's order, met or not, with IPv4 forwarding
-// after NAT (ADR 0087). stateDir is mvmd's state directory and integrity the image_store.integrity
+// after NAT (ADR 0087). stateDir is micad's state directory and integrity the image_store.integrity
 // of its configuration. Under FSVerity Check makes and removes one file in its image cache, or in
 // the nearest ancestor of it that exists, to learn whether its file system takes fs-verity; under
 // DigestAtPull it reports the image cache met with a warning (ADR 0171 item 6).
@@ -191,7 +191,7 @@ func parseRelease(r string) (major, minor int, ok bool) {
 
 // landlock names one cause for a kernel without Landlock ABI 6 in force: a kernel built without
 // Landlock, which no boot parameter mends; Landlock left out of the active LSM list; or an ABI
-// older than 6, which lacks the scoping mvmd's supervisor confines each VMM with.
+// older than 6, which lacks the scoping micad's supervisor confines each VMM with.
 func (h *host) landlock() Result {
 	c := fmt.Sprintf("Landlock ABI %d or later, with landlock in the active LSM list", minLandlockABI)
 	lsms, lsmErr := fs.ReadFile(h.root, "sys/kernel/security/lsm")
@@ -208,12 +208,12 @@ func (h *host) landlock() Result {
 	case abi == 0:
 		return Result{Condition: c, Missing: "the kernel offers no Landlock: boot with landlock in the lsm= boot parameter, on a kernel built with CONFIG_SECURITY_LANDLOCK"}
 	case abi < minLandlockABI:
-		return Result{Condition: c, Missing: fmt.Sprintf("the kernel reports Landlock ABI %d, which lacks ABI %d's scoping of abstract Unix sockets and signals that mvmd's supervisor confines each VMM with, so mvmd refuses to start: %s", abi, minLandlockABI, h.newerKernel())}
+		return Result{Condition: c, Missing: fmt.Sprintf("the kernel reports Landlock ABI %d, which lacks ABI %d's scoping of abstract Unix sockets and signals that micad's supervisor confines each VMM with, so micad refuses to start: %s", abi, minLandlockABI, h.newerKernel())}
 	}
 	return Result{Condition: c}
 }
 
-// forwarding reads IPv4 forwarding, which mvmd needs for the IPv4 prefix of its configuration and
+// forwarding reads IPv4 forwarding, which micad needs for the IPv4 prefix of its configuration and
 // refuses to start without (ADR 0087 item 2).
 func (h *host) forwarding() Result {
 	const c = "IPv4 forwarding, net.ipv4.ip_forward = 1"
@@ -222,7 +222,7 @@ func (h *host) forwarding() Result {
 		return Result{Condition: c, Missing: "cannot read /proc/sys/net/ipv4/ip_forward: " + err.Error()}
 	}
 	if v := strings.TrimSpace(string(b)); v != "1" {
-		return Result{Condition: c, Missing: fmt.Sprintf("/proc/sys/net/ipv4/ip_forward reads %q: the mvmd package's %s sets it at boot, unless a file of /etc/sysctl.d sets it back; apply it now with /usr/lib/systemd/systemd-sysctl %s", v, SysctlFile, path.Base(SysctlFile))}
+		return Result{Condition: c, Missing: fmt.Sprintf("/proc/sys/net/ipv4/ip_forward reads %q: the micad package's %s sets it at boot, unless a file of /etc/sysctl.d sets it back; apply it now with /usr/lib/systemd/systemd-sysctl %s", v, SysctlFile, path.Base(SysctlFile))}
 	}
 	return Result{Condition: c}
 }
@@ -403,8 +403,8 @@ func (h *host) cpuVirtualization() string {
 	return ""
 }
 
-// SysctlFile is the sysctl.d file the mvmd package installs to turn IPv4 forwarding on.
-const SysctlFile = "/usr/lib/sysctl.d/60-mvmd.conf"
+// SysctlFile is the sysctl.d file the micad package installs to turn IPv4 forwarding on.
+const SysctlFile = "/usr/lib/sysctl.d/60-mica.conf"
 
 func (h *host) imageCache(stateDir string, integrity Integrity) Result {
 	if integrity == DigestAtPull {
@@ -420,7 +420,7 @@ func (h *host) imageCache(stateDir string, integrity Integrity) Result {
 		where = fmt.Sprintf("%s (read at %s, the nearest directory that exists)", dir, f.Dir)
 	}
 	// A file system of its own in a file, which any host file system holds (ADR 0087 item 1).
-	inFile := "put the image cache on an ext4 with the verity feature in a file, as mvmctl host image-cache does for the state directory " + DefaultStateDir
+	inFile := "put the image cache on an ext4 with the verity feature in a file, as mica host image-cache does for the state directory " + DefaultStateDir
 	switch f.Type {
 	case "ext4", "f2fs", "btrfs":
 	case "xfs":
@@ -444,5 +444,5 @@ func (h *host) imageCache(stateDir string, integrity Integrity) Result {
 }
 
 // DefaultStateDir is the state directory of the packages' configuration template, whose image
-// cache the mvmd package's mount unit mounts from a file when there is one (ADR 0087 item 1).
-const DefaultStateDir = "/var/lib/mvmd"
+// cache the micad package's mount unit mounts from a file when there is one (ADR 0087 item 1).
+const DefaultStateDir = "/var/lib/mica"

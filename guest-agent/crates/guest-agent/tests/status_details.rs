@@ -14,11 +14,11 @@ type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[test]
 fn each_detail_type_url_is_the_full_name_in_the_compiled_descriptor() -> Result {
     let proto_root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("../../proto");
-    let descriptors = protox::compile(["mvmd/guest/v1alpha1/guest.proto"], [&proto_root])?;
+    let descriptors = protox::compile(["mica/guest/v1alpha1/guest.proto"], [&proto_root])?;
     let file = descriptors
         .file
         .iter()
-        .find(|file| file.package() == "mvmd.guest.v1alpha1")
+        .find(|file| file.package() == "mica.guest.v1alpha1")
         .ok_or("the contract's file is not in the descriptor")?;
     let in_descriptor = |name: &str| {
         file.message_type
@@ -45,6 +45,6 @@ fn each_detail_type_url_is_the_full_name_in_the_compiled_descriptor() -> Result 
         );
     }
     // Control: a name that is not in the contract is not found, so the lookup can fail.
-    assert!(!in_descriptor("mvmd.guest.v1alpha1.NoSuchDetail"));
+    assert!(!in_descriptor("mica.guest.v1alpha1.NoSuchDetail"));
     Ok(())
 }

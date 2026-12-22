@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netlink"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // secondDaemon is the configuration of another daemon of the node, as a node
-// that runs mvmd-light and mvmd-computer has: a prefix of its own, and the name.
+// that runs mica-light and mica-computer has: a prefix of its own, and the name.
 func secondDaemon(name string) hostnet.Config {
 	c := dualStack()
 	c.Name = name
@@ -47,9 +47,9 @@ func TestReconcile_TwoDaemonsOfANodeEachRestartWithoutTouchingTheOthersMachines(
 	inNamespace(t, func(t *testing.T) {
 		policy := egressTo(5000)
 		lightCfg := dualStack()
-		lightCfg.Name = "mvl"
+		lightCfg.Name = "mcl"
 		light := newLab(t, lightCfg)
-		computerCfg := secondDaemon("mvc")
+		computerCfg := secondDaemon("mcc")
 		computerNet, err := hostnet.New(computerCfg)
 		require.NoError(t, err)
 		computer := &lab{t: t, net: computerNet, cfg: computerCfg, outside: light.outside, upMAC: light.upMAC, outsideMAC: light.outsideMAC}
@@ -57,26 +57,26 @@ func TestReconcile_TwoDaemonsOfANodeEachRestartWithoutTouchingTheOthersMachines(
 
 		a := light.start("a", policy)
 		b := computer.start("b", policy)
-		assert.True(t, strings.HasPrefix(a.tap, "mvld"), "mvmd-light's tap starts with its name: %s", a.tap)
-		assert.True(t, strings.HasPrefix(b.tap, "mvcd"), "mvmd-computer's tap starts with its name: %s", b.tap)
+		assert.True(t, strings.HasPrefix(a.tap, "mcld"), "mica-light's tap starts with its name: %s", a.tap)
+		assert.True(t, strings.HasPrefix(b.tap, "mccd"), "mica-computer's tap starts with its name: %s", b.tap)
 
-		// mvmd-computer restarts: its reconcile keeps its Machine and leaves
-		// mvmd-light's tap and table as they are.
+		// mica-computer restarts: its reconcile keeps its Machine and leaves
+		// mica-light's tap and table as they are.
 		lost, err := restarted(t, computer).Reconcile(context.Background(), []machine.Machine{record(b, machine.StateRunning, policy)})
 		require.NoError(t, err)
 		assert.Empty(t, lost)
 		assert.NotNil(t, linkNamed(t, a.tap), "the other daemon's tap is not this one's to delete")
-		netdev, inet := tablesNamed(t, "mvld")
+		netdev, inet := tablesNamed(t, "mcld")
 		assert.True(t, netdev && inet, "nor are its tables")
 		assert.True(t, a.reaches(t, a.to4(outside4, 5000), outside4, 5000), "and its Machine is still filtered by them: what its policy allows passes")
 		assert.False(t, a.reaches(t, a.to4(outside4, 5001), outside4, 5001), "what it does not is dropped")
 
-		// Then mvmd-light restarts, and the same holds the other way.
+		// Then mica-light restarts, and the same holds the other way.
 		lost, err = restarted(t, light).Reconcile(context.Background(), []machine.Machine{record(a, machine.StateRunning, policy)})
 		require.NoError(t, err)
-		assert.Empty(t, lost, "mvmd-light finds its Machine's tap")
-		assert.NotNil(t, linkNamed(t, b.tap), "and leaves mvmd-computer's")
-		netdev, inet = tablesNamed(t, "mvcd")
+		assert.Empty(t, lost, "mica-light finds its Machine's tap")
+		assert.NotNil(t, linkNamed(t, b.tap), "and leaves mica-computer's")
+		netdev, inet = tablesNamed(t, "mccd")
 		assert.True(t, netdev && inet)
 		assert.True(t, b.reaches(t, b.to4(outside4, 5000), outside4, 5000))
 	})
@@ -87,13 +87,13 @@ func TestReconcile_TakesOverTheTapsItsMachinesHadUnderTheDefaultName(t *testing.
 		policy := egressTo(5000)
 		l := newLab(t, dualStack())
 		running := l.start("running", policy)
-		require.True(t, strings.HasPrefix(running.tap, "mvmd"), "setup: a daemon of no name makes the taps it made before")
+		require.True(t, strings.HasPrefix(running.tap, "mcad"), "setup: a daemon of no name makes the taps it made before")
 		// A tap of the default names whose Machine this daemon does not hold
 		// is another daemon's.
-		staleTap(t, "mvmd0123456789a")
+		staleTap(t, "mcad0123456789a")
 
 		named := l.cfg
-		named.Name = "mvl"
+		named.Name = "mcl"
 		n, err := hostnet.New(named)
 		require.NoError(t, err)
 		t.Cleanup(func() { _, _ = n.Reconcile(context.Background(), nil) })
@@ -101,36 +101,36 @@ func TestReconcile_TakesOverTheTapsItsMachinesHadUnderTheDefaultName(t *testing.
 		require.NoError(t, err)
 		assert.Empty(t, lost, "the Machine's tap is found under its old name")
 		assert.Nil(t, linkNamed(t, running.tap), "and renamed")
-		netdev, _ := chainsOfTable(t, "mvld")
+		netdev, _ := chainsOfTable(t, "mcld")
 		require.Len(t, netdev, 1, "the tables of the daemon's name hold the Machine's chain")
 		renamed := linkNamed(t, netdev[0])
 		require.NotNil(t, renamed, "the renamed tap is the one its chain is for")
 		assert.NotZero(t, renamed.Attrs().Flags&1, "and it is up again")
-		assert.NotNil(t, linkNamed(t, "mvmd0123456789a"), "a tap it cannot tell is its own is left")
-		_, inet := tablesNamed(t, "mvmd")
+		assert.NotNil(t, linkNamed(t, "mcad0123456789a"), "a tap it cannot tell is its own is left")
+		_, inet := tablesNamed(t, "mcad")
 		assert.True(t, inet, "and so are the tables of the default name while a tap of that name is left")
 
 		// Once the other daemon has taken its taps over too, nothing uses the
 		// tables of the default name, and the next reconcile deletes them.
-		require.NoError(t, netlink.LinkDel(linkNamed(t, "mvmd0123456789a")))
+		require.NoError(t, netlink.LinkDel(linkNamed(t, "mcad0123456789a")))
 		again, err := hostnet.New(named)
 		require.NoError(t, err)
 		lost, err = again.Reconcile(context.Background(), []machine.Machine{record(running, machine.StateRunning, policy)})
 		require.NoError(t, err)
 		assert.Empty(t, lost)
-		netdevLeft, inetLeft := tablesNamed(t, "mvmd")
+		netdevLeft, inetLeft := tablesNamed(t, "mcad")
 		assert.False(t, netdevLeft || inetLeft, "the tables of the default name are gone")
 	})
 }
 
 func TestConfig_RefusesANetworkNameThatIsNotThreeLowercaseLetters(t *testing.T) {
-	for _, name := range []string{"mv", "mvmd", "MVL", "m-l", "mv1"} {
+	for _, name := range []string{"mv", "mcad", "MVL", "m-l", "mv1"} {
 		c := dualStack()
 		c.Name = name
 		assert.ErrorContains(t, c.Validate(), "network name", name)
 	}
 	c := dualStack()
-	c.Name = "mvl"
+	c.Name = "mcl"
 	assert.NoError(t, c.Validate())
 }
 

@@ -8,16 +8,16 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck"
-	"github.com/garamsh/mvmd/mvmctl/internal/hostcheck/linux"
+	"github.com/garamsh/mica/mica/internal/hostcheck"
+	"github.com/garamsh/mica/mica/internal/hostcheck/linux"
 )
 
 // hostCheck is host check: the conditions of naru ADR 0143 and ADR 0087 read from the host it runs
 // on, one line each, and an error naming every unmet one. A condition met with a warning (ADR 0171
 // item 6) is a line of its own and no error.
 func hostCheck(fs *pflag.FlagSet) runner {
-	stateDir := fs.String("state-dir", hostcheck.DefaultStateDir, "mvmd's state directory, the state_dir of its configuration; the check makes and removes a file in its image cache, images under it, or in the nearest directory of that path that exists")
-	integrity := fs.String("image-integrity", string(hostcheck.FSVerity), fmt.Sprintf("the image_store.integrity of mvmd's configuration, %q or %q; under %q the image cache is met with a warning of what that mode does not check (ADR 0171)", hostcheck.FSVerity, hostcheck.DigestAtPull, hostcheck.DigestAtPull))
+	stateDir := fs.String("state-dir", hostcheck.DefaultStateDir, "micad's state directory, the state_dir of its configuration; the check makes and removes a file in its image cache, images under it, or in the nearest directory of that path that exists")
+	integrity := fs.String("image-integrity", string(hostcheck.FSVerity), fmt.Sprintf("the image_store.integrity of micad's configuration, %q or %q; under %q the image cache is met with a warning of what that mode does not check (ADR 0171)", hostcheck.FSVerity, hostcheck.DigestAtPull, hostcheck.DigestAtPull))
 	return func(args []string, stdout, _ io.Writer) error {
 		if err := positional(args, 0); err != nil {
 			return err

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Driver is an in-memory machine.Driver. Its steps are "describe", "boot",

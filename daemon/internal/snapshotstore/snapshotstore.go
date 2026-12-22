@@ -1,4 +1,4 @@
-// Package snapshotstore is mvmd's Snapshot Store: the node's snapshots as OCI
+// Package snapshotstore is micad's Snapshot Store: the node's snapshots as OCI
 // artifacts in one OCI Image Layout directory (ADR 0118 item 8). A snapshot is
 // a manifest of ArtifactType, named in index.json by its identifier, whose
 // config blob is the snapshot's record and whose layers are fixed-size chunks
@@ -23,7 +23,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var _ machine.SnapshotStore = (*Store)(nil)

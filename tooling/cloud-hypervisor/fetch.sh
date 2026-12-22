@@ -16,7 +16,7 @@
 # checks the file against it checks it against the pin, and names the version. It also receives
 # cloud-hypervisor-notices/, the licence texts of the release's tag that the binary's licence names
 # (LICENSES/Apache-2.0.txt and LICENSES/BSD-3-Clause.txt; cloud-hypervisor/Cargo.toml declares
-# "Apache-2.0 AND BSD-3-Clause"), each verified by its own pin, which the mvm-vmm-cloud-hypervisor
+# "Apache-2.0 AND BSD-3-Clause"), each verified by its own pin, which the mica-vmm-cloud-hypervisor
 # package installs beside the binary (ADR 0090); the release publishes no notice file of its own. A
 # file already there that matches its pin is not fetched again.
 set -euo pipefail
@@ -114,7 +114,7 @@ for n in $CLOUD_HYPERVISOR_NOTICES; do
 done
 
 cat >"$out/inputs.env" <<EOT
-MVMD_CLOUD_HYPERVISOR=$out/cloud-hypervisor
-MVMD_CLOUD_HYPERVISOR_SHA256=$bin_sha256
-MVMD_CLOUD_HYPERVISOR_VERSION=$CLOUD_HYPERVISOR_VERSION
+MICA_CLOUD_HYPERVISOR=$out/cloud-hypervisor
+MICA_CLOUD_HYPERVISOR_SHA256=$bin_sha256
+MICA_CLOUD_HYPERVISOR_VERSION=$CLOUD_HYPERVISOR_VERSION
 EOT

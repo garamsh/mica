@@ -18,7 +18,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
-	"github.com/garamsh/mvmd/lib/trust"
+	"github.com/garamsh/mica/lib/trust"
 )
 
 // pushReferrer pushes a manifest of artifactType referring to subject, with one layer of layerType

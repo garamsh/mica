@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#186, part of goal garamsh/naru#197. It tightens a test of [ADR 0027](./0027-a-node-offers-an-extra-disk-as-xfs-storage-for-mvmds-disks-formatted-when-blank-mounted-hardened-and-grown-at-boot.md) and the blank-disk finding of [ADR 0032](./0032-a-storage-disk-is-found-by-the-xfs-label-init-gives-it-and-device-names-only-a-blank-disk.md), and it reads [ADR 0019](./0019-the-gaon-topology-and-a-nodes-credential-mode-are-defined-once-in-naructls-layout-and-the-harness-reads-the-topology-from-naructl-topology.md) and [ADR 0060](./0060-the-gaon-node-layout-is-the-library-lib-layout-called-by-naructl-and-by-orch-when-it-builds-a-joining-hosts-configuration.md) as they stand.
+Drafted for garamsh/naru#186, part of goal garamsh/naru#197. It tightens a test of [ADR 0027](./0027-a-node-offers-an-extra-disk-as-xfs-storage-for-micads-disks-formatted-when-blank-mounted-hardened-and-grown-at-boot.md) and the blank-disk finding of [ADR 0032](./0032-a-storage-disk-is-found-by-the-xfs-label-init-gives-it-and-device-names-only-a-blank-disk.md), and it reads [ADR 0019](./0019-the-gaon-topology-and-a-nodes-credential-mode-are-defined-once-in-naructls-layout-and-the-harness-reads-the-topology-from-naructl-topology.md) and [ADR 0060](./0060-the-gaon-node-layout-is-the-library-lib-layout-called-by-naructl-and-by-orch-when-it-builds-a-joining-hosts-configuration.md) as they stand.
 
 ## Context
 

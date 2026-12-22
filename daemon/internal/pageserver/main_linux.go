@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Main is the page server: it loads the memory from the chunk index, listens
@@ -25,7 +25,7 @@ import (
 // would read as zeros without it.
 func Main(args []string) int {
 	fail := func(format string, a ...any) int {
-		fmt.Fprintf(os.Stderr, "mvmd-supervisor: serve the guest's memory: "+format+"\n", a...)
+		fmt.Fprintf(os.Stderr, "micad-supervisor: serve the guest's memory: "+format+"\n", a...)
 		return 1
 	}
 	if len(args) != 3 {
@@ -93,7 +93,7 @@ func listen(path string) (*net.UnixListener, error) {
 // warn writes what the page server goes on without: a page list it cannot
 // read or write costs the restore its head start, never its guest.
 func warn(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, "mvmd-supervisor: serve the guest's memory: "+format+"\n", a...)
+	fmt.Fprintf(os.Stderr, "micad-supervisor: serve the guest's memory: "+format+"\n", a...)
 }
 
 // pagesBeside reads the page list to fetch ahead from dir, or, when it holds

@@ -1,10 +1,10 @@
-// Command mvm-ociimage writes the directory tree <root> as an OCI image of one
+// Command mica-ociimage writes the directory tree <root> as an OCI image of one
 // layer for linux/<arch>, in an OCI image layout tar at <out> whose index
 // names the image <ref>; every entry is dated SOURCE_DATE_EPOCH, which the
 // environment must set. packaging/talos/build.sh runs it to ship the shim's
 // Talos system extension (ADR 0154 item 5). It prints the manifest's digest.
 //
-// Usage: mvm-ociimage <root> <ref> <arch> <out>
+// Usage: mica-ociimage <root> <ref> <arch> <out>
 package main
 
 import (
@@ -13,16 +13,16 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/ociimage"
+	"github.com/garamsh/mica/tooling/packages/internal/ociimage"
 )
 
 func main() {
 	if len(os.Args) != 5 {
-		fmt.Fprintln(os.Stderr, "usage: mvm-ociimage <root> <ref> <arch> <out>")
+		fmt.Fprintln(os.Stderr, "usage: mica-ociimage <root> <ref> <arch> <out>")
 		os.Exit(2)
 	}
 	if err := run(os.Args[1], os.Args[2], os.Args[3], os.Args[4]); err != nil {
-		fmt.Fprintln(os.Stderr, "mvm-ociimage:", err)
+		fmt.Fprintln(os.Stderr, "mica-ociimage:", err)
 		os.Exit(1)
 	}
 }
@@ -44,6 +44,6 @@ func run(root, ref, arch, out string) error {
 		_ = os.Remove(out)
 		return err
 	}
-	fmt.Printf("mvm-ociimage: %s: %s %s for linux/%s\n", out, ref, desc.Digest, arch)
+	fmt.Printf("mica-ociimage: %s: %s %s for linux/%s\n", out, ref, desc.Digest, arch)
 	return nil
 }

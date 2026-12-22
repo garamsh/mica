@@ -961,7 +961,7 @@ async fn output_older_than_the_retention_is_refused_with_the_earliest_offset_hel
     assert_eq!(gone.earliest_offset, 900);
     assert_eq!(
         details::detail_types(&old),
-        ["mvmd.guest.v1alpha1.ExecOutputGone"]
+        ["mica.guest.v1alpha1.ExecOutputGone"]
     );
     // Control: a read at the earliest held offset, and one inside the held range, succeed.
     let (chunks, record) = h.output("e1", 900).await?;
@@ -1455,7 +1455,7 @@ async fn read_file_refuses_a_missing_file_a_directory_and_a_relative_path() -> R
     assert_eq!(wrong.expected(), EntryKind::File);
     assert_eq!(
         details::detail_types(&directory),
-        ["mvmd.guest.v1alpha1.WrongFileKind"]
+        ["mica.guest.v1alpha1.WrongFileKind"]
     );
     assert!(details::detail_types(&missing).is_empty());
     assert!(details::detail_types(&relative).is_empty());

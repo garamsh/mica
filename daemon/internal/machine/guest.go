@@ -95,7 +95,7 @@ type ExecStatus int
 const (
 	// ExecNotStarted is a command that did not start; Reason says why.
 	ExecNotStarted ExecStatus = iota
-	// ExecStarted is a command that runs, as far as mvmd knows.
+	// ExecStarted is a command that runs, as far as micad knows.
 	ExecStarted
 	// ExecExited is a command that ended; ExitCode or TermSignal says how.
 	ExecExited
@@ -103,7 +103,7 @@ const (
 	ExecCutShort
 )
 
-// ExecRecord is what mvmd knows of one command.
+// ExecRecord is what micad knows of one command.
 type ExecRecord struct {
 	ID     ExecID
 	Status ExecStatus
@@ -116,7 +116,7 @@ type ExecRecord struct {
 	TermSignal int32
 	// EndedAt is when an exited command ended by the guest's clock, as the
 	// Guest Agent read it when it reaped the command. It is zero where the
-	// guest gave no time; mvmd never puts its own in its place.
+	// guest gave no time; micad never puts its own in its place.
 	EndedAt time.Time
 	// TimedOut is a command the guest ended with SIGKILL at its
 	// ExecSpec.TimeoutSeconds.

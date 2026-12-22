@@ -1,4 +1,4 @@
-// Package boltstore is mvmd's durable State Store on bbolt: one database file
+// Package boltstore is micad's durable State Store on bbolt: one database file
 // in the state directory, a bucket for the Machine records, one for their
 // exec entries and one for the fencing deadline. A write returns once its transaction is committed and
 // the file synced, which is what "acknowledged only after durably recorded"
@@ -36,7 +36,7 @@ func Open(dir string) (*DB, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create the state directory: %w", err)
 	}
-	path := filepath.Join(dir, "mvmd.db")
+	path := filepath.Join(dir, "micad.db")
 	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: time.Second})
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)

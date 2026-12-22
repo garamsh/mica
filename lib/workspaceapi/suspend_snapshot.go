@@ -18,10 +18,10 @@ const OperatingModeSuspended = "Suspended"
 // SuspendSnapshot is the value of AnnotationSuspendSnapshot: where the snapshot is stored and
 // what it was taken of.
 type SuspendSnapshot struct {
-	// Node is the node whose mvmd holds the snapshot, and Handler the runtime handler.
+	// Node is the node whose micad holds the snapshot, and Handler the runtime handler.
 	Node    string `json:"node"`
 	Handler string `json:"handler"`
-	// SnapshotID and Digest name the snapshot on that mvmd.
+	// SnapshotID and Digest name the snapshot on that micad.
 	SnapshotID string `json:"snapshotId"`
 	Digest     string `json:"digest"`
 	// ImageDigest is the image of the VM the snapshot was taken of.

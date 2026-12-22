@@ -1,12 +1,12 @@
-module github.com/garamsh/mvmd/daemon
+module github.com/garamsh/mica/daemon
 
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/metrics v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
-	github.com/garamsh/mvmd/lib/telemetry v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/metrics v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/release v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/runtimeapi v0.0.0
+	github.com/garamsh/mica/lib/telemetry v0.0.0-00010101000000-000000000000
 	github.com/google/nftables v0.3.0
 	github.com/mdlayher/netlink v1.11.2
 	github.com/opencontainers/go-digest v1.0.0
@@ -68,10 +68,10 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
+replace github.com/garamsh/mica/lib/runtimeapi => ../lib/runtimeapi
 
-replace github.com/garamsh/mvmd/lib/release => ../lib/release
+replace github.com/garamsh/mica/lib/release => ../lib/release
 
-replace github.com/garamsh/mvmd/lib/metrics => ../lib/metrics
+replace github.com/garamsh/mica/lib/metrics => ../lib/metrics
 
-replace github.com/garamsh/mvmd/lib/telemetry => ../lib/telemetry
+replace github.com/garamsh/mica/lib/telemetry => ../lib/telemetry

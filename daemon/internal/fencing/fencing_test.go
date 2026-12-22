@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/fencing/memory"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/fencing/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 const image machine.ImageDigest = "sha256:image"
@@ -54,7 +54,7 @@ func newEnv(t *testing.T) *env {
 }
 
 // restart replaces the fencing service by a new one over the same store,
-// supervisors and clock, as an mvmd restart does, and reconciles it.
+// supervisors and clock, as a micad restart does, and reconciles it.
 func (e *env) restart(t *testing.T) error {
 	t.Helper()
 	e.svc = fencing.NewService(e.clock, e.store, e.sup, e.events)

@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/bootclock"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/bootclock"
+	"github.com/garamsh/mica/daemon/internal/fencing"
 )
 
 var _ fencing.Clock = (*bootclock.Clock)(nil)

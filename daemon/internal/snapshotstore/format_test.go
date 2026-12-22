@@ -10,14 +10,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/snapshotstore"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/snapshotstore"
 )
 
 // previousRelease names the fixture of the format the previous minor release
 // wrote, under testdata (ADR 0188 item 7). Its layout was written by that
 // release's store, through TestWritePreviousFormatFixture run with
-// MVMD_WRITE_SNAPSHOT_FIXTURE=1 at that release's tag.
+// MICA_WRITE_SNAPSHOT_FIXTURE=1 at that release's tag.
 const previousRelease = "v0.1.0-dev.6"
 
 // The fixture's snapshot: a root disk smaller than a chunk, so the layout stays
@@ -39,8 +39,8 @@ func fixtureSnapshot() machine.Snapshot {
 // release's store. It runs only when asked, at the tag of the release the
 // fixture is named by, so the layout is what that release wrote.
 func TestWritePreviousFormatFixture(t *testing.T) {
-	if os.Getenv("MVMD_WRITE_SNAPSHOT_FIXTURE") != "1" {
-		t.Skip("writes the fixture only when MVMD_WRITE_SNAPSHOT_FIXTURE=1")
+	if os.Getenv("MICA_WRITE_SNAPSHOT_FIXTURE") != "1" {
+		t.Skip("writes the fixture only when MICA_WRITE_SNAPSHOT_FIXTURE=1")
 	}
 	out := filepath.Join("testdata", previousRelease)
 	require.NoError(t, os.RemoveAll(out))
@@ -137,7 +137,7 @@ func TestGet_RefusesAFormatOutsideTheReadableOnes(t *testing.T) {
 	s := f.open(t)
 	require.NoError(t, s.Put(ctx, snapshot("kept"), f.files(t, "kept", "head-k", "tail-k", "k")))
 	require.NoError(t, s.Put(ctx, snapshot("later"), f.files(t, "later", "head-l", "tail-l", "l")))
-	retype(t, f, "later", "application/vnd.garam.mvmd.snapshot.v2")
+	retype(t, f, "later", "application/vnd.garam.mica.snapshot.v2")
 	s = f.open(t)
 
 	_, files, err := s.Get(ctx, "kept")
@@ -145,6 +145,6 @@ func TestGet_RefusesAFormatOutsideTheReadableOnes(t *testing.T) {
 	requireFiles(t, files, "head-k", "tail-k", "k")
 
 	_, _, err = s.Get(ctx, "later")
-	require.ErrorContains(t, err, `artifact type "application/vnd.garam.mvmd.snapshot.v2"`)
+	require.ErrorContains(t, err, `artifact type "application/vnd.garam.mica.snapshot.v2"`)
 	require.ErrorContains(t, err, "this store reads "+snapshotstore.ArtifactType, "the refusal names the formats the store reads")
 }

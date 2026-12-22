@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/fencing/memory"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/fencing/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Renew deadline: "The first renewal arms the deadline."
@@ -28,7 +28,7 @@ func TestRenew_FirstRenewalArms(t *testing.T) {
 }
 
 // Renew deadline: "If the number is greater than the last applied, the
-// deadline becomes the length from the moment mvmd receives the call."
+// deadline becomes the length from the moment micad receives the call."
 func TestRenew_GreaterNumberSetsTheLengthFromReceipt(t *testing.T) {
 	e := newEnv(t)
 	e.renew(t, 10*time.Second, 1)
@@ -62,7 +62,7 @@ func TestRenew_NotGreaterChangesNothing(t *testing.T) {
 	}
 }
 
-// Renew deadline: "mvmd imposes no minimum or maximum".
+// Renew deadline: "micad imposes no minimum or maximum".
 func TestRenew_AnyLength(t *testing.T) {
 	e := newEnv(t)
 	assert.Equal(t, time.Nanosecond, e.renew(t, time.Nanosecond, 1).Remaining)

@@ -17,7 +17,7 @@ const (
 	maxRunFileMode  = 0o7777
 )
 
-var reservedRunPaths = []string{"/proc", "/sys", "/dev", "/run/mvmd"}
+var reservedRunPaths = []string{"/proc", "/sys", "/dev", "/run/mica"}
 
 // EnvVar is one environment variable of the entrypoint. The value may be
 // secret and is never logged or returned.

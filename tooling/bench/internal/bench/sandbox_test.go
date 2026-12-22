@@ -24,7 +24,7 @@ import (
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // testToken is the bearer token the fake node API takes.
@@ -98,7 +98,7 @@ func (w *fakeWorld) backend(t *testing.T, token string) *Sandbox {
 	require.NoError(t, err)
 	core, err := corev1client.NewForConfig(conf)
 	require.NoError(t, err)
-	return NewSandbox(dyn, core, NewNodeAPI(w.node.Client(), token), "bench", "mvmd-light")
+	return NewSandbox(dyn, core, NewNodeAPI(w.node.Client(), token), "bench", "mica-light")
 }
 
 func writeJSON(rw http.ResponseWriter, code int, v any) {
@@ -366,10 +366,10 @@ func TestSandbox_CreateAsksForTheSpec(t *testing.T) {
 	defer w.mu.Unlock()
 	sb := w.sandboxes["made"]
 	require.NotNil(t, sb)
-	require.Equal(t, map[string]any{"app.kubernetes.io/name": "mvm-bench"}, sb.object["metadata"].(map[string]any)["labels"])
+	require.Equal(t, map[string]any{"app.kubernetes.io/name": "mica-bench"}, sb.object["metadata"].(map[string]any)["labels"])
 	require.Equal(t, map[string]any{annotationWakePorts: spec.WakePort},
 		sb.object["spec"].(map[string]any)["podTemplate"].(map[string]any)["metadata"].(map[string]any)["annotations"])
-	require.Equal(t, "mvmd-light", *sb.pod.RuntimeClassName)
+	require.Equal(t, "mica-light", *sb.pod.RuntimeClassName)
 	require.False(t, *sb.pod.AutomountServiceAccountToken)
 	require.Len(t, sb.pod.Containers, 1)
 	c := sb.pod.Containers[0]

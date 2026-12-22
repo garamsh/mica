@@ -23,12 +23,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/metrics"
-	"github.com/garamsh/mvmd/lib/runtimeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/metrics"
+	"github.com/garamsh/mica/lib/runtimeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // catalogueRow is the start of a row of the node agent's catalogue: the instrument's OpenTelemetry
@@ -103,10 +103,10 @@ func scrape(t *testing.T, addr string) map[string][]string {
 // of the APIs it serves and calls. The Go runtime, process and target_info families are not
 // catalogued.
 func owned(family string) bool {
-	return strings.HasPrefix(family, "mvmd_node_") || strings.HasPrefix(family, "rpc_") || strings.HasPrefix(family, "http_")
+	return strings.HasPrefix(family, "mica_node_") || strings.HasPrefix(family, "rpc_") || strings.HasPrefix(family, "http_")
 }
 
-// fakeRuntime is an mvmd that holds Machines by state and answers only what a wake, a pause and a
+// fakeRuntime is a micad that holds Machines by state and answers only what a wake, a pause and a
 // move to the node's disk ask: inspect, pause, resume, snapshot, stop and delete.
 type fakeRuntime struct {
 	v1alpha2.UnimplementedRuntimeServiceServer
@@ -179,7 +179,7 @@ func (f *fakeRuntime) gone(id string) bool {
 // serveUnix serves srv on a Unix socket in a directory of its own and answers the socket's path.
 func serveUnix(t *testing.T, srv *grpc.Server) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "mvm-node-telemetry")
+	dir, err := os.MkdirTemp("", "mica-node-telemetry")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	path := filepath.Join(dir, "api.sock")
@@ -193,8 +193,8 @@ func serveUnix(t *testing.T, srv *grpc.Server) string {
 // heldRecords is a state file of a Pod the node agent holds, ns/workspace, whose VM is the
 // running Machine m.
 const heldRecords = `{"version":2,"nextPid":4194305,"containers":{
-"pod":{"id":"pod","kind":"sandbox","sandboxId":"pod","handler":"mvmd-light","bundle":"/b/pod","pod":{"namespace":"ns","name":"workspace","uid":"u"},"machineId":"m","process":{"pid":4194304,"status":"running","stdio":{}}},
-"vm":{"id":"vm","kind":"container","sandboxId":"pod","handler":"mvmd-light","bundle":"/b/vm","name":"vm","kubernetesName":"ws","process":{"pid":4194305,"status":"running","stdio":{}}}}}`
+"pod":{"id":"pod","kind":"sandbox","sandboxId":"pod","handler":"mica-light","bundle":"/b/pod","pod":{"namespace":"ns","name":"workspace","uid":"u"},"machineId":"m","process":{"pid":4194304,"status":"running","stdio":{}}},
+"vm":{"id":"vm","kind":"container","sandboxId":"pod","handler":"mica-light","bundle":"/b/vm","name":"vm","kubernetesName":"ws","process":{"pid":4194305,"status":"running","stdio":{}}}}}`
 
 // allowAll authenticates every caller as one and allows every call.
 type allowAll struct{}
@@ -215,9 +215,9 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { shutdownTelemetry(ctx, tel) })
 
-	mvmd := &fakeRuntime{states: map[string]v1alpha2.MachineState{"m": v1alpha2.MachineState_MACHINE_STATE_RUNNING}}
+	micad := &fakeRuntime{states: map[string]v1alpha2.MachineState{"m": v1alpha2.MachineState_MACHINE_STATE_RUNNING}}
 	runtimeSrv := grpc.NewServer()
-	v1alpha2.RegisterRuntimeServiceServer(runtimeSrv, mvmd)
+	v1alpha2.RegisterRuntimeServiceServer(runtimeSrv, micad)
 	conn, err := runtimeapi.Dial(ctx, serveUnix(t, runtimeSrv), runtimeDialOptions(tel)...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
@@ -225,7 +225,7 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state.json")
 	require.NoError(t, os.WriteFile(state, []byte(heldRecords), 0o600))
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	shim, err := node.NewShim(state, node.Runtimes{"mvmd-light": v1alpha2.NewRuntimeServiceClient(conn)}, log, time.Hour)
+	shim, err := node.NewShim(state, node.Runtimes{"mica-light": v1alpha2.NewRuntimeServiceClient(conn)}, log, time.Hour)
 	require.NoError(t, err)
 	t.Cleanup(shim.Close)
 	require.NoError(t, shim.Instrument(tel.Meters.Meter(node.TelemetryScope)))
@@ -264,9 +264,9 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	// the context's error, which is a failed move on SleepDuration and not the one asserted.
 	require.Eventually(t, func() bool {
 		body, ok := fetchMetrics(addr)
-		return ok && strings.Contains(body, `mvmd_node_sleep_duration_seconds_count{mvmd_node_sleep_depth="NodeSnapshot",otel_scope`)
+		return ok && strings.Contains(body, `mica_node_sleep_duration_seconds_count{mica_node_sleep_depth="NodeSnapshot",otel_scope`)
 	}, 5*time.Second, 10*time.Millisecond, "the move of the paused VM to the node's disk is measured")
-	require.True(t, mvmd.gone("m"))
+	require.True(t, mica.gone("m"))
 	stopSleeper()
 	<-sleeperDone
 
@@ -290,13 +290,13 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	assert.Equal(t, catalogued, served)
 
 	scope := `otel_scope_name="` + node.TelemetryScope + `",otel_scope_schema_url="",otel_scope_version=""`
-	assert.Contains(t, got["mvmd_node_sandbox_count"], `mvmd_node_sandbox_count{mvmd_node_sandbox_state="Running",`+scope+`} 0`)
-	assert.Contains(t, got["mvmd_node_sandbox_count"], `mvmd_node_sandbox_count{mvmd_node_sandbox_state="NodeSnapshot",`+scope+`} 1`)
-	assert.Contains(t, got["mvmd_node_pause_duration_seconds"], `mvmd_node_pause_duration_seconds_count{`+scope+`} 2`)
-	assert.Contains(t, got["mvmd_node_wake_duration_seconds"], `mvmd_node_wake_duration_seconds_count{mvmd_node_sleep_depth="Paused",`+scope+`} 1`)
-	assert.Contains(t, got["mvmd_node_sleep_duration_seconds"], `mvmd_node_sleep_duration_seconds_count{mvmd_node_sleep_depth="NodeSnapshot",`+scope+`} 1`)
-	assert.Contains(t, got["mvmd_node_disk_usage_bytes"], `mvmd_node_disk_usage_bytes{mvmd_node_disk_holder="Unowned",`+scope+`} 0`, "0 with no reclaimer")
-	assert.Contains(t, got["mvmd_node_reclaimed_total"], `mvmd_node_reclaimed_total{mvmd_node_disk_holder="Machine",`+scope+`} 0`)
+	assert.Contains(t, got["mica_node_sandbox_count"], `mica_node_sandbox_count{mica_node_sandbox_state="Running",`+scope+`} 0`)
+	assert.Contains(t, got["mica_node_sandbox_count"], `mica_node_sandbox_count{mica_node_sandbox_state="NodeSnapshot",`+scope+`} 1`)
+	assert.Contains(t, got["mica_node_pause_duration_seconds"], `mica_node_pause_duration_seconds_count{`+scope+`} 2`)
+	assert.Contains(t, got["mica_node_wake_duration_seconds"], `mica_node_wake_duration_seconds_count{mica_node_sleep_depth="Paused",`+scope+`} 1`)
+	assert.Contains(t, got["mica_node_sleep_duration_seconds"], `mica_node_sleep_duration_seconds_count{mica_node_sleep_depth="NodeSnapshot",`+scope+`} 1`)
+	assert.Contains(t, got["mica_node_disk_usage_bytes"], `mica_node_disk_usage_bytes{mica_node_disk_holder="Unowned",`+scope+`} 0`, "0 with no reclaimer")
+	assert.Contains(t, got["mica_node_reclaimed_total"], `mica_node_reclaimed_total{mica_node_disk_holder="Machine",`+scope+`} 0`)
 	has := func(family string, parts ...string) {
 		t.Helper()
 		assert.True(t, slices.ContainsFunc(got[family], func(l string) bool {
@@ -309,8 +309,8 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 		}), "%s has no sample with %v: %v", family, parts, got[family])
 	}
 	has("http_server_request_duration_seconds", "_count{", `http_route="/v1/namespaces/{namespace}/sandboxes/{name}/pause"`, `http_response_status_code="200"`)
-	has("rpc_server_call_duration_seconds", "_count{", `rpc_method="mvmd.shim.v1alpha1.ShimService/State"`)
-	has("rpc_client_call_duration_seconds", "_count{", `rpc_method="mvmd.runtime.v1alpha2.RuntimeService/PauseMachine"`)
+	has("rpc_server_call_duration_seconds", "_count{", `rpc_method="mica.shim.v1alpha1.ShimService/State"`)
+	has("rpc_client_call_duration_seconds", "_count{", `rpc_method="mica.runtime.v1alpha2.RuntimeService/PauseMachine"`)
 }
 
 func freeAddr(t *testing.T) string {

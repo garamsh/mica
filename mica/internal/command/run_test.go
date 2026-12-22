@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/garamsh/mvmd/mvmctl/internal/command"
+	"github.com/garamsh/mica/mica/internal/command"
 )
 
 func run(t *testing.T, args ...string) (string, error) {
@@ -21,7 +21,7 @@ func run(t *testing.T, args ...string) (string, error) {
 
 func TestRun_AnUnknownCommandIsRefused(t *testing.T) {
 	_, err := run(t, "gen", "moon")
-	assert.ErrorContains(t, err, `"moon" is not mvmd-config`)
+	assert.ErrorContains(t, err, `"moon" is not micad-config`)
 	_, err = run(t)
 	assert.Error(t, err)
 }

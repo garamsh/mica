@@ -22,8 +22,8 @@ release() {
   mkdir -p "$d"
   printf '%s' "$3" >"$d/a_$2_amd64.deb"
   printf 'rpm-%s' "$2" >"$d/a-$2.rpm"
-  printf 'x' >"$d/mvmd.asc"
-  (cd "$d" && sha256sum "a_$2_amd64.deb" "a-$2.rpm" mvmd.asc >SHA256SUMS)
+  printf 'x' >"$d/mica.asc"
+  (cd "$d" && sha256sum "a_$2_amd64.deb" "a-$2.rpm" mica.asc >SHA256SUMS)
   jq -n --arg v "$2" --argjson pre "$4" --rawfile sums "$d/SHA256SUMS" \
     '{version: $v, prerelease: $pre, commit: "c", files: ($sums | split("\n") | map(select(. != "") | split("  ") | {name: .[1], size: 1, sha256: .[0]}))}' >>"$1/entries"
 }

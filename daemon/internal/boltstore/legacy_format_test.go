@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/garamsh/mvmd/daemon/internal/boltstore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/boltstore"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // The bytes below were written by the store when it wrote the lifecycle's own
@@ -47,7 +47,7 @@ func writeLegacy(t *testing.T, machines map[string]string, execs map[string]stri
 	db, err := boltstore.Open(dir)
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
-	raw, err := bolt.Open(filepath.Join(dir, "mvmd.db"), 0o600, nil)
+	raw, err := bolt.Open(filepath.Join(dir, "micad.db"), 0o600, nil)
 	require.NoError(t, err)
 	require.NoError(t, raw.Update(func(tx *bolt.Tx) error {
 		for k, v := range machines {

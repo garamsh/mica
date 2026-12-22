@@ -12,7 +12,7 @@ import (
 // file system and on the overlays the guest mounts on /usr, /opt and /etc (ADR 0122 item 4), its
 // type, mode, owner, group, size, modification time, path and link target, each field ended by
 // NUL. Each start point is walked without crossing into another mount, so the image and root disk
-// under /run/mvmd and the pseudo filesystems stay out; a tree the base lacks is skipped, and an
+// under /run/mica and the pseudo filesystems stay out; a tree the base lacks is skipped, and an
 // entry listed from two start points reads the same both times. It needs GNU find.
 func SnapshotScript(file string) string {
 	return `set -- /; for t in /usr /opt /etc; do [ -d "$t" ] && [ ! -L "$t" ] && set -- "$@" "$t"; done; ` +

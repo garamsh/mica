@@ -4,7 +4,7 @@ package memory
 import (
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
+	"github.com/garamsh/mica/daemon/internal/nodecapacity"
 )
 
 // Reader is an in-memory nodecapacity.Reader that reports what it was set to.

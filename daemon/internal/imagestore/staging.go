@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var stagingIDForm = regexp.MustCompile(`^[0-9a-f]{32}$`)

@@ -44,8 +44,8 @@ func TestVMMVersions_AreThePinnedOnes(t *testing.T) {
 }
 
 func TestNodeVMMs_ReadsBackWhatItWrote(t *testing.T) {
-	n := NodeVMMs{Release: "v0.2.0", Handlers: map[string]VMM{"mvmd-light": {Name: "firecracker", Version: "1.17.0"}}}
-	assert.JSONEq(t, `{"release":"v0.2.0","handlers":{"mvmd-light":{"name":"firecracker","version":"1.17.0"}}}`, n.String())
+	n := NodeVMMs{Release: "v0.2.0", Handlers: map[string]VMM{"mica-light": {Name: "firecracker", Version: "1.17.0"}}}
+	assert.JSONEq(t, `{"release":"v0.2.0","handlers":{"mica-light":{"name":"firecracker","version":"1.17.0"}}}`, n.String())
 	got, err := ParseNodeVMMs(n.String())
 	require.NoError(t, err)
 	assert.Equal(t, n, got)

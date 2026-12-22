@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 var echo = machine.ExecSpec{Command: []string{"echo", "hi"}, Env: map[string]string{"A": "1"}, WorkingDir: "/tmp"}
@@ -284,7 +284,7 @@ func TestReadExecOutput_Needs(t *testing.T) {
 
 // Row "Read exec output", column Needs: a command that runs is read only while
 // its Machine is Running; a Paused Machine's guest does not answer. A record
-// that is final is answered from what mvmd holds.
+// that is final is answered from what micad holds.
 func TestReadExecOutput_NeedsRunningWhileTheCommandRuns(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv()
@@ -758,7 +758,7 @@ func TestSignalExec_Needs(t *testing.T) {
 	assert.Equal(t, 1, e.guest.Calls("signal"), "an exec of another Machine is not signalled")
 }
 
-// Row "Signal": the entrypoint takes a signal though mvmd holds no record of it.
+// Row "Signal": the entrypoint takes a signal though micad holds no record of it.
 func TestSignalExec_TheEntrypointIsSignalledWithoutARecord(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv()

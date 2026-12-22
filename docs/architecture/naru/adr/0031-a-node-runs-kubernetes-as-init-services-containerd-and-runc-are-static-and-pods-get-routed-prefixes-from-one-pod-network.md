@@ -9,7 +9,7 @@ Drafted for garamsh/naru#91, on the critical path of garamsh/aurora#804. It ride
 
 ## Context
 
-- **A Node has no Kubernetes.** The image carries mvmd, gaon and etcd. A cluster whose Nodes are Kubernetes Nodes needs a control plane, a container runtime, a kubelet and a Pod network on the same image, which has no libc and no shell, so every program must be static and every launch is one init service with arguments.
+- **A Node has no Kubernetes.** The image carries micad, gaon and etcd. A cluster whose Nodes are Kubernetes Nodes needs a control plane, a container runtime, a kubelet and a Pod network on the same image, which has no libc and no shell, so every program must be static and every launch is one init service with arguments.
 - **The Pod network needs no new component.** [ADR 0023](./0023-spec-network-routes-are-static-ipv4-routes-init-applies-live.md) already routes between Nodes with static routes through netlink. Pod addresses are one more prefix per Node.
 - **Init issues certificates from a CA key it carries.** An authority with a `keyPath` is written with its key; a Node can issue only what the authority it carries can sign.
 - **The kubelet puts Pod cgroups under a parent of its choice.** Init owns `naru/<service>` and removes a service's leaf on stop.

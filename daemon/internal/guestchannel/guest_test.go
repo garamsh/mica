@@ -22,10 +22,10 @@ import (
 	"google.golang.org/protobuf/protoadapt"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	guestv1alpha1 "github.com/garamsh/mvmd/daemon/internal/guestapi/v1alpha1"
-	"github.com/garamsh/mvmd/daemon/internal/guestchannel"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	guestv1alpha1 "github.com/garamsh/mica/daemon/internal/guestapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/guestchannel"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 var errBoom = errors.New("injected failure")

@@ -7,9 +7,9 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-sauce decided on 2026-12-21 (garamsh/mvmd#1334) on a standard for tokens that carry a delegation: `sub` is the party that granted the right and `act`, RFC 8693 section 4.1, is the party acting for it. A system that records who acted is at level 1 of the standard. The node API maps only top-level claims to a caller ([ADR 0125](0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md) items 2 and 3), so it cannot read `act`, and it logs a call it refuses but not one it allows, so the record of what a caller did lives nowhere on the node.
+sauce decided on 2026-12-21 (garamsh/mica#1334) on a standard for tokens that carry a delegation: `sub` is the party that granted the right and `act`, RFC 8693 section 4.1, is the party acting for it. A system that records who acted is at level 1 of the standard. The node API maps only top-level claims to a caller ([ADR 0125](0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md) items 2 and 3), so it cannot read `act`, and it logs a call it refuses but not one it allows, so the record of what a caller did lives nowhere on the node.
 
-`act` is an RFC name and `iss` and `sub` inside it, `iss` optional in RFC 8693, are opaque strings to mvmd: the node API knows nothing of who issues them or what they name.
+`act` is an RFC name and `iss` and `sub` inside it, `iss` optional in RFC 8693, are opaque strings to micad: the node API knows nothing of who issues them or what they name.
 
 ## Decision
 

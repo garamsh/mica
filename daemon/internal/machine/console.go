@@ -14,7 +14,7 @@ import (
 
 // consoleLinePrefix begins every line the Guest Agent writes to the console
 // (guest.md, "The console lines").
-const consoleLinePrefix = "mvmd-guest-agent: "
+const consoleLinePrefix = "mica-guest-agent: "
 
 // maxConsoleLine bounds a line of the console log that is looked at; a longer
 // one is not the agent's, whose lines are short, and is skipped.

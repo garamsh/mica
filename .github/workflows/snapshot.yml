@@ -1,10 +1,10 @@
 name: snapshot
 
 # A dispatch on dev, which daily.yml makes once a day, publishes snapshot images and the chart to
-# the registry's dev repository, with no release tag: <IMAGE_PREFIX>/mvm-node and
-# <IMAGE_PREFIX>/mvm-controller tagged sha-<12 characters of the commit>, built as release.yml's
+# the registry's dev repository, with no release tag: <IMAGE_PREFIX>/mica-node and
+# <IMAGE_PREFIX>/mica-controller tagged sha-<12 characters of the commit>, built as release.yml's
 # images job builds them (make packages, then packaging/bundle/images.sh), and the OCI chart
-# <IMAGE_PREFIX>/charts/mvmd at version 0.1.0-snapshot.<run number>.sha-<12 characters>, whose image
+# <IMAGE_PREFIX>/charts/mica at version 0.1.0-snapshot.<run number>.sha-<12 characters>, whose image
 # values name those two images by repository, tag and digest. Nothing is signed, and release.yml is
 # not involved. The digests are in the run's job summary.
 #
@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE_PREFIX: registry.garam.sh/mvmd/dev
+  IMAGE_PREFIX: registry.garam.sh/mica/dev
 
 jobs:
   snapshot:
@@ -110,14 +110,14 @@ jobs:
       - name: Push the chart
         if: steps.gate.outputs.push == 'true'
         run: |
-          node=$(jq -r '.images[] | select(.name == "mvm-node") | .digest' images/images.json)
-          controller=$(jq -r '.images[] | select(.name == "mvm-controller") | .digest' images/images.json)
+          node=$(jq -r '.images[] | select(.name == "mica-node") | .digest' images/images.json)
+          controller=$(jq -r '.images[] | select(.name == "mica-controller") | .digest' images/images.json)
           for d in "$node" "$controller"; do
             case "$d" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "snapshot: not a digest: $d" >&2; exit 1 ;; esac
           done
-          cp -r deploy/helm/mvmd chart
-          NODE_REPOSITORY="$IMAGE_PREFIX/mvm-node" NODE_TAG="$IMAGE_TAG@$node" \
-          CONTROLLER_REPOSITORY="$IMAGE_PREFIX/mvm-controller" CONTROLLER_TAG="$IMAGE_TAG@$controller" \
+          cp -r deploy/helm/mica chart
+          NODE_REPOSITORY="$IMAGE_PREFIX/mica-node" NODE_TAG="$IMAGE_TAG@$node" \
+          CONTROLLER_REPOSITORY="$IMAGE_PREFIX/mica-controller" CONTROLLER_TAG="$IMAGE_TAG@$controller" \
             yq -i '
               .node.image.repository = strenv(NODE_REPOSITORY) |
               .node.image.tag = strenv(NODE_TAG) |
@@ -125,7 +125,7 @@ jobs:
               .controller.image.tag = strenv(CONTROLLER_TAG)
             ' chart/values.yaml
           helm package chart --version "$CHART_VERSION" --app-version "$VERSION" --destination packaged
-          helm push "packaged/mvmd-$CHART_VERSION.tgz" "oci://$IMAGE_PREFIX/charts" 2>&1 | tee helm-push.out
+          helm push "packaged/mica-$CHART_VERSION.tgz" "oci://$IMAGE_PREFIX/charts" 2>&1 | tee helm-push.out
           chart=$(sed -n 's/^Digest: *//p' helm-push.out)
           case "$chart" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "snapshot: the chart has no digest: $chart" >&2; exit 1 ;; esac
           {
@@ -133,7 +133,7 @@ jobs:
             echo
             echo "| Artifact | Reference | Digest |"
             echo "|---|---|---|"
-            echo "| mvm-node | \`$IMAGE_PREFIX/mvm-node:$IMAGE_TAG\` | \`$node\` |"
-            echo "| mvm-controller | \`$IMAGE_PREFIX/mvm-controller:$IMAGE_TAG\` | \`$controller\` |"
-            echo "| chart | \`oci://$IMAGE_PREFIX/charts/mvmd\` version \`$CHART_VERSION\` | \`$chart\` |"
+            echo "| mica-node | \`$IMAGE_PREFIX/mica-node:$IMAGE_TAG\` | \`$node\` |"
+            echo "| mica-controller | \`$IMAGE_PREFIX/mica-controller:$IMAGE_TAG\` | \`$controller\` |"
+            echo "| chart | \`oci://$IMAGE_PREFIX/charts/mica\` version \`$CHART_VERSION\` | \`$chart\` |"
           } >>"$GITHUB_STEP_SUMMARY"

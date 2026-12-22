@@ -1,4 +1,4 @@
-// Package machine is the inside of the mvmd daemon: the lifecycle of the
+// Package machine is the inside of the micad daemon: the lifecycle of the
 // Machines on one node and the invariants over them. It names no VMM, disk,
 // network, registry or wire format; every crossing is a port declared here.
 package machine
@@ -82,7 +82,7 @@ const (
 	StatePaused
 	// StateStopped is not executing; disks are retained.
 	StateStopped
-	// StateFaulted is a Machine whose state mvmd cannot establish.
+	// StateFaulted is a Machine whose state micad cannot establish.
 	StateFaulted
 )
 
@@ -189,7 +189,7 @@ type Spec struct {
 	// at most one per family (ADR 0069): the node gives the Machine these in
 	// place of the ones it would choose, or refuses Create. Fixed for its life.
 	RequestedAddresses []netip.Addr
-	// RestartOnBoot asks mvmd to start the Machine again at the first arming of
+	// RestartOnBoot asks micad to start the Machine again at the first arming of
 	// the fencing deadline in a new host boot, when the Machine was Running or
 	// being started as the host went down (ADR 0062).
 	RestartOnBoot bool
@@ -197,7 +197,7 @@ type Spec struct {
 	// which ends this Machine's VMM when it lapses (ADR 0064). It is not armed
 	// at creation, and the Machine is refused Start until it is.
 	Fenced bool
-	// Annotations are text the client keeps with the Machine, opaque to mvmd,
+	// Annotations are text the client keeps with the Machine, opaque to micad,
 	// written at Create and never changed (ADR 0073). A Machine restored from a
 	// snapshot of this one holds the same.
 	Annotations map[string]string
@@ -275,7 +275,7 @@ type Machine struct {
 	// Hardware is what the Machine's last start that named one gave it, kept
 	// for its later starts (ADR 0180 item 7).
 	Hardware Hardware
-	// Network is the identity mvmd assigned for the Machine's life.
+	// Network is the identity micad assigned for the Machine's life.
 	Network NetworkIdentity
 	// FailureReason is the reason for the last failure, empty if none.
 	FailureReason string
@@ -320,7 +320,7 @@ type Request struct {
 	FailedAt time.Time
 }
 
-// Record is mvmd's durable record of one identifier: the Machine, if one
+// Record is micad's durable record of one identifier: the Machine, if one
 // exists, and the creating call that named it.
 type Record struct {
 	ID      MachineID

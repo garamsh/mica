@@ -356,7 +356,7 @@ impl Replacement {
         let old = current(&place)?;
         let kept = if owner.is_some() { 0o1777 } else { 0o7777 };
         let temp = OsString::from(format!(
-            ".mvmd-{:x}-{:x}",
+            ".mica-{:x}-{:x}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));

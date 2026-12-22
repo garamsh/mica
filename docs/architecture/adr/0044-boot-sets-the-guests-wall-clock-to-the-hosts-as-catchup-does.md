@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#363. The e2e test of the exec record's `ended_at` (garamsh/mvmd#331, PR #360) found the guest's wall clock 266 to 381 ms behind the host's after a cold boot. A guest starts with the clock its VMM and kernel give it, and nothing on the boot path corrects it. [ADR 0016](./0016-a-restored-guest-reseeds-from-host-entropy-and-takes-its-time-from-the-host.md) sets the clock only through `CatchUp`, which a restore sends and a boot does not, so a booted guest's times (an exec's `started_at` and `ended_at`, file times, a workload's own timestamps) are on a clock that disagrees with the host's.
+Raised as garamsh/mica#363. The e2e test of the exec record's `ended_at` (garamsh/mica#331, PR #360) found the guest's wall clock 266 to 381 ms behind the host's after a cold boot. A guest starts with the clock its VMM and kernel give it, and nothing on the boot path corrects it. [ADR 0016](./0016-a-restored-guest-reseeds-from-host-entropy-and-takes-its-time-from-the-host.md) sets the clock only through `CatchUp`, which a restore sends and a boot does not, so a booted guest's times (an exec's `started_at` and `ended_at`, file times, a workload's own timestamps) are on a clock that disagrees with the host's.
 
 Candidates weighed:
 
