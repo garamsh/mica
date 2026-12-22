@@ -65,8 +65,9 @@ type Guest struct {
 	created    map[machine.MachineID][]machine.GuestContainer
 	// frozen are the guests whose claims are frozen, and claimSteps what each
 	// was asked of its claims, in order.
-	frozen     map[machine.MachineID]bool
-	claimSteps map[machine.MachineID][]string
+	frozen      map[machine.MachineID]bool
+	atClaimStep map[string]func(context.Context) error
+	claimSteps  map[machine.MachineID][]string
 	// programs is whether Exec runs its command as one of programs.go's.
 	programs bool
 }

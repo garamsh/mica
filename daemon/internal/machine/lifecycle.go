@@ -781,7 +781,10 @@ func (s *service) awaitVMMEnd(ctx context.Context, id MachineID) {
 }
 
 func (s *service) Pause(ctx context.Context, id MachineID) error {
-	return s.move(ctx, id, "pause", StateRunning, StatePaused, s.pauseVM)
+	caller := ctx
+	return s.move(ctx, id, "pause", StateRunning, StatePaused, func(ctx context.Context, m Machine) error {
+		return s.pauseVM(ctx, caller, m)
+	})
 }
 
 func (s *service) Resume(ctx context.Context, id MachineID) error {

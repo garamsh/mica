@@ -272,24 +272,32 @@ const (
 // pauseVM pauses the Machine's VM. One with claims first has the guest write
 // their filesystems out and freeze them, so its disks hold everything it was
 // given; a pause that fails or outlasts freezeBound is undone and tried again,
-// and the VM runs, thawed, when the last attempt fails.
-func (s *service) pauseVM(ctx context.Context, m Machine) error {
+// and the VM runs, thawed, when the last attempt fails. Writing out can outlast
+// the caller, and a VM nobody waits for would stay paused, so the pause fails
+// once caller has ended.
+func (s *service) pauseVM(ctx, caller context.Context, m Machine) error {
 	if len(m.Pod.claimVolumes()) == 0 {
 		return s.driver.Pause(ctx, m.ID)
 	}
 	var err error
 	for range pauseAttempts {
-		if err = s.pauseFrozen(ctx, m.ID); err == nil {
-			return nil
+		if err = s.pauseFrozen(ctx, caller, m.ID); err == nil || caller.Err() != nil {
+			return err
 		}
 	}
 	return err
 }
 
-func (s *service) pauseFrozen(ctx context.Context, id MachineID) error {
+func (s *service) pauseFrozen(ctx, caller context.Context, id MachineID) error {
 	// Writing out takes as long as there is data, so it is not within the bound.
-	if err := s.guest.SyncClaims(ctx, id); err != nil {
-		return fmt.Errorf("the guest could not write its claims out: %w", err)
+	syncCtx, cancelSync := context.WithCancel(ctx)
+	defer cancelSync()
+	defer context.AfterFunc(caller, cancelSync)()
+	if err := s.guest.SyncClaims(syncCtx, id); err != nil {
+		return fmt.Errorf("the guest could not write its claims out: %w", errors.Join(err, caller.Err()))
+	}
+	if err := caller.Err(); err != nil {
+		return fmt.Errorf("the caller no longer waits for the pause: %w", err)
 	}
 	begun := s.monotonic()
 	freezeCtx, cancel := context.WithTimeout(ctx, s.freezeBound)
@@ -303,10 +311,14 @@ func (s *service) pauseFrozen(ctx context.Context, id MachineID) error {
 	err := s.driver.Pause(freezeCtx, id)
 	if err == nil {
 		took := s.monotonic().Sub(begun)
-		if took <= s.freezeBound {
+		switch gone := caller.Err(); {
+		case gone != nil:
+			err = fmt.Errorf("the caller no longer waits for the pause: %w", gone)
+		case took > s.freezeBound:
+			err = fmt.Errorf("the pause took %s, longer than the %s its claims are sure to stay frozen", took, s.freezeBound)
+		default:
 			return nil
 		}
-		err = fmt.Errorf("the pause took %s, longer than the %s its claims are sure to stay frozen", took, s.freezeBound)
 	}
 	// The VMM may have paused and not answered in time.
 	ctx, done := s.compensating(ctx)

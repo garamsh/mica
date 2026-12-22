@@ -173,9 +173,17 @@ func LetGo(files []*os.File) {
 }
 
 // claimStep records what the guest was asked of its claims.
-func (g *Guest) claimStep(id machine.MachineID, step string, frozen bool) error {
+func (g *Guest) claimStep(ctx context.Context, id machine.MachineID, step string, frozen bool) error {
 	if err := g.enter(step); err != nil {
 		return err
+	}
+	g.mu.Lock()
+	at := g.atClaimStep[step]
+	g.mu.Unlock()
+	if at != nil {
+		if err := at(ctx); err != nil {
+			return err
+		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -187,19 +195,30 @@ func (g *Guest) claimStep(id machine.MachineID, step string, frozen bool) error 
 	return nil
 }
 
+// AtClaimStep has f run in the guest's step with the step's context. Its error
+// fails the step.
+func (g *Guest) AtClaimStep(step string, f func(context.Context) error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.atClaimStep == nil {
+		g.atClaimStep = map[string]func(context.Context) error{}
+	}
+	g.atClaimStep[step] = f
+}
+
 // SyncClaims implements machine.Guest.
-func (g *Guest) SyncClaims(_ context.Context, id machine.MachineID) error {
-	return g.claimStep(id, "sync-claims", g.ClaimsFrozen(id))
+func (g *Guest) SyncClaims(ctx context.Context, id machine.MachineID) error {
+	return g.claimStep(ctx, id, "sync-claims", g.ClaimsFrozen(id))
 }
 
 // FreezeClaims implements machine.Guest.
-func (g *Guest) FreezeClaims(_ context.Context, id machine.MachineID) error {
-	return g.claimStep(id, "freeze-claims", true)
+func (g *Guest) FreezeClaims(ctx context.Context, id machine.MachineID) error {
+	return g.claimStep(ctx, id, "freeze-claims", true)
 }
 
 // ThawClaims implements machine.Guest.
-func (g *Guest) ThawClaims(_ context.Context, id machine.MachineID) error {
-	return g.claimStep(id, "thaw-claims", false)
+func (g *Guest) ThawClaims(ctx context.Context, id machine.MachineID) error {
+	return g.claimStep(ctx, id, "thaw-claims", false)
 }
 
 // ClaimsFrozen is whether the guest's claims are frozen.

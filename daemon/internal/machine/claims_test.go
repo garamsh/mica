@@ -163,6 +163,33 @@ func TestClaims_APauseThatCannotWriteOutFailsAndLeavesTheVMRunning(t *testing.T)
 	}
 }
 
+// A pause whose caller gave up would leave the VM paused with nobody to resume
+// it: the write-out ends with the caller, and a pause made meanwhile is undone.
+func TestClaims_APauseNobodyWaitsForLeavesTheVMRunning(t *testing.T) {
+	for _, step := range []string{"sync-claims", "freeze-claims"} {
+		t.Run(step, func(t *testing.T) {
+			e := newEnv(podCaps...)
+			e.podRunning(t, "p", claimSpec())
+			ctx, giveUp := context.WithCancel(context.Background())
+			e.guest.AtClaimStep(step, func(ctx context.Context) error {
+				giveUp()
+				if step == "sync-claims" {
+					<-ctx.Done() // Data is written out until the call ends.
+				}
+				return ctx.Err()
+			})
+			require.ErrorIs(t, e.svc.Pause(ctx, "p"), machine.ErrFailed)
+			e.requireState(t, "p", machine.StateRunning)
+			assert.False(t, e.guest.ClaimsFrozen("p"))
+			assert.Equal(t, e.driver.Calls("pause"), e.driver.Calls("resume"))
+			assert.Equal(t, 1, e.guest.Calls("sync-claims"), "it is not tried again")
+
+			e.guest.AtClaimStep(step, nil)
+			require.NoError(t, e.svc.Pause(context.Background(), "p"))
+		})
+	}
+}
+
 // The guest thaws itself 10 seconds after it froze, so a pause confirmed late
 // may be over a filesystem that was written again.
 func TestClaims_APauseConfirmedLateIsUndoneAndTriedAgain(t *testing.T) {
