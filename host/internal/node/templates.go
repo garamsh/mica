@@ -470,7 +470,7 @@ func keyed(containers []corev1.Container) []corev1.Container {
 
 // templateKey is the hex SHA-256 of everything a template's VM depends on:
 // the handler, its drivers' versions and the Guest Agent they boot, the
-// handler's default kernel, the Pod's containers (each's role and spec, so an
+// handler's default kernel, the Pod's security context and containers (each's role and spec, so an
 // image, command, environment or limit that changes is another key), its
 // volumes, the vCPUs, memory and root
 // disk every Sandbox of the template boots with, and the plugins baked into it
@@ -505,11 +505,12 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string
 		Drivers                    []string
 		Init, Containers           []corev1.Container
 		Volumes                    []json.RawMessage
+		SecurityContext            *corev1.PodSecurityContext
 		Roles                      []layoutContainer
 		Share                      bool
 		CPUs                       uint32
 		MemoryBytes, RootDiskBytes uint64
-	}{job.template, job.handler, combination(job.baked), kernel, drivers, keyed(spec.InitContainers), keyed(spec.Containers), volumes, job.plan.layout.Containers, job.plan.share,
+	}{job.template, job.handler, combination(job.baked), kernel, drivers, keyed(spec.InitContainers), keyed(spec.Containers), volumes, spec.SecurityContext, job.plan.layout.Containers, job.plan.share,
 		job.plan.size.resources.GetCpuCount(), job.plan.size.resources.GetMemoryBytes(), job.plan.size.rootDiskBytes})
 	if err != nil {
 		return "", fmt.Errorf("encode the template's key: %w", err)

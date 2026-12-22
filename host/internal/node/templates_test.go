@@ -129,6 +129,10 @@ func TestTemplateKeyAndHostname(t *testing.T) {
 			always := corev1.ContainerRestartPolicyAlways
 			s.InitContainers[0].RestartPolicy = &always
 		},
+		"another user of the Pod": func(s *corev1.PodSpec) {
+			user := int64(2000)
+			s.SecurityContext = &corev1.PodSecurityContext{RunAsUser: &user}
+		},
 		"a volume": func(s *corev1.PodSpec) {
 			s.Volumes = []corev1.Volume{{Name: "v", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 		},
