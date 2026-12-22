@@ -2,7 +2,7 @@
 # The cases the first session did not reach, two VMs at a time (up to 8 small ones in restore.sh).
 # RUN is put before each heavy job, for a machine that limits them. Usage: W=<scratch> [RUN=...] remaining.sh
 cd "$(dirname "$0")/.." || exit; : "${W:?}"; export W
-scripts/build-guest.sh tools && gcc -O2 -w -o "$W/bin/host" src/host.c -lavcodec -lavutil -lswscale -lm -lpthread || exit
+${RUN:+$RUN 2 4 --} scripts/build-guest.sh tools && gcc -O2 -w -o "$W/bin/host" src/host.c -lavcodec -lavutil -lswscale -lm -lpthread || exit
 both() { local b=$1 c=$2 out=$3; shift 3; ${RUN:+$RUN $b $c --} bash -c 'o=$1; shift; s=$1; shift; for k in fc ch; do "$s" $k "$@" >"results/$o.$k.log" 2>&1 & done; wait' _ "$out" "$@"; }
 both 4 6 sound scripts/sound.sh 15 3
 both 6 6 a11y scripts/a11y.sh 3
