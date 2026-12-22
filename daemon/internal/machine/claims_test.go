@@ -102,7 +102,7 @@ func TestClaims_AnAgentWithoutThemIsRefused(t *testing.T) {
 	e.podRunning(t, "q", podSpec())
 }
 
-func TestClaims_TheGenerationIsRaisedBeforeTheVMRuns(t *testing.T) {
+func TestClaims_TheGenerationIsRenewedBeforeTheVMRuns(t *testing.T) {
 	ctx := context.Background()
 	for name, tt := range map[string]struct {
 		step   string
@@ -116,7 +116,7 @@ func TestClaims_TheGenerationIsRaisedBeforeTheVMRuns(t *testing.T) {
 			e.podRunning(t, "p", claimSpec())
 			require.NoError(t, e.svc.Pause(ctx, "p"))
 		}, func(e *env) error { return e.svc.Resume(ctx, "p") }},
-		"restore": {"restore", func(t *testing.T, e *env) { e.suspended(t) }, func(e *env) error { return e.restoreClaim("q", claimPath) }},
+		"restore": {"resume", func(t *testing.T, e *env) { e.suspended(t) }, func(e *env) error { return e.restoreClaim("q", claimPath) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(podCaps...)
@@ -126,7 +126,7 @@ func TestClaims_TheGenerationIsRaisedBeforeTheVMRuns(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- tt.call(e) }()
 			<-entered
-			assert.Greater(t, e.claims.Mark(claimPath).Generation, before)
+			assert.NotEqual(t, before, e.claims.Mark(claimPath).Generation)
 			release()
 			require.NoError(t, <-done)
 		})
@@ -191,7 +191,7 @@ func TestClaims_APauseConfirmedLateIsUndoneAndTriedAgain(t *testing.T) {
 	assert.False(t, e.guest.ClaimsFrozen("p"))
 }
 
-func TestClaims_ASnapshotNeedsTheMachinePausedAndRaisesTheGenerationItRecords(t *testing.T) {
+func TestClaims_ASnapshotNeedsTheMachinePausedAndRenewsTheGenerationItRecords(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(podCaps...)
 	e.podRunning(t, "p", claimSpec())
@@ -203,7 +203,7 @@ func TestClaims_ASnapshotNeedsTheMachinePausedAndRaisesTheGenerationItRecords(t 
 	record, err := e.snaps.Record(ctx, "s")
 	require.NoError(t, err)
 	assert.Equal(t, []machine.SnapshotClaim{{Volume: "data", Mark: e.claims.Mark(claimPath)}}, record.Claims)
-	assert.Greater(t, record.Claims[0].Mark.Generation, paused.Generation, "a copy of the claim from before the pause has a lower one")
+	assert.NotEqual(t, paused.Generation, record.Claims[0].Mark.Generation, "a copy of the claim from before the pause has another")
 }
 
 func TestClaims_ARestoreTakesTheClaimAtItsNewPath(t *testing.T) {
@@ -244,10 +244,8 @@ func TestClaims_ARestoreIsRefusedOnADiskThatIsNotTheSnapshots(t *testing.T) {
 			spec := claimSpec()
 			spec.Pod.Volumes[0].HostPath = "/pods/two/used"
 			e.podRunning(t, "other", spec)
-			require.NoError(t, e.svc.Pause(ctx, "other"))
-			require.NoError(t, e.svc.Snapshot(ctx, "other", "t", "snap-t"))
 			require.NoError(t, e.svc.Stop(ctx, "other", 0))
-			require.Equal(t, e.claims.Mark(claimPath).Generation, e.claims.Mark("/pods/two/used").Generation)
+			e.claims.SetMark("/pods/two/used", machine.ClaimMark{Disk: e.claims.Mark("/pods/two/used").Disk, Generation: e.claims.Mark(claimPath).Generation})
 		}},
 		"an unknown volume": {volume: "nosuch"},
 	} {
@@ -287,4 +285,41 @@ func TestClaims_ANodeWithoutThemRefusesThePod(t *testing.T) {
 	e := newEnvWith(podCaps, machine.WithClaims(nil))
 	require.ErrorIs(t, e.svc.Create(context.Background(), "p", request("p"), claimSpec()), machine.ErrUnsupported)
 	require.NoError(t, e.svc.Create(context.Background(), "q", request("q"), podSpec()))
+}
+
+// A backup taken while the VM ran and put back after its suspend has the
+// generation before the snapshot's, and one start on it draws the next.
+func TestClaims_ABackupPutBackAndWrittenIsNotTheSnapshotsDisk(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	e.podRunning(t, "p", claimSpec())
+	backup := e.claims.Mark(claimPath)
+	require.NoError(t, e.svc.Pause(ctx, "p"))
+	require.NoError(t, e.svc.Snapshot(ctx, "p", "s", "snap"))
+	require.NoError(t, e.svc.Stop(ctx, "p", 0))
+
+	e.claims.SetMark(claimPath, backup)
+	requireStale(t, e.restoreClaim("untouched", claimPath), "data")
+	e.podRunning(t, "other", claimSpec())
+	require.NoError(t, e.svc.Stop(ctx, "other", 0))
+	requireStale(t, e.restoreClaim("q", claimPath), "data")
+}
+
+// A load that fails has run nothing, so the snapshot still restores; once the
+// VM may have run, it does not.
+func TestClaims_AFailedLoadLeavesTheSnapshotGood(t *testing.T) {
+	for step, good := range map[string]bool{"restore": true, "resume": false} {
+		t.Run(step, func(t *testing.T) {
+			e := newEnv(podCaps...)
+			e.suspended(t)
+			e.driver.FailAt(step, errBoom)
+			require.ErrorIs(t, e.restoreClaim("q", claimPath), machine.ErrFailed)
+			e.driver.Heal(step)
+			if good {
+				require.NoError(t, e.restoreClaim("again", claimPath))
+				return
+			}
+			requireStale(t, e.restoreClaim("again", claimPath), "data")
+		})
+	}
 }

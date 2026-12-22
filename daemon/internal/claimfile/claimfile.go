@@ -101,7 +101,7 @@ func refused(format string, args ...any) error {
 type record struct {
 	Format     int    `json:"format"`
 	Disk       string `json:"disk"`
-	Generation uint64 `json:"generation"`
+	Generation string `json:"generation"`
 	// SizeBytes is the least the image is long.
 	SizeBytes int64 `json:"size_bytes"`
 }
@@ -132,14 +132,21 @@ func (c *claim) Give(user machine.User) error {
 	return c.image.Chmod(0o600)
 }
 
-func (c *claim) Raise() error {
+func (c *claim) Renew() error {
 	next := c.record
-	next.Generation++
+	next.Generation = newGeneration()
 	if err := writeRecord(c.dir, next); err != nil {
 		return err
 	}
 	c.record = next
 	return nil
+}
+
+// newGeneration draws 128 random bits, which no copy of the claim holds.
+func newGeneration() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b) // It never fails.
+	return hex.EncodeToString(b)
 }
 
 func (c *claim) Close() error {
@@ -181,8 +188,8 @@ func (cs *Claims) Take(ctx context.Context, path string, capacity uint64) (machi
 	return c, nil
 }
 
-// Raise implements machine.Claims.
-func (cs *Claims) Raise(_ context.Context, path string) (machine.ClaimMark, error) {
+// Renew implements machine.Claims.
+func (cs *Claims) Renew(_ context.Context, path string) (machine.ClaimMark, error) {
 	root, err := cs.open(path)
 	if err != nil {
 		return machine.ClaimMark{}, err
@@ -197,7 +204,7 @@ func (cs *Claims) Raise(_ context.Context, path string) (machine.ClaimMark, erro
 	if c.record, err = readRecord(dir); err != nil {
 		return machine.ClaimMark{}, err
 	}
-	if err := c.Raise(); err != nil {
+	if err := c.Renew(); err != nil {
 		return machine.ClaimMark{}, err
 	}
 	return c.Mark(), nil
@@ -503,7 +510,7 @@ func (cs *Claims) create(ctx context.Context, root *os.Root, capacity uint64) (e
 	if err := writeFile(dir, lockName, nil); err != nil {
 		return fmt.Errorf("make the disk's lock: %w", err)
 	}
-	if err := writeRecord(dir, record{Format: recordFormat, Disk: formatUUID(uuid), Generation: 1, SizeBytes: size}); err != nil {
+	if err := writeRecord(dir, record{Format: recordFormat, Disk: formatUUID(uuid), Generation: newGeneration(), SizeBytes: size}); err != nil {
 		return err
 	}
 	if err := root.Rename(name, volumeDir); err != nil {

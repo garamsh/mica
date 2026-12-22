@@ -13,13 +13,14 @@ import (
 )
 
 // Claims is an in-memory machine.Claims. Its steps are "take", "give" and
-// "raise". A disk's lock is a real one, on a file in memory, so it is held as
+// "renew". A disk's lock is a real one, on a file in memory, so it is held as
 // long as anything has the locked file open.
 type Claims struct {
 	Failures
 
 	mu    sync.Mutex
 	disks map[string]*claimDisk
+	drawn int
 }
 
 type claimDisk struct {
@@ -54,7 +55,7 @@ func (c *Claims) Take(_ context.Context, path string, capacity uint64) (machine.
 		if err != nil {
 			return nil, err
 		}
-		d = &claimDisk{mark: machine.ClaimMark{Disk: fmt.Sprintf("disk-%d", len(c.disks)), Generation: 1}, lockFD: fd}
+		d = &claimDisk{mark: machine.ClaimMark{Disk: fmt.Sprintf("disk-%d", len(c.disks)), Generation: c.draw()}, lockFD: fd}
 		c.disks[path] = d
 	}
 	lock, err := os.Open(fmt.Sprintf("/proc/self/fd/%d", d.lockFD))
@@ -69,14 +70,20 @@ func (c *Claims) Take(_ context.Context, path string, capacity uint64) (machine.
 	return &claim{of: c, path: path, lock: lock}, nil
 }
 
-// Raise implements machine.Claims.
-func (c *Claims) Raise(_ context.Context, path string) (machine.ClaimMark, error) {
-	if err := c.Enter("raise"); err != nil {
+// draw answers a generation no disk had; the caller holds c.mu.
+func (c *Claims) draw() string {
+	c.drawn++
+	return fmt.Sprintf("generation-%d", c.drawn)
+}
+
+// Renew implements machine.Claims.
+func (c *Claims) Renew(_ context.Context, path string) (machine.ClaimMark, error) {
+	if err := c.Enter("renew"); err != nil {
 		return machine.ClaimMark{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.disks[path].mark.Generation++
+	c.disks[path].mark.Generation = c.draw()
 	return c.disks[path].mark, nil
 }
 
@@ -105,6 +112,14 @@ func (c *Claims) Clone(from, to string) {
 	c.disks[to].mark = c.disks[from].mark
 }
 
+// SetMark gives the disk at path the state mark, as a backup of the claim's
+// filesystem that is put back does.
+func (c *Claims) SetMark(path string, mark machine.ClaimMark) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.disks[path].mark = mark
+}
+
 // Capacity is the largest capacity the disk at path was taken with, and Given
 // the user its file was given last.
 func (c *Claims) Capacity(path string) uint64 { return (&claim{of: c, path: path}).disk().capacity }
@@ -129,8 +144,8 @@ func (c *claim) Give(user machine.User) error {
 	return nil
 }
 
-func (c *claim) Raise() error {
-	_, err := c.of.Raise(context.Background(), c.path)
+func (c *claim) Renew() error {
+	_, err := c.of.Renew(context.Background(), c.path)
 	return err
 }
 

@@ -108,9 +108,9 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 // are compatible with. It returns nil only when the snapshot exists.
 func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, request RequestID, info DriverInfo) error {
 	// The guest's filesystems are frozen since the pause. The generation is
-	// raised here, so no copy of a claim made before the pause has the one the
+	// renewed here, so no copy of a claim made before the pause has the one the
 	// snapshot records.
-	claims, err := s.raiseClaims(ctx, m)
+	claims, err := s.renewClaims(ctx, m)
 	if err != nil {
 		return asFailure(err)
 	}
@@ -470,6 +470,12 @@ func (s *service) restorePlan(m Machine, request RequestID, files SnapshotFiles)
 		vmm: func(ctx context.Context, boot BootSpec) error {
 			if err := s.driver.Restore(ctx, id, boot); err != nil {
 				return fmt.Errorf("load the snapshot: %w", err)
+			}
+			return nil
+		},
+		resume: func(ctx context.Context) error {
+			if err := s.driver.Resume(ctx, id); err != nil {
+				return fmt.Errorf("resume the restored VM: %w", err)
 			}
 			return nil
 		},

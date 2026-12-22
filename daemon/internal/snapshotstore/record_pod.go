@@ -30,7 +30,7 @@ type recordVolume struct {
 type recordClaim struct {
 	Volume     string `json:"volume"`
 	Disk       string `json:"disk"`
-	Generation uint64 `json:"generation"`
+	Generation string `json:"generation"`
 }
 
 type recordMount struct {

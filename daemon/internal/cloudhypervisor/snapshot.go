@@ -96,12 +96,12 @@ func isSnapshotName(name string) bool {
 }
 
 // restoreArgs is the command line that restores the VM: the snapshot's own
-// configuration is the VM's, so no device is named, and the guest resumes. The
+// configuration is the VM's, so no device is named, and the VM stays paused. The
 // new Machine's tap is the descriptor the supervisor passes, given to the
 // network device the snapshot recorded by its id. The guest keeps the MAC the
 // snapshot recorded.
 func restoreArgs(spec machine.BootSpec) []string {
-	restore := "source_url=file://" + machine.InSnapshotDir + ",resume=true"
+	restore := "source_url=file://" + machine.InSnapshotDir + ",resume=false"
 	if spec.Network.Tap != "" {
 		restore += fmt.Sprintf(",net_fds=[%s@[%d]]", netID, tapDescriptor)
 	}
@@ -116,8 +116,8 @@ func restoreArgs(spec machine.BootSpec) []string {
 // Restore implements machine.Driver. The process DescribeRestore described
 // restores the VM as it starts, so this waits as Boot does: for the API socket,
 // for a VMM that is the release this Driver is written against, and for the VM
-// to be Running. A restore the VMM refuses ends the VMM, which is what the wait
+// to be there, Paused. A restore the VMM refuses ends the VMM, which is what the wait
 // then reports. The spec is not read: it is what DescribeRestore was given.
 func (d *Driver) Restore(ctx context.Context, id machine.MachineID, _ machine.BootSpec) error {
-	return d.awaitRunning(ctx, id)
+	return d.awaitState(ctx, id, "Paused")
 }

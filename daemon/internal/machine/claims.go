@@ -27,10 +27,12 @@ var (
 )
 
 // ClaimMark names one state of a claim's disk: which disk it is, by its ext4's
-// UUID, and its generation, which rises whenever a VM may write to it.
+// UUID, and its generation, a random value drawn anew before a VM may write to
+// it. Generations are compared for equality alone: a counter would come back to
+// a snapshot's value on a backup of the claim that was put back and written.
 type ClaimMark struct {
 	Disk       string
-	Generation uint64
+	Generation string
 }
 
 // SnapshotClaim is what a snapshot records of a claim volume.
@@ -54,14 +56,14 @@ type Claims interface {
 	// zero takes the disk as it is, or returns ErrClaimAbsent. The caller closes
 	// the claim it is given.
 	Take(ctx context.Context, path string, capacity uint64) (Claim, error)
-	// Raise raises the generation of the disk at path, which a VM of the
+	// Renew draws a new generation for the disk at path, which a VM of the
 	// caller's holds, and returns its mark once it is written out.
-	Raise(ctx context.Context, path string) (ClaimMark, error)
+	Renew(ctx context.Context, path string) (ClaimMark, error)
 }
 
 // Claim is the locked disk of a claim.
 type Claim interface {
-	// Mark is the disk as it was taken, or as Raise left it.
+	// Mark is the disk as it was taken, or as Renew left it.
 	Mark() ClaimMark
 	// Image is the path of the disk's file.
 	Image() string
@@ -69,8 +71,8 @@ type Claim interface {
 	Lock() *os.File
 	// Give makes the disk's file the user's alone.
 	Give(user User) error
-	// Raise raises the generation and returns once it is written out.
-	Raise() error
+	// Renew draws a new generation and returns once it is written out.
+	Renew() error
 	Close() error
 }
 
@@ -119,11 +121,11 @@ func (h heldClaims) give(user User) error {
 	return nil
 }
 
-// raise raises the generations before a VM's vCPUs run on the disks.
-func (h heldClaims) raise() error {
+// renew draws new generations before a VM's vCPUs run on the disks.
+func (h heldClaims) renew() error {
 	for _, c := range h {
-		if err := c.Raise(); err != nil {
-			return fmt.Errorf("raise the generation of claim volume %q: %w", c.volume, err)
+		if err := c.Renew(); err != nil {
+			return fmt.Errorf("renew the generation of claim volume %q: %w", c.volume, err)
 		}
 	}
 	return nil
@@ -205,23 +207,23 @@ func (s *service) takeMarked(ctx context.Context, pod *PodSpec, marks []Snapshot
 			return nil, staleVolume(v.Name, "the disk of claim volume %q is not the one the snapshot was made with", v.Name)
 		case marks[i].Mark.Generation != got.Generation:
 			held.close()
-			return nil, staleVolume(v.Name, "the disk of claim volume %q has changed since the snapshot: it is at generation %d and the snapshot at %d", v.Name, got.Generation, marks[i].Mark.Generation)
+			return nil, staleVolume(v.Name, "the disk of claim volume %q is not as the snapshot recorded it: a VM could write to it since, or an older copy of it was put back", v.Name)
 		}
 	}
 	return held, nil
 }
 
-// raiseClaims raises the generation of each claim of a Machine that has a VMM,
-// and returns the marks.
-func (s *service) raiseClaims(ctx context.Context, m Machine) ([]SnapshotClaim, error) {
+// renewClaims draws a new generation for each claim of a Machine that has a
+// VMM, and returns the marks.
+func (s *service) renewClaims(ctx context.Context, m Machine) ([]SnapshotClaim, error) {
 	var marks []SnapshotClaim
 	for _, v := range m.Pod.claimVolumes() {
 		if s.claims == nil {
 			return nil, fail(ErrUnsupported, "the node carries no claim volumes")
 		}
-		mark, err := s.claims.Raise(ctx, v.HostPath)
+		mark, err := s.claims.Renew(ctx, v.HostPath)
 		if err != nil {
-			return nil, fmt.Errorf("raise the generation of claim volume %q: %w", v.Name, err)
+			return nil, fmt.Errorf("renew the generation of claim volume %q: %w", v.Name, err)
 		}
 		marks = append(marks, SnapshotClaim{Volume: v.Name, Mark: mark})
 	}
@@ -323,13 +325,13 @@ func (s *service) thawClaims(ctx context.Context, id MachineID) error {
 	return nil
 }
 
-// resumeVM resumes the Machine's VM. The generation of each claim is raised
+// resumeVM resumes the Machine's VM. The generation of each claim is renewed
 // first, since a snapshot taken before is older than what the VM writes next.
 func (s *service) resumeVM(ctx context.Context, m Machine) error {
 	if len(m.Pod.claimVolumes()) == 0 {
 		return s.driver.Resume(ctx, m.ID)
 	}
-	if _, err := s.raiseClaims(ctx, m); err != nil {
+	if _, err := s.renewClaims(ctx, m); err != nil {
 		return err
 	}
 	if err := s.driver.Resume(ctx, m.ID); err != nil {

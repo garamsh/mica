@@ -83,7 +83,7 @@ func snapshot(id string) machine.Snapshot {
 		Compat:       machine.SnapshotCompat{Driver: "firecracker", Version: "1.17.0", CPUModel: "model-x", KernelDigest: "sha256:kernel", KernelName: "next"},
 		Disks:        []machine.SnapshotDisk{{Disk: "data", SizeBytes: 1 << 20, ModTime: time.Unix(1700000000, 123456789)}},
 		Layers:       []machine.Layer{{Digest: "sha256:" + strings.Repeat("a", 64), SizeBytes: 4096, UUID: "0b8f6a4e-3c1d-4f2a-9e7b-5d6c8a1f2e3d"}},
-		Claims:       []machine.SnapshotClaim{{Volume: "data", Mark: machine.ClaimMark{Disk: "5d6c8a1f-3c1d-4f2a-9e7b-0b8f6a4e2e3d", Generation: 7}}},
+		Claims:       []machine.SnapshotClaim{{Volume: "data", Mark: machine.ClaimMark{Disk: "5d6c8a1f-3c1d-4f2a-9e7b-0b8f6a4e2e3d", Generation: "0f1e2d3c4b5a69788796a5b4c3d2e1f0"}}},
 	}
 }
 

@@ -160,16 +160,34 @@ func TestLock_IsHeldAsLongAsAnyoneHasTheFileOpen(t *testing.T) {
 	taken(t, c, dir, capacity)
 }
 
-func TestRaise_IsReadBackByTheNextTake(t *testing.T) {
+func TestRenew_IsReadBackByTheNextTake(t *testing.T) {
 	c, dir := newClaims(t), t.TempDir()
 	first := taken(t, c, dir, capacity)
 	made := first.Mark()
-	require.NoError(t, first.Raise())
-	raised, err := c.Raise(context.Background(), dir)
+	require.NoError(t, first.Renew())
+	attached := first.Mark()
+	renewed, err := c.Renew(context.Background(), dir)
 	require.NoError(t, err)
-	assert.Equal(t, machine.ClaimMark{Disk: made.Disk, Generation: made.Generation + 2}, raised)
+	assert.Equal(t, made.Disk, renewed.Disk)
 	require.NoError(t, first.Close())
-	assert.Equal(t, raised, taken(t, c, dir, 0).Mark())
+	assert.Equal(t, renewed, taken(t, c, dir, 0).Mark())
+	assert.Len(t, map[string]bool{made.Generation: true, attached.Generation: true, renewed.Generation: true}, 3)
+}
+
+// The generation after a backup's is not the one the claim had after it.
+func TestRenew_OnABackupPutBackIsNotWhatFollowedTheBackup(t *testing.T) {
+	c, dir := newClaims(t), t.TempDir()
+	require.NoError(t, taken(t, c, dir, capacity).Close())
+	record := filepath.Join(dir, ".mica-volume", "disk.json")
+	backup, err := os.ReadFile(record)
+	require.NoError(t, err)
+	kept, err := c.Renew(context.Background(), dir)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(record, backup, 0o600))
+	other, err := c.Renew(context.Background(), dir)
+	require.NoError(t, err)
+	assert.NotEqual(t, kept, other)
 }
 
 // What the kubelet does to every file of a claim for a Pod with an fsGroup is
