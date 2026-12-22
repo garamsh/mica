@@ -85,6 +85,30 @@ spec:
                   type: object
                   additionalProperties:
                     type: string
+                limits:
+                  description: >-
+                    The CPU and memory limits the Pod of the snapshotted VM declared, which a
+                    Sandbox created from it declares too.
+                  type: object
+                  properties:
+                    pod:
+                      description: The limits of the Pod's own resources.
+                      type: object
+                      properties:
+                        cpu:
+                          type: string
+                        memory:
+                          type: string
+                    containers:
+                      description: Each container's, init containers included, by name.
+                      type: object
+                      additionalProperties:
+                        type: object
+                        properties:
+                          cpu:
+                            type: string
+                          memory:
+                            type: string
                 sizeBytes:
                   description: The disk space the node's files for the snapshot occupy.
                   type: integer

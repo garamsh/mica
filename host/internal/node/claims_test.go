@@ -418,7 +418,7 @@ func TestASandboxWithAClaimHasNoSandboxSnapshot(t *testing.T) {
 // restoresFrom answers one snapshot for every Sandbox.
 type restoresFrom snapshotRef
 
-func (r restoresFrom) snapshotToRestore(context.Context, nodeapi.Sandbox, string, map[string]string) (*snapshotRef, error) {
+func (r restoresFrom) snapshotToRestore(context.Context, nodeapi.Sandbox, string, map[string]string, *declaration) (*snapshotRef, error) {
 	ref := snapshotRef(r)
 	return &ref, nil
 }

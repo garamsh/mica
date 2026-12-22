@@ -456,7 +456,7 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 	if len(plan.pulls) > 0 && info.GetRelease() < imageVolumeRelease {
 		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has an image volume, which needs release %d of the runtime API; the micad of runtime handler %q serves release %d", imageVolumeRelease, c.Handler, info.GetRelease())
 	}
-	c.Layout, c.Claims = plan.layout, plan.claims
+	c.Layout, c.Claims, c.Declared = plan.layout, plan.claims, plan.declared
 	from, err := s.restoredSnapshot(ctx, c, plan.images())
 	if err != nil {
 		return nil, err
@@ -781,7 +781,7 @@ func (s *Shim) restoredSnapshot(ctx context.Context, c *container, images map[st
 	// The snapshot a Suspended Sandbox kept comes first: it is the Sandbox's
 	// own state, later than any it was created from.
 	if suspends != nil {
-		from, err := suspends.toRestore(ctx, ref, p.UID, c.Handler, images, c.Claims)
+		from, err := suspends.toRestore(ctx, ref, p.UID, c.Handler, images, c.Claims, c.Declared)
 		if err != nil || from != nil {
 			c.FromSuspend = from != nil
 			return from, err
@@ -790,7 +790,7 @@ func (s *Shim) restoredSnapshot(ctx context.Context, c *container, images map[st
 	if restores == nil {
 		return nil, nil
 	}
-	from, err := restores.snapshotToRestore(ctx, ref, c.Handler, images)
+	from, err := restores.snapshotToRestore(ctx, ref, c.Handler, images, c.Declared)
 	if err == nil && from != nil && len(c.Claims) > 0 {
 		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has the claim volume %q and its Sandbox names the SandboxSnapshot of another VM, whose memory does not match what the claim holds: take the annotation %s off the Sandbox", c.Claims[0].Volume, workspaceapi.AnnotationFromSnapshot)
 	}

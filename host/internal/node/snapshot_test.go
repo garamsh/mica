@@ -335,6 +335,29 @@ func TestARestoreWaitsForAReadySnapshotOfThisNodeAndImage(t *testing.T) {
 	assert.Empty(t, f.rt.restores)
 }
 
+// A SandboxSnapshot states the limits of the VM it was taken of, and a Pod of
+// others is refused naming both sizes; one an earlier release took states none.
+func TestARestoreOfASandboxSnapshotIntoOtherLimitsIsRefused(t *testing.T) {
+	f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"))
+	require.NoError(t, f.sn.pass(t.Context()))
+	snap := f.snapshots.get(t, "team-a", "snap")
+	require.NotNil(t, snap.Status.Limits)
+	require.Equal(t, workspaceapi.Limits{}, snap.Status.Limits.Containers["ws"], "the setup: no limit is declared")
+
+	snap.Status.Limits.Containers["ws"] = workspaceapi.Limits{CPU: "2", Memory: "3Gi"}
+	f.snapshots.add(snap)
+	f.sandboxFrom("ws-2", "snap")
+	err := f.createPod(t, "pod-2", "ctr-2", "ws-2", "uid-2")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.Contains(t, status.Convert(err).Message(), "container ws: memory 3Gi, now unlimited")
+	assert.Empty(t, f.rt.restores)
+
+	snap.Status.Limits = nil
+	f.snapshots.add(snap)
+	require.NoError(t, f.createPod(t, "pod-3", "ctr-3", "ws-2", "uid-3"))
+	assert.NotNil(t, f.rt.restores["pod-3"])
+}
+
 func TestASnapshotNamedByAnotherIDIsNeitherRestoredNorDeleted(t *testing.T) {
 	f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"), sandboxSnapshot("team-a", "mine", "ws-1", "u2"))
 	require.NoError(t, f.sn.pass(t.Context()))

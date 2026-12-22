@@ -78,7 +78,8 @@ func TestClaim_TheFilesOutliveAChangeOfImageAndUser(t *testing.T) {
 func TestClaim_ASuspendKeepsTheMemoryAndTheFiles(t *testing.T) {
 	t.Parallel()
 	v := newVolume(t, "suspend")
-	first := startSandbox(t, "suspend", podSpec(busybox, 1000, v.name))
+	spec := templateSpec(v.name)
+	first := startSandbox(t, "suspend", spec)
 	sh(t, "suspend", tree)
 	written, boot, n := sh(t, "suspend", listTree), bootID(t, "suspend"), count(t, "suspend")
 
@@ -95,6 +96,54 @@ func TestClaim_ASuspendKeepsTheMemoryAndTheFiles(t *testing.T) {
 	requireMemory(t, "suspend", boot, n)
 	assert.Equal(t, "after\n", sh(t, "suspend", "cat /workspace/after"))
 	must(t, "kubectl", "delete", "sandbox", "suspend")
+}
+
+// templateSpec is podSpec with what makes the API server's Pods of one unchanged template differ:
+// the service account's token volume, resolved field references and a request below the limit.
+func templateSpec(claim string) object {
+	spec := podSpec(busybox, 1000, claim)
+	spec["automountServiceAccountToken"] = true
+	main := spec["containers"].([]object)[0]
+	main["env"] = []object{
+		{"name": "POD", "valueFrom": object{"fieldRef": object{"fieldPath": "metadata.name"}}},
+		{"name": "UID", "valueFrom": object{"fieldRef": object{"fieldPath": "metadata.uid"}}},
+		{"name": "NODE", "valueFrom": object{"fieldRef": object{"fieldPath": "spec.nodeName"}}},
+	}
+	main["resources"] = object{"requests": object{"cpu": "100m", "memory": "128Mi"}, "limits": object{"cpu": "250m", "memory": "256Mi"}}
+	return spec
+}
+
+// The sizes are changed as the image is: Suspended with the new template in one call, and Running
+// again. The annotation stays, and the node gives the memory of the old size up itself.
+func TestClaim_ASuspendedSandboxStartedWithOtherSizesBootsWithThem(t *testing.T) {
+	t.Parallel()
+	v := newVolume(t, "size")
+	spec := podSpec(busybox, 1000, v.name)
+	startSandbox(t, "size", spec)
+	sh(t, "size", tree)
+	written, boot := sh(t, "size", listTree), bootID(t, "size")
+	require.Equal(t, "1\n", sh(t, "size", "nproc"), "the setup")
+
+	larger := podSpec(busybox, 1000, v.name)
+	larger["containers"].([]object)[0]["resources"] = object{
+		"requests": object{"cpu": "250m", "memory": "256Mi"}, "limits": object{"cpu": "1500m", "memory": "512Mi"},
+	}
+	suspend(t, "size", larger)
+	uid := resume(t, "size")
+
+	assert.NotEqual(t, boot, bootID(t, "size"))
+	assert.Equal(t, "2\n", sh(t, "size", "nproc"))
+	var kilobytes int
+	_, err := fmt.Sscan(sh(t, "size", "awk '/^MemTotal:/{print $2}' /proc/meminfo"), &kilobytes)
+	require.NoError(t, err)
+	assert.Greater(t, kilobytes, 256*1024)
+	assert.LessOrEqual(t, kilobytes, 512*1024)
+	assert.Equal(t, written, sh(t, "size", listTree))
+	events := podEvents(t, uid)
+	assert.Contains(t, events, "Warning SuspendSnapshotDiscarded: ")
+	assert.Contains(t, events, "container main: cpu 250m, now 1500m")
+	assert.Contains(t, events, "container main: memory 256Mi, now 512Mi")
+	must(t, "kubectl", "delete", "sandbox", "size")
 }
 
 func TestClaim_AClaimAnotherPodWroteToBootsColdWithItsFiles(t *testing.T) {

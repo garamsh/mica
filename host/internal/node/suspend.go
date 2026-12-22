@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -372,7 +373,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 		return sp.abandon(ctx, ref, *rec, failed("micad does not list the snapshot it took, "+id))
 	}
 	rec.Snapshot.Digest, rec.ImageDigest, rec.Images = digest, held.GetImageDigest(), sp.shim.podImages(ref)
-	rec.Claims = sp.shim.claimsOf(ref)
+	rec.Claims, rec.Declared = sp.shim.claimsOf(ref), sp.shim.declarationFor(ref)
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
 	}
@@ -641,13 +642,13 @@ func (s *Shim) restoredSuspend(c *container) {
 // toRestore answers the suspend snapshot a new Pod of a Sandbox, whose Pod has
 // uid, is restored from, or nil when its Sandbox names none or names one that
 // does not match the Pod: stored on another node or handler, of other images or
-// claims, of a claim that has grown since,
-// or one this node does not hold. A snapshot that does not match is discarded
+// claims, of a claim that has grown since, taken of a Pod that declared other
+// limits, programs or volumes, or one this node does not hold. A snapshot that does not match is discarded
 // and the Pod boots (see discardMismatch). One whose suspend did not finish,
 // or older than a VM that still runs, is refused as a failed precondition, so
 // the kubelet tries again and the Pod does not boot without the memory its
 // Sandbox kept nor with memory it outdated.
-func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string, claims []heldClaim) (*snapshotRef, error) {
+func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string, claims []heldClaim, declared *declaration) (*snapshotRef, error) {
 	obj, err := sp.api.Sandbox(ctx, ref)
 	if errors.Is(err, ErrSandboxNotFound) {
 		return nil, nil
@@ -677,7 +678,7 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 		} else if !held {
 			why = fmt.Sprintf("node %s holds no suspend snapshot %s of the Sandbox", sp.node, named.SnapshotID)
 		} else {
-			why = claimsMismatch(rec.Claims, claims)
+			why = cmp.Or(claimsMismatch(rec.Claims, claims), declarationMismatch(rec.Declared, declared))
 		}
 	}
 	if why != "" {

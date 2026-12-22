@@ -162,6 +162,9 @@ type container struct {
 	FromTemplate *templateStart `json:"fromTemplate,omitempty"`
 	// Claims are the Pod's claims the VM has disks in.
 	Claims []heldClaim `json:"claims,omitempty"`
+	// Declared is what the sandbox's Pod declared when its VM was made or
+	// restored.
+	Declared *declaration `json:"declared,omitempty"`
 	// Suspended says the VM, which has claims, was ended with its suspend
 	// snapshot kept: no Machine runs, and the Pod's processes end at their Kill.
 	Suspended bool `json:"suspended,omitempty"`
@@ -332,6 +335,9 @@ type suspendSnapshot struct {
 	Images map[string]string `json:"images,omitempty"`
 	// Claims are the claims the VM had, which the next Pod's must match.
 	Claims []heldClaim `json:"claims,omitempty"`
+	// Declared is what the Pod of the VM declared, which the next Pod's must
+	// match; nil in a record written before, which is restored unchecked.
+	Declared *declaration `json:"declared,omitempty"`
 	// SandboxUID is the uid of the Sandbox it was taken for, and ContainerID
 	// the sandbox, the Pod's VM, it was taken of.
 	SandboxUID  string `json:"sandboxUid,omitempty"`

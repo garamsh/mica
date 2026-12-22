@@ -366,6 +366,8 @@ type podPlan struct {
 	pulls   []*v1alpha2.ImageRef
 	// claims are the claim volumes among the volumes.
 	claims []heldClaim
+	// declared is what the Pod declares, nil without a Pod read.
+	declared *declaration
 	// share says the Pod's containers share one PID namespace.
 	share bool
 	// annotations are the Pod's, else the sandbox spec's.
@@ -434,6 +436,9 @@ func (s *Shim) planOf(ctx context.Context, p pod, annotations map[string]string)
 		return nil, err
 	}
 	plan.layout = newLayout(pod.Spec, plan.annotations, plan.volumes)
+	if plan.declared, err = declarationOf(pod.Spec); err != nil {
+		return nil, err
+	}
 	return plan, nil
 }
 

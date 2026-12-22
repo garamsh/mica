@@ -47,7 +47,8 @@ The directory a container is given is mode 0777, as an `emptyDir`'s, at every st
 
 | What happens | Memory | Files in the claim |
 |---|---|---|
-| Suspended, then Running with the same images | kept | kept, of the same moment |
+| Suspended, then Running with the same images and Pod template | kept | kept, of the same moment |
+| Suspended, then Running with other CPU or memory limits, command, arguments, working directory, environment, security context, volume mounts or volumes | lost: the Pod's Warning Event `SuspendSnapshotDiscarded` names what differs | kept, with what the programs had written and not yet synced |
 | Suspended, then Running with another image, or after the annotation `sandbox.garam.sh/suspend-snapshot` was taken off | lost | kept, with what the programs had written and not yet synced |
 | Asleep in memory or on the node's disk, then woken | kept | kept |
 | Another Pod wrote to the claim, or a backup of it was put back, after the suspend | lost: the Pod's Warning Event `SuspendSnapshotDiscarded` says so | what the claim holds |
