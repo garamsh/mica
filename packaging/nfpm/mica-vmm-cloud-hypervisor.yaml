@@ -25,7 +25,8 @@ archlinux:
 # this repository's code is installed but vmm.json, which only names the binary (ADR 0090).
 license: Apache-2.0 AND BSD-3-Clause
 description: |-
-  Cloud Hypervisor ${CLOUD_HYPERVISOR_VERSION}, the VMM of micad's cloud-hypervisor Driver, from its upstream release.
+  Cloud Hypervisor ${CLOUD_HYPERVISOR_VERSION}, for MICA
+  From its upstream release: the virtual machine monitor of micad's cloud-hypervisor driver.
 # Only the micad of the same release runs this version, and micad does not depend on this package, so
 # it depends on micad (ADR 0090).
 overrides:

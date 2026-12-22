@@ -19,8 +19,9 @@ archlinux:
   packager: garamsh <https://github.com/garamsh/mica>
 license: LicenseRef-Proprietary
 description: |-
-  MICA's containerd shim and the containerd runtime handlers of MICA's RuntimeClasses, for a
-  Kubernetes node with containerd 2.
+  MICA's containerd shim and runtime handlers for a Kubernetes node
+  With them a node of containerd 2 runs a Pod of the RuntimeClass mica-light or mica-computer as an
+  isolated computer, a virtual machine of its own.
 # containerd 2 comes from its upstream release or inside k3s, not from one package every
 # distribution names, so the package names no dependency; the node agent's check reports containerd
 # 2 on the Node. It runs no script: containerd reads the handlers when it next starts, which the

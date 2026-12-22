@@ -18,7 +18,8 @@ archlinux:
   packager: garamsh <https://github.com/garamsh/mica>
 license: GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND Unlicense AND Zlib AND LicenseRef-Proprietary
 description: |-
-  The guest kernel and initrds micad boots Machines and converters on.
+  The kernel and initrds of MICA's isolated computers
+  The daemon, micad, boots each computer on them, and the virtual machine that converts an image.
 contents:
   - src: ${INPUTS}/guest/vmlinux
     dst: /usr/lib/mica/guest/kernels/naru/vmlinux

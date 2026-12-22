@@ -26,7 +26,8 @@ archlinux:
 # code is installed but vmm.json, which only names the binary (ADR 0090).
 license: Apache-2.0 AND BSD-3-Clause
 description: |-
-  Firecracker ${FIRECRACKER_VERSION}, the VMM micad runs Machines in, from its upstream release.
+  Firecracker ${FIRECRACKER_VERSION}, for MICA
+  From its upstream release: the virtual machine monitor micad runs isolated computers in by default.
 contents:
   - src: ${INPUTS}/vmm/firecracker/firecracker
     dst: /usr/lib/mica/vmm/firecracker/firecracker

@@ -21,7 +21,9 @@ archlinux:
     postupgrade: scripts/postinstall
 license: LicenseRef-Proprietary
 description: |-
-  micad, the node-local microVM runtime, and the systemd unit that runs it.
+  The daemon of MICA, which runs isolated computers on this host
+  MICA (Modular Isolated Computer Architecture) runs isolated computers, each a virtual machine
+  made from a container image. This package has the daemon, micad, and the systemd unit that runs it.
 # The packages of one release go together: the host API is internal to one release (naru ADR 0145).
 # The example template names the Firecracker of mica-vmm-firecracker, the VMM the Driver of this
 # release runs (ADR 0090).

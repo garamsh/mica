@@ -21,8 +21,8 @@ func Run(args []string, stdout, stderr io.Writer) error {
 func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "mica",
-		Short:         "the operator's tool for MICA's hosts and workspace plugins",
-		Long:          "mica writes micad's configuration on a packaged host, checks a host, upgrades a cluster and builds and pushes workspace plugins.",
+		Short:         "the operator's command of MICA, for its hosts, clusters and plugins",
+		Long:          "MICA (Modular Isolated Computer Architecture) runs isolated computers, each a virtual machine made from a container image. mica is its operator's command: it checks a host and writes the configuration of its daemon, micad, checks a cluster before an upgrade, suspends and resumes a node's computers around a reboot, and builds and pushes plugins.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.ArbitraryArgs,

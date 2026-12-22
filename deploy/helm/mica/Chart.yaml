@@ -3,7 +3,7 @@
 # the egress gateway. deploy/manifests/ is this chart rendered with helm template.
 apiVersion: v2
 name: mica
-description: MICA's microVM workspaces on a Kubernetes cluster the operator runs
+description: MICA (Modular Isolated Computer Architecture) on a Kubernetes cluster you run, where a Pod of the RuntimeClass mica-light or mica-computer is an isolated computer in a virtual machine of its own
 type: application
 # The chart's version and appVersion are the release's (ADR 0120 item 6); the release sets both.
 version: 0.0.0-dev

@@ -3,7 +3,7 @@
 # default KillMode=control-group ends micad alone and a restart keeps the Machines running. The
 # supervisors' cgroup is made again at each start: /sys/fs/cgroup is not persistent.
 [Unit]
-Description=micad microVM runtime
+Description=micad, MICA's daemon for isolated computers
 Documentation=https://github.com/garamsh/mica/blob/dev/docs/operations/install.md
 Requires=mica-host-check.service
 After=mica-host-check.service network-online.target

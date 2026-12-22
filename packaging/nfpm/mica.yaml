@@ -20,7 +20,9 @@ archlinux:
     postupgrade: scripts/postinstall
 license: LicenseRef-Proprietary
 description: |-
-  The operator's tool for MICA's hosts, and the host check their daemons' units require.
+  The operator's command of MICA
+  It checks a host, writes the configuration of the daemon, micad, checks a cluster before an
+  upgrade, suspends and resumes a node's computers around a reboot, and builds and pushes plugins.
 contents:
   - src: ${INPUTS}/bin/mica
     dst: /usr/bin/mica
