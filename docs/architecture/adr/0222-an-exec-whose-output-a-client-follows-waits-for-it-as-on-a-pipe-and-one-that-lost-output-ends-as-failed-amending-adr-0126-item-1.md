@@ -17,9 +17,9 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 1. **A client asks for the hold when it starts the command.** `hold_output` on Exec, release 17 of the runtime API and the Guest Agent's feature `hold-output/v1`. While the output the client has not taken fills the retention, the agent stops reading the command's output, and the command waits in its write.
 2. **A read after an offset says that everything before it was taken.** There is no message of its own for it. The agent ends a held read's stream after half the retention, and micad ends one whose channel broke instead of resuming it, so the client reads again after the last byte it took.
 3. **The node agent holds the execs of the shim, and the node API's execs and terminals.** Without the field a command keeps its newest output and never waits, and a container's own output stays so.
-4. **Lost output is a failure.** Where output was dropped all the same, a line on the command's stderr says how many bytes are missing, and an exit code of 0 becomes 137. For a container's own output the node agent logs one warning with the number of bytes at each gap.
-5. **A reader that left holds nothing.** The node agent goes on taking the output of a shim's exec and drops it; the node API kills an exec whose caller left and hangs a terminal up. A command nobody opened a read for in 4 hours, the time the kubelet keeps an idle exec stream, is held no longer.
-6. **The shim holds a write end of an exec's output FIFOs** from the exec's start to its exit, and writes nothing to them. A node agent started again continues after the offset it recorded: a stop loses and repeats nothing, and a kill may repeat the last chunk, at most 64 KiB, and loses nothing.
+4. **Streams not kept whole are a failure.** Where output was dropped all the same, a line on the command's stderr says how many bytes are missing, and an exit code of 0 becomes 137. For a container's own output the node agent logs one warning with the number of bytes at each gap.
+5. **A reader that left holds nothing.** The node agent goes on taking the output of a shim's exec and drops it; the node API kills an exec whose caller left and hangs a terminal up. The node agent does the same to a node API command its own stop or end leaves without its call: at a stop before it waits for the calls, and after a kill at its next start, from a record it keeps of each. A command nobody opened a read for in 4 hours, the time the kubelet keeps an idle exec stream, is held no longer.
+6. **The shim holds a write end of an exec's output FIFOs** from the exec's start to its exit, and writes nothing to them. A node agent started again continues after the offset it recorded: a stop loses and repeats no output. The records say whether the node agent stopped; after one that did not, it may have written a chunk, at most 64 KiB, or read input that it did not record, so an exec it relayed goes on and item 4 applies, its line saying that output may be repeated and input missing. So it does to an exec whose command had not taken all the input read when the node agent stopped.
 
 ## What this amends
 
@@ -30,6 +30,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 - An exec delivers every byte to a reader of any speed, and the guest holds no more for it than before.
 - A command whose reader stops reading and stays connected waits as long as the reader does.
 - On a VM restored with an older Guest Agent the command does not wait, and item 4 applies.
+- A killed node agent fails each exec that runs then, one that wrote nothing at the time too, since the records cannot tell. So does the first start after an upgrade from a node agent that leaves no mark of its stop.
 - An exec started by a shim older than item 6 ends as failed when the node agent restarts in the middle of its output, where it ended as a success before.
 
 ## Signs the decision was wrong
@@ -42,4 +43,5 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 - **An acknowledgement message.** A call for every client and layer to carry, for what the offset of a read already says.
 - **A larger retention.** It moves the length at which output is lost, and costs the guest memory for each command.
 - **Every command held.** A detached command nobody reads would stop.
+- **A record before each chunk is written.** It would tell which execs a kill left in doubt, for twice the writes of the state file on every exec's output.
 - **gRPC's own flow control.** What it has let through is in buffers on the way, not taken, so a channel reset would lose it.
