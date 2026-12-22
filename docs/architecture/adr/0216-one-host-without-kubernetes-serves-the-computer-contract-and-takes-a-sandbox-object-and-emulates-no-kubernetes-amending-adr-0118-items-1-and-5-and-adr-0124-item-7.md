@@ -1,6 +1,6 @@
 # ADR 0216: One host without Kubernetes serves the Computer contract and takes a `Sandbox` object, and emulates no Kubernetes, amending ADR 0118 items 1 and 5 and ADR 0124 item 7
 
-> Status: accepted
+> Status: accepted; "v1.0.0" in it means MICA v0.4.0 ([ADR 0224](0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md))
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -24,7 +24,7 @@ Current architecture of the system and the decisions behind it. This file is the
 
 Responsibility documents:
 
-- [v1.md](./v1.md) — the target of v1.0.0, not built: the Computer and Driver contracts, the computers MICA makes, speed, the order of the work
+- [target.md](./target.md) — the target of MICA v0.4.0, not built: the Computer and Driver contracts, the computers MICA makes, speed, the order of the work
 - [structure.md](./structure.md) — the hexagonal shape, repository layout, boundaries and dependency direction, ports
 - [runtime.md](./runtime.md) — what micad owns on a node, its boundary with its client, fencing, the node network, VMM confinement, registry access, invariants
 - [runtime-api.md](./runtime-api.md) — the runtime API: operations, calling rules, version v1alpha2, its numbered requirements, releases and deprecation, conformance test, fencing deadline
@@ -39,7 +39,7 @@ The steps an operator runs to install, upgrade and recover micad, and naru's ope
 
 Evidence:
 
-- [evidence/drivers.md](./evidence/drivers.md) — the measured paths for screen, input, sound and wake behind the drivers of v1.0.0, with [drivers-results.txt](./evidence/drivers-results.txt)
+- [evidence/drivers.md](./evidence/drivers.md) — the measured paths for screen, input, sound and wake behind the drivers of MICA v0.4.0, with [drivers-results.txt](./evidence/drivers-results.txt)
 
 Decisions:
 
@@ -240,5 +240,6 @@ Decisions:
 - [ADR 0220](./adr/0220-a-pod-that-mounts-a-volume-a-mica-vm-does-not-carry-does-not-start-amending-adr-0193-item-7.md) — a Pod that mounts a volume other than an `emptyDir` or an image volume does not start, the service account token volume excepted, which is left out of the VM (amends ADR 0193 item 7)
 - [ADR 0221](./adr/0221-a-claim-reaches-a-vm-as-one-disk-image-file-in-the-claims-filesystem-attached-at-boot-under-a-lock-with-a-generation-a-snapshot-must-match-amending-adr-0193-item-7-and-adr-0187.md) — a claim reaches a VM as one disk image file in the claim's filesystem, attached at boot under a lock, with a generation a snapshot must match (amends ADR 0193 item 7 and ADR 0187)
 - [ADR 0222](./adr/0222-an-exec-whose-output-a-client-follows-waits-for-it-as-on-a-pipe-and-one-that-lost-output-ends-as-failed-amending-adr-0126-item-1.md) — an exec whose output a client follows waits for it as on a pipe (`hold_output`, release 17), one that lost output ends as failed, and the shim holds an exec's FIFOs open over a node agent restart (amends ADR 0126 item 1)
+- [ADR 0224](./adr/0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md) — the target the design calls MICA v1.0.0 is MICA v0.4.0; a contract or capability begins as `v1alpha1`, is `v1beta1` in that release and `v1` in 1.0.0, and what is `v1` today keeps its name; amends ADR 0213 item 4
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).
