@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/daemon/internal/image"
 )
@@ -47,4 +48,24 @@ func TestRegistryCredentials_HashIsBoundToTheRepository(t *testing.T) {
 	assert.Equal(t, a, creds.HashFor("registry.example/org/a"))
 	assert.NotEqual(t, a, creds.HashFor("registry.example/org/b"))
 	assert.Empty(t, creds.HashFor("other.example/org/a"))
+}
+
+// Of two Docker Hub names in one call, the same credential is picked for the
+// repository a pull is recorded under and for the host it reaches.
+func TestRegistryCredentials_OneOfTwoHubNamesWinsForEveryHubName(t *testing.T) {
+	creds := image.RegistryCredentials{
+		"registry-1.docker.io": {Username: "third"},
+		"index.docker.io":      {Username: "second"},
+		"docker.io":            {Username: "first"},
+	}
+	// A map's order differs from one iteration to the next, so one call
+	// proves nothing.
+	for range 50 {
+		byRepository, ok := creds.For("docker.io/library/app")
+		require.True(t, ok)
+		byHost, ok := creds.ForHost("registry-1.docker.io")
+		require.True(t, ok)
+		require.Equal(t, "first", byRepository.Username)
+		require.Equal(t, "first", byHost.Username)
+	}
 }

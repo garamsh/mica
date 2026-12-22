@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,9 +61,17 @@ func HostMatches(name, registry string) bool {
 // the repository names before its first "/".
 func (c RegistryCredentials) For(repository string) (RegistryCredential, bool) {
 	host, _, _ := strings.Cut(repository, "/")
-	for name, cred := range c {
-		if HostMatches(name, host) {
-			return cred, true
+	return c.ForHost(host)
+}
+
+// ForHost returns the credential for the registry at host or host:port. Of
+// several names of it, Docker Hub's among them, the first in byte order wins,
+// whichever of them is asked for: the credential a pull is recorded under is
+// then the one presented to the host it reaches.
+func (c RegistryCredentials) ForHost(registry string) (RegistryCredential, bool) {
+	for _, name := range slices.Sorted(maps.Keys(c)) {
+		if HostMatches(name, registry) {
+			return c[name], true
 		}
 	}
 	return RegistryCredential{}, false
