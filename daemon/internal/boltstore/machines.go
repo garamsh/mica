@@ -61,7 +61,7 @@ func (s *MachineStore) Save(ctx context.Context, r machine.Record) error {
 		if !ok {
 			return fmt.Errorf("record %q: unknown outcome kind %v", r.ID, f.Kind)
 		}
-		j.Request.Failure = &failureJSON{Kind: name, Reason: f.Reason}
+		j.Request.Failure = &failureJSON{Kind: name, Reason: f.Reason, StaleVolume: f.StaleVolume}
 	}
 	raw, err := json.Marshal(j)
 	if err != nil {
@@ -205,7 +205,7 @@ func decode(raw []byte) (machine.Record, error) {
 		if !ok {
 			return machine.Record{}, fmt.Errorf("the record names the unknown outcome kind %q", f.Kind)
 		}
-		r.Request.Failure = machine.NewError(kind, "%s", f.Reason)
+		r.Request.Failure = &machine.Error{Kind: kind, Reason: f.Reason, StaleVolume: f.StaleVolume}
 	}
 	return r, nil
 }

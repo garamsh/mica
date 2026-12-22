@@ -2,6 +2,7 @@ package boltstore_test
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"reflect"
 	"testing"
@@ -56,7 +57,7 @@ func (f *filler) fill(v reflect.Value) {
 		v.SetInt(2)
 		return
 	case reflect.TypeFor[*machine.Error]():
-		v.Set(reflect.ValueOf(machine.NewError(machine.ErrConflict, "reason %d", f.number())))
+		v.Set(reflect.ValueOf(&machine.Error{Kind: machine.ErrConflict, Reason: fmt.Sprintf("reason %d", f.number()), StaleVolume: fmt.Sprintf("volume-%d", f.number())}))
 		return
 	}
 	switch typ.Kind() {

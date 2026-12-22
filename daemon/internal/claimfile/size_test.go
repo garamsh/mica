@@ -1,9 +1,11 @@
 package claimfile
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestImageSize(t *testing.T) {
@@ -19,4 +21,19 @@ func TestImageSize(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { assert.Equal(t, tt.want, imageSize(tt.capacity, tt.space)) })
 	}
+}
+
+// The space an image takes is its own to keep: without it a claim that is
+// partly full would grow by too little or not at all.
+func TestRoom_CountsWhatTheImageOccupies(t *testing.T) {
+	const tib = 1 << 40
+	root, err := os.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	defer root.Close()
+	empty, err := room(root, 1<<60, 0)
+	require.NoError(t, err)
+	// Other processes use the filesystem meanwhile, by less than half of it.
+	full, err := room(root, 1<<60, tib)
+	require.NoError(t, err)
+	assert.Greater(t, full-empty, int64(tib/2))
 }

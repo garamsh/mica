@@ -239,7 +239,16 @@ func TestClaims_ARestoreIsRefusedOnADiskThatIsNotTheSnapshots(t *testing.T) {
 			require.NoError(t, e.restoreClaim("once", claimPath))
 			require.NoError(t, e.svc.Stop(ctx, "once", 0))
 		}},
-		"another claim":     {path: "/pods/two/new"},
+		"a claim with no disk": {path: "/pods/two/new"},
+		"another claim's disk at the same generation": {path: "/pods/two/used", change: func(t *testing.T, e *env) {
+			spec := claimSpec()
+			spec.Pod.Volumes[0].HostPath = "/pods/two/used"
+			e.podRunning(t, "other", spec)
+			require.NoError(t, e.svc.Pause(ctx, "other"))
+			require.NoError(t, e.svc.Snapshot(ctx, "other", "t", "snap-t"))
+			require.NoError(t, e.svc.Stop(ctx, "other", 0))
+			require.Equal(t, e.claims.Mark(claimPath).Generation, e.claims.Mark("/pods/two/used").Generation)
+		}},
 		"an unknown volume": {volume: "nosuch"},
 	} {
 		t.Run(name, func(t *testing.T) {

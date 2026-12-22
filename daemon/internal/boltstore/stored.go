@@ -246,6 +246,8 @@ type storedRequest struct {
 type failureJSON struct {
 	Kind   string `json:"Kind"`
 	Reason string `json:"Reason"`
+	// StaleVolume is absent but for a restore a claim volume refused (ADR 0221).
+	StaleVolume string `json:"StaleVolume,omitempty"`
 }
 
 // storedAgent is what a Machine's Guest Agent said of itself at its boot.
