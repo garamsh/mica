@@ -51,6 +51,8 @@ type Node struct {
 	// VMMs are the VMMs of the node's handlers, and Saved the VMs saved on it.
 	VMMs  NodeVMMs
 	Saved []SavedVM
+	// SavedProblem is why Saved may lack some, empty where it is whole.
+	SavedProblem string
 }
 
 // Window is a Node's release window condition.

@@ -3,6 +3,7 @@ package cluster
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,8 +13,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/garamsh/mvmd/lib/release"
 )
@@ -153,5 +156,86 @@ func TestSuspendNode_WarnsBeforeItSuspendsOfAVMMTheUpgradeChanges(t *testing.T) 
 			require.GreaterOrEqual(t, warned, 0, out.String())
 			assert.Less(t, warned, suspended)
 		})
+	}
+}
+
+// refuse has a fake cluster refuse to list a resource, as the API server does
+// a caller without the permission.
+func refuse(f interface {
+	PrependReactor(verb, resource string, reaction k8stesting.ReactionFunc)
+}, resource string, only func(k8stesting.ListAction) bool) {
+	f.PrependReactor("list", resource, func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if l, ok := a.(k8stesting.ListAction); !ok || !only(l) {
+			return false, nil, nil
+		}
+		return true, nil, errors.New(resource + " is forbidden")
+	})
+}
+
+func anyList(k8stesting.ListAction) bool { return true }
+
+// The saved VMs serve a warning, so a list the caller may not read is said and
+// stops neither command; what could be read is still named.
+func TestAListRefusedIsSaidAndStopsNoCommand(t *testing.T) {
+	changed := Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.1", "cloud-hypervisor": "54.0"}}
+
+	t.Run("upgrade-check", func(t *testing.T) {
+		cs, dyn := world(t, false)
+		saveVMs(t, cs, dyn)
+		runAgent(t, cs, "v0.1.0", "v0.1.0")
+		refuse(dyn, "sandboxsnapshots", anyList)
+		read, err := Read(context.Background(), cs, dyn)
+		require.NoError(t, err)
+		p, err := NewPlan(read, changed)
+		require.NoError(t, err)
+		require.NotEmpty(t, p.Warnings)
+		assert.Contains(t, p.Warnings[0], "saved there: Sandbox ws/kept (suspended); cannot tell every VM saved there: list the SandboxSnapshots: sandboxsnapshots is forbidden")
+	})
+
+	for _, c := range []struct {
+		name   string
+		refuse func(*fake.Clientset, *dynamicfake.FakeDynamicClient)
+		want   string
+	}{
+		{"SandboxSnapshots", func(_ *fake.Clientset, dyn *dynamicfake.FakeDynamicClient) { refuse(dyn, "sandboxsnapshots", anyList) },
+			"cannot tell every VM saved there: list the SandboxSnapshots: sandboxsnapshots is forbidden"},
+		{"the node agents' Pods", func(cs *fake.Clientset, _ *dynamicfake.FakeDynamicClient) {
+			refuse(cs, "pods", func(l k8stesting.ListAction) bool { return !l.GetListRestrictions().Labels.Empty() })
+		}, "cannot tell whether a saved VM is restored after the upgrade to v0.2.0: list the node agents' Pods: pods is forbidden"},
+	} {
+		t.Run("suspend-node without "+c.name, func(t *testing.T) {
+			cs, dyn := world(t, false)
+			runAgent(t, cs, "v0.1.0", "v0.1.0")
+			c.refuse(cs, dyn)
+			go keepVM(t, cs, dyn, "a")
+			var out bytes.Buffer
+			s := Suspend{Kube: cs, Dynamic: dyn, Out: &out, Poll: time.Millisecond, Shipped: changed}
+			require.NoError(t, s.SuspendNode(context.Background(), "n1", 5*time.Second))
+			assert.Contains(t, out.String(), c.want)
+			assert.Contains(t, out.String(), "Sandbox ws/a (to be suspended)")
+		})
+	}
+}
+
+// A running VM of a VMM its node has replaced is named before it is suspended,
+// even by an mvmctl that knows no release's VMMs.
+func TestSuspendNode_WarnsOfAVMWhoseVMMTheNodeReplaced(t *testing.T) {
+	for _, status := range []string{"True", "False"} {
+		cs, dyn := world(t, false)
+		sb := getSandbox(t, dyn, "a")
+		sb.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "mvmd.garam.sh/VMMReplaced", "status": status, "message": "it runs in firecracker 1.17.0"}}}
+		_, err := dyn.Resource(sandboxResource).Namespace("ws").Update(context.Background(), sb, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		go keepVM(t, cs, dyn, "a")
+		var out bytes.Buffer
+		s := Suspend{Kube: cs, Dynamic: dyn, Out: &out, Poll: time.Millisecond, Shipped: ShippedBy("")}
+		require.NoError(t, s.SuspendNode(context.Background(), "n1", 5*time.Second))
+		warning := "warning: Sandbox ws/a is not restored once suspended: it runs in firecracker 1.17.0"
+		if status == "False" {
+			assert.NotContains(t, out.String(), warning)
+			continue
+		}
+		require.Contains(t, out.String(), warning)
+		assert.Less(t, strings.Index(out.String(), warning), strings.Index(out.String(), "suspending Sandbox ws/a"))
 	}
 }

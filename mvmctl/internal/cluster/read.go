@@ -79,10 +79,7 @@ func Read(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (
 	if err != nil {
 		return State{}, fmt.Errorf("list the Nodes: %w", err)
 	}
-	saved, err := savedVMs(ctx, cs, dyn)
-	if err != nil {
-		return State{}, err
-	}
+	saved, problem := savedVMs(ctx, cs, dyn)
 	for _, n := range nodes.Items {
 		pod, hasAgent := agents[n.Name]
 		window := windowOf(n)
@@ -95,7 +92,7 @@ func Read(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (
 		} else {
 			node.Agent = Part{Name: "the node agent on " + n.Name, Problem: "no Pod of " + agentName + " runs on the node"}
 		}
-		node.VMMs, node.Saved = vmmsOf(n, node.Agent), saved[n.Name]
+		node.VMMs, node.Saved, node.SavedProblem = vmmsOf(n, node.Agent), saved[n.Name], problem
 		s.Nodes = append(s.Nodes, node)
 	}
 	slices.SortFunc(s.Nodes, func(a, b Node) int { return strings.Compare(a.Name, b.Name) })

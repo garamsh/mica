@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -83,11 +84,14 @@ func vmmsOf(n corev1.Node, agent Part) NodeVMMs {
 
 // savedVMs reads the VMs saved on each node: those of Suspended Sandboxes,
 // those asleep on the node's disk under a running Pod, and SandboxSnapshots.
-func savedVMs(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (map[string][]SavedVM, error) {
+// They serve a warning, so what cannot be read stops nothing: the string says
+// what is missing and why, and is empty where nothing is.
+func savedVMs(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (map[string][]SavedVM, string) {
 	saved := map[string][]SavedVM{}
+	var problems []string
 	sandboxes, err := listAll(ctx, dyn, sandboxResource)
 	if err != nil {
-		return nil, fmt.Errorf("list the Sandboxes: %w", err)
+		problems = append(problems, fmt.Sprintf("list the Sandboxes: %v", err))
 	}
 	asleep := map[string]bool{}
 	for _, sb := range sandboxes {
@@ -101,7 +105,8 @@ func savedVMs(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interfac
 	}
 	pods, err := cs.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list the Pods: %w", err)
+		problems = append(problems, fmt.Sprintf("list the Pods: %v", err))
+		pods = &corev1.PodList{}
 	}
 	for _, p := range pods.Items {
 		if name := p.Namespace + "/" + sandboxOwner(p); asleep[name] && p.Spec.RuntimeClassName != nil {
@@ -110,27 +115,47 @@ func savedVMs(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interfac
 	}
 	snapshots, err := listAll(ctx, dyn, snapshotResource)
 	if err != nil {
-		return nil, fmt.Errorf("list the SandboxSnapshots: %w", err)
+		problems = append(problems, fmt.Sprintf("list the SandboxSnapshots: %v", err))
 	}
 	for _, u := range snapshots {
 		var s workspaceapi.SandboxSnapshot
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &s); err != nil {
-			return nil, fmt.Errorf("read SandboxSnapshot %s/%s: %w", u.GetNamespace(), u.GetName(), err)
+			problems = append(problems, fmt.Sprintf("read SandboxSnapshot %s/%s: %v", u.GetNamespace(), u.GetName(), err))
+			continue
 		}
 		if s.Ready() {
 			saved[s.Status.Node] = append(saved[s.Status.Node], SavedVM{What: "SandboxSnapshot " + s.Namespace + "/" + s.Name, Handler: s.Status.Handler})
 		}
 	}
-	return saved, nil
+	return saved, strings.Join(problems, "; ")
+}
+
+// vmmReplaced is what the node agent says of a Sandbox whose VM runs in a VMM
+// of another version than its node's, empty where it says nothing.
+func vmmReplaced(sb unstructured.Unstructured) string {
+	c := conditionOf(sb, release.ConditionVMMReplaced)
+	if c["status"] != string(metav1.ConditionTrue) {
+		return ""
+	}
+	message, _ := c["message"].(string)
+	return message
 }
 
 // asleepOnDisk answers whether a Sandbox's VM sleeps on its node's disk.
 func asleepOnDisk(sb unstructured.Unstructured) bool {
+	c := conditionOf(sb, conditionSleep)
+	return c["status"] == string(metav1.ConditionTrue) && c["reason"] == reasonNodeSnapshot
+}
+
+// conditionOf is a Sandbox's condition of a type, nil for none.
+func conditionOf(sb unstructured.Unstructured, kind string) map[string]any {
 	conditions, _, _ := unstructured.NestedSlice(sb.Object, "status", "conditions")
-	return slices.ContainsFunc(conditions, func(c any) bool {
-		m, ok := c.(map[string]any)
-		return ok && m["type"] == conditionSleep && m["status"] == string(metav1.ConditionTrue) && m["reason"] == reasonNodeSnapshot
-	})
+	for _, c := range conditions {
+		if m, ok := c.(map[string]any); ok && m["type"] == kind {
+			return m
+		}
+	}
+	return nil
 }
 
 // listAll lists a resource in every namespace, none where the cluster does not
@@ -151,7 +176,7 @@ func listAll(ctx context.Context, dyn dynamic.Interface, r schema.GroupVersionRe
 // is empty where every handler's VMM stays at its version.
 func vmmWarnings(n Node, to Shipped) []string {
 	if n.VMMs.Handlers == nil {
-		return []string{cannotTell(n.Name, to, n.VMMs.Problem, n.Saved)}
+		return []string{cannotTell(n, to, n.VMMs.Problem, n.Saved)}
 	}
 	handlers := map[string][]SavedVM{}
 	for h := range n.VMMs.Handlers {
@@ -167,28 +192,35 @@ func vmmWarnings(n Node, to Shipped) []string {
 		next, ships := to.VMMs[now.Name]
 		switch {
 		case !answered:
-			out = append(out, cannotTell(n.Name, to, "its node agent wrote no VMM of handler "+h, saved))
+			out = append(out, cannotTell(n, to, "its node agent wrote no VMM of handler "+h, saved))
 		case !ships:
-			out = append(out, cannotTell(n.Name, to, fmt.Sprintf("handler %s runs %s %s, which that release does not name", h, now.Name, now.Version), saved))
+			out = append(out, cannotTell(n, to, fmt.Sprintf("handler %s runs %s %s, which that release does not name", h, now.Name, now.Version), saved))
 		case next != now.Version:
-			out = append(out, fmt.Sprintf("node %s: handler %s runs %s %s and %s ships %s: a VM saved before the upgrade is not restored after it, nor is one started before it and suspended after; %s", n.Name, h, now.Name, now.Version, to.Release, next, named(saved)))
+			out = append(out, fmt.Sprintf("node %s: handler %s runs %s %s and %s ships %s: a VM saved before the upgrade is not restored after it, nor is one started before it and suspended after; %s", n.Name, h, now.Name, now.Version, to.Release, next, named(saved, n.SavedProblem)))
 		}
 	}
 	return out
 }
 
-func cannotTell(node string, to Shipped, why string, saved []SavedVM) string {
-	return fmt.Sprintf("node %s: cannot tell whether a saved VM is restored after the upgrade to %s: %s; %s", node, to.Release, why, named(saved))
+func cannotTell(n Node, to Shipped, why string, saved []SavedVM) string {
+	return fmt.Sprintf("node %s: cannot tell whether a saved VM is restored after the upgrade to %s: %s; %s", n.Name, to.Release, why, named(saved, n.SavedProblem))
 }
 
-func named(saved []SavedVM) string {
+func named(saved []SavedVM, problem string) string {
+	if problem != "" {
+		problem = "cannot tell every VM saved there: " + problem
+	}
 	if len(saved) == 0 {
-		return "none is saved there now"
+		return cmp.Or(problem, "none is saved there now")
 	}
 	names := make([]string, 0, len(saved))
 	for _, s := range saved {
 		names = append(names, s.What)
 	}
 	slices.Sort(names)
-	return "saved there: " + strings.Join(names, ", ")
+	s := "saved there: " + strings.Join(names, ", ")
+	if problem != "" {
+		s += "; " + problem
+	}
+	return s
 }
