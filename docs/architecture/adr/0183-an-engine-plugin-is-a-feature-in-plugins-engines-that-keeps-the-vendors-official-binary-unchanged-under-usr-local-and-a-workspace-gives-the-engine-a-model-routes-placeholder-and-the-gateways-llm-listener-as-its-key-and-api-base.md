@@ -1,6 +1,6 @@
 # ADR 0183: An engine plugin is a Feature in `plugins/engines/` that keeps the vendor's official binary unchanged under `/usr/local`, and a workspace gives the engine a model route's placeholder and the gateway's LLM listener as its key and API base
 
-> Status: accepted
+> Status: accepted; item 1 amended by [ADR 0217](./0217-the-desktop-os-sandbox-belongs-to-adam-engine-plugins-move-to-adams-images-and-mcp-is-an-adapter-at-the-computer-contracts-edge-amending-adr-0123-adr-0124-items-2-7-and-9-and-adr-0183-item-1.md)
 > Date: 2026-12-19
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
