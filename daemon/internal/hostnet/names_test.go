@@ -124,7 +124,7 @@ func TestReconcile_TakesOverTheTapsItsMachinesHadUnderTheDefaultName(t *testing.
 }
 
 func TestConfig_RefusesANetworkNameThatIsNotThreeLowercaseLetters(t *testing.T) {
-	for _, name := range []string{"mv", "mcad", "MVL", "m-l", "mv1"} {
+	for _, name := range []string{"mv", "mcad", "MCL", "m-l", "mv1"} {
 		c := dualStack()
 		c.Name = name
 		assert.ErrorContains(t, c.Validate(), "network name", name)

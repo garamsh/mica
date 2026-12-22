@@ -35,9 +35,9 @@ type format struct {
 // readFormats are the formats a store reads: the one it writes, and the one the
 // previous minor release wrote (ADR 0188 item 7), so a node upgraded one minor
 // restores what it held before. A change of format adds its predecessor here
-// beside a fixture of it in testdata, named by the release that wrote it, and
-// drops the entry two minor releases old. The format of v0.1.0-dev.6 is the one
-// this release writes.
+// beside a fixture of it in testdata, named by the format, and drops the entry
+// two minor releases old. The releases v0.1.x wrote the same record under the
+// project's old name, which no store reads (ADR 0212 item 3).
 var readFormats = []format{
 	{artifactType: ArtifactType, configMediaType: ConfigMediaType, recordVersion: recordVersion},
 }
