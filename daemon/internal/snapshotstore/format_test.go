@@ -137,10 +137,12 @@ func TestGet_RefusesTheFormatOfTheProjectsOldName(t *testing.T) {
 	f := newFixture(t)
 	s := f.open(t)
 	require.NoError(t, s.Put(ctx, snapshot("old"), f.files(t, "old", "head-o", "tail-o", "o")))
+	_, _, err := s.Get(ctx, "old")
+	require.NoError(t, err, "the snapshot is read under the name of today")
 	retype(t, f, "old", "application/vnd.garam.mvmd.snapshot.v1")
 	s = f.open(t)
 
-	_, _, err := s.Get(ctx, "old")
+	_, _, err = s.Get(ctx, "old")
 	require.ErrorContains(t, err, `artifact type "application/vnd.garam.mvmd.snapshot.v1"`)
 	require.ErrorContains(t, err, "this store reads "+snapshotstore.ArtifactType)
 }
