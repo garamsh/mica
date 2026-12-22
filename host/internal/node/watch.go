@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -196,7 +198,7 @@ func (s *Shim) relayEntrypoint(containerID string) {
 		defer cancel()
 		// The paths are closed under a blocked write only by the node agent's
 		// stop: the container's end leaves its last output to the reader.
-		if _, err := s.relayOutput(ctx, s.ctx, containerID, ""); err != nil && ctx.Err() == nil {
+		if _, err := s.relayOutput(ctx, s.ctx, containerID, "", false); err != nil && ctx.Err() == nil {
 			s.log.Warn("relay container output", "container", containerID, "error", err)
 		}
 	})
@@ -217,9 +219,10 @@ func (s *Shim) processContext(k procKey) (context.Context, context.CancelFunc) {
 	return ctx, cancel
 }
 
-// setRelayed records how much of a process's output its stdio paths hold. A
-// process that is no longer held is left as it is.
-func (s *Shim) setRelayed(containerID, execID string, offset uint64) error {
+// setRelayed records how much of a process's output its stdio paths were given,
+// missing bytes of it newly counted as lost. A process that is no longer held
+// is left as it is.
+func (s *Shim) setRelayed(containerID, execID string, offset, missing uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur, ok := s.recs.Containers[containerID]
@@ -233,6 +236,7 @@ func (s *Shim) setRelayed(containerID, execID string, offset uint64) error {
 		}
 	}
 	p.Relayed = offset
+	p.Missing += missing
 	return s.save()
 }
 
@@ -280,24 +284,41 @@ func (s *Shim) endExecs(c *container) {
 // relay copies a running exec's input from its stdin path to micad and its
 // output from micad to its stdout and stderr paths, from where an earlier
 // relay stopped, and records its exit once micad answers it, or as cut short
-// when micad does not hold the exec or its Machine. The exec is a use of its VM
-// while it is relayed. The caller holds s.mu.
-func (s *Shim) relay(containerID, execID string) {
+// when micad does not hold the exec or its Machine or its streams were not kept
+// whole. The exec is a use of its VM while it is relayed. resumed says that an
+// earlier node agent relayed it. The caller holds s.mu.
+func (s *Shim) relay(containerID, execID string, resumed bool) {
 	c := s.recs.Containers[containerID]
 	p := c.Execs[execID]
 	runtime, machineID, name, runtimeExecID := s.runtimes[c.Handler], s.recs.Containers[c.SandboxID].MachineID, c.Name, p.RuntimeExecID
-	streams, inputAt := p.Stdio, p.InputWritten
+	streams := p.Stdio
 	ctx, cancel := s.processContext(procKey{containerID, execID})
 	used := s.sleep.use(c.SandboxID)
-	if streams.Stdin != "" {
-		s.wg.Go(func() {
-			s.relayInput(ctx, runtime, containerID, execID, machineID, name, runtimeExecID, streams.Stdin, inputAt)
-		})
+	if streams.Stdin != "" && !p.InputClosed {
+		// Opened before the exec's start is answered, after which the shim opens
+		// its own end: a writer that comes and goes is then seen by this one.
+		in := execInput{offset: p.InputWritten, rest: slices.Clone(p.InputRest), resumed: resumed}
+		// A first writer may have come and gone while the node agent was away,
+		// which a path the shim held does not show.
+		kept := p.InputEnded || !resumed || !p.InputAwaited && hasReader(streams.Stdin)
+		p.InputAwaited = false
+		var err error
+		if in.path, err = os.OpenFile(streams.Stdin, os.O_RDONLY|syscall.O_NONBLOCK, 0); err != nil {
+			s.log.Warn("open exec input", "exec", runtimeExecID, "error", err)
+		} else {
+			if !kept && in.writerLeft() && !slices.Contains(p.Notices, noticeInputLeft) {
+				p.Notices = append(p.Notices, noticeInputLeft)
+				if err := s.save(); err != nil {
+					s.log.Warn("save records", "error", err)
+				}
+			}
+			s.wg.Go(func() { s.relayInput(ctx, runtime, containerID, execID, machineID, name, runtimeExecID, in) })
+		}
 	}
 	s.wg.Go(func() {
 		defer cancel()
 		defer used()
-		record, err := s.relayOutput(ctx, ctx, containerID, execID)
+		record, err := s.relayOutput(ctx, ctx, containerID, execID, resumed)
 		var exitStatus uint32
 		switch {
 		case ctx.Err() != nil || record == nil && err == nil:
@@ -313,6 +334,9 @@ func (s *Shim) relay(containerID, execID string) {
 		defer s.mu.Unlock()
 		if cur, ok := s.recs.Containers[containerID]; ok {
 			if e, ok := cur.Execs[execID]; ok {
+				if (e.Missing > 0 || len(e.Notices) > 0) && exitStatus == 0 {
+					exitStatus = exitCutShort
+				}
 				s.stop(containerID, execID, e, exitStatus)
 				if err := s.save(); err != nil {
 					s.log.Warn("save records", "error", err)
@@ -414,7 +438,13 @@ func (s *Shim) openOutputs(opening, closing context.Context, execID string, stre
 // An exec's stream that cannot be written is dropped and its other errors are
 // retried, since only its record ends the exec. A container's ends the relay on
 // either, so the output its path did not take is not counted as relayed.
-func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID string) (*v1alpha2.ExecRecord, error) {
+//
+// Output the runtime no longer holds is passed over with a warning that counts
+// it. For an exec somebody reads it is recorded as missing, and its stderr path
+// is told so before the exec's end; so is the output of a stream of a resumed
+// exec that has no reader now, since the earlier node agent's stop may have
+// ended the reader's stream.
+func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID string, resumed bool) (*v1alpha2.ExecRecord, error) {
 	s.mu.Lock()
 	c, p, err := s.find(containerID, execID)
 	if err != nil {
@@ -436,26 +466,16 @@ func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID str
 		return nil, err
 	}
 	defer release()
+	var cut [2]bool
+	for i, path := range []string{streams.Stdout, streams.Stderr} {
+		cut[i] = resumed && path != "" && outs[i] == nil
+	}
 
 	var unrecorded, failed bool
-	sink := func(chunk *v1alpha2.OutputChunk) error {
-		i := 0
-		if chunk.GetStream() == v1alpha2.OutputStream_OUTPUT_STREAM_STDERR {
-			i = 1
-		}
-		if outs[i] != nil {
-			if _, err := outs[i].Write(chunk.GetData()); err != nil {
-				switch {
-				case execID == "":
-					return err
-				case ctx.Err() != nil:
-					return ctx.Err()
-				}
-				s.log.Warn("drop an exec output stream", "exec", runtimeExecID, "error", err)
-				outs[i] = nil
-			}
-		}
-		err := s.setRelayed(containerID, execID, chunk.GetOffset()+uint64(len(chunk.GetData())))
+	var next uint64
+	record := func(offset, missing uint64) error {
+		next = offset
+		err := s.setRelayed(containerID, execID, offset, missing)
 		if err == nil || execID == "" {
 			return err
 		}
@@ -464,6 +484,27 @@ func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID str
 			unrecorded = true
 		}
 		return nil
+	}
+	sink := func(chunk *v1alpha2.OutputChunk) error {
+		i := 0
+		if chunk.GetStream() == v1alpha2.OutputStream_OUTPUT_STREAM_STDERR {
+			i = 1
+		}
+		if outs[i] != nil {
+			if n, err := outs[i].Write(chunk.GetData()); err != nil {
+				if execID == "" || ctx.Err() != nil {
+					// The next relay writes on from what the path took.
+					return cmp.Or(record(chunk.GetOffset()+uint64(n), 0), ctx.Err(), err)
+				}
+				s.log.Warn("drop an exec output stream", "exec", runtimeExecID, "error", err)
+				outs[i] = nil
+			}
+		}
+		var missing uint64
+		if cut[i] {
+			missing = uint64(len(chunk.GetData()))
+		}
+		return record(chunk.GetOffset()+uint64(len(chunk.GetData())), missing)
 	}
 	for {
 		s.mu.Lock()
@@ -480,27 +521,36 @@ func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID str
 		epoch := s.restarts[machineID]
 		away := sandbox.Disk != nil || epoch%2 != 0
 		s.mu.Unlock()
+		next = after
 		if !away {
-			record, err := v1alpha2.ReadContainerOutput(ctx, runtime, machineID, name, runtimeExecID, after, sink)
+			ended, err := v1alpha2.ReadContainerOutput(ctx, runtime, machineID, name, runtimeExecID, after, sink)
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			if earliest, gone := v1alpha2.EarliestOffset(err); gone {
-				if err := s.setRelayed(containerID, execID, earliest); err != nil {
-					s.log.Warn("record the relayed output", "container", containerID, "exec", execID, "error", err)
+				lost := earliest - min(next, earliest)
+				s.log.Warn("output was lost before it was relayed", "container", containerID, "exec", execID, "bytes", lost)
+				if execID == "" || outs == [2]*os.File{} && cut == [2]bool{} {
+					// A container's exit does not tell of it, and an exec nobody
+					// reads has nobody to tell.
+					lost = 0
+				}
+				if err := record(earliest, lost); err != nil {
+					s.log.Warn("record the relayed output", "container", containerID, "error", err)
 				}
 				continue
 			}
 			// An exec's record stands wherever it was read; anything else a
 			// Machine answered that the VM has since left says nothing.
 			if err == nil && execID != "" {
-				return record, nil
+				s.tellReader(p, outs)
+				return ended, nil
 			}
 			if !s.movedOn(sandboxID, machineID, epoch) {
 				kind := v1alpha2.KindOf(err)
 				switch {
 				case err == nil:
-					return record, nil
+					return ended, nil
 				case kind == v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED:
 				case execID == "" || kind == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
 					return nil, err
@@ -518,73 +568,199 @@ func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID str
 	}
 }
 
-func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, name, runtimeExecID, path string, offset uint64) {
-	in, err := openInput(ctx, path)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.log.Warn("open exec input", "exec", runtimeExecID, "error", err)
-		}
+// tellReader writes how many bytes of an exec's output are missing, if any are,
+// and its notices to its stderr path, or to the terminal it runs on.
+func (s *Shim) tellReader(p *process, outs [2]*os.File) {
+	s.mu.Lock()
+	lines, out, end := slices.Clone(p.Notices), outs[1], "\n"
+	if p.Missing > 0 {
+		lines = append(lines, missingOutput(p.Missing))
+	}
+	if p.Stdio.Terminal {
+		out, end = outs[0], "\r\n"
+	}
+	s.mu.Unlock()
+	if out == nil {
 		return
 	}
+	for _, line := range lines {
+		if _, err := out.WriteString(line + end); err != nil {
+			s.log.Warn("tell an exec's reader of its streams", "line", line, "error", err)
+			return
+		}
+	}
+}
+
+// noticeKilled is the notice of an exec whose node agent recorded no stop: it
+// was killed, or was of a release that records none.
+const noticeKilled = "mica: some of the command's output may be repeated, and some of its input missing: the node agent that relayed them ended without a clean stop, or was of an earlier release"
+
+// noticeInputLeft is the notice of an exec whose input has no writer when it is
+// taken up again, where none had come before or no process held its path since:
+// what a writer wrote is gone, or it left with more unwritten, or is yet to come.
+const noticeInputLeft = "mica: some of the command's input may be missing: it had no writer when the node agent came back"
+
+// missingOutput says to a command's reader how much of its output it was not
+// given.
+func missingOutput(bytes uint64) string {
+	return fmt.Sprintf("mica: %d bytes of the command's output are missing", bytes)
+}
+
+// execInput is an exec's stdin path, open, and where its relay takes it up.
+type execInput struct {
+	path *os.File
+	// offset is how much of the input micad was given, and rest what an earlier
+	// node agent read after it that the command had not taken.
+	offset uint64
+	rest   []byte
+	// resumed says an earlier node agent relayed the input, so its writer came
+	// already.
+	resumed bool
+}
+
+// writerLeft reports whether the path has neither input nor a writer. It does
+// not wait, and leaves input it had to read for that in rest.
+func (in *execInput) writerLeft() bool {
+	conn, err := in.path.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var first [1]byte
+	n := -1
+	if err := conn.Read(func(fd uintptr) bool {
+		n, err = syscall.Read(int(fd), first[:])
+		return true
+	}); err != nil {
+		return false
+	}
+	in.rest = append(in.rest, first[:max(n, 0)]...)
+	return n == 0 && err == nil
+}
+
+// relayInput copies an exec's stdin path to micad from where an earlier relay
+// stopped, and closes the input at the path's end. Input the command has not
+// taken yet, since it reads none or waits for the reader of its output, is
+// written again until it takes it, and at the node agent's stop is left in the
+// records for the next. Once the command refuses input the rest is read and
+// dropped, so its writer does not wait on the shim's end of the path.
+func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, name, runtimeExecID string, from execInput) {
+	in := from.path
 	defer in.Close()
-	go func() {
-		<-ctx.Done()
-		_ = in.Close()
-	}()
+	stop := context.AfterFunc(ctx, func() { _ = in.Close() })
+	defer stop()
+	if !from.resumed {
+		if err := awaitWriter(in); err != nil {
+			if ctx.Err() == nil {
+				s.log.Warn("await exec input", "exec", runtimeExecID, "error", err)
+			}
+			s.recordInput(containerID, execID, func(e *process) { e.InputAwaited = true })
+			return
+		}
+	}
+	offset, refused := from.offset, false
 	buf := make([]byte, 32<<10)
 	for {
-		n, readErr := in.Read(buf)
-		closing := errors.Is(readErr, io.EOF)
-		if readErr != nil && !closing {
-			return
+		n, closing := copy(buf, from.rest), false
+		from.rest = from.rest[n:]
+		if n == 0 {
+			var err error
+			n, err = in.Read(buf)
+			closing = errors.Is(err, io.EOF)
+			if err != nil && !closing {
+				return
+			}
 		}
-		if n == 0 && !closing {
+		if !closing && (refused || n == 0) {
 			continue
 		}
-		req := &v1alpha2.WriteExecInputRequest{MachineId: machineID, Container: name, ExecId: runtimeExecID, Offset: offset, Data: buf[:n], Close: closing}
-		if _, err := runtime.WriteExecInput(ctx, req); err != nil {
-			if ctx.Err() == nil {
-				s.log.Warn("write exec input", "exec", runtimeExecID, "error", err)
+		end := offset + uint64(n)
+		for !refused {
+			left := buf[n-int(end-offset) : n]
+			var err error
+			offset, err = writeInput(ctx, runtime, machineID, name, runtimeExecID, offset, left, closing)
+			if err == nil {
+				break
 			}
-			return
-		}
-		offset += uint64(n)
-		s.mu.Lock()
-		if cur, ok := s.recs.Containers[containerID]; ok {
-			if e, ok := cur.Execs[execID]; ok {
-				e.InputWritten = offset
-				if err := s.save(); err != nil {
-					s.log.Warn("save records", "error", err)
-				}
+			left = buf[n-int(end-offset) : n]
+			var again bool
+			if machineID, again = s.inputAgain(ctx, runtime, containerID, machineID, err); !again && ctx.Err() == nil {
+				s.log.Warn("write exec input", "exec", runtimeExecID, "untaken", len(left), "error", err)
+				refused = true
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				s.recordInput(containerID, execID, func(e *process) {
+					e.InputWritten, e.InputRest, e.InputEnded = offset, slices.Concat(left, from.rest), closing
+				})
+				return
+			case <-time.After(s.watchInterval):
 			}
 		}
-		s.mu.Unlock()
+		s.recordInput(containerID, execID, func(e *process) {
+			e.InputWritten, e.InputRest, e.InputClosed = offset, slices.Clone(from.rest), closing
+		})
 		if closing {
 			return
 		}
 	}
 }
 
-// openInput opens a stdin path for reading once a writer has opened it, and
-// answers ctx's error when ctx ends first. The open does not block: a FIFO's
-// read end opened without waiting leaves no open to release, and its first
-// writer is waited for on the runtime's poller, which closing the file at
-// ctx's end wakes.
-func openInput(ctx context.Context, path string) (*os.File, error) {
-	in, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+// recordInput changes the record of a running exec's input.
+func (s *Shim) recordInput(containerID, execID string, change func(*process)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.recs.Containers[containerID]
+	if !ok {
+		return
+	}
+	e, ok := c.Execs[execID]
+	if !ok || e.Status != statusRunning {
+		return
+	}
+	change(e)
+	if err := s.save(); err != nil {
+		s.log.Warn("save records", "error", err)
+	}
+}
+
+// inputAgain reports whether input that failed with err on the Machine
+// machineID is to be written again, and to which Machine. It is not once micad
+// refuses it on a VM that runs: the command has ended or takes no more.
+func (s *Shim) inputAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, machineID string, err error) (string, bool) {
+	s.mu.Lock()
+	c := s.recs.Containers[containerID]
+	if c != nil {
+		c = s.recs.Containers[c.SandboxID]
+	}
+	if c == nil {
+		s.mu.Unlock()
+		return machineID, false
+	}
+	now, away := c.MachineID, c.Disk != nil || s.restarts[c.MachineID]%2 != 0
+	s.mu.Unlock()
+	switch {
+	case away || now != machineID:
+		return now, true
+	}
+	switch v1alpha2.KindOf(err) {
+	case v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED:
+		return now, false
+	case v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED:
+		m, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: now})
+		return now, err != nil || m.GetMachine().GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING
+	}
+	return now, true
+}
+
+// hasReader reports whether a process holds the read end of the FIFO at path.
+func hasReader(path string) bool {
+	w, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return false
 	}
-	stop := context.AfterFunc(ctx, func() { _ = in.Close() })
-	err = awaitWriter(in)
-	if !stop() {
-		return nil, ctx.Err()
-	}
-	if err != nil {
-		_ = in.Close()
-		return nil, err
-	}
-	return in, nil
+	_ = w.Close()
+	return true
 }
 
 // awaitWriter waits until in, a FIFO's read end opened without blocking, has

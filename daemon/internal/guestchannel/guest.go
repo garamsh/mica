@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -483,6 +483,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 			Stdin:          spec.Stdin,
 			TimeoutSeconds: spec.TimeoutSeconds,
 			Terminal:       terminalSize(spec.Terminal),
+			HoldOutput:     spec.HoldOutput,
 		})
 		if err != nil {
 			return err
@@ -511,15 +512,16 @@ func (g *Guest) ResizeTerminal(ctx context.Context, id machine.MachineID, exec m
 }
 
 // ReadExecOutput implements machine.Guest. A stream that breaks is resumed
-// after the last byte passed on, and from the tail again if none was.
-func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, after, tail uint64, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
+// after the last byte passed on, and from the tail again if none was; one of a
+// held command that passed bytes on ends the read.
+func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, read machine.OutputRead, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
 	var record machine.ExecRecord
-	next := after
+	next := read.After
 	var passed bool
 	err := g.run(ctx, id, opExec, func(c guestv1alpha1.GuestServiceClient) error {
 		req := &guestv1alpha1.ReadExecOutputRequest{ExecId: string(exec), Container: machine.ContainerOf(ctx), AfterOffset: next}
 		if !passed {
-			req.TailBytes = tail
+			req.TailBytes = read.Tail
 		}
 		stream, err := c.ReadExecOutput(ctx, req)
 		if err != nil {
@@ -528,7 +530,11 @@ func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec m
 		for {
 			msg, err := stream.Recv()
 			if err == io.EOF {
-				return errCut
+				err = errCut
+			}
+			if err != nil && read.Held && passed && reset(err) {
+				record = machine.ExecRecord{ID: exec, Status: machine.ExecStarted}
+				return nil
 			}
 			if err != nil {
 				return err

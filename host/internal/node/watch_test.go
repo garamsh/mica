@@ -39,6 +39,14 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// openStdin opens a FIFO's read end as an exec's relay does.
+func openStdin(t *testing.T, fifo string) *os.File {
+	t.Helper()
+	in, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	return in
+}
+
 // An exec's stdin FIFO that no writer ever opens does not hold its relay past
 // the end of its context, so the node agent's Close does not wait on it.
 func TestExecInputWithNoWriterEndsWithItsContext(t *testing.T) {
@@ -51,7 +59,7 @@ func TestExecInputWithNoWriterEndsWithItsContext(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		shim.relayInput(ctx, nil, "ctr-1", "e1", "machine-1", "ctr-1", "exec-1", fifo, 0)
+		shim.relayInput(ctx, nil, "ctr-1", "e1", "machine-1", "ctr-1", "exec-1", execInput{path: openStdin(t, fifo)})
 	}()
 	select {
 	case <-ended:
@@ -68,25 +76,23 @@ func TestExecInputWithNoWriterEndsWithItsContext(t *testing.T) {
 
 // An input opened with its context already ended answers at once, every
 // time: no open is left waiting for a writer that never comes.
-func TestOpenInputWithAnEndedContextNeverWaits(t *testing.T) {
+func TestExecInputWithAnEndedContextNeverWaits(t *testing.T) {
 	fifo := filepath.Join(t.TempDir(), "stdin")
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
+	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), newFakeRuntime(), nil)
 	for range 20000 {
-		opened := make(chan error, 1)
+		in := openStdin(t, fifo)
+		ended := make(chan struct{})
 		go func() {
-			in, err := openInput(ctx, fifo)
-			if in != nil {
-				_ = in.Close()
-			}
-			opened <- err
+			defer close(ended)
+			shim.relayInput(ctx, nil, "ctr-1", "e1", "machine-1", "ctr-1", "exec-1", execInput{path: in})
 		}()
 		select {
-		case err := <-opened:
-			require.ErrorIs(t, err, context.Canceled)
+		case <-ended:
 		case <-time.After(2 * time.Second):
-			t.Fatal("the open still waits for a writer after its context ended")
+			t.Fatal("the relay still waits for a writer after its context ended")
 		}
 	}
 }
@@ -94,7 +100,7 @@ func TestOpenInputWithAnEndedContextNeverWaits(t *testing.T) {
 // An input whose writer opens it later is answered once the writer has, and
 // reads what the writer wrote to its close: the end of input is the writer's,
 // not the empty FIFO's before it.
-func TestOpenInputWaitsForItsFirstWriter(t *testing.T) {
+func TestAwaitWriterWaitsForTheFirstWriter(t *testing.T) {
 	fifo := filepath.Join(t.TempDir(), "stdin")
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
 	type result struct {
@@ -103,7 +109,10 @@ func TestOpenInputWaitsForItsFirstWriter(t *testing.T) {
 	}
 	read := make(chan result, 1)
 	go func() {
-		in, err := openInput(t.Context(), fifo)
+		in, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			err = awaitWriter(in)
+		}
 		if err != nil {
 			read <- result{err: err}
 			return
@@ -195,6 +204,9 @@ func TestAFailedRecordOfTheRelayedOutputIsLogged(t *testing.T) {
 				defer shim.mu.Unlock()
 				return shim.recs.Containers["ctr-1"].Proc.Relayed == 5
 			}, 5*time.Second, 10*time.Millisecond, "the setup: the relay moved on to the earliest offset")
+			assert.Eventually(t, func() bool {
+				return strings.Count(logged.String(), "output was lost before it was relayed") == 1 && strings.Contains(logged.String(), "bytes=5")
+			}, 5*time.Second, 10*time.Millisecond, "one warning counts the container's lost output")
 			if fail {
 				assert.Eventually(t, func() bool { return strings.Contains(logged.String(), "record the relayed output") }, 5*time.Second, 10*time.Millisecond)
 			} else {

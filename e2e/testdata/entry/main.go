@@ -3,8 +3,8 @@
 // of an exec, or as arguments of the image's entrypoint, it does one short thing: "echo WORDS..."
 // prints them, "exit N" ends with code N, "cat FILE" prints the file, "ls DIR" prints the names in
 // the directory, one to a line, "put FILE WORDS..." writes them to the start of the file and syncs it,
-// "head FILE N" prints its first N bytes, "now" prints the guest's wall clock in nanoseconds since
-// the epoch, "console WORDS..." writes them to the guest's console, "dial HOST:PORT" opens a TCP
+// "head FILE N" prints its first N bytes, "noise N" prints N bytes that math/rand/v2's ChaCha8 makes
+// of a seed of zeros, "now" prints the guest's wall clock in nanoseconds since the epoch, "console WORDS..." writes them to the guest's console, "dial HOST:PORT" opens a TCP
 // connection and prints connected, refused or timeout, and "listen PORT..." accepts TCP connections
 // on each port, prints "listening PORT" once each is bound, and stays running, "serve PORT" answers
 // HTTP on the port, 200 to GET /ok, 500 to GET /broken and 404 to any other path, prints "serving
@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/signal"
@@ -149,6 +150,15 @@ func command(name string, args []string) {
 		}
 		os.Stdout.Write(buf[:n])
 		file.Close()
+	case "noise":
+		size, err := strconv.ParseInt(args[0], 10, 64)
+		if err == nil {
+			_, err = io.CopyN(os.Stdout, rand.NewChaCha8([32]byte{}), size)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	case "console":
 		console, err := os.OpenFile("/dev/console", os.O_WRONLY, 0)
 		if err != nil {

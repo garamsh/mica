@@ -8976,7 +8976,17 @@ type ExecRequest struct {
 	// A name no container of the Machine has is NOT_FOUND, and a container that
 	// is not running PRECONDITION_FAILED, except where a call only reads what a
 	// container's process left.
-	Container     string `protobuf:"bytes,11,opt,name=container,proto3" json:"container,omitempty"`
+	Container string `protobuf:"bytes,11,opt,name=container,proto3" json:"container,omitempty"`
+	// Optional (release 17, runtime-api.md, RA-201). Hold the command for the
+	// client that follows its output: it waits in its write, as on a pipe, while
+	// the output the client has not taken fills what the guest keeps. A read with
+	// after_offset says that everything before the offset was taken, so the
+	// client reads again after the last byte it took each time a stream ends
+	// without the record, and gives no offset past what it took. It needs the
+	// feature "hold-output/v1" of the Machine's Guest Agent; with an agent that
+	// does not serve it the command runs as without the field. Part of the
+	// request's repeat key.
+	HoldOutput    bool `protobuf:"varint,12,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9086,6 +9096,13 @@ func (x *ExecRequest) GetContainer() string {
 		return x.Container
 	}
 	return ""
+}
+
+func (x *ExecRequest) GetHoldOutput() bool {
+	if x != nil {
+		return x.HoldOutput
+	}
+	return false
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -9337,7 +9354,8 @@ func (x *OutputChunk) GetData() []byte {
 }
 
 // ReadExecOutputResponse is a chunk of output, or the exec record that ends
-// the stream once the command has ended.
+// the stream once the command has ended. A stream that ends without the record
+// is read again after its last chunk.
 type ReadExecOutputResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Part:
@@ -12446,7 +12464,7 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\vterm_signal\x18\x05 \x01(\x05R\n" +
 	"termSignal\x125\n" +
 	"\bended_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x1b\n" +
-	"\ttimed_out\x18\a \x01(\bR\btimedOut\"\xc8\x03\n" +
+	"\ttimed_out\x18\a \x01(\bR\btimedOut\"\xe9\x03\n" +
 	"\vExecRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x1d\n" +
 	"\n" +
@@ -12462,7 +12480,9 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x0ftimeout_seconds\x18\t \x01(\rR\x0etimeoutSeconds\x12?\n" +
 	"\bterminal\x18\n" +
 	" \x01(\v2#.mica.runtime.v1alpha2.TerminalSizeR\bterminal\x12\x1c\n" +
-	"\tcontainer\x18\v \x01(\tR\tcontainer\x1a6\n" +
+	"\tcontainer\x18\v \x01(\tR\tcontainer\x12\x1f\n" +
+	"\vhold_output\x18\f \x01(\bR\n" +
+	"holdOutput\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +

@@ -63,7 +63,7 @@ func (c socketConnector) GuestConn(ctx context.Context, _ machine.MachineID, por
 
 // realAgent starts the binary on a socket in a temporary directory, with the
 // handshake for the Guest Agent's port, and returns the adapter over it.
-func realAgent(t *testing.T) (*guestchannel.Guest, string) {
+func realAgent(t testing.TB) (*guestchannel.Guest, string) {
 	t.Helper()
 	bin := os.Getenv("GUEST_AGENT_CHANNEL")
 	if bin == "" {
@@ -106,7 +106,7 @@ func realAgent(t *testing.T) (*guestchannel.Guest, string) {
 // readOutput reads an exec's output from the offset to its record.
 func readOutput(g *guestchannel.Guest, exec machine.ExecID, after uint64) ([]machine.OutputChunk, machine.ExecRecord, error) {
 	var chunks []machine.OutputChunk
-	rec, err := g.ReadExecOutput(context.Background(), "m", exec, after, 0, func(c machine.OutputChunk) error {
+	rec, err := g.ReadExecOutput(context.Background(), "m", exec, machine.OutputRead{After: after}, func(c machine.OutputChunk) error {
 		chunks = append(chunks, machine.OutputChunk{Stream: c.Stream, Offset: c.Offset, Data: append([]byte(nil), c.Data...)})
 		return nil
 	})
@@ -244,7 +244,7 @@ func TestRealAgent_ReadStartsAtTheTail(t *testing.T) {
 
 	var got []byte
 	var first uint64
-	_, err = g.ReadExecOutput(ctx, "m", "x", 0, 4, func(c machine.OutputChunk) error {
+	_, err = g.ReadExecOutput(ctx, "m", "x", machine.OutputRead{Tail: 4}, func(c machine.OutputChunk) error {
 		if len(got) == 0 {
 			first = c.Offset
 		}
@@ -275,7 +275,7 @@ func TestRealAgent_OutputResumesByOffsetAfterAForcedReconnect(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		rec, err := g.ReadExecOutput(ctx, "m", "slow", 0, 0, func(c machine.OutputChunk) error {
+		rec, err := g.ReadExecOutput(ctx, "m", "slow", machine.OutputRead{}, func(c machine.OutputChunk) error {
 			assert.Equal(t, uint64(len(got)), c.Offset, "no gap and no repeat")
 			got = append(got, c.Data...)
 			if len(got) == 4 {
@@ -563,7 +563,7 @@ func TestRealAgent_Terminal(t *testing.T) {
 	}
 	done := make(chan ended, 1)
 	go func() {
-		rec, err := g.ReadExecOutput(ctx, "m", "tty", 0, 0, func(c machine.OutputChunk) error {
+		rec, err := g.ReadExecOutput(ctx, "m", "tty", machine.OutputRead{}, func(c machine.OutputChunk) error {
 			mu.Lock()
 			defer mu.Unlock()
 			out.Write(c.Data)
@@ -612,4 +612,37 @@ func TestRealAgent_Terminal(t *testing.T) {
 	err = g.ResizeTerminal(ctx, "m", "pipes", machine.TerminalSize{Rows: 10, Columns: 10})
 	require.ErrorIs(t, err, machine.ErrExecNotRunning, "a command on pipes has no terminal")
 	require.NoError(t, g.Signal(ctx, "m", "pipes", 9), "control: the same command runs")
+}
+
+// BenchmarkRealAgent_ExecOutput is the throughput of a command's output from
+// the agent to the adapter, held for its reader and not. The 16 MiB are what
+// the agent keeps, so the command that is not held loses none of them; the
+// longer output is read whole only when it is held.
+func BenchmarkRealAgent_ExecOutput(b *testing.B) {
+	for _, bm := range []struct {
+		name string
+		mib  int64
+		held bool
+	}{{"16MiB/not held", 16, false}, {"16MiB/held", 16, true}, {"300MiB/held", 300, true}} {
+		b.Run(bm.name, func(b *testing.B) {
+			g, _ := realAgent(b)
+			size := bm.mib << 20
+			b.SetBytes(size)
+			for n := 0; b.Loop(); n++ {
+				id := machine.ExecID(fmt.Sprint("x", n))
+				_, err := g.Exec(b.Context(), "m", id, machine.ExecSpec{Command: []string{"head", "-c", fmt.Sprint(size), "/dev/zero"}, HoldOutput: bm.held})
+				require.NoError(b, err)
+				var taken uint64
+				for status := machine.ExecStarted; status == machine.ExecStarted; {
+					rec, err := g.ReadExecOutput(b.Context(), "m", id, machine.OutputRead{After: taken, Held: bm.held}, func(c machine.OutputChunk) error {
+						taken = c.Offset + uint64(len(c.Data))
+						return nil
+					})
+					require.NoError(b, err)
+					status = rec.Status
+				}
+				require.Equal(b, uint64(size), taken)
+			}
+		})
+	}
 }

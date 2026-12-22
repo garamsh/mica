@@ -190,7 +190,7 @@ type ExecExit struct {
 	Code int32 `json:"code"`
 	// Signal is the signal that ended the command, zero when it exited.
 	Signal int32 `json:"signal,omitempty"`
-	// Reason is set when the command did not run to its end: it did not
-	// start, or the VM stopped under it.
+	// Reason is set when the command did not run to its end, since it did not
+	// start or the VM stopped under it, or when some of its output was lost.
 	Reason string `json:"reason,omitempty"`
 }

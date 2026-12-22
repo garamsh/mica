@@ -181,9 +181,9 @@ func TestContainers_LifecycleAndExit(t *testing.T) {
 // so a read of a running process does not return while it runs.
 type followingGuest struct{ *memory.Guest }
 
-func (g followingGuest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, after, tail uint64, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
+func (g followingGuest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, read machine.OutputRead, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
 	for {
-		record, err := g.Guest.ReadExecOutput(ctx, id, exec, after, tail, func(machine.OutputChunk) error { return nil })
+		record, err := g.Guest.ReadExecOutput(ctx, id, exec, read, func(machine.OutputChunk) error { return nil })
 		if err != nil || record.Status != machine.ExecStarted {
 			return record, err
 		}

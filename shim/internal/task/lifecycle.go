@@ -67,10 +67,12 @@ func (s *Service) Start(ctx context.Context, r *taskapi.StartRequest) (*taskapi.
 	if err != nil {
 		return nil, err
 	}
+	s.openOutputs(ctx, execKey{r.GetID(), r.GetExecID()})
 	pid, err := fwd.Start(ctx, r.GetID(), r.GetExecID())
 	if err != nil {
 		return nil, toStatus(err)
 	}
+	s.openInput(ctx, execKey{r.GetID(), r.GetExecID()})
 	if r.GetExecID() == "" {
 		s.publish(&eventstypes.TaskStart{ContainerID: r.GetID(), Pid: pid})
 	} else {
@@ -91,6 +93,7 @@ func (s *Service) Delete(ctx context.Context, r *taskapi.DeleteRequest) (*taskap
 	if err != nil {
 		return nil, toStatus(err)
 	}
+	s.closeStreams(execKey{r.GetID(), r.GetExecID()})
 	resp := &taskapi.DeleteResponse{Pid: pid}
 	if exit != nil {
 		resp.ExitStatus, resp.ExitedAt = exit.Status, timestamppb.New(exit.At)
@@ -126,6 +129,7 @@ func (s *Service) Exec(ctx context.Context, r *taskapi.ExecProcessRequest) (*emp
 	if err != nil {
 		return nil, toStatus(err)
 	}
+	s.keepStreams(execKey{r.GetID(), r.GetExecID()}, r.GetStdin(), r.GetStdout(), r.GetStderr())
 	s.publish(&eventstypes.TaskExecAdded{ContainerID: r.GetID(), ExecID: r.GetExecID()})
 	return &emptypb.Empty{}, nil
 }

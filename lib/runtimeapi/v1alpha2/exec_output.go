@@ -19,8 +19,10 @@ const (
 // ReadExecOutput reads the output of an exec from the offset after to the
 // record that ends it, passes each chunk to sink in order and returns the
 // record. A stream that ends without the record or fails with Unavailable is
-// opened again after the end of the last chunk passed on, with a wait that
-// doubles from 50 ms to one second, until ctx ends. Any other error is
+// opened again after the end of the last chunk passed on, until ctx ends: at
+// once when it ended after a chunk, and otherwise with a wait that doubles from
+// 50 ms to one second. So a chunk is taken, as ExecRequest.hold_output means
+// it, once sink returned nil for it. Any other error is
 // returned at once: one that carries an outcome kind, an OutputGone (see
 // EarliestOffset), the error of sink, and the error of ctx. sink returning an
 // error stops the read and is returned as it is.
@@ -36,9 +38,9 @@ func ReadContainerOutput(ctx context.Context, client RuntimeServiceClient, machi
 	for {
 		stream, err := client.ReadExecOutput(ctx, &ReadExecOutputRequest{MachineId: machineID, Container: container, ExecId: execID, AfterOffset: next})
 		var record *ExecRecord
-		var passed bool
+		var passed, ended bool
 		if err == nil {
-			record, passed, err = drainExecOutput(stream, sink, &next)
+			record, passed, ended, err = drainExecOutput(stream, sink, &next)
 		} else if brokenStream(err) {
 			err = nil
 		}
@@ -50,6 +52,9 @@ func ReadContainerOutput(ctx context.Context, client RuntimeServiceClient, machi
 		}
 		if passed {
 			wait = firstRetryWait
+			if ended {
+				continue
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -63,28 +68,29 @@ func ReadContainerOutput(ctx context.Context, client RuntimeServiceClient, machi
 // drainExecOutput passes the chunks of the stream to sink until the record, an
 // error that ends the read or the stream's end. A stream that ended or broke
 // is a nil record and a nil error. next moves to the end of each chunk passed
-// on, and passed reports whether one was.
-func drainExecOutput(stream grpc.ServerStreamingClient[ReadExecOutputResponse], sink func(*OutputChunk) error, next *uint64) (record *ExecRecord, passed bool, err error) {
+// on, and passed reports whether one was; ended tells a stream that ended from
+// one that broke.
+func drainExecOutput(stream grpc.ServerStreamingClient[ReadExecOutputResponse], sink func(*OutputChunk) error, next *uint64) (record *ExecRecord, passed, ended bool, err error) {
 	for {
 		part, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
-			return nil, passed, nil
+			return nil, passed, true, nil
 		}
 		if brokenStream(err) {
-			return nil, passed, nil
+			return nil, passed, false, nil
 		}
 		if err != nil {
-			return nil, passed, err
+			return nil, passed, false, err
 		}
 		if chunk := part.GetChunk(); chunk != nil {
 			if err := sink(chunk); err != nil {
-				return nil, passed, err
+				return nil, passed, false, err
 			}
 			*next = chunk.GetOffset() + uint64(len(chunk.GetData()))
 			passed = true
 		}
 		if record := part.GetRecord(); record != nil {
-			return record, passed, nil
+			return record, passed, true, nil
 		}
 	}
 }

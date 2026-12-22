@@ -1619,6 +1619,16 @@ message ExecRequest {
   // is not running PRECONDITION_FAILED, except where a call only reads what a
   // container's process left.
   string container = 11;
+  // Optional (release 17, runtime-api.md, RA-201). Hold the command for the
+  // client that follows its output: it waits in its write, as on a pipe, while
+  // the output the client has not taken fills what the guest keeps. A read with
+  // after_offset says that everything before the offset was taken, so the
+  // client reads again after the last byte it took each time a stream ends
+  // without the record, and gives no offset past what it took. It needs the
+  // feature "hold-output/v1" of the Machine's Guest Agent; with an agent that
+  // does not serve it the command runs as without the field. Part of the
+  // request's repeat key.
+  bool hold_output = 12;
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -1667,7 +1677,8 @@ message OutputChunk {
 }
 
 // ReadExecOutputResponse is a chunk of output, or the exec record that ends
-// the stream once the command has ended.
+// the stream once the command has ended. A stream that ends without the record
+// is read again after its last chunk.
 message ReadExecOutputResponse {
   oneof part {
     OutputChunk chunk = 1;

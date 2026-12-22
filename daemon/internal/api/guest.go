@@ -37,7 +37,7 @@ func (s *Server) Exec(ctx context.Context, req *v1alpha2.ExecRequest) (*v1alpha2
 	if err != nil {
 		return nil, err
 	}
-	spec := machine.ExecSpec{Command: req.GetCommand(), Env: req.GetEnv(), WorkingDir: req.GetWorkingDir(), User: req.GetUser(), Stdin: req.GetStdin(), TimeoutSeconds: req.GetTimeoutSeconds()}
+	spec := machine.ExecSpec{Command: req.GetCommand(), Env: req.GetEnv(), WorkingDir: req.GetWorkingDir(), User: req.GetUser(), Stdin: req.GetStdin(), TimeoutSeconds: req.GetTimeoutSeconds(), HoldOutput: req.GetHoldOutput()}
 	if t := req.GetTerminal(); t != nil {
 		spec.Terminal = &machine.TerminalSize{Rows: t.GetRows(), Columns: t.GetColumns()}
 	}

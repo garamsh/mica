@@ -3,7 +3,7 @@
 //! its controlling terminal.
 
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::Stdio;
 
@@ -103,6 +103,12 @@ impl Terminal {
                 nix::unistd::write(primary.as_fd(), data).map_err(io::Error::from)
             })
             .await
+    }
+}
+
+impl AsFd for Terminal {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.primary.get_ref().as_fd()
     }
 }
 

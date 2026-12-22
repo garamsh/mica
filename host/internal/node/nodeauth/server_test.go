@@ -12,14 +12,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // serverSetup serves the node API on a loopback port with an X.509 source
@@ -189,4 +192,49 @@ func TestServer_ReloadsTheServingPairWhenItChanges(t *testing.T) {
 	renewed := s.issueServing(t)
 	require.NotEqual(t, first.SerialNumber, renewed.SerialNumber)
 	assert.Equal(t, renewed.SerialNumber, served().SerialNumber)
+}
+
+// signalledRuntime runs one command that goes on for ever, and counts its
+// signals.
+type signalledRuntime struct {
+	v1alpha2.RuntimeServiceClient
+	signals atomic.Int32
+}
+
+func (r *signalledRuntime) SignalExec(context.Context, *v1alpha2.SignalExecRequest, ...grpc.CallOption) (*v1alpha2.SignalExecResponse, error) {
+	r.signals.Add(1)
+	return &v1alpha2.SignalExecResponse{}, nil
+}
+
+func (r *signalledRuntime) ReadExecOutput(ctx context.Context, _ *v1alpha2.ReadExecOutputRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[v1alpha2.ReadExecOutputResponse], error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (r *signalledRuntime) InspectMachine(ctx context.Context, _ *v1alpha2.InspectMachineRequest, _ ...grpc.CallOption) (*v1alpha2.InspectMachineResponse, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The server's stop ends the commands of the calls in progress, which it would
+// wait for otherwise. The shim's own start signals the command once before.
+func TestServer_ItsStopEndsTheCommandsOfItsCalls(t *testing.T) {
+	rt := &signalledRuntime{}
+	state := writeFile(t, t.TempDir(), "state.json", []byte(`{"version":2,"nextPid":1,"containers":{"pod-1":{"id":"pod-1","kind":"sandbox","sandboxId":"pod-1","handler":"mica-light","machineId":"pod-1","process":{"pid":1,"status":"running","stdio":{}}}},"callExecs":{"nodeapi-1":{"sandbox":"pod-1","signal":9}}}`))
+	shim, err := node.NewShim(state, node.Runtimes{"mica-light": rt}, slog.New(slog.DiscardHandler), 0)
+	require.NoError(t, err)
+	t.Cleanup(shim.Close)
+	require.Eventually(t, func() bool { return rt.signals.Load() == 1 }, 5*time.Second, 10*time.Millisecond, "the setup")
+	s := newServerSetup(t)
+	s.server.opts.Shim = shim
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- s.server.ServeListener(ctx, lis) }()
+
+	stop()
+
+	require.NoError(t, <-done)
+	assert.Equal(t, int32(2), rt.signals.Load())
 }

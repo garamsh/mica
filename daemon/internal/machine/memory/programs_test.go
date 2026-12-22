@@ -56,7 +56,7 @@ func TestSearchFiles_APathThatHoldsNothingIsAbsent(t *testing.T) {
 func output(t *testing.T, g *memory.Guest, exec machine.ExecID) (string, machine.ExecRecord) {
 	t.Helper()
 	var out []byte
-	record, err := g.ReadExecOutput(context.Background(), "m", exec, 0, 0, func(c machine.OutputChunk) error {
+	record, err := g.ReadExecOutput(context.Background(), "m", exec, machine.OutputRead{}, func(c machine.OutputChunk) error {
 		out = append(out, c.Data...)
 		return nil
 	})
