@@ -1,0 +1,150 @@
+//go:build kubernetes_real
+
+package kubernetes_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// tree makes files of several modes, links and a directory with a sticky bit, and syncs none.
+const tree = `cd /workspace; umask 022
+mkdir -p a/b; echo one >a/one; chmod 640 a/one; echo run >a/b/run; chmod 755 a/b/run
+echo shared >shared; chmod 666 shared; ln -s ../one a/b/link; ln -s /nowhere dangling; ln a/one hard
+mkdir all; chmod 1777 all; echo mine >private; chmod 600 private`
+
+// listTree prints each entry's kind, mode, owner, size and link, and the contents every user may read.
+const listTree = `cd /workspace; find . | sort | while read -r f; do stat -c '%n %F %a %u:%g %h %s' "$f"; if [ -L "$f" ]; then readlink "$f"; fi; done; cat shared a/b/run`
+
+// The node agent and both micads are ended under a running Pod, first killed and then with their own
+// Pod. This test is not parallel, so it ends before the others begin.
+func TestClaim_ARunningPodOutlivesTheNodeAgentAndMicad(t *testing.T) {
+	v := newVolume(t, "restarts")
+	startPod(t, "restarts", podSpec(busybox, 1000, v.name))
+	sh(t, "restarts", "echo before >/workspace/file")
+	boot, n := bootID(t, "restarts"), count(t, "restarts")
+
+	must(t, "pkill", "-KILL", "-x", "micad")
+	must(t, "pkill", "-KILL", "-x", "mica-node")
+	eventually(t, "the killed programs run again", func() error {
+		out, err := run("", "kubectl", "-n", "mica-system", "get", "pods", "-l", "app.kubernetes.io/name=mica-node", "-o", "jsonpath={.items[*].status.containerStatuses[*].restartCount}/{.items[*].status.containerStatuses[*].ready}")
+		if err == nil && (strings.Contains(" "+out, " 0") || strings.Contains(out, "false")) {
+			err = fmt.Errorf("the restarts and readiness are %s", out)
+		}
+		return err
+	})
+	requireMemory(t, "restarts", boot, n)
+	sh(t, "restarts", "echo killed >>/workspace/file")
+
+	must(t, "kubectl", "-n", "mica-system", "delete", "pod", "-l", "app.kubernetes.io/name=mica-node", "--timeout=200s")
+	must(t, "kubectl", "-n", "mica-system", "rollout", "status", "daemonset/mica-node", "--timeout=200s")
+	requireMemory(t, "restarts", boot, n)
+	sh(t, "restarts", "echo restarted >>/workspace/file")
+
+	deletePod(t, "restarts")
+	v.requireFree(t)
+	startPod(t, "restarts", podSpec(busybox, 1000, v.name))
+	assert.Equal(t, "before\nkilled\nrestarted\n", sh(t, "restarts", "cat /workspace/file"))
+	deletePod(t, "restarts")
+}
+
+// The image is changed as a client changes it: Suspended with the new template in one call, the
+// memory of the old image given up, and Running again.
+func TestClaim_TheFilesOutliveAChangeOfImageAndUser(t *testing.T) {
+	t.Parallel()
+	v := newVolume(t, "image")
+	startSandbox(t, "image", podSpec(busybox, 1000, v.name))
+	sh(t, "image", tree)
+	written, boot := sh(t, "image", listTree), bootID(t, "image")
+	require.Contains(t, written, "./a/b/run regular file 755 1000:1000", "the setup")
+
+	suspend(t, "image", podSpec(alpine, 2000, v.name))
+	must(t, "kubectl", "annotate", "sandbox", "image", suspendAnnotation+"-")
+	resume(t, "image")
+	assert.NotEqual(t, boot, bootID(t, "image"))
+	sh(t, "image", "test -f /etc/alpine-release")
+	assert.Equal(t, "2000\n", sh(t, "image", "id -u"))
+	assert.Equal(t, written, sh(t, "image", listTree))
+	sh(t, "image", "echo two >>/workspace/shared; echo new >/workspace/new; mkdir /workspace/dir")
+	assert.Equal(t, "2000:2000\n", sh(t, "image", "stat -c %u:%g /workspace/new"))
+	assert.Equal(t, "refused\n", sh(t, "image", "cat /workspace/private 2>/dev/null || echo refused"), "a file of the first user stays the first user's")
+	must(t, "kubectl", "delete", "sandbox", "image")
+}
+
+func TestClaim_ASuspendKeepsTheMemoryAndTheFiles(t *testing.T) {
+	t.Parallel()
+	v := newVolume(t, "suspend")
+	first := startSandbox(t, "suspend", podSpec(busybox, 1000, v.name))
+	sh(t, "suspend", tree)
+	written, boot, n := sh(t, "suspend", listTree), bootID(t, "suspend"), count(t, "suspend")
+
+	suspend(t, "suspend", nil)
+	v.requireFree(t)
+	assert.NotEqual(t, first, resume(t, "suspend"), "it is another Pod")
+	requireMemory(t, "suspend", boot, n)
+	assert.Equal(t, written, sh(t, "suspend", listTree))
+	sh(t, "suspend", "echo after >/workspace/after; sync")
+
+	n = count(t, "suspend")
+	suspend(t, "suspend", nil)
+	resume(t, "suspend")
+	requireMemory(t, "suspend", boot, n)
+	assert.Equal(t, "after\n", sh(t, "suspend", "cat /workspace/after"))
+	must(t, "kubectl", "delete", "sandbox", "suspend")
+}
+
+func TestClaim_AClaimAnotherPodWroteToBootsColdWithItsFiles(t *testing.T) {
+	t.Parallel()
+	v := newVolume(t, "stale")
+	startSandbox(t, "stale", podSpec(busybox, 1000, v.name))
+	sh(t, "stale", "echo first >/workspace/first")
+	boot := bootID(t, "stale")
+	suspend(t, "stale", nil)
+
+	startPod(t, "stale-other", podSpec(alpine, 2000, v.name))
+	assert.Equal(t, "first\n", sh(t, "stale-other", "cat /workspace/first"))
+	sh(t, "stale-other", "echo second >/workspace/second")
+	deletePod(t, "stale-other")
+
+	uid := resume(t, "stale")
+	assert.NotEqual(t, boot, bootID(t, "stale"))
+	assert.Equal(t, "first\nsecond\n", sh(t, "stale", "cat /workspace/first /workspace/second"))
+	assert.Contains(t, podEvents(t, uid), "Warning SuspendSnapshotDiscarded: ")
+	must(t, "kubectl", "delete", "sandbox", "stale")
+}
+
+func TestClaim_ADeletedPodLeavesTheVolumeToTheNext(t *testing.T) {
+	t.Parallel()
+	v := newVolume(t, "deleted")
+	startPod(t, "deleted-1", podSpec(busybox, 1000, v.name))
+	sh(t, "deleted-1", "echo kept >/workspace/file")
+	deletePod(t, "deleted-1")
+	v.requireFree(t)
+	assert.Equal(t, []string{v.path + "/.mica-volume"}, v.entries(t))
+	startPod(t, "deleted-2", podSpec(busybox, 1000, v.name))
+	assert.Equal(t, "kept\n", sh(t, "deleted-2", "cat /workspace/file"))
+	deletePod(t, "deleted-2")
+	v.requireFree(t)
+}
+
+func TestNoClaim_ASandboxWorksAsBefore(t *testing.T) {
+	t.Parallel()
+	startSandbox(t, "plain", podSpec(busybox, 1000, ""))
+	sh(t, "plain", tree)
+	written, boot, n := sh(t, "plain", listTree), bootID(t, "plain"), count(t, "plain")
+
+	suspend(t, "plain", nil)
+	resume(t, "plain")
+	requireMemory(t, "plain", boot, n)
+	assert.Equal(t, written, sh(t, "plain", listTree))
+
+	suspend(t, "plain", podSpec(alpine, 2000, ""))
+	must(t, "kubectl", "annotate", "sandbox", "plain", suspendAnnotation+"-")
+	resume(t, "plain")
+	assert.Empty(t, sh(t, "plain", "ls -A /workspace"), "an emptyDir is its Pod's")
+	must(t, "kubectl", "delete", "sandbox", "plain")
+}

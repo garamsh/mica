@@ -50,6 +50,7 @@ func records() []machine.Record {
 		{ID: "m", Machine: &m, Request: machine.Request{ID: "r1", Snapshot: "snap-1", Spec: spec()}},
 		// A failed creating call: no Machine, and the original outcome.
 		{ID: "failed", Request: machine.Request{ID: "r2", Spec: spec(), Failure: machine.NewError(machine.ErrFailed, "create root disk: boom")}},
+		{ID: "restoring", Request: machine.Request{ID: "r3", Snapshot: "snap-1", Spec: spec(), Claims: []machine.ClaimPath{{Volume: "data", HostPath: "/pods/one/data"}}, Interrupted: true, Failure: machine.NewError(machine.ErrFailed, "micad ended"), FailedAt: time.Unix(9, 0).UTC()}},
 	}
 }
 
@@ -74,13 +75,14 @@ func TestStore_RecordsSurviveCloseAndReopen(t *testing.T) {
 	got, err := db.Machines().Load(ctx)
 	require.NoError(t, err)
 	want := records()
-	require.Len(t, got, 2)
-	// Ordered by identifier: "failed" before "m".
+	require.Len(t, got, len(want))
+	// Ordered by identifier: "failed", "m", "restoring".
 	assert.Equal(t, want[1].Request.Failure.Reason, got[0].Request.Failure.Reason)
 	assert.ErrorIs(t, got[0].Request.Failure, machine.ErrFailed, "the outcome kind is restored")
 	assert.Nil(t, got[0].Machine)
 	assert.Equal(t, want[1].Request.Spec, got[0].Request.Spec)
 	assert.Equal(t, want[0], got[1])
+	assert.Equal(t, want[2], got[2])
 
 	loaded, ok, err := db.Deadline().Load(ctx)
 	require.NoError(t, err)

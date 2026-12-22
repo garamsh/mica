@@ -137,6 +137,9 @@ func status(err error) error {
 	var outcome *machine.Error
 	if errors.As(err, &outcome) {
 		reason = outcome.Reason
+		if outcome.StaleVolume != "" {
+			return v1alpha2.NewStaleVolume(reason, outcome.StaleVolume)
+		}
 		switch {
 		case errors.Is(outcome, machine.ErrInvalid):
 			kind = v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED

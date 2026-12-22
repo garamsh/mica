@@ -30,6 +30,7 @@ import (
 	"github.com/garamsh/mica/daemon/internal/bootclock"
 	"github.com/garamsh/mica/daemon/internal/bootsetstore"
 	"github.com/garamsh/mica/daemon/internal/catalog"
+	"github.com/garamsh/mica/daemon/internal/claimfile"
 	"github.com/garamsh/mica/daemon/internal/events"
 	"github.com/garamsh/mica/daemon/internal/fencing"
 	fencingmemory "github.com/garamsh/mica/daemon/internal/fencing/memory"
@@ -78,6 +79,7 @@ type Substitutes struct {
 	Snapshots             *machinememory.SnapshotStore
 	DiskSnapshots         *machinememory.DiskSnapshotStore
 	Guest                 *machinememory.Guest
+	Claims                *machinememory.Claims
 	Supervisors           *fencingmemory.Supervisors
 	Registry              *imagememory.Registry
 	Converter             *imagememory.Converter
@@ -177,6 +179,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		Snapshots:     machinememory.NewSnapshotStore(),
 		DiskSnapshots: machinememory.NewDiskSnapshotStore(),
 		Guest:         machinememory.NewGuest(0),
+		Claims:        machinememory.NewClaims(),
 		Supervisors:   fencingmemory.NewSupervisors(nil),
 		Capacity:      capacitymemory.NewReader(nodecapacity.Capacity{CPUs: 4, MemoryBytes: 8<<30 + 1, StateTotalBytes: 100<<30 + 1, StateAvailableBytes: 60<<30 + 1}),
 	}
@@ -268,14 +271,16 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	var disks machine.Disk = sub.Disks
 	var snapshots machine.SnapshotStore = sub.Snapshots
 	var diskSnapshots machine.DiskSnapshotStore = sub.DiskSnapshots
+	var claims machine.Claims = sub.Claims
 	if cfg.Disk != nil {
+		claims, sub.Claims = claimfile.New(cfg.Disk.MKFS), nil
 		disks, snapshots, diskSnapshots, err = realStorage(cfg)
 		if err != nil {
 			return nil, err
 		}
 		sub.Disks, sub.Snapshots, sub.DiskSnapshots = nil, nil, nil
 	}
-	var machineOpts []machine.Option
+	machineOpts := []machine.Option{machine.WithClaims(claims)}
 	if h := cfg.HostDirectory; h != nil {
 		host, err := hostdir.New(h.Root, h.Virtiofsd, cfg.StateDir, runDirs)
 		if err != nil {

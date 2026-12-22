@@ -169,7 +169,7 @@ func TestDescribeRestore_RefusesABootDescriptionDescribeRefuses(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestRestore_LoadsTheSnapshotOntoTheNewMachinesTapAndResumesTheGuest(t *testing.T) {
+func TestRestore_LoadsTheSnapshotOntoTheNewMachinesTapAndLeavesItPaused(t *testing.T) {
 	n := newNode(t)
 	f := &fakeAPI{}
 	f.listen(t, n.apiSocket())
@@ -188,7 +188,7 @@ func TestRestore_LoadsTheSnapshotOntoTheNewMachinesTapAndResumesTheGuest(t *test
 	assert.JSONEq(t, `{
 		"snapshot_path": "/snapshot/state",
 		"mem_backend": {"backend_type": "File", "backend_path": "/snapshot/memory"},
-		"resume_vm": true,
+		"resume_vm": false,
 		"network_overrides": [{"iface_id": "eth0", "host_dev_name": "tap-m2"}]
 	}`, seen[1].Body)
 }
@@ -216,7 +216,7 @@ func TestRestore_AMachineWithNoTapOverridesNothing(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, n.driver.Restore(ctx, "m2", n.restoreSpec("")))
 	seen := f.seen()
-	assert.JSONEq(t, `{"snapshot_path":"/snapshot/state","mem_backend":{"backend_type":"File","backend_path":"/snapshot/memory"},"resume_vm":true}`, seen[len(seen)-1].Body)
+	assert.JSONEq(t, `{"snapshot_path":"/snapshot/state","mem_backend":{"backend_type":"File","backend_path":"/snapshot/memory"},"resume_vm":false}`, seen[len(seen)-1].Body)
 }
 
 func TestRestore_NamesOnlyPathsTheDescriptionMounts(t *testing.T) {

@@ -248,6 +248,10 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			"--socket", sock,
 			"--machine", string(id),
 			fmt.Sprintf("--expiry-boottime-ns=%d", int64(expiry)))
+		if n := len(process.HeldFiles); n > 0 {
+			cmd.Args = append(cmd.Args, fmt.Sprintf("--held-files=%d", n))
+			cmd.ExtraFiles = process.HeldFiles
+		}
 		cmd.Stdout, cmd.Stderr = logFile, logFile
 		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID, Setpgid: true}
 		if cgroups.supervisor != "" {

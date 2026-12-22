@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -37,6 +39,11 @@ type fakeRuntime struct {
 	machines map[string]v1alpha2.MachineState
 	inspect  map[string]*v1alpha2.Machine
 	execs    map[string]*fakeExec
+	// onExecRead, when set, runs at each read of an exec's output, and its
+	// error is what the read answers. chunkBytes, when set, is the most bytes
+	// of output one chunk carries.
+	onExecRead func(machineID string) error
+	chunkBytes int
 	// entrypoints is each machine's entrypoint, as an exec its runtime ID
 	// "entrypoint" reads, and ends the entrypoint end Inspect reports.
 	entrypoints map[string]*fakeExec
@@ -88,9 +95,11 @@ type fakeRuntime struct {
 	// onDelete, onExec and onSignal, when set, are called first by each
 	// DeleteMachine, Exec and SignalExec with its machine, outside mu;
 	// onDeleteSnapshot by each DeleteSnapshot with its snapshot.
-	onDelete         func(id string)
-	onExec           func(id string)
-	onSignal         func(id string)
+	onDelete func(id string)
+	onExec   func(id string)
+	onSignal func(id string)
+	// outlives, when set, has a command run on after its signal.
+	outlives         bool
 	onDeleteSnapshot func(id string)
 	// onRemove, when set, is called first by each RemoveFile with its path,
 	// outside mu; removeUnsupported answers each RemoveFile unsupported.
@@ -104,6 +113,9 @@ type fakeRuntime struct {
 	// onReadFile, when set, is called first by each ReadFile with its path,
 	// outside mu.
 	onReadFile func(path string)
+	// takeInput, when set, answers how much of the bytes a WriteExecInput
+	// brings the command takes, or the call's failure, under mu.
+	takeInput func(data []byte) (int, error)
 	// outputGone, by machine, is the earliest offset of its entrypoint's
 	// output micad still holds: a read from before it is answered gone.
 	outputGone map[string]uint64
@@ -128,6 +140,10 @@ type fakeRuntime struct {
 	noNested bool
 	// restoreErr, when set, is what every RestoreMachine answers.
 	restoreErr error
+	// graces is the grace period of each machine's last stop, and claimed the
+	// machines with a claim volume, whose snapshot needs them paused.
+	graces  map[string]time.Duration
+	claimed map[string]bool
 	// prefixes are the Machine prefixes runtime info reports.
 	prefixes []string
 }
@@ -147,8 +163,10 @@ type fakeExec struct {
 	req    *v1alpha2.ExecRequest
 	output []byte
 	input  []byte
-	record *v1alpha2.ExecRecord
-	done   chan struct{}
+	// inputClosed is whether the input was closed.
+	inputClosed bool
+	record      *v1alpha2.ExecRecord
+	done        chan struct{}
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -160,6 +178,7 @@ func newFakeRuntime() *fakeRuntime {
 		annotations: map[string]map[string]string{},
 		layers:      map[string][]fakeLayer{}, hardware: map[string]*v1alpha2.Hardware{}, merged: map[string][]*v1alpha2.Plugin{},
 		applies: map[string]int{}, noPlugins: map[string]bool{},
+		graces: map[string]time.Duration{}, claimed: map[string]bool{},
 		snapLayers: map[string][]fakeLayer{}, snapMerged: map[string][]*v1alpha2.Plugin{},
 	}
 }
@@ -329,6 +348,9 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachi
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the root disk size is zero")
 	}
 	f.created[req.GetMachineId()] = req
+	f.claimed[req.GetMachineId()] = slices.ContainsFunc(req.GetPod().GetVolumes(), func(v *v1alpha2.Volume) bool {
+		return v.GetMedium() == v1alpha2.VolumeMedium_VOLUME_MEDIUM_CLAIM
+	})
 	f.annotations["machine/"+req.GetMachineId()] = req.GetAnnotations()
 	f.machines[req.GetMachineId()] = v1alpha2.MachineState_MACHINE_STATE_CREATED
 	return &v1alpha2.CreateMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: v1alpha2.MachineState_MACHINE_STATE_CREATED}}, nil
@@ -374,6 +396,9 @@ func (f *fakeRuntime) StartMachine(_ context.Context, req *v1alpha2.StartMachine
 }
 
 func (f *fakeRuntime) StopMachine(_ context.Context, req *v1alpha2.StopMachineRequest) (*v1alpha2.StopMachineResponse, error) {
+	f.mu.Lock()
+	f.graces[req.GetMachineId()] = req.GetGracePeriod().AsDuration()
+	f.mu.Unlock()
 	m, err := f.transition("StopMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_STOPPED)
 	return &v1alpha2.StopMachineResponse{Machine: m}, err
 }
@@ -497,6 +522,9 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	default:
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running or paused")
 	}
+	if f.claimed[req.GetMachineId()] && f.machines[req.GetMachineId()] != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine with a claim not paused")
+	}
 	if len(f.layers[req.GetMachineId()]) > 0 && f.release < 9 {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine holds layers")
 	}
@@ -544,6 +572,7 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 	}
 	id := req.GetMachineId()
 	f.restores[id] = req
+	f.claimed[id] = len(req.GetClaims()) > 0
 	f.layers[id] = slices.Clone(f.snapLayers[req.GetSnapshotId()])
 	f.merged[id] = slices.Clone(f.snapMerged[req.GetSnapshotId()])
 	f.annotations["machine/"+id] = f.annotations["snapshot/"+req.GetSnapshotId()]
@@ -659,6 +688,11 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 	if f.onRead != nil {
 		f.onRead(req.GetMachineId())
 	}
+	if req.GetExecId() != entrypointExec && f.onExecRead != nil {
+		if err := f.onExecRead(req.GetMachineId()); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	e, ok := f.execs[req.GetExecId()]
 	earliest, gone := uint64(0), false
@@ -668,6 +702,8 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 		if c := f.container(req.GetMachineId(), req.GetContainer()); c != nil {
 			e, ok = c.exec, c.exec != nil
 		}
+	} else if ok {
+		earliest, gone = f.outputGone[req.GetExecId()]
 	}
 	f.mu.Unlock()
 	if gone && req.GetAfterOffset() < earliest {
@@ -681,8 +717,9 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 	case <-stream.Context().Done():
 		return stream.Context().Err()
 	}
-	if after := req.GetAfterOffset(); after < uint64(len(e.output)) {
-		chunk := &v1alpha2.OutputChunk{Stream: v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, Offset: after, Data: e.output[after:]}
+	size := uint64(cmp.Or(f.chunkBytes, len(e.output)))
+	for after := req.GetAfterOffset(); after < uint64(len(e.output)); after += size {
+		chunk := &v1alpha2.OutputChunk{Stream: v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, Offset: after, Data: e.output[after:min(after+size, uint64(len(e.output)))]}
 		if err := stream.Send(&v1alpha2.ReadExecOutputResponse{Part: &v1alpha2.ReadExecOutputResponse_Chunk{Chunk: chunk}}); err != nil {
 			return err
 		}
@@ -701,6 +738,9 @@ func (f *fakeRuntime) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequ
 	if !ok || e.record != nil {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
 	}
+	if f.outlives {
+		return &v1alpha2.SignalExecResponse{}, nil
+	}
 	e.finish(&v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, TermSignal: req.GetSignal()})
 	return &v1alpha2.SignalExecResponse{}, nil
 }
@@ -712,8 +752,20 @@ func (f *fakeRuntime) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecI
 	if !ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
 	}
-	if req.GetOffset() == uint64(len(e.input)) {
+	if f.takeInput != nil {
+		if req.GetOffset() > uint64(len(e.input)) {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the offset is past the input taken")
+		}
+		fresh := req.GetData()[min(uint64(len(req.GetData())), uint64(len(e.input))-req.GetOffset()):]
+		n, err := f.takeInput(fresh)
+		if err != nil {
+			return nil, err
+		}
+		e.input = append(e.input, fresh[:n]...)
+		e.inputClosed = req.GetClose() && n == len(fresh)
+	} else if req.GetOffset() == uint64(len(e.input)) {
 		e.input = append(e.input, req.GetData()...)
+		e.inputClosed = req.GetClose()
 		if e.req.GetTerminal() != nil && e.record == nil {
 			e.output = append(e.output, req.GetData()...)
 			if bytes.IndexByte(req.GetData(), 0x04) >= 0 {
@@ -721,7 +773,7 @@ func (f *fakeRuntime) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecI
 			}
 		}
 	}
-	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: uint64(len(e.input)), Closed: req.GetClose()}, nil
+	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: uint64(len(e.input)), Closed: e.inputClosed}, nil
 }
 
 func (f *fakeRuntime) ResizeTerminal(_ context.Context, req *v1alpha2.ResizeTerminalRequest) (*v1alpha2.ResizeTerminalResponse, error) {

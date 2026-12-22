@@ -23,7 +23,7 @@ import (
 // Machine runs; the lifecycle is what refuses a call. Its steps are "health",
 // "boot", "catch-up", "exec", "read-exec-output", "signal", "write-exec-input", "resize-terminal",
 // "read-file", "write-file", "patch-file", "remove-file", "list-files", "search-files", "terminate", "find-disk", "watch-probes",
-// "release-disk" and "online-vcpus"; a failing step
+// "release-disk", "online-vcpus", "sync-claims", "freeze-claims" and "thaw-claims"; a failing step
 // answers machine.ErrGuestUnreachable unless told another error.
 type Guest struct {
 	Failures
@@ -63,6 +63,11 @@ type Guest struct {
 	// containers are the containers each Pod-form guest holds.
 	containers map[machine.MachineID]map[string]*guestContainer
 	created    map[machine.MachineID][]machine.GuestContainer
+	// frozen are the guests whose claims are frozen, and claimSteps what each
+	// was asked of its claims, in order.
+	frozen      map[machine.MachineID]bool
+	atClaimStep map[string]func(context.Context) error
+	claimSteps  map[machine.MachineID][]string
 	// programs is whether Exec runs its command as one of programs.go's.
 	programs bool
 }
@@ -77,6 +82,11 @@ type guestExec struct {
 	stdin  bool
 	input  []byte
 	closed bool
+	// holdOutput is whether the command was started with its output held.
+	holdOutput bool
+	// heldReads and reads are how many reads of its output were opened as of a
+	// held command, and in all.
+	heldReads, reads int
 	// sizes are the window sizes of the command's terminal, the one it was
 	// started with first, and none for a command on pipes.
 	sizes []machine.TerminalSize
@@ -116,7 +126,7 @@ func NewGuest(retention int) *Guest {
 		retention:     retention,
 		containers:    make(map[machine.MachineID]map[string]*guestContainer),
 		created:       make(map[machine.MachineID][]machine.GuestContainer),
-		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers}},
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput}},
 	}
 }
 
@@ -181,6 +191,10 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		g.mu.Unlock()
 		return machine.GuestBooted{}, machine.ErrPodUnsupported
 	}
+	if boot.Pod.HasClaims() && !slices.Contains(g.agent.Features, machine.FeatureClaims) {
+		g.mu.Unlock()
+		return machine.GuestBooted{}, machine.ErrClaimsUnsupported
+	}
 	if boot.Pod != nil {
 		// A guest that boots again holds no container: what a container wrote stays in its
 		// writable layer on the root disk, which g.files keeps until DeleteContainer.
@@ -243,6 +257,7 @@ func (g *Guest) CatchUp(_ context.Context, id machine.MachineID, catchUp machine
 		return err
 	}
 	g.mu.Lock()
+	delete(g.frozen, id)
 	g.catchUps[id] = append(g.catchUps[id], catchUp)
 	g.mu.Unlock()
 	return nil
@@ -284,7 +299,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 	key := execKey(ctx, id, exec)
 	e, ok := g.execs[key]
 	if !ok {
-		e = &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}, stdin: spec.Stdin}
+		e = &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}, stdin: spec.Stdin, holdOutput: spec.HoldOutput}
 		if spec.Terminal != nil {
 			e.sizes = []machine.TerminalSize{*spec.Terminal}
 		}
@@ -449,6 +464,32 @@ func (g *Guest) Input(exec machine.ExecID) (data []byte, closed bool) {
 	return slices.Clone(e.input), e.closed
 }
 
+// Held reports whether the command of the Machines' own roots was started with
+// its output held for its reader.
+func (g *Guest) Held(exec machine.ExecID) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, e := range g.execs {
+		if e.record.ID == exec && e.holdOutput {
+			return true
+		}
+	}
+	return false
+}
+
+// Reads reports how many reads of the output of the command of the Machines'
+// own roots were opened, and how many of them as of a held command.
+func (g *Guest) Reads(exec machine.ExecID) (held, all int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, e := range g.execs {
+		if e.record.ID == exec {
+			held, all = held+e.heldReads, all+e.reads
+		}
+	}
+	return held, all
+}
+
 // Signals returns the signals the command took, in order.
 func (g *Guest) Signals(exec machine.ExecID) []int32 {
 	g.mu.Lock()
@@ -457,7 +498,7 @@ func (g *Guest) Signals(exec machine.ExecID) []int32 {
 }
 
 // ReadExecOutput implements machine.Guest.
-func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, after, tail uint64, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
+func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, read machine.OutputRead, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
 	if err := g.enter("read-exec-output"); err != nil {
 		return machine.ExecRecord{}, err
 	}
@@ -467,6 +508,11 @@ func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec m
 		g.mu.Unlock()
 		return machine.ExecRecord{}, machine.ErrExecAbsent
 	}
+	e.reads++
+	if read.Held {
+		e.heldReads++
+	}
+	after, tail := read.After, read.Tail
 	if tail > 0 {
 		after = e.next - min(tail, e.next)
 		if len(e.output) > 0 {

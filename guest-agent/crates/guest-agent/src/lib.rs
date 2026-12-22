@@ -3,6 +3,7 @@
 //! vsock; tests hand it a Unix socket.
 
 mod boot;
+mod claims;
 mod containers;
 mod description;
 mod digest;

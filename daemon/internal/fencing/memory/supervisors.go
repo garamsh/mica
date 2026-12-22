@@ -53,6 +53,7 @@ func (s *Supervisors) Start(_ context.Context, id machine.MachineID, process mac
 	}
 	s.check("start of "+string(id), expiry)
 	s.mu.Lock()
+	process.HeldFiles = machinememory.KeepOpen(process.HeldFiles)
 	s.live[id] = held{expiry: expiry, process: process, user: user}
 	s.state[id] = true
 	s.mu.Unlock()
@@ -90,6 +91,7 @@ func (s *Supervisors) Terminate(_ context.Context, id machine.MachineID) error {
 		return err
 	}
 	s.mu.Lock()
+	machinememory.LetGo(s.live[id].process.HeldFiles)
 	delete(s.live, id)
 	s.mu.Unlock()
 	return nil
@@ -196,6 +198,7 @@ func (s *Supervisors) EndExpired(now fencing.BootTime) []machine.MachineID {
 	var ended []machine.MachineID
 	for id, h := range s.live {
 		if h.expiry <= now {
+			machinememory.LetGo(s.live[id].process.HeldFiles)
 			delete(s.live, id)
 			ended = append(ended, id)
 		}

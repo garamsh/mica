@@ -249,17 +249,22 @@ type machineLock struct {
 
 type service struct {
 	// layers is nil where the node has no layer directory (ADR 0180).
-	layers     Layers
-	driver     Driver
-	supervisor Supervision
-	network    Network
-	disks      Disk
-	images     ImageStore
-	snapshots  SnapshotStore
-	guest      Guest
-	clock      WallClock
-	store      StateStore
-	permitter  StartPermitter
+	layers Layers
+	// claims is nil where the node carries no claim volumes (ADR 0221).
+	claims Claims
+	// freezeBound and monotonic bound a pause over frozen claims.
+	freezeBound time.Duration
+	monotonic   func() time.Time
+	driver      Driver
+	supervisor  Supervision
+	network     Network
+	disks       Disk
+	images      ImageStore
+	snapshots   SnapshotStore
+	guest       Guest
+	clock       WallClock
+	store       StateStore
+	permitter   StartPermitter
 	// failedKept is how many failed attempts that left no Machine the node
 	// remembers under their request IDs (ADR 0164).
 	failedKept int
@@ -478,6 +483,8 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		vmmEndPoll:         DefaultVMMEndPoll,
 		resizeTimeout:      DefaultResizeTimeout,
 		catalog:            noCatalog{},
+		freezeBound:        freezeBound,
+		monotonic:          time.Now,
 		callContext:        detached,
 		compensate:         detached,
 		driver:             driver,

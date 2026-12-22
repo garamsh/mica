@@ -22,6 +22,15 @@ type recordVolume struct {
 	Medium    string `json:"medium"`
 	SizeBytes uint64 `json:"size_bytes,omitempty"`
 	Image     string `json:"image,omitempty"`
+	HostPath  string `json:"host_path,omitempty"`
+	FSGroup   uint32 `json:"fs_group,omitempty"`
+}
+
+// recordClaim is the state of the disk of a claim volume (ADR 0221).
+type recordClaim struct {
+	Volume     string `json:"volume"`
+	Disk       string `json:"disk"`
+	Generation string `json:"generation"`
 }
 
 type recordMount struct {
@@ -69,7 +78,7 @@ type recordContainer struct {
 }
 
 var (
-	mediumNames         = map[machine.VolumeMedium]string{machine.VolumeDisk: "disk", machine.VolumeMemory: "memory", machine.VolumeImage: "image"}
+	mediumNames         = map[machine.VolumeMedium]string{machine.VolumeDisk: "disk", machine.VolumeMemory: "memory", machine.VolumeImage: "image", machine.VolumeClaim: "claim"}
 	containerStateNames = map[machine.ContainerState]string{machine.ContainerCreated: "created", machine.ContainerRunning: "running", machine.ContainerExited: "exited"}
 	statusNames         = map[machine.ExecStatus]string{machine.ExecNotStarted: "not-started", machine.ExecStarted: "started", machine.ExecExited: "exited", machine.ExecCutShort: "cut-short"}
 )
@@ -116,7 +125,7 @@ func encodePod(p *machine.PodSpec) (*recordPod, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Volumes = append(out.Volumes, recordVolume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: string(v.Image)})
+		out.Volumes = append(out.Volumes, recordVolume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: string(v.Image), HostPath: v.HostPath, FSGroup: v.FSGroup})
 	}
 	return out, nil
 }
@@ -131,7 +140,7 @@ func decodePod(p *recordPod) (*machine.PodSpec, error) {
 		if err != nil {
 			return nil, err
 		}
-		out.Volumes = append(out.Volumes, machine.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: machine.ImageDigest(v.Image)})
+		out.Volumes = append(out.Volumes, machine.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: machine.ImageDigest(v.Image), HostPath: v.HostPath, FSGroup: v.FSGroup})
 	}
 	return out, nil
 }

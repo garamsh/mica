@@ -24,6 +24,8 @@ type taken struct {
 	given []DiskID
 	// fence is set once the Machine's own fence is made (ADR 0064).
 	fence bool
+	// rootLeft is set by giveUp when the root disk could not be removed.
+	rootLeft bool
 }
 
 // giveUp gives back everything the call took and returns the failure's reason,
@@ -33,6 +35,7 @@ type taken struct {
 // It is not called for a Machine whose VMM could not be ended: what it holds
 // stays held, and the caller makes the Machine Faulted, which Delete releases.
 func (s *service) giveUp(ctx context.Context, t *taken, reason string) string {
+	rootLeft := false
 	ctx, cancel := s.compensating(ctx)
 	defer cancel()
 	if t.fence {
@@ -46,6 +49,7 @@ func (s *service) giveUp(ctx context.Context, t *taken, reason string) string {
 	if t.root != "" {
 		if err := s.disks.Remove(ctx, t.root); err != nil {
 			reason += fmt.Sprintf("; the root disk could not be removed: %v", err)
+			rootLeft = true
 		}
 	}
 	if t.network {
@@ -57,6 +61,6 @@ func (s *service) giveUp(ctx context.Context, t *taken, reason string) string {
 		s.uids.ReleaseMachine(t.id)
 	}
 	s.release(t.slots...)
-	*t = taken{id: t.id}
+	*t = taken{id: t.id, rootLeft: rootLeft}
 	return reason
 }

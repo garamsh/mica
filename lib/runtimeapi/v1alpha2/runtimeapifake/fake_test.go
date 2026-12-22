@@ -70,6 +70,7 @@ func TestConformance(t *testing.T) {
 				BootSet:          &runtimeapitest.BootSetFiles{Kernel: []byte("a kernel"), Initrd: []byte("an initrd")},
 				ConsoleEchoes:    true,
 				Pods:             true,
+				ClaimDirectory:   "/claims/data",
 				Layers:           tc.layers,
 				CorruptLayer:     corrupt(tc.layers),
 			})

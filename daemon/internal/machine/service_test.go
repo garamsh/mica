@@ -37,6 +37,7 @@ type env struct {
 	// dsnaps are the disk snapshots the node holds.
 	dsnaps *memory.DiskSnapshotStore
 	guest  *memory.Guest
+	claims *memory.Claims
 	clock  *memory.WallClock
 	store  *memory.StateStore
 	permit *memory.StartPermitter
@@ -62,6 +63,7 @@ func newEnvWith(caps []machine.Capability, opts ...machine.Option) *env {
 		snaps:  memory.NewSnapshotStore(),
 		dsnaps: memory.NewDiskSnapshotStore(),
 		guest:  memory.NewGuest(0),
+		claims: memory.NewClaims(),
 		clock:  memory.NewWallClock(epoch),
 		store:  memory.NewStateStore(),
 		permit: memory.NewStartPermitter(),
@@ -69,7 +71,7 @@ func newEnvWith(caps []machine.Capability, opts ...machine.Option) *env {
 	}
 	e.images.Provide(image)
 	e.catalog = catalog.NewService(e.images, e.snaps, e.store, catalog.WithDiskSnapshots(e.dsnaps))
-	e.svc = machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, append([]machine.Option{machine.WithKernels(memory.Kernels()), machine.WithDiskSnapshots(e.dsnaps), machine.WithCatalog(e.catalog)}, opts...)...)
+	e.svc = machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, append([]machine.Option{machine.WithKernels(memory.Kernels()), machine.WithDiskSnapshots(e.dsnaps), machine.WithCatalog(e.catalog), machine.WithClaims(e.claims)}, opts...)...)
 	return e
 }
 

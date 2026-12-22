@@ -82,6 +82,18 @@ func (s *service) requireFeature(id MachineID, feature, call string) error {
 	return nil
 }
 
+// agentServes reports whether the Machine's Guest Agent named the feature at
+// the Machine's boot.
+func (s *service) agentServes(id MachineID, feature string) bool {
+	rec, err := s.machine(id)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return rec.Machine.Agent.Serves(feature)
+}
+
 // requireAgentOf refuses a call that needs the Guest Agent on an OS-form
 // Machine, whatever its state.
 func (s *service) requireAgentOf(id MachineID, call string) error {
@@ -168,14 +180,18 @@ func (s *service) Exec(ctx context.Context, id MachineID, exec ExecID, request R
 	}
 	spec.Container = ContainerOf(ctx)
 	defer s.lock(id)()
-	return s.execs.start(ctx, id, exec, request, spec, func() error {
+	return s.execs.start(ctx, id, exec, request, spec, func() (ExecSpec, error) {
 		if err := s.requireRunningIn(ctx, id, "exec"); err != nil {
-			return err
+			return ExecSpec{}, err
 		}
 		if spec.Terminal != nil {
-			return s.requireFeature(id, FeatureTerminal, "an exec on a terminal")
+			if err := s.requireFeature(id, FeatureTerminal, "an exec on a terminal"); err != nil {
+				return ExecSpec{}, err
+			}
 		}
-		return nil
+		asked := spec
+		asked.HoldOutput = spec.HoldOutput && s.agentServes(id, FeatureHoldOutput)
+		return asked, nil
 	})
 }
 
@@ -196,7 +212,7 @@ func (s *service) ReadExecOutput(ctx context.Context, id MachineID, exec ExecID,
 		if err := s.requireRunningIn(ctx, id, "read exec output"); err != nil {
 			return ExecRecord{}, err
 		}
-		record, _, err := s.execs.readGuest(ctx, id, exec, after, tail, send)
+		record, _, err := s.execs.readGuest(ctx, id, exec, OutputRead{After: after, Tail: tail}, send)
 		return record, err
 	}
 	return s.execs.read(ctx, id, exec, after, tail, send, func() error { return s.requireRunningIn(ctx, id, "read exec output") })

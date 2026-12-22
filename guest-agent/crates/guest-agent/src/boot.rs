@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::sync::watch;
 
+use crate::claims::{Claims, THAW_AFTER};
 use crate::containers::{Containers, Host};
 use crate::description::{
     BootDescription, CatchUp, Description, NetworkConfig, PodDescription, RunConfig,
@@ -14,7 +15,7 @@ use crate::error::{BootStep, Error, Unbooted};
 use crate::exec::Execs;
 use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, Probes};
-use crate::system::{Disks, Resources, System};
+use crate::system::{Disks, Pod, Resources, System};
 use crate::uuid::Filesystem;
 use crate::v1alpha1::{ExecRequest, ExecStatus, RunningService};
 
@@ -79,6 +80,7 @@ pub(crate) struct Boot {
     /// The restore ID of the last catch-up that succeeded. It is held while a catch-up runs, so
     /// two calls with one ID do the work once.
     last_restore: tokio::sync::Mutex<Option<String>>,
+    claims: Arc<Claims>,
     /// The workload's probes, set by the boot step that starts the entrypoint.
     probes: OnceLock<Arc<Probes>>,
     /// The plugins merged now. It is held while a change runs, so changes take turns.
@@ -95,6 +97,7 @@ impl Boot {
             system: Some(system),
             execs,
             last_restore: tokio::sync::Mutex::new(None),
+            claims: Arc::default(),
             probes: OnceLock::new(),
             plugins: tokio::sync::Mutex::default(),
             containers: Containers::default(),
@@ -108,6 +111,7 @@ impl Boot {
             system: None,
             execs,
             last_restore: tokio::sync::Mutex::new(None),
+            claims: Arc::default(),
             probes: OnceLock::new(),
             plugins: tokio::sync::Mutex::default(),
             containers: Containers::default(),
@@ -347,6 +351,8 @@ impl Boot {
         if last.as_deref() == Some(request.restore_id.as_str()) {
             return Ok(());
         }
+        // The snapshot was taken of a guest whose claims were frozen.
+        self.thaw_claims().await?;
         let entropy = system.entropy.clone();
         let bytes = request.entropy;
         io_step("mix entropy into the kernel's pool", move || {
@@ -368,6 +374,39 @@ impl Boot {
         io_step("configure the network", move || network.apply(&config)).await?;
         *last = Some(request.restore_id);
         Ok(())
+    }
+
+    /// The Pod whose claim volumes a call acts on, or why there is none.
+    fn claims_of(&self) -> Result<Arc<dyn Pod>, Error> {
+        self.system
+            .as_ref()
+            .map(|system| system.pod.clone())
+            .ok_or_else(|| {
+                Error::PreconditionFailed(
+                    "this agent is not the guest's init and has no claim volumes".into(),
+                )
+            })
+    }
+
+    /// Write the claim volumes out.
+    pub(crate) async fn sync_claims(&self) -> Result<(), Error> {
+        let (claims, pod) = (self.claims.clone(), self.claims_of()?);
+        io_step("write the claim volumes out", move || claims.sync(&*pod)).await
+    }
+
+    /// Freeze the claim volumes for at most `THAW_AFTER`.
+    pub(crate) async fn freeze_claims(&self) -> Result<(), Error> {
+        let (claims, pod) = (self.claims.clone(), self.claims_of()?);
+        io_step("freeze the claim volumes", move || {
+            claims.freeze(pod, THAW_AFTER)
+        })
+        .await
+    }
+
+    /// Thaw the claim volumes.
+    pub(crate) async fn thaw_claims(&self) -> Result<(), Error> {
+        let (claims, pod) = (self.claims.clone(), self.claims_of()?);
+        io_step("thaw the claim volumes", move || claims.thaw(&*pod)).await
     }
 
     /// The steps of the boot of either form, after the clock is set.
@@ -518,6 +557,7 @@ impl Boot {
                     timeout_seconds: 0,
                     terminal: None,
                     container: String::new(),
+                    hold_output: false,
                 },
                 identity.as_ref(),
             )

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -19,6 +20,13 @@ import (
 // container a command with no -c acts on; the node agent's main container is
 // the one it names (ADR 0193 item 6.1).
 const annotationDefaultContainer = "kubectl.kubernetes.io/default-container"
+
+// The name prefix and mount path of the service account token volume
+// Kubernetes' admission adds to a Pod.
+const (
+	tokenVolumePrefix = "kube-api-access-"
+	tokenMountPath    = "/var/run/secrets/kubernetes.io/serviceaccount"
+)
 
 // role is how a Pod's container runs: an init container to its end, a sidecar
 // beside the others, or a regular container.
@@ -144,9 +152,10 @@ func splitDigest(image string) (repository, digest string) {
 }
 
 // podVolumes answers the Machine's volumes for the Pod's emptyDir and image
-// volumes. An image volume is named by its digest and a reference by tag is
-// refused; a volume of another kind is left to the container's mounts that
-// name none.
+// volumes and for each claim a container mounts, whose place on the node is
+// placeClaims'. An image volume is named by its digest and a reference by tag is
+// refused. A volume of another kind is refused when a container mounts it,
+// except the service account token, which is left out of the VM.
 func podVolumes(spec corev1.PodSpec) (volumes []*v1alpha2.Volume, pulls []*v1alpha2.ImageRef, err error) {
 	for _, v := range spec.Volumes {
 		switch {
@@ -165,9 +174,62 @@ func podVolumes(spec corev1.PodSpec) (volumes []*v1alpha2.Volume, pulls []*v1alp
 			}
 			volumes = append(volumes, &v1alpha2.Volume{Name: v.Name, Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE, ImageDigest: digest})
 			pulls = append(pulls, &v1alpha2.ImageRef{Repository: trimTag(repository), Digest: digest})
+		case v.PersistentVolumeClaim != nil:
+			if len(mountPaths(spec, v.Name)) == 0 {
+				continue
+			}
+			vol, err := claimVolume(spec, v)
+			if err != nil {
+				return nil, nil, err
+			}
+			volumes = append(volumes, vol)
+		default:
+			// A kind the VM carries gets a case above; every other one ends here.
+			if paths := mountPaths(spec, v.Name); len(paths) > 0 && !isServiceAccountToken(v, paths) {
+				return nil, nil, fmt.Errorf("the volume %q is of kind %s, which a MICA VM does not carry: use an emptyDir, a persistentVolumeClaim or an image volume, or remove its mount", v.Name, volumeKind(v))
+			}
 		}
 	}
 	return volumes, pulls, nil
+}
+
+// mountPaths answers where the Pod's containers and init containers mount the
+// volume named name, a block device's path included.
+func mountPaths(spec corev1.PodSpec, name string) []string {
+	var paths []string
+	for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+		for _, m := range c.VolumeMounts {
+			if m.Name == name {
+				paths = append(paths, path.Clean(m.MountPath))
+			}
+		}
+		for _, d := range c.VolumeDevices {
+			if d.Name == name {
+				paths = append(paths, d.DevicePath)
+			}
+		}
+	}
+	return paths
+}
+
+// isServiceAccountToken answers whether v, mounted at paths, is the token
+// volume Kubernetes adds to a Pod by itself.
+func isServiceAccountToken(v corev1.Volume, paths []string) bool {
+	return v.Projected != nil && strings.HasPrefix(v.Name, tokenVolumePrefix) &&
+		!slices.ContainsFunc(paths, func(p string) bool { return p != tokenMountPath })
+}
+
+// volumeKind answers the name a Pod's spec gives v's source, such as
+// configMap.
+func volumeKind(v corev1.Volume) string {
+	source := reflect.ValueOf(v.VolumeSource)
+	for i := range source.NumField() {
+		if !source.Field(i).IsNil() {
+			name, _, _ := strings.Cut(source.Type().Field(i).Tag.Get("json"), ",")
+			return name
+		}
+	}
+	return "unknown"
 }
 
 // trimTag answers a repository without the tag its reference has before the
@@ -252,7 +314,7 @@ func ephemeralOf(c corev1.Container, def uint64) uint64 {
 
 // podSize answers the size of the Pod's VM: its vCPUs and memory by podLimit,
 // its root disk the sum of every container's ephemeral storage and each disk
-// emptyDir's sizeLimit, the CPU rounded up to whole vCPUs and the memory and
+// emptyDir's sizeLimit, a claim's disk being its own, the CPU rounded up to whole vCPUs and the memory and
 // the disk rounded down once.
 func podSize(spec corev1.PodSpec, defaults MachineDefaults) (machineSize, error) {
 	limit := podLimit(spec, defaults)
@@ -302,6 +364,8 @@ type podPlan struct {
 	size    machineSize
 	volumes []*v1alpha2.Volume
 	pulls   []*v1alpha2.ImageRef
+	// claims are the claim volumes among the volumes.
+	claims []heldClaim
 	// share says the Pod's containers share one PID namespace.
 	share bool
 	// annotations are the Pod's, else the sandbox spec's.
@@ -326,7 +390,6 @@ func (p *podPlan) images() map[string]string {
 // figures and none of the rest. A Pod that cannot be read is errSizeNotRead.
 func (s *Shim) planPod(ctx context.Context, spec *ociSpec) (*podPlan, error) {
 	p := spec.pod()
-	plan := &podPlan{annotations: spec.Annotations, share: spec.sharesPID()}
 	if s.pods == nil || p.Namespace == "" || p.Name == "" {
 		cpu, memory := sandboxFigures(spec.Annotations)
 		vcpus := max((cpu+999)/1000, 1)
@@ -339,9 +402,17 @@ func (s *Shim) planPod(ctx context.Context, spec *ociSpec) (*podPlan, error) {
 		if vcpus > math.MaxUint32 {
 			return nil, fmt.Errorf("the Pod's CPU limit of %d milli-CPUs is more than a VM has", cpu)
 		}
-		plan.size = machineSize{resources: &v1alpha2.Resources{CpuCount: uint32(vcpus), MemoryBytes: memory}, rootDiskBytes: s.defaults.RootDiskBytes}
-		return plan, nil
+		return &podPlan{
+			annotations: spec.Annotations, share: spec.sharesPID(),
+			size: machineSize{resources: &v1alpha2.Resources{CpuCount: uint32(vcpus), MemoryBytes: memory}, rootDiskBytes: s.defaults.RootDiskBytes},
+		}, nil
 	}
+	return s.planOf(ctx, p, spec.Annotations)
+}
+
+// planOf answers the plan of the Pod p by the API server, with the Pod's
+// annotations over the sandbox spec's.
+func (s *Shim) planOf(ctx context.Context, p pod, annotations map[string]string) (*podPlan, error) {
 	pod, err := s.pods.Pod(ctx, p.Namespace, p.Name)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s/%s: %v", errSizeNotRead, p.Namespace, p.Name, err)
@@ -349,14 +420,17 @@ func (s *Shim) planPod(ctx context.Context, spec *ociSpec) (*podPlan, error) {
 	if p.UID != "" && pod.UID != p.UID {
 		return nil, fmt.Errorf("%w: %s/%s is another Pod than uid %s", errSizeNotRead, p.Namespace, p.Name, p.UID)
 	}
-	plan.spec = &pod.Spec
+	plan := &podPlan{spec: &pod.Spec, annotations: map[string]string{}}
 	plan.share = pod.Spec.ShareProcessNamespace != nil && *pod.Spec.ShareProcessNamespace
-	plan.annotations = maps.Clone(spec.Annotations)
+	maps.Copy(plan.annotations, annotations)
 	maps.Copy(plan.annotations, pod.Annotations)
 	if plan.size, err = podSize(pod.Spec, s.defaults); err != nil {
 		return nil, err
 	}
 	if plan.volumes, plan.pulls, err = podVolumes(pod.Spec); err != nil {
+		return nil, err
+	}
+	if plan.claims, err = s.placeClaims(ctx, p, pod.UID, pod.Spec, plan.volumes); err != nil {
 		return nil, err
 	}
 	plan.layout = newLayout(pod.Spec, plan.annotations, plan.volumes)

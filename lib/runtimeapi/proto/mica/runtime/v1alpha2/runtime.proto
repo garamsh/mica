@@ -117,6 +117,11 @@ enum OutcomeKind {
 message Failure {
   OutcomeKind kind = 1;
   string reason = 2;
+  // Set on a restore refused as a failed precondition because the disk of this
+  // claim volume is not the one the snapshot was made with, or was written
+  // since: the volume's name. The Machine can still boot with the claim.
+  // Release 16 (runtime-api.md, RA-200).
+  string stale_volume = 3;
 }
 
 // OutputGone is a status detail of a read of exec output whose offset is older
@@ -757,6 +762,12 @@ message RestoreMachineRequest {
   // the snapshot's hostname and machine ID, as a wake from the node's disk
   // does. A repeat of the request with another hostname is CONFLICT.
   string hostname = 8;
+  // Where each claim volume of the snapshot is on the node now (release 16),
+  // each volume once. One the snapshot has and the request does not name is at
+  // the path it was snapshotted with; one the snapshot has not is a failed
+  // precondition whose Failure names it as stale_volume. A repeat of the
+  // request with other paths is CONFLICT.
+  repeated ClaimPath claims = 9;
 }
 
 message RestoreMachineResponse {
@@ -790,10 +801,15 @@ enum VolumeMedium {
   // read-only and bound read-only wherever a container mounts it. Release 11
   // (runtime-api.md, RA-192).
   VOLUME_MEDIUM_IMAGE = 3;
+  // A Kubernetes PersistentVolumeClaim: a disk of the Machine whose image the
+  // node keeps in the claim's filesystem, mounted at Volume.host_path. It
+  // outlives the Machine and is in no snapshot. Release 16 (runtime-api.md,
+  // RA-198).
+  VOLUME_MEDIUM_CLAIM = 4;
 }
 
 // Volume is a directory the containers of a Pod-form Machine share. It lives
-// as long as the Machine and is in every snapshot of it.
+// as long as the Machine and is in every snapshot of it, except a claim's.
 message Volume {
   // A DNS label: 1 to 63 lowercase letters, digits and '-', neither starting
   // nor ending with '-'.
@@ -802,12 +818,29 @@ message Volume {
   VolumeMedium medium = 2;
   // The most the volume holds. Zero sets none: a disk volume then holds what
   // the root disk has free, and a memory volume at most half the Machine's
-  // memory.
+  // memory. A claim volume names the claim's capacity here, which is not zero
+  // and which its disk is made or grown to at a start, or to the room its
+  // filesystem has where that is less.
   uint64 size_bytes = 3;
   // The digest of the image of a VOLUME_MEDIUM_IMAGE volume, "sha256:" and 64
   // lowercase hex digits; empty for every other medium. A volume of an image
   // the node does not hold is NOT_FOUND, and its size_bytes is zero.
   string image_digest = 4;
+  // The absolute, clean path of the directory on the node where the filesystem
+  // of a VOLUME_MEDIUM_CLAIM volume is mounted; empty for every other medium.
+  // Release 16.
+  string host_path = 5;
+  // Kubernetes' fsGroup, for a claim volume only: at each start its top
+  // directory takes this group and the setgid bit. Zero is none. Release 16.
+  uint32 fs_group = 6;
+}
+
+// ClaimPath is where a claim volume of a restored Machine is on the node.
+message ClaimPath {
+  // The name of the snapshot's claim volume.
+  string volume = 1;
+  // As Volume.host_path.
+  string host_path = 2;
 }
 
 enum ContainerState {
@@ -1586,6 +1619,16 @@ message ExecRequest {
   // is not running PRECONDITION_FAILED, except where a call only reads what a
   // container's process left.
   string container = 11;
+  // Optional (release 17, runtime-api.md, RA-201). Hold the command for the
+  // client that follows its output: it waits in its write, as on a pipe, while
+  // the output the client has not taken fills what the guest keeps. A read with
+  // after_offset says that everything before the offset was taken, so the
+  // client reads again after the last byte it took each time a stream ends
+  // without the record, and gives no offset past what it took. It needs the
+  // feature "hold-output/v1" of the Machine's Guest Agent; with an agent that
+  // does not serve it the command runs as without the field. Part of the
+  // request's repeat key.
+  bool hold_output = 12;
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -1634,7 +1677,8 @@ message OutputChunk {
 }
 
 // ReadExecOutputResponse is a chunk of output, or the exec record that ends
-// the stream once the command has ended.
+// the stream once the command has ended. A stream that ends without the record
+// is read again after its last chunk.
 message ReadExecOutputResponse {
   oneof part {
     OutputChunk chunk = 1;

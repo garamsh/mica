@@ -202,7 +202,11 @@ func (s *Shim) wakeFromDisk(ctx context.Context, target *vm) (*v1alpha2.Machine,
 		if ok {
 			target.machineID = c.MachineID
 		}
+		ended := ok && c.Suspended
 		s.mu.Unlock()
+		if ended {
+			return nil, fmt.Errorf("%w: it was ended at its suspend", errNotAwake)
+		}
 		return nil, nil
 	}
 	if c.Proc.Status != statusRunning {
@@ -218,7 +222,7 @@ func (s *Shim) wakeFromDisk(ctx context.Context, target *vm) (*v1alpha2.Machine,
 		}
 	}
 	runtime, snapshotted, disk := s.runtimes[c.Handler], c.MachineID, *c.Disk
-	handler, cgroup := c.Handler, c.CgroupPath
+	handler, cgroup, claims := c.Handler, c.CgroupPath, slices.Clone(c.Claims)
 	s.mu.Unlock()
 
 	if !disk.Ended {
@@ -230,7 +234,7 @@ func (s *Shim) wakeFromDisk(ctx context.Context, target *vm) (*v1alpha2.Machine,
 			return m, err
 		}
 	}
-	m, err := s.restoreFrom(ctx, runtime, disk, handler, cgroup)
+	m, err := s.restoreFrom(ctx, runtime, disk, handler, cgroup, claims)
 	if err != nil {
 		return nil, err
 	}
@@ -264,8 +268,9 @@ func (s *Shim) resumeSnapshotted(ctx context.Context, runtime v1alpha2.RuntimeSe
 // restoreFrom restores the VM of disk into the Machine disk.Restoring names,
 // adopting that Machine when a restore the records lost made it. The restored
 // Machine runs in the container's cgroup, as the one it was created as did
-// (ADR 0168 item 3), when the handler's micad takes a restore's cgroup.
-func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, disk diskSleep, handler, cgroupPath string) (*v1alpha2.Machine, error) {
+// (ADR 0168 item 3), when the handler's micad takes a restore's cgroup. claims
+// are where the VM's claims are now.
+func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, disk diskSleep, handler, cgroupPath string, claims []heldClaim) (*v1alpha2.Machine, error) {
 	id := disk.Restoring
 	resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: id})
 	switch {
@@ -290,7 +295,7 @@ func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 	req := &v1alpha2.RestoreMachineRequest{
 		MachineId: id, RequestId: attemptID("restore-" + id),
 		SnapshotId: disk.Snapshot.ID, SnapshotDigest: disk.Snapshot.Digest,
-		Hostname: disk.Hostname,
+		Hostname: disk.Hostname, Claims: claimPaths(claims),
 	}
 	cgroup, err := s.podCgroup(ctx, runtime, handler, cgroupPath, restoreCgroupRelease, "the restored VM does not run in the Pod's cgroup: the handler's micad serves a release of the runtime API before a restore's cgroup")
 	if err != nil {

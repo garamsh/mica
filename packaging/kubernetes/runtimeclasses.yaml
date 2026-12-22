@@ -12,7 +12,7 @@ kind: RuntimeClass
 metadata:
   name: mica-light
   annotations:
-    sandbox.garam.sh/capabilities: node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1
+    sandbox.garam.sh/capabilities: node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1
 handler: mica-light
 overhead:
   podFixed:
@@ -27,7 +27,7 @@ kind: RuntimeClass
 metadata:
   name: mica-computer
   annotations:
-    sandbox.garam.sh/capabilities: node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1
+    sandbox.garam.sh/capabilities: node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1
 handler: mica-computer
 overhead:
   podFixed:

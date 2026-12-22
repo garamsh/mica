@@ -27,7 +27,7 @@ Nothing inside a computer carries over. All of it is in the virtual machine or i
 | Memory, processes, open terminals and connections | no | the virtual machine ends with its Pod |
 | Files written in a container, `/home` and `/tmp` included | no | they are on the virtual machine's root disk, which is deleted with it |
 | Files in an `emptyDir` | no | it is on the same root disk, or in the guest's memory with `medium: Memory` (`podVolumes` in `host/internal/node/podlayout.go`) |
-| Files under the mount path of a PersistentVolumeClaim | no | v0.1.x mounts no claim in a virtual machine: `podVolumes` takes `emptyDir` and image volumes and ignores the rest. The program wrote to the root disk, and the claim holds none of it |
+| Files under the mount path of a PersistentVolumeClaim | no | v0.1.x ignores a claim in a virtual machine: the program wrote to the root disk, and the claim holds none of it. After the move the claim is mounted, empty of that work, and what is written to it then outlives the Pod ([persistent-volumes.md](./persistent-volumes.md)) |
 | What a plugin's service keeps, such as Docker's images and containers | no | the same root disk |
 | The container's image | yes | it is in its registry, and is pulled and converted again |
 

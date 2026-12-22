@@ -180,6 +180,7 @@ type Disk interface {
 	// ErrDiskInvalid and leaves the file as it is. It does not touch the
 	// filesystem inside the file (ADR 0053). An absent disk is ErrDiskAbsent.
 	Grow(ctx context.Context, disk DiskID, sizeBytes uint64) error
-	// Remove deletes a disk file. Removing an absent disk succeeds.
+	// Remove deletes a disk file and returns once its absence is durable.
+	// Removing an absent disk succeeds.
 	Remove(ctx context.Context, disk DiskID) error
 }

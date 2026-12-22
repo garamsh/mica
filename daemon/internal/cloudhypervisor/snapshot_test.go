@@ -221,7 +221,7 @@ func TestDescribeRestore_ListsEachRecordedDiskAsARunFileAndBindsNone(t *testing.
 	assert.Equal(t, own.BootFiles, p.BootFiles, "the image and the root disk stay bound at /disk/0 and /disk/1, and a recorded disk is not bound at /disk/2")
 }
 
-func TestDescribeRestore_RestoresFromTheMountedSnapshotOntoTheTapAndResumes(t *testing.T) {
+func TestDescribeRestore_RestoresFromTheMountedSnapshotOntoTheTapAndStaysPaused(t *testing.T) {
 	n := newNode(t)
 	p, err := n.driver.DescribeRestore(context.Background(), "m2", n.restoreSpec("tap-m2"), snapshotFiles())
 	require.NoError(t, err)
@@ -230,13 +230,13 @@ func TestDescribeRestore_RestoresFromTheMountedSnapshotOntoTheTapAndResumes(t *t
 		"--api-socket", "path=/run/api.sock",
 		"--log-file", "/run/cloud-hypervisor.log",
 		"--event-monitor", "fd=7",
-		"--restore", "source_url=file:///snapshot,resume=true,net_fds=[net0@[3]]",
+		"--restore", "source_url=file:///snapshot,resume=false,net_fds=[net0@[3]]",
 	}, p.Args, "the snapshot's own configuration is the VM's: no kernel, no device, and no host path")
 
 	spec := n.restoreSpec("")
 	p, err = n.driver.DescribeRestore(context.Background(), "m2", spec, snapshotFiles())
 	require.NoError(t, err)
-	assert.Equal(t, "source_url=file:///snapshot,resume=true", p.Args[len(p.Args)-1], "no tap, no net_fds")
+	assert.Equal(t, "source_url=file:///snapshot,resume=false", p.Args[len(p.Args)-1], "no tap, no net_fds")
 	assert.False(t, p.TapByDescriptor)
 }
 
@@ -286,9 +286,9 @@ func TestDescribeRestore_RefusesABootDescriptionDescribeRefuses(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestRestore_WaitsForTheRestoredVMToBeRunningAndSendsNoConfiguration(t *testing.T) {
+func TestRestore_WaitsForTheRestoredVMToBePausedAndSendsNoConfiguration(t *testing.T) {
 	n := newNode(t)
-	f := &fakeAPI{}
+	f := inState("Paused")
 	f.listen(t, n.apiSocket())
 	spec := n.restoreSpec("tap-m2")
 	_, err := n.driver.DescribeRestore(context.Background(), "m2", spec, snapshotFiles())
@@ -302,20 +302,27 @@ func TestRestore_WaitsForTheRestoredVMToBeRunningAndSendsNoConfiguration(t *test
 	assert.Equal(t, request{"GET", "/vm.info", ""}, seen[1])
 }
 
-func TestRestore_FailsForAVMThatIsNotRunning(t *testing.T) {
-	n := newNode(t)
-	f := &fakeAPI{answer: func(r request) (int, string) {
+// inState is a VMM whose VM is in the state.
+func inState(state string) *fakeAPI {
+	return &fakeAPI{answer: func(r request) (int, string) {
 		switch r.Path {
 		case "/vmm.ping":
 			return http.StatusOK, `{"version":"v54.0"}`
 		case "/vm.info":
-			return http.StatusOK, `{"state":"Paused"}`
+			return http.StatusOK, `{"state":"` + state + `"}`
 		}
 		return http.StatusNoContent, ""
 	}}
+}
+
+// A VM that already runs may have written to its disks before the lifecycle
+// was ready for it to.
+func TestRestore_FailsForAVMThatIsNotPaused(t *testing.T) {
+	n := newNode(t)
+	f := inState("Running")
 	f.listen(t, n.apiSocket())
 
 	err := n.driver.Restore(context.Background(), "m2", n.restoreSpec("tap-m2"))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "Paused")
+	assert.Contains(t, err.Error(), "the VM is Running, not Paused")
 }

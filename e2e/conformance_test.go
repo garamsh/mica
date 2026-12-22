@@ -76,4 +76,11 @@ func TestE2E_RuntimeAPIConformance(t *testing.T) {
 		HostDirectory:    share,
 		BootSet:          &runtimeapitest.BootSetFiles{Kernel: kernel, Initrd: osFormInitrd(t)},
 	})
+	t.Run("Claims", func(t *testing.T) {
+		claim := newClaim(t, n, "conformance", 96<<20)
+		runtimeapitest.Claims(t, runtimeapitest.Config{
+			Conn: conn, ImageDigest: image.Digest, ExecPrefix: []string{"/bin/entry"},
+			Pods: true, ClaimDirectory: claim.publish(t, "conformance"),
+		})
+	})
 }

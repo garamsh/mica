@@ -878,3 +878,41 @@ func TestExec_InputAndTimeoutAreInTheRepeatKey(t *testing.T) {
 	_, err = e.svc.Exec(ctx, "m", "x", "r", other)
 	requireKind(t, err, machine.ErrConflict)
 }
+
+// A held command is asked of the guest only where its agent serves the hold,
+// and runs all the same where it does not. Its reads are the held ones either
+// way, and a repeat is compared by what was asked.
+func TestExec_HoldsItsOutputWhereTheAgentCan(t *testing.T) {
+	ctx := context.Background()
+	for name, features := range map[string][]string{"served": {machine.FeatureHoldOutput}, "not served": nil} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv()
+			e.guest.SetAgent(machine.GuestAgent{Version: "x", Features: features})
+			e.inState(t, "m", machine.StateRunning)
+			spec := machine.ExecSpec{Command: []string{"cat"}, HoldOutput: true}
+
+			_, err := e.svc.Exec(ctx, "m", "x", "r", spec)
+			require.NoError(t, err)
+			_, err = e.svc.Exec(ctx, "m", "x", "r", spec)
+			require.NoError(t, err, "the same call repeated")
+			assert.Equal(t, features != nil, e.guest.Held("x"))
+			_, err = e.svc.ReadExecOutput(ctx, "m", "x", 0, 0, func(machine.OutputChunk) error { return nil })
+			require.NoError(t, err)
+			held, all := e.guest.Reads("x")
+			assert.Equal(t, []int{1, 1}, []int{held, all}, "the guest is told that the read is a held command's")
+
+			// Control: a command that is not held is read as one that is not.
+			_, err = e.svc.Exec(ctx, "m", "y", "r2", machine.ExecSpec{Command: []string{"cat"}})
+			require.NoError(t, err)
+			_, err = e.svc.ReadExecOutput(ctx, "m", "y", 0, 0, func(machine.OutputChunk) error { return nil })
+			require.NoError(t, err)
+			held, all = e.guest.Reads("y")
+			assert.Equal(t, []int{0, 1}, []int{held, all})
+
+			other := spec
+			other.HoldOutput = false
+			_, err = e.svc.Exec(ctx, "m", "x", "r", other)
+			requireKind(t, err, machine.ErrConflict)
+		})
+	}
+}

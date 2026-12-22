@@ -32,6 +32,32 @@ func NewError(kind OutcomeKind, reason string) error {
 	return withDetail.Err()
 }
 
+// NewStaleVolume returns the failed-precondition error that refuses a restore
+// whose claim volume is not the disk the snapshot recorded, naming the volume.
+func NewStaleVolume(reason, volume string) error {
+	st := status.New(codes.FailedPrecondition, reason)
+	withDetail, err := st.WithDetails(&Failure{Kind: OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, Reason: reason, StaleVolume: volume})
+	if err != nil {
+		return st.Err()
+	}
+	return withDetail.Err()
+}
+
+// StaleVolume returns the claim volume the Failure detail of the error names,
+// and whether it names one.
+func StaleVolume(err error) (string, bool) {
+	var withStatus interface{ GRPCStatus() *status.Status }
+	if err == nil || !errors.As(err, &withStatus) {
+		return "", false
+	}
+	for _, detail := range withStatus.GRPCStatus().Details() {
+		if failure, ok := detail.(*Failure); ok && failure.GetStaleVolume() != "" {
+			return failure.GetStaleVolume(), true
+		}
+	}
+	return "", false
+}
+
 // NewOutputGone returns the failed-precondition error that answers a read of
 // exec output before the earliest offset still held, carrying that offset as
 // an OutputGone detail beside the Failure.

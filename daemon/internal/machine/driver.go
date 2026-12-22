@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"time"
@@ -122,7 +123,8 @@ type NetworkDevice struct {
 }
 
 // BootSpec is what a Driver needs from the lifecycle to boot a Machine.
-// Devices are in boot order: the image, then the root disk.
+// Devices are in boot order: the image, then the root disk, then the disks of
+// the claim volumes.
 type BootSpec struct {
 	Devices []BlockDevice
 	// RecordedDisks are the disks a restored snapshot recorded, which its saved
@@ -333,6 +335,10 @@ type ProcessDescription struct {
 	// PageServer is the Driver's, for a restore whose guest memory is served
 	// through userfaultfd; nil for any other start.
 	PageServer *PageServer
+	// HeldFiles are the lifecycle's, never the Driver's: open files the
+	// supervisor and the VMM keep open as long as they run, so the locks on them
+	// outlive micad (ADR 0221).
+	HeldFiles []*os.File
 }
 
 // PageServer is what the supervisor starts before the VMM, confined as the VMM
@@ -449,8 +455,8 @@ type Driver interface {
 	// restore, at their fixed paths and none other (ADR 0027).
 	DescribeRestore(ctx context.Context, id MachineID, spec BootSpec, files []string) (ProcessDescription, error)
 	// Restore sees the snapshot loaded into the started VMM, which a VMM that
-	// restores from its command line has done as it started, and the guest
-	// resumed. It is given the boot description DescribeRestore was, as Boot
+	// restores from its command line does as it starts, and leaves the VM
+	// paused: Resume runs it. It is given the boot description DescribeRestore was, as Boot
 	// is, so the Driver keeps nothing between the two calls.
 	Restore(ctx context.Context, id MachineID, spec BootSpec) error
 	// Observe sets the function the Driver calls for each event it raises on

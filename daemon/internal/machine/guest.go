@@ -36,6 +36,10 @@ type ExecSpec struct {
 	// Container is the container of a Pod-form Machine whose root the command
 	// runs in; empty is the guest's own root.
 	Container string
+	// HoldOutput has the command wait while the output its client has not taken
+	// fills what the guest keeps (OutputRead). A guest whose agent does not serve
+	// FeatureHoldOutput runs it without waiting.
+	HoldOutput bool
 }
 
 // TerminalSize is a terminal's window size in character cells, each 1 to
@@ -67,6 +71,10 @@ const FeatureTerminal = "terminal/v1"
 // §Hello). An agent that does not serve it refuses the call as one it does
 // not know, so a removal is asked only of a guest that named it at its boot.
 const FeatureRemoveFile = "remove-file/v1"
+
+// FeatureHoldOutput is the Guest Agent's feature of ExecSpec.HoldOutput
+// (guest.md §Hello).
+const FeatureHoldOutput = "hold-output/v1"
 
 // GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
 // boot: its version, and the features both it and the daemon serve.
@@ -129,6 +137,22 @@ type ExecInput struct {
 	Accepted uint64
 	// Closed is the input closed.
 	Closed bool
+}
+
+// OutputRead is where a read of an exec's output starts.
+type OutputRead struct {
+	// After is the offset the read starts after. Of a held command it also says
+	// that the client has taken everything before it.
+	After uint64
+	// Tail, when non-zero, starts the read that many bytes before the end of the
+	// output held, or at the earliest byte held if fewer are held, and is used
+	// with a zero After.
+	Tail uint64
+	// Held is a read of a command started with ExecSpec.HoldOutput. Only its
+	// client knows what it has taken, so a stream that broke after a chunk ends
+	// the read with ExecStarted for the client to read again, and is not resumed
+	// after the last chunk sent.
+	Held bool
 }
 
 // OutputStream names which of the command's streams a chunk came from.
@@ -203,6 +227,9 @@ var (
 	// sent to an agent that does not serve FeatureContainers: it would mount
 	// nothing of the Pod, so the boot is refused before the description is sent.
 	ErrPodUnsupported = errors.New("the Guest Agent does not serve " + FeatureContainers + ", which a Pod-form Machine needs")
+	// ErrClaimsUnsupported is what Boot returns for a claim volume of an agent
+	// that does not serve FeatureClaims, before the description is sent.
+	ErrClaimsUnsupported = errors.New("the Guest Agent does not serve " + FeatureClaims + ", which a claim volume needs")
 	// ErrContainerAbsent is a container the guest does not hold.
 	ErrContainerAbsent = errors.New("the guest holds no such container")
 	// ErrGuestUnreachable is a call that did not reach the Guest Agent.
@@ -364,6 +391,14 @@ type Guest interface {
 	StartContainer(ctx context.Context, id MachineID, name string) (GuestContainerStatus, error)
 	StopContainer(ctx context.Context, id MachineID, name string, signal int32, grace time.Duration) (GuestContainerStatus, error)
 	DeleteContainer(ctx context.Context, id MachineID, name string) error
+	// SyncClaims has the guest write out what it holds of its claim volumes,
+	// however long that takes, and FreezeClaims has it freeze their filesystems,
+	// whole on their disks, until ThawClaims or for 10 seconds from the call
+	// (guest.md; feature FeatureClaims). CatchUp thaws them too. Repeating each
+	// is safe.
+	SyncClaims(ctx context.Context, id MachineID) error
+	FreezeClaims(ctx context.Context, id MachineID) error
+	ThawClaims(ctx context.Context, id MachineID) error
 	// CatchUp brings a restored guest up to date and returns when it has caught
 	// up. Repeating it with the same restore ID is safe (ADR 0016).
 	CatchUp(ctx context.Context, id MachineID, catchUp CatchUp) error
@@ -372,12 +407,9 @@ type Guest interface {
 	Exec(ctx context.Context, id MachineID, exec ExecID, spec ExecSpec) (ExecRecord, error)
 	// ReadExecOutput sends the chunks that end after the offset, in order, then
 	// returns the exec's record, whose Status is ExecStarted while the command
-	// runs. A non-zero tail starts that many bytes before the end of the output
-	// held, or at the earliest byte held if fewer are held, and is used with a
-	// zero offset. An offset before the guest's earliest held is an
-	// *OutputGoneError. It returns ErrExecAbsent for an exec the guest does not
-	// hold.
-	ReadExecOutput(ctx context.Context, id MachineID, exec ExecID, after, tail uint64, send func(OutputChunk) error) (ExecRecord, error)
+	// runs. An offset before the guest's earliest held is an *OutputGoneError.
+	// It returns ErrExecAbsent for an exec the guest does not hold.
+	ReadExecOutput(ctx context.Context, id MachineID, exec ExecID, read OutputRead, send func(OutputChunk) error) (ExecRecord, error)
 	// WatchProbes sends the result of every probe the guest runs, as the guest
 	// reports them: the current results on open and then each change. It
 	// returns nil when the guest ends the stream, which it does after the

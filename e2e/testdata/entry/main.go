@@ -3,8 +3,8 @@
 // of an exec, or as arguments of the image's entrypoint, it does one short thing: "echo WORDS..."
 // prints them, "exit N" ends with code N, "cat FILE" prints the file, "ls DIR" prints the names in
 // the directory, one to a line, "put FILE WORDS..." writes them to the start of the file and syncs it,
-// "head FILE N" prints its first N bytes, "now" prints the guest's wall clock in nanoseconds since
-// the epoch, "console WORDS..." writes them to the guest's console, "dial HOST:PORT" opens a TCP
+// "head FILE N" prints its first N bytes, "noise N" prints N bytes that math/rand/v2's ChaCha8 makes
+// of a seed of zeros, "now" prints the guest's wall clock in nanoseconds since the epoch, "console WORDS..." writes them to the guest's console, "dial HOST:PORT" opens a TCP
 // connection and prints connected, refused or timeout, and "listen PORT..." accepts TCP connections
 // on each port, prints "listening PORT" once each is bound, and stays running, "serve PORT" answers
 // HTTP on the port, 200 to GET /ok, 500 to GET /broken and 404 to any other path, prints "serving
@@ -17,19 +17,26 @@
 // "mount-check PATH" prints one line saying whether PATH is a mount, whether it holds an ext4
 // filesystem and whether a file written there reads back, and stays running, as "mount-check-once
 // PATH" does not, "disk-size PATH" prints the size of the filesystem under PATH and of the block
-// device it is on, in bytes, "pwd" prints the working directory the program runs in and stays
+// device it is on, in bytes, "make-tree DIR" makes files, directories and links of several modes and
+// owners under DIR and syncs none, "list-tree DIR" prints one line for each entry under DIR with its
+// mode, owner, group and content, "fill FILE" writes the file until a write fails and prints how,
+// "remove FILE" removes it, "pwd" prints the working directory the program runs in and stays
 // running, and the programs "copy", "wait", "getenv", "cwd" and "id" that the runtime API's
 // conformance test runs, whose contract is its Config.ExecPrefix's.
 package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,6 +150,15 @@ func command(name string, args []string) {
 		}
 		os.Stdout.Write(buf[:n])
 		file.Close()
+	case "noise":
+		size, err := strconv.ParseInt(args[0], 10, 64)
+		if err == nil {
+			_, err = io.CopyN(os.Stdout, rand.NewChaCha8([32]byte{}), size)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	case "console":
 		console, err := os.OpenFile("/dev/console", os.O_WRONLY, 0)
 		if err != nil {
@@ -186,6 +202,23 @@ func command(name string, args []string) {
 		mountCheck(args[0])
 	case "disk-size":
 		diskSize(args[0])
+	case "make-tree":
+		if err := makeTree(args[0]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	case "list-tree":
+		if err := listTree(args[0]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	case "fill":
+		fill(args[0])
+	case "remove":
+		if err := os.Remove(args[0]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	case "stat":
 		info, err := os.Stat(args[0])
 		if err != nil {
@@ -219,6 +252,93 @@ func specialBits(mode os.FileMode) os.FileMode {
 		bits |= 0o1000
 	}
 	return bits
+}
+
+// makeTree makes the tree listTree prints, leaving it in the guest's page cache.
+func makeTree(root string) error {
+	type item struct {
+		name     string
+		mode     os.FileMode
+		uid, gid int
+		content  string
+	}
+	for _, d := range []item{{"src", 0o755, 0, 0, ""}, {"src/private", 0o700, 1000, 1001, ""}, {"src/shared", os.ModeSticky | 0o777, 0, 2000, ""}} {
+		path := root + "/" + d.name
+		if err := errors.Join(os.Mkdir(path, 0o700), os.Chown(path, d.uid, d.gid), os.Chmod(path, d.mode)); err != nil {
+			return err
+		}
+	}
+	for _, f := range []item{
+		{"src/main.go", 0o644, 0, 0, "package main"},
+		{"src/private/key", 0o600, 1000, 1001, "a secret of uid 1000"},
+		{"src/run.sh", 0o755, 65532, 65532, "#!/bin/sh"},
+		{"src/shared/setuid", os.ModeSetuid | 0o755, 1000, 1000, "x"},
+		{"src/big", 0o640, 0, 2000, strings.Repeat("0123456789abcdef", 1<<18)},
+	} {
+		path := root + "/" + f.name
+		if err := errors.Join(os.WriteFile(path, []byte(f.content), 0o600), os.Chown(path, f.uid, f.gid), os.Chmod(path, f.mode)); err != nil {
+			return err
+		}
+	}
+	return errors.Join(
+		os.Symlink("src/main.go", root+"/relative"),
+		os.Symlink("/etc/passwd", root+"/absolute"),
+		os.Symlink("nowhere", root+"/src/dangling"),
+		os.Lchown(root+"/relative", 1000, 1001),
+		os.Link(root+"/src/main.go", root+"/hard"),
+	)
+}
+
+// listTree prints each entry under root: its path, mode, owner, group and link count, and a file's
+// size and hash or a link's target.
+func listTree(root string) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == root {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		st := info.Sys().(*syscall.Stat_t)
+		line := fmt.Sprintf("%s %s %d:%d", strings.TrimPrefix(path, root+"/"), info.Mode(), st.Uid, st.Gid)
+		switch {
+		case info.Mode().IsRegular():
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			line += fmt.Sprintf(" links=%d size=%d sha256=%x", st.Nlink, len(content), sha256.Sum256(content))
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			line += " -> " + target
+		}
+		fmt.Println(line)
+		return nil
+	})
+}
+
+// fill writes path until a write or its sync fails, and prints why.
+func fill(path string) {
+	file, err := os.Create(path)
+	if err != nil {
+		fmt.Println("error", err)
+		return
+	}
+	defer file.Close()
+	for chunk := make([]byte, 1<<20); err == nil; {
+		if _, err = file.Write(chunk); err == nil {
+			err = file.Sync()
+		}
+	}
+	if errors.Is(err, syscall.ENOSPC) {
+		fmt.Println("no space")
+		return
+	}
+	fmt.Println("error", err)
 }
 
 // probe prints the program's identity and the named environment variables, and stays running.
