@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +27,12 @@ func serveAt(t *testing.T, fake v1alpha1.ShimServiceServer, path string) func() 
 	t.Helper()
 	lis, err := net.Listen("unix", path)
 	require.NoError(t, err)
+	return serve(t, fake, lis)
+}
+
+// serve serves fake on lis and answers the function that stops it.
+func serve(t *testing.T, fake v1alpha1.ShimServiceServer, lis net.Listener) func() {
+	t.Helper()
 	srv := grpc.NewServer()
 	v1alpha1.RegisterShimServiceServer(srv, fake)
 	go func() { _ = srv.Serve(lis) }()
@@ -99,7 +106,10 @@ type execAnswering struct {
 
 func (e *execAnswering) Exec(ctx context.Context, _ *v1alpha1.ExecRequest) (*v1alpha1.ExecResponse, error) {
 	e.calls.Add(1)
-	return nil, e.exec(ctx)
+	if err := e.exec(ctx); err != nil {
+		return nil, err
+	}
+	return &v1alpha1.ExecResponse{}, nil
 }
 
 // A status the node agent answers is the call's answer, Unavailable included,
@@ -116,23 +126,58 @@ func TestExec_NodeAgentUnavailableIsAnsweredOnce(t *testing.T) {
 	assert.EqualValues(t, 1, agent.calls.Load())
 }
 
+// cutListener breaks the connections it accepted while it goes on listening.
+type cutListener struct {
+	net.Listener
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func (l *cutListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.conns = append(l.conns, conn)
+	}
+	return conn, err
+}
+
+func (l *cutListener) cut() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, conn := range l.conns {
+		_ = conn.Close()
+	}
+	l.conns = nil
+}
+
 // A call the node agent had taken when its connection broke is not sent again.
+// The node agent stays reachable, so a second send would reach it.
 func TestExec_CallLostInFlightIsNotSentAgain(t *testing.T) {
-	var stop func()
+	dir, err := os.MkdirTemp("", "shimapi")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "shim.sock")
+	inner, err := net.Listen("unix", path)
+	require.NoError(t, err)
+	lis := &cutListener{Listener: inner}
+
 	agent := &execAnswering{Fake: shimapifake.New()}
 	agent.exec = func(ctx context.Context) error {
-		go stop()
+		if agent.calls.Load() > 1 {
+			return nil
+		}
+		go lis.cut()
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	f, stopFn, path := connectBound(t, agent, 5*time.Second)
-	stop = stopFn
-	go func() {
-		time.Sleep(time.Second)
-		serveAt(t, agent, path)
-	}()
-	err := f.Exec(t.Context(), forward.ExecProcess{ContainerID: "pod-1", ExecID: "e1", Spec: []byte(`{}`)})
+	serve(t, agent, lis)
+	f, err := forward.ConnectBound(t.Context(), forward.Config{RuntimeHandler: "mvmd-light", Socket: path}, 5*time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.Close() })
+
+	err = f.Exec(t.Context(), forward.ExecProcess{ContainerID: "pod-1", ExecID: "e1", Spec: []byte(`{}`)})
 	require.ErrorIs(t, err, forward.ErrUnavailable)
-	time.Sleep(2 * time.Second)
 	assert.EqualValues(t, 1, agent.calls.Load())
 }

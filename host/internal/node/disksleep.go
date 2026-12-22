@@ -319,6 +319,9 @@ func (s *Shim) woken(ctx context.Context, target *vm, runtime v1alpha2.RuntimeSe
 	if !disk.Template {
 		cur.StaleSnapshots = append(cur.StaleSnapshots, disk.Snapshot)
 	}
+	if disk.Template && cur.FromTemplate != nil {
+		s.logTemplateRestore(cur.Pod, *cur.FromTemplate)
+	}
 	claimed := cur.FromTemplate != nil && cur.FromTemplate.Pooled
 	if cur.FromTemplate != nil {
 		cur.FromTemplate.Pooled = false

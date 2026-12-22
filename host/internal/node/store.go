@@ -159,6 +159,11 @@ type templateStart struct {
 	// runs with, by Kubernetes name, which a container made in the restored
 	// VM must have the same of.
 	Env map[string]string `json:"env,omitempty"`
+	// Template is the Sandbox's SandboxTemplate, as namespace/name, and
+	// Combination the plugins the snapshot bakes, empty for the template's own
+	// snapshot; the restore's log line names both.
+	Template    string `json:"template,omitempty"`
+	Combination string `json:"combination,omitempty"`
 }
 
 // templateSnapshot is a template snapshot the node holds (ADR 0172).

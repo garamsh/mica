@@ -359,7 +359,7 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 	_, pooled := obj.Labels[labelWarmPool]
 	if held, ok := t.held(job.key); ok {
 		t.asked(job.key)
-		return &templateStart{Key: job.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled, Env: held.Env}, nil
+		return &templateStart{Key: job.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled, Env: held.Env, Template: job.template, Combination: held.Combination}, nil
 	}
 	if len(job.baked) > 0 && t.asked(job.key) >= bakeAsks {
 		t.queue(job)
@@ -370,7 +370,7 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 		return nil, nil
 	}
 	t.asked(base.key)
-	return &templateStart{Key: base.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled, Env: held.Env}, nil
+	return &templateStart{Key: base.key, Snapshot: held.Snapshot, Hostname: hostnameOf(sandbox.Name), MemoryBytes: held.MemoryBytes, Pooled: pooled, Env: held.Env, Template: base.template}, nil
 }
 
 // queue asks for job's template snapshot to be made, once.
@@ -743,6 +743,20 @@ func (s *Shim) templateStartFor(ctx context.Context, c *container, plan *podPlan
 // with a new identity.
 func templateDisk(from *templateStart) diskSleep {
 	return diskSleep{Snapshot: from.Snapshot, MemoryBytes: from.MemoryBytes, Ended: true, Template: true, Hostname: from.Hostname}
+}
+
+// logTemplateRestore says which template snapshot the VM of the Sandbox of pod
+// was restored from: the template's own or a plugin combination's.
+func (s *Shim) logTemplateRestore(pod pod, from templateStart) {
+	source := "template"
+	if from.Combination != "" {
+		source = "combination"
+	}
+	attrs := []any{"source", source, "snapshot", from.Snapshot.ID, "template", from.Template, "namespace", pod.Namespace, "sandbox", pod.Name}
+	if from.Combination != "" {
+		attrs = append(attrs, "combination", from.Combination)
+	}
+	s.log.Info("restored a Sandbox's VM from a template snapshot", attrs...)
 }
 
 // poolFromTemplate starts a warm pool's container: its VM waits on the
