@@ -1,6 +1,6 @@
 # ADR 0205: A call the shim forwards waits up to thirty seconds for the node agent to be reachable before it fails Unavailable, amending ADR 0201
 
-> Status: proposed
+> Status: accepted
 > Date: 2026-12-21
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

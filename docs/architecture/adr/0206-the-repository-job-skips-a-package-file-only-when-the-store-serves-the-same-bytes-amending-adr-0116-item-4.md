@@ -1,6 +1,6 @@
 # ADR 0206: The repository job skips a package file only when the store serves the same bytes, amending ADR 0116 item 4
 
-> Status: proposed
+> Status: accepted
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
