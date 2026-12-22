@@ -99,10 +99,10 @@ github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeO
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/fxamacker/cbor/v2 v2.9.1 h1:2rWm8B193Ll4VdjsJY28jxs70IdDsHRWgQYAI80+rMQ=
 github.com/fxamacker/cbor/v2 v2.9.1/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
-github.com/garamsh/sluice/egressapi v0.1.0-dev.5.0.20261222231208-ce65f2ce46df h1:PfspjH9m+LWsF7XRjxkznH2s28U2BcgeHUGryKseaBI=
-github.com/garamsh/sluice/egressapi v0.1.0-dev.5.0.20261222231208-ce65f2ce46df/go.mod h1:+52B952J2FB2XMErIyW9karHOoUm9oaI1B3YDHMLU/k=
-github.com/garamsh/sluice/sealed v0.1.0-dev.5.0.20261222231208-ce65f2ce46df h1:CUiD+m9p2zHlD7Hz4URMZbc7MgcqN1NA6fMDnDm9zZA=
-github.com/garamsh/sluice/sealed v0.1.0-dev.5.0.20261222231208-ce65f2ce46df/go.mod h1:DsK83vkTw50dTS2CkUegzcBTqu4doc37SYEYFSrPz/c=
+github.com/garamsh/sluice/egressapi v0.1.0-dev.6 h1:kKsm6XjsuLUqO4Vnp/Ahi+obbJoXOuqj6CLAaAKth2M=
+github.com/garamsh/sluice/egressapi v0.1.0-dev.6/go.mod h1:3HHfSHHvznEZZMGn1ByG5BJtghtTd60Rsr7WLxdn9ng=
+github.com/garamsh/sluice/sealed v0.1.0-dev.6 h1:dU3Y19mT4j5/ER37Ay9pTMo+GjENauvma7+sezLFS9A=
+github.com/garamsh/sluice/sealed v0.1.0-dev.6/go.mod h1:DsK83vkTw50dTS2CkUegzcBTqu4doc37SYEYFSrPz/c=
 github.com/go-chi/chi/v5 v5.3.1 h1:3j4HZLGZQ3JpMCrPJF/Jl3mYJfWLKBfNJ6quurUGCf8=
 github.com/go-chi/chi/v5 v5.3.1/go.mod h1:R+tYY2hNuVUUjxoPtqUdgBqevM9s9njzkTLutVsOCto=
 github.com/go-jose/go-jose/v4 v4.1.9 h1:pKfeQkig1NmgK4hJrZYXLEYURXfoJB61Larw0uIW4gY=

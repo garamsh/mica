@@ -177,7 +177,7 @@ gateway:
   image:
     repository: registry.garam.sh/sluice
     # The sluice release MICA pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
-    tag: v0.1.0-dev.5
+    tag: v0.1.0-dev.6
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
