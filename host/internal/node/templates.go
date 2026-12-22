@@ -469,9 +469,10 @@ func keyed(containers []corev1.Container) []corev1.Container {
 }
 
 // templateKey is the hex SHA-256 of everything a template's VM depends on:
-// the handler, its drivers' versions and the Guest Agent they boot, the Pod's
-// containers (each's role and spec, so an image, command, environment or
-// limit that changes is another key), its volumes, the vCPUs, memory and root
+// the handler, its drivers' versions and the Guest Agent they boot, the
+// handler's default kernel, the Pod's containers (each's role and spec, so an
+// image, command, environment or limit that changes is another key), its
+// volumes, the vCPUs, memory and root
 // disk every Sandbox of the template boots with, and the plugins baked into it
 // (ADR 0122 item 7, ADR 0184). A change to any of them is another template
 // snapshot; a plugin of tools only, attached after a restore, is none.
@@ -479,6 +480,15 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string
 	var drivers []string
 	for _, d := range info.GetDrivers() {
 		drivers = append(drivers, d.GetDriver().GetName()+"@"+d.GetDriver().GetVersion()+"@"+d.GetCpuModel()+"@"+d.GetGuestAgentDigest())
+	}
+	// A restore takes a snapshot of any kernel (ADR 0209), so without the
+	// default kernel in the key a template would go on giving new Sandboxes
+	// the kernel of before an upgrade.
+	var kernel string
+	for _, k := range info.GetKernels() {
+		if k.GetIsDefault() {
+			kernel = k.GetDigest()
+		}
 	}
 	var volumes []json.RawMessage
 	for _, v := range job.plan.volumes {
@@ -491,6 +501,7 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string
 	spec := job.plan.spec
 	raw, err := json.Marshal(struct {
 		Template, Handler, Plugins string
+		Kernel                     string
 		Drivers                    []string
 		Init, Containers           []corev1.Container
 		Volumes                    []json.RawMessage
@@ -498,7 +509,7 @@ func templateKey(job templateJob, info *v1alpha2.GetRuntimeInfoResponse) (string
 		Share                      bool
 		CPUs                       uint32
 		MemoryBytes, RootDiskBytes uint64
-	}{job.template, job.handler, combination(job.baked), drivers, keyed(spec.InitContainers), keyed(spec.Containers), volumes, job.plan.layout.Containers, job.plan.share,
+	}{job.template, job.handler, combination(job.baked), kernel, drivers, keyed(spec.InitContainers), keyed(spec.Containers), volumes, job.plan.layout.Containers, job.plan.share,
 		job.plan.size.resources.GetCpuCount(), job.plan.size.resources.GetMemoryBytes(), job.plan.size.rootDiskBytes})
 	if err != nil {
 		return "", fmt.Errorf("encode the template's key: %w", err)

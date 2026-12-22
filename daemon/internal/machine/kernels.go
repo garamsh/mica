@@ -36,21 +36,15 @@ func (k Kernels) resolve(name string) (string, KernelFile, bool) {
 	return name, file, ok
 }
 
-// matching returns the name of an offered kernel with the digest. Of several
-// it prefers the preferred name, then the default, then the first by name.
-func (k Kernels) matching(digest, preferred string) (string, bool) {
-	if digest == "" {
-		return "", false
-	}
-	for _, name := range []string{preferred, k.Default} {
+// restored returns the name a Machine restored from a snapshot records, which
+// is what its next start boots: that of an offered kernel with the snapshot's
+// digest, and of several the preferred name, then the default, then the first
+// by name; the node's default when none has the digest (ADR 0209).
+func (k Kernels) restored(digest, preferred string) string {
+	for _, name := range append([]string{preferred, k.Default}, k.Names()...) {
 		if f, ok := k.Offered[name]; ok && f.SHA256 == digest {
-			return name, true
+			return name
 		}
 	}
-	for _, name := range k.Names() {
-		if k.Offered[name].SHA256 == digest {
-			return name, true
-		}
-	}
-	return "", false
+	return k.Default
 }

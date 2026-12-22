@@ -247,9 +247,10 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	if err := s.overLimits(held.Spec.Resources, held.Spec.Ceiling, ErrPreconditionFailed); err != nil {
 		return err
 	}
-	kernel, ok := s.kernels.matching(held.Compat.KernelDigest, held.Compat.KernelName)
-	if !ok {
-		return fail(ErrPreconditionFailed, "snapshot %q was made with a kernel of digest %q, which the node does not offer", snapshot, held.Compat.KernelDigest)
+	// The guest's kernel is in the snapshot's memory, so the node need not
+	// offer it (ADR 0209); only its digest must be known, to be recorded.
+	if held.Compat.KernelDigest == "" {
+		return fail(ErrPreconditionFailed, "snapshot %q records no kernel digest", snapshot)
 	}
 	// Shared until the record is set, as Create holds it.
 	var images []BlockDevice
@@ -308,7 +309,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	}
 	t.network = true
 	spec := Spec{
-		Image: held.Spec.Image, Resources: held.Spec.Resources, Ceiling: held.Spec.Ceiling, RootDiskBytes: held.Spec.RootDiskBytes, Kernel: kernel, Policy: policy.clone(),
+		Image: held.Spec.Image, Resources: held.Spec.Resources, Ceiling: held.Spec.Ceiling, RootDiskBytes: held.Spec.RootDiskBytes, Kernel: s.kernels.restored(held.Compat.KernelDigest, held.Compat.KernelName), Policy: policy.clone(),
 		Command: cloneNonEmpty(held.Spec.Command), Args: cloneNonEmpty(held.Spec.Args), Env: cloneNonEmpty(held.Spec.Env), User: held.Spec.User, Files: cloneFiles(held.Spec.Files), WorkingDir: held.Spec.WorkingDir, Probes: cloneProbes(held.Spec.Probes), Annotations: cloneAnnotations(held.Spec.Annotations),
 		RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname, Pod: held.Spec.Pod.clone(),
 	}
@@ -618,7 +619,8 @@ func (s *service) DeleteSnapshotRef(ctx context.Context, ref SnapshotRef) error 
 }
 
 // compatible reports whether a snapshot made on c can be restored on a node
-// that is on. The kernel digest is recorded and not compared.
+// that is on. The kernel digest is recorded and not compared: the kernel is in
+// the snapshot's memory (ADR 0209).
 func (c SnapshotCompat) compatible(on SnapshotCompat) bool {
 	return c.Driver == on.Driver && c.Version == on.Version && c.CPUModel == on.CPUModel
 }

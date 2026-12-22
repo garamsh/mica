@@ -1361,8 +1361,10 @@ type Machine struct {
 	// one its snapshot recorded for a Machine restored from it. Empty for a
 	// Machine that has never booted.
 	KernelDigest string `protobuf:"bytes,11,opt,name=kernel_digest,json=kernelDigest,proto3" json:"kernel_digest,omitempty"`
-	// The name of the node's guest kernel the Machine boots, recorded at Create.
-	// Empty for a Machine recorded before kernels had names, which boots the
+	// The name of the node's guest kernel the Machine's next start boots,
+	// recorded at Create, or at a restore: the name the node offers the
+	// snapshot's kernel_digest under, or its default when it offers it under
+	// none. Empty for a Machine recorded before kernels had names, which boots the
 	// node's default.
 	Kernel string `protobuf:"bytes,12,opt,name=kernel,proto3" json:"kernel,omitempty"`
 	// The digest of the image the Machine was created or restored from, in the
@@ -11095,7 +11097,8 @@ type Snapshot struct {
 	// running when the snapshot was taken. Empty when the snapshot recorded none.
 	KernelDigest string `protobuf:"bytes,7,opt,name=kernel_digest,json=kernelDigest,proto3" json:"kernel_digest,omitempty"`
 	// The name the snapshot's Machine had recorded for its kernel. Empty when the
-	// snapshot recorded none. A restore matches on kernel_digest alone.
+	// snapshot recorded none. A restore needs no kernel: the node may offer
+	// neither the name nor the digest.
 	Kernel string `protobuf:"bytes,9,opt,name=kernel,proto3" json:"kernel,omitempty"`
 	// The disks the snapshot's Machine had attached. A restore takes exactly
 	// these, and is refused for one the node does not hold, one a Machine holds

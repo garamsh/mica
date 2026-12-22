@@ -243,8 +243,10 @@ message Machine {
   // one its snapshot recorded for a Machine restored from it. Empty for a
   // Machine that has never booted.
   string kernel_digest = 11;
-  // The name of the node's guest kernel the Machine boots, recorded at Create.
-  // Empty for a Machine recorded before kernels had names, which boots the
+  // The name of the node's guest kernel the Machine's next start boots,
+  // recorded at Create, or at a restore: the name the node offers the
+  // snapshot's kernel_digest under, or its default when it offers it under
+  // none. Empty for a Machine recorded before kernels had names, which boots the
   // node's default.
   string kernel = 12;
   // The digest of the image the Machine was created or restored from, in the
@@ -1941,7 +1943,8 @@ message Snapshot {
   // running when the snapshot was taken. Empty when the snapshot recorded none.
   string kernel_digest = 7;
   // The name the snapshot's Machine had recorded for its kernel. Empty when the
-  // snapshot recorded none. A restore matches on kernel_digest alone.
+  // snapshot recorded none. A restore needs no kernel: the node may offer
+  // neither the name nor the digest.
   string kernel = 9;
   // The disks the snapshot's Machine had attached. A restore takes exactly
   // these, and is refused for one the node does not hold, one a Machine holds
