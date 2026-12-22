@@ -596,7 +596,7 @@ func TestARestartInTheMiddleOfAnOutputNeitherLosesNorRepeats(t *testing.T) {
 	output := numbered(1 << 20)
 	rt.endExec(id, output)
 	blocked(t, r)
-	got := make([]byte, 100_000)
+	got := make([]byte, 96<<10) // whole pages, so the FIFO fills again
 	_, err = io.ReadFull(r, got)
 	require.NoError(t, err)
 	blocked(t, r)

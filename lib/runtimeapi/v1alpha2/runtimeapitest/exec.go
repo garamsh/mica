@@ -150,7 +150,7 @@ func Exec(t *testing.T, cfg Config) {
 	})
 
 	t.Run("held output", func(t *testing.T) {
-		require.GreaterOrEqual(t, r.info().GetRelease(), uint32(16), "hold_output is release 16")
+		require.GreaterOrEqual(t, r.info().GetRelease(), uint32(17), "hold_output is release 17")
 		req := r.execRequest(id, r.name("held"), r.program("copy"))
 		req.Stdin, req.HoldOutput = true, true
 		_, err := r.c.Exec(r.ctx(), req)

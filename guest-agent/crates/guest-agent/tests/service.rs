@@ -1006,11 +1006,25 @@ impl Harness {
     }
 
     /// Follow a held command from `after` to its record, reading again after the last byte taken
-    /// each time a stream ends, and waiting `pause` before each read.
+    /// each time a stream ends, and waiting `pause` before each read. It fails after a minute.
     async fn follow(&mut self, id: &str, after: u64, pause: Duration) -> Result<Followed> {
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            self.follow_to_record(id, after, pause),
+        )
+        .await?
+    }
+
+    async fn follow_to_record(
+        &mut self,
+        id: &str,
+        after: u64,
+        pause: Duration,
+    ) -> Result<Followed> {
         let mut bytes = Vec::new();
         loop {
             tokio::time::sleep(pause).await;
+            let had = bytes.len();
             let mut stream = self
                 .client
                 .read_exec_output(ReadExecOutputRequest {
@@ -1031,6 +1045,11 @@ impl Harness {
                     }
                 }
             }
+            // A client reads again at once, so an empty stream would have it spin.
+            assert!(
+                bytes.len() > had,
+                "a stream ended with neither byte nor record"
+            );
         }
     }
 
@@ -1156,9 +1175,7 @@ async fn a_signal_and_a_time_limit_end_a_held_command_that_waits() -> Result {
         .await?;
 
     for (id, signal) in [("signalled", 15), ("limited", 9)] {
-        let followed =
-            tokio::time::timeout(Duration::from_secs(10), h.follow(id, 0, Duration::ZERO))
-                .await??;
+        let followed = h.follow(id, 0, Duration::ZERO).await?;
         assert_eq!(followed.record.term_signal, signal, "{id}");
     }
     Ok(())

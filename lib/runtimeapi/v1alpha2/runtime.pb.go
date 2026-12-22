@@ -8977,7 +8977,7 @@ type ExecRequest struct {
 	// is not running PRECONDITION_FAILED, except where a call only reads what a
 	// container's process left.
 	Container string `protobuf:"bytes,11,opt,name=container,proto3" json:"container,omitempty"`
-	// Optional (release 16, runtime-api.md, RA-198). Hold the command for the
+	// Optional (release 17, runtime-api.md, RA-201). Hold the command for the
 	// client that follows its output: it waits in its write, as on a pipe, while
 	// the output the client has not taken fills what the guest keeps. A read with
 	// after_offset says that everything before the offset was taken, so the

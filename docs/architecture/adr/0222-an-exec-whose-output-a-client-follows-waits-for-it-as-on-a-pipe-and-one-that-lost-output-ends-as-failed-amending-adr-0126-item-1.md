@@ -14,7 +14,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Decision
 
-1. **A client asks for the hold when it starts the command.** `hold_output` on Exec, release 16 of the runtime API and the Guest Agent's feature `hold-output/v1`. While the output the client has not taken fills the retention, the agent stops reading the command's output, and the command waits in its write.
+1. **A client asks for the hold when it starts the command.** `hold_output` on Exec, release 17 of the runtime API and the Guest Agent's feature `hold-output/v1`. While the output the client has not taken fills the retention, the agent stops reading the command's output, and the command waits in its write.
 2. **A read after an offset says that everything before it was taken.** There is no message of its own for it. The agent ends a held read's stream after half the retention, and micad ends one whose channel broke instead of resuming it, so the client reads again after the last byte it took.
 3. **The node agent holds the execs of the shim, and the node API's execs and terminals.** Without the field a command keeps its newest output and never waits, and a container's own output stays so.
 4. **Lost output is a failure.** Where output was dropped all the same, a line on the command's stderr says how many bytes are missing, and an exit code of 0 becomes 137. For a container's own output the node agent logs one warning with the number of bytes at each gap.

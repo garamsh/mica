@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 16, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 17, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -205,7 +205,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-198 | Pod-form Machines and containers: A Pod-form Machine may have a claim volume | `Claims` (a claim with no capacity, with no path, with a path that is not absolute, and a path on another medium refused; a Machine started with one reporting its path) | What a container sees of the volume, the group and mode of its top directory, growth, and each refusal of a claim's content: an implementation answers for those by its own tests |
 | RA-199 | Pod-form Machines and containers: A claim's disk has one writer and is written out when the Machine stops running | `Claims` (a second Machine refused on the claim of a Running one and started once that is stopped; a snapshot of a Running Machine refused, of the Paused one taken) | That the containers' writes are in the disk after a pause and a stop, and that a pause that cannot write them out fails |
 | RA-200 | Pod-form Machines and containers: A restore takes a claim only as its snapshot recorded it | `Claims`, with the snapshot capability (a restore on the claim taken once; a second, and one naming a volume the snapshot has not, refused naming the volume) | A disk that is another claim's |
-| RA-198 | Guest access: A command may be held for the client that follows its output | `Exec` (a held command's 40 MiB read whole by a client that comes 2 seconds late) | A Guest Agent without the feature, a read cut by a reset, and the 4 hours without a read |
+| RA-201 | Guest access: A command may be held for the client that follows its output | `Exec` (a held command's 40 MiB read whole by a client that comes 2 seconds late) | A Guest Agent without the feature, a read cut by a reset, and the 4 hours without a read |
 
 ## What an implementation supplies
 

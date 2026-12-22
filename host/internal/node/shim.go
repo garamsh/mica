@@ -264,8 +264,8 @@ func (s *Shim) podCgroup(ctx context.Context, runtime v1alpha2.RuntimeServiceCli
 }
 
 // holdOutputRelease is the release of the runtime API that added the hold of a
-// command's output for its reader (runtime-api.md, RA-198).
-const holdOutputRelease = 16
+// command's output for its reader (runtime-api.md, RA-201).
+const holdOutputRelease = 17
 
 // holdsOutput answers whether runtime holds a command's output for its reader.
 // On an older one the command does not wait, and output lost for it fails the
