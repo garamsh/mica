@@ -574,6 +574,11 @@ func missingOutput(bytes uint64) string {
 	return fmt.Sprintf("mica: %d bytes of the command's output are missing", bytes)
 }
 
+// relayInput copies an exec's stdin path to micad from the offset an earlier
+// relay reached, and closes the input at the path's end. Input the command has
+// not taken yet, since it reads none or waits for the reader of its output, is
+// written again until it takes it, refuses it or ctx ends. The path is closed
+// at the relay's end, so its writer is told that nothing reads on.
 func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, name, runtimeExecID, path string, offset uint64) {
 	in, err := openInput(ctx, path)
 	if err != nil {
@@ -597,14 +602,26 @@ func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 		if n == 0 && !closing {
 			continue
 		}
-		req := &v1alpha2.WriteExecInputRequest{MachineId: machineID, Container: name, ExecId: runtimeExecID, Offset: offset, Data: buf[:n], Close: closing}
-		if _, err := runtime.WriteExecInput(ctx, req); err != nil {
-			if ctx.Err() == nil {
-				s.log.Warn("write exec input", "exec", runtimeExecID, "error", err)
+		end := offset + uint64(n)
+		for {
+			var err error
+			offset, err = writeInput(ctx, runtime, machineID, name, runtimeExecID, offset, buf[n-int(end-offset):n], closing)
+			if err == nil {
+				break
 			}
-			return
+			var again bool
+			if machineID, again = s.inputAgain(ctx, runtime, containerID, machineID, err); !again {
+				if ctx.Err() == nil {
+					s.log.Warn("write exec input", "exec", runtimeExecID, "untaken", end-offset, "error", err)
+				}
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(s.watchInterval):
+			}
 		}
-		offset += uint64(n)
 		s.mu.Lock()
 		if cur, ok := s.recs.Containers[containerID]; ok {
 			if e, ok := cur.Execs[execID]; ok {
@@ -619,6 +636,35 @@ func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 			return
 		}
 	}
+}
+
+// inputAgain reports whether input that failed with err on the Machine
+// machineID is to be written again, and to which Machine. It is not once micad
+// refuses it on a VM that runs: the command has ended or takes no more.
+func (s *Shim) inputAgain(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, machineID string, err error) (string, bool) {
+	s.mu.Lock()
+	c := s.recs.Containers[containerID]
+	if c != nil {
+		c = s.recs.Containers[c.SandboxID]
+	}
+	if c == nil {
+		s.mu.Unlock()
+		return machineID, false
+	}
+	now, away := c.MachineID, c.Disk != nil || s.restarts[c.MachineID]%2 != 0
+	s.mu.Unlock()
+	switch {
+	case away || now != machineID:
+		return now, true
+	}
+	switch v1alpha2.KindOf(err) {
+	case v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED:
+		return now, false
+	case v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED:
+		m, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: now})
+		return now, err != nil || m.GetMachine().GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING
+	}
+	return now, true
 }
 
 // openInput opens a stdin path for reading once a writer has opened it, and

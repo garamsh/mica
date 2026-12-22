@@ -168,7 +168,7 @@ func relayTerminalInput(ctx context.Context, target *vm, container, execID strin
 			}
 		}
 		if len(in.Data) > 0 || in.Close {
-			next, err := writeTerminalInput(ctx, target, container, execID, offset, in.Data, in.Close)
+			next, err := writeInput(ctx, target.runtime, target.machineID, container, execID, offset, in.Data, in.Close)
 			if err != nil {
 				return err
 			}
@@ -185,23 +185,24 @@ func relayTerminalInput(ctx context.Context, target *vm, container, execID strin
 }
 
 // inputBackoff is the first and inputBackoffMax the longest wait before a
-// write of terminal input micad took none of is made again.
+// write of input micad took none of is made again.
 const (
 	inputBackoff    = 5 * time.Millisecond
 	inputBackoffMax = 500 * time.Millisecond
 )
 
-// writeTerminalInput writes data at offset, again from micad's accepted
-// offset while the command has not taken all of it, and answers the offset
-// after it. A write micad took none of, as when the command reads no input,
-// is made again after a wait that doubles up to inputBackoffMax, and is
-// back to inputBackoff once a write takes some.
-func writeTerminalInput(ctx context.Context, target *vm, container, execID string, offset uint64, data []byte, closing bool) (uint64, error) {
+// writeInput writes data at offset of a command's input, again from micad's
+// accepted offset while the command has not taken all of it, and answers the
+// offset after it, or after what was taken when it fails. A write micad took
+// none of, as when the command reads no input, is made again after a wait that
+// doubles up to inputBackoffMax, and is back to inputBackoff once a write takes
+// some.
+func writeInput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, machineID, container, execID string, offset uint64, data []byte, closing bool) (uint64, error) {
 	end := offset + uint64(len(data))
 	wait := inputBackoff
 	for {
-		resp, err := target.runtime.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{
-			MachineId: target.machineID, Container: container, ExecId: execID, Offset: offset, Data: data, Close: closing,
+		resp, err := runtime.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{
+			MachineId: machineID, Container: container, ExecId: execID, Offset: offset, Data: data, Close: closing,
 		})
 		if err != nil {
 			return offset, fmt.Errorf("write input: %w", err)

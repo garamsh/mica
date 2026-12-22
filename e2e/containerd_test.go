@@ -117,6 +117,20 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 	assert.Equal(t, noiseSum(t, long), hex.EncodeToString(got.Sum(nil)), "the SHA-256 of the output")
 	t.Logf("%d MiB through crictl exec in %s, %.0f MiB/s", long>>20, took, float64(long>>20)/took.Seconds())
 
+	// Input and output at once, each longer than what the guest keeps, whose reader comes after the
+	// command has waited longer than one write of its input does: every byte goes in and comes out.
+	const both = 40 << 20
+	echoed := cri.execCommand(ctx, "exec", "-i", ctrID, "/bin/entry", "copy")
+	echoed.cmd.Stdin = io.LimitReader(rand.NewChaCha8([32]byte{}), both)
+	echoed.start(t)
+	time.Sleep(8 * time.Second)
+	back := sha256.New()
+	size, err = io.Copy(back, echoed.stdout)
+	require.NoError(t, err)
+	echoed.wait(t)
+	assert.Equal(t, int64(both), size)
+	assert.Equal(t, noiseSum(t, both), hex.EncodeToString(back.Sum(nil)), "the SHA-256 of the input that came back")
+
 	// A reader that leaves in the middle of an output leaves the container usable (#1380).
 	early := cri.execOutput(ctx, t, ctrID, "/bin/entry", "noise", strconv.Itoa(long))
 	_, err = io.CopyN(io.Discard, early.stdout, 1<<20)
@@ -305,15 +319,25 @@ type runningExec struct {
 // execOutput starts a command in the container and leaves its output to the test.
 func (c *crictlClient) execOutput(ctx context.Context, t *testing.T, id string, command ...string) *runningExec {
 	t.Helper()
-	cmd := exec.CommandContext(ctx, os.Getenv(envCrictl), append([]string{"--config", c.config, "exec", id}, command...)...)
-	r := &runningExec{cmd: cmd, stderr: &strings.Builder{}}
-	cmd.Stderr = r.stderr
-	stdout, err := cmd.StdoutPipe()
+	r := c.execCommand(ctx, append([]string{"exec", id}, command...)...)
+	r.start(t)
+	return r
+}
+
+// execCommand is a crictl exec, not started yet.
+func (c *crictlClient) execCommand(ctx context.Context, args ...string) *runningExec {
+	r := &runningExec{cmd: exec.CommandContext(ctx, os.Getenv(envCrictl), append([]string{"--config", c.config}, args...)...), stderr: &strings.Builder{}}
+	r.cmd.Stderr = r.stderr
+	return r
+}
+
+func (r *runningExec) start(t *testing.T) {
+	t.Helper()
+	stdout, err := r.cmd.StdoutPipe()
 	require.NoError(t, err)
 	r.stdout = stdout
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	return r
+	require.NoError(t, r.cmd.Start())
+	t.Cleanup(func() { _ = r.cmd.Process.Kill() })
 }
 
 // wait waits for the exec once its output was read to its end, and fails the test when it failed.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -630,4 +631,87 @@ func TestAnExecHoldsItsOutputWhereTheRuntimeCan(t *testing.T) {
 		assert.Equal(t, want, rt.execs[id].req.GetHoldOutput(), "release %d", release)
 		rt.mu.Unlock()
 	}
+}
+
+// startExecWithInput starts an exec e1 of ctr-1 that runs until it is ended,
+// with its stdin at a new FIFO, and answers its id on the runtime and the
+// FIFO's write end.
+func startExecWithInput(t *testing.T, api v1alpha1.ShimServiceClient, shim *Shim) (string, *os.File) {
+	t.Helper()
+	fifo := filepath.Join(t.TempDir(), "stdin")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	_, err := api.Exec(t.Context(), &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(sleepProcess), Stdio: &v1alpha1.Stdio{Stdin: fifo}})
+	require.NoError(t, err)
+	_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
+	require.NoError(t, err)
+	w, err := os.OpenFile(fifo, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = w.Close() })
+	shim.mu.Lock()
+	defer shim.mu.Unlock()
+	return shim.recs.Containers["ctr-1"].Execs["e1"].RuntimeExecID, w
+}
+
+// Input a command takes in parts, or not at all for a while, as one that waits
+// for the reader of its output does, reaches it whole and in order, and so does
+// the input's end. A runtime that fails a write meanwhile, or a VM that does not
+// run, loses none.
+func TestInputTheCommandDoesNotTakeAtOnceReachesItWhole(t *testing.T) {
+	rt := newFakeRuntime()
+	calls := 0
+	rt.takeInput = func(data []byte) (int, error) {
+		calls++
+		switch calls % 5 {
+		case 1:
+			return len(data) / 3, nil
+		case 2:
+			return 0, nil
+		case 3:
+			return 0, status.Error(codes.Unavailable, "micad restarts")
+		case 4:
+			return 0, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "the guest was not reached")
+		}
+		return len(data), nil
+	}
+	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	id, w := startExecWithInput(t, api, shim)
+
+	input := numbered(200_000)
+	_, err := w.Write(input)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	var got []byte
+	require.Eventually(t, func() bool {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		got = rt.execs[id].input
+		return rt.execs[id].inputClosed
+	}, 10*time.Second, 10*time.Millisecond, "the end of the input reaches the command")
+	assert.True(t, bytes.Equal(input, got), "%d of %d bytes", len(got), len(input))
+}
+
+// A command that takes no more input has its input's writer told: the path is
+// closed. It is not written to again, and the exec runs on.
+func TestInputARunningCommandRefusesEndsItsRelay(t *testing.T) {
+	rt := newFakeRuntime()
+	var calls atomic.Int32
+	rt.takeInput = func([]byte) (int, error) {
+		calls.Add(1)
+		return 0, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "the exec reads no more input")
+	}
+	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+	api := shimClient(t, path)
+	startPod(t, api, "pod-1", "ctr-1")
+	id, w := startExecWithInput(t, api, shim)
+
+	require.Eventually(t, func() bool {
+		_, err := w.WriteString("x")
+		return errors.Is(err, syscall.EPIPE)
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, int32(1), calls.Load())
+	rt.exitExec(id, "")
+	assert.Equal(t, uint32(3), waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
 }

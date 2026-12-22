@@ -111,6 +111,9 @@ type fakeRuntime struct {
 	// onReadFile, when set, is called first by each ReadFile with its path,
 	// outside mu.
 	onReadFile func(path string)
+	// takeInput, when set, answers how much of the bytes a WriteExecInput
+	// brings the command takes, or the call's failure, under mu.
+	takeInput func(data []byte) (int, error)
 	// outputGone, by machine, is the earliest offset of its entrypoint's
 	// output micad still holds: a read from before it is answered gone.
 	outputGone map[string]uint64
@@ -158,8 +161,10 @@ type fakeExec struct {
 	req    *v1alpha2.ExecRequest
 	output []byte
 	input  []byte
-	record *v1alpha2.ExecRecord
-	done   chan struct{}
+	// inputClosed is whether the input was closed.
+	inputClosed bool
+	record      *v1alpha2.ExecRecord
+	done        chan struct{}
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -742,8 +747,20 @@ func (f *fakeRuntime) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecI
 	if !ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
 	}
-	if req.GetOffset() == uint64(len(e.input)) {
+	if f.takeInput != nil {
+		if req.GetOffset() > uint64(len(e.input)) {
+			return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the offset is past the input taken")
+		}
+		fresh := req.GetData()[min(uint64(len(req.GetData())), uint64(len(e.input))-req.GetOffset()):]
+		n, err := f.takeInput(fresh)
+		if err != nil {
+			return nil, err
+		}
+		e.input = append(e.input, fresh[:n]...)
+		e.inputClosed = req.GetClose() && n == len(fresh)
+	} else if req.GetOffset() == uint64(len(e.input)) {
 		e.input = append(e.input, req.GetData()...)
+		e.inputClosed = req.GetClose()
 		if e.req.GetTerminal() != nil && e.record == nil {
 			e.output = append(e.output, req.GetData()...)
 			if bytes.IndexByte(req.GetData(), 0x04) >= 0 {
@@ -751,7 +768,7 @@ func (f *fakeRuntime) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecI
 			}
 		}
 	}
-	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: uint64(len(e.input)), Closed: req.GetClose()}, nil
+	return &v1alpha2.WriteExecInputResponse{AcceptedOffset: uint64(len(e.input)), Closed: e.inputClosed}, nil
 }
 
 func (f *fakeRuntime) ResizeTerminal(_ context.Context, req *v1alpha2.ResizeTerminalRequest) (*v1alpha2.ResizeTerminalResponse, error) {

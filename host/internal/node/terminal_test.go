@@ -159,7 +159,7 @@ func (s *slowInput) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecInp
 // command took none at first, so the input was written more than once.
 func TestTerminalInputTakenByNoneBacksOff(t *testing.T) {
 	rt := &slowInput{takeAfter: time.Now().Add(200 * time.Millisecond)}
-	end, err := writeTerminalInput(t.Context(), &vm{runtime: rt, machineID: "m"}, "", "e", 0, []byte("hello"), false)
+	end, err := writeInput(t.Context(), rt, "m", "", "e", 0, []byte("hello"), false)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(5), end)
 	require.Greater(t, rt.writes.Load(), int32(1), "the setup: the command took no input at first")
