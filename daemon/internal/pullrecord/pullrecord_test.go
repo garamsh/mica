@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/daemon/internal/image"
+	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
 func TestStoreKeepsWhatItWasGivenAcrossOpens(t *testing.T) {
@@ -78,4 +79,24 @@ func TestStoreHoldsNoCredentialAndKeysItsHashes(t *testing.T) {
 	info, err := os.Stat(filepath.Join(dir, KeyFileName))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestStoreForgetsTheGoneImagesAcrossOpens(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s, err := New(dir)
+	require.NoError(t, err)
+	require.NoError(t, s.Put(ctx, "sha256:gone", image.Pulled{Hashes: []string{"h1"}}))
+	require.NoError(t, s.Put(ctx, "sha256:held", image.Pulled{Hashes: []string{"h2"}}))
+
+	require.NoError(t, s.Forget(ctx, func(d machine.ImageDigest) bool { return d == "sha256:gone" }))
+
+	again, err := New(dir)
+	require.NoError(t, err)
+	got, err := again.Get(ctx, "sha256:gone")
+	require.NoError(t, err)
+	assert.Equal(t, image.Pulled{Public: true}, got, "an image with no entry is public")
+	got, err = again.Get(ctx, "sha256:held")
+	require.NoError(t, err)
+	assert.Equal(t, image.Pulled{Hashes: []string{"h2"}}, got)
 }

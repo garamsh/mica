@@ -2,6 +2,7 @@ package image
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 
@@ -36,6 +37,9 @@ type Provenance interface {
 	Get(ctx context.Context, digest machine.ImageDigest) (Pulled, error)
 	// Put replaces the image's record.
 	Put(ctx context.Context, digest machine.ImageDigest, pulled Pulled) error
+	// Forget removes the record of every image gone reports. No pull may run
+	// beside it: a record is put before its image is published.
+	Forget(ctx context.Context, gone func(machine.ImageDigest) bool) error
 }
 
 // WithProvenance sets where the service keeps the record of how each image was
@@ -71,6 +75,13 @@ func (p *memoryProvenance) Put(_ context.Context, d machine.ImageDigest, pulled 
 	}
 	pulled.Hashes = slices.Clone(pulled.Hashes)
 	p.m[d] = pulled
+	return nil
+}
+
+func (p *memoryProvenance) Forget(_ context.Context, gone func(machine.ImageDigest) bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	maps.DeleteFunc(p.m, func(d machine.ImageDigest, _ Pulled) bool { return gone(d) })
 	return nil
 }
 

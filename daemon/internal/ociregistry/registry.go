@@ -116,10 +116,8 @@ func (r *Registry) newClient(brought bool) *auth.Client {
 	}
 	client.Credential = func(ctx context.Context, registry string) (auth.Credential, error) {
 		if brought {
-			for name, c := range image.RegistryCredentialsFrom(ctx) {
-				if image.HostMatches(name, registry) {
-					return auth.Credential{Username: c.Username, Password: c.Password, RefreshToken: c.IdentityToken}, nil
-				}
+			if c, ok := image.RegistryCredentialsFrom(ctx).ForHost(registry); ok {
+				return auth.Credential{Username: c.Username, Password: c.Password, RefreshToken: c.IdentityToken}, nil
 			}
 		}
 		if r.node == nil {

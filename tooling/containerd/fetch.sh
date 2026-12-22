@@ -5,11 +5,10 @@
 # digests are the ones each release publishes beside the asset (containerd's .sha256sum, crictl's
 # .sha256), checked against the files as downloaded.
 #
-# containerd is 2.2.6, the release whose CRI plugin ADR 0192 read, so the shim and the node agent
-# get the OCI spec that release writes. GHSA-vwhp-8p66-mq4f, GHSA-rp3h-jf77-q9p4,
-# GHSA-p7v4-vr35-mj6f, GHSA-pg57-6jwg-q645 and GHSA-7jxh-36q5-gcqv affect it; each needs a hostile
-# image, registry or CRI caller, and the test pulls only the images it serves itself and is its
-# only caller.
+# containerd is 2.2.10, of the minor line whose CRI plugin ADR 0192 read (2.2.6), so the shim and
+# the node agent get the OCI spec that line writes. It holds the security fixes 2.2.7 to 2.2.10
+# list, among them GHSA-vwhp-8p66-mq4f, GHSA-rp3h-jf77-q9p4, GHSA-p7v4-vr35-mj6f,
+# GHSA-pg57-6jwg-q645 and GHSA-7jxh-36q5-gcqv.
 #
 # Moved by: the PM, with tooling/firecracker/fetch.sh's monthly review, and when the containerd the
 # clusters run moves. No bot proposes it.
@@ -19,10 +18,10 @@
 # names both. Files already there that match their pins are not fetched again.
 set -euo pipefail
 
-CONTAINERD_VERSION=2.2.6
+CONTAINERD_VERSION=2.2.10
 CONTAINERD_URL_BASE=https://github.com/containerd/containerd/releases/download/v$CONTAINERD_VERSION
-CONTAINERD_TGZ_SHA256_amd64=d298fe9af57d2624556baf497a1fee85b1e21f88f525775646e2ed4d295831ef
-CONTAINERD_TGZ_SHA256_arm64=c5b28ff9a75f5cba5aaa0ca0191cf0ae78b91f184627ffc6b20f52240cf5fb09
+CONTAINERD_TGZ_SHA256_amd64=e7bbdb6c1e4d76d501783b25cddb63e5cc29d0e16209b216c4a561548e3c0e3c
+CONTAINERD_TGZ_SHA256_arm64=6070f675c85cc24434d8e27979e6dba28650a5ebe3173573cf45256477496986
 CRICTL_VERSION=v1.38.0
 CRICTL_URL_BASE=https://github.com/kubernetes-sigs/cri-tools/releases/download/$CRICTL_VERSION
 CRICTL_TGZ_SHA256_amd64=0c88573bc61e6af0093ccd65297532d22955456a4cdd953454e32eb0c6be40a9
