@@ -422,10 +422,10 @@ func (s *service) endUnclaimed(ctx context.Context, id MachineID, rec *Record, r
 	return nil
 }
 
-// settleInterruptedRestores removes the root disk each restore with claims that
-// micad's end cut short had made, so that it can be repeated under the same
-// identifier. The caller has ended the VMMs of these restores. The disks of the
-// claims are no disks of the node and are not touched.
+// settleInterruptedRestores removes the root disk of each restore that micad's
+// end cut short, or that could not remove it itself, so that it can be repeated
+// under the same identifier. The caller has ended the VMMs of these restores.
+// The disks of the claims are no disks of the node and are not touched.
 func (s *service) settleInterruptedRestores(ctx context.Context) error {
 	s.mu.Lock()
 	var interrupted []*Record
@@ -440,20 +440,20 @@ func (s *service) settleInterruptedRestores(ctx context.Context) error {
 	for _, rec := range interrupted {
 		root := RootDiskID(rec.ID)
 		disk, err := s.disks.Get(ctx, root)
-		switch {
-		case errors.Is(err, ErrDiskAbsent):
-		case err != nil:
+		if err != nil && !errors.Is(err, ErrDiskAbsent) {
 			errs = append(errs, fmt.Errorf("read the root disk of the interrupted restore of %q: %w", rec.ID, err))
 			continue
-		default:
+		}
+		if err == nil {
 			if reason := s.keepRestored(ctx, rec, disk); reason != "" {
 				slog.Warn("the root disk of an interrupted restore is kept", "machine", rec.ID, "disk", root, "reason", reason)
 				continue
 			}
-			if err := s.disks.Remove(ctx, root); err != nil {
-				errs = append(errs, fmt.Errorf("remove the root disk of the interrupted restore of %q: %w", rec.ID, err))
-				continue
-			}
+		}
+		// Also where it is gone, since a removal is durable only with this one.
+		if err := s.disks.Remove(ctx, root); err != nil {
+			errs = append(errs, fmt.Errorf("remove the root disk of the interrupted restore of %q: %w", rec.ID, err))
+			continue
 		}
 		settled := *rec
 		settled.Request.Interrupted = false

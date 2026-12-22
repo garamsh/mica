@@ -241,8 +241,8 @@ type storedRequest struct {
 	// Claims is absent from a record of any other request than a restore that
 	// named claim volumes, and from one written before they existed.
 	Claims []storedClaimPath `json:"Claims,omitempty"`
-	// Interrupted is absent but from the record of a restore with claims that
-	// has not ended.
+	// Interrupted is absent but from the record of a restore that has not ended
+	// or left its root disk.
 	Interrupted bool `json:"Interrupted,omitempty"`
 }
 

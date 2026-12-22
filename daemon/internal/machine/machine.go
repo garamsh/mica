@@ -320,8 +320,9 @@ type Request struct {
 	// orders the failed attempts the node forgets first (ADR 0164). It is zero
 	// on success and on a record written before it was kept.
 	FailedAt time.Time
-	// Interrupted is set on the record of a restore with claims while it runs,
-	// so a start that finds it knows the root disk is that restore's to remove.
+	// Interrupted is set on the record of a restore while it runs, and after one
+	// that failed and could not remove its root disk, so a start that finds it
+	// knows the root disk is that restore's to remove.
 	Interrupted bool
 }
 

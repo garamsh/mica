@@ -332,7 +332,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return refusal
 	}
 	if err != nil {
-		return s.failRestore(ctx, id, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("allocate network: %v", err))))
+		return s.failRestore(ctx, t, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("allocate network: %v", err))))
 	}
 	t.network = true
 	spec := Spec{
@@ -346,20 +346,18 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return fail(ErrPreconditionFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("disk %q is %s", busy, holderIs(holder))))
 	}
 	t.slots = append(t.slots, RootDiskID(id))
-	if len(claims) > 0 {
-		if err := s.recordRestoring(ctx, id, asked); err != nil {
-			return fail(err.Kind, "%s", s.giveUp(ctx, t, err.Reason))
-		}
+	if err := s.recordRestoring(ctx, id, asked); err != nil {
+		return fail(err.Kind, "%s", s.giveUp(ctx, t, err.Reason))
 	}
 	root, err := s.disks.CreateRootFrom(ctx, DiskOwner{ID: id, UID: uid, GID: uid}, files.RootDisk)
 	if err != nil {
-		return s.failRestore(ctx, id, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("create root disk: %v", err))))
+		return s.failRestore(ctx, t, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("create root disk: %v", err))))
 	}
 	t.root = root
 	// The disks are the Machine's before any Driver opens them (ADR 0038). A
 	// give that fails has given its own back.
 	if err := s.give(ctx, DiskOwner{ID: id, UID: uid, GID: uid}, disks...); err != nil {
-		return s.failRestore(ctx, id, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, err.Error())))
+		return s.failRestore(ctx, t, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, err.Error())))
 	}
 	t.given = disks
 	spec.Disks = attachments(held.Disks)
@@ -385,10 +383,10 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	return nil
 }
 
-// recordRestoring records that a restore with claims has begun, before it makes
-// its root disk and its VMM. A micad that ends during it leaves both: a VMM no
-// record holds would run on with the claims locked (ADR 0071), and the disk
-// would refuse every repeat under id. The next start ends the one and removes
+// recordRestoring records that a restore has begun, before it makes its root
+// disk and its VMM. A micad that ends during it leaves both: a VMM no record
+// holds would run on as an orphan, with any claim locked (ADR 0071), and each
+// of the two would refuse every repeat under id. The next start ends the one and removes
 // the other. So a root disk that is there already, which this restore did not
 // make, refuses it first. The caller holds the disk's slot.
 func (s *service) recordRestoring(ctx context.Context, id MachineID, asked Request) *Error {
@@ -538,20 +536,18 @@ func (s *service) restoreFailed(ctx context.Context, m Machine, t *taken, asked 
 		return s.faultedRestore(ctx, m, asked, reason+"; nothing it holds was released")
 	}
 	reason = s.giveUp(ctx, t, reason)
-	if res.failure.Kind == ErrPreconditionFailed {
+	if res.failure.Kind == ErrPreconditionFailed && !t.rootLeft {
 		// Nothing was begun that a repeat could not begin again, so the
 		// refusal is not remembered, as Start's is not.
-		if len(m.Pod.claimVolumes()) > 0 {
-			if err := s.forgetRestore(ctx, m.ID); err != nil {
-				reason += fmt.Sprintf("; the attempt could not be forgotten: %v", err)
-			}
+		if err := s.forgetRestore(ctx, m.ID); err != nil {
+			reason += fmt.Sprintf("; the attempt could not be forgotten: %v", err)
 		}
 		return fail(ErrPreconditionFailed, "%s", reason)
 	}
-	return s.failRestore(ctx, m.ID, asked, fail(res.failure.Kind, "%s", reason))
+	return s.failRestore(ctx, t, asked, fail(res.failure.Kind, "%s", reason))
 }
 
-// forgetRestore removes the record of a restore with claims that had begun.
+// forgetRestore removes the record of a restore that had begun.
 func (s *service) forgetRestore(ctx context.Context, id MachineID) error {
 	ctx, cancel := s.compensating(ctx)
 	defer cancel()
@@ -583,14 +579,15 @@ func (s *service) faultedRestore(ctx context.Context, m Machine, asked Request, 
 
 // failRestore records a failed restore under its request ID, so that a repeat
 // returns the same outcome, and returns it. No Machine exists after it.
-func (s *service) failRestore(ctx context.Context, id MachineID, asked Request, failure *Error) error {
+func (s *service) failRestore(ctx context.Context, t *taken, asked Request, failure *Error) error {
 	ctx, cancel := s.compensating(ctx)
 	defer cancel()
 	asked.Failure = failure
 	asked.FailedAt = s.clock.Now()
-	rec := &Record{ID: id, Request: asked}
+	asked.Interrupted = t.rootLeft
+	rec := &Record{ID: t.id, Request: asked}
 	s.mu.Lock()
-	s.records[id] = rec
+	s.records[t.id] = rec
 	s.mu.Unlock()
 	if err := s.store.Save(ctx, *rec); err != nil {
 		return fail(ErrFailed, "%s; the failure could not be recorded: %v", failure.Reason, err)

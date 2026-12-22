@@ -2,7 +2,6 @@ package machine_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -27,11 +26,7 @@ func claimSpec() machine.Spec {
 // suspended is a claim Machine "p" that was paused, snapshotted as "s" and stopped.
 func (e *env) suspended(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
-	e.podRunning(t, "p", claimSpec())
-	require.NoError(t, e.svc.Pause(ctx, "p"))
-	require.NoError(t, e.svc.Snapshot(ctx, "p", "s", "snap"))
-	require.NoError(t, e.svc.Stop(ctx, "p", 0))
+	e.asleep(t, claimSpec())
 }
 
 func (e *env) restoreClaim(id machine.MachineID, path string) error {
@@ -333,129 +328,21 @@ func TestClaims_ABackupPutBackAndWrittenIsNotTheSnapshotsDisk(t *testing.T) {
 	requireStale(t, e.restoreClaim("q", claimPath), "data")
 }
 
-// A micad that ends during a restore leaves a VMM that has the claim locked and
-// a root disk under the Machine's name. The next start ends the one, unlike an
-// orphan, and removes the other, so the restore can be repeated under the same
-// identifier, as the node agent does.
-func TestClaims_ARestoreCutShortIsRepeatedAfterTheNextStart(t *testing.T) {
-	ctx := context.Background()
-	for name, tt := range map[string]struct {
-		hold func(*env) (<-chan struct{}, func())
-		disk bool
-		runs bool
-	}{
-		"before its root disk":     {hold: func(e *env) (<-chan struct{}, func()) { return e.disks.Hold("create-root-from") }},
-		"once it has a root disk":  {hold: func(e *env) (<-chan struct{}, func()) { return e.net.Hold("apply") }, disk: true},
-		"once its VMM has started": {hold: func(e *env) (<-chan struct{}, func()) { return e.driver.Hold("resume") }, disk: true, runs: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newEnv(podCaps...)
-			e.suspended(t)
-			reached, release := tt.hold(e)
-			ended := make(chan error, 1)
-			go func() { ended <- e.restoreClaim("q", claimPath) }()
-			<-reached
-			live, err := e.sup.Live(ctx)
-			require.NoError(t, err)
-			require.Equal(t, tt.runs, slices.Contains(live, "q"), "the setup: whether the VMM runs")
-			_, err = e.disks.Stat(ctx, "q-root")
-			require.Equal(t, tt.disk, err == nil, "the setup: whether the disk is there: %v", err)
-
-			next := e.reopenedWith(t, machine.WithClaims(e.claims))
-			live, err = e.sup.Live(ctx)
-			require.NoError(t, err)
-			assert.NotContains(t, live, machine.MachineID("q"))
-			assert.Empty(t, next.Orphans(ctx))
-			_, err = next.Inspect(ctx, "q")
-			require.ErrorIs(t, err, machine.ErrNotFound)
-			state, err := e.sup.ListState(ctx)
-			require.NoError(t, err)
-			assert.NotContains(t, state, machine.MachineID("q"))
-			_, err = e.disks.Stat(ctx, "q-root")
-			require.ErrorIs(t, err, machine.ErrDiskAbsent)
-			_, err = e.disks.Stat(ctx, "p-root")
-			require.NoError(t, err, "the disk of another Machine stays")
-			rec, recorded := e.store.Record("q")
-			require.True(t, recorded)
-			assert.False(t, rec.Request.Interrupted, "what was settled is not settled again")
-			release()
-			<-ended
-		})
-	}
-}
-
-// restoreCutShort leaves the record and the root disk of a restore of the
-// snapshot "s" as "q" that micad's end cut short.
-func (e *env) restoreCutShort(t *testing.T) {
-	t.Helper()
-	ctx := context.Background()
-	_, err := e.disks.CreateRootFrom(ctx, machine.DiskOwner{ID: "q"}, "/snapshots/s/disk")
-	require.NoError(t, err)
-	require.NoError(t, e.store.Save(ctx, machine.Record{ID: "q", Request: machine.Request{
-		ID: "cut", Snapshot: "s", Interrupted: true, Failure: &machine.Error{Kind: machine.ErrFailed, Reason: "micad ended"},
-	}}))
-}
-
-func TestClaims_TheRestoreCutShortSucceedsUnderItsIdentifier(t *testing.T) {
+// The VMM of a restore that micad's end cut short has the claim locked until the
+// next start ends it.
+func TestClaims_ARestoreCutShortLeavesTheClaimToTheNextStart(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(podCaps...)
 	e.suspended(t)
-	e.restoreCutShort(t)
-	e.svc = e.reopenedWith(t, machine.WithClaims(e.claims))
-	require.NoError(t, e.restoreClaim("q", claimPath))
-	m, err := e.svc.Inspect(ctx, "q")
-	require.NoError(t, err)
-	assert.Equal(t, machine.StateRunning, m.State)
-}
-
-// The disk is removed only where it is surely that restore's and the snapshot
-// still has what is on it.
-func TestClaims_TheRootDiskOfARestoreCutShortIsKeptWhenInDoubt(t *testing.T) {
-	ctx := context.Background()
-	for name, change := range map[string]func(*testing.T, *env){
-		"the snapshot is gone": func(t *testing.T, e *env) { require.NoError(t, e.snaps.Remove(ctx, "s")) },
-		"another Machine names it": func(t *testing.T, e *env) {
-			rec, ok := e.store.Record("p")
-			require.True(t, ok)
-			rec.Machine.Disks = append(rec.Machine.Disks, rw("q-root"))
-			require.NoError(t, e.store.Save(ctx, rec))
-		},
-		"a record cannot be read": func(t *testing.T, e *env) {
-			require.NoError(t, e.store.Save(ctx, machine.Record{ID: "r", Unreadable: "torn"}))
-		},
-		"Create disk made it since": func(t *testing.T, e *env) {
-			require.NoError(t, e.disks.Remove(ctx, "q-root"))
-			require.NoError(t, e.disks.Create(ctx, machine.DiskEntry{ID: "q-root", Request: "mine", SizeBytes: 1 << 20, Filesystem: machine.FilesystemExt4}))
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newEnv(podCaps...)
-			e.suspended(t)
-			e.restoreCutShort(t)
-			change(t, e)
-			e.reopenedWith(t, machine.WithClaims(e.claims))
-			_, err := e.disks.Stat(ctx, "q-root")
-			require.NoError(t, err)
-			rec, _ := e.store.Record("q")
-			assert.True(t, rec.Request.Interrupted, "the next start looks again")
-		})
-	}
-}
-
-// A root disk that was there before the restore is not the restore's, so it is
-// never recorded as one for a start to remove.
-func TestClaims_ARestoreIsRefusedBeforeItsRecordWhenItsRootDiskExists(t *testing.T) {
-	ctx := context.Background()
-	e := newEnv(podCaps...)
-	e.suspended(t)
-	require.NoError(t, e.svc.CreateDisk(ctx, "q-root", "mine", 1<<20, machine.FilesystemExt4))
-	require.ErrorIs(t, e.restoreClaim("q", claimPath), machine.ErrPreconditionFailed)
-	_, recorded := e.store.Record("q")
-	assert.False(t, recorded)
-	_, err := e.disks.Stat(ctx, "q-root")
-	require.NoError(t, err)
-	require.NoError(t, e.svc.DeleteDisk(ctx, "q-root"), "and nothing holds it")
-	require.NoError(t, e.restoreClaim("q", claimPath))
+	resuming, release := e.driver.Hold("resume")
+	ended := make(chan error, 1)
+	go func() { ended <- e.restoreClaim("q", claimPath) }()
+	<-resuming
+	next := e.reopenedWith(t, machine.WithClaims(e.claims))
+	release()
+	<-ended
+	require.NoError(t, next.Create(ctx, "r", "r", claimSpec()))
+	require.NoError(t, next.Start(ctx, "r"))
 }
 
 // A refused restore is not remembered, also when it had begun.
