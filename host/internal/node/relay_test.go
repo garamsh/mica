@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -98,7 +99,8 @@ func TestAnExecWhoseReaderLeftEndsWithItsExit(t *testing.T) {
 	killAndDelete(t, api)
 }
 
-// A node agent started again ends an exec whose FIFO nobody reads any more.
+// A node agent started again ends an exec whose FIFO nobody reads any more, and
+// not as a success: the stop may be what ended the reader's stream.
 func TestARestartedNodeAgentEndsAnExecWithNoReader(t *testing.T) {
 	rt := newFakeRuntime()
 	client := rt.serve(t)
@@ -113,9 +115,12 @@ func TestARestartedNodeAgentEndsAnExecWithNoReader(t *testing.T) {
 	require.NoError(t, r.Close())
 	rt.exitExec(id, "unread\n")
 
-	second, _ := serveShim(t, statePath, rt, client)
+	second, secondShim := serveShim(t, statePath, rt, client)
 	api = shimClient(t, second)
 	assert.Equal(t, uint32(3), waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
+	secondShim.mu.Lock()
+	assert.Equal(t, uint64(7), secondShim.recs.Containers["ctr-1"].Execs["e1"].Missing, "an exec that succeeds is answered as failed for these")
+	secondShim.mu.Unlock()
 	killAndDelete(t, api)
 }
 
@@ -501,4 +506,128 @@ func TestCloseEndsABlockedWrite(t *testing.T) {
 		blocked(t, r)
 		closeWithin(t, shim)
 	})
+}
+
+// endExec ends an exec on the runtime with output and exit code 0.
+func (f *fakeRuntime) endExec(id string, output []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.execs[id].output = output
+	f.execs[id].finish(&v1alpha2.ExecRecord{ExecId: id, Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED})
+}
+
+// numbered answers size bytes of numbered lines, so a byte lost, repeated or
+// moved changes them.
+func numbered(size int) []byte {
+	var out []byte
+	for n := 0; len(out) < size; n++ {
+		out = fmt.Appendln(out, n)
+	}
+	return out[:size]
+}
+
+// A command that succeeded, some of whose output the runtime dropped before it
+// was relayed, ends as failed, and its reader is told on stderr how much is
+// missing. The control is the same command with nothing dropped.
+func TestLostOutputFailsTheExec(t *testing.T) {
+	for name, tt := range map[string]struct {
+		earliest uint64
+		terminal bool
+		status   uint32
+		stdout   string
+		stderr   string
+	}{
+		"nothing lost":       {0, false, 0, "0123456789", ""},
+		"lost":               {4, false, exitCutShort, "456789", "mica: 4 bytes of the command's output are missing\n"},
+		"lost of a terminal": {4, true, exitCutShort, "456789mica: 4 bytes of the command's output are missing\r\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+			api := shimClient(t, path)
+			startPod(t, api, "pod-1", "ctr-1")
+			stdout, stderr := filepath.Join(t.TempDir(), "stdout"), filepath.Join(t.TempDir(), "stderr")
+			require.NoError(t, os.WriteFile(stdout, nil, 0o600))
+			require.NoError(t, os.WriteFile(stderr, nil, 0o600))
+			first := true
+			rt.onExecRead = func(string) error {
+				if tt.earliest == 0 || !first {
+					return nil
+				}
+				first = false
+				return v1alpha2.NewOutputGone("the output before it was dropped", tt.earliest)
+			}
+			_, err := api.Exec(t.Context(), &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(sleepProcess), Stdio: &v1alpha1.Stdio{Stdout: stdout, Stderr: stderr, Terminal: tt.terminal}})
+			require.NoError(t, err)
+			_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
+			require.NoError(t, err)
+			shim.mu.Lock()
+			id := shim.recs.Containers["ctr-1"].Execs["e1"].RuntimeExecID
+			shim.mu.Unlock()
+			rt.endExec(id, []byte("0123456789"))
+
+			assert.Equal(t, tt.status, waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
+			out, err := os.ReadFile(stdout)
+			require.NoError(t, err)
+			assert.Equal(t, tt.stdout, string(out))
+			told, err := os.ReadFile(stderr)
+			require.NoError(t, err)
+			assert.Equal(t, tt.stderr, string(told))
+		})
+	}
+}
+
+// A node agent stopped in the middle of an output, its write blocked on a slow
+// reader, and started again gives the reader every byte once.
+func TestARestartInTheMiddleOfAnOutputNeitherLosesNorRepeats(t *testing.T) {
+	rt := newFakeRuntime()
+	client := rt.serve(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	first, firstShim := serveShim(t, statePath, rt, client)
+	api := shimClient(t, first)
+	startPod(t, api, "pod-1", "ctr-1")
+	fifo, r := openReader(t)
+	id := startExec(t, api, firstShim, fifo)
+	awaitRelay(t, r)
+	// The containerd shim holds the FIFO open meanwhile.
+	held, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	defer held.Close()
+	output := numbered(1 << 20)
+	rt.endExec(id, output)
+	blocked(t, r)
+	got := make([]byte, 100_000)
+	_, err = io.ReadFull(r, got)
+	require.NoError(t, err)
+	blocked(t, r)
+	firstShim.Close()
+
+	second, _ := serveShim(t, statePath, rt, client)
+	api = shimClient(t, second)
+	rest := make([]byte, len(output)-len(got))
+	require.NoError(t, r.SetReadDeadline(time.Now().Add(20*time.Second)))
+	_, err = io.ReadFull(r, rest)
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(output, append(got, rest...)), "every byte once and in order")
+	assert.Zero(t, waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
+	require.NoError(t, held.Close())
+	more, err := io.ReadAll(r)
+	require.NoError(t, err)
+	assert.Empty(t, more, "nothing follows the output")
+}
+
+// An exec holds its command for the reader on a runtime whose release has the
+// field, and does not send it to an older one.
+func TestAnExecHoldsItsOutputWhereTheRuntimeCan(t *testing.T) {
+	for release, want := range map[uint32]bool{holdOutputRelease: true, holdOutputRelease - 1: false} {
+		rt := newFakeRuntime()
+		rt.release = release
+		path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
+		api := shimClient(t, path)
+		startPod(t, api, "pod-1", "ctr-1")
+		id := startExec(t, api, shim, "")
+		rt.mu.Lock()
+		assert.Equal(t, want, rt.execs[id].req.GetHoldOutput(), "release %d", release)
+		rt.mu.Unlock()
+	}
 }

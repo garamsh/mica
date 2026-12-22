@@ -46,12 +46,13 @@ const API_VERSIONS: [&str; 1] = ["v1alpha1"];
 
 /// The features the agent serves, each a name and a major version, which `Hello` answers with
 /// those the client also serves.
-const FEATURES: [&str; 5] = [
+const FEATURES: [&str; 6] = [
     "terminal/v1",
     "plugins/v1",
     "remove-file/v1",
     "containers/v1",
     "claims/v1",
+    "hold-output/v1",
 ];
 
 /// The features of `FEATURES` that the client lists, in the agent's order.

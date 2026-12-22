@@ -66,6 +66,10 @@ type process struct {
 	// Relayed is how many output bytes were written to the stdio paths, so a
 	// relay started again after a restart writes none twice.
 	Relayed uint64 `json:"relayed,omitempty"`
+	// Missing is how many bytes of an exec's output, of those Relayed counts, no
+	// path got though a reader follows them, so the exec does not end as a
+	// success.
+	Missing uint64 `json:"missing,omitempty"`
 	// InputWritten is how many input bytes were sent to micad.
 	InputWritten uint64 `json:"inputWritten,omitempty"`
 	// Signalled is the last signal Kill delivered to a container's VM, so a

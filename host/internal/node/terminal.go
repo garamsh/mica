@@ -59,8 +59,13 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 	if !ensureRunning(r.Context(), w, t.vm, t.id) {
 		return
 	}
+	hold, err := holdsOutput(r.Context(), t.runtime)
+	if err != nil {
+		runtimeProblem(w, t.id, "read runtime info", err)
+		return
+	}
 	execID := "nodeapi-terminal-" + t.id
-	_, err := t.runtime.Exec(r.Context(), &v1alpha2.ExecRequest{
+	_, err = t.runtime.Exec(r.Context(), &v1alpha2.ExecRequest{
 		ExecId:     execID,
 		RequestId:  execID,
 		MachineId:  t.machineID,
@@ -70,6 +75,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		WorkingDir: start.WorkingDir,
 		User:       start.User,
 		Terminal:   &v1alpha2.TerminalSize{Rows: start.Size.Rows, Columns: start.Size.Columns},
+		HoldOutput: hold,
 	})
 	if err != nil {
 		runtimeProblem(w, t.id, "terminal", err)
@@ -101,11 +107,18 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		}
 		return nil
 	}
+	var taken uint64
 	record, err := v1alpha2.ReadContainerOutput(ctx, t.runtime, t.machineID, t.container, execID, 0, func(chunk *v1alpha2.OutputChunk) error {
+		taken = chunk.GetOffset() + uint64(len(chunk.GetData()))
 		return send(nodeapi.TerminalEvent{Data: chunk.GetData()})
 	})
 	if err == nil {
 		_ = send(nodeapi.TerminalEvent{Exit: execExit(record)})
+	} else if earliest, gone := v1alpha2.EarliestOffset(err); gone {
+		missing := missingOutput(earliest - min(taken, earliest))
+		_ = send(nodeapi.TerminalEvent{Data: []byte(missing + "\r\n")})
+		_ = send(nodeapi.TerminalEvent{Exit: &nodeapi.ExecExit{Code: exitCutShort, Reason: missing}})
+		taken = earliest
 	}
 	// Closing the body ends a read the input relay is blocked in.
 	cancel()
@@ -120,6 +133,14 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 			a.log.Warn("node API terminal hangup", "request_id", t.id, "error", serr)
 		}
 		a.log.Info("node API terminal ended before its command", "request_id", t.id, "error", err)
+		if hold {
+			// A command that outlives its hangup writes on with nobody to read
+			// it, as after a closed terminal, so its output is taken and
+			// dropped until it ends.
+			go func() {
+				_, _ = v1alpha2.ReadContainerOutput(context.WithoutCancel(ctx), t.runtime, t.machineID, t.container, execID, taken, func(*v1alpha2.OutputChunk) error { return nil })
+			}()
+		}
 	}
 }
 

@@ -602,6 +602,7 @@ impl Containers {
                 timeout_seconds: 0,
                 terminal: spec.terminal,
                 container: String::new(),
+                hold_output: false,
             },
             identity.as_ref(),
         )?;

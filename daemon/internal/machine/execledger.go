@@ -50,10 +50,11 @@ func (l *execLedger) drop(id MachineID) {
 }
 
 // start records the call of an exec and asks the guest to run it. A repeat of
-// a call the guest answered returns the record it was given. running refuses
-// the call unless the Machine is Running, and is asked after a repeat is
-// recognised and before anything is recorded.
-func (l *execLedger) start(ctx context.Context, id MachineID, exec ExecID, request RequestID, spec ExecSpec, running func() error) (ExecRecord, error) {
+// a call the guest answered returns the record it was given. admit refuses the
+// call unless the Machine is Running, and answers the command as its guest
+// takes it; it is asked after a repeat is recognised and before anything is
+// recorded.
+func (l *execLedger) start(ctx context.Context, id MachineID, exec ExecID, request RequestID, spec ExecSpec, admit func() (ExecSpec, error)) (ExecRecord, error) {
 	l.mu.Lock()
 	stored, ok := l.entries[exec]
 	var held ExecEntry
@@ -75,7 +76,8 @@ func (l *execLedger) start(ctx context.Context, id MachineID, exec ExecID, reque
 		// run: ask again. The guest returns the existing record of an exec ID it
 		// has and runs nothing twice.
 	}
-	if err := running(); err != nil {
+	asked, err := admit()
+	if err != nil {
 		return ExecRecord{}, err
 	}
 
@@ -93,7 +95,7 @@ func (l *execLedger) start(ctx context.Context, id MachineID, exec ExecID, reque
 		l.mu.Unlock()
 	}
 
-	started, err := l.guest.Exec(ctx, id, exec, spec)
+	started, err := l.guest.Exec(ctx, id, exec, asked)
 	if err != nil {
 		return ExecRecord{}, guestFailure(err, "start the command")
 	}
@@ -111,19 +113,13 @@ func (l *execLedger) start(ctx context.Context, id MachineID, exec ExecID, reque
 	return started, nil
 }
 
-// recordOf is the record micad holds of the exec of the Machine: ErrNotFound for
-// one it has no entry of, and a failure for one the State Store could not
-// decode. An entry the guest never answered is taken to run until the guest
-// says otherwise.
-func (l *execLedger) recordOf(id MachineID, exec ExecID) (ExecRecord, error) {
-	entry, err := l.entryOf(id, exec)
-	if err != nil {
-		return ExecRecord{}, err
+// held is the record micad holds of the exec. An entry the guest never answered
+// is taken to run until the guest says otherwise.
+func (e ExecEntry) held() ExecRecord {
+	if !e.Answered {
+		return ExecRecord{ID: e.ID, Status: ExecStarted}
 	}
-	if !entry.Answered {
-		return ExecRecord{ID: exec, Status: ExecStarted}, nil
-	}
-	return entry.Record, nil
+	return e.Record
 }
 
 // known refuses an exec the Machine has no readable entry of.
@@ -162,10 +158,11 @@ func unreadableExec(e ExecEntry) *Error {
 // and is answered without the guest, as is one that is cut short or never
 // started. An end the guest reports is kept.
 func (l *execLedger) read(ctx context.Context, id MachineID, exec ExecID, after, tail uint64, send func(OutputChunk) error, running func() error) (ExecRecord, error) {
-	held, err := l.recordOf(id, exec)
+	entry, err := l.entryOf(id, exec)
 	if err != nil {
 		return ExecRecord{}, err
 	}
+	held := entry.held()
 	if err := running(); err != nil {
 		if held.Status != ExecStarted {
 			return held, nil
@@ -176,7 +173,7 @@ func (l *execLedger) read(ctx context.Context, id MachineID, exec ExecID, after,
 		return held, nil
 	}
 
-	record, _, err := l.readGuest(ctx, id, exec, after, tail, send)
+	record, _, err := l.readGuest(ctx, id, exec, OutputRead{After: after, Tail: tail, Held: entry.Spec.HoldOutput}, send)
 	if err != nil {
 		return ExecRecord{}, err
 	}
@@ -189,8 +186,8 @@ func (l *execLedger) read(ctx context.Context, id MachineID, exec ExecID, after,
 // readGuest asks the guest for the output of an exec and its record. A failure
 // is returned as the outcome the call gives; unreached says the guest could not
 // be reached, which the entrypoint's read answers from the console instead.
-func (l *execLedger) readGuest(ctx context.Context, id MachineID, exec ExecID, after, tail uint64, send func(OutputChunk) error) (record ExecRecord, unreached bool, err error) {
-	record, err = l.guest.ReadExecOutput(ctx, id, exec, after, tail, send)
+func (l *execLedger) readGuest(ctx context.Context, id MachineID, exec ExecID, read OutputRead, send func(OutputChunk) error) (record ExecRecord, unreached bool, err error) {
+	record, err = l.guest.ReadExecOutput(ctx, id, exec, read, send)
 	var gone *OutputGoneError
 	switch {
 	case err == nil:

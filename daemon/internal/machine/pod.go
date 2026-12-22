@@ -1009,7 +1009,7 @@ func (s *service) readContainerEntrypoint(ctx context.Context, id MachineID, aft
 	}
 	m, c := read()
 	if m.State == StateRunning && c.State == ContainerRunning {
-		record, _, err := s.execs.readGuest(ctx, id, entrypointExec, after, tail, send)
+		record, _, err := s.execs.readGuest(ctx, id, entrypointExec, OutputRead{After: after, Tail: tail}, send)
 		if err != nil {
 			return ExecRecord{}, err
 		}

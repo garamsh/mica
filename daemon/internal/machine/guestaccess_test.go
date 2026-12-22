@@ -878,3 +878,29 @@ func TestExec_InputAndTimeoutAreInTheRepeatKey(t *testing.T) {
 	_, err = e.svc.Exec(ctx, "m", "x", "r", other)
 	requireKind(t, err, machine.ErrConflict)
 }
+
+// A held command is asked of the guest only where its agent serves the hold,
+// and runs all the same where it does not. Its reads are the held ones either
+// way, and a repeat is compared by what was asked.
+func TestExec_HoldsItsOutputWhereTheAgentCan(t *testing.T) {
+	ctx := context.Background()
+	for name, features := range map[string][]string{"served": {machine.FeatureHoldOutput}, "not served": nil} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv()
+			e.guest.SetAgent(machine.GuestAgent{Version: "x", Features: features})
+			e.inState(t, "m", machine.StateRunning)
+			spec := machine.ExecSpec{Command: []string{"cat"}, HoldOutput: true}
+
+			_, err := e.svc.Exec(ctx, "m", "x", "r", spec)
+			require.NoError(t, err)
+			_, err = e.svc.Exec(ctx, "m", "x", "r", spec)
+			require.NoError(t, err, "the same call repeated")
+			assert.Equal(t, features != nil, e.guest.Held("x"))
+
+			other := spec
+			other.HoldOutput = false
+			_, err = e.svc.Exec(ctx, "m", "x", "r", other)
+			requireKind(t, err, machine.ErrConflict)
+		})
+	}
+}

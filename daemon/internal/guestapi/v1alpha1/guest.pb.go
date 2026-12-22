@@ -3223,7 +3223,18 @@ type ExecRequest struct {
 	// The container the call acts on, by CreateContainerRequest.name; empty is
 	// the guest's own root, outside every container. An image-form guest refuses
 	// a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
-	Container     string `protobuf:"bytes,9,opt,name=container,proto3" json:"container,omitempty"`
+	Container string `protobuf:"bytes,9,opt,name=container,proto3" json:"container,omitempty"`
+	// Hold the command for the client that follows its output: while the output
+	// the client has not taken fills what the agent keeps, the agent stops
+	// reading the command's output, so the command waits in its write as it does
+	// on a pipe. A read with after_offset says that everything before that offset
+	// was taken; one with tail_bytes says nothing. The stream of a read ends
+	// without a record once it has carried half of what the agent keeps, and the
+	// client reads again after the last byte it took. With no read opened for 4
+	// hours while the command waits, the command is held no longer. Unset, the
+	// agent keeps the newest bytes and the command never waits. Feature
+	// "hold-output/v1".
+	HoldOutput    bool `protobuf:"varint,10,opt,name=hold_output,json=holdOutput,proto3" json:"hold_output,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3319,6 +3330,13 @@ func (x *ExecRequest) GetContainer() string {
 		return x.Container
 	}
 	return ""
+}
+
+func (x *ExecRequest) GetHoldOutput() bool {
+	if x != nil {
+		return x.HoldOutput
+	}
+	return false
 }
 
 // The window size of a terminal, in character cells. Each is 1 to 65535.
@@ -3633,7 +3651,8 @@ type ReadExecOutputResponse_Chunk struct {
 }
 
 type ReadExecOutputResponse_Record struct {
-	// Last message of the stream.
+	// Last message of the stream, except where ExecRequest.hold_output says a
+	// stream ends without it.
 	Record *ExecRecord `protobuf:"bytes,2,opt,name=record,proto3,oneof"`
 }
 
@@ -5812,9 +5831,10 @@ type HelloResponse struct {
 	// "terminal/v1"; a change a client could not detect otherwise, a call or a
 	// field an older agent would ignore, is announced as one. The features of
 	// this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal;
-	// "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile; and
+	// "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
 	// "containers/v1": BootRequest.pod, the container calls and the container
-	// field of the guest access calls.
+	// field of the guest access calls; and "hold-output/v1":
+	// ExecRequest.hold_output.
 	Features      []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6364,7 +6384,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"termSignal\x12'\n" +
 	"\x0fearliest_offset\x18\x06 \x01(\x04R\x0eearliestOffset\x125\n" +
 	"\bended_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\x12\x1b\n" +
-	"\ttimed_out\x18\b \x01(\bR\btimedOut\"\x80\x03\n" +
+	"\ttimed_out\x18\b \x01(\bR\btimedOut\"\xa1\x03\n" +
 	"\vExecRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x12\n" +
 	"\x04argv\x18\x02 \x03(\tR\x04argv\x12;\n" +
@@ -6375,7 +6395,10 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x05stdin\x18\x06 \x01(\bR\x05stdin\x12'\n" +
 	"\x0ftimeout_seconds\x18\a \x01(\rR\x0etimeoutSeconds\x12=\n" +
 	"\bterminal\x18\b \x01(\v2!.mica.guest.v1alpha1.TerminalSizeR\bterminal\x12\x1c\n" +
-	"\tcontainer\x18\t \x01(\tR\tcontainer\x1a6\n" +
+	"\tcontainer\x18\t \x01(\tR\tcontainer\x12\x1f\n" +
+	"\vhold_output\x18\n" +
+	" \x01(\bR\n" +
+	"holdOutput\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"<\n" +

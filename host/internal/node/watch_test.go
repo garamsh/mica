@@ -195,6 +195,9 @@ func TestAFailedRecordOfTheRelayedOutputIsLogged(t *testing.T) {
 				defer shim.mu.Unlock()
 				return shim.recs.Containers["ctr-1"].Proc.Relayed == 5
 			}, 5*time.Second, 10*time.Millisecond, "the setup: the relay moved on to the earliest offset")
+			assert.Eventually(t, func() bool {
+				return strings.Count(logged.String(), "output was lost before it was relayed") == 1 && strings.Contains(logged.String(), "bytes=5")
+			}, 5*time.Second, 10*time.Millisecond, "one warning counts the container's lost output")
 			if fail {
 				assert.Eventually(t, func() bool { return strings.Contains(logged.String(), "record the relayed output") }, 5*time.Second, 10*time.Millisecond)
 			} else {

@@ -557,6 +557,7 @@ impl Boot {
                     timeout_seconds: 0,
                     terminal: None,
                     container: String::new(),
+                    hold_output: false,
                 },
                 identity.as_ref(),
             )

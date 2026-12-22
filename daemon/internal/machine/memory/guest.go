@@ -82,6 +82,8 @@ type guestExec struct {
 	stdin  bool
 	input  []byte
 	closed bool
+	// holdOutput is whether the command was started with its output held.
+	holdOutput bool
 	// sizes are the window sizes of the command's terminal, the one it was
 	// started with first, and none for a command on pipes.
 	sizes []machine.TerminalSize
@@ -121,7 +123,7 @@ func NewGuest(retention int) *Guest {
 		retention:     retention,
 		containers:    make(map[machine.MachineID]map[string]*guestContainer),
 		created:       make(map[machine.MachineID][]machine.GuestContainer),
-		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims}},
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput}},
 	}
 }
 
@@ -294,7 +296,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 	key := execKey(ctx, id, exec)
 	e, ok := g.execs[key]
 	if !ok {
-		e = &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}, stdin: spec.Stdin}
+		e = &guestExec{record: machine.ExecRecord{ID: exec, Status: machine.ExecStarted}, stdin: spec.Stdin, holdOutput: spec.HoldOutput}
 		if spec.Terminal != nil {
 			e.sizes = []machine.TerminalSize{*spec.Terminal}
 		}
@@ -459,6 +461,19 @@ func (g *Guest) Input(exec machine.ExecID) (data []byte, closed bool) {
 	return slices.Clone(e.input), e.closed
 }
 
+// Held reports whether the command of the Machines' own roots was started with
+// its output held for its reader.
+func (g *Guest) Held(exec machine.ExecID) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, e := range g.execs {
+		if e.record.ID == exec && e.holdOutput {
+			return true
+		}
+	}
+	return false
+}
+
 // Signals returns the signals the command took, in order.
 func (g *Guest) Signals(exec machine.ExecID) []int32 {
 	g.mu.Lock()
@@ -467,7 +482,7 @@ func (g *Guest) Signals(exec machine.ExecID) []int32 {
 }
 
 // ReadExecOutput implements machine.Guest.
-func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, after, tail uint64, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
+func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, read machine.OutputRead, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
 	if err := g.enter("read-exec-output"); err != nil {
 		return machine.ExecRecord{}, err
 	}
@@ -477,6 +492,7 @@ func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec m
 		g.mu.Unlock()
 		return machine.ExecRecord{}, machine.ErrExecAbsent
 	}
+	after, tail := read.After, read.Tail
 	if tail > 0 {
 		after = e.next - min(tail, e.next)
 		if len(e.output) > 0 {

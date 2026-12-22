@@ -3,6 +3,7 @@ package task_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -270,6 +271,43 @@ func TestExec_ForwardsProcessSpecAndRaisesExecEvents(t *testing.T) {
 	topics, evs := h.events.snapshot()
 	assert.Equal(t, []string{"/tasks/create", "/tasks/start", "/tasks/exec-added", "/tasks/exec-started"}, topics)
 	assert.Equal(t, started.GetPid(), evs[3].(*eventstypes.TaskExecStarted).GetPid())
+}
+
+// containerd reads no end of an exec's output while the exec runs, though the
+// node agent closes its write end, as at its restart; once the exec has ended it
+// does.
+func TestExec_KeepsItsOutputOpenUntilItEnds(t *testing.T) {
+	h := newHarness(t)
+	h.create(t, "pod-1")
+	_, err := h.svc.Start(t.Context(), &taskapi.StartRequest{ID: "pod-1"})
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "stdout")
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	reader, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	defer reader.Close()
+	_, err = h.svc.Exec(t.Context(), &taskapi.ExecProcessRequest{ID: "pod-1", ExecID: "sh", Stdout: path, Spec: &anypb.Any{Value: []byte(`{"args":["/bin/sh"]}`)}})
+	require.NoError(t, err)
+	_, err = h.svc.Start(t.Context(), &taskapi.StartRequest{ID: "pod-1", ExecID: "sh"})
+	require.NoError(t, err)
+
+	agent, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	_, err = agent.WriteString("before")
+	require.NoError(t, err)
+	require.NoError(t, agent.Close())
+	got := make([]byte, 6)
+	_, err = io.ReadFull(reader, got)
+	require.NoError(t, err)
+	require.NoError(t, reader.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
+	_, err = reader.Read(got)
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded, "no end of the output while the exec runs")
+
+	_, err = h.svc.Kill(t.Context(), &taskapi.KillRequest{ID: "pod-1", ExecID: "sh", Signal: 9})
+	require.NoError(t, err)
+	require.NoError(t, reader.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = reader.Read(got)
+	require.ErrorIs(t, err, io.EOF, "the end of the output once the exec has ended")
 }
 
 func TestUnsupportedCalls_AreUnimplemented(t *testing.T) {

@@ -182,7 +182,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 		}
 		for id, p := range c.Execs {
 			if p.Status == statusRunning {
-				s.relay(c.ID, id)
+				s.relay(c.ID, id, true)
 			}
 		}
 		if c.Proc.Status == statusStopped {
@@ -261,6 +261,18 @@ func (s *Shim) podCgroup(ctx context.Context, runtime v1alpha2.RuntimeServiceCli
 		return "", nil
 	}
 	return path, nil
+}
+
+// holdOutputRelease is the release of the runtime API that added the hold of a
+// command's output for its reader (runtime-api.md, RA-198).
+const holdOutputRelease = 16
+
+// holdsOutput answers whether runtime holds a command's output for its reader.
+// On an older one the command does not wait, and output lost for it fails the
+// exec.
+func holdsOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient) (bool, error) {
+	info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+	return info.GetRelease() >= holdOutputRelease, err
 }
 
 // stop records that a process ended with status and releases its waiters. The
@@ -1094,14 +1106,16 @@ func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *pr
 	runtime, k := s.runtimes[c.Handler], procKey{c.ID, execID}
 	s.busy[k] = "starting"
 	s.mu.Unlock()
-	_, err = runtime.Exec(ctx, req)
+	if req.HoldOutput, err = holdsOutput(ctx, runtime); err == nil {
+		_, err = runtime.Exec(ctx, req)
+	}
 	s.mu.Lock()
 	delete(s.busy, k)
 	if err != nil {
 		return runtimeError("exec in container "+c.Name+" of machine "+req.GetMachineId(), err)
 	}
 	if s.recs.Containers[c.ID] == c && c.Proc.Status == statusRunning && c.Execs[execID] == p && p.Status == statusCreated {
-		s.relay(c.ID, execID)
+		s.relay(c.ID, execID, false)
 		return nil
 	}
 	s.wg.Go(func() {
