@@ -13,7 +13,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Decision
 
-1. **The desktop's OS sandbox belongs to Adam, not garam.** It is a computer without a VM (bubblewrap on Linux, Seatbelt on macOS) with the base capabilities only, serves the Computer contract, and confines Adam's engines and plugins. MICA still has no process-sandbox mode.
+1. **The desktop's OS sandbox belongs to Adam, not garam.** It has no VM (bubblewrap on Linux, Seatbelt on macOS), lives in adam as a connection plugin that registers commands and files, and confines Adam's engines and plugins. It does not serve MICA's Computer contract ([ADR 0213](./0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-item-6.md) item 1), and it cannot sleep. MICA still has no process-sandbox mode.
 2. **`plugins/engines` moves to Adam's images.** Until Adam's images hold them, they stay here.
 3. **MCP is not the inner contract.** An MCP adapter at the Computer contract's edge is added if a client wants one.
 

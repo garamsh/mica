@@ -268,7 +268,7 @@ These are targets for the driver alone. A node API or a network in between adds 
 | Xorg's clicks with the changed device; takeover on Xvfb, and on Xorg on Cloud Hypervisor | 4, 5 |
 | Camera; libei; keyboard timing | not written |
 
-The test code is in the directory `spike/` of the branch `spike/drivers` at 13f0d9767223b5bcfcc681173f174ede5d2dcd79, never to be merged. Its `spike/results/` holds `summary.txt` and a `README.md` that says which log can be trusted for what; the raw logs that README names are not on the branch.
+The test code is in the directory `spike/` of the branch `spike/drivers` at 13f0d9767223b5bcfcc681173f174ede5d2dcd79, never to be merged. The branch holds no raw log: its `spike/results/` holds only `summary.txt` and a `README.md` that says which log can be trusted for what. The sound and suspend lines at the end of [drivers-results.txt](./drivers-results.txt) were copied from logs that are not in any repository.
 
 The scratch directory holds everything that is built: the two VMMs, the guest kernel, the guest's disks and the host programs. Where it is gone, build it again, from `spike/`. It needs `/dev/kvm`, Docker (only to make the guest's root), `bwrap`, `mkfs.ext4` with tar input (e2fsprogs 1.47.1 or later), a C compiler and libavcodec, and no root.
 
