@@ -62,8 +62,8 @@ type NodeVMMs struct {
 	// annotation leaves it as it is, so a reader takes it only while the node
 	// agent running is of this release.
 	Release string `json:"release"`
-	// Handlers are the VMMs by containerd runtime handler. A handler whose
-	// mvmd has not answered is absent.
+	// Handlers are the VMMs of every containerd runtime handler the node
+	// serves. The VMM of one whose mvmd has not answered is empty.
 	Handlers map[string]VMM `json:"handlers"`
 }
 

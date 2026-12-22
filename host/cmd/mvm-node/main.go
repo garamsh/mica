@@ -224,9 +224,7 @@ func run() error {
 	window := node.NewWindow(release.Version())
 	shim.SetWindow(window)
 	var windows *node.WindowReporter
-	var vmms *node.VMMReporter
 	if api != nil && *nodeName != "" {
-		vmms = node.NewVMMReporter(release.Version(), clients, api, *nodeName, 0, log)
 		windows = node.NewWindowReporter(window, api, api, api, *nodeName, slices.Sorted(maps.Keys(clients)), 0, log)
 	}
 	switch {
@@ -318,9 +316,7 @@ func run() error {
 	if windows != nil {
 		go windows.Run(ctx)
 	}
-	if vmms != nil {
-		go vmms.Run(ctx)
-	}
+	startVMMReporter(ctx, clients, api, *nodeName, log)
 	if templates != nil {
 		go templates.Run(ctx)
 	}
@@ -485,6 +481,15 @@ func startNodeCheck(ctx context.Context, root, nodeName string, api *nodeauth.AP
 	}
 	go nodecheck.NewReporter(host, api, nodeName, 0, log).Run(ctx)
 	return nil
+}
+
+// startVMMReporter writes the VMM of each handler of runtimes on the Node until
+// ctx ends (ADR 0211), where there is an API server and a Node's name.
+func startVMMReporter(ctx context.Context, runtimes node.Runtimes, api *nodeauth.APIServer, nodeName string, log *slog.Logger) {
+	if api == nil || nodeName == "" {
+		return
+	}
+	go node.NewVMMReporter(release.Version(), runtimes, api, nodeName, 0, log).Run(ctx)
 }
 
 // unameMachine answers the kernel's machine name, uname -m.
