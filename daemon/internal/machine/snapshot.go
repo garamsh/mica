@@ -61,6 +61,11 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 	default:
 		return fail(ErrPreconditionFailed, "Machine %q is %s; snapshot needs Running or Paused", id, m.State)
 	}
+	if m.State != StatePaused && len(m.Pod.claimVolumes()) > 0 {
+		// The VM would run on after the snapshot and write to the claims, which
+		// would leave the snapshot stale at once (ADR 0221).
+		return fail(ErrPreconditionFailed, "Machine %q has a claim volume and is %s; its snapshot needs it Paused", id, m.State)
+	}
 	if m.KernelDigest == "" {
 		return fail(ErrPreconditionFailed, "Machine %q records no kernel digest, so a snapshot of it could not be restored; restart it, which records one", id)
 	}
@@ -102,6 +107,13 @@ func (s *service) Snapshot(ctx context.Context, id MachineID, snapshot SnapshotI
 // copy of its root disk, to the Snapshot Store with the record of what they
 // are compatible with. It returns nil only when the snapshot exists.
 func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, request RequestID, info DriverInfo) error {
+	// The guest's filesystems are frozen since the pause. The generation is
+	// raised here, so no copy of a claim made before the pause has the one the
+	// snapshot records.
+	claims, err := s.raiseClaims(ctx, m)
+	if err != nil {
+		return asFailure(err)
+	}
 	taken, err := s.driver.Snapshot(ctx, m.ID)
 	if err != nil {
 		return fail(ErrFailed, "snapshot: %v", err)
@@ -125,6 +137,7 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 		Layers:     slices.Clone(m.Layers),
 		Images:     slices.Clone(m.Images),
 		Containers: cloneContainers(m.Containers),
+		Claims:     claims,
 		CreatedAt:  s.clock.Now(),
 	}
 	switch err := s.snapshots.Put(ctx, record, SnapshotFiles{State: taken.Files, RootDisk: disk}); {
@@ -162,6 +175,9 @@ type RestoreOptions struct {
 	// Hostname, when set, gives the guest a new identity with that hostname
 	// and a machine ID drawn afresh (ADR 0172); empty keeps the snapshot's.
 	Hostname string
+	// Claims are where the snapshot's claim volumes are mounted now; one it does
+	// not name is where it was at the snapshot.
+	Claims []ClaimPath
 }
 
 func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, opts RestoreOptions, policy NetworkPolicy, routed ...netip.Prefix) (err error) {
@@ -180,10 +196,10 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	if err != nil {
 		return err
 	}
-	asked := Request{ID: request, Snapshot: snapshot, Spec: Spec{Policy: policy.clone(), RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname}}
+	asked := Request{ID: request, Snapshot: snapshot, Claims: slices.Clone(opts.Claims), Spec: Spec{Policy: policy.clone(), RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname}}
 
 	if rec, ok := s.lookup(id); ok {
-		if rec.Request.ID == request && rec.Request.Snapshot == snapshot && rec.Request.Spec.equal(asked.Spec) {
+		if rec.Request.ID == request && rec.Request.Snapshot == snapshot && slices.Equal(rec.Request.Claims, asked.Claims) && rec.Request.Spec.equal(asked.Spec) {
 			if rec.Request.Failure != nil {
 				return rec.Request.Failure
 			}
@@ -281,6 +297,16 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return fail(ErrPreconditionFailed, "restoring is not permitted: %v", err)
 	}
 
+	pod, err := placeClaims(held.Spec.Pod, opts.Claims)
+	if err != nil {
+		return err
+	}
+	claims, err := s.takeMarked(ctx, pod, held.Claims)
+	if err != nil {
+		return err
+	}
+	defer claims.close()
+
 	// The disks are taken before anything is created, so a refusal leaves
 	// nothing behind (ADR 0041).
 	disks, err := s.takeDisks(ctx, id, held.Disks)
@@ -312,7 +338,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	spec := Spec{
 		Image: held.Spec.Image, Resources: held.Spec.Resources, Ceiling: held.Spec.Ceiling, RootDiskBytes: held.Spec.RootDiskBytes, Kernel: s.kernels.restored(held.Compat.KernelDigest, held.Compat.KernelName), Policy: policy.clone(),
 		Command: cloneNonEmpty(held.Spec.Command), Args: cloneNonEmpty(held.Spec.Args), Env: cloneNonEmpty(held.Spec.Env), User: held.Spec.User, Files: cloneFiles(held.Spec.Files), WorkingDir: held.Spec.WorkingDir, Probes: cloneProbes(held.Spec.Probes), Annotations: cloneAnnotations(held.Spec.Annotations),
-		RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname, Pod: held.Spec.Pod.clone(),
+		RoutedPrefixes: cloneNonEmpty(routed), Cgroup: cgroup, Hostname: opts.Hostname, Pod: pod,
 	}
 	// The root disk's name is held before its file is published, so Delete
 	// disk cannot remove it between the two.
@@ -337,13 +363,13 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	m.Layers = slices.Clone(held.Layers)
 	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
 	plan := s.restorePlan(m, request, files)
-	plan.restoredLayers = layers
+	plan.restoredLayers, plan.claims = layers, claims
 	res := s.bringUp(ctx, plan)
 	if res.failure != nil {
 		return s.restoreFailed(ctx, m, t, asked, res)
 	}
 
-	rec := &Record{ID: id, Request: Request{ID: request, Snapshot: snapshot, Spec: asked.Spec}}
+	rec := &Record{ID: id, Request: Request{ID: request, Snapshot: snapshot, Spec: asked.Spec, Claims: asked.Claims}}
 	if err := s.store.Save(ctx, Record{ID: id, Machine: &m, Request: rec.Request}); err != nil {
 		return s.restoreFailed(ctx, m, t, asked, s.unwind(ctx, id, res.begun, fail(ErrFailed, "record the Machine: %v", err)))
 	}

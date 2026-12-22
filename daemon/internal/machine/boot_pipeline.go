@@ -26,6 +26,9 @@ type bootPlan struct {
 	// restoredLayers are a restore's recorded plugin layers, which its saved
 	// state holds as it holds the recorded disks (ADR 0184).
 	restoredLayers []BlockDevice
+	// claims are the locked disks of the Machine's claim volumes, which follow
+	// the root disk in the VMM at a boot and at a restore (ADR 0221).
+	claims heldClaims
 	// newIdentity is set for a restore that gives the guest a new identity
 	// (BootSpec.NewIdentity).
 	newIdentity bool
@@ -102,7 +105,10 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	if err != nil {
 		return stopped(asFailure(err))
 	}
-	boot.Devices, boot.RecordedDisks = devices, append(restored, p.restoredLayers...)
+	if err := p.claims.give(m.User); err != nil {
+		return stopped(fail(ErrFailed, "%v", err))
+	}
+	boot.Devices, boot.RecordedDisks = append(devices, p.claims.devices()...), append(restored, p.restoredLayers...)
 	tap, err := s.network.Apply(ctx, id, m.User, m.Policy)
 	if err != nil {
 		return stopped(fail(ErrPreconditionFailed, "the network policy was not applied: %v", err))
@@ -116,10 +122,15 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	if err != nil {
 		return stopped(fail(ErrFailed, "describe the VMM process: %v", err))
 	}
-	if err := s.supervisor.Start(ctx, id, process.For(boot), m.User); err != nil {
+	process = process.For(boot)
+	process.HeldFiles = p.claims.locks()
+	if err := s.supervisor.Start(ctx, id, process, m.User); err != nil {
 		return stopped(fail(ErrFailed, "start the VMM process: %v", err))
 	}
 	up.vmm = true
+	if err := p.claims.raise(); err != nil {
+		return stopped(fail(ErrFailed, "%v", err))
+	}
 	if err := s.awaitVMM(ctx, id, func(ctx context.Context) error { return p.vmm(ctx, boot) }); err != nil {
 		return stopped(fail(ErrFailed, "%v%s", err, s.vmmOutput(ctx, id)))
 	}

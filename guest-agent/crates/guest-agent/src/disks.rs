@@ -88,7 +88,7 @@ nix::ioctl_write_ptr!(ext4_resize_fs, b'f', 16, u64);
     unsafe_code,
     reason = "EXT4_IOC_RESIZE_FS has no safe wrapper in a dependency"
 )]
-fn grow_ext4(target: &Path, device_bytes: u64) -> io::Result<()> {
+pub(crate) fn grow_ext4(target: &Path, device_bytes: u64) -> io::Result<()> {
     let directory = File::open(target)?;
     let block = u64::try_from(nix::sys::statfs::statfs(target)?.block_size())
         .map_err(io::Error::other)?

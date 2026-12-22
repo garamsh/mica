@@ -11,7 +11,7 @@ import (
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// Claims checks a claim volume of a Pod-form Machine (runtime-api.md, RA-198 to RA-201): a volume
+// Claims checks a claim volume of a Pod-form Machine (runtime-api.md, RA-198 to RA-200): a volume
 // without its capacity or with a path that is not absolute is rejected; the Machine reports it; a
 // second Machine is not started on the claim while the first runs; a snapshot is taken of the
 // Paused Machine alone; and a restore takes the claim the snapshot recorded once, and is refused,

@@ -19,13 +19,14 @@ use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
     ApplyPluginsRequest, BootFailed, BootRequest, BootState, BootStep as WireStep, CatchUpRequest,
     Container, ContainerState, CreateContainerRequest, DeleteContainerRequest, DiskInUse,
-    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest, GrowDiskRequest,
-    GuestIdentity as WireIdentity, HealthRequest, HelloRequest, Ids, Ipv4Config, Ipv6Config,
-    ListFilesRequest, NetworkConfig as WireNetworkConfig, NotBooted, OnlineVcpusRequest,
-    PatchFileRequest, Plugin, PluginBase, PluginRefused, PluginService, PodForm,
-    ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig, SearchFilesRequest,
-    SignalRequest, StartContainerRequest, StopContainerRequest, StopContainerResponse,
-    TerminateRequest, UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount, WatchProbesRequest,
+    ExecRecord, ExecRequest, ExecStatus, File as WireFile, FindDiskRequest, FreezeClaimsRequest,
+    GrowDiskRequest, GuestIdentity as WireIdentity, HealthRequest, HelloRequest, Ids, Ipv4Config,
+    Ipv6Config, ListFilesRequest, NetworkConfig as WireNetworkConfig, NotBooted,
+    OnlineVcpusRequest, PatchFileRequest, Plugin, PluginBase, PluginRefused, PluginService,
+    PodForm, ReadExecOutputRequest, ReadFileRequest, ReleaseDiskRequest, RunConfig,
+    SearchFilesRequest, SignalRequest, StartContainerRequest, StopContainerRequest,
+    StopContainerResponse, SyncClaimsRequest, TerminateRequest, ThawClaimsRequest,
+    UpdateNetworkRequest, Volume, VolumeMedium, VolumeMount, WatchProbesRequest,
     WatchProbesResponse, WriteFileRequest, WriteFileStart, read_exec_output_response,
     write_file_request,
 };
@@ -571,6 +572,21 @@ impl Pod for TestPod {
 
     fn remove_layer(&self, name: &str) -> io::Result<()> {
         self.log.push(format!("pod remove layer {name}"));
+        Ok(())
+    }
+
+    fn sync_claims(&self) -> io::Result<()> {
+        self.log.push("pod sync claims");
+        Ok(())
+    }
+
+    fn freeze_claims(&self) -> io::Result<()> {
+        self.log.push("pod freeze claims");
+        Ok(())
+    }
+
+    fn thaw_claims(&self) -> io::Result<()> {
+        self.log.push("pod thaw claims");
         Ok(())
     }
 
@@ -1359,7 +1375,7 @@ async fn catch_up_mixes_the_entropy_sets_the_time_and_applies_the_network_in_tha
     agent.client.catch_up(catch_up_request("restore-1")).await?;
 
     let steps: Vec<String> = agent.log.entries().split_off(after_boot);
-    assert_eq!(steps, ["entropy", "clock", "network"]);
+    assert_eq!(steps, ["pod thaw claims", "entropy", "clock", "network"]);
     // What was given is what reached the seams.
     assert_eq!(*lock(&agent.entropy.mixed), [(0..32).collect::<Vec<u8>>()]);
     assert_eq!(*lock(&agent.clock.set), [1_700_000_000_123_456_789]);
@@ -4596,7 +4612,7 @@ impl Agent {
                     name: "shared".into(),
                     medium: VolumeMedium::Disk.into(),
                     size_bytes: 0,
-                    image_uuid: String::new(),
+                    ..Volume::default()
                 }],
                 share_process_namespace: false,
             }),
@@ -4724,6 +4740,23 @@ async fn a_pod_that_shares_its_process_namespace_has_it_made_at_the_boot() -> Re
             .contains(&"pod prepare [shared] sharing processes".to_owned()),
         "{:?}",
         agent.pod_calls()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_claim_volumes_are_written_out_frozen_and_thawed_as_asked() -> Result {
+    let mut agent = Agent::start().await?;
+    agent.boot_pod().await?;
+    let booted = agent.pod_calls().len();
+
+    agent.client.sync_claims(SyncClaimsRequest {}).await?;
+    agent.client.freeze_claims(FreezeClaimsRequest {}).await?;
+    agent.client.thaw_claims(ThawClaimsRequest {}).await?;
+
+    assert_eq!(
+        agent.pod_calls().split_off(booted),
+        ["pod sync claims", "pod freeze claims", "pod thaw claims"]
     );
     Ok(())
 }

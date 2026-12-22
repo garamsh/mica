@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"time"
@@ -122,7 +123,8 @@ type NetworkDevice struct {
 }
 
 // BootSpec is what a Driver needs from the lifecycle to boot a Machine.
-// Devices are in boot order: the image, then the root disk.
+// Devices are in boot order: the image, then the root disk, then the disks of
+// the claim volumes.
 type BootSpec struct {
 	Devices []BlockDevice
 	// RecordedDisks are the disks a restored snapshot recorded, which its saved
@@ -333,6 +335,10 @@ type ProcessDescription struct {
 	// PageServer is the Driver's, for a restore whose guest memory is served
 	// through userfaultfd; nil for any other start.
 	PageServer *PageServer
+	// HeldFiles are the lifecycle's, never the Driver's: open files the
+	// supervisor and the VMM keep open as long as they run, so the locks on them
+	// outlive micad (ADR 0221).
+	HeldFiles []*os.File
 }
 
 // PageServer is what the supervisor starts before the VMM, confined as the VMM

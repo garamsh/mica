@@ -147,7 +147,11 @@ func (s *Server) RestoreMachine(ctx context.Context, req *v1alpha2.RestoreMachin
 	}
 	id := machine.MachineID(req.GetMachineId())
 	ref := machine.SnapshotRef{ID: machine.SnapshotID(req.GetSnapshotId()), Digest: req.GetSnapshotDigest()}
-	if err := s.machines.RestoreSnapshotRef(ctx, id, machine.RequestID(req.GetRequestId()), ref, machine.RestoreOptions{Cgroup: req.GetCgroup(), Hostname: req.GetHostname()}, policy, routed...); err != nil {
+	opts := machine.RestoreOptions{Cgroup: req.GetCgroup(), Hostname: req.GetHostname()}
+	for _, c := range req.GetClaims() {
+		opts.Claims = append(opts.Claims, machine.ClaimPath{Volume: c.GetVolume(), HostPath: c.GetHostPath()})
+	}
+	if err := s.machines.RestoreSnapshotRef(ctx, id, machine.RequestID(req.GetRequestId()), ref, opts, policy, routed...); err != nil {
 		return nil, status(err)
 	}
 	m, err := s.view(ctx, id)

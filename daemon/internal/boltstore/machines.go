@@ -50,6 +50,9 @@ func (s *MachineStore) Save(ctx context.Context, r machine.Record) error {
 		return fmt.Errorf("record %q: %w", r.ID, err)
 	}
 	j := storedRecord{ID: r.ID, Machine: stored, Request: storedRequest{ID: r.Request.ID, Snapshot: r.Request.Snapshot, Spec: spec}}
+	for _, c := range r.Request.Claims {
+		j.Request.Claims = append(j.Request.Claims, storedClaimPath(c))
+	}
 	if !r.Request.FailedAt.IsZero() {
 		j.Request.FailedAt = r.Request.FailedAt.UnixNano()
 	}
@@ -191,6 +194,9 @@ func decode(raw []byte) (machine.Record, error) {
 		return machine.Record{}, fmt.Errorf("decode the record: %w", err)
 	}
 	r := machine.Record{ID: j.ID, Machine: m, Request: machine.Request{ID: j.Request.ID, Snapshot: j.Request.Snapshot, Spec: spec}}
+	for _, c := range j.Request.Claims {
+		r.Request.Claims = append(r.Request.Claims, machine.ClaimPath(c))
+	}
 	if j.Request.FailedAt != 0 {
 		r.Request.FailedAt = time.Unix(0, j.Request.FailedAt).UTC()
 	}

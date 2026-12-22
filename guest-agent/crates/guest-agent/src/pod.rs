@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Seek};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -33,6 +33,7 @@ use nix::unistd::{chdir, chroot, pivot_root};
 
 use crate::containers::ContainerSpec;
 use crate::description::NetworkConfig;
+use crate::disks::grow_ext4;
 use crate::exec::lock;
 use crate::layers::{DISK_IN_ROOT, Paths, merge_at_boot, merge_tree};
 use crate::mounts::{
@@ -41,7 +42,7 @@ use crate::mounts::{
 };
 use crate::reaper::start_reaper;
 use crate::system::{MERGED_TREES, Medium, Pod, Sandbox, VolumeSpec};
-use crate::uuid::Filesystem;
+use crate::uuid::{Filesystem, Uuid};
 
 /// Where the root disk is mounted before the switch, and the tmpfs that becomes the root.
 const DISK: &str = "/mnt/disk";
@@ -50,6 +51,10 @@ const NEW_ROOT: &str = "/mnt/root";
 const CONTAINERS: &str = "/run/mica/containers";
 /// Where a memory or an image volume is mounted, by its name.
 const MEMORY_VOLUMES: &str = "/run/mica/volumes";
+/// Where the filesystem of a claim volume is mounted, by the volume's name, and the directory of it
+/// that is the volume, so a container sees no `lost+found`.
+const CLAIMS: &str = "/run/mica/claims";
+const CLAIM_VOLUME: &str = "volume";
 /// The reaper's root: an empty directory no one may write to.
 const REAPER_ROOT: &str = "/run/mica/reaper";
 /// The Pod's one `/dev/shm`.
@@ -84,6 +89,8 @@ const PROC_MASKED: &str = "/proc/kcore";
 /// How long a deleted container's cgroup has to empty after it is killed.
 const EMPTY_WAIT: Duration = Duration::from_secs(5);
 
+nix::ioctl_readwrite!(freeze_fs, b'X', 119, nix::libc::c_int);
+nix::ioctl_readwrite!(thaw_fs, b'X', 120, nix::libc::c_int);
 nix::ioctl_read!(fs_get_xattr, b'X', 31, FsXattr);
 nix::ioctl_write_ptr!(fs_set_xattr, b'X', 32, FsXattr);
 
@@ -117,6 +124,9 @@ pub struct LinuxPod {
     volumes: Mutex<HashMap<String, (PathBuf, bool)>>,
     /// The Pod's one PID namespace, when its containers share one.
     shared_pid_ns: Mutex<Option<OwnedFd>>,
+    /// The root of each claim volume's filesystem, open since it was mounted: a write-out through
+    /// it reports every error since then.
+    claims: Mutex<Vec<File>>,
 }
 
 /// The text of `/etc/hosts`: the loopback names, and `hostname` at each address of the Machine.
@@ -275,6 +285,28 @@ impl LinuxPod {
             .clone()
             .ok_or_else(|| io::Error::other("the root disk is not mounted"))?;
         bound(&device, dir, bytes)
+    }
+
+    /// Mount the ext4 of the claim volume `name`, grown to its device, and give the directory that
+    /// is the volume: writable for any user, since the image that wrote it last may have run as
+    /// another, and of `fs_group` unless that is 0. What lies in it keeps its owner and mode.
+    fn mount_claim(&self, name: &str, disk: &Uuid, fs_group: u32) -> io::Result<PathBuf> {
+        let mounted = Path::new(CLAIMS).join(name);
+        let device = find_block_device(Filesystem::Ext4, disk)?;
+        mount_at(
+            device.to_str(),
+            &mounted,
+            Some("ext4"),
+            MsFlags::MS_NODEV,
+            Some("errors=remount-ro"),
+        )?;
+        let size = File::open(&device)?.seek(io::SeekFrom::End(0))?;
+        at("grow the filesystem", grow_ext4(&mounted, size))?;
+        let volume = mounted.join(CLAIM_VOLUME);
+        create_dir_if_absent(&volume)?;
+        prepare_claim_top(&volume, fs_group)?;
+        lock(&self.claims).push(File::open(&mounted)?);
+        Ok(volume)
     }
 
     /// Assemble the root of `spec` at `root` over `image`, with its writable layer at `layer`.
@@ -642,6 +674,10 @@ impl Pod for LinuxPod {
                     )?;
                     dir
                 }
+                Medium::Claim { disk, fs_group } => at(
+                    &format!("mount volume {}", volume.name),
+                    self.mount_claim(&volume.name, &disk, fs_group),
+                )?,
             };
             let read_only = matches!(volume.medium, Medium::Image(_));
             made.insert(volume.name.clone(), (dir, read_only));
@@ -713,6 +749,51 @@ impl Pod for LinuxPod {
     fn remove_layer(&self, name: &str) -> io::Result<()> {
         remove_layer_in(Path::new(DISK_IN_ROOT), name)
     }
+
+    fn sync_claims(&self) -> io::Result<()> {
+        for claim in &*lock(&self.claims) {
+            nix::unistd::syncfs(claim)?;
+        }
+        Ok(())
+    }
+
+    #[expect(unsafe_code, reason = "FIFREEZE has no safe wrapper in a dependency")]
+    fn freeze_claims(&self) -> io::Result<()> {
+        for claim in &*lock(&self.claims) {
+            // SAFETY: the descriptor is open for the call, and the request reads and writes
+            // nothing through the pointer.
+            match unsafe { freeze_fs(claim.as_raw_fd(), &mut 0) } {
+                Ok(_) | Err(nix::errno::Errno::EBUSY) => {}
+                Err(errno) => return Err(errno.into()),
+            }
+        }
+        Ok(())
+    }
+
+    #[expect(unsafe_code, reason = "FITHAW has no safe wrapper in a dependency")]
+    fn thaw_claims(&self) -> io::Result<()> {
+        let mut thawed = Ok(());
+        for claim in &*lock(&self.claims) {
+            // SAFETY: as in `freeze_claims`.
+            match unsafe { thaw_fs(claim.as_raw_fd(), &mut 0) } {
+                Ok(_) | Err(nix::errno::Errno::EINVAL) => {}
+                Err(errno) => thawed = Err(errno.into()),
+            }
+        }
+        thawed
+    }
+}
+
+/// Make the top directory of a claim volume what every start of a Pod makes it. The mode is set
+/// last: a change of group clears the setgid bit.
+fn prepare_claim_top(volume: &Path, fs_group: u32) -> io::Result<()> {
+    let mode = if fs_group == 0 {
+        0o777
+    } else {
+        std::os::unix::fs::chown(volume, None, Some(fs_group))?;
+        0o2777
+    };
+    fs::set_permissions(volume, fs::Permissions::from_mode(mode))
 }
 
 /// Remove the writable layer of the container `name` from the root disk mounted at `disk`.
@@ -1001,6 +1082,25 @@ mod tests {
         fs::create_dir_all(layer.join("upper")).unwrap();
         fs::write(layer.join("upper/kept"), "written").unwrap();
         layer
+    }
+
+    #[test]
+    fn a_claims_top_is_open_to_any_user_and_what_lies_in_it_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join("kept");
+        fs::write(&kept, "written").unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o640)).unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o7777;
+
+        prepare_claim_top(dir.path(), 0).unwrap();
+        assert_eq!(mode(dir.path()), 0o777);
+        let own = nix::unistd::getgid().as_raw();
+        prepare_claim_top(dir.path(), own).unwrap();
+        assert_eq!(mode(dir.path()), if own == 0 { 0o777 } else { 0o2777 });
+        assert_eq!(mode(&kept), 0o640);
+        prepare_claim_top(dir.path(), 0).unwrap();
+        assert_eq!(mode(dir.path()), 0o777);
     }
 
     #[test]

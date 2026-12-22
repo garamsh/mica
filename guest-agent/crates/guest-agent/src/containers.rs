@@ -296,6 +296,10 @@ pub(crate) fn parse_volumes(volumes: Vec<proto::Volume>) -> Result<Vec<VolumeSpe
             proto::VolumeMedium::Disk => Medium::Disk,
             proto::VolumeMedium::Memory => Medium::Memory,
             proto::VolumeMedium::Image => Medium::Image(Uuid::parse(&volume.image_uuid)?),
+            proto::VolumeMedium::Claim => Medium::Claim {
+                disk: Uuid::parse(&volume.disk_uuid)?,
+                fs_group: volume.fs_group,
+            },
             proto::VolumeMedium::Unspecified => {
                 return Err(Error::Invalid(format!(
                     "volume {:?} has no medium",
@@ -822,7 +826,7 @@ mod tests {
             name: name.into(),
             medium: medium.into(),
             size_bytes: 0,
-            image_uuid: String::new(),
+            ..proto::Volume::default()
         };
         let disk = proto::VolumeMedium::Disk;
         assert!(parse_volumes(vec![volume("a", disk), volume("b-1", disk)]).is_ok());
@@ -839,10 +843,27 @@ mod tests {
                 Uuid::parse("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0").unwrap()
             ))
         );
-        assert!(matches!(
-            parse_volumes(vec![image("")]),
-            Err(Error::Invalid(_))
-        ));
+        let claim = |uuid: &str| proto::Volume {
+            disk_uuid: uuid.into(),
+            fs_group: 2000,
+            ..volume("data", proto::VolumeMedium::Claim)
+        };
+        assert_eq!(
+            parse_volumes(vec![claim("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")])
+                .unwrap()
+                .first()
+                .map(|volume| volume.medium),
+            Some(Medium::Claim {
+                disk: Uuid::parse("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0").unwrap(),
+                fs_group: 2000,
+            })
+        );
+        for nameless in [image(""), claim("")] {
+            assert!(matches!(
+                parse_volumes(vec![nameless]),
+                Err(Error::Invalid(_))
+            ));
+        }
         for bad in [
             vec![volume("A", disk)],
             vec![volume("a", proto::VolumeMedium::Unspecified)],

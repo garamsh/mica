@@ -186,6 +186,19 @@ service GuestService {
   // "plugins/v1".
   rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
 
+  // Write out what the guest holds of its claim volumes, however long that
+  // takes (ADR 0221). A write-out that fails, now or since the last call, fails
+  // the call. Feature "claims/v1", as the two that follow; each is safe to
+  // repeat and does nothing in a guest with no claim volume.
+  rpc SyncClaims(SyncClaimsRequest) returns (SyncClaimsResponse);
+  // Freeze the filesystems of the claim volumes, whole on their disks, so that
+  // a write to one waits. The agent thaws them itself 10 seconds after it took
+  // the request, counted while the VM runs, unless ThawClaims or CatchUp came
+  // first; a repeat counts them anew. A freeze that fails leaves none frozen.
+  rpc FreezeClaims(FreezeClaimsRequest) returns (FreezeClaimsResponse);
+  // Thaw the filesystems of the claim volumes. One not frozen is left as it is.
+  rpc ThawClaims(ThawClaimsRequest) returns (ThawClaimsResponse);
+
   // Whether the agent serves.
   rpc Health(HealthRequest) returns (HealthResponse);
   // Negotiate with the client: the agent's version, the contract versions it
@@ -245,6 +258,10 @@ enum VolumeMedium {
   // A Kubernetes image volume: the attached EROFS Volume.image_uuid names,
   // mounted read-only; every mount of it is read-only, and size_bytes is 0.
   VOLUME_MEDIUM_IMAGE = 3;
+  // A Kubernetes PersistentVolumeClaim (ADR 0221): the directory "volume" of
+  // the ext4 of the disk Volume.disk_uuid names, which the agent mounts and
+  // grows to its device. Feature "claims/v1".
+  VOLUME_MEDIUM_CLAIM = 4;
 }
 
 // A Pod's emptyDir volume (ADR 0193 item 7.1), or an image volume, which
@@ -258,6 +275,12 @@ message Volume {
   // For VOLUME_MEDIUM_IMAGE, the filesystem UUID of the attached image's
   // EROFS, in the form of BootRequest.image_uuid; empty for any other medium.
   string image_uuid = 4;
+  // For VOLUME_MEDIUM_CLAIM, the filesystem UUID of the claim's disk, in the
+  // form of BootRequest.image_uuid; empty for any other medium.
+  string disk_uuid = 5;
+  // For VOLUME_MEDIUM_CLAIM, the group the volume's top directory takes, with
+  // the setgid bit; 0 for none.
+  uint32 fs_group = 6;
 }
 
 // A volume bound into a container.
@@ -610,6 +633,18 @@ message GuestIdentity {
 }
 
 message CatchUpResponse {}
+
+message SyncClaimsRequest {}
+
+message SyncClaimsResponse {}
+
+message FreezeClaimsRequest {}
+
+message FreezeClaimsResponse {}
+
+message ThawClaimsRequest {}
+
+message ThawClaimsResponse {}
 
 enum ExecStatus {
   EXEC_STATUS_UNSPECIFIED = 0;

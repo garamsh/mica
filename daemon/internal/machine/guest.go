@@ -203,6 +203,9 @@ var (
 	// sent to an agent that does not serve FeatureContainers: it would mount
 	// nothing of the Pod, so the boot is refused before the description is sent.
 	ErrPodUnsupported = errors.New("the Guest Agent does not serve " + FeatureContainers + ", which a Pod-form Machine needs")
+	// ErrClaimsUnsupported is what Boot returns for a claim volume of an agent
+	// that does not serve FeatureClaims, before the description is sent.
+	ErrClaimsUnsupported = errors.New("the Guest Agent does not serve " + FeatureClaims + ", which a claim volume needs")
 	// ErrContainerAbsent is a container the guest does not hold.
 	ErrContainerAbsent = errors.New("the guest holds no such container")
 	// ErrGuestUnreachable is a call that did not reach the Guest Agent.
@@ -364,6 +367,14 @@ type Guest interface {
 	StartContainer(ctx context.Context, id MachineID, name string) (GuestContainerStatus, error)
 	StopContainer(ctx context.Context, id MachineID, name string, signal int32, grace time.Duration) (GuestContainerStatus, error)
 	DeleteContainer(ctx context.Context, id MachineID, name string) error
+	// SyncClaims has the guest write out what it holds of its claim volumes,
+	// however long that takes, and FreezeClaims has it freeze their filesystems,
+	// whole on their disks, until ThawClaims or for 10 seconds from the call
+	// (guest.md; feature FeatureClaims). CatchUp thaws them too. Repeating each
+	// is safe.
+	SyncClaims(ctx context.Context, id MachineID) error
+	FreezeClaims(ctx context.Context, id MachineID) error
+	ThawClaims(ctx context.Context, id MachineID) error
 	// CatchUp brings a restored guest up to date and returns when it has caught
 	// up. Repeating it with the same restore ID is safe (ADR 0016).
 	CatchUp(ctx context.Context, id MachineID, catchUp CatchUp) error

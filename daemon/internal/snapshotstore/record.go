@@ -56,6 +56,9 @@ type record struct {
 	Pod        *recordPod        `json:"pod,omitempty"`
 	Images     []recordLayer     `json:"images,omitempty"`
 	Containers []recordContainer `json:"containers,omitempty"`
+	// Claims is absent from a record written before claim volumes existed (ADR
+	// 0221), and from one whose Machine had none.
+	Claims []recordClaim `json:"claims,omitempty"`
 	// CreatedUnixNano is when the snapshot was stored, in nanoseconds since the
 	// Unix epoch. It is absent from a record written before it was recorded.
 	CreatedUnixNano int64 `json:"created_unix_nano,omitempty"`
@@ -200,6 +203,10 @@ func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) 
 	for _, l := range s.Images {
 		images = append(images, recordLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
 	}
+	var claims []recordClaim
+	for _, c := range s.Claims {
+		claims = append(claims, recordClaim{Volume: c.Volume, Disk: c.Mark.Disk, Generation: c.Mark.Generation})
+	}
 	pod, err := encodePod(s.Spec.Pod)
 	if err != nil {
 		return nil, err
@@ -261,6 +268,7 @@ func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) 
 		Pod:                pod,
 		Images:             images,
 		Containers:         containers,
+		Claims:             claims,
 		CreatedUnixNano:    created,
 		Command:            s.Spec.Command,
 		Args:               s.Spec.Args,
@@ -322,6 +330,10 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 	for _, l := range r.Images {
 		images = append(images, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
 	}
+	var claims []machine.SnapshotClaim
+	for _, c := range r.Claims {
+		claims = append(claims, machine.SnapshotClaim{Volume: c.Volume, Mark: machine.ClaimMark{Disk: c.Disk, Generation: c.Generation}})
+	}
 	pod, err := decodePod(r.Pod)
 	if err != nil {
 		return machine.Snapshot{}, record{}, err
@@ -380,7 +392,7 @@ func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 		},
 		Disks:  disks,
 		Layers: layers,
-		Images: images, Containers: containers,
+		Images: images, Containers: containers, Claims: claims,
 	}, r, nil
 }
 

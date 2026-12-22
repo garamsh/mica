@@ -238,6 +238,9 @@ type storedRequest struct {
 	// was recorded at, absent on success and from a record written before it
 	// was kept (ADR 0164).
 	FailedAt int64 `json:"FailedAt,omitempty"`
+	// Claims is absent from a record of any other request than a restore that
+	// named claim volumes, and from one written before they existed.
+	Claims []storedClaimPath `json:"Claims,omitempty"`
 }
 
 type failureJSON struct {

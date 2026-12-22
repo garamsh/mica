@@ -293,8 +293,13 @@ func Main(args []string, stderr io.Writer) int {
 	fs.StringVar(&cfg.Socket, "socket", "", "the Unix socket to listen on")
 	fs.StringVar(&cfg.Machine, "machine", "", "the identifier of the Machine served")
 	fs.Int64Var(&cfg.Expiry, "expiry-boottime-ns", 0, "the absolute CLOCK_BOOTTIME expiry in nanoseconds")
+	held := fs.Int("held-files", 0, "how many files, passed from descriptor 3, the supervisor and what it starts keep open")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if err := keepOpen(*held); err != nil {
+		fmt.Fprintln(stderr, "micad-supervisor:", err)
+		return 1
 	}
 	if err := Run(context.Background(), cfg); err != nil {
 		fmt.Fprintln(stderr, "micad-supervisor:", err)

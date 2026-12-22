@@ -23,7 +23,7 @@ import (
 // Machine runs; the lifecycle is what refuses a call. Its steps are "health",
 // "boot", "catch-up", "exec", "read-exec-output", "signal", "write-exec-input", "resize-terminal",
 // "read-file", "write-file", "patch-file", "remove-file", "list-files", "search-files", "terminate", "find-disk", "watch-probes",
-// "release-disk" and "online-vcpus"; a failing step
+// "release-disk", "online-vcpus", "sync-claims", "freeze-claims" and "thaw-claims"; a failing step
 // answers machine.ErrGuestUnreachable unless told another error.
 type Guest struct {
 	Failures
@@ -63,6 +63,10 @@ type Guest struct {
 	// containers are the containers each Pod-form guest holds.
 	containers map[machine.MachineID]map[string]*guestContainer
 	created    map[machine.MachineID][]machine.GuestContainer
+	// frozen are the guests whose claims are frozen, and claimSteps what each
+	// was asked of its claims, in order.
+	frozen     map[machine.MachineID]bool
+	claimSteps map[machine.MachineID][]string
 	// programs is whether Exec runs its command as one of programs.go's.
 	programs bool
 }
@@ -116,7 +120,7 @@ func NewGuest(retention int) *Guest {
 		retention:     retention,
 		containers:    make(map[machine.MachineID]map[string]*guestContainer),
 		created:       make(map[machine.MachineID][]machine.GuestContainer),
-		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers}},
+		agent:         machine.GuestAgent{Version: AgentVersion, Features: []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims}},
 	}
 }
 
@@ -181,6 +185,10 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		g.mu.Unlock()
 		return machine.GuestBooted{}, machine.ErrPodUnsupported
 	}
+	if boot.Pod.HasClaims() && !slices.Contains(g.agent.Features, machine.FeatureClaims) {
+		g.mu.Unlock()
+		return machine.GuestBooted{}, machine.ErrClaimsUnsupported
+	}
 	if boot.Pod != nil {
 		// A guest that boots again holds no container: what a container wrote stays in its
 		// writable layer on the root disk, which g.files keeps until DeleteContainer.
@@ -243,6 +251,7 @@ func (g *Guest) CatchUp(_ context.Context, id machine.MachineID, catchUp machine
 		return err
 	}
 	g.mu.Lock()
+	delete(g.frozen, id)
 	g.catchUps[id] = append(g.catchUps[id], catchUp)
 	g.mu.Unlock()
 	return nil
