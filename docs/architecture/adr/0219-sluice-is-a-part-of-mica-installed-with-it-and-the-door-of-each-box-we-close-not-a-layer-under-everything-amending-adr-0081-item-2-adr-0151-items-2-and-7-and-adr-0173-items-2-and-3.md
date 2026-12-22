@@ -1,13 +1,13 @@
 # ADR 0219: sluice is a part of MICA, installed with it, and the door of each box we close, not a layer under everything, amending ADR 0081 item 2, ADR 0151 items 2 and 7 and ADR 0173 items 2 and 3
 
-> Status: accepted
+> Status: accepted; "v1.0.0" in it means MICA v0.4.0 ([ADR 0224](0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md))
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
 ## Context
 
-The owner decided this on 2026-12-22, as part of the v1.0.0 design ([v1.md](../v1.md)).
+The owner decided this on 2026-12-22, as part of the v1.0.0 design ([v1.md](../target.md)).
 
 The egress gateway was part of MICA ([ADR 0083](./0083-the-egress-gateway-is-a-host-service-mica-starts-and-manages-puts-in-a-short-lived-token-where-the-provider-issues-one-and-substitutes-only-in-headers-unless-a-secret-opts-in-to-the-body-or-query-amending-adr-0081.md)), then a program of its own repository, sluice, that a desktop takes without micad ([ADR 0151](./0151-the-egress-gateway-is-sluice-a-program-of-another-repository-mica-pins-one-sluice-release-by-the-tag-of-its-modules-and-mica-hostd-depends-on-its-package-superseding-adr-0124-items-4-to-6.md), which withdrew the gateway as a part of MICA that [ADR 0124](./0124-the-first-version-of-mica-is-for-clusters-a-desktop-bot-runs-in-garams-os-sandbox-and-takes-only-the-egress-gateway-from-mica-run-on-its-own-with-a-unix-socket-per-workspace.md) had kept). On a cluster MICA's chart installs it today, one for each node, with its values under `gateway.` in the chart. One host without Kubernetes is not built.
 
