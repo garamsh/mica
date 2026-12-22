@@ -4,6 +4,8 @@ The steps that replace MICA's binaries or configuration on a host whose Machines
 
 Checked as `README.md` states. Every step here rests on reading the code and the architecture documents it cites, except where it says it was run.
 
+A host that runs v0.1.x, whose packages are `mvmd` and `mvmctl`, is not upgraded but moved: [move-from-v0-1.md](./move-from-v0-1.md).
+
 ## Contents
 - What a restart keeps and what it loses
 - Before you stop micad

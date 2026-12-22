@@ -15,6 +15,7 @@ Checked against commit 01ddc72743a984b10756284d9e848e08bef6f4b9 of garamsh/mica,
 | [cluster-install.md](./cluster-install.md) | Installing MICA's install bundle on the operator's Kubernetes cluster: the release's bundle and its checks, what it needs first, the Secrets the operator makes, the chart's values, the signing policy, connecting to garam, and the plain manifests |
 | [cluster-keys.md](./cluster-keys.md) | The keys of models and APIs on a cluster: the gateway's key, registering a route, replacing and removing a key, and a Secret kept by External Secrets |
 | [cluster-upgrade.md](./cluster-upgrade.md) | Upgrading MICA on a cluster: the order and the window, `mica cluster upgrade-check`, the chart, each node's shim, `suspend-node` and `resume-node` around a reboot, and going back |
+| [move-from-v0-1.md](./move-from-v0-1.md) | Moving a host or a cluster from v0.1.x, whose names were `mvmd`, `mvmctl` and `mvm-*`: what is lost, the steps for a cluster, a k3s node, a Talos node and a single host, and what callers change |
 | [display.md](./display.md) | A workspace with a screen: the `display` plugin's services, building it, and a template that prebakes it, reached through the node API's port proxy |
 | [bench.md](./bench.md) | Measuring a Sandbox's latency with `mica-bench`: building and running it, what each scenario times, and the JSON report |
 

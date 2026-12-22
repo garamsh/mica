@@ -130,7 +130,7 @@ node:
 
 A broker reached at `dns:///` is verified against the roots in `--token-broker-ca-file`. A broker that signs its own serving certificate, as garam's connector does, is trusted only through `tokenBroker.ca`. Kubernetes mounts a ConfigMap of the Pod's own namespace alone, so the ConfigMap must be in `gateway.namespace` (`mica-gateway`). With a `dns:///` address and no CA, the chart still installs, and warns in the rendered manifest and in the notes `helm install` prints.
 
-When the broker is garam's connector, its chart writes the ConfigMap `<release>-token-broker` with key `ca.crt` into each namespace of its `connector.tokenBroker.caNamespaces` (default `[mica-gateway]`), and keeps it in step with its serving certificates (garamsh/garam#3131). Install MICA first, so the namespace exists. For a garam release `garam` in `garam-system`, the connector's `<release>-token-broker` holds these values:
+When the broker is garam's connector, its chart writes the ConfigMap `<release>-token-broker` with key `ca.crt` into each namespace of its `connector.tokenBroker.caNamespaces`, and keeps it in step with its serving certificates (garamsh/garam#3131). Set that value to `[mica-gateway]`: its default was written as the namespace of v0.1.x, `mvmd-gateway`. Install MICA first, so the namespace exists. For a garam release `garam` in `garam-system`, the connector's `<release>-token-broker` holds these values:
 
 ```yaml
 tokenBroker:

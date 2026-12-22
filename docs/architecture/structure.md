@@ -12,6 +12,15 @@ The inside is not divided into rings. The Go package layout of `docs/convention/
 
 Nothing here states how an adapter is built inside, or how micad is deployed.
 
+## Names
+
+The project is MICA, its daemon `micad` and its operator's command `mica` ([ADR 0212](./adr/0212-the-project-is-mica-its-daemon-micad-and-its-command-mica-with-no-alias-of-an-earlier-name-and-a-node-of-v0-1-x-is-emptied-and-installed-again-amending-adr-0188-item-7.md)).
+
+- A directory, package, label or environment variable that is the project's is `mica` or begins with it: `/etc/mica`, `mica-node`, `mica.garam.sh`, `MICA_`.
+- What only the daemon has is `micad`: `micad.service`, `micad.db`, `micad.sock`.
+- What the capability specification names is `sandbox.garam.sh`, not ours to rename.
+- No earlier name is an alias or is read.
+
 ## Repository layout
 
 Follows the monorepo shape of garamsh/garam at the commit above: each top-level folder is one responsibility, and one unit reaches another only through what that unit publishes. A folder is created by the pull request that first adds code to it, and not before.
