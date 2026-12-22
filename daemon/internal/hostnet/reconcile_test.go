@@ -78,7 +78,7 @@ func TestReconcile_ReplacesTheTableFromTheRecordsAndRemovesTheStale(t *testing.T
 				})
 				require.NoError(t, err)
 				assert.Empty(t, lost)
-				assert.NotNil(t, linkNamed(t, "mcad0"), "a tap named mvmd0 is not the adapter's")
+				assert.NotNil(t, linkNamed(t, "mcad0"), "a tap named mcad0 is not the adapter's")
 				assert.NotNil(t, linkNamed(t, "mcadABCDEF01234"), "nor is one whose name is not in the adapter's form")
 
 				netdev, inet := chainsOf(t)

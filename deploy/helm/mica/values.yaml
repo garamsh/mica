@@ -2,7 +2,7 @@
 # of garam's or of anyone else's (ADR 0120 items 1 and 2). No value holds a secret: a secret is a
 # Secret the operator makes, which a value names.
 
-# The nodes micad runs on, which the operator labels (docs/operations/kubernetes-node.md): the
+# The nodes MICA runs on, which the operator labels (docs/operations/kubernetes-node.md): the
 # RuntimeClasses' scheduling and the node agent's and the gateway's DaemonSets select them.
 nodeSelector:
   mica.garam.sh/node: "true"
@@ -16,7 +16,7 @@ tolerations: []
 # announces what its nodes serve: node-api and node-wake once node.nodeAPI.tlsSecretName is set,
 # egress once the gateway's table is set (gateway.listenAddress), and always suspend-memory,
 # snapshot, template-restore, plugins, display, trust-policy and multi-container. An empty string announces none.
-# Never list grow-disk, which micad does not do.
+# Never list grow-disk, which MICA does not do.
 runtimeClassCapabilities: {}
 
 # Make the release's namespace, as the plain manifests do; helm install --create-namespace is the

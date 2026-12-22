@@ -47,11 +47,11 @@ Candidates weighed for the pattern of Search:
 - A client built against `v1alpha1` stops working with the daemon that serves `v1alpha2`, and moves to the new package, whose other calls are unchanged. There is no overlap in which both work.
 - A change of the glob the agent matches is a change of this contract and needs a version under the same rule.
 - A listing is a stream, so a call that fails after some messages ends with its outcome, and what was sent stays sent. A client that needs a whole result reads to the end and treats an outcome other than success as having none.
-- This rules out a bound or paging on a result, a second served version of an alpha API, and a pattern syntax of micad's own.
+- This rules out a bound or paging on a result, a second served version of an alpha API, and a pattern syntax of MICA's own.
 
 ## Signs the decision was wrong
 
 - A client that needs a page or a count without reading the whole stream, because it does not want the whole directory, which would be the case for paging fields.
 - A client held at `v1alpha1` that cannot move in step with the daemon, which would be the case for serving two alpha versions.
 - A guest whose listing is large enough that the agent's sort in memory fails or stalls before the first message, which would move the cost the stream was meant to remove to the guest.
-- A client that needs a different match than the glob gives, such as one that crosses `/` with `*`, which would be the case for a syntax of micad's own.
+- A client that needs a different match than the glob gives, such as one that crosses `/` with `*`, which would be the case for a syntax of MICA's own.

@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for #1026. It amends item 6 of [ADR 0081](./0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md), whose body is not edited, and adds to its item 8. The decision is the MVMD Lead's in #1026, from sauce's decision on garamsh/garam#2715. Two of its points were settled while this was drafted, on the Lead's answer to the drafter: the HPKE `info` binds every field of a secret but its value, not only the caller, the name and the hosts, and the use records of item 6 are decided here and built by #1031.
+Drafted for #1026. It amends item 6 of [ADR 0081](./0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md), whose body is not edited, and adds to its item 8. The decision is the MICA Lead's in #1026, from sauce's decision on garamsh/garam#2715. Two of its points were settled while this was drafted, on the Lead's answer to the drafter: the HPKE `info` binds every field of a secret but its value, not only the caller, the name and the hosts, and the use records of item 6 are decided here and built by #1031.
 
 ## Context
 

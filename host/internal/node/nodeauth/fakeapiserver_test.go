@@ -46,7 +46,7 @@ func newFakeAPIServer(t *testing.T, issuer string, keys ...jose.JSONWebKey) (*fa
 	f := &fakeAPIServer{issuer: issuer, keys: jose.JSONWebKeySet{Keys: keys}, sandboxes: map[string]map[string]string{}}
 	// The node agent's own token names its ServiceAccount; the fake only
 	// compares it, so it is signed by a key of its own.
-	f.nodeToken = newSigner(t, "self").sign(t, stdClaims(issuer, "system:serviceaccount:micad:mica-node", "https://kubernetes.default.svc", time.Hour), nil)
+	f.nodeToken = newSigner(t, "self").sign(t, stdClaims(issuer, "system:serviceaccount:mica:mica-node", "https://kubernetes.default.svc", time.Hour), nil)
 	mux := http.NewServeMux()
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+f.nodeToken {
@@ -125,7 +125,7 @@ func newFakeAPIServer(t *testing.T, issuer string, keys ...jose.JSONWebKey) (*fa
 	dir := t.TempDir()
 	ca := writeFile(t, dir, "ca.crt", certPEM(f.srv.Certificate()))
 	tokenFile := writeFile(t, dir, "token", []byte(f.nodeToken+"\n"))
-	api, err := NewAPIServer(f.srv.URL, ca, tokenFile, "micad")
+	api, err := NewAPIServer(f.srv.URL, ca, tokenFile, "mica")
 	require.NoError(t, err)
 	return f, api
 }

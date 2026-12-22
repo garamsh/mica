@@ -25,7 +25,7 @@ Drafted for garamsh/naru#3, which is the record of the decision, and the PM deci
   | virtio-blk, virtio-net and virtio-console, for QEMU and Proxmox | naru's; no MICA source |
 
 - **Where the non-Go inputs go.** [ADR 0001](./0001-the-repository-is-a-go-workspace-of-executable-units-partitioned-by-responsibility.md) left it open. They are not Go modules and must stay outside its units.
-- **The binaries.** At the commit above, micad's Go executables are `daemon/cmd/micad` and `daemon/cmd/micad-supervisor`, and its `tooling/firecracker/fetch.sh` pins Firecracker v1.17.0 with SHA-256 digests.
+- **The binaries.** At the commit above, MICA's Go executables are `daemon/cmd/micad` and `daemon/cmd/micad-supervisor`, and its `tooling/firecracker/fetch.sh` pins Firecracker v1.17.0 with SHA-256 digests.
 
 ## Decision
 
@@ -35,7 +35,7 @@ Drafted for garamsh/naru#3, which is the record of the decision, and the PM deci
 2. **Configuration.** naru's kernel configuration is in `image/kernel/` and satisfies every row of the table above.
 3. **Layout.** `image/kernel/` holds the kernel configuration and pin, and `image/initramfs/` holds the initramfs definition.
 4. **Binaries.** micad and micad-supervisor are built with Go from a pinned MICA commit, `cfe57fb9f9bfbd7ec8e24b54915656030f1e2b64` or later. Firecracker comes from the release that micad's `tooling/firecracker/fetch.sh` pins, verified by that pin. gaon's binaries are built from a pinned gaon commit once gaon ships them; until then the P0 test runs micad and a stand-in service, and gaon arrives by a pin bump. No containers.
-5. **Guest kernel and guest initrds.** The guest kernel, and micad's Rust guest-agent and converter initrds, are needed only to run a Machine. P0 ends when init starts and supervises services, so they are not in the P0 image.
+5. **Guest kernel and guest initrds.** The guest kernel, and MICA's Rust guest-agent and converter initrds, are needed only to run a Machine. P0 ends when init starts and supervises services, so they are not in the P0 image.
 
 ## Consequences
 

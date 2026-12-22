@@ -14,7 +14,7 @@ import (
 // The inputs `make test-e2e` builds or fetches and names to the tests. A missing one fails the
 // run: a test that cannot reach the real thing is not a pass.
 const (
-	envMicad            = "MICA_E2E_MICAD"
+	envMicad           = "MICA_E2E_MICAD"
 	envSupervisor      = "MICA_E2E_SUPERVISOR"
 	envConverterInitrd = "MICA_E2E_CONVERTER_INITRD"
 	envConverterSHA    = "MICA_E2E_CONVERTER_INITRD_SHA256"

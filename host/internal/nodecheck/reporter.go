@@ -86,7 +86,7 @@ func (r *Reporter) Round(ctx context.Context) error {
 		} else {
 			for _, res := range report.Results {
 				if !res.Met() {
-					r.log.Warn("the node does not meet a requirement of micad", "node", r.node, "requirement", res.Requirement, "missing", res.Missing)
+					r.log.Warn("the node does not meet a requirement of MICA", "node", r.node, "requirement", res.Requirement, "missing", res.Missing)
 				}
 			}
 		}

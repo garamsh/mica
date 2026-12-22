@@ -60,7 +60,7 @@ A wake grows the Pod's memory after it, on a node reserve (item 2). Every techni
 
 ### The cluster's limit
 
-- Built: a cluster limits its workspaces with the standard `ResourceQuota` on `count/sandboxes.agents.x-k8s.io` in each namespace, not with a limit of micad's own; `mica-controller` has no `--max-sandboxes` and refuses no create for a count (ADR 0194 item 9). The daemon's `MachineLimit`, which `runtime_info` reports, is the node's own physical limit (the VMM UID range and the addresses) and stays.
+- Built: a cluster limits its workspaces with the standard `ResourceQuota` on `count/sandboxes.agents.x-k8s.io` in each namespace, not with a limit of MICA's own; `mica-controller` has no `--max-sandboxes` and refuses no create for a count (ADR 0194 item 9). The daemon's `MachineLimit`, which `runtime_info` reports, is the node's own physical limit (the VMM UID range and the addresses) and stays.
 - Built: the chart installs `mica-controller` and registers its webhooks, the `SandboxSnapshot` ones among them; a Pod's webhooks match only a Pod of `--runtime-classes`, so no other Pod waits on `mica-controller`.
 
 ### Plugins

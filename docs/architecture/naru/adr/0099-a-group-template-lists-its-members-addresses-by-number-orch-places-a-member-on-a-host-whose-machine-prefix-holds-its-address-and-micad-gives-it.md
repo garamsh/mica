@@ -25,7 +25,7 @@ Drafted for garamsh/naru#262. It is the sibling of [ADR 0098](./0098-a-kubernete
 
 ## Options considered
 
-- **Predict micad's allocation.** It is not a contract of micad.
+- **Predict micad's allocation.** It is not a contract of MICA.
 - **Read the address after the create and write it into a second user-data.** The seed is attached at the first boot; the certificates are signed before.
 - **An address per member in the group's spec rather than the template.** A member's number is the key either way, and the template is already what a rollout compares by hash; a changed address list rolls the members like any template change.
 

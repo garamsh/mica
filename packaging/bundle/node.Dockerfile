@@ -22,7 +22,7 @@ RUN rm -f /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list \
  && apt-get install --yes --no-install-recommends e2fsprogs=1.47.0-2.4~exp1ubuntu4.1 \
  && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log /var/log/alternatives.log /var/cache/ldconfig/aux-cache
 
-# The packages of MICA, mica, its guest files and its two VMMs: only their files, and dpkg's database is
+# The packages of micad, mica, its guest files and its two VMMs: only their files, and dpkg's database is
 # not told of them.
 COPY debs/ /tmp/debs/
 RUN set -e; for p in micad mica mica-guest mica-vmm-firecracker mica-vmm-cloud-hypervisor; do \

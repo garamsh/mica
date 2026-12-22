@@ -47,7 +47,7 @@ func Read(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (
 	}
 	slices.SortFunc(s.CRDs, func(a, b Part) int { return strings.Compare(a.Name, b.Name) })
 
-	mine := metav1.ListOptions{LabelSelector: labelPartOf + "=micad"}
+	mine := metav1.ListOptions{LabelSelector: labelPartOf + "=mica"}
 	classes, err := cs.NodeV1().RuntimeClasses().List(ctx, mine)
 	if err != nil {
 		return State{}, fmt.Errorf("list the RuntimeClasses: %w", err)
@@ -113,7 +113,7 @@ func labelled(name string, labels map[string]string) Part {
 func controller(classes []nodev1.RuntimeClass) Part {
 	p := Part{Name: "mica-controller"}
 	if len(classes) == 0 {
-		p.Problem = "the cluster has no RuntimeClass of micad"
+		p.Problem = "the cluster has no RuntimeClass of MICA"
 		return p
 	}
 	seen := map[string]bool{}
@@ -124,7 +124,7 @@ func controller(classes []nodev1.RuntimeClass) Part {
 	case seen[""]:
 		p.Problem = "a RuntimeClass of MICA carries no " + release.AnnotationControllerRelease + " annotation; mica-controller writes it at its start"
 	case len(seen) > 1:
-		p.Problem = "the RuntimeClasses of micad carry different releases, as while mica-controller is being replaced"
+		p.Problem = "the RuntimeClasses of MICA carry different releases, as while mica-controller is being replaced"
 	default:
 		for r := range seen {
 			p.Release = r

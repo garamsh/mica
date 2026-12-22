@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const mvmdGuest = `{
+const micadGuest = `{
   "kernels": {"naru": {"path": "/usr/lib/mica/guest/kernels/naru/vmlinux", "sha256": "1111111111111111111111111111111111111111111111111111111111111111"}},
   "default_kernel": "naru",
   "guest_initrd": {"path": "/usr/lib/mica/guest/guest-initrd.cpio", "sha256": "2222222222222222222222222222222222222222222222222222222222222222"},
@@ -32,7 +32,7 @@ func writeIn(t *testing.T, dir, name, content string) string {
 // mica-vmm-firecracker package names into micad's configuration, carrying their paths and digests.
 func TestGenMicadConfig_RendersThePackagedTemplate(t *testing.T) {
 	dir := t.TempDir()
-	guest := writeIn(t, dir, "guest.json", mvmdGuest)
+	guest := writeIn(t, dir, "guest.json", micadGuest)
 	writeIn(t, dir, "vmm/firecracker/vmm.json", firecrackerManifest)
 	out := filepath.Join(dir, "run", "micad.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(out), 0o755))
@@ -79,7 +79,7 @@ func TestGenMicadConfig_RendersThePackagedTemplate(t *testing.T) {
 // template with the key the manifest has, written as JSON, which replaces the file.
 func TestGenMicadConfig_Refuses(t *testing.T) {
 	dir := t.TempDir()
-	guest := writeIn(t, dir, "guest.json", mvmdGuest)
+	guest := writeIn(t, dir, "guest.json", micadGuest)
 	control := writeIn(t, dir, "control.tmpl", `{"kernel": {{json .default_kernel}}}`)
 	out := writeIn(t, dir, "micad.json", "last start")
 	got, err := run(t, "gen", "micad-config", "--template", control, "--guest", guest, "--out", out)
@@ -94,7 +94,7 @@ func TestGenMicadConfig_Refuses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			guest := writeIn(t, dir, "guest.json", mvmdGuest)
+			guest := writeIn(t, dir, "guest.json", micadGuest)
 			tmpl := writeIn(t, dir, "micad.json.tmpl", tc.template)
 			out := writeIn(t, dir, "micad.json", "last start")
 
@@ -114,7 +114,7 @@ func TestGenMicadConfig_Refuses(t *testing.T) {
 // --vmm-dir the template is executed over the guest manifest alone, as before ADR 0090.
 func TestGenMicadConfig_OffersEachInstalledVMMByItsDirectory(t *testing.T) {
 	dir := t.TempDir()
-	guest := writeIn(t, dir, "guest.json", mvmdGuest)
+	guest := writeIn(t, dir, "guest.json", micadGuest)
 	writeIn(t, dir, "vmm/firecracker/vmm.json", firecrackerManifest)
 	writeIn(t, dir, "vmm/cloud_hypervisor/vmm.json",
 		`{"version": "v54.0", "path": "/usr/lib/mica/vmm/cloud_hypervisor/cloud-hypervisor", "sha256": "5555555555555555555555555555555555555555555555555555555555555555"}`)
@@ -148,12 +148,12 @@ func TestGenMicadConfig_OffersEachInstalledVMMByItsDirectory(t *testing.T) {
 // --vmm-dir gives.
 func TestGenMicadConfig_RefusesAVMMItCannotRead(t *testing.T) {
 	for name, tc := range map[string]struct{ guest, manifest, want string }{
-		"no manifest":     {mvmdGuest, "", "vmm.json: no such file or directory"},
-		"not a manifest":  {mvmdGuest, `{"path": "/x", "sha256": "` + strings.Repeat("4", 64) + `", "version": "v1", "extra": 1}`, `unknown field "extra"`},
-		"no version":      {mvmdGuest, `{"path": "/x", "sha256": "` + strings.Repeat("4", 64) + `"}`, "names no version"},
-		"relative path":   {mvmdGuest, `{"version": "v1", "path": "x", "sha256": "` + strings.Repeat("4", 64) + `"}`, `the path "x" is not absolute and clean`},
-		"unclean path":    {mvmdGuest, `{"version": "v1", "path": "/a/../x", "sha256": "` + strings.Repeat("4", 64) + `"}`, `the path "/a/../x" is not absolute and clean`},
-		"bad digest":      {mvmdGuest, `{"version": "v1", "path": "/x", "sha256": "` + strings.Repeat("A", 64) + `"}`, "is not 64 lowercase hex digits"},
+		"no manifest":     {micadGuest, "", "vmm.json: no such file or directory"},
+		"not a manifest":  {micadGuest, `{"path": "/x", "sha256": "` + strings.Repeat("4", 64) + `", "version": "v1", "extra": 1}`, `unknown field "extra"`},
+		"no version":      {micadGuest, `{"path": "/x", "sha256": "` + strings.Repeat("4", 64) + `"}`, "names no version"},
+		"relative path":   {micadGuest, `{"version": "v1", "path": "x", "sha256": "` + strings.Repeat("4", 64) + `"}`, `the path "x" is not absolute and clean`},
+		"unclean path":    {micadGuest, `{"version": "v1", "path": "/a/../x", "sha256": "` + strings.Repeat("4", 64) + `"}`, `the path "/a/../x" is not absolute and clean`},
+		"bad digest":      {micadGuest, `{"version": "v1", "path": "/x", "sha256": "` + strings.Repeat("A", 64) + `"}`, "is not 64 lowercase hex digits"},
 		"guest names vmm": {`{"default_kernel": "naru", "vmm": {}}`, firecrackerManifest, "has the key vmm, which --vmm-dir gives"},
 	} {
 		t.Run(name, func(t *testing.T) {

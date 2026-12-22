@@ -1,6 +1,6 @@
 {
   "id": "docker",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "name": "Docker",
   "description": "Docker Engine, its CLI, containerd, Buildx and Compose from Docker's apt repository, with dockerd started as the plugin's service.",
   "documentationURL": "https://docs.docker.com/engine/install/debian/"

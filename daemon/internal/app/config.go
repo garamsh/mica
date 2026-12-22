@@ -556,7 +556,7 @@ type NetworkConfig struct {
 	// which its taps, its free slots and its nftables tables are named by. A
 	// node that runs more than one daemon gives each a name of its own, or a
 	// restart of one removes the other's taps and rules and Faults its
-	// Machines. Empty is "mca", whose taps start "micad".
+	// Machines. Empty is "mca", whose taps start "mcad".
 	Name string `json:"name"`
 	// IPv4Prefix is the node's IPv4 prefix, such as "10.77.0.0/24"; empty
 	// means the node does not serve IPv4.

@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for #1027, items 1 to 3 of the MVMD Lead's decision in its body, which carries out sauce's decision 3 on garamsh/garam#2502 (the home public IP is protected in the first release). Items 4 (a journal line per finished connection) and 5 (a Machine over its limits is stopped, and orch records `machine.stopped` with the reason `egress-limit`) are not decided here.
+Drafted for #1027, items 1 to 3 of the MICA Lead's decision in its body, which carries out sauce's decision 3 on garamsh/garam#2502 (the home public IP is protected in the first release). Items 4 (a journal line per finished connection) and 5 (a Machine over its limits is stopped, and orch records `machine.stopped` with the reason `egress-limit`) are not decided here.
 
 ## Context
 

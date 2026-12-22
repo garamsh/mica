@@ -107,7 +107,7 @@ func newNodeAPI(t *testing.T, mux *http.ServeMux) *APIServer {
 	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	api, err := NewAPIServer(srv.URL, writeFile(t, dir, "ca.crt", certPEM(srv.Certificate())), writeFile(t, dir, "token", []byte("node-token\n")), "micad")
+	api, err := NewAPIServer(srv.URL, writeFile(t, dir, "ca.crt", certPEM(srv.Certificate())), writeFile(t, dir, "token", []byte("node-token\n")), "mica")
 	require.NoError(t, err)
 	return api
 }

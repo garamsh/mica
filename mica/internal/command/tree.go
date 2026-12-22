@@ -52,8 +52,8 @@ func newRoot() *cobra.Command {
 func hostCommands() *cobra.Command {
 	return parent("host", "check the host this runs on and put its image cache in place",
 		described(leaf("check", "check that the host this runs on meets the conditions naru runs under", hostCheck),
-			"check reads the host it runs on: the kernel release, Landlock, cgroup v2 and its controllers, nf_tables, IPv4 forwarding, KVM, tun, WireGuard and the file system of MICA's image cache (naru ADR 0143, ADR 0087). It prints one line per condition, ok or missing with what meets it, and exits 1 when one is missing. It needs no client file.", ""),
-		described(leaf("image-cache", "put MICA's image cache on an ext4 with fs-verity in a file, where the host's file system has none", hostImageCache),
+			"check reads the host it runs on: the kernel release, Landlock, cgroup v2 and its controllers, nf_tables, IPv4 forwarding, KVM, tun, WireGuard and the file system of micad's image cache (naru ADR 0143, ADR 0087). It prints one line per condition, ok or missing with what meets it, and exits 1 when one is missing. It needs no client file.", ""),
+		described(leaf("image-cache", "put micad's image cache on an ext4 with fs-verity in a file, where the host's file system has none", hostImageCache),
 			"image-cache runs on the host, as root. Where the file system of /var/lib/mica/images takes no fs-verity, such as a desktop's ext4, it makes /var/lib/mica/images.ext4, a sparse ext4 with the verity feature, and starts var-lib-mica-images.mount, which the micad package ships and which mounts it there at every boot before micad starts (ADR 0087). Where the file exists it only starts the unit, and where the cache's file system takes fs-verity it does nothing, so it is safe to run again. It refuses to mount over an image cache that holds entries.", ""),
 	)
 }

@@ -483,7 +483,7 @@ jobs:
         run: packaging/bundle/images.sh "$TAG" release images "$IMAGE_PREFIX"
 
       # The chart is the release's mica-chart-<tag>.tgz, pushed as it is, so the OCI chart and the
-      # file are one chart. helm names the artifact after the chart (micad) and its version.
+      # file are one chart. helm names the artifact after the chart (mica) and its version.
       - name: Push the chart
         run: |
           version=${TAG#v}

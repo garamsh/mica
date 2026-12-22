@@ -35,7 +35,7 @@ Drafted for garamsh/naru#100 (plan: garamsh/naru#113). It extends [ADR 0028](./0
 - The host's state of networks and peers is in memory. After hostd restarts it holds none, and the host forwards nothing for a microVM until orch declares the networks and peers again and repeats each create, which attaches. Closed by default holds meanwhile.
 - The tunnel interface must exist with an address before hostd runs; hostd sets its peers and listen port, and does not create it. The image carries neither `wg` nor the kernel's WireGuard option at this ADR's date, so the tunnel needs both added to `image/`.
 - A network's microVM on the other host is reached through the tunnel and the forward chain at both ends, so a break of either end closes it.
-- The tap name prefix is a flag that must match how MICA names taps; a mismatch turns the forged-source rule into a rule that matches nothing.
+- The tap name prefix is a flag that must match how micad names taps; a mismatch turns the forged-source rule into a rule that matches nothing.
 - The counters are in the table; reading them is `nft list table inet naru`.
 
 ## Signs the decision was wrong

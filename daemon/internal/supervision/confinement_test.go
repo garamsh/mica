@@ -296,7 +296,7 @@ func createTap(t *testing.T, name string, user machine.User) {
 }
 
 func TestConfinement_TheNamespacesFollowTheDriversTap(t *testing.T) {
-	tap := "mvmdt" + strconv.Itoa(os.Getpid()%100000)
+	tap := "mcadt" + strconv.Itoa(os.Getpid()%100000)
 	createTap(t, tap, vmmUser)
 	n := newNode(t)
 

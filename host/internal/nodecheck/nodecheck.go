@@ -100,7 +100,7 @@ func (r Report) Condition() (status, reason, message string) {
 
 // Check reads the host and the runtime the kubelet reports and answers each
 // requirement: x86_64, /dev/kvm, the kernel modules, cgroup v2, containerd 2
-// and, where the kubelet reports runtime handlers, micad's two. A nil rt,
+// and, where the kubelet reports runtime handlers, MICA's two. A nil rt,
 // where the Node could not be read, checks the host alone.
 func Check(h Host, rt *Runtime) Report {
 	c := checker{root: h.Root, modules: map[string]bool{}}

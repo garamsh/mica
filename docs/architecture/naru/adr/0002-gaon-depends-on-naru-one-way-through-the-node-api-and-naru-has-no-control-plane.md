@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#2. The direction is the project owner's, recorded in garamsh/discussions Discussion #3 §결정 (decisions 4, 5 and 7) and §결정 5의 이유, and in the summary reply [discussioncomment-19533418](https://github.com/garamsh/discussions/discussions/2#discussioncomment-19533418) on Discussion #2. gaon's side of the same boundary is garamsh/gaon at commit `bf4ed9e716440b33d9b0a701354b05f451727cec`, `docs/architecture/adr/0002-gaon-owns-the-node-agent-and-depends-one-way-on-mica-and-naru.md`. In this repository `Machine` names the microVM and `Node` the physical machine.
+Drafted for garamsh/naru#2. The direction is the project owner's, recorded in garamsh/discussions Discussion #3 §결정 (decisions 4, 5 and 7) and §결정 5의 이유, and in the summary reply [discussioncomment-19533418](https://github.com/garamsh/discussions/discussions/2#discussioncomment-19533418) on Discussion #2. gaon's side of the same boundary is garamsh/gaon at commit `bf4ed9e716440b33d9b0a701354b05f451727cec`, `docs/architecture/adr/0002-gaon-owns-the-node-agent-and-depends-one-way-on-mvmd-and-naru.md`. In this repository `Machine` names the microVM and `Node` the physical machine.
 
 ## Context
 

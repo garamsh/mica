@@ -22,7 +22,7 @@ Alternatives:
 
 - **The caller's server pushes access tokens into the gateway's table** — rejected. The server would need a way into every cluster and every PC. It would also refresh tokens nobody is using, and the table would hold live tokens between uses.
 - **The refresh token in a cluster `Secret` and sluice's `oauthRefresh`** — rejected by the caller's decision. Every cluster would refresh on its own, and a PC would need the organization's refresh token.
-- **The broker API as a proto of micad's `lib/`** — rejected. sluice is the program that calls it, it imports no module of micad, and on a PC micad is not installed at all. The API belongs to the gateway it serves.
+- **The broker API as a proto of MICA's `lib/`** — rejected. sluice is the program that calls it, it imports no module of MICA, and on a PC MICA is not installed at all. The API belongs to the gateway it serves.
 - **The caller's connection agent in micad, as ADR 0120 had it** — rejected, because ADR 0125 already removed it. micad would have to know the caller's server.
 
 ## Decision

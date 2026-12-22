@@ -388,7 +388,7 @@ spec:
           volumeMounts:
             - name: state
               mountPath: {{ $state }}
-            - name: run-micad
+            - name: run-mica
               mountPath: /run/mica
             - name: containerd-run
               mountPath: {{ .Values.node.containerdRunDir }}
@@ -429,7 +429,7 @@ spec:
           volumeMounts:
             - name: state
               mountPath: {{ $state }}
-            - name: run-micad
+            - name: run-mica
               mountPath: /run/mica
             - name: dev
               mountPath: /dev
@@ -447,7 +447,7 @@ spec:
           hostPath:
             path: {{ $state }}
             type: DirectoryOrCreate
-        - name: run-micad
+        - name: run-mica
           hostPath:
             path: /run/mica
             type: DirectoryOrCreate

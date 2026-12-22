@@ -45,7 +45,7 @@ The root hash of a MachineImage is the fs-verity digest of its EROFS file, SHA-2
 - A boot pays a constant-time measurement, not a read of the image.
 - A Driver passes a file path as for any disk and needs no integrity vocabulary; a VMM that opens the image with direct I/O gets buffered I/O instead.
 - Image files cannot be written once published, by micad or a VMM; a disk attached read-write by mistake fails to open rather than altering the image.
-- Hosts whose state directory is on XFS or another filesystem without fs-verity cannot run MICA's image cache.
+- Hosts whose state directory is on XFS or another filesystem without fs-verity cannot run micad's image cache.
 - The fs-verity digest is a property of the file's bytes and block parameters, so a MachineImage later distributed between nodes can carry the same root hash.
 - Integrity is the node's, not the guest's: a privileged host process can still replace a file and its record together, as it can do anything on the node.
 

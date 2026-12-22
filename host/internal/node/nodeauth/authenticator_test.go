@@ -253,7 +253,7 @@ func TestAuthenticate_ServiceAccountIssuerNotReadSaysWhy(t *testing.T) {
 	// An identity the API server refuses discovery to, as the kubelet's is.
 	dir := t.TempDir()
 	stranger := key.sign(t, stdClaims(clusterIssuer, "system:node:bot-1", "https://kubernetes.default.svc", time.Hour), nil)
-	api, err := NewAPIServer(f.srv.URL, writeFile(t, dir, "ca.crt", certPEM(f.srv.Certificate())), writeFile(t, dir, "token", []byte(stranger)), "micad")
+	api, err := NewAPIServer(f.srv.URL, writeFile(t, dir, "ca.crt", certPEM(f.srv.Certificate())), writeFile(t, dir, "token", []byte(stranger)), "mica")
 	require.NoError(t, err)
 	var logged bytes.Buffer
 	a, err := NewAuthenticator(t.Context(), Authentication{

@@ -4,7 +4,7 @@
 
 What naru owns, what it leaves to micad, and the obligations micad's deployment puts on it.
 
-The words Node, host, microVM and Machine are those of the [glossary](./glossary.md): a host is a Linux system that runs naru's daemons and serves microVMs, a Node is a system naru's init booted, the form [ADR 0142](./adr/0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md) retired, and Machine is micad's word for a microVM. Claims about garamsh/mica hold at the commit the Go modules pin for micad's `lib/runtimeapi`, `b0a6fbe45116301a1a39af97006c7d4a33d8849f` ([ADR 0101](./adr/0101-the-micad-the-image-carries-is-the-commit-the-go-modules-pin-and-a-machine-that-does-not-hold-the-requested-address-is-refused.md); the PM moved the pin to `b1a60cd649673a6db5fa72ca8cc23f088fd83639` for aurora#811 for aurora#811 from `191326aca748a0e6e365578016ab87455107164e`, which it had for garamsh/naru#110; they were read at `d189133bba8d842d2bcb20046f39fe03161efeb1` and not read again at the new commit); they promise nothing about later versions. The micad claims were read again at `d189133bba8d842d2bcb20046f39fe03161efeb1` when it replaced `f08e9130c57c0d71e2bb21ac1deb048563ec3ef8`: the table's MICA ADRs 0003, 0008, 0011, 0012, 0015 and 0021 have no change between the two commits (`git diff --stat` over them is empty), and `runtime.md` §Fencing, §State and stability and §Network and `guest.md` §Kernel conditions were read at the new commit, where §Network gains the `network.no_masquerade` and runtime-info bullets and an exception for the first in the Enforcement bullet.
+The words Node, host, microVM and Machine are those of the [glossary](./glossary.md): a host is a Linux system that runs naru's daemons and serves microVMs, a Node is a system naru's init booted, the form [ADR 0142](./adr/0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md) retired, and Machine is micad's word for a microVM. Claims about garamsh/mica hold at the commit the Go modules pin for micad's `lib/runtimeapi`, `b0a6fbe45116301a1a39af97006c7d4a33d8849f` ([ADR 0101](./adr/0101-the-micad-the-image-carries-is-the-commit-the-go-modules-pin-and-a-machine-that-does-not-hold-the-requested-address-is-refused.md); the PM moved the pin to `b1a60cd649673a6db5fa72ca8cc23f088fd83639` for aurora#811 for aurora#811 from `191326aca748a0e6e365578016ab87455107164e`, which it had for garamsh/naru#110; they were read at `d189133bba8d842d2bcb20046f39fe03161efeb1` and not read again at the new commit); they promise nothing about later versions. The MICA claims were read again at `d189133bba8d842d2bcb20046f39fe03161efeb1` when it replaced `f08e9130c57c0d71e2bb21ac1deb048563ec3ef8`: the table's MICA ADRs 0003, 0008, 0011, 0012, 0015 and 0021 have no change between the two commits (`git diff --stat` over them is empty), and `runtime.md` §Fencing, §State and stability and §Network and `guest.md` §Kernel conditions were read at the new commit, where §Network gains the `network.no_masquerade` and runtime-info bullets and an exception for the first in the Enforcement bullet.
 
 ## Current decisions
 
@@ -30,9 +30,9 @@ The words Node, host, microVM and Machine are those of the [glossary](./glossary
 | Every `micad-supervisor` process runs outside micad's cgroup. | ADR 0003; `runtime.md` §Fencing |
 | micad and the supervisor hold the capabilities, limits and kernel features that ADR 0003 (Consequences and Errata), ADR 0015 and ADR 0012 list. | ADR 0003; ADR 0015; ADR 0012 |
 | The host's kernel has nf_tables with the netdev and inet families, connection tracking and NAT. | ADR 0012 |
-| No other tool flushes the whole nftables ruleset or edits micad's two `micad` tables. | ADR 0012 |
+| No other tool flushes the whole nftables ruleset or edits micad's two `mcad` tables. | ADR 0012 |
 | IP forwarding is on per family the host serves; micad's configuration gives a prefix per family, an IPv4 gateway if IPv4 is served, and resolvers. The micad package turns IPv4's on. | ADR 0011; ADR 0087 |
-| MICA's image cache, `images/` of its state directory, is on a file system with fs-verity (ext4 with `verity`, f2fs with it, btrfs): the host's own, or the ext4 in a file `mica host image-cache` makes. | ADR 0008; ADR 0087 |
+| micad's image cache, `images/` of its state directory, is on a file system with fs-verity (ext4 with `verity`, f2fs with it, btrfs): the host's own, or the ext4 in a file `mica host image-cache` makes. | ADR 0008; ADR 0087 |
 | `snapshots/` shares a file system with the Machines' run directories, and root disks stay files in `disks/` of the state directory. | `runtime.md` §State and stability; ADR 0021 |
 | The guest kernel meets micad's built-in conditions. | `guest.md` §Current decisions |
 
@@ -45,7 +45,7 @@ The words Node, host, microVM and Machine are those of the [glossary](./glossary
 - [ADR 0144](./adr/0144-naru-is-installed-and-upgraded-as-signed-deb-and-rpm-packages-that-run-its-daemons-as-systemd-units-and-the-guest-kernel-ships-as-a-package-with-its-sources.md): why signed packages and systemd units, and what an upgrade gives up.
 - [ADR 0145](./adr/0145-the-host-api-is-internal-to-one-release-and-the-node-api-ends-with-init.md): why the host API is internal to one release and the Node API ends with init.
 - [ADR 0114](./adr/0114-naru-runs-no-kubernetes-or-gaon-and-their-layouts-programs-images-tests-and-documents-are-removed.md): why naru runs no cluster on its hosts.
-- [ADR 0003](./adr/0003-naru-deploys-and-supervises-micad-builds-both-kernels-and-carries-micads-deployment-constraints.md): the full text of each obligation with the micad passage it was read from.
+- [ADR 0003](./adr/0003-naru-deploys-and-supervises-micad-builds-both-kernels-and-carries-micads-deployment-constraints.md): the full text of each obligation with the MICA passage it was read from.
 
 ## Open questions
 

@@ -98,4 +98,4 @@ Standards are adopted per interface: the resource shapes, the APIs, the events, 
 
 ## What changes when micad is published
 
-- micad's code is `LicenseRef-proprietary` ([ADR 0085](./0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); publishing needs an open licence first (#1078).
+- MICA's code is `LicenseRef-proprietary` ([ADR 0085](./0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); publishing needs an open licence first (#1078).

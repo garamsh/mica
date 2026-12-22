@@ -132,7 +132,7 @@ func TestChart_EachHandlersRenderedConfigurationIsOneMicadStartsFrom(t *testing.
 	}
 }
 
-// The chart's VMM cgroups and VMM UIDs are each handler's own, so two mvmds on one node never
+// The chart's VMM cgroups and VMM UIDs are each handler's own, so two micads on one node never
 // share a VMM's cgroup or user.
 func TestChart_HandlersShareNoVMMCgroupOrUIDs(t *testing.T) {
 	cm := renderNode(t)["ConfigMap/micad-config"]

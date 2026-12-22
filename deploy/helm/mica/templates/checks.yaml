@@ -3,7 +3,7 @@ The chart's checks before anything is installed (ADR 0120 items 4 and 5). Each r
 or the render with the reason; none makes an object.
 */ -}}
 {{- if semverCompare "<1.35.0-0" .Capabilities.KubeVersion.Version -}}
-{{- fail (printf "micad needs Kubernetes 1.35 or later, where in-place Pod resize is GA, for a workspace's node-disk sleep; this cluster is %s" .Capabilities.KubeVersion.Version) -}}
+{{- fail (printf "MICA needs Kubernetes 1.35 or later, where in-place Pod resize is GA, for a workspace's node-disk sleep; this cluster is %s" .Capabilities.KubeVersion.Version) -}}
 {{- end -}}
 {{- if not (isAbs .Values.node.stateDir) -}}
 {{- fail (printf "node.stateDir must be an absolute path on the node, not %q" .Values.node.stateDir) -}}
@@ -49,7 +49,7 @@ host trusts; the warning is in the rendered manifest and in the notes helm insta
 # WARNING: {{ . }}
 {{- end }}
 {{- /*
-Each labelled node that reports its runtime handlers must have micad's: the shim's, from the Talos
+Each labelled node that reports its runtime handlers must have MICA's: the shim's, from the Talos
 extension or the mica-node package (docs/operations/kubernetes-node.md). lookup reads the cluster at
 install and upgrade; helm template and a dry run read nothing, so they check nothing here.
 */ -}}

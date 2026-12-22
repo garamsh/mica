@@ -70,7 +70,7 @@ func TestBuild_WritesAReleaseInEveryFormatAndRefusesAPreReleasePacmanWouldSortAf
 	require.NoError(t, err, "%s", b)
 	_, err = check.Dir(out, "v1.2.3")
 	require.NoError(t, err)
-	for _, name := range []string{"micad_1.2.3_amd64.deb", "mica-1.2.3-1.x86_64.rpm", "mica-1.2.3-1-x86_64.pkg.tar.zst"} {
+	for _, name := range []string{"micad_1.2.3_amd64.deb", "micad-1.2.3-1.x86_64.rpm", "micad-1.2.3-1-x86_64.pkg.tar.zst"} {
 		require.FileExists(t, filepath.Join(out, name))
 	}
 
@@ -130,7 +130,7 @@ func TestDir_RefusesAnRPMWhoseLicenceIsNotTheOneADR0085Names(t *testing.T) {
 
 	// The License tag's string, replaced in place by one of the same length, so the header's
 	// offsets stay right.
-	rpm := filepath.Join(built, "mica-0.1.0~rc.1-1.x86_64.rpm")
+	rpm := filepath.Join(built, "micad-0.1.0~rc.1-1.x86_64.rpm")
 	b, err := os.ReadFile(rpm)
 	require.NoError(t, err)
 	old := []byte("LicenseRef-Proprietary")
@@ -217,7 +217,7 @@ func TestDir_RefusesAnArchPackageThatIsNotTheDebInAnotherFormat(t *testing.T) {
 	_, err := check.Dir(built, tag)
 	require.NoError(t, err, "the control: the packages as built")
 
-	const micad = "mica-0.1.0rc.1-1-x86_64.pkg.tar.zst"
+	const micad = "micad-0.1.0rc.1-1-x86_64.pkg.tar.zst"
 	for _, c := range []struct {
 		member string
 		edit   func(string) string

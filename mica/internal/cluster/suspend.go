@@ -131,7 +131,7 @@ func (s Suspend) SuspendNode(ctx context.Context, node string, timeout time.Dura
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	s.say("node %s holds no running Sandbox of micad; reboot it, then run mica cluster resume-node %s", node, node)
+	s.say("node %s holds no running Sandbox of MICA; reboot it, then run mica cluster resume-node %s", node, node)
 	return nil
 }
 
@@ -334,7 +334,7 @@ func (s Suspend) whyNotRunning(ctx context.Context, t suspending) string {
 // earlier suspend-node marked for node, whatever its mode, so a run again
 // after a timeout or a failed snapshot waits for or reports it again.
 func (s Suspend) running(ctx context.Context, node string) ([]suspending, error) {
-	classes, err := s.Kube.NodeV1().RuntimeClasses().List(ctx, metav1.ListOptions{LabelSelector: labelPartOf + "=micad"})
+	classes, err := s.Kube.NodeV1().RuntimeClasses().List(ctx, metav1.ListOptions{LabelSelector: labelPartOf + "=mica"})
 	if err != nil {
 		return nil, fmt.Errorf("list the RuntimeClasses: %w", err)
 	}

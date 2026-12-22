@@ -46,7 +46,7 @@ func world(t *testing.T, cordoned bool) (*fake.Clientset, *dynamicfake.FakeDynam
 	t.Helper()
 	cs := fake.NewClientset(
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: corev1.NodeSpec{Unschedulable: cordoned}},
-		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "mica-light", Labels: map[string]string{labelPartOf: "micad"}}},
+		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "mica-light", Labels: map[string]string{labelPartOf: "mica"}}},
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "runc"}},
 		podOf("a-pod", "a", "n1", "mica-light"),
 		podOf("own-pod", "own", "n1", "mica-light"),

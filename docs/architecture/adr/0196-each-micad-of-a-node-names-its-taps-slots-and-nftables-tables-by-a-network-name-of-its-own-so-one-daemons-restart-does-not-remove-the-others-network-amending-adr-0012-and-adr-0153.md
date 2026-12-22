@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-A cluster node runs one micad per RuntimeClass handler, `mica-light` and `mica-computer`, as containers of the `mica-node` DaemonSet's Pod, both in the host's network namespace ([ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-a-mica-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md), ADR 0126). Each takes a prefix of its own, but every micad named its Machines' taps `micad` and 11 hexadecimal characters, its free slots `mcas` and 11 ([ADR 0153](./0153-micads-network-adapter-keeps-a-pool-of-prepared-taps-each-with-addresses-of-its-own-renamed-to-a-machines-tap-at-apply-and-back-at-withdraw-amending-adr-0011-and-adr-0012.md)), and its nftables tables `mcad` ([ADR 0012](./0012-nftables-on-the-host-enforces-each-machines-policy-at-its-tap.md)). At its start a micad replaces those tables whole and deletes every tap of that form its records do not keep, and its rules match every tap whose name starts `micad`.
+A cluster node runs one micad per RuntimeClass handler, `mica-light` and `mica-computer`, as containers of the `mica-node` DaemonSet's Pod, both in the host's network namespace ([ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-a-mica-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md), ADR 0126). Each takes a prefix of its own, but every micad named its Machines' taps `mcad` and 11 hexadecimal characters, its free slots `mcas` and 11 ([ADR 0153](./0153-micads-network-adapter-keeps-a-pool-of-prepared-taps-each-with-addresses-of-its-own-renamed-to-a-machines-tap-at-apply-and-back-at-withdraw-amending-adr-0011-and-adr-0012.md)), and its nftables tables `mcad` ([ADR 0012](./0012-nftables-on-the-host-enforces-each-machines-policy-at-its-tap.md)). At its start a micad replaces those tables whole and deletes every tap of that form its records do not keep, and its rules match every tap whose name starts `mcad`.
 
 On garam-dev (v0.1.0-dev.12) a change of the DaemonSet's spec restarted both daemons of each node. The first to reconcile deleted the other's taps and replaced the shared tables without the other's chains; the other then found its Running Machines without a tap and Faulted them ("the Machine's network could not be restored after micad restarted"), and `mica-node` ended their sandboxes. Between restarts the shared prefix also let one daemon's rules, the private-range drops and the gateway's translation among them, act on the other's taps.
 
@@ -26,7 +26,7 @@ Alternatives weighed:
 
 ## What this amends
 
-- ADR 0012's one table named `micad` is now the table of a daemon's name, `micad` for the default.
+- ADR 0012's one table named `mcad` is now the table of a daemon's name, `mcad` for the default.
 - ADR 0153's slots named `mcas…` are now named by the daemon's name, `mcas…` for the default.
 
 ## Consequences

@@ -2,6 +2,6 @@
 # Machines' supervisors and VMMs are in cgroups outside every unit, so stopping a unit or this slice
 # never ends a Machine.
 [Unit]
-Description=micad and its host daemons
+Description=MICA's daemons
 Documentation=https://github.com/garamsh/mica/blob/dev/docs/operations/install.md
 Before=slices.target

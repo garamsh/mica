@@ -1,4 +1,4 @@
-// Package imagecache puts MICA's image cache on a file system of its own with fs-verity, an ext4
+// Package imagecache puts micad's image cache on a file system of its own with fs-verity, an ext4
 // with the verity feature in a file of the state directory, on a host whose own file system takes
 // no fs-verity, such as a desktop's ext4 (ADR 0087 item 1). The micad package's mount unit mounts
 // the file at the image cache; this package makes the file and starts the unit.

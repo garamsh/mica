@@ -89,7 +89,7 @@ mod tests {
         );
         // A parameter that only contains the name is another parameter.
         assert_eq!(
-            EndMethod::from_command_line("mica.endx=reset xmvmd.end=reset"),
+            EndMethod::from_command_line("mica.endx=reset xmica.end=reset"),
             Err(EndMethodError::Absent)
         );
     }

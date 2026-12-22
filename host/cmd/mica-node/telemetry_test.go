@@ -266,7 +266,7 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 		body, ok := fetchMetrics(addr)
 		return ok && strings.Contains(body, `mica_node_sleep_duration_seconds_count{mica_node_sleep_depth="NodeSnapshot",otel_scope`)
 	}, 5*time.Second, 10*time.Millisecond, "the move of the paused VM to the node's disk is measured")
-	require.True(t, mica.gone("m"))
+	require.True(t, micad.gone("m"))
 	stopSleeper()
 	<-sleeperDone
 

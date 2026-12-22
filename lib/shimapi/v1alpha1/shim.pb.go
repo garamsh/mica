@@ -1,4 +1,4 @@
-// The MICA shim API, version v1alpha1: what containerd's shim for micad asks the
+// The MICA shim API, version v1alpha1: what containerd's shim for MICA asks the
 // node agent on its node. Its meaning is fixed by docs/architecture/shim-api.md;
 // this file is the encoding.
 

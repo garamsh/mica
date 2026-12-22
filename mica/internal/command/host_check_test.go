@@ -52,7 +52,7 @@ func TestHostImageCache_TakesNoArgument(t *testing.T) {
 func TestHostCheck_UnderDigestAtPullWarnsOfTheImageCacheAndCountsItMet(t *testing.T) {
 	out, err := run(t, "host", "check", "--state-dir", t.TempDir(), "--image-integrity", "digest-at-pull")
 
-	assert.Contains(t, out, "warning  MICA's image cache")
+	assert.Contains(t, out, "warning  micad's image cache")
 	assert.Contains(t, out, "ADR 0171 item 4")
 	if err != nil {
 		assert.NotContains(t, err.Error(), "image cache", "a warning is not a missing condition")

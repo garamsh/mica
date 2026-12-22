@@ -1,5 +1,5 @@
 // Package hostcheck checks a host against the conditions its kernel, its network settings and
-// MICA's image cache meet for naru to run on it (naru ADR 0143 item 1, ADR 0087), and names each
+// micad's image cache meet for naru to run on it (naru ADR 0143 item 1, ADR 0087), and names each
 // one that is unmet with what meets it.
 package hostcheck
 

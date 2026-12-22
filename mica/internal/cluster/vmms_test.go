@@ -58,7 +58,7 @@ func saveVMs(t *testing.T, cs *fake.Clientset, dyn *dynamicfake.FakeDynamicClien
 func runAgent(t *testing.T, cs *fake.Clientset, rel, wrote string) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := cs.CoreV1().Pods("micad").Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mica-node-x", Namespace: "micad", Labels: map[string]string{labelName: agentName, labelVersion: rel}}, Spec: corev1.PodSpec{NodeName: "n1"}}, metav1.CreateOptions{})
+	_, err := cs.CoreV1().Pods("mica").Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mica-node-x", Namespace: "mica", Labels: map[string]string{labelName: agentName, labelVersion: rel}}, Spec: corev1.PodSpec{NodeName: "n1"}}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	if wrote == "" {
 		return

@@ -23,7 +23,7 @@ Each release carries the install bundle at the tag's one version ([ADR 0178](../
 
 | Part | Where | What it is |
 |---|---|---|
-| `mica-chart-<tag>.tgz` | the release store, `https://dl.garam.sh/mica/<tag>/`, and as the OCI chart `oci://registry.garam.sh/mica/charts/mica`, version `<tag>` without its `v` | the Helm chart `micad`, whose `appVersion` is the tag and whose images' tag is the appVersion |
+| `mica-chart-<tag>.tgz` | the release store, `https://dl.garam.sh/mica/<tag>/`, and as the OCI chart `oci://registry.garam.sh/mica/charts/mica`, version `<tag>` without its `v` | the Helm chart `mica`, whose `appVersion` is the tag and whose images' tag is the appVersion |
 | `mica-manifests-<tag>.yaml` | the release store | the same objects rendered as plain manifests (§Plain manifests) |
 | `mica-shim-talos-extension-<tag>-linux-amd64.oci.tar` | the release store, and as the image `registry.garam.sh/mica/talos/mica-shim:<tag>` | the Talos system extension `mica-shim`, an OCI image layout tar, and the same image in the registry, which an installer or an image factory names ([kubernetes-node.md](./kubernetes-node.md) §Talos) |
 | `registry.garam.sh/mica/mica-node:<tag>`, `registry.garam.sh/mica/mica-controller:<tag>` | the registry | the node agent's image, with micad, the supervisor and the VMMs at their packaged paths, and `mica-controller`'s |
@@ -157,9 +157,9 @@ Our own test cluster's values are `deploy/helm/mica/ci/test-cluster-values.yaml`
 From the registry, at the tag's version without its `v`, or from the checked `.tgz`:
 
 ```
-helm install MICA oci://registry.garam.sh/mica/charts/mica --version <version> \
+helm install mica oci://registry.garam.sh/mica/charts/mica --version <version> \
   --namespace mica-system --create-namespace --values <your values>
-helm install MICA mica-chart-<tag>.tgz --namespace mica-system --create-namespace --values <your values>
+helm install mica mica-chart-<tag>.tgz --namespace mica-system --create-namespace --values <your values>
 ```
 
 `deploy/helm/mica` in a checkout is the same chart at version `0.0.0-dev`, whose images no release built.
@@ -209,7 +209,7 @@ micad does not connect to garam, and garam has no access to the cluster through 
 The rehearsal on a k3s node (garamsh/mica#1119) ran `helm uninstall` and `apt purge mica-node` and found the k3s template, `/var/lib/mica`, `/run/mica` and the CRDs left. The commands below that remove those were not run.
 
 1. Delete the workspaces (`SandboxClaim`s, `SandboxWarmPool`s and `Sandbox`es) while the chart still runs.
-2. `helm uninstall MICA --namespace mica-system`. It deletes the gateway's namespace with the Secrets in it, the gateway's key and the routes' keys among them, so keep a copy of any you need.
+2. `helm uninstall mica --namespace mica-system`. It deletes the gateway's namespace with the Secrets in it, the gateway's key and the routes' keys among them, so keep a copy of any you need.
 3. On each node, remove the package where one was installed, `sudo apt purge mica-node` or `sudo dnf remove mica-node`, then the directories the chart's Pods wrote: `sudo rm -rf /var/lib/mica /run/mica /var/lib/sluice/state /run/sluice`. Where you set `node.stateDir`, remove that directory in place of `/var/lib/mica`. A Talos node has no shell, and this step does not cover it.
 4. On a k3s node, remove the template you copied, `sudo rm /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`, or only the two `runtimes` tables you added to a template of your own, then restart `k3s` or `k3s-agent`. On a kubeadm node, restart containerd.
 5. Delete the CRDs, which Helm keeps. **Deleting a CRD deletes every object of its kind in the cluster.** Leave agent-sandbox's four, the last four below, where anything else uses them.

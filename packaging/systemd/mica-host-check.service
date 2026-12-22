@@ -4,7 +4,7 @@
 [Unit]
 Description=Check the host meets the conditions of MICA's daemons
 Documentation=https://github.com/garamsh/mica/blob/dev/docs/operations/install.md
-# The check reads the file system of MICA's image cache, which var-lib-mica-images.mount of the
+# The check reads the file system of micad's image cache, which var-lib-mica-images.mount of the
 # micad package mounts where the host's own takes no fs-verity (ADR 0087).
 RequiresMountsFor=/var/lib/mica/images
 

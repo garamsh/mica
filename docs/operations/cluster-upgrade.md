@@ -62,7 +62,7 @@ A node whose OS is Talos is marked `(rebooting)`, with the note to suspend it fi
 Check the new release's chart and images as [cluster-install.md](./cluster-install.md) §The release's bundle says, then upgrade with your values:
 
 ```
-helm upgrade MICA oci://registry.garam.sh/mica/charts/mica --version <version> \
+helm upgrade mica oci://registry.garam.sh/mica/charts/mica --version <version> \
   --namespace mica-system --values <your values>
 ```
 
@@ -91,6 +91,6 @@ Neither command reboots, drains or upgrades anything.
 
 ## Going back
 
-Within the window, going back is the previous release's chart: `helm rollback micad <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mica-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the format of the previous minor's snapshots. A node agent from before the condition `mica.garam.sh/VMMReplaced` neither writes nor removes it, so one left on a Sandbox says nothing there, nor does `suspend-node`'s warning of it.
+Within the window, going back is the previous release's chart: `helm rollback mica <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mica-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the format of the previous minor's snapshots. A node agent from before the condition `mica.garam.sh/VMMReplaced` neither writes nor removes it, so one left on a Sandbox says nothing there, nor does `suspend-node`'s warning of it.
 
 Going back further than one minor is outside the window, and this document gives no steps for it.

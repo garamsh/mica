@@ -107,7 +107,7 @@ func TestChart_LintPasses(t *testing.T) {
 func TestChart_RefusesKubernetesBeforeInPlaceResizeIsGA(t *testing.T) {
 	out, err := helmTemplate(t, "--kube-version", "1.34.3")
 	require.Error(t, err, "Kubernetes 1.34 is refused")
-	assert.Contains(t, out, "micad needs Kubernetes 1.35 or later, where in-place Pod resize is GA")
+	assert.Contains(t, out, "MICA needs Kubernetes 1.35 or later, where in-place Pod resize is GA")
 
 	// The control: the same render on 1.35 succeeds, so the version alone refused it.
 	out, err = helmTemplate(t, "--kube-version", "1.35.0")
@@ -173,7 +173,7 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 			assert.NotContains(t, selector, "app.kubernetes.io/version", "the selector of Service %s", o.GetName())
 		}
 	}
-	assert.Equal(t, 4, crds, "micad's four CRDs")
+	assert.Equal(t, 4, crds, "MICA's four CRDs")
 	assert.Greater(t, mine, 20)
 	for _, name := range []string{"mica-node", "sluice"} {
 		v, _, _ := unstructured.NestedString(find(t, objs, "DaemonSet", name).Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/version")

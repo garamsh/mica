@@ -1,5 +1,5 @@
 // Package cluster is mica's reading of a Kubernetes cluster that runs micad,
-// through the operator's kubeconfig: the order an upgrade replaces micad's parts
+// through the operator's kubeconfig: the order an upgrade replaces MICA's parts
 // in (ADR 0120 item 6, ADR 0188 item 8), and a node's Sandboxes suspended
 // across its reboot (ADR 0188 item 9). It reads and writes only what MICA's
 // chart installed and what its Sandboxes are; it upgrades and reboots nothing.

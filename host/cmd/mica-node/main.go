@@ -471,7 +471,7 @@ func startNodeCheck(ctx context.Context, root, nodeName string, api *nodeauth.AP
 		report := nodecheck.Check(host, nil)
 		for _, res := range report.Results {
 			if !res.Met() {
-				log.Warn("the node does not meet a requirement of micad", "requirement", res.Requirement, "missing", res.Missing)
+				log.Warn("the node does not meet a requirement of MICA", "requirement", res.Requirement, "missing", res.Missing)
 			}
 		}
 		if api == nil {

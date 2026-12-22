@@ -3427,7 +3427,7 @@ async fn a_file_set_beyond_a_limit_is_refused_at_the_parse_and_one_within_boots(
         .map(|index| wire_file(&format!("/data/{index}"), &[b'x'; 16384]))
         .collect();
     files[0].path = "/procfs/a".into();
-    files[1].path = "/run/mvmdx/a".into();
+    files[1].path = "/run/micax/a".into();
     files[2].path = "/devices/a".into();
     files[3].path = "/sysroot/a".into();
     let request = files_request(&agent, files);

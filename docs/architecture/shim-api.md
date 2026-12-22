@@ -1,6 +1,6 @@
 # Shim API
 
-What containerd's shim for micad, `containerd-shim-mica-v2`, asks the node agent on its node, the rules every call follows, and the version this contract carries ([ADR 0126](./adr/0126-the-containerd-shim-forwards-each-task-api-call-to-the-node-agent-over-a-versioned-grpc-shim-api-on-a-unix-socket-and-one-runtimeclass-per-vmm-names-a-handler-of-its-own.md)). The encoding is `lib/shimapi/proto/mica/shim/v1alpha1/shim.proto`; a requirement's `[SA-<n>]` tag is what `lib/shimapi/conformance.md` maps to the scenario that checks it.
+What containerd's shim for MICA, `containerd-shim-mica-v2`, asks the node agent on its node, the rules every call follows, and the version this contract carries ([ADR 0126](./adr/0126-the-containerd-shim-forwards-each-task-api-call-to-the-node-agent-over-a-versioned-grpc-shim-api-on-a-unix-socket-and-one-runtimeclass-per-vmm-names-a-handler-of-its-own.md)). The encoding is `lib/shimapi/proto/mica/shim/v1alpha1/shim.proto`; a requirement's `[SA-<n>]` tag is what `lib/shimapi/conformance.md` maps to the scenario that checks it.
 
 ## Scope and version
 

@@ -35,15 +35,15 @@ func dynamicWith(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
 }
 
 func TestRead_TakesEachReleaseFromWhereTheChartAndThePartsWriteIt(t *testing.T) {
-	micad := map[string]string{labelPartOf: "micad", labelVersion: "v0.2.0"}
+	micad := map[string]string{labelPartOf: "mica", labelVersion: "v0.2.0"}
 	cs := fake.NewClientset(
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "mica-light", Labels: micad, Annotations: map[string]string{"mica.garam.sh/controller-release": "v0.2.1"}}},
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "mica-computer", Labels: micad, Annotations: map[string]string{"mica.garam.sh/controller-release": "v0.2.1"}}},
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "runc"}},
-		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "sluice", Namespace: "mica-gateway", Labels: map[string]string{labelPartOf: "micad", labelVersion: "v0.2.0"}}},
-		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "mica-node", Namespace: "micad", Labels: map[string]string{labelPartOf: "micad", labelVersion: "v0.2.0"}}},
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mica-node-x", Namespace: "micad", Labels: map[string]string{labelName: agentName, labelVersion: "v0.1.3"}}, Spec: corev1.PodSpec{NodeName: "a"}},
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mica-node-y", Namespace: "micad", Labels: map[string]string{labelName: agentName}}, Spec: corev1.PodSpec{NodeName: "b"}},
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "sluice", Namespace: "mica-gateway", Labels: map[string]string{labelPartOf: "mica", labelVersion: "v0.2.0"}}},
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "mica-node", Namespace: "mica", Labels: map[string]string{labelPartOf: "mica", labelVersion: "v0.2.0"}}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mica-node-x", Namespace: "mica", Labels: map[string]string{labelName: agentName, labelVersion: "v0.1.3"}}, Spec: corev1.PodSpec{NodeName: "a"}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mica-node-y", Namespace: "mica", Labels: map[string]string{labelName: agentName}}, Spec: corev1.PodSpec{NodeName: "b"}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "a"}, Status: corev1.NodeStatus{
 			NodeInfo:   corev1.NodeSystemInfo{OSImage: "Ubuntu 24.04"},
 			Conditions: []corev1.NodeCondition{{Type: "mica.garam.sh/ReleaseWindow", Status: corev1.ConditionTrue, Reason: "WithinWindow", Message: "node agent v0.1.3, shim v0.1.3, controller v0.2.1"}},
@@ -69,7 +69,7 @@ func TestRead_TakesEachReleaseFromWhereTheChartAndThePartsWriteIt(t *testing.T) 
 }
 
 func TestRead_TheControllerIsNotReadWhileItsRuntimeClassesDisagree(t *testing.T) {
-	micad := map[string]string{labelPartOf: "micad"}
+	micad := map[string]string{labelPartOf: "mica"}
 	at := func(name, rel string) *nodev1.RuntimeClass {
 		return &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: micad, Annotations: map[string]string{"mica.garam.sh/controller-release": rel}}}
 	}

@@ -18,7 +18,7 @@ import (
 type Host struct {
 	root      string
 	virtiofsd string
-	// forbidden are the directories of micad's own state; a share may be none of
+	// forbidden are the directories of MICA's own state; a share may be none of
 	// them and neither inside nor above one.
 	forbidden []string
 }

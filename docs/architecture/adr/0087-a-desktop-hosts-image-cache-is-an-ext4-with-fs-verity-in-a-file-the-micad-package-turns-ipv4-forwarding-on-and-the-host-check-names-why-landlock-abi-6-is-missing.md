@@ -18,7 +18,7 @@ Drafted for #957. It amends [ADR 0008](./0008-fs-verity-on-the-host-guards-every
 
 ## Decision
 
-**Where the state directory's file system takes no fs-verity, MICA's image cache is an ext4 with the `verity` feature in a sparse file of the state directory, mounted at the cache by a unit the micad package ships; the micad package turns IPv4 forwarding on with a sysctl.d file, and the host check reads it; the host check says which of three causes keeps Landlock ABI 6 from a kernel and what mends it.**
+**Where the state directory's file system takes no fs-verity, micad's image cache is an ext4 with the `verity` feature in a sparse file of the state directory, mounted at the cache by a unit the micad package ships; the micad package turns IPv4 forwarding on with a sysctl.d file, and the host check reads it; the host check says which of three causes keeps Landlock ABI 6 from a kernel and what mends it.**
 
 1. **The image cache's file system** (amends ADR 0008's "Where the cache lives" and ADR 0143 item 1's last condition).
    - The condition is on the image cache, `images/` under the state directory, not on the whole state directory: its file system takes fs-verity. A state directory on such a file system meets it as before.

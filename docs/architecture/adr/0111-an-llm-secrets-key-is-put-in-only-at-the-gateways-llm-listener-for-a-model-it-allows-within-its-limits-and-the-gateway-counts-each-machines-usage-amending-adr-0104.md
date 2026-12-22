@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for #1029. It adds a provider to [ADR 0104](./0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mica-egress-opens-it-amending-adr-0081-item-6.md)'s sealed secrets and joins its item 10, whose body is not edited. The decision is the MVMD Lead's in #1029, from sauce's decision on garamsh/garam#2715. sauce's scope comment on #1029 limits it to API keys: a Claude subscription is logged in to inside the Machine, so its traffic is not intercepted.
+Drafted for #1029. It adds a provider to [ADR 0104](./0104-a-secret-reaches-the-egress-gateway-sealed-with-hpke-to-a-cluster-gateway-key-bound-to-every-field-but-its-value-and-only-mica-egress-opens-it-amending-adr-0081-item-6.md)'s sealed secrets and joins its item 10, whose body is not edited. The decision is the MICA Lead's in #1029, from sauce's decision on garamsh/garam#2715. sauce's scope comment on #1029 limits it to API keys: a Claude subscription is logged in to inside the Machine, so its traffic is not intercepted.
 
 ## Context
 

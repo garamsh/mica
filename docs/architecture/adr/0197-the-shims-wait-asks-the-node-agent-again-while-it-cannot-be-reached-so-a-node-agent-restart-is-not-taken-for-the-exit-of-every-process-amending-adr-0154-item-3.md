@@ -28,4 +28,4 @@ containerd 2.2 calls that `Wait` for each sandbox and container it starts and ho
 ## Signs the decision was wrong
 
 - A Pod whose VM ended while `mica-node` was away stays Running in containerd after `mica-node` is back.
-- containerd logs "failed to get task exit status" with `UNAVAILABLE` for a `micad` handler's task.
+- containerd logs "failed to get task exit status" with `UNAVAILABLE` for a MICA handler's task.

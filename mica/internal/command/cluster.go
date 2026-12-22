@@ -23,7 +23,7 @@ const resumeNodeLong = "resume-node sets each Sandbox suspend-node marked for th
 
 // clusterCommands is cluster: reading and preparing a Kubernetes cluster that runs MICA's chart.
 func clusterCommands() *cobra.Command {
-	return parent("cluster", "check an upgrade of micad on a Kubernetes cluster and suspend a node's workspaces across its reboot",
+	return parent("cluster", "check an upgrade of MICA on a Kubernetes cluster and suspend a node's workspaces across its reboot",
 		described(leaf("upgrade-check", "print an upgrade's steps in order and refuse one out of order or outside the window", upgradeCheck), upgradeCheckLong, "mica cluster upgrade-check --to v0.2.0"),
 		described(leaf("suspend-node <node>", "cordon a node and suspend its running Sandboxes, keeping their VMs on its disk, before it reboots", suspendNode), suspendNodeLong, "mica cluster suspend-node worker-1"),
 		described(leaf("resume-node <node>", "set the Sandboxes suspend-node suspended Running again, uncordon the node it cordoned and wait until they run", resumeNode), resumeNodeLong, "mica cluster resume-node worker-1"),

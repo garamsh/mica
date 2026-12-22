@@ -113,7 +113,7 @@ func vmmOf(ctx context.Context, runtime v1alpha2.RuntimeServiceClient) (release.
 	for _, d := range info.GetDrivers() {
 		return release.VMM{Name: d.GetDriver().GetName(), Version: d.GetDriver().GetVersion()}, nil
 	}
-	return release.VMM{}, errors.New("its MICA names no Driver")
+	return release.VMM{}, errors.New("its micad names no Driver")
 }
 
 // vmmReplaced says how the VMM a Machine runs in differs from the one its node
