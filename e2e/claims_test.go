@@ -574,12 +574,13 @@ func TestE2E_ASnapshotWithAClaimOutlivesFailedRestoresAndIsNotTakenForABackup(t 
 	n.suspend(t, ctx, "two", "asleep")
 
 	_, unblock := blockRenewal(t, n, at)
-	err := n.restoreWithClaim(ctx, "failed", "asleep", at)
+	// Each try is under one identifier, as the node agent's are.
+	err := n.restoreWithClaim(ctx, "three", "asleep", at)
 	require.Error(t, err, "the generation could not be renewed")
 	_, stale := v1alpha2.StaleVolume(err)
 	assert.False(t, stale, "%v", err)
-	assert.NotContains(t, n.listed(t, ctx), "failed")
-	assert.Empty(t, n.vmmPIDs(t, "failed"), "the VMM that loaded the snapshot is ended")
+	assert.NotContains(t, n.listed(t, ctx), "three")
+	assert.Empty(t, n.vmmPIDs(t, "three"), "the VMM that loaded the snapshot is ended")
 	unblock()
 
 	frozen, unblock := blockRenewal(t, n, at)
@@ -588,13 +589,13 @@ func TestE2E_ASnapshotWithAClaimOutlivesFailedRestoresAndIsNotTakenForABackup(t 
 	client := n.client
 	go func() {
 		_, err := client.RestoreMachine(ctx, &v1alpha2.RestoreMachineRequest{
-			MachineId: "killed", RequestId: "restore-killed", SnapshotId: "asleep",
+			MachineId: "three", RequestId: "restore-killed", SnapshotId: "asleep",
 			Claims: []*v1alpha2.ClaimPath{{Volume: "work", HostPath: at}},
 		})
 		restored <- err
 	}()
 	require.Eventually(t, func() bool { return stuck(n.cmd.Process.Pid) }, 2*time.Minute, 50*time.Millisecond, "the restore waits at the renewal")
-	require.NotEmpty(t, n.vmmPIDs(t, "killed"), "the VMM has loaded the snapshot")
+	require.NotEmpty(t, n.vmmPIDs(t, "three"), "the VMM has loaded the snapshot")
 	loaded := modified(t, filepath.Join(disk, "disk.img"))
 	require.NoError(t, n.cmd.Process.Kill())
 	hostRun(t, "fsfreeze", "-u", frozen) // The kill takes effect once the call it waits in returns.
@@ -606,8 +607,8 @@ func TestE2E_ASnapshotWithAClaimOutlivesFailedRestoresAndIsNotTakenForABackup(t 
 	unblock()
 	n.startDaemon()
 	n.renew(t, time.Hour, 2)
-	assert.NotContains(t, n.listed(t, ctx), "killed")
-	n.waitVMMGone(t, "killed")
+	assert.NotContains(t, n.listed(t, ctx), "three")
+	n.waitVMMGone(t, "three")
 
 	require.NoError(t, n.restoreWithClaim(ctx, "three", "asleep", at), "the snapshot is as good as before both")
 	assert.Equal(t, "backed up\nsuspended\n", n.must(t, ctx, "three", "cat", workspace+"/notes"))
@@ -620,6 +621,8 @@ func TestE2E_ASnapshotWithAClaimOutlivesFailedRestoresAndIsNotTakenForABackup(t 
 	assert.Equal(t, "backed up\n", n.must(t, ctx, "four", "cat", workspace+"/notes"))
 	n.end(t, ctx, "four", 30*time.Second)
 	requireStale(t, n.restoreWithClaim(ctx, "stale", "again", at))
+	// The disk has been started as often as when this snapshot was taken: a count of starts would agree.
+	requireStale(t, n.restoreWithClaim(ctx, "stale", "asleep", at))
 	c.release(t, at)
 }
 
