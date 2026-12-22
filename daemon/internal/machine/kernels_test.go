@@ -119,6 +119,12 @@ func TestStart_BootsTheFileTheRecordedNameMapsTo(t *testing.T) {
 	})
 }
 
+// compatOf is what a held snapshot records of the node that made it.
+func (e *env) compatOf(id machine.SnapshotID) (machine.SnapshotCompat, error) {
+	held, err := e.snaps.Record(context.Background(), id)
+	return held.Compat, err
+}
+
 // kernelSnapshot is a snapshot of a Machine that booted the named kernel.
 func (e *env) kernelSnapshot(t *testing.T, kernel string) {
 	t.Helper()
@@ -127,27 +133,41 @@ func (e *env) kernelSnapshot(t *testing.T, kernel string) {
 	require.NoError(t, e.svc.Snapshot(context.Background(), "src", "snap", "r-snap"))
 }
 
-func TestRestoreSnapshot_RequiresTheKernelTheSnapshotRecorded(t *testing.T) {
+// The kernel a snapshot's guest runs is in its memory, so a node that no longer
+// offers it restores the snapshot, and the Machine's next start boots the
+// node's default (ADR 0209).
+func TestRestoreSnapshot_NeedsNoOfferedKernel(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("a node that lacks the digest refuses and writes nothing", func(t *testing.T) {
+	t.Run("a Machine whose kernel is gone records the digest it runs until a start boots the default", func(t *testing.T) {
 		e := newEnv(snapshotCaps...)
 		e.svc = e.withKernels(t, twoKernels)
 		e.kernelSnapshot(t, "next")
-		e.svc = e.withKernels(t, machine.Kernels{Default: "stable", Offered: map[string]machine.KernelFile{"stable": stable}})
+		// What an upgrade does: every name maps to another file.
+		upgraded := machine.KernelFile{Path: "/kernels/stable", SHA256: "digest-upgraded"}
+		e.svc = e.withKernels(t, machine.Kernels{Default: "stable", Offered: map[string]machine.KernelFile{"stable": upgraded, "next": {Path: "/kernels/next", SHA256: "digest-next-upgraded"}}})
 
-		requireKind(t, e.svc.RestoreSnapshot(ctx, "new", "r-new", "snap", machine.NetworkPolicy{}), machine.ErrPreconditionFailed)
-		_, held := e.store.Record("new")
-		assert.False(t, held, "no record")
-		assert.Zero(t, e.driver.Calls("describe-restore"))
-		disks, err := e.svc.ListDisks(ctx)
+		require.NoError(t, e.svc.RestoreSnapshot(ctx, "new", "r-new", "snap", machine.NetworkPolicy{}))
+		m := e.requireState(t, "new", machine.StateRunning)
+		assert.Equal(t, "digest-next", m.KernelDigest, "the kernel in memory")
+		assert.Equal(t, "stable", m.Kernel, "the kernel of the next start")
+		assert.Empty(t, e.driver.RestoredWith("new").Kernel, "a restore boots no kernel")
+
+		require.NoError(t, e.svc.Snapshot(ctx, "new", "again", "r-again"))
+		taken, err := e.compatOf("again")
 		require.NoError(t, err)
-		for _, d := range disks {
-			assert.NotEqual(t, machine.RootDiskID("new"), d.ID, "no root disk")
-		}
+		assert.Equal(t, "digest-next", taken.KernelDigest, "a snapshot before a start carries the kernel in memory")
+		require.NoError(t, e.svc.RestoreSnapshot(ctx, "second", "r-second", "again", machine.NetworkPolicy{}), "a second restore")
+		assert.Equal(t, "digest-next", e.requireState(t, "second", machine.StateRunning).KernelDigest)
 
-		e.svc = e.withKernels(t, twoKernels)
-		require.NoError(t, e.svc.RestoreSnapshot(ctx, "new", "r-new", "snap", machine.NetworkPolicy{}), "control: a node offering the digest restores")
+		require.NoError(t, e.svc.Stop(ctx, "new", time.Second))
+		require.NoError(t, e.svc.Start(ctx, "new"))
+		assert.Equal(t, upgraded, e.driver.BootSpec("new").Kernel)
+		assert.Equal(t, "digest-upgraded", e.requireState(t, "new", machine.StateRunning).KernelDigest)
+		require.NoError(t, e.svc.Snapshot(ctx, "new", "booted", "r-booted"))
+		taken, err = e.compatOf("booted")
+		require.NoError(t, err)
+		assert.Equal(t, "digest-upgraded", taken.KernelDigest, "a snapshot after it carries the kernel it booted")
 	})
 
 	t.Run("a kernel under another name matches and its name is recorded", func(t *testing.T) {
@@ -179,8 +199,8 @@ func TestRestoreSnapshot_RequiresTheKernelTheSnapshotRecorded(t *testing.T) {
 }
 
 // A Machine whose record carries no kernel digest (written before the digest was
-// kept) cannot be snapshotted: a restore needs the digest, so the snapshot would
-// be one no node could restore. The refusal writes nothing and says a restart
+// kept) cannot be snapshotted: a restore refuses a snapshot that names no
+// digest, so the snapshot would be one no node could restore. The refusal writes nothing and says a restart
 // records one (ADR 0045).
 func TestSnapshot_RefusesAMachineWithNoRecordedKernelDigest(t *testing.T) {
 	ctx := context.Background()

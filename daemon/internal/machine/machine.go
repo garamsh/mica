@@ -149,8 +149,8 @@ type Spec struct {
 	// Machine's resources; a Machine holds every figure set, and none below
 	// its resources.
 	Ceiling Resources
-	// Kernel is the name of the node's guest kernel the Machine boots (ADR
-	// 0045). Create is given a name or none, and records the name it resolved;
+	// Kernel is the name of the node's guest kernel the Machine's next start
+	// boots (ADR 0045); KernelDigest is the kernel it runs. Create is given a name or none, and records the name it resolved;
 	// a record written before names existed holds none, which Start reads as the
 	// node's default.
 	Kernel        string

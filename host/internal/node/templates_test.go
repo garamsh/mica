@@ -162,6 +162,13 @@ func TestTemplateKeyAndHostname(t *testing.T) {
 	agent, err := templateKey(job, &v1alpha2.GetRuntimeInfoResponse{Drivers: []*v1alpha2.DriverInfo{{Driver: &v1alpha2.Driver{Name: "firecracker", Version: "v1.17.0"}, GuestAgentDigest: "bb"}}})
 	require.NoError(t, err)
 	assert.NotEqual(t, base, agent, "another Guest Agent")
+	onKernel := func(digest string) string {
+		offered := &v1alpha2.GetRuntimeInfoResponse{Drivers: info.Drivers, Kernels: []*v1alpha2.NodeKernel{{Name: "default", Digest: digest, IsDefault: true}, {Name: "other", Digest: "ee"}}}
+		key, err := templateKey(job, offered)
+		require.NoError(t, err)
+		return key
+	}
+	assert.NotEqual(t, onKernel("cc"), onKernel("dd"), "another default kernel")
 	sized := job
 	sized.plan = plan(t, nil)
 	sized.plan.size = machineSize{resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 1 << 30}, rootDiskBytes: 16 << 30}
