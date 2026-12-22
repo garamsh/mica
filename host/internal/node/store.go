@@ -70,6 +70,10 @@ type process struct {
 	// path got though a reader follows them, so the exec does not end as a
 	// success.
 	Missing uint64 `json:"missing,omitempty"`
+	// Notices are what an exec's reader is told at its end of what a node agent's
+	// end may have done to its streams. An exec with one does not end as a
+	// success.
+	Notices []string `json:"notices,omitempty"`
 	// InputWritten is how many input bytes were sent to micad.
 	InputWritten uint64 `json:"inputWritten,omitempty"`
 	// Signalled is the last signal Kill delivered to a container's VM, so a
@@ -278,8 +282,11 @@ type podMemory struct {
 // records is everything the node agent keeps, as written to its state file.
 type records struct {
 	// Version is the file's format; a file of another is refused.
-	Version    int                   `json:"version"`
-	NextPID    uint32                `json:"nextPid"`
+	Version int    `json:"version"`
+	NextPID uint32 `json:"nextPid"`
+	// Stopped says the node agent that wrote the file stopped its relays, so
+	// every offset is what the paths took; one that was killed left it unset.
+	Stopped    bool                  `json:"stopped,omitempty"`
 	Containers map[string]*container `json:"containers"`
 	// Templates are the template snapshots the node holds, by their key.
 	Templates map[string]*templateSnapshot `json:"templates,omitempty"`

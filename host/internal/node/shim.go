@@ -163,6 +163,7 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 	s := &Shim{window: NewWindow(release.Version()), defaults: DefaultMachineDefaults, path: statePath, runtimes: runtimes, log: log, watchInterval: watchInterval, ctx: ctx, cancel: cancel, recs: recs, done: map[procKey]chan struct{}{}, restarts: map[string]uint64{}, relayed: map[string]chan struct{}{}, busy: map[procKey]string{}, sleep: newSleepBook(time.Now), deepen: make(chan struct{}, 1)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.takeUp()
 	for _, c := range recs.Containers {
 		if c.Proc.Status != statusStopped {
 			s.done[procKey{c.ID, ""}] = make(chan struct{})
@@ -195,14 +196,43 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 	return s, nil
 }
 
-// Close stops the watches and relays. The VMs and the processes in them run
-// on; a node agent started again on the same state file takes them up.
+// takeUp unsets the records' mark of a stop, and has each running exec of a
+// node agent that left none, which may have written output or input it did not
+// record, end as failed. The caller holds s.mu.
+func (s *Shim) takeUp() {
+	stopped := s.recs.Stopped
+	s.recs.Stopped = false
+	for _, c := range s.recs.Containers {
+		for _, p := range c.Execs {
+			if !stopped && p.Status == statusRunning && !slices.Contains(p.Notices, noticeKilled) {
+				p.Notices = append(p.Notices, noticeKilled)
+			}
+		}
+	}
+	if err := s.save(); err != nil {
+		s.log.Warn("save records", "error", err)
+	}
+}
+
+// Close stops the watches and relays and marks the records so. The VMs and the
+// processes in them run on; a node agent started again on the same state file
+// takes them up.
 func (s *Shim) Close() {
 	// Under mu no call's end starts a drain after it.
 	s.mu.Lock()
+	closed := s.ctx.Err() != nil
 	s.cancel()
 	s.mu.Unlock()
 	s.wg.Wait()
+	if closed {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.recs.Stopped = true
+	if err := s.save(); err != nil {
+		s.log.Warn("save records", "error", err)
+	}
 }
 
 func invalid(err error) error { return status.Error(codes.InvalidArgument, err.Error()) }

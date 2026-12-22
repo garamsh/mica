@@ -715,3 +715,116 @@ func TestInputARunningCommandRefusesEndsItsRelay(t *testing.T) {
 	rt.exitExec(id, "")
 	assert.Equal(t, uint32(3), waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
 }
+
+// streamsExec starts an exec e1 of ctr-1 that runs until it is ended, with its
+// output in files and its stdin at the path given, and answers its id on the
+// runtime and the paths of its stdout and stderr.
+func streamsExec(t *testing.T, api v1alpha1.ShimServiceClient, shim *Shim, stdin string) (id, stdout, stderr string) {
+	t.Helper()
+	stdout, stderr = filepath.Join(t.TempDir(), "stdout"), filepath.Join(t.TempDir(), "stderr")
+	require.NoError(t, os.WriteFile(stdout, nil, 0o600))
+	require.NoError(t, os.WriteFile(stderr, nil, 0o600))
+	_, err := api.Exec(t.Context(), &v1alpha1.ExecRequest{ContainerId: "ctr-1", ExecId: "e1", Process: []byte(sleepProcess), Stdio: &v1alpha1.Stdio{Stdin: stdin, Stdout: stdout, Stderr: stderr}})
+	require.NoError(t, err)
+	_, err = api.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-1", ExecId: "e1"})
+	require.NoError(t, err)
+	shim.mu.Lock()
+	defer shim.mu.Unlock()
+	return shim.recs.Containers["ctr-1"].Execs["e1"].RuntimeExecID, stdout, stderr
+}
+
+// A node agent that was killed may have written output it did not record, so an
+// exec it relayed goes on to its end and does not end as a success, and its
+// reader is told. The control is a node agent that was stopped.
+func TestAnExecAKilledNodeAgentRelayedEndsAsFailed(t *testing.T) {
+	for name, tt := range map[string]struct {
+		killed bool
+		status uint32
+		stderr string
+	}{
+		"killed":  {true, exitCutShort, noticeKilled + "\n"},
+		"stopped": {false, 0, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			client := rt.serve(t)
+			statePath := filepath.Join(t.TempDir(), "state.json")
+			first, firstShim := serveShim(t, statePath, rt, client)
+			api := shimClient(t, first)
+			startPod(t, api, "pod-1", "ctr-1")
+			id, stdout, stderr := streamsExec(t, api, firstShim, "")
+			firstShim.mu.Lock()
+			running, err := os.ReadFile(statePath)
+			firstShim.mu.Unlock()
+			require.NoError(t, err)
+			firstShim.Close()
+			if tt.killed {
+				// A kill leaves the records as they were while the relay ran.
+				require.NoError(t, os.WriteFile(statePath, running, 0o600))
+			}
+
+			second, _ := serveShim(t, statePath, rt, client)
+			rt.endExec(id, []byte("all of it"))
+			api = shimClient(t, second)
+			assert.Equal(t, tt.status, waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
+			out, err := os.ReadFile(stdout)
+			require.NoError(t, err)
+			assert.Equal(t, "all of it", string(out))
+			told, err := os.ReadFile(stderr)
+			require.NoError(t, err)
+			assert.Equal(t, tt.stderr, string(told))
+		})
+	}
+}
+
+// Input the node agent read and its command had not taken at the node agent's
+// stop is lost with it, so the exec does not end as a success. What the command
+// did take is recorded, so what follows is written after it.
+func TestInputLostWithTheNodeAgentsStopFailsTheExec(t *testing.T) {
+	rt := newFakeRuntime()
+	took := false
+	rt.takeInput = func(data []byte) (int, error) {
+		if took {
+			return 0, nil
+		}
+		took = true
+		return min(4, len(data)), nil
+	}
+	client := rt.serve(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	first, firstShim := serveShim(t, statePath, rt, client)
+	api := shimClient(t, first)
+	startPod(t, api, "pod-1", "ctr-1")
+	stdin := filepath.Join(t.TempDir(), "stdin")
+	require.NoError(t, syscall.Mkfifo(stdin, 0o600))
+	w, err := os.OpenFile(stdin, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer w.Close()
+	id, _, stderr := streamsExec(t, api, firstShim, stdin)
+	_, err = w.WriteString("0123456789")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return string(rt.execs[id].input) == "0123"
+	}, 5*time.Second, 10*time.Millisecond, "the setup: the command took a part")
+	firstShim.Close()
+	rt.mu.Lock()
+	rt.takeInput = func(data []byte) (int, error) { return len(data), nil }
+	rt.mu.Unlock()
+
+	second, _ := serveShim(t, statePath, rt, client)
+	_, err = w.WriteString("abc")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return string(rt.execs[id].input) == "0123abc"
+	}, 5*time.Second, 10*time.Millisecond)
+	rt.endExec(id, nil)
+
+	assert.Equal(t, uint32(exitCutShort), waitFor(t, shimClient(t, second), "ctr-1", "e1").GetExit().GetStatus())
+	told, err := os.ReadFile(stderr)
+	require.NoError(t, err)
+	assert.Equal(t, missingInput(6)+"\n", string(told))
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -283,8 +284,8 @@ func (s *Shim) endExecs(c *container) {
 // relay copies a running exec's input from its stdin path to micad and its
 // output from micad to its stdout and stderr paths, from where an earlier
 // relay stopped, and records its exit once micad answers it, or as cut short
-// when micad does not hold the exec or its Machine or bytes of its output were
-// lost. The exec is a use of its VM while it is relayed. resumed says that an
+// when micad does not hold the exec or its Machine or its streams were not kept
+// whole. The exec is a use of its VM while it is relayed. resumed says that an
 // earlier node agent relayed it. The caller holds s.mu.
 func (s *Shim) relay(containerID, execID string, resumed bool) {
 	c := s.recs.Containers[containerID]
@@ -317,7 +318,7 @@ func (s *Shim) relay(containerID, execID string, resumed bool) {
 		defer s.mu.Unlock()
 		if cur, ok := s.recs.Containers[containerID]; ok {
 			if e, ok := cur.Execs[execID]; ok {
-				if e.Missing > 0 && exitStatus == 0 {
+				if (e.Missing > 0 || len(e.Notices) > 0) && exitStatus == 0 {
 					exitStatus = exitCutShort
 				}
 				s.stop(containerID, execID, e, exitStatus)
@@ -526,7 +527,7 @@ func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID str
 			// An exec's record stands wherever it was read; anything else a
 			// Machine answered that the VM has since left says nothing.
 			if err == nil && execID != "" {
-				s.tellMissing(p, outs)
+				s.tellReader(p, outs)
 				return ended, nil
 			}
 			if !s.movedOn(sandboxID, machineID, epoch) {
@@ -551,21 +552,36 @@ func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID str
 	}
 }
 
-// tellMissing writes how many bytes of an exec's output are missing, if any
-// are, to its stderr path, or to the terminal it runs on.
-func (s *Shim) tellMissing(p *process, outs [2]*os.File) {
+// tellReader writes how many bytes of an exec's output are missing, if any are,
+// and its notices to its stderr path, or to the terminal it runs on.
+func (s *Shim) tellReader(p *process, outs [2]*os.File) {
 	s.mu.Lock()
-	missing, out, end := p.Missing, outs[1], "\n"
+	lines, out, end := slices.Clone(p.Notices), outs[1], "\n"
+	if p.Missing > 0 {
+		lines = append(lines, missingOutput(p.Missing))
+	}
 	if p.Stdio.Terminal {
 		out, end = outs[0], "\r\n"
 	}
 	s.mu.Unlock()
-	if missing == 0 || out == nil {
+	if out == nil {
 		return
 	}
-	if _, err := out.WriteString(missingOutput(missing) + end); err != nil {
-		s.log.Warn("tell an exec's reader of its missing output", "bytes", missing, "error", err)
+	for _, line := range lines {
+		if _, err := out.WriteString(line + end); err != nil {
+			s.log.Warn("tell an exec's reader of its streams", "line", line, "error", err)
+			return
+		}
 	}
+}
+
+// noticeKilled is the notice of an exec whose node agent ended with no stop.
+const noticeKilled = "mica: some of the command's output may be repeated, and some of its input missing: the node agent was killed while it relayed them"
+
+// missingInput is the notice of an exec whose node agent stopped before the
+// command took what was read of its input.
+func missingInput(bytes uint64) string {
+	return fmt.Sprintf("mica: up to %d bytes of the command's input are missing: the node agent stopped before the command took them", bytes)
 }
 
 // missingOutput says to a command's reader how much of its output it was not
@@ -618,23 +634,39 @@ func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 			}
 			select {
 			case <-ctx.Done():
+				// Only the node agent's stop leaves a command that would take it.
+				s.setInputWritten(containerID, execID, offset, end-offset)
 				return
 			case <-time.After(s.watchInterval):
 			}
 		}
-		s.mu.Lock()
-		if cur, ok := s.recs.Containers[containerID]; ok {
-			if e, ok := cur.Execs[execID]; ok {
-				e.InputWritten = offset
-				if err := s.save(); err != nil {
-					s.log.Warn("save records", "error", err)
-				}
-			}
-		}
-		s.mu.Unlock()
+		s.setInputWritten(containerID, execID, offset, 0)
 		if closing {
 			return
 		}
+	}
+}
+
+// setInputWritten records how much of an exec's input was sent to micad, and
+// has an exec that runs on not end as a success once missing bytes read of it
+// were not.
+func (s *Shim) setInputWritten(containerID, execID string, offset, missing uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.recs.Containers[containerID]
+	if !ok {
+		return
+	}
+	e, ok := c.Execs[execID]
+	if !ok {
+		return
+	}
+	e.InputWritten = offset
+	if missing > 0 && e.Status == statusRunning {
+		e.Notices = append(e.Notices, missingInput(missing))
+	}
+	if err := s.save(); err != nil {
+		s.log.Warn("save records", "error", err)
 	}
 }
 
