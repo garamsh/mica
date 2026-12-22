@@ -304,9 +304,20 @@ func (r *Reclaimer) readOwners(ctx context.Context) owners {
 	return own
 }
 
-// templateStale says whether a template snapshot's SandboxTemplate is gone,
-// no longer annotated, or of another generation than the snapshot's.
+// templateStale says whether a template snapshot was made by another key form,
+// drivers or default kernel than its handler's now, or its SandboxTemplate is
+// gone, no longer annotated, or of another generation than the snapshot's.
 func (r *Reclaimer) templateStale(ctx context.Context, held templateSnapshot) bool {
+	if runtime, ok := r.shim.runtimes[held.Handler]; ok {
+		info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
+		if err != nil {
+			r.log.Warn("read a template snapshot's handler", "template", held.Template, "handler", held.Handler, "error", err)
+			return false
+		}
+		if held.Made != templatesMadeBy(info) {
+			return true
+		}
+	}
 	namespace, name, ok := strings.Cut(held.Template, "/")
 	if !ok {
 		return false

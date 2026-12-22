@@ -217,8 +217,9 @@ func TestReclaimRestartsTheGraceWhenAnOwnerComesBack(t *testing.T) {
 }
 
 // A template snapshot goes once its SandboxTemplate is gone, no longer
-// annotated or of another generation, and nothing waits to be restored from
-// it; the snapshot of a template unchanged stays.
+// annotated or of another generation, or no key names it since the node agent
+// or its handler changed, and nothing waits to be restored from it; the
+// snapshot of a template unchanged stays.
 func TestReclaimDeletesAStaleTemplateSnapshotNothingWaitsOn(t *testing.T) {
 	on := map[string]string{workspaceapi.AnnotationTemplateSnapshot: "true"}
 	templates := templateStore{
@@ -233,7 +234,14 @@ func TestReclaimDeletesAStaleTemplateSnapshotNothingWaitsOn(t *testing.T) {
 	for _, name := range []string{"same", "changed", "off", "gone", "waited"} {
 		id := "template-" + name
 		f.snapshot(id, id)
-		f.shim.recs.Templates[name] = &templateSnapshot{Template: "team-a/" + name, Handler: testHandler, Snapshot: snapshotRef{ID: id, Digest: fakeDigest(id)}, Generation: 1}
+		f.shim.recs.Templates[name] = &templateSnapshot{Template: "team-a/" + name, Handler: testHandler, Snapshot: snapshotRef{ID: id, Digest: fakeDigest(id)}, Generation: 1, Made: templatesMadeBy(nil)}
+	}
+	// Records of a node agent or a kernel of before, whose templates are
+	// unchanged.
+	for name, made := range map[string]string{"old": "", "kernel": templatesMadeBy(&v1alpha2.GetRuntimeInfoResponse{Kernels: []*v1alpha2.NodeKernel{{Digest: "sha256:before", IsDefault: true}}})} {
+		id := "template-" + name
+		f.snapshot(id, id)
+		f.shim.recs.Templates[name] = &templateSnapshot{Template: "team-a/same", Handler: testHandler, Snapshot: snapshotRef{ID: id, Digest: fakeDigest(id)}, Generation: 1, Made: made}
 	}
 	f.shim.recs.Containers["sb-waits"] = &container{
 		ID: "sb-waits", Kind: kindSandbox, SandboxID: "sb-waits", Handler: testHandler, MachineID: "sb-waits",

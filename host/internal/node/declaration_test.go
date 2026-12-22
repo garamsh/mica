@@ -248,3 +248,54 @@ func TestASuspendRecordHoldsNoValueOfTheEnvironment(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "s3cret")
 }
+
+// A suspend that gave up lost what the VM did since the Sandbox's
+// SandboxSnapshot, so no later Pod is restored from that one until the memory
+// is kept again, as the event says.
+func TestAfterASuspendGivesUpThePodIsNotRestoredFromTheSandboxSnapshot(t *testing.T) {
+	f := newSuspendFixture(t)
+	f.shim.restores = restoresFrom{ID: "older"}
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full")
+	for range maxSuspendAttempts {
+		_, _ = f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
+	}
+	require.Contains(t, f.api.warnings, "ws-1 "+ReasonSuspendMemoryNotKept, "the setup: the suspend gave up")
+	next := func() *snapshotRef {
+		t.Helper()
+		from, err := f.shim.restoredSnapshot(t.Context(), &container{Pod: pod{Namespace: ws1.Namespace, Name: ws1.Name, UID: "pod-uid-2"}, Handler: testHandler}, nil)
+		require.NoError(t, err)
+		return from
+	}
+
+	f.sp.pass(t.Context())
+	assert.Nil(t, next(), "the next Pod boots")
+	assert.Nil(t, next(), "and so does a retry of its create")
+
+	f.sandbox().UID = "another"
+	assert.NotNil(t, next(), "a Sandbox made anew under the name is restored from it")
+	f.sp.pass(t.Context())
+	assert.Empty(t, f.shim.recs.ColdBoots, "and a pass forgets the old one's")
+}
+
+// Only a suspend that keeps the memory ends the mark of one that gave up: a
+// Pod that ends without being Suspended leaves it.
+func TestOnlyAKeptMemoryForgetsThatASuspendGaveUp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+		kept bool
+	}{
+		{name: "the Pod ends, not Suspended", mode: "Running", kept: true},
+		{name: "the memory is kept", mode: workspaceapi.OperatingModeSuspended},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSuspendFixture(t)
+			f.shim.recs.ColdBoots = map[string]string{suspendKey(ws1): f.sandbox().UID}
+			f.sandbox().OperatingMode = tc.mode
+			_, err := f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
+			require.NoError(t, err)
+			assert.Equal(t, tc.kept, f.shim.coldBoot(ws1, f.sandbox().UID))
+		})
+	}
+}

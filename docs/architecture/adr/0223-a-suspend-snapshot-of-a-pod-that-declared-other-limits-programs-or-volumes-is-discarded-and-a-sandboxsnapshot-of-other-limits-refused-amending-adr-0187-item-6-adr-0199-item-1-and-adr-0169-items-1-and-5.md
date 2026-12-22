@@ -19,11 +19,15 @@ The opposite error is the larger one: a difference found where the template is u
 4. **A record without a declaration is restored as before.** A record written by an earlier release, and a VM made by one, hold none. A Pod whose suspend snapshot is discarded boots, from its template snapshot where it has one, and is not restored from the SandboxSnapshot its Sandbox was created from, which is older than what was discarded.
 5. **A SandboxSnapshot states its limits, and a Pod of others is refused.** `status.limits` holds the CPU and memory limits of the Pod's containers and of the Pod. The create of a container that would be restored from it into other limits is refused as `FailedPrecondition`, naming both sizes, as another image is. A VM restored from a record or SandboxSnapshot that states no limits has limits the node does not know, so a SandboxSnapshot of it states none, and nor does one of a VM restored from it. A SandboxSnapshot without `status.limits` is restored as before. Its programs, environment and volumes are not compared.
 
+6. **A Sandbox whose suspend gave up is not restored from its SandboxSnapshot.** The give-up of ADR 0202 says the next Pod boots cold. The node records it by the Sandbox's uid, and until a later suspend of the Sandbox keeps a VM's memory, a Pod of it whose Sandbox names no suspend snapshot boots, from its template snapshot where it has one.
+7. **A template snapshot no key names any more is reclaimed.** A record states what its key took from the node agent and the handler: a form number raised when the key takes another input, the drivers and the default kernel. One that states otherwise than the handler now gives, or states nothing, is stale as ADR 0176 item 2 has it, and goes under the same grace once no container waits to be restored from it. A handler that does not answer keeps its templates.
+
 ## What this amends
 
 - ADR 0187 item 6 and ADR 0199 item 1: an annotation naming a snapshot of a Pod that declared otherwise is a mismatch like another image, and the Pod boots cold.
 - ADR 0199 item 1: a Pod whose suspend snapshot is discarded, for any reason, does not boot as if the annotation were not there where its Sandbox names a SandboxSnapshot: that one is not restored.
-- ADR 0169 item 1: the status also holds the limits. Item 5: `mica-node` checks them before it restores.
+- ADR 0169 item 1: the status also holds the limits. Item 5: `mica-node` checks them before it restores, and restores none into a Pod of item 6.
+- ADR 0176 item 2: a template record also owns nothing once no key names its snapshot (item 7).
 
 ## Consequences
 
@@ -32,6 +36,8 @@ The opposite error is the larger one: a difference found where the template is u
 - A changed Secret or ConfigMap behind `env[].valueFrom` or `envFrom` is not seen: the programs keep the old value.
 - A change to a label or annotation that an environment variable or a volume reads through a field reference is not seen: the declaration is unchanged.
 - The `ephemeral-storage` limit, the ports, the probes, the lifecycle hooks and the fields of a container and of the Pod that item 1 does not name are not compared.
+- After an upgrade to this release every template snapshot of before is reclaimed, and the first Pod of each template on each node boots while it is made again.
+- A suspend cut off before it named its snapshot, which a pass then discards, sets no mark: a Pod that follows without another suspend is restored from the SandboxSnapshot.
 - An admission webhook that gives each Pod another environment variable, volume or mount makes every suspend of its Sandboxes boot cold, and the event names the container or the Pod.
 
 ## Signs the decision was wrong

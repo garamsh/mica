@@ -220,6 +220,10 @@ type templateSnapshot struct {
 	SizeBytes uint64 `json:"sizeBytes,omitempty"`
 	// LastUsed is when a container last started from it.
 	LastUsed time.Time `json:"lastUsed,omitzero"`
+	// Made names what its key took from the node agent and its handler
+	// (templatesMadeBy), which no key takes once either changed; empty in a
+	// record written before it was kept.
+	Made string `json:"made,omitempty"`
 }
 
 // templatePlugin is a plugin baked into a template snapshot: its name, its
@@ -311,6 +315,10 @@ type records struct {
 	// Sandbox's namespace and name, which bound how long its Pod is kept
 	// from ending (ADR 0202).
 	SuspendFailures map[string]*suspendFailures `json:"suspendFailures,omitempty"`
+	// ColdBoots are the Sandboxes a suspend gave up on since their memory was
+	// last kept, by the same key, each with the Sandbox's uid: their Pods are
+	// not restored from a SandboxSnapshot, which is older than what was lost.
+	ColdBoots map[string]string `json:"coldBoots,omitempty"`
 	// CallExecs are the node API's commands not known to have ended, by their
 	// exec id on micad.
 	CallExecs map[string]callExec `json:"callExecs,omitempty"`
