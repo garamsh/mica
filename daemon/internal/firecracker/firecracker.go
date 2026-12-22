@@ -15,11 +15,16 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
 	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mvmd/lib/release"
 )
 
 // Version is the one Firecracker release this Driver is written against. Boot
 // refuses a VMM that reports another.
-const Version = "1.17.0"
+const Version = release.FirecrackerVersion
+
+// unrecordedVersion is the version every release shipped until a Machine's
+// record held its VMM's (ADR 0211). It does not follow Version.
+const unrecordedVersion = "1.17.0"
 
 // logName is Firecracker's own log in the run directory, which keeps the
 // supervisor's capture of its output (vmm.log) to the guest's console.
@@ -104,7 +109,7 @@ func New(cfg Config) (*Driver, error) {
 // with userfaultfd the memory file is the one state file a restore reads
 // chunk by chunk.
 func (d *Driver) Info() machine.DriverInfo {
-	info := machine.DriverInfo{Name: "firecracker", Version: Version, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256,
+	info := machine.DriverInfo{Name: release.Firecracker, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256,
 		Limits:       machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs, MaxCommandLine: machine.MaxClientCommandLine(bootParams(d.goarch))},
 		Capabilities: []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug}}
 	if d.cfg.Userfaultfd != "" {

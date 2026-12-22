@@ -99,6 +99,7 @@ jobs:
             daemon: &daemon
               - daemon/**
               - *lib-metrics
+              - *lib-release
               - *lib-runtimeapi
               - *lib-telemetry
             guest-agent: &guest-agent

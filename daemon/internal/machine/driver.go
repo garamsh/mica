@@ -55,6 +55,9 @@ const (
 type DriverInfo struct {
 	Name    string
 	Version string
+	// UnrecordedVersion is the version of the VMM a Running Machine has whose
+	// record was written before Machine.VMMVersion existed.
+	UnrecordedVersion string
 	// CPUModel is the host CPU model the Driver's VMM runs guests on, which a
 	// snapshot is only restored on again.
 	CPUModel     string

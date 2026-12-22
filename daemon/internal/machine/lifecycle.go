@@ -524,6 +524,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 	next.State = StateRunning
 	next.BootMemoryBytes = m.Resources.MemoryBytes
 	next.KernelDigest = res.kernelDigest
+	next.VMMVersion = s.driver.Info().Version
 	next.Entrypoint = booted.Entrypoint
 	if m.OS == nil {
 		// An OS-form Machine has no agent to answer.
