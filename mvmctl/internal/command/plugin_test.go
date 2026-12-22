@@ -18,6 +18,12 @@ func TestPluginBuild_RefusesAnOptionWithoutAValue(t *testing.T) {
 	require.ErrorContains(t, err, "<id>=<value>")
 }
 
+func TestPluginBuild_RefusesAListenThatIsNoAddress(t *testing.T) {
+	_, err := run(t, "plugin", "build", t.TempDir(), "--base", "r/b@sha256:"+zeros, "--listen", "6080",
+		"--output", t.TempDir(), "--runtime", "/nonexistent/mvmd.sock")
+	require.ErrorContains(t, err, "tcp:<port>")
+}
+
 func TestPluginPush_RefusesAKeyItCannotRead(t *testing.T) {
 	_, err := run(t, "plugin", "push", t.TempDir(), "registry.example/plugins/node", "--sign-key", t.TempDir())
 	require.Error(t, err)

@@ -3,6 +3,7 @@ package plugin_test
 import (
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -65,4 +66,28 @@ func TestRepository(t *testing.T) {
 	b := plugin.Base{OSID: "debian", OSVersionID: "12", Architecture: "amd64"}
 	assert.Equal(t, "registry.garam.sh/mvmd/plugins/go:1.2.0-debian-12-amd64",
 		plugin.Repository(plugin.DefaultRepositoryPrefix, "go")+":"+plugin.Tag("1.2.0", b))
+}
+
+// The schema's pattern takes the addresses ValidListen takes.
+func TestValidListen(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Listens struct {
+				Items struct {
+					Pattern string `json:"pattern"`
+				} `json:"items"`
+			} `json:"listens"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(plugin.Schema, &s))
+	require.NotEmpty(t, s.Properties.Listens.Items.Pattern)
+	pattern := regexp.MustCompile(s.Properties.Listens.Items.Pattern)
+	for address, want := range map[string]bool{
+		"tcp:1": true, "tcp:6080": true, "tcp:9999": true, "tcp:10000": true, "tcp:59999": true, "tcp:64999": true, "tcp:65499": true, "tcp:65529": true, "tcp:65535": true, "unix:/run/docker.sock": true,
+		"tcp:0": false, "tcp:65536": false, "tcp:65540": false, "tcp:65600": false, "tcp:66000": false, "tcp:70000": false, "tcp:99999": false, "tcp:100000": false, "tcp:": false, "tcp:127.0.0.1:5900": false, "6080": false,
+		"udp:53": false, "unix:run/x.sock": false, "unix:/a b": false, "tcp:6080\n": false, "": false,
+	} {
+		assert.Equal(t, want, plugin.ValidListen(address), "%q", address)
+		assert.Equal(t, want, pattern.MatchString(address), "the schema's pattern on %q", address)
+	}
 }

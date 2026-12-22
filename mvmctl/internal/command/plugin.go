@@ -40,10 +40,11 @@ mkfs.erofs where make built it.`
 
 // pluginBuild is mvmctl plugin build.
 func pluginBuild(fs *pflag.FlagSet) runner {
-	var bases, options, services list
+	var bases, options, services, listens list
 	fs.Var(&bases, "base", "a base image, repository@sha256:<digest>, repeatable: one plugin is built on each")
 	fs.Var(&options, "option", "<id>=<value>, an option of the Feature, repeatable")
 	fs.Var(&services, "service", "a service the plugin starts, repeatable")
+	fs.Var(&listens, "listen", "tcp:<port> or unix:<path>, an address the plugin's services listen on, which a template snapshot waits for, repeatable")
 	output := fs.String("output", "", "the OCI image layout directory the plugins are added to")
 	socket := fs.String("runtime", "", "the runtime API socket of the mvmd the builder VM runs on, such as /run/mvmd/light/mvmd.sock")
 	mkfs := fs.String("mkfs-erofs", "mkfs.erofs", "the mkfs.erofs program")
@@ -63,6 +64,11 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 		for _, b := range bases {
 			if !baseImage.MatchString(b) {
 				return fmt.Errorf("--base %q is not repository@sha256:<64 hex digits>", b)
+			}
+		}
+		for _, l := range listens {
+			if !libplugin.ValidListen(l) {
+				return fmt.Errorf("--listen %q is not tcp:<port> or unix:<absolute path>", l)
 			}
 		}
 		given := map[string]string{}
@@ -92,7 +98,7 @@ func pluginBuild(fs *pflag.FlagSet) runner {
 		}
 		b := plugin.Builder{API: &plugin.Runtime{Client: v1alpha2.NewRuntimeServiceClient(conn)}, CPU: *cpu, MemoryBytes: *memory, RootDiskBytes: *disk, Progress: stderr}
 		descs, err := plugin.Build(ctx, b, steps, plugin.Options{
-			Bases: bases, Layout: *output, Mkfs: *mkfs, Services: services,
+			Bases: bases, Layout: *output, Mkfs: *mkfs, Services: services, Listens: listens,
 			Requires: libplugin.Requirements{NestedVirtualization: *nested, GPU: *gpu, MemoryBytes: *minMemory},
 		})
 		for _, d := range descs {

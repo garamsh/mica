@@ -98,6 +98,9 @@ type fakeRuntime struct {
 	// onRead, when set, is called first by each ReadExecOutput with its
 	// machine, outside mu.
 	onRead func(machineID string)
+	// onReadFile, when set, is called first by each ReadFile with its path,
+	// outside mu.
+	onReadFile func(path string)
 	// outputGone, by machine, is the earliest offset of its entrypoint's
 	// output mvmd still holds: a read from before it is answered gone.
 	outputGone map[string]uint64
@@ -722,6 +725,9 @@ func (f *fakeRuntime) running(id string) error {
 }
 
 func (f *fakeRuntime) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStreamingServer[v1alpha2.ReadFileResponse]) error {
+	if f.onReadFile != nil {
+		f.onReadFile(req.GetPath())
+	}
 	f.mu.Lock()
 	err := f.running(req.GetMachineId())
 	data, ok := f.files[req.GetPath()]
