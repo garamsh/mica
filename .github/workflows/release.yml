@@ -706,9 +706,9 @@ jobs:
 
   # The repositories hold the packages of every release that is not a pre-release, so each run reads
   # them back from the store, as a user does, and checks them against the SHA256SUMS of their release
-  # (packaging/repository-inputs.sh). Package files are put once and never again; the indexes are
-  # put over, with a short cache, and the file that makes a repository current last. The key only
-  # writes, so a file is skipped when the public address already serves it at the same size.
+  # (packaging/repository-inputs.sh). The key only writes, so a package file is skipped when the
+  # public address already serves its bytes; the indexes are put over, with a short cache, and the
+  # file that makes a repository current last.
   repository:
     if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
     needs: [build, index]
@@ -761,10 +761,11 @@ jobs:
             echo "repository: uploaded $RELEASES_PREFIX/apt/$1"
             echo "$STORE/apt/$1" >>"$RUNNER_TEMP/purge-urls"
           }
-          # package <file>: a package file is put once, and again only if the store serves another size.
+          # package <file>: a package file is put when the store does not serve these bytes. Size does
+          # not tell: an rpm signed again with another key keeps its size, and repodata/ lists the
+          # digest of the file built here (ADR 0206). A file the store does not serve differs too.
           package() {
-            served=$(curl -sI --retry 3 "$STORE/apt/$1" | tr -d '\r' | awk -F': ' 'tolower($1) == "content-length" { print $2 }')
-            if [ "$served" = "$(stat -c %s "$1")" ]; then
+            if curl -fs --retry 3 "$STORE/apt/$1" | cmp -s - "$1"; then
               echo "repository: $1 is served already"
             else
               put "$1" 'public, max-age=31536000, immutable'
