@@ -1,0 +1,91 @@
+//go:build kubernetes_real
+
+package kubernetes_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestExec_300MiBOfOutputArriveWhole(t *testing.T) {
+	t.Parallel()
+	startPod(t, "output", podSpec(busybox, 1000, ""))
+	want, _, _ := strings.Cut(sh(t, "output", "head -c 314572800 /dev/urandom >/workspace/big; sha256sum /workspace/big"), " ")
+
+	cmd := exec.CommandContext(t.Context(), "kubectl", "exec", "output", "--", "cat", "/workspace/big")
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	sum, begun := sha256.New(), time.Now()
+	n, err := io.Copy(sum, stdout)
+	require.NoError(t, err)
+	require.NoError(t, cmd.Wait())
+	t.Logf("%d bytes in %s", n, time.Since(begun).Round(time.Millisecond))
+	assert.EqualValues(t, 300<<20, n)
+	assert.Equal(t, want, hex.EncodeToString(sum.Sum(nil)))
+	deletePod(t, "output")
+}
+
+// A client that does not read holds its command's output back up to the guest. The suspend does not
+// wait for it, and the client is told that its command was cut off.
+func TestExec_AClientThatDoesNotReadHoldsUpNoSuspend(t *testing.T) {
+	t.Parallel()
+	const asked = 1 << 30
+	v := newVolume(t, "blocked")
+	startSandbox(t, "blocked", podSpec(busybox, 1000, v.name))
+	sh(t, "blocked", "echo kept >/workspace/file")
+
+	cmd := exec.CommandContext(t.Context(), "kubectl", "exec", "blocked", "--", "head", "-c", "1073741824", "/dev/zero")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	_, err = io.ReadFull(stdout, make([]byte, 1))
+	require.NoError(t, err, "the setup: the command writes")
+	// The buffers on the way fill, and the command stands still.
+	var before string
+	eventually(t, "the command is blocked", func() error {
+		last := before
+		before = sh(t, "blocked", "cat /proc/$(pidof head)/io | grep wchar")
+		if before != last {
+			return errRuns
+		}
+		return nil
+	})
+	boot, n := bootID(t, "blocked"), count(t, "blocked")
+
+	begun := time.Now()
+	suspend(t, "blocked", nil)
+	took := time.Since(begun)
+	t.Logf("suspended in %s", took.Round(time.Millisecond))
+	assert.Less(t, took, time.Minute)
+
+	read := make(chan int64, 1)
+	go func() {
+		rest, _ := io.Copy(io.Discard, stdout)
+		read <- rest
+	}()
+	select {
+	case rest := <-read:
+		assert.Less(t, rest+1, int64(asked), "the output was cut off")
+	case <-time.After(time.Minute):
+		require.Fail(t, "the client still waits a minute after the Pod is gone")
+	}
+	err = cmd.Wait()
+	t.Logf("the client ended: %v: %s", err, stderr.String())
+	require.Error(t, err)
+
+	resume(t, "blocked")
+	requireMemory(t, "blocked", boot, n)
+	assert.Equal(t, "kept\n", sh(t, "blocked", "cat /workspace/file"))
+	must(t, "kubectl", "delete", "sandbox", "blocked")
+}
