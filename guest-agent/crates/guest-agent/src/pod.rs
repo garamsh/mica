@@ -1197,6 +1197,8 @@ mod tests {
 
             // The standard devices are binds of the guest's, and open.
             File::open(root.join("dev/null"))?;
+            // Every mount is tried before the assertion, so that a failure names each that opens.
+            let mut opened = Vec::new();
             for place in ["", "dev", "data", "usr"] {
                 let node = root.join(place).join("made-null");
                 nix::sys::stat::mknod(
@@ -1205,14 +1207,14 @@ mod tests {
                     Mode::from_bits_truncate(0o666),
                     nix::sys::stat::makedev(1, 3),
                 )?;
-                let opened = File::open(&node);
-                assert_eq!(
-                    opened.err().and_then(|error| error.raw_os_error()),
-                    Some(nix::libc::EACCES),
-                    "{} opened",
-                    node.display()
-                );
+                let refused = File::open(&node)
+                    .err()
+                    .and_then(|error| error.raw_os_error());
+                if refused != Some(nix::libc::EACCES) {
+                    opened.push((place, refused));
+                }
             }
+            assert_eq!(opened, [], "these mounts open a device node made in them");
             umount2(dir.path(), MntFlags::MNT_DETACH)?;
             Ok(())
         }
@@ -1366,7 +1368,12 @@ mod tests {
                 }
                 let fd = procs.as_raw_fd();
                 let mut command = Command::new("sh");
-                command.args(["-c", "x=aaaaaaaa; while :; do x=$x$x; done"]);
+                // The address-space limit ends a shell no cgroup bounds with an exit of its own,
+                // before the host's OOM killer could end it with the signal asserted below.
+                command.args([
+                    "-c",
+                    "ulimit -v 1048576; x=aaaaaaaa; while :; do x=$x$x; done",
+                ]);
                 // SAFETY: the closure makes one system call on a descriptor open through the
                 // spawn, and allocates nothing.
                 unsafe {
