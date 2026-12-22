@@ -41,6 +41,8 @@ Each release carries the install bundle at the tag's one version ([ADR 0178](../
    sha256sum --check --ignore-missing SHA256SUMS
    ```
 
+   From v0.1.3 the certificate identity is `https://github.com/garamsh/mica/.github/workflows/release.yml@refs/tags/<tag>`; v0.1.2 and earlier keep `garamsh/mvmd`, the identity in the command.
+
 2. The two images, the chart and the Talos extension. Each is signed by its digest in the registry, with the same identity. The tag's entry in the index lists them under `images` as `mvm-node`, `mvm-controller`, `mvmd-chart` and `mvmd-shim-talos-extension`, each with its reference and digest; check each by that digest:
 
    ```
@@ -53,6 +55,8 @@ Each release carries the install bundle at the tag's one version ([ADR 0178](../
            && echo "verified $ref" || echo "NOT VERIFIED $ref"
        done
    ```
+
+   From v0.1.3 the certificate identity is `https://github.com/garamsh/mica/.github/workflows/release.yml@refs/tags/<tag>`; v0.1.2 and earlier keep `garamsh/mvmd`, the identity in the command.
 
    The references checked are `registry.garam.sh/mvmd/mvm-node@<digest>`, `registry.garam.sh/mvmd/mvm-controller@<digest>`, `registry.garam.sh/mvmd/charts/mvmd@<digest>` and `registry.garam.sh/mvmd/talos/mvmd-shim@<digest>`. The release workflow runs the same check on each before it ends (`.github/workflows/release.yml`, "Check the signatures").
 
@@ -187,8 +191,10 @@ spec:
   cosign:
     identities:
       - issuer: https://token.actions.githubusercontent.com
-        subjectRegExp: '^https://github\.com/garamsh/mvmd/\.github/workflows/release\.yml@refs/tags/'
+        subjectRegExp: '^https://github\.com/garamsh/(mvmd|mica)/\.github/workflows/release\.yml@refs/tags/'
 ```
+
+A cluster whose policy names only `garamsh/mvmd` has to add `garamsh/mica` before it installs v0.1.3, or, with `requireSignature`, its images are refused.
 
 The fields are in `lib/workspaceapi/trustpolicies.yaml`: cosign public keys or keyless identities with an optional Sigstore trusted root, and Notation certificates with their identities. A policy holds no secret. A key, certificate or identity `mvm-controller` cannot read verifies no image: with `requireSignature` every new image is refused naming it, and without it the Pod is admitted with a warning naming it. mvmd's chart grants garam nothing on it; garam's chart may let garam write it where you turn that on in its values.
 

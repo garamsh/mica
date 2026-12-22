@@ -114,6 +114,8 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
 sha256sum --check SHA256SUMS
 ```
 
+From v0.1.3 the certificate identity is `https://github.com/garamsh/mica/.github/workflows/release.yml@refs/tags/<tag>`; v0.1.2 and earlier keep `garamsh/mvmd`, the identity in the command.
+
 Outside its packages, the release carries no kernel, VMM binary or boot set: those stay the files the configuration pins. `.github/workflows/release.yml` makes the release and puts it in the release store, and `make release VERSION=<tag>` builds its assets.
 
 Place beside them, each at an absolute path of its own, the files the configuration pins: the VMM binary (Firecracker or Cloud Hypervisor), the guest kernel and initrd, the converter's kernel and initrd, and the kernel and initrd of each boot set. Take each file's digest with `sha256sum`; the configuration names it, mvmd checks it at start, and the supervisor checks it before every boot.
