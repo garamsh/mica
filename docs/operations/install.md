@@ -104,7 +104,7 @@ go build -o /opt/mica/micad ./cmd/micad
 go build -o /opt/mica/micad-supervisor ./cmd/micad-supervisor
 ```
 
-(read; no release exists until the first tag is pushed, and the workflow has not run) A release of MICA (tagged `v*`; a tag with a `-` is a pre-release), published at `https://dl.garam.sh/mica/<tag>/` as step 1 of Install the packages says, carries `micad`, `micad-supervisor`, the Guest Agent's initrd and the converter's initrd for linux/amd64, named `<name>-<tag>-linux-amd64`, with `SHA256SUMS`, its signature by the project's key `SHA256SUMS.asc`, the key `mica.asc` and cosign's signature `SHA256SUMS.sigstore.json`. Compare the key's fingerprint with garam.sh's as step 1 of Install the packages says, then verify the signatures and the files before placing them:
+(read) A release of MICA (tagged `v*`; a tag with a `-` is a pre-release), published at `https://dl.garam.sh/mica/<tag>/` as step 1 of Install the packages says, carries `micad`, `micad-supervisor`, the Guest Agent's initrd and the converter's initrd for linux/amd64, named `<name>-<tag>-linux-amd64`, with `SHA256SUMS`, its signature by the project's key `SHA256SUMS.asc`, the key `mica.asc` and cosign's signature `SHA256SUMS.sigstore.json`. Compare the key's fingerprint with garam.sh's as step 1 of Install the packages says, then verify the signatures and the files before placing them:
 
 ```
 gpg --verify SHA256SUMS.asc SHA256SUMS

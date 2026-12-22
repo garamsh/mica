@@ -7,6 +7,7 @@ Checked by reading `deploy/helm/mica/`, `.github/workflows/release.yml` and `lib
 ## Contents
 - The release's bundle
 - Before the install
+- Volumes
 - The Secrets the operator makes
 - Values
 - Install
@@ -68,6 +69,20 @@ To have the cluster itself refuse an unsigned image, name that identity in the s
 | cert-manager, only with `controller.webhook.certManager.enabled` | an issuer the value `controller.webhook.certManager.issuerRef` names, or none, and the chart makes a self-signed one |
 
 At install and upgrade the chart reads each selected node: one whose kubelet reports runtime handlers without `mica-light` and `mica-computer` refuses the install, naming the node. `helm template` and a dry run read no node.
+
+## Volumes
+
+Which of a Pod's volumes a MICA VM holds, checked by reading `podVolumes` in `host/internal/node/podlayout.go` and by its tests ([ADR 0220](../architecture/adr/0220-a-pod-that-mounts-a-volume-a-mica-vm-does-not-carry-does-not-start-amending-adr-0193-item-7.md)).
+
+| Volume | In the VM |
+|---|---|
+| `emptyDir`, on disk or with `medium: Memory` | yes |
+| `image`, its reference pinned by a sha256 digest | yes, read-only |
+| The service account token volume Kubernetes adds by itself (`kube-api-access-*`) | no: the Pod starts, and `/var/run/secrets/kubernetes.io/serviceaccount` holds no token |
+| Every other kind, `persistentVolumeClaim`, `configMap`, `secret`, `projected` and `downwardAPI` among them | no: a Pod that mounts one does not start, and its events name the volume and the kind |
+
+- A volume no container mounts refuses nothing.
+- To keep the token volume off a Pod, set `automountServiceAccountToken: false` in the Pod's spec or on its ServiceAccount.
 
 ## The Secrets the operator makes
 
