@@ -219,9 +219,9 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 	for _, class := range []string{"mica-light", "mica-computer"} {
 		got, ok := announced(render(t), class)
 		require.True(t, ok)
-		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1,multi-container/v1", got, "no node API and no gateway table: %s", class)
+		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, "no node API and no gateway table: %s", class)
 		got, _ = announced(render(t, allOnValues...), class)
-		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1", got, class)
+		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, class)
 		assert.NotContains(t, got, "grow-disk")
 	}
 	objs := render(t, "--set", "runtimeClassCapabilities.mica-light=snapshot/v1,runtimeClassCapabilities.mica-computer=")
@@ -316,7 +316,7 @@ func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
 			for _, m := range ms {
 				m := m.(map[string]any)
 				name := m["name"].(string)
-				if !strings.HasPrefix(name, "kubelet-") {
+				if !strings.HasPrefix(name, "kubelet-") || name == "kubelet-pods" {
 					continue
 				}
 				if c["name"] != "mica-node" {
@@ -334,7 +334,7 @@ func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
 		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
 		for _, v := range volumes {
 			v := v.(map[string]any)
-			if name := v["name"].(string); strings.HasPrefix(name, "kubelet-") {
+			if name := v["name"].(string); strings.HasPrefix(name, "kubelet-") && name != "kubelet-pods" {
 				path, _, _ := unstructured.NestedString(v, "hostPath", "path")
 				typ, _, _ := unstructured.NestedString(v, "hostPath", "type")
 				hostPaths[name] = [2]string{path, typ}
@@ -913,4 +913,43 @@ func TestChart_TokenBrokerClientCertificateIsMountedOnlyWhenNamed(t *testing.T) 
 		assert.Nil(t, mount, "no certificate is mounted")
 		assert.Nil(t, volume, "no certificate volume is rendered")
 	}
+}
+
+// TestChart_MicadSeesTheKubeletsPods checks that each handler's micad, and no other container,
+// mounts the kubelet's pods directory at the same path, receiving what the kubelet mounts and
+// unmounts there, that mica-node is told the same root and may get claims, and that
+// node.kubelet.rootDir moves it all (ADR 0221 item 18).
+func TestChart_MicadSeesTheKubeletsPods(t *testing.T) {
+	check := func(root string, args ...string) {
+		objs := render(t, args...)
+		ds := find(t, objs, "DaemonSet", "mica-node")
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		micads := 0
+		for _, c := range containers {
+			c := c.(map[string]any)
+			mounts, _, _ := unstructured.NestedSlice(c, "volumeMounts")
+			var pods map[string]any
+			for _, m := range mounts {
+				if m.(map[string]any)["name"] == "kubelet-pods" {
+					pods = m.(map[string]any)
+				}
+			}
+			if c["name"] == "mica-node" {
+				assert.Nil(t, pods, "mica-node reads the directory below /host")
+				got, _, _ := unstructured.NestedStringSlice(c, "args")
+				assert.Contains(t, got, "--kubelet-root="+root)
+				continue
+			}
+			micads++
+			assert.Equal(t, map[string]any{"name": "kubelet-pods", "mountPath": root + "/pods", "mountPropagation": "HostToContainer"}, pods, "%s", c["name"])
+		}
+		assert.Equal(t, 2, micads)
+		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		assert.Contains(t, volumes, map[string]any{"name": "kubelet-pods", "hostPath": map[string]any{"path": root + "/pods", "type": "Directory"}})
+
+		rules, _, _ := unstructured.NestedSlice(find(t, objs, "ClusterRole", "mica-node").Object, "rules")
+		assert.Contains(t, rules, map[string]any{"apiGroups": []any{""}, "resources": []any{"persistentvolumeclaims"}, "verbs": []any{"get"}})
+	}
+	check("/var/lib/kubelet")
+	check("/data/kubelet", "--set", "node.kubelet.rootDir=/data/kubelet/")
 }

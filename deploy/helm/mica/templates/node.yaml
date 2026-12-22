@@ -30,6 +30,10 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get]
+  # The volume, modes and capacity of a claim a Pod mounts (ADR 0221).
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get]
   # No Secret is read as this ServiceAccount: a Pod's image pull secrets are read as the node's
   # own kubelet identity, which the API server's Node authorizer limits to the Secrets of Pods
   # bound to this node (node.kubelet).
@@ -329,6 +333,7 @@ spec:
             {{- with .Values.node.kubelet.kubeconfig }}
             - --kubelet-kubeconfig={{ . }}
             {{- end }}
+            - --kubelet-root={{ clean .Values.node.kubelet.rootDir }}
             {{- with .Values.node.diskAfter }}
             - --disk-after={{ . }}
             {{- end }}
@@ -438,6 +443,11 @@ spec:
             - name: lib-modules
               mountPath: /lib/modules
               readOnly: true
+            {{- /* Where the kubelet mounts the Pods' claims, whose disk images micad opens (ADR
+            0221). An unmount on the node reaches the container, so none is held here. */}}
+            - name: kubelet-pods
+              mountPath: {{ clean $.Values.node.kubelet.rootDir }}/pods
+              mountPropagation: HostToContainer
             - name: micad-rendered-config
               mountPath: {{ include "mica.renderedConfigDir" $ }}
               readOnly: true
@@ -470,6 +480,10 @@ spec:
         - name: lib-modules
           hostPath:
             path: /lib/modules
+            type: Directory
+        - name: kubelet-pods
+          hostPath:
+            path: {{ clean .Values.node.kubelet.rootDir }}/pods
             type: Directory
         - name: micad-config
           configMap:
