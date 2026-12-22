@@ -97,7 +97,7 @@ func hostNet(a netip.Addr) *net.IPNet {
 // ours lists the taps of the daemon in the namespace, by name. Another
 // daemon's taps, whose names start otherwise, are not listed.
 func (nm names) ours() (map[string]netlink.Link, error) {
-	links, err := netlink.LinkList()
+	links, err := dump(netlink.LinkList)
 	if err != nil {
 		return nil, fmt.Errorf("list links: %w", err)
 	}

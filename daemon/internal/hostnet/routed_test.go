@@ -195,7 +195,7 @@ func TestRouted_TheRoutesAndTheRulesAreMadeAgainFromTheRecordAfterARestart(t *te
 			for _, family := range []int{netlink.FAMILY_V4, netlink.FAMILY_V6} {
 				link, err := netlink.LinkByIndex(g.linkIndex)
 				require.NoError(t, err)
-				rs, err := netlink.RouteList(link, family)
+				rs, err := hostnet.Dump(func() ([]netlink.Route, error) { return netlink.RouteList(link, family) })
 				require.NoError(t, err)
 				for _, r := range rs {
 					if r.Dst != nil {
@@ -250,7 +250,7 @@ func TestApplyThenWithdraw_RemovesTheRoutedPrefixRoutes(t *testing.T) {
 		l := newLab(t, dualStack())
 		g := l.startRouted("m", egressTo(5000), routed4)
 		has := func() bool {
-			rs, err := netlink.RouteList(nil, netlink.FAMILY_V4)
+			rs, err := hostnet.Dump(func() ([]netlink.Route, error) { return netlink.RouteList(nil, netlink.FAMILY_V4) })
 			require.NoError(t, err)
 			for _, r := range rs {
 				if r.Dst != nil && r.Dst.String() == routed4 {

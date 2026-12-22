@@ -34,7 +34,7 @@ func (n *Network) adoptLegacy(machines []machine.Machine) error {
 			errs = append(errs, err)
 		}
 	}
-	links, err := netlink.LinkList()
+	links, err := dump(netlink.LinkList)
 	if err != nil {
 		return errors.Join(append(errs, fmt.Errorf("list links: %w", err))...)
 	}
@@ -100,7 +100,7 @@ func renameTap(from, to string) error {
 // dropLegacyTables deletes the tables of the default names once no tap of
 // those names is left, so that no daemon still uses them.
 func dropLegacyTables(legacy names) error {
-	links, err := netlink.LinkList()
+	links, err := dump(netlink.LinkList)
 	if err != nil {
 		return fmt.Errorf("list links: %w", err)
 	}
