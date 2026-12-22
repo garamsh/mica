@@ -17,7 +17,7 @@ import (
 const (
 	// DefaultName is the network name of a daemon whose configuration names
 	// none: its taps start "mcad", its free slots "mcas", and its tables are
-	// "mcad", the names every daemon used before a node ran two.
+	// "mcad". A node that runs one daemon needs no other name.
 	DefaultName = "mca"
 	// tapHexLen is how many hexadecimal characters follow a tap's prefix. A
 	// name is at most 15 bytes.

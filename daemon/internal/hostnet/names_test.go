@@ -87,7 +87,7 @@ func TestReconcile_TakesOverTheTapsItsMachinesHadUnderTheDefaultName(t *testing.
 		policy := egressTo(5000)
 		l := newLab(t, dualStack())
 		running := l.start("running", policy)
-		require.True(t, strings.HasPrefix(running.tap, "mcad"), "setup: a daemon of no name makes the taps it made before")
+		require.True(t, strings.HasPrefix(running.tap, "mcad"), "setup: a daemon of no name makes taps of the default name")
 		// A tap of the default names whose Machine this daemon does not hold
 		// is another daemon's.
 		staleTap(t, "mcad0123456789a")

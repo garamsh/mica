@@ -1,6 +1,6 @@
 # Preparing a Kubernetes node for MICA
 
-What the operator puts on each node of their cluster before MICA's RuntimeClasses run there: the node's requirements, the shim and its runtime handlers on Talos and on Debian 13 with kubeadm or k3s, how the node agent reports the node on its Node, and where the node agent, the shim and `mica-controller` serve their metrics and send their spans ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) items 4 and 5). The cluster is the operator's; this document says what micad needs of it.
+What the operator puts on each node of their cluster before MICA's RuntimeClasses run there: the node's requirements, the shim and its runtime handlers on Talos and on Debian 13 with kubeadm or k3s, how the node agent reports the node on its Node, and where the node agent, the shim and `mica-controller` serve their metrics and send their spans ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) items 4 and 5). The cluster is the operator's; this document says what MICA needs of it.
 
 Checked against the files this document names in the repository, by reading them and running the tests of `host/internal/nodecheck/` and `tooling/packages/`; no step was run on a node, and a step marked "read" rests on reading alone.
 

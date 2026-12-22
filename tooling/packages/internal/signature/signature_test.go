@@ -89,7 +89,7 @@ func resign(t *testing.T, dir string, k standin.Key) {
 // on with the version, where that of mica-guest and the others goes on with a letter.
 func one(t *testing.T, dir, suffix string) string {
 	t.Helper()
-	m, err := filepath.Glob(filepath.Join(dir, "mica[-_][0-9]*"+suffix))
+	m, err := filepath.Glob(filepath.Join(dir, "mica[_\\-][0-9]*"+suffix))
 	require.NoError(t, err)
 	require.Len(t, m, 1, "mica's %s file", suffix)
 	return m[0]
