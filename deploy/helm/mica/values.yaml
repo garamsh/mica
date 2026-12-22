@@ -195,11 +195,22 @@ gateway:
     httpPort: 3180
     tlsPort: 3443
     dnsPort: 3053
-  # The CloudEvents sink the gateway sends usage and limits to (ADR 0118 item 6), and a Secret in
-  # the gateway's namespace whose key token is the bearer token sent with them; empty sends none.
+  # The CloudEvents sink, an http or https URL, the gateway sends usage and limits to (ADR 0118
+  # item 6); empty sends none, and the other values here then stay empty. One sink per gateway
+  # (sluice ADR 0006). The bearer token sent with the events is one of two, or none: the key token
+  # of the Secret tokenSecretName in the gateway's namespace, or, with audience, a projected token
+  # of the gateway's ServiceAccount, sluice in that namespace, for that audience, which the kubelet
+  # refreshes and the sink checks, as by a TokenReview.
   events:
     sink: ""
     tokenSecretName: ""
+    audience: ""
+    # ca is a ConfigMap in gateway.namespace holding, under key, the PEM roots an https sink's
+    # certificate must chain to, mounted read-only and passed as --events-ca-file; empty, the
+    # gateway trusts the host's roots.
+    ca:
+      configMap: ""
+      key: ca.crt
   # The Pod's and the container's securityContext, as the Pod and the container take them. The
   # defaults run as root with no capability and a read-only root filesystem, because the gateway's
   # hostPath directories (/run/sluice and /var/lib/sluice/state) are made by the kubelet and owned
