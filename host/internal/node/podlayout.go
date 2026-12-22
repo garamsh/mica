@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -19,6 +20,13 @@ import (
 // container a command with no -c acts on; the node agent's main container is
 // the one it names (ADR 0193 item 6.1).
 const annotationDefaultContainer = "kubectl.kubernetes.io/default-container"
+
+// The name prefix and mount path of the service account token volume
+// Kubernetes' admission adds to a Pod.
+const (
+	tokenVolumePrefix = "kube-api-access-"
+	tokenMountPath    = "/var/run/secrets/kubernetes.io/serviceaccount"
+)
 
 // role is how a Pod's container runs: an init container to its end, a sidecar
 // beside the others, or a regular container.
@@ -145,8 +153,8 @@ func splitDigest(image string) (repository, digest string) {
 
 // podVolumes answers the Machine's volumes for the Pod's emptyDir and image
 // volumes. An image volume is named by its digest and a reference by tag is
-// refused; a volume of another kind is left to the container's mounts that
-// name none.
+// refused. A volume of another kind is refused when a container mounts it,
+// except the service account token, which is left out of the VM.
 func podVolumes(spec corev1.PodSpec) (volumes []*v1alpha2.Volume, pulls []*v1alpha2.ImageRef, err error) {
 	for _, v := range spec.Volumes {
 		switch {
@@ -165,9 +173,53 @@ func podVolumes(spec corev1.PodSpec) (volumes []*v1alpha2.Volume, pulls []*v1alp
 			}
 			volumes = append(volumes, &v1alpha2.Volume{Name: v.Name, Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE, ImageDigest: digest})
 			pulls = append(pulls, &v1alpha2.ImageRef{Repository: trimTag(repository), Digest: digest})
+		default:
+			// A kind the VM carries gets a case above; every other one ends here.
+			if paths := mountPaths(spec, v.Name); len(paths) > 0 && !isServiceAccountToken(v, paths) {
+				return nil, nil, fmt.Errorf("the volume %q is of kind %s, which a MICA VM does not carry: use an emptyDir or an image volume, or remove its mount", v.Name, volumeKind(v))
+			}
 		}
 	}
 	return volumes, pulls, nil
+}
+
+// mountPaths answers where the Pod's containers and init containers mount the
+// volume named name, a block device's path included.
+func mountPaths(spec corev1.PodSpec, name string) []string {
+	var paths []string
+	for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+		for _, m := range c.VolumeMounts {
+			if m.Name == name {
+				paths = append(paths, path.Clean(m.MountPath))
+			}
+		}
+		for _, d := range c.VolumeDevices {
+			if d.Name == name {
+				paths = append(paths, d.DevicePath)
+			}
+		}
+	}
+	return paths
+}
+
+// isServiceAccountToken answers whether v, mounted at paths, is the token
+// volume Kubernetes adds to a Pod by itself.
+func isServiceAccountToken(v corev1.Volume, paths []string) bool {
+	return v.Projected != nil && strings.HasPrefix(v.Name, tokenVolumePrefix) &&
+		!slices.ContainsFunc(paths, func(p string) bool { return p != tokenMountPath })
+}
+
+// volumeKind answers the name a Pod's spec gives v's source, such as
+// configMap.
+func volumeKind(v corev1.Volume) string {
+	source := reflect.ValueOf(v.VolumeSource)
+	for i := range source.NumField() {
+		if !source.Field(i).IsNil() {
+			name, _, _ := strings.Cut(source.Type().Field(i).Tag.Get("json"), ",")
+			return name
+		}
+	}
+	return "unknown"
 }
 
 // trimTag answers a repository without the tag its reference has before the

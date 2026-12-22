@@ -451,7 +451,7 @@ var perPodMountPaths = []string{"/etc/hosts", "/etc/hostname", "/etc/resolv.conf
 // name or contents differ from one Pod to the next: the projected
 // service-account token (kube-api-access-<random>), or a file of perPodMountPaths.
 func perPodMount(m corev1.VolumeMount) bool {
-	return strings.HasPrefix(m.Name, "kube-api-access-") || slices.Contains(perPodMountPaths, path.Clean(m.MountPath))
+	return strings.HasPrefix(m.Name, tokenVolumePrefix) || slices.Contains(perPodMountPaths, path.Clean(m.MountPath))
 }
 
 // keyed answers containers as the template key sees them: without the mounts
