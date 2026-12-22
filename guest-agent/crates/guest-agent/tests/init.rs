@@ -1329,7 +1329,10 @@ async fn a_catch_up_with_a_new_identity_takes_it_after_the_clock_and_one_without
     });
     agent.client.catch_up(fresh).await?;
     let steps: Vec<String> = agent.log.entries().split_off(after_boot);
-    assert_eq!(steps, ["entropy", "clock", "identity", "network"]);
+    assert_eq!(
+        steps,
+        ["pod thaw claims", "entropy", "clock", "identity", "network"]
+    );
     assert_eq!(
         *lock(&agent.identity.taken),
         [(
@@ -1552,9 +1555,9 @@ async fn a_catch_up_step_after_the_first_that_fails_is_named_stops_the_rest_and_
         // The steps before it ran, once each, in order; none after it did.
         let steps: Vec<String> = agent.log.entries().split_off(after_boot);
         let expected: &[&str] = if failing == "clock" {
-            &["entropy", "clock"]
+            &["pod thaw claims", "entropy", "clock"]
         } else {
-            &["entropy", "clock", "network"]
+            &["pod thaw claims", "entropy", "clock", "network"]
         };
         assert_eq!(steps, expected, "{failing}");
         for later in never_ran {
@@ -1569,7 +1572,11 @@ async fn a_catch_up_step_after_the_first_that_fails_is_named_stops_the_rest_and_
         agent.network.failing.store(false, Ordering::SeqCst);
         agent.client.catch_up(catch_up_request("restore-1")).await?;
         let steps: Vec<String> = agent.log.entries().split_off(after_boot + steps.len());
-        assert_eq!(steps, ["entropy", "clock", "network"], "{failing}");
+        assert_eq!(
+            steps,
+            ["pod thaw claims", "entropy", "clock", "network"],
+            "{failing}"
+        );
         assert_eq!(lock(&agent.entropy.mixed).len(), 2, "{failing}");
         // The clock was set by the failed call as well when only the network failed.
         let clock_sets = if failing == "clock" { 1 } else { 2 };
