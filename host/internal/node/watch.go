@@ -575,8 +575,9 @@ func (s *Shim) tellReader(p *process, outs [2]*os.File) {
 	}
 }
 
-// noticeKilled is the notice of an exec whose node agent ended with no stop.
-const noticeKilled = "mica: some of the command's output may be repeated, and some of its input missing: the node agent was killed while it relayed them"
+// noticeKilled is the notice of an exec whose node agent recorded no stop: it
+// was killed, or was of a release that records none.
+const noticeKilled = "mica: some of the command's output may be repeated, and some of its input missing: the node agent that relayed them ended without a clean stop, or was of an earlier release"
 
 // missingInput is the notice of an exec whose node agent stopped before the
 // command took what was read of its input.
