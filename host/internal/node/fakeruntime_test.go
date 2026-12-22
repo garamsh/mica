@@ -668,6 +668,8 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 		if c := f.container(req.GetMachineId(), req.GetContainer()); c != nil {
 			e, ok = c.exec, c.exec != nil
 		}
+	} else if ok {
+		earliest, gone = f.outputGone[req.GetExecId()]
 	}
 	f.mu.Unlock()
 	if gone && req.GetAfterOffset() < earliest {

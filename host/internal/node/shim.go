@@ -181,6 +181,9 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 				s.relay(c.ID, id)
 			}
 		}
+		if c.Proc.Status == statusStopped {
+			s.endExecs(c)
+		}
 	}
 	return s, nil
 }
@@ -265,6 +268,9 @@ func (s *Shim) stop(containerID, execID string, p *process, exitStatus uint32) {
 	p.Status = statusStopped
 	p.Exit = &exit{Status: exitStatus, ExitedAt: time.Now().UTC()}
 	s.release(procKey{containerID, execID})
+	if c, ok := s.recs.Containers[containerID]; ok && execID == "" {
+		s.endExecs(c)
+	}
 }
 
 // release wakes a process's waiters and forgets its channel. The caller
@@ -1083,7 +1089,7 @@ func (s *Shim) startExec(ctx context.Context, c *container, execID string, p *pr
 	if err != nil {
 		return runtimeError("exec in container "+c.Name+" of machine "+req.GetMachineId(), err)
 	}
-	if s.recs.Containers[c.ID] == c && c.Execs[execID] == p && p.Status == statusCreated {
+	if s.recs.Containers[c.ID] == c && c.Proc.Status == statusRunning && c.Execs[execID] == p && p.Status == statusCreated {
 		s.relay(c.ID, execID)
 		return nil
 	}
@@ -1331,6 +1337,11 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 	if err := req.Validate(); err != nil {
 		return nil, invalid(err)
 	}
+	if req.GetExecId() == "" {
+		if err := s.awaitExecs(ctx, req.GetContainerId()); err != nil {
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, p, err := s.find(req.GetContainerId(), req.GetExecId())
@@ -1379,6 +1390,30 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 		s.release(procKey{c.ID, id})
 	}
 	return resp, s.save()
+}
+
+// awaitExecs waits until each running exec of a container whose process has
+// ended is recorded ended, which endExecs bounds, so a Delete of the container
+// is not refused for one.
+func (s *Shim) awaitExecs(ctx context.Context, containerID string) error {
+	var running []chan struct{}
+	s.mu.Lock()
+	if c, ok := s.recs.Containers[containerID]; ok && c.Proc.Status == statusStopped {
+		for id, p := range c.Execs {
+			if p.Status == statusRunning {
+				running = append(running, s.done[procKey{c.ID, id}])
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, done := range running {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return status.FromContextError(ctx.Err()).Err()
+		}
+	}
+	return nil
 }
 
 // endContainer deletes a container being deleted from its Pod's Machine,
