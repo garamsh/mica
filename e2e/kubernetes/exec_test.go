@@ -51,16 +51,18 @@ func TestExec_AClientThatDoesNotReadHoldsUpNoSuspend(t *testing.T) {
 	require.NoError(t, cmd.Start())
 	_, err = io.ReadFull(stdout, make([]byte, 1))
 	require.NoError(t, err, "the setup: the command writes")
-	// The buffers on the way fill, and the command stands still.
+	// The buffers on the way fill, and the command stands still: it sleeps, and has not run since the
+	// last look. One that has ended fails the look itself.
 	var before string
 	eventually(t, "the command is blocked", func() error {
 		last := before
-		before = sh(t, "blocked", "cat /proc/$(pidof head)/io | grep wchar")
-		if before != last {
+		before = sh(t, "blocked", "p=$(pidof head); grep -E '^State|ctxt_switches' /proc/$p/status")
+		if before != last || !strings.Contains(before, "S (sleeping)") {
 			return errRuns
 		}
 		return nil
 	})
+	t.Logf("blocked: %s", strings.Join(strings.Fields(before), " "))
 	boot, n := bootID(t, "blocked"), count(t, "blocked")
 
 	begun := time.Now()
