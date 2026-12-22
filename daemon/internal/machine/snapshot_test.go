@@ -473,7 +473,7 @@ func TestRestoreSnapshot_StateAfterFailure(t *testing.T) {
 		fail func(*env)
 	}{
 		{"the snapshot cannot be loaded", func(e *env) { e.driver.FailAt("restore", errBoom) }},
-		{"the Machine cannot be recorded", func(e *env) { e.store.FailAt("save", errBoom) }},
+		{"the Machine cannot be recorded", func(e *env) { e.store.FailAfter("save", e.store.Calls("save")+1, errBoom) }},
 		{"the guest cannot be caught up", func(e *env) { e.guest.FailAt("catch-up", errBoom) }},
 	} {
 		t.Run("a VMM that cannot be ended is a Faulted Machine that holds what it allocated: "+tt.name, func(t *testing.T) {
