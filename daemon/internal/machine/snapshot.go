@@ -297,6 +297,11 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return fail(ErrPreconditionFailed, "restoring is not permitted: %v", err)
 	}
 
+	// Before the claims are taken, which a VMM of an interrupted restore has
+	// locked, and before a failure is recorded in place of the mark.
+	if err := s.settleInterrupted(ctx, id); err != nil {
+		return err
+	}
 	pod, err := placeClaims(held.Spec.Pod, opts.Claims)
 	if err != nil {
 		return err
@@ -386,9 +391,9 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 // recordRestoring records that a restore has begun, before it makes its root
 // disk and its VMM. A micad that ends during it leaves both: a VMM no record
 // holds would run on as an orphan, with any claim locked (ADR 0071), and each
-// of the two would refuse every repeat under id. The next start ends the one and removes
-// the other. So a root disk that is there already, which this restore did not
-// make, refuses it first. The caller holds the disk's slot.
+// of the two would refuse every repeat under id. settleInterrupted ends the one
+// and removes the other. So a root disk that is there already, which this
+// restore did not make, refuses it first. The caller holds the disk's slot.
 func (s *service) recordRestoring(ctx context.Context, id MachineID, asked Request) *Error {
 	switch _, err := s.disks.Stat(ctx, RootDiskID(id)); {
 	case err == nil:

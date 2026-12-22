@@ -126,11 +126,14 @@ func TestRestoreSnapshot_TheRootDiskOfOneCutShortIsKeptWhenInDoubt(t *testing.T)
 			e.asleep(t, podSpec())
 			e.restoreCutShort(t)
 			change(t, e)
-			e.reopened(t)
+			e.svc = e.reopened(t)
 			_, err := e.disks.Stat(ctx, "q-root")
 			require.NoError(t, err)
 			rec, _ := e.store.Record("q")
 			assert.True(t, rec.Request.Interrupted, "the next start looks again")
+			require.ErrorIs(t, e.svc.Create(ctx, "q", "create", podSpec()), machine.ErrPreconditionFailed)
+			_, err = e.disks.Stat(ctx, "q-root")
+			require.NoError(t, err, "nor does a call remove it")
 		})
 	}
 }
@@ -195,4 +198,99 @@ func TestRestoreSnapshot_AnAttemptThatLeftItsRootDiskIsNotForgotten(t *testing.T
 	assert.True(t, kept)
 	_, kept = e.store.Record("r1")
 	assert.False(t, kept, "the control: a failed attempt is forgotten")
+}
+
+// leftRootDisk has a restore of "q" fail and leave its root disk.
+func (e *env) leftRootDisk(t *testing.T) {
+	t.Helper()
+	e.driver.FailAt("resume", errBoom)
+	e.disks.FailAt("remove", errBoom)
+	require.ErrorContains(t, e.restore("q"), "the root disk could not be removed")
+	e.driver.Heal("resume")
+	e.disks.Heal("remove")
+	_, err := e.disks.Stat(context.Background(), "q-root")
+	require.NoError(t, err, "the setup: the disk is left")
+}
+
+// The next call for the identifier removes the disk, with no start between,
+// and one that cannot leaves the mark for the one after it.
+func TestRestoreSnapshot_ARootDiskItCouldNotRemoveIsRemovedByTheNextCall(t *testing.T) {
+	ctx := context.Background()
+	calls := map[string]func(*env, machine.RequestID) error{
+		"restore": func(e *env, r machine.RequestID) error {
+			return e.svc.RestoreSnapshot(ctx, "q", r, "s", machine.NetworkPolicy{})
+		},
+		"create": func(e *env, r machine.RequestID) error { return e.svc.Create(ctx, "q", r, podSpec()) },
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(podCaps...)
+			e.asleep(t, podSpec())
+			e.leftRootDisk(t)
+			e.sup.KeepState("q")
+			e.disks.FailAt("remove", errBoom)
+			e.net.FailAt("allocate", errBoom)
+			require.ErrorIs(t, call(e, "second"), machine.ErrPreconditionFailed)
+			rec, _ := e.store.Record("q")
+			require.True(t, rec.Request.Interrupted, "the mark stays as long as the disk")
+			assert.False(t, e.sup.HasState("q"), "the state of its VMM is removed")
+
+			e.disks.Heal("remove")
+			require.ErrorIs(t, call(e, "third"), machine.ErrFailed)
+			_, err := e.disks.Stat(ctx, "q-root")
+			require.ErrorIs(t, err, machine.ErrDiskAbsent, "an ordinary failure after it leaves no disk")
+
+			e.net.Heal("allocate")
+			require.NoError(t, call(e, "fourth"))
+		})
+	}
+}
+
+// A VMM that cannot be ended keeps its own identifier and claim from use, and
+// not micad from its start. The next call tries again.
+func TestRestoreSnapshot_AVMMOfOneCutShortThatCannotBeEndedFailsNoStart(t *testing.T) {
+	ctx := context.Background()
+	for name, tt := range map[string]struct {
+		spec    machine.Spec
+		restore func(*env) error
+	}{
+		"no claim": {podSpec(), func(e *env) error { return e.restore("q") }},
+		"a claim":  {claimSpec(), func(e *env) error { return e.restoreClaim("q", claimPath) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(podCaps...)
+			e.asleep(t, tt.spec)
+			resuming, release := e.driver.Hold("resume")
+			ended := make(chan error, 1)
+			go func() { ended <- tt.restore(e) }()
+			<-resuming
+
+			e.sup.FailAt("terminate", errBoom)
+			next := e.reopenedWith(t, machine.WithClaims(e.claims))
+			_, running := e.sup.Running("q")
+			require.True(t, running, "the setup: the VMM runs on")
+			assert.True(t, e.sup.HasState("q"), "its state is not swept")
+			_, err := e.disks.Stat(ctx, "q-root")
+			require.NoError(t, err, "nor its disk removed")
+			rec, _ := e.store.Record("q")
+			assert.True(t, rec.Request.Interrupted)
+			again := func() error {
+				return next.RestoreSnapshotRef(ctx, "q", "again", machine.SnapshotRef{ID: "s"}, machine.RestoreOptions{}, machine.NetworkPolicy{})
+			}
+			err = again()
+			require.ErrorIs(t, err, machine.ErrPreconditionFailed)
+			require.ErrorContains(t, err, "a VMM that could not be ended")
+			require.ErrorIs(t, next.Create(ctx, "q", "create", tt.spec), machine.ErrPreconditionFailed)
+			require.NoError(t, next.Create(ctx, "other", "other", podSpec()), "the node goes on")
+			require.NoError(t, next.Start(ctx, "other"))
+
+			// The next call ends it. The first process is only let go after that.
+			e.sup.Heal("terminate")
+			require.NoError(t, next.Create(ctx, "q", "create", tt.spec))
+			_, running = e.sup.Running("q")
+			assert.False(t, running)
+			release()
+			<-ended
+		})
+	}
 }

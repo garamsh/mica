@@ -42,6 +42,9 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 	if err := s.refuseOrphan(ctx, id); err != nil {
 		return err
 	}
+	if err := s.settleInterrupted(ctx, id); err != nil {
+		return err
+	}
 	held := spec
 	if spec.OS != nil {
 		// Shared from resolving the name until the record is set, so

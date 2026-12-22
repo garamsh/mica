@@ -130,13 +130,14 @@ func (s *service) Restore(ctx context.Context) error {
 			s.markOrphan(id)
 			continue
 		}
+		if stored.interrupted() {
+			continue // Ended below.
+		}
 		if err := s.endUnclaimed(ctx, id, stored, recorded); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if liveErr == nil && len(errs) == 0 {
-		errs = append(errs, s.settleInterruptedRestores(ctx))
-	}
+	s.settleInterruptedRestores(ctx)
 	s.refollowProbes()
 	return errors.Join(append(errs, s.sweepState(ctx), s.reconcileDisks(ctx), s.reconcileOwners(ctx), s.reconcileNetwork(ctx))...)
 }
@@ -208,7 +209,8 @@ func (s *service) sweepState(ctx context.Context) error {
 	var errs []error
 	for _, id := range ids {
 		// The record of a failed attempt holds no Machine.
-		if rec, recorded := s.lookup(id); recorded && rec.Machine != nil || s.isOrphan(id) {
+		// A restore that is still marked may have a VMM that could not be ended.
+		if rec, recorded := s.lookup(id); recorded && (rec.Machine != nil || rec.interrupted()) || s.isOrphan(id) {
 			continue
 		}
 		err := s.supervisor.RemoveState(ctx, id)
@@ -422,70 +424,93 @@ func (s *service) endUnclaimed(ctx context.Context, id MachineID, rec *Record, r
 	return nil
 }
 
-// settleInterruptedRestores removes the root disk of each restore that micad's
-// end cut short, or that could not remove it itself, so that it can be repeated
-// under the same identifier. The caller has ended the VMMs of these restores.
-// The disks of the claims are no disks of the node and are not touched.
-func (s *service) settleInterruptedRestores(ctx context.Context) error {
+// interrupted states whether the record is of a restore that left something for
+// settleInterrupted to clear away.
+func (r *Record) interrupted() bool {
+	return r.Unreadable == "" && r.Machine == nil && r.Request.Interrupted
+}
+
+// settleInterruptedRestores settles every marked restore at a start. One that
+// cannot be settled is logged and keeps its mark, which refuses its identifier
+// alone: the node's other Machines do not wait for it.
+func (s *service) settleInterruptedRestores(ctx context.Context) {
 	s.mu.Lock()
-	var interrupted []*Record
-	for _, rec := range s.records {
-		if rec.Unreadable == "" && rec.Machine == nil && rec.Request.Interrupted {
-			interrupted = append(interrupted, rec)
+	var ids []MachineID
+	for id, rec := range s.records {
+		if rec.interrupted() {
+			ids = append(ids, id)
 		}
 	}
 	s.mu.Unlock()
-
-	var errs []error
-	for _, rec := range interrupted {
-		root := RootDiskID(rec.ID)
-		disk, err := s.disks.Get(ctx, root)
-		if err != nil && !errors.Is(err, ErrDiskAbsent) {
-			errs = append(errs, fmt.Errorf("read the root disk of the interrupted restore of %q: %w", rec.ID, err))
-			continue
+	for _, id := range ids {
+		if err := s.settleInterrupted(ctx, id); err != nil {
+			slog.Error("an interrupted restore is not cleared away; the next start or call for its identifier tries again", "machine", id, "error", err)
 		}
-		if err == nil {
-			if reason := s.keepRestored(ctx, rec, disk); reason != "" {
-				slog.Warn("the root disk of an interrupted restore is kept", "machine", rec.ID, "disk", root, "reason", reason)
-				continue
-			}
-		}
-		// Also where it is gone, since a removal is durable only with this one.
-		if err := s.disks.Remove(ctx, root); err != nil {
-			errs = append(errs, fmt.Errorf("remove the root disk of the interrupted restore of %q: %w", rec.ID, err))
-			continue
-		}
-		settled := *rec
-		settled.Request.Interrupted = false
-		if err := s.store.Save(ctx, settled); err != nil {
-			errs = append(errs, fmt.Errorf("record the interrupted restore of %q as settled: %w", rec.ID, err))
-			continue
-		}
-		s.mu.Lock()
-		s.records[rec.ID] = &settled
-		s.mu.Unlock()
 	}
-	return errors.Join(errs...)
+}
+
+// settleInterrupted clears away what a restore of id left when micad's end cut
+// it short, or when it could not remove its root disk itself: it ends the VMM,
+// then removes the root disk, so that id can be used again. Without a marked
+// record it does nothing. An error leaves the mark, and the caller takes and
+// records nothing under id. The disks of the claims are no disks of the node
+// and are not touched. The caller holds id's lock, or is the start.
+func (s *service) settleInterrupted(ctx context.Context, id MachineID) error {
+	rec, ok := s.lookup(id)
+	if !ok || !rec.interrupted() {
+		return nil
+	}
+	if err := s.supervisor.Terminate(ctx, id); err != nil {
+		return fail(ErrPreconditionFailed, "an interrupted restore of %q left a VMM that could not be ended: %v", id, err)
+	}
+	if err := s.supervisor.RemoveState(ctx, id); err != nil && !errors.Is(err, ErrNotAttempted) {
+		return fail(ErrPreconditionFailed, "remove the state an interrupted restore of %q left: %v", id, err)
+	}
+	// Held, so that no other Machine takes the disk while it is removed.
+	root := RootDiskID(id)
+	if busy, holder, ok := s.claim(id, root); !ok {
+		return fail(ErrPreconditionFailed, "the root disk %q of an interrupted restore is kept: it is %s", busy, holderIs(holder))
+	}
+	defer s.release(root)
+	switch disk, err := s.disks.Get(ctx, root); {
+	case errors.Is(err, ErrDiskAbsent):
+	case err != nil:
+		return fail(ErrPreconditionFailed, "read the root disk %q of an interrupted restore: %v", root, err)
+	default:
+		if reason := s.keepRestored(ctx, rec, disk); reason != "" {
+			return fail(ErrPreconditionFailed, "the root disk %q of an interrupted restore is kept: %s", root, reason)
+		}
+	}
+	// Also where it is gone, since a removal is durable only with this one.
+	if err := s.disks.Remove(ctx, root); err != nil {
+		return fail(ErrPreconditionFailed, "remove the root disk %q of an interrupted restore: %v", root, err)
+	}
+	settled := *rec
+	settled.Request.Interrupted = false
+	if err := s.store.Save(ctx, settled); err != nil {
+		return fail(ErrPreconditionFailed, "record the interrupted restore of %q as cleared away: %v", id, err)
+	}
+	s.mu.Lock()
+	s.records[id] = &settled
+	s.mu.Unlock()
+	return nil
 }
 
 // keepRestored is why the root disk of an interrupted restore is not removed,
 // or empty: the snapshot it is a copy of is not there to be copied again, or it
-// may be another's by now.
+// may be another's by now. The caller holds the disk's slot, so no Machine micad
+// knows names it.
 func (s *service) keepRestored(ctx context.Context, rec *Record, disk DiskEntry) string {
 	if disk.Request != "" {
 		return "Create disk made it"
 	}
 	s.mu.Lock()
-	holder, held := s.held[disk.ID]
 	unreadable := false
 	for _, other := range s.records {
 		unreadable = unreadable || other.Unreadable != ""
 	}
 	s.mu.Unlock()
-	switch {
-	case held:
-		return fmt.Sprintf("Machine %q names it", holder)
-	case unreadable:
+	if unreadable {
 		return "a Machine whose record cannot be read may name it"
 	}
 	if _, _, err := s.snapshots.Get(ctx, rec.Request.Snapshot, s.driver.Info().IndexedState...); err != nil {

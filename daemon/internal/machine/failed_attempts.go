@@ -30,9 +30,9 @@ func (s *service) forgetFailedAttempts(ctx context.Context) {
 		id  MachineID
 		rec *Record
 	}
-	// One that left its root disk is kept for the start that removes it.
+	// One that left its root disk is kept until the disk is removed.
 	isFailed := func(rec *Record) bool {
-		return rec.Machine == nil && rec.Request.Failure != nil && !rec.Request.Interrupted
+		return rec.Machine == nil && rec.Request.Failure != nil && !rec.interrupted()
 	}
 	s.mu.Lock()
 	count := 0
