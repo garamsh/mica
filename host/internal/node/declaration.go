@@ -23,9 +23,13 @@ import (
 // keeps what it compares by digest, so no value of the environment.
 type declaration struct {
 	Limits workspaceapi.PodLimits `json:"limits"`
-	// Pod is the digest of the Pod's security context and volumes, and
-	// Containers each container's of its command, arguments, working
-	// directory, environment, security context and volume mounts.
+	// LimitsUnknown is that the VM was restored from a snapshot that states
+	// no limits, so Limits are the Pod's and maybe not the VM's.
+	LimitsUnknown bool `json:"limitsUnknown,omitempty"`
+	// Pod is the digest of the Pod's security context, process namespace
+	// sharing and volumes, and Containers each container's of its command,
+	// arguments, working directory, environment, security context, volume
+	// mounts and restart policy.
 	Pod        string            `json:"pod"`
 	Containers map[string]string `json:"containers"`
 }
@@ -49,9 +53,10 @@ func declarationOf(spec corev1.PodSpec) (*declaration, error) {
 	}
 	var err error
 	if d.Pod, err = digestOf(struct {
-		SecurityContext *corev1.PodSecurityContext
-		Volumes         []corev1.Volume
-	}{spec.SecurityContext, volumes}); err != nil {
+		SecurityContext       *corev1.PodSecurityContext
+		ShareProcessNamespace bool
+		Volumes               []corev1.Volume
+	}{spec.SecurityContext, spec.ShareProcessNamespace != nil && *spec.ShareProcessNamespace, volumes}); err != nil {
 		return nil, err
 	}
 	for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
@@ -67,7 +72,8 @@ func declarationOf(spec corev1.PodSpec) (*declaration, error) {
 			EnvFrom         []corev1.EnvFromSource
 			SecurityContext *corev1.SecurityContext
 			VolumeMounts    []corev1.VolumeMount
-		}{c.Command, c.Args, c.WorkingDir, c.Env, c.EnvFrom, c.SecurityContext, mounts}); err != nil {
+			RestartPolicy   *corev1.ContainerRestartPolicy
+		}{c.Command, c.Args, c.WorkingDir, c.Env, c.EnvFrom, c.SecurityContext, mounts, c.RestartPolicy}); err != nil {
 			return nil, err
 		}
 	}
@@ -103,11 +109,11 @@ func declarationMismatch(held, now *declaration) string {
 	why := limitsMismatch(held.Limits, now.Limits)
 	for _, name := range slices.Sorted(maps.Keys(held.Containers)) {
 		if digest, ok := now.Containers[name]; ok && digest != held.Containers[name] {
-			why = append(why, "container "+name+": its command, arguments, working directory, environment, security context or volume mounts changed")
+			why = append(why, "container "+name+": its command, arguments, working directory, environment, security context, volume mounts or restart policy changed")
 		}
 	}
 	if held.Pod != now.Pod {
-		why = append(why, "the Pod: its security context or volumes changed")
+		why = append(why, "the Pod: its security context, process namespace sharing or volumes changed")
 	}
 	return strings.Join(why, "; ")
 }

@@ -64,17 +64,25 @@ func restoreNext(t *testing.T, next *Pod, between func(*suspendFixture)) *suspen
 		between(f)
 	}
 	f.sandbox().OperatingMode = "Running"
+	f.startPodOf(t, "pod-2", "ctr-2", "uid-2", next)
+	return f
+}
+
+// startPodOf has the API server hold next, of uid, and starts it.
+func (f *suspendFixture) startPodOf(t *testing.T, sandbox, id, uid string, next *Pod) {
+	t.Helper()
+	f.cluster.mu.Lock()
 	f.cluster.pods["team-a/ws-1"] = next
+	f.cluster.mu.Unlock()
 	for _, c := range []struct {
 		id   string
 		kind v1alpha1.ContainerKind
-	}{{"pod-2", v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX}, {"ctr-2", v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER}} {
-		_, err := f.client.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: c.id, SandboxId: "pod-2", Kind: c.kind, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: uidSpec("uid-2")})
+	}{{sandbox, v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX}, {id, v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER}} {
+		_, err := f.client.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: c.id, SandboxId: sandbox, Kind: c.kind, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: uidSpec(uid)})
 		require.NoError(t, err)
 		_, err = f.client.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: c.id})
 		require.NoError(t, err)
 	}
-	return f
 }
 
 func requireRestored(t *testing.T, f *suspendFixture) {
@@ -102,12 +110,13 @@ func TestASuspendSnapshotIsRestoredIntoAnotherPodOfTheSameTemplate(t *testing.T)
 // A Pod that declares other limits, programs or volumes boots, and its event
 // names what differs but no value of the environment.
 func TestASuspendSnapshotOfOtherDeclarationsIsDiscarded(t *testing.T) {
-	const programs = "container ws: its command, arguments, working directory, environment, security context or volume mounts changed"
-	const pod = "the Pod: its security context or volumes changed"
+	const programs = "container ws: its command, arguments, working directory, environment, security context, volume mounts or restart policy changed"
+	const pod = "the Pod: its security context, process namespace sharing or volumes changed"
 	ws := func(change func(*corev1.Container)) func(*corev1.PodSpec) {
 		return func(s *corev1.PodSpec) { change(&s.Containers[0]) }
 	}
 	user := int64(2000)
+	always, share := corev1.ContainerRestartPolicyAlways, true
 	for name, tc := range map[string]struct {
 		change func(*corev1.PodSpec)
 		want   string
@@ -135,9 +144,11 @@ func TestASuspendSnapshotOfOtherDeclarationsIsDiscarded(t *testing.T) {
 		"user and group": {ws(func(c *corev1.Container) {
 			c.SecurityContext = &corev1.SecurityContext{RunAsUser: &user, RunAsGroup: &user}
 		}), programs},
-		"volume mount":               {ws(func(c *corev1.Container) { c.VolumeMounts[0].MountPath = "/elsewhere" }), programs},
-		"the Pod's security context": {func(s *corev1.PodSpec) { s.SecurityContext.FSGroup = &user }, pod},
-		"volume":                     {func(s *corev1.PodSpec) { s.Volumes[0].EmptyDir.Medium = corev1.StorageMediumMemory }, pod},
+		"volume mount":                    {ws(func(c *corev1.Container) { c.VolumeMounts[0].MountPath = "/elsewhere" }), programs},
+		"init container's restart policy": {func(s *corev1.PodSpec) { s.InitContainers[0].RestartPolicy = &always }, "container setup: its command"},
+		"process namespace sharing":       {func(s *corev1.PodSpec) { s.ShareProcessNamespace = &share }, pod},
+		"the Pod's security context":      {func(s *corev1.PodSpec) { s.SecurityContext.FSGroup = &user }, pod},
+		"volume":                          {func(s *corev1.PodSpec) { s.Volumes[0].EmptyDir.Medium = corev1.StorageMediumMemory }, pod},
 	} {
 		t.Run(name, func(t *testing.T) {
 			next := apiPod("uid-2", testNode, "kube-api-access-zyxwv")
@@ -160,16 +171,73 @@ func TestASuspendSnapshotOfOtherDeclarationsIsDiscarded(t *testing.T) {
 	}
 }
 
+// A discarded suspend snapshot leaves the Pod to boot, at each try, and not to
+// restore the older SandboxSnapshot its Sandbox was created from.
+func TestADiscardedSuspendSnapshotIsNotReplacedByTheSandboxSnapshot(t *testing.T) {
+	for name, change := range map[string]func(*corev1.Container){
+		"environment": func(c *corev1.Container) { c.Env[0].Value = "0ther" },
+		"limits":      func(c *corev1.Container) { c.Resources.Limits[corev1.ResourceMemory] = resource.MustParse("3Gi") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := suspendFixtureOf(t, newFakeRuntime(), apiPod("uid-1", "", "kube-api-access-abcde"), func(*Shim) {})
+			f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+			require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+			f.sandbox().OperatingMode = "Running"
+			f.shim.restores = restoresFrom{ID: "older"}
+			named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
+			require.NoError(t, err)
+			next := apiPod("uid-2", testNode, "kube-api-access-zyxwv")
+			change(&next.Spec.Containers[0])
+			start := func() *snapshotRef {
+				declared, err := declarationOf(next.Spec)
+				require.NoError(t, err)
+				c := &container{Pod: pod{Namespace: "team-a", Name: "ws-1", UID: "uid-2"}, Handler: testHandler, Declared: declared}
+				from, err := f.shim.restoredSnapshot(t.Context(), c, named.Images)
+				require.NoError(t, err)
+				return from
+			}
+
+			assert.Nil(t, start(), "discarded")
+			assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1")
+			assert.Nil(t, start(), "tried again, with the record gone")
+			delete(f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
+			assert.Equal(t, &snapshotRef{ID: "older"}, start(), "the control: without the annotation")
+		})
+	}
+}
+
 // A record an earlier release wrote declares nothing, and its memory is kept.
 func TestASuspendRecordWithoutADeclarationIsRestored(t *testing.T) {
 	next := apiPod("uid-2", testNode, "kube-api-access-zyxwv")
 	next.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory] = resource.MustParse("3Gi")
 
-	requireRestored(t, restoreNext(t, next, func(f *suspendFixture) {
+	f := restoreNext(t, next, func(f *suspendFixture) {
 		f.shim.mu.Lock()
 		defer f.shim.mu.Unlock()
 		f.shim.recs.Suspended[suspendKey(ws1)].Declared = nil
-	}))
+	})
+
+	requireRestored(t, f)
+	// The VM's limits are not known, then or after it is suspended again.
+	assert.Nil(t, snapshotOf(t, f).Status.Limits)
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	require.NoError(t, f.endPod(t, "pod-2", "ctr-2"))
+	f.sandbox().OperatingMode = "Running"
+	third := apiPod("uid-3", testNode, "kube-api-access-qwert")
+	third.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory] = resource.MustParse("3Gi")
+	f.startPodOf(t, "pod-3", "ctr-3", "uid-3", third)
+	require.NotNil(t, f.rt.restores["pod-3"], "restored: %v", f.api.podEvents)
+	assert.Nil(t, snapshotOf(t, f).Status.Limits)
+}
+
+// snapshotOf takes a SandboxSnapshot of the fixture's Sandbox.
+func snapshotOf(t *testing.T, f *suspendFixture) *workspaceapi.SandboxSnapshot {
+	t.Helper()
+	snapshots := newFakeSnapshots(sandboxSnapshot("team-a", "snap", "ws-1", "u1"))
+	require.NoError(t, NewSnapshotter(f.shim, snapshots, f.api.fakeSandboxes, f.cluster, testNode, 0, testLog()).pass(t.Context()))
+	snap := snapshots.get(t, "team-a", "snap")
+	require.True(t, snap.Ready(), "the setup: %v", snap.Status.Conditions)
+	return snap
 }
 
 // The records on the node's disk hold the environment by digest alone.

@@ -196,7 +196,7 @@ func (s *Snapshotter) take(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 	snap.Status.Digest = held1.GetDigest()
 	snap.Status.ImageDigest = held1.GetImageDigest()
 	snap.Status.Images = s.shim.podImages(sandbox)
-	if declared := s.shim.declarationFor(sandbox); declared != nil {
+	if declared := s.shim.declarationFor(sandbox); declared != nil && !declared.LimitsUnknown {
 		snap.Status.Limits = &declared.Limits
 	}
 	snap.Status.SizeBytes = int64(min(held1.GetSizeBytes(), uint64(1<<63-1)))
@@ -370,6 +370,9 @@ func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.San
 		if why := limitsMismatch(*snap.Status.Limits, declared.Limits); len(why) > 0 {
 			return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s does not match the Pod's limits: %s", sandbox.Namespace, name, strings.Join(why, "; "))
 		}
+	}
+	if declared != nil && snap.Status.Limits == nil {
+		declared.LimitsUnknown = true
 	}
 	return &snapshotRef{ID: snap.Status.SnapshotID, Digest: snap.Status.Digest}, nil
 }

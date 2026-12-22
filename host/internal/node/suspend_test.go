@@ -302,7 +302,7 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 	})
 	t.Run("a restore", func(t *testing.T) {
 		f := stale(t)
-		_, err := f.sp.toRestore(t.Context(), ws1, "uid-1", testHandler, nil, nil, nil)
+		_, _, err := f.sp.toRestore(t.Context(), ws1, "uid-1", testHandler, nil, nil, nil)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		assert.Contains(t, err.Error(), "older than its VM")
 	})

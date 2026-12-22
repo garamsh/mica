@@ -641,28 +641,28 @@ func (s *Shim) restoredSuspend(c *container) {
 
 // toRestore answers the suspend snapshot a new Pod of a Sandbox, whose Pod has
 // uid, is restored from, or nil when its Sandbox names none or names one that
-// does not match the Pod: stored on another node or handler, of other images or
+// does not match the Pod, which discarded then says: stored on another node or handler, of other images or
 // claims, of a claim that has grown since, taken of a Pod that declared other
 // limits, programs or volumes, or one this node does not hold. A snapshot that does not match is discarded
 // and the Pod boots (see discardMismatch). One whose suspend did not finish,
 // or older than a VM that still runs, is refused as a failed precondition, so
 // the kubelet tries again and the Pod does not boot without the memory its
 // Sandbox kept nor with memory it outdated.
-func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string, claims []heldClaim, declared *declaration) (*snapshotRef, error) {
+func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string, claims []heldClaim, declared *declaration) (from *snapshotRef, discarded bool, err error) {
 	obj, err := sp.api.Sandbox(ctx, ref)
 	if errors.Is(err, ErrSandboxNotFound) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, status.Errorf(codes.Unavailable, "read the Sandbox %s/%s: %v", ref.Namespace, ref.Name, err)
+		return nil, false, status.Errorf(codes.Unavailable, "read the Sandbox %s/%s: %v", ref.Namespace, ref.Name, err)
 	}
 	value, ok := obj.Annotations[workspaceapi.AnnotationSuspendSnapshot]
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	named, err := workspaceapi.ParseSuspendSnapshot(value)
 	if err != nil {
-		return nil, sp.discardMismatch(ctx, ref, uid, "", fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
+		return nil, true, sp.discardMismatch(ctx, ref, uid, "", fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
 	}
 	rec := sp.shim.suspendRecord(ref)
 	held := rec != nil && rec.Snapshot.ID == named.SnapshotID && rec.Snapshot.Digest == named.Digest
@@ -686,15 +686,20 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 		if rec != nil && rec.Snapshot.ID == named.SnapshotID {
 			owned = named.SnapshotID
 		}
-		return nil, sp.discardMismatch(ctx, ref, uid, owned, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
+		return nil, true, sp.discardMismatch(ctx, ref, uid, owned, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
 	}
 	switch {
 	case !rec.Annotated:
-		return nil, status.Errorf(codes.FailedPrecondition, "the suspend of snapshot %s did not finish, and the node takes it off the Sandbox", named.SnapshotID)
+		return nil, false, status.Errorf(codes.FailedPrecondition, "the suspend of snapshot %s did not finish, and the node takes it off the Sandbox", named.SnapshotID)
 	case !sp.shim.stopping(rec.ContainerID):
-		return nil, status.Errorf(codes.FailedPrecondition, "the suspend snapshot %s is older than its VM, which runs on, and the node takes it off the Sandbox", named.SnapshotID)
+		return nil, false, status.Errorf(codes.FailedPrecondition, "the suspend snapshot %s is older than its VM, which runs on, and the node takes it off the Sandbox", named.SnapshotID)
 	}
-	return &snapshotRef{ID: named.SnapshotID, Digest: named.Digest}, nil
+	// The VM keeps the limits it was made with, which a record without them
+	// does not say.
+	if declared != nil && (rec.Declared == nil || rec.Declared.LimitsUnknown) {
+		declared.LimitsUnknown = true
+	}
+	return &snapshotRef{ID: named.SnapshotID, Digest: named.Digest}, false, nil
 }
 
 // discardMismatch lets a Pod boot though its Sandbox names a suspend snapshot

@@ -13,23 +13,25 @@ The opposite error is the larger one: a difference found where the template is u
 
 ## Decision
 
-1. **The node agent records what the Pod declares when it makes the VM, and the suspend record keeps it.** It holds, per container, init containers included: the CPU and memory limits; and one digest of `command`, `args`, `workingDir`, `env` and `envFrom` as declared, the security context (its user and group) and the volume mounts. For the Pod it holds the CPU and memory limits of `spec.resources`, and one digest of the security context and the volumes.
-2. **A declaration that differs is a mismatch of ADR 0199.** The snapshot is deleted, the Pod boots cold, and the Warning event `SuspendSnapshotDiscarded` names what differs: a limit with both sizes (`container workspace: memory 2Gi, now 3Gi`), other containers with both lists, and a changed program, environment, security context or volume by the container or the Pod alone. No value of an environment variable is in an event, a log, an error or a record.
+1. **The node agent records what the Pod declares when it makes the VM, and the suspend record keeps it.** It holds, per container, init containers included: the CPU and memory limits; and one digest of `command`, `args`, `workingDir`, `env` and `envFrom` as declared, the security context (its user and group), the volume mounts and `restartPolicy`. For the Pod it holds the CPU and memory limits of `spec.resources`, and one digest of the security context, `shareProcessNamespace` and the volumes.
+2. **A declaration that differs is a mismatch of ADR 0199.** The snapshot is deleted, the Pod boots cold, and the Warning event `SuspendSnapshotDiscarded` names what differs: a limit with both sizes (`container workspace: memory 2Gi, now 3Gi`), other containers with both lists, and any other difference by the container or the Pod alone. No value of an environment variable is in an event, a log, an error or a record.
 3. **What one unchanged template gives two Pods is not compared.** The declarations of the two Pods are compared, not their OCI configurations: the name, uid, addresses, node, affinity, the resolved values of field references and every resource request are not among them, and the service account token volume `kube-api-access-*` and its mounts are left out. Two quantities of one size are equal however they are written.
-4. **A record without a declaration is restored as before.** A record written by an earlier release, and a VM made by one, hold none.
-5. **A SandboxSnapshot states its limits, and a Pod of others is refused.** `status.limits` holds the CPU and memory limits of the Pod's containers and of the Pod. The create of a container that would be restored from it into other limits is refused as `FailedPrecondition`, naming both sizes, as another image is. A SandboxSnapshot without `status.limits` is restored as before. Its programs, environment and volumes are not compared.
+4. **A record without a declaration is restored as before.** A record written by an earlier release, and a VM made by one, hold none. A Pod whose suspend snapshot is discarded boots, from its template snapshot where it has one, and is not restored from the SandboxSnapshot its Sandbox was created from, which is older than what was discarded.
+5. **A SandboxSnapshot states its limits, and a Pod of others is refused.** `status.limits` holds the CPU and memory limits of the Pod's containers and of the Pod. The create of a container that would be restored from it into other limits is refused as `FailedPrecondition`, naming both sizes, as another image is. A VM restored from a record or SandboxSnapshot that states no limits has limits the node does not know, so a SandboxSnapshot of it states none, and nor does one of a VM restored from it. A SandboxSnapshot without `status.limits` is restored as before. Its programs, environment and volumes are not compared.
 
 ## What this amends
 
 - ADR 0187 item 6 and ADR 0199 item 1: an annotation naming a snapshot of a Pod that declared otherwise is a mismatch like another image, and the Pod boots cold.
+- ADR 0199 item 1: a Pod whose suspend snapshot is discarded, for any reason, does not boot as if the annotation were not there where its Sandbox names a SandboxSnapshot: that one is not restored.
 - ADR 0169 item 1: the status also holds the limits. Item 5: `mica-node` checks them before it restores.
 
 ## Consequences
 
 - A Sandbox suspended and started with other limits, environment, programs, security context or volumes boots with them, without its memory. The annotation stays the owner's, as ADR 0199 has it.
 - A VM made before the upgrade to this release is suspended without a declaration, so a change made to its Sandbox while it is suspended is restored as before. The VM restored then records the new Pod's declaration, which it was not made with, so only a later change is seen.
+- A changed Secret or ConfigMap behind `env[].valueFrom` or `envFrom` is not seen: the programs keep the old value.
 - A change to a label or annotation that an environment variable or a volume reads through a field reference is not seen: the declaration is unchanged.
-- The `ephemeral-storage` limit, the ports, the probes, the lifecycle hooks and the other fields of a container are not compared.
+- The `ephemeral-storage` limit, the ports, the probes, the lifecycle hooks and the fields of a container and of the Pod that item 1 does not name are not compared.
 - An admission webhook that gives each Pod another environment variable, volume or mount makes every suspend of its Sandboxes boot cold, and the event names the container or the Pod.
 
 ## Signs the decision was wrong

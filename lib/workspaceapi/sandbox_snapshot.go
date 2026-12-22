@@ -76,7 +76,7 @@ type SandboxSnapshotStatus struct {
 	// Kubernetes names; a Sandbox created from it pins the same by name (ADR 0193 item 6.4).
 	Images map[string]string `json:"images,omitempty"`
 	// Limits are the CPU and memory limits the Pod of the snapshotted VM declared; a Sandbox
-	// created from it declares the same.
+	// created from it declares the same. Absent where the node does not know the VM's.
 	Limits *PodLimits `json:"limits,omitempty"`
 	// SizeBytes is the disk space the node's files for the snapshot occupy, as micad counts it.
 	SizeBytes int64 `json:"sizeBytes,omitempty"`

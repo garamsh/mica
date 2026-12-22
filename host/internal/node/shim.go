@@ -779,10 +779,11 @@ func (s *Shim) restoredSnapshot(ctx context.Context, c *container, images map[st
 	}
 	ref := nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}
 	// The snapshot a Suspended Sandbox kept comes first: it is the Sandbox's
-	// own state, later than any it was created from.
+	// own state, later than any it was created from. One discarded leaves the
+	// Pod to boot: an older snapshot would take the Sandbox back.
 	if suspends != nil {
-		from, err := suspends.toRestore(ctx, ref, p.UID, c.Handler, images, c.Claims, c.Declared)
-		if err != nil || from != nil {
+		from, discarded, err := suspends.toRestore(ctx, ref, p.UID, c.Handler, images, c.Claims, c.Declared)
+		if err != nil || from != nil || discarded {
 			c.FromSuspend = from != nil
 			return from, err
 		}

@@ -88,7 +88,7 @@ spec:
                 limits:
                   description: >-
                     The CPU and memory limits the Pod of the snapshotted VM declared, which a
-                    Sandbox created from it declares too.
+                    Sandbox created from it declares too. Absent where the node does not know the VM's.
                   type: object
                   properties:
                     pod:
