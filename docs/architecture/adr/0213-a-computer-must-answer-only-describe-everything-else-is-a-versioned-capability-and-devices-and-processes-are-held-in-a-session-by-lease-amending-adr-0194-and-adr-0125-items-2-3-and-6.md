@@ -1,13 +1,13 @@
 # ADR 0213: A computer must answer only `describe`, everything else is a versioned capability, and devices and processes are held in a session by lease, amending ADR 0194 and ADR 0125 items 2, 3 and 6
 
-> Status: accepted
+> Status: accepted; "v1.0.0" in it means MICA v0.4.0 ([ADR 0224](0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md)); item 4's name `session/v1` is amended by it
 > Date: 2026-12-22
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
 ## Context
 
-- MICA is to give a computer whose devices a user turns on, to people, programs and agents. Its public contract today is the capability specification, garam's `specs/sandbox-capabilities`, which MICA implements ([ADR 0194](./0194-mica-implements-sandbox-capabilities-v1.md)). Nothing of this decision is built; [v1.md](../v1.md) states the whole target.
+- MICA is to give a computer whose devices a user turns on, to people, programs and agents. Its public contract today is the capability specification, garam's `specs/sandbox-capabilities`, which MICA implements ([ADR 0194](./0194-mica-implements-sandbox-capabilities-v1.md)). Nothing of this decision is built; [v1.md](../target.md) states the whole target.
 - MICA's computers differ: devices are turned on per computer, and capabilities get new versions. A client has to ask what a computer offers rather than assume it.
 - [Adam](https://github.com/garamsh/adam/blob/dev/docs/architecture/README.md) has kinds of device of its own, for whatever stands behind them: a MICA computer, a PC sandbox, a phone, a robot. If one project owned both sets of messages, MICA would follow an AI project's releases, or Adam would treat a phone and a robot as odd MICA computers.
 - Capabilities are announced on a `RuntimeClass` today (ADR 0194 item 6), which a host without Kubernetes does not have.
