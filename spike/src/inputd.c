@@ -11,7 +11,7 @@ static int mode,W=1920,H=1080,arb,ufd[2];static Display*xd;static struct wl_disp
 static void g_add(void*d,struct wl_registry*r,u32 id,const char*i,u32 v){if(!strcmp(i,zwlr_virtual_pointer_manager_v1_interface.name))vm=wl_registry_bind(r,id,&zwlr_virtual_pointer_manager_v1_interface,1);}
 static void g_rm(void*d,struct wl_registry*r,u32 i){}static const struct wl_registry_listener rl={g_add,g_rm};
 static void em(int f,int t,int c,int v){struct input_event e={.type=t,.code=c,.value=v};if(write(f,&e,sizeof e)<0)perror("uinput");}
-static int mkui(const char*nm){int f=open("/dev/uinput",O_WRONLY|O_NONBLOCK);if(f<0)die("uinput");ioctl(f,UI_SET_EVBIT,EV_KEY);ioctl(f,UI_SET_KEYBIT,BTN_LEFT);ioctl(f,UI_SET_KEYBIT,BTN_RIGHT);for(int k=1;k<120;k++)ioctl(f,UI_SET_KEYBIT,k);ioctl(f,UI_SET_EVBIT,EV_ABS);ioctl(f,UI_SET_PROPBIT,INPUT_PROP_POINTER);
+static int mkui(const char*nm){int f=open("/dev/uinput",O_WRONLY|O_NONBLOCK);if(f<0)die("uinput");ioctl(f,UI_SET_EVBIT,EV_KEY);ioctl(f,UI_SET_KEYBIT,BTN_LEFT);ioctl(f,UI_SET_KEYBIT,BTN_RIGHT);ioctl(f,UI_SET_KEYBIT,BTN_MIDDLE);for(int k=1;k<120;k++)ioctl(f,UI_SET_KEYBIT,k);ioctl(f,UI_SET_EVBIT,EV_ABS);ioctl(f,UI_SET_PROPBIT,INPUT_PROP_POINTER);
   struct uinput_abs_setup a={.code=ABS_X,.absinfo={.maximum=W-1}};ioctl(f,UI_ABS_SETUP,&a);a.code=ABS_Y;a.absinfo.maximum=H-1;ioctl(f,UI_ABS_SETUP,&a);struct uinput_setup s={.id={.bustype=BUS_VIRTUAL,.vendor=1,.product=2}};snprintf(s.name,sizeof s.name,"%s",nm);ioctl(f,UI_DEV_SETUP,&s);if(ioctl(f,UI_DEV_CREATE))die("create");return f;}
 static void put(struct inev*e){int a=e->actor&1;pthread_mutex_lock(&mu);s64 t=now_ns();
   if(arb){if(a==1)human=t;else if(human&&t-human<arb*1000000LL){dropped++;pthread_mutex_unlock(&mu);return;}}

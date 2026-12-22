@@ -1,0 +1,154 @@
+== screen.ch.log
+ch xvfb                raw damage, vsock: view driver                                              rounds=3 n=1236 p50=16.93 p99=97.35 [31.29-119.27] 31.3fps 46.5MB/s
+ch xvfb                raw damage, vsock: view driver |  from capture                              rounds=3 n=2043 p50=5.69 p99=65.48 [25.29-86.40] 
+ch xvfb                raw damage, vsock: view driver |  from send                                 rounds=3 n=2043 p50=5.69 p99=65.48 [25.29-86.40] 
+ch xvfb                x11vnc: view vnc                                                            rounds=3 n=756 p50=45.34 p99=234.72 [102.31-368.22] 21.6fps 40.6MB/s
+ch xvfb                raw damage, shared memory: view driver                                      rounds=3 n=1362 p50=0.61 p99=15.62 [4.91-29.78] 86.5fps 58.2MB/s
+ch xvfb                raw damage, shared memory: view driver |  from capture                      rounds=3 n=4221 p50=0.11 p99=2.95 [0.24-12.22] 
+ch xvfb                raw damage, shared memory: view driver |  from send                         rounds=3 n=4221 p50=0.08 p99=2.78 [0.19-11.71] 
+ch xvfb                h264, vsock: view driver                                                    rounds=3 n=1361 p50=7.35 p99=35.63 [22.31-76.98] 60.3fps 3.3MB/s
+ch xvfb                h264, vsock: view driver |  from capture                                    rounds=3 n=2645 p50=6.25 p99=23.73 [14.33-45.88] 
+ch xvfb                h264, vsock: view driver |  from send                                       rounds=3 n=2645 p50=1.68 p99=10.29 [4.62-14.94] 
+ch xvfb                av1, vsock: view driver                                                     rounds=3 n=1350 p50=20.66 p99=54.80 [52.31-77.86] 52.9fps 1.8MB/s
+ch xvfb                av1, vsock: view driver |  from capture                                     rounds=3 n=2244 p50=17.04 p99=47.16 [42.09-63.02] 
+ch xvfb                av1, vsock: view driver |  from send                                        rounds=3 n=2244 p50=4.21 p99=9.38 [7.94-18.12] 
+ch xvfb                loop driver miss=0                                                          rounds=3 n=2591 p50=1.22 p99=8.42 [7.20-18.28] 
+ch xvfb                input driver lost=0                                                         rounds=3 n=4500 p50=0.20 p99=5.28 [2.86-6.82] 
+ch xvfb                loop vnc miss=0                                                             rounds=3 n=557 p50=65.75 p99=140.69 [107.75-164.87] 
+ch xvfb                input vnc lost=0                                                            rounds=3 n=4500 p50=2.52 p99=21.60 [17.09-25.04] 
+ch xvfb                input vnc lost=0 |  person takes over                                       rounds=3 n=8 p50=nan p99=nan [nan-nan] 
+ch xvfb                input vnc lost=0 |  AI returns after last person event                      rounds=3 n=24 p50=505.49 p99=513.11 [504.70-513.25] 
+ch xorg                raw damage, vsock: view driver                                              rounds=3 n=1149 p50=22.34 p99=100.96 [92.43-125.33] 42.7fps 52.8MB/s
+ch xorg                raw damage, vsock: view driver |  from capture                              rounds=3 n=1651 p50=12.46 p99=67.88 [65.92-101.39] 
+ch xorg                raw damage, vsock: view driver |  from send                                 rounds=3 n=1651 p50=12.46 p99=67.88 [65.92-101.39] 
+ch xorg                raw damage, shared memory: view driver                                      rounds=3 n=1364 p50=0.44 p99=5.09 [4.71-25.48] 102.8fps 58.0MB/s
+ch xorg                raw damage, shared memory: view driver |  from capture                      rounds=3 n=4178 p50=0.09 p99=0.49 [0.34-8.28] 
+ch xorg                raw damage, shared memory: view driver |  from send                         rounds=3 n=4178 p50=0.07 p99=0.35 [0.21-7.93] 
+ch xorg                loop driver miss=0                                                          rounds=3 n=647 p50=51.30 p99=57.13 [56.19-82.62] 
+ch xorg                input driver lost=0                                                         rounds=3 n=4500 p50=0.17 p99=11.12 [2.12-20.15] 
+ch xorg                input driver lost=0 |  person takes over                                    rounds=3 n=0 p50=nan p99=nan [nan-nan] 
+ch xorg                input driver lost=0 |  AI returns after last person event                   rounds=3 n=24 p50=504.77 p99=510.16 [507.75-512.69] 
+ch sway                raw damage, vsock: view driver                                              rounds=3 n=1353 p50=11.47 p99=65.73 [52.63-74.22] 29.9fps 57.5MB/s
+ch sway                raw damage, vsock: view driver |  from capture                              rounds=3 n=1353 p50=9.47 p99=46.21 [43.55-50.28] 
+ch sway                raw damage, vsock: view driver |  from send                                 rounds=3 n=1353 p50=9.10 p99=43.96 [43.42-48.99] 
+ch sway                raw damage, shared memory: view driver                                      rounds=3 n=1365 p50=1.18 p99=10.53 [8.80-15.96] 30.3fps 58.2MB/s
+ch sway                raw damage, shared memory: view driver |  from capture                      rounds=3 n=1365 p50=0.31 p99=4.17 [3.70-7.30] 
+ch sway                raw damage, shared memory: view driver |  from send                         rounds=3 n=1365 p50=0.19 p99=3.45 [2.83-5.89] 
+ch sway                loop driver miss=0                                                          rounds=3 n=1543 p50=17.49 p99=30.51 [19.32-31.64] 
+ch sway                input driver lost=0                                                         rounds=3 n=4500 p50=0.28 p99=6.61 [5.60-13.62] 
+ch sway                input driver lost=0 |  person takes over                                    rounds=3 n=24 p50=0.14 p99=0.55 [0.21-5.01] 
+ch sway                input driver lost=0 |  AI returns after last person event                   rounds=3 n=24 p50=502.58 p99=504.87 [504.81-523.92] 
+ch sway240             raw damage, vsock: view driver                                              rounds=3 n=1330 p50=6.44 p99=75.57 [18.82-101.58] 29.3fps 56.2MB/s
+ch sway240             raw damage, vsock: view driver |  from capture                              rounds=3 n=1330 p50=4.91 p99=56.52 [16.30-68.81] 
+ch sway240             raw damage, vsock: view driver |  from send                                 rounds=3 n=1330 p50=4.69 p99=56.42 [16.18-68.68] 
+ch sway240             raw damage, shared memory: view driver                                      rounds=3 n=1364 p50=0.99 p99=14.85 [3.64-31.89] 30.3fps 58.2MB/s
+ch sway240             raw damage, shared memory: view driver |  from capture                      rounds=3 n=1364 p50=0.26 p99=6.75 [1.71-13.79] 
+ch sway240             raw damage, shared memory: view driver |  from send                         rounds=3 n=1364 p50=0.16 p99=6.20 [0.27-11.80] 
+ch sway240             loop driver miss=0                                                          rounds=3 n=1929 p50=6.47 p99=26.41 [8.33-29.58] 
+ch sway240             input driver lost=0                                                         rounds=3 n=4500 p50=0.18 p99=2.91 [0.55-5.15] 
+== screen.fc.log
+fc xvfb                raw damage, vsock: view driver                                              rounds=3 n=1217 p50=33.18 p99=87.52 [53.76-110.45] 43.3fps 52.7MB/s
+fc xvfb                raw damage, vsock: view driver |  from capture                              rounds=3 n=2016 p50=12.85 p99=53.90 [21.75-84.29] 
+fc xvfb                raw damage, vsock: view driver |  from send                                 rounds=3 n=2016 p50=12.85 p99=53.90 [21.75-84.29] 
+fc xvfb                x11vnc: view vnc                                                            rounds=3 n=887 p50=42.58 p99=85.10 [49.18-529.76] 29.4fps 55.1MB/s
+fc xvfb                raw damage, shared memory: view driver                                      rounds=3 n=1363 p50=0.50 p99=10.28 [1.38-33.32] 79.9fps 58.2MB/s
+fc xvfb                raw damage, shared memory: view driver |  from capture                      rounds=3 n=3937 p50=0.11 p99=3.03 [0.23-7.10] 
+fc xvfb                raw damage, shared memory: view driver |  from send                         rounds=3 n=3937 p50=0.08 p99=3.02 [0.17-7.07] 
+fc xvfb                h264, vsock: view driver                                                    rounds=3 n=1365 p50=7.33 p99=21.74 [14.96-21.82] 59.4fps 3.3MB/s
+fc xvfb                h264, vsock: view driver |  from capture                                    rounds=3 n=2715 p50=6.43 p99=15.46 [11.77-16.07] 
+fc xvfb                h264, vsock: view driver |  from send                                       rounds=3 n=2715 p50=1.73 p99=5.75 [3.92-6.36] 
+fc xvfb                av1, vsock: view driver                                                     rounds=3 n=1364 p50=17.30 p99=49.22 [30.16-60.42] 58.5fps 1.9MB/s
+fc xvfb                av1, vsock: view driver |  from capture                                     rounds=3 n=2513 p50=16.29 p99=38.10 [29.14-42.93] 
+fc xvfb                av1, vsock: view driver |  from send                                        rounds=3 n=2513 p50=4.25 p99=9.95 [7.13-11.80] 
+fc xvfb                loop driver miss=0                                                          rounds=3 n=2683 p50=1.25 p99=10.67 [4.11-11.46] 
+fc xvfb                input driver lost=0                                                         rounds=3 n=4500 p50=0.22 p99=3.03 [0.27-5.10] 
+fc xvfb                loop vnc miss=0                                                             rounds=2 n=402 p50=57.70 p99=110.32 [86.93-133.72] 
+fc xvfb                input vnc lost=0                                                            rounds=2 n=3000 p50=2.90 p99=21.84 [14.72-28.95] 
+fc xvfb                input vnc lost=0 |  person takes over                                       rounds=2 n=0 p50=nan p99=nan [nan-nan] 
+fc xvfb                input vnc lost=0 |  AI returns after last person event                      rounds=2 n=16 p50=501.89 p99=507.36 [504.55-510.17] 
+fc xvfb                loop vnc miss=1                                                             rounds=1 n=177 p50=55.11 p99=492.81 [492.81-492.81] 
+fc xvfb                input vnc lost=1                                                            rounds=1 n=1499 p50=3.28 p99=76.19 [76.19-76.19] 
+fc xvfb                input vnc lost=1 |  person takes over                                       rounds=1 n=8 p50=4.60 p99=8.79 [8.79-8.79] 
+fc xvfb                input vnc lost=1 |  AI returns after last person event                      rounds=1 n=8 p50=510.58 p99=516.90 [516.90-516.90] 
+fc xorg                raw damage, vsock: view driver                                              rounds=3 n=1320 p50=0.84 p99=84.94 [4.05-89.25] 55.0fps 55.4MB/s
+fc xorg                raw damage, vsock: view driver |  from capture                              rounds=3 n=2545 p50=0.71 p99=49.59 [2.51-52.99] 
+fc xorg                raw damage, vsock: view driver |  from send                                 rounds=3 n=2545 p50=0.71 p99=49.59 [2.51-52.99] 
+fc xorg                raw damage, shared memory: view driver                                      rounds=3 n=1365 p50=0.39 p99=0.85 [0.81-30.29] 98.8fps 58.3MB/s
+fc xorg                raw damage, shared memory: view driver |  from capture                      rounds=3 n=3959 p50=0.09 p99=0.21 [0.18-3.41] 
+fc xorg                raw damage, shared memory: view driver |  from send                         rounds=3 n=3959 p50=0.06 p99=0.14 [0.14-3.40] 
+fc xorg                loop driver miss=0                                                          rounds=3 n=630 p50=51.34 p99=77.90 [51.77-100.27] 
+fc xorg                input driver lost=0                                                         rounds=3 n=4500 p50=1.06 p99=15.68 [6.49-18.66] 
+fc xorg                input driver lost=0 |  person takes over                                    rounds=3 n=24 p50=0.39 p99=5.28 [4.15-10.74] 
+fc xorg                input driver lost=0 |  AI returns after last person event                   rounds=3 n=24 p50=503.80 p99=510.47 [509.01-512.18] 
+fc sway                raw damage, vsock: view driver                                              rounds=3 n=1357 p50=3.70 p99=46.28 [39.21-74.52] 30.3fps 58.2MB/s
+fc sway                raw damage, vsock: view driver |  from capture                              rounds=3 n=1357 p50=2.43 p99=37.65 [26.08-57.86] 
+fc sway                raw damage, vsock: view driver |  from send                                 rounds=3 n=1357 p50=2.25 p99=37.48 [25.90-57.68] 
+fc sway                raw damage, shared memory: view driver                                      rounds=3 n=1365 p50=1.43 p99=5.88 [1.80-10.46] 30.3fps 58.2MB/s
+fc sway                raw damage, shared memory: view driver |  from capture                      rounds=3 n=1365 p50=0.36 p99=2.55 [0.46-2.83] 
+fc sway                raw damage, shared memory: view driver |  from send                         rounds=3 n=1365 p50=0.21 p99=2.29 [0.28-2.34] 
+fc sway                loop driver miss=0                                                          rounds=3 n=1599 p50=16.80 p99=25.25 [20.45-35.18] 
+fc sway                input driver lost=0                                                         rounds=3 n=4500 p50=0.15 p99=1.44 [1.07-11.05] 
+fc sway                input driver lost=0 |  person takes over                                    rounds=3 n=24 p50=0.13 p99=0.24 [0.17-0.82] 
+fc sway                input driver lost=0 |  AI returns after last person event                   rounds=3 n=24 p50=502.63 p99=504.81 [503.91-506.36] 
+fc sway240             raw damage, vsock: view driver                                              rounds=3 n=1324 p50=23.09 p99=77.58 [5.99-83.57] 29.3fps 56.2MB/s
+fc sway240             raw damage, vsock: view driver |  from capture                              rounds=3 n=1324 p50=15.57 p99=57.31 [4.84-64.31] 
+fc sway240             raw damage, vsock: view driver |  from send                                 rounds=3 n=1324 p50=15.45 p99=57.14 [4.71-64.06] 
+fc sway240             raw damage, shared memory: view driver                                      rounds=3 n=1365 p50=1.00 p99=3.23 [1.36-5.81] 30.3fps 58.2MB/s
+fc sway240             raw damage, shared memory: view driver |  from capture                      rounds=3 n=1365 p50=0.25 p99=0.97 [0.32-2.20] 
+fc sway240             raw damage, shared memory: view driver |  from send                         rounds=3 n=1365 p50=0.15 p99=0.77 [0.20-2.08] 
+fc sway240             loop driver miss=0                                                          rounds=3 n=2028 p50=5.85 p99=17.47 [12.71-26.23] 
+fc sway240             input driver lost=0                                                         rounds=3 n=4500 p50=0.30 p99=16.41 [2.59-23.80] 
+== transport.ch.log
+ch                     xfer vsock bytes=8294400 fps=30                                             rounds=3 n=1335 p50=6.70 p99=51.91 [42.75-149.85] 29.8fps 247MB/s
+ch                     xfer vsock bytes=8294400 fps=30 | VMM cpu %                                 47
+ch                     xfer vsock bytes=8294400 fps=60                                             rounds=3 n=2685 p50=6.78 p99=48.31 [27.08-92.52] 59.6fps 494MB/s
+ch                     xfer vsock bytes=8294400 fps=60 | VMM cpu %                                 86
+ch                     xfer vsock bytes=3110400 fps=60                                             rounds=3 n=2685 p50=2.12 p99=27.43 [13.75-36.07] 59.5fps 185MB/s
+ch                     xfer vsock bytes=3110400 fps=60 | VMM cpu %                                 35
+ch                     xfer vsock bytes=1920000 fps=60                                             rounds=3 n=2685 p50=1.89 p99=19.11 [13.94-27.04] 59.7fps 115MB/s
+ch                     xfer vsock bytes=1920000 fps=60 | VMM cpu %                                 24
+ch                     xfer vsock bytes=65536 fps=60                                               rounds=3 n=2685 p50=0.12 p99=2.10 [2.02-2.42] 60.0fps 4MB/s
+ch                     xfer vsock bytes=65536 fps=60 | VMM cpu %                                   3
+ch                     xfer vsock bytes=4096 fps=60                                                rounds=3 n=2685 p50=0.06 p99=0.29 [0.14-1.26] 60.0fps 0MB/s
+ch                     xfer vsock bytes=4096 fps=60 | VMM cpu %                                    2
+ch                     xfer vsock bytes=8294400 fps=0                                              rounds=3 n=8985 p50=7.90 p99=45.54 [29.33-117.79] 122.8fps 1018MB/s
+ch                     xfer vsock bytes=8294400 fps=0 | VMM cpu %                                  130
+ch                     xfer shm bytes=8294400 fps=30                                               rounds=3 n=1335 p50=2.54 p99=14.82 [4.69-15.89] 30.0fps 249MB/s
+ch                     xfer shm bytes=8294400 fps=30 |  header only                                rounds=3 n=1335 p50=1.44 p99=14.01 [3.62-15.17] 
+ch                     xfer shm bytes=8294400 fps=30 | VMM cpu %                                   4
+ch                     xfer shm bytes=8294400 fps=60                                               rounds=3 n=2685 p50=1.21 p99=9.75 [3.00-10.24] 60.0fps 498MB/s
+ch                     xfer shm bytes=8294400 fps=60 |  header only                                rounds=3 n=2685 p50=0.67 p99=9.25 [2.41-9.27] 
+ch                     xfer shm bytes=8294400 fps=60 | VMM cpu %                                   5
+ch                     xfer shm bytes=1920000 fps=60                                               rounds=3 n=2685 p50=0.26 p99=6.21 [0.52-8.25] 60.0fps 115MB/s
+ch                     xfer shm bytes=1920000 fps=60 |  header only                                rounds=3 n=2685 p50=0.18 p99=6.13 [0.42-8.13] 
+ch                     xfer shm bytes=1920000 fps=60 | VMM cpu %                                   3
+ch                     xfer shm bytes=8294400 fps=0                                                rounds=3 n=17985 p50=19.04 p99=138.39 [66.08-362.30] 606.8fps 5033MB/s
+ch                     xfer shm bytes=8294400 fps=0 |  header only                                 rounds=3 n=17985 p50=18.38 p99=137.77 [65.52-361.73] 
+ch                     xfer shm bytes=8294400 fps=0 | VMM cpu %                                    46
+== transport.fc.log
+fc                     xfer vsock bytes=8294400 fps=30                                             rounds=3 n=1335 p50=4.54 p99=203.42 [30.12-213.24] 20.0fps 166MB/s
+fc                     xfer vsock bytes=8294400 fps=30 | VMM cpu %                                 27
+fc                     xfer vsock bytes=8294400 fps=60                                             rounds=3 n=2685 p50=4.33 p99=77.80 [40.92-163.77] 55.6fps 461MB/s
+fc                     xfer vsock bytes=8294400 fps=60 | VMM cpu %                                 54
+fc                     xfer vsock bytes=3110400 fps=60                                             rounds=3 n=2685 p50=1.61 p99=13.76 [3.98-48.92] 60.0fps 187MB/s
+fc                     xfer vsock bytes=3110400 fps=60 | VMM cpu %                                 24
+fc                     xfer vsock bytes=1920000 fps=60                                             rounds=3 n=2685 p50=0.94 p99=6.16 [3.24-16.95] 60.0fps 115MB/s
+fc                     xfer vsock bytes=1920000 fps=60 | VMM cpu %                                 15
+fc                     xfer vsock bytes=65536 fps=60                                               rounds=3 n=2685 p50=0.09 p99=0.81 [0.30-4.35] 60.0fps 4MB/s
+fc                     xfer vsock bytes=65536 fps=60 | VMM cpu %                                   3
+fc                     xfer vsock bytes=4096 fps=60                                                rounds=3 n=2685 p50=0.05 p99=0.64 [0.38-1.00] 60.0fps 0MB/s
+fc                     xfer vsock bytes=4096 fps=60 | VMM cpu %                                    3
+fc                     xfer vsock bytes=8294400 fps=0                                              rounds=3 n=8985 p50=3.95 p99=15.48 [8.14-26.90] 244.1fps 2025MB/s
+fc                     xfer vsock bytes=8294400 fps=0 | VMM cpu %                                  198
+fc                     xfer shm bytes=8294400 fps=30                                               rounds=3 n=1335 p50=1.24 p99=4.25 [1.93-6.70] 30.0fps 249MB/s
+fc                     xfer shm bytes=8294400 fps=30 |  header only                                rounds=3 n=1335 p50=0.67 p99=3.37 [1.24-4.96] 
+fc                     xfer shm bytes=8294400 fps=30 | VMM cpu %                                   4
+fc                     xfer shm bytes=8294400 fps=60                                               rounds=3 n=2685 p50=1.15 p99=3.76 [3.33-17.32] 60.0fps 498MB/s
+fc                     xfer shm bytes=8294400 fps=60 |  header only                                rounds=3 n=2685 p50=0.64 p99=3.20 [2.25-16.77] 
+fc                     xfer shm bytes=8294400 fps=60 | VMM cpu %                                   5
+fc                     xfer shm bytes=1920000 fps=60                                               rounds=3 n=2685 p50=0.40 p99=2.44 [2.37-13.07] 60.0fps 115MB/s
+fc                     xfer shm bytes=1920000 fps=60 |  header only                                rounds=3 n=2685 p50=0.26 p99=2.25 [2.18-12.89] 
+fc                     xfer shm bytes=1920000 fps=60 | VMM cpu %                                   3
+fc                     xfer shm bytes=8294400 fps=0                                                rounds=3 n=17985 p50=22.67 p99=207.27 [32.94-307.79] 850.1fps 7051MB/s
+fc                     xfer shm bytes=8294400 fps=0 |  header only                                 rounds=3 n=17985 p50=22.07 p99=206.81 [32.27-306.76] 
+fc                     xfer shm bytes=8294400 fps=0 | VMM cpu %                                    55

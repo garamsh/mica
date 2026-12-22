@@ -52,5 +52,7 @@ CODECS="h264 av1" scripts/screen.sh fc 15 3 xvfb xorg sway sway240   # 2, 3, 4; 
 scripts/a11y.sh fc 3                                         # 5
 scripts/sound.sh fc 15 3                                     # 6; also ch
 scripts/restore.sh fc xvfb 3 1 4 8                           # 7; also ch, and sway
-scripts/summary.py results/*
+scripts/summary.py results/*.log
+
+scripts/remaining.sh                                         # only what results/README.md lists as missing
 ```

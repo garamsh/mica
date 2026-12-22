@@ -1,4 +1,4 @@
-// Sound under test through PipeWire. tone: an app that plays a time-coded mark every 250 ms.
+// Sound under test through PipeWire. tone: an app that plays a time-coded mark every 50 ms.
 // cap: the speaker driver, records a sink's monitor and pushes it to the host. mic: the microphone
 // driver, a source the host feeds. rec: an app that records and logs each mark's age.
 #include "common.h"
@@ -13,7 +13,7 @@ static float ring[RB];static volatile u32 rw_,rr_;
 static struct samples L;static int st8=-1;static u64 acc;
 static void mark(s64 t){pend[0]=0.5;for(int b=0;b<64;b++)pend[b+1]=(t>>b)&1?0.25:-0.25;pn=0;}
 static void proc(void*u){struct pw_buffer*b=pw_stream_dequeue_buffer(st);if(!b)return;struct spa_data*d=&b->buffer->datas[0];float*p=d->data;if(!p){pw_stream_queue_buffer(st,b);return;}
-  if(role==0||role==2){u32 n=d->maxsize/4;if(b->requested&&b->requested<n)n=b->requested;s64 t=now_ns();if(role==0&&t-last>250000000){last=t;mark(t);}
+  if(role==0||role==2){u32 n=d->maxsize/4;if(b->requested&&b->requested<n)n=b->requested;s64 t=now_ns();if(role==0&&t-last>50000000){last=t;mark(t);}
     for(u32 i=0;i<n;i++){if(role==0)p[i]=pn<65?pend[pn++]:0;else p[i]=rr_!=rw_?ring[rr_++%RB]:0;}
     if(role==2){u32 fill=rw_-rr_;if(fill>(u32)lat*4)rr_+=fill-lat*2;}
     d->chunk->offset=0;d->chunk->stride=4;d->chunk->size=n*4;}

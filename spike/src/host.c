@@ -40,11 +40,11 @@ out:;char nm[64];snprintf(nm,sizeof nm,"loop %s miss=%d",vnc?"vnc":"driver",miss
 static void input(double secs,int rate,int vnc){if(vnc)vopen();int in=vnc?0:vm_dial(uds,P_INPUT),lg=vm_dial(uds,P_APPLOG);usleep(100000);struct samples l={0};int lost=0,n=secs*rate;for(int i=0;i<n;i++){int x=100+(i%500),y=150+((i/500)%300);s64 t=now_ns();if(vnc)vptr(x,y,0);else{struct inev e={.type=I_MOVE,.t_send=t,.x=x,.y=y};wr(in,&e,sizeof e);}
     for(;;){struct pollfd p={lg,POLLIN};if(poll(&p,1,200)<=0){lost++;break;}struct applog a;if(rd(lg,&a,sizeof a)){printf("log ended\n");return;}if(a.type==I_MOVE&&fabsf(a.x-x)<1.5&&fabsf(a.y-y)<1.5){add(&l,a.t_recv-off-t);break;}}s64 w=t+1000000000LL/rate-now_ns();w+=(rs()%2000)*1000;if(w>0)slp(w/1e6);}
   char nm[64];snprintf(nm,sizeof nm,"input %s lost=%d",vnc?"vnc":"driver",lost);report(nm,&l);}
-// An AI moves at 200 Hz; a person starts for 0.5 s every 1.5 s. The AI keeps to x<900, the person to x>1000.
-static void*ai(void*p){int in=*(int*)p;for(u32 i=0;;i++){struct inev e={.type=I_MOVE,.x=100+i%700,.y=300,.actor=0};if(wr(in,&e,sizeof e))return 0;slp(5);}}
+// An AI moves at 200 Hz; a person starts for 0.5 s every 1.5 s. The AI keeps to x<450, the person to x>=600.
+static void*ai(void*p){int in=*(int*)p;for(u32 i=0;;i++){struct inev e={.type=I_MOVE,.x=100+i%350,.y=300,.actor=0};if(wr(in,&e,sizeof e))return 0;slp(5);}}
 static void actors(int rounds){int a=vm_dial(uds,P_INPUT),h=vm_dial(uds,P_INPUT),lg=vm_dial(uds,P_APPLOG);pthread_t t;pthread_create(&t,0,ai,&a);struct samples l={0},back={0};int leak=0,seen=0;struct applog e;
-  for(int r=0;r<rounds;r++){slp(1000);struct pollfd p={lg,POLLIN};while(poll(&p,1,0)>0)rd(lg,&e,sizeof e);s64 t0=now_ns(),lastp=0;int got=0;for(int i=0;i<60;i++){struct inev v={.type=I_MOVE,.x=1000+i,.y=400,.actor=1};lastp=now_ns();wr(h,&v,sizeof v);s64 u=now_ns()+8000000;while(now_ns()<u){if(poll(&p,1,1)<=0)continue;rd(lg,&e,sizeof e);if(e.x>950){if(!got){got=1;add(&l,e.t_recv-off-t0);}seen++;}else if(got)leak++;}}
-    for(;;){if(poll(&p,1,3000)<=0)break;rd(lg,&e,sizeof e);if(e.x<950){add(&back,e.t_recv-off-lastp);break;}}}
+  for(int r=0;r<rounds;r++){slp(1000);struct pollfd p={lg,POLLIN};while(poll(&p,1,0)>0)rd(lg,&e,sizeof e);s64 t0=now_ns(),lastp=0;int got=0;for(int i=0;i<60;i++){struct inev v={.type=I_MOVE,.x=600+i,.y=400,.actor=1};lastp=now_ns();wr(h,&v,sizeof v);s64 u=now_ns()+8000000;while(now_ns()<u){if(poll(&p,1,1)<=0)continue;rd(lg,&e,sizeof e);if(e.x>500){if(!got){got=1;add(&l,e.t_recv-off-t0);}seen++;}else if(got)leak++;}}
+    for(;;){if(poll(&p,1,3000)<=0)break;rd(lg,&e,sizeof e);if(e.x<500){add(&back,e.t_recv-off-lastp);break;}}}
   printf("actors person_events=%d ai_events_while_person_active=%d\n",seen,leak);report("  person takes over",&l);report("  AI returns after last person event",&back);}
 // Starts a restoring VMM (the arguments) and times its first frames. API_SOCK and API_BODY make it load a
 // Firecracker snapshot. "first frame" is a whole screen from the driver, "live" the first with a new time in it.
