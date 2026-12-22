@@ -7,7 +7,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: mvmd/convert/v1alpha1/convert.proto
+// source: mica/convert/v1alpha1/convert.proto
 
 package convertv1alpha1
 
@@ -24,7 +24,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ConvertService_Convert_FullMethodName = "/mvmd.convert.v1alpha1.ConvertService/Convert"
+	ConvertService_Convert_FullMethodName = "/mica.convert.v1alpha1.ConvertService/Convert"
 )
 
 // ConvertServiceClient is the client API for ConvertService service.
@@ -127,7 +127,7 @@ type ConvertService_ConvertServer = grpc.ClientStreamingServer[ConvertRequest, C
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var ConvertService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "mvmd.convert.v1alpha1.ConvertService",
+	ServiceName: "mica.convert.v1alpha1.ConvertService",
 	HandlerType: (*ConvertServiceServer)(nil),
 	Methods:     []grpc.MethodDesc{},
 	Streams: []grpc.StreamDesc{
@@ -137,5 +137,5 @@ var ConvertService_ServiceDesc = grpc.ServiceDesc{
 			ClientStreams: true,
 		},
 	},
-	Metadata: "mvmd/convert/v1alpha1/convert.proto",
+	Metadata: "mica/convert/v1alpha1/convert.proto",
 }

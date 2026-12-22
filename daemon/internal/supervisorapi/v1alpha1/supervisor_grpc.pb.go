@@ -1,8 +1,8 @@
-// The conversation between mvmd and one per-Machine supervisor, version
+// The conversation between micad and one per-Machine supervisor, version
 // v1alpha1, on the supervisor's Unix socket in the Machine's state directory.
 // Its meaning is fixed by ADR 0003 and docs/architecture/runtime.md §Fencing.
 //
-// Supervisors outlive an mvmd upgrade, so mvmd speaks to a supervisor of an
+// Supervisors outlive a micad upgrade, so micad speaks to a supervisor of an
 // earlier release: a field is only ever added, and a reader treats an absent
 // field as unknown.
 
@@ -10,7 +10,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: mvmd/supervisor/v1alpha1/supervisor.proto
+// source: mica/supervisor/v1alpha1/supervisor.proto
 
 package supervisorv1alpha1
 
@@ -27,9 +27,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	SupervisorService_Start_FullMethodName     = "/mvmd.supervisor.v1alpha1.SupervisorService/Start"
-	SupervisorService_SetExpiry_FullMethodName = "/mvmd.supervisor.v1alpha1.SupervisorService/SetExpiry"
-	SupervisorService_Inspect_FullMethodName   = "/mvmd.supervisor.v1alpha1.SupervisorService/Inspect"
+	SupervisorService_Start_FullMethodName     = "/mica.supervisor.v1alpha1.SupervisorService/Start"
+	SupervisorService_SetExpiry_FullMethodName = "/mica.supervisor.v1alpha1.SupervisorService/SetExpiry"
+	SupervisorService_Inspect_FullMethodName   = "/mica.supervisor.v1alpha1.SupervisorService/Inspect"
 )
 
 // SupervisorServiceClient is the client API for SupervisorService service.
@@ -200,7 +200,7 @@ func _SupervisorService_Inspect_Handler(srv interface{}, ctx context.Context, de
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var SupervisorService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "mvmd.supervisor.v1alpha1.SupervisorService",
+	ServiceName: "mica.supervisor.v1alpha1.SupervisorService",
 	HandlerType: (*SupervisorServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -217,5 +217,5 @@ var SupervisorService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "mvmd/supervisor/v1alpha1/supervisor.proto",
+	Metadata: "mica/supervisor/v1alpha1/supervisor.proto",
 }

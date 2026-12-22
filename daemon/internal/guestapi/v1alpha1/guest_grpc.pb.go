@@ -23,33 +23,33 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GuestService_Boot_FullMethodName            = "/mvmd.guest.v1alpha1.GuestService/Boot"
-	GuestService_UpdateNetwork_FullMethodName   = "/mvmd.guest.v1alpha1.GuestService/UpdateNetwork"
-	GuestService_CatchUp_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/CatchUp"
-	GuestService_CreateContainer_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/CreateContainer"
-	GuestService_StartContainer_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/StartContainer"
-	GuestService_StopContainer_FullMethodName   = "/mvmd.guest.v1alpha1.GuestService/StopContainer"
-	GuestService_DeleteContainer_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/DeleteContainer"
-	GuestService_Exec_FullMethodName            = "/mvmd.guest.v1alpha1.GuestService/Exec"
-	GuestService_ReadExecOutput_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/ReadExecOutput"
-	GuestService_Signal_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Signal"
-	GuestService_WriteExecInput_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/WriteExecInput"
-	GuestService_ResizeTerminal_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/ResizeTerminal"
-	GuestService_WatchProbes_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/WatchProbes"
-	GuestService_ReadFile_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/ReadFile"
-	GuestService_WriteFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/WriteFile"
-	GuestService_PatchFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/PatchFile"
-	GuestService_RemoveFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/RemoveFile"
-	GuestService_ListFiles_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/ListFiles"
-	GuestService_SearchFiles_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/SearchFiles"
-	GuestService_Terminate_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/Terminate"
-	GuestService_FindDisk_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/FindDisk"
-	GuestService_ReleaseDisk_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/ReleaseDisk"
-	GuestService_GrowDisk_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/GrowDisk"
-	GuestService_OnlineVcpus_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/OnlineVcpus"
-	GuestService_ApplyPlugins_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/ApplyPlugins"
-	GuestService_Health_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Health"
-	GuestService_Hello_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Hello"
+	GuestService_Boot_FullMethodName            = "/mica.guest.v1alpha1.GuestService/Boot"
+	GuestService_UpdateNetwork_FullMethodName   = "/mica.guest.v1alpha1.GuestService/UpdateNetwork"
+	GuestService_CatchUp_FullMethodName         = "/mica.guest.v1alpha1.GuestService/CatchUp"
+	GuestService_CreateContainer_FullMethodName = "/mica.guest.v1alpha1.GuestService/CreateContainer"
+	GuestService_StartContainer_FullMethodName  = "/mica.guest.v1alpha1.GuestService/StartContainer"
+	GuestService_StopContainer_FullMethodName   = "/mica.guest.v1alpha1.GuestService/StopContainer"
+	GuestService_DeleteContainer_FullMethodName = "/mica.guest.v1alpha1.GuestService/DeleteContainer"
+	GuestService_Exec_FullMethodName            = "/mica.guest.v1alpha1.GuestService/Exec"
+	GuestService_ReadExecOutput_FullMethodName  = "/mica.guest.v1alpha1.GuestService/ReadExecOutput"
+	GuestService_Signal_FullMethodName          = "/mica.guest.v1alpha1.GuestService/Signal"
+	GuestService_WriteExecInput_FullMethodName  = "/mica.guest.v1alpha1.GuestService/WriteExecInput"
+	GuestService_ResizeTerminal_FullMethodName  = "/mica.guest.v1alpha1.GuestService/ResizeTerminal"
+	GuestService_WatchProbes_FullMethodName     = "/mica.guest.v1alpha1.GuestService/WatchProbes"
+	GuestService_ReadFile_FullMethodName        = "/mica.guest.v1alpha1.GuestService/ReadFile"
+	GuestService_WriteFile_FullMethodName       = "/mica.guest.v1alpha1.GuestService/WriteFile"
+	GuestService_PatchFile_FullMethodName       = "/mica.guest.v1alpha1.GuestService/PatchFile"
+	GuestService_RemoveFile_FullMethodName      = "/mica.guest.v1alpha1.GuestService/RemoveFile"
+	GuestService_ListFiles_FullMethodName       = "/mica.guest.v1alpha1.GuestService/ListFiles"
+	GuestService_SearchFiles_FullMethodName     = "/mica.guest.v1alpha1.GuestService/SearchFiles"
+	GuestService_Terminate_FullMethodName       = "/mica.guest.v1alpha1.GuestService/Terminate"
+	GuestService_FindDisk_FullMethodName        = "/mica.guest.v1alpha1.GuestService/FindDisk"
+	GuestService_ReleaseDisk_FullMethodName     = "/mica.guest.v1alpha1.GuestService/ReleaseDisk"
+	GuestService_GrowDisk_FullMethodName        = "/mica.guest.v1alpha1.GuestService/GrowDisk"
+	GuestService_OnlineVcpus_FullMethodName     = "/mica.guest.v1alpha1.GuestService/OnlineVcpus"
+	GuestService_ApplyPlugins_FullMethodName    = "/mica.guest.v1alpha1.GuestService/ApplyPlugins"
+	GuestService_Health_FullMethodName          = "/mica.guest.v1alpha1.GuestService/Health"
+	GuestService_Hello_FullMethodName           = "/mica.guest.v1alpha1.GuestService/Hello"
 )
 
 // GuestServiceClient is the client API for GuestService service.
@@ -159,7 +159,7 @@ type GuestServiceClient interface {
 	// agent has taken the request, not when the Machine has ended. A repeat
 	// sends SIGTERM again.
 	Terminate(ctx context.Context, in *TerminateRequest, opts ...grpc.CallOption) (*TerminateResponse, error)
-	// Find the block device of a disk mvmd has just hot-plugged: the agent asks
+	// Find the block device of a disk micad has just hot-plugged: the agent asks
 	// the kernel to rescan the PCI bus, since the VMM sends no hotplug
 	// notification, and takes the one virtio block device that appears. It
 	// records disk_id against that device and returns it. A repeat for a
@@ -175,7 +175,7 @@ type GuestServiceClient interface {
 	// mount_path and read_only, or it is FAILED_PRECONDITION; once the mount
 	// is made a repeat does not make it again.
 	FindDisk(ctx context.Context, in *FindDiskRequest, opts ...grpc.CallOption) (*FindDiskResponse, error)
-	// Release the device FindDisk recorded under disk_id so that mvmd can
+	// Release the device FindDisk recorded under disk_id so that micad can
 	// unplug it: the agent opens the block device exclusively, which the kernel
 	// refuses while the device or a partition of it is mounted or otherwise
 	// claimed, and that is FAILED_PRECONDITION with a DiskInUse detail;
@@ -186,7 +186,7 @@ type GuestServiceClient interface {
 	// release succeeds. A disk_id the agent never found is NOT_FOUND. It is
 	// served before Boot has succeeded.
 	ReleaseDisk(ctx context.Context, in *ReleaseDiskRequest, opts ...grpc.CallOption) (*ReleaseDiskResponse, error)
-	// Read the size of a found disk again, after mvmd has grown its backing,
+	// Read the size of a found disk again, after micad has grown its backing,
 	// and grow the ext4 filesystem the agent mounted for it online to fill the
 	// device (EXT4_IOC_RESIZE_FS). It returns the device's size in bytes. A
 	// disk with no mount only has its size read. A repeat grows nothing. A
@@ -207,7 +207,7 @@ type GuestServiceClient interface {
 	// Make the plugins listed the ones merged over /usr, /opt and /etc, in the
 	// order given, the first lowest (ADR 0122 item 4). The agent mounts each
 	// layer's EROFS, found by its filesystem UUID among the block devices, which
-	// mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+	// micad has hot-plugged and named to FindDisk first; it refuses a plugin built
 	// for another base, by the request's base and by the extension-release file
 	// the layer may carry, with a PluginRefused detail and nothing changed. It
 	// stops the services of the plugins that leave, mounts each tree's new
@@ -663,7 +663,7 @@ type GuestServiceServer interface {
 	// agent has taken the request, not when the Machine has ended. A repeat
 	// sends SIGTERM again.
 	Terminate(context.Context, *TerminateRequest) (*TerminateResponse, error)
-	// Find the block device of a disk mvmd has just hot-plugged: the agent asks
+	// Find the block device of a disk micad has just hot-plugged: the agent asks
 	// the kernel to rescan the PCI bus, since the VMM sends no hotplug
 	// notification, and takes the one virtio block device that appears. It
 	// records disk_id against that device and returns it. A repeat for a
@@ -679,7 +679,7 @@ type GuestServiceServer interface {
 	// mount_path and read_only, or it is FAILED_PRECONDITION; once the mount
 	// is made a repeat does not make it again.
 	FindDisk(context.Context, *FindDiskRequest) (*FindDiskResponse, error)
-	// Release the device FindDisk recorded under disk_id so that mvmd can
+	// Release the device FindDisk recorded under disk_id so that micad can
 	// unplug it: the agent opens the block device exclusively, which the kernel
 	// refuses while the device or a partition of it is mounted or otherwise
 	// claimed, and that is FAILED_PRECONDITION with a DiskInUse detail;
@@ -690,7 +690,7 @@ type GuestServiceServer interface {
 	// release succeeds. A disk_id the agent never found is NOT_FOUND. It is
 	// served before Boot has succeeded.
 	ReleaseDisk(context.Context, *ReleaseDiskRequest) (*ReleaseDiskResponse, error)
-	// Read the size of a found disk again, after mvmd has grown its backing,
+	// Read the size of a found disk again, after micad has grown its backing,
 	// and grow the ext4 filesystem the agent mounted for it online to fill the
 	// device (EXT4_IOC_RESIZE_FS). It returns the device's size in bytes. A
 	// disk with no mount only has its size read. A repeat grows nothing. A
@@ -711,7 +711,7 @@ type GuestServiceServer interface {
 	// Make the plugins listed the ones merged over /usr, /opt and /etc, in the
 	// order given, the first lowest (ADR 0122 item 4). The agent mounts each
 	// layer's EROFS, found by its filesystem UUID among the block devices, which
-	// mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+	// micad has hot-plugged and named to FindDisk first; it refuses a plugin built
 	// for another base, by the request's base and by the extension-release file
 	// the layer may carry, with a PluginRefused detail and nothing changed. It
 	// stops the services of the plugins that leave, mounts each tree's new
@@ -1288,7 +1288,7 @@ func _GuestService_Hello_Handler(srv interface{}, ctx context.Context, dec func(
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var GuestService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "mvmd.guest.v1alpha1.GuestService",
+	ServiceName: "mica.guest.v1alpha1.GuestService",
 	HandlerType: (*GuestServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{

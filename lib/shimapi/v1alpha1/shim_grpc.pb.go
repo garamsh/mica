@@ -1,4 +1,4 @@
-// The mvmd shim API, version v1alpha1: what containerd's shim for mvmd asks the
+// The MICA shim API, version v1alpha1: what containerd's shim for micad asks the
 // node agent on its node. Its meaning is fixed by docs/architecture/shim-api.md;
 // this file is the encoding.
 
@@ -6,7 +6,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             (unknown)
-// source: mvmd/shim/v1alpha1/shim.proto
+// source: mica/shim/v1alpha1/shim.proto
 
 package v1alpha1
 
@@ -23,14 +23,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ShimService_Info_FullMethodName   = "/mvmd.shim.v1alpha1.ShimService/Info"
-	ShimService_Create_FullMethodName = "/mvmd.shim.v1alpha1.ShimService/Create"
-	ShimService_Start_FullMethodName  = "/mvmd.shim.v1alpha1.ShimService/Start"
-	ShimService_Exec_FullMethodName   = "/mvmd.shim.v1alpha1.ShimService/Exec"
-	ShimService_Kill_FullMethodName   = "/mvmd.shim.v1alpha1.ShimService/Kill"
-	ShimService_Wait_FullMethodName   = "/mvmd.shim.v1alpha1.ShimService/Wait"
-	ShimService_State_FullMethodName  = "/mvmd.shim.v1alpha1.ShimService/State"
-	ShimService_Delete_FullMethodName = "/mvmd.shim.v1alpha1.ShimService/Delete"
+	ShimService_Info_FullMethodName   = "/mica.shim.v1alpha1.ShimService/Info"
+	ShimService_Create_FullMethodName = "/mica.shim.v1alpha1.ShimService/Create"
+	ShimService_Start_FullMethodName  = "/mica.shim.v1alpha1.ShimService/Start"
+	ShimService_Exec_FullMethodName   = "/mica.shim.v1alpha1.ShimService/Exec"
+	ShimService_Kill_FullMethodName   = "/mica.shim.v1alpha1.ShimService/Kill"
+	ShimService_Wait_FullMethodName   = "/mica.shim.v1alpha1.ShimService/Wait"
+	ShimService_State_FullMethodName  = "/mica.shim.v1alpha1.ShimService/State"
+	ShimService_Delete_FullMethodName = "/mica.shim.v1alpha1.ShimService/Delete"
 )
 
 // ShimServiceClient is the client API for ShimService service.
@@ -376,7 +376,7 @@ func _ShimService_Delete_Handler(srv interface{}, ctx context.Context, dec func(
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var ShimService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "mvmd.shim.v1alpha1.ShimService",
+	ServiceName: "mica.shim.v1alpha1.ShimService",
 	HandlerType: (*ShimServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
@@ -413,5 +413,5 @@ var ShimService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "mvmd/shim/v1alpha1/shim.proto",
+	Metadata: "mica/shim/v1alpha1/shim.proto",
 }
