@@ -1,0 +1,4 @@
+<script>
+/* Added to the end of the saved page: with #live the heading's name carries the time every 200 ms. */
+if (location.hash === "#live") setInterval(() => document.querySelector("h1").setAttribute("aria-label", "T=" + (performance.timeOrigin + performance.now()).toFixed(2)), 200);
+</script>
