@@ -17,10 +17,10 @@ A plugin's config names its services as command lines and nothing about when the
 
 1. **A plugin declares where its services listen.** The config blob gains the optional `listens`, a list of `tcp:<port>` (on any of the guest's addresses) and `unix:<path>` (as the service binds it), which `mvmctl plugin build --listen` writes. The config's media type is unchanged: a node agent from before ignores the field.
 2. **The snapshot is taken once every declared address listens.** After the merge, and before the wait of ADR 0172 item 3, the node agent reads the guest's `/proc/1/net/tcp`, `tcp6` and `unix` through Read file until each address of each baked plugin is there in the listening state. It connects to nothing, so no service meets a client before the snapshot.
-3. **The wait is at most one minute, for all baked plugins together.** Past it the snapshot is taken as it is, and the node agent logs a warning naming the template, the Machine and each plugin's address that does not listen.
+3. **The wait is at most one minute, for all baked plugins together.** Past it the snapshot is taken as it is, and the node agent logs a warning naming the template, the Machine and each plugin's address that does not listen, or saying that the guest's tables could not be read. A Machine that stops running ends the wait, and no snapshot is made.
 4. **A plugin that declares nothing is not waited for**, so one released before this decision is baked as it was.
 5. **A restore waits for nothing new.** The wait is in the template's own Machine, and the node agent wakes claimed warm pool Sandboxes in a loop of its own, which a snapshot being made does not hold up.
-6. **`display` declares `tcp:5900` and `tcp:6080`.**
+6. **`display` declares `tcp:5900` and `tcp:6080`, and `docker` `unix:/var/run/docker.sock`**, the path `dockerd` binds by default (seen in `/proc/1/net/unix` with Docker 29.10.2). Both Features move to version 1.0.1, since a release builds only a version not yet published.
 
 ## What this amends
 
@@ -30,8 +30,9 @@ A plugin's config names its services as command lines and nothing about when the
 
 - A Sandbox restored from a combination whose plugins declare their addresses accepts connections there from its restore on.
 - A plugin gains the wait only when it is built again with `--listen` and the template names the new digest, which is another key and so another snapshot.
+- A node agent from before this decision ignores `listens` and snapshots such a plugin without waiting. The key does not tell the two apart, so after the node agent's upgrade that snapshot stays in use until its key changes or it is dropped.
 - A service that never listens costs each making of its snapshot one minute, during which the node makes no other template snapshot.
-- Listening is not serving: a service that listens before it can answer, or that listens on nothing, needs more than this declares.
+- Listening is not serving: a service that listens before it can answer, or that listens on nothing, needs more than this declares. `dockerd` is one: it binds its socket before its engine is up, so a client right after a restore connects and may wait for the first answer.
 
 ## Signs the decision was wrong
 

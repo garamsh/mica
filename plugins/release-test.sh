@@ -36,7 +36,8 @@ done <"$work/build"
 grep -q -- '--service mvmd-docker' "$work/build" || fail "docker's build names no mvmd-docker service"
 [ "$(grep -oE -- '--service mvmd-display-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = \
   "mvmd-display-screen mvmd-display-wm mvmd-display-vnc mvmd-display-web " ] || fail "display's services are not the screen, wm, vnc and web in order"
-[ "$(grep -oE -- '--listen [^ ]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = "tcp:5900 tcp:6080 " ] || fail "display's services are not declared to listen on 5900 and 6080"
+[ "$(grep -oE -- '--listen [^ ]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = "unix:/var/run/docker.sock tcp:5900 tcp:6080 " ] \
+  || fail "docker is not declared to listen on its socket, and display on 5900 and 6080"
 
 tags=$("$here/release.sh" tags r.example/plugins/ | tr '\n' ' ')
 for id in node python go rust docker display git-trailer; do

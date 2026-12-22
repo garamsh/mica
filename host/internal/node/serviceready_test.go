@@ -1,9 +1,11 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -132,11 +134,97 @@ func TestTemplateSnapshot_WaitsForTheBakedServicesToListen(t *testing.T) {
 	}
 }
 
-// A claimed warm pool's VM is restored while a template snapshot waits for a
-// service that does not listen.
-func TestTemplates_WakesAClaimedSandboxWhileASnapshotWaits(t *testing.T) {
+// A read of the guest's tables that never answers is logged as such, not as
+// services that do not listen, and the snapshot is taken all the same.
+func TestTemplateSnapshot_SaysWhenTheGuestsTablesCannotBeRead(t *testing.T) {
+	f := newBakeFixture(t, map[string]string{workspaceapi.AnnotationPrebake: `[["docker"]]`}, "tcp:6080")
+	var logged syncBuffer
+	f.templates.log = slog.New(slog.NewJSONHandler(&logged, nil))
+	f.templates.interval = 2 * time.Millisecond
+	f.templates.servicesTimeout = 50 * time.Millisecond
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	f.rt.onReadFile = func(string) { <-stuck }
+
+	f.start(t)
+	f.settle(t)
+	f.pass(t, 3)
+	f.record(t, f.dockerCombination(t))
+	assert.Empty(t, logsOf(t, &logged, "a template snapshot is taken before its plugins' services listen"))
+	warned := logsOf(t, &logged, "a template snapshot is taken without knowing whether its plugins' services listen: the guest's socket tables could not be read")
+	require.Len(t, warned, 1)
+	assert.Contains(t, warned[0]["error"], guestTCP)
+	assert.NotContains(t, warned[0], "missing")
+}
+
+// A template's Machine that goes down while its services are waited for ends
+// the wait, and the snapshot is not made.
+func TestTemplateSnapshot_StopsWaitingForAMachineThatEnded(t *testing.T) {
+	f := newBakeFixture(t, map[string]string{workspaceapi.AnnotationPrebake: `[["docker"]]`}, "tcp:6080")
+	var logged syncBuffer
+	f.templates.log = slog.New(slog.NewJSONHandler(&logged, nil))
+	f.templates.interval = 2 * time.Millisecond
+	f.templates.servicesTimeout = 5 * time.Second
+	f.rt.files[guestTCP] = []byte("sl local_address\n")
+	f.rt.onReadFile = func(string) {
+		f.rt.mu.Lock()
+		var ids []string
+		for id := range f.rt.machines {
+			if strings.HasPrefix(id, "template-") {
+				ids = append(ids, id)
+			}
+		}
+		f.rt.mu.Unlock()
+		for _, id := range ids {
+			f.rt.setState(id, v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+		}
+	}
+
+	f.start(t)
+	f.settle(t)
+	f.pass(t, 3)
+	assert.Len(t, f.shim.recs.Templates, 1, "only the template's own snapshot is made")
+	failed := logsOf(t, &logged, "make a template snapshot")
+	require.Len(t, failed, 1)
+	assert.Contains(t, failed[0]["error"], "not running")
+	assert.NotContains(t, logged.String(), "a template snapshot is taken", "the wait ended before its bound")
+}
+
+func TestReadGuestFile_RefusesAFileOverItsLimit(t *testing.T) {
+	rt := newFakeRuntime()
+	client := rt.serve(t)
+	rt.setState("m", v1alpha2.MachineState_MACHINE_STATE_RUNNING)
+	rt.files[guestTCP] = []byte("0123456789")
+
+	got, err := readGuestFile(t.Context(), client, "m", guestTCP, 10)
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789", got)
+	_, err = readGuestFile(t.Context(), client, "m", guestTCP, 9)
+	assert.ErrorContains(t, err, "more than 9 bytes")
+}
+
+// claimedSandboxes is fakeSandboxes whose Sandboxes lose their labels, a warm
+// pool's among them, once claimed is set, while others read them.
+type claimedSandboxes struct {
+	*fakeSandboxes
+	claimed atomic.Bool
+}
+
+func (c *claimedSandboxes) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (SandboxObject, error) {
+	obj, err := c.fakeSandboxes.Sandbox(ctx, ref)
+	if c.claimed.Load() {
+		obj.Labels = nil
+	}
+	return obj, err
+}
+
+// Run restores a warm pool's VM once it is claimed while a template snapshot
+// waits for a service that does not listen.
+func TestTemplatesRun_WakesAClaimedSandboxWhileASnapshotWaits(t *testing.T) {
 	f := newBakeFixture(t, map[string]string{workspaceapi.AnnotationPrebake: `[["docker"]]`}, "tcp:6080")
 	f.templates.interval = 2 * time.Millisecond
+	sandboxes := &claimedSandboxes{fakeSandboxes: f.sandboxes}
+	f.templates.sandboxes = sandboxes
 	waiting := make(chan struct{}, 1)
 	f.rt.onReadFile = func(string) {
 		select {
@@ -148,25 +236,32 @@ func TestTemplates_WakesAClaimedSandboxWhileASnapshotWaits(t *testing.T) {
 	f.pass(t, 1)
 	f.record(t, "")
 	pool := f.startListing(t, "[]", map[string]string{labelWarmPool: "h"})
-	require.NotNil(t, record(t, f.shim, pool).Disk, "the pool's VM waits on the node's disk")
-	delete(f.sandboxes.objects[nodeapi.Sandbox{Namespace: "team-a", Name: "ws-2"}].Labels, labelWarmPool)
-
 	f.settle(t)
+	snapshots := func() int {
+		f.shim.mu.Lock()
+		defer f.shim.mu.Unlock()
+		return len(f.shim.recs.Templates)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		f.templates.makeSnapshots(t.Context())
+		f.templates.Run(ctx)
 	}()
-	<-waiting
-	f.templates.wakeClaimed(t.Context())
-	assert.Nil(t, record(t, f.shim, pool).Disk, "the claim restores it")
+	defer func() { cancel(); <-done }()
 	select {
-	case <-done:
-		t.Fatal("the snapshot did not wait")
-	default:
+	case <-waiting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no snapshot waits for the service")
 	}
+	require.NotNil(t, record(t, f.shim, pool).Disk, "the pool's VM waits on the node's disk until the claim")
+	sandboxes.claimed.Store(true)
+	assert.Eventually(t, func() bool { return record(t, f.shim, pool).Disk == nil }, 5*time.Second, 2*time.Millisecond, "the claim restores it")
+	assert.Equal(t, 1, snapshots(), "the combination's snapshot still waits")
+
 	f.rt.mu.Lock()
 	f.rt.files[guestTCP] = []byte(procTCP)
 	f.rt.mu.Unlock()
-	<-done
+	assert.Eventually(t, func() bool { return snapshots() == 2 }, 10*time.Second, 2*time.Millisecond, "it is made once the service listens")
 }

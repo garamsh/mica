@@ -1,6 +1,6 @@
 {
   "id": "display",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "Display",
   "description": "A virtual screen with a light window manager, a VNC server on the guest's loopback and websockify on port 6080, for a workspace that shows a screen.",
   "options": {

@@ -51,7 +51,7 @@ spec:
           image: <base image>@sha256:<digest>
 ```
 
-When a port does not listen within a minute, the snapshot is taken all the same and the node agent logs `a template snapshot is taken before its plugins' services listen`, with the missing ports. A `display` plugin built without `--listen`, as in releases up to v0.1.0-dev.23, is not waited for: its first connections after a restore can be refused for some seconds. Name the digest of a newer build in the template to change that.
+When a port does not listen within a minute, the snapshot is taken all the same and the node agent logs `a template snapshot is taken before its plugins' services listen`, with the missing ports, or that the guest's socket tables could not be read. The `display` plugin of version 1.0.0, built without `--listen`, is not waited for: its first connections after a restore can be refused for some seconds. Name the digest of version 1.0.1 or later in the template to change that.
 
 A Sandbox is made from the template through a warm pool: a `SandboxClaim` names a pool in `warmPoolRef`, which is required, and the pool names the template in `sandboxTemplateRef`:
 
