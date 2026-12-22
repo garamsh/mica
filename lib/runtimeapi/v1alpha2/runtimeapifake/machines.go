@@ -64,6 +64,10 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 		return
 	}
 	m.pb.State = state
+	m.pb.VmmVersion = ""
+	if m.running() {
+		m.pb.VmmVersion = DriverVersion
+	}
 	switch state {
 	case v1alpha2.MachineState_MACHINE_STATE_RUNNING:
 		if m.pb.GetGuestAgent() == nil && m.pb.GetOsBoot() == nil {

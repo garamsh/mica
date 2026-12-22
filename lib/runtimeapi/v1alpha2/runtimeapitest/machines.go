@@ -102,6 +102,7 @@ func Lifecycle(t *testing.T, cfg Config) {
 	_, err = r.c.ResumeMachine(r.ctx(), &v1alpha2.ResumeMachineRequest{MachineId: id})
 	r.kind(err, v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "resume a Created Machine")
 	r.state(id, v1alpha2.MachineState_MACHINE_STATE_CREATED, "refused calls")
+	assert.Empty(t, r.inspect(id).GetVmmVersion(), "a Created Machine runs in no VMM")
 
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), r.start(id).GetState().String(), "start")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), r.start(id).GetState().String(), "a repeated start succeeds")
@@ -110,6 +111,9 @@ func Lifecycle(t *testing.T, cfg Config) {
 	assert.Equal(t, driver.GetName(), running.GetDriver().GetName(), "the Driver in service")
 	assert.Equal(t, driver.GetVersion(), running.GetDriver().GetVersion(), "the Driver in service")
 	assert.Regexp(t, sha256Hex, running.GetKernelDigest(), "the digest of the kernel the guest booted")
+	if r.info().GetRelease() >= 15 {
+		assert.Equal(t, driver.GetVersion(), running.GetVmmVersion(), "a Machine just started runs in the VMM of the Driver in service")
+	}
 	assert.True(t, proto.Equal(running, r.inspect(id)), "a read changes nothing")
 
 	_, err = r.c.DeleteMachine(r.ctx(), &v1alpha2.DeleteMachineRequest{MachineId: id})
@@ -135,9 +139,11 @@ func Lifecycle(t *testing.T, cfg Config) {
 	require.GreaterOrEqual(t, i, 0, "List reports the Machine")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), list.GetMachines()[i].GetState().String())
 	assert.Equal(t, cfg.ImageDigest, list.GetMachines()[i].GetImageDigest())
+	assert.Equal(t, running.GetVmmVersion(), list.GetMachines()[i].GetVmmVersion(), "List and Inspect report one VMM")
 
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED.String(), r.stop(id).GetState().String(), "stop")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED.String(), r.stop(id).GetState().String(), "a repeated stop succeeds")
+	assert.Empty(t, r.inspect(id).GetVmmVersion(), "a Stopped Machine runs in no VMM")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING.String(), r.start(id).GetState().String(), "a start from Stopped")
 	r.stop(id)
 

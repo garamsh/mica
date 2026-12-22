@@ -327,6 +327,12 @@ message Machine {
   // the Machine and in the record of a snapshot of it; empty for an image-form
   // or OS-form Machine and for a Pod-form one with none.
   repeated Container containers = 33;
+  // The version of the VMM the Machine runs in while it is Running or Paused
+  // (release 15), and empty in any other state. An upgrade of the node leaves
+  // a VMM running, so it can differ from driver.version, the one the node
+  // starts and restores Machines with; a snapshot of the Machine then records
+  // this one and the node refuses to restore it.
+  string vmm_version = 34;
 }
 
 // Hardware is what a start gives a Created or Stopped Machine beyond its

@@ -1444,7 +1444,13 @@ type Machine struct {
 	// The Machine's containers (release 10), ordered by name, in every state of
 	// the Machine and in the record of a snapshot of it; empty for an image-form
 	// or OS-form Machine and for a Pod-form one with none.
-	Containers    []*Container `protobuf:"bytes,33,rep,name=containers,proto3" json:"containers,omitempty"`
+	Containers []*Container `protobuf:"bytes,33,rep,name=containers,proto3" json:"containers,omitempty"`
+	// The version of the VMM the Machine runs in while it is Running or Paused
+	// (release 15), and empty in any other state. An upgrade of the node leaves
+	// a VMM running, so it can differ from driver.version, the one the node
+	// starts and restores Machines with; a snapshot of the Machine then records
+	// this one and the node refuses to restore it.
+	VmmVersion    string `protobuf:"bytes,34,opt,name=vmm_version,json=vmmVersion,proto3" json:"vmm_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1708,6 +1714,13 @@ func (x *Machine) GetContainers() []*Container {
 		return x.Containers
 	}
 	return nil
+}
+
+func (x *Machine) GetVmmVersion() string {
+	if x != nil {
+		return x.VmmVersion
+	}
+	return ""
 }
 
 // Hardware is what a start gives a Created or Stopped Machine beyond its
@@ -11777,7 +11790,7 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"mount_path\x18\x03 \x01(\tR\tmountPath\"6\n" +
 	"\x06Driver\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\"\xf9\r\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\"\x9a\x0e\n" +
 	"\aMachine\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x129\n" +
 	"\x05state\x18\x02 \x01(\x0e2#.mvmd.runtime.v1alpha2.MachineStateR\x05state\x12.\n" +
@@ -11816,7 +11829,9 @@ const file_mvmd_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x03pod\x18  \x01(\v2\x1e.mvmd.runtime.v1alpha2.PodFormR\x03pod\x12@\n" +
 	"\n" +
 	"containers\x18! \x03(\v2 .mvmd.runtime.v1alpha2.ContainerR\n" +
-	"containers\x1a>\n" +
+	"containers\x12\x1f\n" +
+	"\vvmm_version\x18\" \x01(\tR\n" +
+	"vmmVersion\x1a>\n" +
 	"\x10AnnotationsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x11\n" +

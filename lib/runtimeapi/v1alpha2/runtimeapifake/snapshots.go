@@ -157,6 +157,7 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 	}
 	pb.RoutedPrefixes = routed
 	pb.State = v1alpha2.MachineState_MACHINE_STATE_RUNNING
+	pb.VmmVersion = DriverVersion
 	pb.NetworkPolicy = proto.CloneOf(req.GetNetworkPolicy())
 	if pb.NetworkPolicy == nil {
 		pb.NetworkPolicy = &v1alpha2.NetworkPolicy{}

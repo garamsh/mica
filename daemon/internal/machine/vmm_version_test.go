@@ -2,6 +2,7 @@ package machine_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,6 +21,16 @@ func (e *env) upgradeVMM(t *testing.T, version string) {
 	info.Version = version
 	e.driver = memory.NewDriver(info)
 	e.svc = e.reopenedWith(t)
+}
+
+// listed is the Machine id as List gives it.
+func (e *env) listed(t *testing.T, id machine.MachineID) machine.Machine {
+	t.Helper()
+	list, err := e.svc.List(context.Background())
+	require.NoError(t, err)
+	i := slices.IndexFunc(list, func(m machine.Machine) bool { return m.ID == id })
+	require.GreaterOrEqual(t, i, 0, "List gives Machine %s", id)
+	return list[i]
 }
 
 // A VM goes on in the VMM it was started in through an upgrade of the daemon,
@@ -43,6 +54,11 @@ func TestSnapshot_RecordsTheVMMTheMachineRunsIn(t *testing.T) {
 			tc.bringUp(t, e)
 			e.upgradeVMM(t, "2")
 
+			running := e.requireState(t, tc.id, machine.StateRunning)
+			assert.Equal(t, "1", running.VMMVersion, "Inspect gives the VMM it runs in")
+			assert.Equal(t, "2", running.Driver.Version, "beside the Driver in service")
+			assert.Equal(t, "1", e.listed(t, tc.id).VMMVersion, "List gives it too")
+
 			require.NoError(t, e.svc.Snapshot(ctx, tc.id, "old", "r-old"))
 			taken, err := e.compatOf("old")
 			require.NoError(t, err)
@@ -52,6 +68,8 @@ func TestSnapshot_RecordsTheVMMTheMachineRunsIn(t *testing.T) {
 			assert.ErrorContains(t, err, "was made by inmem 1")
 
 			require.NoError(t, e.svc.Stop(ctx, tc.id, time.Second))
+			assert.Empty(t, e.requireState(t, tc.id, machine.StateStopped).VMMVersion, "a stopped Machine runs in none")
+			assert.Empty(t, e.listed(t, tc.id).VMMVersion, "List says so too")
 			require.NoError(t, e.svc.Start(ctx, tc.id))
 			require.NoError(t, e.svc.Snapshot(ctx, tc.id, "booted", "r-booted"))
 			taken, err = e.compatOf("booted")
@@ -82,6 +100,8 @@ func TestSnapshot_OfARecordWithoutAVMMVersionIsOfTheUnrecordedOne(t *testing.T) 
 			e.driver = memory.NewDriver(info)
 			e.upgradeVMM(t, tc.driver)
 
+			assert.Equal(t, tc.unrecorded, e.requireState(t, "m", machine.StateRunning).VMMVersion)
+			assert.Equal(t, tc.unrecorded, e.listed(t, "m").VMMVersion)
 			require.NoError(t, e.svc.Snapshot(ctx, "m", "old", "r-old"))
 			taken, err := e.compatOf("old")
 			require.NoError(t, err)
