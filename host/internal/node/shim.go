@@ -23,6 +23,7 @@ import (
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mica/lib/shimapi"
 	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // Runtimes maps each containerd runtime handler the node serves, such as
@@ -87,6 +88,9 @@ type Shim struct {
 	// defaults and pods size a Pod's VM (SetMachineSizing).
 	defaults MachineDefaults
 	pods     PodReader
+	// claims, kubeletRoot and hostRoot find a Pod's claims (SetClaims).
+	claims                ClaimReader
+	kubeletRoot, hostRoot string
 	// pullSecrets give a Pod's image pulls their credentials (SetPullSecrets).
 	pullSecrets PullSecretReader
 
@@ -395,16 +399,16 @@ func (s *Shim) createSandbox(ctx context.Context, runtime v1alpha2.RuntimeServic
 		return nil, invalid(err)
 	}
 	plan, err := s.planPod(ctx, spec)
-	switch {
-	case errors.Is(err, errSizeNotRead):
-		return nil, status.Error(codes.Unavailable, err.Error())
-	case err != nil:
-		return nil, invalid(err)
+	if err != nil {
+		return nil, planError(err)
+	}
+	if len(plan.claims) > 0 && info.GetRelease() < claimRelease {
+		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has a claim volume, which needs release %d of the runtime API; the micad of runtime handler %q serves release %d", claimRelease, c.Handler, info.GetRelease())
 	}
 	if len(plan.pulls) > 0 && info.GetRelease() < imageVolumeRelease {
 		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has an image volume, which needs release %d of the runtime API; the micad of runtime handler %q serves release %d", imageVolumeRelease, c.Handler, info.GetRelease())
 	}
-	c.Layout = plan.layout
+	c.Layout, c.Claims = plan.layout, plan.claims
 	from, err := s.restoredSnapshot(ctx, c, plan.images())
 	if err != nil {
 		return nil, err
@@ -729,7 +733,7 @@ func (s *Shim) restoredSnapshot(ctx context.Context, c *container, images map[st
 	// The snapshot a Suspended Sandbox kept comes first: it is the Sandbox's
 	// own state, later than any it was created from.
 	if suspends != nil {
-		from, err := suspends.toRestore(ctx, ref, p.UID, c.Handler, images)
+		from, err := suspends.toRestore(ctx, ref, p.UID, c.Handler, images, c.Claims)
 		if err != nil || from != nil {
 			c.FromSuspend = from != nil
 			return from, err
@@ -738,7 +742,11 @@ func (s *Shim) restoredSnapshot(ctx context.Context, c *container, images map[st
 	if restores == nil {
 		return nil, nil
 	}
-	return restores.snapshotToRestore(ctx, ref, c.Handler, images)
+	from, err := restores.snapshotToRestore(ctx, ref, c.Handler, images)
+	if err == nil && from != nil && len(c.Claims) > 0 {
+		return nil, status.Errorf(codes.FailedPrecondition, "the Pod has the claim volume %q and its Sandbox names the SandboxSnapshot of another VM, whose memory does not match what the claim holds: take the annotation %s off the Sandbox", c.Claims[0].Volume, workspaceapi.AnnotationFromSnapshot)
+	}
+	return from, err
 }
 
 // hold records a new sandbox or container, refusing an id held, a container
@@ -951,12 +959,15 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 	}
 	k := procKey{c.ID, ""}
 	s.busy[k] = "starting"
-	of, template := c.Pod, c.FromTemplate
+	of, template, claims, suspended := c.Pod, c.FromTemplate, slices.Clone(c.Claims), c.FromSuspend
 	s.mu.Unlock()
 	var err error
 	if restore != nil {
 		restore.Restoring = c.MachineID
-		if _, err = s.restoreFrom(ctx, runtime, *restore, c.Handler, c.CgroupPath); err != nil {
+		_, err = s.restoreFrom(ctx, runtime, *restore, c.Handler, c.CgroupPath, claims)
+		if stale, ok := v1alpha2.StaleVolume(err); ok && suspended {
+			restore, err = nil, s.bootInstead(ctx, c, stale, err)
+		} else if err != nil {
 			err = runtimeError("restore machine "+c.MachineID+" from "+what, err)
 		}
 	} else if _, err = runtime.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: c.MachineID}); err != nil {
@@ -979,7 +990,7 @@ func (s *Shim) bootOrRestore(ctx context.Context, c *container) error {
 		return nil
 	}
 	s.wg.Go(func() {
-		if _, err := runtime.StopMachine(s.ctx, &v1alpha2.StopMachineRequest{MachineId: c.MachineID, GracePeriod: durationpb.New(0)}); err != nil {
+		if _, err := runtime.StopMachine(s.ctx, &v1alpha2.StopMachineRequest{MachineId: c.MachineID, GracePeriod: s.stopGraceOf(s.ctx, runtime, c.MachineID, sigKill, len(claims) > 0)}); err != nil {
 			s.log.Warn("stop the machine of a sandbox ended while it started", "machine", c.MachineID, "error", err)
 		}
 	})
@@ -1212,27 +1223,28 @@ func (s *Shim) kill(c *container, execID string, p *process, signal uint32) func
 		}
 	}
 	p.Signalled = signal
-	if sandbox.Disk != nil {
-		// A VM on the node's disk has no VMM to stop: the process ends here,
-		// and Delete removes the VM's snapshot.
+	if sandbox.Disk != nil || sandbox.Suspended {
+		// A VM on the node's disk, or one ended at its suspend, has no VMM to
+		// stop: the process ends here, and Delete removes what is left of it.
 		if c.Kind == kindSandbox {
 			s.endContainersOf(c.ID, exitSandboxStopped)
 		}
 		s.stop(c.ID, "", p, signalExitOffset+signal)
 		return nil
 	}
-	grace := StopGrace
-	if signal == sigKill {
-		grace = 0
-	}
 	// The stop runs beside the call: a graceful one takes as long as the
 	// guest needs, and Wait answers once it ends.
 	if c.Kind == kindContainer {
+		grace := StopGrace
+		if signal == sigKill {
+			grace = 0
+		}
 		s.wg.Go(func() { s.stopContainer(c.ID, sandbox.MachineID, c.Name, signal, grace) })
 		return nil
 	}
+	runtime, machineID, claims := s.runtimes[c.Handler], c.MachineID, len(c.Claims) > 0
 	s.wg.Go(func() {
-		_, err := s.runtimes[c.Handler].StopMachine(s.ctx, &v1alpha2.StopMachineRequest{MachineId: c.MachineID, GracePeriod: durationpb.New(grace)})
+		_, err := runtime.StopMachine(s.ctx, &v1alpha2.StopMachineRequest{MachineId: machineID, GracePeriod: s.stopGraceOf(s.ctx, runtime, machineID, signal, claims)})
 		if err != nil {
 			s.log.Warn("stop machine", "machine", c.MachineID, "signal", signal, "error", err)
 			return
@@ -1421,7 +1433,7 @@ func (s *Shim) awaitExecs(ctx context.Context, containerID string) error {
 // sleeps on the node's disk or has ended holds no container to delete.
 func (s *Shim) endContainer(ctx context.Context, c *container) error {
 	sandbox := s.recs.Containers[c.SandboxID]
-	if sandbox == nil || sandbox.Disk != nil || sandbox.Proc.Status != statusRunning {
+	if sandbox == nil || sandbox.Disk != nil || sandbox.Suspended || sandbox.Proc.Status != statusRunning {
 		return nil
 	}
 	k := procKey{c.ID, ""}

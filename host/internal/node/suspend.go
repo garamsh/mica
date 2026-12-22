@@ -174,7 +174,7 @@ func (s *Shim) stopping(containerID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.recs.Containers[containerID]
-	if !ok || c.Stopping || c.Proc.Signalled != 0 || c.Proc.Status != statusRunning {
+	if !ok || c.Stopping || c.Suspended || c.Proc.Signalled != 0 || c.Proc.Status != statusRunning {
 		return true
 	}
 	return slices.ContainsFunc(s.recs.containersOf(containerID), func(ctr *container) bool { return ctr.Proc.Signalled != 0 })
@@ -246,7 +246,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 	if rec != nil && rec.Snapshot.ID == id && rec.Annotated && sp.shim.stopping(containerID) {
 		// An earlier Kill kept the VM and began its stop, and this one, such
 		// as the kubelet's SIGKILL after the grace, ends it.
-		return nil
+		return sp.shim.endSuspended(ctx, containerID)
 	}
 	fail := &suspendFailure{grace: defaultSuspendGrace}
 	failed := func(why string) error {
@@ -333,6 +333,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 		return sp.abandon(ctx, ref, *rec, failed("micad does not list the snapshot it took, "+id))
 	}
 	rec.Snapshot.Digest, rec.ImageDigest, rec.Images = digest, held.GetImageDigest(), sp.shim.podImages(ref)
+	rec.Claims = sp.shim.claimsOf(ref)
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
 	}
@@ -342,6 +343,11 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 	rec.Annotated, rec.AnnotatedAt = true, sp.now().UTC()
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
+	}
+	if err := sp.shim.endSuspended(ctx, containerID); errors.Is(err, errRanOn) {
+		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
+	} else if err != nil {
+		return err
 	}
 	sp.event(ctx, ref, obj.UID, ReasonSuspendSnapshotTaken, fmt.Sprintf("the VM's memory and disk are kept in snapshot %s, %d bytes, on node %s; the next Pod runs there and is restored from it", id, held.GetSizeBytes(), sp.node), false)
 	return nil
@@ -385,6 +391,9 @@ func (sp *Suspender) abandon(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 	defer cancel()
 	if err := sp.discard(ctx, ref, rec, true); err != nil {
 		sp.log.Warn("take an unfinished suspend snapshot off", "namespace", ref.Namespace, "name", ref.Name, "snapshot", rec.Snapshot.ID, "error", err)
+	}
+	if err := sp.shim.runOn(ctx, ref); err != nil {
+		sp.log.Warn("wake a VM whose suspend did not finish", "namespace", ref.Namespace, "name", ref.Name, "error", err)
 	}
 	return failure
 }
@@ -589,13 +598,14 @@ func (s *Shim) restoredSuspend(c *container) {
 
 // toRestore answers the suspend snapshot a new Pod of a Sandbox, whose Pod has
 // uid, is restored from, or nil when its Sandbox names none or names one that
-// does not match the Pod: stored on another node or handler, of other images,
+// does not match the Pod: stored on another node or handler, of other images or
+// claims, of a claim that has grown since,
 // or one this node does not hold. A snapshot that does not match is discarded
 // and the Pod boots (see discardMismatch). One whose suspend did not finish,
 // or older than a VM that still runs, is refused as a failed precondition, so
 // the kubelet tries again and the Pod does not boot without the memory its
 // Sandbox kept nor with memory it outdated.
-func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string) (*snapshotRef, error) {
+func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string, claims []heldClaim) (*snapshotRef, error) {
 	obj, err := sp.api.Sandbox(ctx, ref)
 	if errors.Is(err, ErrSandboxNotFound) {
 		return nil, nil
@@ -624,6 +634,8 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 			why = "it does not match the Pod's images: " + mismatch
 		} else if !held {
 			why = fmt.Sprintf("node %s holds no suspend snapshot %s of the Sandbox", sp.node, named.SnapshotID)
+		} else {
+			why = claimsMismatch(rec.Claims, claims)
 		}
 	}
 	if why != "" {

@@ -142,6 +142,11 @@ type container struct {
 	// (ADR 0172). The snapshot is the node's, never deleted with the
 	// container.
 	FromTemplate *templateStart `json:"fromTemplate,omitempty"`
+	// Claims are the Pod's claims the VM has disks in.
+	Claims []heldClaim `json:"claims,omitempty"`
+	// Suspended says the VM, which has claims, was ended with its suspend
+	// snapshot kept: no Machine runs, and the Pod's processes end at their Kill.
+	Suspended bool `json:"suspended,omitempty"`
 }
 
 // templateStart is how a container's VM starts from its template's snapshot.
@@ -301,6 +306,8 @@ type suspendSnapshot struct {
 	// Images are the image digests of the Pod's containers when it was taken,
 	// by their Kubernetes names, which the next Pod's must match.
 	Images map[string]string `json:"images,omitempty"`
+	// Claims are the claims the VM had, which the next Pod's must match.
+	Claims []heldClaim `json:"claims,omitempty"`
 	// SandboxUID is the uid of the Sandbox it was taken for, and ContainerID
 	// the sandbox, the Pod's VM, it was taken of.
 	SandboxUID  string `json:"sandboxUid,omitempty"`

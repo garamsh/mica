@@ -163,7 +163,7 @@ func (s *Shim) awakeMachine(sandboxID string) (string, uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.recs.Containers[sandboxID]
-	if !ok || c.Disk != nil {
+	if !ok || c.Disk != nil || c.Suspended {
 		return "", 0, false
 	}
 	epoch := s.restarts[c.MachineID]
@@ -179,7 +179,7 @@ func (s *Shim) movedOn(sandboxID, machineID string, epoch uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.recs.Containers[sandboxID]
-	return ok && (c.Disk != nil || c.MachineID != machineID || s.restarts[machineID] != epoch)
+	return ok && (c.Disk != nil || c.Suspended || c.MachineID != machineID || s.restarts[machineID] != epoch)
 }
 
 // relayEntrypoint copies a running container's own output, its entrypoint's in

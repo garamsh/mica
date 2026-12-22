@@ -429,15 +429,14 @@ func createSandbox(t *testing.T, api v1alpha1.ShimServiceClient) error {
 // and the refusal names the volume, the kind and what to do.
 func TestAMountedVolumeTheVMDoesNotCarryIsRefused(t *testing.T) {
 	for kind, source := range map[string]corev1.VolumeSource{
-		"configMap":             {ConfigMap: &corev1.ConfigMapVolumeSource{}},
-		"secret":                {Secret: &corev1.SecretVolumeSource{}},
-		"projected":             {Projected: &corev1.ProjectedVolumeSource{}},
-		"downwardAPI":           {DownwardAPI: &corev1.DownwardAPIVolumeSource{}},
-		"persistentVolumeClaim": {PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "c"}},
-		"ephemeral":             {Ephemeral: &corev1.EphemeralVolumeSource{}},
-		"hostPath":              {HostPath: &corev1.HostPathVolumeSource{Path: "/"}},
-		"csi":                   {CSI: &corev1.CSIVolumeSource{Driver: "d"}},
-		"nfs":                   {NFS: &corev1.NFSVolumeSource{Server: "s", Path: "/"}},
+		"configMap":   {ConfigMap: &corev1.ConfigMapVolumeSource{}},
+		"secret":      {Secret: &corev1.SecretVolumeSource{}},
+		"projected":   {Projected: &corev1.ProjectedVolumeSource{}},
+		"downwardAPI": {DownwardAPI: &corev1.DownwardAPIVolumeSource{}},
+		"ephemeral":   {Ephemeral: &corev1.EphemeralVolumeSource{}},
+		"hostPath":    {HostPath: &corev1.HostPathVolumeSource{Path: "/"}},
+		"csi":         {CSI: &corev1.CSIVolumeSource{Driver: "d"}},
+		"nfs":         {NFS: &corev1.NFSVolumeSource{Server: "s", Path: "/"}},
 	} {
 		t.Run(kind, func(t *testing.T) {
 			pod := fourContainerPod()
@@ -448,19 +447,10 @@ func TestAMountedVolumeTheVMDoesNotCarryIsRefused(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, codes.InvalidArgument, status.Code(err))
 			assert.Contains(t, err.Error(), `the volume "data" is of kind `+kind+`,`)
-			assert.Contains(t, err.Error(), "use an emptyDir or an image volume, or remove its mount")
+			assert.Contains(t, err.Error(), "use an emptyDir, a persistentVolumeClaim or an image volume, or remove its mount")
 			assert.NotContains(t, rt.created, "sb-1")
 		})
 	}
-}
-
-// A claim used as a block device is mounted too.
-func TestABlockDeviceOfAClaimIsRefused(t *testing.T) {
-	pod := fourContainerPod()
-	pod.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "c"}}}}
-	pod.Spec.Containers[0].VolumeDevices = []corev1.VolumeDevice{{Name: "data", DevicePath: "/dev/data"}}
-	_, _, api := podMachineFixture(t, pod)
-	require.ErrorContains(t, createSandbox(t, api), "persistentVolumeClaim")
 }
 
 // The service account token volume Kubernetes adds by itself is left out of

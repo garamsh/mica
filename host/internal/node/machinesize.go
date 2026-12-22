@@ -90,7 +90,7 @@ func (s *Shim) sizeOf(ctx context.Context, spec *ociSpec) (machineSize, error) {
 
 // errSizeNotRead is a Pod whose ephemeral storage could not be read: the
 // create is refused as unavailable, and the kubelet tries it again.
-var errSizeNotRead = errors.New("the Pod's ephemeral storage, which sizes the VM's root disk, was not read")
+var errSizeNotRead = errors.New("what the VM is made of was not read")
 
 // ephemeralStorage answers the ephemeral-storage limit, or else request, of
 // the spec's container in its Pod, rounded down to 1 MiB; zero where the Pod

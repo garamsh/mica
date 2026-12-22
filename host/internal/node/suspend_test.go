@@ -87,12 +87,19 @@ var userTerm = corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRe
 // Running with a node affinity term of its own.
 func newSuspendFixture(t *testing.T) *suspendFixture {
 	t.Helper()
-	rt := newFakeRuntime()
+	return suspendFixtureOf(t, newFakeRuntime(), podWithMemory("uid-1", "1Gi"), func(*Shim) {})
+}
+
+// suspendFixtureOf is newSuspendFixture with Pod team-a/ws-1 as pod, on a Shim
+// configure has set up.
+func suspendFixtureOf(t *testing.T, rt *fakeRuntime, pod *Pod, configure func(*Shim)) *suspendFixture {
+	t.Helper()
 	path, shim := serveShim(t, t.TempDir()+"/state.json", rt, rt.serve(t))
+	configure(shim)
 	f := &suspendFixture{rt: rt, shim: shim, client: shimClient(t, path), api: &fakeSuspendAPI{fakeSandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
 		ws1: {UID: "sb-uid", ResourceVersion: "1", Annotations: map[string]string{}, OperatingMode: "Running", NodeSelectorTerms: []corev1.NodeSelectorTerm{userTerm}},
 	}}}}
-	f.cluster = newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})
+	f.cluster = newFakeCluster(map[string]*Pod{"team-a/ws-1": pod})
 	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, f.cluster))
 	f.sp = NewSuspender(shim, f.api, f.cluster, testNode, 0, 0, testLog())
 	startPod(t, f.client, "pod-1", "ctr-1")
@@ -295,7 +302,7 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 	})
 	t.Run("a restore", func(t *testing.T) {
 		f := stale(t)
-		_, err := f.sp.toRestore(t.Context(), ws1, "uid-1", testHandler, nil)
+		_, err := f.sp.toRestore(t.Context(), ws1, "uid-1", testHandler, nil, nil)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		assert.Contains(t, err.Error(), "older than its VM")
 	})

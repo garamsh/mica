@@ -104,6 +104,7 @@ func run() error {
 		memory     = flag.String("default-memory", "1Gi", "the memory, as a Kubernetes quantity in whole multiples of 2Mi, of a container's VM whose container has no memory limit")
 		rootDisk   = flag.String("default-root-disk", "16Gi", "the root disk, as a Kubernetes quantity in whole multiples of 1Mi, of a container's VM whose container has no ephemeral-storage limit or request")
 		fenceFor   = flag.Duration("fencing-deadline", node.DefaultDeadlineLength, "the length the node agent renews each handler's fencing deadline to, a quarter of it apart: a VM outlives the node agent by at most this much, and outlives a restart of it shorter than this (ADR 0195); above zero")
+		kubeletDir = flag.String("kubelet-root", node.DefaultKubeletRoot, "the kubelet's root directory on the node, its --root-dir, below which a Pod's claims are mounted")
 		hostRoot   = flag.String("host-root", "/", "where the host's root file system is, whose /dev, /proc, /sys and /lib/modules the node's requirements are checked in; a Pod mounts the host's / there")
 	)
 	flag.Var(runtimes, "runtime", "handler=socket: the runtime API socket of the micad that runs the VMs of a containerd runtime handler, such as mica-light=/run/mica/light/micad.sock; repeated, one per handler")
@@ -183,6 +184,13 @@ func run() error {
 	}
 	shim.SetPullSecrets(pullSecretReader(*kubeletCfg, log))
 	if err := shim.SetMachineSizing(defaults, pods); err != nil {
+		return err
+	}
+	var claims node.ClaimReader
+	if api != nil {
+		claims = api
+	}
+	if err := shim.SetClaims(claims, *kubeletDir, *hostRoot); err != nil {
 		return err
 	}
 	fencer, lease, err := newFencer(ctx, clients, *fenceFor, api, *nodeName, log)

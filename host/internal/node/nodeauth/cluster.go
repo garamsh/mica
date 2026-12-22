@@ -22,6 +22,7 @@ const mergePatch = "application/merge-patch+json"
 
 var (
 	_ node.PodReader     = (*APIServer)(nil)
+	_ node.ClaimReader   = (*APIServer)(nil)
 	_ node.SandboxWriter = (*APIServer)(nil)
 	_ node.SandboxReader = (*APIServer)(nil)
 	_ node.PodResizer    = (*APIServer)(nil)
@@ -76,6 +77,23 @@ func (a *APIServer) Pod(ctx context.Context, namespace, name string) (node.Pod, 
 		return node.Pod{}, translate(err, node.ErrPodNotFound)
 	}
 	return node.Pod{UID: string(pod.UID), Annotations: pod.Annotations, Owners: pod.OwnerReferences, Spec: pod.Spec, Status: pod.Status}, nil
+}
+
+// PersistentVolumeClaim reads a claim's volume, modes and capacity.
+func (a *APIServer) PersistentVolumeClaim(ctx context.Context, namespace, name string) (node.Claim, error) {
+	var pvc corev1.PersistentVolumeClaim
+	path := "/api/v1/namespaces/" + url.PathEscape(namespace) + "/persistentvolumeclaims/" + url.PathEscape(name)
+	if err := a.call(ctx, http.MethodGet, path, "", nil, &pvc); err != nil {
+		return node.Claim{}, translate(err, node.ErrClaimNotFound)
+	}
+	claim := node.Claim{VolumeName: pvc.Spec.VolumeName, AccessModes: pvc.Spec.AccessModes}
+	if pvc.Spec.VolumeMode != nil {
+		claim.VolumeMode = *pvc.Spec.VolumeMode
+	}
+	if capacity := pvc.Status.Capacity.Storage(); capacity.Value() > 0 {
+		claim.Capacity = uint64(capacity.Value())
+	}
+	return claim, nil
 }
 
 // sandboxDocument is the part of a Sandbox the node agent reads and writes.
