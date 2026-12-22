@@ -8,6 +8,7 @@ Checked by reading `lib/workspaceapi/egressroutes.yaml`, `deploy/helm/mica/` and
 - Who holds what
 - The gateway's key
 - Registering a route
+- A gateway of many models
 - Replacing a key
 - Removing a route
 - A Secret kept by External Secrets
@@ -84,6 +85,34 @@ A route is a cluster-scoped `EgressRoute`, `sandbox.garam.sh/v1alpha1`, whose na
 3. Check that every node took it: `kubectl get egressroutes` prints each route's `Ready` and its reason. `True` `Accepted` means the node agents sealed it. `False` `KeyMissing` means the Secret or its key is absent, or holds a value the gateway does not take; `False` `Rejected` means the gateway does not take the spec, or both or neither of `secretRef` and `connection` is set. The message names the cause and never the key.
 
 A route whose credential is a short-lived token of an app connection names `connection` instead of `secretRef`; the token broker of `tokenBroker` issues it ([cluster-install.md](./cluster-install.md) §The token broker's CA).
+
+## A gateway of many models
+
+A model route may name a gateway that speaks `anthropic` or `openai` below a path of its own, with two settings of `llm`:
+
+- `basePath`: the path on the host below which the model API is. The gateway sends a workspace's `/v1/messages` to `<basePath>/v1/messages`. It begins with `/`, does not end with one, and is otherwise in a `pathPrefix`'s form. Absent, the host's root.
+- `keyHeader`: the header the key goes in, `x-api-key` or `authorization`, the second as a bearer token. Absent, the provider's own: `x-api-key` for `anthropic`, `authorization` for `openai`.
+
+This route sends the Anthropic Messages protocol to `https://openrouter.ai/api/v1/messages` with the key as a bearer token:
+
+```yaml
+apiVersion: sandbox.garam.sh/v1alpha1
+kind: EgressRoute
+metadata:
+  name: many-models
+spec:
+  hosts: [openrouter.ai]
+  llm:
+    provider: anthropic
+    basePath: /api
+    keyHeader: authorization
+    allowedModels: [anthropic/claude-sonnet-4.5, openai/gpt-5]
+  secretRef:
+    name: model-gateway-example
+    key: api-key
+```
+
+Upgrade the chart before you write such a route. The `EgressRoute` CRD of an older chart does not have the two fields, so the API server drops them: `kubectl`'s default strict validation refuses the manifest, and a client that does not ask for strict validation writes the route without them and gets no error. Such a route reads `Ready` `True`, and its requests go to the host's `/v1/messages` with the provider's own header.
 
 ## Replacing a key
 

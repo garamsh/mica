@@ -90,6 +90,20 @@ spec:
                         type: string
                         minLength: 1
                         maxLength: 128
+                    basePath:
+                      description: >-
+                        The path on the host below which the model API is, such as "/api": the
+                        gateway sends a workspace's /v1/messages to <basePath>/v1/messages.
+                        Absent, the host's root.
+                      type: string
+                      maxLength: 1024
+                      pattern: '^(/([!"$&-\-0->@-\[\]-~][!"$&-.0->@-\[\]-~]*|\.[!"$&-\-0-:<->@-\[\]-~][!"$&-.0->@-\[\]-~]*|\.\.[!"$&-.0-:<->@-\[\]-~][!"$&-.0->@-\[\]-~]*))+$'
+                    keyHeader:
+                      description: >-
+                        The header the key goes in, the second as a bearer token. Absent, the
+                        provider's own, x-api-key for anthropic and authorization for openai.
+                      type: string
+                      enum: [x-api-key, authorization]
                     limits:
                       type: object
                       properties:

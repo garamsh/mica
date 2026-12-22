@@ -2,6 +2,7 @@ package workspaceapi_test
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -29,6 +30,29 @@ func TestEgressRouteCRD_SpecAndStatusSchemasHaveExactlyTheGoTypesFields(t *testi
 	status, ok := root.Properties["status"]
 	require.True(t, ok, "the schema has no status")
 	compare(t, "status", reflect.TypeFor[workspaceapi.EgressRouteStatus](), status)
+}
+
+// The API server matches a pattern as Go's regexp does.
+func TestEgressRouteCRD_TakesABasePathInAPathPrefixsFormWithNoSlashAtTheEnd(t *testing.T) {
+	root := readCRD(t, "egressroutes.yaml").Spec.Versions[0].Schema.OpenAPIV3Schema
+	basePath := root.Properties["spec"].Properties["llm"].Properties["basePath"]
+	assert.Equal(t, 1024, basePath.MaxLength)
+	require.NotEmpty(t, basePath.Pattern)
+	pattern := regexp.MustCompile(basePath.Pattern)
+	for _, p := range []string{"/api", "/api/anthropic", "/a-b_c.d", "/.well-known", "/..x", "/...", "/a;v=1", "/;", "/a:b@c"} {
+		assert.True(t, pattern.MatchString(p), p)
+	}
+	for _, p := range []string{
+		"", "/", "api", "/api/", "//api", "/api//v1", "/.", "/..", "/api/.", "/api/../x", "/.;x", "/..;x",
+		"/a b", "/a%2f", "/a?b", "/a#b", `/a\b`, "/é", "/a\n",
+	} {
+		assert.False(t, pattern.MatchString(p), "%q", p)
+	}
+}
+
+func TestEgressRouteCRD_TakesAKeyHeaderOfTheTwoNamesOnly(t *testing.T) {
+	root := readCRD(t, "egressroutes.yaml").Spec.Versions[0].Schema.OpenAPIV3Schema
+	assert.Equal(t, []string{"x-api-key", "authorization"}, root.Properties["spec"].Properties["llm"].Properties["keyHeader"].Enum)
 }
 
 func TestEgressRoute_DeepCopySharesNothing(t *testing.T) {

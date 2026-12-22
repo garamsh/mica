@@ -61,11 +61,18 @@ type EgressRouteSpec struct {
 }
 
 // EgressRouteLLM is an LLM route's model API, "anthropic" or "openai", the models a request may
-// name, and the limits on one workspace's use of it.
+// name, and the limits on one workspace's use of it, for a gateway that speaks it under a path of
+// its own or takes its key in another header than the provider's.
 type EgressRouteLLM struct {
 	Provider      string                `json:"provider"`
 	AllowedModels []string              `json:"allowedModels"`
 	Limits        *EgressRouteLLMLimits `json:"limits,omitempty"`
+	// BasePath is the path on the host below which the model API is, such as "/api": the gateway
+	// sends a workspace's /v1/messages to <basePath>/v1/messages. Empty, the host's root.
+	BasePath string `json:"basePath,omitempty"`
+	// KeyHeader is the header the key goes in, "x-api-key" or, as a bearer token,
+	// "authorization"; empty, the provider's own.
+	KeyHeader string `json:"keyHeader,omitempty"`
 }
 
 // EgressRouteLLMLimits are the most requests a minute and tokens a day (UTC) one workspace takes

@@ -44,3 +44,7 @@ Alternatives:
 - The API server's load from the Secret reads of every node agent is noticed; a watch replaces the reads.
 - Administrators need routes that only some namespaces may name, beyond what the namespaces' policies already choose.
 - An organization asks to keep a key out of the node agent's reach, which only a gateway that reads its own Secrets gives.
+
+## Note, 2026-12-23
+
+The decision stands; item 1's `llm` also takes two optional settings, for a gateway that speaks the provider's protocol under a path of its own. `basePath` is that path, in a path prefix's form with no `/` at the end: the gateway sends a workspace's `/v1/messages` to `<basePath>/v1/messages`. `keyHeader`, `x-api-key` or `authorization` (as a bearer token), is the header the key goes in, in place of the provider's own. The node agent binds both into the seal (item 3). A route with neither is sealed and set as before. `pathPrefix` stays a route's without an `llm`.
