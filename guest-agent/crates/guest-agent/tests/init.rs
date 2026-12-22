@@ -4763,7 +4763,12 @@ async fn the_claim_volumes_are_written_out_frozen_and_thawed_as_asked() -> Resul
 
     assert_eq!(
         agent.pod_calls().split_off(booted),
-        ["pod sync claims", "pod freeze claims", "pod thaw claims"]
+        [
+            "pod sync claims",
+            "pod freeze claims",
+            "pod sync claims",
+            "pod thaw claims"
+        ]
     );
     Ok(())
 }

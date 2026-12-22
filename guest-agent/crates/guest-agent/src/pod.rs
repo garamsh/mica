@@ -33,7 +33,7 @@ use nix::unistd::{chdir, chroot, pivot_root};
 
 use crate::containers::ContainerSpec;
 use crate::description::NetworkConfig;
-use crate::disks::grow_ext4;
+use crate::disks::{Ext4, grow_ext4};
 use crate::exec::lock;
 use crate::layers::{DISK_IN_ROOT, Paths, merge_at_boot, merge_tree};
 use crate::mounts::{
@@ -300,8 +300,7 @@ impl LinuxPod {
             MsFlags::MS_NODEV,
             Some("errors=remount-ro"),
         )?;
-        let size = File::open(&device)?.seek(io::SeekFrom::End(0))?;
-        at("grow the filesystem", grow_ext4(&mounted, size))?;
+        grow_claim(name, &device, &mounted)?;
         let volume = mounted.join(CLAIM_VOLUME);
         create_dir_if_absent(&volume)?;
         prepare_claim_top(&volume, fs_group)?;
@@ -784,16 +783,46 @@ impl Pod for LinuxPod {
     }
 }
 
+/// Grow the ext4 of the claim volume `name` to its device. A filesystem that cannot grow is used at
+/// the size it has, and one the kernel met an error in is used as it is, since the Pod would
+/// otherwise not start again: the guest's console says so.
+fn grow_claim(name: &str, device: &Path, mounted: &Path) -> io::Result<()> {
+    let filesystem = at("read the filesystem", Ext4::of(device))?;
+    if filesystem.damaged {
+        eprintln!(
+            "guest-agent: warning: the filesystem of claim volume {name} is marked with errors; it is used as it is, and does not grow, until e2fsck has repaired it with the Pod stopped"
+        );
+    }
+    let size = File::open(device)?.seek(io::SeekFrom::End(0))?;
+    if size / filesystem.block_bytes > filesystem.blocks
+        && let Err(error) = grow_ext4(mounted, size)
+    {
+        eprintln!(
+            "guest-agent: warning: the filesystem of claim volume {name} did not grow and keeps its {} bytes: {error}",
+            filesystem.blocks * filesystem.block_bytes
+        );
+    }
+    Ok(())
+}
+
 /// Make the top directory of a claim volume what every start of a Pod makes it. The mode is set
-/// last: a change of group clears the setgid bit.
+/// last: a change of group clears the setgid bit. The filesystem may have been made to mislead, so
+/// a link in the directory's place is refused and not followed.
 fn prepare_claim_top(volume: &Path, fs_group: u32) -> io::Result<()> {
+    let top = at(
+        "open the volume's directory",
+        File::options()
+            .read(true)
+            .custom_flags((OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW).bits())
+            .open(volume),
+    )?;
     let mode = if fs_group == 0 {
         0o777
     } else {
-        std::os::unix::fs::chown(volume, None, Some(fs_group))?;
+        std::os::unix::fs::fchown(&top, None, Some(fs_group))?;
         0o2777
     };
-    fs::set_permissions(volume, fs::Permissions::from_mode(mode))
+    top.set_permissions(fs::Permissions::from_mode(mode))
 }
 
 /// Remove the writable layer of the container `name` from the root disk mounted at `disk`.
@@ -1101,6 +1130,17 @@ mod tests {
         assert_eq!(mode(&kept), 0o640);
         prepare_claim_top(dir.path(), 0).unwrap();
         assert_eq!(mode(dir.path()), 0o777);
+    }
+
+    #[test]
+    fn a_link_in_the_place_of_a_claims_top_is_refused_and_what_it_names_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (elsewhere, volume) = (dir.path().join("elsewhere"), dir.path().join("volume"));
+        fs::create_dir(&elsewhere).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &volume).unwrap();
+        assert!(prepare_claim_top(&volume, 0).is_err());
+        assert_eq!(fs::metadata(&elsewhere).unwrap().mode() & 0o7777, 0o700);
     }
 
     #[test]

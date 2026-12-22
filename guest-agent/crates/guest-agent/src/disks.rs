@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -99,6 +99,47 @@ pub(crate) fn grow_ext4(target: &Path, device_bytes: u64) -> io::Result<()> {
     unsafe { ext4_resize_fs(directory.as_raw_fd(), &blocks) }
         .map(|_| ())
         .map_err(io::Error::from)
+}
+
+/// What the superblock of an ext4 says of it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Ext4 {
+    pub(crate) blocks: u64,
+    pub(crate) block_bytes: u64,
+    /// The kernel met an error in the filesystem and no `e2fsck` has run since. It mounts such a
+    /// filesystem and refuses to resize it.
+    pub(crate) damaged: bool,
+}
+
+impl Ext4 {
+    /// Read the superblock of the ext4 on `device`, which may be mounted.
+    pub(crate) fn of(device: &Path) -> io::Result<Self> {
+        let mut superblock = [0; 1024];
+        File::open(device)?.read_exact_at(&mut superblock, 1024)?;
+        Ok(Self::parse(&superblock))
+    }
+
+    fn parse(superblock: &[u8; 1024]) -> Self {
+        let word = |at: usize| {
+            u64::from(u32::from_le_bytes([
+                superblock[at],
+                superblock[at + 1],
+                superblock[at + 2],
+                superblock[at + 3],
+            ]))
+        };
+        // The high half of the block count is there with the incompatible feature 64bit alone.
+        let high = if word(0x60) & 0x80 == 0 {
+            0
+        } else {
+            word(0x150)
+        };
+        Self {
+            blocks: high << 32 | word(0x4),
+            block_bytes: 1024 << word(0x18).min(6),
+            damaged: superblock[0x3a] & 2 != 0,
+        }
+    }
 }
 
 /// Whether the root of the mounted filesystem, open as `root`, is as `mkfs.ext4` leaves it: owned
@@ -526,6 +567,34 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::sync::Arc;
+
+    #[test]
+    fn an_ext4s_size_and_its_mark_of_errors_are_read_from_its_superblock() {
+        let run = |command: &str, args: &[&str]| {
+            let done = std::process::Command::new(command)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{command}: {done:?}");
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("disk.img");
+        let image = path.to_str().unwrap();
+        for (block, features) in [("1024", "^64bit"), ("4096", "64bit")] {
+            run("truncate", &["-s", "32M", image]);
+            run(
+                "mkfs.ext4",
+                &["-q", "-F", "-b", block, "-O", features, image, "16M"],
+            );
+            let made = Ext4::of(&path).unwrap();
+            assert_eq!(made.blocks * made.block_bytes, 16 << 20);
+            assert_eq!(made.block_bytes.to_string(), block);
+            assert!(!made.damaged);
+
+            run("debugfs", &["-w", "-R", "set_super_value state 2", image]);
+            assert!(Ext4::of(&path).unwrap().damaged);
+        }
+    }
 
     /// A fake `/sys` and `/dev` in a directory, with the root disk `vda` on the bus.
     struct Tree {

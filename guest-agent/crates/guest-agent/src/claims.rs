@@ -46,7 +46,14 @@ impl Claims {
         let mut state = lock(&self.state);
         state.turn += 1;
         let turn = state.turn;
+        // A write that failed between the write-out and the freeze does not fail the freeze, so the
+        // write-out is asked again: nothing is left to write, and it answers what was lost.
         let frozen = pod.freeze_claims().and_then(|()| {
+            pod.sync_claims().inspect_err(|error| {
+                state.lost = Some(format!("an earlier write-out failed: {error}"));
+            })
+        });
+        let frozen = frozen.and_then(|()| {
             if asked.elapsed() < after {
                 Ok(())
             } else {
@@ -95,6 +102,8 @@ mod tests {
     struct FakePod {
         frozen: AtomicBool,
         fails: AtomicBool,
+        /// A write is lost when the claims are frozen, which the freeze does not say.
+        loses: AtomicBool,
         slow: Duration,
     }
 
@@ -126,7 +135,11 @@ mod tests {
         fn freeze_claims(&self) -> io::Result<()> {
             std::thread::sleep(self.slow);
             self.frozen.store(true, Ordering::SeqCst);
-            self.outcome()
+            self.outcome()?;
+            if self.loses.load(Ordering::SeqCst) {
+                self.fails.store(true, Ordering::SeqCst);
+            }
+            Ok(())
         }
         fn thaw_claims(&self) -> io::Result<()> {
             self.frozen.store(false, Ordering::SeqCst);
@@ -185,6 +198,17 @@ mod tests {
             Err(io::ErrorKind::TimedOut)
         );
         assert!(!frozen(&slow));
+    }
+
+    #[test]
+    fn a_write_lost_before_the_freeze_fails_it_and_every_later_write_out() {
+        let (claims, pod) = (Arc::new(Claims::default()), Arc::new(FakePod::default()));
+        claims.sync(&*pod).unwrap();
+        pod.loses.store(true, Ordering::SeqCst);
+        assert!(claims.freeze(pod.clone(), LONG).is_err());
+        assert!(!frozen(&pod));
+        pod.fails.store(false, Ordering::SeqCst);
+        assert!(claims.sync(&*pod).is_err());
     }
 
     #[test]
