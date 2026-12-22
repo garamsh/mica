@@ -28,8 +28,10 @@ const (
 	reasonNodeSnapshot = "NodeSnapshot"
 )
 
-// vmmAdvice is what an operator does about the VMs a warning names.
-const vmmAdvice = "before the upgrade, run each Sandbox named and save its work to a volume; after it, a Suspended Sandbox boots cold once its annotation " + workspaceapi.AnnotationSuspendSnapshot + " is taken off, and a SandboxSnapshot has to be taken again"
+// vmmAdvice is what an operator does about the VMs a warning names. A VM
+// asleep on the disk is refused at every wake, and its Sandbox's controller
+// makes a deleted Pod again.
+const vmmAdvice = "before the upgrade, run each Sandbox named and save its work to a volume; after it, a Suspended Sandbox boots cold once its annotation " + workspaceapi.AnnotationSuspendSnapshot + " is taken off, one asleep on disk once its Pod is deleted, and a SandboxSnapshot has to be taken again"
 
 var snapshotResource = schema.GroupVersionResource{Group: workspaceapi.GroupVersion.Group, Version: workspaceapi.GroupVersion.Version, Resource: "sandboxsnapshots"}
 
@@ -76,6 +78,8 @@ func vmmsOf(n corev1.Node, agent Part) NodeVMMs {
 	switch {
 	case err != nil:
 		return NodeVMMs{Problem: err.Error()}
+	case len(v.Handlers) == 0:
+		return NodeVMMs{Problem: "its node agent names no handler in " + release.AnnotationNodeVMMs}
 	case !release.Same(v.Release, agent.Release):
 		return NodeVMMs{Problem: fmt.Sprintf("the VMMs' versions on the Node were written by a node agent of release %q, not by the one running, of %q", v.Release, agent.Release)}
 	}
@@ -188,11 +192,11 @@ func vmmWarnings(n Node, to Shipped) []string {
 	var out []string
 	for _, h := range slices.Sorted(maps.Keys(handlers)) {
 		saved := handlers[h]
-		now, answered := n.VMMs.Handlers[h]
+		now := n.VMMs.Handlers[h]
 		next, ships := to.VMMs[now.Name]
 		switch {
-		case !answered:
-			out = append(out, cannotTell(n, to, "its node agent wrote no VMM of handler "+h, saved))
+		case now == release.VMM{}:
+			out = append(out, cannotTell(n, to, "its node agent has no answer of handler "+h+" that names its VMM", saved))
 		case !ships:
 			out = append(out, cannotTell(n, to, fmt.Sprintf("handler %s runs %s %s, which that release does not name", h, now.Name, now.Version), saved))
 		case next != now.Version:

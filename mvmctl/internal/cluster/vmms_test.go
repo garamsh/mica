@@ -174,6 +174,27 @@ func refuse(f interface {
 
 func anyList(k8stesting.ListAction) bool { return true }
 
+// A handler whose mvmd never answered, or a node agent that names none, is
+// said though no VM is saved there now.
+func TestUpgradeCheck_CannotTellOfAHandlerThatNamedNoVMM(t *testing.T) {
+	light := release.VMM{Name: "firecracker", Version: "1.17.0"}
+	for _, c := range []struct {
+		name     string
+		handlers map[string]release.VMM
+		want     string
+	}{
+		{"one handler", map[string]release.VMM{"mvmd-light": light, "mvmd-computer": {}}, "its node agent has no answer of handler mvmd-computer that names its VMM; none is saved there now"},
+		{"no handler", nil, "its node agent names no handler in mvmd.garam.sh/vmms; none is saved there now"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n := corev1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"mvmd.garam.sh/vmms": release.NodeVMMs{Release: "v0.1.0", Handlers: c.handlers}.String()}}}
+			warnings := vmmWarnings(Node{Name: "n1", VMMs: vmmsOf(n, Part{Release: "v0.1.0"})}, Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}})
+			require.Len(t, warnings, 1)
+			assert.Contains(t, warnings[0], "node n1: cannot tell whether a saved VM is restored after the upgrade to v0.2.0: "+c.want)
+		})
+	}
+}
+
 // The saved VMs serve a warning, so a list the caller may not read is said and
 // stops neither command; what could be read is still named.
 func TestAListRefusedIsSaidAndStopsNoCommand(t *testing.T) {
