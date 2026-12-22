@@ -463,7 +463,9 @@ func (s *service) settleInterrupted(ctx context.Context, id MachineID) error {
 	if err := s.supervisor.Terminate(ctx, id); err != nil {
 		return fail(ErrPreconditionFailed, "an interrupted restore of %q left a VMM that could not be ended: %v", id, err)
 	}
-	if err := s.supervisor.RemoveState(ctx, id); err != nil && !errors.Is(err, ErrNotAttempted) {
+	// Also ErrNotAttempted: a VMM that outlived the kill of its supervisor holds
+	// its cgroup, and Terminate then finds no supervisor and reports success.
+	if err := s.supervisor.RemoveState(ctx, id); err != nil {
 		return fail(ErrPreconditionFailed, "remove the state an interrupted restore of %q left: %v", id, err)
 	}
 	// Held, so that no other Machine takes the disk while it is removed.

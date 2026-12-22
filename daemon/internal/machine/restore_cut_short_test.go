@@ -2,6 +2,7 @@ package machine_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -293,4 +294,36 @@ func TestRestoreSnapshot_AVMMOfOneCutShortThatCannotBeEndedFailsNoStart(t *testi
 			<-ended
 		})
 	}
+}
+
+// A VMM that outlives the kill of its supervisor is not seen by the next
+// Terminate, which finds no supervisor. Its cgroup, which stays, tells of it.
+func TestRestoreSnapshot_AVMMThatStillDiesKeepsTheRootDiskOfOneCutShort(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(podCaps...)
+	e.asleep(t, podSpec())
+	e.restoreCutShort(t)
+	e.sup.KeepState("q")
+	kept := func(when string) {
+		_, err := e.disks.Stat(ctx, "q-root")
+		require.NoError(t, err, when)
+		rec, _ := e.store.Record("q")
+		require.True(t, rec.Request.Interrupted, when)
+	}
+
+	e.sup.FailAt("terminate", errBoom)
+	e.reopened(t)
+	kept("a start whose Terminate times out")
+
+	e.sup.Heal("terminate")
+	e.sup.FailAt("remove-state", fmt.Errorf("the cgroup stays: %w", machine.ErrNotAttempted))
+	next := e.reopened(t)
+	kept("a start that finds no supervisor")
+	require.ErrorIs(t, next.RestoreSnapshot(ctx, "q", "again", "s", machine.NetworkPolicy{}), machine.ErrPreconditionFailed)
+	kept("a restore")
+	require.ErrorIs(t, next.Create(ctx, "q", "create", podSpec()), machine.ErrPreconditionFailed)
+	kept("a create")
+
+	e.sup.Heal("remove-state")
+	require.NoError(t, next.RestoreSnapshot(ctx, "q", "again", "s", machine.NetworkPolicy{}))
 }
