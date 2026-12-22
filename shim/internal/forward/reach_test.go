@@ -74,6 +74,30 @@ func TestExec_WaitsForNodeAgentThatComesBack(t *testing.T) {
 	assert.True(t, ok)
 }
 
+// The connection's retries do not grow with the outage, so a waiting call is
+// answered soon after the socket is back. Under grpc-go's default backoff the
+// next retry after six seconds away is seconds off.
+func TestExec_AnsweredSoonAfterALongerOutageEnds(t *testing.T) {
+	fake := shimapifake.New()
+	f, stop, path := connectBound(t, fake, forward.ReachBound)
+	createSandbox(t, f, "pod-1")
+	_, err := f.Start(t.Context(), "pod-1", "")
+	require.NoError(t, err)
+
+	stop()
+	time.Sleep(300 * time.Millisecond) // the client notices the closed connection
+	answered := make(chan error, 1)
+	go func() {
+		answered <- f.Exec(t.Context(), forward.ExecProcess{ContainerID: "pod-1", ExecID: "e1", Spec: []byte(`{}`)})
+	}()
+	time.Sleep(6 * time.Second)
+	back := time.Now()
+	serveAt(t, fake, path)
+
+	require.NoError(t, <-answered)
+	assert.Less(t, time.Since(back), 1500*time.Millisecond)
+}
+
 func TestExec_FailsUnavailableAfterTheBound(t *testing.T) {
 	fake := shimapifake.New()
 	f, stop, _ := connectBound(t, fake, 2*time.Second)

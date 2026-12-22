@@ -218,5 +218,6 @@ Decisions:
 - [ADR 0204](./adr/0204-the-node-api-passes-the-callers-actor-to-the-decision-server-in-context-actor-and-caches-a-decision-per-actor-amending-adr-0125-items-6-and-8.md) — the node API passes the caller's actor to the decision server in `context.actor` and caches a decision per actor; the built-in RBAC rule is unchanged
 - [ADR 0205](./adr/0205-a-call-the-shim-forwards-waits-up-to-thirty-seconds-for-the-node-agent-to-be-reachable-before-it-fails-unavailable-amending-adr-0201.md) — a call the shim forwards waits up to thirty seconds for the node agent to be reachable before it fails `Unavailable` (amends ADR 0201 item 2)
 - [ADR 0206](./adr/0206-the-repository-job-skips-a-package-file-only-when-the-store-serves-the-same-bytes-amending-adr-0116-item-4.md) — the `repository` job skips a package file only when the public address serves the same bytes, not the same size (amends ADR 0116 item 4)
+- [ADR 0207](./adr/0207-the-shim-api-client-retries-a-lost-connection-at-most-about-a-second-apart-amending-adr-0205.md) — the shim API client retries a lost connection from about 100 milliseconds up to about a second apart (amends ADR 0205)
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).
