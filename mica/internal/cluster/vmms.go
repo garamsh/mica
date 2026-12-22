@@ -31,7 +31,7 @@ const (
 // vmmAdvice is what an operator does about the VMs a warning names. A VM
 // asleep on the disk is refused at every wake, and its Sandbox's controller
 // makes a deleted Pod again.
-const vmmAdvice = "before the upgrade, run each Sandbox named and save its work to a volume; after it, a Suspended Sandbox boots cold once its annotation " + workspaceapi.AnnotationSuspendSnapshot + " is taken off, one asleep on disk once its Pod is deleted, and a SandboxSnapshot has to be taken again"
+const vmmAdvice = "before the upgrade, run each Sandbox named and copy its work out of it; after it, a Suspended Sandbox boots cold once its annotation " + workspaceapi.AnnotationSuspendSnapshot + " is taken off, one asleep on disk once its Pod is deleted, and a SandboxSnapshot has to be taken again"
 
 var snapshotResource = schema.GroupVersionResource{Group: workspaceapi.GroupVersion.Group, Version: workspaceapi.GroupVersion.Version, Resource: "sandboxsnapshots"}
 
