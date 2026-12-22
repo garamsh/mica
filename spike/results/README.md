@@ -15,7 +15,8 @@ load's. All are provisional. `summary.txt` is the median over the rounds.
 
 In `screen.*`:
 
-- `person_events=0` in Xvfb's rounds is the test's fault: the person's positions lay outside the window. The rounds with 478 to 480 events are valid.
+- `person_events=0` in Xvfb's first two rounds is the test's fault: the person's positions lay outside the window. The rounds with 478 to 480 events are valid.
+- `person_events=0` in all three `xorg` rounds on Cloud Hypervisor is a fault not looked into: likely `guest/xorg.conf` names `/dev/input/event0` and `event1`, and that VM has another device before them.
 - `xorg`'s loop has a floor of 51 ms. Its motion events do not. The likely cause is libinput's middle-button emulation, which holds a left click for 50 ms on a device without a middle button; `inputd.c` now declares one, and that is not tested.
 - On X11 the window arrives in several damaged parts, and the time is that of the first, so X11's view figures are not those of a whole window. Sway's frames are whole.
 - The accessibility tree, the camera, the microphone and the copies have no result yet. `scripts/remaining.sh` runs them.
