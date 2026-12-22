@@ -454,7 +454,7 @@ func TestE2E_AFullClaimAnswersENOSPCAndGrowsAtTheNextPod(t *testing.T) {
 // claimBytes is the size of the filesystem in what "disk-size" printed.
 func claimBytes(t *testing.T, line string) int64 {
 	t.Helper()
-	for _, field := range strings.Fields(line) {
+	for field := range strings.FieldsSeq(line) {
 		if value, ok := strings.CutPrefix(field, "fs_bytes="); ok {
 			size, err := strconv.ParseInt(value, 10, 64)
 			require.NoError(t, err)
