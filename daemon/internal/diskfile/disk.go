@@ -567,19 +567,19 @@ func (d *Disk) Grow(ctx context.Context, disk machine.DiskID, sizeBytes uint64) 
 	return f.Close()
 }
 
-// Remove deletes the disk file. Invalid DiskID is refused.
-// Removing an absent disk succeeds.
+// Remove deletes the disk file and syncs the directory, also for an absent
+// disk, whose removal by an earlier process may not have reached the device.
+// Invalid DiskID is refused. Removing an absent disk succeeds.
 func (d *Disk) Remove(_ context.Context, disk machine.DiskID) error {
 	if !validDiskID(disk) {
 		return fmt.Errorf("invalid disk ID %q: must not be empty, ., .., start with %s, contain / or a NUL, or exceed 255 bytes", disk, tempPrefix)
 	}
 	path := filepath.Join(d.dir, string(disk))
-	err := os.Remove(path)
-	if err != nil && os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove disk %s: %w", path, err)
+	}
+	if err := syncDir(d.dir); err != nil {
+		return fmt.Errorf("sync the removal of disk %s: %w", path, err)
 	}
 	return nil
 }
