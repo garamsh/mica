@@ -7,7 +7,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/garamsh/mvmd/daemon/internal/image"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mvmd/daemon/internal/pullrecord"
 )
 
 // The sweep removes what a crashed pull left, and nothing a listed image
@@ -54,4 +56,32 @@ func TestPull_DoesNotSweep(t *testing.T) {
 
 	require.NoError(t, r.svc.Sweep(t.Context()))
 	assert.Equal(t, 1, r.calls("sweep"))
+}
+
+// The sweep drops the pull record of an image the cache no longer holds, and
+// keeps the record of one it holds, or cannot say it does not.
+func TestSweep_ForgetsThePullRecordsOfRemovedImages(t *testing.T) {
+	records, err := pullrecord.New(t.TempDir())
+	require.NoError(t, err)
+	r := newRig(t, image.WithProvenance(records))
+	kept, removed := r.add("kept"), r.add("removed")
+	ctx := image.WithRegistryCredentials(t.Context(), image.RegistryCredentials{"registry.example": {Username: "org", Password: "pw"}})
+	require.NoError(t, r.svc.Pull(ctx, kept))
+	require.NoError(t, r.svc.Pull(ctx, removed))
+	require.NoError(t, r.store.Remove(t.Context(), removed.Digest))
+	public := func(ref image.Reference) bool {
+		got, err := records.Get(t.Context(), ref.Digest)
+		require.NoError(t, err)
+		return got.Public
+	}
+	require.False(t, public(removed), "the setup left no record")
+
+	r.failAt("locate", errors.New("injected"))
+	require.NoError(t, r.svc.Sweep(t.Context()))
+	assert.False(t, public(removed), "a record was dropped on an image the cache could not be asked about")
+
+	r.heal("locate")
+	require.NoError(t, r.svc.Sweep(t.Context()))
+	assert.True(t, public(removed))
+	assert.False(t, public(kept))
 }

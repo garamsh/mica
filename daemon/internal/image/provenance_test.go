@@ -121,3 +121,4 @@ func (failingProvenance) Get(context.Context, machine.ImageDigest) (image.Pulled
 func (failingProvenance) Put(context.Context, machine.ImageDigest, image.Pulled) error {
 	return assert.AnError
 }
+func (failingProvenance) Forget(context.Context, func(machine.ImageDigest) bool) error { return nil }

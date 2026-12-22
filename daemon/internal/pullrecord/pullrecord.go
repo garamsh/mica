@@ -143,6 +143,24 @@ func (s *Store) Put(_ context.Context, d machine.ImageDigest, p image.Pulled) er
 	next := make(map[machine.ImageDigest]entry, len(s.m)+1)
 	maps.Copy(next, s.m)
 	next[d] = entry{Public: p.Public, Hashes: slices.Clone(p.Hashes)}
+	return s.replace(next)
+}
+
+// Forget implements image.Provenance. The file is left as it is when no image
+// is gone.
+func (s *Store) Forget(_ context.Context, gone func(machine.ImageDigest) bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := maps.Clone(s.m)
+	maps.DeleteFunc(next, func(d machine.ImageDigest, _ entry) bool { return gone(d) })
+	if len(next) == len(s.m) {
+		return nil
+	}
+	return s.replace(next)
+}
+
+// replace writes next as the record. The caller holds mu.
+func (s *Store) replace(next map[machine.ImageDigest]entry) error {
 	raw, err := json.Marshal(next)
 	if err != nil {
 		return err
