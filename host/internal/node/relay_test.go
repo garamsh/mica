@@ -870,6 +870,53 @@ func TestInputGoesOnAcrossARestart(t *testing.T) {
 	}
 }
 
+// An input no writer had opened at a stop goes on with one that came while the
+// node agent was away. With none, whether one came and left cannot be known, so
+// the command is given the end and fails, and waits for no writer for ever.
+func TestInputWithNoWriterYetGoesOnAcrossARestart(t *testing.T) {
+	for name, tt := range map[string]struct {
+		input  string
+		status uint32
+		stderr string
+	}{
+		"a writer came": {"late", 0, ""},
+		"none came":     {"", exitCutShort, noticeInputLeft + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			client := rt.serve(t)
+			statePath := filepath.Join(t.TempDir(), "state.json")
+			first, firstShim := serveShim(t, statePath, rt, client)
+			api := shimClient(t, first)
+			startPod(t, api, "pod-1", "ctr-1")
+			stdin := filepath.Join(t.TempDir(), "stdin")
+			require.NoError(t, syscall.Mkfifo(stdin, 0o600))
+			id, _, stderr := streamsExec(t, api, firstShim, stdin)
+			// The containerd shim's end.
+			defer openStdin(t, stdin).Close()
+			firstShim.Close()
+			if tt.input != "" {
+				require.NoError(t, os.WriteFile(stdin, []byte(tt.input), 0))
+			}
+
+			second, _ := serveShim(t, statePath, rt, client)
+			require.Eventually(t, func() bool {
+				rt.mu.Lock()
+				defer rt.mu.Unlock()
+				return rt.execs[id].inputClosed
+			}, 5*time.Second, 10*time.Millisecond, "the command is given the end of its input")
+			rt.mu.Lock()
+			assert.Equal(t, tt.input, string(rt.execs[id].input))
+			rt.mu.Unlock()
+			rt.endExec(id, nil)
+			assert.Equal(t, tt.status, waitFor(t, shimClient(t, second), "ctr-1", "e1").GetExit().GetStatus())
+			told, err := os.ReadFile(stderr)
+			require.NoError(t, err)
+			assert.Equal(t, tt.stderr, string(told))
+		})
+	}
+}
+
 // The end of an input that was read and not taken before a restart, with nobody
 // holding the FIFO since, reaches the command, and nothing is said to be missing.
 func TestAnInputsEndGoesOnAcrossARestart(t *testing.T) {

@@ -79,6 +79,9 @@ type process struct {
 	// InputRest is input read from the stdin path after InputWritten that the
 	// command had not taken when the node agent stopped.
 	InputRest []byte `json:"inputRest,omitempty"`
+	// InputAwaited says no writer had opened the stdin path when the node
+	// agent stopped.
+	InputAwaited bool `json:"inputAwaited,omitempty"`
 	// InputEnded says the input's end was read from the stdin path, and
 	// InputClosed that nothing of it is left to relay.
 	InputEnded  bool `json:"inputEnded,omitempty"`

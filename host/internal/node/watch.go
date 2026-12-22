@@ -298,7 +298,10 @@ func (s *Shim) relay(containerID, execID string, resumed bool) {
 		// Opened before the exec's start is answered, after which the shim opens
 		// its own end: a writer that comes and goes is then seen by this one.
 		in := execInput{offset: p.InputWritten, rest: slices.Clone(p.InputRest), resumed: resumed}
-		kept := p.InputEnded || !resumed || hasReader(streams.Stdin)
+		// A first writer may have come and gone while the node agent was away,
+		// which a path the shim held does not show.
+		kept := p.InputEnded || !resumed || !p.InputAwaited && hasReader(streams.Stdin)
+		p.InputAwaited = false
 		var err error
 		if in.path, err = os.OpenFile(streams.Stdin, os.O_RDONLY|syscall.O_NONBLOCK, 0); err != nil {
 			s.log.Warn("open exec input", "exec", runtimeExecID, "error", err)
@@ -592,10 +595,10 @@ func (s *Shim) tellReader(p *process, outs [2]*os.File) {
 // was killed, or was of a release that records none.
 const noticeKilled = "mica: some of the command's output may be repeated, and some of its input missing: the node agent that relayed them ended without a clean stop, or was of an earlier release"
 
-// noticeInputLeft is the notice of an exec whose input's writer left while no
-// process read its path: what it had written is gone, and it may have left for
-// that with more unwritten.
-const noticeInputLeft = "mica: some of the command's input may be missing: its writer left while the node agent was away"
+// noticeInputLeft is the notice of an exec whose input has no writer when it is
+// taken up again, where none had come before or no process held its path since:
+// what a writer wrote is gone, or it left with more unwritten, or is yet to come.
+const noticeInputLeft = "mica: some of the command's input may be missing: it had no writer when the node agent came back"
 
 // missingOutput says to a command's reader how much of its output it was not
 // given.
@@ -650,6 +653,7 @@ func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 			if ctx.Err() == nil {
 				s.log.Warn("await exec input", "exec", runtimeExecID, "error", err)
 			}
+			s.recordInput(containerID, execID, func(e *process) { e.InputAwaited = true })
 			return
 		}
 	}
