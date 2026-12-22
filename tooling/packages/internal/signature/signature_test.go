@@ -85,10 +85,11 @@ func resign(t *testing.T, dir string, k standin.Key) {
 	require.NoError(t, err)
 }
 
-// one returns the path of the one file of dir whose name starts with mica and ends with suffix.
+// one returns the path of the package mica's one file of dir that ends with suffix: its name goes
+// on with the version, where that of mica-guest and the others goes on with a letter.
 func one(t *testing.T, dir, suffix string) string {
 	t.Helper()
-	m, err := filepath.Glob(filepath.Join(dir, "mica*"+suffix))
+	m, err := filepath.Glob(filepath.Join(dir, "mica[-_][0-9]*"+suffix))
 	require.NoError(t, err)
 	require.Len(t, m, 1, "mica's %s file", suffix)
 	return m[0]
