@@ -29,15 +29,16 @@ runs:
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
     # Installs what guest-agent/rust-toolchain.toml pins. Its cache is off unless the caller asks
     # for it, so a run reads only the pinned inputs; build-warnings is empty so CI sets no cargo
-    # flag that a local run lacks. A run on a pull request restores the cache a push to dev saved
-    # and saves none, so a pull request's build never reaches another's.
+    # flag that a local run lacks. A run on a pull request restores the cache another event's run
+    # saved (the daily run on dev, a dispatch, a push to main) and saves none, so a pull request's
+    # build never reaches another's.
     - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       if: ${{ inputs.rust == 'true' }}
       with:
         rust-src-dir: guest-agent
         cache: ${{ inputs.rust-cache }}
         cache-workspaces: ${{ inputs.rust-cache-workspaces }}
-        cache-save-if: ${{ github.event_name == 'push' }}
+        cache-save-if: ${{ github.event_name != 'pull_request' }}
         cache-key: ${{ inputs.rust-cache-workspaces }}
         build-warnings: ""
     - name: Record the toolchain and what the runner label resolved to

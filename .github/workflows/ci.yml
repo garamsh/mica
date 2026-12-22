@@ -1,17 +1,23 @@
 name: ci
 
-# A pull request runs the jobs its changed paths need, and every job on a push to dev or main, or
-# when the pull request carries the full-ci label. The changes job decides; ci-ok is the one check a
+# A pull request runs the jobs its changed paths need, and every job when it carries the full-ci
+# label. A push to main and a workflow_dispatch run every job. A push to dev runs nothing: daily.yml
+# dispatches this workflow on dev once a day. The changes job decides; ci-ok is the one check a
 # branch protection requires, and it passes when every job that was selected passed and the others
 # were skipped.
+#
+# Adding or removing a label other than full-ci starts a run whose jobs are all skipped. It has a
+# concurrency group of its own, so it cancels no run, and its last job is not named ci-ok, so it
+# puts no passing check over the result of the run that checked the commit.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
-    branches: [dev, main]
+    branches: [main]
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -22,6 +28,7 @@ jobs:
   # (it needs no checkout) and the script after it turns the filters it matched into the matrices
   # and switches below. A path no filter classifies selects every job.
   changes:
+    if: ${{ !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -45,8 +52,8 @@ jobs:
       # Advisory Database lists no advisory for it.
       #
       # A unit's filter lists the lib modules its go.mod requires, the indirect ones included; a
-      # unit that requires another lib joins it to its list here. A push to dev runs every job, so
-      # a list that fell behind is caught there.
+      # unit that requires another lib joins it to its list here. The daily run on dev runs every
+      # job, so a list that fell behind is caught there.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: paths
         if: ${{ github.event_name == 'pull_request' }}
@@ -691,8 +698,9 @@ jobs:
   # The one check a branch protection requires. It passes when every job that was selected passed
   # and every other job was skipped, and it fails when one failed or was cancelled, and when the
   # changes job did not run. Its log lists what ran and what was skipped.
-  ci-ok:
-    if: ${{ always() }}
+  gate:
+    name: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ci-ok (label ignored)' || 'ci-ok' }}
+    if: ${{ always() && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
     needs: [changes, go, repo, rust, initrd, scripts, builder, firecracker, cloud-hypervisor, controller, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 5

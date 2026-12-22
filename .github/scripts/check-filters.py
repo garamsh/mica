@@ -4,7 +4,7 @@
 A pull request runs the go job of a group only when a path its filter lists changes. A test that
 reads a file outside its own module (os.ReadFile("../../docs/..."), exec.Command with Dir set to
 another unit, a template under packaging/) is skipped when only that file changes, and the miss
-shows on the push to dev. This script finds those reads and fails when the filter of the group
+shows on the daily run on dev. This script finds those reads and fails when the filter of the group
 that runs the test does not list the file.
 
 How it reads: every *_test.go is scanned for string literals that start with ../ and for

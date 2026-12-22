@@ -1,26 +1,19 @@
 name: snapshot
 
-# A push to dev, or a dispatch on dev, publishes snapshot images and the chart to the registry's dev
-# repository, with no release tag: <IMAGE_PREFIX>/mvm-node and <IMAGE_PREFIX>/mvm-controller tagged
-# sha-<12 characters of the commit>, built as release.yml's images job builds them (make packages,
-# then packaging/bundle/images.sh), and the OCI chart <IMAGE_PREFIX>/charts/mvmd at version
-# 0.1.0-snapshot.<run number>.sha-<12 characters>, whose image values name those two images by
-# repository, tag and digest. Nothing is signed, and release.yml is not involved. The digests are in
-# the run's job summary.
+# A dispatch on dev, which daily.yml makes once a day, publishes snapshot images and the chart to
+# the registry's dev repository, with no release tag: <IMAGE_PREFIX>/mvm-node and
+# <IMAGE_PREFIX>/mvm-controller tagged sha-<12 characters of the commit>, built as release.yml's
+# images job builds them (make packages, then packaging/bundle/images.sh), and the OCI chart
+# <IMAGE_PREFIX>/charts/mvmd at version 0.1.0-snapshot.<run number>.sha-<12 characters>, whose image
+# values name those two images by repository, tag and digest. Nothing is signed, and release.yml is
+# not involved. The digests are in the run's job summary.
 #
 # It never runs on a pull request, so no code a pull request brings reaches the secrets. The
 # environment `dev-snapshots` limits its deployment branches to dev and holds the secrets
 # SNAPSHOT_REGISTRY_USERNAME and SNAPSHOT_REGISTRY_PASSWORD; when either is not set the run ends
-# with a notice and pushes nothing. A push that changes only documents does not run it. Only the
-# latest push to dev waits: a run in progress finishes, and of the runs queued behind it only the
-# newest stays. A newer push does not cancel a run in progress, because dev takes pushes more often
-# than a build lasts and every run would be cancelled before it pushed.
+# with a notice and pushes nothing. A push to dev does not run it. A run
+# in progress finishes, and of the runs queued behind it only the newest stays.
 on:
-  push:
-    branches: [dev]
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
   workflow_dispatch:
 
 permissions: read-all

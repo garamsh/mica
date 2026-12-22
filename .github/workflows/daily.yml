@@ -1,0 +1,33 @@
+name: daily
+
+# Runs ci.yml and snapshot.yml on the head of dev once a day. A schedule fires only from the default
+# branch and runs on it, so this dispatches both on dev instead: each run takes its workflow file,
+# its code, its cache scope and its environment's branch rule from dev, whichever branch is the
+# default. This file has to be on the default branch for the schedule to fire. A run dispatched with
+# the workflow's own token starts, unlike its other events.
+on:
+  schedule:
+    # 18:17 UTC, 03:17 in Korea.
+    - cron: "17 18 * * *"
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # Starts the two workflows.
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        workflow: [ci.yml, snapshot.yml]
+    steps:
+      - name: Dispatch the workflow on dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: ${{ matrix.workflow }}
+        run: gh workflow run "$WORKFLOW" --ref dev
