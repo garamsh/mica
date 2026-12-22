@@ -72,14 +72,15 @@ At install and upgrade the chart reads each selected node: one whose kubelet rep
 
 ## Volumes
 
-Which of a Pod's volumes a MICA VM holds, checked by reading `podVolumes` in `host/internal/node/podlayout.go` and by its tests ([ADR 0220](../architecture/adr/0220-a-pod-that-mounts-a-volume-a-mica-vm-does-not-carry-does-not-start-amending-adr-0193-item-7.md)).
+Which of a Pod's volumes a MICA VM holds, checked by reading `podVolumes` in `host/internal/node/podlayout.go` and by its tests ([ADR 0220](../architecture/adr/0220-a-pod-that-mounts-a-volume-a-mica-vm-does-not-carry-does-not-start-amending-adr-0193-item-7.md), [ADR 0221](../architecture/adr/0221-a-claim-reaches-a-vm-as-one-disk-image-file-in-the-claims-filesystem-attached-at-boot-under-a-lock-with-a-generation-a-snapshot-must-match-amending-adr-0193-item-7-and-adr-0187.md)).
 
 | Volume | In the VM |
 |---|---|
 | `emptyDir`, on disk or with `medium: Memory` | yes |
 | `image`, its reference pinned by a sha256 digest | yes, read-only |
 | The service account token volume Kubernetes adds by itself (`kube-api-access-*`) | no: the Pod starts, and `/var/run/secrets/kubernetes.io/serviceaccount` holds no token |
-| Every other kind, `persistentVolumeClaim`, `configMap`, `secret`, `projected` and `downwardAPI` among them | no: a Pod that mounts one does not start, and its events name the volume and the kind |
+| `persistentVolumeClaim`, of volumeMode `Filesystem` and `ReadWriteOnce` or `ReadWriteOncePod` | yes, in a disk of its own that outlives the Pod ([persistent-volumes.md](./persistent-volumes.md)) |
+| Every other kind, `configMap`, `secret`, `projected` and `downwardAPI` among them | no: a Pod that mounts one does not start, and its events name the volume and the kind |
 
 - A volume no container mounts refuses nothing.
 - To keep the token volume off a Pod, set `automountServiceAccountToken: false` in the Pod's spec or on its ServiceAccount.
