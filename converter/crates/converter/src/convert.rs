@@ -12,7 +12,7 @@ use crate::rewrite::rewrite;
 use crate::tar;
 use crate::uuid::Uuid;
 
-/// What mvmd chose for a conversion, checked: the boundary hands on this and not the raw start.
+/// What micad chose for a conversion, checked: the boundary hands on this and not the raw start.
 #[derive(Debug, Clone)]
 pub struct Parameters {
     uuid: Uuid,

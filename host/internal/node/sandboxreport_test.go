@@ -14,9 +14,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // fakeSandboxes holds Sandboxes in memory, each write bumping its version
@@ -245,4 +245,33 @@ func TestReporterWithdrawsAfterARestartWhenThePodLeft(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A VM the node would not restore says so on its Sandbox until it runs in the
+// node's VMM again.
+func TestReporterSaysAVMRunsInAReplacedVMM(t *testing.T) {
+	r, rt, sandboxes, client := newReporter(t)
+	replaced := func() *metav1.Condition {
+		return meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, "mica.garam.sh/VMMReplaced")
+	}
+	rt.runIn("pod-1", fakeVMM)
+	r.report(t.Context())
+	assert.Nil(t, replaced(), "the control: a VM of the node's VMM")
+
+	rt.runIn("pod-1", "1")
+	r.report(t.Context())
+	require.NotNil(t, replaced())
+	assert.Equal(t, metav1.ConditionTrue, replaced().Status)
+	assert.Equal(t, "it runs in firecracker 1 and the node restores a snapshot of 2 alone", replaced().Message)
+
+	rt.runIn("pod-1", fakeVMM)
+	r.report(t.Context())
+	assert.Nil(t, replaced())
+
+	rt.runIn("pod-1", "1")
+	r.report(t.Context())
+	require.NotNil(t, replaced())
+	deletePod(t, client, "pod-1", "ctr-1")
+	r.report(t.Context())
+	assert.Nil(t, replaced(), "it goes with the Pod")
 }

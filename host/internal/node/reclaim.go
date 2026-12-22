@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // DefaultReclaimInterval is how often the Reclaimer looks at what the node's
-// mvmd holds.
+// micad holds.
 const DefaultReclaimInterval = time.Minute
 
 // ReasonReclaimed is the reason of the Node event each reclaim records.
@@ -67,7 +67,7 @@ type ReclaimOptions struct {
 	Node string
 }
 
-// Reclaimer deletes from the mvmd of each handler what the node agent made
+// Reclaimer deletes from the micad of each handler what the node agent made
 // and nothing owns any more, once it has gone unowned for the grace: the VM
 // and snapshots of a Pod the API server no longer has, a Machine or snapshot
 // no record holds, the snapshot of a SandboxSnapshot gone, and a template
@@ -159,7 +159,7 @@ func (c candidate) key() string {
 	return "snapshot/" + c.handler + "/" + c.id
 }
 
-// listing is what one handler's mvmd lists.
+// listing is what one handler's micad lists.
 type listing struct {
 	machines  []*v1alpha2.Machine
 	snapshots []*v1alpha2.Snapshot
@@ -179,7 +179,7 @@ type owners struct {
 	gonePods map[string]string
 }
 
-// pass lists each handler's mvmd, then reads the owners from the API server,
+// pass lists each handler's micad, then reads the owners from the API server,
 // so an owner made after the listing is seen; finds what is unowned; and
 // reclaims what has been unowned for the grace.
 func (r *Reclaimer) pass(ctx context.Context) {
@@ -239,7 +239,7 @@ func (r *Reclaimer) record(ctx context.Context, c candidate, unowned time.Durati
 	}
 }
 
-// list answers what each handler's mvmd lists; a handler whose list fails is
+// list answers what each handler's micad lists; a handler whose list fails is
 // left out of the pass.
 func (r *Reclaimer) list(ctx context.Context) map[string]listing {
 	out := map[string]listing{}
@@ -340,7 +340,7 @@ func isNodeSnapshot(snap *v1alpha2.Snapshot) bool {
 	return ok && rest != "" && strings.Trim(rest, "0123456789") == ""
 }
 
-// heldIDs is what the records hold on mvmd, by handler and identifier.
+// heldIDs is what the records hold on micad, by handler and identifier.
 type heldIDs struct {
 	machines, snapshots map[string]bool
 }
@@ -480,7 +480,7 @@ func snapshotHolder(snap *v1alpha2.Snapshot) string {
 
 // reclaim deletes what c names if, checked again under the records' lock,
 // nothing has come to own it, and answers whether it did. A template
-// snapshot some container still waits to be restored from is kept. mvmd is
+// snapshot some container still waits to be restored from is kept. micad is
 // called outside s.mu, so no shim call waits on its answers.
 func (s *Shim) reclaim(ctx context.Context, c candidate, own owners) (bool, error) {
 	if c.pod {
@@ -524,7 +524,7 @@ func (s *Shim) reclaim(ctx context.Context, c candidate, own owners) (bool, erro
 	return true, deleteSnapshot(ctx, runtime, snapshotRef{ID: c.id, Digest: c.digest})
 }
 
-// deleteSnapshot deletes a snapshot on mvmd; one already gone is deleted.
+// deleteSnapshot deletes a snapshot on micad; one already gone is deleted.
 func deleteSnapshot(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, ref snapshotRef) error {
 	_, err := runtime.DeleteSnapshot(ctx, &v1alpha2.DeleteSnapshotRequest{SnapshotId: ref.ID, SnapshotDigest: ref.Digest})
 	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
@@ -535,7 +535,7 @@ func deleteSnapshot(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, 
 
 // reclaimPod ends the VM of the Pod whose sandbox record is sandboxID, still
 // of the Pod uid, deletes its snapshots and drops its records, as a Delete
-// the shim never called would. mvmd is called outside s.mu, with the VM
+// the shim never called would. micad is called outside s.mu, with the VM
 // held turning, so it is neither woken nor paused meanwhile, and its
 // container busy, so no Start or Delete of it runs meanwhile; what was ended
 // is recorded on return, an error's included.
@@ -558,7 +558,7 @@ func (s *Shim) reclaimPod(ctx context.Context, sandboxID, uid string) (bool, err
 	}
 	k := procKey{sandboxID, ""}
 	if s.busy[k] != "" {
-		// A Start or a Delete waits on mvmd for this VM: it is theirs.
+		// A Start or a Delete waits on micad for this VM: it is theirs.
 		return false, nil
 	}
 	s.busy[k] = "being reclaimed"

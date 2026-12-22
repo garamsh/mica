@@ -141,7 +141,7 @@ func parseProcess(raw []byte) (*ociProcess, error) {
 	return &p, nil
 }
 
-// user answers the process's user in the OCI image-config form mvmd takes.
+// user answers the process's user in the OCI image-config form micad takes.
 func (p *ociProcess) user() string {
 	return strconv.FormatUint(uint64(p.User.UID), 10) + ":" + strconv.FormatUint(uint64(p.User.GID), 10)
 }
@@ -164,7 +164,7 @@ func (p *ociProcess) envMap() (map[string]string, error) {
 var digestRef = regexp.MustCompile(`^([^@]+)@(sha256:[0-9a-f]{64})$`)
 
 // imageRef answers the repository and digest of the image a container's spec
-// names. mvmd pulls by digest alone, so a reference by tag is refused.
+// names. micad pulls by digest alone, so a reference by tag is refused.
 func (s *ociSpec) imageRef() (repository, digest string, err error) {
 	name := s.Annotations[annotationImageName]
 	if name == "" {

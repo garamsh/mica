@@ -1,21 +1,21 @@
-# Measuring a Sandbox's latency with mvm-bench
+# Measuring a Sandbox's latency with mica-bench
 
-`mvm-bench`, in `tooling/bench`, measures how long a cluster takes to bring a Sandbox up and the node agent to wake it from memory, from the node's disk, by a connection or from `Suspended`, and writes a JSON report of the results. The measurement basis is the one fast-sandbox and other sandboxes are measured by: from a caller's call until its first answer comes back — here, from the create or the wake call until the Machine answers an exec of `true`. It runs the scenarios `cold`, `resume`, `disk` and `traffic` on Sandboxes through the API server and the node API. Its `machine` backend, which ran `cold` and `resume` on a Machine API, was removed with the Machine API (garamsh/mvmd#1148). Each scenario does `-runs` runs (10 by default) and reports the times by the nearest-rank method.
+`mica-bench`, in `tooling/bench`, measures how long a cluster takes to bring a Sandbox up and the node agent to wake it from memory, from the node's disk, by a connection or from `Suspended`, and writes a JSON report of the results. The measurement basis is the one fast-sandbox and other sandboxes are measured by: from a caller's call until its first answer comes back — here, from the create or the wake call until the Machine answers an exec of `true`. It runs the scenarios `cold`, `resume`, `disk` and `traffic` on Sandboxes through the API server and the node API. Its `machine` backend, which ran `cold` and `resume` on a Machine API, was removed with the Machine API (garamsh/mica#1148). Each scenario does `-runs` runs (10 by default) and reports the times by the nearest-rank method.
 
-Checked by reading garamsh/mvmd at commit 48bd5fcdf227e451560f0ecdbdd74530eb6f6a7a with the changes of the pull request for #1081, and at 0342adb8 with those for #1185 and #1196, and at 7e1910dc with those for #1090, and at 54b78cdbaa39fe6193cb5bf159547d3b0ff03835 with those for the traffic wait and round names of #1119. The command was built and its tests run against a fake API server and a fake node API in `tooling/bench/internal/bench`; those checks ran nothing against a real cluster. On 2026-12-21 `cold`, `resume`, `traffic` and `suspend` ran on garam-dev with mvmd v0.1.0-dev.20, and their numbers are in [a comment on garamsh/mvmd#1119](https://github.com/garamsh/mvmd/issues/1119#issuecomment-7926904546). `disk` has not run there, since garam-dev sets no `--disk-after`.
+Checked by reading garamsh/mica at commit 48bd5fcdf227e451560f0ecdbdd74530eb6f6a7a with the changes of the pull request for #1081, and at 0342adb8 with those for #1185 and #1196, and at 7e1910dc with those for #1090, and at 54b78cdbaa39fe6193cb5bf159547d3b0ff03835 with those for the traffic wait and round names of #1119. The command was built and its tests run against a fake API server and a fake node API in `tooling/bench/internal/bench`; those checks ran nothing against a real cluster. On 2026-12-21 `cold`, `resume`, `traffic` and `suspend` ran on garam-dev with MICA v0.1.0-dev.20, and their numbers are in [a comment on garamsh/mica#1119](https://github.com/garamsh/mica/issues/1119#issuecomment-7926904546). `disk` has not run there, since garam-dev sets no `--disk-after`.
 
 ## Build and run
 
 From the repository root:
 
 ```
-cd tooling/bench && go build ./cmd/mvm-bench
+cd tooling/bench && go build ./cmd/mica-bench
 ```
 
 Then point it at a cluster, the API server from the kubeconfig and the node API from each Sandbox:
 
 ```
-./mvm-bench -namespace bench \
+./mica-bench -namespace bench \
   -image registry.example/bench@sha256:<64 hex digits> \
   -token /var/run/secrets/sandbox-node-api/token -ca node-api-ca.crt \
   -scenario cold,resume,disk,traffic -wake-port 30080:8080 \
@@ -28,7 +28,7 @@ The server must speak TLS 1.3. The node API takes a client certificate, `-cert` 
 |---|---|---|
 | `-kubeconfig` | — | the kubeconfig; `$KUBECONFIG`, `~/.kube/config` or the Pod's own ServiceAccount otherwise |
 | `-namespace` | the kubeconfig's | the namespace the Sandboxes are made in |
-| `-runtime-class` | mvmd-light | the RuntimeClass of the Sandboxes |
+| `-runtime-class` | mica-light | the RuntimeClass of the Sandboxes |
 | `-token` | — | a file holding the bearer token sent to the node API |
 | `-wake-port` | — | `nodePort:guestPort` the `traffic` scenario's Sandbox is woken through |
 | `-image` | — | the benchmark Machine's image, `repository@sha256:<64 hex digits>` |
@@ -44,7 +44,7 @@ The command exits 0 when the report is written, 1 when setup or the kubeconfig f
 
 ### What it needs of the cluster
 
-Each Sandbox (`agents.x-k8s.io/v1beta1`) has one container, `bench`, of `-image` on `-runtime-class`, requesting and limited to `-cpu` and `-memory-bytes`, with no ServiceAccount token, and the label `app.kubernetes.io/name: mvm-bench`, so a Sandbox a killed run left is found by it. The caller needs `create`, `get` and `delete` on `sandboxes` and `get` on `pods` in the namespace, and the node API's `sandbox.wake`, `sandbox.pause` and `sandbox.exec`. The node API endpoint is the one `mvm-node` writes on each Sandbox as `sandbox.garam.sh/node-endpoint`, so the bench reaches the node's address. The image runs `true`. For `disk`, `mvm-node` runs with a short `--disk-after` (seconds), since the scenario waits at most 120 s for the move, and `-memory-bytes` is above `--disk-sleep-memory`. For `traffic`, the guest listens on the guest port of `-wake-port` and answers a connection, and the node port is free on the nodes.
+Each Sandbox (`agents.x-k8s.io/v1beta1`) has one container, `bench`, of `-image` on `-runtime-class`, requesting and limited to `-cpu` and `-memory-bytes`, with no ServiceAccount token, and the label `app.kubernetes.io/name: mica-bench`, so a Sandbox a killed run left is found by it. The caller needs `create`, `get` and `delete` on `sandboxes` and `get` on `pods` in the namespace, and the node API's `sandbox.wake`, `sandbox.pause` and `sandbox.exec`. The node API endpoint is the one `mica-node` writes on each Sandbox as `sandbox.garam.sh/node-endpoint`, so the bench reaches the node's address. The image runs `true`. For `disk`, `mica-node` runs with a short `--disk-after` (seconds), since the scenario waits at most 120 s for the move, and `-memory-bytes` is above `--disk-sleep-memory`. For `traffic`, the guest listens on the guest port of `-wake-port` and answers a connection, and the node port is free on the nodes.
 
 ## What each scenario times
 
@@ -67,7 +67,7 @@ The report is JSON. `backend` is the backend that ran, `sandbox`; `cold`, `resum
 | `p50_ms`, `p95_ms` | the median and the 95th percentile of the run times, by the nearest-rank method; absent when no run succeeded |
 | `min_ms`, `max_ms` | the fastest and the slowest run; absent when no run succeeded |
 | `run_ms` | every run's time in milliseconds, in run order |
-| `delete_errors` | the deletes that failed, each leaving a Sandbox behind with the label `app.kubernetes.io/name: mvm-bench` |
+| `delete_errors` | the deletes that failed, each leaving a Sandbox behind with the label `app.kubernetes.io/name: mica-bench` |
 | `memory_restored` | in `disk`, after how many timed rounds the Pod's memory request came back |
 | `memory_errors` | in `disk`, what the Pod held after each of the others |
 

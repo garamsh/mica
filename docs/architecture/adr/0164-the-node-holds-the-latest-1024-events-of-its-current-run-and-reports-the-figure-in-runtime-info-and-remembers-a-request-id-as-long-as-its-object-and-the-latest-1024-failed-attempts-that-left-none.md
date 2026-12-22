@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-runtime-api.md left open how long events are kept and how long request IDs are kept (garamsh/mvmd#832). The daemon held the latest 1024 events in memory, emptied at each start, and a client could not learn the figure. A request ID of a created object is remembered while the object exists (RA-14) and forgotten at its delete. A failed Create Machine or Restore leaves no Machine, but its record stays under its identifier so a repeat returns the same failure; nothing ever removed one, so a client that kept failing under new identifiers grew the node's records without bound.
+runtime-api.md left open how long events are kept and how long request IDs are kept (garamsh/mica#832). The daemon held the latest 1024 events in memory, emptied at each start, and a client could not learn the figure. A request ID of a created object is remembered while the object exists (RA-14) and forgotten at its delete. A failed Create Machine or Restore leaves no Machine, but its record stays under its identifier so a repeat returns the same failure; nothing ever removed one, so a client that kept failing under new identifiers grew the node's records without bound.
 
 Alternatives:
 

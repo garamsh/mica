@@ -1,0 +1,6 @@
+#!/bin/sh
+# The display plugin's VNC server for :1, on the guest's loopback only and without a password:
+# only websockify reaches it, and the node API's port proxy authorizes who reaches websockify.
+set -eu
+mica-display-wait
+exec x11vnc -display :1 -localhost -noipv6 -rfbport 5900 -forever -shared -nopw -quiet

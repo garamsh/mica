@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/trust"
+	"github.com/garamsh/mica/lib/trust"
 )
 
 // Checker checks a Pod's images against the cluster's TrustPolicy.

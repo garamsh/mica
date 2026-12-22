@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/metrics
+module github.com/garamsh/mica/lib/metrics
 
 go 1.26.0
 

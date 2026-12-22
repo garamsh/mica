@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // A snapshot's reference is the digest of its manifest (ADR 0118 item 8):

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Option configures a Service.
@@ -136,7 +136,7 @@ func (s *service) Release(ctx context.Context, id machine.MachineID) error {
 
 // Lapse implements machine.Fences. A VMM that ended after the Machine's own
 // expiry, with the node's deadline not earlier, ended by its fence: the
-// supervisor counts that expiry (ADR 0003), and mvmd compares it on the same
+// supervisor counts that expiry (ADR 0003), and micad compares it on the same
 // boot clock. It reports how long ago the fence lapsed.
 func (s *service) Lapse(ctx context.Context, id machine.MachineID) (time.Duration, bool, error) {
 	rec, ok, err := s.fence(ctx, id)

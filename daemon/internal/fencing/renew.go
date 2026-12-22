@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func (s *service) Renew(ctx context.Context, length time.Duration, number uint64) (Status, error) {

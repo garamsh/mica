@@ -14,9 +14,9 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 const testProbes = `[{"name":"http","httpGet":{"port":8080,"path":"/healthz"},"initialDelay":"2s","period":"5s","failureThreshold":2},` +

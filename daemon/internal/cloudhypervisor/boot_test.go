@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/cloudhypervisor"
+	"github.com/garamsh/mica/daemon/internal/cloudhypervisor"
 )
 
 func TestBoot_ChecksTheVersionThenWaitsForTheVMToBeRunning(t *testing.T) {

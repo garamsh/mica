@@ -4,7 +4,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Store is the Image Store as a pull needs it, beside the Locate the

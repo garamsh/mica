@@ -9,9 +9,9 @@ import (
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/daemon/internal/api"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/api"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // Each domain kind a use case fails with is answered in the outcome kind

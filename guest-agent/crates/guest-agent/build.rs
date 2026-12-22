@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proto_root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("../../proto");
-    let descriptors = protox::compile(["mvmd/guest/v1alpha1/guest.proto"], [&proto_root])?;
+    let descriptors = protox::compile(["mica/guest/v1alpha1/guest.proto"], [&proto_root])?;
     // Type names give each message its full name, which a status detail's type URL is made from.
     let mut config = tonic_prost_build::Config::new();
     config.enable_type_names();

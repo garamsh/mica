@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-A Machine's network policy was fixed for its life ([ADR 0013](./0013-a-network-policy-is-an-allow-list-of-address-protocol-and-port-rules.md)); runtime-api.md named an operation that replaces it as an addition that keeps the version (RA-86), and garamsh/mvmd#832 asks for it. A client that changes what a workload may reach otherwise stops, deletes and recreates the Machine, losing its guest. mvmd enforces a policy at the Machine's tap ([ADR 0012](./0012-nftables-on-the-host-enforces-each-machines-policy-at-its-tap.md)): an egress and an ingress chain per tap hold the policy's rules, and the base chains jump to them.
+A Machine's network policy was fixed for its life ([ADR 0013](./0013-a-network-policy-is-an-allow-list-of-address-protocol-and-port-rules.md)); runtime-api.md named an operation that replaces it as an addition that keeps the version (RA-86), and garamsh/mica#832 asks for it. A client that changes what a workload may reach otherwise stops, deletes and recreates the Machine, losing its guest. micad enforces a policy at the Machine's tap ([ADR 0012](./0012-nftables-on-the-host-enforces-each-machines-policy-at-its-tap.md)): an egress and an ingress chain per tap hold the policy's rules, and the base chains jump to them.
 
 Alternatives:
 

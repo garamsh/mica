@@ -1,5 +1,5 @@
 // Package hostnet is the machine.Network adapter for a Linux node: one routed,
-// dual-stack tap per Machine and one nftables table mvmd owns, as ADRs 0011,
+// dual-stack tap per Machine and one nftables table micad owns, as ADRs 0011,
 // 0012 and 0015 decide. It talks to the kernel through netlink only
 // (github.com/vishvananda/netlink for links, addresses and routes,
 // github.com/google/nftables for the rules) and runs no external command.
@@ -7,7 +7,7 @@
 // Nothing in the adapter is durable. A Machine's identity and policy are the
 // inside's, held in its records, and Reconcile takes them back after a restart
 // before any call is served. What persists in the kernel is the tap and the
-// table, so a running Machine stays filtered while mvmd is down.
+// table, so a running Machine stays filtered while micad is down.
 package hostnet
 
 import (
@@ -19,7 +19,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Config is what the node's configuration says about its network (ADR 0011).

@@ -4,10 +4,10 @@ How to turn the `display` plugin on: a virtual screen, a VNC server and websocki
 
 ## What runs in the VM
 
-- `mvmd-display-screen` — Xvfb, the screen `:1`, at the plugin's `resolution` (`1280x800` by default) and `depth` (`24` or `16`).
-- `mvmd-display-wm` — Openbox on `:1`.
-- `mvmd-display-vnc` — x11vnc of `:1` on `127.0.0.1:5900` only, with no password.
-- `mvmd-display-web` — websockify on port 6080, passing each WebSocket to the VNC server.
+- `mica-display-screen` — Xvfb, the screen `:1`, at the plugin's `resolution` (`1280x800` by default) and `depth` (`24` or `16`).
+- `mica-display-wm` — Openbox on `:1`.
+- `mica-display-vnc` — x11vnc of `:1` on `127.0.0.1:5900` only, with no password.
+- `mica-display-web` — websockify on port 6080, passing each WebSocket to the VNC server.
 
 The Guest Agent starts them in that order; the window manager and the VNC server wait up to 30 seconds for the screen. `DISPLAY=:1` is in the plugin's environment, so a program a shell starts opens on the screen. The VNC server has no password because only websockify reaches it, and only the node API's port proxy, which authorizes the caller, reaches websockify.
 
@@ -18,12 +18,12 @@ The base must be Debian or Ubuntu: the Feature installs their `xvfb`, `openbox`,
 The services are named at the build, in their order, with the ports they listen on, which a template snapshot waits for:
 
 ```sh
-mvmctl plugin build ./plugins/display --base <image>@sha256:<digest> --output ./out \
-  --runtime /run/mvmd/light/mvmd.sock --option resolution=1920x1080 \
-  --service mvmd-display-screen --service mvmd-display-wm \
-  --service mvmd-display-vnc --service mvmd-display-web \
+mica plugin build ./plugins/display --base <image>@sha256:<digest> --output ./out \
+  --runtime /run/mica/light/micad.sock --option resolution=1920x1080 \
+  --service mica-display-screen --service mica-display-wm \
+  --service mica-display-vnc --service mica-display-web \
   --listen tcp:5900 --listen tcp:6080
-mvmctl plugin push ./out <repository>/display --sign-key cosign.key
+mica plugin push ./out <repository>/display --sign-key cosign.key
 ```
 
 `make test-display` installs the Feature in a Debian container and reads the VNC server's version over websockify; it needs docker and the network.
@@ -45,7 +45,7 @@ metadata:
 spec:
   podTemplate:
     spec:
-      runtimeClassName: mvmd-light
+      runtimeClassName: mica-light
       containers:
         - name: workspace
           image: <base image>@sha256:<digest>

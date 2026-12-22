@@ -5,17 +5,17 @@ managed:
   override:
     - file_option: go_package
       path: guest/v1alpha1/guest.proto
-      value: github.com/garamsh/mvmd/daemon/internal/guestapi/v1alpha1;guestv1alpha1
+      value: github.com/garamsh/mica/daemon/internal/guestapi/v1alpha1;guestv1alpha1
     - file_option: go_package
-      path: mvmd/convert/v1alpha1/convert.proto
-      value: github.com/garamsh/mvmd/daemon/internal/convertapi/v1alpha1;convertv1alpha1
+      path: mica/convert/v1alpha1/convert.proto
+      value: github.com/garamsh/mica/daemon/internal/convertapi/v1alpha1;convertv1alpha1
 plugins:
   - local: [go, tool, -modfile=../tooling/protogen/go.mod, protoc-gen-go]
     out: .
-    opt: module=github.com/garamsh/mvmd/daemon
+    opt: module=github.com/garamsh/mica/daemon
   - local: [go, tool, -modfile=../tooling/protogen/go.mod, protoc-gen-go-grpc]
     out: .
-    opt: module=github.com/garamsh/mvmd/daemon
+    opt: module=github.com/garamsh/mica/daemon
 inputs:
   - directory: .
   - directory: ../guest-agent/proto

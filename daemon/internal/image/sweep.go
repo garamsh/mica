@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func (s *service) Sweep(ctx context.Context) error {

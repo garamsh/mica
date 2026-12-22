@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const addedSet = "os-added"
@@ -70,7 +70,7 @@ func (n *node) bootSets(ctx context.Context) map[string]*v1alpha2.BootSet {
 
 // A client adds a boot set to a running node by streaming its two files, an OS-form Machine is
 // created from it and boots on it, the set is listed with its digests and origin beside a
-// configured one and is still there when mvmd restarts, a set a Machine names is not removed and
+// configured one and is still there when micad restarts, a set a Machine names is not removed and
 // one no Machine names is, and a configured set is never removed through the API. A set whose
 // initrd is not its declared digest is refused and not published.
 func TestE2E_AClientAddsABootSetAMachineBootsOnItAndTheSetIsRemovedOnlyWhenNoMachineNamesIt(t *testing.T) {
@@ -116,7 +116,7 @@ func TestE2E_AClientAddsABootSetAMachineBootsOnItAndTheSetIsRemovedOnlyWhenNoMac
 		MachineId: "added",
 		RequestId: "create-added",
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 256 << 20},
-		OsBoot:    &v1alpha2.OsBoot{BootSet: addedSet, KernelCmdline: "mvmd.token=" + token},
+		OsBoot:    &v1alpha2.OsBoot{BootSet: addedSet, KernelCmdline: "mica.token=" + token},
 		Disks:     []*v1alpha2.DiskAttachment{{DiskId: "added-ro", ReadOnly: true}, {DiskId: "added-rw"}},
 	})
 	require.NoError(t, err)

@@ -2,9 +2,11 @@ package node
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -20,9 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // fakeCluster is the API server's Pods and Sandboxes as the DiskSleeper
@@ -325,7 +327,7 @@ func TestAShortReserveMovesTheLongestSleeperToTheDisk(t *testing.T) {
 	assert.Len(t, cluster.suspendedSandboxes(), 1, "the Sandbox is suspended once")
 }
 
-// TestAWakeAdoptsARestoreTheRecordsLost restores the VM on mvmd as a wake
+// TestAWakeAdoptsARestoreTheRecordsLost restores the VM on micad as a wake
 // would, without the records learning of it, as a node agent ended between
 // the two leaves it: the next wake takes that Machine and restores nothing.
 func TestAWakeAdoptsARestoreTheRecordsLost(t *testing.T) {
@@ -348,7 +350,7 @@ func TestAWakeAdoptsARestoreTheRecordsLost(t *testing.T) {
 }
 
 // TestAWakeRestoresIntoTheContainersCgroup wakes a VM from the disk: the
-// restore names the container's cgroup, as its create did, to an mvmd whose
+// restore names the container's cgroup, as its create did, to a micad whose
 // release takes a restore's cgroup, and none to an older one.
 func TestAWakeRestoresIntoTheContainersCgroup(t *testing.T) {
 	const cgroup = "kubepods-pod1.slice:cri-containerd:ctr-1"
@@ -675,6 +677,41 @@ func TestAGrowCutShortByTheDiskIsShrunkAgain(t *testing.T) {
 			asked := cluster.asked
 			cluster.mu.Unlock()
 			assert.Equal(t, c.wantAsked, asked)
+		})
+	}
+}
+
+// A VM in a VMM the node no longer restores with stays in memory, however long
+// it is idle or short the wake reserve, and is logged once; the control is the
+// same VM in the node's VMM. A SandboxSnapshot asked for of it is still taken.
+func TestAVMOfAReplacedVMMStaysInMemory(t *testing.T) {
+	for _, tc := range []struct {
+		name, vmm string
+		stays     bool
+	}{{"another VMM", "1", true}, {"the node's VMM", fakeVMM, false}, {"a micad that does not say", "", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, rt, _, shim := newNodeAPIWith(t, cleanPods())
+			clock := newTestClock()
+			shim.sleep.now = clock.now
+			var log bytes.Buffer
+			d := NewDiskSleeper(shim, DiskSleeperOptions{After: time.Minute, Interval: time.Hour}, slog.New(slog.NewTextHandler(&log, nil)))
+			require.Equal(t, http.StatusOK, call(t, srv, "alice", sandboxPath+"/pause", "").StatusCode)
+			rt.runIn("pod-1", tc.vmm)
+			clock.advance(time.Hour)
+			d.pass(t.Context())
+			d.pass(t.Context())
+			assert.Equal(t, tc.stays, rt.exists("pod-1"))
+			if !tc.stays {
+				assert.Empty(t, log.String())
+				return
+			}
+			assert.Empty(t, rt.heldSnapshots(), "nothing is written for a VM that stays")
+			assert.Equal(t, 1, strings.Count(log.String(), "is not moved to the node's disk"), log.String())
+			assert.Contains(t, log.String(), "it runs in firecracker 1 and the node restores a snapshot of 2 alone")
+
+			_, err := shim.snapshotSandbox(t.Context(), ws1, "asked")
+			require.NoError(t, err, "a snapshot someone asks for is not held back")
+			assert.Len(t, rt.heldSnapshots(), 1)
 		})
 	}
 }

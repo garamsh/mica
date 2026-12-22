@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // configRecheckEvery is how often the configuration file is compared for a
@@ -42,7 +42,7 @@ type Options struct {
 	Pods node.PodReader
 	Log  *slog.Logger
 	// Middleware, when set, wraps the node API's handler for each call, as
-	// mvm-node's measure and trace of each call does; nil serves the calls
+	// mica-node's measure and trace of each call does; nil serves the calls
 	// as they are.
 	Middleware func(http.Handler) http.Handler
 }

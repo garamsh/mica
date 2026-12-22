@@ -1,4 +1,4 @@
-// Package imagecheck decides what mvm-controller does with the images of a Pod of an mvmd
+// Package imagecheck decides what mica-controller does with the images of a Pod of a MICA
 // RuntimeClass (ADR 0118 item 15, ADR 0149): it resolves each image to the digest of its manifest
 // in the registry, with the Pod's pull secrets, checks the cosign and Notation signatures referring
 // to that digest against the cluster's TrustPolicy through lib/trust, and finds the SBOM referring
@@ -8,7 +8,7 @@ package imagecheck
 import (
 	"fmt"
 
-	"github.com/garamsh/mvmd/lib/trust"
+	"github.com/garamsh/mica/lib/trust"
 )
 
 // Image is one container's image in a Pod.

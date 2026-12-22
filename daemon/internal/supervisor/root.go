@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 // bindMount is one host file or directory made visible at a path in the VMM's

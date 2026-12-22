@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func (s *service) ListImages(ctx context.Context) ([]machine.ImageInfo, error) {

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 var rebooting = []byte(`"event": "rebooting"`)

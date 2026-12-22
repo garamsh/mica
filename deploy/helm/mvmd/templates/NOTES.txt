@@ -1,3 +1,0 @@
-{{- with include "mvmd.tokenBrokerCAWarning" . }}
-WARNING: {{ . }}
-{{- end }}

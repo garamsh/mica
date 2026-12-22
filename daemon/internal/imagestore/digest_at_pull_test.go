@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/imagestore"
+	"github.com/garamsh/mica/daemon/internal/imagestore"
 )
 
 // newDigestStore opens a cache under digest-at-pull on a plain directory: no
@@ -148,7 +148,7 @@ func TestDigestAtPull_NewRefusesAnImagesDirectoryAnotherUserCanWrite(t *testing.
 			_, err := imagestore.New(dir, testClock, imagestore.WithIntegrity(imagestore.DigestAtPull))
 
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "lets a user other than mvmd's write it")
+			assert.Contains(t, err.Error(), "lets a user other than micad's write it")
 		})
 	}
 	t.Run("the blobs directory", func(t *testing.T) {
@@ -237,7 +237,7 @@ func asPulledUnderFSVerity(t *testing.T, dir string) {
 		Layers        []map[string]any `json:"layers"`
 	}
 	read(filepath.Join(dir, "blobs", "sha256", oldHex), &m)
-	m.Layers[0]["annotations"] = map[string]string{"io.mvmd.fsverity.digest": "sha256:" + sha256Hex([]byte("v"))}
+	m.Layers[0]["annotations"] = map[string]string{"io.mica.fsverity.digest": "sha256:" + sha256Hex([]byte("v"))}
 	b, err := json.Marshal(m)
 	require.NoError(t, err)
 	newHex := sha256Hex(b)

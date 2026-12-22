@@ -4,12 +4,12 @@
 // dependencies on the release's other packages, at the release's version; the .rpm's and the Arch
 // package's licence, which ADR 0085 names; maintainer scripts that parse, are the same in every
 // format, with an Arch package's post-upgrade script its post-install script, and, for a package
-// with a unit, restart that unit on an upgrade, for mvmd apply its sysctl.d file (ADR 0087), and
-// for a VMM package restart mvmd.service on an upgrade and stop nothing on a removal (ADR 0090);
-// units that systemd-analyze verify accepts; a guest.json that names each guest file of mvm-guest by its SHA-256; and a vmm.json in
+// with a unit, restart that unit on an upgrade, for micad apply its sysctl.d file (ADR 0087), and
+// for a VMM package restart micad.service on an upgrade and stop nothing on a removal (ADR 0090);
+// units that systemd-analyze verify accepts; a guest.json that names each guest file of mica-guest by its SHA-256; and a vmm.json in
 // each VMM package that names its binary by its path and SHA-256, the upstream licence of each VMM
-// package and its licence notices; and, in mvmd-node, a containerd drop-in and a k3s template that
-// add each runtime handler of mvmd's RuntimeClasses with the package's shim and that handler's
+// package and its licence notices; and, in mica-node, a containerd drop-in and a k3s template that
+// add each runtime handler of MICA's RuntimeClasses with the package's shim and that handler's
 // configuration.
 package check
 
@@ -30,7 +30,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/pkgfile"
+	"github.com/garamsh/mica/tooling/packages/internal/pkgfile"
 )
 
 // spec is what one package installs.
@@ -44,7 +44,7 @@ type spec struct {
 	// units are the units its scripts restart on an upgrade and stop on a removal.
 	units []string
 	// restarts are other packages' units its scripts restart on an upgrade and leave on a removal:
-	// a VMM package's, whose upgrade changes the digest mvmd's configuration names (ADR 0090).
+	// a VMM package's, whose upgrade changes the digest micad's configuration names (ADR 0090).
 	restarts []string
 	// scripts is false for a package that runs none.
 	scripts bool
@@ -62,48 +62,48 @@ const (
 	sysctld             = "/usr/lib/sysctl.d/"
 	// proprietary is the SPDX licence of this repository's own code (ADR 0085).
 	proprietary = "LicenseRef-Proprietary"
-	// vmmDir holds each VMM package's binary and vmm.json, under the key of mvmd's configuration
+	// vmmDir holds each VMM package's binary and vmm.json, under the key of micad's configuration
 	// that names the binary (ADR 0090).
-	vmmDir = "/usr/lib/mvmd/vmm/"
+	vmmDir = "/usr/lib/mica/vmm/"
 	// guestLicences is the licences of the kernel and of the mkfs.erofs the converter initrd carries (ADRs 0093 and 0096).
 	guestLicences = "GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND Unlicense AND Zlib"
 	// upstreamVMM is the licence of both VMMs as their upstream releases state it (ADR 0090).
 	upstreamVMM = "Apache-2.0 AND BSD-3-Clause"
 	// The shim, its handlers' configurations, the containerd drop-in and the k3s template
-	// mvmd-node installs (ADR 0120 item 4).
-	shimBinary       = "/usr/bin/containerd-shim-mvmd-v2"
-	nodeShare        = "/usr/share/mvmd-node/"
-	containerdDropIn = "/etc/containerd/conf.d/20-mvmd.toml"
+	// mica-node installs (ADR 0120 item 4).
+	shimBinary       = "/usr/bin/containerd-shim-mica-v2"
+	nodeShare        = "/usr/share/mica-node/"
+	containerdDropIn = "/etc/containerd/conf.d/20-mica.toml"
 	k3sTemplate      = nodeShare + "k3s/config-v3.toml.tmpl"
 )
 
-// runtimeHandlers are the containerd runtime handlers of mvmd's RuntimeClasses.
-var runtimeHandlers = []string{"mvmd-light", "mvmd-computer"}
+// runtimeHandlers are the containerd runtime handlers of MICA's RuntimeClasses.
+var runtimeHandlers = []string{"mica-light", "mica-computer"}
 
 // specs is every package of a release.
 var specs = []spec{
-	{name: "mvmctl", scripts: true, files: map[string]fs.FileMode{
-		"/usr/bin/mvmctl": exe, unit + "mvm-host-check.service": data, unit + "mvm.slice": data}},
-	{name: "mvm-guest", license: guestLicences + " AND " + proprietary, files: map[string]fs.FileMode{
-		"/usr/lib/mvmd/guest/kernels/naru/vmlinux": data, "/usr/lib/mvmd/guest/kernels/naru/config": data,
-		"/usr/lib/mvmd/guest/guest-initrd.cpio": data, "/usr/lib/mvmd/guest/converter-initrd.cpio": data,
-		"/usr/lib/mvmd/guest/guest.json": data, "/usr/share/doc/mvm-guest/SOURCES": data}},
-	{name: "mvmd", scripts: true, release: []string{"mvmctl", "mvm-guest", "mvm-vmm-firecracker"}, other: []string{"e2fsprogs"},
-		units: []string{"mvmd.service"}, sysctl: "60-mvmd.conf", files: map[string]fs.FileMode{
-			"/usr/bin/mvmd": exe, "/usr/libexec/mvmd/mvmd-supervisor": exe, unit + "mvmd.service": data,
-			unit + "var-lib-mvmd-images.mount": data, sysctld + "60-mvmd.conf": data,
-			"/usr/share/mvmd/mvmd.json.tmpl": data}},
-	{name: "mvm-vmm-firecracker", scripts: true, license: upstreamVMM, restarts: []string{"mvmd.service"},
+	{name: "mica", scripts: true, files: map[string]fs.FileMode{
+		"/usr/bin/mica": exe, unit + "mica-host-check.service": data, unit + "mica.slice": data}},
+	{name: "mica-guest", license: guestLicences + " AND " + proprietary, files: map[string]fs.FileMode{
+		"/usr/lib/mica/guest/kernels/naru/vmlinux": data, "/usr/lib/mica/guest/kernels/naru/config": data,
+		"/usr/lib/mica/guest/guest-initrd.cpio": data, "/usr/lib/mica/guest/converter-initrd.cpio": data,
+		"/usr/lib/mica/guest/guest.json": data, "/usr/share/doc/mica-guest/SOURCES": data}},
+	{name: "micad", scripts: true, release: []string{"mica", "mica-guest", "mica-vmm-firecracker"}, other: []string{"e2fsprogs"},
+		units: []string{"micad.service"}, sysctl: "60-mica.conf", files: map[string]fs.FileMode{
+			"/usr/bin/micad": exe, "/usr/libexec/mica/micad-supervisor": exe, unit + "micad.service": data,
+			unit + "var-lib-mica-images.mount": data, sysctld + "60-mica.conf": data,
+			"/usr/share/mica/micad.json.tmpl": data}},
+	{name: "mica-vmm-firecracker", scripts: true, license: upstreamVMM, restarts: []string{"micad.service"},
 		files: map[string]fs.FileMode{vmmDir + "firecracker/firecracker": exe, vmmDir + "firecracker/vmm.json": data,
-			"/usr/share/doc/mvm-vmm-firecracker/LICENSE": data, "/usr/share/doc/mvm-vmm-firecracker/NOTICE": data,
-			"/usr/share/doc/mvm-vmm-firecracker/THIRD-PARTY": data}},
-	{name: "mvm-vmm-cloud-hypervisor", scripts: true, license: upstreamVMM, release: []string{"mvmd"},
-		restarts: []string{"mvmd.service"}, files: map[string]fs.FileMode{
+			"/usr/share/doc/mica-vmm-firecracker/LICENSE": data, "/usr/share/doc/mica-vmm-firecracker/NOTICE": data,
+			"/usr/share/doc/mica-vmm-firecracker/THIRD-PARTY": data}},
+	{name: "mica-vmm-cloud-hypervisor", scripts: true, license: upstreamVMM, release: []string{"micad"},
+		restarts: []string{"micad.service"}, files: map[string]fs.FileMode{
 			vmmDir + "cloud_hypervisor/cloud-hypervisor": exe, vmmDir + "cloud_hypervisor/vmm.json": data,
-			"/usr/share/doc/mvm-vmm-cloud-hypervisor/Apache-2.0.txt":   data,
-			"/usr/share/doc/mvm-vmm-cloud-hypervisor/BSD-3-Clause.txt": data}},
-	{name: "mvmd-node", files: map[string]fs.FileMode{
-		shimBinary: exe, nodeShare + "shim/mvmd-light.json": data, nodeShare + "shim/mvmd-computer.json": data,
+			"/usr/share/doc/mica-vmm-cloud-hypervisor/Apache-2.0.txt":   data,
+			"/usr/share/doc/mica-vmm-cloud-hypervisor/BSD-3-Clause.txt": data}},
+	{name: "mica-node", files: map[string]fs.FileMode{
+		shimBinary: exe, nodeShare + "shim/mica-light.json": data, nodeShare + "shim/mica-computer.json": data,
 		containerdDropIn: data, k3sTemplate: data}},
 }
 
@@ -149,7 +149,7 @@ func Dir(dir, tag string) ([]string, error) {
 		return nil, errors.Join(errs...)
 	}
 
-	root, err := os.MkdirTemp("", "mvm-packages-root-")
+	root, err := os.MkdirTemp("", "mica-packages-root-")
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +319,7 @@ const hostUnits = "/usr/lib/systemd/system"
 // warning is a failure, since systemd-analyze warns of an unknown key and still exits 0.
 func verifyRoot(root string, units []string) []error {
 	var errs []error
-	// The one command of a unit, mvmd.service's, that no package installs.
+	// The one command of a unit, micad.service's, that no package installs.
 	mkdir, err := os.ReadFile("/usr/bin/mkdir")
 	if err != nil {
 		return []error{err}
@@ -342,9 +342,9 @@ func verifyRoot(root string, units []string) []error {
 	return append(errs, checkVMMs(root)...)
 }
 
-// checkNode reads what mvmd-node installs and fails unless each runtime handler's shim
+// checkNode reads what mica-node installs and fails unless each runtime handler's shim
 // configuration names that handler, and the containerd drop-in and the k3s template each add every
-// handler of type io.containerd.mvmd.v2 that runs the package's shim with its own configuration and
+// handler of type io.containerd.mica.v2 that runs the package's shim with its own configuration and
 // passes a Pod's annotation sandbox.garam.sh/probes into its container's spec.
 func checkNode(root string) []error {
 	var errs []error
@@ -361,9 +361,9 @@ func checkNode(root string) []error {
 		dec := json.NewDecoder(bytes.NewReader(b))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&c); err != nil {
-			errs = append(errs, fmt.Errorf("mvmd-node: %s: %w", path, err))
+			errs = append(errs, fmt.Errorf("mica-node: %s: %w", path, err))
 		} else if c.RuntimeHandler != h {
-			errs = append(errs, fmt.Errorf("mvmd-node: %s names the handler %q, not %q", path, c.RuntimeHandler, h))
+			errs = append(errs, fmt.Errorf("mica-node: %s names the handler %q, not %q", path, c.RuntimeHandler, h))
 		}
 	}
 	for _, path := range []string{containerdDropIn, k3sTemplate} {
@@ -389,12 +389,12 @@ func checkNode(root string) []error {
 		for _, h := range runtimeHandlers {
 			runtime := `plugins."io.containerd.cri.v1.runtime".containerd.runtimes.` + h
 			for table, want := range map[string][]string{
-				runtime:              {`runtime_type = "io.containerd.mvmd.v2"`, `runtime_path = "` + shimBinary + `"`, `pod_annotations = ["sandbox.garam.sh/probes"]`},
+				runtime:              {`runtime_type = "io.containerd.mica.v2"`, `runtime_path = "` + shimBinary + `"`, `pod_annotations = ["sandbox.garam.sh/probes"]`},
 				runtime + ".options": {`ConfigPath = "` + nodeShare + "shim/" + h + `.json"`},
 			} {
 				for _, line := range want {
 					if !tables[table][line] {
-						errs = append(errs, fmt.Errorf("mvmd-node: %s has no line %s in [%s]", path, line, table))
+						errs = append(errs, fmt.Errorf("mica-node: %s has no line %s in [%s]", path, line, table))
 					}
 				}
 			}
@@ -403,10 +403,10 @@ func checkNode(root string) []error {
 	return errs
 }
 
-// checkGuest reads the guest.json mvm-guest installs and fails unless each file it names is one the
+// checkGuest reads the guest.json mica-guest installs and fails unless each file it names is one the
 // package installs, with that SHA-256.
 func checkGuest(root string) []error {
-	b, err := os.ReadFile(filepath.Join(root, "usr/lib/mvmd/guest/guest.json"))
+	b, err := os.ReadFile(filepath.Join(root, "usr/lib/mica/guest/guest.json"))
 	if err != nil {
 		return []error{err}
 	}

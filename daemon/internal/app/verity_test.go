@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/imagestore"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/imagestore"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // The Image Store of the Firecracker configuration needs a file system with
@@ -21,7 +21,7 @@ import (
 // imagestore/main_test.go: a _test.go file is not importable, and the helper
 // is not worth a package of its own for two users.
 
-const verityEnv = "MVMD_VERITY_DIR"
+const verityEnv = "MICA_VERITY_DIR"
 
 var (
 	verityOnce    sync.Once
@@ -60,7 +60,7 @@ func verityDir(t *testing.T) string {
 }
 
 // findVerityRoot returns a directory that can hold fs-verity files, by the
-// first of these that works: the directory named by MVMD_VERITY_DIR; the
+// first of these that works: the directory named by MICA_VERITY_DIR; the
 // temporary directory; a loop-mounted ext4 made with the verity feature,
 // through passwordless sudo.
 func findVerityRoot() (string, func(), error) {
@@ -98,7 +98,7 @@ func supportsVerity(dir string) error {
 // mountVerityExt4 makes a small ext4 with the verity feature in a file and
 // mounts it through sudo, owned by the user running the tests.
 func mountVerityExt4() (string, func(), error) {
-	work, err := os.MkdirTemp("", "mvmd-verity-")
+	work, err := os.MkdirTemp("", "mica-verity-")
 	if err != nil {
 		return "", nil, err
 	}

@@ -21,7 +21,7 @@ name: release
 #
 # The sign job signs the package files with the project's OpenPGP key (make sign-release, ADR 0106):
 # a header signature in each .rpm, a detached <file>.sig beside each Arch package, the public key as
-# mvmd.asc, and SHA256SUMS, written again over all of them, as SHA256SUMS.asc; it checks each
+# mica.asc, and SHA256SUMS, written again over all of them, as SHA256SUMS.asc; it checks each
 # signature with the public key alone. The key is the armored OpenPGP secret key in the secret
 # PACKAGES_SIGNING_KEY and its passphrase in PACKAGES_SIGNING_PASSPHRASE (empty when the key has
 # none), secrets of the repository or of the environment `releases`. Only the owner holds the key;
@@ -41,11 +41,11 @@ name: release
 # (ADR 0116). A pre-release changes none.
 #
 # The release also carries the install bundle (ADR 0120 item 4, ADR 0178), all at the tag's one
-# version: the Helm chart as mvmd-chart-<tag>.tgz, the same objects rendered as
-# mvmd-manifests-<tag>.yaml, and the Talos system extension of the shim, three of the assets above;
-# and, pushed to the registry, the OCI chart <CHART_REPOSITORY>/mvmd:<version>, which is the same
-# .tgz, and the images <IMAGE_PREFIX>/mvm-node:<tag> and <IMAGE_PREFIX>/mvm-controller:<tag>, which
-# the chart names, and the Talos extension, the same OCI layout tar copied to <IMAGE_PREFIX>/talos/mvmd-shim:<version> (ADR 0190), which stays an asset. The gateway's image is sluice's release, which sluice's workflow pushes and the
+# version: the Helm chart as mica-chart-<tag>.tgz, the same objects rendered as
+# mica-manifests-<tag>.yaml, and the Talos system extension of the shim, three of the assets above;
+# and, pushed to the registry, the OCI chart <CHART_REPOSITORY>/mica:<version>, which is the same
+# .tgz, and the images <IMAGE_PREFIX>/mica-node:<tag> and <IMAGE_PREFIX>/mica-controller:<tag>, which
+# the chart names, and the Talos extension, the same OCI layout tar copied to <IMAGE_PREFIX>/talos/mica-shim:<version> (ADR 0190), which stays an asset. The gateway's image is sluice's release, which sluice's workflow pushes and the
 # chart pins; this one builds none. The images job pushes after the files are published, signs each
 # image, the chart and the extension by digest with cosign, keyless, and writes their digests into the index entry
 # of the tag. The registry, its address and the secrets REGISTRY_USERNAME and REGISTRY_PASSWORD of
@@ -55,7 +55,7 @@ name: release
 #
 # The plugins job builds the default plugins (ADR 0122 item 14: node, python, go, rust, docker,
 # display and git-trailer, plugins/release.sh), each on debian:bookworm and ubuntu:24.04 by digest, amd64 only, with
-# mvmctl plugin build against this release's own mvmd, which it installs from the release's packages
+# mica plugin build against this release's own micad, which it installs from the release's packages
 # and starts on the runner's KVM; pushes them to <PLUGIN_PREFIX>/<id> under lib/plugin's tag
 # (ADR 0182) and signs each by its digest with cosign, keyless, as the images. A plugin whose tags
 # are all published is not built again: a change to it is a new version of its Feature.
@@ -90,7 +90,7 @@ env:
   # RELEASES_ACCESS_KEY_ID and RELEASES_SECRET_ACCESS_KEY of the environment `releases`.
   RELEASES_ENDPOINT: ${{ vars.RELEASES_ENDPOINT || 'https://s3.garam.sh' }}
   RELEASES_BUCKET: ${{ vars.RELEASES_BUCKET || 'releases' }}
-  RELEASES_PREFIX: ${{ vars.RELEASES_PREFIX || 'mvmd' }}
+  RELEASES_PREFIX: ${{ vars.RELEASES_PREFIX || 'mica' }}
   RELEASES_REGION: ${{ vars.RELEASES_REGION || 'us-east-1' }}
   RELEASES_PUBLIC_URL: ${{ vars.RELEASES_PUBLIC_URL || 'https://dl.garam.sh' }}
   # The Cloudflare zone that serves RELEASES_PUBLIC_URL, whose cache a step purges (packaging/purge-cache.sh)
@@ -98,14 +98,14 @@ env:
   # secret CLOUDFLARE_PURGE_TOKEN of the environment `releases`.
   CLOUDFLARE_ZONE_ID: 378f17032f7b9e9dff2e35d933d217a6
   # Where the install bundle's images and OCI chart are pushed: the repository prefix of the images
-  # and the repository of the chart. The chart's values name the same prefix (deploy/helm/mvmd/
+  # and the repository of the chart. The chart's values name the same prefix (deploy/helm/mica/
   # values.yaml), which the build checks. The secrets are REGISTRY_USERNAME and REGISTRY_PASSWORD,
   # which may push under the prefix.
-  IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX || 'registry.garam.sh/mvmd' }}
-  CHART_REPOSITORY: ${{ vars.CHART_REPOSITORY || format('{0}/charts', vars.IMAGE_PREFIX || 'registry.garam.sh/mvmd') }}
+  IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX || 'registry.garam.sh/mica' }}
+  CHART_REPOSITORY: ${{ vars.CHART_REPOSITORY || format('{0}/charts', vars.IMAGE_PREFIX || 'registry.garam.sh/mica') }}
   # Where the default plugins are pushed, <PLUGIN_PREFIX>/<Feature id>: lib/plugin's
   # DefaultRepositoryPrefix unless the setting replaces it (ADR 0182 item 2).
-  PLUGIN_PREFIX: ${{ vars.PLUGIN_PREFIX || 'registry.garam.sh/mvmd/plugins' }}
+  PLUGIN_PREFIX: ${{ vars.PLUGIN_PREFIX || 'registry.garam.sh/mica/plugins' }}
   # The S3 client: the region the store signs for, the checksums an operation requires and no more,
   # and no lookup of an instance's credentials.
   AWS_DEFAULT_REGION: ${{ vars.RELEASES_REGION || 'us-east-1' }}
@@ -255,7 +255,7 @@ jobs:
           {
             echo "Signed with the key below; compare its fingerprint with the one garam.sh shows."
             echo '```'
-            gpg --show-keys --with-fingerprint build/release/mvmd.asc
+            gpg --show-keys --with-fingerprint build/release/mica.asc
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -285,7 +285,7 @@ jobs:
           path: release
 
       # The assets and their SHA256SUMS and nothing else: signed, 28 assets, the 6 Arch packages'
-      # .sig files and mvmd.asc, with SHA256SUMS.asc beside SHA256SUMS; unsigned (a pre-release
+      # .sig files and mica.asc, with SHA256SUMS.asc beside SHA256SUMS; unsigned (a pre-release
       # without the key), the 28 assets. The cosign bundle is added below, and is not in SHA256SUMS
       # because it signs it.
       - name: Check the assets against SHA256SUMS
@@ -297,7 +297,7 @@ jobs:
           echo "release: $n file(s), SHA256SUMS lists $listed"
           if [ -e SHA256SUMS.asc ]; then
             [ "$n" -eq 37 ] && [ "$listed" -eq 35 ] \
-              || { echo "release: expected 28 assets, 6 .sig files, mvmd.asc, SHA256SUMS and SHA256SUMS.asc" >&2; exit 1; }
+              || { echo "release: expected 28 assets, 6 .sig files, mica.asc, SHA256SUMS and SHA256SUMS.asc" >&2; exit 1; }
           else
             case "$TAG" in
               *-*) ;;
@@ -410,14 +410,14 @@ jobs:
           fi
 
       # What a user is told to check: a file is the one SHA256SUMS lists, and SHA256SUMS the one this
-      # workflow signed, with cosign and, when the files are signed, with the published mvmd.asc
+      # workflow signed, with cosign and, when the files are signed, with the published mica.asc
       # alone. The first run of a tag is checked from outside by this step.
       - name: Check the published files
         if: steps.existing.outputs.identical != 'true'
         run: |
           mkdir check
           files="SHA256SUMS SHA256SUMS.sigstore.json"
-          if [ -e release/SHA256SUMS.asc ]; then files="$files SHA256SUMS.asc mvmd.asc"; fi
+          if [ -e release/SHA256SUMS.asc ]; then files="$files SHA256SUMS.asc mica.asc"; fi
           for f in $files; do
             curl -fsS --retry 3 -o "check/$f" "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/$TAG/$f"
           done
@@ -425,9 +425,9 @@ jobs:
           cosign verify-blob --bundle check/SHA256SUMS.sigstore.json \
             --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$WORKFLOW_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com check/SHA256SUMS
-          if [ -e check/mvmd.asc ]; then
-            gpg --batch --dearmor --output check/mvmd.gpg check/mvmd.asc
-            gpgv --keyring "$PWD/check/mvmd.gpg" check/SHA256SUMS.asc check/SHA256SUMS
+          if [ -e check/mica.asc ]; then
+            gpg --batch --dearmor --output check/mica.gpg check/mica.asc
+            gpgv --keyring "$PWD/check/mica.gpg" check/SHA256SUMS.asc check/SHA256SUMS
           fi
         env:
           WORKFLOW_REF: ${{ github.ref }}
@@ -482,24 +482,24 @@ jobs:
       - name: Build and push the images
         run: packaging/bundle/images.sh "$TAG" release images "$IMAGE_PREFIX"
 
-      # The chart is the release's mvmd-chart-<tag>.tgz, pushed as it is, so the OCI chart and the
-      # file are one chart. helm names the artifact after the chart (mvmd) and its version.
+      # The chart is the release's mica-chart-<tag>.tgz, pushed as it is, so the OCI chart and the
+      # file are one chart. helm names the artifact after the chart (mica) and its version.
       - name: Push the chart
         run: |
           version=${TAG#v}
-          ref="$CHART_REPOSITORY/mvmd:$version"
+          ref="$CHART_REPOSITORY/mica:$version"
           if docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' >chart-digest.json 2>/dev/null; then
             digest=$(jq -r . chart-digest.json)
             echo "release: $ref is published already, at $digest"
           else
-            helm push "release/mvmd-chart-$TAG.tgz" "oci://$CHART_REPOSITORY" 2>&1 | tee helm-push.out
+            helm push "release/mica-chart-$TAG.tgz" "oci://$CHART_REPOSITORY" 2>&1 | tee helm-push.out
             digest=$(sed -n 's/^Digest: *//p' helm-push.out)
           fi
           case "$digest" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "release: the chart has no digest: $digest" >&2; exit 1 ;; esac
-          jq --arg ref "$ref" --arg digest "$digest" '.images += [{name: "mvmd-chart", reference: $ref, digest: $digest}]' images/images.json >images/bundle.json
+          jq --arg ref "$ref" --arg digest "$digest" '.images += [{name: "mica-chart", reference: $ref, digest: $digest}]' images/images.json >images/bundle.json
 
-      # The Talos extension is the release's mvmd-shim-talos-extension-<tag>-linux-amd64.oci.tar, an
-      # OCI image layout, copied to <prefix>/talos/mvmd-shim:<version> as it is, so a schematic or an
+      # The Talos extension is the release's mica-shim-talos-extension-<tag>-linux-amd64.oci.tar, an
+      # OCI image layout, copied to <prefix>/talos/mica-shim:<version> as it is, so a schematic or an
       # installer names an image. The tar stays an asset. skopeo is the distribution's, not pinned,
       # as the repository job's tools; it reads the login above.
       - name: Push the Talos extension
@@ -536,7 +536,7 @@ jobs:
 
   # The default plugins are built once the release's files are published, from the release's own
   # packages, so a release that failed publishes no plugin. The runner's KVM runs this release's
-  # mvmd; its runtime API makes each builder VM (ADR 0185). The node's fencing deadline is armed
+  # micad; its runtime API makes each builder VM (ADR 0185). The node's fencing deadline is armed
   # once by grpcurl, pinned by the SHA-256 of its release archive and moved by the PM with cosign.
   plugins:
     needs: [build, publish]
@@ -588,7 +588,7 @@ jobs:
           echo "release: plugins to build: ${ids:-none}"
           echo "ids=$ids" >>"$GITHUB_OUTPUT"
 
-      # Installs the release's mvmd, starts it, builds the plugins and stops it; it pushes nothing.
+      # Installs the release's micad, starts it, builds the plugins and stops it; it pushes nothing.
       - name: Build the plugins
         if: steps.wanted.outputs.ids != ''
         uses: ./.github/actions/build-plugins
@@ -719,7 +719,7 @@ jobs:
       group: release-repository
       cancel-in-progress: false
     env:
-      STORE: ${{ vars.RELEASES_PUBLIC_URL || 'https://dl.garam.sh' }}/${{ vars.RELEASES_PREFIX || 'mvmd' }}
+      STORE: ${{ vars.RELEASES_PUBLIC_URL || 'https://dl.garam.sh' }}/${{ vars.RELEASES_PREFIX || 'mica' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -775,7 +775,7 @@ jobs:
           for f in deb/*.deb rpm/*.rpm; do package "$f"; done
           # An index names the files above it, so it is put after them; the signed file of each
           # repository, which makes it current, is last.
-          for f in mvmd.asc mvmd.gpg mvmd.repo mvmd.sources deb/Packages deb/Packages.gz deb/Release deb/Release.gpg; do put "$f" "$short"; done
+          for f in mica.asc mica.gpg mica.repo mica.sources deb/Packages deb/Packages.gz deb/Release deb/Release.gpg; do put "$f" "$short"; done
           put deb/InRelease "$short"
           find rpm/repodata -type f ! -name 'repomd.xml*' | sort | while read -r f; do put "$f" 'public, max-age=31536000, immutable'; done
           put rpm/repodata/repomd.xml "$short"
@@ -799,11 +799,11 @@ jobs:
       - name: Check the published repositories
         run: |
           mkdir check
-          for f in mvmd.gpg deb/InRelease deb/Release deb/Release.gpg rpm/repodata/repomd.xml rpm/repodata/repomd.xml.asc; do
+          for f in mica.gpg deb/InRelease deb/Release deb/Release.gpg rpm/repodata/repomd.xml rpm/repodata/repomd.xml.asc; do
             mkdir -p "check/$(dirname "$f")"
             curl -fsS --retry 3 -o "check/$f" "$STORE/apt/$f"
           done
-          gpgv --keyring "$PWD/check/mvmd.gpg" check/deb/InRelease
-          gpgv --keyring "$PWD/check/mvmd.gpg" check/deb/Release.gpg check/deb/Release
-          gpgv --keyring "$PWD/check/mvmd.gpg" check/rpm/repodata/repomd.xml.asc check/rpm/repodata/repomd.xml
-          echo "repository: $STORE/apt serves repositories signed by the key of mvmd.gpg"
+          gpgv --keyring "$PWD/check/mica.gpg" check/deb/InRelease
+          gpgv --keyring "$PWD/check/mica.gpg" check/deb/Release.gpg check/deb/Release
+          gpgv --keyring "$PWD/check/mica.gpg" check/rpm/repodata/repomd.xml.asc check/rpm/repodata/repomd.xml
+          echo "repository: $STORE/apt serves repositories signed by the key of mica.gpg"

@@ -1,4 +1,4 @@
-// Package manager is the part of containerd-shim-mvmd-v2 containerd runs as a
+// Package manager is the part of containerd-shim-mica-v2 containerd runs as a
 // short command: `start` launches the long-running shim process for a Pod and
 // answers its socket, `delete` cleans a container up after its shim process
 // is gone, and `-info` answers what the runtime is (ADR 0154).
@@ -25,13 +25,13 @@ import (
 	"github.com/containerd/log"
 	"github.com/containerd/typeurl/v2"
 
-	"github.com/garamsh/mvmd/shim/internal/forward"
-	"github.com/garamsh/mvmd/shim/internal/task"
+	"github.com/garamsh/mica/shim/internal/forward"
+	"github.com/garamsh/mica/shim/internal/task"
 )
 
 // RuntimeType is the containerd runtime type both handlers name (ADR 0126
-// item 3); containerd finds the binary containerd-shim-mvmd-v2 from it.
-const RuntimeType = "io.containerd.mvmd.v2"
+// item 3); containerd finds the binary containerd-shim-mica-v2 from it.
+const RuntimeType = "io.containerd.mica.v2"
 
 // sandboxAnnotation is the CRI plugin's annotation naming a container's Pod
 // sandbox; the containers of one Pod share one shim process.
@@ -44,7 +44,7 @@ const killed = 128 + uint32(syscall.SIGKILL)
 // stopTimeout bounds the node agent calls of a delete action.
 const stopTimeout = 30 * time.Second
 
-// Manager implements containerd's shim manager for mvmd.
+// Manager implements containerd's shim manager for micad.
 type Manager struct{}
 
 var _ shim.Manager = Manager{}

@@ -140,7 +140,7 @@ func WriteProblem(w http.ResponseWriter, p Problem, tokenGiven bool) {
 	h := w.Header()
 	switch p.Type {
 	case ProblemUnauthenticated.TypeURI():
-		challenge := `Bearer realm="mvm-node"`
+		challenge := `Bearer realm="mica-node"`
 		if tokenGiven {
 			challenge += `, error="invalid_token"`
 		}

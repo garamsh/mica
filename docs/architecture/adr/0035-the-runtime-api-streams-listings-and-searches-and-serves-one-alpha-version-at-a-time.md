@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#246. List and Search of the runtime API answered with one message that held the whole result. The Guest Agent already sends both as streams of entries, 512 to a message, sorted by path, so mvmd gathered the stream into memory and sent it on as one message. A directory with enough entries made that message larger than a gRPC client takes by default (4 MiB), and the client refused it. Nothing on the daemon's side lifts a limit the client sets, so the result of such a directory could not be read at all.
+Raised as garamsh/mica#246. List and Search of the runtime API answered with one message that held the whole result. The Guest Agent already sends both as streams of entries, 512 to a message, sorted by path, so micad gathered the stream into memory and sent it on as one message. A directory with enough entries made that message larger than a gRPC client takes by default (4 MiB), and the client refused it. Nothing on the daemon's side lifts a limit the client sets, so the result of such a directory could not be read at all.
 
 The forces:
 
@@ -30,13 +30,13 @@ Candidates weighed for the versions served:
 Candidates weighed for the pattern of Search:
 
 - **The Guest Agent's glob, its syntax stated in the contract** — chosen. It is what the agent matches today, so no behaviour changes, and the contract links to the definition.
-- **A different syntax chosen by mvmd** (a substring, a regular expression). The daemon would translate it for the agent or filter the agent's answer itself, and would hold the result to do so.
+- **A different syntax chosen by micad** (a substring, a regular expression). The daemon would translate it for the agent or filter the agent's answer itself, and would hold the result to do so.
 
 ## Decision
 
-1. **List and Search are server-streaming and sorted by path across the messages.** The daemon passes each message of the guest on as it arrives and holds no whole result. The result has no bound set by mvmd and no paging field. A stream cut by a reset of the guest channel resumes after the last path sent.
-2. **The runtime API is a new version, `v1alpha2`**, in the protobuf package `mvmd.runtime.v1alpha2` and the Go package `lib/runtimeapi/v1alpha2`, since the change removes the unary form.
-3. **mvmd serves one alpha version at a time.** It serves `v1alpha2` and stops serving `v1alpha1`, and runtime info reports `v1alpha2` as the only version. A call to the service of another version is answered as unimplemented, which is gRPC's status for a service not hosted. This settles for alpha versions the open question of how many versions are served at once; the question stays open from `v1beta1` on.
+1. **List and Search are server-streaming and sorted by path across the messages.** The daemon passes each message of the guest on as it arrives and holds no whole result. The result has no bound set by micad and no paging field. A stream cut by a reset of the guest channel resumes after the last path sent.
+2. **The runtime API is a new version, `v1alpha2`**, in the protobuf package `mica.runtime.v1alpha2` and the Go package `lib/runtimeapi/v1alpha2`, since the change removes the unary form.
+3. **micad serves one alpha version at a time.** It serves `v1alpha2` and stops serving `v1alpha1`, and runtime info reports `v1alpha2` as the only version. A call to the service of another version is answered as unimplemented, which is gRPC's status for a service not hosted. This settles for alpha versions the open question of how many versions are served at once; the question stays open from `v1beta1` on.
 4. **The `pattern` of Search is the Guest Agent's glob.** `runtime.proto` and `runtime-api.md` §Guest access state its syntax and link to where the agent defines it.
 
 ## Consequences
@@ -47,11 +47,11 @@ Candidates weighed for the pattern of Search:
 - A client built against `v1alpha1` stops working with the daemon that serves `v1alpha2`, and moves to the new package, whose other calls are unchanged. There is no overlap in which both work.
 - A change of the glob the agent matches is a change of this contract and needs a version under the same rule.
 - A listing is a stream, so a call that fails after some messages ends with its outcome, and what was sent stays sent. A client that needs a whole result reads to the end and treats an outcome other than success as having none.
-- This rules out a bound or paging on a result, a second served version of an alpha API, and a pattern syntax of mvmd's own.
+- This rules out a bound or paging on a result, a second served version of an alpha API, and a pattern syntax of MICA's own.
 
 ## Signs the decision was wrong
 
 - A client that needs a page or a count without reading the whole stream, because it does not want the whole directory, which would be the case for paging fields.
 - A client held at `v1alpha1` that cannot move in step with the daemon, which would be the case for serving two alpha versions.
 - A guest whose listing is large enough that the agent's sort in memory fails or stalls before the first message, which would move the cost the stream was meant to remove to the guest.
-- A client that needs a different match than the glob gives, such as one that crosses `/` with `*`, which would be the case for a syntax of mvmd's own.
+- A client that needs a different match than the glob gives, such as one that crosses `/` with `*`, which would be the case for a syntax of MICA's own.

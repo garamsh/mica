@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // newWindowShim serves a node agent of release v0.3.0.
@@ -56,7 +56,7 @@ func TestCreateIsRefusedWhileTheControllerIsOutsideTheReleaseWindow(t *testing.T
 	_, err := client.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-2", SandboxId: "pod-2", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
 	require.Error(t, err)
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	assert.Contains(t, err.Error(), "outside the release window of mvm-controller of v0.5.0")
+	assert.Contains(t, err.Error(), "outside the release window of mica-controller of v0.5.0")
 	st, err := client.State(ctx, &v1alpha1.StateRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
 	assert.Equal(t, v1alpha1.Status_STATUS_RUNNING, st.GetStatus(), "the VM held runs on")
@@ -108,9 +108,9 @@ func (f *fakeWarnings) RecordNodeWarning(_ context.Context, _, reason, message s
 // RuntimeClasses and writes the window on the Node when it changes.
 func TestWindowReporterWritesTheReleaseWindowOnTheNode(t *testing.T) {
 	w := NewWindow("v0.3.0")
-	releases := fakeReleases{"mvmd-computer": "v0.3.2"}
+	releases := fakeReleases{"mica-computer": "v0.3.2"}
 	nodes := &fakeNodeConditions{}
-	r := NewWindowReporter(w, releases, nodes, nil, "node-1", []string{"mvmd-computer", "mvmd-light"}, 0, testLog())
+	r := NewWindowReporter(w, releases, nodes, nil, "node-1", []string{"mica-computer", "mica-light"}, 0, testLog())
 	require.NoError(t, w.Shim("v0.3.0"))
 
 	r.pass(t.Context())
@@ -121,20 +121,20 @@ func TestWindowReporterWritesTheReleaseWindowOnTheNode(t *testing.T) {
 	r.pass(t.Context())
 	assert.Len(t, nodes.of(WindowConditionType), 1, "an unchanged window is not written again")
 
-	releases["mvmd-computer"] = "v0.5.0"
+	releases["mica-computer"] = "v0.5.0"
 	r.pass(t.Context())
 	require.Len(t, nodes.of(WindowConditionType), 2)
 	assert.Equal(t, corev1.ConditionFalse, nodes.of(WindowConditionType)[1].Status)
 	assert.Equal(t, ReasonControllerOutside, nodes.of(WindowConditionType)[1].Reason)
 	assert.Error(t, w.Refusal())
 
-	releases["mvmd-computer"], releases["mvmd-light"] = errRead, errRead
+	releases["mica-computer"], releases["mica-light"] = errRead, errRead
 	r.pass(t.Context())
 	assert.Len(t, nodes.of(WindowConditionType), 2, "a failed read leaves the condition as it was")
 	assert.Error(t, w.Refusal(), "a failed read keeps the refusal of the last release known")
 
-	releases["mvmd-light"] = ""
-	delete(releases, "mvmd-computer")
+	releases["mica-light"] = ""
+	delete(releases, "mica-computer")
 	r.pass(t.Context())
 	require.Len(t, nodes.of(WindowConditionType), 3)
 	assert.Equal(t, corev1.ConditionUnknown, nodes.of(WindowConditionType)[2].Status, "a controller that wrote no release is not checked")
@@ -173,7 +173,7 @@ func TestShimCurrentIsFalseForAShimThatEndsVMsAtARestart(t *testing.T) {
 func TestWindowReporterWarnsOnTheNodeOfAShimThatEndsVMsAtARestart(t *testing.T) {
 	w := NewWindow("v0.1.0-dev.17")
 	nodes, warnings := &fakeNodeConditions{}, &fakeWarnings{}
-	r := NewWindowReporter(w, fakeReleases{"mvmd-light": "v0.1.0-dev.17"}, nodes, warnings, "node-1", []string{"mvmd-light"}, 0, testLog())
+	r := NewWindowReporter(w, fakeReleases{"mica-light": "v0.1.0-dev.17"}, nodes, warnings, "node-1", []string{"mica-light"}, 0, testLog())
 
 	r.pass(t.Context())
 	require.Len(t, nodes.of(ShimCurrentConditionType), 1)

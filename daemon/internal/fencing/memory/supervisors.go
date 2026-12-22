@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // Supervisors is an in-memory fencing.Supervisors. Its steps are "start",
@@ -188,7 +188,7 @@ func (s *Supervisors) User(id machine.MachineID) (machine.User, bool) {
 }
 
 // EndExpired ends every supervisor whose expiry is at or before now, as each
-// supervisor's own count does when the clock reaches it, whether or not mvmd
+// supervisor's own count does when the clock reaches it, whether or not micad
 // runs. It returns the Machines it ended.
 func (s *Supervisors) EndExpired(now fencing.BootTime) []machine.MachineID {
 	s.mu.Lock()

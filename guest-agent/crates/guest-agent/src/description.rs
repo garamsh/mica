@@ -1,4 +1,4 @@
-//! The boot description mvmd sends over the guest channel, parsed once at the boundary into
+//! The boot description micad sends over the guest channel, parsed once at the boundary into
 //! types the rest of the boot trusts.
 
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use crate::user::UserSpec;
 use crate::uuid::Uuid;
 use crate::v1alpha1;
 
-/// Everything mvmd tells the agent about the Machine at boot.
+/// Everything micad tells the agent about the Machine at boot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BootDescription {
     /// The filesystem UUID of the MachineImage's EROFS.
@@ -31,7 +31,7 @@ pub struct BootDescription {
     pub host_directory: Option<HostDirectory>,
 }
 
-/// What mvmd tells the agent about a Pod-form Machine at boot (ADR 0193 item 3.1).
+/// What micad tells the agent about a Pod-form Machine at boot (ADR 0193 item 3.1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PodDescription {
     /// The filesystem UUID of the root disk.
@@ -132,7 +132,7 @@ pub const MAX_FILES: usize = 64;
 /// The most bytes of content all the files of a boot description hold together.
 pub const MAX_FILE_BYTES: usize = 1 << 20;
 /// The directories no file is placed in or under; the agent owns or the kernel fills them.
-const RESERVED: [&str; 4] = ["/proc", "/sys", "/dev", "/run/mvmd"];
+const RESERVED: [&str; 4] = ["/proc", "/sys", "/dev", "/run/mica"];
 
 /// Whether the absolute `path` is a reserved directory or lies under one.
 pub(crate) fn is_reserved(path: &str) -> bool {
@@ -316,7 +316,7 @@ pub fn boot_time(request: &v1alpha1::BootRequest) -> Result<Option<i64>, Error> 
     }
 }
 
-/// What mvmd sends to catch a restored guest up.
+/// What micad sends to catch a restored guest up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatchUp {
     /// Unique to the restore.

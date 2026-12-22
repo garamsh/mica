@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // The annotations containerd's CRI plugin sets on a container's OCI

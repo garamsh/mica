@@ -11,10 +11,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/host/internal/nodecheck"
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/release"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/host/internal/nodecheck"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/release"
 )
 
 // strategicMergePatch is the media type of a Kubernetes strategic merge
@@ -61,9 +61,19 @@ func (a *APIServer) SetNodeCondition(ctx context.Context, name string, condition
 	return a.call(ctx, http.MethodPatch, nodePath(name)+"/status", strategicMergePatch, patch, &out)
 }
 
+// SetNodeAnnotation sets one annotation of the Node through its status, as the
+// kubelet does: a write of a Node's status keeps the metadata it carries and
+// drops only the spec, so the node agent needs no permission on Nodes beyond
+// the status it writes its conditions on.
+func (a *APIServer) SetNodeAnnotation(ctx context.Context, name, key, value string) error {
+	patch := map[string]any{"metadata": map[string]any{"annotations": map[string]string{key: value}}}
+	var out struct{}
+	return a.call(ctx, http.MethodPatch, nodePath(name)+"/status", strategicMergePatch, patch, &out)
+}
+
 // eventComponent is the source component of the events the node agent
 // records.
-const eventComponent = "mvm-node"
+const eventComponent = "mica-node"
 
 // RecordNodeEvent creates an Event of type Normal on the Node named node, in
 // the default namespace, where a Node's events are kept. Its involved
@@ -142,7 +152,7 @@ func (a *APIServer) RecordPodEvent(ctx context.Context, namespace, name, uid, re
 	return a.call(ctx, http.MethodPost, "/api/v1/namespaces/"+url.PathEscape(namespace)+"/events", "application/json", event, &out)
 }
 
-// ControllerRelease reads the release mvm-controller wrote on a RuntimeClass,
+// ControllerRelease reads the release mica-controller wrote on a RuntimeClass,
 // "" when the RuntimeClass or its annotation is not there (ADR 0188).
 func (a *APIServer) ControllerRelease(ctx context.Context, runtimeClass string) (string, error) {
 	var obj struct {

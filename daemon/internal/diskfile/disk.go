@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/sparsecopy"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/sparsecopy"
 )
 
 var _ machine.Disk = (*Disk)(nil)
@@ -33,12 +33,12 @@ const tempPrefix = machine.TempDiskPrefix
 
 // requestAttr is the extended attribute that holds the request ID of the call
 // that made a disk, so the disk and its record are published together.
-const requestAttr = "user.mvmd.request"
+const requestAttr = "user.mica.request"
 
 // filesystemAttr is the extended attribute that holds a disk's filesystem, none
 // or ext4. A file without it is ext4: every disk was formatted before it
 // existed (ADR 0053).
-const filesystemAttr = "user.mvmd.filesystem"
+const filesystemAttr = "user.mica.filesystem"
 
 // Disk is a machine.Disk that writes sparse ext4 disks into a directory.
 type Disk struct {
@@ -500,7 +500,7 @@ func (d *Disk) Give(_ context.Context, disk machine.DiskID, owner machine.DiskOw
 	return d.chown(disk, int(owner.UID), int(owner.GID))
 }
 
-// Reclaim chowns the disk file to the user and group mvmd runs as.
+// Reclaim chowns the disk file to the user and group micad runs as.
 func (d *Disk) Reclaim(_ context.Context, disk machine.DiskID) error {
 	return d.chown(disk, os.Getuid(), os.Getgid())
 }

@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-`machine.Service` offers about fifty calls, keeps about forty fields and six families of keyed locks, and the order between those locks existed only as comments on the fields (garamsh/mvmd#788). Three groups of its calls need no Machine's lock: those that list and remove the images, the boot sets and the disk snapshots the node holds. Each has a store, a lock and verbs of its own. Pull image was taken out of `machine/` for the same reason ([structure.md](../structure.md) §Rationale).
+`machine.Service` offers about fifty calls, keeps about forty fields and six families of keyed locks, and the order between those locks existed only as comments on the fields (garamsh/mica#788). Three groups of its calls need no Machine's lock: those that list and remove the images, the boot sets and the disk snapshots the node holds. Each has a store, a lock and verbs of its own. Pull image was taken out of `machine/` for the same reason ([structure.md](../structure.md) §Rationale).
 
 What binds them to the lifecycle is one rule: a resource a Machine record names is not removed. Create and restore hold a lease on the resource they are about to name from resolving it until the record is set, so a removal that cannot take the lock now is beside a call about to name the resource, and is refused and not made to wait.
 

@@ -1,6 +1,6 @@
 # ADR 0134: the Machine API has numbered spec releases a server answers with its capabilities, and an OpenAPI description checked against the Go types, amending ADR 0108 item 2
 
-> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mica#1148); it was accepted
 > Date: 2026-12-05
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

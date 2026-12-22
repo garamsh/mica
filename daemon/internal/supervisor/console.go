@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
 )
 
 const (

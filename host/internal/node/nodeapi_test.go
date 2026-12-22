@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // bearerAuthn takes "Bearer <name>" as the caller <name>, for the test.
@@ -224,8 +224,8 @@ func TestNodeAPIProblems(t *testing.T) {
 		want                     nodeapi.ProblemName
 		header, value            string
 	}{
-		{"no credential", "", sandboxPath + "/wake", "", nodeapi.ProblemUnauthenticated, "WWW-Authenticate", `Bearer realm="mvm-node"`},
-		{"bad token", "bad", sandboxPath + "/wake", "", nodeapi.ProblemUnauthenticated, "WWW-Authenticate", `Bearer realm="mvm-node", error="invalid_token"`},
+		{"no credential", "", sandboxPath + "/wake", "", nodeapi.ProblemUnauthenticated, "WWW-Authenticate", `Bearer realm="mica-node"`},
+		{"bad token", "bad", sandboxPath + "/wake", "", nodeapi.ProblemUnauthenticated, "WWW-Authenticate", `Bearer realm="mica-node", error="invalid_token"`},
 		{"not allowed", "bob", sandboxPath + "/pause", "", nodeapi.ProblemForbidden, "", ""},
 		{"no decision", "broken", sandboxPath + "/wake", "", nodeapi.ProblemAuthorizationUnavailable, "Retry-After", "1"},
 		{"refused before not found", "bob", "/v1/namespaces/team-a/sandboxes/other/pause", "", nodeapi.ProblemForbidden, "", ""},

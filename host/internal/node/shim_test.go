@@ -16,13 +16,13 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/shimapitest"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/shimapitest"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 const (
-	testHandler = "mvmd-light"
+	testHandler = "mica-light"
 	testDigest  = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	testSpec    = `{"process":{"args":["/bin/agent","--serve"],"env":["PATH=/usr/bin","HOME=/root"],"cwd":"/work","user":{"uid":1000,"gid":1000}},` +
 		`"linux":` + kubeletResources + `,` +
@@ -129,7 +129,7 @@ func TestCreateRefusals(t *testing.T) {
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	ctx := t.Context()
-	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-x", SandboxId: "pod-x", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: "mvmd-computer", Spec: []byte(testSpec)})
+	_, err := api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-x", SandboxId: "pod-x", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: "mica-computer", Spec: []byte(testSpec)})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a handler the node does not serve: %v", err)
 
 	_, err = api.Create(ctx, &v1alpha1.CreateRequest{ContainerId: "pod-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})

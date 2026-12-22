@@ -14,23 +14,23 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/host/internal/nodecheck"
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/host/internal/nodecheck"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 func TestNodeStateReadsTheRuntimeAndTheCondition(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/nodes/node-1", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"status":{"nodeInfo":{"containerRuntimeVersion":"containerd://2.1.4"},
-			"runtimeHandlers":[{"name":"runc"},{"name":"mvmd-light"}],
-			"conditions":[{"type":"Ready","status":"True"},{"type":"mvmd.garam.sh/NodeReady","status":"False","reason":"RequirementsNotMet","lastTransitionTime":"2026-12-17T09:00:00Z"}]}}`)
+			"runtimeHandlers":[{"name":"runc"},{"name":"mica-light"}],
+			"conditions":[{"type":"Ready","status":"True"},{"type":"mica.garam.sh/NodeReady","status":"False","reason":"RequirementsNotMet","lastTransitionTime":"2026-12-17T09:00:00Z"}]}}`)
 	})
 	api := newNodeAPI(t, mux)
 
 	state, err := api.NodeState(context.Background(), "node-1", nodecheck.ConditionType)
 
 	require.NoError(t, err)
-	assert.Equal(t, nodecheck.Runtime{Version: "containerd://2.1.4", Handlers: []string{"runc", "mvmd-light"}}, state.Runtime)
+	assert.Equal(t, nodecheck.Runtime{Version: "containerd://2.1.4", Handlers: []string{"runc", "mica-light"}}, state.Runtime)
 	require.NotNil(t, state.Condition)
 	assert.Equal(t, corev1.ConditionFalse, state.Condition.Status)
 	assert.Equal(t, time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC), state.Condition.LastTransitionTime.UTC())
@@ -70,9 +70,24 @@ func TestSetNodeConditionPatchesTheStatusByStrategicMerge(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "application/strategic-merge-patch+json", contentType)
 	assert.Equal(t, map[string]any{"status": map[string]any{"conditions": []any{map[string]any{
-		"type": "mvmd.garam.sh/NodeReady", "status": "True", "reason": "RequirementsMet", "message": "met",
+		"type": "mica.garam.sh/NodeReady", "status": "True", "reason": "RequirementsMet", "message": "met",
 		"lastHeartbeatTime": "2026-12-17T09:00:00Z", "lastTransitionTime": "2026-12-17T09:00:00Z",
 	}}}}, body)
+}
+
+func TestSetNodeAnnotationPatchesOneAnnotationThroughTheStatus(t *testing.T) {
+	var contentType string
+	var body map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("PATCH /api/v1/nodes/node-1/status", func(w http.ResponseWriter, r *http.Request) {
+		contentType = r.Header.Get("Content-Type")
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		_, _ = io.WriteString(w, `{}`)
+	})
+
+	require.NoError(t, newNodeAPI(t, mux).SetNodeAnnotation(context.Background(), "node-1", "mica.garam.sh/vmms", "{}"))
+	assert.Equal(t, "application/strategic-merge-patch+json", contentType)
+	assert.Equal(t, map[string]any{"metadata": map[string]any{"annotations": map[string]any{"mica.garam.sh/vmms": "{}"}}}, body)
 }
 
 func TestSetNodeConditionReturnsARefusal(t *testing.T) {
@@ -92,7 +107,7 @@ func newNodeAPI(t *testing.T, mux *http.ServeMux) *APIServer {
 	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	api, err := NewAPIServer(srv.URL, writeFile(t, dir, "ca.crt", certPEM(srv.Certificate())), writeFile(t, dir, "token", []byte("node-token\n")), "mvmd")
+	api, err := NewAPIServer(srv.URL, writeFile(t, dir, "ca.crt", certPEM(srv.Certificate())), writeFile(t, dir, "token", []byte("node-token\n")), "mica")
 	require.NoError(t, err)
 	return api
 }
@@ -115,7 +130,7 @@ func TestRecordNodeEventCreatesANormalEventOnTheNode(t *testing.T) {
 	assert.Equal(t, corev1.EventTypeNormal, body.Type)
 	assert.Equal(t, "Reclaimed", body.Reason)
 	assert.Equal(t, "reclaimed the Machine m", body.Message)
-	assert.Equal(t, corev1.EventSource{Component: "mvm-node", Host: "node-1"}, body.Source)
+	assert.Equal(t, corev1.EventSource{Component: "mica-node", Host: "node-1"}, body.Source)
 	assert.Equal(t, int32(1), body.Count)
 }
 
@@ -181,11 +196,11 @@ func TestRecordPodEventCreatesAnEventOnThePodInItsNamespace(t *testing.T) {
 // without it, or not there, is no release.
 func TestControllerReleaseReadsTheRuntimeClassAnnotation(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /apis/node.k8s.io/v1/runtimeclasses/mvmd-light", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"metadata":{"name":"mvmd-light","annotations":{"mvmd.garam.sh/controller-release":"v0.3.0"}}}`)
+	mux.HandleFunc("GET /apis/node.k8s.io/v1/runtimeclasses/mica-light", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"name":"mica-light","annotations":{"mica.garam.sh/controller-release":"v0.3.0"}}}`)
 	})
-	mux.HandleFunc("GET /apis/node.k8s.io/v1/runtimeclasses/mvmd-computer", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"metadata":{"name":"mvmd-computer"}}`)
+	mux.HandleFunc("GET /apis/node.k8s.io/v1/runtimeclasses/mica-computer", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"metadata":{"name":"mica-computer"}}`)
 	})
 	mux.HandleFunc("GET /apis/node.k8s.io/v1/runtimeclasses/other", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -193,10 +208,10 @@ func TestControllerReleaseReadsTheRuntimeClassAnnotation(t *testing.T) {
 	})
 	api := newNodeAPI(t, mux)
 
-	r, err := api.ControllerRelease(context.Background(), "mvmd-light")
+	r, err := api.ControllerRelease(context.Background(), "mica-light")
 	require.NoError(t, err)
 	assert.Equal(t, "v0.3.0", r)
-	for _, name := range []string{"mvmd-computer", "other"} {
+	for _, name := range []string{"mica-computer", "other"} {
 		r, err := api.ControllerRelease(context.Background(), name)
 		require.NoError(t, err, name)
 		assert.Empty(t, r, name)

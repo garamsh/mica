@@ -1,6 +1,6 @@
 # ADR 0076: A tag publishes once, and a release is signed, attested, and carries an SBOM and the corresponding source
 
-> Status: retired by PR #1355: the image's release tool, mvm-release, was removed with tooling/qemu
+> Status: retired by PR #1355: the image's release tool, mica-release, was removed with tooling/qemu
 > Date: 2026-11-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -32,9 +32,9 @@ Drafted for garamsh/naru#188, part of goal garamsh/naru#197. It changes [image.m
 - **`make image-repro` covers the SBOM and the sources tar.** Both are reproducible, and an asset that differs between two builds fails it.
 - **The by-design list is stated twice.** `image/repro.sh` (`skip=`) and `internal/release` (`ByDesignPattern`) hold the same expression, because a shell script cannot import Go. `TestByDesignPattern_IsTheSkipPatternOfImageRepro` reads the script and fails if they differ.
 - **A new pin needs a `_LICENSE` line.** The release fails without one, so a package cannot enter the image without a licence stated beside its version.
-- **Two pins state `NOASSERTION`.** gaon and mvmd (`image/host/gaon/pin.env`, `image/host/mvmd/pin.env`) have no licence file at their pinned commits. The SBOM says the licence is not asserted; the owner decides what it is, and a later pull request changes the line.
+- **Two pins state `NOASSERTION`.** gaon and micad (`image/host/gaon/pin.env`, `image/host/mica/pin.env`) have no licence file at their pinned commits. The SBOM says the licence is not asserted; the owner decides what it is, and a later pull request changes the line.
 - **No written offer.** The release does not promise source on request: the corresponding source of the GPL-family packages is in the release itself, so there is nothing to offer. A package that is GPL-family and has no tarball fails the build instead of being covered by an offer.
 - **What the licence lines rest on.** For each tarball pin, the line was read from the licence files and source headers of the tarball whose SHA-256 the pin states. The Apache-2.0 lines of the git pins (containerd, runc, the CNI plugins, etcd, kubernetes and the two credential helpers) come from the repositories' licence as the GitHub API reports it, not from the files at the pinned commits.
-- **Firecracker is not in the SBOM.** It is not a pin: mvmd's `tooling/firecracker/fetch.sh` at the pinned commit downloads a release and verifies it by its own pin, and the binary reaches the initramfs as a C-linked static executable that `debug/buildinfo` does not read. The SBOM names mvmd, which fetches it, but not Firecracker or its licence (Apache-2.0), and its source is not in the sources tar. A later pull request moves the Firecracker version into a `pin.env` of this repository, which closes the gap.
+- **Firecracker is not in the SBOM.** It is not a pin: micad's `tooling/firecracker/fetch.sh` at the pinned commit downloads a release and verifies it by its own pin, and the binary reaches the initramfs as a C-linked static executable that `debug/buildinfo` does not read. The SBOM names micad, which fetches it, but not Firecracker or its licence (Apache-2.0), and its source is not in the sources tar. A later pull request moves the Firecracker version into a `pin.env` of this repository, which closes the gap.
 - **The SBOM does not state licences of Go modules.** Their `licenseDeclared` is `NOASSERTION`; the modules and their versions are exact.
 - **The signature identity of a manual run is its ref.** A run started by `workflow_dispatch` signs as the workflow at the ref it was dispatched from, not at `refs/tags/<tag>`; [verify-a-release.md](../../../operations/naru/verify-a-release.md) says how to verify it.

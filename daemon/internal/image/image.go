@@ -1,11 +1,11 @@
-// Package image is Pull image in the inside of the mvmd daemon: the steps of
+// Package image is Pull image in the inside of the micad daemon: the steps of
 // ADR 0007 across the Registry, the Converter channel and the Image Store, the
 // converter microVM booted and ended through the lifecycle's Driver and
 // Supervision ports, and the start-up sweep. It names no registry, VMM or file
 // technology; every crossing is a port declared here or in package machine.
 package image
 
-import "github.com/garamsh/mvmd/daemon/internal/machine"
+import "github.com/garamsh/mica/daemon/internal/machine"
 
 // Reference names an image to pull: the repository to fetch it from and its
 // digest, never a tag.

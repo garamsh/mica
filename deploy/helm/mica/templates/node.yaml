@@ -1,0 +1,527 @@
+{{- /*
+The node agent DaemonSet (ADR 0120 item 4): mica-node and one micad per RuntimeClass handler in one
+Pod per selected node. It is privileged and on the host's network and PID namespace: micad makes taps
+and nftables tables, runs each VMM in its Pod's cgroup and reads /dev/kvm, and the shim on the node
+reaches mica-node at /run/mica/node/shim.sock.
+*/ -}}
+{{- $ns := .Release.Namespace -}}
+{{- $state := clean .Values.node.stateDir -}}
+{{- $egress := include "mica.egressControl" . -}}
+{{- $nodeConfig := and .Values.node.nodeAPI.tlsSecretName true -}}
+{{- if and .Values.node.metricsAddress (not $nodeConfig) -}}
+{{- fail "node.metricsAddress is set in mica-node's configuration file, which needs node.nodeAPI.tlsSecretName" -}}
+{{- end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mica-node
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+---
+{{- /* What mica-node reads and writes through the API server (docs/architecture/workspace.md). */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mica-node
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+  # No Secret is read as this ServiceAccount: a Pod's image pull secrets are read as the node's
+  # own kubelet identity, which the API server's Node authorizer limits to the Secrets of Pods
+  # bound to this node (node.kubelet).
+  - apiGroups: [""]
+    resources: [pods/resize]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [nodes/status]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+  - apiGroups: [node.k8s.io]
+    resources: [runtimeclasses]
+    verbs: [get]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes]
+    verbs: [get, patch]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/status]
+    verbs: [patch]
+  - apiGroups: [extensions.agents.x-k8s.io]
+    resources: [sandboxtemplates]
+    verbs: [get]
+  - apiGroups: [sandbox.garam.sh]
+    resources: [sandboxsnapshots]
+    verbs: [get, list, patch]
+  - apiGroups: [sandbox.garam.sh]
+    resources: [sandboxsnapshots/status]
+    verbs: [patch]
+  - apiGroups: [sandbox.garam.sh]
+    resources: [egresspolicies, egressroutes]
+    verbs: [list]
+  - apiGroups: [sandbox.garam.sh]
+    resources: [egressroutes/status]
+    verbs: [patch]
+  - apiGroups: [sandbox.garam.sh]
+    resources: [trustpolicies]
+    verbs: [get]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+  - nonResourceURLs: [/.well-known/openid-configuration, /openid/v1/jwks]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mica-node
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mica-node
+subjects:
+  - kind: ServiceAccount
+    name: mica-node
+    namespace: {{ $ns }}
+---
+{{- /* A token of its own ServiceAccount for the decision server (ADR 0158), by TokenRequest. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mica-node
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [mica-node]
+    verbs: [create]
+  # Each node's Lease, renewed as proof the node reaches the API server
+  # before it renews its handlers' fencing deadline (ADR 0195).
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mica-node
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mica-node
+subjects:
+  - kind: ServiceAccount
+    name: mica-node
+    namespace: {{ $ns }}
+{{- if .Values.gateway.enabled }}
+---
+{{- /* The EgressRoutes' keys, which mica-node alone reads and seals to the gateway's key (ADR 0175). */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mica-node-route-keys
+  namespace: {{ .Values.gateway.namespace }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mica-node-route-keys
+  namespace: {{ .Values.gateway.namespace }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mica-node-route-keys
+subjects:
+  - kind: ServiceAccount
+    name: mica-node
+    namespace: {{ $ns }}
+{{- end }}
+---
+{{- /*
+Each handler's micad configuration template: the image's files by default, under the handler's own
+values, under what the chart sets. The handler's init container renders it with mica gen
+micad-config over the image's guest.json and vmm.json files, so the VMM's, kernels' and initrds'
+paths and digests are always those of the image the Pod runs (ADR 0090); each "@...@" below stands
+for one of those values until the template is written. The state directory is the node's, at the
+same path in the Pod. The layer directory is mica-node's plugin cache, on the state directory's file
+system, from which a VM attaches a plugin's layers (ADR 0180).
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: micad-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+data:
+  {{- range $h, $handler := .Values.node.handlers }}
+  {{- $vmm := $handler.driver | replace "-" "_" }}
+  {{- $defaults := dict
+    $vmm (dict
+      "binary" "@vmm.path@" "binary_sha256" "@vmm.sha256@"
+      "kernels" "@kernels@" "default_kernel" "@default_kernel@"
+      "initrd" "@guest_initrd.path@" "initrd_sha256" "@guest_initrd.sha256@")
+    "conversion" (dict
+      "kernel" "@default_kernel.path@" "kernel_sha256" "@default_kernel.sha256@"
+      "initrd" "@converter_initrd.path@" "initrd_sha256" "@converter_initrd.sha256@"
+      "converter" "mica-converter" "vcpus" 2 "memory_bytes" 2147483648 "output_bytes" 8589934592
+      "name_set_bytes" 67108864 "limit" "10m")
+    "disk" (dict "mkfs" "/usr/sbin/mkfs.ext4")
+    "supervision" (dict "binary" "/usr/libexec/mica/micad-supervisor" "vmm_cgroup" (printf "/sys/fs/cgroup/%s-vmm" $h))
+  }}
+  {{- $set := dict
+    "socket" (dict "path" (include "mica.runtimeSocket" $h) "mode" "0660")
+    "state_dir" (printf "%s/%s" $state $h)
+    "driver" $handler.driver
+    "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
+    "layers" (dict "directory" (printf "%s/mica-node/plugins/sha256" $state))
+  }}
+  {{- $t := $.Values.gateway.transparent }}
+  {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
+  {{- $_ := set $set "network" (dict "gateway" (dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort))) }}
+  {{- end }}
+  {{- $doc := mustMergeOverwrite $defaults (deepCopy ($handler.config | default dict)) $set | toPrettyJson }}
+  {{- /* A "{{" of the values is written as the text it is before the actions go in. */}}
+  {{- $doc = $doc | replace "{{" "{{\"{{\"}}" }}
+  {{- range $ref, $action := dict
+    "@vmm.path@" (printf "{{json .vmm.%s.path}}" $vmm)
+    "@vmm.sha256@" (printf "{{json .vmm.%s.sha256}}" $vmm)
+    "@kernels@" "{{json .kernels}}"
+    "@default_kernel@" "{{json .default_kernel}}"
+    "@default_kernel.path@" "{{json (index .kernels .default_kernel).path}}"
+    "@default_kernel.sha256@" "{{json (index .kernels .default_kernel).sha256}}"
+    "@guest_initrd.path@" "{{json .guest_initrd.path}}"
+    "@guest_initrd.sha256@" "{{json .guest_initrd.sha256}}"
+    "@converter_initrd.path@" "{{json .converter_initrd.path}}"
+    "@converter_initrd.sha256@" "{{json .converter_initrd.sha256}}"
+  }}
+  {{- $doc = $doc | replace (quote $ref) $action }}
+  {{- end }}
+  {{ $h }}.json.tmpl: |
+    {{- $doc | nindent 4 }}
+  {{- end }}
+{{- if $nodeConfig }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mica-node-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- $api := dict
+      "tls" (dict "certFile" "/etc/mica-node/tls/tls.crt" "keyFile" "/etc/mica-node/tls/tls.key")
+      "authentication" .Values.node.nodeAPI.authentication
+      "authorization" .Values.node.nodeAPI.authorization
+      "preview" .Values.node.nodeAPI.preview
+    }}
+    {{- $cfg := dict "nodeAPI" $api }}
+    {{- with .Values.node.metricsAddress }}{{- $_ := set $cfg "metricsAddress" . }}{{- end }}
+    {{- toYaml $cfg | nindent 4 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: mica-node
+  namespace: {{ $ns }}
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mica-node
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mica-node
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+    spec:
+      serviceAccountName: mica-node
+      hostNetwork: true
+      hostPID: true
+      dnsPolicy: ClusterFirstWithHostNet
+      priorityClassName: system-node-critical
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      {{- /* Each handler's configuration, rendered over the files of the image its micad runs from. */}}
+      initContainers:
+        {{- range $h, $_ := .Values.node.handlers }}
+        - name: {{ $h }}-config
+          image: {{ include "mica.image" (dict "image" $.Values.node.image "root" $) }}
+          imagePullPolicy: {{ $.Values.node.image.pullPolicy }}
+          command:
+            - mica
+            - gen
+            - micad-config
+            - --template=/etc/mica/{{ $h }}.json.tmpl
+            - --guest=/usr/lib/mica/guest/guest.json
+            - --vmm-dir=/usr/lib/mica/vmm
+            - --out={{ include "mica.renderedConfigDir" $ }}/{{ $h }}.json
+          volumeMounts:
+            - name: micad-config
+              mountPath: /etc/mica
+              readOnly: true
+            - name: micad-rendered-config
+              mountPath: {{ include "mica.renderedConfigDir" $ }}
+        {{- end }}
+      containers:
+        - name: mica-node
+          image: {{ include "mica.image" (dict "image" .Values.node.image "root" .) }}
+          imagePullPolicy: {{ .Values.node.image.pullPolicy }}
+          command: [mica-node]
+          args:
+            - --state={{ $state }}/mica-node/state.json
+            - --host-root=/host
+            - --node-api-address=:{{ .Values.node.nodeAPI.port }}
+            {{- with .Values.node.nodeAPI.endpoint }}
+            - --node-api-endpoint={{ . }}
+            {{- end }}
+            {{- if $nodeConfig }}
+            - --node-api-config=/etc/mica-node/config/config.yaml
+            {{- end }}
+            {{- range $h, $_ := .Values.node.handlers }}
+            - --runtime={{ $h }}={{ include "mica.runtimeSocket" $h }}
+            {{- end }}
+            {{- with .Values.node.idleAfter }}
+            - --idle-after={{ . }}
+            {{- end }}
+            {{- with .Values.node.kubelet.kubeconfig }}
+            - --kubelet-kubeconfig={{ . }}
+            {{- end }}
+            {{- with .Values.node.diskAfter }}
+            - --disk-after={{ . }}
+            {{- end }}
+            {{- with .Values.node.wakeReserve }}
+            - --wake-reserve={{ . }}
+            {{- end }}
+            {{- with .Values.node.diskSleepMemory }}
+            - --disk-sleep-memory={{ . }}
+            {{- end }}
+            {{- with .Values.node.reclaimAfter }}
+            - --reclaim-after={{ . }}
+            {{- end }}
+            {{- with .Values.node.templateDiskBudget }}
+            - --template-disk-budget={{ . }}
+            {{- end }}
+            {{- with .Values.node.machineDefaults }}
+            {{- with .vcpus }}
+            - --default-vcpus={{ . }}
+            {{- end }}
+            {{- with .memory }}
+            - --default-memory={{ . }}
+            {{- end }}
+            {{- with .rootDisk }}
+            - --default-root-disk={{ . }}
+            {{- end }}
+            {{- end }}
+            {{- if $egress }}
+            - --egress-control={{ include "mica.gatewayRunDir" . }}/control.sock
+            - --egress-listen={{ .Values.gateway.listenAddress }}
+            - --egress-secret-namespace={{ .Values.gateway.namespace }}
+            {{- with .Values.node.egressForbidden }}
+            - --egress-forbidden={{ join "," . }}
+            {{- end }}
+            {{- end }}
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          ports:
+            - name: node-api
+              containerPort: {{ .Values.node.nodeAPI.port }}
+          securityContext:
+            privileged: true
+          {{- with .Values.node.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: state
+              mountPath: {{ $state }}
+            - name: run-mica
+              mountPath: /run/mica
+            - name: containerd-run
+              mountPath: {{ .Values.node.containerdRunDir }}
+              mountPropagation: HostToContainer
+            - name: host-root
+              mountPath: /host
+              readOnly: true
+              mountPropagation: HostToContainer
+            {{- with .Values.node.kubelet }}
+            {{- if .kubeconfig }}
+            - name: kubelet-kubeconfig
+              mountPath: {{ .kubeconfig }}
+              readOnly: true
+            - name: kubelet-pki
+              mountPath: {{ .pkiDir }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if $egress }}
+            - name: run-gateway
+              mountPath: {{ include "mica.gatewayRunDir" . }}
+            {{- end }}
+            {{- if $nodeConfig }}
+            - name: node-config
+              mountPath: /etc/mica-node/config
+              readOnly: true
+            - name: node-api-tls
+              mountPath: /etc/mica-node/tls
+              readOnly: true
+            {{- end }}
+        {{- range $h, $_ := .Values.node.handlers }}
+        - name: {{ $h }}
+          image: {{ include "mica.image" (dict "image" $.Values.node.image "root" $) }}
+          imagePullPolicy: {{ $.Values.node.image.pullPolicy }}
+          command: [micad, -config, {{ include "mica.renderedConfigDir" $ }}/{{ $h }}.json]
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: state
+              mountPath: {{ $state }}
+            - name: run-mica
+              mountPath: /run/mica
+            - name: dev
+              mountPath: /dev
+            - name: cgroup
+              mountPath: /sys/fs/cgroup
+            - name: lib-modules
+              mountPath: /lib/modules
+              readOnly: true
+            - name: micad-rendered-config
+              mountPath: {{ include "mica.renderedConfigDir" $ }}
+              readOnly: true
+        {{- end }}
+      volumes:
+        - name: state
+          hostPath:
+            path: {{ $state }}
+            type: DirectoryOrCreate
+        - name: run-mica
+          hostPath:
+            path: /run/mica
+            type: DirectoryOrCreate
+        - name: containerd-run
+          hostPath:
+            path: {{ .Values.node.containerdRunDir }}
+            type: Directory
+        - name: host-root
+          hostPath:
+            path: /
+            type: Directory
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
+        - name: cgroup
+          hostPath:
+            path: /sys/fs/cgroup
+            type: Directory
+        - name: lib-modules
+          hostPath:
+            path: /lib/modules
+            type: Directory
+        - name: micad-config
+          configMap:
+            name: micad-config
+        - name: micad-rendered-config
+          emptyDir: {}
+        {{- with .Values.node.kubelet }}
+        {{- if .kubeconfig }}
+        - name: kubelet-kubeconfig
+          hostPath:
+            path: {{ .kubeconfig }}
+            type: File
+        - name: kubelet-pki
+          hostPath:
+            path: {{ .pkiDir }}
+            type: Directory
+        {{- end }}
+        {{- end }}
+        {{- if $egress }}
+        - name: run-gateway
+          hostPath:
+            path: {{ include "mica.gatewayRunDir" . }}
+            type: DirectoryOrCreate
+        {{- end }}
+        {{- if $nodeConfig }}
+        - name: node-config
+          configMap:
+            name: mica-node-config
+        - name: node-api-tls
+          secret:
+            secretName: {{ .Values.node.nodeAPI.tlsSecretName }}
+        {{- end }}
+---
+{{- /*
+The rights to call the node API by Kubernetes RBAC, bound to nobody (sandbox-capabilities NAPI-19,
+ADR 0194 item 5). It does not aggregate into edit or admin: an operator binds it by a RoleBinding in
+each namespace whose Sandboxes the program reaches. It holds no sandboxes/restart: the node API
+serves no restart call, and the name is reserved by the specification.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sandbox-node-api
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/wake, sandboxes/pause, sandboxes/exec, sandboxes/terminal, sandboxes/proxy]
+    verbs: [create]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/ports]
+    verbs: [create, get, delete]
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes/files]
+    verbs: [get, update]

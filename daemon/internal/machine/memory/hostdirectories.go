@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // HostDirectories is an in-memory machine.HostDirectories: the directories it

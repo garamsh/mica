@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // fenceBook is a machine.Fences that records who holds a fence, and fails at the step it is told to.
@@ -57,7 +57,7 @@ func requireNothingTaken(t *testing.T, e *env, uids *machine.UIDs, baseline int,
 	assert.False(t, rootHeld, "the root disk of %q was removed", id)
 	for _, d := range attached {
 		_, owned := e.disks.Owner(d)
-		assert.False(t, owned, "the file of %q is mvmd's again", d)
+		assert.False(t, owned, "the file of %q is micad's again", d)
 	}
 	e.requireNoDiskHolder(t, attached...)
 }

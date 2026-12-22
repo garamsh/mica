@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // A VMM that ends while the daemon serves is found by the wired daemon with no
@@ -19,7 +19,7 @@ func TestVMMEnd_AMachineWhoseVMMEndsWhileServingBecomesStopped(t *testing.T) {
 	populate(t, n)
 	last := recvLast(t, n)
 
-	n.app.Substitutes.Driver.WriteConsoleLog("a", "mvmd-guest-agent: entrypoint exited code=3\n")
+	n.app.Substitutes.Driver.WriteConsoleLog("a", "mica-guest-agent: entrypoint exited code=3\n")
 	require.NoError(t, n.app.Substitutes.Supervisors.Terminate(ctx, "a"))
 
 	require.Eventually(t, func() bool {

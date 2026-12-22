@@ -13,8 +13,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/keyedlock"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/keyedlock"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Service is what the catalog offers a driving adapter. A call returns nil on

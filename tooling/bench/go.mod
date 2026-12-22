@@ -1,9 +1,9 @@
-module github.com/garamsh/mvmd/tooling/bench
+module github.com/garamsh/mica/tooling/bench
 
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/nodeapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/nodeapi v0.0.0-00010101000000-000000000000
 	github.com/stretchr/testify v1.12.1
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
@@ -57,4 +57,4 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/nodeapi => ../../lib/nodeapi
+replace github.com/garamsh/mica/lib/nodeapi => ../../lib/nodeapi

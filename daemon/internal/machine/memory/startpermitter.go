@@ -3,7 +3,7 @@ package memory
 import (
 	"context"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // StartPermitter is an in-memory machine.StartPermitter that permits every

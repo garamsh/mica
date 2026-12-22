@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/events"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/events"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // next reads the watcher's next event, which the test knows is held or coming.

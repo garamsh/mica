@@ -137,7 +137,7 @@ func TestEnforceLandlock_TakesAwayWhatNoRuleGrants(t *testing.T) {
 	tcp, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { tcp.Close() })
-	abstract, err := net.Listen("unix", "@mvmd-landlock-test-"+filepath.Base(dir))
+	abstract, err := net.Listen("unix", "@mica-landlock-test-"+filepath.Base(dir))
 	require.NoError(t, err)
 	t.Cleanup(func() { abstract.Close() })
 	free, err := net.Listen("tcp", "127.0.0.1:0")
@@ -149,7 +149,7 @@ func TestEnforceLandlock_TakesAwayWhatNoRuleGrants(t *testing.T) {
 
 	res, err := child(t, "landlock", landlockArgs{
 		Granted: granted, Denied: denied, Run: run, TCP: tcp.Addr().String(), Bind: bind,
-		Abstract: "mvmd-landlock-test-" + filepath.Base(dir), Parent: os.Getpid(),
+		Abstract: "mica-landlock-test-" + filepath.Base(dir), Parent: os.Getpid(),
 	})
 	require.NoError(t, err)
 

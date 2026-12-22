@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// gateway is the node's IPv4 gateway of node_test.go's network section. mvmd puts it on each tap
+// gateway is the node's IPv4 gateway of node_test.go's network section. micad puts it on each tap
 // as a host address, so a listener on the host is reachable from a guest at gateway:port and the
 // host's packets to a guest leave from it.
 const gateway = "10.77.0.1"

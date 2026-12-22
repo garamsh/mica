@@ -1,9 +1,9 @@
 #!/bin/bash
-# Builds the Talos system extension of mvmd's containerd shim (ADR 0118, ADR 0154 item 5) as an OCI
-# image in an OCI image layout tar, <out>/mvmd-shim-talos-extension-<version>-linux-<arch>.oci.tar,
+# Builds the Talos system extension of MICA's containerd shim (ADR 0118, ADR 0154 item 5) as an OCI
+# image in an OCI image layout tar, <out>/mica-shim-talos-extension-<version>-linux-<arch>.oci.tar,
 # whose index names the image <version>. The image holds what Talos reads from an extension:
 # manifest.yaml, from manifest.yaml.tmpl with the version, and rootfs/, which is rootfs/ here with
-# the shim binary at usr/local/bin/containerd-shim-mvmd-v2. Every entry is dated
+# the shim binary at usr/local/bin/containerd-shim-mica-v2. Every entry is dated
 # SOURCE_DATE_EPOCH of image/build.env, so the same inputs give the same image. A release publishes
 # the file and an operator puts the image in a node's schematic (ADR 0120); this script pushes
 # nothing.
@@ -41,10 +41,10 @@ mkdir -p "$work/ext"
 sed "s/@VERSION@/$version/" "$here/manifest.yaml.tmpl" >"$work/ext/manifest.yaml"
 cp -R "$here/rootfs" "$work/ext/rootfs"
 mkdir -p "$work/ext/rootfs/usr/local/bin"
-install -m 0755 "$shim" "$work/ext/rootfs/usr/local/bin/containerd-shim-mvmd-v2"
+install -m 0755 "$shim" "$work/ext/rootfs/usr/local/bin/containerd-shim-mica-v2"
 # The modes the image carries do not depend on the checkout's umask.
 find "$work/ext" -type d -exec chmod 0755 {} +
 find "$work/ext" -type f ! -path '*/usr/local/bin/*' -exec chmod 0644 {} +
 
-image="$out/mvmd-shim-talos-extension-$version-linux-$arch.oci.tar"
-(cd "$root/tooling/packages" && SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" go run ./cmd/mvm-ociimage "$work/ext" "$version" "$arch" "$image")
+image="$out/mica-shim-talos-extension-$version-linux-$arch.oci.tar"
+(cd "$root/tooling/packages" && SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" go run ./cmd/mica-ociimage "$work/ext" "$version" "$arch" "$image")

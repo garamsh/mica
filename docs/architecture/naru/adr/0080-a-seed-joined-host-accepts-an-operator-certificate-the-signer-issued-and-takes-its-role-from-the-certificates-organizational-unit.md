@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#238, part of goal garamsh/naru#235. It changes [host.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md)'s roles and `naructl` client, and [config.md](../config.md)'s host commands.
+Drafted for garamsh/naru#238, part of goal garamsh/naru#235. It changes [host.md](https://github.com/garamsh/mica/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md)'s roles and `naructl` client, and [config.md](../config.md)'s host commands.
 
 ## Context
 

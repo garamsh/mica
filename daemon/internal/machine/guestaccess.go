@@ -190,7 +190,7 @@ func (s *service) ReadExecOutput(ctx context.Context, id MachineID, exec ExecID,
 		return s.readEntrypoint(ctx, id, after, tail, send)
 	}
 	if serviceExec(exec) {
-		// A plugin's service is the guest's (ADR 0180 item 4): mvmd keeps no
+		// A plugin's service is the guest's (ADR 0180 item 4): micad keeps no
 		// entry of it, and its output and record are the guest's while the
 		// Machine runs.
 		if err := s.requireRunningIn(ctx, id, "read exec output"); err != nil {
@@ -214,7 +214,7 @@ func (s *service) SignalExec(ctx context.Context, id MachineID, exec ExecID, sig
 	}
 	if exec == entrypointExec {
 		// The guest holds the entrypoint in its exec table and signals it as any
-		// command (guest.md); mvmd keeps no record of it.
+		// command (guest.md); micad keeps no record of it.
 		if err := s.guest.Signal(ctx, id, exec, signal); err != nil {
 			return guestFailure(err, "signal exec")
 		}

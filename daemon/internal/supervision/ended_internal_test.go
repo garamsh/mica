@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/statedir"
 )
 
 // A supervisor whose VMM was gone after its start is reported with the end of

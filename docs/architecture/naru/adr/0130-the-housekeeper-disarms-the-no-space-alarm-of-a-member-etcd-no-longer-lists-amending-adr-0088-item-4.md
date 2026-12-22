@@ -1,6 +1,6 @@
 # ADR 0130: the housekeeper disarms the no-space alarm of a member etcd no longer lists, amending ADR 0088 item 4
 
-> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-11-29
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

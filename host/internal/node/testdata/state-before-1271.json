@@ -6,7 +6,7 @@
             "id": "ctr-1",
             "kind": "container",
             "sandboxId": "sb-1",
-            "handler": "mvmd-light",
+            "handler": "mica-light",
             "bundle": "/run/ctr-1",
             "process": {
                 "pid": 4194305,
@@ -21,7 +21,7 @@
             "id": "sb-1",
             "kind": "sandbox",
             "sandboxId": "sb-1",
-            "handler": "mvmd-light",
+            "handler": "mica-light",
             "bundle": "/run/sb-1",
             "pod": {
                 "namespace": "team-a",

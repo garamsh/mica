@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // The run directory a Driver is given in Describe is the one the supervisor
@@ -172,7 +172,7 @@ func TestStart_OnSuccess(t *testing.T) {
 	assert.Equal(t, machine.NetworkDevice{Tap: "tap-m", MAC: m.Network.MAC}, boot.Network)
 	assert.Equal(t, spec.Resources, boot.Resources)
 
-	// mvmd started the process the Driver described, under the supervisor.
+	// micad started the process the Driver described, under the supervisor.
 	process, running := e.sup.Running("m")
 	require.True(t, running)
 	assert.Equal(t, []machine.File{

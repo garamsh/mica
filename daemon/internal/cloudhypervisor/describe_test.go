@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/cloudhypervisor"
-	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/cloudhypervisor"
+	"github.com/garamsh/mica/daemon/internal/diskdevice"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // wantArgs is the command line of the spec of node.spec on x86_64.
@@ -22,7 +22,7 @@ var wantArgs = []string{
 	"--log-file", "/run/cloud-hypervisor.log",
 	"--kernel", "/boot/kernel",
 	"--initramfs", "/boot/initrd",
-	"--cmdline", "console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd memhp_default_state=online memory_hotplug.online_policy=auto-movable mvmd.end=poweroff",
+	"--cmdline", "console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd memhp_default_state=online memory_hotplug.online_policy=auto-movable mica.end=poweroff",
 	"--cpus", "boot=2,max=2",
 	"--memory", "size=256M",
 	"--serial", "tty",
@@ -200,14 +200,14 @@ func TestDescribe_StatesThePinsForTheSupervisorAndReadsNeitherFile(t *testing.T)
 func TestArgs_DifferOnAarch64ByTheSerialPortAndNoCeiling(t *testing.T) {
 	n := newNode(t)
 	want := append([]string(nil), wantArgs...)
-	want[9] = "console=ttyAMA0 reboot=k panic=1 mvmd.end=poweroff"
+	want[9] = "console=ttyAMA0 reboot=k panic=1 mica.end=poweroff"
 	want[11] = "boot=2"
 	assert.Equal(t, want, cloudhypervisor.Args(n.spec(), "arm64"))
 }
 
 func TestCmdline_NamesTheSerialPortOfTheArchitectureTheMovableHotplugPolicyOnX8664AndPowerOffAsTheEnd(t *testing.T) {
-	assert.Equal(t, "console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd memhp_default_state=online memory_hotplug.online_policy=auto-movable mvmd.end=poweroff", cloudhypervisor.Cmdline("amd64"))
-	assert.Equal(t, "console=ttyAMA0 reboot=k panic=1 mvmd.end=poweroff", cloudhypervisor.Cmdline("arm64"))
+	assert.Equal(t, "console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd memhp_default_state=online memory_hotplug.online_policy=auto-movable mica.end=poweroff", cloudhypervisor.Cmdline("amd64"))
+	assert.Equal(t, "console=ttyAMA0 reboot=k panic=1 mica.end=poweroff", cloudhypervisor.Cmdline("arm64"))
 }
 
 func TestDescribe_TheSupervisorEndsTheVMMWhenTheEventMonitorSaysTheGuestReset(t *testing.T) {

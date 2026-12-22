@@ -13,7 +13,7 @@ import (
 
 // TelemetryScope is the instrumentation scope of the node agent's own
 // instruments.
-const TelemetryScope = "github.com/garamsh/mvmd/host/node"
+const TelemetryScope = "github.com/garamsh/mica/host/node"
 
 // The node agent's own instruments, catalogued in workspace.md §The node
 // agent's telemetry (ADR 0161). The node API's, the shim API's and the
@@ -22,21 +22,21 @@ const TelemetryScope = "github.com/garamsh/mvmd/host/node"
 const (
 	// SandboxCount is how many Pods the node agent holds, by the state of
 	// their VM.
-	SandboxCount = "mvmd.node.sandbox.count"
+	SandboxCount = "mica.node.sandbox.count"
 	// WakeDuration is how long a wake of a sleeping VM took, by the depth it
 	// slept at.
-	WakeDuration = "mvmd.node.wake.duration"
+	WakeDuration = "mica.node.wake.duration"
 	// PauseDuration is how long a pause of a running VM in memory took.
-	PauseDuration = "mvmd.node.pause.duration"
+	PauseDuration = "mica.node.pause.duration"
 	// SleepDuration is how long a move of a VM paused in memory to a deeper
 	// depth took, by that depth.
-	SleepDuration = "mvmd.node.sleep.duration"
-	// DiskUsage is the bytes the handlers' mvmd lists for the Machines'
+	SleepDuration = "mica.node.sleep.duration"
+	// DiskUsage is the bytes the handlers' micad lists for the Machines'
 	// root disks and the snapshots it holds, by what holds them.
-	DiskUsage = "mvmd.node.disk.usage"
+	DiskUsage = "mica.node.disk.usage"
 	// Reclaimed is how many Machines, snapshots and Pods' VMs the Reclaimer
 	// deleted, by what held them.
-	Reclaimed = "mvmd.node.reclaimed"
+	Reclaimed = "mica.node.reclaimed"
 )
 
 // The instruments' attributes.
@@ -44,11 +44,11 @@ const (
 	// SandboxState is the state of a Pod's VM: Created before it started,
 	// Running, Paused in memory, NodeSnapshot asleep on the node's disk, or
 	// Stopped.
-	SandboxState = attribute.Key("mvmd.node.sandbox.state")
+	SandboxState = attribute.Key("mica.node.sandbox.state")
 	// SleepDepth is the depth a woken VM slept at, or the depth a VM was
 	// moved to, as ConditionSleep's reason spells it: Paused or
 	// NodeSnapshot.
-	SleepDepth = attribute.Key("mvmd.node.sleep.depth")
+	SleepDepth = attribute.Key("mica.node.sleep.depth")
 	// ErrorType is present only on a wake, pause or move that failed: timeout for
 	// a deadline that passed, canceled for a context that ended, _OTHER for
 	// any other error (OpenTelemetry's error.type).
@@ -57,7 +57,7 @@ const (
 	// node's disk: Machine, NodeSnapshot, SandboxSnapshot, Template,
 	// Unowned (waiting out the Reclaimer's grace) or Other (not the node
 	// agent's).
-	DiskHolder = attribute.Key("mvmd.node.disk.holder")
+	DiskHolder = attribute.Key("mica.node.disk.holder")
 )
 
 // The states SandboxCount reports, each one every time, so a state no VM is
@@ -121,7 +121,7 @@ func (s *Shim) Instrument(meter metric.Meter) error {
 		return err
 	}
 	_, err = meter.Int64ObservableUpDownCounter(DiskUsage,
-		metric.WithDescription("The bytes the handlers' mvmd lists for the Machines' root disks and the snapshots it holds, by what holds them, at the Reclaimer's last pass."),
+		metric.WithDescription("The bytes the handlers' micad lists for the Machines' root disks and the snapshots it holds, by what holds them, at the Reclaimer's last pass."),
 		metric.WithUnit("By"),
 		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
 			usage, _ := s.reclaimer.Load().diskUsage()

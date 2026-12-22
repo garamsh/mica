@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	"github.com/garamsh/mvmd/daemon/internal/api"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/api"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // marker stands for a secret: the value of the env var and the content of the

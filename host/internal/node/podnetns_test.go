@@ -21,8 +21,8 @@ import (
 	"golang.org/x/sys/unix"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // podNetNS is the network namespace the CRI plugin names in a test Pod's
@@ -174,7 +174,7 @@ func TestWakeProxyClosesTheDeclaredPortOfAPodThatStopped(t *testing.T) {
 
 // inNamespaceEnv marks the test binary unshare(1) runs again as root of a
 // user and network namespace of its own.
-const inNamespaceEnv = "MVM_NODE_TEST_IN_NAMESPACE"
+const inNamespaceEnv = "MICA_NODE_TEST_IN_NAMESPACE"
 
 // inOwnNamespace runs the calling test again in a fresh user and network
 // namespace, which takes no privilege, and fails it unless it passed there.

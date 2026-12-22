@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/statedir"
 )
 
 // The systemd form places the Machine's cgroup as the scope under its slice's
@@ -19,7 +19,7 @@ func TestPlaceCgroups_TheSystemdFormIsTheScopeUnderItsSlice(t *testing.T) {
 	root, state := t.TempDir(), t.TempDir()
 	slice := filepath.Join(root, "kubepods.slice", "kubepods-pod1.slice")
 	require.NoError(t, os.MkdirAll(slice, 0o755))
-	a := &Adapter{cfg: Config{Dir: t.TempDir(), CgroupRoot: root, VMMCgroup: filepath.Join(root, "mvmd-vmm")}}
+	a := &Adapter{cfg: Config{Dir: t.TempDir(), CgroupRoot: root, VMMCgroup: filepath.Join(root, "mica-vmm")}}
 
 	p, err := a.placeCgroups("m1", state, "kubepods-pod1.slice:cri-containerd:c1")
 	require.NoError(t, err)
@@ -40,7 +40,7 @@ func TestPlaceCgroups_TheSystemdFormIsTheScopeUnderItsSlice(t *testing.T) {
 // control is the removal once the cgroup can go.
 func TestRemoveState_KeepsTheDirectoryWhileTheMachinesCgroupStays(t *testing.T) {
 	root, dir := t.TempDir(), t.TempDir()
-	a := &Adapter{cfg: Config{Dir: dir, CgroupRoot: root, VMMCgroup: filepath.Join(root, "mvmd-vmm")}}
+	a := &Adapter{cfg: Config{Dir: dir, CgroupRoot: root, VMMCgroup: filepath.Join(root, "mica-vmm")}}
 	state := filepath.Join(dir, "m1")
 	require.NoError(t, os.MkdirAll(state, 0o755))
 	scope := filepath.Join(root, "kubepods.slice", "kubepods-pod1.slice", "cri-containerd-c1.scope")

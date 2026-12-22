@@ -15,9 +15,9 @@ import (
 	"github.com/garamsh/sluice/egressapi"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	v1alpha2 "github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // DefaultEgressInterval is how often the Egress looks at the node's VMs and
@@ -46,11 +46,11 @@ type GatewayTable interface {
 
 // EgressOptions is what the gateway's table holds besides the workspaces.
 type EgressOptions struct {
-	// Listen is the address the gateway listens on, which mvmd's
+	// Listen is the address the gateway listens on, which micad's
 	// network.gateway.address names.
 	Listen netip.Addr
 	// Forbidden are prefixes no destination may resolve into, beside the
-	// Machine prefixes each handler's mvmd reports.
+	// Machine prefixes each handler's micad reports.
 	Forbidden []netip.Prefix
 	// SecretNamespace is the gateway's namespace, which holds the Secrets
 	// the EgressRoutes name; empty, no route is read or bound.
@@ -253,7 +253,7 @@ func checkHosts(hosts []string) ([]string, error) {
 	return slices.Clone(hosts), nil
 }
 
-// machinePrefixes are the Machine prefixes every handler's mvmd reports, which
+// machinePrefixes are the Machine prefixes every handler's micad reports, which
 // no destination of the gateway's may resolve into.
 func (e *Egress) machinePrefixes(ctx context.Context) ([]netip.Prefix, error) {
 	var out []netip.Prefix
@@ -274,7 +274,7 @@ func (e *Egress) machinePrefixes(ctx context.Context) ([]netip.Prefix, error) {
 }
 
 // source answers the VM's IPv4 address, which the gateway knows its
-// connections by; false for a VM mvmd does not run now, such as one asleep on
+// connections by; false for a VM micad does not run now, such as one asleep on
 // the node's disk.
 func (e *Egress) source(ctx context.Context, h heldVM) (netip.Addr, bool) {
 	resp, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: h.machineID})

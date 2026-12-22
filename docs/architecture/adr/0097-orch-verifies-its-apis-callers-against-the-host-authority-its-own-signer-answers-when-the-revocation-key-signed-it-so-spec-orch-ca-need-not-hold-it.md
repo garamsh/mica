@@ -1,11 +1,11 @@
 # ADR 0097: Orch verifies its API's callers against the host authority its own signer answers when the revocation key signed it, so spec.orch.ca need not hold it
 
-> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for #932, whose decision (2026-12-11) chose the second option of [#873's comment](https://github.com/garamsh/mvmd/issues/873#issuecomment-7619537487). It changes the rule that `spec.orch.ca` (orchd's `--ca`) is the only trust orch checks its callers against.
+Drafted for #932, whose decision (2026-12-11) chose the second option of [#873's comment](https://github.com/garamsh/mica/issues/873#issuecomment-7619537487). It changes the rule that `spec.orch.ca` (orchd's `--ca`) is the only trust orch checks its callers against.
 
 ## Context
 

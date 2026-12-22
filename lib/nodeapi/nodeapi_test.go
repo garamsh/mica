@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 func TestEveryCallHasOneAction(t *testing.T) {
@@ -59,8 +59,8 @@ func TestWriteProblem(t *testing.T) {
 		header     string
 		value      string
 	}{
-		{nodeapi.ProblemUnauthenticated, false, 401, "WWW-Authenticate", `Bearer realm="mvm-node"`},
-		{nodeapi.ProblemUnauthenticated, true, 401, "WWW-Authenticate", `Bearer realm="mvm-node", error="invalid_token"`},
+		{nodeapi.ProblemUnauthenticated, false, 401, "WWW-Authenticate", `Bearer realm="mica-node"`},
+		{nodeapi.ProblemUnauthenticated, true, 401, "WWW-Authenticate", `Bearer realm="mica-node", error="invalid_token"`},
 		{nodeapi.ProblemForbidden, false, 403, "", ""},
 		{nodeapi.ProblemAuthorizationUnavailable, false, 503, "Retry-After", "1"},
 		{nodeapi.ProblemSandboxNotFound, false, 404, "", ""},

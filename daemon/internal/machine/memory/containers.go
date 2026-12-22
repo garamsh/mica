@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // entrypointExec is the exec ID of a container's process, as the Guest Agent

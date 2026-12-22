@@ -16,9 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/daemon/internal/instrument"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/instrument"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // catalogueRow is the start of a row of runtime-api.md §Telemetry's table: the instrument's
@@ -91,7 +91,7 @@ func scrape(t *testing.T, addr string) map[string][]string {
 // owned reports whether a family is one the catalogue covers: the daemon's own, and the runtime
 // API's calls. The Go runtime, process and target_info families are not catalogued.
 func owned(family string) bool {
-	return strings.HasPrefix(family, "mvmd_") || strings.HasPrefix(family, "rpc_")
+	return strings.HasPrefix(family, "mica_") || strings.HasPrefix(family, "rpc_")
 }
 
 // The families the metrics address serves after a call, a create and a start are exactly the ones
@@ -126,11 +126,11 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 	slices.Sort(catalogued)
 	assert.Equal(t, catalogued, served)
 
-	assert.Contains(t, got["mvmd_machine_count"], `mvmd_machine_count{mvmd_machine_state="Running",otel_scope_name="github.com/garamsh/mvmd/daemon",otel_scope_schema_url="",otel_scope_version=""} 1`)
-	assert.Contains(t, got["mvmd_machine_count"], `mvmd_machine_count{mvmd_machine_state="Faulted",otel_scope_name="github.com/garamsh/mvmd/daemon",otel_scope_schema_url="",otel_scope_version=""} 0`)
-	assert.True(t, slices.ContainsFunc(got["mvmd_driver_operation_duration_seconds"], func(l string) bool {
-		return strings.Contains(l, `_count{`) && strings.Contains(l, `mvmd_driver_name="memory"`) && strings.Contains(l, `mvmd_driver_operation="boot"`)
-	}), "no boot was measured: %v", got["mvmd_driver_operation_duration_seconds"])
+	assert.Contains(t, got["mica_machine_count"], `mica_machine_count{mica_machine_state="Running",otel_scope_name="github.com/garamsh/mica/daemon",otel_scope_schema_url="",otel_scope_version=""} 1`)
+	assert.Contains(t, got["mica_machine_count"], `mica_machine_count{mica_machine_state="Faulted",otel_scope_name="github.com/garamsh/mica/daemon",otel_scope_schema_url="",otel_scope_version=""} 0`)
+	assert.True(t, slices.ContainsFunc(got["mica_driver_operation_duration_seconds"], func(l string) bool {
+		return strings.Contains(l, `_count{`) && strings.Contains(l, `mica_driver_name="memory"`) && strings.Contains(l, `mica_driver_operation="boot"`)
+	}), "no boot was measured: %v", got["mica_driver_operation_duration_seconds"])
 	assert.True(t, slices.ContainsFunc(got["rpc_server_call_duration_seconds"], func(l string) bool {
 		return strings.Contains(l, `_count{`) && strings.Contains(l, `StartMachine`)
 	}), "no start was measured: %v", got["rpc_server_call_duration_seconds"])

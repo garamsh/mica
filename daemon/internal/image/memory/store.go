@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // Store is an in-memory image.Store. Its steps are "locate", "list", "remove", "stage", "lend",

@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/daemon/internal/diskfile"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/diskfile"
 )
 
 // pinned writes a file and returns its path and SHA-256.
@@ -78,12 +78,12 @@ func TestCheckHost_RefusesAMkfsThatDoesNotRun(t *testing.T) {
 	assert.ErrorIs(t, err, diskfile.ErrBadMKFS)
 }
 
-// mvmd -check loads the configuration, checks it and the host, says what it covered, and exits
+// micad -check loads the configuration, checks it and the host, says what it covered, and exits
 // without a database, a socket or a state directory.
 func TestMain_CheckEndsWithoutStartingAnything(t *testing.T) {
 	cfg := testConfig(t)
 	raw := []byte(`{"socket":{"path":"` + cfg.Socket.Path + `","mode":"0600"},"state_dir":"` + cfg.StateDir + `","driver":"memory","vmm_uid_range":{"first":1000,"count":65536}}`)
-	file := filepath.Join(t.TempDir(), "mvmd.json")
+	file := filepath.Join(t.TempDir(), "micad.json")
 	require.NoError(t, os.WriteFile(file, raw, 0o600))
 
 	var out bytes.Buffer
@@ -97,5 +97,5 @@ func TestMain_CheckEndsWithoutStartingAnything(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte(`{"state_dir":"relative"}`), 0o600))
 	out.Reset()
 	assert.Equal(t, 1, app.Main([]string{"-check", "-config", file}, &out), "control: a configuration that is refused is exit code 1")
-	assert.Contains(t, out.String(), "mvmd:")
+	assert.Contains(t, out.String(), "micad:")
 }

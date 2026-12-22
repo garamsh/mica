@@ -1,6 +1,6 @@
 # ADR 0051: Create Machine takes a command, args, env, user and files, which the Machine keeps and sends at every boot
 
-> Status: accepted; amended by [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) (run configuration holds no secret)
+> Status: accepted; amended by [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-a-mica-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) (run configuration holds no secret)
 > Date: 2026-11-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -13,7 +13,7 @@ The guest agent runs an entrypoint as a named user and places files from the Boo
 
 `CreateMachineRequest` gains `command`, `args`, `env`, `user` and `files`. They follow Kubernetes: a `command` replaces the image's entrypoint and drops its command unless `args` is set, `args` alone replaces the command and keeps the entrypoint, and neither keeps both. `args` alone on an image record that holds one joined argument vector, which has no command to replace, is refused as precondition failed, naming the image and saying to pull it again. `env` is applied over the image's environment. An empty `user` applies the image's user, and root where the image sets none.
 
-Create refuses, as invalid and naming the field and the name or path, an env name that is empty, contains `=` or is given twice, and a set of files with a path that is not absolute and clean, is `/` or is under `/proc`, `/sys`, `/dev` or `/run/mvmd`, a mode above 07777, a path given twice, more than 64 files, or more than 1 MiB of content in all. These are the limits the guest holds to, checked first so that a bad request never reaches a boot. A message never contains an env value or a file's content.
+Create refuses, as invalid and naming the field and the name or path, an env name that is empty, contains `=` or is given twice, and a set of files with a path that is not absolute and clean, is `/` or is under `/proc`, `/sys`, `/dev` or `/run/mica`, a mode above 07777, a path given twice, more than 64 files, or more than 1 MiB of content in all. These are the limits the guest holds to, checked first so that a bad request never reaches a boot. A message never contains an env value or a file's content.
 
 The Machine's record keeps all five fields, and every Start sends the guest the same run configuration: the image's, merged with the record's, is computed at each Start from the image the Machine names. Env values and file content are held in the daemon's database file, which only the daemon's user reads.
 
@@ -27,7 +27,7 @@ A Secret is in the database file at rest, in the daemon's memory for as long as 
 
 Clients need to change the run configuration of a Machine that exists, or to restore a Machine with the configuration it was snapshotted with. A Secret must not be in the database file. The memory held by a record's files, up to 1 MiB in all, shows in a node that holds many Machines.
 
-## Amendment (garamsh/mvmd#490)
+## Amendment (garamsh/mica#490)
 
 A snapshot carries the five fields, and a restore puts them into the new Machine's record, so a restored Machine that is later stopped and started boots with its source's run configuration. This replaces the Consequences' statement that "the fields are not part of a snapshot". The snapshot's record file, mode 0600 and read only by the daemon, holds the env values and file content, and removing the snapshot removes them; no call returns the record whole, and a listing reports none of the fields. A record written before this amendment has none, and its restore boots with the image's own.
 

@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/tooling/packages
+module github.com/garamsh/mica/tooling/packages
 
 go 1.26.0
 

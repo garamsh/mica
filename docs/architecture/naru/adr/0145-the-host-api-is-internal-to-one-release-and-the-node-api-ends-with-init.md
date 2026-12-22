@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/mvmd#862 with [ADR 0142](./0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md). It takes the host-API half of the draft in garamsh/naru#532 (closed unmerged, garamsh/naru#480), whose Node-API half ends with init. It supersedes by reference the ADRs listed under Decision items 6 and 7; their bodies are not edited.
+Drafted for garamsh/mica#862 with [ADR 0142](./0142-naru-is-a-service-on-a-general-linux-host-and-no-longer-a-node-operating-system.md). It takes the host-API half of the draft in garamsh/naru#532 (closed unmerged, garamsh/naru#480), whose Node-API half ends with init. It supersedes by reference the ADRs listed under Decision items 6 and 7; their bodies are not edited.
 
 ## Context
 
@@ -22,7 +22,7 @@ Drafted for garamsh/mvmd#862 with [ADR 0142](./0142-naru-is-a-service-on-a-gener
 2. **What that says.** `lib/hostapi` stays a public Go module, because `host/`, `orch/`, `naructl/` and `tooling/` import it (structure.md: a `lib/` module's packages are public), and its README says it is not a public interface. A change to the host API is made in one pull request that changes hostd and every caller, and ADR 0107's `hostapitest` stays as the check of the boundary its callers share.
 3. **Mixed releases.** An orch and a hostd of different releases are supported only for the length of an upgrade. How long that is, and in which order hosts and control hosts are upgraded, is not decided here.
 4. **The Node API ends with init.** No daemon takes over its endpoints. A host's services, logs and time are systemd's and the distribution's; an upgrade is the package manager's ([ADR 0144](./0144-naru-is-installed-and-upgraded-as-signed-deb-and-rpm-packages-that-run-its-daemons-as-systemd-units-and-the-guest-kernel-ships-as-a-package-with-its-sources.md)); a reboot is the operator's; a daemon's configuration is its files, not a document applied over the network.
-5. **The signer is reached without the Node API.** The forward of [ADR 0057](./0057-an-operator-reaches-the-signer-through-the-node-apis-admin-role-which-forwards-v1-signer-to-the-signers-unix-socket-and-adds-no-authority.md) goes with it. How an operator reaches the signer from off the host is garamsh/mvmd#863's; on the signer's host, its unix socket stays as now.
+5. **The signer is reached without the Node API.** The forward of [ADR 0057](./0057-an-operator-reaches-the-signer-through-the-node-apis-admin-role-which-forwards-v1-signer-to-the-signers-unix-socket-and-adds-no-authority.md) goes with it. How an operator reaches the signer from off the host is garamsh/mica#863's; on the signer's host, its unix socket stays as now.
 6. **Superseded by reference**, their subject being the Node API: [ADR 0017](./0017-the-node-api-is-served-by-init-over-mutual-tls-from-its-own-authority-and-naructl-is-its-client.md), [0018](./0018-a-nodes-configuration-is-a-base-and-numbered-revisions-stored-on-the-data-disk-and-changed-by-merge-patch.md), [0022](./0022-a-node-is-rebooted-through-the-node-api-by-post-v1-reboot-or-the-reboot-apply-mode-and-init-answers-before-it-stops.md) and [0057](./0057-an-operator-reaches-the-signer-through-the-node-apis-admin-role-which-forwards-v1-signer-to-the-signers-unix-socket-and-adds-no-authority.md).
 7. **Superseded in part by reference**, the rest of each standing:
    - [ADR 0100](./0100-a-nodes-api-takes-a-signer-issued-certificates-role-from-its-unit-through-the-table-the-host-api-reads-and-a-joined-hosts-client-ca-holds-orchs-callers-authorities-beside-the-profiles-amending-adr-0080.md) items 3 and 4 (the Node API's trust set and `naructl`'s Node API commands); the one role table stays.
@@ -39,8 +39,8 @@ Drafted for garamsh/mvmd#862 with [ADR 0142](./0142-naru-is-a-service-on-a-gener
 
 ## Consequences
 
-- [host.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md) and `lib/hostapi`'s README state the decision.
-- `naructl`'s Node API commands and `lib/init/api` go with init in garamsh/mvmd#867; until then they keep working on an image host.
+- [host.md](https://github.com/garamsh/mica/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/host.md) and `lib/hostapi`'s README state the decision.
+- `naructl`'s Node API commands and `lib/init/api` go with init in garamsh/mica#867; until then they keep working on an image host.
 - The follow-ups garamsh/naru#532 listed for a public Node API (its specification, OpenAPI description, library and conformance) are not filed.
 
 ## Signs the decision was wrong

@@ -1106,14 +1106,14 @@ mod tests {
     fn a_path_that_resolves_into_a_reserved_directory_is_not_mounted() -> io::Result<()> {
         let tree = Tree::new()?;
         let root = tempfile::tempdir()?;
-        fs::create_dir_all(root.path().join("run/mvmd"))?;
-        symlink("/run/mvmd", root.path().join("mnt"))?;
+        fs::create_dir_all(root.path().join("run/mica"))?;
+        symlink("/run/mica", root.path().join("mnt"))?;
         let disks = found_with(&tree, root.path(), Some(&mount_at("/mnt/data", false)))?;
 
         let refused = disks.mount_recorded();
 
         assert!(matches!(refused, Err(DiskError::Failed(_))), "{refused:?}");
-        assert!(!root.path().join("run/mvmd/data").exists());
+        assert!(!root.path().join("run/mica/data").exists());
         Ok(())
     }
 

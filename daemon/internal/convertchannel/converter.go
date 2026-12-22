@@ -19,9 +19,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	convertv1alpha1 "github.com/garamsh/mvmd/daemon/internal/convertapi/v1alpha1"
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	convertv1alpha1 "github.com/garamsh/mica/daemon/internal/convertapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // chunkBytes is the most bytes of a layer one Data message carries: the

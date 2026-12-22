@@ -20,7 +20,7 @@ const ROOT: &str = "/mnt/root";
 const UPPER: &str = "/mnt/disk/upper";
 const WORK: &str = "/mnt/disk/work";
 /// The tmpfs that holds the content of the files, which only the agent mounts.
-const FILES: &str = "/run/mvmd/files";
+const FILES: &str = "/run/mica/files";
 /// What a host directory is mounted with: no device node and no set-id bit of the
 /// share takes effect, and it can be executed from, since a workspace holds the
 /// programs built in it (ADR 0110 item 6).
@@ -215,7 +215,7 @@ impl Mounts for LinuxMounts {
     fn switch_root(&self) -> io::Result<()> {
         // The image and the root disk move into the directory of the new root that only the agent
         // uses, where merging a plugin's layers reaches them after the switch.
-        let agent = Path::new(ROOT).join("run/mvmd");
+        let agent = Path::new(ROOT).join("run/mica");
         create_parents(&agent)?;
         fs::set_permissions(&agent, fs::Permissions::from_mode(0o700))?;
         for (from, to) in [(IMAGE, IMAGE_IN_ROOT), (DISK, DISK_IN_ROOT)] {
@@ -469,7 +469,7 @@ mod tests {
     fn the_store_directory_an_earlier_boot_left_is_taken_and_a_file_or_link_is_not()
     -> io::Result<()> {
         let dir = tempfile::tempdir()?;
-        let store = dir.path().join("run/mvmd/files");
+        let store = dir.path().join("run/mica/files");
         create_parents(store.parent().unwrap())?;
 
         create_store(&store)?;
@@ -478,13 +478,13 @@ mod tests {
         assert_eq!(fs::metadata(&store)?.mode() & 0o7777, 0o700);
 
         // The control: what is no directory is refused, so the one taken above was checked.
-        let file = dir.path().join("run/mvmd/file");
+        let file = dir.path().join("run/mica/file");
         fs::write(&file, "x")?;
         assert_eq!(
             create_store(&file).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
-        let link = dir.path().join("run/mvmd/link");
+        let link = dir.path().join("run/mica/link");
         std::os::unix::fs::symlink(&store, &link)?;
         assert_eq!(
             create_store(&link).unwrap_err().kind(),
@@ -570,7 +570,7 @@ mod tests {
             }
 
             fn store(&self) -> PathBuf {
-                self.dir.path().join("run/mvmd/files")
+                self.dir.path().join("run/mica/files")
             }
 
             /// One call of the placing, each with a store of its own as each boot has one.
@@ -649,7 +649,7 @@ mod tests {
             place.place(&[
                 file("/etc/new", SECRET, 0o640),
                 file("/deep/er/still", b"nested", 0o600),
-                file("/etc/shadowed", b"mvmd content", 0o644),
+                file("/etc/shadowed", b"micad content", 0o644),
             ])?;
 
             // The file is the content, with the mode and the owner it was sent with.
@@ -671,7 +671,7 @@ mod tests {
             let store = fs::metadata(place.store().join("0"))?;
             assert_eq!((store.mode() & 0o7777, store.uid()), (0o700, 0));
             // An image file at the same path is shadowed, not overwritten.
-            assert_eq!(fs::read(root.join("etc/shadowed"))?, b"mvmd content");
+            assert_eq!(fs::read(root.join("etc/shadowed"))?, b"micad content");
 
             // Unmounted, the root disk's side is what it was: nothing holds the content, the
             // file the image had is intact, and the target of a path that had none is empty.
@@ -694,7 +694,7 @@ mod tests {
             let place = Place::new()?;
             let files = [
                 file("/etc/new", SECRET, 0o640),
-                file("/etc/shadowed", b"mvmd content", 0o644),
+                file("/etc/shadowed", b"micad content", 0o644),
             ];
             place.place(&files)?;
             assert_eq!(fs::read(place.root().join("etc/new"))?, SECRET);
@@ -707,7 +707,7 @@ mod tests {
 
             for (path, content, mode) in [
                 ("etc/new", SECRET, 0o640),
-                ("etc/shadowed", b"mvmd content".as_slice(), 0o644),
+                ("etc/shadowed", b"micad content".as_slice(), 0o644),
             ] {
                 let target = place.root().join(path);
                 let meta = fs::metadata(&target)?;
@@ -767,7 +767,7 @@ mod tests {
             }
             let place = Place::new()?;
             link(&place, "absolute", "/proc/self/x")?;
-            link(&place, "relative", "../run/mvmd/files/x")?;
+            link(&place, "relative", "../run/mica/files/x")?;
             link(&place, "plain", "/etc/shadowed")?;
             // The parse passes each as sent: the refusal is the resolution's.
             for name in ["absolute", "relative", "plain"] {

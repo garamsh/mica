@@ -2,8 +2,8 @@
 // each format's own tool: rpmsign puts a header signature in each .rpm, and gpg writes each Arch
 // package's detached <file>.sig, which pacman -U reads, and SHA256SUMS.asc, the armored detached
 // signature of SHA256SUMS, which covers the .deb files and every other asset. It writes the public
-// key as mvmd.asc and SHA256SUMS again over every file, then checks each signature with the public
-// key alone, in three ways: signature.Release, as mvm-pkgcheck -signed-by checks it; rpmkeys
+// key as mica.asc and SHA256SUMS again over every file, then checks each signature with the public
+// key alone, in three ways: signature.Release, as mica-pkgcheck -signed-by checks it; rpmkeys
 // --checksig against an rpm database that imported only that key; and gpgv against a keyring of
 // only that key.
 //
@@ -26,8 +26,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/pkgfile"
-	"github.com/garamsh/mvmd/tooling/packages/internal/signature"
+	"github.com/garamsh/mica/tooling/packages/internal/pkgfile"
+	"github.com/garamsh/mica/tooling/packages/internal/signature"
 )
 
 // Tools are the programs Release runs.
@@ -88,7 +88,7 @@ func (r Release) Release() (Result, error) {
 	}
 
 	// The agent's socket is named under GNUPGHOME, so it is a short path of its own.
-	home, err := os.MkdirTemp("", "mvm-sign-")
+	home, err := os.MkdirTemp("", "mica-sign-")
 	if err != nil {
 		return Result{}, err
 	}
@@ -239,10 +239,10 @@ func signingKey(colons string) (string, key, error) {
 }
 
 // checkWithTools checks the signatures with the tools a host checks them with, given only the
-// public key: rpmkeys against an rpm database that imported mvmd.asc and nothing else, and gpgv
-// against a keyring of mvmd.asc alone.
+// public key: rpmkeys against an rpm database that imported mica.asc and nothing else, and gpgv
+// against a keyring of mica.asc alone.
 func checkWithTools(home, dir string, rpms, archs []string) error {
-	check, err := os.MkdirTemp("", "mvm-sign-check-")
+	check, err := os.MkdirTemp("", "mica-sign-check-")
 	if err != nil {
 		return err
 	}
@@ -272,7 +272,7 @@ func checkWithTools(home, dir string, rpms, archs []string) error {
 	if err != nil {
 		return err
 	}
-	ring := filepath.Join(check, "mvmd.gpg")
+	ring := filepath.Join(check, "mica.gpg")
 	if err := os.WriteFile(ring, keyring, 0o600); err != nil {
 		return err
 	}

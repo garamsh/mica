@@ -1,0 +1,47 @@
+# The guest kernel and the Guest Agent's and the converter's initrds, with guest.json naming each by
+# its path and SHA-256 (naru ADR 0144 item 6, ADR 0080). The kernel's source, its .config and the
+# build script are the release's assets (naru ADR 0144 item 7). packaging/build.sh runs nfpm on it
+# with the variables it names.
+name: mica-guest
+arch: amd64
+platform: linux
+# build.sh gives each format its own spelling of the release's version (ADR 0086), so nfpm
+# takes it as it is.
+version: ${PKG_VERSION}
+version_schema: none
+section: admin
+priority: optional
+maintainer: garamsh <https://github.com/garamsh/mica>
+vendor: garamsh
+homepage: https://github.com/garamsh/mica
+archlinux:
+  packager: garamsh <https://github.com/garamsh/mica>
+license: GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND Unlicense AND Zlib AND LicenseRef-Proprietary
+description: |-
+  The kernel and initrds of MICA's isolated computers
+  The daemon, micad, boots each computer on them, and the virtual machine that converts an image.
+contents:
+  - src: ${INPUTS}/guest/vmlinux
+    dst: /usr/lib/mica/guest/kernels/naru/vmlinux
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${INPUTS}/guest/kernel.config
+    dst: /usr/lib/mica/guest/kernels/naru/config
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${INPUTS}/guest/guest-initrd.cpio
+    dst: /usr/lib/mica/guest/guest-initrd.cpio
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${INPUTS}/guest/converter-initrd.cpio
+    dst: /usr/lib/mica/guest/converter-initrd.cpio
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${INPUTS}/guest/guest.json
+    dst: /usr/lib/mica/guest/guest.json
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${INPUTS}/guest/SOURCES
+    dst: /usr/share/doc/mica-guest/SOURCES
+    expand: true
+    file_info: {mode: 0644}

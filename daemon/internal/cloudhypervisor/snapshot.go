@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/diskdevice"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 // The three files of a snapshot, named by the VMM: it writes them into the

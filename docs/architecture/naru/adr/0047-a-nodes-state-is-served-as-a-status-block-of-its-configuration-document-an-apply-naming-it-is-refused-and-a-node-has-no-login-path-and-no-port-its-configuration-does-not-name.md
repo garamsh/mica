@@ -26,7 +26,7 @@ Drafted for garamsh/naru#109 (phase of #113). It extends [ADR 0017](./0017-the-n
    - 6443: gaon's API server.
    - 2379 and 2380: etcd's client and peer ports.
    - 5000: the registry service, on the loopback.
-   - mvmd listens on a Unix socket, and gaon's scheduler, controllers and Node Agent open no port with the flags `naructl` gives them, so no other port is open. A Node with more configuration has the ports that configuration names, such as hostd's with `spec.host`, and a change to the layout that opens a port changes this list in the same pull request.
+   - micad listens on a Unix socket, and gaon's scheduler, controllers and Node Agent open no port with the flags `naructl` gives them, so no other port is open. A Node with more configuration has the ports that configuration names, such as hostd's with `spec.host`, and a change to the layout that opens a port changes this list in the same pull request.
 
 ## Consequences
 

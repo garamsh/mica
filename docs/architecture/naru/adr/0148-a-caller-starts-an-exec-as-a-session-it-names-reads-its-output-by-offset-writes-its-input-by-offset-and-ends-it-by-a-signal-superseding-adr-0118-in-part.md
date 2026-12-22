@@ -1,11 +1,11 @@
 # ADR 0148: A caller starts an exec as a session it names, reads its output by offset, writes its input by offset and ends it by a signal, superseding ADR 0118 in part
 
-> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mica#1148); it was accepted
 > Date: 2026-12-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/mvmd#1032 part 1. It supersedes [ADR 0118](./0118-an-exec-takes-no-stdin-a-caller-writes-its-input-as-a-guest-file-first-and-a-timeout-or-a-signal-is-a-result-superseding-adr-0108-item-6s-stdin.md) in part: its rule that a Machine API exec takes no input applies to the one-shot `POST .../exec` only, which stands as it is, with its 600 seconds and its 16 MiB. The streaming exec that ADR and [machines.md](https://github.com/garamsh/mvmd/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/machines.md) §Open questions name is this one. mvmd's side is mvmd ADR 0109.
+Drafted for garamsh/mica#1032 part 1. It supersedes [ADR 0118](./0118-an-exec-takes-no-stdin-a-caller-writes-its-input-as-a-guest-file-first-and-a-timeout-or-a-signal-is-a-result-superseding-adr-0108-item-6s-stdin.md) in part: its rule that a Machine API exec takes no input applies to the one-shot `POST .../exec` only, which stands as it is, with its 600 seconds and its 16 MiB. The streaming exec that ADR and [machines.md](https://github.com/garamsh/mica/blob/9caf3b139c2dfe5ea7ec8a470724c9e77bd52366/docs/architecture/naru/machines.md) §Open questions name is this one. micad's side is MICA ADR 0109.
 
 ## Context
 
@@ -14,7 +14,7 @@ Drafted for garamsh/mvmd#1032 part 1. It supersedes [ADR 0118](./0118-an-exec-ta
   - `lib/machineapi` is a module consumed outside this repository and takes no dependency beyond the standard library; it has HTTP/1.1 over mTLS and the Go client.
   - The request goes through orch, which keeps no record of a command and answers any caller's request on any member; and through hostd in single-host mode, which serves the same API itself.
   - A connection that carries a stream can be cut by any hop, and a caller must not lose a command with it.
-- **What mvmd now offers.** mvmd ADR 0109: an exec with an input, a write of input by offset, a time limit the guest holds, and the bound of 16 commands at once.
+- **What micad now offers.** MICA ADR 0109: an exec with an input, a write of input by offset, a time limit the guest holds, and the bound of 16 commands at once.
 
 ## Decision
 
@@ -26,10 +26,10 @@ Drafted for garamsh/mvmd#1032 part 1. It supersedes [ADR 0118](./0118-an-exec-ta
    A stream that ends with no status line was cut, and the reader opens it again with `after` set to the end of the last data it had. A reader that has the status line has everything. `after` is any offset; the answer holds the chunks that end past it. Output is kept as the guest keeps it, the newest bytes up to its retention; an `after` below what is held is 410 `output-gone` with `earliest`, the offset it can read from.
 3. **The input is written by offset.** `POST .../execs/{id}/input` takes `offset`, `data` (base64) and `close`, and answers `accepted`, the length the command has taken, and `closed`. A repeat takes nothing twice; an offset past what was taken is 422 `invalid`; a write above 256 KiB, or one that takes the session's input past 1 MiB, is 413 `invalid`; a session whose command ended, or that was started without `stdin`, is 409 `exec-ended`.
 4. **A signal ends the command, and SIGKILL is the cancel.** `POST .../execs/{id}/signal` takes `signal`, 1 to 64 as on Linux, and answers 204. A signal to an ended command is 409 `exec-ended`. A caller that is gone leaves its command running until it ends or its time limit does: the session belongs to the Machine, so a caller that comes back reads it again.
-5. **The time limit is the guest's** (mvmd ADR 0109 item 3) and a session's output has no bound beyond the guest's retention, since the reader takes it while it runs. A session that reaches its limit ends `exited` with `signal` 9, `exitCode` 137 and `timedOut`.
+5. **The time limit is the guest's** (MICA ADR 0109 item 3) and a session's output has no bound beyond the guest's retention, since the reader takes it while it runs. A session that reaches its limit ends `exited` with `signal` 9, `exitCode` 137 and `timedOut`.
 6. **At most 16 sessions run in one Machine, with `stdin` or without.** A start past that is 429 `exec-limit`, a code of its own. The guest counts every command it runs, so a one-shot exec counts with the sessions, and the Machine's entrypoint does not.
 7. **A session is the Machine's.** Its name is within the Machine and the caller's; another caller's request for it is 404 `not-found`, as for the Machine. A Machine that is not running answers 409 `not-running`. Sessions are not kept past the Machine's delete, and a stop ends its commands as it ends any.
-8. **orch holds no state for a session.** It resolves the Machine to its host, sends the Machine's env, user and working directory with the start as it does with an exec, and passes the host's answers through; the output is relayed line by line with the connection's write deadline set for each write, since its listener's timeout is the one-shot exec's. A host's session is `session-<id>` at mvmd, and a host that does not answer is 503 `unavailable`.
+8. **orch holds no state for a session.** It resolves the Machine to its host, sends the Machine's env, user and working directory with the start as it does with an exec, and passes the host's answers through; the output is relayed line by line with the connection's write deadline set for each write, since its listener's timeout is the one-shot exec's. A host's session is `session-<id>` at micad, and a host that does not answer is 503 `unavailable`.
 9. **hostd in single-host mode serves the same calls** and passes them to its own host API.
 10. **The one-shot exec is unchanged.** It keeps its body, its bounds and its answer.
 11. **The spec release is 10.** `info` reports it, `openapi.yaml` states it, and the conformance scenarios `ExecSessionStream`, `ExecSessionEnd`, `ExecSessionLimit` and `ExecSessionGone` check MA-57 to MA-62, `ExecSessionStream` including another caller's 404 of item 7.

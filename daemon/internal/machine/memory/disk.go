@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Disk is an in-memory machine.Disk. Its steps are "locate", "create-root",
@@ -453,7 +453,7 @@ func (d *Disk) Holds(disk machine.DiskID) (size uint64, held bool) {
 }
 
 // Owner reports the DiskOwner of a disk a Machine owns, as CreateRoot or Give
-// made it, and false for a disk mvmd owns.
+// made it, and false for a disk micad owns.
 func (d *Disk) Owner(disk machine.DiskID) (machine.DiskOwner, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -10,7 +10,7 @@ import (
 // node serves has no address left. It holds nothing.
 var ErrNoFreeAddress = errors.New("the prefix has no free address")
 
-// NetworkIdentity is what mvmd assigns a Machine for its life: its guest MAC
+// NetworkIdentity is what micad assigns a Machine for its life: its guest MAC
 // and one address per family the node serves.
 type NetworkIdentity struct {
 	MAC       string
@@ -78,7 +78,7 @@ type Network interface {
 	Release(ctx context.Context, id MachineID) error
 	// Reconcile is called once, when the lifecycle has its records back after
 	// a restart and has settled the Machines that were running. It is given
-	// every Machine. The node's network outlives mvmd, so it brings what the
+	// every Machine. The node's network outlives micad, so it brings what the
 	// node holds to what the records describe: it takes the addresses the
 	// Machines hold, replaces the enforcement in one step with the policies of
 	// the Machines that may still have a VMM, and removes what belongs to none.

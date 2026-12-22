@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/daemon/internal/boltstore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/boltstore"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 func provide(a *app.App) {
@@ -121,7 +121,7 @@ func TestRestore_AMachineWithoutASupervisorIsStopped(t *testing.T) {
 		a, err := second.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: "a"})
 		require.NoError(t, err)
 		assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED, a.GetMachine().GetState())
-		assert.Contains(t, a.GetMachine().GetLastFailureReason(), "the VMM ended while mvmd was not running: ")
+		assert.Contains(t, a.GetMachine().GetLastFailureReason(), "the VMM ended while micad was not running: ")
 		_, tap := second.app.Substitutes.Network.Applied("a")
 		assert.False(t, tap, "the network of an ended VMM is withdrawn")
 
@@ -168,7 +168,7 @@ func TestRestore_FaultsWhatItCannotEstablish(t *testing.T) {
 		populate(t, first)
 		first.shutdown(t)
 
-		raw, err := bolt.Open(filepath.Join(cfg.StateDir, "mvmd.db"), 0o600, &bolt.Options{Timeout: time.Second})
+		raw, err := bolt.Open(filepath.Join(cfg.StateDir, "micad.db"), 0o600, &bolt.Options{Timeout: time.Second})
 		require.NoError(t, err)
 		require.NoError(t, raw.Update(func(tx *bolt.Tx) error {
 			return tx.Bucket([]byte("machines")).Put([]byte("b"), []byte("{not json"))

@@ -12,16 +12,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/shimapi/shimapifake"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/shim/internal/forward"
+	"github.com/garamsh/mica/lib/shimapi/shimapifake"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/shim/internal/forward"
 )
 
 func connect(t *testing.T, fake *shimapifake.Fake) *forward.Forwarder {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	f, err := forward.Connect(ctx, forward.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, fake)})
+	f, err := forward.Connect(ctx, forward.Config{RuntimeHandler: "mica-light", Socket: shimapifake.Serve(t, fake)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 	return f
@@ -77,7 +77,7 @@ func TestCreate_SandboxCarriesBundleCgroupAndHandler(t *testing.T) {
 	assert.Equal(t, v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, req.GetKind())
 	assert.Equal(t, "pod-1", req.GetSandboxId())
 	assert.Equal(t, podCgroup, req.GetCgroupPath())
-	assert.Equal(t, "mvmd-light", req.GetRuntimeHandler())
+	assert.Equal(t, "mica-light", req.GetRuntimeHandler())
 	assert.Equal(t, dir, req.GetBundle())
 	written, err := os.ReadFile(filepath.Join(dir, "config.json"))
 	require.NoError(t, err)
@@ -223,6 +223,6 @@ func TestErrors_TranslateNodeAgentCodes(t *testing.T) {
 func TestConnect_RefusesNodeAgentWithoutVersion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err := forward.Connect(ctx, forward.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, shimapifake.NewServing("v1alpha2"))})
+	_, err := forward.Connect(ctx, forward.Config{RuntimeHandler: "mica-light", Socket: shimapifake.Serve(t, shimapifake.NewServing("v1alpha2"))})
 	require.Error(t, err)
 }

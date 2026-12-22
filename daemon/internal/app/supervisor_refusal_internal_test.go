@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/supervision"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/supervision"
 )
 
 // listing is the Machines' supervisors with a fixed list of the live ones.
@@ -19,7 +19,7 @@ type listing struct {
 
 func (l listing) Live(context.Context) ([]fencing.Supervisor, error) { return l.live, nil }
 
-// A supervisor this mvmd does not speak to is found before anything is served or changed: Serve
+// A supervisor this micad does not speak to is found before anything is served or changed: Serve
 // returns the refusal, opens no socket, and the control is the same node over supervisors it
 // speaks to (ADR 0070).
 func TestServe_RefusesBeforeServingWhenASupervisorIsNotSpokenTo(t *testing.T) {

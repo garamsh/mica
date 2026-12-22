@@ -1,6 +1,0 @@
-#!/bin/sh
-# The display plugin's virtual screen, :1, at the resolution and depth the plugin was built with.
-set -eu
-# shellcheck source=/dev/null
-. "${MVMD_DISPLAY_ROOT:-}/etc/mvmd-display.conf"
-exec Xvfb :1 -screen 0 "${RESOLUTION}x${DEPTH}" -nolisten tcp

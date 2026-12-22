@@ -11,8 +11,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/nodecapacity"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const (
@@ -54,7 +54,7 @@ func TestAPI_ServesOnlyTheCurrentAlphaVersion(t *testing.T) {
 	ctx := context.Background()
 	n := start(t, testConfig(t))
 	for _, version := range []string{"v1alpha1", "v1alpha3"} {
-		err := n.conn.Invoke(ctx, "/mvmd.runtime."+version+".RuntimeService/GetRuntimeInfo",
+		err := n.conn.Invoke(ctx, "/mica.runtime."+version+".RuntimeService/GetRuntimeInfo",
 			&v1alpha2.GetRuntimeInfoRequest{}, &v1alpha2.GetRuntimeInfoResponse{})
 		assert.Equal(t, codes.Unimplemented, status.Code(err), version)
 	}
@@ -72,7 +72,7 @@ func TestAPI_DrivesTheWholeLifecycle(t *testing.T) {
 
 	info, err := n.client.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"mvmd.runtime.v1alpha2"}, info.GetApiVersions())
+	assert.Equal(t, []string{"mica.runtime.v1alpha2"}, info.GetApiVersions())
 	require.Len(t, info.GetDrivers(), 1)
 	assert.Equal(t, "memory", info.GetDrivers()[0].GetDriver().GetName())
 	assert.Equal(t, "memory-cpu", info.GetDrivers()[0].GetCpuModel())

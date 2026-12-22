@@ -1,0 +1,22 @@
+# The containerd runtime handlers of MICA's RuntimeClasses mica-light and mica-computer (ADR 0126
+# item 3, ADR 0120 item 4), which the mica-node package installs in /etc/containerd/conf.d/: both
+# run containerd-shim-mica-v2, and each names the shim's configuration file of its own, whose
+# runtimeHandler the shim passes to the node agent in every create, and passes a Pod's annotation
+# sandbox.garam.sh/probes into its container's spec, where the node agent reads the VM's probes (ADR
+# 0170). containerd 2 reads this directory at start where the imports of /etc/containerd/config.toml
+# name /etc/containerd/conf.d/*.toml, as `containerd config default` writes them.
+version = 3
+
+[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-light]
+  runtime_type = "io.containerd.mica.v2"
+  runtime_path = "/usr/bin/containerd-shim-mica-v2"
+  pod_annotations = ["sandbox.garam.sh/probes"]
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-light.options]
+    ConfigPath = "/usr/share/mica-node/shim/mica-light.json"
+
+[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-computer]
+  runtime_type = "io.containerd.mica.v2"
+  runtime_path = "/usr/bin/containerd-shim-mica-v2"
+  pod_annotations = ["sandbox.garam.sh/probes"]
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-computer.options]
+    ConfigPath = "/usr/share/mica-node/shim/mica-computer.json"

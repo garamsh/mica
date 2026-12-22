@@ -16,7 +16,7 @@ import (
 
 // Check refuses a name that is not one file name, a path that is not absolute,
 // and a path that is absent or not a regular file, so that nothing is linked
-// outside the run directory or from a path relative to mvmd's own. The path is
+// outside the run directory or from a path relative to micad's own. The path is
 // read by Lstat and never followed: hard linking a symbolic link links the link
 // itself, which would name a host path in the VMM's root.
 func Check(name, path string) error {

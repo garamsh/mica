@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
-	"github.com/garamsh/mvmd/daemon/internal/supervisor"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/supervisor"
 )
 
 // ABootedGuestAnswersThroughGuestConnAndItsStateChangesTakeEffect boots a Machine
@@ -119,21 +119,21 @@ func consoleSessions(ctx context.Context, t *testing.T, d machine.Driver) io.Rea
 	t.Helper()
 	session, err := d.Console(ctx, "m1")
 	require.NoError(t, err)
-	_, err = session.Write([]byte("mvmd-console-probe\n"))
+	_, err = session.Write([]byte("mica-console-probe\n"))
 	require.NoError(t, err)
-	require.NoError(t, awaitOutput(session, "mvmd-console-probe", 30*time.Second), "the guest did not answer on the console")
+	require.NoError(t, awaitOutput(session, "mica-console-probe", 30*time.Second), "the guest did not answer on the console")
 
 	// The first is unaffected when the second closes. The log holds the boot
 	// output, which no session was open for, and what the sessions caused.
 	other, err := d.Console(ctx, "m1")
 	require.NoError(t, err)
-	_, err = other.Write([]byte("mvmd-second-probe\n"))
+	_, err = other.Write([]byte("mica-second-probe\n"))
 	require.NoError(t, err)
-	require.NoError(t, awaitOutput(other, "mvmd-second-probe", 30*time.Second))
+	require.NoError(t, awaitOutput(other, "mica-second-probe", 30*time.Second))
 	require.NoError(t, other.Close())
-	_, err = session.Write([]byte("mvmd-after-close\n"))
+	_, err = session.Write([]byte("mica-after-close\n"))
 	require.NoError(t, err)
-	require.NoError(t, awaitOutput(session, "mvmd-after-close", 30*time.Second), "closing one session leaves the other working")
+	require.NoError(t, awaitOutput(session, "mica-after-close", 30*time.Second), "closing one session leaves the other working")
 	require.Eventually(t, func() bool {
 		log, err := d.ConsoleLog(ctx, "m1")
 		if err != nil {
@@ -141,7 +141,7 @@ func consoleSessions(ctx context.Context, t *testing.T, d machine.Driver) io.Rea
 		}
 		raw, _ := io.ReadAll(log)
 		_ = log.Close()
-		return bytes.Contains(raw, []byte("Linux version")) && bytes.Contains(raw, []byte("mvmd-console-probe"))
+		return bytes.Contains(raw, []byte("Linux version")) && bytes.Contains(raw, []byte("mica-console-probe"))
 	}, 10*time.Second, 100*time.Millisecond, "the console log holds the boot output and the session's echo")
 	return session
 }

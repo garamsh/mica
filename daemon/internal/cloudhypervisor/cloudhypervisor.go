@@ -8,16 +8,21 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/garamsh/mvmd/daemon/internal/guestaccess"
-	"github.com/garamsh/mvmd/daemon/internal/hostcpu"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/guestaccess"
+	"github.com/garamsh/mica/daemon/internal/hostcpu"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmboot"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/lib/release"
 )
 
 // Version is the one Cloud Hypervisor release this Driver is written against.
 // Boot refuses a VMM that reports another.
-const Version = "54.0"
+const Version = release.CloudHypervisorVersion
+
+// unrecordedVersion is the version every release shipped until a Machine's
+// record held its VMM's (ADR 0211). It does not follow Version.
+const unrecordedVersion = "54.0"
 
 // logName is Cloud Hypervisor's own log in the run directory, which keeps
 // the supervisor's capture of its output (vmm.log) to the guest's console.
@@ -77,7 +82,7 @@ func (d *Driver) Info() machine.DriverInfo {
 	if resizeCapable(d.goarch) {
 		caps = append(caps, machine.CapabilityCPUResize, machine.CapabilityMemoryResize)
 	}
-	return machine.DriverInfo{Name: "cloud-hypervisor", Version: Version, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256, Capabilities: caps,
+	return machine.DriverInfo{Name: release.CloudHypervisor, Version: Version, UnrecordedVersion: unrecordedVersion, CPUModel: d.cpuModel, GuestAgentDigest: d.cfg.InitrdSHA256, Capabilities: caps,
 		Limits: machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs, MaxCommandLine: machine.MaxClientCommandLine(osParams(d.goarch))}}
 }
 

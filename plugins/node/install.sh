@@ -13,11 +13,11 @@ fail() { echo "node: $*" >&2; exit 1; }
 # apt_install installs the base's packages named with apt-get and then puts back what their scripts
 # changed outside /usr, /opt and /etc, the trees a build drops (ADR 0152 item 3) and this Feature's
 # own directory, since a plugin layer keeps only those and a build refuses any other write (ADR
-# 0122 item 5). apt_options are given to each apt-get call. MVMD_PLUGIN_ROOT, empty in a build, is
+# 0122 item 5). apt_options are given to each apt-get call. MICA_PLUGIN_ROOT, empty in a build, is
 # where that root is; the tests set it.
 apt_options=()
 apt_install() {
-  local root=${MVMD_PLUGIN_ROOT:-} here prune=() p state
+  local root=${MICA_PLUGIN_ROOT:-} here prune=() p state
   command -v apt-get >/dev/null || fail "the base has no apt-get to install $*"
   here=$(cd "$(dirname "$0")" && pwd)
   for p in proc sys dev usr opt etc tmp run var/tmp var/run var/cache var/log var/lib/apt var/lib/dpkg \

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // createdWithDisks is a Created Machine "m" naming disks "a" and "b", on a
@@ -157,7 +157,7 @@ func TestDetachDisk_ADiskNamedAtCreateIsDetachedFromARunningMachine(t *testing.T
 	e.requireNoDiskHolder(t, "a")
 }
 
-// ADR 0041 decision 6: after mvmd restarts, a create-time disk is a drive added
+// ADR 0041 decision 6: after micad restarts, a create-time disk is a drive added
 // since boot, so the guest is asked to find it again and the record keeps it.
 func TestRestart_ADiskNamedAtCreateIsFoundByTheGuestAgain(t *testing.T) {
 	ctx := context.Background()

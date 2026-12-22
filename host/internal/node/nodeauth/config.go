@@ -16,7 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // Defaults of ADR 0125 items 3 and 8.
@@ -33,7 +33,7 @@ const (
 // again when the file changes, and the address its metrics are served on,
 // read once at start.
 type File struct {
-	// MetricsAddress, when set, is the host:port mvm-node serves its metrics
+	// MetricsAddress, when set, is the host:port mica-node serves its metrics
 	// on, at /metrics over plain HTTP in the Prometheus exposition
 	// (workspace.md §The node agent's telemetry). It carries no
 	// authentication, so it names an address only the scraper reaches. Empty

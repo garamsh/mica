@@ -17,10 +17,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/imagestore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/imagestore"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 const (
@@ -202,7 +202,7 @@ func TestNew_RefusesAFileSystemWithoutVerity(t *testing.T) {
 	_, err := imagestore.New(verityDir(t), testClock)
 	require.NoError(t, err, "control: the file system the tests found accepts the cache")
 
-	shm, err := os.MkdirTemp("/dev/shm", "mvmd-no-verity-")
+	shm, err := os.MkdirTemp("/dev/shm", "mica-no-verity-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(shm) })
 	_, err = imagestore.New(shm, testClock)
@@ -488,7 +488,7 @@ func rewriteRunAsOldForm(t *testing.T, dir string, digest machine.ImageDigest) {
 	var entry map[string]any
 	for _, e := range index["manifests"].([]any) {
 		cand := e.(map[string]any)
-		if cand["annotations"].(map[string]any)["io.mvmd.image.digest"] == string(digest) {
+		if cand["annotations"].(map[string]any)["io.mica.image.digest"] == string(digest) {
 			entry = cand
 		}
 	}

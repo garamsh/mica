@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/telemetry
+module github.com/garamsh/mica/lib/telemetry
 
 go 1.26.0
 

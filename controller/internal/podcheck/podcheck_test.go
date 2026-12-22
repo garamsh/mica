@@ -7,11 +7,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 
-	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/lib/podpolicy"
+	"github.com/garamsh/mica/controller/internal/podcheck"
+	"github.com/garamsh/mica/lib/podpolicy"
 )
 
-var checker = podcheck.NewChecker([]string{"mvmd-light", "mvmd-computer"})
+var checker = podcheck.NewChecker([]string{"mica-light", "mica-computer"})
 
 func probe() *corev1.Probe {
 	return &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}}}
@@ -46,8 +46,8 @@ func everyRefusedField(runtimeClass *string) corev1.PodSpec {
 	}
 }
 
-func TestCheck_RefusesProbesHostPathAndSecretsInAnMvmdPod(t *testing.T) {
-	refusals := checker.Check(everyRefusedField(new("mvmd-light")))
+func TestCheck_RefusesProbesHostPathAndSecretsInAMicaPod(t *testing.T) {
+	refusals := checker.Check(everyRefusedField(new("mica-light")))
 
 	paths := make([]string, len(refusals))
 	for i, refusal := range refusals {
@@ -66,7 +66,7 @@ func TestCheck_RefusesProbesHostPathAndSecretsInAnMvmdPod(t *testing.T) {
 
 func TestCheck_AdmitsContainersInitContainersAndSidecarsWithImageAndEmptyDirVolumes(t *testing.T) {
 	spec := corev1.PodSpec{
-		RuntimeClassName: new("mvmd-light"),
+		RuntimeClassName: new("mica-light"),
 		InitContainers: []corev1.Container{
 			{Name: "setup"},
 			{Name: "sidecar", RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways)},
@@ -82,7 +82,7 @@ func TestCheck_AdmitsContainersInitContainersAndSidecarsWithImageAndEmptyDirVolu
 }
 
 func TestCheck_RefusalsNameNoValueOfTheSpec(t *testing.T) {
-	for _, refusal := range checker.Check(everyRefusedField(new("mvmd-computer"))) {
+	for _, refusal := range checker.Check(everyRefusedField(new("mica-computer"))) {
 		assert.NotContains(t, refusal.Reason, "bot-token")
 		assert.NotContains(t, refusal.FieldPath, "bot-token")
 		assert.NotContains(t, refusal.Reason, "/var/run")
@@ -108,9 +108,9 @@ func TestCheck_LeavesOtherPodsAlone(t *testing.T) {
 	}
 }
 
-func TestCheck_AllowsAnMvmdPodWithoutProbesHostPathOrSecrets(t *testing.T) {
+func TestCheck_AllowsAMicaPodWithoutProbesHostPathOrSecrets(t *testing.T) {
 	spec := corev1.PodSpec{
-		RuntimeClassName: new("mvmd-light"),
+		RuntimeClassName: new("mica-light"),
 		ImagePullSecrets: []corev1.LocalObjectReference{{Name: "registry"}},
 		Containers: []corev1.Container{{
 			Name: "main",
@@ -128,10 +128,10 @@ func TestCheck_AllowsAnMvmdPodWithoutProbesHostPathOrSecrets(t *testing.T) {
 }
 
 func TestNewChecker_JudgesOnlyTheClassesItNames(t *testing.T) {
-	only := podcheck.NewChecker([]string{"mvmd-computer"})
+	only := podcheck.NewChecker([]string{"mica-computer"})
 
-	assert.Empty(t, only.Check(everyRefusedField(new("mvmd-light"))))
-	assert.NotEmpty(t, only.Check(everyRefusedField(new("mvmd-computer"))))
+	assert.Empty(t, only.Check(everyRefusedField(new("mica-light"))))
+	assert.NotEmpty(t, only.Check(everyRefusedField(new("mica-computer"))))
 }
 
 func TestCheck_RefusesHostNamespacesAndPrivilegedContainersNamingTheField(t *testing.T) {
@@ -150,7 +150,7 @@ func TestCheck_RefusesHostNamespacesAndPrivilegedContainersNamingTheField(t *tes
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			tt.spec.RuntimeClassName = new("mvmd-light")
+			tt.spec.RuntimeClassName = new("mica-light")
 
 			refusals := checker.Check(tt.spec)
 
@@ -159,7 +159,7 @@ func TestCheck_RefusesHostNamespacesAndPrivilegedContainersNamingTheField(t *tes
 			}
 		})
 	}
-	notPrivileged := corev1.PodSpec{RuntimeClassName: new("mvmd-light"), Containers: []corev1.Container{{Name: "a", SecurityContext: &corev1.SecurityContext{Privileged: new(false)}}}}
+	notPrivileged := corev1.PodSpec{RuntimeClassName: new("mica-light"), Containers: []corev1.Container{{Name: "a", SecurityContext: &corev1.SecurityContext{Privileged: new(false)}}}}
 	assert.Empty(t, checker.Check(notPrivileged))
 	other := corev1.PodSpec{RuntimeClassName: new("runc"), HostNetwork: true}
 	assert.Empty(t, checker.Check(other), "a Pod of another RuntimeClass is not looked at")

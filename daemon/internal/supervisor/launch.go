@@ -14,8 +14,8 @@ import (
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 // checkRequest refuses a request whose description is not one the confinement

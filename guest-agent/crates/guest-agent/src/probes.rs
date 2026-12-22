@@ -465,7 +465,7 @@ async fn http_get(address: SocketAddr, path: &str) -> Result<(), String> {
         .await
         .map_err(|error| format!("cannot connect to {address}: {error}"))?;
     let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {address}\r\nUser-Agent: mvmd-guest-agent\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {address}\r\nUser-Agent: mica-guest-agent\r\nConnection: close\r\n\r\n"
     );
     stream
         .write_all(request.as_bytes())

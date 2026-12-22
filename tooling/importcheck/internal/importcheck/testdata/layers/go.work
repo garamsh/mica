@@ -6,6 +6,6 @@ use (
 	./lib/nodeapi
 	./lib/runtimeapi
 	./lib/shimapi
-	./mvmctl
+	./mica
 	./shim
 )

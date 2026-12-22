@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#11. The Guest Agent serves exec and the file API to mvmd inside each Machine, over vsock ([guest.md](../guest.md); `runtime-api.md` §Guest access). The decision-change reply of garamsh/discussions#2 (discussioncomment-19466961) left the encoding of that channel open.
+Raised as garamsh/mica#11. The Guest Agent serves exec and the file API to micad inside each Machine, over vsock ([guest.md](../guest.md); `runtime-api.md` §Guest access). The decision-change reply of garamsh/discussions#2 (discussioncomment-19466961) left the encoding of that channel open.
 
 Forces:
 
@@ -27,8 +27,8 @@ Candidates weighed:
 
 ## Decision
 
-- **Wire format.** The Guest Agent serves a gRPC service, `mvmd.guest.v1alpha1.GuestService`, on vsock. The package carries the version, by the rule of the runtime API.
-- **The contract's home.** `guest-agent/proto/mvmd/guest/v1alpha1/`. The daemon generates its own Go client from that file with the `buf` pinned in `tooling/protogen/` (ADR 0004), and reaches the guest tree only through the file. `buf lint` covers `guest-agent/proto/` too.
+- **Wire format.** The Guest Agent serves a gRPC service, `mica.guest.v1alpha1.GuestService`, on vsock. The package carries the version, by the rule of the runtime API.
+- **The contract's home.** `guest-agent/proto/mica/guest/v1alpha1/`. The daemon generates its own Go client from that file with the `buf` pinned in `tooling/protogen/` (ADR 0004), and reaches the guest tree only through the file. `buf lint` covers `guest-agent/proto/` too.
 - **Rust code is generated at build time**, by `tonic-prost-build` with `protox` as the compiler, and is not committed.
 - **Every call that changes state is safe to repeat.** Exec carries the client's exec ID: a repeated start with the same ID returns the same record and never runs the command twice. Write is whole old or whole new content, and patch is guarded by a base and an expected digest (`runtime-api.md` §Guest access).
 - **Exec output is bounded.** The agent keeps the newest bytes of each command's output, up to a retention it is configured with. A read resumes after any offset still held; a read after an earlier one fails with a status naming the earliest offset held, which the exec record also carries.

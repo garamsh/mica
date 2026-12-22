@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // entrypointExec is the runtime API's exec identifier of a Machine's
@@ -19,7 +19,7 @@ import (
 const entrypointExec = "entrypoint"
 
 // relayGrace bounds how long a container's exit waits, once its VM is seen
-// stopped, for the relay of its output to reach the end mvmd holds, so the
+// stopped, for the relay of its output to reach the end micad holds, so the
 // output is in its stdio paths before the exit is answered.
 const relayGrace = 5 * time.Second
 
@@ -54,9 +54,9 @@ func (s *Shim) watch(sandboxID string) {
 			var faulted string
 			switch {
 			case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
-				exitStatus, faulted = exitVMFaulted, "mvmd holds no such Machine"
+				exitStatus, faulted = exitVMFaulted, "micad holds no such Machine"
 			case err != nil:
-				// mvmd is away; the VM is looked at again on the next tick.
+				// micad is away; the VM is looked at again on the next tick.
 				continue
 			case m.GetState() == v1alpha2.MachineState_MACHINE_STATE_STOPPED:
 				exitStatus, faulted = exitVMFaulted, "the Machine stopped by a call this node agent did not make"
@@ -104,7 +104,7 @@ func (s *Shim) watch(sandboxID string) {
 // settle records the end of each running container of the sandbox whose
 // process Machine m, the sandbox's as the machineID of it, reports Exited, with
 // the exit it recorded, once the relay of the container's output has reached
-// the end mvmd holds, so the output is in its stdio paths before the exit is
+// the end micad holds, so the output is in its stdio paths before the exit is
 // answered.
 func (s *Shim) settle(sandboxID, machineID string, m *v1alpha2.Machine) {
 	for _, held := range m.GetContainers() {
@@ -176,7 +176,7 @@ func (s *Shim) movedOn(sandboxID, machineID string, epoch uint64) bool {
 
 // relayEntrypoint copies a running container's own output, its entrypoint's in
 // its Pod's VM, to its stdout and stderr paths from where an earlier relay
-// stopped, until mvmd answers the entrypoint's record, the VM is gone or the
+// stopped, until micad answers the entrypoint's record, the VM is gone or the
 // container's process ends, and then closes the channel settle waits on. A VM
 // that is not running for a while, such as one that sleeps, is read again on
 // the next tick; one restored from the node's disk is read under its new
@@ -265,9 +265,9 @@ func (s *Shim) setRelayed(containerID, execID string, offset uint64) error {
 	return s.save()
 }
 
-// relay copies a running exec's input from its stdin path to mvmd and its
-// output from mvmd to its stdout and stderr paths, from where an earlier
-// relay stopped, and records its exit once mvmd answers it. The exec is a
+// relay copies a running exec's input from its stdin path to micad and its
+// output from micad to its stdout and stderr paths, from where an earlier
+// relay stopped, and records its exit once micad answers it. The exec is a
 // use of its VM while it is relayed. The caller holds s.mu.
 func (s *Shim) relay(containerID, execID string) {
 	c := s.recs.Containers[containerID]
@@ -305,14 +305,14 @@ func (s *Shim) relay(containerID, execID string) {
 	})
 }
 
-// containerExit answers the shim API's exit status of a container mvmd
-// reports Exited with the exit given: its process's. An exit mvmd does not
+// containerExit answers the shim API's exit status of a container micad
+// reports Exited with the exit given: its process's. An exit micad does not
 // hold, or one cut short, is exitVMFaulted, since nothing says the workload
 // succeeded; the second value then says why.
 func containerExit(r *v1alpha2.ExecRecord) (uint32, string) {
 	switch {
 	case r == nil:
-		return exitVMFaulted, "mvmd holds no exit of the container"
+		return exitVMFaulted, "micad holds no exit of the container"
 	case r.GetStatus() == v1alpha2.ExecStatus_EXEC_STATUS_CUT_SHORT:
 		return exitVMFaulted, "the container was cut short: " + r.GetReason()
 	default:

@@ -8,14 +8,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/fencing/memory"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/fencing/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // fenceEnv is the deadline and the lifecycle over substitutes that outlive
-// both, so that restart replaces the two as an mvmd restart does.
+// both, so that restart replaces the two as a micad restart does.
 type fenceEnv struct {
 	*env
 	fences *memory.FenceStore
@@ -196,7 +196,7 @@ func TestFence_TheEarlierExpiryEndsTheVMM(t *testing.T) {
 	assert.Equal(t, t0.Add(time.Hour), e.expiry(t, "m"))
 	assert.Empty(t, e.store.Violations())
 
-	// An mvmd restart brings it back to the same one.
+	// A micad restart brings it back to the same one.
 	e.restart(t)
 	assert.Equal(t, t0.Add(time.Hour), e.expiry(t, "m"))
 }
@@ -231,9 +231,9 @@ func TestFence_LapseEndsOnlyThatMachineAndInspectShowsIt(t *testing.T) {
 	assert.Zero(t, e.inspect(t, "other").FenceLapsedAt)
 }
 
-// The finding holds when the VMM ended while mvmd was not running, and across a
-// restart of mvmd after it.
-func TestFence_LapseHoldsAcrossAnMvmdRestart(t *testing.T) {
+// The finding holds when the VMM ended while micad was not running, and across a
+// restart of micad after it.
+func TestFence_LapseHoldsAcrossAMicadRestart(t *testing.T) {
 	ctx := context.Background()
 	e := newFenceEnv(t)
 	e.renew(t, time.Hour, 1)
@@ -245,7 +245,7 @@ func TestFence_LapseHoldsAcrossAnMvmdRestart(t *testing.T) {
 	require.NoError(t, e.m.Start(ctx, "other"))
 	lapse := e.wall.Now().Add(time.Minute)
 
-	// mvmd is down: the clock runs on and the supervisor ends the VMM.
+	// micad is down: the clock runs on and the supervisor ends the VMM.
 	e.clock.Advance(2 * time.Minute)
 	e.wall.Set(lapse.Add(time.Minute))
 	require.Equal(t, []machine.MachineID{"fenced"}, e.sup.EndExpired(e.clock.Now()))

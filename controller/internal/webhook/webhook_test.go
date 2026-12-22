@@ -15,15 +15,15 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/webhook"
+	"github.com/garamsh/mica/controller/internal/podcheck"
+	"github.com/garamsh/mica/controller/internal/webhook"
 )
 
 func podHandler(t *testing.T) admission.Handler {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	require.NoError(t, clientgoscheme.AddToScheme(scheme))
-	return webhook.NewPodHandler(podcheck.NewChecker([]string{"mvmd-light"}), admission.NewDecoder(scheme))
+	return webhook.NewPodHandler(podcheck.NewChecker([]string{"mica-light"}), admission.NewDecoder(scheme))
 }
 
 func podRequest(t *testing.T, operation admissionv1.Operation, pod *corev1.Pod) admission.Request {
@@ -54,15 +54,15 @@ func refusedPod(runtimeClass string) *corev1.Pod {
 	}
 }
 
-func TestPodHandler_RefusesAnMvmdPodNamingEachField(t *testing.T) {
+func TestPodHandler_RefusesAMicaPodNamingEachField(t *testing.T) {
 	for _, operation := range []admissionv1.Operation{admissionv1.Create, admissionv1.Update} {
-		response := podHandler(t).Handle(context.Background(), podRequest(t, operation, refusedPod("mvmd-light")))
+		response := podHandler(t).Handle(context.Background(), podRequest(t, operation, refusedPod("mica-light")))
 
 		require.False(t, response.Allowed)
 		assert.Equal(t, int32(http.StatusForbidden), response.Result.Code)
 		assert.Equal(t,
-			"spec.containers[0].livenessProbe: a Pod of an mvmd RuntimeClass carries no probe, which its VM fails while it sleeps; "+
-				"spec.volumes[0].hostPath: a Pod of an mvmd RuntimeClass mounts nothing of the node's file system; "+
+			"spec.containers[0].livenessProbe: a Pod of a MICA RuntimeClass carries no probe, which its VM fails while it sleeps; "+
+				"spec.volumes[0].hostPath: a Pod of a MICA RuntimeClass mounts nothing of the node's file system; "+
 				"spec.containers[0].envFrom[0].secretRef: the container imports every key of a secret",
 			response.Result.Message)
 		assert.NotContains(t, response.Result.Message, "bot-token")
@@ -70,7 +70,7 @@ func TestPodHandler_RefusesAnMvmdPodNamingEachField(t *testing.T) {
 }
 
 func TestPodHandler_AnUpdateIsRefusedOnlyForWhatTheOldPodDidNotHold(t *testing.T) {
-	old := refusedPod("mvmd-light")
+	old := refusedPod("mica-light")
 	relabelled := old.DeepCopy()
 	relabelled.Labels = map[string]string{"changed": "true"}
 
@@ -83,7 +83,7 @@ func TestPodHandler_AnUpdateIsRefusedOnlyForWhatTheOldPodDidNotHold(t *testing.T
 	response = podHandler(t).Handle(context.Background(), updateRequest(t, old, added))
 
 	require.False(t, response.Allowed, "the control: a refusal the old Pod did not hold still stands")
-	assert.Equal(t, "spec.containers[0].readinessProbe: a Pod of an mvmd RuntimeClass carries no probe, which its VM fails while it sleeps", response.Result.Message)
+	assert.Equal(t, "spec.containers[0].readinessProbe: a Pod of a MICA RuntimeClass carries no probe, which its VM fails while it sleeps", response.Result.Message)
 }
 
 func TestPodHandler_AllowsAPodOfAnotherRuntimeClass(t *testing.T) {

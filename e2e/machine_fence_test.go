@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // renewFence renews the fence of one Machine and returns the status the call answers.
@@ -25,9 +25,9 @@ func (n *node) renewFence(t *testing.T, machine string, length time.Duration, nu
 }
 
 // A Machine created fenced is refused Start until its fence is renewed. When its fence lapses its
-// supervisor ends its VMM, and no other Machine's VMM ends, whether mvmd runs or not. Inspect
+// supervisor ends its VMM, and no other Machine's VMM ends, whether micad runs or not. Inspect
 // then shows the Machine Stopped, the reason naming its fence, and when it lapsed, also after
-// mvmd was stopped and started again. The node's deadline is armed for an hour throughout.
+// micad was stopped and started again. The node's deadline is armed for an hour throughout.
 func TestE2E_AMachinesFenceEndsOnlyItsOwnVMMWhenItLapses(t *testing.T) {
 	n := startNode(t)
 	n.arm(t)
@@ -60,7 +60,7 @@ func TestE2E_AMachinesFenceEndsOnlyItsOwnVMMWhenItLapses(t *testing.T) {
 	}
 	assert.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED, n.deadline(t).Phase, "the node's deadline is not what the fences moved")
 
-	// The first fence lapses with mvmd running.
+	// The first fence lapses with micad running.
 	n.waitVMMGone(t, "short")
 	n.waitState(t, ctx, "short", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
 	short := n.inspected(t, ctx, "short")
@@ -70,10 +70,10 @@ func TestE2E_AMachinesFenceEndsOnlyItsOwnVMMWhenItLapses(t *testing.T) {
 	assert.NotEmpty(t, n.vmmPIDs(t, "down"), "no other VMM ends")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, n.inspected(t, ctx, "long").State)
 
-	// The second lapses while mvmd is not running: the supervisor's own count ends the VMM.
+	// The second lapses while micad is not running: the supervisor's own count ends the VMM.
 	n.stopDaemon()
 	n.waitVMMGone(t, "down")
-	assert.NotEmpty(t, n.vmmPIDs(t, "long"), "the other Machine's VMM runs on with mvmd stopped")
+	assert.NotEmpty(t, n.vmmPIDs(t, "long"), "the other Machine's VMM runs on with micad stopped")
 	n.startDaemon()
 	down := n.inspected(t, ctx, "down")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_STOPPED, down.State)

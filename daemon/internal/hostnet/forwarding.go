@@ -6,7 +6,7 @@ import (
 )
 
 // The sysctls that must read 1 for a family the node serves. The host sets
-// them; mvmd only reads them (runtime.md, Network).
+// them; micad only reads them (runtime.md, Network).
 const (
 	ipv4ForwardingPath = "/proc/sys/net/ipv4/ip_forward"
 	ipv6ForwardingPath = "/proc/sys/net/ipv6/conf/all/forwarding"

@@ -8,8 +8,8 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	guestv1alpha1 "github.com/garamsh/mvmd/daemon/internal/guestapi/v1alpha1"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	guestv1alpha1 "github.com/garamsh/mica/daemon/internal/guestapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // runProbes is the Machine's probes as the agent takes them. A duration or

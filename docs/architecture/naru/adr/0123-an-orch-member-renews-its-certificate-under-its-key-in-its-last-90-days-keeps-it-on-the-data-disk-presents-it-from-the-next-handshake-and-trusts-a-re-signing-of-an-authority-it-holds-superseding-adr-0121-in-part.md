@@ -1,6 +1,6 @@
 # ADR 0123: an orch member renews its certificate under its key in its last 90 days, keeps it on the data disk, presents it from the next handshake, and trusts a re-signing of an authority it holds, superseding ADR 0121 in part
 
-> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-11-28
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

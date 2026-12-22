@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://garam.sh/schemas/mvmd/plugin.config.v1.json",
-  "title": "application/vnd.garam.mvmd.plugin.config.v1+json",
-  "description": "The config blob of a workspace plugin (mvmd ADR 0122 item 1, ADR 0152).",
+  "$id": "https://garam.sh/schemas/mica/plugin.config.v1.json",
+  "title": "application/vnd.garam.mica.plugin.config.v1+json",
+  "description": "The config blob of a workspace plugin (MICA ADR 0122 item 1, ADR 0152).",
   "type": "object",
   "required": ["name", "version", "base", "requires", "feature", "installed"],
   "properties": {

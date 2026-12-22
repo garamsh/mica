@@ -1,4 +1,4 @@
-//! The image converter: the service of `mvmd.convert.v1alpha1` served over any incoming
+//! The image converter: the service of `mica.convert.v1alpha1` served over any incoming
 //! connection stream, and the duties of the converter microVM's init. It applies an image's
 //! layers to one EROFS, one `mkfs.erofs` run each (ADR 0006). Production hands it vsock; tests
 //! hand it a Unix socket.
@@ -30,5 +30,5 @@ pub mod v1alpha1 {
         clippy::allow_attributes_without_reason,
         reason = "tonic-prost-build writes #[allow] without a reason"
     )]
-    tonic::include_proto!("mvmd.convert.v1alpha1");
+    tonic::include_proto!("mica.convert.v1alpha1");
 }

@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-An OS-form Machine's kernel command line is the Driver's parameters, a space, then the client's line ([ADR 0059](./0059-each-driver-boots-an-os-form-machine-with-its-own-parameters-before-the-clients-command-line-and-refuses-a-line-the-kernel-would-cut.md)). Each Driver refuses at Describe a combined line over 2047 bytes. [ADR 0058](./0058-an-os-form-machine-boots-a-node-named-kernel-and-initrd-with-a-command-line-and-disks-attached-at-boot-and-has-no-image-or-guest-agent.md) bounded the client's line alone at 2048 bytes, so a line of up to 2048 bytes passed Create, was stored, and failed every Start (garamsh/mvmd#698). Two figures stood for one limit, and neither could follow the Driver's parameters.
+An OS-form Machine's kernel command line is the Driver's parameters, a space, then the client's line ([ADR 0059](./0059-each-driver-boots-an-os-form-machine-with-its-own-parameters-before-the-clients-command-line-and-refuses-a-line-the-kernel-would-cut.md)). Each Driver refuses at Describe a combined line over 2047 bytes. [ADR 0058](./0058-an-os-form-machine-boots-a-node-named-kernel-and-initrd-with-a-command-line-and-disks-attached-at-boot-and-has-no-image-or-guest-agent.md) bounded the client's line alone at 2048 bytes, so a line of up to 2048 bytes passed Create, was stored, and failed every Start (garamsh/mica#698). Two figures stood for one limit, and neither could follow the Driver's parameters.
 
 ## Decision
 

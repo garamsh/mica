@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/garamsh/mvmd/daemon/internal/boltstore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/boltstore"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func execEntries() []machine.ExecEntry {
@@ -181,7 +181,7 @@ func TestStore_ADatabaseFromBeforeExecEntriesStillReads(t *testing.T) {
 	require.NoError(t, db.Machines().Save(ctx, records()[0]))
 	require.NoError(t, db.Close())
 
-	raw, err := bolt.Open(filepath.Join(dir, "mvmd.db"), 0o600, nil)
+	raw, err := bolt.Open(filepath.Join(dir, "micad.db"), 0o600, nil)
 	require.NoError(t, err)
 	require.NoError(t, raw.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte("execs")) }))
 	require.NoError(t, raw.View(func(tx *bolt.Tx) error {
@@ -217,7 +217,7 @@ func TestStore_AnUndecodableExecEntryIsMarkedAndItsMachineStillReads(t *testing.
 	require.NoError(t, db.Machines().Save(ctx, machine.Record{ID: "n", Machine: r.Machine}))
 	require.NoError(t, db.Close())
 
-	raw, err := bolt.Open(filepath.Join(dir, "mvmd.db"), 0o600, nil)
+	raw, err := bolt.Open(filepath.Join(dir, "micad.db"), 0o600, nil)
 	require.NoError(t, err)
 	require.NoError(t, raw.Update(func(tx *bolt.Tx) error {
 		return tx.Bucket([]byte("execs")).Bucket([]byte("m")).Put([]byte("broken"), []byte("{not json"))

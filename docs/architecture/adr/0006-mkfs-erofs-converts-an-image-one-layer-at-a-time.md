@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#16 and decided in review of the pull request that adds this ADR.
+Raised as garamsh/mica#16 and decided in review of the pull request that adds this ADR.
 
 Stage v1 converts one image to a single EROFS (`image.md`, stages). garamsh/discussions#2 §5 (discussioncomment-19288321) names the tools to reuse, `mkfs.erofs` or the nydus family, and marks how each handles whiteouts as needing a check. The conversion runs inside the converter microVM ([ADR 0005](./0005-untrusted-images-are-converted-in-a-converter-microvm.md)).
 
@@ -39,7 +39,7 @@ Candidates weighed:
 
 ## Decision
 
-The converter applies an image's layers in manifest order, one `mkfs.erofs` run each, from erofs-utils v1.9.4: the first with `--tar=f --aufs --ovlfs-strip=1`, each later one adding `--incremental=data`, writing to the output device. The filesystem UUID is the one mvmd chose (`-U`).
+The converter applies an image's layers in manifest order, one `mkfs.erofs` run each, from erofs-utils v1.9.4: the first with `--tar=f --aufs --ovlfs-strip=1`, each later one adding `--incremental=data`, writing to the output device. The filesystem UUID is the one micad chose (`-U`).
 
 - **Compression.** A `tar+gzip` layer is filtered with `--ungzip`. A `tar+zstd` layer is decompressed by the converter before the stream reaches `mkfs.erofs`. Any other layer media type fails the pull.
 - **Whiteouts.** A `.wh.<name>` entry deletes `<name>` from the layers below and is itself absent from the result; `.wh..wh..opq` hides every entry of its directory from the layers below. The result holds no whiteout and no opaque mark, so the guest's overlay sees a plain lower layer.

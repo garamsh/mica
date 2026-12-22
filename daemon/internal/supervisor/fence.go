@@ -67,7 +67,7 @@ func (t *timer) enforce(ready chan<- error) {
 			continue
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "mvmd-supervisor: read the timerfd: %v\n", err)
+			fmt.Fprintf(os.Stderr, "micad-supervisor: read the timerfd: %v\n", err)
 		}
 		// The expiry. Exiting is the whole action: the kernel kills every
 		// process of the namespace with its init.

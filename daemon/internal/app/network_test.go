@@ -12,10 +12,10 @@ import (
 	"github.com/vishvananda/netlink"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/nstest"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/nstest"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // These tests wire the real Network adapter through the composition site, so
@@ -53,7 +53,7 @@ func tapChains(t *testing.T) []string {
 	require.NoError(t, err)
 	var names []string
 	for _, ch := range chains {
-		if ch.Table.Name == "mvmd" && ch.Table.Family == nftables.TableFamilyNetdev {
+		if ch.Table.Name == "mcad" && ch.Table.Family == nftables.TableFamilyNetdev {
 			names = append(names, ch.Name)
 		}
 	}
@@ -70,16 +70,16 @@ func hasLink(t *testing.T, name string) bool {
 	return true
 }
 
-// damage leaves the node as a crash or another tool would: mvmd's tables gone,
+// damage leaves the node as a crash or another tool would: micad's tables gone,
 // and a tap that no Machine owns.
 func damage(t *testing.T) {
 	t.Helper()
 	c, err := nftables.New()
 	require.NoError(t, err)
-	c.DelTable(&nftables.Table{Family: nftables.TableFamilyNetdev, Name: "mvmd"})
-	c.DelTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "mvmd"})
+	c.DelTable(&nftables.Table{Family: nftables.TableFamilyNetdev, Name: "mcad"})
+	c.DelTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "mcad"})
 	require.NoError(t, c.Flush())
-	stale := &netlink.Tuntap{LinkAttrs: netlink.LinkAttrs{Name: "mvmd0123456789a"}, Mode: netlink.TUNTAP_MODE_TAP, Flags: netlink.TUNTAP_NO_PI}
+	stale := &netlink.Tuntap{LinkAttrs: netlink.LinkAttrs{Name: "mcad0123456789a"}, Mode: netlink.TUNTAP_MODE_TAP, Flags: netlink.TUNTAP_NO_PI}
 	require.NoError(t, netlink.LinkAdd(stale))
 	t.Cleanup(func() { _ = netlink.LinkDel(stale) })
 	require.Empty(t, tapChains(t), "setup: the table is gone")
@@ -144,7 +144,7 @@ func TestNetwork_RestartReplacesTheTableFromTheRecordsBeforeServing(t *testing.T
 		<-reached
 
 		assert.Empty(t, tapChains(t), "control: until the daemon reconciles the table is still missing")
-		assert.True(t, hasLink(t, "mvmd0123456789a"), "control: and so is the stale tap")
+		assert.True(t, hasLink(t, "mcad0123456789a"), "control: and so is the stale tap")
 		_, statErr := os.Lstat(cfg.Socket.Path)
 		require.ErrorIs(t, statErr, os.ErrNotExist, "nothing is served meanwhile")
 
@@ -157,7 +157,7 @@ func TestNetwork_RestartReplacesTheTableFromTheRecordsBeforeServing(t *testing.T
 			t.Fatal("the daemon was not ready")
 		}
 		assert.Equal(t, tap, tapChains(t), "the table holds the Running Machine's chain again")
-		assert.False(t, hasLink(t, "mvmd0123456789a"), "and the tap that belongs to no Machine is gone")
+		assert.False(t, hasLink(t, "mcad0123456789a"), "and the tap that belongs to no Machine is gone")
 		assert.True(t, hasLink(t, tap[0]), "the Running Machine's tap stays")
 	})
 }

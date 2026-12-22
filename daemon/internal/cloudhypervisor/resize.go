@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // resizeWait bounds how long Resize waits for the VMM to report the target. The

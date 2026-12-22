@@ -21,7 +21,7 @@ OUTSIDE_WORK := tooling/protogen tooling/nfpm
 # read the files behind them in a pass of their own.
 REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real
 
-# Where build puts the static binary of mvmctl.
+# Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
 
 # Where the guest kernel, package and release targets keep their downloads and outputs; git ignores it.
@@ -190,7 +190,7 @@ TEST_TIMEOUT ?= 60m
 # test is its parts in order, each a name of its own so that a pipeline runs only the parts a change
 # needs: test-glob and test-scripts over the repository, test-rust over the workspaces
 # RUST_WORKSPACES names, channel-binaries and test-go over the modules MODULES names. test-rust
-# reads erofs-utils and test-go, for mvmctl, reads it too, so a run of either names erofs-utils
+# reads erofs-utils and test-go, for mica, reads it too, so a run of either names erofs-utils
 # before it; channel-binaries is for the daemon's tests.
 test: erofs-utils test-glob test-rust test-scripts channel-binaries test-go
 
@@ -252,8 +252,8 @@ GUEST_VMLINUX := $(GUEST_KERNEL)/kernel-guest-naru/vmlinux
 $(GUEST_VMLINUX):
 	$(MAKE) guest-kernel
 
-# guest_kernel_env names the kernel and its digest to a test as MVMD_KERNEL and MVMD_KERNEL_SHA256.
-guest_kernel_env = export MVMD_KERNEL=$(GUEST_VMLINUX) MVMD_KERNEL_SHA256=$$(sha256sum $(GUEST_VMLINUX) | cut -d' ' -f1)
+# guest_kernel_env names the kernel and its digest to a test as MICA_KERNEL and MICA_KERNEL_SHA256.
+guest_kernel_env = export MICA_KERNEL=$(GUEST_VMLINUX) MICA_KERNEL_SHA256=$$(sha256sum $(GUEST_VMLINUX) | cut -d' ' -f1)
 
 # test-firecracker boots the pinned Firecracker on the guest kernel with the Guest Agent's initrd,
 # through the Driver, as the user running it. It needs read and write access to /dev/kvm, and it is
@@ -269,8 +269,8 @@ test-firecracker: guest-initrd $(GUEST_VMLINUX)
 	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	set -a; . tooling/firecracker/target/inputs.env; set +a; \
 	$(guest_kernel_env); \
-	export MVMD_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
-	export MVMD_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
+	export MICA_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
+	export MICA_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	if ! (cd daemon && go test -tags firecracker_real -count=1 -v -run '^TestReal_' ./internal/firecracker/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
@@ -285,8 +285,8 @@ test-cloud-hypervisor: guest-initrd $(GUEST_VMLINUX)
 	tooling/cloud-hypervisor/fetch.sh tooling/cloud-hypervisor/target; \
 	set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
 	$(guest_kernel_env); \
-	export MVMD_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
-	export MVMD_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
+	export MICA_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
+	export MICA_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	if ! (cd daemon && go test -tags cloud_hypervisor_real -count=1 -v -run '^TestReal_' ./internal/cloudhypervisor/) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
@@ -294,8 +294,8 @@ test-cloud-hypervisor: guest-initrd $(GUEST_VMLINUX)
 	echo "$@: $$n test(s) passed, selected by -run '^TestReal_' under the cloud_hypervisor_real tag"; \
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
-# test-controller runs mvm-controller's webhooks, wired as the binary wires them, the
-# EgressRoute reader role's refusals, and the install bundle's chart (deploy/helm/mvmd: helm lint,
+# test-controller runs mica-controller's webhooks, wired as the binary wires them, the
+# EgressRoute reader role's refusals, and the install bundle's chart (deploy/helm/mica: helm lint,
 # its checks' refusals, and every object it renders created on the API server, whose RBAC is then
 # asked by SubjectAccessReview) against the API server and etcd of envtest, with agent-sandbox's
 # CRDs from the module controller/go.mod pins. It needs helm on the PATH and the envtest binaries of
@@ -325,13 +325,13 @@ ENVTEST_DIR ?= $(BUILD)/envtest
 envtest-assets:
 	@go run $(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir "$(ENVTEST_DIR)" -p path
 
-# test-e2e runs the end-to-end tests of e2e/: the built mvmd and mvmd-supervisor on the pinned
+# test-e2e runs the end-to-end tests of e2e/: the built micad and micad-supervisor on the pinned
 # kernel and on the Driver E2E_DRIVER selects (firecracker, the default, or cloud-hypervisor) over
 # its pinned VMM binary, with the Guest Agent's and the converter's initrds, against a registry the
 # tests serve themselves. The tests pull images through the runtime API, read what the converter
 # microVM made, and check the pre-boot check of the cache. One runs a Pod through the pinned
 # containerd's CRI plugin and crictl (tooling/containerd/fetch.sh), the built shim and the built
-# mvm-node onto that mvmd, as on a cluster node. They run as root, and under passwordless
+# mica-node onto that micad, as on a cluster node. They run as root, and under passwordless
 # sudo when this user is not; they need read and write access to /dev/kvm, under Cloud Hypervisor
 # the host's virtiofsd at /usr/libexec/virtiofsd, and a Linux with fs-verity on ext4 and loop
 # mounts. Like test-firecracker, it is not part of ci and a missing
@@ -351,13 +351,13 @@ converter-initrd: erofs-utils
 test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	@set -e; \
 	mkdir -p e2e/target; \
-	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd ./cmd/mvmd && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvmd-supervisor ./cmd/mvmd-supervisor); \
-	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mvmd-v2 ./cmd/containerd-shim-mvmd-v2); \
-	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mvm-node ./cmd/mvm-node); \
+	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad ./cmd/micad && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad-supervisor ./cmd/micad-supervisor); \
+	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mica-v2 ./cmd/containerd-shim-mica-v2); \
+	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node); \
 	tooling/containerd/fetch.sh tooling/containerd/target; \
 	set -a; . tooling/containerd/target/inputs.env; set +a; \
-	export MVMD_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mvmd-v2; \
-	export MVMD_E2E_MVM_NODE=$(CURDIR)/e2e/target/mvm-node; \
+	export MICA_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mica-v2; \
+	export MICA_E2E_MICA_NODE=$(CURDIR)/e2e/target/mica-node; \
 	case "$(E2E_DRIVER)" in firecracker|cloud-hypervisor) ;; *) echo "$@: E2E_DRIVER is \"$(E2E_DRIVER)\", not firecracker or cloud-hypervisor" >&2; exit 1;; esac; \
 	tooling/firecracker/fetch.sh tooling/firecracker/target; \
 	set -a; . tooling/firecracker/target/inputs.env; set +a; \
@@ -366,13 +366,13 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 		tooling/cloud-hypervisor/fetch.sh tooling/cloud-hypervisor/target; \
 		set -a; . tooling/cloud-hypervisor/target/inputs.env; set +a; \
 	fi; \
-	export MVMD_E2E_DRIVER=$(E2E_DRIVER); \
-	export MVMD_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
-	export MVMD_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
-	export MVMD_E2E_CONVERTER_INITRD=$(CURDIR)/converter/target/initrd.cpio; \
-	export MVMD_E2E_CONVERTER_INITRD_SHA256=$$(sha256sum $(CURDIR)/converter/target/initrd.cpio | cut -d' ' -f1); \
-	export MVMD_E2E_MVMD=$(CURDIR)/e2e/target/mvmd; \
-	export MVMD_E2E_SUPERVISOR=$(CURDIR)/e2e/target/mvmd-supervisor; \
+	export MICA_E2E_DRIVER=$(E2E_DRIVER); \
+	export MICA_INITRD=$(CURDIR)/guest-agent/target/initrd.cpio; \
+	export MICA_INITRD_SHA256=$$(sha256sum $(CURDIR)/guest-agent/target/initrd.cpio | cut -d' ' -f1); \
+	export MICA_E2E_CONVERTER_INITRD=$(CURDIR)/converter/target/initrd.cpio; \
+	export MICA_E2E_CONVERTER_INITRD_SHA256=$$(sha256sum $(CURDIR)/converter/target/initrd.cpio | cut -d' ' -f1); \
+	export MICA_E2E_MICAD=$(CURDIR)/e2e/target/micad; \
+	export MICA_E2E_SUPERVISOR=$(CURDIR)/e2e/target/micad-supervisor; \
 	export FSCK_EROFS=$(CURDIR)/$(EROFS_UTILS)/fsck.erofs; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	if ! (cd e2e && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_' ./...) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
@@ -383,9 +383,9 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 
 # build builds every module on its own, outside the workspace, so a module that builds only with
 # go.work's help fails here. Its output goes to /dev/null: a module of one main package would
-# otherwise leave the binary in its folder. mvmctl is static: an operator runs it on any Linux
+# otherwise leave the binary in its folder. mica is static: an operator runs it on any Linux
 # amd64 host.
-# build is its parts in order: build-go over the modules MODULES names, build-bin over mvmctl, build-rust over the workspaces RUST_WORKSPACES names, and
+# build is its parts in order: build-go over the modules MODULES names, build-bin over mica, build-rust over the workspaces RUST_WORKSPACES names, and
 # build-initrd, which builds each initrd twice and compares.
 build: build-go build-bin build-rust build-initrd
 
@@ -393,8 +393,8 @@ build-go:
 	$(call each_module, $(count_packages); (cd "$$dir" && GOWORK=off go build -o /dev/null ./...))
 
 build-bin:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(BIN)/mvmctl ./mvmctl/cmd/mvmctl
-	@echo "$@: $(BIN)/mvmctl: $$(file -b $(BIN)/mvmctl | cut -d, -f1-4)"
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -o $(BIN)/mica ./mica/cmd/mica
+	@echo "$@: $(BIN)/mica: $$(file -b $(BIN)/mica | cut -d, -f1-4)"
 
 build-rust:
 	$(call each_rust, $(count_members); $(CARGO) build --workspace --locked; \
@@ -468,7 +468,7 @@ generate-check:
 builder-check:
 	image/builder/run.sh true
 
-# guest-kernel builds the guest kernel the mvm-guest package carries in BuildKit, with
+# guest-kernel builds the guest kernel the mica-guest package carries in BuildKit, with
 # image/pkgs/build.sh, which needs the Docker daemon, into $(GUEST_KERNEL)/kernel-guest-naru:
 # vmlinux, and kernel.config, its .config.
 guest-kernel:
@@ -478,15 +478,15 @@ guest-kernel:
 # RELEASES_URL is where the release store serves a release's files, without the version, which the
 # guest package's SOURCES names. The release workflow sets it from its settings (ADR 0095); a build
 # by hand takes the address of the project's store.
-RELEASES_URL ?= https://dl.garam.sh/mvmd
+RELEASES_URL ?= https://dl.garam.sh/mica
 
 # packages builds the .deb, the .rpm and the Arch package (.pkg.tar.zst) of each package of
 # packaging/nfpm (ADR 0080, ADR 0086) into $(PACKAGES_DIR) for VERSION, a tag such as v0.1.0, and
-# checks them with mvm-pkgcheck: each package's files, modes and owners, its dependencies, licence
+# checks them with mica-pkgcheck: each package's files, modes and owners, its dependencies, licence
 # and maintainer scripts in every format, and systemd-analyze verify over the units. The programs are built as release builds; the guest files are the two initrds and
 # guest-kernel's kernel; the VMMs are the Firecracker and Cloud Hypervisor binaries and licence
 # notices that tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh download into
-# $(VMM_FETCH), which is kept between runs, and verify against their pins (ADR 0090). It also builds containerd-shim-mvmd-v2, which the package mvmd-node carries with the
+# $(VMM_FETCH), which is kept between runs, and verify against their pins (ADR 0090). It also builds containerd-shim-mica-v2, which the package mica-node carries with the
 # containerd drop-in and the k3s template of its two runtime handlers (ADR 0120 item 4), and, with
 # packaging/talos/build.sh, the Talos system extension that carries it and the same handlers into
 # $(TALOS_EXTENSION_DIR), an OCI image layout tar (ADR 0154). The packages are amd64 only.
@@ -494,11 +494,11 @@ PACKAGES_DIR := $(BUILD)/packages
 TALOS_EXTENSION_DIR := $(BUILD)/talos-extension
 PACKAGE_INPUTS := $(BUILD)/package-inputs
 VMM_FETCH := $(BUILD)/vmm
-PACKAGE_PROGRAMS := daemon:mvmd daemon:mvmd-supervisor mvmctl:mvmctl shim:containerd-shim-mvmd-v2
+PACKAGE_PROGRAMS := daemon:micad daemon:micad-supervisor mica:mica shim:containerd-shim-mica-v2
 # RELEASE_STAMP stamps VERSION into a program as the release it was built for, which the shim, the
-# node agent and mvm-controller check their release window by (ADR 0188); a program that does not
+# node agent and mica-controller check their release window by (ADR 0188); a program that does not
 # link lib/release is not changed by it.
-RELEASE_STAMP = -ldflags='-X github.com/garamsh/mvmd/lib/release.version=$(VERSION)'
+RELEASE_STAMP = -ldflags='-X github.com/garamsh/mica/lib/release.version=$(VERSION)'
 packages: guest-initrd converter-initrd guest-kernel
 	@set -e; \
 	if [ "$(RELEASE_ARCH)" != amd64 ]; then echo "$@: the packages are amd64 only, not $(RELEASE_ARCH)" >&2; exit 1; fi; \
@@ -514,13 +514,13 @@ packages: guest-initrd converter-initrd guest-kernel
 	tooling/cloud-hypervisor/fetch.sh $(VMM_FETCH)/cloud-hypervisor; \
 	mkdir -p $(PACKAGE_INPUTS)/vmm/firecracker $(PACKAGE_INPUTS)/vmm/cloud_hypervisor; \
 	. $(VMM_FETCH)/firecracker/inputs.env; . $(VMM_FETCH)/cloud-hypervisor/inputs.env; \
-	cp "$$MVMD_FIRECRACKER" $(VMM_FETCH)/firecracker/firecracker-notices/* $(PACKAGE_INPUTS)/vmm/firecracker/; \
-	echo "$$MVMD_FIRECRACKER_VERSION" >$(PACKAGE_INPUTS)/vmm/firecracker/version; \
-	cp "$$MVMD_CLOUD_HYPERVISOR" $(VMM_FETCH)/cloud-hypervisor/cloud-hypervisor-notices/* $(PACKAGE_INPUTS)/vmm/cloud_hypervisor/; \
-	echo "$$MVMD_CLOUD_HYPERVISOR_VERSION" >$(PACKAGE_INPUTS)/vmm/cloud_hypervisor/version; \
+	cp "$$MICA_FIRECRACKER" $(VMM_FETCH)/firecracker/firecracker-notices/* $(PACKAGE_INPUTS)/vmm/firecracker/; \
+	echo "$$MICA_FIRECRACKER_VERSION" >$(PACKAGE_INPUTS)/vmm/firecracker/version; \
+	cp "$$MICA_CLOUD_HYPERVISOR" $(VMM_FETCH)/cloud-hypervisor/cloud-hypervisor-notices/* $(PACKAGE_INPUTS)/vmm/cloud_hypervisor/; \
+	echo "$$MICA_CLOUD_HYPERVISOR_VERSION" >$(PACKAGE_INPUTS)/vmm/cloud_hypervisor/version; \
 	RELEASES_URL="$(RELEASES_URL)" packaging/build.sh "$(VERSION)" $(PACKAGE_INPUTS) $(PACKAGES_DIR); \
-	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(PACKAGE_INPUTS)/bin/containerd-shim-mvmd-v2 $(TALOS_EXTENSION_DIR); \
-	cd tooling/packages && go run ./cmd/mvm-pkgcheck $(PACKAGES_DIR) "$(VERSION)"
+	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(PACKAGE_INPUTS)/bin/containerd-shim-mica-v2 $(TALOS_EXTENSION_DIR); \
+	cd tooling/packages && go run ./cmd/mica-pkgcheck $(PACKAGES_DIR) "$(VERSION)"
 
 # repository builds the signed package repositories of $(PACKAGES_DIR) into $(REPOSITORY_DIR) with
 # packaging/repository.sh: an apt repository under deb/ and a dnf repository under rpm/, signed with
@@ -534,8 +534,8 @@ repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
 
 # bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
-# assets, into $(BUNDLE_DIR) for VERSION: the chart as mvmd-chart-<VERSION>.tgz, the same objects
-# rendered as mvmd-manifests-<VERSION>.yaml (make manifests), and the Talos system extension of the
+# assets, into $(BUNDLE_DIR) for VERSION: the chart as mica-chart-<VERSION>.tgz, the same objects
+# rendered as mica-manifests-<VERSION>.yaml (make manifests), and the Talos system extension of the
 # shim, which packaging/talos/build.sh writes as an OCI image layout tar. The chart's version and
 # appVersion and the tag of its images are VERSION and nothing else: the chart in the repository
 # keeps 0.0.0-dev. The container images are not files; packaging/bundle/images.sh builds them.
@@ -544,10 +544,10 @@ BUNDLE_DIR := $(BUILD)/bundle
 bundle: manifests
 	@set -e; \
 	rm -rf $(BUNDLE_DIR); mkdir -p $(BUNDLE_DIR) $(BUILD)/bundle-inputs; \
-	(cd shim && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false $(RELEASE_STAMP) -o $(BUILD)/bundle-inputs/containerd-shim-mvmd-v2 ./cmd/containerd-shim-mvmd-v2); \
-	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(BUILD)/bundle-inputs/containerd-shim-mvmd-v2 $(BUNDLE_DIR); \
-	cp deploy/manifests/mvmd-$(patsubst v%,%,$(VERSION)).tgz $(BUNDLE_DIR)/mvmd-chart-$(VERSION).tgz; \
-	cp deploy/manifests/mvmd-$(VERSION).yaml $(BUNDLE_DIR)/mvmd-manifests-$(VERSION).yaml; \
+	(cd shim && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false $(RELEASE_STAMP) -o $(BUILD)/bundle-inputs/containerd-shim-mica-v2 ./cmd/containerd-shim-mica-v2); \
+	packaging/talos/build.sh "$(VERSION)" $(RELEASE_ARCH) $(BUILD)/bundle-inputs/containerd-shim-mica-v2 $(BUNDLE_DIR); \
+	cp deploy/manifests/mica-$(patsubst v%,%,$(VERSION)).tgz $(BUNDLE_DIR)/mica-chart-$(VERSION).tgz; \
+	cp deploy/manifests/mica-$(VERSION).yaml $(BUNDLE_DIR)/mica-manifests-$(VERSION).yaml; \
 	echo "$@: $$(ls $(BUNDLE_DIR) | wc -l) file(s) in $(BUNDLE_DIR), selected by listing it after the build"
 
 # release-bundle is what the release workflow does with the install bundle, run on this machine and
@@ -563,13 +563,13 @@ release-bundle: bundle
 	packaging/bundle/check.sh "$(VERSION)" $(BUNDLE_DIR); \
 	images=; \
 	if [ -n "$(BUNDLE_PACKAGES)" ]; then packaging/bundle/images.sh "$(VERSION)" "$(BUNDLE_PACKAGES)" $(BUNDLE_DIR)/images; images=$(BUNDLE_DIR)/images/images.json; fi; \
-	(cd $(BUNDLE_DIR) && sha256sum -- mvmd-* >SHA256SUMS); \
+	(cd $(BUNDLE_DIR) && sha256sum -- mica-* >SHA256SUMS); \
 	packaging/release-index.sh $(BUNDLE_DIR)/none.json "$(VERSION)" "$$(git rev-parse HEAD)" $(BUNDLE_DIR) $$images >$(BUNDLE_DIR)/index.json; \
 	jq -c '.releases[0] | {version, prerelease, files: [.files[].name], images}' $(BUNDLE_DIR)/index.json
 
 # release builds the assets of a release into build/release, for the architecture of the machine
-# running it: the install bundle's chart, manifests and Talos extension (bundle), mvmd and mvmd-supervisor, the Guest Agent's and the converter's initrds, which the two initrd targets build twice and compare, the .deb, .rpm and .pkg.tar.zst files of packages (ADR
-# 0086, ADR 0090), and what the GPLv2 asks of the guest kernel the mvm-guest package carries (ADR 0080): the
+# running it: the install bundle's chart, manifests and Talos extension (bundle), micad and micad-supervisor, the Guest Agent's and the converter's initrds, which the two initrd targets build twice and compare, the .deb, .rpm and .pkg.tar.zst files of packages (ADR
+# 0086, ADR 0090), and what the GPLv2 asks of the guest kernel the mica-guest package carries (ADR 0080): the
 # kernel's source tarball, fetched from its pin and checked against its SHA-256, the .config it was
 # built with, and the scripts and configuration that build it, a git archive of HEAD. Every file is
 # named for what it is, VERSION and the architecture, and SHA256SUMS lists them all, so a file added
@@ -587,7 +587,7 @@ release: packages bundle
 	  echo "$@: VERSION is \"$(VERSION)\", not a tag name starting with v" >&2; exit 1; fi; \
 	rm -rf $(RELEASE_DIR); mkdir -p $(RELEASE_DIR); \
 	cp $(BUNDLE_DIR)/* $(RELEASE_DIR)/; \
-	for bin in mvmd mvmd-supervisor; do \
+	for bin in micad micad-supervisor; do \
 	  (cd daemon && CGO_ENABLED=0 GOOS=linux GOARCH=$(RELEASE_ARCH) go build -trimpath -buildvcs=false -o $(CURDIR)/$(RELEASE_DIR)/$$bin-$(VERSION)-linux-$(RELEASE_ARCH) ./cmd/$$bin); \
 	done; \
 	cp guest-agent/target/initrd.cpio $(RELEASE_DIR)/guest-agent-initrd-$(VERSION)-linux-$(RELEASE_ARCH).cpio; \
@@ -595,18 +595,18 @@ release: packages bundle
 	cp $(PACKAGES_DIR)/*.deb $(PACKAGES_DIR)/*.rpm $(PACKAGES_DIR)/*.pkg.tar.zst $(RELEASE_DIR)/; \
 	. image/pkgs/kernel/pin.env; \
 	image/pkgs/fetch.sh "$$KERNEL_URL" "$$KERNEL_SHA256" $(RELEASE_DIR)/linux-$$KERNEL_VERSION.tar.xz; \
-	cp $(GUEST_KERNEL)/kernel-guest-naru/kernel.config $(RELEASE_DIR)/mvm-guest-kernel-$(VERSION)-linux-$(RELEASE_ARCH).config; \
-	git archive --format=tar --prefix=mvm-guest-kernel-build-$(VERSION)/ -o $(RELEASE_DIR)/mvm-guest-kernel-build-$(VERSION).tar HEAD $(GUEST_KERNEL_SCRIPTS); \
+	cp $(GUEST_KERNEL)/kernel-guest-naru/kernel.config $(RELEASE_DIR)/mica-guest-kernel-$(VERSION)-linux-$(RELEASE_ARCH).config; \
+	git archive --format=tar --prefix=mica-guest-kernel-build-$(VERSION)/ -o $(RELEASE_DIR)/mica-guest-kernel-build-$(VERSION).tar HEAD $(GUEST_KERNEL_SCRIPTS); \
 	(cd $(RELEASE_DIR) && sha256sum -- * >../SHA256SUMS && mv ../SHA256SUMS SHA256SUMS); \
 	n=$$(wc -l <$(RELEASE_DIR)/SHA256SUMS); \
 	echo "$@: $$n asset(s) for $(VERSION) linux/$(RELEASE_ARCH), selected by listing $(RELEASE_DIR) after the build"; \
 	if [ "$$n" -ne 28 ]; then echo "$@: expected 28 assets: 2 programs, 2 initrds, 18 package files, the guest kernel's source, .config and build scripts, and the install bundle's chart, manifests and Talos extension" >&2; exit 1; fi; \
 	cat $(RELEASE_DIR)/SHA256SUMS
 
-# manifests packages the install bundle's chart, deploy/helm/mvmd, at the release's version as
-# deploy/manifests/mvmd-<version>.tgz and renders that package as plain manifests (ADR 0120 item 4)
-# into deploy/manifests/mvmd-$(VERSION).yaml, both of which the repository ignores: the chart's
-# images at the release's version, the release's namespace mvmd-system made in it, agent-sandbox's
+# manifests packages the install bundle's chart, deploy/helm/mica, at the release's version as
+# deploy/manifests/mica-<version>.tgz and renders that package as plain manifests (ADR 0120 item 4)
+# into deploy/manifests/mica-$(VERSION).yaml, both of which the repository ignores: the chart's
+# images at the release's version, the release's namespace mica-system made in it, agent-sandbox's
 # CRDs included, and the webhook's serving pair issued by cert-manager, so no private key is in the
 # file. VERSION is the release's tag; it needs helm.
 .PHONY: manifests
@@ -614,16 +614,16 @@ manifests:
 	@set -e; \
 	if ! printf '%s' "$(VERSION)" | grep -Eq '^v[0-9A-Za-z][0-9A-Za-z.+-]*$$'; then \
 	  echo "$@: VERSION is \"$(VERSION)\", not a tag name starting with v" >&2; exit 1; fi; \
-	v=$$(printf '%s' "$(VERSION)" | sed 's/^v//'); out=deploy/manifests/mvmd-$(VERSION).yaml; \
-	helm package deploy/helm/mvmd --version "$$v" --app-version "$(VERSION)" --destination deploy/manifests >/dev/null; \
-	helm template mvmd "deploy/manifests/mvmd-$$v.tgz" --namespace mvmd-system --include-crds \
+	v=$$(printf '%s' "$(VERSION)" | sed 's/^v//'); out=deploy/manifests/mica-$(VERSION).yaml; \
+	helm package deploy/helm/mica --version "$$v" --app-version "$(VERSION)" --destination deploy/manifests >/dev/null; \
+	helm template mica "deploy/manifests/mica-$$v.tgz" --namespace mica-system --include-crds \
 	  --set createNamespace=true --set controller.webhook.certManager.enabled=true >"$$out"; \
 	if grep -q 'tls.key:' "$$out"; then echo "$@: $$out holds a private key" >&2; rm -f "$$out"; exit 1; fi; \
-	echo "$@: deploy/manifests/mvmd-$$v.tgz and $$out, $$(grep -c '^kind:' "$$out") object(s)"
+	echo "$@: deploy/manifests/mica-$$v.tgz and $$out, $$(grep -c '^kind:' "$$out") object(s)"
 
 # sign-release signs the package files and SHA256SUMS of $(RELEASE_DIR), as make release wrote them,
-# with mvm-pkgsign (ADR 0106): a header signature in each .rpm (rpmsign), a detached <file>.sig beside
-# each Arch package, the public key as mvmd.asc, and SHA256SUMS written again over them all and
+# with mica-pkgsign (ADR 0106): a header signature in each .rpm (rpmsign), a detached <file>.sig beside
+# each Arch package, the public key as mica.asc, and SHA256SUMS written again over them all and
 # signed as SHA256SUMS.asc, which covers the .deb files and every other asset. It then checks each
 # signature with the public key alone. The key is the armored OpenPGP secret key in the environment
 # variable PACKAGES_SIGNING_KEY, with its passphrase, if any, in PACKAGES_SIGNING_PASSPHRASE, which
@@ -635,6 +635,6 @@ SIGN_TIME ?= $(shell git log -1 --format=%ct HEAD)
 .PHONY: sign-release
 sign-release:
 	@test -n "$(VERSION)" || { echo "$@: VERSION is not set; it is the tag of the release in $(RELEASE_DIR)" >&2; exit 2; }
-	cd tooling/packages && go run ./cmd/mvm-pkgsign -time "$(SIGN_TIME)" $(CURDIR)/$(RELEASE_DIR) "$(VERSION)"
+	cd tooling/packages && go run ./cmd/mica-pkgsign -time "$(SIGN_TIME)" $(CURDIR)/$(RELEASE_DIR) "$(VERSION)"
 
 ci: lint lint-imports lint-modules format generate-check test build

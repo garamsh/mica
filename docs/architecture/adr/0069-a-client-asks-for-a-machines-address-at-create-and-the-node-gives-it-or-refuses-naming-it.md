@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-mvmd assigns each Machine one address per family its node serves, the lowest free one, at Create Machine ([ADR 0011](./0011-each-machine-gets-a-routed-tap-and-addresses-mvmd-assigns.md)). A client learns the address after Create. naru runs Kubernetes control-plane and worker nodes as Machines, and their certificates and kubeconfigs carry the node's address, so the address has to be known before the Machine is made.
+micad assigns each Machine one address per family its node serves, the lowest free one, at Create Machine ([ADR 0011](./0011-each-machine-gets-a-routed-tap-and-addresses-micad-assigns.md)). A client learns the address after Create. naru runs Kubernetes control-plane and worker nodes as Machines, and their certificates and kubeconfigs carry the node's address, so the address has to be known before the Machine is made.
 
 ## Decision
 

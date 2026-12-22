@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const osFormSet = "os-test"
@@ -62,7 +62,7 @@ func TestE2E_AnOSFormMachineBootsItsBootSetKeepsItsDataDiskAndIsStoppedAndDelete
 		MachineId: "os",
 		RequestId: "create-os",
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 256 << 20},
-		OsBoot:    &v1alpha2.OsBoot{BootSet: osFormSet, KernelCmdline: fmt.Sprintf("mvmd.token=%s mvmd.seed=%d", token, seedLength)},
+		OsBoot:    &v1alpha2.OsBoot{BootSet: osFormSet, KernelCmdline: fmt.Sprintf("mica.token=%s mica.seed=%d", token, seedLength)},
 		Disks:     []*v1alpha2.DiskAttachment{{DiskId: "os-ro", ReadOnly: true}, {DiskId: "os-rw"}, {DiskId: "os-seed", ReadOnly: true}},
 	})
 	require.NoError(t, err)

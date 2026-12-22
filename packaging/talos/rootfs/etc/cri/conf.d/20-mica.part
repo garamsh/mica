@@ -1,0 +1,18 @@
+# The containerd runtime handlers of the RuntimeClasses mica-light and mica-computer (ADR 0126 item
+# 3, ADR 0154 item 5): both run containerd-shim-mica-v2, and each names the shim's configuration
+# file of its own, whose runtimeHandler the shim passes to the node agent in every create, and
+# passes a Pod's annotation sandbox.garam.sh/probes into its container's spec, where the node agent
+# reads the VM's probes (ADR 0170).
+[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-light]
+  runtime_type = "io.containerd.mica.v2"
+  runtime_path = "/usr/local/bin/containerd-shim-mica-v2"
+  pod_annotations = ["sandbox.garam.sh/probes"]
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-light.options]
+    ConfigPath = "/usr/local/share/mica/shim/mica-light.json"
+
+[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-computer]
+  runtime_type = "io.containerd.mica.v2"
+  runtime_path = "/usr/local/bin/containerd-shim-mica-v2"
+  pod_annotations = ["sandbox.garam.sh/probes"]
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mica-computer.options]
+    ConfigPath = "/usr/local/share/mica/shim/mica-computer.json"

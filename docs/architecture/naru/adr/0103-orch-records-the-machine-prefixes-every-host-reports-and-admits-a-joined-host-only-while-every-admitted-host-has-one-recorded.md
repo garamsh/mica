@@ -1,6 +1,6 @@
 # ADR 0103: orch records the Machine prefixes every host reports, and admits a joined host only while every admitted host has one recorded
 
-> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -9,8 +9,8 @@ Drafted for garamsh/naru#262. It extends [ADR 0059](./0059-orch-admits-a-host-th
 
 ## Context
 
-- **The pool knew only the prefixes orch gave.** The allocation records (`/naru/orch/allocations/<prefix>`) were written only for a host that joined from an install seed. A host enrolled with a configuration of its own, such as a control host whose `naructl gen node --machine-prefix` set `10.200.1.0/24`, was admitted with no allocation, so the pool gave a joined host that same `10.200.1.0/24`, and the joined host's mvmd then held a prefix the control host's mvmd held.
-- **The host knows what it holds.** `GET /v1/host` carries `mvmd.machinePrefixes`, from mvmd's runtime information ([ADR 0099](./0099-a-group-template-lists-its-members-addresses-by-number-orch-places-a-member-on-a-host-whose-machine-prefix-holds-its-address-and-mvmd-gives-it.md) item 3), for every host whatever way it was configured.
+- **The pool knew only the prefixes orch gave.** The allocation records (`/naru/orch/allocations/<prefix>`) were written only for a host that joined from an install seed. A host enrolled with a configuration of its own, such as a control host whose `naructl gen node --machine-prefix` set `10.200.1.0/24`, was admitted with no allocation, so the pool gave a joined host that same `10.200.1.0/24`, and the joined host's micad then held a prefix the control host's micad held.
+- **The host knows what it holds.** `GET /v1/host` carries `mica.machinePrefixes`, from micad's runtime information ([ADR 0099](./0099-a-group-template-lists-its-members-addresses-by-number-orch-places-a-member-on-a-host-whose-machine-prefix-holds-its-address-and-micad-gives-it.md) item 3), for every host whatever way it was configured.
 
 ## Decision
 
@@ -22,7 +22,7 @@ Drafted for garamsh/naru#262. It extends [ADR 0059](./0059-orch-admits-a-host-th
 
 ## Options considered
 
-- **The enrollment request carries the host's prefix.** It changes the enrollment protocol, does not reach a host admitted before the change, and states what the host intends and not what its mvmd holds.
+- **The enrollment request carries the host's prefix.** It changes the enrollment protocol, does not reach a host admitted before the change, and states what the host intends and not what its micad holds.
 - **The allocation reads the hosts' reports itself.** It puts a call to every host inside the admission and fails it when one is slow; recording first keeps the admission a read of orch's own records.
 - **Skip the gate and rely on the next pass.** An admission in the seconds before the first pass could still hand out a held prefix.
 
@@ -35,4 +35,4 @@ Drafted for garamsh/naru#262. It extends [ADR 0059](./0059-orch-admits-a-host-th
 ## Signs the decision was wrong
 
 - Admissions that wait on hosts that are down more often than they save a collision.
-- A prefix reported by a host that is not one mvmd serves (a stale report).
+- A prefix reported by a host that is not one micad serves (a stale report).

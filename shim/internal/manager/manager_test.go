@@ -16,9 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/shimapi/shimapifake"
-	"github.com/garamsh/mvmd/shim/internal/forward"
-	"github.com/garamsh/mvmd/shim/internal/task"
+	"github.com/garamsh/mica/lib/shimapi/shimapifake"
+	"github.com/garamsh/mica/shim/internal/forward"
+	"github.com/garamsh/mica/shim/internal/task"
 )
 
 func writeSpec(t *testing.T, annotations map[string]string) string {
@@ -50,7 +50,7 @@ func TestStop_WithoutSavedConfigHasNothingOnTheNodeAgent(t *testing.T) {
 
 func TestStop_KillsAndDeletesOnTheSavedNodeAgent(t *testing.T) {
 	fake := shimapifake.New()
-	cfg := forward.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, fake)}
+	cfg := forward.Config{RuntimeHandler: "mica-light", Socket: shimapifake.Serve(t, fake)}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	fwd, err := forward.Connect(ctx, cfg)
@@ -84,7 +84,7 @@ func TestInfo_AnswersTheRuntimeAndItsOptions(t *testing.T) {
 	assert.NotEmpty(t, info.GetVersion().GetVersion())
 	assert.Nil(t, info.GetOptions())
 
-	opts, err := typeurl.MarshalAnyToProto(&runtimeoptions.Options{ConfigPath: "/usr/local/share/mvmd/shim/mvmd-light.json"})
+	opts, err := typeurl.MarshalAnyToProto(&runtimeoptions.Options{ConfigPath: "/usr/local/share/mica/shim/mica-light.json"})
 	require.NoError(t, err)
 	data, err := proto.Marshal(opts)
 	require.NoError(t, err)
@@ -92,14 +92,14 @@ func TestInfo_AnswersTheRuntimeAndItsOptions(t *testing.T) {
 	require.NoError(t, err)
 	got, err := typeurl.UnmarshalAny(info.GetOptions())
 	require.NoError(t, err)
-	assert.Equal(t, "/usr/local/share/mvmd/shim/mvmd-light.json", got.(*runtimeoptions.Options).GetConfigPath())
+	assert.Equal(t, "/usr/local/share/mica/shim/mica-light.json", got.(*runtimeoptions.Options).GetConfigPath())
 }
 
 // Stop reads the saved configuration in the directory containerd runs delete
 // in, the container's bundle, whatever that directory is named.
 func TestStop_ReadsTheBundleDeleteRunsIn(t *testing.T) {
 	fake := shimapifake.New()
-	cfg := forward.Config{RuntimeHandler: "mvmd-light", Socket: shimapifake.Serve(t, fake)}
+	cfg := forward.Config{RuntimeHandler: "mica-light", Socket: shimapifake.Serve(t, fake)}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	fwd, err := forward.Connect(ctx, cfg)

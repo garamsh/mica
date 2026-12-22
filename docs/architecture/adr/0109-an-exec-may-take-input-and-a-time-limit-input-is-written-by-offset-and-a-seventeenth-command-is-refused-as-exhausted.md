@@ -5,11 +5,11 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/mvmd#1032 part 1. It adds to Exec in [runtime-api.md](../runtime-api.md) and to the Guest Agent's exec table in [guest.md](../guest.md), and extends [ADR 0014](./0014-the-guest-agent-serves-a-grpc-contract-it-owns-over-vsock.md)'s contract and the outcome kinds of [ADR 0004](./0004-the-runtime-api-is-grpc-on-a-unix-socket-with-committed-generated-code.md). naru's side, the Machine API's exec session, is naru ADR 0148.
+Drafted for garamsh/mica#1032 part 1. It adds to Exec in [runtime-api.md](../runtime-api.md) and to the Guest Agent's exec table in [guest.md](../guest.md), and extends [ADR 0014](./0014-the-guest-agent-serves-a-grpc-contract-it-owns-over-vsock.md)'s contract and the outcome kinds of [ADR 0004](./0004-the-runtime-api-is-grpc-on-a-unix-socket-with-committed-generated-code.md). naru's side, the Machine API's exec session, is naru ADR 0148.
 
 ## Context
 
-- **What an exec takes.** `ExecRequest` has the command, the environment, the working directory and the user. It has no input and no time limit: a caller that wants a command's input writes a file first, and a caller that wants a limit signals the command itself (garamsh/mvmd#837 asked for the input, #884 for the limit and the streaming; the limit's ask was answered in #969 by the host).
+- **What an exec takes.** `ExecRequest` has the command, the environment, the working directory and the user. It has no input and no time limit: a caller that wants a command's input writes a file first, and a caller that wants a limit signals the command itself (garamsh/mica#837 asked for the input, #884 for the limit and the streaming; the limit's ask was answered in #969 by the host).
 - **What a caller needs.** garam runs `claude auth login` in a Machine: the command prints a URL, waits for a code the user pastes, and then ends. The code exists only after the command started, so no file written first holds it.
 - **What the guest holds already.** The exec table keeps each command's output by offset and answers a repeat of an exec with the same record. A command's stdin is today the null device.
 

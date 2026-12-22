@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/diskdevice"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 // drive is the request that configures a block device, at a path in the VMM's
@@ -24,7 +24,7 @@ func drive(id, in string, readOnly bool) map[string]any {
 
 // AttachDisk implements machine.Driver. The VMM can open only what is in its
 // root, which the supervisor fixed at its start, so the disk's file is hard
-// linked into the run directory, the one place mvmd adds files to a VMM that is
+// linked into the run directory, the one place micad adds files to a VMM that is
 // running (ADR 0015), and the drive is put at that path. It is a PCI device,
 // which v1.17.0 can hot-plug, but it tells the guest nothing: the guest sees
 // the disk when it rescans its PCI bus (docs/device-hotplug.md), which is not

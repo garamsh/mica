@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func mounted(disk machine.DiskID, at string) machine.DiskAttachment {
@@ -25,8 +25,8 @@ var badMountPaths = map[string]string{
 	"under /proc":       "/proc/x",
 	"under /sys":        "/sys/x",
 	"under /dev":        "/dev/x",
-	"/run/mvmd itself":  "/run/mvmd",
-	"under /run/mvmd":   "/run/mvmd/x",
+	"/run/mica itself":  "/run/mica",
+	"under /run/mica":   "/run/mica/x",
 	"empty is no mount": "", // Control: it is the one that is accepted.
 }
 

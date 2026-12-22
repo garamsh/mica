@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck/kube"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/imagecheck/kube"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 func reader(t *testing.T, objects ...client.Object) kube.Reader {

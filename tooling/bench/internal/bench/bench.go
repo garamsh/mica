@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// The scenarios mvm-bench runs.
+// The scenarios mica-bench runs.
 const (
 	ScenarioCold    = "cold"
 	ScenarioResume  = "resume"

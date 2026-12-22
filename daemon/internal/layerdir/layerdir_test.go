@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/layerdir"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/layerdir"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 const uuid = "0b8f6a4e-3c1d-4f2a-9e7b-5d6c8a1f2e3d"

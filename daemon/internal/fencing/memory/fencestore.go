@@ -5,9 +5,9 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // FenceStore is an in-memory fencing.FenceStore. Its steps are "load", "save"

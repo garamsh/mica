@@ -9,7 +9,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 [ADR 0205](./0205-a-call-the-shim-forwards-waits-up-to-thirty-seconds-for-the-node-agent-to-be-reachable-before-it-fails-unavailable-amending-adr-0201.md) has a forwarded call wait for the connection to the node agent to be ready. When that connection is retried was left to grpc-go 1.86.0, whose default backoff (`backoff.DefaultConfig`) starts at 1 second, grows by 1.6 times with 20 percent jitter and stops growing at 120 seconds. The longer the node agent is away, the longer after its return the next retry comes, and a call waits that long too, or fails `Unavailable` at its bound although the socket is back.
 
-On garam-dev during the v0.1.0-dev.23 rollout, on nodes whose shim was v0.1.0-dev.17 and so did not yet wait, containerd logged `dial unix /run/mvmd/node/shim.sock: connect: no such file or directory` for 30 to 40 seconds per node, 12 to 19 seconds of it after the new node agent had opened the socket (bot-3: socket back 02:23:23Z, last error 02:23:41Z).
+On garam-dev during the v0.1.0-dev.23 rollout, on nodes whose shim was v0.1.0-dev.17 and so did not yet wait, containerd logged `dial unix /run/mica/node/shim.sock: connect: no such file or directory` for 30 to 40 seconds per node, 12 to 19 seconds of it after the new node agent had opened the socket (bot-3: socket back 02:23:23Z, last error 02:23:41Z).
 
 ## Decision
 

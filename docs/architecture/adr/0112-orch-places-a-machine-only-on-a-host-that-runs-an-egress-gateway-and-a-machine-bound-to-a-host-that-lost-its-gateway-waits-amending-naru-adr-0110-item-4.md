@@ -1,6 +1,6 @@
 # ADR 0112: Orch places a Machine only on a host that runs an egress gateway, and a Machine bound to a host that lost its gateway waits, amending naru ADR 0110 item 4
 
-> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: orch was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-12-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -9,7 +9,7 @@ Drafted for #1024.
 
 ## Context
 
-- **Every Machine leaves through its host's gateway.** Orch creates each Machine as an image-form microVM on no network, whose outbound requests go through the host's egress gateway ([ADR 0081](./0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md)). `mvm-hostd` started without `--machine-gateway` runs no gateway and answers such a create 501 (`host/internal/api/gateway.go`, `noEgress`).
+- **Every Machine leaves through its host's gateway.** Orch creates each Machine as an image-form microVM on no network, whose outbound requests go through the host's egress gateway ([ADR 0081](./0081-a-machines-outbound-requests-go-through-an-egress-gateway-at-its-hosts-machine-gateway-address-which-puts-in-secrets-held-outside-the-machine-for-the-hosts-each-is-allowed-for.md)). `mica-hostd` started without `--machine-gateway` runs no gateway and answers such a create 501 (`host/internal/api/gateway.go`, `noEgress`).
 - **Orch did not read it.** The host's `GET /v1/host` reports the gateway as `egress`, and orch reads it as `Host.Gateway`, but only to give a host its secrets. Placement ([naru ADR 0110](../naru/adr/0110-orch-places-a-machine-on-the-host-that-fits-its-shape-by-capacity-orch-accounts-for-itself-and-labels-and-spreads-machines-across-hosts-amending-adr-0042s-placement.md) item 4) filtered by admission, answer, draining, region, labels, GPUs and room, so a Machine was bound to a host with no gateway. A 5xx is not a refusal, so the create failed again on every pass, and only the pass's error log said why (#1024).
 - A Machine that binds a secret already waited `pending` on such a host, with the reason that the host cannot be given the secrets (#1022). One that binds nothing did not.
 
@@ -26,8 +26,8 @@ Drafted for #1024.
 
 ## Consequences
 
-- A cluster whose hosts all run without `--machine-gateway` places no Machine. `mvmctl machine list` shows the reason with the hosts.
-- The fake hosts of orch's tests run a gateway unless a test says otherwise, and answer a create 501 when they run none, as `mvm-hostd` does.
+- A cluster whose hosts all run without `--machine-gateway` places no Machine. `mica machine list` shows the reason with the hosts.
+- The fake hosts of orch's tests run a gateway unless a test says otherwise, and answer a create 501 when they run none, as `mica-hostd` does.
 
 ## Signs the decision was wrong
 

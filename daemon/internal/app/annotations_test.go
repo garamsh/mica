@@ -15,8 +15,8 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	fencingmemory "github.com/garamsh/mvmd/daemon/internal/fencing/memory"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	fencingmemory "github.com/garamsh/mica/daemon/internal/fencing/memory"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // A Machine's annotations survive the daemon restarting from its state

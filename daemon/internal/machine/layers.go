@@ -109,7 +109,7 @@ func (e *PluginRefusedError) Error() string {
 
 // serviceExecPrefix starts the exec identifier of every plugin service. The
 // guest refuses an Exec under it, and the exec calls read such an exec from
-// the guest, as mvmd keeps no entry of it.
+// the guest, as micad keeps no entry of it.
 const serviceExecPrefix = "service/"
 
 func serviceExec(exec ExecID) bool { return strings.HasPrefix(string(exec), serviceExecPrefix) }

@@ -1,7 +1,7 @@
 name: plugins
 
 # Builds the default plugins as the release workflow's plugins job does, on a pull request that
-# changes them or how they are built, and pushes nothing: mvmd comes from this tree's packages (make
+# changes them or how they are built, and pushes nothing: micad comes from this tree's packages (make
 # packages), not a release's, and nothing is signed. A plugin that builds here builds at the next
 # tag, on the same runner label, so a change to plugins/ is proved before a tag is pushed.
 on:
@@ -10,7 +10,7 @@ on:
       - "plugins/**"
       - ".github/actions/build-plugins/**"
       - ".github/workflows/plugins.yml"
-      - "mvmctl/internal/plugin/**"
+      - "mica/internal/plugin/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}

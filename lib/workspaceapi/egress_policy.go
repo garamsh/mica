@@ -14,7 +14,7 @@ const AnnotationEgressPolicy = "sandbox.garam.sh/egress-policy"
 
 // AnnotationPrincipal is the Sandbox annotation that holds the principal the caller set when it
 // made the Sandbox (ADR 0174 item 2): an opaque string the node agent gives the egress gateway and
-// the caller's token broker compares with its own record. mvmd reads nothing into it.
+// the caller's token broker compares with its own record. micad reads nothing into it.
 const AnnotationPrincipal = "sandbox.garam.sh/principal"
 
 // EgressPolicy is what a workspace may reach through the egress gateway (ADR 0118 items 6 and

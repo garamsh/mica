@@ -16,7 +16,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/pkgfile"
+	"github.com/garamsh/mica/tooling/packages/internal/pkgfile"
 )
 
 // config is an nfpm configuration with a dependency of each spelling, a setuid file, a file owned by

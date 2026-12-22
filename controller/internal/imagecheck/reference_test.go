@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck"
+	"github.com/garamsh/mica/controller/internal/imagecheck"
 )
 
 var digestA = "sha256:" + strings.Repeat("a", 64)

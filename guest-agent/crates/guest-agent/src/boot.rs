@@ -1,4 +1,4 @@
-//! The boot: what mvmd's description sets going, in the order `guest.md` gives, and the state
+//! The boot: what micad's description sets going, in the order `guest.md` gives, and the state
 //! the rest of the service reads to know whether the guest is ready.
 
 use std::io;
@@ -39,7 +39,7 @@ impl Failure {
     /// The line the console carries for it.
     pub(crate) fn console_line(&self) -> String {
         format!(
-            "mvmd-guest-agent: boot failed step={} detail={}",
+            "mica-guest-agent: boot failed step={} detail={}",
             self.step, self.detail
         )
     }
@@ -59,7 +59,7 @@ impl From<Failure> for Error {
 enum Phase {
     /// The agent does not boot the guest: it only serves.
     Disabled,
-    /// Waiting for mvmd's description.
+    /// Waiting for micad's description.
     Pending,
     /// A description arrived and its steps are running.
     Booting,
@@ -88,7 +88,7 @@ pub(crate) struct Boot {
 }
 
 impl Boot {
-    /// A boot waiting for mvmd's description.
+    /// A boot waiting for micad's description.
     pub(crate) fn pending(system: System, execs: Arc<Execs>) -> Self {
         Self {
             phase: watch::Sender::new(Phase::Pending),

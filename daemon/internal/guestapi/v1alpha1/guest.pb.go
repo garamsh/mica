@@ -511,7 +511,7 @@ const (
 	BootState_BOOT_STATE_UNSPECIFIED BootState = 0
 	// Boot has not been called, or its steps are still running.
 	BootState_BOOT_STATE_PENDING BootState = 1
-	// A boot step failed; the guest stays as it is until mvmd stops the Machine.
+	// A boot step failed; the guest stays as it is until micad stops the Machine.
 	BootState_BOOT_STATE_FAILED BootState = 2
 )
 
@@ -727,7 +727,7 @@ type Volume struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1 to 63 bytes of lower-case letters, digits and "-".
 	Name   string       `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Medium VolumeMedium `protobuf:"varint,2,opt,name=medium,proto3,enum=mvmd.guest.v1alpha1.VolumeMedium" json:"medium,omitempty"`
+	Medium VolumeMedium `protobuf:"varint,2,opt,name=medium,proto3,enum=mica.guest.v1alpha1.VolumeMedium" json:"medium,omitempty"`
 	// The volume's bound in bytes; 0 for none.
 	SizeBytes uint64 `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	// For VOLUME_MEDIUM_IMAGE, the filesystem UUID of the attached image's
@@ -1146,7 +1146,7 @@ type Container struct {
 	Name           string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	KubernetesName string                 `protobuf:"bytes,2,opt,name=kubernetes_name,json=kubernetesName,proto3" json:"kubernetes_name,omitempty"`
 	ImageDigest    string                 `protobuf:"bytes,3,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
-	State          ContainerState         `protobuf:"varint,4,opt,name=state,proto3,enum=mvmd.guest.v1alpha1.ContainerState" json:"state,omitempty"`
+	State          ContainerState         `protobuf:"varint,4,opt,name=state,proto3,enum=mica.guest.v1alpha1.ContainerState" json:"state,omitempty"`
 	// The exec record of the container's process, "entrypoint"; absent while
 	// CREATED. Its exit is the container's: exit_code, or term_signal, which a
 	// client reports as 128 plus the signal (137 for a memory kill).
@@ -2134,7 +2134,7 @@ type ProbeResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The probe's name.
 	Name   string      `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Status ProbeStatus `protobuf:"varint,2,opt,name=status,proto3,enum=mvmd.guest.v1alpha1.ProbeStatus" json:"status,omitempty"`
+	Status ProbeStatus `protobuf:"varint,2,opt,name=status,proto3,enum=mica.guest.v1alpha1.ProbeStatus" json:"status,omitempty"`
 	// The guest's CLOCK_REALTIME when status last changed; unset while UNKNOWN.
 	ChangedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=changed_at,json=changedAt,proto3" json:"changed_at,omitempty"`
 	// The runs in a row that succeeded, and the runs in a row that failed; one
@@ -2325,7 +2325,7 @@ func (x *WatchProbesResponse) GetResult() *ProbeResult {
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Absolute and clean (no "." or ".." element, no empty element, no trailing
-	// slash), not "/", and not under /proc, /sys, /dev or /run/mvmd. Missing
+	// slash), not "/", and not under /proc, /sys, /dev or /run/mica. Missing
 	// parent directories are created (0755, root), and an empty target file
 	// where none exists.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -2839,7 +2839,7 @@ func (*CatchUpResponse) Descriptor() ([]byte, []int) {
 type ExecRecord struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	ExecId string                 `protobuf:"bytes,1,opt,name=exec_id,json=execId,proto3" json:"exec_id,omitempty"`
-	Status ExecStatus             `protobuf:"varint,2,opt,name=status,proto3,enum=mvmd.guest.v1alpha1.ExecStatus" json:"status,omitempty"`
+	Status ExecStatus             `protobuf:"varint,2,opt,name=status,proto3,enum=mica.guest.v1alpha1.ExecStatus" json:"status,omitempty"`
 	// Why the command did not start or was cut short.
 	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	// The exit code; meaningful when status is EXITED and term_signal is zero.
@@ -3258,7 +3258,7 @@ func (x *ReadExecOutputRequest) GetContainer() string {
 // first byte in it.
 type OutputChunk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Stream        OutputStream           `protobuf:"varint,1,opt,name=stream,proto3,enum=mvmd.guest.v1alpha1.OutputStream" json:"stream,omitempty"`
+	Stream        OutputStream           `protobuf:"varint,1,opt,name=stream,proto3,enum=mica.guest.v1alpha1.OutputStream" json:"stream,omitempty"`
 	Offset        uint64                 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
 	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4181,7 +4181,7 @@ func (x *PatchFileRequest) GetContainer() string {
 
 type PatchFileResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Outcome       PatchOutcome           `protobuf:"varint,1,opt,name=outcome,proto3,enum=mvmd.guest.v1alpha1.PatchOutcome" json:"outcome,omitempty"`
+	Outcome       PatchOutcome           `protobuf:"varint,1,opt,name=outcome,proto3,enum=mica.guest.v1alpha1.PatchOutcome" json:"outcome,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4375,7 +4375,7 @@ type FileEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The absolute path of the entry.
 	Path string    `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Kind EntryKind `protobuf:"varint,2,opt,name=kind,proto3,enum=mvmd.guest.v1alpha1.EntryKind" json:"kind,omitempty"`
+	Kind EntryKind `protobuf:"varint,2,opt,name=kind,proto3,enum=mica.guest.v1alpha1.EntryKind" json:"kind,omitempty"`
 	// Size in bytes.
 	Size          uint64 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4664,11 +4664,11 @@ func (*TerminateResponse) Descriptor() ([]byte, []int) {
 
 type FindDiskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The ID mvmd attached the disk under.
+	// The ID micad attached the disk under.
 	DiskId string `protobuf:"bytes,1,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
 	// Where to mount the device's ext4 filesystem in the booted root; empty
 	// mounts nothing. The path is absolute and clean, not "/", and not under
-	// /proc, /sys, /dev or /run/mvmd, or the call is INVALID_ARGUMENT. The
+	// /proc, /sys, /dev or /run/mica, or the call is INVALID_ARGUMENT. The
 	// agent creates the directory (0755, root) and mounts with nodev and
 	// nosuid.
 	MountPath string `protobuf:"bytes,2,opt,name=mount_path,json=mountPath,proto3" json:"mount_path,omitempty"`
@@ -4795,7 +4795,7 @@ func (x *FindDiskResponse) GetReadOnly() bool {
 
 type ReleaseDiskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The ID mvmd attached the disk under.
+	// The ID micad attached the disk under.
 	DiskId        string `protobuf:"bytes,1,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4876,7 +4876,7 @@ func (*ReleaseDiskResponse) Descriptor() ([]byte, []int) {
 
 type GrowDiskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The ID mvmd attached the disk under.
+	// The ID micad attached the disk under.
 	DiskId        string `protobuf:"bytes,1,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5680,7 +5680,7 @@ func (x *ExecOutputGone) GetEarliestOffset() uint64 {
 // and UpdateNetwork when its network step fails.
 type BootFailed struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Step  BootStep               `protobuf:"varint,1,opt,name=step,proto3,enum=mvmd.guest.v1alpha1.BootStep" json:"step,omitempty"`
+	Step  BootStep               `protobuf:"varint,1,opt,name=step,proto3,enum=mica.guest.v1alpha1.BootStep" json:"step,omitempty"`
 	// Why the step failed, as text for people.
 	Detail        string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5738,7 +5738,7 @@ type WrongFileKind struct {
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// The kind the call needs: FILE for read, write and patch, DIRECTORY for
 	// list and search.
-	Expected      EntryKind `protobuf:"varint,2,opt,name=expected,proto3,enum=mvmd.guest.v1alpha1.EntryKind" json:"expected,omitempty"`
+	Expected      EntryKind `protobuf:"varint,2,opt,name=expected,proto3,enum=mica.guest.v1alpha1.EntryKind" json:"expected,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5791,7 +5791,7 @@ func (x *WrongFileKind) GetExpected() EntryKind {
 // has not succeeded.
 type NotBooted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	State         BootState              `protobuf:"varint,1,opt,name=state,proto3,enum=mvmd.guest.v1alpha1.BootState" json:"state,omitempty"`
+	State         BootState              `protobuf:"varint,1,opt,name=state,proto3,enum=mica.guest.v1alpha1.BootState" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5941,22 +5941,22 @@ var File_guest_v1alpha1_guest_proto protoreflect.FileDescriptor
 
 const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\n" +
-	"\x1aguest/v1alpha1/guest.proto\x12\x13mvmd.guest.v1alpha1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe5\x02\n" +
+	"\x1aguest/v1alpha1/guest.proto\x12\x13mica.guest.v1alpha1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe5\x02\n" +
 	"\vBootRequest\x12\x1d\n" +
 	"\n" +
 	"image_uuid\x18\x01 \x01(\tR\timageUuid\x12$\n" +
 	"\x0eroot_disk_uuid\x18\x02 \x01(\tR\frootDiskUuid\x120\n" +
-	"\x03run\x18\x03 \x01(\v2\x1e.mvmd.guest.v1alpha1.RunConfigR\x03run\x12<\n" +
-	"\anetwork\x18\x04 \x01(\v2\".mvmd.guest.v1alpha1.NetworkConfigR\anetwork\x12&\n" +
+	"\x03run\x18\x03 \x01(\v2\x1e.mica.guest.v1alpha1.RunConfigR\x03run\x12<\n" +
+	"\anetwork\x18\x04 \x01(\v2\".mica.guest.v1alpha1.NetworkConfigR\anetwork\x12&\n" +
 	"\x0fhost_unix_nanos\x18\x05 \x01(\x03R\rhostUnixNanos\x12I\n" +
-	"\x0ehost_directory\x18\x06 \x01(\v2\".mvmd.guest.v1alpha1.HostDirectoryR\rhostDirectory\x12.\n" +
-	"\x03pod\x18\a \x01(\v2\x1c.mvmd.guest.v1alpha1.PodFormR\x03pod\"x\n" +
+	"\x0ehost_directory\x18\x06 \x01(\v2\".mica.guest.v1alpha1.HostDirectoryR\rhostDirectory\x12.\n" +
+	"\x03pod\x18\a \x01(\v2\x1c.mica.guest.v1alpha1.PodFormR\x03pod\"x\n" +
 	"\aPodForm\x125\n" +
-	"\avolumes\x18\x01 \x03(\v2\x1b.mvmd.guest.v1alpha1.VolumeR\avolumes\x126\n" +
+	"\avolumes\x18\x01 \x03(\v2\x1b.mica.guest.v1alpha1.VolumeR\avolumes\x126\n" +
 	"\x17share_process_namespace\x18\x02 \x01(\bR\x15shareProcessNamespace\"\x95\x01\n" +
 	"\x06Volume\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x129\n" +
-	"\x06medium\x18\x02 \x01(\x0e2!.mvmd.guest.v1alpha1.VolumeMediumR\x06medium\x12\x1d\n" +
+	"\x06medium\x18\x02 \x01(\x0e2!.mica.guest.v1alpha1.VolumeMediumR\x06medium\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\x12\x1d\n" +
 	"\n" +
@@ -5976,21 +5976,21 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\fimage_digest\x18\x04 \x01(\tR\vimageDigest\x12\x18\n" +
 	"\acommand\x18\x05 \x03(\tR\acommand\x12\x12\n" +
 	"\x04args\x18\x06 \x03(\tR\x04args\x12F\n" +
-	"\x03env\x18\a \x03(\v24.mvmd.guest.v1alpha1.CreateContainerRequest.EnvEntryR\x03env\x12\x12\n" +
+	"\x03env\x18\a \x03(\v24.mica.guest.v1alpha1.CreateContainerRequest.EnvEntryR\x03env\x12\x12\n" +
 	"\x04user\x18\b \x01(\tR\x04user\x12\x1f\n" +
 	"\vworking_dir\x18\t \x01(\tR\n" +
 	"workingDir\x12/\n" +
 	"\x05files\x18\n" +
-	" \x03(\v2\x19.mvmd.guest.v1alpha1.FileR\x05files\x122\n" +
-	"\x06probes\x18\v \x03(\v2\x1a.mvmd.guest.v1alpha1.ProbeR\x06probes\x12E\n" +
-	"\fcapabilities\x18\f \x01(\v2!.mvmd.guest.v1alpha1.CapabilitiesR\fcapabilities\x12\x1d\n" +
+	" \x03(\v2\x19.mica.guest.v1alpha1.FileR\x05files\x122\n" +
+	"\x06probes\x18\v \x03(\v2\x1a.mica.guest.v1alpha1.ProbeR\x06probes\x12E\n" +
+	"\fcapabilities\x18\f \x01(\v2!.mica.guest.v1alpha1.CapabilitiesR\fcapabilities\x12\x1d\n" +
 	"\n" +
 	"cpu_millis\x18\r \x01(\x04R\tcpuMillis\x12!\n" +
 	"\fmemory_bytes\x18\x0e \x01(\x04R\vmemoryBytes\x120\n" +
 	"\x14writable_layer_bytes\x18\x0f \x01(\x04R\x12writableLayerBytes\x12=\n" +
-	"\bterminal\x18\x10 \x01(\v2!.mvmd.guest.v1alpha1.TerminalSizeR\bterminal\x12\x14\n" +
+	"\bterminal\x18\x10 \x01(\v2!.mica.guest.v1alpha1.TerminalSizeR\bterminal\x12\x14\n" +
 	"\x05stdin\x18\x11 \x01(\bR\x05stdin\x128\n" +
-	"\x06mounts\x18\x12 \x03(\v2 .mvmd.guest.v1alpha1.VolumeMountR\x06mounts\x12*\n" +
+	"\x06mounts\x18\x12 \x03(\v2 .mica.guest.v1alpha1.VolumeMountR\x06mounts\x12*\n" +
 	"\x11no_new_privileges\x18\x13 \x01(\bR\x0fnoNewPrivileges\x12$\n" +
 	"\x0eread_only_root\x18\x14 \x01(\bR\freadOnlyRoot\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
@@ -6000,21 +6000,21 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\x0fkubernetes_name\x18\x02 \x01(\tR\x0ekubernetesName\x12!\n" +
 	"\fimage_digest\x18\x03 \x01(\tR\vimageDigest\x129\n" +
-	"\x05state\x18\x04 \x01(\x0e2#.mvmd.guest.v1alpha1.ContainerStateR\x05state\x129\n" +
-	"\aprocess\x18\x05 \x01(\v2\x1f.mvmd.guest.v1alpha1.ExecRecordR\aprocess\x12,\n" +
-	"\x04user\x18\x06 \x01(\v2\x18.mvmd.guest.v1alpha1.IdsR\x04user\"W\n" +
+	"\x05state\x18\x04 \x01(\x0e2#.mica.guest.v1alpha1.ContainerStateR\x05state\x129\n" +
+	"\aprocess\x18\x05 \x01(\v2\x1f.mica.guest.v1alpha1.ExecRecordR\aprocess\x12,\n" +
+	"\x04user\x18\x06 \x01(\v2\x18.mica.guest.v1alpha1.IdsR\x04user\"W\n" +
 	"\x17CreateContainerResponse\x12<\n" +
-	"\tcontainer\x18\x01 \x01(\v2\x1e.mvmd.guest.v1alpha1.ContainerR\tcontainer\"+\n" +
+	"\tcontainer\x18\x01 \x01(\v2\x1e.mica.guest.v1alpha1.ContainerR\tcontainer\"+\n" +
 	"\x15StartContainerRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"V\n" +
 	"\x16StartContainerResponse\x12<\n" +
-	"\tcontainer\x18\x01 \x01(\v2\x1e.mvmd.guest.v1alpha1.ContainerR\tcontainer\"s\n" +
+	"\tcontainer\x18\x01 \x01(\v2\x1e.mica.guest.v1alpha1.ContainerR\tcontainer\"s\n" +
 	"\x14StopContainerRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06signal\x18\x02 \x01(\x05R\x06signal\x12/\n" +
 	"\x05grace\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x05grace\"U\n" +
 	"\x15StopContainerResponse\x12<\n" +
-	"\tcontainer\x18\x01 \x01(\v2\x1e.mvmd.guest.v1alpha1.ContainerR\tcontainer\",\n" +
+	"\tcontainer\x18\x01 \x01(\v2\x1e.mica.guest.v1alpha1.ContainerR\tcontainer\",\n" +
 	"\x16DeleteContainerRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"\x19\n" +
 	"\x17DeleteContainerResponse\"@\n" +
@@ -6023,26 +6023,26 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\n" +
 	"mount_path\x18\x02 \x01(\tR\tmountPath\"Q\n" +
 	"\fBootResponse\x12A\n" +
-	"\x0fentrypoint_user\x18\x01 \x01(\v2\x18.mvmd.guest.v1alpha1.IdsR\x0eentrypointUser\")\n" +
+	"\x0fentrypoint_user\x18\x01 \x01(\v2\x18.mica.guest.v1alpha1.IdsR\x0eentrypointUser\")\n" +
 	"\x03Ids\x12\x10\n" +
 	"\x03uid\x18\x01 \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\x02 \x01(\rR\x03gid\"\xac\x02\n" +
 	"\tRunConfig\x12\x12\n" +
 	"\x04argv\x18\x01 \x03(\tR\x04argv\x129\n" +
-	"\x03env\x18\x02 \x03(\v2'.mvmd.guest.v1alpha1.RunConfig.EnvEntryR\x03env\x12\x1f\n" +
+	"\x03env\x18\x02 \x03(\v2'.mica.guest.v1alpha1.RunConfig.EnvEntryR\x03env\x12\x1f\n" +
 	"\vworking_dir\x18\x03 \x01(\tR\n" +
 	"workingDir\x12\x12\n" +
 	"\x04user\x18\x04 \x01(\tR\x04user\x12/\n" +
-	"\x05files\x18\x05 \x03(\v2\x19.mvmd.guest.v1alpha1.FileR\x05files\x122\n" +
-	"\x06probes\x18\x06 \x03(\v2\x1a.mvmd.guest.v1alpha1.ProbeR\x06probes\x1a6\n" +
+	"\x05files\x18\x05 \x03(\v2\x19.mica.guest.v1alpha1.FileR\x05files\x122\n" +
+	"\x06probes\x18\x06 \x03(\v2\x1a.mica.guest.v1alpha1.ProbeR\x06probes\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xce\x03\n" +
 	"\x05Probe\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x124\n" +
-	"\x04exec\x18\x02 \x01(\v2\x1e.mvmd.guest.v1alpha1.ExecProbeH\x00R\x04exec\x121\n" +
-	"\x03tcp\x18\x03 \x01(\v2\x1d.mvmd.guest.v1alpha1.TcpProbeH\x00R\x03tcp\x12>\n" +
-	"\bhttp_get\x18\x04 \x01(\v2!.mvmd.guest.v1alpha1.HttpGetProbeH\x00R\ahttpGet\x12>\n" +
+	"\x04exec\x18\x02 \x01(\v2\x1e.mica.guest.v1alpha1.ExecProbeH\x00R\x04exec\x121\n" +
+	"\x03tcp\x18\x03 \x01(\v2\x1d.mica.guest.v1alpha1.TcpProbeH\x00R\x03tcp\x12>\n" +
+	"\bhttp_get\x18\x04 \x01(\v2!.mica.guest.v1alpha1.HttpGetProbeH\x00R\ahttpGet\x12>\n" +
 	"\rinitial_delay\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\finitialDelay\x121\n" +
 	"\x06period\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\x06period\x123\n" +
 	"\atimeout\x18\a \x01(\v2\x19.google.protobuf.DurationR\atimeout\x12+\n" +
@@ -6059,7 +6059,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x06scheme\x18\x03 \x01(\tR\x06scheme\"\xc2\x02\n" +
 	"\vProbeResult\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x128\n" +
-	"\x06status\x18\x02 \x01(\x0e2 .mvmd.guest.v1alpha1.ProbeStatusR\x06status\x129\n" +
+	"\x06status\x18\x02 \x01(\x0e2 .mica.guest.v1alpha1.ProbeStatusR\x06status\x129\n" +
 	"\n" +
 	"changed_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tchangedAt\x123\n" +
 	"\x15consecutive_successes\x18\x04 \x01(\rR\x14consecutiveSuccesses\x121\n" +
@@ -6070,7 +6070,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x12WatchProbesRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\"O\n" +
 	"\x13WatchProbesResponse\x128\n" +
-	"\x06result\x18\x01 \x01(\v2 .mvmd.guest.v1alpha1.ProbeResultR\x06result\"l\n" +
+	"\x06result\x18\x01 \x01(\v2 .mica.guest.v1alpha1.ProbeResultR\x06result\"l\n" +
 	"\x04File\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\fR\acontent\x12\x12\n" +
@@ -6078,8 +6078,8 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x03uid\x18\x04 \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\x05 \x01(\rR\x03gid\"\x97\x01\n" +
 	"\rNetworkConfig\x123\n" +
-	"\x04ipv4\x18\x01 \x01(\v2\x1f.mvmd.guest.v1alpha1.Ipv4ConfigR\x04ipv4\x123\n" +
-	"\x04ipv6\x18\x02 \x01(\v2\x1f.mvmd.guest.v1alpha1.Ipv6ConfigR\x04ipv6\x12\x1c\n" +
+	"\x04ipv4\x18\x01 \x01(\v2\x1f.mica.guest.v1alpha1.Ipv4ConfigR\x04ipv4\x123\n" +
+	"\x04ipv6\x18\x02 \x01(\v2\x1f.mica.guest.v1alpha1.Ipv6ConfigR\x04ipv6\x12\x1c\n" +
 	"\tresolvers\x18\x03 \x03(\tR\tresolvers\"@\n" +
 	"\n" +
 	"Ipv4Config\x12\x18\n" +
@@ -6090,15 +6090,15 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x18\n" +
 	"\agateway\x18\x02 \x01(\tR\agateway\"T\n" +
 	"\x14UpdateNetworkRequest\x12<\n" +
-	"\anetwork\x18\x01 \x01(\v2\".mvmd.guest.v1alpha1.NetworkConfigR\anetwork\"\x17\n" +
+	"\anetwork\x18\x01 \x01(\v2\".mica.guest.v1alpha1.NetworkConfigR\anetwork\"\x17\n" +
 	"\x15UpdateNetworkResponse\"\xef\x01\n" +
 	"\x0eCatchUpRequest\x12\x1d\n" +
 	"\n" +
 	"restore_id\x18\x01 \x01(\tR\trestoreId\x12\x18\n" +
 	"\aentropy\x18\x02 \x01(\fR\aentropy\x12&\n" +
 	"\x0fhost_unix_nanos\x18\x03 \x01(\x03R\rhostUnixNanos\x12<\n" +
-	"\anetwork\x18\x04 \x01(\v2\".mvmd.guest.v1alpha1.NetworkConfigR\anetwork\x12>\n" +
-	"\bidentity\x18\x05 \x01(\v2\".mvmd.guest.v1alpha1.GuestIdentityR\bidentity\"J\n" +
+	"\anetwork\x18\x04 \x01(\v2\".mica.guest.v1alpha1.NetworkConfigR\anetwork\x12>\n" +
+	"\bidentity\x18\x05 \x01(\v2\".mica.guest.v1alpha1.GuestIdentityR\bidentity\"J\n" +
 	"\rGuestIdentity\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12\x1d\n" +
 	"\n" +
@@ -6107,7 +6107,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\n" +
 	"ExecRecord\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x127\n" +
-	"\x06status\x18\x02 \x01(\x0e2\x1f.mvmd.guest.v1alpha1.ExecStatusR\x06status\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x1f.mica.guest.v1alpha1.ExecStatusR\x06status\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x1b\n" +
 	"\texit_code\x18\x04 \x01(\x05R\bexitCode\x12\x1f\n" +
 	"\vterm_signal\x18\x05 \x01(\x05R\n" +
@@ -6118,13 +6118,13 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\vExecRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x12\n" +
 	"\x04argv\x18\x02 \x03(\tR\x04argv\x12;\n" +
-	"\x03env\x18\x03 \x03(\v2).mvmd.guest.v1alpha1.ExecRequest.EnvEntryR\x03env\x12\x1f\n" +
+	"\x03env\x18\x03 \x03(\v2).mica.guest.v1alpha1.ExecRequest.EnvEntryR\x03env\x12\x1f\n" +
 	"\vworking_dir\x18\x04 \x01(\tR\n" +
 	"workingDir\x12\x12\n" +
 	"\x04user\x18\x05 \x01(\tR\x04user\x12\x14\n" +
 	"\x05stdin\x18\x06 \x01(\bR\x05stdin\x12'\n" +
 	"\x0ftimeout_seconds\x18\a \x01(\rR\x0etimeoutSeconds\x12=\n" +
-	"\bterminal\x18\b \x01(\v2!.mvmd.guest.v1alpha1.TerminalSizeR\bterminal\x12\x1c\n" +
+	"\bterminal\x18\b \x01(\v2!.mica.guest.v1alpha1.TerminalSizeR\bterminal\x12\x1c\n" +
 	"\tcontainer\x18\t \x01(\tR\tcontainer\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
@@ -6133,7 +6133,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x04rows\x18\x01 \x01(\rR\x04rows\x12\x18\n" +
 	"\acolumns\x18\x02 \x01(\rR\acolumns\"G\n" +
 	"\fExecResponse\x127\n" +
-	"\x06record\x18\x01 \x01(\v2\x1f.mvmd.guest.v1alpha1.ExecRecordR\x06record\"\x90\x01\n" +
+	"\x06record\x18\x01 \x01(\v2\x1f.mica.guest.v1alpha1.ExecRecordR\x06record\"\x90\x01\n" +
 	"\x15ReadExecOutputRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12!\n" +
 	"\fafter_offset\x18\x02 \x01(\x04R\vafterOffset\x12\x1d\n" +
@@ -6141,12 +6141,12 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"tail_bytes\x18\x03 \x01(\x04R\ttailBytes\x12\x1c\n" +
 	"\tcontainer\x18\x04 \x01(\tR\tcontainer\"t\n" +
 	"\vOutputChunk\x129\n" +
-	"\x06stream\x18\x01 \x01(\x0e2!.mvmd.guest.v1alpha1.OutputStreamR\x06stream\x12\x16\n" +
+	"\x06stream\x18\x01 \x01(\x0e2!.mica.guest.v1alpha1.OutputStreamR\x06stream\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\"\x95\x01\n" +
 	"\x16ReadExecOutputResponse\x128\n" +
-	"\x05chunk\x18\x01 \x01(\v2 .mvmd.guest.v1alpha1.OutputChunkH\x00R\x05chunk\x129\n" +
-	"\x06record\x18\x02 \x01(\v2\x1f.mvmd.guest.v1alpha1.ExecRecordH\x00R\x06recordB\x06\n" +
+	"\x05chunk\x18\x01 \x01(\v2 .mica.guest.v1alpha1.OutputChunkH\x00R\x05chunk\x129\n" +
+	"\x06record\x18\x02 \x01(\v2\x1f.mica.guest.v1alpha1.ExecRecordH\x00R\x06recordB\x06\n" +
 	"\x04part\"^\n" +
 	"\rSignalRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x12\x16\n" +
@@ -6164,7 +6164,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x06closed\x18\x02 \x01(\bR\x06closed\"\x85\x01\n" +
 	"\x15ResizeTerminalRequest\x12\x17\n" +
 	"\aexec_id\x18\x01 \x01(\tR\x06execId\x125\n" +
-	"\x04size\x18\x02 \x01(\v2!.mvmd.guest.v1alpha1.TerminalSizeR\x04size\x12\x1c\n" +
+	"\x04size\x18\x02 \x01(\v2!.mica.guest.v1alpha1.TerminalSizeR\x04size\x12\x1c\n" +
 	"\tcontainer\x18\x03 \x01(\tR\tcontainer\"\x18\n" +
 	"\x16ResizeTerminalResponse\"C\n" +
 	"\x0fReadFileRequest\x12\x12\n" +
@@ -6174,14 +6174,14 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x05chunk\x18\x01 \x01(\fR\x05chunk\"r\n" +
 	"\x0eWriteFileStart\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12.\n" +
-	"\x05owner\x18\x02 \x01(\v2\x18.mvmd.guest.v1alpha1.IdsR\x05owner\x12\x1c\n" +
+	"\x05owner\x18\x02 \x01(\v2\x18.mica.guest.v1alpha1.IdsR\x05owner\x12\x1c\n" +
 	"\tcontainer\x18\x03 \x01(\tR\tcontainer\"&\n" +
 	"\fWriteFileEnd\x12\x16\n" +
 	"\x06digest\x18\x01 \x01(\tR\x06digest\"\xa6\x01\n" +
 	"\x10WriteFileRequest\x12;\n" +
-	"\x05start\x18\x01 \x01(\v2#.mvmd.guest.v1alpha1.WriteFileStartH\x00R\x05start\x12\x16\n" +
+	"\x05start\x18\x01 \x01(\v2#.mica.guest.v1alpha1.WriteFileStartH\x00R\x05start\x12\x16\n" +
 	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunk\x125\n" +
-	"\x03end\x18\x03 \x01(\v2!.mvmd.guest.v1alpha1.WriteFileEndH\x00R\x03endB\x06\n" +
+	"\x03end\x18\x03 \x01(\v2!.mica.guest.v1alpha1.WriteFileEndH\x00R\x03endB\x06\n" +
 	"\x04part\"\x13\n" +
 	"\x11WriteFileResponse\"\xd4\x01\n" +
 	"\x10PatchFileRequest\x12\x12\n" +
@@ -6190,10 +6190,10 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"baseDigest\x12'\n" +
 	"\x0fexpected_digest\x18\x03 \x01(\tR\x0eexpectedDigest\x12\x14\n" +
 	"\x05patch\x18\x04 \x01(\fR\x05patch\x12.\n" +
-	"\x05owner\x18\x05 \x01(\v2\x18.mvmd.guest.v1alpha1.IdsR\x05owner\x12\x1c\n" +
+	"\x05owner\x18\x05 \x01(\v2\x18.mica.guest.v1alpha1.IdsR\x05owner\x12\x1c\n" +
 	"\tcontainer\x18\x06 \x01(\tR\tcontainer\"P\n" +
 	"\x11PatchFileResponse\x12;\n" +
-	"\aoutcome\x18\x01 \x01(\x0e2!.mvmd.guest.v1alpha1.PatchOutcomeR\aoutcome\"E\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2!.mica.guest.v1alpha1.PatchOutcomeR\aoutcome\"E\n" +
 	"\x11RemoveFileRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1c\n" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\"\x14\n" +
@@ -6203,16 +6203,16 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\"g\n" +
 	"\tFileEntry\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x122\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\x1e.mvmd.guest.v1alpha1.EntryKindR\x04kind\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x1e.mica.guest.v1alpha1.EntryKindR\x04kind\x12\x12\n" +
 	"\x04size\x18\x03 \x01(\x04R\x04size\"M\n" +
 	"\x11ListFilesResponse\x128\n" +
-	"\aentries\x18\x01 \x03(\v2\x1e.mvmd.guest.v1alpha1.FileEntryR\aentries\"`\n" +
+	"\aentries\x18\x01 \x03(\v2\x1e.mica.guest.v1alpha1.FileEntryR\aentries\"`\n" +
 	"\x12SearchFilesRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\apattern\x18\x02 \x01(\tR\apattern\x12\x1c\n" +
 	"\tcontainer\x18\x03 \x01(\tR\tcontainer\"O\n" +
 	"\x13SearchFilesResponse\x128\n" +
-	"\amatches\x18\x01 \x03(\v2\x1e.mvmd.guest.v1alpha1.FileEntryR\amatches\"\x12\n" +
+	"\amatches\x18\x01 \x03(\v2\x1e.mica.guest.v1alpha1.FileEntryR\amatches\"\x12\n" +
 	"\x10TerminateRequest\"\x13\n" +
 	"\x11TerminateResponse\"f\n" +
 	"\x0fFindDiskRequest\x12\x17\n" +
@@ -6239,14 +6239,14 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x05vcpus\x18\x01 \x01(\rR\x05vcpus\x12!\n" +
 	"\fmemory_bytes\x18\x02 \x01(\x04R\vmemoryBytes\"j\n" +
 	"\x13ApplyPluginsRequest\x125\n" +
-	"\aplugins\x18\x01 \x03(\v2\x1b.mvmd.guest.v1alpha1.PluginR\aplugins\x12\x1c\n" +
+	"\aplugins\x18\x01 \x03(\v2\x1b.mica.guest.v1alpha1.PluginR\aplugins\x12\x1c\n" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\"\xdd\x01\n" +
 	"\x06Plugin\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12$\n" +
 	"\x0eusr_layer_uuid\x18\x02 \x01(\tR\fusrLayerUuid\x12$\n" +
 	"\x0eetc_layer_uuid\x18\x03 \x01(\tR\fetcLayerUuid\x123\n" +
-	"\x04base\x18\x04 \x01(\v2\x1f.mvmd.guest.v1alpha1.PluginBaseR\x04base\x12>\n" +
-	"\bservices\x18\x05 \x03(\v2\".mvmd.guest.v1alpha1.PluginServiceR\bservices\"i\n" +
+	"\x04base\x18\x04 \x01(\v2\x1f.mica.guest.v1alpha1.PluginBaseR\x04base\x12>\n" +
+	"\bservices\x18\x05 \x03(\v2\".mica.guest.v1alpha1.PluginServiceR\bservices\"i\n" +
 	"\n" +
 	"PluginBase\x12\x13\n" +
 	"\x05os_id\x18\x01 \x01(\tR\x04osId\x12\"\n" +
@@ -6256,7 +6256,7 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04argv\x18\x02 \x03(\tR\x04argv\"W\n" +
 	"\x14ApplyPluginsResponse\x12?\n" +
-	"\bservices\x18\x01 \x03(\v2#.mvmd.guest.v1alpha1.RunningServiceR\bservices\"[\n" +
+	"\bservices\x18\x01 \x03(\v2#.mica.guest.v1alpha1.RunningServiceR\bservices\"[\n" +
 	"\x0eRunningService\x12\x16\n" +
 	"\x06plugin\x18\x01 \x01(\tR\x06plugin\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\x12\x17\n" +
@@ -6274,13 +6274,13 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x0fearliest_offset\x18\x01 \x01(\x04R\x0eearliestOffset\"W\n" +
 	"\n" +
 	"BootFailed\x121\n" +
-	"\x04step\x18\x01 \x01(\x0e2\x1d.mvmd.guest.v1alpha1.BootStepR\x04step\x12\x16\n" +
+	"\x04step\x18\x01 \x01(\x0e2\x1d.mica.guest.v1alpha1.BootStepR\x04step\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\"_\n" +
 	"\rWrongFileKind\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12:\n" +
-	"\bexpected\x18\x02 \x01(\x0e2\x1e.mvmd.guest.v1alpha1.EntryKindR\bexpected\"A\n" +
+	"\bexpected\x18\x02 \x01(\x0e2\x1e.mica.guest.v1alpha1.EntryKindR\bexpected\"A\n" +
 	"\tNotBooted\x124\n" +
-	"\x05state\x18\x01 \x01(\x0e2\x1e.mvmd.guest.v1alpha1.BootStateR\x05state\"$\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x1e.mica.guest.v1alpha1.BootStateR\x05state\"$\n" +
 	"\tDiskInUse\x12\x17\n" +
 	"\adisk_id\x18\x01 \x01(\tR\x06diskId\"?\n" +
 	"\rPluginRefused\x12\x16\n" +
@@ -6342,36 +6342,36 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"\x12BOOT_STATE_PENDING\x10\x01\x12\x15\n" +
 	"\x11BOOT_STATE_FAILED\x10\x022\x9f\x14\n" +
 	"\fGuestService\x12K\n" +
-	"\x04Boot\x12 .mvmd.guest.v1alpha1.BootRequest\x1a!.mvmd.guest.v1alpha1.BootResponse\x12f\n" +
-	"\rUpdateNetwork\x12).mvmd.guest.v1alpha1.UpdateNetworkRequest\x1a*.mvmd.guest.v1alpha1.UpdateNetworkResponse\x12T\n" +
-	"\aCatchUp\x12#.mvmd.guest.v1alpha1.CatchUpRequest\x1a$.mvmd.guest.v1alpha1.CatchUpResponse\x12l\n" +
-	"\x0fCreateContainer\x12+.mvmd.guest.v1alpha1.CreateContainerRequest\x1a,.mvmd.guest.v1alpha1.CreateContainerResponse\x12i\n" +
-	"\x0eStartContainer\x12*.mvmd.guest.v1alpha1.StartContainerRequest\x1a+.mvmd.guest.v1alpha1.StartContainerResponse\x12f\n" +
-	"\rStopContainer\x12).mvmd.guest.v1alpha1.StopContainerRequest\x1a*.mvmd.guest.v1alpha1.StopContainerResponse\x12l\n" +
-	"\x0fDeleteContainer\x12+.mvmd.guest.v1alpha1.DeleteContainerRequest\x1a,.mvmd.guest.v1alpha1.DeleteContainerResponse\x12K\n" +
-	"\x04Exec\x12 .mvmd.guest.v1alpha1.ExecRequest\x1a!.mvmd.guest.v1alpha1.ExecResponse\x12k\n" +
-	"\x0eReadExecOutput\x12*.mvmd.guest.v1alpha1.ReadExecOutputRequest\x1a+.mvmd.guest.v1alpha1.ReadExecOutputResponse0\x01\x12Q\n" +
-	"\x06Signal\x12\".mvmd.guest.v1alpha1.SignalRequest\x1a#.mvmd.guest.v1alpha1.SignalResponse\x12i\n" +
-	"\x0eWriteExecInput\x12*.mvmd.guest.v1alpha1.WriteExecInputRequest\x1a+.mvmd.guest.v1alpha1.WriteExecInputResponse\x12i\n" +
-	"\x0eResizeTerminal\x12*.mvmd.guest.v1alpha1.ResizeTerminalRequest\x1a+.mvmd.guest.v1alpha1.ResizeTerminalResponse\x12b\n" +
-	"\vWatchProbes\x12'.mvmd.guest.v1alpha1.WatchProbesRequest\x1a(.mvmd.guest.v1alpha1.WatchProbesResponse0\x01\x12Y\n" +
-	"\bReadFile\x12$.mvmd.guest.v1alpha1.ReadFileRequest\x1a%.mvmd.guest.v1alpha1.ReadFileResponse0\x01\x12\\\n" +
-	"\tWriteFile\x12%.mvmd.guest.v1alpha1.WriteFileRequest\x1a&.mvmd.guest.v1alpha1.WriteFileResponse(\x01\x12Z\n" +
-	"\tPatchFile\x12%.mvmd.guest.v1alpha1.PatchFileRequest\x1a&.mvmd.guest.v1alpha1.PatchFileResponse\x12]\n" +
+	"\x04Boot\x12 .mica.guest.v1alpha1.BootRequest\x1a!.mica.guest.v1alpha1.BootResponse\x12f\n" +
+	"\rUpdateNetwork\x12).mica.guest.v1alpha1.UpdateNetworkRequest\x1a*.mica.guest.v1alpha1.UpdateNetworkResponse\x12T\n" +
+	"\aCatchUp\x12#.mica.guest.v1alpha1.CatchUpRequest\x1a$.mica.guest.v1alpha1.CatchUpResponse\x12l\n" +
+	"\x0fCreateContainer\x12+.mica.guest.v1alpha1.CreateContainerRequest\x1a,.mica.guest.v1alpha1.CreateContainerResponse\x12i\n" +
+	"\x0eStartContainer\x12*.mica.guest.v1alpha1.StartContainerRequest\x1a+.mica.guest.v1alpha1.StartContainerResponse\x12f\n" +
+	"\rStopContainer\x12).mica.guest.v1alpha1.StopContainerRequest\x1a*.mica.guest.v1alpha1.StopContainerResponse\x12l\n" +
+	"\x0fDeleteContainer\x12+.mica.guest.v1alpha1.DeleteContainerRequest\x1a,.mica.guest.v1alpha1.DeleteContainerResponse\x12K\n" +
+	"\x04Exec\x12 .mica.guest.v1alpha1.ExecRequest\x1a!.mica.guest.v1alpha1.ExecResponse\x12k\n" +
+	"\x0eReadExecOutput\x12*.mica.guest.v1alpha1.ReadExecOutputRequest\x1a+.mica.guest.v1alpha1.ReadExecOutputResponse0\x01\x12Q\n" +
+	"\x06Signal\x12\".mica.guest.v1alpha1.SignalRequest\x1a#.mica.guest.v1alpha1.SignalResponse\x12i\n" +
+	"\x0eWriteExecInput\x12*.mica.guest.v1alpha1.WriteExecInputRequest\x1a+.mica.guest.v1alpha1.WriteExecInputResponse\x12i\n" +
+	"\x0eResizeTerminal\x12*.mica.guest.v1alpha1.ResizeTerminalRequest\x1a+.mica.guest.v1alpha1.ResizeTerminalResponse\x12b\n" +
+	"\vWatchProbes\x12'.mica.guest.v1alpha1.WatchProbesRequest\x1a(.mica.guest.v1alpha1.WatchProbesResponse0\x01\x12Y\n" +
+	"\bReadFile\x12$.mica.guest.v1alpha1.ReadFileRequest\x1a%.mica.guest.v1alpha1.ReadFileResponse0\x01\x12\\\n" +
+	"\tWriteFile\x12%.mica.guest.v1alpha1.WriteFileRequest\x1a&.mica.guest.v1alpha1.WriteFileResponse(\x01\x12Z\n" +
+	"\tPatchFile\x12%.mica.guest.v1alpha1.PatchFileRequest\x1a&.mica.guest.v1alpha1.PatchFileResponse\x12]\n" +
 	"\n" +
-	"RemoveFile\x12&.mvmd.guest.v1alpha1.RemoveFileRequest\x1a'.mvmd.guest.v1alpha1.RemoveFileResponse\x12\\\n" +
-	"\tListFiles\x12%.mvmd.guest.v1alpha1.ListFilesRequest\x1a&.mvmd.guest.v1alpha1.ListFilesResponse0\x01\x12b\n" +
-	"\vSearchFiles\x12'.mvmd.guest.v1alpha1.SearchFilesRequest\x1a(.mvmd.guest.v1alpha1.SearchFilesResponse0\x01\x12Z\n" +
-	"\tTerminate\x12%.mvmd.guest.v1alpha1.TerminateRequest\x1a&.mvmd.guest.v1alpha1.TerminateResponse\x12W\n" +
-	"\bFindDisk\x12$.mvmd.guest.v1alpha1.FindDiskRequest\x1a%.mvmd.guest.v1alpha1.FindDiskResponse\x12`\n" +
-	"\vReleaseDisk\x12'.mvmd.guest.v1alpha1.ReleaseDiskRequest\x1a(.mvmd.guest.v1alpha1.ReleaseDiskResponse\x12W\n" +
-	"\bGrowDisk\x12$.mvmd.guest.v1alpha1.GrowDiskRequest\x1a%.mvmd.guest.v1alpha1.GrowDiskResponse\x12`\n" +
-	"\vOnlineVcpus\x12'.mvmd.guest.v1alpha1.OnlineVcpusRequest\x1a(.mvmd.guest.v1alpha1.OnlineVcpusResponse\x12c\n" +
-	"\fApplyPlugins\x12(.mvmd.guest.v1alpha1.ApplyPluginsRequest\x1a).mvmd.guest.v1alpha1.ApplyPluginsResponse\x12Q\n" +
-	"\x06Health\x12\".mvmd.guest.v1alpha1.HealthRequest\x1a#.mvmd.guest.v1alpha1.HealthResponse\x12N\n" +
-	"\x05Hello\x12!.mvmd.guest.v1alpha1.HelloRequest\x1a\".mvmd.guest.v1alpha1.HelloResponseB\xdc\x01\n" +
-	"\x17com.mvmd.guest.v1alpha1B\n" +
-	"GuestProtoP\x01ZGgithub.com/garamsh/mvmd/daemon/internal/guestapi/v1alpha1;guestv1alpha1\xa2\x02\x03MGX\xaa\x02\x13Mvmd.Guest.V1alpha1\xca\x02\x13Mvmd\\Guest\\V1alpha1\xe2\x02\x1fMvmd\\Guest\\V1alpha1\\GPBMetadata\xea\x02\x15Mvmd::Guest::V1alpha1b\x06proto3"
+	"RemoveFile\x12&.mica.guest.v1alpha1.RemoveFileRequest\x1a'.mica.guest.v1alpha1.RemoveFileResponse\x12\\\n" +
+	"\tListFiles\x12%.mica.guest.v1alpha1.ListFilesRequest\x1a&.mica.guest.v1alpha1.ListFilesResponse0\x01\x12b\n" +
+	"\vSearchFiles\x12'.mica.guest.v1alpha1.SearchFilesRequest\x1a(.mica.guest.v1alpha1.SearchFilesResponse0\x01\x12Z\n" +
+	"\tTerminate\x12%.mica.guest.v1alpha1.TerminateRequest\x1a&.mica.guest.v1alpha1.TerminateResponse\x12W\n" +
+	"\bFindDisk\x12$.mica.guest.v1alpha1.FindDiskRequest\x1a%.mica.guest.v1alpha1.FindDiskResponse\x12`\n" +
+	"\vReleaseDisk\x12'.mica.guest.v1alpha1.ReleaseDiskRequest\x1a(.mica.guest.v1alpha1.ReleaseDiskResponse\x12W\n" +
+	"\bGrowDisk\x12$.mica.guest.v1alpha1.GrowDiskRequest\x1a%.mica.guest.v1alpha1.GrowDiskResponse\x12`\n" +
+	"\vOnlineVcpus\x12'.mica.guest.v1alpha1.OnlineVcpusRequest\x1a(.mica.guest.v1alpha1.OnlineVcpusResponse\x12c\n" +
+	"\fApplyPlugins\x12(.mica.guest.v1alpha1.ApplyPluginsRequest\x1a).mica.guest.v1alpha1.ApplyPluginsResponse\x12Q\n" +
+	"\x06Health\x12\".mica.guest.v1alpha1.HealthRequest\x1a#.mica.guest.v1alpha1.HealthResponse\x12N\n" +
+	"\x05Hello\x12!.mica.guest.v1alpha1.HelloRequest\x1a\".mica.guest.v1alpha1.HelloResponseB\xdc\x01\n" +
+	"\x17com.mica.guest.v1alpha1B\n" +
+	"GuestProtoP\x01ZGgithub.com/garamsh/mica/daemon/internal/guestapi/v1alpha1;guestv1alpha1\xa2\x02\x03MGX\xaa\x02\x13Mica.Guest.V1alpha1\xca\x02\x13Mica\\Guest\\V1alpha1\xe2\x02\x1fMica\\Guest\\V1alpha1\\GPBMetadata\xea\x02\x15Mica::Guest::V1alpha1b\x06proto3"
 
 var (
 	file_guest_v1alpha1_guest_proto_rawDescOnce sync.Once
@@ -6388,225 +6388,225 @@ func file_guest_v1alpha1_guest_proto_rawDescGZIP() []byte {
 var file_guest_v1alpha1_guest_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
 var file_guest_v1alpha1_guest_proto_msgTypes = make([]protoimpl.MessageInfo, 91)
 var file_guest_v1alpha1_guest_proto_goTypes = []any{
-	(VolumeMedium)(0),               // 0: mvmd.guest.v1alpha1.VolumeMedium
-	(ContainerState)(0),             // 1: mvmd.guest.v1alpha1.ContainerState
-	(ProbeStatus)(0),                // 2: mvmd.guest.v1alpha1.ProbeStatus
-	(ExecStatus)(0),                 // 3: mvmd.guest.v1alpha1.ExecStatus
-	(OutputStream)(0),               // 4: mvmd.guest.v1alpha1.OutputStream
-	(PatchOutcome)(0),               // 5: mvmd.guest.v1alpha1.PatchOutcome
-	(EntryKind)(0),                  // 6: mvmd.guest.v1alpha1.EntryKind
-	(BootStep)(0),                   // 7: mvmd.guest.v1alpha1.BootStep
-	(BootState)(0),                  // 8: mvmd.guest.v1alpha1.BootState
-	(*BootRequest)(nil),             // 9: mvmd.guest.v1alpha1.BootRequest
-	(*PodForm)(nil),                 // 10: mvmd.guest.v1alpha1.PodForm
-	(*Volume)(nil),                  // 11: mvmd.guest.v1alpha1.Volume
-	(*VolumeMount)(nil),             // 12: mvmd.guest.v1alpha1.VolumeMount
-	(*Capabilities)(nil),            // 13: mvmd.guest.v1alpha1.Capabilities
-	(*CreateContainerRequest)(nil),  // 14: mvmd.guest.v1alpha1.CreateContainerRequest
-	(*Container)(nil),               // 15: mvmd.guest.v1alpha1.Container
-	(*CreateContainerResponse)(nil), // 16: mvmd.guest.v1alpha1.CreateContainerResponse
-	(*StartContainerRequest)(nil),   // 17: mvmd.guest.v1alpha1.StartContainerRequest
-	(*StartContainerResponse)(nil),  // 18: mvmd.guest.v1alpha1.StartContainerResponse
-	(*StopContainerRequest)(nil),    // 19: mvmd.guest.v1alpha1.StopContainerRequest
-	(*StopContainerResponse)(nil),   // 20: mvmd.guest.v1alpha1.StopContainerResponse
-	(*DeleteContainerRequest)(nil),  // 21: mvmd.guest.v1alpha1.DeleteContainerRequest
-	(*DeleteContainerResponse)(nil), // 22: mvmd.guest.v1alpha1.DeleteContainerResponse
-	(*HostDirectory)(nil),           // 23: mvmd.guest.v1alpha1.HostDirectory
-	(*BootResponse)(nil),            // 24: mvmd.guest.v1alpha1.BootResponse
-	(*Ids)(nil),                     // 25: mvmd.guest.v1alpha1.Ids
-	(*RunConfig)(nil),               // 26: mvmd.guest.v1alpha1.RunConfig
-	(*Probe)(nil),                   // 27: mvmd.guest.v1alpha1.Probe
-	(*ExecProbe)(nil),               // 28: mvmd.guest.v1alpha1.ExecProbe
-	(*TcpProbe)(nil),                // 29: mvmd.guest.v1alpha1.TcpProbe
-	(*HttpGetProbe)(nil),            // 30: mvmd.guest.v1alpha1.HttpGetProbe
-	(*ProbeResult)(nil),             // 31: mvmd.guest.v1alpha1.ProbeResult
-	(*WatchProbesRequest)(nil),      // 32: mvmd.guest.v1alpha1.WatchProbesRequest
-	(*WatchProbesResponse)(nil),     // 33: mvmd.guest.v1alpha1.WatchProbesResponse
-	(*File)(nil),                    // 34: mvmd.guest.v1alpha1.File
-	(*NetworkConfig)(nil),           // 35: mvmd.guest.v1alpha1.NetworkConfig
-	(*Ipv4Config)(nil),              // 36: mvmd.guest.v1alpha1.Ipv4Config
-	(*Ipv6Config)(nil),              // 37: mvmd.guest.v1alpha1.Ipv6Config
-	(*UpdateNetworkRequest)(nil),    // 38: mvmd.guest.v1alpha1.UpdateNetworkRequest
-	(*UpdateNetworkResponse)(nil),   // 39: mvmd.guest.v1alpha1.UpdateNetworkResponse
-	(*CatchUpRequest)(nil),          // 40: mvmd.guest.v1alpha1.CatchUpRequest
-	(*GuestIdentity)(nil),           // 41: mvmd.guest.v1alpha1.GuestIdentity
-	(*CatchUpResponse)(nil),         // 42: mvmd.guest.v1alpha1.CatchUpResponse
-	(*ExecRecord)(nil),              // 43: mvmd.guest.v1alpha1.ExecRecord
-	(*ExecRequest)(nil),             // 44: mvmd.guest.v1alpha1.ExecRequest
-	(*TerminalSize)(nil),            // 45: mvmd.guest.v1alpha1.TerminalSize
-	(*ExecResponse)(nil),            // 46: mvmd.guest.v1alpha1.ExecResponse
-	(*ReadExecOutputRequest)(nil),   // 47: mvmd.guest.v1alpha1.ReadExecOutputRequest
-	(*OutputChunk)(nil),             // 48: mvmd.guest.v1alpha1.OutputChunk
-	(*ReadExecOutputResponse)(nil),  // 49: mvmd.guest.v1alpha1.ReadExecOutputResponse
-	(*SignalRequest)(nil),           // 50: mvmd.guest.v1alpha1.SignalRequest
-	(*SignalResponse)(nil),          // 51: mvmd.guest.v1alpha1.SignalResponse
-	(*WriteExecInputRequest)(nil),   // 52: mvmd.guest.v1alpha1.WriteExecInputRequest
-	(*WriteExecInputResponse)(nil),  // 53: mvmd.guest.v1alpha1.WriteExecInputResponse
-	(*ResizeTerminalRequest)(nil),   // 54: mvmd.guest.v1alpha1.ResizeTerminalRequest
-	(*ResizeTerminalResponse)(nil),  // 55: mvmd.guest.v1alpha1.ResizeTerminalResponse
-	(*ReadFileRequest)(nil),         // 56: mvmd.guest.v1alpha1.ReadFileRequest
-	(*ReadFileResponse)(nil),        // 57: mvmd.guest.v1alpha1.ReadFileResponse
-	(*WriteFileStart)(nil),          // 58: mvmd.guest.v1alpha1.WriteFileStart
-	(*WriteFileEnd)(nil),            // 59: mvmd.guest.v1alpha1.WriteFileEnd
-	(*WriteFileRequest)(nil),        // 60: mvmd.guest.v1alpha1.WriteFileRequest
-	(*WriteFileResponse)(nil),       // 61: mvmd.guest.v1alpha1.WriteFileResponse
-	(*PatchFileRequest)(nil),        // 62: mvmd.guest.v1alpha1.PatchFileRequest
-	(*PatchFileResponse)(nil),       // 63: mvmd.guest.v1alpha1.PatchFileResponse
-	(*RemoveFileRequest)(nil),       // 64: mvmd.guest.v1alpha1.RemoveFileRequest
-	(*RemoveFileResponse)(nil),      // 65: mvmd.guest.v1alpha1.RemoveFileResponse
-	(*ListFilesRequest)(nil),        // 66: mvmd.guest.v1alpha1.ListFilesRequest
-	(*FileEntry)(nil),               // 67: mvmd.guest.v1alpha1.FileEntry
-	(*ListFilesResponse)(nil),       // 68: mvmd.guest.v1alpha1.ListFilesResponse
-	(*SearchFilesRequest)(nil),      // 69: mvmd.guest.v1alpha1.SearchFilesRequest
-	(*SearchFilesResponse)(nil),     // 70: mvmd.guest.v1alpha1.SearchFilesResponse
-	(*TerminateRequest)(nil),        // 71: mvmd.guest.v1alpha1.TerminateRequest
-	(*TerminateResponse)(nil),       // 72: mvmd.guest.v1alpha1.TerminateResponse
-	(*FindDiskRequest)(nil),         // 73: mvmd.guest.v1alpha1.FindDiskRequest
-	(*FindDiskResponse)(nil),        // 74: mvmd.guest.v1alpha1.FindDiskResponse
-	(*ReleaseDiskRequest)(nil),      // 75: mvmd.guest.v1alpha1.ReleaseDiskRequest
-	(*ReleaseDiskResponse)(nil),     // 76: mvmd.guest.v1alpha1.ReleaseDiskResponse
-	(*GrowDiskRequest)(nil),         // 77: mvmd.guest.v1alpha1.GrowDiskRequest
-	(*GrowDiskResponse)(nil),        // 78: mvmd.guest.v1alpha1.GrowDiskResponse
-	(*OnlineVcpusRequest)(nil),      // 79: mvmd.guest.v1alpha1.OnlineVcpusRequest
-	(*OnlineVcpusResponse)(nil),     // 80: mvmd.guest.v1alpha1.OnlineVcpusResponse
-	(*ApplyPluginsRequest)(nil),     // 81: mvmd.guest.v1alpha1.ApplyPluginsRequest
-	(*Plugin)(nil),                  // 82: mvmd.guest.v1alpha1.Plugin
-	(*PluginBase)(nil),              // 83: mvmd.guest.v1alpha1.PluginBase
-	(*PluginService)(nil),           // 84: mvmd.guest.v1alpha1.PluginService
-	(*ApplyPluginsResponse)(nil),    // 85: mvmd.guest.v1alpha1.ApplyPluginsResponse
-	(*RunningService)(nil),          // 86: mvmd.guest.v1alpha1.RunningService
-	(*HealthRequest)(nil),           // 87: mvmd.guest.v1alpha1.HealthRequest
-	(*HealthResponse)(nil),          // 88: mvmd.guest.v1alpha1.HealthResponse
-	(*HelloRequest)(nil),            // 89: mvmd.guest.v1alpha1.HelloRequest
-	(*HelloResponse)(nil),           // 90: mvmd.guest.v1alpha1.HelloResponse
-	(*ExecOutputGone)(nil),          // 91: mvmd.guest.v1alpha1.ExecOutputGone
-	(*BootFailed)(nil),              // 92: mvmd.guest.v1alpha1.BootFailed
-	(*WrongFileKind)(nil),           // 93: mvmd.guest.v1alpha1.WrongFileKind
-	(*NotBooted)(nil),               // 94: mvmd.guest.v1alpha1.NotBooted
-	(*DiskInUse)(nil),               // 95: mvmd.guest.v1alpha1.DiskInUse
-	(*PluginRefused)(nil),           // 96: mvmd.guest.v1alpha1.PluginRefused
-	nil,                             // 97: mvmd.guest.v1alpha1.CreateContainerRequest.EnvEntry
-	nil,                             // 98: mvmd.guest.v1alpha1.RunConfig.EnvEntry
-	nil,                             // 99: mvmd.guest.v1alpha1.ExecRequest.EnvEntry
+	(VolumeMedium)(0),               // 0: mica.guest.v1alpha1.VolumeMedium
+	(ContainerState)(0),             // 1: mica.guest.v1alpha1.ContainerState
+	(ProbeStatus)(0),                // 2: mica.guest.v1alpha1.ProbeStatus
+	(ExecStatus)(0),                 // 3: mica.guest.v1alpha1.ExecStatus
+	(OutputStream)(0),               // 4: mica.guest.v1alpha1.OutputStream
+	(PatchOutcome)(0),               // 5: mica.guest.v1alpha1.PatchOutcome
+	(EntryKind)(0),                  // 6: mica.guest.v1alpha1.EntryKind
+	(BootStep)(0),                   // 7: mica.guest.v1alpha1.BootStep
+	(BootState)(0),                  // 8: mica.guest.v1alpha1.BootState
+	(*BootRequest)(nil),             // 9: mica.guest.v1alpha1.BootRequest
+	(*PodForm)(nil),                 // 10: mica.guest.v1alpha1.PodForm
+	(*Volume)(nil),                  // 11: mica.guest.v1alpha1.Volume
+	(*VolumeMount)(nil),             // 12: mica.guest.v1alpha1.VolumeMount
+	(*Capabilities)(nil),            // 13: mica.guest.v1alpha1.Capabilities
+	(*CreateContainerRequest)(nil),  // 14: mica.guest.v1alpha1.CreateContainerRequest
+	(*Container)(nil),               // 15: mica.guest.v1alpha1.Container
+	(*CreateContainerResponse)(nil), // 16: mica.guest.v1alpha1.CreateContainerResponse
+	(*StartContainerRequest)(nil),   // 17: mica.guest.v1alpha1.StartContainerRequest
+	(*StartContainerResponse)(nil),  // 18: mica.guest.v1alpha1.StartContainerResponse
+	(*StopContainerRequest)(nil),    // 19: mica.guest.v1alpha1.StopContainerRequest
+	(*StopContainerResponse)(nil),   // 20: mica.guest.v1alpha1.StopContainerResponse
+	(*DeleteContainerRequest)(nil),  // 21: mica.guest.v1alpha1.DeleteContainerRequest
+	(*DeleteContainerResponse)(nil), // 22: mica.guest.v1alpha1.DeleteContainerResponse
+	(*HostDirectory)(nil),           // 23: mica.guest.v1alpha1.HostDirectory
+	(*BootResponse)(nil),            // 24: mica.guest.v1alpha1.BootResponse
+	(*Ids)(nil),                     // 25: mica.guest.v1alpha1.Ids
+	(*RunConfig)(nil),               // 26: mica.guest.v1alpha1.RunConfig
+	(*Probe)(nil),                   // 27: mica.guest.v1alpha1.Probe
+	(*ExecProbe)(nil),               // 28: mica.guest.v1alpha1.ExecProbe
+	(*TcpProbe)(nil),                // 29: mica.guest.v1alpha1.TcpProbe
+	(*HttpGetProbe)(nil),            // 30: mica.guest.v1alpha1.HttpGetProbe
+	(*ProbeResult)(nil),             // 31: mica.guest.v1alpha1.ProbeResult
+	(*WatchProbesRequest)(nil),      // 32: mica.guest.v1alpha1.WatchProbesRequest
+	(*WatchProbesResponse)(nil),     // 33: mica.guest.v1alpha1.WatchProbesResponse
+	(*File)(nil),                    // 34: mica.guest.v1alpha1.File
+	(*NetworkConfig)(nil),           // 35: mica.guest.v1alpha1.NetworkConfig
+	(*Ipv4Config)(nil),              // 36: mica.guest.v1alpha1.Ipv4Config
+	(*Ipv6Config)(nil),              // 37: mica.guest.v1alpha1.Ipv6Config
+	(*UpdateNetworkRequest)(nil),    // 38: mica.guest.v1alpha1.UpdateNetworkRequest
+	(*UpdateNetworkResponse)(nil),   // 39: mica.guest.v1alpha1.UpdateNetworkResponse
+	(*CatchUpRequest)(nil),          // 40: mica.guest.v1alpha1.CatchUpRequest
+	(*GuestIdentity)(nil),           // 41: mica.guest.v1alpha1.GuestIdentity
+	(*CatchUpResponse)(nil),         // 42: mica.guest.v1alpha1.CatchUpResponse
+	(*ExecRecord)(nil),              // 43: mica.guest.v1alpha1.ExecRecord
+	(*ExecRequest)(nil),             // 44: mica.guest.v1alpha1.ExecRequest
+	(*TerminalSize)(nil),            // 45: mica.guest.v1alpha1.TerminalSize
+	(*ExecResponse)(nil),            // 46: mica.guest.v1alpha1.ExecResponse
+	(*ReadExecOutputRequest)(nil),   // 47: mica.guest.v1alpha1.ReadExecOutputRequest
+	(*OutputChunk)(nil),             // 48: mica.guest.v1alpha1.OutputChunk
+	(*ReadExecOutputResponse)(nil),  // 49: mica.guest.v1alpha1.ReadExecOutputResponse
+	(*SignalRequest)(nil),           // 50: mica.guest.v1alpha1.SignalRequest
+	(*SignalResponse)(nil),          // 51: mica.guest.v1alpha1.SignalResponse
+	(*WriteExecInputRequest)(nil),   // 52: mica.guest.v1alpha1.WriteExecInputRequest
+	(*WriteExecInputResponse)(nil),  // 53: mica.guest.v1alpha1.WriteExecInputResponse
+	(*ResizeTerminalRequest)(nil),   // 54: mica.guest.v1alpha1.ResizeTerminalRequest
+	(*ResizeTerminalResponse)(nil),  // 55: mica.guest.v1alpha1.ResizeTerminalResponse
+	(*ReadFileRequest)(nil),         // 56: mica.guest.v1alpha1.ReadFileRequest
+	(*ReadFileResponse)(nil),        // 57: mica.guest.v1alpha1.ReadFileResponse
+	(*WriteFileStart)(nil),          // 58: mica.guest.v1alpha1.WriteFileStart
+	(*WriteFileEnd)(nil),            // 59: mica.guest.v1alpha1.WriteFileEnd
+	(*WriteFileRequest)(nil),        // 60: mica.guest.v1alpha1.WriteFileRequest
+	(*WriteFileResponse)(nil),       // 61: mica.guest.v1alpha1.WriteFileResponse
+	(*PatchFileRequest)(nil),        // 62: mica.guest.v1alpha1.PatchFileRequest
+	(*PatchFileResponse)(nil),       // 63: mica.guest.v1alpha1.PatchFileResponse
+	(*RemoveFileRequest)(nil),       // 64: mica.guest.v1alpha1.RemoveFileRequest
+	(*RemoveFileResponse)(nil),      // 65: mica.guest.v1alpha1.RemoveFileResponse
+	(*ListFilesRequest)(nil),        // 66: mica.guest.v1alpha1.ListFilesRequest
+	(*FileEntry)(nil),               // 67: mica.guest.v1alpha1.FileEntry
+	(*ListFilesResponse)(nil),       // 68: mica.guest.v1alpha1.ListFilesResponse
+	(*SearchFilesRequest)(nil),      // 69: mica.guest.v1alpha1.SearchFilesRequest
+	(*SearchFilesResponse)(nil),     // 70: mica.guest.v1alpha1.SearchFilesResponse
+	(*TerminateRequest)(nil),        // 71: mica.guest.v1alpha1.TerminateRequest
+	(*TerminateResponse)(nil),       // 72: mica.guest.v1alpha1.TerminateResponse
+	(*FindDiskRequest)(nil),         // 73: mica.guest.v1alpha1.FindDiskRequest
+	(*FindDiskResponse)(nil),        // 74: mica.guest.v1alpha1.FindDiskResponse
+	(*ReleaseDiskRequest)(nil),      // 75: mica.guest.v1alpha1.ReleaseDiskRequest
+	(*ReleaseDiskResponse)(nil),     // 76: mica.guest.v1alpha1.ReleaseDiskResponse
+	(*GrowDiskRequest)(nil),         // 77: mica.guest.v1alpha1.GrowDiskRequest
+	(*GrowDiskResponse)(nil),        // 78: mica.guest.v1alpha1.GrowDiskResponse
+	(*OnlineVcpusRequest)(nil),      // 79: mica.guest.v1alpha1.OnlineVcpusRequest
+	(*OnlineVcpusResponse)(nil),     // 80: mica.guest.v1alpha1.OnlineVcpusResponse
+	(*ApplyPluginsRequest)(nil),     // 81: mica.guest.v1alpha1.ApplyPluginsRequest
+	(*Plugin)(nil),                  // 82: mica.guest.v1alpha1.Plugin
+	(*PluginBase)(nil),              // 83: mica.guest.v1alpha1.PluginBase
+	(*PluginService)(nil),           // 84: mica.guest.v1alpha1.PluginService
+	(*ApplyPluginsResponse)(nil),    // 85: mica.guest.v1alpha1.ApplyPluginsResponse
+	(*RunningService)(nil),          // 86: mica.guest.v1alpha1.RunningService
+	(*HealthRequest)(nil),           // 87: mica.guest.v1alpha1.HealthRequest
+	(*HealthResponse)(nil),          // 88: mica.guest.v1alpha1.HealthResponse
+	(*HelloRequest)(nil),            // 89: mica.guest.v1alpha1.HelloRequest
+	(*HelloResponse)(nil),           // 90: mica.guest.v1alpha1.HelloResponse
+	(*ExecOutputGone)(nil),          // 91: mica.guest.v1alpha1.ExecOutputGone
+	(*BootFailed)(nil),              // 92: mica.guest.v1alpha1.BootFailed
+	(*WrongFileKind)(nil),           // 93: mica.guest.v1alpha1.WrongFileKind
+	(*NotBooted)(nil),               // 94: mica.guest.v1alpha1.NotBooted
+	(*DiskInUse)(nil),               // 95: mica.guest.v1alpha1.DiskInUse
+	(*PluginRefused)(nil),           // 96: mica.guest.v1alpha1.PluginRefused
+	nil,                             // 97: mica.guest.v1alpha1.CreateContainerRequest.EnvEntry
+	nil,                             // 98: mica.guest.v1alpha1.RunConfig.EnvEntry
+	nil,                             // 99: mica.guest.v1alpha1.ExecRequest.EnvEntry
 	(*durationpb.Duration)(nil),     // 100: google.protobuf.Duration
 	(*timestamppb.Timestamp)(nil),   // 101: google.protobuf.Timestamp
 }
 var file_guest_v1alpha1_guest_proto_depIdxs = []int32{
-	26,  // 0: mvmd.guest.v1alpha1.BootRequest.run:type_name -> mvmd.guest.v1alpha1.RunConfig
-	35,  // 1: mvmd.guest.v1alpha1.BootRequest.network:type_name -> mvmd.guest.v1alpha1.NetworkConfig
-	23,  // 2: mvmd.guest.v1alpha1.BootRequest.host_directory:type_name -> mvmd.guest.v1alpha1.HostDirectory
-	10,  // 3: mvmd.guest.v1alpha1.BootRequest.pod:type_name -> mvmd.guest.v1alpha1.PodForm
-	11,  // 4: mvmd.guest.v1alpha1.PodForm.volumes:type_name -> mvmd.guest.v1alpha1.Volume
-	0,   // 5: mvmd.guest.v1alpha1.Volume.medium:type_name -> mvmd.guest.v1alpha1.VolumeMedium
-	97,  // 6: mvmd.guest.v1alpha1.CreateContainerRequest.env:type_name -> mvmd.guest.v1alpha1.CreateContainerRequest.EnvEntry
-	34,  // 7: mvmd.guest.v1alpha1.CreateContainerRequest.files:type_name -> mvmd.guest.v1alpha1.File
-	27,  // 8: mvmd.guest.v1alpha1.CreateContainerRequest.probes:type_name -> mvmd.guest.v1alpha1.Probe
-	13,  // 9: mvmd.guest.v1alpha1.CreateContainerRequest.capabilities:type_name -> mvmd.guest.v1alpha1.Capabilities
-	45,  // 10: mvmd.guest.v1alpha1.CreateContainerRequest.terminal:type_name -> mvmd.guest.v1alpha1.TerminalSize
-	12,  // 11: mvmd.guest.v1alpha1.CreateContainerRequest.mounts:type_name -> mvmd.guest.v1alpha1.VolumeMount
-	1,   // 12: mvmd.guest.v1alpha1.Container.state:type_name -> mvmd.guest.v1alpha1.ContainerState
-	43,  // 13: mvmd.guest.v1alpha1.Container.process:type_name -> mvmd.guest.v1alpha1.ExecRecord
-	25,  // 14: mvmd.guest.v1alpha1.Container.user:type_name -> mvmd.guest.v1alpha1.Ids
-	15,  // 15: mvmd.guest.v1alpha1.CreateContainerResponse.container:type_name -> mvmd.guest.v1alpha1.Container
-	15,  // 16: mvmd.guest.v1alpha1.StartContainerResponse.container:type_name -> mvmd.guest.v1alpha1.Container
-	100, // 17: mvmd.guest.v1alpha1.StopContainerRequest.grace:type_name -> google.protobuf.Duration
-	15,  // 18: mvmd.guest.v1alpha1.StopContainerResponse.container:type_name -> mvmd.guest.v1alpha1.Container
-	25,  // 19: mvmd.guest.v1alpha1.BootResponse.entrypoint_user:type_name -> mvmd.guest.v1alpha1.Ids
-	98,  // 20: mvmd.guest.v1alpha1.RunConfig.env:type_name -> mvmd.guest.v1alpha1.RunConfig.EnvEntry
-	34,  // 21: mvmd.guest.v1alpha1.RunConfig.files:type_name -> mvmd.guest.v1alpha1.File
-	27,  // 22: mvmd.guest.v1alpha1.RunConfig.probes:type_name -> mvmd.guest.v1alpha1.Probe
-	28,  // 23: mvmd.guest.v1alpha1.Probe.exec:type_name -> mvmd.guest.v1alpha1.ExecProbe
-	29,  // 24: mvmd.guest.v1alpha1.Probe.tcp:type_name -> mvmd.guest.v1alpha1.TcpProbe
-	30,  // 25: mvmd.guest.v1alpha1.Probe.http_get:type_name -> mvmd.guest.v1alpha1.HttpGetProbe
-	100, // 26: mvmd.guest.v1alpha1.Probe.initial_delay:type_name -> google.protobuf.Duration
-	100, // 27: mvmd.guest.v1alpha1.Probe.period:type_name -> google.protobuf.Duration
-	100, // 28: mvmd.guest.v1alpha1.Probe.timeout:type_name -> google.protobuf.Duration
-	2,   // 29: mvmd.guest.v1alpha1.ProbeResult.status:type_name -> mvmd.guest.v1alpha1.ProbeStatus
-	101, // 30: mvmd.guest.v1alpha1.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
-	31,  // 31: mvmd.guest.v1alpha1.WatchProbesResponse.result:type_name -> mvmd.guest.v1alpha1.ProbeResult
-	36,  // 32: mvmd.guest.v1alpha1.NetworkConfig.ipv4:type_name -> mvmd.guest.v1alpha1.Ipv4Config
-	37,  // 33: mvmd.guest.v1alpha1.NetworkConfig.ipv6:type_name -> mvmd.guest.v1alpha1.Ipv6Config
-	35,  // 34: mvmd.guest.v1alpha1.UpdateNetworkRequest.network:type_name -> mvmd.guest.v1alpha1.NetworkConfig
-	35,  // 35: mvmd.guest.v1alpha1.CatchUpRequest.network:type_name -> mvmd.guest.v1alpha1.NetworkConfig
-	41,  // 36: mvmd.guest.v1alpha1.CatchUpRequest.identity:type_name -> mvmd.guest.v1alpha1.GuestIdentity
-	3,   // 37: mvmd.guest.v1alpha1.ExecRecord.status:type_name -> mvmd.guest.v1alpha1.ExecStatus
-	101, // 38: mvmd.guest.v1alpha1.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
-	99,  // 39: mvmd.guest.v1alpha1.ExecRequest.env:type_name -> mvmd.guest.v1alpha1.ExecRequest.EnvEntry
-	45,  // 40: mvmd.guest.v1alpha1.ExecRequest.terminal:type_name -> mvmd.guest.v1alpha1.TerminalSize
-	43,  // 41: mvmd.guest.v1alpha1.ExecResponse.record:type_name -> mvmd.guest.v1alpha1.ExecRecord
-	4,   // 42: mvmd.guest.v1alpha1.OutputChunk.stream:type_name -> mvmd.guest.v1alpha1.OutputStream
-	48,  // 43: mvmd.guest.v1alpha1.ReadExecOutputResponse.chunk:type_name -> mvmd.guest.v1alpha1.OutputChunk
-	43,  // 44: mvmd.guest.v1alpha1.ReadExecOutputResponse.record:type_name -> mvmd.guest.v1alpha1.ExecRecord
-	45,  // 45: mvmd.guest.v1alpha1.ResizeTerminalRequest.size:type_name -> mvmd.guest.v1alpha1.TerminalSize
-	25,  // 46: mvmd.guest.v1alpha1.WriteFileStart.owner:type_name -> mvmd.guest.v1alpha1.Ids
-	58,  // 47: mvmd.guest.v1alpha1.WriteFileRequest.start:type_name -> mvmd.guest.v1alpha1.WriteFileStart
-	59,  // 48: mvmd.guest.v1alpha1.WriteFileRequest.end:type_name -> mvmd.guest.v1alpha1.WriteFileEnd
-	25,  // 49: mvmd.guest.v1alpha1.PatchFileRequest.owner:type_name -> mvmd.guest.v1alpha1.Ids
-	5,   // 50: mvmd.guest.v1alpha1.PatchFileResponse.outcome:type_name -> mvmd.guest.v1alpha1.PatchOutcome
-	6,   // 51: mvmd.guest.v1alpha1.FileEntry.kind:type_name -> mvmd.guest.v1alpha1.EntryKind
-	67,  // 52: mvmd.guest.v1alpha1.ListFilesResponse.entries:type_name -> mvmd.guest.v1alpha1.FileEntry
-	67,  // 53: mvmd.guest.v1alpha1.SearchFilesResponse.matches:type_name -> mvmd.guest.v1alpha1.FileEntry
-	82,  // 54: mvmd.guest.v1alpha1.ApplyPluginsRequest.plugins:type_name -> mvmd.guest.v1alpha1.Plugin
-	83,  // 55: mvmd.guest.v1alpha1.Plugin.base:type_name -> mvmd.guest.v1alpha1.PluginBase
-	84,  // 56: mvmd.guest.v1alpha1.Plugin.services:type_name -> mvmd.guest.v1alpha1.PluginService
-	86,  // 57: mvmd.guest.v1alpha1.ApplyPluginsResponse.services:type_name -> mvmd.guest.v1alpha1.RunningService
-	7,   // 58: mvmd.guest.v1alpha1.BootFailed.step:type_name -> mvmd.guest.v1alpha1.BootStep
-	6,   // 59: mvmd.guest.v1alpha1.WrongFileKind.expected:type_name -> mvmd.guest.v1alpha1.EntryKind
-	8,   // 60: mvmd.guest.v1alpha1.NotBooted.state:type_name -> mvmd.guest.v1alpha1.BootState
-	9,   // 61: mvmd.guest.v1alpha1.GuestService.Boot:input_type -> mvmd.guest.v1alpha1.BootRequest
-	38,  // 62: mvmd.guest.v1alpha1.GuestService.UpdateNetwork:input_type -> mvmd.guest.v1alpha1.UpdateNetworkRequest
-	40,  // 63: mvmd.guest.v1alpha1.GuestService.CatchUp:input_type -> mvmd.guest.v1alpha1.CatchUpRequest
-	14,  // 64: mvmd.guest.v1alpha1.GuestService.CreateContainer:input_type -> mvmd.guest.v1alpha1.CreateContainerRequest
-	17,  // 65: mvmd.guest.v1alpha1.GuestService.StartContainer:input_type -> mvmd.guest.v1alpha1.StartContainerRequest
-	19,  // 66: mvmd.guest.v1alpha1.GuestService.StopContainer:input_type -> mvmd.guest.v1alpha1.StopContainerRequest
-	21,  // 67: mvmd.guest.v1alpha1.GuestService.DeleteContainer:input_type -> mvmd.guest.v1alpha1.DeleteContainerRequest
-	44,  // 68: mvmd.guest.v1alpha1.GuestService.Exec:input_type -> mvmd.guest.v1alpha1.ExecRequest
-	47,  // 69: mvmd.guest.v1alpha1.GuestService.ReadExecOutput:input_type -> mvmd.guest.v1alpha1.ReadExecOutputRequest
-	50,  // 70: mvmd.guest.v1alpha1.GuestService.Signal:input_type -> mvmd.guest.v1alpha1.SignalRequest
-	52,  // 71: mvmd.guest.v1alpha1.GuestService.WriteExecInput:input_type -> mvmd.guest.v1alpha1.WriteExecInputRequest
-	54,  // 72: mvmd.guest.v1alpha1.GuestService.ResizeTerminal:input_type -> mvmd.guest.v1alpha1.ResizeTerminalRequest
-	32,  // 73: mvmd.guest.v1alpha1.GuestService.WatchProbes:input_type -> mvmd.guest.v1alpha1.WatchProbesRequest
-	56,  // 74: mvmd.guest.v1alpha1.GuestService.ReadFile:input_type -> mvmd.guest.v1alpha1.ReadFileRequest
-	60,  // 75: mvmd.guest.v1alpha1.GuestService.WriteFile:input_type -> mvmd.guest.v1alpha1.WriteFileRequest
-	62,  // 76: mvmd.guest.v1alpha1.GuestService.PatchFile:input_type -> mvmd.guest.v1alpha1.PatchFileRequest
-	64,  // 77: mvmd.guest.v1alpha1.GuestService.RemoveFile:input_type -> mvmd.guest.v1alpha1.RemoveFileRequest
-	66,  // 78: mvmd.guest.v1alpha1.GuestService.ListFiles:input_type -> mvmd.guest.v1alpha1.ListFilesRequest
-	69,  // 79: mvmd.guest.v1alpha1.GuestService.SearchFiles:input_type -> mvmd.guest.v1alpha1.SearchFilesRequest
-	71,  // 80: mvmd.guest.v1alpha1.GuestService.Terminate:input_type -> mvmd.guest.v1alpha1.TerminateRequest
-	73,  // 81: mvmd.guest.v1alpha1.GuestService.FindDisk:input_type -> mvmd.guest.v1alpha1.FindDiskRequest
-	75,  // 82: mvmd.guest.v1alpha1.GuestService.ReleaseDisk:input_type -> mvmd.guest.v1alpha1.ReleaseDiskRequest
-	77,  // 83: mvmd.guest.v1alpha1.GuestService.GrowDisk:input_type -> mvmd.guest.v1alpha1.GrowDiskRequest
-	79,  // 84: mvmd.guest.v1alpha1.GuestService.OnlineVcpus:input_type -> mvmd.guest.v1alpha1.OnlineVcpusRequest
-	81,  // 85: mvmd.guest.v1alpha1.GuestService.ApplyPlugins:input_type -> mvmd.guest.v1alpha1.ApplyPluginsRequest
-	87,  // 86: mvmd.guest.v1alpha1.GuestService.Health:input_type -> mvmd.guest.v1alpha1.HealthRequest
-	89,  // 87: mvmd.guest.v1alpha1.GuestService.Hello:input_type -> mvmd.guest.v1alpha1.HelloRequest
-	24,  // 88: mvmd.guest.v1alpha1.GuestService.Boot:output_type -> mvmd.guest.v1alpha1.BootResponse
-	39,  // 89: mvmd.guest.v1alpha1.GuestService.UpdateNetwork:output_type -> mvmd.guest.v1alpha1.UpdateNetworkResponse
-	42,  // 90: mvmd.guest.v1alpha1.GuestService.CatchUp:output_type -> mvmd.guest.v1alpha1.CatchUpResponse
-	16,  // 91: mvmd.guest.v1alpha1.GuestService.CreateContainer:output_type -> mvmd.guest.v1alpha1.CreateContainerResponse
-	18,  // 92: mvmd.guest.v1alpha1.GuestService.StartContainer:output_type -> mvmd.guest.v1alpha1.StartContainerResponse
-	20,  // 93: mvmd.guest.v1alpha1.GuestService.StopContainer:output_type -> mvmd.guest.v1alpha1.StopContainerResponse
-	22,  // 94: mvmd.guest.v1alpha1.GuestService.DeleteContainer:output_type -> mvmd.guest.v1alpha1.DeleteContainerResponse
-	46,  // 95: mvmd.guest.v1alpha1.GuestService.Exec:output_type -> mvmd.guest.v1alpha1.ExecResponse
-	49,  // 96: mvmd.guest.v1alpha1.GuestService.ReadExecOutput:output_type -> mvmd.guest.v1alpha1.ReadExecOutputResponse
-	51,  // 97: mvmd.guest.v1alpha1.GuestService.Signal:output_type -> mvmd.guest.v1alpha1.SignalResponse
-	53,  // 98: mvmd.guest.v1alpha1.GuestService.WriteExecInput:output_type -> mvmd.guest.v1alpha1.WriteExecInputResponse
-	55,  // 99: mvmd.guest.v1alpha1.GuestService.ResizeTerminal:output_type -> mvmd.guest.v1alpha1.ResizeTerminalResponse
-	33,  // 100: mvmd.guest.v1alpha1.GuestService.WatchProbes:output_type -> mvmd.guest.v1alpha1.WatchProbesResponse
-	57,  // 101: mvmd.guest.v1alpha1.GuestService.ReadFile:output_type -> mvmd.guest.v1alpha1.ReadFileResponse
-	61,  // 102: mvmd.guest.v1alpha1.GuestService.WriteFile:output_type -> mvmd.guest.v1alpha1.WriteFileResponse
-	63,  // 103: mvmd.guest.v1alpha1.GuestService.PatchFile:output_type -> mvmd.guest.v1alpha1.PatchFileResponse
-	65,  // 104: mvmd.guest.v1alpha1.GuestService.RemoveFile:output_type -> mvmd.guest.v1alpha1.RemoveFileResponse
-	68,  // 105: mvmd.guest.v1alpha1.GuestService.ListFiles:output_type -> mvmd.guest.v1alpha1.ListFilesResponse
-	70,  // 106: mvmd.guest.v1alpha1.GuestService.SearchFiles:output_type -> mvmd.guest.v1alpha1.SearchFilesResponse
-	72,  // 107: mvmd.guest.v1alpha1.GuestService.Terminate:output_type -> mvmd.guest.v1alpha1.TerminateResponse
-	74,  // 108: mvmd.guest.v1alpha1.GuestService.FindDisk:output_type -> mvmd.guest.v1alpha1.FindDiskResponse
-	76,  // 109: mvmd.guest.v1alpha1.GuestService.ReleaseDisk:output_type -> mvmd.guest.v1alpha1.ReleaseDiskResponse
-	78,  // 110: mvmd.guest.v1alpha1.GuestService.GrowDisk:output_type -> mvmd.guest.v1alpha1.GrowDiskResponse
-	80,  // 111: mvmd.guest.v1alpha1.GuestService.OnlineVcpus:output_type -> mvmd.guest.v1alpha1.OnlineVcpusResponse
-	85,  // 112: mvmd.guest.v1alpha1.GuestService.ApplyPlugins:output_type -> mvmd.guest.v1alpha1.ApplyPluginsResponse
-	88,  // 113: mvmd.guest.v1alpha1.GuestService.Health:output_type -> mvmd.guest.v1alpha1.HealthResponse
-	90,  // 114: mvmd.guest.v1alpha1.GuestService.Hello:output_type -> mvmd.guest.v1alpha1.HelloResponse
+	26,  // 0: mica.guest.v1alpha1.BootRequest.run:type_name -> mica.guest.v1alpha1.RunConfig
+	35,  // 1: mica.guest.v1alpha1.BootRequest.network:type_name -> mica.guest.v1alpha1.NetworkConfig
+	23,  // 2: mica.guest.v1alpha1.BootRequest.host_directory:type_name -> mica.guest.v1alpha1.HostDirectory
+	10,  // 3: mica.guest.v1alpha1.BootRequest.pod:type_name -> mica.guest.v1alpha1.PodForm
+	11,  // 4: mica.guest.v1alpha1.PodForm.volumes:type_name -> mica.guest.v1alpha1.Volume
+	0,   // 5: mica.guest.v1alpha1.Volume.medium:type_name -> mica.guest.v1alpha1.VolumeMedium
+	97,  // 6: mica.guest.v1alpha1.CreateContainerRequest.env:type_name -> mica.guest.v1alpha1.CreateContainerRequest.EnvEntry
+	34,  // 7: mica.guest.v1alpha1.CreateContainerRequest.files:type_name -> mica.guest.v1alpha1.File
+	27,  // 8: mica.guest.v1alpha1.CreateContainerRequest.probes:type_name -> mica.guest.v1alpha1.Probe
+	13,  // 9: mica.guest.v1alpha1.CreateContainerRequest.capabilities:type_name -> mica.guest.v1alpha1.Capabilities
+	45,  // 10: mica.guest.v1alpha1.CreateContainerRequest.terminal:type_name -> mica.guest.v1alpha1.TerminalSize
+	12,  // 11: mica.guest.v1alpha1.CreateContainerRequest.mounts:type_name -> mica.guest.v1alpha1.VolumeMount
+	1,   // 12: mica.guest.v1alpha1.Container.state:type_name -> mica.guest.v1alpha1.ContainerState
+	43,  // 13: mica.guest.v1alpha1.Container.process:type_name -> mica.guest.v1alpha1.ExecRecord
+	25,  // 14: mica.guest.v1alpha1.Container.user:type_name -> mica.guest.v1alpha1.Ids
+	15,  // 15: mica.guest.v1alpha1.CreateContainerResponse.container:type_name -> mica.guest.v1alpha1.Container
+	15,  // 16: mica.guest.v1alpha1.StartContainerResponse.container:type_name -> mica.guest.v1alpha1.Container
+	100, // 17: mica.guest.v1alpha1.StopContainerRequest.grace:type_name -> google.protobuf.Duration
+	15,  // 18: mica.guest.v1alpha1.StopContainerResponse.container:type_name -> mica.guest.v1alpha1.Container
+	25,  // 19: mica.guest.v1alpha1.BootResponse.entrypoint_user:type_name -> mica.guest.v1alpha1.Ids
+	98,  // 20: mica.guest.v1alpha1.RunConfig.env:type_name -> mica.guest.v1alpha1.RunConfig.EnvEntry
+	34,  // 21: mica.guest.v1alpha1.RunConfig.files:type_name -> mica.guest.v1alpha1.File
+	27,  // 22: mica.guest.v1alpha1.RunConfig.probes:type_name -> mica.guest.v1alpha1.Probe
+	28,  // 23: mica.guest.v1alpha1.Probe.exec:type_name -> mica.guest.v1alpha1.ExecProbe
+	29,  // 24: mica.guest.v1alpha1.Probe.tcp:type_name -> mica.guest.v1alpha1.TcpProbe
+	30,  // 25: mica.guest.v1alpha1.Probe.http_get:type_name -> mica.guest.v1alpha1.HttpGetProbe
+	100, // 26: mica.guest.v1alpha1.Probe.initial_delay:type_name -> google.protobuf.Duration
+	100, // 27: mica.guest.v1alpha1.Probe.period:type_name -> google.protobuf.Duration
+	100, // 28: mica.guest.v1alpha1.Probe.timeout:type_name -> google.protobuf.Duration
+	2,   // 29: mica.guest.v1alpha1.ProbeResult.status:type_name -> mica.guest.v1alpha1.ProbeStatus
+	101, // 30: mica.guest.v1alpha1.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
+	31,  // 31: mica.guest.v1alpha1.WatchProbesResponse.result:type_name -> mica.guest.v1alpha1.ProbeResult
+	36,  // 32: mica.guest.v1alpha1.NetworkConfig.ipv4:type_name -> mica.guest.v1alpha1.Ipv4Config
+	37,  // 33: mica.guest.v1alpha1.NetworkConfig.ipv6:type_name -> mica.guest.v1alpha1.Ipv6Config
+	35,  // 34: mica.guest.v1alpha1.UpdateNetworkRequest.network:type_name -> mica.guest.v1alpha1.NetworkConfig
+	35,  // 35: mica.guest.v1alpha1.CatchUpRequest.network:type_name -> mica.guest.v1alpha1.NetworkConfig
+	41,  // 36: mica.guest.v1alpha1.CatchUpRequest.identity:type_name -> mica.guest.v1alpha1.GuestIdentity
+	3,   // 37: mica.guest.v1alpha1.ExecRecord.status:type_name -> mica.guest.v1alpha1.ExecStatus
+	101, // 38: mica.guest.v1alpha1.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
+	99,  // 39: mica.guest.v1alpha1.ExecRequest.env:type_name -> mica.guest.v1alpha1.ExecRequest.EnvEntry
+	45,  // 40: mica.guest.v1alpha1.ExecRequest.terminal:type_name -> mica.guest.v1alpha1.TerminalSize
+	43,  // 41: mica.guest.v1alpha1.ExecResponse.record:type_name -> mica.guest.v1alpha1.ExecRecord
+	4,   // 42: mica.guest.v1alpha1.OutputChunk.stream:type_name -> mica.guest.v1alpha1.OutputStream
+	48,  // 43: mica.guest.v1alpha1.ReadExecOutputResponse.chunk:type_name -> mica.guest.v1alpha1.OutputChunk
+	43,  // 44: mica.guest.v1alpha1.ReadExecOutputResponse.record:type_name -> mica.guest.v1alpha1.ExecRecord
+	45,  // 45: mica.guest.v1alpha1.ResizeTerminalRequest.size:type_name -> mica.guest.v1alpha1.TerminalSize
+	25,  // 46: mica.guest.v1alpha1.WriteFileStart.owner:type_name -> mica.guest.v1alpha1.Ids
+	58,  // 47: mica.guest.v1alpha1.WriteFileRequest.start:type_name -> mica.guest.v1alpha1.WriteFileStart
+	59,  // 48: mica.guest.v1alpha1.WriteFileRequest.end:type_name -> mica.guest.v1alpha1.WriteFileEnd
+	25,  // 49: mica.guest.v1alpha1.PatchFileRequest.owner:type_name -> mica.guest.v1alpha1.Ids
+	5,   // 50: mica.guest.v1alpha1.PatchFileResponse.outcome:type_name -> mica.guest.v1alpha1.PatchOutcome
+	6,   // 51: mica.guest.v1alpha1.FileEntry.kind:type_name -> mica.guest.v1alpha1.EntryKind
+	67,  // 52: mica.guest.v1alpha1.ListFilesResponse.entries:type_name -> mica.guest.v1alpha1.FileEntry
+	67,  // 53: mica.guest.v1alpha1.SearchFilesResponse.matches:type_name -> mica.guest.v1alpha1.FileEntry
+	82,  // 54: mica.guest.v1alpha1.ApplyPluginsRequest.plugins:type_name -> mica.guest.v1alpha1.Plugin
+	83,  // 55: mica.guest.v1alpha1.Plugin.base:type_name -> mica.guest.v1alpha1.PluginBase
+	84,  // 56: mica.guest.v1alpha1.Plugin.services:type_name -> mica.guest.v1alpha1.PluginService
+	86,  // 57: mica.guest.v1alpha1.ApplyPluginsResponse.services:type_name -> mica.guest.v1alpha1.RunningService
+	7,   // 58: mica.guest.v1alpha1.BootFailed.step:type_name -> mica.guest.v1alpha1.BootStep
+	6,   // 59: mica.guest.v1alpha1.WrongFileKind.expected:type_name -> mica.guest.v1alpha1.EntryKind
+	8,   // 60: mica.guest.v1alpha1.NotBooted.state:type_name -> mica.guest.v1alpha1.BootState
+	9,   // 61: mica.guest.v1alpha1.GuestService.Boot:input_type -> mica.guest.v1alpha1.BootRequest
+	38,  // 62: mica.guest.v1alpha1.GuestService.UpdateNetwork:input_type -> mica.guest.v1alpha1.UpdateNetworkRequest
+	40,  // 63: mica.guest.v1alpha1.GuestService.CatchUp:input_type -> mica.guest.v1alpha1.CatchUpRequest
+	14,  // 64: mica.guest.v1alpha1.GuestService.CreateContainer:input_type -> mica.guest.v1alpha1.CreateContainerRequest
+	17,  // 65: mica.guest.v1alpha1.GuestService.StartContainer:input_type -> mica.guest.v1alpha1.StartContainerRequest
+	19,  // 66: mica.guest.v1alpha1.GuestService.StopContainer:input_type -> mica.guest.v1alpha1.StopContainerRequest
+	21,  // 67: mica.guest.v1alpha1.GuestService.DeleteContainer:input_type -> mica.guest.v1alpha1.DeleteContainerRequest
+	44,  // 68: mica.guest.v1alpha1.GuestService.Exec:input_type -> mica.guest.v1alpha1.ExecRequest
+	47,  // 69: mica.guest.v1alpha1.GuestService.ReadExecOutput:input_type -> mica.guest.v1alpha1.ReadExecOutputRequest
+	50,  // 70: mica.guest.v1alpha1.GuestService.Signal:input_type -> mica.guest.v1alpha1.SignalRequest
+	52,  // 71: mica.guest.v1alpha1.GuestService.WriteExecInput:input_type -> mica.guest.v1alpha1.WriteExecInputRequest
+	54,  // 72: mica.guest.v1alpha1.GuestService.ResizeTerminal:input_type -> mica.guest.v1alpha1.ResizeTerminalRequest
+	32,  // 73: mica.guest.v1alpha1.GuestService.WatchProbes:input_type -> mica.guest.v1alpha1.WatchProbesRequest
+	56,  // 74: mica.guest.v1alpha1.GuestService.ReadFile:input_type -> mica.guest.v1alpha1.ReadFileRequest
+	60,  // 75: mica.guest.v1alpha1.GuestService.WriteFile:input_type -> mica.guest.v1alpha1.WriteFileRequest
+	62,  // 76: mica.guest.v1alpha1.GuestService.PatchFile:input_type -> mica.guest.v1alpha1.PatchFileRequest
+	64,  // 77: mica.guest.v1alpha1.GuestService.RemoveFile:input_type -> mica.guest.v1alpha1.RemoveFileRequest
+	66,  // 78: mica.guest.v1alpha1.GuestService.ListFiles:input_type -> mica.guest.v1alpha1.ListFilesRequest
+	69,  // 79: mica.guest.v1alpha1.GuestService.SearchFiles:input_type -> mica.guest.v1alpha1.SearchFilesRequest
+	71,  // 80: mica.guest.v1alpha1.GuestService.Terminate:input_type -> mica.guest.v1alpha1.TerminateRequest
+	73,  // 81: mica.guest.v1alpha1.GuestService.FindDisk:input_type -> mica.guest.v1alpha1.FindDiskRequest
+	75,  // 82: mica.guest.v1alpha1.GuestService.ReleaseDisk:input_type -> mica.guest.v1alpha1.ReleaseDiskRequest
+	77,  // 83: mica.guest.v1alpha1.GuestService.GrowDisk:input_type -> mica.guest.v1alpha1.GrowDiskRequest
+	79,  // 84: mica.guest.v1alpha1.GuestService.OnlineVcpus:input_type -> mica.guest.v1alpha1.OnlineVcpusRequest
+	81,  // 85: mica.guest.v1alpha1.GuestService.ApplyPlugins:input_type -> mica.guest.v1alpha1.ApplyPluginsRequest
+	87,  // 86: mica.guest.v1alpha1.GuestService.Health:input_type -> mica.guest.v1alpha1.HealthRequest
+	89,  // 87: mica.guest.v1alpha1.GuestService.Hello:input_type -> mica.guest.v1alpha1.HelloRequest
+	24,  // 88: mica.guest.v1alpha1.GuestService.Boot:output_type -> mica.guest.v1alpha1.BootResponse
+	39,  // 89: mica.guest.v1alpha1.GuestService.UpdateNetwork:output_type -> mica.guest.v1alpha1.UpdateNetworkResponse
+	42,  // 90: mica.guest.v1alpha1.GuestService.CatchUp:output_type -> mica.guest.v1alpha1.CatchUpResponse
+	16,  // 91: mica.guest.v1alpha1.GuestService.CreateContainer:output_type -> mica.guest.v1alpha1.CreateContainerResponse
+	18,  // 92: mica.guest.v1alpha1.GuestService.StartContainer:output_type -> mica.guest.v1alpha1.StartContainerResponse
+	20,  // 93: mica.guest.v1alpha1.GuestService.StopContainer:output_type -> mica.guest.v1alpha1.StopContainerResponse
+	22,  // 94: mica.guest.v1alpha1.GuestService.DeleteContainer:output_type -> mica.guest.v1alpha1.DeleteContainerResponse
+	46,  // 95: mica.guest.v1alpha1.GuestService.Exec:output_type -> mica.guest.v1alpha1.ExecResponse
+	49,  // 96: mica.guest.v1alpha1.GuestService.ReadExecOutput:output_type -> mica.guest.v1alpha1.ReadExecOutputResponse
+	51,  // 97: mica.guest.v1alpha1.GuestService.Signal:output_type -> mica.guest.v1alpha1.SignalResponse
+	53,  // 98: mica.guest.v1alpha1.GuestService.WriteExecInput:output_type -> mica.guest.v1alpha1.WriteExecInputResponse
+	55,  // 99: mica.guest.v1alpha1.GuestService.ResizeTerminal:output_type -> mica.guest.v1alpha1.ResizeTerminalResponse
+	33,  // 100: mica.guest.v1alpha1.GuestService.WatchProbes:output_type -> mica.guest.v1alpha1.WatchProbesResponse
+	57,  // 101: mica.guest.v1alpha1.GuestService.ReadFile:output_type -> mica.guest.v1alpha1.ReadFileResponse
+	61,  // 102: mica.guest.v1alpha1.GuestService.WriteFile:output_type -> mica.guest.v1alpha1.WriteFileResponse
+	63,  // 103: mica.guest.v1alpha1.GuestService.PatchFile:output_type -> mica.guest.v1alpha1.PatchFileResponse
+	65,  // 104: mica.guest.v1alpha1.GuestService.RemoveFile:output_type -> mica.guest.v1alpha1.RemoveFileResponse
+	68,  // 105: mica.guest.v1alpha1.GuestService.ListFiles:output_type -> mica.guest.v1alpha1.ListFilesResponse
+	70,  // 106: mica.guest.v1alpha1.GuestService.SearchFiles:output_type -> mica.guest.v1alpha1.SearchFilesResponse
+	72,  // 107: mica.guest.v1alpha1.GuestService.Terminate:output_type -> mica.guest.v1alpha1.TerminateResponse
+	74,  // 108: mica.guest.v1alpha1.GuestService.FindDisk:output_type -> mica.guest.v1alpha1.FindDiskResponse
+	76,  // 109: mica.guest.v1alpha1.GuestService.ReleaseDisk:output_type -> mica.guest.v1alpha1.ReleaseDiskResponse
+	78,  // 110: mica.guest.v1alpha1.GuestService.GrowDisk:output_type -> mica.guest.v1alpha1.GrowDiskResponse
+	80,  // 111: mica.guest.v1alpha1.GuestService.OnlineVcpus:output_type -> mica.guest.v1alpha1.OnlineVcpusResponse
+	85,  // 112: mica.guest.v1alpha1.GuestService.ApplyPlugins:output_type -> mica.guest.v1alpha1.ApplyPluginsResponse
+	88,  // 113: mica.guest.v1alpha1.GuestService.Health:output_type -> mica.guest.v1alpha1.HealthResponse
+	90,  // 114: mica.guest.v1alpha1.GuestService.Hello:output_type -> mica.guest.v1alpha1.HelloResponse
 	88,  // [88:115] is the sub-list for method output_type
 	61,  // [61:88] is the sub-list for method input_type
 	61,  // [61:61] is the sub-list for extension type_name

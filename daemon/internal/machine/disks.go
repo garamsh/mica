@@ -200,7 +200,7 @@ func (s *service) give(ctx context.Context, owner DiskOwner, disks ...DiskID) er
 	return nil
 }
 
-// reclaim makes the files of the disks mvmd's again. A disk the node no longer
+// reclaim makes the files of the disks micad's again. A disk the node no longer
 // holds has no file to give back.
 func (s *service) reclaim(ctx context.Context, disks ...DiskID) error {
 	var errs []error
@@ -212,7 +212,7 @@ func (s *service) reclaim(ctx context.Context, disks ...DiskID) error {
 	return errors.Join(errs...)
 }
 
-// giveBack ends a Machine's hold on the disks: the files are mvmd's again and
+// giveBack ends a Machine's hold on the disks: the files are micad's again and
 // the holder slots are free, whether or not the first succeeded.
 func (s *service) giveBack(ctx context.Context, disks ...DiskID) error {
 	defer s.release(disks...)
@@ -572,7 +572,7 @@ func (s *service) converge(ctx context.Context, rec *Record, a DiskAttachment) e
 }
 
 // diverged marks the Machine Faulted when the VMM and the guest disagree about
-// a disk and mvmd could not bring them back together.
+// a disk and micad could not bring them back together.
 func (s *service) diverged(rec *Record, format string, args ...any) error {
 	faulted := rec.Machine.clone()
 	faulted.State = StateFaulted
@@ -646,7 +646,7 @@ func (s *service) DetachDisk(ctx context.Context, id MachineID, disk DiskID) err
 		return fail(ErrFailed, "record the release of disk %q: %v", disk, err)
 	}
 	if err := s.giveBack(ctx, disk); err != nil {
-		return fail(ErrFailed, "disk %q is detached and could not be given back to mvmd: %v", disk, err)
+		return fail(ErrFailed, "disk %q is detached and could not be given back to micad: %v", disk, err)
 	}
 	return nil
 }

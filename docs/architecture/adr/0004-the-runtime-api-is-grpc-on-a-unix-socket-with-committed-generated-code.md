@@ -11,7 +11,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 Forces:
 
-- The client, gaon's Node Agent, runs on the same node as mvmd, as containerd's client does.
+- The client, gaon's Node Agent, runs on the same node as micad, as containerd's client does.
 - The Driver contract is already shaped for gRPC (discussions#2 §5 design principle 5), and a guest channel is to come, so one RPC stack can serve all three.
 - The version rule in runtime-api.md §Scope and version needs an encoding with a defined compatibility discipline.
 - Events, console, exec output and file transfer are streams.
@@ -21,7 +21,7 @@ Forces:
 
 - **Wire and transport.** The runtime API is a gRPC service defined in Protocol Buffers, served on a Unix domain socket on the node.
 - **Authentication.** The socket's filesystem permissions: only the owning user and group may connect. There is no network listener.
-- **Version in the package.** The protobuf package and the Go package path carry the version (`mvmd.runtime.v1alpha1`, `lib/runtimeapi/v1alpha1`). A breaking change is a new package beside it.
+- **Version in the package.** The protobuf package and the Go package path carry the version (`mica.runtime.v1alpha1`, `lib/runtimeapi/v1alpha1`). A breaking change is a new package beside it.
 - **Generated code is committed.** The `.proto` files are the authored source; the generated Go is committed, and a check fails when regenerating changes any committed file.
 - **Generator pinned in the module system.** `buf` and the two Go plugins are Go programs, pinned as `tool` directives in their own module, `tooling/protogen/go.mod`, apart from the library's `go.mod` so that a consumer's dependency graph does not carry the generator's. Only released versions are pinned, and `protoc-gen-go` is at the version of the library's `google.golang.org/protobuf`; the lint entry point fails when they differ.
 

@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/plugin
+module github.com/garamsh/mica/lib/plugin
 
 go 1.26.0
 

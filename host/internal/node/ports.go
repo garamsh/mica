@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // AnnotationExposedPorts is the Sandbox annotation that records the guest

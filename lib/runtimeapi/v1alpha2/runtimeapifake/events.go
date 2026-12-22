@@ -3,7 +3,7 @@ package runtimeapifake
 import (
 	"slices"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // emit appends an event under the next sequence number, drops the oldest past the retention, and

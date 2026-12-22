@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var stable, next = machine.KernelFile{Path: "/kernels/stable", SHA256: "digest-stable"}, machine.KernelFile{Path: "/kernels/next", SHA256: "digest-next"}

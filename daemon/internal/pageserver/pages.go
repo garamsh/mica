@@ -17,7 +17,7 @@ import (
 // the memory file per page, each a little-endian uint64 that is a multiple of
 // MinPage. The page server writes one while it records a restore and reads one
 // to fetch its pages before the guest asks for them.
-const pagesMagic = "mvmpgl01"
+const pagesMagic = "micapg01"
 
 // MinPage is the smallest page a guest region has, which every offset of a
 // page list is a multiple of.

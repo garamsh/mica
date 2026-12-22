@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/pinnedfile"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/pinnedfile"
 )
 
 const (
@@ -98,6 +98,6 @@ func RunPath(dirs RunDirs, id machine.MachineID, name string) (string, error) {
 }
 
 // InRun is the path of a file of the run directory in the VMM's root, which is
-// what the VMM is told; mvmd itself reaches the file at the run directory's
+// what the VMM is told; micad itself reaches the file at the run directory's
 // host path.
 func InRun(name string) string { return filepath.Join(machine.InRunDir, name) }

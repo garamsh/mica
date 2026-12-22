@@ -19,10 +19,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fakeSnapshots holds SandboxSnapshots in memory as the API server would:
@@ -253,7 +253,7 @@ func TestASandboxSnapshotIsTakenRestoredIntoANewSandboxAndDeleted(t *testing.T) 
 	require.True(t, f.snapshots.has("team-a", "snap"), "the finalizer holds it")
 	require.NoError(t, f.sn.pass(t.Context()))
 	assert.False(t, f.snapshots.has("team-a", "snap"), "it goes once its snapshot is deleted")
-	assert.Empty(t, f.rt.heldSnapshots(), "the snapshot is deleted on mvmd, blobs and all")
+	assert.Empty(t, f.rt.heldSnapshots(), "the snapshot is deleted on micad, blobs and all")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-2"), "a VM restored from it runs on")
 }
 
@@ -413,7 +413,7 @@ func TestDeviceRefusal(t *testing.T) {
 
 // A node agent leaves alone another node's SandboxSnapshot being deleted,
 // whether or not the cluster still holds that node: its node agent, or
-// mvm-controller once the node is gone, lets it go. The control is this
+// mica-controller once the node is gone, lets it go. The control is this
 // node's own, let go in the same pass.
 func TestAnotherNodesSnapshotIsLeftAlone(t *testing.T) {
 	other := sandboxSnapshot("team-a", "other", "ws-elsewhere", "u1")
@@ -431,5 +431,5 @@ func TestAnotherNodesSnapshotIsLeftAlone(t *testing.T) {
 	require.NoError(t, f.sn.pass(t.Context()))
 	assert.True(t, f.snapshots.has("team-a", "other"), "another node's SandboxSnapshot keeps its finalizer")
 	assert.False(t, f.snapshots.has("team-a", "own"), "this node's own is let go")
-	assert.NotContains(t, f.rt.callsMade(), "DeleteSnapshot "+snapshotIDOf(other), "this node's mvmd holds none of it")
+	assert.NotContains(t, f.rt.callsMade(), "DeleteSnapshot "+snapshotIDOf(other), "this node's micad holds none of it")
 }

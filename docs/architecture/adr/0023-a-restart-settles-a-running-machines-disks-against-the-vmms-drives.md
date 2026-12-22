@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#125, from [ADR 0022](./0022-the-guest-finds-a-hot-plugged-disk-by-rescan-and-releases-it-before-the-unplug.md). A hot attach on a Running Machine is three steps in order: the record lists the disk, the Driver puts it on the VMM, the guest finds it. The daemon can die after any of them. After a restart the record says the disk is attached, and a repeated attach answered from the record says so too, though the VMM or the guest may lack it. The Machine would report a disk as attached and healthy that the guest cannot use.
+Raised as garamsh/mica#125, from [ADR 0022](./0022-the-guest-finds-a-hot-plugged-disk-by-rescan-and-releases-it-before-the-unplug.md). A hot attach on a Running Machine is three steps in order: the record lists the disk, the Driver puts it on the VMM, the guest finds it. The daemon can die after any of them. After a restart the record says the disk is attached, and a repeated attach answered from the record says so too, though the VMM or the guest may lack it. The Machine would report a disk as attached and healthy that the guest cannot use.
 
 Forces:
 

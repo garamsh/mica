@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
 )
 
 // A node that serves one family drops the other at its taps entirely, and a

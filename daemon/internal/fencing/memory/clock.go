@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/fencing"
 )
 
 // Clock is an in-memory fencing.Clock that moves only when told to.

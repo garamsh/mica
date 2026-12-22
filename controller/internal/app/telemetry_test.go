@@ -27,16 +27,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
 
-	"github.com/garamsh/mvmd/controller/internal/app"
-	"github.com/garamsh/mvmd/controller/internal/webhook"
+	"github.com/garamsh/mica/controller/internal/app"
+	"github.com/garamsh/mica/controller/internal/webhook"
 )
 
-// catalogueRow is the start of a row of mvm-controller's catalogue: the instrument's OpenTelemetry
+// catalogueRow is the start of a row of mica-controller's catalogue: the instrument's OpenTelemetry
 // name and the name of its Prometheus family.
 var catalogueRow = regexp.MustCompile("^\\| `([^`]+)` \\| `([^`]+)` \\|")
 
-// catalogueHeading is the heading of mvm-controller's catalogue in workspace.md.
-const catalogueHeading = "### mvm-controller's telemetry"
+// catalogueHeading is the heading of mica-controller's catalogue in workspace.md.
+const catalogueHeading = "### mica-controller's telemetry"
 
 // catalogue reads the table under catalogueHeading, OpenTelemetry name to Prometheus name.
 func catalogue(t *testing.T) map[string]string {
@@ -110,7 +110,7 @@ func writeCertificate(t *testing.T, dir string) {
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "mvm-controller"},
+		Subject:      pkix.Name{CommonName: "mica-controller"},
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
@@ -125,7 +125,7 @@ func writeCertificate(t *testing.T, dir string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "tls.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600))
 }
 
-// podReview is an AdmissionReview of a Pod's create; the Pod is of no mvmd RuntimeClass, so the Pod
+// podReview is an AdmissionReview of a Pod's create; the Pod is of no MICA RuntimeClass, so the Pod
 // webhook allows it without reading the cluster.
 const podReview = `{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{
 "uid":"1","kind":{"group":"","version":"v1","kind":"Pod"},"resource":{"group":"","version":"v1","resource":"pods"},
@@ -149,7 +149,7 @@ func TestTelemetry_TheServedFamiliesAreTheCatalogue(t *testing.T) {
 		case err := <-done:
 			assert.NoError(t, err)
 		case <-time.After(10 * time.Second):
-			t.Error("mvm-controller did not stop")
+			t.Error("mica-controller did not stop")
 		}
 	})
 

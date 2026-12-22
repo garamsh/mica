@@ -229,7 +229,7 @@ impl Network for TestNetwork {
 }
 
 /// The kernel command line of a Machine whose Driver names the power-off.
-const POWER_OFF_COMMAND_LINE: &str = "console=ttyS0 mvmd.end=poweroff";
+const POWER_OFF_COMMAND_LINE: &str = "console=ttyS0 mica.end=poweroff";
 
 /// A command line that reads as the text, or fails to read when there is none.
 struct TestCommandLine(Option<&'static str>);
@@ -1062,7 +1062,7 @@ async fn boot_mounts_the_host_directory_after_the_disks() -> Result {
 #[tokio::test]
 async fn boot_refuses_a_host_directory_at_a_path_the_agent_reserves_or_that_is_not_clean() -> Result
 {
-    for path in ["/", "work", "/work/../etc", "/proc/x", "/run/mvmd", ""] {
+    for path in ["/", "work", "/work/../etc", "/proc/x", "/run/mica", ""] {
         let mut agent = Agent::start().await?;
         let mut request = agent.boot_request("sleep 30");
         request.host_directory = Some(guest_agent::v1alpha1::HostDirectory {
@@ -1156,7 +1156,7 @@ async fn each_step_that_fails_is_named_over_the_channel_and_ends_the_boot() -> R
         assert_eq!(
             agent.console(),
             [format!(
-                "mvmd-guest-agent: boot failed step={step} detail=injected failure"
+                "mica-guest-agent: boot failed step={step} detail=injected failure"
             )],
             "{operation}"
         );
@@ -1248,7 +1248,7 @@ async fn termination_after_an_entrypoint_that_did_not_start_powers_the_machine_o
         agent
             .console()
             .iter()
-            .any(|line| line.starts_with("mvmd-guest-agent: entrypoint not started reason="))
+            .any(|line| line.starts_with("mica-guest-agent: entrypoint not started reason="))
     );
     Ok(())
 }
@@ -1861,7 +1861,7 @@ async fn a_boot_whose_clock_step_fails_is_named_and_stops_before_every_other_ste
     assert_eq!(failed.detail, "injected failure");
     assert_eq!(
         agent.console(),
-        ["mvmd-guest-agent: boot failed step=set the wall clock detail=injected failure"]
+        ["mica-guest-agent: boot failed step=set the wall clock detail=injected failure"]
     );
     assert_eq!(agent.log.count("clock"), 1);
     for later in [
@@ -2074,7 +2074,7 @@ async fn the_entrypoints_exit_is_reported_and_the_machine_powers_off() -> Result
     assert_eq!(record.exit_code, 7);
     let console = agent.console();
     assert_eq!(console.len(), 1);
-    let at = line_time(&console[0], "mvmd-guest-agent: entrypoint exited code=7")?;
+    let at = line_time(&console[0], "mica-guest-agent: entrypoint exited code=7")?;
     assert!(
         before <= at && at <= after,
         "{at:?} is outside {before:?}..{after:?}"
@@ -2117,7 +2117,7 @@ async fn an_entrypoint_killed_by_a_signal_is_reported_with_the_signal() -> Resul
     assert_eq!(record.term_signal, 9);
     let console = agent.console();
     assert_eq!(console.len(), 1);
-    let at = line_time(&console[0], "mvmd-guest-agent: entrypoint exited signal=9")?;
+    let at = line_time(&console[0], "mica-guest-agent: entrypoint exited signal=9")?;
     assert!(
         before <= at && at <= after,
         "{at:?} is outside {before:?}..{after:?}"
@@ -2218,7 +2218,7 @@ async fn termination_before_the_entrypoint_runs_powers_the_machine_off() -> Resu
     agent.powered_off().await?;
     assert_eq!(
         agent.console(),
-        ["mvmd-guest-agent: terminated before the entrypoint ran".to_owned()]
+        ["mica-guest-agent: terminated before the entrypoint ran".to_owned()]
     );
     Ok(())
 }
@@ -2272,7 +2272,7 @@ async fn a_terminate_call_before_the_entrypoint_runs_powers_the_machine_off() ->
     agent.powered_off().await?;
     assert_eq!(
         agent.console(),
-        ["mvmd-guest-agent: terminated before the entrypoint ran".to_owned()]
+        ["mica-guest-agent: terminated before the entrypoint ran".to_owned()]
     );
     Ok(())
 }
@@ -2598,7 +2598,7 @@ async fn a_power_off_that_fails_falls_back_to_a_restart_and_the_agent_never_retu
         agent
             .console()
             .iter()
-            .any(|line| line == "mvmd-guest-agent: failed to power off: injected failure")
+            .any(|line| line == "mica-guest-agent: failed to power off: injected failure")
     );
     // Both calls have returned, so both have failed; the agent still does not return.
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -2626,26 +2626,26 @@ async fn ended_by(
 #[tokio::test]
 async fn the_machine_ends_by_the_method_the_command_line_names() -> Result {
     let (calls, console) = ended_by(Setup {
-        command_line: Some("console=ttyS0 reboot=k mvmd.end=reset"),
+        command_line: Some("console=ttyS0 reboot=k mica.end=reset"),
         ..Setup::default()
     })
     .await?;
     assert_eq!(calls, ["restart"]);
     assert_eq!(
         console,
-        ["mvmd-guest-agent: terminated before the entrypoint ran".to_owned()]
+        ["mica-guest-agent: terminated before the entrypoint ran".to_owned()]
     );
 
     // The control: the other value ends it the other way.
     let (calls, console) = ended_by(Setup {
-        command_line: Some("console=ttyS0 reboot=k mvmd.end=poweroff"),
+        command_line: Some("console=ttyS0 reboot=k mica.end=poweroff"),
         ..Setup::default()
     })
     .await?;
     assert_eq!(calls, ["power_off"]);
     assert_eq!(
         console,
-        ["mvmd-guest-agent: terminated before the entrypoint ran".to_owned()]
+        ["mica-guest-agent: terminated before the entrypoint ran".to_owned()]
     );
     Ok(())
 }
@@ -2661,9 +2661,9 @@ async fn an_absent_parameter_is_said_on_the_console_and_the_machine_powers_off()
     assert_eq!(
         console,
         [
-            "mvmd-guest-agent: the kernel command line has no mvmd.end; ending by power off"
+            "mica-guest-agent: the kernel command line has no mica.end; ending by power off"
                 .to_owned(),
-            "mvmd-guest-agent: terminated before the entrypoint ran".to_owned(),
+            "mica-guest-agent: terminated before the entrypoint ran".to_owned(),
         ]
     );
     Ok(())
@@ -2672,7 +2672,7 @@ async fn an_absent_parameter_is_said_on_the_console_and_the_machine_powers_off()
 #[tokio::test]
 async fn an_unknown_value_is_said_on_the_console_and_the_machine_powers_off() -> Result {
     let (calls, console) = ended_by(Setup {
-        command_line: Some("console=ttyS0 mvmd.end=halt"),
+        command_line: Some("console=ttyS0 mica.end=halt"),
         ..Setup::default()
     })
     .await?;
@@ -2680,9 +2680,9 @@ async fn an_unknown_value_is_said_on_the_console_and_the_machine_powers_off() ->
     assert_eq!(
         console,
         [
-            "mvmd-guest-agent: mvmd.end=\"halt\" is neither poweroff nor reset; ending by power off"
+            "mica-guest-agent: mica.end=\"halt\" is neither poweroff nor reset; ending by power off"
                 .to_owned(),
-            "mvmd-guest-agent: terminated before the entrypoint ran".to_owned(),
+            "mica-guest-agent: terminated before the entrypoint ran".to_owned(),
         ]
     );
     Ok(())
@@ -2699,8 +2699,8 @@ async fn an_unreadable_command_line_is_said_on_the_console_and_the_machine_power
     assert_eq!(
         console,
         [
-            "mvmd-guest-agent: failed to read the kernel command line: injected failure".to_owned(),
-            "mvmd-guest-agent: terminated before the entrypoint ran".to_owned(),
+            "mica-guest-agent: failed to read the kernel command line: injected failure".to_owned(),
+            "mica-guest-agent: terminated before the entrypoint ran".to_owned(),
         ]
     );
     Ok(())
@@ -2709,14 +2709,14 @@ async fn an_unreadable_command_line_is_said_on_the_console_and_the_machine_power
 #[tokio::test]
 async fn a_reset_that_fails_falls_back_to_a_power_off() -> Result {
     let (calls, console) = ended_by(Setup {
-        command_line: Some("mvmd.end=reset"),
+        command_line: Some("mica.end=reset"),
         fail_restart: true,
         ..Setup::default()
     })
     .await?;
     assert_eq!(calls, ["restart", "power_off"]);
     assert!(
-        console.contains(&"mvmd-guest-agent: failed to restart: injected failure".to_owned()),
+        console.contains(&"mica-guest-agent: failed to restart: injected failure".to_owned()),
         "{console:?}"
     );
     Ok(())
@@ -2725,7 +2725,7 @@ async fn a_reset_that_fails_falls_back_to_a_power_off() -> Result {
 #[tokio::test]
 async fn the_entrypoints_end_resets_the_machine_when_the_command_line_says_reset() -> Result {
     let mut agent = Agent::start_with(Setup {
-        command_line: Some("mvmd.end=reset"),
+        command_line: Some("mica.end=reset"),
         ..Setup::default()
     })
     .await?;
@@ -2737,7 +2737,7 @@ async fn the_entrypoints_end_resets_the_machine_when_the_command_line_says_reset
     assert_eq!(agent.log.count("power_off"), 0);
     let console = agent.console();
     assert_eq!(console.len(), 1);
-    line_time(&console[0], "mvmd-guest-agent: entrypoint exited code=7")?;
+    line_time(&console[0], "mica-guest-agent: entrypoint exited code=7")?;
     Ok(())
 }
 
@@ -2753,7 +2753,7 @@ async fn a_failed_prepare_ends_the_machine_and_says_why() -> Result {
 
     assert_eq!(
         agent.console(),
-        ["mvmd-guest-agent: failed to prepare the guest: injected failure".to_owned()]
+        ["mica-guest-agent: failed to prepare the guest: injected failure".to_owned()]
     );
     Ok(())
 }
@@ -2770,7 +2770,7 @@ async fn a_failed_account_for_the_boots_disks_ends_the_machine_and_never_listens
 
     assert_eq!(
         agent.console(),
-        ["mvmd-guest-agent: failed to account for the boot's disks: injected failure".to_owned()]
+        ["mica-guest-agent: failed to account for the boot's disks: injected failure".to_owned()]
     );
     assert!(!agent.listened.load(Ordering::SeqCst));
     // Control: without the failure the agent listens, as the boot-order test also shows.
@@ -2796,7 +2796,7 @@ async fn a_server_that_stops_by_itself_ends_the_machine_and_says_why() -> Result
 
     assert_eq!(
         agent.console(),
-        ["mvmd-guest-agent: failed to serve the channel: the server ended".to_owned()]
+        ["mica-guest-agent: failed to serve the channel: the server ended".to_owned()]
     );
     Ok(())
 }
@@ -2999,12 +2999,12 @@ async fn a_home_in_the_environment_is_kept() -> Result {
     let mut agent = Agent::start_with(with_accounts()).await?;
     let mut request = user_request(&agent, "app");
     if let Some(run) = request.run.as_mut() {
-        run.env.insert("HOME".into(), "/set/by/mvmd".into());
+        run.env.insert("HOME".into(), "/set/by/mica".into());
     }
 
     agent.client.boot(request).await?;
 
-    assert_eq!(entrypoint_home(&agent).await?, "/set/by/mvmd");
+    assert_eq!(entrypoint_home(&agent).await?, "/set/by/mica");
     Ok(())
 }
 
@@ -3390,8 +3390,8 @@ fn refused_file_sets() -> Vec<(&'static str, Vec<WireFile>)> {
         ("/proc itself", one("/proc")),
         ("a path under /sys", one("/sys/kernel/a")),
         ("a path under /dev", one("/dev/null")),
-        ("a path under /run/mvmd", one("/run/mvmd/files/0")),
-        ("/run/mvmd itself", one("/run/mvmd")),
+        ("a path under /run/mica", one("/run/mica/files/0")),
+        ("/run/mica itself", one("/run/mica")),
         (
             "the same path twice",
             vec![wire_file("/etc/a", b"x"), wire_file("/etc/a", b"y")],
@@ -3427,7 +3427,7 @@ async fn a_file_set_beyond_a_limit_is_refused_at_the_parse_and_one_within_boots(
         .map(|index| wire_file(&format!("/data/{index}"), &[b'x'; 16384]))
         .collect();
     files[0].path = "/procfs/a".into();
-    files[1].path = "/run/mvmdx/a".into();
+    files[1].path = "/run/micax/a".into();
     files[2].path = "/devices/a".into();
     files[3].path = "/sysroot/a".into();
     let request = files_request(&agent, files);
@@ -3588,7 +3588,7 @@ async fn a_mount_path_the_rules_refuse_is_refused_before_the_disks_are_asked() -
         "/proc/data",
         "/sys",
         "/dev/disk",
-        "/run/mvmd/data",
+        "/run/mica/data",
     ] {
         let refused = agent
             .client

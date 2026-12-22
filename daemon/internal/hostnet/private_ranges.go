@@ -7,7 +7,7 @@ import (
 	"github.com/google/nftables/expr"
 )
 
-// privateRanges are the destinations no Machine reaches unless mvmd knows them
+// privateRanges are the destinations no Machine reaches unless micad knows them
 // (ADR 0114): private, shared (carrier-grade NAT) and link-local space, which
 // the host's own network and neighbours sit in.
 var privateRanges = []netip.Prefix{

@@ -12,9 +12,9 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fakeEvents records each Node event.
@@ -257,7 +257,7 @@ func keys[V any](m map[string]V) []string {
 	return out
 }
 
-// The disk usage is the bytes mvmd lists, by what holds them, and the
+// The disk usage is the bytes micad lists, by what holds them, and the
 // reclaims are counted by what held what went.
 func TestReclaimReportsTheDiskUsageByHolder(t *testing.T) {
 	f := newReclaimFixture(t, templateStore{}, sandboxSnapshot("team-a", "kept", "ws-1", "uid-kept"))
@@ -313,7 +313,7 @@ func TestNewReclaimerRefusesNoGrace(t *testing.T) {
 	assert.NoError(t, err, "the control: any grace above zero")
 }
 
-// A reclaim whose call to mvmd is slow to be answered holds back no shim
+// A reclaim whose call to micad is slow to be answered holds back no shim
 // call: the VM of a deleted Pod, a Machine no record holds, the snapshot of
 // a SandboxSnapshot gone and a stale template snapshot are each ended
 // outside the records' lock.
@@ -357,9 +357,9 @@ func TestAReclaimHoldsNoShimCallBack(t *testing.T) {
 			}()
 			select {
 			case err := <-answered:
-				assert.NoError(t, err, "a shim call is answered while the reclaim waits on mvmd")
+				assert.NoError(t, err, "a shim call is answered while the reclaim waits on micad")
 			case <-time.After(time.Second):
-				t.Error("a shim call waits on the reclaim's call to mvmd")
+				t.Error("a shim call waits on the reclaim's call to micad")
 				close(release)
 				<-answered
 				<-passed

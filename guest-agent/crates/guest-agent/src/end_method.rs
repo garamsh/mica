@@ -8,7 +8,7 @@ use thiserror::Error;
 use crate::system::KernelCommandLine;
 
 /// The kernel command line parameter that names the method.
-const PARAMETER: &str = "mvmd.end";
+const PARAMETER: &str = "mica.end";
 
 /// How the agent ends the Machine, so that the VMM process ends with it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -23,16 +23,16 @@ pub enum EndMethod {
 /// Why the command line names no method.
 #[derive(Debug, PartialEq, Eq, Error)]
 pub(crate) enum EndMethodError {
-    /// The command line has no `mvmd.end`.
+    /// The command line has no `mica.end`.
     #[error("the kernel command line has no {PARAMETER}")]
     Absent,
-    /// `mvmd.end` has a value other than `poweroff` and `reset`.
+    /// `mica.end` has a value other than `poweroff` and `reset`.
     #[error("{PARAMETER}={0:?} is neither poweroff nor reset")]
     Unknown(String),
 }
 
 impl EndMethod {
-    /// Parse the method from a kernel command line. The last `mvmd.end` counts, as it does for
+    /// Parse the method from a kernel command line. The last `mica.end` counts, as it does for
     /// the kernel's own parameters.
     pub(crate) fn from_command_line(line: &str) -> Result<Self, EndMethodError> {
         let value = line
@@ -72,11 +72,11 @@ mod tests {
     #[test]
     fn names_power_off_and_reset() {
         assert_eq!(
-            EndMethod::from_command_line("console=ttyS0 mvmd.end=poweroff reboot=k"),
+            EndMethod::from_command_line("console=ttyS0 mica.end=poweroff reboot=k"),
             Ok(EndMethod::PowerOff)
         );
         assert_eq!(
-            EndMethod::from_command_line("console=ttyS0 mvmd.end=reset\n"),
+            EndMethod::from_command_line("console=ttyS0 mica.end=reset\n"),
             Ok(EndMethod::Reset)
         );
     }
@@ -89,7 +89,7 @@ mod tests {
         );
         // A parameter that only contains the name is another parameter.
         assert_eq!(
-            EndMethod::from_command_line("mvmd.endx=reset xmvmd.end=reset"),
+            EndMethod::from_command_line("mica.endx=reset xmica.end=reset"),
             Err(EndMethodError::Absent)
         );
     }
@@ -97,11 +97,11 @@ mod tests {
     #[test]
     fn an_unknown_value_is_unknown() {
         assert_eq!(
-            EndMethod::from_command_line("mvmd.end=halt"),
+            EndMethod::from_command_line("mica.end=halt"),
             Err(EndMethodError::Unknown("halt".into()))
         );
         assert_eq!(
-            EndMethod::from_command_line("mvmd.end"),
+            EndMethod::from_command_line("mica.end"),
             Err(EndMethodError::Unknown(String::new()))
         );
     }
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn the_last_occurrence_counts() {
         assert_eq!(
-            EndMethod::from_command_line("mvmd.end=poweroff mvmd.end=reset"),
+            EndMethod::from_command_line("mica.end=poweroff mica.end=reset"),
             Ok(EndMethod::Reset)
         );
     }

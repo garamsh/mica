@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/host/internal/nodecheck"
+	"github.com/garamsh/mica/host/internal/nodecheck"
 )
 
 const release = "6.12.48+deb13-amd64"
@@ -28,7 +28,7 @@ func goodNode() fstest.MapFS {
 }
 
 func goodRuntime() *nodecheck.Runtime {
-	return &nodecheck.Runtime{Version: "containerd://2.1.4", Handlers: []string{"runc", "mvmd-light", "mvmd-computer"}}
+	return &nodecheck.Runtime{Version: "containerd://2.1.4", Handlers: []string{"runc", "mica-light", "mica-computer"}}
 }
 
 // missing answers each requirement not met, by name, with what is missing.
@@ -120,9 +120,9 @@ func TestCheckNamesEachRequirementTheNodeDoesNotMeet(t *testing.T) {
 		},
 		"a handler containerd does not serve": {
 			change: func(_ fstest.MapFS, _ *nodecheck.Host, rt *nodecheck.Runtime) {
-				rt.Handlers = []string{"runc", "mvmd-light"}
+				rt.Handlers = []string{"runc", "mica-light"}
 			},
-			requirement: "the runtime handler mvmd-computer", says: "restart containerd",
+			requirement: "the runtime handler mica-computer", says: "restart containerd",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

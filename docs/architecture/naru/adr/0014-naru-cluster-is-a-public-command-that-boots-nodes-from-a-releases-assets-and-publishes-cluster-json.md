@@ -11,7 +11,7 @@ Drafted for garamsh/naru#38, part of goal garamsh/naru#34. It adds to [ADR 0012]
 
 - **gaon's harness (garamsh/gaon#9) tests gaon on naru's Nodes and lives in gaon's repository.** It has no checkout of naru. [ADR 0001](./0001-the-repository-is-a-go-workspace-of-executable-units-partitioned-by-responsibility.md) lets a unit be reached only through what it publishes, and the QEMU tests' tooling in `tooling/qemu` publishes nothing: its tests build their inputs from the repository root with `go build` and read the image's build directory.
 - **A Go module can be built by commit.** `go install <module>/cmd/<command>@<commit>` fetches the module's source and nothing else: no repository root, no `build/`, no sibling module. `go run` takes the same argument but is not the supported form, because it does not forward SIGINT or SIGTERM to the program: a harness that stops `go run` leaves the command, and the QEMU processes it started, running.
-- **Everything a Node needs besides the boot disk is already in the release**, except two facts the tests read from `build/image/inputs.env` and from the test image: the Firecracker digest that mvmd's configuration names, and the reference of the test image.
+- **Everything a Node needs besides the boot disk is already in the release**, except two facts the tests read from `build/image/inputs.env` and from the test image: the Firecracker digest that micad's configuration names, and the reference of the test image.
 - **The harness supplies the gaon binaries.** It tests the commit it is on, not the pin the image carries.
 
 ## Decision

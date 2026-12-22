@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Service is the node's fencing deadline. It is also the lifecycle's start

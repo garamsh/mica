@@ -12,17 +12,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/app"
 )
 
-// chartDir is the install bundle's Helm chart, whose node agent Pod runs one mvmd per handler.
-var chartDir = filepath.Join("..", "..", "..", "deploy", "helm", "mvmd")
+// chartDir is the install bundle's Helm chart, whose node agent Pod runs one micad per handler.
+var chartDir = filepath.Join("..", "..", "..", "deploy", "helm", "mica")
 
 // The files of the node agent's image that a handler's configuration is rendered over: the ones the
-// mvm-guest and mvm-vmm-* packages install, which the image extracts (packaging/bundle/node.Dockerfile).
+// mica-guest and mica-vmm-* packages install, which the image extracts (packaging/bundle/node.Dockerfile).
 const (
-	imageGuest  = "/usr/lib/mvmd/guest/guest.json"
-	imageVMMDir = "/usr/lib/mvmd/vmm"
+	imageGuest  = "/usr/lib/mica/guest/guest.json"
+	imageVMMDir = "/usr/lib/mica/vmm"
 )
 
 // object is the part of a rendered object the test reads.
@@ -48,7 +48,7 @@ type container struct {
 // renderNode renders the chart's node agent objects with the values files given.
 func renderNode(t *testing.T, values ...string) map[string]object {
 	t.Helper()
-	args := []string{"template", "mvmd", chartDir, "--namespace", "mvmd-system", "--kube-version", "1.36.0", "--show-only", "templates/node.yaml"}
+	args := []string{"template", "mica", chartDir, "--namespace", "mica-system", "--kube-version", "1.36.0", "--show-only", "templates/node.yaml"}
 	for _, v := range values {
 		args = append(args, "--values", v)
 	}
@@ -83,38 +83,38 @@ func flag(t *testing.T, args []string, name string) string {
 	return ""
 }
 
-// Each handler's mvmd in the chart's node agent Pod starts from the configuration its init
+// Each handler's micad in the chart's node agent Pod starts from the configuration its init
 // container renders: the chart's template for the handler, executed over the image's guest.json
-// and vmm.json files as mvmctl gen mvmd-config executes it, is one mvmd's own check takes, with
-// the chart's default values and with those of our test cluster (garamsh/mvmd#1286).
-func TestChart_EachHandlersRenderedConfigurationIsOneMvmdStartsFrom(t *testing.T) {
+// and vmm.json files as mica gen micad-config executes it, is one micad's own check takes, with
+// the chart's default values and with those of our test cluster (garamsh/mica#1286).
+func TestChart_EachHandlersRenderedConfigurationIsOneMicadStartsFrom(t *testing.T) {
 	for _, values := range [][]string{nil, {filepath.Join(chartDir, "ci", "test-cluster-values.yaml")}} {
 		objs := renderNode(t, values...)
-		cm, ok := objs["ConfigMap/mvmd-config"]
-		require.True(t, ok, "the chart renders the ConfigMap mvmd-config")
-		pod := objs["DaemonSet/mvm-node"].Spec.Template.Spec
+		cm, ok := objs["ConfigMap/micad-config"]
+		require.True(t, ok, "the chart renders the ConfigMap micad-config")
+		pod := objs["DaemonSet/mica-node"].Spec.Template.Spec
 		inits := map[string]container{}
 		for _, c := range pod.InitContainers {
 			inits[c.Name] = c
 		}
 		var handlers int
 		for _, c := range pod.Containers {
-			if c.Name == "mvm-node" {
+			if c.Name == "mica-node" {
 				continue
 			}
 			handlers++
 			t.Run(strings.Join(append([]string{c.Name}, values...), " "), func(t *testing.T) {
-				require.Len(t, c.Command, 3, "mvmd -config <file>")
-				require.Equal(t, []string{"mvmd", "-config"}, c.Command[:2])
+				require.Len(t, c.Command, 3, "micad -config <file>")
+				require.Equal(t, []string{"micad", "-config"}, c.Command[:2])
 
 				gen, ok := inits[c.Name+"-config"]
 				require.True(t, ok, "the init container %s-config renders the handler's configuration", c.Name)
-				require.Equal(t, []string{"mvmctl", "gen", "mvmd-config"}, gen.Command[:3])
+				require.Equal(t, []string{"mica", "gen", "micad-config"}, gen.Command[:3])
 				assert.Equal(t, imageGuest, flag(t, gen.Command, "guest"))
 				assert.Equal(t, imageVMMDir, flag(t, gen.Command, "vmm-dir"))
-				assert.Equal(t, c.Command[2], flag(t, gen.Command, "out"), "mvmd reads the file the init container writes")
-				tmpl, ok := cm.Data[strings.TrimPrefix(flag(t, gen.Command, "template"), "/etc/mvmd/")]
-				require.True(t, ok, "the template %s is a key of mvmd-config, mounted at /etc/mvmd", flag(t, gen.Command, "template"))
+				assert.Equal(t, c.Command[2], flag(t, gen.Command, "out"), "micad reads the file the init container writes")
+				tmpl, ok := cm.Data[strings.TrimPrefix(flag(t, gen.Command, "template"), "/etc/mica/")]
+				require.True(t, ok, "the template %s is a key of micad-config, mounted at /etc/mica", flag(t, gen.Command, "template"))
 
 				out := renderPackageTemplate(t, tmpl)
 				cfg, err := app.ParseConfig(out)
@@ -128,15 +128,15 @@ func TestChart_EachHandlersRenderedConfigurationIsOneMvmdStartsFrom(t *testing.T
 				assert.Equal(t, "1111111111111111111111111111111111111111111111111111111111111111", vmm.Kernels["naru"].SHA256, "the kernel's digest is the image's guest.json's")
 			})
 		}
-		require.Equal(t, 2, handlers, "one mvmd per handler")
+		require.Equal(t, 2, handlers, "one micad per handler")
 	}
 }
 
-// The chart's VMM cgroups and VMM UIDs are each handler's own, so two mvmds on one node never
+// The chart's VMM cgroups and VMM UIDs are each handler's own, so two micads on one node never
 // share a VMM's cgroup or user.
 func TestChart_HandlersShareNoVMMCgroupOrUIDs(t *testing.T) {
-	cm := renderNode(t)["ConfigMap/mvmd-config"]
-	light, computer := cm.Data["mvmd-light.json.tmpl"], cm.Data["mvmd-computer.json.tmpl"]
+	cm := renderNode(t)["ConfigMap/micad-config"]
+	light, computer := cm.Data["mica-light.json.tmpl"], cm.Data["mica-computer.json.tmpl"]
 	require.NotEmpty(t, light)
 	require.NotEmpty(t, computer)
 	a, err := app.ParseConfig(renderPackageTemplate(t, light))

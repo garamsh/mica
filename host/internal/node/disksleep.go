@@ -15,13 +15,17 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // errNotAsleep is a VM that cannot be moved to the node's disk because it is
 // not paused in memory.
 var errNotAsleep = errors.New("the VM is not paused in memory")
+
+// errVMMReplaced is a VM the node agent does not move to the node's disk,
+// since the node would refuse to restore it (ADR 0211).
+var errVMMReplaced = errors.New("the VM stays in memory")
 
 // ErrResizeRefused is a resize the API server refused as invalid, such as one
 // that would change the Pod's QoS class; asking again is refused again.
@@ -41,7 +45,7 @@ type PodResizer interface {
 func snapshotID(c *container) string { return c.ID + "-s" + strconv.Itoa(c.Restores) }
 func restoredID(c *container) string { return c.ID + "-r" + strconv.Itoa(c.Restores) }
 
-// attemptID answers a request id for one attempt at a call: mvmd answers a
+// attemptID answers a request id for one attempt at a call: micad answers a
 // repeated request id with its first outcome, a failure included, so each
 // attempt takes its own.
 func attemptID(prefix string) string {
@@ -69,12 +73,13 @@ func (s *Shim) onDisk(target *vm) (sleepCause, bool) {
 // node's disk: a snapshot of its Machine, recorded before the Machine is
 // stopped and deleted, so the VMM's memory is freed and the container is not
 // taken as ended. It answers the memory the VM held. Each move is measured
-// on SleepDuration; a VM not paused in memory is no move and is not.
+// on SleepDuration; a VM not paused in memory is no move and is not. A VM
+// whose snapshot the node would refuse to restore is errVMMReplaced and stays.
 func (s *Shim) sleepToDisk(ctx context.Context, key, cause string) (_ uint64, err error) {
 	defer s.sleep.turning(key)()
 	start := time.Now()
 	defer func() {
-		if !errors.Is(err, errNotAsleep) {
+		if !errors.Is(err, errNotAsleep) && !errors.Is(err, errVMMReplaced) {
 			s.recordSleep(ctx, ReasonNodeSnapshot, start, err)
 		}
 	}()
@@ -94,6 +99,9 @@ func (s *Shim) sleepToDisk(ctx context.Context, key, cause string) (_ uint64, er
 	m := resp.GetMachine()
 	if m.GetState() != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
 		return 0, fmt.Errorf("%w: it is %s", errNotAsleep, stateWord(m.GetState()))
+	}
+	if why := vmmReplaced(m); why != "" {
+		return 0, fmt.Errorf("%w: %s", errVMMReplaced, why)
 	}
 	var policy []byte
 	if m.GetNetworkPolicy() != nil {
@@ -256,7 +264,7 @@ func (s *Shim) resumeSnapshotted(ctx context.Context, runtime v1alpha2.RuntimeSe
 // restoreFrom restores the VM of disk into the Machine disk.Restoring names,
 // adopting that Machine when a restore the records lost made it. The restored
 // Machine runs in the container's cgroup, as the one it was created as did
-// (ADR 0168 item 3), when the handler's mvmd takes a restore's cgroup.
+// (ADR 0168 item 3), when the handler's micad takes a restore's cgroup.
 func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, disk diskSleep, handler, cgroupPath string) (*v1alpha2.Machine, error) {
 	id := disk.Restoring
 	resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: id})
@@ -284,7 +292,7 @@ func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 		SnapshotId: disk.Snapshot.ID, SnapshotDigest: disk.Snapshot.Digest,
 		Hostname: disk.Hostname,
 	}
-	cgroup, err := s.podCgroup(ctx, runtime, handler, cgroupPath, restoreCgroupRelease, "the restored VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before a restore's cgroup")
+	cgroup, err := s.podCgroup(ctx, runtime, handler, cgroupPath, restoreCgroupRelease, "the restored VM does not run in the Pod's cgroup: the handler's micad serves a release of the runtime API before a restore's cgroup")
 	if err != nil {
 		return nil, &runtimeCallError{"read runtime info", err}
 	}
@@ -392,7 +400,7 @@ func (s *Shim) adoptRecorded(ctx context.Context, runtime v1alpha2.RuntimeServic
 	return errors.Join(errs...)
 }
 
-// dropDiskSleep ends what a container's disk depth, disk, holds on mvmd: a
+// dropDiskSleep ends what a container's disk depth, disk, holds on micad: a
 // restored Machine not yet recorded and the snapshotted Machine not yet
 // ended, after which its snapshot, unless a template's, is stale too; then it
 // deletes the stale snapshots. It answers whether disk's Machines are ended
@@ -457,6 +465,9 @@ type DiskSleeper struct {
 	shim *Shim
 	opts DiskSleeperOptions
 	log  *slog.Logger
+	// kept holds the Machine of each VM last logged as errVMMReplaced, so
+	// each is logged once.
+	kept map[nodeapi.Sandbox]string
 }
 
 // NewDiskSleeper answers a DiskSleeper over shim's VMs.
@@ -464,7 +475,7 @@ func NewDiskSleeper(shim *Shim, opts DiskSleeperOptions, log *slog.Logger) *Disk
 	if opts.Interval == 0 {
 		opts.Interval = DefaultDiskInterval
 	}
-	return &DiskSleeper{shim: shim, opts: opts, log: log}
+	return &DiskSleeper{shim: shim, opts: opts, log: log, kept: map[nodeapi.Sandbox]string{}}
 }
 
 // Run makes a pass every interval, and after each wake from the disk, until
@@ -503,6 +514,7 @@ func (d *DiskSleeper) pass(ctx context.Context) {
 		}
 		d.dropStale(ctx, sandbox, h)
 	}
+	maps.DeleteFunc(d.kept, func(sandbox nodeapi.Sandbox, _ string) bool { _, still := held[sandbox]; return !still })
 	if d.opts.After > 0 {
 		d.deepenIdle(ctx, held)
 	}
@@ -585,15 +597,32 @@ func (d *DiskSleeper) deepenIdle(ctx context.Context, held map[nodeapi.Sandbox]h
 		if !ok || d.shim.sleep.now().Sub(asleep.since) < d.opts.After {
 			continue
 		}
-		if _, err := d.shim.sleepToDisk(ctx, h.key, cause); err != nil && !errors.Is(err, errNotAsleep) {
-			d.log.Warn("move a VM asleep in memory to the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
-		}
+		d.toDisk(ctx, sandbox, h, cause)
 	}
+}
+
+// toDisk moves a VM asleep in memory to the node's disk and answers the memory
+// it freed, 0 for a VM that stays.
+func (d *DiskSleeper) toDisk(ctx context.Context, sandbox nodeapi.Sandbox, h heldVM, cause string) uint64 {
+	bytes, err := d.shim.sleepToDisk(ctx, h.key, cause)
+	switch {
+	case err == nil:
+		return bytes
+	case errors.Is(err, errNotAsleep):
+	case errors.Is(err, errVMMReplaced):
+		if d.kept[sandbox] != h.machineID {
+			d.kept[sandbox] = h.machineID
+			d.log.Warn("a VM is not moved to the node's disk, which would lose its memory", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+		}
+	default:
+		d.log.Warn("move a VM asleep in memory to the node's disk", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+	}
+	return 0
 }
 
 // pausedSince answers since when a VM has slept in memory with no use open
 // on it. A VM the book does not know as asleep, such as one paused before
-// the node agent started, is asked of mvmd and counts from now.
+// the node agent started, is asked of micad and counts from now.
 func (d *DiskSleeper) pausedSince(ctx context.Context, h heldVM) (sleepCause, bool) {
 	asleep, ok, inUse := d.shim.sleep.asleep(h.key)
 	if inUse {
@@ -896,14 +925,7 @@ func (d *DiskSleeper) cover(ctx context.Context, held map[nodeapi.Sandbox]heldVM
 		for freed < need && len(candidates) > 0 {
 			next := candidates[0]
 			candidates = candidates[1:]
-			bytes, err := d.shim.sleepToDisk(ctx, held[next.sandbox].key, cause)
-			if err != nil {
-				if !errors.Is(err, errNotAsleep) {
-					d.log.Warn("move a VM asleep in memory to the node's disk", "namespace", next.sandbox.Namespace, "name", next.sandbox.Name, "error", err)
-				}
-				continue
-			}
-			freed += bytes
+			freed += d.toDisk(ctx, next.sandbox, held[next.sandbox], cause)
 		}
 		if freed < need {
 			d.log.Warn("the node's wake reserve is short and no VM asleep in memory is left to move to the disk",

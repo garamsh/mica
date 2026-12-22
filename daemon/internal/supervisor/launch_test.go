@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 // Only a VMM that opens its tap by name shares the host's network namespace:
@@ -53,7 +53,7 @@ func TestCheckRequest_RefusesAnInRootPathThatCollidesOrLeavesTheRoot(t *testing.
 		change func(*pb.StartRequest)
 		want   string
 	}{
-		{"a boot file with no path in the root, as an earlier mvmd sent it", func(r *pb.StartRequest) { r.Process.BootFiles[1].InPath = "" }, "absolute, clean"},
+		{"a boot file with no path in the root, as an earlier micad sent it", func(r *pb.StartRequest) { r.Process.BootFiles[1].InPath = "" }, "absolute, clean"},
 		{"no path for the run directory in the root", func(r *pb.StartRequest) { r.RunDirInPath = "" }, "absolute, clean"},
 		{"a relative path in the root", func(r *pb.StartRequest) { r.Process.BootFiles[1].InPath = "disk/0" }, "absolute, clean"},
 		{"a path that climbs out of the root", func(r *pb.StartRequest) { r.Process.BootFiles[1].InPath = "/disk/../../etc/passwd" }, "absolute, clean"},

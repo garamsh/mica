@@ -82,7 +82,7 @@ pub enum Error {
     #[error("digest mismatch: {0}")]
     DigestMismatch(String),
 
-    /// A step of the boot failed. The guest stays as the step left it, and mvmd stops the Machine.
+    /// A step of the boot failed. The guest stays as the step left it, and micad stops the Machine.
     #[error("boot step {step}: {detail}")]
     Boot {
         /// The step that failed.

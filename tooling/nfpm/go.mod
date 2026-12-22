@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/tooling/nfpm
+module github.com/garamsh/mica/tooling/nfpm
 
 go 1.26.4
 

@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // serverSetup serves the node API on a loopback port with an X.509 source
@@ -54,10 +54,10 @@ func newServerSetup(t *testing.T) *serverSetup {
     authzen:
       url: %s
       certificateAuthority: %s
-      client: {oauth2: {tokenURL: %s/token, clientID: mvm-node, clientSecretFile: %s}}
+      client: {oauth2: {tokenURL: %s/token, clientID: mica-node, clientSecretFile: %s}}
     cache: {allowTTL: 60s, denyTTL: 60s}
 `, s.certFile, s.keyFile, corpFile, s.pdp.srv.URL, s.pdp.caFile, s.pdp.srv.URL, secret)
-	s.configPath = writeFile(t, dir, "mvm-node.yaml", []byte(s.config))
+	s.configPath = writeFile(t, dir, "mica-node.yaml", []byte(s.config))
 
 	log := slog.New(slog.DiscardHandler)
 	shim, err := node.NewShim(filepath.Join(dir, "state.json"), node.Runtimes{}, log, 0)

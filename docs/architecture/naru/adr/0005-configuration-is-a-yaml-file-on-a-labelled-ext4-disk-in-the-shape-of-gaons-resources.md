@@ -12,7 +12,7 @@ Drafted for garamsh/naru#3, which is the record of the decision; the PM decision
 - **P0 has no node API** ([ADR 0004](./0004-p0-boots-a-host-kernel-and-a-read-only-initramfs-in-qemu-and-naru-init-supervises-the-configured-services.md)), so init reads one file supplied at boot.
 - **Two ways to hand a file to a VM were considered.** QEMU's `fw_cfg` is specific to QEMU. A disk is attached natively by QEMU and by Proxmox, the final target of the goal (garamsh/naru#6).
 - **Which file system holds the file.** vfat was considered for writability without root tooling. The workstation has no mtools (`command -v mcopy mformat` printed nothing, checked by the PM on 2026-11-11) and bound 5 of garamsh/naru#6 forbids installing packages, so a vfat image cannot be populated there without root. `mkfs.ext4 -d <dir>` (e2fsprogs, `/sbin/mkfs.ext4`) builds a populated image without root, and the host kernel needs ext4 for the data disk anyway, so no second file system driver is added.
-- **mvmd sets no forwarding.** The mvmd PM decided in garamsh/mvmd#311 that IP forwarding is a node prerequisite the host sets: mvmd never sets it and refuses to start when a served family has forwarding off. The fix that names naru as the guest kernel owner in mvmd's `guest.md` is garamsh/mvmd#305.
+- **micad sets no forwarding.** The MICA PM decided in garamsh/mica#311 that IP forwarding is a node prerequisite the host sets: micad never sets it and refuses to start when a served family has forwarding off. The fix that names naru as the guest kernel owner in micad's `guest.md` is garamsh/mica#305.
 
 ## Decision
 
@@ -21,7 +21,7 @@ Drafted for garamsh/naru#3, which is the record of the decision; the PM decision
 1. **Delivery is a disk, not `fw_cfg`.** The disk holds one file, `naru.yaml`. Init finds the disk by file system label and mounts it read-only.
 2. **The shape follows gaon's resources:** `apiVersion: naru.garam.sh/v1alpha1`, `kind: NodeConfig`, `metadata.name` the node name, and `spec`. There is no `status`, because a file has no observer.
 3. **`spec` carries** the service list (name, binary path, args, env, and `controlPlane: bool` marking a service started only on the node that runs the control plane), `controlPlane: bool` for this node, the data disk (device or label, and mount point), and the network (forwarding families).
-4. **Init turns on `net.ipv4.ip_forward` and `net.ipv6.conf.all.forwarding`** for the families the configuration names, before it starts mvmd. This meets the forwarding obligation of [ADR 0003](./0003-naru-deploys-and-supervises-mvmd-builds-both-kernels-and-carries-mvmds-deployment-constraints.md), per garamsh/mvmd#311.
+4. **Init turns on `net.ipv4.ip_forward` and `net.ipv6.conf.all.forwarding`** for the families the configuration names, before it starts micad. This meets the forwarding obligation of [ADR 0003](./0003-naru-deploys-and-supervises-micad-builds-both-kernels-and-carries-micads-deployment-constraints.md), per garamsh/mica#311.
 
 ## Consequences
 
@@ -29,7 +29,7 @@ Drafted for garamsh/naru#3, which is the record of the decision; the PM decision
 - The configuration is a boundary input: init rejects an unknown `apiVersion` or `kind`, and a file that does not parse, before starting any service.
 - The same kind can later be accepted by the node API, since both carry the same shape. The API's shape is not decided here.
 - The configuration is not confidential in P0: whoever holds the disk can read it.
-- Fields beyond P0 (the prefix per family, IPv4 gateway and resolvers that mvmd's Node configuration needs, host network settings for connecting Nodes) are not decided and wait under `config.md` §Open questions.
+- Fields beyond P0 (the prefix per family, IPv4 gateway and resolvers that micad's Node configuration needs, host network settings for connecting Nodes) are not decided and wait under `config.md` §Open questions.
 
 ## Signs the decision was wrong
 

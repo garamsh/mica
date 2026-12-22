@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node"
 )
 
 // authzenLifetime is how long a ServiceAccount token the node agent requests

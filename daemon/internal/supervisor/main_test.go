@@ -19,8 +19,8 @@ import (
 // named in the environment. Neither needs privilege, only no_new_privs.
 
 const (
-	caseEnv = "MVMD_SUPERVISOR_TEST_CASE"
-	argsEnv = "MVMD_SUPERVISOR_TEST_ARGS"
+	caseEnv = "MICA_SUPERVISOR_TEST_CASE"
+	argsEnv = "MICA_SUPERVISOR_TEST_ARGS"
 )
 
 // cases are the functions a child runs, each returning what it observed.

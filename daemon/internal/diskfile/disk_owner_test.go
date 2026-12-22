@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func TestGiveAndReclaim_AnAbsentDiskIsAbsent(t *testing.T) {
@@ -49,7 +49,7 @@ func TestGiveAndReclaim_ChangeTheOwnerOfTheFile(t *testing.T) {
 		return st.Uid, st.Gid
 	}
 	uid, gid := ownerOf()
-	require.Equal(t, uint32(os.Getuid()), uid, "setup: the file starts as mvmd's")
+	require.Equal(t, uint32(os.Getuid()), uid, "setup: the file starts as micad's")
 
 	require.NoError(t, d.Give(ctx, "data", machine.DiskOwner{ID: "m", UID: 23456, GID: 34567}))
 	uid, gid = ownerOf()

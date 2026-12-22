@@ -7,20 +7,20 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-[ADR 0120](./0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 3 has the API server trust garam as an OIDC issuer "with a claim naming the organization", and `mvmctl cluster connect` write a registration file, without naming the claim, the audience or the file's version. garam's lead asked on 2026-12-16 for the three, since garam's issuer (garam#3000) and its registration (garam#2999) are built from them.
+[ADR 0120](./0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 3 has the API server trust garam as an OIDC issuer "with a claim naming the organization", and `mica cluster connect` write a registration file, without naming the claim, the audience or the file's version. garam's lead asked on 2026-12-16 for the three, since garam's issuer (garam#3000) and its registration (garam#2999) are built from them.
 
 ## Decision
 
-1. **The cluster's id** is a UUID `mvmctl cluster connect` makes once per cluster and keeps in a ConfigMap of the bundle's namespace; a second run reuses it.
+1. **The cluster's id** is a UUID `mica cluster connect` makes once per cluster and keeps in a ConfigMap of the bundle's namespace; a second run reuses it.
 2. **garam's token for a cluster** carries:
-   - `aud`: `mvmd-cluster:<cluster id>`, so a token for one cluster is refused by another;
+   - `aud`: `mica-cluster:<cluster id>`, so a token for one cluster is refused by another;
    - `org`: the organization's id in garam, a string;
    - `sub`: garam's caller, as garam names it.
 
-   The issuer URL is garam's, given back when the registration is accepted, and `mvmctl cluster connect` writes it into the API server's authentication configuration.
-3. **The API server maps the token** by the structured authentication configuration `mvmctl cluster connect` writes: username `garam:<sub>`, group `garam:org:<org>`, and a validation rule that `org` is the organization the cluster was registered for. The namespace Roles of ADR 0120 item 3 are bound to that group. A service account token, ADR 0120's alternative, is bound the same way.
-4. **garam reads the organization's `TrustPolicy`, and writes it only where the operator says so** ([ADR 0122](./0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md) item 13). `mvmctl cluster connect` binds the group `garam:org:<org>` to a ClusterRole allowing `get`, `list` and `watch` on `trustpolicies` and nothing else, since that resource is cluster-scoped and a namespace Role cannot grant it. With `--allow-trust-policy-write` the ClusterRole allows `create` and `update` too; a later run without the option takes them away. Reading is the default because the cluster's security is its operator's (ADR 0120 item 2): what garam installs is what a signature policy checks, so a garam that could change the policy would not be bound by it.
-5. **The registration file** is JSON with `apiVersion: mvmd.garam.sh/v1alpha1` and `kind: ClusterRegistration`, then the fields ADR 0120 item 3 lists, the cluster id, and `trustPolicyAccess`, `read` or `write`, which says whether item 4's option was given, so garam can show it. Its JSON schema is in this repository beside its Go type, and a change that breaks a reader takes a new version.
+   The issuer URL is garam's, given back when the registration is accepted, and `mica cluster connect` writes it into the API server's authentication configuration.
+3. **The API server maps the token** by the structured authentication configuration `mica cluster connect` writes: username `garam:<sub>`, group `garam:org:<org>`, and a validation rule that `org` is the organization the cluster was registered for. The namespace Roles of ADR 0120 item 3 are bound to that group. A service account token, ADR 0120's alternative, is bound the same way.
+4. **garam reads the organization's `TrustPolicy`, and writes it only where the operator says so** ([ADR 0122](./0122-a-workspace-plugin-is-a-signed-erofs-extension-layer-hot-plugged-as-a-read-only-disk-and-merged-over-usr-opt-and-etc-by-the-guest-agent-chosen-by-an-annotation-on-the-sandbox-amending-adr-0118.md) item 13). `mica cluster connect` binds the group `garam:org:<org>` to a ClusterRole allowing `get`, `list` and `watch` on `trustpolicies` and nothing else, since that resource is cluster-scoped and a namespace Role cannot grant it. With `--allow-trust-policy-write` the ClusterRole allows `create` and `update` too; a later run without the option takes them away. Reading is the default because the cluster's security is its operator's (ADR 0120 item 2): what garam installs is what a signature policy checks, so a garam that could change the policy would not be bound by it.
+5. **The registration file** is JSON with `apiVersion: mica.garam.sh/v1alpha1` and `kind: ClusterRegistration`, then the fields ADR 0120 item 3 lists, the cluster id, and `trustPolicyAccess`, `read` or `write`, which says whether item 4's option was given, so garam can show it. Its JSON schema is in this repository beside its Go type, and a change that breaks a reader takes a new version.
 
 ## Consequences
 

@@ -22,8 +22,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // FileName is the record's name in the state directory. It is not under the

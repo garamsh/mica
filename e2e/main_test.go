@@ -14,19 +14,19 @@ import (
 // The inputs `make test-e2e` builds or fetches and names to the tests. A missing one fails the
 // run: a test that cannot reach the real thing is not a pass.
 const (
-	envMvmd            = "MVMD_E2E_MVMD"
-	envSupervisor      = "MVMD_E2E_SUPERVISOR"
-	envConverterInitrd = "MVMD_E2E_CONVERTER_INITRD"
-	envConverterSHA    = "MVMD_E2E_CONVERTER_INITRD_SHA256"
-	envDriver          = "MVMD_E2E_DRIVER"
-	envFirecracker     = "MVMD_FIRECRACKER"
-	envFirecrackerSHA  = "MVMD_FIRECRACKER_SHA256"
-	envCloudHypervisor = "MVMD_CLOUD_HYPERVISOR"
-	envCloudHypSHA     = "MVMD_CLOUD_HYPERVISOR_SHA256"
-	envKernel          = "MVMD_KERNEL"
-	envKernelSHA       = "MVMD_KERNEL_SHA256"
-	envGuestInitrd     = "MVMD_INITRD"
-	envGuestInitrdSHA  = "MVMD_INITRD_SHA256"
+	envMicad           = "MICA_E2E_MICAD"
+	envSupervisor      = "MICA_E2E_SUPERVISOR"
+	envConverterInitrd = "MICA_E2E_CONVERTER_INITRD"
+	envConverterSHA    = "MICA_E2E_CONVERTER_INITRD_SHA256"
+	envDriver          = "MICA_E2E_DRIVER"
+	envFirecracker     = "MICA_FIRECRACKER"
+	envFirecrackerSHA  = "MICA_FIRECRACKER_SHA256"
+	envCloudHypervisor = "MICA_CLOUD_HYPERVISOR"
+	envCloudHypSHA     = "MICA_CLOUD_HYPERVISOR_SHA256"
+	envKernel          = "MICA_KERNEL"
+	envKernelSHA       = "MICA_KERNEL_SHA256"
+	envGuestInitrd     = "MICA_INITRD"
+	envGuestInitrdSHA  = "MICA_INITRD_SHA256"
 	envFsckErofs       = "FSCK_EROFS"
 )
 
@@ -40,12 +40,12 @@ var vmms = map[string]vmm{
 	"cloud-hypervisor": {"cloud-hypervisor", "cloud_hypervisor", envCloudHypervisor, envCloudHypSHA},
 }
 
-// driver is the Driver the tests run under, chosen by MVMD_E2E_DRIVER; it is the one input that
+// driver is the Driver the tests run under, chosen by MICA_E2E_DRIVER; it is the one input that
 // selects it. A name that is not one of the two is refused in TestMain, never defaulted.
 var driver vmm
 
 var requiredInputs = []string{
-	envMvmd, envSupervisor, envConverterInitrd, envDriver,
+	envMicad, envSupervisor, envConverterInitrd, envDriver,
 	envKernel, envKernelSHA, envGuestInitrd, envGuestInitrdSHA, envConverterSHA, envFsckErofs,
 	envContainerd, envCrictl, envShim, envNodeAgent,
 }

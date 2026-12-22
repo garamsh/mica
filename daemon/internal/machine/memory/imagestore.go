@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // ImageStore is an in-memory machine.ImageStore. Its steps are "locate",

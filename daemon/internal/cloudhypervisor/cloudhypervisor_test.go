@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/cloudhypervisor"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/cloudhypervisor"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var _ machine.Driver = (*cloudhypervisor.Driver)(nil)
@@ -23,6 +23,7 @@ func TestInfo_NamesCloudHypervisorAtItsVersionAndReportsTheConsoleSnapshotAndDis
 	info := newNode(t).driver.Info()
 	assert.Equal(t, "cloud-hypervisor", info.Name)
 	assert.Equal(t, "54.0", info.Version)
+	assert.Equal(t, "54.0", info.UnrecordedVersion, "it stays when Version moves: a Machine without a version was started by a release that shipped this one")
 	assert.NotEmpty(t, info.CPUModel)
 	assert.Subset(t, info.Capabilities, []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug})
 }

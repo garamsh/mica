@@ -1,4 +1,4 @@
-// Package signtest makes the cosign signatures mvm-controller's tests verify: a key made for the
+// Package signtest makes the cosign signatures mica-controller's tests verify: a key made for the
 // test alone, and Sigstore bundles it signs, as cosign attaches them to an image.
 package signtest
 

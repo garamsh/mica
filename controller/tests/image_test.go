@@ -28,10 +28,10 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck/signtest"
-	"github.com/garamsh/mvmd/controller/internal/webhook"
-	"github.com/garamsh/mvmd/lib/trust"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/imagecheck/signtest"
+	"github.com/garamsh/mica/controller/internal/webhook"
+	"github.com/garamsh/mica/lib/trust"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // imageRegistry is an in-memory OCI registry with the referrers API, served over TLS, and the
@@ -124,7 +124,7 @@ func TestWebhooks_ImageSignatures(t *testing.T) {
 	n := 0
 	create := func(image string) (*corev1.Pod, error) {
 		n++
-		p := pod("team-a", "image-"+strconv.Itoa(n), "mvmd-light", func(spec *corev1.PodSpec) { spec.Containers[0].Image = image })
+		p := pod("team-a", "image-"+strconv.Itoa(n), "mica-light", func(spec *corev1.PodSpec) { spec.Containers[0].Image = image })
 		return p, c.Create(ctx, p)
 	}
 

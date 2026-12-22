@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskfile"
+	"github.com/garamsh/mica/daemon/internal/diskfile"
 )
 
 // features is the "Filesystem features" line dumpe2fs prints of the root disk.

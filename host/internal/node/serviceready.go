@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	v1alpha2 "github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // servicesReadyTimeout bounds the wait for the services of a template VM's

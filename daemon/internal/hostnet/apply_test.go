@@ -10,7 +10,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // chainsOf lists the names of the chains the adapter's tables hold.
@@ -21,7 +21,7 @@ func chainsOf(t *testing.T) (netdev, inet []string) {
 	chains, err := c.ListChains()
 	require.NoError(t, err)
 	for _, ch := range chains {
-		if ch.Table.Name != "mvmd" {
+		if ch.Table.Name != "mcad" {
 			continue
 		}
 		if ch.Table.Family == nftables.TableFamilyNetdev {

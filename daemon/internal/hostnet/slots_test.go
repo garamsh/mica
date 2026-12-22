@@ -12,8 +12,8 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // pooled is a node of the configuration that keeps size slots.
@@ -42,7 +42,7 @@ func freeSlots(t *testing.T) map[string][]netip.Addr {
 	slots := make(map[string][]netip.Addr)
 	for _, l := range links {
 		name := l.Attrs().Name
-		if l.Type() != "tuntap" || !strings.HasPrefix(name, "mvms") {
+		if l.Type() != "tuntap" || !strings.HasPrefix(name, "mcas") {
 			continue
 		}
 		// A tap the fill is still preparing has no alias yet.
@@ -128,7 +128,7 @@ func TestPool_AMachineTakesASlotAndThePoolIsFilledAgain(t *testing.T) {
 // aliasAddrs reads the slot addresses a tap's alias records.
 func aliasAddrs(link netlink.Link) ([]netip.Addr, bool) {
 	fields := strings.Fields(link.Attrs().Alias)
-	if len(fields) < 2 || fields[0] != "mvmd-slot" {
+	if len(fields) < 2 || fields[0] != "mica-slot" {
 		return nil, false
 	}
 	var addrs []netip.Addr

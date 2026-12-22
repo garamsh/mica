@@ -12,9 +12,9 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/runlink"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/runlink"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 // Name names a block device to the VMM. A device that holds a disk is named by
@@ -42,7 +42,7 @@ func RemoveLink(link string) error {
 }
 
 // Link hard links the file of a disk to attach into the Machine's run
-// directory under the disk's device name, the one place mvmd adds files to a
+// directory under the disk's device name, the one place micad adds files to a
 // VMM that is running (ADR 0015), and returns the run directory. It refuses a
 // disk that names no disk and a file runlink refuses.
 func Link(dirs vmmconfig.RunDirs, id machine.MachineID, dev machine.BlockDevice) (string, error) {

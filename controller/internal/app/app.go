@@ -1,5 +1,5 @@
-// Package app is mvm-controller's composition site: it builds the controller manager, its webhook
-// server and the handlers, and runs them. cmd/mvm-controller calls it, and so does the envtest
+// Package app is mica-controller's composition site: it builds the controller manager, its webhook
+// server and the handlers, and runs them. cmd/mica-controller calls it, and so does the envtest
 // suite in tests/, so that suite exercises the wiring the binary ships.
 package app
 
@@ -27,20 +27,20 @@ import (
 	ctrlwebhook "sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck"
-	imagekube "github.com/garamsh/mvmd/controller/internal/imagecheck/kube"
-	"github.com/garamsh/mvmd/controller/internal/imagecheck/oci"
-	"github.com/garamsh/mvmd/controller/internal/podcheck"
-	"github.com/garamsh/mvmd/controller/internal/releasemark"
-	"github.com/garamsh/mvmd/controller/internal/snapshotref"
-	snapshotkube "github.com/garamsh/mvmd/controller/internal/snapshotref/kube"
-	"github.com/garamsh/mvmd/controller/internal/snapshotrelease"
-	"github.com/garamsh/mvmd/controller/internal/webhook"
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/imagecheck"
+	imagekube "github.com/garamsh/mica/controller/internal/imagecheck/kube"
+	"github.com/garamsh/mica/controller/internal/imagecheck/oci"
+	"github.com/garamsh/mica/controller/internal/podcheck"
+	"github.com/garamsh/mica/controller/internal/releasemark"
+	"github.com/garamsh/mica/controller/internal/snapshotref"
+	snapshotkube "github.com/garamsh/mica/controller/internal/snapshotref/kube"
+	"github.com/garamsh/mica/controller/internal/snapshotrelease"
+	"github.com/garamsh/mica/controller/internal/webhook"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
-// Config is what the operator sets on mvm-controller.
+// Config is what the operator sets on mica-controller.
 type Config struct {
 	// RuntimeClasses names the RuntimeClasses whose Pods the Pod and image webhooks judge.
 	RuntimeClasses []string
@@ -88,7 +88,7 @@ func (c Config) validate() error {
 }
 
 // Run serves the webhooks against the cluster restConfig reaches until ctx ends. Each webhook call
-// is measured and traced as ADR 0161 says; workspace.md §mvm-controller's telemetry catalogues it.
+// is measured and traced as ADR 0161 says; workspace.md §mica-controller's telemetry catalogues it.
 func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	if err := cfg.validate(); err != nil {
 		return fmt.Errorf("configuration: %w", err)
@@ -148,7 +148,7 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	if err := mgr.Add(manager.RunnableFunc(releasemark.Runnable(mgr.GetClient(), cfg.RuntimeClasses, release.Version(), 10*time.Second, slog.Default()))); err != nil {
 		return fmt.Errorf("release mark: %w", err)
 	}
-	release := &snapshotrelease.Reconciler{Client: mgr.GetClient(), Events: mgr.GetEventRecorder("mvm-controller")}
+	release := &snapshotrelease.Reconciler{Client: mgr.GetClient(), Events: mgr.GetEventRecorder("mica-controller")}
 	if err := release.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("snapshot release: %w", err)
 	}

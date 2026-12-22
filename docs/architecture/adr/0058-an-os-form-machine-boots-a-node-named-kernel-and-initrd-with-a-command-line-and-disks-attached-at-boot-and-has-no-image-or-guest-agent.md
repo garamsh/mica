@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-A Machine so far is an image: the node converts it to a root disk, boots a guest kernel with the Guest Agent as init, and the agent runs the entrypoint. A client that needs a Machine which is not a container image, a full operating system with its own init, had no way to ask for one (aurora#804, mvmd#660 items 1, 3 and 7, #661). What is open is how the request says so, where the kernel and initrd come from, how they are trusted, what the lifecycle does without an agent, and which calls still apply.
+A Machine so far is an image: the node converts it to a root disk, boots a guest kernel with the Guest Agent as init, and the agent runs the entrypoint. A client that needs a Machine which is not a container image, a full operating system with its own init, had no way to ask for one (aurora#804, mica#660 items 1, 3 and 7, #661). What is open is how the request says so, where the kernel and initrd come from, how they are trusted, what the lifecycle does without an agent, and which calls still apply.
 
 ## Decision
 

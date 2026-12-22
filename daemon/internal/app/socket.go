@@ -70,7 +70,7 @@ func listen(c SocketConfig) (net.Listener, error) {
 }
 
 // makeSocketDir makes the socket's directory and any missing parent, such as a
-// handler's directory under a /run/mvmd nothing else made: each 0750 and, when
+// handler's directory under a /run/mica nothing else made: each 0750 and, when
 // the socket has a group, of that group, so a client the socket admits can
 // reach it. A directory that exists is left as it is.
 func makeSocketDir(dir string, gid int) error {

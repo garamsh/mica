@@ -1,4 +1,4 @@
-// Package disksnapshotstore is mvmd's store of disk snapshots: one directory
+// Package disksnapshotstore is micad's store of disk snapshots: one directory
 // each, holding a copy of a disk's file and its record, published by one rename
 // (ADR 0056). It lies on the file system of the disks directory.
 package disksnapshotstore
@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/sparsecopy"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/sparsecopy"
 )
 
 var _ machine.DiskSnapshotStore = (*Store)(nil)

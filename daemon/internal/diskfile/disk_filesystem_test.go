@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func TestCreate_ANoneDiskIsNotFormattedAndReportsIt(t *testing.T) {
@@ -49,7 +49,7 @@ func TestGet_ADiskWithNoFilesystemRecordedIsExt4(t *testing.T) {
 	got, err := d.Get(ctx, "old")
 	require.NoError(t, err)
 	require.Equal(t, machine.FilesystemNone, got.Filesystem, "the setup: it was recorded")
-	require.NoError(t, unix.Removexattr(filepath.Join(dir, "old"), "user.mvmd.filesystem"))
+	require.NoError(t, unix.Removexattr(filepath.Join(dir, "old"), "user.mica.filesystem"))
 
 	got, err = d.Get(ctx, "old")
 

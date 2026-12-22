@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 func validCreate() *v1alpha1.CreateRequest {
@@ -15,7 +15,7 @@ func validCreate() *v1alpha1.CreateRequest {
 		SandboxId:      "pod-1",
 		Kind:           v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX,
 		Bundle:         "/run/containerd/io.containerd.runtime.v2.task/k8s.io/pod-1",
-		RuntimeHandler: "mvmd-light",
+		RuntimeHandler: "mica-light",
 		Spec:           []byte("{}"),
 	}
 }

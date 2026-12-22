@@ -10,14 +10,14 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/sparsecopy"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/sparsecopy"
 )
 
 // fromSnapshotAttr is the extended attribute that holds the disk snapshot a
 // disk was made from, so a repeated create is compared against it (ADR 0056). A
 // file without it was not made from one.
-const fromSnapshotAttr = "user.mvmd.from_snapshot"
+const fromSnapshotAttr = "user.mica.from_snapshot"
 
 // readFromSnapshot returns the disk snapshot recorded on the disk file, empty
 // for a disk not made from one.

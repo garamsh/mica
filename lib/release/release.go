@@ -1,10 +1,10 @@
-// Package release is the release a program of mvmd was built for and the
+// Package release is the release a program of MICA was built for and the
 // compatibility window between the programs of two releases (ADR 0120 item 6,
 // ADR 0188).
 //
 // A release build stamps the tag into every program with
 //
-//	-ldflags '-X github.com/garamsh/mvmd/lib/release.version=<tag>'
+//	-ldflags '-X github.com/garamsh/mica/lib/release.version=<tag>'
 //
 // A build from a checkout is not stamped: its Version is empty, and a window
 // with an unstamped side is not checked.
@@ -17,15 +17,15 @@ import (
 	"strings"
 )
 
-// AnnotationControllerRelease is the annotation mvm-controller writes on
+// AnnotationControllerRelease is the annotation mica-controller writes on
 // each of its RuntimeClasses, its release, which every node agent reads to
 // check its window (ADR 0188).
-const AnnotationControllerRelease = "mvmd.garam.sh/controller-release"
+const AnnotationControllerRelease = "mica.garam.sh/controller-release"
 
 // ConditionReleaseWindow is the Node condition each node agent writes: whether
 // it, its shim and the controller are within their window, naming the three
-// releases, which mvmctl cluster upgrade-check reads (ADR 0188).
-const ConditionReleaseWindow = "mvmd.garam.sh/ReleaseWindow"
+// releases, which mica cluster upgrade-check reads (ADR 0188).
+const ConditionReleaseWindow = "mica.garam.sh/ReleaseWindow"
 
 // version is the release tag, such as v0.2.0, that the build stamped.
 var version string

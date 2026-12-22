@@ -31,7 +31,7 @@ import (
 // The release the tests render: its namespace and the Kubernetes version helm template is told
 // the cluster runs, one where in-place Pod resize is GA, as the envtest binaries are.
 const (
-	releaseNamespace = "mvmd-system"
+	releaseNamespace = "mica-system"
 	kubeVersion      = "1.36.0"
 )
 
@@ -53,7 +53,7 @@ var allOnValues = []string{
 // whether it succeeded.
 func helmTemplate(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command("helm", append([]string{"template", "mvmd", chartDir, "--namespace", releaseNamespace, "--include-crds"}, args...)...)
+	cmd := exec.Command("helm", append([]string{"template", "mica", chartDir, "--namespace", releaseNamespace, "--include-crds"}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -107,7 +107,7 @@ func TestChart_LintPasses(t *testing.T) {
 func TestChart_RefusesKubernetesBeforeInPlaceResizeIsGA(t *testing.T) {
 	out, err := helmTemplate(t, "--kube-version", "1.34.3")
 	require.Error(t, err, "Kubernetes 1.34 is refused")
-	assert.Contains(t, out, "mvmd needs Kubernetes 1.35 or later, where in-place Pod resize is GA")
+	assert.Contains(t, out, "MICA needs Kubernetes 1.35 or later, where in-place Pod resize is GA")
 
 	// The control: the same render on 1.35 succeeds, so the version alone refused it.
 	out, err = helmTemplate(t, "--kube-version", "1.35.0")
@@ -121,7 +121,7 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 		want string
 	}{
 		{"an unknown image cache integrity", "node.imageStore.integrity=none", "node.imageStore.integrity must be fs-verity or digest-at-pull"},
-		{"a relative state directory", "node.stateDir=var/lib/mvmd", "node.stateDir must be an absolute path"},
+		{"a relative state directory", "node.stateDir=var/lib/mica", "node.stateDir must be an absolute path"},
 		{"a gateway address without a transparent port", "gateway.listenAddress=10.77.0.1,gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
 		{"a dns token broker without an audience", "tokenBroker.address=dns:///broker:443", "tokenBroker.audience must be set"},
 		{"a token audience without a broker", "tokenBroker.audience=broker", "tokenBroker.audience is set without tokenBroker.address"},
@@ -138,8 +138,8 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 }
 
 // TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors holds ADR 0188 item 6: every object of
-// mvmd's, its CRDs and its Pod templates carry app.kubernetes.io/version, the chart's appVersion,
-// which mvmctl cluster upgrade-check reads, and no selector uses it, since it changes at each upgrade.
+// micad's, its CRDs and its Pod templates carry app.kubernetes.io/version, the chart's appVersion,
+// which mica cluster upgrade-check reads, and no selector uses it, since it changes at each upgrade.
 func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(chartDir, "Chart.yaml"))
 	require.NoError(t, err)
@@ -154,7 +154,7 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 	for _, o := range objs {
 		group, _, _ := unstructured.NestedString(o.Object, "spec", "group")
 		isCRD := o.GetKind() == "CustomResourceDefinition" && group == "sandbox.garam.sh"
-		if o.GetLabels()["app.kubernetes.io/part-of"] != "mvmd" && !isCRD {
+		if o.GetLabels()["app.kubernetes.io/part-of"] != "mica" && !isCRD {
 			continue
 		}
 		mine++
@@ -173,14 +173,14 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 			assert.NotContains(t, selector, "app.kubernetes.io/version", "the selector of Service %s", o.GetName())
 		}
 	}
-	assert.Equal(t, 4, crds, "mvmd's four CRDs")
+	assert.Equal(t, 4, crds, "MICA's four CRDs")
 	assert.Greater(t, mine, 20)
-	for _, name := range []string{"mvm-node", "sluice"} {
+	for _, name := range []string{"mica-node", "sluice"} {
 		v, _, _ := unstructured.NestedString(find(t, objs, "DaemonSet", name).Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/version")
 		assert.Equal(t, chart.AppVersion, v, "the Pods of %s", name)
 	}
-	v, _, _ := unstructured.NestedString(find(t, objs, "Deployment", "mvm-controller").Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/version")
-	assert.Equal(t, chart.AppVersion, v, "the Pods of mvm-controller")
+	v, _, _ := unstructured.NestedString(find(t, objs, "Deployment", "mica-controller").Object, "spec", "template", "metadata", "labels", "app.kubernetes.io/version")
+	assert.Equal(t, chart.AppVersion, v, "the Pods of mica-controller")
 }
 
 // TestChart_RuntimeClassesAreThePackagedOnes holds the default render of the RuntimeClasses to
@@ -216,7 +216,7 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 		require.NoError(t, err)
 		return v, ok
 	}
-	for _, class := range []string{"mvmd-light", "mvmd-computer"} {
+	for _, class := range []string{"mica-light", "mica-computer"} {
 		got, ok := announced(render(t), class)
 		require.True(t, ok)
 		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1,multi-container/v1", got, "no node API and no gateway table: %s", class)
@@ -224,11 +224,11 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1", got, class)
 		assert.NotContains(t, got, "grow-disk")
 	}
-	objs := render(t, "--set", "runtimeClassCapabilities.mvmd-light=snapshot/v1,runtimeClassCapabilities.mvmd-computer=")
-	got, ok := announced(objs, "mvmd-light")
+	objs := render(t, "--set", "runtimeClassCapabilities.mica-light=snapshot/v1,runtimeClassCapabilities.mica-computer=")
+	got, ok := announced(objs, "mica-light")
 	assert.True(t, ok)
 	assert.Equal(t, "snapshot/v1", got)
-	_, ok = announced(objs, "mvmd-computer")
+	_, ok = announced(objs, "mica-computer")
 	assert.False(t, ok, "an empty list leaves the annotation out")
 }
 
@@ -287,18 +287,18 @@ func TestChart_NamespacesCarryPodSecurityLabels(t *testing.T) {
 
 	objs := render(t, "--set", "createNamespace=true")
 	assert.Equal(t, privileged, podSecurity(objs, releaseNamespace), "the release's namespace")
-	assert.Equal(t, privileged, podSecurity(objs, "mvmd-gateway"), "the gateway's namespace")
+	assert.Equal(t, privileged, podSecurity(objs, "mica-gateway"), "the gateway's namespace")
 
 	objs = render(t, "--set", "createNamespace=true",
 		"--set", "podSecurity.enforce=baseline,podSecurity.warn=",
 		"--set", "gateway.podSecurity.enforce=restricted,gateway.podSecurity.audit=baseline,gateway.podSecurity.warn=")
 	assert.Equal(t, map[string]string{"enforce": "baseline", "audit": "privileged"}, podSecurity(objs, releaseNamespace), "the release's namespace with its values")
-	assert.Equal(t, map[string]string{"enforce": "restricted", "audit": "baseline"}, podSecurity(objs, "mvmd-gateway"), "the gateway's namespace with its values")
+	assert.Equal(t, map[string]string{"enforce": "restricted", "audit": "baseline"}, podSecurity(objs, "mica-gateway"), "the gateway's namespace with its values")
 }
 
 // TestChart_NodeReadsPullSecretsAsTheKubelet renders the node agent's image pull secret identity:
 // the kubelet's kubeconfig (Talos's path by default) and its certificate directory are hostPath
-// mounts, read-only at the same path in mvm-node alone, named by --kubelet-kubeconfig; another
+// mounts, read-only at the same path in mica-node alone, named by --kubelet-kubeconfig; another
 // distribution's value moves them, an empty one mounts nothing; and the node agent's ClusterRole
 // holds no rule on secrets or serviceaccounts (the Node authorizer serves the read).
 func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
@@ -307,7 +307,7 @@ func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
 		readOnly bool
 	}
 	pod := func(objs []*unstructured.Unstructured) (args []string, mounts map[string]mount, hostPaths map[string][2]string, others int) {
-		ds := find(t, objs, "DaemonSet", "mvm-node")
+		ds := find(t, objs, "DaemonSet", "mica-node")
 		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
 		mounts, hostPaths = map[string]mount{}, map[string][2]string{}
 		for _, c := range containers {
@@ -319,14 +319,14 @@ func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
 				if !strings.HasPrefix(name, "kubelet-") {
 					continue
 				}
-				if c["name"] != "mvm-node" {
+				if c["name"] != "mica-node" {
 					others++
 					continue
 				}
 				ro, _ := m["readOnly"].(bool)
 				mounts[name] = mount{m["mountPath"].(string), ro}
 			}
-			if c["name"] == "mvm-node" {
+			if c["name"] == "mica-node" {
 				as, _, _ := unstructured.NestedStringSlice(c, "args")
 				args = as
 			}
@@ -363,14 +363,14 @@ func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
 		"kubelet-kubeconfig": {"/etc/kubernetes/kubeconfig-kubelet", "File"},
 		"kubelet-pki":        {"/var/lib/kubelet/pki", "Directory"},
 	}, hostPaths)
-	assert.Zero(t, others, "no container but mvm-node mounts the kubelet's identity")
+	assert.Zero(t, others, "no container but mica-node mounts the kubelet's identity")
 
-	role := find(t, objs, "ClusterRole", "mvm-node")
+	role := find(t, objs, "ClusterRole", "mica-node")
 	rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
 	for _, r := range rules {
 		resources, _, _ := unstructured.NestedStringSlice(r.(map[string]any), "resources")
 		for _, res := range resources {
-			assert.NotContains(t, []string{"secrets", "serviceaccounts", "*"}, res, "mvm-node's ClusterRole")
+			assert.NotContains(t, []string{"secrets", "serviceaccounts", "*"}, res, "mica-node's ClusterRole")
 		}
 	}
 
@@ -388,11 +388,11 @@ func TestChart_NodeReadsPullSecretsAsTheKubelet(t *testing.T) {
 }
 
 // TestChart_StateDirIsTheNodesPathInThePod renders the test cluster's values: the state directory
-// is a hostPath mounted at the same path in each container that uses it, and each handler's mvmd
+// is a hostPath mounted at the same path in each container that uses it, and each handler's micad
 // keeps its state under it with the integrity mode the values name.
 func TestChart_StateDirIsTheNodesPathInThePod(t *testing.T) {
 	objs := render(t, "--values", filepath.Join(chartDir, "ci", "test-cluster-values.yaml"))
-	ds := find(t, objs, "DaemonSet", "mvm-node")
+	ds := find(t, objs, "DaemonSet", "mica-node")
 	volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
 	var hostPath string
 	for _, v := range volumes {
@@ -400,9 +400,9 @@ func TestChart_StateDirIsTheNodesPathInThePod(t *testing.T) {
 			hostPath, _, _ = unstructured.NestedString(v.(map[string]any), "hostPath", "path")
 		}
 	}
-	assert.Equal(t, "/var/mnt/mvmd-state", hostPath)
+	assert.Equal(t, "/var/mnt/mica-state", hostPath)
 	containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
-	require.Len(t, containers, 3, "mvm-node and one mvmd per handler")
+	require.Len(t, containers, 3, "mica-node and one micad per handler")
 	for _, c := range containers {
 		c := c.(map[string]any)
 		mounts, _, _ := unstructured.NestedSlice(c, "volumeMounts")
@@ -412,24 +412,24 @@ func TestChart_StateDirIsTheNodesPathInThePod(t *testing.T) {
 				at = m.(map[string]any)["mountPath"].(string)
 			}
 		}
-		assert.Equal(t, "/var/mnt/mvmd-state", at, "container %s", c["name"])
+		assert.Equal(t, "/var/mnt/mica-state", at, "container %s", c["name"])
 		privileged, _, _ := unstructured.NestedBool(c, "securityContext", "privileged")
 		assert.True(t, privileged, "container %s is privileged", c["name"])
 	}
 	tolerations, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "tolerations")
-	assert.Equal(t, []any{map[string]any{"key": "mvmd.garam.sh/bot", "operator": "Exists", "effect": "NoSchedule"}}, tolerations)
+	assert.Equal(t, []any{map[string]any{"key": "mica.garam.sh/bot", "operator": "Exists", "effect": "NoSchedule"}}, tolerations)
 
-	cm := find(t, objs, "ConfigMap", "mvmd-config")
-	for _, h := range []string{"mvmd-light", "mvmd-computer"} {
+	cm := find(t, objs, "ConfigMap", "micad-config")
+	for _, h := range []string{"mica-light", "mica-computer"} {
 		raw, _, _ := unstructured.NestedString(cm.Object, "data", h+".json.tmpl")
 		require.NotEmpty(t, raw, h)
 		// Each action names a value of the image's guest.json or vmm.json, which these keys do not read.
 		raw = regexp.MustCompile(`\{\{[^}]*\}\}`).ReplaceAllString(raw, "null")
 		var cfg map[string]any
 		require.NoError(t, yaml.Unmarshal([]byte(raw), &cfg), h)
-		assert.Equal(t, "/var/mnt/mvmd-state/"+h, cfg["state_dir"], h)
+		assert.Equal(t, "/var/mnt/mica-state/"+h, cfg["state_dir"], h)
 		assert.Equal(t, "digest-at-pull", cfg["image_store"].(map[string]any)["integrity"], h)
-		assert.Equal(t, "/var/mnt/mvmd-state/mvm-node/plugins/sha256", cfg["layers"].(map[string]any)["directory"], h+" attaches layers from mvm-node's plugin cache")
+		assert.Equal(t, "/var/mnt/mica-state/mica-node/plugins/sha256", cfg["layers"].(map[string]any)["directory"], h+" attaches layers from mica-node's plugin cache")
 	}
 }
 
@@ -483,7 +483,7 @@ func TestChart_TokenBrokerIsSetOnlyWhenNamed(t *testing.T) {
 
 	args, volumes := gateway(render(t, allOnValues...))
 	assert.Contains(t, args, "--token-broker=dns:///broker.example.test:443")
-	assert.Contains(t, args, "--token-broker-token-file=/var/run/secrets/mvmd.garam.sh/token-broker/token")
+	assert.Contains(t, args, "--token-broker-token-file=/var/run/secrets/mica.garam.sh/token-broker/token")
 	assert.Equal(t, "broker.example.test", brokerToken(volumes)["audience"])
 
 	args, volumes = gateway(render(t))
@@ -493,7 +493,7 @@ func TestChart_TokenBrokerIsSetOnlyWhenNamed(t *testing.T) {
 	assert.Nil(t, brokerToken(volumes), "no broker token is projected")
 }
 
-// TestChart_TokenBrokerCAIsMountedOnlyWhenNamed checks garamsh/mvmd#1239: with tokenBroker.ca the
+// TestChart_TokenBrokerCAIsMountedOnlyWhenNamed checks garamsh/mica#1239: with tokenBroker.ca the
 // gateway mounts that ConfigMap's key read-only and passes it as --token-broker-ca-file, and without
 // it the gateway has neither, as before.
 func TestChart_TokenBrokerCAIsMountedOnlyWhenNamed(t *testing.T) {
@@ -552,7 +552,7 @@ func TestChart_TokenBrokerCAIsMountedOnlyWhenNamed(t *testing.T) {
 	}
 }
 
-// TestChart_WarnsOfADNSTokenBrokerWithoutCA checks garamsh/mvmd#1239: a dns:/// broker with no CA
+// TestChart_WarnsOfADNSTokenBrokerWithoutCA checks garamsh/mica#1239: a dns:/// broker with no CA
 // still renders, with a warning in the manifest, since a broker may hold a certificate the host
 // trusts; with a CA, or no broker, there is no warning.
 func TestChart_WarnsOfADNSTokenBrokerWithoutCA(t *testing.T) {
@@ -573,7 +573,7 @@ func TestChart_WarnsOfADNSTokenBrokerWithoutCA(t *testing.T) {
 
 // TestChart_APIServerAcceptsEveryObject creates every object the chart renders, under the default
 // values, the test cluster's and every option on, on a real API server, and then asks it what the
-// node agent's and mvm-controller's ServiceAccounts may do.
+// node agent's and mica-controller's ServiceAccounts may do.
 func TestChart_APIServerAcceptsEveryObject(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -664,12 +664,12 @@ func waitEstablished(t *testing.T, cl client.Client, name string) {
 }
 
 // assertAccess asks the API server, by SubjectAccessReview, what the chart's RBAC grants the node
-// agent and mvm-controller: what each needs (docs/architecture/workspace.md), and, as controls, a
+// agent and mica-controller: what each needs (docs/architecture/workspace.md), and, as controls, a
 // Secret outside the gateway's namespace and a write the node agent does not make.
 func assertAccess(t *testing.T, cl client.Client) {
 	t.Helper()
-	node := "system:serviceaccount:" + releaseNamespace + ":mvm-node"
-	controller := "system:serviceaccount:" + releaseNamespace + ":mvm-controller"
+	node := "system:serviceaccount:" + releaseNamespace + ":mica-node"
+	controller := "system:serviceaccount:" + releaseNamespace + ":mica-controller"
 	for _, c := range []struct {
 		user string
 		attr authorizationv1.ResourceAttributes
@@ -678,7 +678,7 @@ func assertAccess(t *testing.T, cl client.Client) {
 		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egresspolicies", Verb: "list"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Verb: "list"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Subresource: "status", Verb: "patch", Name: "anthropic"}, true},
-		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "mvmd-gateway", Name: "anthropic-key"}, true},
+		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "mica-gateway", Name: "anthropic-key"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "team-a", Name: "anthropic-key"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Verb: "update", Name: "anthropic"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "get", Namespace: "team-a"}, true},
@@ -691,8 +691,8 @@ func assertAccess(t *testing.T, cl client.Client) {
 		{node, authorizationv1.ResourceAttributes{Resource: "pods", Subresource: "resize", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "nodes", Subresource: "status", Verb: "patch"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "events", Verb: "create", Namespace: "default"}, true},
-		{node, authorizationv1.ResourceAttributes{Resource: "serviceaccounts", Subresource: "token", Verb: "create", Namespace: releaseNamespace, Name: "mvm-node"}, true},
-		{node, authorizationv1.ResourceAttributes{Resource: "serviceaccounts", Subresource: "token", Verb: "create", Namespace: releaseNamespace, Name: "mvm-controller"}, false},
+		{node, authorizationv1.ResourceAttributes{Resource: "serviceaccounts", Subresource: "token", Verb: "create", Namespace: releaseNamespace, Name: "mica-node"}, true},
+		{node, authorizationv1.ResourceAttributes{Resource: "serviceaccounts", Subresource: "token", Verb: "create", Namespace: releaseNamespace, Name: "mica-controller"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "coordination.k8s.io", Resource: "leases", Verb: "get", Namespace: releaseNamespace, Name: "node-1"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "coordination.k8s.io", Resource: "leases", Verb: "create", Namespace: releaseNamespace}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "coordination.k8s.io", Resource: "leases", Verb: "update", Namespace: releaseNamespace, Name: "node-1"}, true},
@@ -712,10 +712,10 @@ func assertAccess(t *testing.T, cl client.Client) {
 		{controller, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "list", Namespace: "team-a"}, false},
 		// The release window (ADR 0188): the controller writes its release on its RuntimeClasses and
 		// the node agent reads it; neither may do the other's.
-		{controller, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "patch", Name: "mvmd-light"}, true},
-		{controller, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "delete", Name: "mvmd-light"}, false},
-		{node, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "get", Name: "mvmd-light"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "patch", Name: "mvmd-light"}, false},
+		{controller, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "patch", Name: "mica-light"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "delete", Name: "mica-light"}, false},
+		{node, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "get", Name: "mica-light"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "node.k8s.io", Resource: "runtimeclasses", Verb: "patch", Name: "mica-light"}, false},
 	} {
 		attr := c.attr
 		sar := &authorizationv1.SubjectAccessReview{Spec: authorizationv1.SubjectAccessReviewSpec{User: c.user, ResourceAttributes: &attr}}
@@ -737,13 +737,13 @@ func TestChart_CertManagerModeRendersNoPrivateKey(t *testing.T) {
 	for _, o := range objs {
 		assert.NotEqual(t, "Secret", o.GetKind(), "a Secret %s is rendered", o.GetName())
 	}
-	cert := find(t, objs, "Certificate", "mvm-controller")
+	cert := find(t, objs, "Certificate", "mica-controller")
 	issuer, _, _ := unstructured.NestedString(cert.Object, "spec", "issuerRef", "name")
-	assert.Equal(t, "mvm-controller-selfsigned", issuer)
-	find(t, objs, "Issuer", "mvm-controller-selfsigned")
+	assert.Equal(t, "mica-controller-selfsigned", issuer)
+	find(t, objs, "Issuer", "mica-controller-selfsigned")
 	for _, kind := range []string{"MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"} {
-		hook := find(t, objs, kind, "mvm-controller")
-		assert.Equal(t, releaseNamespace+"/mvm-controller", hook.GetAnnotations()["cert-manager.io/inject-ca-from"], kind)
+		hook := find(t, objs, kind, "mica-controller")
+		assert.Equal(t, releaseNamespace+"/mica-controller", hook.GetAnnotations()["cert-manager.io/inject-ca-from"], kind)
 		webhooks, _, _ := unstructured.NestedSlice(hook.Object, "webhooks")
 		for _, w := range webhooks {
 			_, has, _ := unstructured.NestedString(w.(map[string]any), "clientConfig", "caBundle")
@@ -751,22 +751,22 @@ func TestChart_CertManagerModeRendersNoPrivateKey(t *testing.T) {
 		}
 	}
 
-	secret := find(t, render(t), "Secret", "mvm-controller-tls")
+	secret := find(t, render(t), "Secret", "mica-controller-tls")
 	key, _, _ := unstructured.NestedString(secret.Object, "data", "tls.key")
 	assert.NotEmpty(t, key, "the default render holds the pair it made")
 }
 
-// TestChart_NodeAgentMountsContainerdsRunDirectory checks that mvm-node mounts the node's
+// TestChart_NodeAgentMountsContainerdsRunDirectory checks that mica-node mounts the node's
 // containerd run directory at the same path, receiving what is mounted under it later, because it
 // relays a container's stdio through the FIFOs the CRI makes there and exec and logs open them at
 // the host's path; and that node.containerdRunDir moves it.
 func TestChart_NodeAgentMountsContainerdsRunDirectory(t *testing.T) {
 	mounted := func(dir string, args ...string) {
-		ds := find(t, render(t, args...), "DaemonSet", "mvm-node")
+		ds := find(t, render(t, args...), "DaemonSet", "mica-node")
 		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
 		var mount map[string]any
 		for _, c := range containers {
-			if c.(map[string]any)["name"] != "mvm-node" {
+			if c.(map[string]any)["name"] != "mica-node" {
 				continue
 			}
 			mounts, _, _ := unstructured.NestedSlice(c.(map[string]any), "volumeMounts")
@@ -776,7 +776,7 @@ func TestChart_NodeAgentMountsContainerdsRunDirectory(t *testing.T) {
 				}
 			}
 		}
-		require.NotNil(t, mount, "mvm-node mounts %s", dir)
+		require.NotNil(t, mount, "mica-node mounts %s", dir)
 		assert.Equal(t, "HostToContainer", mount["mountPropagation"])
 		volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
 		for _, v := range volumes {
@@ -831,12 +831,12 @@ func TestChart_GatewayKeysAreRegularFilesNotLinks(t *testing.T) {
 }
 
 // TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway checks that
-// gateway.listenAddress with no other value gives each handler's mvmd a network.gateway naming the
+// gateway.listenAddress with no other value gives each handler's micad a network.gateway naming the
 // address, the transparent listeners sluice is started with and its proxy and LLM ports, and that
 // without the address no handler has one.
 func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *testing.T) {
 	configs := func(args ...string) map[string]string {
-		cm := find(t, render(t, args...), "ConfigMap", "mvmd-config")
+		cm := find(t, render(t, args...), "ConfigMap", "micad-config")
 		data, _, _ := unstructured.NestedStringMap(cm.Object, "data")
 		require.Len(t, data, 2)
 		return data
@@ -856,7 +856,7 @@ func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *t
 	}
 }
 
-// TestChart_TokenBrokerClientCertificateIsMountedOnlyWhenNamed checks garamsh/mvmd#1336: with
+// TestChart_TokenBrokerClientCertificateIsMountedOnlyWhenNamed checks garamsh/mica#1336: with
 // tokenBroker.clientCertificate the gateway mounts that Secret's two keys read-only and passes them
 // as --token-broker-cert-file and --token-broker-key-file (sluice ADR 0016), and without it the
 // gateway has neither, as before.

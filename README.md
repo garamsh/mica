@@ -1,35 +1,38 @@
-# mvmd
+# MICA
 
-A node-local microVM runtime daemon: the kind of component containerd is to Kubernetes, for microVMs. It runs Machines on one node through a VM-native runtime API that it defines and versions, and it does not know its clients: naru, the node OS of the same platform, starts it as a host service and calls it through `lib/runtimeapi`.
+MICA (Modular Isolated Computer Architecture) runs isolated computers. Each one is a virtual machine with its own kernel, a root file system made from a container image, a terminal and files. The base is general purpose, and you add to it what the work needs, such as a language, Docker or a screen.
 
-The repository holds the daemon, the Guest Agent, the converter, the runtime API library and the end-to-end tests, with the conventions and the architecture they follow. It also holds naru's units, which joined it with their history: the host service, orch, the signer, the proxy, `mvmctl`, the Node image and their libraries (`docs/architecture/adr/0077-*`). They still carry naru's names until garamsh/mvmd#865 renames them.
+MICA runs on one Linux host, or on a Kubernetes cluster you run.
 
-## What it does
+## What works today
 
-- Runs Machines: create, start, stop, pause, resume, snapshot and restore, disk attach and detach, resource resize, inspect, list, events, exec, file API and console.
-- Pulls images, converts them to MachineImage and keeps the node image cache and the snapshot store.
-- Drives VMMs through a VMM-neutral Driver contract; Firecracker and Cloud Hypervisor first.
-- Runs a Guest Agent inside each Machine.
-- Stops every Machine when its client stops renewing a local fencing deadline.
+- **An isolated computer from a container image.** Each runs in a virtual machine of its own, on Firecracker or Cloud Hypervisor. It can be started, stopped, paused, saved to disk with its memory and restored on the same node.
+- **A terminal, commands and files.** A guest agent in each computer serves them, and on a cluster the node API passes them to a caller with the right to use them.
+- **Plugins.** A plugin is a read-only layer added to a computer that runs: Node.js, Python, Go, Rust, Docker, a git hook, coding agents, or a screen served over VNC. `mica plugin build` makes one from a devcontainer Feature.
+- **A network with rules.** The node holds each computer to its network policy. On a cluster a gateway can also put in the key of a model or an API, so the key is never inside the computer.
+- **A cluster install.** A Helm chart gives a cluster two RuntimeClasses, `mica-light` and `mica-computer`, and each computer is an agent-sandbox `Sandbox` of one of them.
 
-It contains no container runtime, and it does not decide when a Machine runs.
+## What does not work yet
+
+- No graphics card and no emulator can be added on a cluster.
+- A volume claim of a Pod is not mounted in its computer: files are kept in the computer's own disk.
+- A saved computer is restored only on the node that saved it, by the same version of its virtual machine monitor and on the same CPU model.
+- On one host there is no command that makes a computer. A program does it through the runtime API's Go client, `lib/runtimeapi/`.
+
+## The programs
+
+| Program | What it does |
+|---|---|
+| `micad` | the daemon of a node: runs the virtual machines and serves the runtime API |
+| `mica` | the operator's command: checks a host, writes the daemon's configuration, checks a cluster's upgrade and builds plugins |
+| `mica-node` | the node agent of a cluster: runs each Pod of a MICA RuntimeClass as a virtual machine on `micad`, and serves the node API |
+| `containerd-shim-mica-v2` | the containerd shim that passes a Pod to the node agent |
+| `mica-controller` | the cluster's controller and admission webhooks |
 
 ## Where to read
 
-- `docs/architecture/README.md` — the index of the architecture documents and decisions
-- `docs/operations/README.md` — installing mvmd on a host, upgrading it with Machines running, and recovering it
-- `docs/architecture/structure.md` — the shape, the repository layout and the boundaries
-- `docs/architecture/naru/README.md` — the index of naru's documents and decisions
-- `docs/convention/README.md` — the conventions every change follows
-- `AGENTS.md` — the contribution contract: who may change what
-
-## Structure
-
-- `AGENTS.md` — the contribution contract
-- `docs/convention/` — conventions for code, reviews and documentation
-- `docs/architecture/` — responsibility documents (current truth) and ADRs (append-only decision log)
-- `docs/operations/` — what an operator runs to install, upgrade and recover mvmd, and naru's operator steps under `docs/operations/naru/`
-- `docs/procedure/` — procedures for this repository's recurring acts
-- `.github/` — PR and issue templates, and CODEOWNERS
-
-The code folders and what each holds are listed in `docs/architecture/structure.md` §Repository layout.
+- `docs/operations/README.md`: installing, upgrading and recovering MICA, and moving to it from v0.1.x, which had other names
+- `docs/architecture/README.md`: the index of the architecture documents and decisions
+- `docs/architecture/structure.md`: the shape, the folders and what each holds
+- `docs/convention/README.md`: the conventions every change follows
+- `AGENTS.md`: who may change what

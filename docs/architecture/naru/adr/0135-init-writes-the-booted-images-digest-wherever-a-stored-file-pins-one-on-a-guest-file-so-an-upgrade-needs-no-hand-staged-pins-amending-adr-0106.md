@@ -5,11 +5,11 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#504. It amends [ADR 0106](./0106-mvmds-guest-digests-are-rendered-at-each-write-from-the-booted-images-guest-json-so-an-upgrade-that-changes-the-guest-manifest-needs-no-new-configuration-amending-adrs-0010-and-0059.md) by reference: its consequence that a configuration stored before it needs one regeneration, and its rule that init reads nothing of a file without a template.
+Drafted for garamsh/naru#504. It amends [ADR 0106](./0106-micads-guest-digests-are-rendered-at-each-write-from-the-booted-images-guest-json-so-an-upgrade-that-changes-the-guest-manifest-needs-no-new-configuration-amending-adrs-0010-and-0059.md) by reference: its consequence that a configuration stored before it needs one regeneration, and its rule that init reads nothing of a file without a template.
 
 ## Context
 
-- A configuration stored before ADR 0106 holds mvmd's file as text, with the digests of the image it was made for. An upgrade across a changed guest manifest rolls it back until the operator stages new digests into it by hand (#504).
+- A configuration stored before ADR 0106 holds micad's file as text, with the digests of the image it was made for. An upgrade across a changed guest manifest rolls it back until the operator stages new digests into it by hand (#504).
 - A joined host's stored file is mode `0600`, which the Node API shows redacted, so the operator cannot edit it from what the host shows (ADR 0106, Context).
 - A digest pinned on a file the image carries, other than that image's own, can only fail: the file cannot change without the image.
 
@@ -29,7 +29,7 @@ Drafted for garamsh/naru#504. It amends [ADR 0106](./0106-mvmds-guest-digests-ar
 
 - The first upgrade of a host with literal pins holds, and a rollback boots the old image on its own stored text.
 - `GET /v1/config` shows the stored digests, which can differ from the written file's.
-- A stored pin on a guest path the new image no longer carries, as after a renamed kernel, is left, and mvmd refuses it; the trial rolls back.
+- A stored pin on a guest path the new image no longer carries, as after a renamed kernel, is left, and micad refuses it; the trial rolls back.
 - Init knows two spellings of a digest pin, and no service.
 
 ## Signs the decision was wrong

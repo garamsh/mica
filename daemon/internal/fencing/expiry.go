@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func (s *service) Reconcile(ctx context.Context, machines Machines) error {

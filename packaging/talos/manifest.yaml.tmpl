@@ -1,10 +1,10 @@
 version: v1alpha1
 metadata:
-  name: mvmd-shim
+  name: mica-shim
   version: "@VERSION@"
   author: garam
   description: |
-    mvmd's containerd shim v2, containerd-shim-mvmd-v2, and the containerd runtime handlers mvmd-light and mvmd-computer of mvmd's RuntimeClasses. The shim forwards each Pod to mvmd's node agent on the node.
+    The containerd shim and runtime handlers that let a Talos node run Pods as MICA's isolated computers, with the RuntimeClasses mica-light and mica-computer. The shim forwards each Pod to MICA's node agent on the node.
   compatibility:
     talos:
       version: ">= v1.9.0"

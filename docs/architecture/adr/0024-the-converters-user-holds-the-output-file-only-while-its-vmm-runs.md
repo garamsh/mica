@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#131, found by the `e2e` job of garamsh/mvmd#118: every pull on a real node failed at the converter's boot with `firecracker refused PUT /drives/disk0: 400 ... Error manipulating the backing file: Permission denied (os error 13) /disk/0`. This ADR adds to [ADR 0007](./0007-the-node-image-cache-is-an-oci-image-layout-published-by-one-index-swap.md) step 6 and step 7, whose bodies stay as they are.
+Raised as garamsh/mica#131, found by the `e2e` job of garamsh/mica#118: every pull on a real node failed at the converter's boot with `firecracker refused PUT /drives/disk0: 400 ... Error manipulating the backing file: Permission denied (os error 13) /disk/0`. This ADR adds to [ADR 0007](./0007-the-node-image-cache-is-an-oci-image-layout-published-by-one-index-swap.md) step 6 and step 7, whose bodies stay as they are.
 
 What happens today, in `daemon/` at commit fa3372ca521e9784dc95ff95e123a1dff7452d87:
 
@@ -32,7 +32,7 @@ Candidates weighed:
 The Image Store port the pull uses gains two calls, `Lend(staging, user)` and `Reclaim(staging)`. `Lend` gives the staging area's output to the converter's user, keeping its mode (0600, so the owner alone can open it). `Reclaim` gives it back to the daemon and sets the mode again. A pull lends before it describes or starts the converter's VMM, and reclaims after the supervisor has ended the VMM, before it reads the converter's report to truncate and seal.
 
 - **On every path** that ended the VMM, success or failure, `Reclaim` runs once, whether or not the VMM booted.
-- **When the VMM cannot be ended**, the output is not reclaimed: a VMM that is still running holds the file whatever its owner. The pull fails and the user stays held until mvmd restarts, as `image.md` already says of a VMM that cannot be ended.
+- **When the VMM cannot be ended**, the output is not reclaimed: a VMM that is still running holds the file whatever its owner. The pull fails and the user stays held until micad restarts, as `image.md` already says of a VMM that cannot be ended.
 - **When `Reclaim` fails**, the pull fails and the user stays held for the same reason: a reused user would own a file the daemon has not got back.
 - **When `Lend` fails**, no VMM was started, and the user is released.
 - **`Seal` refuses an output the daemon does not own**, so a path that skipped the taking back fails and does not publish.
@@ -42,8 +42,8 @@ The Image Store port the pull uses gains two calls, `Lend(staging, user)` and `R
 - The converter's user can open the output while its VMM runs and no other unprivileged user can, since the mode stays 0600 and the staging area's directory stays the daemon's alone.
 - After the VMM ends, a descriptor the converter held is dead with its process, the owner is the daemon's and the mode is the one the daemon set, so nothing the converter's user or a reuse of it does changes the image the daemon is checking.
 - The Image Store port has two calls more, and the in-memory substitute and the adapter implement them; the Driver and Supervision ports are unchanged.
-- A pull that cannot end its VMM or take back its output leaks one user of the UID range until mvmd restarts, as before for the VMM.
-- A restart of mvmd leaves a staging area whose output belongs to a user; the start-up sweep removes the area, which needs no ownership of the file.
+- A pull that cannot end its VMM or take back its output leaks one user of the UID range until micad restarts, as before for the VMM.
+- A restart of micad leaves a staging area whose output belongs to a user; the start-up sweep removes the area, which needs no ownership of the file.
 
 ## Signs the decision was wrong
 

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/tooling/importcheck/internal/importcheck"
+	"github.com/garamsh/mica/tooling/importcheck/internal/importcheck"
 )
 
 func check(t *testing.T, fixture string) importcheck.Result {
@@ -32,11 +32,11 @@ func TestCheck_UnitImportingAnotherUnitsInternalPackageFails(t *testing.T) {
 	res := check(t, "crossunit")
 	require.Len(t, res.Violations, 1)
 	v := res.Violations[0]
-	assert.Equal(t, "mvmctl/mvmctl.go", v.File)
+	assert.Equal(t, "mica/mica.go", v.File)
 	assert.Equal(t, "fixture.test/crossunit/host/internal/api", v.Import)
-	assert.Equal(t, "mvmctl", v.FromUnit)
+	assert.Equal(t, "mica", v.FromUnit)
 	assert.Equal(t, "host", v.ToUnit)
-	assert.Contains(t, v.String(), "unit mvmctl/ imports fixture.test/crossunit/host/internal/api")
+	assert.Contains(t, v.String(), "unit mica/ imports fixture.test/crossunit/host/internal/api")
 }
 
 func TestCheck_LibImportingAUnitFails(t *testing.T) {
@@ -113,8 +113,8 @@ func TestCheck_RootWithNoGoWorkFails(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// The layers tree holds every import of an API that the direction runtime ← mvm-node ← the containerd shim
-// allows, and mvmctl/, which the direction does not bound, importing three of them.
+// The layers tree holds every import of an API that the direction runtime ← mica-node ← the containerd shim
+// allows, and mica/, which the direction does not bound, importing three of them.
 func TestCheck_ImportsAlongTheProgramsDirectionPass(t *testing.T) {
 	res := check(t, "layers")
 	assert.Empty(t, res.LayerViolations)
@@ -128,7 +128,7 @@ func TestCheck_ImportOfAnAPIAgainstTheProgramsDirectionFails(t *testing.T) {
 		name, dir, pkg, api, layer string
 	}{
 		{"the runtime imports a client's API", "daemon", "daemon", "lib/nodeapi", "daemon"},
-		{"the shim skips mvm-node for the runtime API", "shim", "shim", "lib/runtimeapi", "shim"},
+		{"the shim skips mica-node for the runtime API", "shim", "shim", "lib/runtimeapi", "shim"},
 		{"the shim imports the node API", "shim", "shim", "lib/nodeapi", "shim"},
 		{"the runtime API imports another API", "lib/runtimeapi", "runtimeapi", "lib/shimapi", "lib/runtimeapi"},
 		{"the shim API imports the runtime API", "lib/shimapi", "shimapi", "lib/runtimeapi", "lib/shimapi"},

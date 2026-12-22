@@ -12,10 +12,10 @@ import (
 
 const (
 	// reasonVMMEnded begins the reason of a Machine found without a supervisor.
-	reasonVMMEnded = "the VMM ended while mvmd was not running"
+	reasonVMMEnded = "the VMM ended while micad was not running"
 	// reasonNetworkLost is the reason of a Machine whose network the node no
 	// longer holds.
-	reasonNetworkLost = "the Machine's network could not be restored after mvmd restarted"
+	reasonNetworkLost = "the Machine's network could not be restored after micad restarted"
 )
 
 // Restore rebuilds the lifecycle from the State Store after a restart: the
@@ -27,7 +27,7 @@ const (
 // (ADR 0003), so a Machine with no live supervisor has no VMM: it becomes
 // Stopped with the reason, and its network is withdrawn. A Machine whose
 // supervisor lives keeps its recorded state. If the supervisors cannot be
-// listed, the Machines that claim to run are Faulted, since mvmd cannot
+// listed, the Machines that claim to run are Faulted, since micad cannot
 // establish their state; so is a Machine whose record cannot be decoded. A
 // live supervisor that no Running or Paused record claims is terminated: its
 // Start never reported success. The
@@ -267,12 +267,12 @@ func (s *service) settleDisk(ctx context.Context, rec *Record, att DiskAttachmen
 	disk := att.Disk
 	state, err := s.driver.Drive(ctx, rec.ID, disk)
 	if err != nil {
-		return s.faultRestored(ctx, rec, "disk %q: the drives of the VMM could not be read after mvmd restarted: %v", disk, err)
+		return s.faultRestored(ctx, rec, "disk %q: the drives of the VMM could not be read after micad restarted: %v", disk, err)
 	}
 	switch state {
 	case DriveHotPlugged:
 		if err := s.guest.FindDisk(ctx, rec.ID, att); err != nil {
-			return s.faultRestored(ctx, rec, "disk %q is on the VMM and the guest could not find it after mvmd restarted: %v", disk, err)
+			return s.faultRestored(ctx, rec, "disk %q is on the VMM and the guest could not find it after micad restarted: %v", disk, err)
 		}
 	case DriveAbsent:
 		next := rec.Machine.clone()
@@ -299,12 +299,12 @@ func (s *service) settleLayer(ctx context.Context, rec *Record, digest string) e
 	disk := layerDisk(digest)
 	state, err := s.driver.Drive(ctx, rec.ID, disk)
 	if err != nil {
-		return s.faultRestored(ctx, rec, "layer %s: the drives of the VMM could not be read after mvmd restarted: %v", digest, err)
+		return s.faultRestored(ctx, rec, "layer %s: the drives of the VMM could not be read after micad restarted: %v", digest, err)
 	}
 	switch state {
 	case DriveHotPlugged:
 		if err := s.guest.FindDisk(ctx, rec.ID, layerAttachment(digest)); err != nil {
-			return s.faultRestored(ctx, rec, "layer %s is on the VMM and the guest could not find it after mvmd restarted: %v", digest, err)
+			return s.faultRestored(ctx, rec, "layer %s is on the VMM and the guest could not find it after micad restarted: %v", digest, err)
 		}
 	case DriveAbsent:
 		next := rec.Machine.clone()
@@ -352,7 +352,7 @@ func (s *service) faultRestored(ctx context.Context, rec *Record, format string,
 	return nil
 }
 
-// reconcileNetwork brings the node's network, which outlives mvmd, to what the
+// reconcileNetwork brings the node's network, which outlives micad, to what the
 // records now say. It runs after the supervisors are settled, so a Machine
 // with no VMM is no longer Running or Paused and holds no tap. A Running or
 // Paused Machine whose network the port could not restore cannot be vouched
@@ -427,7 +427,7 @@ func (s *service) bootChanged(m Machine) bool {
 }
 
 // settleInterruptedStart settles a Machine whose record says a start began and
-// no state followed: mvmd or its host went down during the start. A Machine
+// no state followed: micad or its host went down during the start. A Machine
 // with RestartOnBoot whose host's boot has changed is marked for a restart; the
 // record's commit clears the boot the start began in either way.
 func (s *service) settleInterruptedStart(ctx context.Context, rec *Record) error {

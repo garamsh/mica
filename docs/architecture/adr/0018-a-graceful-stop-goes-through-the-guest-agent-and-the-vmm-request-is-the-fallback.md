@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#86, from the finding of PR #84 (garamsh/mvmd#30). A graceful stop of a Machine asked the VMM to deliver a keyboard or power request to the guest kernel: Firecracker's `SendCtrlAltDel` needs the guest's i8042 keyboard controller (`CONFIG_SERIO_I8042`, `CONFIG_KEYBOARD_ATKBD`), and the pinned Kata Containers 4.3.1 kernel has `# CONFIG_SERIO is not set` ([guest.md](../guest.md) §Kernel candidates checked). Cloud Hypervisor's ACPI power button depends on the kernel in the same way. So on the pinned kernel the request never arrives, every graceful stop waits out its whole grace, and then the supervisor ends the VMM.
+Raised as garamsh/mica#86, from the finding of PR #84 (garamsh/mica#30). A graceful stop of a Machine asked the VMM to deliver a keyboard or power request to the guest kernel: Firecracker's `SendCtrlAltDel` needs the guest's i8042 keyboard controller (`CONFIG_SERIO_I8042`, `CONFIG_KEYBOARD_ATKBD`), and the pinned Kata Containers 4.3.1 kernel has `# CONFIG_SERIO is not set` ([guest.md](../guest.md) §Kernel candidates checked). Cloud Hypervisor's ACPI power button depends on the kernel in the same way. So on the pinned kernel the request never arrives, every graceful stop waits out its whole grace, and then the supervisor ends the VMM.
 
 Forces:
 
@@ -25,7 +25,7 @@ Candidates weighed:
 
 ## Decision
 
-- **The Guest Agent serves `GuestService.Terminate`**, an addition to `v1alpha1` (`guest-agent/proto/mvmd/guest/v1alpha1/guest.proto`). It applies the Termination rule exactly as a signal to init does: it forwards `SIGTERM` to the entrypoint, or ends the Machine when the entrypoint is not running. The agent sends the call into the same supervision loop as the init's signals, and one function applies the rule to both.
+- **The Guest Agent serves `GuestService.Terminate`**, an addition to `v1alpha1` (`guest-agent/proto/mica/guest/v1alpha1/guest.proto`). It applies the Termination rule exactly as a signal to init does: it forwards `SIGTERM` to the entrypoint, or ends the Machine when the entrypoint is not running. The agent sends the call into the same supervision loop as the init's signals, and one function applies the rule to both.
 - **The request carries no signal.** A graceful stop is `SIGTERM`, which is what a client of the call means; `SIGINT` reaches the agent from the kernel on a ctrl-alt-del and has no client to name it. A field for a signal would let a client ask for the other signals through a call whose rule is about stopping, where `Signal` already delivers any signal to a running command. An addition to `v1alpha1` can add a field later without breaking a client.
 - **It is served before `Boot` has succeeded**, like `Health` and `Info`. Before the entrypoint runs, the rule is to end the Machine, which is what a stop of a Machine that never booted needs.
 - **It returns when the agent has taken the request**, not when the Machine has ended: the entrypoint may take the whole grace, and the end of the Machine is observed on the VMM. A repeat sends `SIGTERM` again, so the call is safe to repeat; an agent that is already ending the Machine refuses it as a failed precondition.

@@ -23,9 +23,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/ociregistry"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/ociregistry"
 )
 
 const authRepo = "library/app"
@@ -190,9 +190,9 @@ func TestRegistryAuth_ACAFileWithoutACertificateIsRefusedAtStart(t *testing.T) {
 // helperDir puts fake docker-credential-fake, docker-credential-env and
 // docker-credential-file on PATH. The first answers with a password derived
 // from the server URL it reads, or writes a marker to both outputs and fails
-// while MVMD_TEST_HELPER_FAIL is set. The second answers with the variable
-// MVMD_TEST_HELPER_ENV as the username. The third answers with the first line
-// of the file MVMD_TEST_HELPER_SECRET_FILE names as the secret, so a test
+// while MICA_TEST_HELPER_FAIL is set. The second answers with the variable
+// MICA_TEST_HELPER_ENV as the username. The third answers with the first line
+// of the file MICA_TEST_HELPER_SECRET_FILE names as the secret, so a test
 // changes its answer by rewriting the file.
 func helperDir(t *testing.T) {
 	t.Helper()
@@ -200,15 +200,15 @@ func helperDir(t *testing.T) {
 	scripts := map[string]string{
 		"docker-credential-fake": `#!/bin/sh
 read -r host
-if [ -n "$MVMD_TEST_HELPER_FAIL" ]; then echo leaked-secret; echo leaked-secret >&2; exit 1; fi
+if [ -n "$MICA_TEST_HELPER_FAIL" ]; then echo leaked-secret; echo leaked-secret >&2; exit 1; fi
 printf '{"ServerURL":"%s","Username":"node","Secret":"pw-for-%s"}' "$host" "$host"
 `,
 		"docker-credential-env": `#!/bin/sh
-printf '{"ServerURL":"x","Username":"%s","Secret":"s"}' "$MVMD_TEST_HELPER_ENV"
+printf '{"ServerURL":"x","Username":"%s","Secret":"s"}' "$MICA_TEST_HELPER_ENV"
 `,
 		"docker-credential-file": `#!/bin/sh
 read -r host
-read -r secret < "$MVMD_TEST_HELPER_SECRET_FILE"
+read -r secret < "$MICA_TEST_HELPER_SECRET_FILE"
 printf '{"ServerURL":"%s","Username":"node","Secret":"%s"}' "$host" "$secret"
 `,
 	}
@@ -237,7 +237,7 @@ func TestRegistryAuth_AHelperCredentialThatExpiredIsRenewed(t *testing.T) {
 	helperDir(t)
 	answer := filepath.Join(t.TempDir(), "answer")
 	require.NoError(t, os.WriteFile(answer, []byte(first+"\n"), 0o600))
-	t.Setenv("MVMD_TEST_HELPER_SECRET_FILE", answer)
+	t.Setenv("MICA_TEST_HELPER_SECRET_FILE", answer)
 	reg := newAuthRegistry(t, acceptsPassword(first))
 	manifest := newRegistry(t, ociregistry.Sources{CAFile: reg.caFile(t), CredentialHelpers: map[string]string{reg.host(): "file"}}, reg.ref)
 	require.NoError(t, manifest(), "control: the helper's first answer is accepted")
@@ -258,7 +258,7 @@ func TestRegistryAuth_AFailingHelperFailsThePullWithoutItsOutput(t *testing.T) {
 	cfg := ociregistry.Sources{CAFile: reg.caFile(t), CredentialHelpers: map[string]string{reg.host(): "fake"}}
 	require.NoError(t, pull(t, cfg, reg.ref), "control: the same helper succeeds")
 
-	t.Setenv("MVMD_TEST_HELPER_FAIL", "1")
+	t.Setenv("MICA_TEST_HELPER_FAIL", "1")
 	err := pull(t, cfg, reg.ref)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"fake"`)
@@ -266,16 +266,16 @@ func TestRegistryAuth_AFailingHelperFailsThePullWithoutItsOutput(t *testing.T) {
 	assert.NotContains(t, err.Error(), "pw-for", "the secret is not in the error")
 }
 
-// A variable set in mvmd's environment reaches the helper.
-func TestRegistryAuth_AHelperRunsWithMvmdsEnvironment(t *testing.T) {
+// A variable set in micad's environment reaches the helper.
+func TestRegistryAuth_AHelperRunsWithMicadsEnvironment(t *testing.T) {
 	helperDir(t)
-	reg := newAuthRegistry(t, func(u, p string) bool { return u == "from-mvmd" && p == "s" })
+	reg := newAuthRegistry(t, func(u, p string) bool { return u == "from-micad" && p == "s" })
 	cfg := ociregistry.Sources{CAFile: reg.caFile(t), CredentialHelpers: map[string]string{reg.host(): "env"}}
 
-	t.Setenv("MVMD_TEST_HELPER_ENV", "other")
+	t.Setenv("MICA_TEST_HELPER_ENV", "other")
 	require.Error(t, pull(t, cfg, reg.ref), "control: the helper answers with the variable, and the registry refuses another value")
 
-	t.Setenv("MVMD_TEST_HELPER_ENV", "from-mvmd")
+	t.Setenv("MICA_TEST_HELPER_ENV", "from-micad")
 	require.NoError(t, pull(t, cfg, reg.ref))
 }
 

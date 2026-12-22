@@ -1,10 +1,10 @@
 // Package plugin is the format of a workspace plugin, an extension layer published as an OCI
 // artifact (ADR 0122 item 1): its artifact and media types, its config blob's Go type and the JSON
-// schema of that blob, config.schema.json. mvmctl plugin build writes it and the node agent reads
+// schema of that blob, config.schema.json. mica plugin build writes it and the node agent reads
 // it (ADR 0152).
 //
 // A default plugin, one of those every release publishes (ADR 0122 item 14), is at the repository
-// <prefix>/<Feature id>, such as registry.garam.sh/mvmd/plugins/node, under the tag Tag names
+// <prefix>/<Feature id>, such as registry.garam.sh/mica/plugins/node, under the tag Tag names
 // (ADR 0182). The prefix is the same for every release: DefaultRepositoryPrefix, which the
 // release's setting PLUGIN_PREFIX replaces. A caller listing the defaults takes the prefix as
 // configuration and builds each repository with Repository.
@@ -19,8 +19,8 @@ import (
 )
 
 // DefaultRepositoryPrefix is the registry and path every release publishes the default plugins
-// under: the release's IMAGE_PREFIX, registry.garam.sh/mvmd, and plugins (ADR 0182).
-const DefaultRepositoryPrefix = "registry.garam.sh/mvmd/plugins"
+// under: the release's IMAGE_PREFIX, registry.garam.sh/mica, and plugins (ADR 0182).
+const DefaultRepositoryPrefix = "registry.garam.sh/mica/plugins"
 
 // Repository is the repository of the Feature featureID under prefix: <prefix>/<featureID>, a
 // trailing / of prefix dropped.
@@ -31,14 +31,14 @@ func Repository(prefix, featureID string) string {
 // The media types of a plugin artifact.
 const (
 	// ArtifactType is the manifest's artifactType.
-	ArtifactType = "application/vnd.garam.mvmd.plugin.v1"
+	ArtifactType = "application/vnd.garam.mica.plugin.v1"
 	// MediaTypeConfig is the config blob, a Config as JSON.
-	MediaTypeConfig = "application/vnd.garam.mvmd.plugin.config.v1+json"
+	MediaTypeConfig = "application/vnd.garam.mica.plugin.config.v1+json"
 	// MediaTypeUsrLayer is the one EROFS holding the plugin's usr/ and opt/.
-	MediaTypeUsrLayer = "application/vnd.garam.mvmd.plugin.usr.erofs"
+	MediaTypeUsrLayer = "application/vnd.garam.mica.plugin.usr.erofs"
 	// MediaTypeEtcLayer is the EROFS holding the plugin's etc/, at most one and absent when the
 	// plugin writes nothing there and adds no environment.
-	MediaTypeEtcLayer = "application/vnd.garam.mvmd.plugin.etc.erofs"
+	MediaTypeEtcLayer = "application/vnd.garam.mica.plugin.etc.erofs"
 )
 
 // Schema is the JSON schema of the config blob.

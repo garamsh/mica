@@ -20,7 +20,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // fakeRuntime is an in-memory runtime API: machines change state as asked,
@@ -47,9 +47,12 @@ type fakeRuntime struct {
 	// snapCtrs are the containers each snapshot held, which a restore of it
 	// runs again.
 	snapCtrs map[string][]*fakeCtr
-	release  uint32
-	files    map[string][]byte
-	patches  []*v1alpha2.PatchFileRequest
+	// vmms is the version of the VMM each machine runs in, where a test sets
+	// it, beside the Driver's, fakeVMM.
+	vmms    map[string]string
+	release uint32
+	files   map[string][]byte
+	patches []*v1alpha2.PatchFileRequest
 	// patchErr, when set, is what a patch of an existing file answers, after
 	// onPatch runs.
 	patchErr error
@@ -71,7 +74,7 @@ type fakeRuntime struct {
 	snapshotErr error
 	onSnapshot  func(id string)
 	// snapshotting is the id of a snapshot a SnapshotMachine is still
-	// writing, as mvmd's of a caller that stopped waiting is: unlisted, and
+	// writing, as micad's of a caller that stopped waiting is: unlisted, and
 	// its DeleteSnapshot refused.
 	snapshotting string
 	// onPull, onStart and onRestore, when set, are called first by each
@@ -102,7 +105,7 @@ type fakeRuntime struct {
 	// outside mu.
 	onReadFile func(path string)
 	// outputGone, by machine, is the earliest offset of its entrypoint's
-	// output mvmd still holds: a read from before it is answered gone.
+	// output micad still holds: a read from before it is answered gone.
 	outputGone map[string]uint64
 	// layerDir is the node's layer directory, where AttachLayer finds the
 	// file of a digest; layers are each machine's attached layers and the
@@ -203,7 +206,7 @@ func (f *fakeRuntime) setState(id string, s v1alpha2.MachineState) {
 }
 
 // endContainers ends the running containers of a machine that went down, as
-// mvmd does: each exits 255.
+// micad does: each exits 255.
 func (f *fakeRuntime) endContainers(id string) {
 	for _, c := range f.ctrs[id] {
 		if c.exec != nil && c.exec.record == nil {
@@ -318,7 +321,7 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachi
 	if _, ok := f.machines[req.GetMachineId()]; ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
 	}
-	// mvmd refuses these (daemon/internal/machine/lifecycle.go validateCreate).
+	// micad refuses these (daemon/internal/machine/lifecycle.go validateCreate).
 	switch {
 	case req.GetResources().GetCpuCount() == 0 || req.GetResources().GetMemoryBytes() == 0:
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the Machine needs at least one vCPU and some memory")
@@ -385,6 +388,19 @@ func (f *fakeRuntime) ResumeMachine(_ context.Context, req *v1alpha2.ResumeMachi
 	return &v1alpha2.ResumeMachineResponse{Machine: m}, err
 }
 
+// fakeVMM is the version of the fake's Driver.
+const fakeVMM = "2"
+
+// runIn has a machine run in a VMM of version, as one an upgrade left running.
+func (f *fakeRuntime) runIn(id, version string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.vmms == nil {
+		f.vmms = map[string]string{}
+	}
+	f.vmms[id] = version
+}
+
 func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -396,6 +412,7 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 		Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()],
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
 		GuestAgent: &v1alpha2.GuestAgent{Version: "fake", Features: []string{"terminal/v1"}},
+		Driver:     &v1alpha2.Driver{Name: "firecracker", Version: fakeVMM}, VmmVersion: f.vmms[req.GetMachineId()],
 	}
 	for _, c := range f.ctrs[req.GetMachineId()] {
 		held := &v1alpha2.Container{Name: c.req.GetName(), KubernetesName: c.req.GetKubernetesName(), ImageDigest: c.req.GetImageDigest(), State: v1alpha2.ContainerState_CONTAINER_STATE_CREATED}
@@ -416,7 +433,7 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	for _, l := range f.layers[req.GetMachineId()] {
 		m.Layers = append(m.Layers, &v1alpha2.Layer{Digest: l.digest})
 	}
-	// A probe the guest has sent no result for is UNKNOWN, as mvmd reports it
+	// A probe the guest has sent no result for is UNKNOWN, as micad reports it
 	// (RA-42).
 	var probes []*v1alpha2.Probe
 	for _, c := range f.ctrs[req.GetMachineId()] {

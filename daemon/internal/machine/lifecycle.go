@@ -524,6 +524,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 	next.State = StateRunning
 	next.BootMemoryBytes = m.Resources.MemoryBytes
 	next.KernelDigest = res.kernelDigest
+	next.VMMVersion = s.driver.Info().Version
 	next.Entrypoint = booted.Entrypoint
 	if m.OS == nil {
 		// An OS-form Machine has no agent to answer.
@@ -826,7 +827,7 @@ func (s *service) Delete(ctx context.Context, id MachineID) error {
 	if err := s.network.Release(ctx, id); err != nil {
 		return fail(ErrFailed, "release the network: %v", err)
 	}
-	// The attached disks outlive the Machine and are mvmd's again.
+	// The attached disks outlive the Machine and are micad's again.
 	for _, a := range rec.Machine.Disks {
 		if err := s.reclaim(ctx, a.Disk); err != nil {
 			return fail(ErrFailed, "%v", err)

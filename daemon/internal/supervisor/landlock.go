@@ -63,7 +63,7 @@ func RequireLandlockABI(abi int) error {
 }
 
 // CheckHost refuses a host whose kernel cannot confine a VMM as ADR 0015
-// decides, so that mvmd does not start on it.
+// decides, so that micad does not start on it.
 func CheckHost() error {
 	abi, err := landlockABI()
 	if err != nil {

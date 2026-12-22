@@ -1,5 +1,5 @@
-// Package app is mvmd's composition site: the one place that constructs the
-// adapters, wires them to the inside and serves the runtime API. cmd/mvmd
+// Package app is micad's composition site: the one place that constructs the
+// adapters, wires them to the inside and serves the runtime API. cmd/micad
 // calls Main and holds nothing else, so a test reaches the wired graph the
 // binary ships (stack-go.md §1 "Project envelope").
 package app
@@ -25,30 +25,30 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/daemon/internal/api"
-	"github.com/garamsh/mvmd/daemon/internal/boltstore"
-	"github.com/garamsh/mvmd/daemon/internal/bootclock"
-	"github.com/garamsh/mvmd/daemon/internal/bootsetstore"
-	"github.com/garamsh/mvmd/daemon/internal/catalog"
-	"github.com/garamsh/mvmd/daemon/internal/events"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	fencingmemory "github.com/garamsh/mvmd/daemon/internal/fencing/memory"
-	"github.com/garamsh/mvmd/daemon/internal/guestchannel"
-	"github.com/garamsh/mvmd/daemon/internal/hostcapacity"
-	"github.com/garamsh/mvmd/daemon/internal/hostdir"
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	imagememory "github.com/garamsh/mvmd/daemon/internal/image/memory"
-	"github.com/garamsh/mvmd/daemon/internal/instrument"
-	"github.com/garamsh/mvmd/daemon/internal/layerdir"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
-	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
-	"github.com/garamsh/mvmd/daemon/internal/nodecapacity/held"
-	capacitymemory "github.com/garamsh/mvmd/daemon/internal/nodecapacity/memory"
-	"github.com/garamsh/mvmd/daemon/internal/supervision"
-	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
-	"github.com/garamsh/mvmd/lib/metrics"
-	"github.com/garamsh/mvmd/lib/telemetry"
+	"github.com/garamsh/mica/daemon/internal/api"
+	"github.com/garamsh/mica/daemon/internal/boltstore"
+	"github.com/garamsh/mica/daemon/internal/bootclock"
+	"github.com/garamsh/mica/daemon/internal/bootsetstore"
+	"github.com/garamsh/mica/daemon/internal/catalog"
+	"github.com/garamsh/mica/daemon/internal/events"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	fencingmemory "github.com/garamsh/mica/daemon/internal/fencing/memory"
+	"github.com/garamsh/mica/daemon/internal/guestchannel"
+	"github.com/garamsh/mica/daemon/internal/hostcapacity"
+	"github.com/garamsh/mica/daemon/internal/hostdir"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	imagememory "github.com/garamsh/mica/daemon/internal/image/memory"
+	"github.com/garamsh/mica/daemon/internal/instrument"
+	"github.com/garamsh/mica/daemon/internal/layerdir"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/nodecapacity"
+	"github.com/garamsh/mica/daemon/internal/nodecapacity/held"
+	capacitymemory "github.com/garamsh/mica/daemon/internal/nodecapacity/memory"
+	"github.com/garamsh/mica/daemon/internal/supervision"
+	"github.com/garamsh/mica/daemon/internal/vmmboot"
+	"github.com/garamsh/mica/lib/metrics"
+	"github.com/garamsh/mica/lib/telemetry"
 )
 
 // eventsKept is how many events the node holds for a client that resumes,
@@ -148,7 +148,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		return nil, err
 	}
 	registry := metrics.New()
-	tel, err := telemetry.New(context.Background(), telemetry.Config{Service: "mvmd", Registry: registry})
+	tel, err := telemetry.New(context.Background(), telemetry.Config{Service: "micad", Registry: registry})
 	if err != nil {
 		_ = db.Close()
 		return nil, err
@@ -323,7 +323,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 // reconciliation.
 func (a *App) Ready() <-chan struct{} { return a.ready }
 
-// Serve ends the converter VMs a previous mvmd left, sweeps the Image Store
+// Serve ends the converter VMs a previous micad left, sweeps the Image Store
 // (ADR 0007), restores the Machines from the state directory and reconciles
 // the fencing deadline against them, then serves the runtime API on the
 // socket until the context ends or the deadline's expiry loop fails, and
@@ -344,7 +344,7 @@ func (a *App) Serve(ctx context.Context) error {
 	if a.beforeReconcile != nil {
 		a.beforeReconcile()
 	}
-	// A supervisor this mvmd does not speak to is found before anything is
+	// A supervisor this micad does not speak to is found before anything is
 	// changed, and the start is refused (ADR 0070).
 	// A listing that fails is no list: the stage checks what it can list, and
 	// Restore and the deadline's Reconcile list again and fault as they did.
@@ -356,7 +356,7 @@ func (a *App) Serve(ctx context.Context) error {
 	// whose VMM has ended, and no pull is running, so none is mistaken for a
 	// leftover.
 	if err := a.images.reap(ctx); err != nil {
-		return fmt.Errorf("end the conversions of a previous mvmd: %w", err)
+		return fmt.Errorf("end the conversions of a previous micad: %w", err)
 	}
 	if err := a.images.service.Sweep(ctx); err != nil {
 		return fmt.Errorf("sweep the Image Store: %w", err)
@@ -443,50 +443,50 @@ func drain(c <-chan error) []error {
 // Main is the binary: it reads the configuration named by -config, serves
 // until interrupted, and returns the process's exit code. It logs once, here.
 func Main(args []string, stderr io.Writer) int {
-	fs := flag.NewFlagSet("mvmd", flag.ContinueOnError)
+	fs := flag.NewFlagSet("micad", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("config", "", "path of the configuration file")
 	check := fs.Bool("check", false, "check the configuration and the host, print what was checked, and exit without starting")
-	backup := fs.String("backup", "", "copy the state directory's database to this file, which must not exist, and exit; mvmd must be stopped")
+	backup := fs.String("backup", "", "copy the state directory's database to this file, which must not exist, and exit; micad must be stopped")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *path == "" {
-		fmt.Fprintln(stderr, "mvmd: -config is required")
+		fmt.Fprintln(stderr, "micad: -config is required")
 		return 2
 	}
 	cfg, err := LoadConfig(*path)
 	if err != nil {
-		fmt.Fprintln(stderr, "mvmd:", err)
+		fmt.Fprintln(stderr, "micad:", err)
 		return 1
 	}
 	if *check {
 		covered, err := cfg.CheckHost()
 		if err != nil {
-			fmt.Fprintln(stderr, "mvmd:", err)
+			fmt.Fprintln(stderr, "micad:", err)
 			return 1
 		}
-		fmt.Fprintf(stderr, "mvmd: the configuration is valid; %s\n", covered)
+		fmt.Fprintf(stderr, "micad: the configuration is valid; %s\n", covered)
 		return 0
 	}
 	if *backup != "" {
 		n, err := boltstore.Backup(cfg.StateDir, *backup)
 		if err != nil {
-			fmt.Fprintln(stderr, "mvmd:", err)
+			fmt.Fprintln(stderr, "micad:", err)
 			return 1
 		}
-		fmt.Fprintf(stderr, "mvmd: wrote %d bytes of %s to %s\n", n, filepath.Join(cfg.StateDir, "mvmd.db"), *backup)
+		fmt.Fprintf(stderr, "micad: wrote %d bytes of %s to %s\n", n, filepath.Join(cfg.StateDir, "micad.db"), *backup)
 		return 0
 	}
 	a, err := New(cfg)
 	if err != nil {
-		fmt.Fprintln(stderr, "mvmd:", err)
+		fmt.Fprintln(stderr, "micad:", err)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := a.Serve(ctx); err != nil {
-		fmt.Fprintln(stderr, "mvmd:", err)
+		fmt.Fprintln(stderr, "micad:", err)
 		return 1
 	}
 	return 0
@@ -503,7 +503,7 @@ func reportedInfo(info machine.DriverInfo, cfg Config) machine.DriverInfo {
 }
 
 // measured wraps the Machines' Driver so that each of its operations records
-// mvmd.driver.operation.duration, and answers the Guest: the memory one as
+// mica.driver.operation.duration, and answers the Guest: the memory one as
 // given, or, where guest is nil, the Guest Agent channel over the wrapped
 // Driver, so that each connection the channel opens is measured as guest_conn.
 func measured(driver machine.Driver, guest machine.Guest, meter metric.Meter) (machine.Driver, machine.Guest, error) {

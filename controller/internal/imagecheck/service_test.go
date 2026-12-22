@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck"
-	"github.com/garamsh/mvmd/controller/internal/imagecheck/signtest"
-	"github.com/garamsh/mvmd/lib/trust"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/imagecheck"
+	"github.com/garamsh/mica/controller/internal/imagecheck/signtest"
+	"github.com/garamsh/mica/lib/trust"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fakeRegistry answers an artifact, or an error, by the image's normalized name, and records the

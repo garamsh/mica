@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostdir"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/hostdir"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // layout makes root/share, root/sub/inner, a sibling outside the root, and the
@@ -73,8 +73,8 @@ func TestResolve_Refusals(t *testing.T) {
 	}
 }
 
-// A root that holds mvmd's own files refuses them and what holds them.
-func TestResolve_RefusesMvmdsOwnDirectories(t *testing.T) {
+// A root that holds micad's own files refuses them and what holds them.
+func TestResolve_RefusesMicadsOwnDirectories(t *testing.T) {
 	base := t.TempDir()
 	state := filepath.Join(base, "state")
 	require.NoError(t, os.MkdirAll(filepath.Join(state, "disks"), 0o755))

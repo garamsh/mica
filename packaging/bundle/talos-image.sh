@@ -4,11 +4,11 @@
 #
 #   talos-image.sh <version> <release dir> <bundle.json> <repository prefix>
 #
-# <release dir> holds the release's mvmd-shim-talos-extension-<version>-linux-amd64.oci.tar, an OCI
+# <release dir> holds the release's mica-shim-talos-extension-<version>-linux-amd64.oci.tar, an OCI
 # image layout; skopeo copies it as it is, with the manifest's digest, to
-# <prefix>/mvmd-shim:<version>, unless that tag exists already, which is a release published
+# <prefix>/mica-shim:<version>, unless that tag exists already, which is a release published
 # once: its digest is read and nothing is pushed. <bundle.json> is the {"images": [...]} the
-# workflow's images job built, and gains {"name": "mvmd-shim-talos-extension", "reference", "digest"}.
+# workflow's images job built, and gains {"name": "mica-shim-talos-extension", "reference", "digest"}.
 # The tar stays a release asset. skopeo and docker use the credentials docker login stored.
 set -euo pipefail
 
@@ -23,11 +23,11 @@ prefix=$4
 
 command -v jq >/dev/null || { echo "talos-image: jq is not installed" >&2; exit 1; }
 command -v skopeo >/dev/null || { echo "talos-image: skopeo is not installed" >&2; exit 1; }
-tar=$dir/mvmd-shim-talos-extension-$version-linux-amd64.oci.tar
+tar=$dir/mica-shim-talos-extension-$version-linux-amd64.oci.tar
 [ -f "$tar" ] || { echo "talos-image: $tar is missing" >&2; exit 1; }
 jq -e '.images | type == "array"' "$bundle" >/dev/null || { echo "talos-image: $bundle is not a list of images" >&2; exit 1; }
 
-ref=$prefix/talos/mvmd-shim:$version
+ref=$prefix/talos/mica-shim:$version
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 if docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' >"$work/digest.json" 2>/dev/null; then
@@ -43,5 +43,5 @@ case "$digest" in
   *) echo "talos-image: the extension has no digest: $digest" >&2; exit 1 ;;
 esac
 jq --arg ref "$ref" --arg digest "$digest" \
-  '.images += [{name: "mvmd-shim-talos-extension", reference: $ref, digest: $digest}]' "$bundle" >"$work/bundle.json"
+  '.images += [{name: "mica-shim-talos-extension", reference: $ref, digest: $digest}]' "$bundle" >"$work/bundle.json"
 mv "$work/bundle.json" "$bundle"

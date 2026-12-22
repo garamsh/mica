@@ -1,0 +1,43 @@
+# mica, the operator's tool, with the host check every daemon's unit requires and the slice the
+# daemons run in (ADR 0080). packaging/build.sh runs nfpm on it with the variables it names.
+name: mica
+arch: amd64
+platform: linux
+# build.sh gives each format its own spelling of the release's version (ADR 0086), so nfpm
+# takes it as it is.
+version: ${PKG_VERSION}
+version_schema: none
+section: admin
+priority: optional
+maintainer: garamsh <https://github.com/garamsh/mica>
+vendor: garamsh
+homepage: https://github.com/garamsh/mica
+archlinux:
+  packager: garamsh <https://github.com/garamsh/mica>
+  # pacman runs post_upgrade on an upgrade and post_install only on an install; the post-install
+  # script tells them apart by its arguments (ADR 0086).
+  scripts:
+    postupgrade: scripts/postinstall
+license: LicenseRef-Proprietary
+description: |-
+  The operator's command of MICA
+  It checks a host, writes the configuration of the daemon, micad, checks a cluster before an
+  upgrade, suspends and resumes a node's computers around a reboot, and builds and pushes plugins.
+contents:
+  - src: ${INPUTS}/bin/mica
+    dst: /usr/bin/mica
+    expand: true
+    file_info: {mode: 0755}
+  - src: ${PACKAGING}/systemd/mica-host-check.service
+    dst: /usr/lib/systemd/system/mica-host-check.service
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${PACKAGING}/systemd/mica.slice
+    dst: /usr/lib/systemd/system/mica.slice
+    expand: true
+    file_info: {mode: 0644}
+# build.sh renders the maintainer scripts into the directory it runs nfpm from.
+scripts:
+  postinstall: scripts/postinstall
+  preremove: scripts/preremove
+  postremove: scripts/postremove

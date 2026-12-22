@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/trace/noop"
 
-	"github.com/garamsh/mvmd/lib/telemetry"
+	"github.com/garamsh/mica/lib/telemetry"
 )
 
 // The server of a webhook call is the webhook server's address, whatever Host

@@ -94,7 +94,7 @@ impl MachineIdentity for LinuxIdentity {
 /// Writes `content` beside `path` and renames it over, so a reader sees the old file or the new
 /// one, keeping a mode of 0444 as systemd gives `/etc/machine-id`.
 fn replace(path: &Path, content: &str) -> io::Result<()> {
-    let staged = path.with_extension("mvmd-new");
+    let staged = path.with_extension("mica-new");
     let mut file = File::options()
         .write(true)
         .create(true)

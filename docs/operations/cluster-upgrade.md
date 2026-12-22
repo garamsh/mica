@@ -1,8 +1,8 @@
-# Upgrading mvmd on a Kubernetes cluster
+# Upgrading MICA on a Kubernetes cluster
 
-How the operator upgrades mvmd on a cluster they run: the order and the window it keeps, the check before anything is replaced, the chart, each node's shim with its workspaces kept across a reboot, and going back ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 6, [ADR 0188](../architecture/adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mvmctl-checks-upgrades-and-suspends-a-rebooting-node.md)). The upgrade is the operator's to run; mvmd gives the order, the check and the window. Installing is [cluster-install.md](./cluster-install.md), and upgrading mvmd on a host outside Kubernetes is [upgrade.md](./upgrade.md).
+How the operator upgrades MICA on a cluster they run: the order and the window it keeps, the check before anything is replaced, the chart, each node's shim with its workspaces kept across a reboot, and going back ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 6, [ADR 0188](../architecture/adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mica-checks-upgrades-and-suspends-a-rebooting-node.md)). The upgrade is the operator's to run; MICA gives the order, the check and the window. A cluster that runs v0.1.x is not upgraded but moved: [move-from-v0-1.md](./move-from-v0-1.md). Installing is [cluster-install.md](./cluster-install.md), and upgrading MICA on a host outside Kubernetes is [upgrade.md](./upgrade.md).
 
-Checked by reading `deploy/helm/mvmd/`, `mvmctl/internal/cluster/` and `mvmctl/internal/command/cluster.go`, whose tests run the check and the suspension against fake clusters. §A node that reboots was run once on a real cluster, garam-dev, a Talos cluster, on 2026-12-22: the VM was saved and not restored, because the release's guest kernel had changed, which [ADR 0209](../architecture/adr/0209-a-restore-needs-no-kernel-of-the-node-and-a-machine-whose-recorded-kernel-is-gone-boots-the-nodes-default-at-its-next-start-amending-adr-0045-item-4.md) ends. It was not run there again since; the rehearsal was garamsh/mvmd#1119.
+Checked by reading `deploy/helm/mica/`, `mica/internal/cluster/` and `mica/internal/command/cluster.go`, whose tests run the check and the suspension against fake clusters. §A node that reboots was run once on a real cluster, garam-dev, a Talos cluster, on 2026-12-22: the VM was saved and not restored, because the release's guest kernel had changed, which [ADR 0209](../architecture/adr/0209-a-restore-needs-no-kernel-of-the-node-and-a-machine-whose-recorded-kernel-is-gone-boots-the-nodes-default-at-its-next-start-amending-adr-0045-item-4.md) ends. It was not run there again since; the rehearsal was garamsh/mica#1119.
 
 ## Contents
 - The order and the window
@@ -16,37 +16,44 @@ Checked by reading `deploy/helm/mvmd/`, `mvmctl/internal/cluster/` and `mvmctl/i
 
 | Step | What it replaces | How |
 |---|---|---|
-| 1 | mvmd's CRDs | the chart, which applies them first |
-| 2 | `mvm-controller` and its admission webhook | the chart |
+| 1 | MICA's CRDs | the chart, which applies them first |
+| 2 | `mica-controller` and its admission webhook | the chart |
 | 3 | the egress gateway | the chart |
 | 4 | each node's agent, then its shim | the chart rolls the node agent one node at a time; the shim is the node's (§Upgrade each node) |
 
-A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mvmd.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A program built from a checkout carries no release and is not checked.
+A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mica.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A program built from a checkout carries no release and is not checked.
 
 A snapshot taken under the previous minor, of a Suspended Sandbox, a VM asleep on the node's disk or a `SandboxSnapshot`, is restored under the current one only while these are as they were:
 
 | What | A change means |
 |---|---|
-| the VMM's version, `version` in `/usr/lib/mvmd/vmm/<firecracker or cloud_hypervisor>/vmm.json` of the release's `mvm-node` image | the snapshot is refused, "was made by ..."; `upgrade-check` does not read this |
+| the VMM's version, `version` in `/usr/lib/mica/vmm/<firecracker or cloud_hypervisor>/vmm.json` of the release's `mica-node` image | the snapshot is refused, "was made by ..."; `upgrade-check` warns of it |
 | the node's CPU model | the same refusal |
 
-The guest kernel may change: a restored VM runs the kernel it was saved with, and boots the node's at its next cold start. Compare the two releases' VMM versions yourself before the chart is upgraded, since it replaces the VMM's binary and the node agent that restores. Where they differ, no memory saved before the chart's upgrade is restored after it. A VM started before it and suspended after was written by the old VMM and is restored by the new one, which mvmd does not check and neither VMM promises. Plan for those workspaces to boot cold: a Suspended Sandbox boots cold once its annotation `sandbox.garam.sh/suspend-snapshot` is taken off.
+The guest kernel may change: a restored VM runs the kernel it was saved with, and boots the node's at its next cold start. The chart's upgrade replaces the VMM's binary and the node agent that restores, so `upgrade-check` compares the two releases' VMM versions before it (§Check before replacing anything). Where they differ, no memory saved before the chart's upgrade is restored after it, and neither is a VM started before it and suspended after it: its snapshot is of the VMM it runs in ([ADR 0211](../architecture/adr/0211-a-snapshot-records-the-version-of-the-vmm-its-machine-runs-in-and-upgrade-check-warns-of-the-saved-vms-a-releases-vmm-does-not-restore-amending-adr-0167-items-1-and-4-and-adr-0188-items-8-and-9.md)). The node agent does not put such a VM to sleep on the disk, and marks its Sandbox with the condition `mica.garam.sh/VMMReplaced` until the VM is started again.
 
 ## Check before replacing anything
 
-Run, from a machine with the `mvmctl` package and your kubeconfig:
+Run, from a machine with the `mica` package and your kubeconfig:
 
 ```
-mvmctl cluster upgrade-check --to <tag> [--kubeconfig <file>] [--context <name>]
+mica cluster upgrade-check --to <tag> [--kubeconfig <file>] [--context <name>]
 ```
 
-It reads the cluster and prints the steps in the order above, each with the release it runs now: the CRDs and the gateway by their `app.kubernetes.io/version` label, `mvm-controller` by the `mvmd.garam.sh/controller-release` annotation it writes on its RuntimeClasses, each node agent by its Pod's label and each shim by the node's `mvmd.garam.sh/ReleaseWindow` condition. It replaces nothing. It exits 1, listing each reason, where:
+It reads the cluster and prints the steps in the order above, each with the release it runs now: the CRDs and the gateway by their `app.kubernetes.io/version` label, `mica-controller` by the `mica.garam.sh/controller-release` annotation it writes on its RuntimeClasses, each node agent by its Pod's label and each shim by the node's `mica.garam.sh/ReleaseWindow` condition. It replaces nothing. It exits 1, listing each reason, where:
 
 - a later step already runs a newer release than an earlier one;
 - a node agent is more than one minor behind `<tag>`, so it would fall out of the new controller's window: upgrade it within one minor first;
 - a node's window condition is `False`;
 - a release cannot be read, as on a cluster installed by a chart from before the check, which carries none of the labels: upgrade that chart once, and the check reads the next;
 - `<tag>` is older than the CRDs: going back is §Going back, which this check does not cover.
+
+It also warns, without changing its exit code, of what the upgrade does to saved VMs. Run the `mica` of `<tag>`: each knows only its own release's VMMs, and another says it cannot tell.
+
+| The warning | What to do |
+|---|---|
+| a handler "runs `<VMM>` `<version>` and `<tag>` ships `<version>`", with the VMs saved on the node: Suspended Sandboxes, VMs asleep on disk, `SandboxSnapshot`s | Before the upgrade, run each Sandbox named and copy its work out of it, since no volume claim is mounted in it, and do the same for the running ones of a node that reboots. After it, a Suspended Sandbox boots cold once its annotation `sandbox.garam.sh/suspend-snapshot` is taken off, a Sandbox asleep on disk, a warm pool's too, boots cold once its Pod is deleted (`kubectl delete pod`), since each wake is refused until then and its next Pod does not take that memory, and a `SandboxSnapshot` has to be taken again. A Sandbox annotated `sandbox.garam.sh/from-snapshot` needs that taken off as well, since each Pod of it is restored from the `SandboxSnapshot` named. |
+| "cannot tell", with why | Where a handler has not named its VMM, its micad does not answer the node agent, or did so less than 5 minutes ago: read the node agent's log, and run the check again. On a node whose node agent is from before the check, which writes no `mica.garam.sh/vmms` annotation, compare `version` in `/usr/lib/mica/vmm/<firecracker or cloud_hypervisor>/vmm.json` of the two releases' `mica-node` images. Where they differ, the row above applies. Where a list was refused, run it with a kubeconfig that may list Pods, Sandboxes and `SandboxSnapshot`s in every namespace. |
 
 A node whose OS is Talos is marked `(rebooting)`, with the note to suspend it first (§A node that reboots).
 
@@ -55,8 +62,8 @@ A node whose OS is Talos is marked `(rebooting)`, with the note to suspend it fi
 Check the new release's chart and images as [cluster-install.md](./cluster-install.md) §The release's bundle says, then upgrade with your values:
 
 ```
-helm upgrade mvmd oci://registry.garam.sh/mvmd/charts/mvmd --version <version> \
-  --namespace mvmd-system --values <your values>
+helm upgrade mica oci://registry.garam.sh/mica/charts/mica --version <version> \
+  --namespace mica-system --values <your values>
 ```
 
 The CRDs are templates of the chart, so Helm applies them before the controller, and an uninstall keeps them. The node agent's DaemonSet replaces one node's agent at a time (`maxUnavailable: 1`); a node agent's restart keeps the VMs of its node. Each node then writes its window condition, and `upgrade-check --to <tag>` run again shows each step at the new release.
@@ -67,8 +74,8 @@ A VM keeps the shim and the VMM it started with; a new shim or VMM applies to th
 
 | Node | Shim upgrade | Reboots |
 |---|---|---|
-| Debian 13 with kubeadm or k3s | `sudo apt install --only-upgrade mvmd-node`, or `sudo dnf upgrade mvmd-node` on a dnf node, from the release's repositories ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) | no: the package runs no script and restarts nothing |
-| Talos | an installer of your Talos version that carries the release's extension `mvmd-shim-talos-extension-<tag>-linux-amd64.oci.tar`, pushed to a registry the node reaches and built with Talos's imager, then `talosctl upgrade` to it | yes: §A node that reboots |
+| Debian 13 with kubeadm or k3s | `sudo apt install --only-upgrade mica-node`, or `sudo dnf upgrade mica-node` on a dnf node, from the release's repositories ([kubernetes-node.md](./kubernetes-node.md) §Debian 13 with kubeadm) | no: the package runs no script and restarts nothing |
+| Talos | an installer of your Talos version that carries the release's extension `mica-shim-talos-extension-<tag>-linux-amd64.oci.tar`, pushed to a registry the node reaches and built with Talos's imager, then `talosctl upgrade` to it | yes: §A node that reboots |
 
 The repositories carry only releases that are not pre-releases. A kernel upgrade, or any reboot, of a Debian node is §A node that reboots too.
 
@@ -76,14 +83,14 @@ The repositories carry only releases that are not pre-releases. A kernel upgrade
 
 A reboot ends every VM on the node. Before it, suspend the node's workspaces so each VM is written to the node's disk and restored there afterwards ([ADR 0187](../architecture/adr/0187-a-suspended-sandboxs-vm-is-snapshotted-by-the-node-agent-before-its-pods-kill-named-in-an-annotation-and-restored-into-the-next-pod-pinned-to-the-node-by-required-node-affinity-amending-adr-0118-item-2.md)):
 
-1. `mvmctl cluster suspend-node <node> [--timeout 10m]` cordons the node, recording `mvmd.garam.sh/cordoned-for-reboot` on it, and sets each running Sandbox whose Pod of an mvmd RuntimeClass runs there `Suspended`, marked `mvmd.garam.sh/suspended-for-node`. It waits until each Pod is gone and its Sandbox carries `sandbox.garam.sh/suspend-snapshot`, then prints that the node holds no running Sandbox. It exits 1 naming each Sandbox that did not get there in time, with the node agent's last `SuspendSnapshotFailed` event. Run it again to wait again: a run again waits for every Sandbox it marked, and fails again for one whose VM was not kept, which boots afresh when resumed.
+1. `mica cluster suspend-node <node> [--timeout 10m]` cordons the node, recording `mica.garam.sh/cordoned-for-reboot` on it, and sets each running Sandbox whose Pod of a MICA RuntimeClass runs there `Suspended`, marked `mica.garam.sh/suspended-for-node`. It waits until each Pod is gone and its Sandbox carries `sandbox.garam.sh/suspend-snapshot`, then prints that the node holds no running Sandbox. Before it suspends any, it gives `upgrade-check`'s warning for the release of its own `mica`, and names each Sandbox marked `mica.garam.sh/VMMReplaced`, whose VM is not restored once suspended. A warning does not stop it. It exits 1 naming each Sandbox that did not get there in time, with the node agent's last `SuspendSnapshotFailed` event. Run it again to wait again: a run again waits for every Sandbox it marked, and fails again for one whose VM was not kept, which boots afresh when resumed.
 2. Reboot or upgrade the node with your own tool. `talosctl upgrade` uncordons the node itself when it ends (seen on garam-dev, 2026-12-22), so new Pods can land on it before step 3 and take the room the suspended workspaces, which are pinned to the node, come back to. Run step 3 as soon as the upgrade ends, or cordon the node again with `kubectl cordon <node>` until you do: step 3 uncordons it.
-3. `mvmctl cluster resume-node <node> [--timeout 10m]` sets each marked Sandbox `Running` and uncordons the node only if `suspend-node` cordoned it; a node you cordoned before stays cordoned, and no Pod lands on it until you uncordon it. Each Sandbox's next Pod is pinned to the node, where its VM is restored. The command waits until each Sandbox's Pod runs and takes the mark off then. It exits 1 naming each Sandbox whose Pod does not run in time, with the Pod's last Warning event. Run it again to wait again for those. A Sandbox suspended before `suspend-node` ran stays `Suspended`.
+3. `mica cluster resume-node <node> [--timeout 10m]` sets each marked Sandbox `Running` and uncordons the node only if `suspend-node` cordoned it; a node you cordoned before stays cordoned, and no Pod lands on it until you uncordon it. Each Sandbox's next Pod is pinned to the node, where its VM is restored. The command waits until each Sandbox's Pod runs and takes the mark off then. It exits 1 naming each Sandbox whose Pod does not run in time, with the Pod's last Warning event. Run it again to wait again for those. A Sandbox suspended before `suspend-node` ran stays `Suspended`.
 
 Neither command reboots, drains or upgrades anything.
 
 ## Going back
 
-Within the window, going back is the previous release's chart: `helm rollback mvmd <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mvmd-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the format of the previous minor's snapshots.
+Within the window, going back is the previous release's chart: `helm rollback mica <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mica-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the format of the previous minor's snapshots. A node agent from before the condition `mica.garam.sh/VMMReplaced` neither writes nor removes it, so one left on a Sandbox says nothing there, nor does `suspend-node`'s warning of it.
 
 Going back further than one minor is outside the window, and this document gives no steps for it.

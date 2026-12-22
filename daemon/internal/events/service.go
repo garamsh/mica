@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Service is the event log. The lifecycle and the deadline write to it through

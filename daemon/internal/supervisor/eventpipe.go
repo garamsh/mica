@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"sync"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 const (
@@ -66,7 +66,7 @@ func watch(r io.Reader, match []byte, found func(), log io.Writer) {
 		n, err := r.Read(buf)
 		if n > 0 && m.feed(buf[:n]) {
 			once.Do(func() {
-				fmt.Fprintf(log, "mvmd-supervisor: ending the VMM: its event pipe wrote %q\n", match)
+				fmt.Fprintf(log, "micad-supervisor: ending the VMM: its event pipe wrote %q\n", match)
 				found()
 			})
 		}

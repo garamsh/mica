@@ -1,7 +1,7 @@
 // Command osinit is the init of the OS-form guest the end-to-end tests boot. It reads the magic of
 // the read-only disk's ext4 superblock, tries to write that disk, keeps a token from its command
 // line on the read-write disk, and writes what it found to the console as one line, again every
-// half second. Given mvmd.seed=N on its command line, it also reads the first N bytes of a third,
+// half second. Given mica.seed=N on its command line, it also reads the first N bytes of a third,
 // read-only disk and writes them in hex on a line of their own, as a guest reads a NoCloud seed.
 package main
 
@@ -19,12 +19,12 @@ const (
 	readWriteDisk = "vdb"
 	// magicOffset is where an ext4 superblock holds its magic, 0xEF53, little-endian.
 	magicOffset = 1080
-	tokenPrefix = "mvmd-e2e-token:"
-	tokenField  = "mvmd.token="
+	tokenPrefix = "mica-e2e-token:"
+	tokenField  = "mica.token="
 	// seedDisk is the third disk, which holds the seed, and seedField names how many of its first
 	// bytes the init reads.
 	seedDisk  = "vdc"
-	seedField = "mvmd.seed="
+	seedField = "mica.seed="
 	diskWait  = 30 * time.Second
 )
 
@@ -62,7 +62,7 @@ func main() {
 	}
 }
 
-// commandLineToken is the value of mvmd.token on the kernel's command line, or "".
+// commandLineToken is the value of mica.token on the kernel's command line, or "".
 func commandLineToken() string { return commandLineField(tokenField) }
 
 // commandLineField is the value of the field, which ends in "=", on the kernel's command line, or "".

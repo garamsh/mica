@@ -14,17 +14,17 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/daemon/internal/catalog"
-	"github.com/garamsh/mvmd/daemon/internal/events"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/catalog"
+	"github.com/garamsh/mica/daemon/internal/events"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/nodecapacity"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // Version is the API version this server serves.
-const Version = "mvmd.runtime.v1alpha2"
+const Version = "mica.runtime.v1alpha2"
 
 // Server implements v1alpha2.RuntimeServiceServer.
 type Server struct {

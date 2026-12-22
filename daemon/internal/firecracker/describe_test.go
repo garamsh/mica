@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/firecracker"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/firecracker"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func TestDescribe_StatesTheProcessAndWhatItNeedsOpen(t *testing.T) {
@@ -113,8 +113,8 @@ func TestDescribe_StatesThePinsForTheSupervisorAndReadsNeitherFile(t *testing.T)
 }
 
 func TestBootArgs_SkipTheKeyboardProbeOnX86OnlyAndNameTheEndMethodPerArchitecture(t *testing.T) {
-	assert.Equal(t, "console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd mvmd.end=reset", firecracker.BootArgs("amd64"))
-	assert.Equal(t, "console=ttyS0 reboot=k panic=1 mvmd.end=poweroff", firecracker.BootArgs("arm64"))
+	assert.Equal(t, "console=ttyS0 reboot=k panic=1 i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd mica.end=reset", firecracker.BootArgs("amd64"))
+	assert.Equal(t, "console=ttyS0 reboot=k panic=1 mica.end=poweroff", firecracker.BootArgs("arm64"))
 }
 
 func TestCPUReadFiles_AreNamedOnAarch64Only(t *testing.T) {

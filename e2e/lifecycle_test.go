@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // A Machine of a pulled image runs a command, pauses, is snapshotted and restored as a new Machine
@@ -142,7 +142,7 @@ func (n *node) entries(t *testing.T, name string) []string {
 }
 
 // snapshotDiskMediaType is the media type of a chunk of a snapshot's root disk (ADR 0118 item 8).
-const snapshotDiskMediaType = "application/vnd.garam.mvmd.snapshot.disk.chunk.v1"
+const snapshotDiskMediaType = "application/vnd.garam.mica.snapshot.disk.chunk.v1"
 
 // ociDescriptor is what the tests read of an OCI content descriptor.
 type ociDescriptor struct {

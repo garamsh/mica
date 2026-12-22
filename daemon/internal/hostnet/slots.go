@@ -13,7 +13,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // A slot is a network prepared before any Machine asks for it (ADR 0118 item
@@ -32,7 +32,7 @@ import (
 const (
 	// slotAlias starts the alias of a slot's tap; the slot's addresses follow
 	// it, separated by spaces.
-	slotAlias = "mvmd-slot"
+	slotAlias = "mica-slot"
 	// tapFlags are the flags a tap is created with, which attaching to it
 	// again to change its owner must repeat.
 	tapFlags = unix.IFF_TAP | unix.IFF_NO_PI | unix.IFF_VNET_HDR

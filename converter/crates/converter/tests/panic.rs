@@ -80,7 +80,7 @@ fn a_panic_on_any_thread_ends_the_vm_through_the_end_path() {
     let entries = entries(&log);
     assert_eq!(entries.len(), 6, "{entries:?}");
     assert!(
-        entries[0].starts_with("console: mvmd-converter: panic: ")
+        entries[0].starts_with("console: mica-converter: panic: ")
             && entries[0].contains("a thread of the converter failed"),
         "{entries:?}"
     );
@@ -88,9 +88,9 @@ fn a_panic_on_any_thread_ends_the_vm_through_the_end_path() {
         entries[1..],
         [
             "power_off",
-            "console: mvmd-converter: failed to power off: injected failure",
+            "console: mica-converter: failed to power off: injected failure",
             "restart",
-            "console: mvmd-converter: failed to restart: injected failure",
+            "console: mica-converter: failed to restart: injected failure",
             "halt",
         ]
     );

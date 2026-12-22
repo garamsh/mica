@@ -10,15 +10,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/snapshotstore"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/snapshotstore"
 )
 
-// previousRelease names the fixture of the format the previous minor release
-// wrote, under testdata (ADR 0188 item 7). Its layout was written by that
-// release's store, through TestWritePreviousFormatFixture run with
-// MVMD_WRITE_SNAPSHOT_FIXTURE=1 at that release's tag.
-const previousRelease = "v0.1.0-dev.6"
+// formatFixture names the fixture under testdata of the format the store
+// writes, the first under the name MICA (ADR 0212 item 3), so a change of
+// format fails here until its predecessor is one of the formats read (ADR 0188
+// item 7). Its layout was written by TestWriteFormatFixture run with
+// MICA_WRITE_SNAPSHOT_FIXTURE=1 when the format took its name.
+const formatFixture = "snapshot.v1"
 
 // The fixture's snapshot: a root disk smaller than a chunk, so the layout stays
 // small, with data at its start and end, and two state files.
@@ -35,14 +36,14 @@ func fixtureSnapshot() machine.Snapshot {
 	return s
 }
 
-// TestWritePreviousFormatFixture writes testdata/<previousRelease> with this
-// release's store. It runs only when asked, at the tag of the release the
-// fixture is named by, so the layout is what that release wrote.
-func TestWritePreviousFormatFixture(t *testing.T) {
-	if os.Getenv("MVMD_WRITE_SNAPSHOT_FIXTURE") != "1" {
-		t.Skip("writes the fixture only when MVMD_WRITE_SNAPSHOT_FIXTURE=1")
+// TestWriteFormatFixture writes testdata/<formatFixture> with this tree's store.
+// It runs only when asked, before a change of format, so the layout is what the
+// store wrote until then.
+func TestWriteFormatFixture(t *testing.T) {
+	if os.Getenv("MICA_WRITE_SNAPSHOT_FIXTURE") != "1" {
+		t.Skip("writes the fixture only when MICA_WRITE_SNAPSHOT_FIXTURE=1")
 	}
-	out := filepath.Join("testdata", previousRelease)
+	out := filepath.Join("testdata", formatFixture)
 	require.NoError(t, os.RemoveAll(out))
 	s, err := snapshotstore.New(out)
 	require.NoError(t, err)
@@ -83,15 +84,15 @@ func copyLayout(t *testing.T, from string) string {
 	return to
 }
 
-func TestGet_RestoresASnapshotThePreviousMinorReleaseWrote(t *testing.T) {
-	s, err := snapshotstore.New(copyLayout(t, filepath.Join("testdata", previousRelease)))
+func TestGet_RestoresASnapshotOfTheNamedFormat(t *testing.T) {
+	s, err := snapshotstore.New(copyLayout(t, filepath.Join("testdata", formatFixture)))
 	require.NoError(t, err)
 
 	rec, err := s.Record(ctx, fixtureID)
 	require.NoError(t, err)
 	want := fixtureSnapshot()
 	want.Digest = rec.Digest
-	assert.Equal(t, want, rec, "every field of the previous release's record reads back")
+	assert.Equal(t, want, rec, "every field of the fixture's record reads back")
 
 	got, files, err := s.Get(ctx, fixtureID)
 	require.NoError(t, err)
@@ -132,12 +133,26 @@ func retype(t *testing.T, f fixture, id, artifactType string) {
 	require.NoError(t, os.WriteFile(indexPath, raw, 0o600))
 }
 
+func TestGet_RefusesTheFormatOfTheProjectsOldName(t *testing.T) {
+	f := newFixture(t)
+	s := f.open(t)
+	require.NoError(t, s.Put(ctx, snapshot("old"), f.files(t, "old", "head-o", "tail-o", "o")))
+	_, _, err := s.Get(ctx, "old")
+	require.NoError(t, err, "the snapshot is read under the name of today")
+	retype(t, f, "old", "application/vnd.garam.mvmd.snapshot.v1")
+	s = f.open(t)
+
+	_, _, err = s.Get(ctx, "old")
+	require.ErrorContains(t, err, `artifact type "application/vnd.garam.mvmd.snapshot.v1"`)
+	require.ErrorContains(t, err, "this store reads "+snapshotstore.ArtifactType)
+}
+
 func TestGet_RefusesAFormatOutsideTheReadableOnes(t *testing.T) {
 	f := newFixture(t)
 	s := f.open(t)
 	require.NoError(t, s.Put(ctx, snapshot("kept"), f.files(t, "kept", "head-k", "tail-k", "k")))
 	require.NoError(t, s.Put(ctx, snapshot("later"), f.files(t, "later", "head-l", "tail-l", "l")))
-	retype(t, f, "later", "application/vnd.garam.mvmd.snapshot.v2")
+	retype(t, f, "later", "application/vnd.garam.mica.snapshot.v2")
 	s = f.open(t)
 
 	_, files, err := s.Get(ctx, "kept")
@@ -145,6 +160,6 @@ func TestGet_RefusesAFormatOutsideTheReadableOnes(t *testing.T) {
 	requireFiles(t, files, "head-k", "tail-k", "k")
 
 	_, _, err = s.Get(ctx, "later")
-	require.ErrorContains(t, err, `artifact type "application/vnd.garam.mvmd.snapshot.v2"`)
+	require.ErrorContains(t, err, `artifact type "application/vnd.garam.mica.snapshot.v2"`)
 	require.ErrorContains(t, err, "this store reads "+snapshotstore.ArtifactType, "the refusal names the formats the store reads")
 }

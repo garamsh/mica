@@ -11,19 +11,19 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // served is the version this package checks, as runtime info names it.
-const served = "mvmd.runtime.v1alpha2"
+const served = "mica.runtime.v1alpha2"
 
 // Version checks that a call to the service of a version the node does not serve, the alpha
 // version before v1alpha2, is answered as unimplemented (RA-6).
 func Version(t *testing.T, cfg Config) {
 	r := begin(t, cfg)
 	for _, method := range []string{
-		"/mvmd.runtime.v1alpha1.RuntimeService/GetRuntimeInfo",
-		"/mvmd.runtime.v1alpha1.RuntimeService/ListMachines",
+		"/mica.runtime.v1alpha1.RuntimeService/GetRuntimeInfo",
+		"/mica.runtime.v1alpha1.RuntimeService/ListMachines",
 	} {
 		err := cfg.Conn.Invoke(r.ctx(), method, &v1alpha2.GetRuntimeInfoRequest{}, &v1alpha2.GetRuntimeInfoResponse{})
 		assert.Equal(t, codes.Unimplemented.String(), status.Code(err).String(), "%s: %v", method, err)
