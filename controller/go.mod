@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/controller
+module github.com/garamsh/mica/controller
 
 go 1.26.0
 
@@ -6,9 +6,9 @@ go 1.26.0
 // k8s.io/apiextensions-apiserver, which envtest imports, stays on v0.36: v0.37 requires etcd v3.7,
 // and go.work would then build orch's embedded etcd v3.6 against etcd v3.7's API.
 require (
-	github.com/garamsh/mvmd/lib/podpolicy v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/trust v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/workspaceapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/podpolicy v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/trust v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/workspaceapi v0.0.0-00010101000000-000000000000
 	github.com/go-logr/logr v1.4.4
 	github.com/stretchr/testify v1.12.1
 	k8s.io/api v0.37.4
@@ -21,7 +21,7 @@ require (
 
 require (
 	github.com/evanphx/json-patch/v5 v5.9.11
-	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/release v0.0.0-00010101000000-000000000000
 	github.com/google/go-containerregistry v0.21.7
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/sigstore/sigstore-go v1.3.0
@@ -67,7 +67,7 @@ require (
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
-	github.com/garamsh/mvmd/lib/telemetry v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/telemetry v0.0.0-00010101000000-000000000000
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/analysis v0.26.0 // indirect
@@ -167,12 +167,12 @@ require (
 	sigs.k8s.io/yaml v1.6.0
 )
 
-replace github.com/garamsh/mvmd/lib/podpolicy => ../lib/podpolicy
+replace github.com/garamsh/mica/lib/podpolicy => ../lib/podpolicy
 
-replace github.com/garamsh/mvmd/lib/trust => ../lib/trust
+replace github.com/garamsh/mica/lib/trust => ../lib/trust
 
-replace github.com/garamsh/mvmd/lib/workspaceapi => ../lib/workspaceapi
+replace github.com/garamsh/mica/lib/workspaceapi => ../lib/workspaceapi
 
-replace github.com/garamsh/mvmd/lib/telemetry => ../lib/telemetry
+replace github.com/garamsh/mica/lib/telemetry => ../lib/telemetry
 
-replace github.com/garamsh/mvmd/lib/release => ../lib/release
+replace github.com/garamsh/mica/lib/release => ../lib/release

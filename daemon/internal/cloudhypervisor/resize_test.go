@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/cloudhypervisor"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/cloudhypervisor"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // vmmSizing models what the VMM holds of a Machine's size: the vCPUs and the

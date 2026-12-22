@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/garamsh/mvmd/daemon/internal/imagestore"
+	"github.com/garamsh/mica/daemon/internal/imagestore"
 )
 
 // verityRoot is a directory on a file system that holds fs-verity files, and
@@ -22,7 +22,7 @@ var (
 
 // verityEnv names a directory the caller prepared on a file system with
 // fs-verity, in place of the search below.
-const verityEnv = "MVMD_VERITY_DIR"
+const verityEnv = "MICA_VERITY_DIR"
 
 func TestMain(m *testing.M) {
 	root, cleanup, err := findVerityRoot()
@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 // findVerityRoot returns a directory that can hold fs-verity files, by the
 // first of these that works:
 //
-//   - the directory named by MVMD_VERITY_DIR;
+//   - the directory named by MICA_VERITY_DIR;
 //   - the temporary directory, when its file system has fs-verity;
 //   - a loop-mounted ext4 made with the verity feature, through passwordless
 //     sudo, which the GitHub-hosted runner provides.
@@ -79,7 +79,7 @@ func supportsVerity(dir string) error {
 // mountVerityExt4 makes a small ext4 with the verity feature in a file and
 // mounts it through sudo, owned by the user running the tests.
 func mountVerityExt4() (string, func(), error) {
-	work, err := os.MkdirTemp("", "mvmd-verity-")
+	work, err := os.MkdirTemp("", "mica-verity-")
 	if err != nil {
 		return "", nil, err
 	}

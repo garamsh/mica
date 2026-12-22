@@ -8,7 +8,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/fencing"
 )
 
 // DeadlineStore keeps the fencing deadline record.

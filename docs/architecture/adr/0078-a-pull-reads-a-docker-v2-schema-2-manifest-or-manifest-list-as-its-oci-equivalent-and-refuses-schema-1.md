@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#855. A pull took only the OCI media types: a manifest or index of another type failed the pull, and so did a layer of a type other than OCI `tar`, `tar+gzip` or `tar+zstd` ([ADR 0007](./0007-the-node-image-cache-is-an-oci-image-layout-published-by-one-index-swap.md) §Pull image, steps 3 and 5). An image pushed by `docker push` carries Docker's image manifest v2 schema 2 media types, so a pull of it was refused: the issue reports naru#378's conformance image, pushed with docker, refused on aurora until it was pushed again with OCI media types.
+Raised as garamsh/mica#855. A pull took only the OCI media types: a manifest or index of another type failed the pull, and so did a layer of a type other than OCI `tar`, `tar+gzip` or `tar+zstd` ([ADR 0007](./0007-the-node-image-cache-is-an-oci-image-layout-published-by-one-index-swap.md) §Pull image, steps 3 and 5). An image pushed by `docker push` carries Docker's image manifest v2 schema 2 media types, so a pull of it was refused: the issue reports naru#378's conformance image, pushed with docker, refused on aurora until it was pushed again with OCI media types.
 
 containerd v2.4.3 reads these images by one function, `ConvertDockerMediaTypeToOCI` in `core/images/converter/default.go`, which maps seven Docker media types to OCI ones, one for one, and returns every other type unchanged. Its `core/images/mediatypes.go` defines Docker's schema 1 manifest type, `application/vnd.docker.distribution.manifest.v1+prettyjws`, and a Docker `tar.zstd` layer type, neither of which that function maps.
 

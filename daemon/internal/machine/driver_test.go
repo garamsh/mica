@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // The tap and the guest's resources are the Machine's, so a Driver's own

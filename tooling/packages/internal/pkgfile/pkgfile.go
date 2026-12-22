@@ -46,8 +46,8 @@ type File struct {
 type Package struct {
 	Name    string
 	Version string
-	// Depends is each dependency as the format spells it: "mvmctl (= 1.0.0)" in a .deb,
-	// "mvmctl = 1.0.0-1" in an .rpm and "mvmctl=1.0.0-1" in an Arch package.
+	// Depends is each dependency as the format spells it: "mica (= 1.0.0)" in a .deb,
+	// "mica = 1.0.0-1" in an .rpm and "mica=1.0.0-1" in an Arch package.
 	Depends []string
 	// Files is every regular file the package installs, by its absolute path. Directories are left
 	// out: the two formats list them differently.

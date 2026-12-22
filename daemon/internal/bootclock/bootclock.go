@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/fencing"
 )
 
 const bootIDPath = "/proc/sys/kernel/random/boot_id"

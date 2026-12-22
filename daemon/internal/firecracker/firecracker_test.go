@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/firecracker"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/firecracker"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var _ machine.Driver = (*firecracker.Driver)(nil)

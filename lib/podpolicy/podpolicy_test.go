@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/podpolicy"
+	"github.com/garamsh/mica/lib/podpolicy"
 )
 
 // The sentinels stand for the material a refusal must never carry: the secret's name and key,

@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const validDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -75,7 +75,7 @@ func (s *server) ReadFile(req *v1alpha2.ReadFileRequest, stream grpc.ServerStrea
 }
 
 func (s *server) GetRuntimeInfo(context.Context, *v1alpha2.GetRuntimeInfoRequest) (*v1alpha2.GetRuntimeInfoResponse, error) {
-	return &v1alpha2.GetRuntimeInfoResponse{ApiVersions: []string{"mvmd.runtime.v1alpha2"}}, nil
+	return &v1alpha2.GetRuntimeInfoResponse{ApiVersions: []string{"mica.runtime.v1alpha2"}}, nil
 }
 
 func (s *server) PullImage(context.Context, *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
@@ -121,7 +121,7 @@ func TestDial_RoundTrip(t *testing.T) {
 	resp, err := client.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"mvmd.runtime.v1alpha2"}, resp.GetApiVersions())
+	assert.Equal(t, []string{"mica.runtime.v1alpha2"}, resp.GetApiVersions())
 }
 
 func TestDial_RefusesTagImageReference(t *testing.T) {

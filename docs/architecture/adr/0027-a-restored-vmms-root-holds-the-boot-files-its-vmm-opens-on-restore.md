@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised while implementing the Cloud Hypervisor Driver's snapshot and restore (garamsh/mvmd#141). [driver.md](../driver.md) stated, for the Firecracker Driver, that the description of a restore lists no kernel and no initrd, since a restored guest has already loaded both. [ADR 0019](./0019-a-vmm-sees-its-machines-files-at-fixed-paths-in-its-root.md) puts the files a VMM opens at fixed paths in its root, and a restored VMM's root holds the snapshot's files and the Machine's own devices. The rule held for the one VMM that had a restore.
+Raised while implementing the Cloud Hypervisor Driver's snapshot and restore (garamsh/mica#141). [driver.md](../driver.md) stated, for the Firecracker Driver, that the description of a restore lists no kernel and no initrd, since a restored guest has already loaded both. [ADR 0019](./0019-a-vmm-sees-its-machines-files-at-fixed-paths-in-its-root.md) puts the files a VMM opens at fixed paths in its root, and a restored VMM's root holds the snapshot's files and the Machine's own devices. The rule held for the one VMM that had a restore.
 
 **What the evidence is.** The source of Cloud Hypervisor at the v54.0 tag:
 
@@ -21,7 +21,7 @@ So a Cloud Hypervisor restore needs the initrd at the path the boot used, and ne
 Candidates weighed:
 
 - **The description binds exactly the boot files the VMM opens on restore, each at its fixed path** — chosen. The contract states the rule and each Driver states which files it is.
-- **Rewriting `config.json` before the restore.** It changes a file the Snapshot Store holds read-only, and ties mvmd to the VMM's internal format, which [ADR 0019](./0019-a-vmm-sees-its-machines-files-at-fixed-paths-in-its-root.md) rejected for the paths in the state.
+- **Rewriting `config.json` before the restore.** It changes a file the Snapshot Store holds read-only, and ties micad to the VMM's internal format, which [ADR 0019](./0019-a-vmm-sees-its-machines-files-at-fixed-paths-in-its-root.md) rejected for the paths in the state.
 - **An empty file at `/boot/initrd`.** It satisfies the open with a file that is not the initrd and hides why a file is there.
 
 ## Decision
@@ -40,7 +40,7 @@ For the Cloud Hypervisor Driver the restore is the process's own command line, `
 - A snapshot taken on a node restores on a node whose initrd file is any file at the configured path. A node whose configuration names no initrd cannot start the Driver, so no restore meets that case.
 - The shared scenario in `daemon/internal/drivertest/` takes the number of files in a snapshot and the boot files of a restored root from the Subject, and holds each Driver to its own exactly, so a Driver that binds a file it does not need or omits one it does is found.
 - A VMM added later states its own boot files on restore, and a VMM that opens none has the Firecracker answer.
-- The initrd is bound without a digest, where the PM's decision on garamsh/mvmd#141 says each file is "pinned and checked as at boot". Boot pins none for the initrd either, so the restore matches the boot; a pin for the initrd would be a change to both.
+- The initrd is bound without a digest, where the PM's decision on garamsh/mica#141 says each file is "pinned and checked as at boot". Boot pins none for the initrd either, so the restore matches the boot; a pin for the initrd would be a change to both.
 
 ## Signs the decision was wrong
 

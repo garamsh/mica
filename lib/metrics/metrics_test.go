@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/metrics"
+	"github.com/garamsh/mica/lib/metrics"
 )
 
 func freeAddr(t *testing.T) string {

@@ -15,9 +15,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/shimapi"
-	"github.com/garamsh/mvmd/lib/shimapi/shimapifake"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi"
+	"github.com/garamsh/mica/lib/shimapi/shimapifake"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 func dialContext(t *testing.T) context.Context {
@@ -75,7 +75,7 @@ func TestDial_RefusesInvalidRequestBeforeSending(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	_, err = v1alpha1.NewShimServiceClient(conn).Create(t.Context(), &v1alpha1.CreateRequest{
 		ContainerId: "c1", SandboxId: "c1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX,
-		Bundle: "relative/bundle", RuntimeHandler: "mvmd-light", Spec: []byte("{}"),
+		Bundle: "relative/bundle", RuntimeHandler: "mica-light", Spec: []byte("{}"),
 	})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.Zero(t, server.creates.Load(), "the request never reached the node agent")

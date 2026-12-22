@@ -3,7 +3,7 @@ package imagecheck
 import (
 	"context"
 
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // PolicyReader reads the cluster's TrustPolicy; found is false when the cluster has none.

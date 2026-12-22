@@ -18,7 +18,7 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/pkgfile"
+	"github.com/garamsh/mica/tooling/packages/internal/pkgfile"
 )
 
 // The files a signed release carries beside its assets. SHA256SUMS lists every asset with its
@@ -28,7 +28,7 @@ const (
 	Sums          = "SHA256SUMS"
 	SumsSignature = "SHA256SUMS.asc"
 	SumsCosign    = "SHA256SUMS.sigstore.json"
-	PublicKey     = "mvmd.asc"
+	PublicKey     = "mica.asc"
 	// ArchSignatureExt ends the detached signature pacman -U reads beside an Arch package.
 	ArchSignatureExt = ".sig"
 )
@@ -141,7 +141,7 @@ func CheckSums(dir string, unlisted ...string) ([]Sum, error) {
 // for each signature it checked. dir holds the assets, SHA256SUMS, SHA256SUMS.asc and, once
 // published, cosign's bundle; SHA256SUMS lists every file but those three. Every .rpm it lists must
 // carry a header signature by the key and the payload its header's digest names, every Arch package
-// a listed <file>.sig by the key, and mvmd.asc, which it lists, must be that key.
+// a listed <file>.sig by the key, and mica.asc, which it lists, must be that key.
 func Release(dir string, armoredKey []byte) ([]string, error) {
 	key, fpr, err := readKey(armoredKey)
 	if err != nil {

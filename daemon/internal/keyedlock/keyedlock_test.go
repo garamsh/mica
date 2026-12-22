@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/garamsh/mvmd/daemon/internal/keyedlock"
+	"github.com/garamsh/mica/daemon/internal/keyedlock"
 )
 
 func TestLocks_SharedHoldersTogetherAndAnExclusiveOneAlone(t *testing.T) {

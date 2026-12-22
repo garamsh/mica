@@ -17,7 +17,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Chunk is a stored piece of the memory file: Size bytes at Offset, held from

@@ -11,10 +11,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/pageserver"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/diskdevice"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/pageserver"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 const (

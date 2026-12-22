@@ -2,7 +2,7 @@ package fencing
 
 import "context"
 
-// DeadlineStore is mvmd's durable record of the deadline.
+// DeadlineStore is micad's durable record of the deadline.
 type DeadlineStore interface {
 	// Load returns the record, and false when none was ever saved.
 	Load(ctx context.Context) (Record, bool, error)

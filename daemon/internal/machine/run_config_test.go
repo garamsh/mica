@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // marker stands for a secret: it is the value of every env var and the
@@ -163,8 +163,8 @@ func TestCreate_NeedsAValidRunConfiguration(t *testing.T) {
 		{"under /proc", files(file("/proc/x")), "files"},
 		{"under /sys", files(file("/sys/x")), "files"},
 		{"under /dev", files(file("/dev/x")), "files"},
-		{"under /run/mvmd", files(file("/run/mvmd/x")), "files"},
-		{"reserved directory itself", files(file("/run/mvmd")), "files"},
+		{"under /run/mica", files(file("/run/mica/x")), "files"},
+		{"reserved directory itself", files(file("/run/mica")), "files"},
 		{"mode above 07777", files(machine.PlacedFile{Path: "/etc/x", Content: []byte(marker), Mode: 0o10000}), "files"},
 		{"path given twice", files(file("/etc/x"), file("/etc/x")), "files"},
 		{"65 files", files(many(65)...), "files"},

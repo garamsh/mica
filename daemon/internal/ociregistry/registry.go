@@ -20,7 +20,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/image"
 )
 
 // maxJSONBytes bounds a manifest, an index and a config, the only blobs the
@@ -111,7 +111,7 @@ func New(opts Options) *Registry {
 func (r *Registry) newClient(brought bool) *auth.Client {
 	client := &auth.Client{
 		Client: r.httpClient,
-		Header: http.Header{"User-Agent": {"mvmd"}},
+		Header: http.Header{"User-Agent": {"micad"}},
 		Cache:  auth.NewCache(),
 	}
 	client.Credential = func(ctx context.Context, registry string) (auth.Credential, error) {

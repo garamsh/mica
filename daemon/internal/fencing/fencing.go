@@ -1,4 +1,4 @@
-// Package fencing is the node's fencing deadline in the inside of the mvmd
+// Package fencing is the node's fencing deadline in the inside of the micad
 // daemon: renewal, inspection, the refusal of starts while the deadline is not
 // armed, the forced stop of every Machine at expiry, and the reconciliation on
 // start. It names no clock, process or file technology; every crossing is a
@@ -12,7 +12,7 @@ import (
 
 // BootTime is a point on the host's boot clock, as an offset from boot. The
 // clock counts suspension and cannot be set, so two values compare the same
-// to mvmd and to a supervisor.
+// to micad and to a supervisor.
 type BootTime time.Duration
 
 // Add returns the point d after t, or the latest point the clock can name
@@ -49,7 +49,7 @@ const (
 	// PhaseExpired is an expiry that has passed and whose Machines are not yet
 	// all stopped.
 	PhaseExpired
-	// PhaseStopped is an expiry that has passed after mvmd stopped everything.
+	// PhaseStopped is an expiry that has passed after micad stopped everything.
 	PhaseStopped
 )
 

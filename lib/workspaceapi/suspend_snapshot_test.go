@@ -6,11 +6,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 func TestSuspendSnapshot_ReadsBackWhatItWrites(t *testing.T) {
-	s := workspaceapi.SuspendSnapshot{Node: "n1", Handler: "mvmd-light", SnapshotID: "suspend-c1", Digest: "sha256:ab", ImageDigest: "sha256:cd"}
+	s := workspaceapi.SuspendSnapshot{Node: "n1", Handler: "mica-light", SnapshotID: "suspend-c1", Digest: "sha256:ab", ImageDigest: "sha256:cd"}
 	got, err := workspaceapi.ParseSuspendSnapshot(s.String())
 	require.NoError(t, err)
 	assert.Equal(t, s, got)

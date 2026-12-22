@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#56. `guest.md` §Rationale names three things a snapshot restore does to a guest: its vsock connections are reset, its clock jumps, and clones restored from one snapshot share random state (garamsh/discussions#2 §2). [ADR 0011](./0011-each-machine-gets-a-routed-tap-and-addresses-mvmd-assigns.md) already has mvmd send the agent the Machine's new addresses after a restore, and [ADR 0014](./0014-the-guest-agent-serves-a-grpc-contract-it-owns-over-vsock.md) makes every call that changes state safe to repeat. This ADR decides what else that step carries and what the agent does with work that was in progress. The pinned VMMs are Firecracker v1.17.0 and Cloud Hypervisor v54.0 ([ADR 0010](./0010-a-machine-boots-a-pinned-kernel-and-the-guest-agent-initrd-from-raw-block-devices.md)). Everything below was read from their repositories at those tags and from Linux v6.12; a claim that could not be read there says so.
+Raised as garamsh/mica#56. `guest.md` §Rationale names three things a snapshot restore does to a guest: its vsock connections are reset, its clock jumps, and clones restored from one snapshot share random state (garamsh/discussions#2 §2). [ADR 0011](./0011-each-machine-gets-a-routed-tap-and-addresses-micad-assigns.md) already has micad send the agent the Machine's new addresses after a restore, and [ADR 0014](./0014-the-guest-agent-serves-a-grpc-contract-it-owns-over-vsock.md) makes every call that changes state safe to repeat. This ADR decides what else that step carries and what the agent does with work that was in progress. The pinned VMMs are Firecracker v1.17.0 and Cloud Hypervisor v54.0 ([ADR 0010](./0010-a-machine-boots-a-pinned-kernel-and-the-guest-agent-initrd-from-raw-block-devices.md)). Everything below was read from their repositories at those tags and from Linux v6.12; a claim that could not be read there says so.
 
 What the VMMs offer for randomness:
 
@@ -31,17 +31,17 @@ Candidates weighed:
 
 - **Rely on VMGenID alone** for randomness. Both VMMs have it, but both leave the window the Firecracker document names, and a kernel without the driver (Firecracker: "In kernels where there is no VMGenID driver, the device will not have any effect") gets nothing.
 - **A guest-side source of entropy** (`virtio-rng`, `RDRAND`). The documents above do not promise when either is used after a restore, and a guest that shares one generator state across clones cannot make a fresh draw by itself.
-- **Entropy and time in a new call from mvmd, applied by the agent** — chosen. It is the step the Firecracker document recommends, it works the same on both VMMs, and it needs nothing a VMM may lack.
-- **Putting them in `UpdateNetwork`.** The name would no longer describe the call, which garamsh/mvmd#56 asks an addition to keep.
+- **Entropy and time in a new call from micad, applied by the agent** — chosen. It is the step the Firecracker document recommends, it works the same on both VMMs, and it needs nothing a VMM may lack.
+- **Putting them in `UpdateNetwork`.** The name would no longer describe the call, which garamsh/mica#56 asks an addition to keep.
 - **Setting the clock only where a VMM leaves it wrong.** The agent cannot tell which VMM it runs on without naming one in the contract, and setting an already-right clock moves it by the delivery time of one call.
-- **Stopping, killing or restarting commands at a restore.** The agent cannot know which work the client wants kept, and a command's effects are outside the agent ([runtime-api.md](../runtime-api.md) §Guest access: "mvmd never retries a command by itself").
+- **Stopping, killing or restarting commands at a restore.** The agent cannot know which work the client wants kept, and a command's effects are outside the agent ([runtime-api.md](../runtime-api.md) §Guest access: "micad never retries a command by itself").
 
 ## Decision
 
-After a restore mvmd sends the agent one `CatchUp` call, and the agent has caught up when it returns.
+After a restore micad sends the agent one `CatchUp` call, and the agent has caught up when it returns.
 
-- **The call.** `GuestService.CatchUp` in `guest-agent/proto/mvmd/guest/v1alpha1/guest.proto`, an addition that keeps v1alpha1. It carries a restore ID mvmd chose, from 32 to 256 bytes of entropy, the host's wall clock in nanoseconds since the Unix epoch, and the Machine's network. It names no VMM.
-- **Randomness.** The agent writes the bytes into the kernel's pool with `RNDADDENTROPY`, counting every bit, then calls `RNDRESEEDCRNG`, so the generator is reseeded from them before the call returns. The VMM's VMGenID reseed comes first where there is one, and the agent's does not depend on it. mvmd draws the bytes from a cryptographically secure source, afresh for each restore; the same bytes sent for two restores would make the clones share state again. State a program keeps in user space is not the agent's to change.
+- **The call.** `GuestService.CatchUp` in `guest-agent/proto/mica/guest/v1alpha1/guest.proto`, an addition that keeps v1alpha1. It carries a restore ID micad chose, from 32 to 256 bytes of entropy, the host's wall clock in nanoseconds since the Unix epoch, and the Machine's network. It names no VMM.
+- **Randomness.** The agent writes the bytes into the kernel's pool with `RNDADDENTROPY`, counting every bit, then calls `RNDRESEEDCRNG`, so the generator is reseeded from them before the call returns. The VMM's VMGenID reseed comes first where there is one, and the agent's does not depend on it. micad draws the bytes from a cryptographically secure source, afresh for each restore; the same bytes sent for two restores would make the clones share state again. State a program keeps in user space is not the agent's to change.
 - **Time.** The agent sets `CLOCK_REALTIME` to the time the call carries with `clock_settime`, whichever VMM it runs on. The error is the time one call takes to arrive. The monotonic clock is the VMM's.
 - **Order and failure.** Entropy, then time, then network. A step that fails fails the call, naming the step, and the steps after it do not run.
 - **Repeat.** The agent remembers the restore ID of the last call that succeeded, and a call with that ID succeeds and changes nothing, so a repeat after a lost answer cannot set the clock back. A call that failed or was dropped records nothing, and a repeat does every step again, each of which is safe twice. Two calls at once with one ID do the work once.
@@ -50,8 +50,8 @@ After a restore mvmd sends the agent one `CatchUp` call, and the agent has caugh
 
 ## Consequences
 
-- The agent's reseed can run only after the guest does, so the window the Firecracker document names remains between the vCPUs resuming and the call being served. mvmd should send `CatchUp` before it lets any client work reach the guest.
-- mvmd draws entropy for every restore, and a template snapshot restored many times costs one draw each.
+- The agent's reseed can run only after the guest does, so the window the Firecracker document names remains between the vCPUs resuming and the call being served. micad should send `CatchUp` before it lets any client work reach the guest.
+- micad draws entropy for every restore, and a template snapshot restored many times costs one draw each.
 - The agent needs `CAP_SYS_ADMIN` and `CAP_SYS_TIME`, which it has as PID 1, and the guest kernel needs the random pool's ioctls and `clock_settime`, which no configuration removes.
 - A guest kernel gains `CONFIG_VMGENID` (with ACPI on x86_64) as a condition for the kernel's own reseed, which the agent's does not wait on.
 - The guest's wall clock is right to within one call's latency after a restore on either VMM, and the monotonic clock is whatever the VMM leaves.

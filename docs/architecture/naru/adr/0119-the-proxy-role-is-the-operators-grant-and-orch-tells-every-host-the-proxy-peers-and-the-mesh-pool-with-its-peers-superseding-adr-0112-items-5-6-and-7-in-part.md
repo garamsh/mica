@@ -1,6 +1,6 @@
 # ADR 0119: the proxy role is the operator's grant, and orch tells every host the proxy peers and the mesh pool with its peers, superseding ADR 0112 items 5, 6 and 7 in part
 
-> Status: retired by PR #1250: mvm-proxy was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: mica-proxy was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-11-28
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -19,7 +19,7 @@ It keeps the outcomes those items state. Only a proxy host takes the table, an a
   - A compromised admitted host can claim both by reporting a proxy. That is an escalation from one host to every tenant's alias keys.
   - The host's `spec.proxy` is the host's own configuration, so orch learns nothing from it that the host could not forge.
 - **Where the set of proxy hosts goes.** Item 7 has orch put the set with the routes. Routes go only to proxy hosts, so the host whose Machines the rule guards, one that runs no proxy, would never receive the set.
-- **What hostd drops.** Item 7 drops "the rest of `meshPool`". hostd was told only its peers' mesh addresses, so it dropped those alone. A source in the mesh pool that is no listed peer passes, such as a relay's spoke that arrives through a relay peer ([ADR 0113](./0113-hosts-form-a-wireguard-mesh-with-an-address-each-hosts-that-cannot-be-reached-dial-out-to-relays-and-orch-rotates-every-hosts-key-amending-adr-0045-item-5-adr-0048-item-5-and-adr-0049-item-6.md)), and mvmd's per-Machine ingress then admits it to the services' ports.
+- **What hostd drops.** Item 7 drops "the rest of `meshPool`". hostd was told only its peers' mesh addresses, so it dropped those alone. A source in the mesh pool that is no listed peer passes, such as a relay's spoke that arrives through a relay peer ([ADR 0113](./0113-hosts-form-a-wireguard-mesh-with-an-address-each-hosts-that-cannot-be-reached-dial-out-to-relays-and-orch-rotates-every-hosts-key-amending-adr-0045-item-5-adr-0048-item-5-and-adr-0049-item-6.md)), and micad's per-Machine ingress then admits it to the services' ports.
 - **A host that leaves the set while admitted.** A host that stops running a proxy, or now loses its grant, keeps its acknowledgement. Its revision is frozen below every later one, so every later delete waits out its max age, an hour by default, with no end.
 - **How long a max age may be.** A host reports its proxy's max age, and orch keeps the longest. Nothing bounded the value: a typo such as `routeMaxAge: 8760h`, or a host that lies, held every delete and every move's clean up in the fleet for as long as the host stayed admitted. A value large enough also wrapped in orch's conversion.
 - **The PM's decision on #445's review (2026-11-28).**
@@ -79,7 +79,7 @@ It keeps the outcomes those items state. Only a proxy host takes the table, an a
 
 - An operator who adds a proxy host does two things: configures `spec.proxy` on it and grants it the role. Until both, the host's proxy takes no table and routes no name.
 - A revoked host is sent no further table. Its proxy forwards on the one it holds until that table's max age, and a delete waits that out, at most 24 h and the release after the last push.
-- A host told the pool drops every mesh source that is not a proxy, relay spokes included, before mvmd's ingress is asked.
+- A host told the pool drops every mesh source that is not a proxy, relay spokes included, before micad's ingress is asked.
 - A typo in `routeMaxAge` fails at init instead of holding the fleet's deletes.
 
 ## Signs the decision was wrong

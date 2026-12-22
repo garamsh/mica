@@ -16,8 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // syncBuffer is a log destination the Shim's goroutines write while a test
@@ -166,8 +166,8 @@ func TestAContainerEndedWithNoExitOfItsOwnIsLogged(t *testing.T) {
 	}
 }
 
-// A relay whose output mvmd no longer holds from where it stopped moves on to
-// the earliest offset mvmd holds, and a failure to record that is logged. The
+// A relay whose output micad no longer holds from where it stopped moves on to
+// the earliest offset micad holds, and a failure to record that is logged. The
 // control is the same relay with the records writable: no warning, and the
 // offset recorded.
 func TestAFailedRecordOfTheRelayedOutputIsLogged(t *testing.T) {

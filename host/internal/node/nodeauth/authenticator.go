@@ -11,7 +11,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4/jwt"
 
-	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node"
 )
 
 // Authenticator turns a request's one credential, a bearer token or a client

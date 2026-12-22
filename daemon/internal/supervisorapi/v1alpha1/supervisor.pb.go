@@ -1,8 +1,8 @@
-// The conversation between mvmd and one per-Machine supervisor, version
+// The conversation between micad and one per-Machine supervisor, version
 // v1alpha1, on the supervisor's Unix socket in the Machine's state directory.
 // Its meaning is fixed by ADR 0003 and docs/architecture/runtime.md §Fencing.
 //
-// Supervisors outlive an mvmd upgrade, so mvmd speaks to a supervisor of an
+// Supervisors outlive a micad upgrade, so micad speaks to a supervisor of an
 // earlier release: a field is only ever added, and a reader treats an absent
 // field as unknown.
 
@@ -10,7 +10,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: mvmd/supervisor/v1alpha1/supervisor.proto
+// source: mica/supervisor/v1alpha1/supervisor.proto
 
 package supervisorv1alpha1
 
@@ -52,7 +52,7 @@ type BlockDevice struct {
 
 func (x *BlockDevice) Reset() {
 	*x = BlockDevice{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[0]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -64,7 +64,7 @@ func (x *BlockDevice) String() string {
 func (*BlockDevice) ProtoMessage() {}
 
 func (x *BlockDevice) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[0]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77,7 +77,7 @@ func (x *BlockDevice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlockDevice.ProtoReflect.Descriptor instead.
 func (*BlockDevice) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{0}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *BlockDevice) GetDiskId() string {
@@ -138,7 +138,7 @@ type Process struct {
 
 func (x *Process) Reset() {
 	*x = Process{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[1]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -150,7 +150,7 @@ func (x *Process) String() string {
 func (*Process) ProtoMessage() {}
 
 func (x *Process) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[1]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -163,7 +163,7 @@ func (x *Process) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Process.ProtoReflect.Descriptor instead.
 func (*Process) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{1}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Process) GetExecutable() string {
@@ -259,7 +259,7 @@ type EndOn struct {
 
 func (x *EndOn) Reset() {
 	*x = EndOn{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[2]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -271,7 +271,7 @@ func (x *EndOn) String() string {
 func (*EndOn) ProtoMessage() {}
 
 func (x *EndOn) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[2]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -284,7 +284,7 @@ func (x *EndOn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndOn.ProtoReflect.Descriptor instead.
 func (*EndOn) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{2}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *EndOn) GetFd() uint32 {
@@ -308,7 +308,7 @@ type StartRequest struct {
 	// start where either is zero: root is never a Machine's user.
 	Uid uint32 `protobuf:"varint,2,opt,name=uid,proto3" json:"uid,omitempty"`
 	Gid uint32 `protobuf:"varint,3,opt,name=gid,proto3" json:"gid,omitempty"`
-	// What mvmd, not the Driver, decides for the process (ADR 0015). The
+	// What micad, not the Driver, decides for the process (ADR 0015). The
 	// supervisor confines the process from these and the description alone.
 	//
 	// The Machine's tap, empty for a process with no network device. It is opened
@@ -324,7 +324,7 @@ type StartRequest struct {
 	// The Machine's run directory on the host: absolute and owned by the
 	// Machine's user.
 	RunDir string `protobuf:"bytes,7,opt,name=run_dir,json=runDir,proto3" json:"run_dir,omitempty"`
-	// The cgroup v2 directory mvmd created for this process, with the memory,
+	// The cgroup v2 directory micad created for this process, with the memory,
 	// pids and cpu controllers enabled for it. The process starts in it.
 	Cgroup string `protobuf:"bytes,8,opt,name=cgroup,proto3" json:"cgroup,omitempty"`
 	// The path the run directory has in the process's root, where it is mounted
@@ -345,7 +345,7 @@ type StartRequest struct {
 
 func (x *StartRequest) Reset() {
 	*x = StartRequest{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[3]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -357,7 +357,7 @@ func (x *StartRequest) String() string {
 func (*StartRequest) ProtoMessage() {}
 
 func (x *StartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[3]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -370,7 +370,7 @@ func (x *StartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRequest.ProtoReflect.Descriptor instead.
 func (*StartRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{3}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *StartRequest) GetProcess() *Process {
@@ -468,7 +468,7 @@ type PageServer struct {
 
 func (x *PageServer) Reset() {
 	*x = PageServer{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[4]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -480,7 +480,7 @@ func (x *PageServer) String() string {
 func (*PageServer) ProtoMessage() {}
 
 func (x *PageServer) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[4]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -493,7 +493,7 @@ func (x *PageServer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PageServer.ProtoReflect.Descriptor instead.
 func (*PageServer) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{4}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *PageServer) GetIndex() string {
@@ -522,7 +522,7 @@ type HostDirectory struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The absolute path of the virtiofsd executable on the host.
 	Virtiofsd string `protobuf:"bytes,1,opt,name=virtiofsd,proto3" json:"virtiofsd,omitempty"`
-	// The directory to serve: absolute, clean, already resolved by mvmd and
+	// The directory to serve: absolute, clean, already resolved by micad and
 	// strictly below root.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// The host user and group every write of the guest lands as: neither zero.
@@ -541,7 +541,7 @@ type HostDirectory struct {
 
 func (x *HostDirectory) Reset() {
 	*x = HostDirectory{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[5]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -553,7 +553,7 @@ func (x *HostDirectory) String() string {
 func (*HostDirectory) ProtoMessage() {}
 
 func (x *HostDirectory) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[5]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -566,7 +566,7 @@ func (x *HostDirectory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostDirectory.ProtoReflect.Descriptor instead.
 func (*HostDirectory) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{5}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *HostDirectory) GetVirtiofsd() string {
@@ -619,7 +619,7 @@ type StartResponse struct {
 
 func (x *StartResponse) Reset() {
 	*x = StartResponse{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[6]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -631,7 +631,7 @@ func (x *StartResponse) String() string {
 func (*StartResponse) ProtoMessage() {}
 
 func (x *StartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[6]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -644,7 +644,7 @@ func (x *StartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartResponse.ProtoReflect.Descriptor instead.
 func (*StartResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{6}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{6}
 }
 
 type SetExpiryRequest struct {
@@ -657,7 +657,7 @@ type SetExpiryRequest struct {
 
 func (x *SetExpiryRequest) Reset() {
 	*x = SetExpiryRequest{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[7]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -669,7 +669,7 @@ func (x *SetExpiryRequest) String() string {
 func (*SetExpiryRequest) ProtoMessage() {}
 
 func (x *SetExpiryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[7]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -682,7 +682,7 @@ func (x *SetExpiryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetExpiryRequest.ProtoReflect.Descriptor instead.
 func (*SetExpiryRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{7}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SetExpiryRequest) GetExpiryBoottimeNs() int64 {
@@ -701,7 +701,7 @@ type SetExpiryResponse struct {
 
 func (x *SetExpiryResponse) Reset() {
 	*x = SetExpiryResponse{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[8]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -713,7 +713,7 @@ func (x *SetExpiryResponse) String() string {
 func (*SetExpiryResponse) ProtoMessage() {}
 
 func (x *SetExpiryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[8]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -726,7 +726,7 @@ func (x *SetExpiryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetExpiryResponse.ProtoReflect.Descriptor instead.
 func (*SetExpiryResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{8}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SetExpiryResponse) GetExpiryBoottimeNs() int64 {
@@ -744,7 +744,7 @@ type InspectRequest struct {
 
 func (x *InspectRequest) Reset() {
 	*x = InspectRequest{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[9]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -756,7 +756,7 @@ func (x *InspectRequest) String() string {
 func (*InspectRequest) ProtoMessage() {}
 
 func (x *InspectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[9]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -769,7 +769,7 @@ func (x *InspectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectRequest.ProtoReflect.Descriptor instead.
 func (*InspectRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{9}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{9}
 }
 
 type InspectResponse struct {
@@ -792,7 +792,7 @@ type InspectResponse struct {
 
 func (x *InspectResponse) Reset() {
 	*x = InspectResponse{}
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[10]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -804,7 +804,7 @@ func (x *InspectResponse) String() string {
 func (*InspectResponse) ProtoMessage() {}
 
 func (x *InspectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes[10]
+	mi := &file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -817,7 +817,7 @@ func (x *InspectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectResponse.ProtoReflect.Descriptor instead.
 func (*InspectResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{10}
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *InspectResponse) GetMachineId() string {
@@ -855,11 +855,11 @@ func (x *InspectResponse) GetVmmPid() int32 {
 	return 0
 }
 
-var File_mvmd_supervisor_v1alpha1_supervisor_proto protoreflect.FileDescriptor
+var File_mica_supervisor_v1alpha1_supervisor_proto protoreflect.FileDescriptor
 
-const file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
+const file_mica_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
 	"\n" +
-	")mvmd/supervisor/v1alpha1/supervisor.proto\x12\x18mvmd.supervisor.v1alpha1\"\x88\x01\n" +
+	")mica/supervisor/v1alpha1/supervisor.proto\x12\x18mica.supervisor.v1alpha1\"\x88\x01\n" +
 	"\vBlockDevice\x12\x17\n" +
 	"\adisk_id\x18\x01 \x01(\tR\x06diskId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1b\n" +
@@ -872,7 +872,7 @@ const file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
 	"executable\x12\x12\n" +
 	"\x04args\x18\x02 \x03(\tR\x04args\x12D\n" +
 	"\n" +
-	"boot_files\x18\x03 \x03(\v2%.mvmd.supervisor.v1alpha1.BlockDeviceR\tbootFiles\x12\x1d\n" +
+	"boot_files\x18\x03 \x03(\v2%.mica.supervisor.v1alpha1.BlockDeviceR\tbootFiles\x12\x1d\n" +
 	"\n" +
 	"read_files\x18\x04 \x03(\tR\treadFiles\x12!\n" +
 	"\fdevice_nodes\x18\x05 \x03(\tR\vdeviceNodes\x12*\n" +
@@ -882,12 +882,12 @@ const file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
 	"\roverhead_cpus\x18\t \x01(\x01R\foverheadCpus\x12+\n" +
 	"\x11executable_sha256\x18\n" +
 	" \x01(\tR\x10executableSha256\x126\n" +
-	"\x06end_on\x18\v \x01(\v2\x1f.mvmd.supervisor.v1alpha1.EndOnR\x05endOn\"-\n" +
+	"\x06end_on\x18\v \x01(\v2\x1f.mica.supervisor.v1alpha1.EndOnR\x05endOn\"-\n" +
 	"\x05EndOn\x12\x0e\n" +
 	"\x02fd\x18\x01 \x01(\rR\x02fd\x12\x14\n" +
 	"\x05match\x18\x02 \x01(\fR\x05match\"\xbf\x03\n" +
 	"\fStartRequest\x12;\n" +
-	"\aprocess\x18\x01 \x01(\v2!.mvmd.supervisor.v1alpha1.ProcessR\aprocess\x12\x10\n" +
+	"\aprocess\x18\x01 \x01(\v2!.mica.supervisor.v1alpha1.ProcessR\aprocess\x12\x10\n" +
 	"\x03uid\x18\x02 \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\x03 \x01(\rR\x03gid\x12\x10\n" +
 	"\x03tap\x18\x04 \x01(\tR\x03tap\x12,\n" +
@@ -898,8 +898,8 @@ const file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
 	"\x06cgroup\x18\b \x01(\tR\x06cgroup\x12%\n" +
 	"\x0frun_dir_in_path\x18\t \x01(\tR\frunDirInPath\x12N\n" +
 	"\x0ehost_directory\x18\n" +
-	" \x01(\v2'.mvmd.supervisor.v1alpha1.HostDirectoryR\rhostDirectory\x12E\n" +
-	"\vpage_server\x18\v \x01(\v2$.mvmd.supervisor.v1alpha1.PageServerR\n" +
+	" \x01(\v2'.mica.supervisor.v1alpha1.HostDirectoryR\rhostDirectory\x12E\n" +
+	"\vpage_server\x18\v \x01(\v2$.mica.supervisor.v1alpha1.PageServerR\n" +
 	"pageServer\"R\n" +
 	"\n" +
 	"PageServer\x12\x14\n" +
@@ -928,49 +928,49 @@ const file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
 	"apiVersion\x12\x17\n" +
 	"\avmm_pid\x18\x05 \x01(\x05R\x06vmmPid2\xb3\x02\n" +
 	"\x11SupervisorService\x12X\n" +
-	"\x05Start\x12&.mvmd.supervisor.v1alpha1.StartRequest\x1a'.mvmd.supervisor.v1alpha1.StartResponse\x12d\n" +
-	"\tSetExpiry\x12*.mvmd.supervisor.v1alpha1.SetExpiryRequest\x1a+.mvmd.supervisor.v1alpha1.SetExpiryResponse\x12^\n" +
-	"\aInspect\x12(.mvmd.supervisor.v1alpha1.InspectRequest\x1a).mvmd.supervisor.v1alpha1.InspectResponseB\x84\x02\n" +
-	"\x1ccom.mvmd.supervisor.v1alpha1B\x0fSupervisorProtoP\x01ZQgithub.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1;supervisorv1alpha1\xa2\x02\x03MSX\xaa\x02\x18Mvmd.Supervisor.V1alpha1\xca\x02\x18Mvmd\\Supervisor\\V1alpha1\xe2\x02$Mvmd\\Supervisor\\V1alpha1\\GPBMetadata\xea\x02\x1aMvmd::Supervisor::V1alpha1b\x06proto3"
+	"\x05Start\x12&.mica.supervisor.v1alpha1.StartRequest\x1a'.mica.supervisor.v1alpha1.StartResponse\x12d\n" +
+	"\tSetExpiry\x12*.mica.supervisor.v1alpha1.SetExpiryRequest\x1a+.mica.supervisor.v1alpha1.SetExpiryResponse\x12^\n" +
+	"\aInspect\x12(.mica.supervisor.v1alpha1.InspectRequest\x1a).mica.supervisor.v1alpha1.InspectResponseB\x84\x02\n" +
+	"\x1ccom.mica.supervisor.v1alpha1B\x0fSupervisorProtoP\x01ZQgithub.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1;supervisorv1alpha1\xa2\x02\x03MSX\xaa\x02\x18Mica.Supervisor.V1alpha1\xca\x02\x18Mica\\Supervisor\\V1alpha1\xe2\x02$Mica\\Supervisor\\V1alpha1\\GPBMetadata\xea\x02\x1aMica::Supervisor::V1alpha1b\x06proto3"
 
 var (
-	file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescOnce sync.Once
-	file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescData []byte
+	file_mica_supervisor_v1alpha1_supervisor_proto_rawDescOnce sync.Once
+	file_mica_supervisor_v1alpha1_supervisor_proto_rawDescData []byte
 )
 
-func file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescGZIP() []byte {
-	file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescOnce.Do(func() {
-		file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc), len(file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc)))
+func file_mica_supervisor_v1alpha1_supervisor_proto_rawDescGZIP() []byte {
+	file_mica_supervisor_v1alpha1_supervisor_proto_rawDescOnce.Do(func() {
+		file_mica_supervisor_v1alpha1_supervisor_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_supervisor_v1alpha1_supervisor_proto_rawDesc), len(file_mica_supervisor_v1alpha1_supervisor_proto_rawDesc)))
 	})
-	return file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDescData
+	return file_mica_supervisor_v1alpha1_supervisor_proto_rawDescData
 }
 
-var file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
-var file_mvmd_supervisor_v1alpha1_supervisor_proto_goTypes = []any{
-	(*BlockDevice)(nil),       // 0: mvmd.supervisor.v1alpha1.BlockDevice
-	(*Process)(nil),           // 1: mvmd.supervisor.v1alpha1.Process
-	(*EndOn)(nil),             // 2: mvmd.supervisor.v1alpha1.EndOn
-	(*StartRequest)(nil),      // 3: mvmd.supervisor.v1alpha1.StartRequest
-	(*PageServer)(nil),        // 4: mvmd.supervisor.v1alpha1.PageServer
-	(*HostDirectory)(nil),     // 5: mvmd.supervisor.v1alpha1.HostDirectory
-	(*StartResponse)(nil),     // 6: mvmd.supervisor.v1alpha1.StartResponse
-	(*SetExpiryRequest)(nil),  // 7: mvmd.supervisor.v1alpha1.SetExpiryRequest
-	(*SetExpiryResponse)(nil), // 8: mvmd.supervisor.v1alpha1.SetExpiryResponse
-	(*InspectRequest)(nil),    // 9: mvmd.supervisor.v1alpha1.InspectRequest
-	(*InspectResponse)(nil),   // 10: mvmd.supervisor.v1alpha1.InspectResponse
+var file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_mica_supervisor_v1alpha1_supervisor_proto_goTypes = []any{
+	(*BlockDevice)(nil),       // 0: mica.supervisor.v1alpha1.BlockDevice
+	(*Process)(nil),           // 1: mica.supervisor.v1alpha1.Process
+	(*EndOn)(nil),             // 2: mica.supervisor.v1alpha1.EndOn
+	(*StartRequest)(nil),      // 3: mica.supervisor.v1alpha1.StartRequest
+	(*PageServer)(nil),        // 4: mica.supervisor.v1alpha1.PageServer
+	(*HostDirectory)(nil),     // 5: mica.supervisor.v1alpha1.HostDirectory
+	(*StartResponse)(nil),     // 6: mica.supervisor.v1alpha1.StartResponse
+	(*SetExpiryRequest)(nil),  // 7: mica.supervisor.v1alpha1.SetExpiryRequest
+	(*SetExpiryResponse)(nil), // 8: mica.supervisor.v1alpha1.SetExpiryResponse
+	(*InspectRequest)(nil),    // 9: mica.supervisor.v1alpha1.InspectRequest
+	(*InspectResponse)(nil),   // 10: mica.supervisor.v1alpha1.InspectResponse
 }
-var file_mvmd_supervisor_v1alpha1_supervisor_proto_depIdxs = []int32{
-	0,  // 0: mvmd.supervisor.v1alpha1.Process.boot_files:type_name -> mvmd.supervisor.v1alpha1.BlockDevice
-	2,  // 1: mvmd.supervisor.v1alpha1.Process.end_on:type_name -> mvmd.supervisor.v1alpha1.EndOn
-	1,  // 2: mvmd.supervisor.v1alpha1.StartRequest.process:type_name -> mvmd.supervisor.v1alpha1.Process
-	5,  // 3: mvmd.supervisor.v1alpha1.StartRequest.host_directory:type_name -> mvmd.supervisor.v1alpha1.HostDirectory
-	4,  // 4: mvmd.supervisor.v1alpha1.StartRequest.page_server:type_name -> mvmd.supervisor.v1alpha1.PageServer
-	3,  // 5: mvmd.supervisor.v1alpha1.SupervisorService.Start:input_type -> mvmd.supervisor.v1alpha1.StartRequest
-	7,  // 6: mvmd.supervisor.v1alpha1.SupervisorService.SetExpiry:input_type -> mvmd.supervisor.v1alpha1.SetExpiryRequest
-	9,  // 7: mvmd.supervisor.v1alpha1.SupervisorService.Inspect:input_type -> mvmd.supervisor.v1alpha1.InspectRequest
-	6,  // 8: mvmd.supervisor.v1alpha1.SupervisorService.Start:output_type -> mvmd.supervisor.v1alpha1.StartResponse
-	8,  // 9: mvmd.supervisor.v1alpha1.SupervisorService.SetExpiry:output_type -> mvmd.supervisor.v1alpha1.SetExpiryResponse
-	10, // 10: mvmd.supervisor.v1alpha1.SupervisorService.Inspect:output_type -> mvmd.supervisor.v1alpha1.InspectResponse
+var file_mica_supervisor_v1alpha1_supervisor_proto_depIdxs = []int32{
+	0,  // 0: mica.supervisor.v1alpha1.Process.boot_files:type_name -> mica.supervisor.v1alpha1.BlockDevice
+	2,  // 1: mica.supervisor.v1alpha1.Process.end_on:type_name -> mica.supervisor.v1alpha1.EndOn
+	1,  // 2: mica.supervisor.v1alpha1.StartRequest.process:type_name -> mica.supervisor.v1alpha1.Process
+	5,  // 3: mica.supervisor.v1alpha1.StartRequest.host_directory:type_name -> mica.supervisor.v1alpha1.HostDirectory
+	4,  // 4: mica.supervisor.v1alpha1.StartRequest.page_server:type_name -> mica.supervisor.v1alpha1.PageServer
+	3,  // 5: mica.supervisor.v1alpha1.SupervisorService.Start:input_type -> mica.supervisor.v1alpha1.StartRequest
+	7,  // 6: mica.supervisor.v1alpha1.SupervisorService.SetExpiry:input_type -> mica.supervisor.v1alpha1.SetExpiryRequest
+	9,  // 7: mica.supervisor.v1alpha1.SupervisorService.Inspect:input_type -> mica.supervisor.v1alpha1.InspectRequest
+	6,  // 8: mica.supervisor.v1alpha1.SupervisorService.Start:output_type -> mica.supervisor.v1alpha1.StartResponse
+	8,  // 9: mica.supervisor.v1alpha1.SupervisorService.SetExpiry:output_type -> mica.supervisor.v1alpha1.SetExpiryResponse
+	10, // 10: mica.supervisor.v1alpha1.SupervisorService.Inspect:output_type -> mica.supervisor.v1alpha1.InspectResponse
 	8,  // [8:11] is the sub-list for method output_type
 	5,  // [5:8] is the sub-list for method input_type
 	5,  // [5:5] is the sub-list for extension type_name
@@ -978,26 +978,26 @@ var file_mvmd_supervisor_v1alpha1_supervisor_proto_depIdxs = []int32{
 	0,  // [0:5] is the sub-list for field type_name
 }
 
-func init() { file_mvmd_supervisor_v1alpha1_supervisor_proto_init() }
-func file_mvmd_supervisor_v1alpha1_supervisor_proto_init() {
-	if File_mvmd_supervisor_v1alpha1_supervisor_proto != nil {
+func init() { file_mica_supervisor_v1alpha1_supervisor_proto_init() }
+func file_mica_supervisor_v1alpha1_supervisor_proto_init() {
+	if File_mica_supervisor_v1alpha1_supervisor_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc), len(file_mvmd_supervisor_v1alpha1_supervisor_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_supervisor_v1alpha1_supervisor_proto_rawDesc), len(file_mica_supervisor_v1alpha1_supervisor_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_mvmd_supervisor_v1alpha1_supervisor_proto_goTypes,
-		DependencyIndexes: file_mvmd_supervisor_v1alpha1_supervisor_proto_depIdxs,
-		MessageInfos:      file_mvmd_supervisor_v1alpha1_supervisor_proto_msgTypes,
+		GoTypes:           file_mica_supervisor_v1alpha1_supervisor_proto_goTypes,
+		DependencyIndexes: file_mica_supervisor_v1alpha1_supervisor_proto_depIdxs,
+		MessageInfos:      file_mica_supervisor_v1alpha1_supervisor_proto_msgTypes,
 	}.Build()
-	File_mvmd_supervisor_v1alpha1_supervisor_proto = out.File
-	file_mvmd_supervisor_v1alpha1_supervisor_proto_goTypes = nil
-	file_mvmd_supervisor_v1alpha1_supervisor_proto_depIdxs = nil
+	File_mica_supervisor_v1alpha1_supervisor_proto = out.File
+	file_mica_supervisor_v1alpha1_supervisor_proto_goTypes = nil
+	file_mica_supervisor_v1alpha1_supervisor_proto_depIdxs = nil
 }

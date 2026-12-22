@@ -1,11 +1,11 @@
 # ADR 0102: the operator declares an exposure of a network's members at any backend port so the leased LAN address reaches a member's API server, and an owner table holds the exposer to the NodePort range, amending ADR 0085 items 4, 6 and 7
 
-> Status: retired by PR #1250: exposures were removed with orch and mvm-hostd (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: exposures were removed with orch and mica-hostd (garamsh/mica#1148); it was accepted
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#262. It amends [ADR 0085](./0085-a-service-of-type-loadbalancer-is-fulfilled-by-a-naru-cloud-controller-manager-that-asks-orch-for-an-address-from-a-pool-one-host-announces-it-on-the-lan-and-forwards-it-to-the-nodes-nodeports.md) items 4, 6 and 7 by reference, and relies on [ADR 0099](./0099-a-group-template-lists-its-members-addresses-by-number-orch-places-a-member-on-a-host-whose-machine-prefix-holds-its-address-and-mvmd-gives-it.md) for the members' fixed addresses. aurora (garamsh/aurora#832) needs `kubectl` from the LAN to a member's API server.
+Drafted for garamsh/naru#262. It amends [ADR 0085](./0085-a-service-of-type-loadbalancer-is-fulfilled-by-a-naru-cloud-controller-manager-that-asks-orch-for-an-address-from-a-pool-one-host-announces-it-on-the-lan-and-forwards-it-to-the-nodes-nodeports.md) items 4, 6 and 7 by reference, and relies on [ADR 0099](./0099-a-group-template-lists-its-members-addresses-by-number-orch-places-a-member-on-a-host-whose-machine-prefix-holds-its-address-and-micad-gives-it.md) for the members' fixed addresses. aurora (garamsh/aurora#832) needs `kubectl` from the LAN to a member's API server.
 
 ## Context
 

@@ -21,10 +21,10 @@ use crate::uuid::{Filesystem, Uuid};
 
 /// Where the image's EROFS and the root disk are, seen from the booted root: the switch root moves
 /// them here, into the directory only the agent uses.
-pub(crate) const IMAGE_IN_ROOT: &str = "/run/mvmd/image";
-pub(crate) const DISK_IN_ROOT: &str = "/run/mvmd/disk";
+pub(crate) const IMAGE_IN_ROOT: &str = "/run/mica/image";
+pub(crate) const DISK_IN_ROOT: &str = "/run/mica/disk";
 /// Where a plugin's layer is mounted, by its filesystem UUID.
-const LAYERS: &str = "/run/mvmd/plugins";
+const LAYERS: &str = "/run/mica/plugins";
 /// The root disk's directory for what the merging needs beside the uppers: the work directories,
 /// the mount point a new overlay is staged at, and the empty lower of a tree the image lacks.
 const ON_DISK: &str = "plugins";
@@ -140,7 +140,7 @@ pub(crate) fn merge_tree(
 /// `index=off`: the upper is a directory inside the upper of the root's overlay, and while a change
 /// is merged the old and the new overlay of the tree share it. A kernel built with
 /// `CONFIG_OVERLAY_FS_INDEX`, as the guest's is, refuses such an upper with `EBUSY` unless the mount
-/// turns the inodes index off; with it off the kernel only logs the sharing (garamsh/mvmd#1205).
+/// turns the inodes index off; with it off the kernel only logs the sharing (garamsh/mica#1205).
 fn tree_options(lowers: &[&Path], upper: &Path, work: &Path) -> String {
     let lowerdir: Vec<String> = lowers.iter().map(|dir| dir.display().to_string()).collect();
     format!(
@@ -413,7 +413,7 @@ mod tests {
     fn a_trees_overlay_turns_the_index_off_since_its_upper_is_shared() {
         let options = tree_options(
             &[
-                Path::new("/run/mvmd/plugins/a/usr"),
+                Path::new("/run/mica/plugins/a/usr"),
                 Path::new("/mnt/image/usr"),
             ],
             Path::new("/mnt/disk/upper/usr"),
@@ -421,7 +421,7 @@ mod tests {
         );
         assert_eq!(
             options,
-            "lowerdir=/run/mvmd/plugins/a/usr:/mnt/image/usr,upperdir=/mnt/disk/upper/usr,\
+            "lowerdir=/run/mica/plugins/a/usr:/mnt/image/usr,upperdir=/mnt/disk/upper/usr,\
              workdir=/mnt/disk/plugins/work/usr/0,index=off"
         );
     }

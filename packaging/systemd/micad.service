@@ -1,0 +1,30 @@
+# micad (ADR 0080). Each Machine's supervisor runs in /sys/fs/cgroup/mica-supervisors and each VMM
+# under /sys/fs/cgroup/mica-vmm, cgroups outside every unit's (ADR 0003 of the runtime), so the
+# default KillMode=control-group ends micad alone and a restart keeps the Machines running. The
+# supervisors' cgroup is made again at each start: /sys/fs/cgroup is not persistent.
+[Unit]
+Description=micad, MICA's daemon for isolated computers
+Documentation=https://github.com/garamsh/mica/blob/dev/docs/operations/install.md
+Requires=mica-host-check.service
+After=mica-host-check.service network-online.target
+Wants=network-online.target
+# The image cache, where var-lib-mica-images.mount puts it on a file system of its own (ADR 0087).
+RequiresMountsFor=/var/lib/mica/images
+
+[Service]
+Type=exec
+Slice=mica.slice
+RuntimeDirectory=mica
+# micad runs as root with only the capabilities it, its supervisors and each virtiofsd use; the call
+# each one is for, and why the user stays root, are in docs/architecture/runtime.md §Privileges.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_IPC_LOCK CAP_KILL CAP_MKNOD CAP_NET_ADMIN CAP_SETFCAP CAP_SETGID CAP_SETPCAP CAP_SETUID CAP_SYS_ADMIN CAP_SYS_NICE CAP_SYS_PTRACE
+ExecStartPre=/usr/bin/mkdir -p /sys/fs/cgroup/mica-supervisors
+# The configuration is rendered at each start from the operator's template, the guest files the
+# installed mica-guest package names and the VMMs the installed mica-vmm-* packages name (ADR 0090), so
+# an upgrade that changes their digests needs no edit.
+ExecStartPre=/usr/bin/mica gen micad-config --template /etc/mica/micad.json.tmpl --guest /usr/lib/mica/guest/guest.json --vmm-dir /usr/lib/mica/vmm --out /run/mica/config.json
+ExecStart=/usr/bin/micad -config /run/mica/config.json
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

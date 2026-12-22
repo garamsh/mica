@@ -7,13 +7,13 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-[ADR 0045](./0045-a-node-offers-named-kernels-a-machine-records-the-name-it-is-created-with-and-a-restore-matches-the-recorded-digest.md) item 4 has a restore require an offered kernel with the digest the snapshot recorded. A release's node image carries one kernel, so an upgrade that changes the kernel refuses every snapshot taken before it. On garam-dev on 2026-12-22 a VM booted under v0.1.0-dev.18 was saved by `mvmctl cluster suspend-node`, its node rebooted, and its Pod never started: the snapshot's kernel was one "which the node does not offer". The guest kernel had changed between v0.1.0-dev.20 and v0.1.0-dev.21.
+[ADR 0045](./0045-a-node-offers-named-kernels-a-machine-records-the-name-it-is-created-with-and-a-restore-matches-the-recorded-digest.md) item 4 has a restore require an offered kernel with the digest the snapshot recorded. A release's node image carries one kernel, so an upgrade that changes the kernel refuses every snapshot taken before it. On garam-dev on 2026-12-22 a VM booted under v0.1.0-dev.18 was saved by `mica cluster suspend-node`, its node rebooted, and its Pod never started: the snapshot's kernel was one "which the node does not offer". The guest kernel had changed between v0.1.0-dev.20 and v0.1.0-dev.21.
 
 Nothing in a restore, or in the life of the Machine it makes, reads the kernel file:
 
 - **Firecracker v1.17.0** keeps the boot source in the snapshot's state and, on a load, copies it into the VM's configuration without opening it (`src/vmm/src/persist.rs`, `src/vmm/src/builder.rs`).
 - **Cloud Hypervisor v54.0** keeps the payload's paths in the snapshot's `config.json`. A restore opens the initramfs, which [ADR 0027](./0027-a-restored-vmms-root-holds-the-boot-files-its-vmm-opens-on-restore.md) binds, and opens the kernel only in a build with the `tdx` feature, which is not a default one; it loads the payload only where there is no snapshot (`vmm/src/vm.rs`).
-- **A guest reset** makes Cloud Hypervisor create the VM again from its configuration, which would open the kernel (`vm_reboot`, `vmm/src/lib.rs`). mvmd never lets a guest reboot in its VMM: the supervisor ends the VMM at the reset ([ADR 0026](./0026-the-supervisor-ends-a-vmm-whose-event-pipe-reports-a-guest-reset.md)), and the Machine is Stopped.
+- **A guest reset** makes Cloud Hypervisor create the VM again from its configuration, which would open the kernel (`vm_reboot`, `vmm/src/lib.rs`). micad never lets a guest reboot in its VMM: the supervisor ends the VMM at the reset ([ADR 0026](./0026-the-supervisor-ends-a-vmm-whose-event-pipe-reports-a-guest-reset.md)), and the Machine is Stopped.
 - **A restart** is a stop and a start, which boots a kernel the node offers. A container's restart in a Pod's VM starts no VM. A later snapshot, and a restore of it, write and read memory, state and disk.
 
 A restored VMM's root has held no kernel since ADR 0027, so each restore made so far ran without one.

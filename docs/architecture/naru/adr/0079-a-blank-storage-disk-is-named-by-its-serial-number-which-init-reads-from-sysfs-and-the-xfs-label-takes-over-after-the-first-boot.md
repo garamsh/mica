@@ -5,7 +5,7 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#236, part of garamsh/naru#235. It amends [ADR 0032](./0032-a-storage-disk-is-found-by-the-xfs-label-init-gives-it-and-device-names-only-a-blank-disk.md) by reference: its body is not edited, and what it says holds with this decision added. It adds a third way to name a disk to [ADR 0027](./0027-a-node-offers-an-extra-disk-as-xfs-storage-for-mvmds-disks-formatted-when-blank-mounted-hardened-and-grown-at-boot.md) item 1.
+Drafted for garamsh/naru#236, part of garamsh/naru#235. It amends [ADR 0032](./0032-a-storage-disk-is-found-by-the-xfs-label-init-gives-it-and-device-names-only-a-blank-disk.md) by reference: its body is not edited, and what it says holds with this decision added. It adds a third way to name a disk to [ADR 0027](./0027-a-node-offers-an-extra-disk-as-xfs-storage-for-micads-disks-formatted-when-blank-mounted-hardened-and-grown-at-boot.md) item 1.
 
 ## Context
 

@@ -14,8 +14,8 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/trust"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/trust"
 )
 
 var _ node.PluginRegistry = Registry{}

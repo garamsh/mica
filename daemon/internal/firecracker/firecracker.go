@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/garamsh/mvmd/daemon/internal/guestaccess"
-	"github.com/garamsh/mvmd/daemon/internal/hostcpu"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
-	"github.com/garamsh/mvmd/lib/release"
+	"github.com/garamsh/mica/daemon/internal/guestaccess"
+	"github.com/garamsh/mica/daemon/internal/hostcpu"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmboot"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/lib/release"
 )
 
 // Version is the one Firecracker release this Driver is written against. Boot

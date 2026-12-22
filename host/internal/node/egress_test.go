@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	v1alpha2 "github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fakeGateway holds the table it was given last, once the gateway's own check
@@ -168,7 +168,7 @@ func TestEgress_GivesTheGatewayEachVMByItsAddressWithTheHostsOfItsPodsPolicy(t *
 	assert.Equal(t, egressListen, table.Listen)
 	assert.Equal(t, []netip.Prefix{
 		netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("10.77.0.0/24"), netip.MustParsePrefix("fd77::/64"),
-	}, table.Forbidden, "the configured prefixes and the Machine prefixes mvmd reports")
+	}, table.Forbidden, "the configured prefixes and the Machine prefixes micad reports")
 	assert.Equal(t, []egressapi.Workspace{{ID: "uid-1", Source: vmAddress, Hosts: []string{"example.org", "*.github.com", "example.org:80"}}},
 		table.Workspaces, "the VM by its IPv4 address and its Pod's uid, with the hosts of its namespace's policy, not team-b's of the same name")
 }
@@ -197,9 +197,9 @@ func TestEgress_GivesAPodNoHostWithoutAPolicyOfItsNamespaceTheGatewayTakes(t *te
 	})
 }
 
-// A VM mvmd does not run, as one asleep on the node's disk, has no address
+// A VM micad does not run, as one asleep on the node's disk, has no address
 // the gateway could know it by, and is left out.
-func TestEgress_LeavesOutAVMMvmdDoesNotRun(t *testing.T) {
+func TestEgress_LeavesOutAVMMicadDoesNotRun(t *testing.T) {
 	e, gw, _, rt := newEgress(t, "web")
 	require.NoError(t, e.sync(t.Context()))
 	require.Len(t, gw.table(t).Workspaces, 1, "control: the running VM is in the table")

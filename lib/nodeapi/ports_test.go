@@ -3,7 +3,7 @@ package nodeapi_test
 import (
 	"testing"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 func TestParsePort(t *testing.T) {

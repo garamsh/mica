@@ -11,15 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
 
-	"github.com/garamsh/mvmd/controller/internal/app"
+	"github.com/garamsh/mica/controller/internal/app"
 )
 
 func validConfig() app.Config {
 	return app.Config{
-		RuntimeClasses:    []string{"mvmd-light", "mvmd-computer"},
+		RuntimeClasses:    []string{"mica-light", "mica-computer"},
 		ImageCheckTimeout: 5 * time.Second,
 		WebhookPort:       9443,
-		CertDir:           "/etc/mvm-controller/tls",
+		CertDir:           "/etc/mica-controller/tls",
 		CertName:          "tls.crt",
 		KeyName:           "tls.key",
 		MetricsAddress:    "0",
@@ -34,7 +34,7 @@ func TestRun_RefusesAConfigurationBeforeItStarts(t *testing.T) {
 		want   string
 	}{
 		{"no RuntimeClass", func(c *app.Config) { c.RuntimeClasses = nil }, "no RuntimeClass is named"},
-		{"an empty RuntimeClass", func(c *app.Config) { c.RuntimeClasses = []string{"mvmd-light", ""} }, "a RuntimeClass name is empty"},
+		{"an empty RuntimeClass", func(c *app.Config) { c.RuntimeClasses = []string{"mica-light", ""} }, "a RuntimeClass name is empty"},
 		{"port 0", func(c *app.Config) { c.WebhookPort = 0 }, "the webhook port 0 is not a TCP port"},
 		{"port 65536", func(c *app.Config) { c.WebhookPort = 65536 }, "the webhook port 65536 is not a TCP port"},
 		{"no key", func(c *app.Config) { c.KeyName = "" }, "certificate directory, certificate and key"},

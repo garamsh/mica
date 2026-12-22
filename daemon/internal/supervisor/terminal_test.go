@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
 )
 
 // vmmTerminal is a console opened as the supervisor opens it, with the test

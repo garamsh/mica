@@ -16,9 +16,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/shimapi/shimapifake"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
-	"github.com/garamsh/mvmd/shim/internal/forward"
+	"github.com/garamsh/mica/lib/shimapi/shimapifake"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/shim/internal/forward"
 )
 
 // serveAt serves fake on path and answers the function that stops it, which
@@ -47,7 +47,7 @@ func connectBound(t *testing.T, fake v1alpha1.ShimServiceServer, bound time.Dura
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	path := filepath.Join(dir, "shim.sock")
 	stop := serveAt(t, fake, path)
-	f, err := forward.ConnectBound(t.Context(), forward.Config{RuntimeHandler: "mvmd-light", Socket: path}, bound)
+	f, err := forward.ConnectBound(t.Context(), forward.Config{RuntimeHandler: "mica-light", Socket: path}, bound)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 	return f, stop, path
@@ -197,7 +197,7 @@ func TestExec_CallLostInFlightIsNotSentAgain(t *testing.T) {
 		return ctx.Err()
 	}
 	serve(t, agent, lis)
-	f, err := forward.ConnectBound(t.Context(), forward.Config{RuntimeHandler: "mvmd-light", Socket: path}, 5*time.Second)
+	f, err := forward.ConnectBound(t.Context(), forward.Config{RuntimeHandler: "mica-light", Socket: path}, 5*time.Second)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 

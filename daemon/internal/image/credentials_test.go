@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/image"
 )
 
 func TestRegistryCredential_IsNeverPrinted(t *testing.T) {

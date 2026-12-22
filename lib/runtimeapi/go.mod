@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/runtimeapi
+module github.com/garamsh/mica/lib/runtimeapi
 
 go 1.26.0
 

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const (
@@ -50,7 +50,7 @@ func TestE2E_AMachineWithRestartOnBootRunsAgainWhenTheHostsBootChanges(t *testin
 		MachineId:     "kept",
 		RequestId:     "create-kept",
 		Resources:     &v1alpha2.Resources{CpuCount: 1, MemoryBytes: 256 << 20},
-		OsBoot:        &v1alpha2.OsBoot{BootSet: osFormSet, KernelCmdline: "mvmd.token=" + token},
+		OsBoot:        &v1alpha2.OsBoot{BootSet: osFormSet, KernelCmdline: "mica.token=" + token},
 		Disks:         []*v1alpha2.DiskAttachment{{DiskId: "boot-ro", ReadOnly: true}, {DiskId: "boot-rw"}},
 		RestartOnBoot: true,
 	})

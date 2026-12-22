@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/tooling/protogen
+module github.com/garamsh/mica/tooling/protogen
 
 go 1.26.7
 

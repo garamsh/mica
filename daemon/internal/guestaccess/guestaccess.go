@@ -9,10 +9,10 @@ import (
 	"io"
 	"net"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmconsole"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
-	"github.com/garamsh/mvmd/daemon/internal/vsockdial"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmconsole"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/vsockdial"
 )
 
 // Access reaches the guests of the Machines whose run directories Dirs names.

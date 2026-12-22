@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // restartEnv is an env whose lifecycle knows the host's boot, which the test
@@ -63,7 +63,7 @@ func TestRestartOnBoot_ARunningMachineIsStartedAtTheFirstPermitOfTheNewBoot(t *t
 	for _, id := range []machine.MachineID{"restart", "plain", "was-stopped"} {
 		assert.Equal(t, machine.StateStopped, inspected(t, svc, id).State, "Restore settles %q as before", id)
 	}
-	assert.Contains(t, inspected(t, svc, "restart").FailureReason, "the VMM ended while mvmd was not running: ")
+	assert.Contains(t, inspected(t, svc, "restart").FailureReason, "the VMM ended while micad was not running: ")
 
 	e.permit.FailAt("permit", errBoom)
 	machine.RestartDue(ctx, svc)

@@ -11,20 +11,20 @@ import (
 
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// fileChunkBytes is the size of a chunk a file write sends mvmd.
+// fileChunkBytes is the size of a chunk a file write sends micad.
 const fileChunkBytes = 64 << 10
 
 // removeFileRelease is the release of the runtime API that added Remove file
 // (runtime-api.md, RA-169).
 const removeFileRelease = 4
 
-// removeServed holds each handler's runtime whose mvmd was found to serve
+// removeServed holds each handler's runtime whose micad was found to serve
 // Remove file, so a removal reads its release once rather than at every
-// call. One that later answers the call unsupported, as an mvmd rolled back
+// call. One that later answers the call unsupported, as a micad rolled back
 // does, is forgotten.
 type removeServed struct {
 	mu     sync.Mutex
@@ -124,7 +124,7 @@ func (a *NodeAPI) readFile(w http.ResponseWriter, r *http.Request, t *callTarget
 
 // writeFile replaces the file with the request's body, whole, waking the VM
 // first. A body above nodeapi.MaxFileBytes, or one that breaks off, writes
-// nothing: mvmd keeps the old content when the stream does not end cleanly.
+// nothing: micad keeps the old content when the stream does not end cleanly.
 func (a *NodeAPI) writeFile(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	owner, err := ownerOf(r)
 	if err != nil {
@@ -243,8 +243,8 @@ func (a *NodeAPI) patchFile(w http.ResponseWriter, r *http.Request, t *callTarge
 
 // removeFile removes the file, or the directory when it is empty, waking the
 // VM first. A path that names nothing is the success a repeat answers. A
-// handler whose mvmd serves a release before the call is answered
-// runtime-failed, without waking the VM. A removal mvmd refuses is
+// handler whose micad serves a release before the call is answered
+// runtime-failed, without waking the VM. A removal micad refuses is
 // sandbox-not-running when the VM no longer runs, and file-not-removable
 // otherwise.
 func (a *NodeAPI) removeFile(w http.ResponseWriter, r *http.Request, t *callTarget) {
@@ -254,7 +254,7 @@ func (a *NodeAPI) removeFile(w http.ResponseWriter, r *http.Request, t *callTarg
 		return
 	}
 	if !served {
-		detail := fmt.Sprintf("the handler's mvmd serves release %d of the runtime API, and removing a file needs release %d", release, removeFileRelease)
+		detail := fmt.Sprintf("the handler's micad serves release %d of the runtime API, and removing a file needs release %d", release, removeFileRelease)
 		nodeapi.WriteProblem(w, nodeapi.NewProblem(nodeapi.ProblemRuntimeFailed, detail, t.id), false)
 		return
 	}
@@ -281,7 +281,7 @@ func (a *NodeAPI) removeFile(w http.ResponseWriter, r *http.Request, t *callTarg
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// machineRuns answers whether t's Machine runs, as mvmd answers it; one
+// machineRuns answers whether t's Machine runs, as micad answers it; one
 // that cannot be inspected counts as running, so the refusal stands as the
 // guest's.
 func machineRuns(ctx context.Context, t *callTarget) bool {

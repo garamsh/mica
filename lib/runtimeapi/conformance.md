@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 15, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mica.runtime.v1alpha2`, release 15, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -41,7 +41,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-33 | Machine lifecycle: Restore | `Snapshots`, `SnapshotDisks` (the snapshot's disks), `RestorePolicy` (the request's policy), or unsupported without the capability | The Driver, version and CPU model match; a restore by digest; routed prefixes; `boot_timeout` |
 | RA-34 | Machine lifecycle: Delete Machine | `Lifecycle`, `Disks` (the root disk removed) | Faulted; the network and the state directory |
 | RA-35 | Machine lifecycle: The VMM ends on its own | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-36 | Machine lifecycle: A VMM that ends with no call asking it to is reported, and mvmd decides nothing more | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
+| RA-36 | Machine lifecycle: A VMM that ends with no call asking it to is reported, and micad decides nothing more | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-37 | Machine lifecycle: Stop forces the guest down after a grace period the client names | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-38 | Machine lifecycle: A graceful stop asks the guest through its agent | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-39 | Machine lifecycle: Start and restore are the two ways to Running | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
@@ -52,7 +52,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-44 | Machine lifecycle: Snapshot holds the guest paused for its duration | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-45 | Machine lifecycle: Delete | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-46 | Machine lifecycle: Machine creation does not boot | `CreateRepeat` (a created Machine is Created) | That nothing boots |
-| RA-47 | Host directory: A Machine may share one directory of its node's host | `HostDirectory`, or a failed precondition on a node without the capability | A path whose links resolve outside the root, the root itself, a directory owned by root or held by mvmd's state, and one inside or containing another Machine's; an OS-form Machine; the check again at Start; that the guest sees the directory: the daemon's own tests (`daemon/internal/hostdir`, `daemon/internal/machine`) check these |
+| RA-47 | Host directory: A Machine may share one directory of its node's host | `HostDirectory`, or a failed precondition on a node without the capability | A path whose links resolve outside the root, the root itself, a directory owned by root or held by micad's state, and one inside or containing another Machine's; an OS-form Machine; the check again at Start; that the guest sees the directory: the daemon's own tests (`daemon/internal/hostdir`, `daemon/internal/machine`) check these |
 | RA-48 | Disks and resources: Create disk | `Disks` | `contents`; that an ext4 disk holds a filesystem |
 | RA-49 | Disks and resources: List disks | `Disks` | Each disk's filesystem |
 | RA-50 | Disks and resources: Delete disk | `Disks` | None found |
@@ -123,7 +123,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-115 | Guest access: An exec may ask for an input and a time limit | `Exec` (an input, a time limit ending a command with SIGKILL) | The 16 commands at once and the 17th refused as exhausted |
 | RA-116 | Guest access: An exec may run on a terminal, and a Machine reports what its Guest Agent serves | `Exec` (a command on a terminal where the agent serves `terminal/v1`, refused where it does not) | `TERM`, which the request gives in `env` |
 | RA-117 | Guest access: Exec is at most once per request ID | `Exec` (a repeat of a request runs the command once) | A command cut short when its Machine stops |
-| RA-118 | Guest access: An exec record that mvmd cannot read back is that exec's alone | none | All of it: a call cannot make mvmd lose an exec record, so the daemon's own tests (`daemon/internal/machine`) check it |
+| RA-118 | Guest access: An exec record that micad cannot read back is that exec's alone | none | All of it: a call cannot make micad lose an exec record, so the daemon's own tests (`daemon/internal/machine`) check it |
 | RA-119 | Guest access: `tail_bytes` starts a read near the end, and `entrypoint` is how a workload's output is read | `Exec` (`tail_bytes`, with an offset rejected) | The `entrypoint` record |
 | RA-120 | Guest access: Exec output is read separately from starting the command | `Exec` (a read resumed after an offset, a read again once the command has ended) | A read cut by a reset |
 | RA-121 | Guest access: A listing and a search are streams, and no result is bounded by a message | `Files` (entries and matches gathered across the messages) | A result longer than one message; a read cut by a reset |
@@ -161,11 +161,11 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-153 | Fencing deadline: The time is counted from receipt | `Deadline` (the time left is at most the length) | The bound against the client's own clock |
 | RA-154 | Fencing deadline: Renewal is acknowledged only after it is durably recorded | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-155 | Fencing deadline: Start and restore are refused while the deadline is not armed or has expired | `Deadline` (a start) | A restore; an expired deadline |
-| RA-156 | Fencing deadline: When the deadline passes, mvmd stops every Machine under it by force | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-157 | Fencing deadline: Guarantee: the expiry is enforced whether or not the mvmd daemon process is running, and a VM runs at most δ past a recorded expiry | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
+| RA-156 | Fencing deadline: When the deadline passes, micad stops every Machine under it by force | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
+| RA-157 | Fencing deadline: Guarantee: the expiry is enforced whether or not the micad daemon process is running, and a VM runs at most δ past a recorded expiry | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-158 | Fencing deadline: What the guarantee covers | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-159 | Fencing deadline: The client's margin covers δ | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
-| RA-160 | Fencing deadline: Across an mvmd restart, a passed deadline is never extended | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
+| RA-160 | Fencing deadline: Across a micad restart, a passed deadline is never extended | none | All of it: a call cannot make it happen or see it, so the daemon's own tests and `e2e/` check it |
 | RA-161 | Machine lifecycle: Create Machine may name the cgroup the Machine's VMM and supervisor run in | `Cgroup` | That the supervisor and the VMM run in it and it is removed: a call cannot see it, so the daemon's own tests (`daemon/internal/supervision`) and `e2e/` check it |
 | RA-162 | Machine lifecycle: A Machine records its entrypoint's end | `Cgroup` (none before a start) | A recorded end: a call cannot end the entrypoint, so the daemon's own tests (`daemon/internal/machine`) check it |
 | RA-163 | Network policy: Set network policy replaces a Machine's policy | `NetworkPolicy` | A Paused and a Faulted Machine's, and the state after failure: a call cannot make a step fail, so the daemon's own tests (`daemon/internal/machine`) check them, and what the tap passes (`daemon/internal/hostnet`) |

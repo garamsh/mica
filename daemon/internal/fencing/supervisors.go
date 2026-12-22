@@ -3,7 +3,7 @@ package fencing
 import (
 	"context"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Supervisor is a live supervisor and the expiry it holds.

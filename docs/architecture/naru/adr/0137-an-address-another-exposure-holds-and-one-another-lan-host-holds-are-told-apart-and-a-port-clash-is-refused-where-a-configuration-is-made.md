@@ -1,6 +1,6 @@
 # ADR 0137: an address another exposure holds and one another LAN host holds are told apart, and a port clash is refused where a configuration is made
 
-> Status: retired by PR #1250: exposures were removed with orch and mvm-hostd (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: exposures were removed with orch and mica-hostd (garamsh/mica#1148); it was accepted
 > Date: 2026-12-06
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

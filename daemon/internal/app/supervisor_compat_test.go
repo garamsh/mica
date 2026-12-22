@@ -10,12 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
-	"github.com/garamsh/mvmd/daemon/internal/supervision"
-	"github.com/garamsh/mvmd/daemon/internal/supervisor"
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/supervision"
+	"github.com/garamsh/mica/daemon/internal/supervisor"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
 )
 
 // reporting is a supervisor that answers Inspect with the API version it names.
@@ -48,7 +48,7 @@ func TestSpeaks_TheVersionOfItsOwnReleaseAndOneThatReportedNone(t *testing.T) {
 	assert.False(t, supervision.Speaks("v2"))
 }
 
-// A start finds, before it changes anything, a supervisor that reports an API this mvmd does
+// A start finds, before it changes anything, a supervisor that reports an API this micad does
 // not speak, and names its Machine and the version; one that reports none, and one that reports
 // this release's, are spoken to.
 func TestIncompatible_NamesTheFirstSupervisorItDoesNotSpeakTo(t *testing.T) {

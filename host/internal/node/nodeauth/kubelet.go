@@ -18,7 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node"
 )
 
 var _ node.PullSecretReader = (*KubeletAPI)(nil)

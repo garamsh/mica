@@ -9,10 +9,10 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
-// attached is mvmd's hold on one live supervisor and its VMM: a pidfd to each,
+// attached is micad's hold on one live supervisor and its VMM: a pidfd to each,
 // taken from the supervisor's socket, so that neither can be confused with a
 // process that reuses its number (ADR 0003).
 type attached struct {
@@ -73,7 +73,7 @@ func attach(ctx context.Context, sock string) (*attached, error) {
 	return h, nil
 }
 
-// hostPID returns the id, in mvmd's namespace, of the child of the supervisor
+// hostPID returns the id, in micad's namespace, of the child of the supervisor
 // that the supervisor numbers inner. The VMM is the supervisor's own child, and
 // /proc/<pid>/status shows each process's parent and its ids in every
 // namespace it is in, from the reader's down to its own.

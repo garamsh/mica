@@ -8,7 +8,7 @@ import (
 	"hash"
 	"io"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/image"
 )
 
 var (

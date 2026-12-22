@@ -5,12 +5,12 @@
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
 
-Drafted for garamsh/naru#96. It amends [ADR 0027](./0027-a-node-offers-an-extra-disk-as-xfs-storage-for-mvmds-disks-formatted-when-blank-mounted-hardened-and-grown-at-boot.md) by reference: its body is not edited, and what it says holds with this decision added, except item 2's finding of a blank disk by its `device` and the third bullet of item 4, which the items below replace.
+Drafted for garamsh/naru#96. It amends [ADR 0027](./0027-a-node-offers-an-extra-disk-as-xfs-storage-for-micads-disks-formatted-when-blank-mounted-hardened-and-grown-at-boot.md) by reference: its body is not edited, and what it says holds with this decision added, except item 2's finding of a blank disk by its `device` and the third bullet of item 4, which the items below replace.
 
 ## Context
 
 - **A kernel name is not stable across boots.** The disks of one SCSI controller are scanned asynchronously, so `sdb` and `sdc` can trade places. ADR 0027 item 2 found a blank disk by the `device` path it was given and, at every later boot, by the same path.
-- **Seen in the QEMU storage tests on 2026-11-14.** Of three runs of the storage tests, one booted with the data disk as `/dev/sdc`; init refused the entry because `/dev/sdc` held ext4, and mvmd then wrote its disks into the data disk, where every later boot refuses the mount because the directory holds files.
+- **Seen in the QEMU storage tests on 2026-11-14.** Of three runs of the storage tests, one booted with the data disk as `/dev/sdc`; init refused the entry because `/dev/sdc` held ext4, and micad then wrote its disks into the data disk, where every later boot refuses the mount because the directory holds files.
 - **The safety rule held.** Init formatted no disk that held data. What failed is that the storage disk was missed.
 - **init already labels what it formats.** `mkfs.xfs -L <name>` gives the disk the entry's `name`, which is at most 12 characters because it is an XFS label.
 

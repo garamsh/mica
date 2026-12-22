@@ -8,15 +8,15 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	"github.com/garamsh/mvmd/lib/telemetry"
+	"github.com/garamsh/mica/lib/telemetry"
 )
 
-// service is mvm-controller's service.name in what it exports.
-const service = "mvm-controller"
+// service is mica-controller's service.name in what it exports.
+const service = "mica-controller"
 
-// newTelemetry builds mvm-controller's providers on controller-runtime's registry, the one its
+// newTelemetry builds mica-controller's providers on controller-runtime's registry, the one its
 // metrics address serves beside controller-runtime's own families (ADR 0161). workspace.md
-// §mvm-controller's telemetry catalogues the families mvm-controller adds.
+// §mica-controller's telemetry catalogues the families mica-controller adds.
 func newTelemetry(ctx context.Context) (*telemetry.Telemetry, error) {
 	return telemetry.New(ctx, telemetry.Config{Service: service, Registry: ctrlmetrics.Registry})
 }
@@ -34,7 +34,7 @@ func instrumentHook(tel *telemetry.Telemetry, address, path string, hook http.Ha
 	)
 }
 
-// shutdownTelemetry flushes what an OTLP exporter holds once mvm-controller stops; ctx may have
+// shutdownTelemetry flushes what an OTLP exporter holds once mica-controller stops; ctx may have
 // ended by then.
 func shutdownTelemetry(ctx context.Context, tel *telemetry.Telemetry) {
 	flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

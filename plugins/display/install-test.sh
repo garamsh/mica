@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # install-test.sh runs the display Feature's install.sh as a build runs it, its options as
 # variables, against a stand-in apt-get and with /etc, /var and the prefix in a temporary directory
-# (MVMD_DISPLAY_ROOT). It checks the settings file, the service programs installed, the packages
+# (MICA_DISPLAY_ROOT). It checks the settings file, the service programs installed, the packages
 # asked for, that a write the packages' scripts make under /var outside the trees a build drops is
 # put back as it was while one inside them is left, and that a resolution or a depth the Feature
 # does not take and a base without apt-get fail the install. It runs each service program against
@@ -32,10 +32,10 @@ cat >"$work/bin/apt-get" <<'STUB'
 set -eu
 echo "$*" >>"$LOG"
 [ "$1" = install ] || exit 0
-mkdir -p "$MVMD_DISPLAY_ROOT/var/lib/systemd/new" "$MVMD_DISPLAY_ROOT/var/lib/apt/lists"
-echo enabled >"$MVMD_DISPLAY_ROOT/var/lib/systemd/new/unit"
-echo changed >"$MVMD_DISPLAY_ROOT/var/lib/pam/seen"
-echo list >"$MVMD_DISPLAY_ROOT/var/lib/apt/lists/repo"
+mkdir -p "$MICA_DISPLAY_ROOT/var/lib/systemd/new" "$MICA_DISPLAY_ROOT/var/lib/apt/lists"
+echo enabled >"$MICA_DISPLAY_ROOT/var/lib/systemd/new/unit"
+echo changed >"$MICA_DISPLAY_ROOT/var/lib/pam/seen"
+echo list >"$MICA_DISPLAY_ROOT/var/lib/apt/lists/repo"
 STUB
 chmod +x "$work/bin/apt-get"
 
@@ -50,7 +50,7 @@ run() {
   : >"$work/log"
   (
     cd "$here"
-    env -i PATH="$path" LOG="$work/log" TMPDIR="$work" MVMD_DISPLAY_ROOT="$root" PREFIX="$root/usr/local" \
+    env -i PATH="$path" LOG="$work/log" TMPDIR="$work" MICA_DISPLAY_ROOT="$root" PREFIX="$root/usr/local" \
       "$@" bash ./install.sh >"$work/out" 2>&1
   ) || { cat "$work/out" >&2; return 1; }
   echo "$root"
@@ -62,10 +62,10 @@ must_fail() {
 }
 
 r=$(run)
-[ "$(grep -v '^#' "$r/etc/mvmd-display.conf")" = $'RESOLUTION=1280x800\nDEPTH=24' ] || fail "the default settings are $(cat "$r/etc/mvmd-display.conf")"
+[ "$(grep -v '^#' "$r/etc/mica-display.conf")" = $'RESOLUTION=1280x800\nDEPTH=24' ] || fail "the default settings are $(cat "$r/etc/mica-display.conf")"
 [ "$(cat "$work/log")" = $'update\ninstall -y --no-install-recommends xvfb openbox x11vnc websockify' ] || fail "apt-get was run as $(cat "$work/log")"
 for program in screen wm vnc web wait; do
-  [ -x "$r/usr/local/bin/mvmd-display-$program" ] || fail "no $r/usr/local/bin/mvmd-display-$program"
+  [ -x "$r/usr/local/bin/mica-display-$program" ] || fail "no $r/usr/local/bin/mica-display-$program"
 done
 [ ! -e "$r/var/lib/systemd" ] || fail "the new /var/lib/systemd was left: $(find "$r/var/lib/systemd")"
 [ "$(cat "$r/var/lib/pam/seen")" = seen ] || fail "the changed /var/lib/pam/seen was not put back"
@@ -73,7 +73,7 @@ done
 [ "$(cat "$r/var/lib/apt/lists/repo")" = list ] || fail "a write under /var/lib/apt, which a build drops, was undone"
 
 r=$(run RESOLUTION=1920x1080 DEPTH=16)
-[ "$(grep -v '^#' "$r/etc/mvmd-display.conf")" = $'RESOLUTION=1920x1080\nDEPTH=16' ] || fail "the pinned settings are $(cat "$r/etc/mvmd-display.conf")"
+[ "$(grep -v '^#' "$r/etc/mica-display.conf")" = $'RESOLUTION=1920x1080\nDEPTH=16' ] || fail "the pinned settings are $(cat "$r/etc/mica-display.conf")"
 
 must_fail "a resolution that is not <width>x<height>" RESOLUTION='1280x800;rm'
 must_fail "a resolution of no height" RESOLUTION=1280x
@@ -88,18 +88,18 @@ for program in Xvfb openbox x11vnc websockify; do
   chmod +x "$work/svc/$program"
 done
 service() {
-  env -i PATH="$r/usr/local/bin:$work/svc:$work/tools" SVCLOG="$work/svclog" MVMD_DISPLAY_ROOT="$r" "$@"
+  env -i PATH="$r/usr/local/bin:$work/svc:$work/tools" SVCLOG="$work/svclog" MICA_DISPLAY_ROOT="$r" "$@"
 }
 : >"$work/svclog"
-service mvmd-display-screen
-service mvmd-display-web
+service mica-display-screen
+service mica-display-web
 [ "$(cat "$work/svclog")" = $'Xvfb DISPLAY= :1 -screen 0 1920x1080x16 -nolisten tcp\nwebsockify DISPLAY= 6080 127.0.0.1:5900' ] \
   || fail "the screen and websockify were started as $(cat "$work/svclog")"
 
 : >"$work/svclog"
-service mvmd-display-wm &
+service mica-display-wm &
 wm=$!
-service mvmd-display-vnc &
+service mica-display-vnc &
 vnc=$!
 sleep 0.5
 [ ! -s "$work/svclog" ] || fail "a service started before the screen's socket was there: $(cat "$work/svclog")"

@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#176 and implemented by garamsh/mvmd#187. The research it rests on is in garamsh/mvmd#176 (comment 6755614122).
+Raised as garamsh/mica#176 and implemented by garamsh/mica#187. The research it rests on is in garamsh/mica#176 (comment 6755614122).
 
 - A live resize of a Running or Paused Machine is bounded by what the VMM was started with. Measured on Cloud Hypervisor v54.0 (#176, sections 1 and 2): with virtio-mem, a resize is refused below the boot size, above the region fixed at start (`hotplug_size`), and off a 2 MiB step; a vCPU count above `max` is refused. Both limits are fixed when the VMM starts.
 - The supervisor's cgroup takes `memory.max` and `cpu.max` from `ProcessDescription.Guest` (runtime.md §The VMM's process). A resize above those figures would be killed or throttled by the cgroup rather than refused.

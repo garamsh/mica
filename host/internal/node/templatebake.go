@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/plugin"
-	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/trust"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/plugin"
+	v1alpha2 "github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/trust"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // bakeRelease is the release of the runtime API whose snapshot records the
@@ -315,7 +315,7 @@ func (t *Templates) resolvePrebakes(ctx context.Context) {
 	}
 }
 
-// snapshotSize answers the size the handler's mvmd lists for a snapshot, zero
+// snapshotSize answers the size the handler's micad lists for a snapshot, zero
 // when it lists none.
 func snapshotSize(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id string) uint64 {
 	list, err := runtime.ListSnapshots(ctx, &v1alpha2.ListSnapshotsRequest{})

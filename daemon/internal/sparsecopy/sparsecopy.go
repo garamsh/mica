@@ -1,5 +1,5 @@
 // Package sparsecopy copies a file and keeps the copy as sparse as the source.
-// It imports nothing of mvmd, so the adapters that copy a disk file share it.
+// It imports nothing of micad, so the adapters that copy a disk file share it.
 package sparsecopy
 
 import (

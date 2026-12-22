@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/plugin"
+	"github.com/garamsh/mica/lib/plugin"
 )
 
 // jsonNames is the JSON names of t's fields.
@@ -61,10 +61,10 @@ func TestTag(t *testing.T) {
 }
 
 func TestRepository(t *testing.T) {
-	assert.Equal(t, "registry.garam.sh/mvmd/plugins/node", plugin.Repository(plugin.DefaultRepositoryPrefix, "node"))
+	assert.Equal(t, "registry.garam.sh/mica/plugins/node", plugin.Repository(plugin.DefaultRepositoryPrefix, "node"))
 	assert.Equal(t, "ghcr.io/acme/plugins/docker", plugin.Repository("ghcr.io/acme/plugins/", "docker"))
 	b := plugin.Base{OSID: "debian", OSVersionID: "12", Architecture: "amd64"}
-	assert.Equal(t, "registry.garam.sh/mvmd/plugins/go:1.2.0-debian-12-amd64",
+	assert.Equal(t, "registry.garam.sh/mica/plugins/go:1.2.0-debian-12-amd64",
 		plugin.Repository(plugin.DefaultRepositoryPrefix, "go")+":"+plugin.Tag("1.2.0", b))
 }
 

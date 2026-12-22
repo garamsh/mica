@@ -6,11 +6,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/statedir"
 )
 
 func TestPaths(t *testing.T) {
-	const state = "/var/lib/mvmd/machines/m"
+	const state = "/var/lib/mica/machines/m"
 	assert.Equal(t, state+"/supervisor.sock", statedir.SupervisorSocket(state))
 	assert.Equal(t, state+"/supervisor.log", statedir.SupervisorLog(state))
 	assert.Equal(t, state+"/console.sock", statedir.ConsoleSocket(state))
@@ -19,7 +19,7 @@ func TestPaths(t *testing.T) {
 }
 
 func TestOf_IsTheStateDirectoryOfARunDirectory(t *testing.T) {
-	const state = "/var/lib/mvmd/machines/m"
+	const state = "/var/lib/mica/machines/m"
 	assert.Equal(t, state, statedir.Of(statedir.Run(state)))
 }
 

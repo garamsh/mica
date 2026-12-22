@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # real-install-test.sh installs each default plugin's Feature that this script names (node, python,
 # go, rust, docker and git-trailer) for real in a container of each base, debian:bookworm and ubuntu:24.04 by
-# default or the images given as arguments, with the network, as root as mvmctl plugin build runs
+# default or the images given as arguments, with the network, as root as mica plugin build runs
 # it. For each it checks that the install wrote nothing outside /usr, /opt and /etc but the trees a
 # build drops, compared as the build compares them (ADR 0152 item 3), so a build would not refuse
 # it, and that what it installed runs, for a user other than root where a workspace's user runs it.
@@ -20,7 +20,7 @@ declare -A checks=(
   [python]='python3 --version && python3 -c "import ssl, sqlite3, venv" && pip3 --version'
   [go]='cd "$(mktemp -d)" && printf "package main\nfunc main() { println(\"ok\") }\n" >m.go && go run m.go'
   [rust]='cd "$(mktemp -d)" && cargo new -q hello && cd hello && cargo run -q'
-  [docker]='docker --version && docker compose version && dockerd --version && test -x /usr/local/bin/mvmd-docker && /usr/sbin/iptables --version | grep -q legacy'
+  [docker]='docker --version && docker compose version && dockerd --version && test -x /usr/local/bin/mica-docker && /usr/sbin/iptables --version | grep -q legacy'
   [git-trailer]='cd "$(mktemp -d)" && git init -q && git config user.name n && git config user.email n@example.test && echo a >a && git add a && COMMIT_TRAILERS="Acting-As: bot" git commit -q -m m && git log -1 --format=%B | grep -qx "Acting-As: bot"'
 )
 

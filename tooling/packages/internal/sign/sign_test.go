@@ -12,9 +12,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/sign"
-	"github.com/garamsh/mvmd/tooling/packages/internal/signature"
-	"github.com/garamsh/mvmd/tooling/packages/internal/standin"
+	"github.com/garamsh/mica/tooling/packages/internal/sign"
+	"github.com/garamsh/mica/tooling/packages/internal/signature"
+	"github.com/garamsh/mica/tooling/packages/internal/standin"
 )
 
 const tag = "v0.1.0-rc.1"
@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
-	dir, err := os.MkdirTemp("", "mvm-sign-test-")
+	dir, err := os.MkdirTemp("", "mica-sign-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -105,7 +105,7 @@ func TestRelease_SignsEveryPackageFileAndSHA256SUMSAndChecksThemWithThePublicKey
 			require.NoError(t, err)
 			require.Equal(t, len(want)-2, len(sums), "SHA256SUMS lists every file but itself and SHA256SUMS.asc")
 
-			// mvmd.asc is the key's public half, and a host's own tools accept what it signed.
+			// mica.asc is the key's public half, and a host's own tools accept what it signed.
 			pub, err := os.ReadFile(filepath.Join(dir, signature.PublicKey))
 			require.NoError(t, err)
 			shown, err := k.GPG(nil, "--show-keys", "--with-colons", filepath.Join(dir, signature.PublicKey))
@@ -186,7 +186,7 @@ func TestRelease_RefusesADirectoryThatIsNotWhatMakeReleaseWrote(t *testing.T) {
 		want   string
 	}{
 		{"an asset changed since SHA256SUMS", func(t *testing.T, dir string) {
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "mvmd-"+tag+"-linux-amd64"), []byte("changed\n"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "micad-"+tag+"-linux-amd64"), []byte("changed\n"), 0o755))
 		}, "has the SHA-256"},
 		{"already signed", func(t *testing.T, dir string) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, signature.SumsSignature), []byte("x"), 0o644))

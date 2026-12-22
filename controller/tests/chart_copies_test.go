@@ -15,9 +15,9 @@ import (
 )
 
 // chartDir is the install bundle's Helm chart (#1112).
-var chartDir = filepath.Join("..", "..", "deploy", "helm", "mvmd")
+var chartDir = filepath.Join("..", "..", "deploy", "helm", "mica")
 
-// TestChart_CRDsAreCopiesOfLibWorkspaceapi holds the chart's copies of mvmd's CRDs and of the
+// TestChart_CRDsAreCopiesOfLibWorkspaceapi holds the chart's copies of MICA's CRDs and of the
 // EgressRoute reader ClusterRole to lib/workspaceapi's, which a chart cannot read outside itself.
 func TestChart_CRDsAreCopiesOfLibWorkspaceapi(t *testing.T) {
 	lib := filepath.Join("..", "..", "lib", "workspaceapi")
@@ -76,7 +76,7 @@ func TestChart_AgentSandboxIsTheModulesChartUnchanged(t *testing.T) {
 }
 
 // TestChart_GatewayIsThePinnedSluiceRelease holds the gateway image's default tag to the sluice
-// release mvmd pins (ADR 0151), which host/go.mod names.
+// release MICA pins (ADR 0151), which host/go.mod names.
 func TestChart_GatewayIsThePinnedSluiceRelease(t *testing.T) {
 	gomod, err := os.ReadFile(filepath.Join("..", "..", "host", "go.mod"))
 	require.NoError(t, err)

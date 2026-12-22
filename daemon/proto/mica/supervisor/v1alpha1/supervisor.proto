@@ -1,0 +1,171 @@
+// The conversation between micad and one per-Machine supervisor, version
+// v1alpha1, on the supervisor's Unix socket in the Machine's state directory.
+// Its meaning is fixed by ADR 0003 and docs/architecture/runtime.md §Fencing.
+//
+// Supervisors outlive a micad upgrade, so micad speaks to a supervisor of an
+// earlier release: a field is only ever added, and a reader treats an absent
+// field as unknown.
+syntax = "proto3";
+
+package mica.supervisor.v1alpha1;
+
+option go_package = "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1;supervisorv1alpha1";
+
+// SupervisorService is the whole conversation. The expiry the supervisor counts
+// is given at its own start, on its command line, so no call can start a VMM
+// process under a supervisor that counts nothing.
+service SupervisorService {
+  // Start starts the VMM process under the supervisor. It fails when the
+  // supervisor's expiry has passed or a process was already started.
+  rpc Start(StartRequest) returns (StartResponse);
+  // SetExpiry replaces the expiry the supervisor counts.
+  rpc SetExpiry(SetExpiryRequest) returns (SetExpiryResponse);
+  // Inspect reports which Machine the supervisor serves and what it holds.
+  rpc Inspect(InspectRequest) returns (InspectResponse);
+}
+
+// BlockDevice is a host file a VMM is given, where in its root it is given
+// and the mode it is given in.
+message BlockDevice {
+  // Not read by the supervisor.
+  string disk_id = 1;
+  // The file's path on the host.
+  string path = 2;
+  bool read_only = 3;
+  // The path the file has in the process's root: absolute and clean, and not
+  // inside another file's path or under /dev (ADR 0019). A request without it
+  // is refused.
+  string in_path = 4;
+  // The file's SHA-256, in hex, or empty when the file is not pinned. The
+  // supervisor hashes the file it opens and mounts the file it hashed, and
+  // refuses the start when the digest differs.
+  string sha256 = 5;
+}
+
+// Process is the Driver's description of the VMM process, in full.
+message Process {
+  string executable = 1;
+  repeated string args = 2;
+  repeated BlockDevice boot_files = 3;
+  repeated string read_files = 4;
+  repeated string device_nodes = 5;
+  bool tap_by_descriptor = 6;
+  uint64 overhead_memory_bytes = 7;
+  uint32 overhead_tasks = 8;
+  double overhead_cpus = 9;
+  // The executable's SHA-256, in hex, or empty when it is not pinned. Checked
+  // as BlockDevice.sha256 is. The executable is at its host path in the root.
+  string executable_sha256 = 10;
+  // A pipe the supervisor ends the process on (ADR 0026). Unset, there is none.
+  EndOn end_on = 11;
+}
+
+// EndOn is a pipe the supervisor creates and passes its write end of as
+// descriptor fd. It reads the pipe and, when what the process wrote contains
+// match, ends the process and records why in its own log. A match that spans
+// two reads is found.
+message EndOn {
+  // The descriptor number, above those the supervisor passes itself (3 to 6).
+  uint32 fd = 1;
+  // The bytes to find, not empty.
+  bytes match = 2;
+}
+
+message StartRequest {
+  Process process = 1;
+  // The user and group the Machine's VMM runs as. The supervisor refuses a
+  // start where either is zero: root is never a Machine's user.
+  uint32 uid = 2;
+  uint32 gid = 3;
+  // What micad, not the Driver, decides for the process (ADR 0015). The
+  // supervisor confines the process from these and the description alone.
+  //
+  // The Machine's tap, empty for a process with no network device. It is opened
+  // in the host's network namespace and passed as descriptor 3 when
+  // process.tap_by_descriptor is set. A process that opens it by name (a tap
+  // and no descriptor) shares the host's network namespace; every other process
+  // gets a network namespace of its own with only its loopback.
+  string tap = 4;
+  // The most memory and vCPUs the guest can have, its ceiling (ADR 0029),
+  // which with the Driver's overhead fix the cgroup's memory.max and cpu.max.
+  uint64 guest_memory_bytes = 5;
+  uint32 guest_vcpus = 6;
+  // The Machine's run directory on the host: absolute and owned by the
+  // Machine's user.
+  string run_dir = 7;
+  // The cgroup v2 directory micad created for this process, with the memory,
+  // pids and cpu controllers enabled for it. The process starts in it.
+  string cgroup = 8;
+  // The path the run directory has in the process's root, where it is mounted
+  // read-write (ADR 0019). A request without it is refused.
+  string run_dir_in_path = 9;
+  // A host directory the guest shares (ADR 0110). When set, the supervisor
+  // starts a virtiofsd for it before the process and ends the namespace if the
+  // virtiofsd ends. Absent from a release that did not offer it.
+  HostDirectory host_directory = 10;
+  // The page server of a restore whose guest memory is served through
+  // userfaultfd (ADR 0177). When set, the supervisor starts it before the
+  // process, confined as the process is, and ends the namespace if it ends.
+  // Absent from a release that did not offer it.
+  PageServer page_server = 11;
+}
+
+// PageServer serves one restored guest's memory from its snapshot's chunks.
+message PageServer {
+  // The host path of the memory file's chunk index: absolute and clean.
+  string index = 1;
+  // The host paths of the chunks the index names: absolute and clean, each a
+  // file named by its SHA-256 in lowercase hex, which is the name it has in the
+  // page server's root. The supervisor does not hash them; the page server
+  // checks each before it serves a page of it.
+  repeated string chunks = 2;
+  // The socket the page server listens on: a file directly in run_dir.
+  string socket = 3;
+}
+
+// HostDirectory is the directory a virtiofsd serves to one Machine's guest.
+message HostDirectory {
+  // The absolute path of the virtiofsd executable on the host.
+  string virtiofsd = 1;
+  // The directory to serve: absolute, clean, already resolved by micad and
+  // strictly below root.
+  string path = 2;
+  // The host user and group every write of the guest lands as: neither zero.
+  uint32 uid = 3;
+  uint32 gid = 4;
+  // The socket the virtiofsd listens on: a file directly in run_dir, which the
+  // supervisor makes and gives to the Machine's user.
+  string socket = 5;
+  // The root the node allows host directories below: absolute and clean. The
+  // supervisor opens path beneath it, refusing every link, and serves the
+  // directory it opened, not the name.
+  string root = 6;
+}
+
+message StartResponse {}
+
+message SetExpiryRequest {
+  // The absolute CLOCK_BOOTTIME value, in nanoseconds since boot.
+  int64 expiry_boottime_ns = 1;
+}
+
+message SetExpiryResponse {
+  int64 expiry_boottime_ns = 1;
+}
+
+message InspectRequest {}
+
+message InspectResponse {
+  string machine_id = 1;
+  // The absolute CLOCK_BOOTTIME value the supervisor counts, in nanoseconds
+  // since boot.
+  int64 expiry_boottime_ns = 2;
+  // True once the VMM process has been started and while it runs.
+  bool process_running = 3;
+  // The release's name of the API it speaks, such as "v1alpha1". Absent from
+  // a release that did not report it.
+  string api_version = 4;
+  // The VMM process's id as the supervisor's own PID namespace numbers it, zero
+  // while no process runs. Absent from a release that did not report it.
+  int32 vmm_pid = 5;
+}

@@ -12,7 +12,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // DefaultDeadlineLength is the length the node agent renews each handler's
@@ -29,7 +29,7 @@ const deadlineRenewals = 4
 // deadlineRetry is the longest wait before a failed renewal is tried again.
 const deadlineRetry = 5 * time.Second
 
-// deadlineCallTimeout bounds one call to a handler's mvmd, so that a handler
+// deadlineCallTimeout bounds one call to a handler's micad, so that a handler
 // that does not answer holds up neither the shim API's start nor another
 // handler's renewal for long.
 const deadlineCallTimeout = 10 * time.Second
@@ -45,8 +45,8 @@ type Reach interface {
 	Reached() time.Time
 }
 
-// Fencer is the client of each handler's mvmd that arms its fencing deadline
-// and renews it (ADR 0195): mvmd refuses every start and restore while the
+// Fencer is the client of each handler's micad that arms its fencing deadline
+// and renews it (ADR 0195): micad refuses every start and restore while the
 // deadline is not armed, and stops every Machine when it passes. With a
 // Reach, a renewal is sent only while the node's Lease was renewed within a
 // renewal period and a retry, so a node cut off from the API server lets the
@@ -71,7 +71,7 @@ type Fencer struct {
 // fence is one handler's deadline as the node agent last saw it.
 type fence struct {
 	// number is the last renewal number sent; known is false until it was
-	// read from the handler's mvmd, which keeps it across the node agent's
+	// read from the handler's micad, which keeps it across the node agent's
 	// restarts.
 	number uint64
 	known  bool
@@ -183,7 +183,7 @@ func (f *Fencer) reached() error {
 		return nil
 	}
 	if !f.unreached {
-		f.log.Warn("the fencing deadline is not renewed while the API server is not reached: the handlers' mvmd stop their Machines when it passes", "lease_renewed", last, "length", f.length)
+		f.log.Warn("the fencing deadline is not renewed while the API server is not reached: the handlers' micad stop their Machines when it passes", "lease_renewed", last, "length", f.length)
 	}
 	f.unreached = true
 	return errUnreached
@@ -212,14 +212,14 @@ func (f *Fencer) send(ctx context.Context, name string, h *fence) error {
 		// Another client renewed above the number sent, which changed
 		// nothing; the next renewal goes above that client's.
 		h.number = max(h.number, applied)
-		return fmt.Errorf("renewal %d was not applied: the handler's mvmd last applied %d", h.number, applied)
+		return fmt.Errorf("renewal %d was not applied: the handler's micad last applied %d", h.number, applied)
 	}
 	now := f.now()
 	switch {
 	case h.acked.IsZero():
 		f.log.Info("armed the fencing deadline", "handler", name, "length", f.length, "renewal", h.number)
 	case now.Sub(h.acked) >= f.length:
-		f.log.Warn("the fencing deadline passed before this renewal armed it again: the handler's mvmd stopped its Machines at the expiry", "handler", name, "last_renewed", h.acked, "length", f.length)
+		f.log.Warn("the fencing deadline passed before this renewal armed it again: the handler's micad stopped its Machines at the expiry", "handler", name, "last_renewed", h.acked, "length", f.length)
 	}
 	h.acked = now
 	return nil

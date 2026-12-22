@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // SnapshotStore is an in-memory machine.SnapshotStore. Its steps are "put",

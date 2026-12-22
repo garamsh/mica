@@ -1,6 +1,6 @@
 # ADR 0052: a reissue nonce is signed into the revocation list so orch's sync carries it to every signer, and a peered signer refuses a reissue until it has taken the list lately
 
-> Status: retired by PR #1250: mvm-signer was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: mica-signer was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-11-14
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

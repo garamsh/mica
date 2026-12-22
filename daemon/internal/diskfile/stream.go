@@ -10,8 +10,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/sparsecopy"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/sparsecopy"
 )
 
 // zeros is what the digest of a disk takes for a hole.

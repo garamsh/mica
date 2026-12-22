@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/host/internal/node"
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/host/internal/node"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 func access(caller string, action nodeapi.Action) node.Access {
@@ -156,7 +156,7 @@ func newFakePDP(t *testing.T) *fakePDP {
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
 		id, secret, ok := r.BasicAuth()
-		if !ok || id != "mvm-node" || secret != "s3cret" || r.FormValue("grant_type") != "client_credentials" {
+		if !ok || id != "mica-node" || secret != "s3cret" || r.FormValue("grant_type") != "client_credentials" {
 			http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 			return
 		}
@@ -185,7 +185,7 @@ func newTestAuthZEN(t *testing.T, p *fakePDP) *authZEN {
 		Timeout:              time.Second,
 		CertificateAuthority: p.caFile,
 		Client: AuthZENClient{OAuth2: &OAuth2Client{
-			TokenURL: p.srv.URL + "/token", ClientID: "mvm-node",
+			TokenURL: p.srv.URL + "/token", ClientID: "mica-node",
 			ClientSecretFile: writeFile(t, t.TempDir(), "secret", []byte("s3cret\n")),
 			Scopes:           []string{"authzen"},
 		}},

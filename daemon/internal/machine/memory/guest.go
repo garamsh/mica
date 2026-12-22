@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Guest is an in-memory machine.Guest: one guest per Machine, holding files

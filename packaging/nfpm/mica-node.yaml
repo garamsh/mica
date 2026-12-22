@@ -1,0 +1,52 @@
+# What a Kubernetes node that is not Talos needs of MICA on the host (ADR 0120 item 4, ADR 0154):
+# the containerd shim containerd-shim-mica-v2, each runtime handler's shim configuration, the
+# containerd drop-in that adds the handlers mica-light and mica-computer, and the containerd
+# template a k3s node copies in its place. The node agent and micad run in the install bundle's
+# DaemonSet, not from this package. packaging/build.sh runs nfpm on it with the variables it names.
+name: mica-node
+arch: amd64
+platform: linux
+# build.sh gives each format its own spelling of the release's version (ADR 0086), so nfpm
+# takes it as it is.
+version: ${PKG_VERSION}
+version_schema: none
+section: admin
+priority: optional
+maintainer: garamsh <https://github.com/garamsh/mica>
+vendor: garamsh
+homepage: https://github.com/garamsh/mica
+archlinux:
+  packager: garamsh <https://github.com/garamsh/mica>
+license: LicenseRef-Proprietary
+description: |-
+  MICA's containerd shim and runtime handlers for a Kubernetes node
+  With them a node of containerd 2 runs a Pod of the RuntimeClass mica-light or mica-computer as an
+  isolated computer, a virtual machine of its own.
+# containerd 2 comes from its upstream release or inside k3s, not from one package every
+# distribution names, so the package names no dependency; the node agent's check reports containerd
+# 2 on the Node. It runs no script: containerd reads the handlers when it next starts, which the
+# operator chooses.
+contents:
+  - src: ${INPUTS}/bin/containerd-shim-mica-v2
+    dst: /usr/bin/containerd-shim-mica-v2
+    expand: true
+    file_info: {mode: 0755}
+  # The handler configurations are Talos's, at the path this package's drop-in names (ADR 0154).
+  - src: ${PACKAGING}/talos/rootfs/usr/local/share/mica/shim/mica-light.json
+    dst: /usr/share/mica-node/shim/mica-light.json
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${PACKAGING}/talos/rootfs/usr/local/share/mica/shim/mica-computer.json
+    dst: /usr/share/mica-node/shim/mica-computer.json
+    expand: true
+    file_info: {mode: 0644}
+  # A configuration file: an upgrade keeps the operator's change to it.
+  - src: ${PACKAGING}/containerd/20-mica.toml
+    dst: /etc/containerd/conf.d/20-mica.toml
+    type: config|noreplace
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${PACKAGING}/containerd/k3s-config-v3.toml.tmpl
+    dst: /usr/share/mica-node/k3s/config-v3.toml.tmpl
+    expand: true
+    file_info: {mode: 0644}

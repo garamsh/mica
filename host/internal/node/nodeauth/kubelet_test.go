@@ -26,7 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node"
 )
 
 // authority issues the certificates of a test cluster.

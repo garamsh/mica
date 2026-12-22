@@ -14,14 +14,14 @@ Drafted for garamsh/naru#16. It supersedes the delivery of [ADR 0005](./0005-con
 - **The kernel shows long names only through Joliet or Rock Ridge.** Plain ISO 9660 level 1 names are 8.3 upper case, so `user-data` and `network-config` are visible to a kernel without `CONFIG_JOLIET` (Proxmox's `-J -R` writes both extensions).
 - **A Node has no address until something gives it one.** The tests passed `ip=` to the kernel, which a Proxmox guest cannot do, and the disk test of garamsh/naru#15 therefore had no network.
 - **The workstation has no genisoimage, mkisofs or xorriso, and a test must not need root.**
-- **The services need per-Node files.** mvmd reads its JSON configuration from a file; with the data disk carrying it, each Node needed its own data disk image.
+- **The services need per-Node files.** micad reads its JSON configuration from a file; with the data disk carrying it, each Node needed its own data disk image.
 
 ## Decision
 
 **Init finds the block device whose ISO 9660 volume label is `cidata`, mounts it read-only, reads `user-data` as `naru.yaml` and `network-config` as the network, applies the network through netlink, and writes the files `naru.yaml` lists under `/run`, all before any service starts.**
 
 1. **The drive is found by label, as the ext4 disks are.** Init reads the volume descriptor of each device (the label is 32 bytes at byte 40 of sector 16) and accepts `cidata` in either case, as cloud-init does. It mounts the volume `ro,nosuid,nodev,noexec`. `meta-data` is not read. The `NARUCFG` disk is no longer read.
-2. **`user-data` is `naru.yaml`**, under the validation ADR 0005 set. A new field, `spec.files`, lists files init writes: `path` (absolute, under `/run/`, not under `/run/naru`), `mode` (octal up to `0777`, default `0644`) and `content`. Init writes each before the first service starts, so one data disk image serves every Node and mvmd's JSON configuration is per-Node data on the drive.
+2. **`user-data` is `naru.yaml`**, under the validation ADR 0005 set. A new field, `spec.files`, lists files init writes: `path` (absolute, under `/run/`, not under `/run/naru`), `mode` (octal up to `0777`, default `0644`) and `content`. Init writes each before the first service starts, so one data disk image serves every Node and micad's JSON configuration is per-Node data on the drive.
 3. **`network-config` is read strictly and refuses anything it does not apply.** Init accepts `version: 1`, `physical` cards with static IPv4 subnets (an `address` and `netmask`, or an address in CIDR form), at most one `gateway` in a card's subnet that lies inside its prefix, and at most one `nameserver` entry. A DHCP, IPv6, bond, VLAN, bridge or route entry, an unknown field, or a malformed value stops the boot like an invalid `naru.yaml`. Static IPv4 is what P0 needs; the other forms wait for a use.
 4. **Init applies the network through netlink**: it finds each link by MAC address, or by name when the card names none, waiting up to 10 s for it, then sets it up, adds the address (`RTM_NEWADDR`, replacing one already there) and the default route (`RTM_NEWROUTE`, likewise). It also sets `lo` up first, which the kernel did only for `ip=`, and a service that listens on 127.0.0.1 needs it. It does not rename a link.
 5. **Resolvers are written to `/run/naru/resolv.conf`**, and the initramfs holds `/etc/resolv.conf` as a symbolic link to it, because the root is read-only when a service starts. The directory `/run/naru` is reserved to init.
@@ -34,7 +34,7 @@ Drafted for garamsh/naru#16. It supersedes the delivery of [ADR 0005](./0005-con
 - A Node on Proxmox is configured by the cloud-init drive the host already makes, and on QEMU by a drive a test writes in Go.
 - The network is applied by init before any service, so a service sees its address and default route from its first instruction.
 - A malformed `network-config` refuses the boot, so a Node never comes up half-configured on a network it was not given.
-- `spec.files` puts a service's configuration in `naru.yaml`, which is not confidential: whoever holds the drive can read it, mvmd's included.
+- `spec.files` puts a service's configuration in `naru.yaml`, which is not confidential: whoever holds the drive can read it, micad's included.
 - Init gains a third-party dependency, one module with two beneath it, which the PM's pin review covers.
 - The kernel is larger by the SCSI, AHCI and ISO 9660 code.
 - naru maintains a small ISO 9660 writer for tests. It was checked against `7z`, which listed and extracted the names and contents.

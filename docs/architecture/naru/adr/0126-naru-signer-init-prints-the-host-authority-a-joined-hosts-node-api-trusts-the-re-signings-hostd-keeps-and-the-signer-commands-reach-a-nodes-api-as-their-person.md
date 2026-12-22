@@ -1,6 +1,6 @@
 # ADR 0126: naru-signer init prints the host authority, a joined host's Node API trusts the re-signings hostd keeps, and the signer commands reach a Node's API as their person
 
-> Status: retired by PR #1250: mvm-signer was removed with the old cluster (garamsh/mvmd#1148); it was accepted; items 2 and 3 superseded by [ADR 0145](./0145-the-host-api-is-internal-to-one-release-and-the-node-api-ends-with-init.md)
+> Status: retired by PR #1250: mica-signer was removed with the old cluster (garamsh/mica#1148); it was accepted; items 2 and 3 superseded by [ADR 0145](./0145-the-host-api-is-internal-to-one-release-and-the-node-api-ends-with-init.md)
 > Date: 2026-11-29
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

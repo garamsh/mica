@@ -11,8 +11,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/garamsh/mvmd/controller/internal/imagecheck"
-	"github.com/garamsh/mvmd/controller/internal/podcheck"
+	"github.com/garamsh/mica/controller/internal/imagecheck"
+	"github.com/garamsh/mica/controller/internal/podcheck"
 )
 
 // The paths of the image webhooks: the mutating one that pins a verified tag to its digest and
@@ -25,7 +25,7 @@ const (
 
 // AnnotationSBOM is the Pod annotation holding, as a JSON object, the SBOM reference of each
 // container whose image has one, by container name; it is empty when none has.
-const AnnotationSBOM = "mvmd.garam.sh/sbom"
+const AnnotationSBOM = "mica.garam.sh/sbom"
 
 // NewImagePinHandler returns the mutating handler that, for a created or updated Pod of one of
 // classes' RuntimeClasses, replaces each new image a trusted signer signed by the image with its

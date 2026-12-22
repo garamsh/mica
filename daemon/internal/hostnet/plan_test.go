@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // These tests build a transaction and read what it would send to the kernel,
@@ -101,7 +101,7 @@ func rulesIn(msgs []message, family byte, chain string) []message {
 
 func testMachine(v4, v6 bool) machineNet {
 	m := machineNet{
-		tap:  "mvmdtest",
+		tap:  "mcadtest",
 		mac:  net.HardwareAddr{0x02, 0x11, 0x22, 0x33, 0x44, 0x55},
 		user: machine.User{UID: 4242, GID: 4242},
 	}
@@ -142,7 +142,7 @@ func TestPlan_AddsTheMachinesChainsBeforeTheRulesInThem(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, []string{"mvmdtest", "eg_mvmdtest", "in_mvmdtest"}, chains)
+	assert.Equal(t, []string{"mcadtest", "eg_mcadtest", "in_mcadtest"}, chains)
 	assert.Equal(t, byte(netdev), only(msgs, "chain")[0].family, "the tap's chain is in the netdev table")
 	assert.Equal(t, byte(inet), only(msgs, "chain")[1].family, "the policy chains are in the inet table")
 
@@ -151,7 +151,7 @@ func TestPlan_AddsTheMachinesChainsBeforeTheRulesInThem(t *testing.T) {
 	for _, r := range only(msgs, "rule") {
 		switch r.chain {
 		case "forward", "input", "output":
-			assert.Equal(t, "mvmdtest", r.userdata, "a rule in %s is tagged with the tap, so removal finds it", r.chain)
+			assert.Equal(t, "mcadtest", r.userdata, "a rule in %s is tagged with the tap, so removal finds it", r.chain)
 		default:
 			assert.Empty(t, r.userdata, "a rule in %s goes with its chain", r.chain)
 		}
@@ -174,7 +174,7 @@ func TestPlan_SpellsOneRulePerCheckForEachFamilyTheMachineHolds(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			msgs := planOf(t, testMachine(tc.v4, tc.v6))
-			assert.Len(t, rulesIn(msgs, netdev, "mvmdtest"), tc.tapRules)
+			assert.Len(t, rulesIn(msgs, netdev, "mcadtest"), tc.tapRules)
 			assert.Len(t, rulesIn(msgs, inet, "input"), tc.input, "neighbour discovery from the tap is admitted only where the Machine has IPv6")
 			assert.Len(t, rulesIn(msgs, inet, "output"), tc.output)
 			assert.Len(t, rulesIn(msgs, inet, "forward"), tc.fw)
@@ -184,16 +184,16 @@ func TestPlan_SpellsOneRulePerCheckForEachFamilyTheMachineHolds(t *testing.T) {
 
 func TestPlan_AddsOneRuleForEachPortRangeOfARule(t *testing.T) {
 	m := testMachine(true, false)
-	base := len(rulesIn(planOf(t, m), inet, "eg_mvmdtest"))
+	base := len(rulesIn(planOf(t, m), inet, "eg_mcadtest"))
 
 	rule := machine.NetworkRule{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Protocol: machine.ProtocolTCP}
 	m.policy.Egress = []machine.NetworkRule{rule}
-	assert.Equal(t, base+1, len(rulesIn(planOf(t, m), inet, "eg_mvmdtest")), "a rule with no ports is one rule")
+	assert.Equal(t, base+1, len(rulesIn(planOf(t, m), inet, "eg_mcadtest")), "a rule with no ports is one rule")
 
 	rule.Ports = []machine.PortRange{{First: 80, Last: 80}, {First: 8000, Last: 8999}}
 	m.policy.Egress = []machine.NetworkRule{rule}
-	assert.Equal(t, base+2, len(rulesIn(planOf(t, m), inet, "eg_mvmdtest")), "and with two ranges, two")
-	assert.Equal(t, base, len(rulesIn(planOf(t, m), inet, "in_mvmdtest")), "an egress rule adds nothing to the ingress chain")
+	assert.Equal(t, base+2, len(rulesIn(planOf(t, m), inet, "eg_mcadtest")), "and with two ranges, two")
+	assert.Equal(t, base, len(rulesIn(planOf(t, m), inet, "in_mcadtest")), "an egress rule adds nothing to the ingress chain")
 }
 
 func TestPlan_RefusesAPolicyItCannotExpress(t *testing.T) {
@@ -236,7 +236,7 @@ func TestPlan_RefusesAPolicyItCannotExpress(t *testing.T) {
 func TestPlan_NamesTheMachinesOwnAddressesAtItsTap(t *testing.T) {
 	m := testMachine(true, true)
 	var tap []byte
-	for _, r := range rulesIn(planOf(t, m), netdev, "mvmdtest") {
+	for _, r := range rulesIn(planOf(t, m), netdev, "mcadtest") {
 		tap = append(tap, r.raw...)
 	}
 	for name, want := range map[string][]byte{
@@ -251,7 +251,7 @@ func TestPlan_NamesTheMachinesOwnAddressesAtItsTap(t *testing.T) {
 	other := m
 	other.ip4 = netip.MustParseAddr("10.77.0.9")
 	var otherTap []byte
-	for _, r := range rulesIn(planOf(t, other), netdev, "mvmdtest") {
+	for _, r := range rulesIn(planOf(t, other), netdev, "mcadtest") {
 		otherTap = append(otherTap, r.raw...)
 	}
 	assert.False(t, bytes.Contains(otherTap, m.ip4.AsSlice()), "control: another address in the Machine names it instead")
@@ -379,7 +379,7 @@ func TestAddBase_PutsThePrivateRangeDropsBeforeEveryMachinesJump(t *testing.T) {
 	for _, r := range forward[:len(privateRanges)] {
 		assert.Empty(t, r.userdata, "the drops belong to no Machine, so removing one leaves them")
 	}
-	assert.Equal(t, "mvmdtest", forward[len(privateRanges)].userdata)
+	assert.Equal(t, "mcadtest", forward[len(privateRanges)].userdata)
 }
 
 func TestConfigValidate_RefusesAnInvalidAllowedPrefix(t *testing.T) {

@@ -1,0 +1,70 @@
+# The EgressPolicy CRD (ADR 0118 items 6 and 7). MICA's chart installs it (#1112); the Go type is
+# egress_policy.go, and egress_policy_test.go holds the two to the same fields.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: egresspolicies.sandbox.garam.sh
+spec:
+  group: sandbox.garam.sh
+  scope: Namespaced
+  names:
+    kind: EgressPolicy
+    listKind: EgressPolicyList
+    plural: egresspolicies
+    singular: egresspolicy
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - name: Hosts
+          type: string
+          jsonPath: .spec.hosts
+        - name: Routes
+          type: string
+          jsonPath: .spec.routes
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: >-
+            What a workspace may reach through the egress gateway: the names it allows and the
+            routes it takes, each by name. It names no address and no Secret. A Pod names one of
+            its own namespace in the annotation sandbox.garam.sh/egress-policy; a Pod without one
+            reaches no host.
+          type: object
+          required: [spec]
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              properties:
+                hosts:
+                  description: >-
+                    The destinations the workspace may reach: a lowercase DNS name, led by "*."
+                    for the names one or more labels below it, followed by ":<port>" for a port
+                    other than 443, such as "example.org:80".
+                  type: array
+                  maxItems: 256
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 261
+                    pattern: '^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$'
+                routes:
+                  description: >-
+                    The names of the model and API routes the workspace may use, each an
+                    EgressRoute the cluster's administrator registered, whose name is a DNS label.
+                  type: array
+                  maxItems: 64
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 63
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'

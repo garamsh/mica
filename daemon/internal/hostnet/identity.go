@@ -11,14 +11,14 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 const (
 	// DefaultName is the network name of a daemon whose configuration names
-	// none: its taps start "mvmd", its free slots "mvms", and its tables are
-	// "mvmd", the names every daemon used before a node ran two.
-	DefaultName = "mvm"
+	// none: its taps start "mcad", its free slots "mcas", and its tables are
+	// "mcad". A node that runs one daemon needs no other name.
+	DefaultName = "mca"
 	// tapHexLen is how many hexadecimal characters follow a tap's prefix. A
 	// name is at most 15 bytes.
 	tapHexLen = 11

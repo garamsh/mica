@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
+	"github.com/garamsh/mica/daemon/internal/nodecapacity"
 )
 
 const meminfoPath = "/proc/meminfo"

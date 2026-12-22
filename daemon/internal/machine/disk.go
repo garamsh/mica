@@ -122,7 +122,7 @@ type Disk interface {
 	CreateRootFrom(ctx context.Context, owner DiskOwner, source string) (DiskID, error)
 	// Create makes a disk of the entry's size, formatted ext4 as a root disk is
 	// when the entry's filesystem is ext4 and left unformatted when it is none,
-	// owned by mvmd's own user, and records its request ID and filesystem with
+	// owned by micad's own user, and records its request ID and filesystem with
 	// it, all or nothing. It returns ErrDiskExists for an identifier a disk file has, and
 	// ErrDiskInvalid for one that cannot name a file; on any other error no disk
 	// is left.
@@ -171,7 +171,7 @@ type Disk interface {
 	// Give makes the disk file owned by the owner's user, so the VMM of the
 	// Machine that holds the disk can open it, or returns ErrDiskAbsent.
 	Give(ctx context.Context, disk DiskID, owner DiskOwner) error
-	// Reclaim makes the disk file owned by mvmd's own user again, or returns
+	// Reclaim makes the disk file owned by micad's own user again, or returns
 	// ErrDiskAbsent.
 	Reclaim(ctx context.Context, disk DiskID) error
 	// Grow makes the disk's file sizeBytes long, keeping its contents, its

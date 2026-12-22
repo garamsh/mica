@@ -3,7 +3,7 @@ package memory
 import (
 	"sync"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Events is an in-memory machine.Events that records what it was told.

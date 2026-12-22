@@ -24,7 +24,7 @@ type leaseStore struct {
 
 func (s *leaseStore) mux(t *testing.T) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /apis/coordination.k8s.io/v1/namespaces/mvmd/leases/{name}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /apis/coordination.k8s.io/v1/namespaces/mica/leases/{name}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		l, ok := s.leases[r.PathValue("name")]
@@ -34,7 +34,7 @@ func (s *leaseStore) mux(t *testing.T) *http.ServeMux {
 		}
 		_ = json.NewEncoder(w).Encode(l)
 	})
-	mux.HandleFunc("POST /apis/coordination.k8s.io/v1/namespaces/mvmd/leases", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /apis/coordination.k8s.io/v1/namespaces/mica/leases", func(w http.ResponseWriter, r *http.Request) {
 		var l coordinationv1.Lease
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&l))
 		s.mu.Lock()
@@ -46,7 +46,7 @@ func (s *leaseStore) mux(t *testing.T) *http.ServeMux {
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(l)
 	})
-	mux.HandleFunc("PUT /apis/coordination.k8s.io/v1/namespaces/mvmd/leases/{name}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PUT /apis/coordination.k8s.io/v1/namespaces/mica/leases/{name}", func(w http.ResponseWriter, r *http.Request) {
 		var l coordinationv1.Lease
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&l))
 		s.mu.Lock()
@@ -72,19 +72,19 @@ func TestRenewLeaseCreatesThenUpdatesTheNodesLease(t *testing.T) {
 	api := newNodeAPI(t, store.mux(t))
 	ctx := t.Context()
 
-	require.NoError(t, api.RenewLease(ctx, "node-1", "mvm-node-abc", 5*time.Minute))
+	require.NoError(t, api.RenewLease(ctx, "node-1", "mica-node-abc", 5*time.Minute))
 	first := store.leases["node-1"]
-	require.NoError(t, api.RenewLease(ctx, "node-1", "mvm-node-abc", 5*time.Minute))
+	require.NoError(t, api.RenewLease(ctx, "node-1", "mica-node-abc", 5*time.Minute))
 	second := store.leases["node-1"]
-	require.NoError(t, api.RenewLease(ctx, "node-1", "mvm-node-def", 5*time.Minute))
+	require.NoError(t, api.RenewLease(ctx, "node-1", "mica-node-def", 5*time.Minute))
 	third := store.leases["node-1"]
 
 	assert.Equal(t, []string{"create", "update", "update"}, store.writes)
-	assert.Equal(t, "mvm-node-abc", *second.Spec.HolderIdentity)
+	assert.Equal(t, "mica-node-abc", *second.Spec.HolderIdentity)
 	assert.Equal(t, int32(300), *second.Spec.LeaseDurationSeconds)
 	assert.True(t, first.Spec.AcquireTime.Equal(second.Spec.AcquireTime), "the same holder keeps its acquire time")
 	assert.False(t, second.Spec.RenewTime.Before(first.Spec.RenewTime))
-	assert.Equal(t, "mvm-node-def", *third.Spec.HolderIdentity)
+	assert.Equal(t, "mica-node-def", *third.Spec.HolderIdentity)
 	assert.Equal(t, int32(1), *third.Spec.LeaseTransitions)
 }
 
@@ -92,10 +92,10 @@ func TestRenewLeaseCreatesThenUpdatesTheNodesLease(t *testing.T) {
 // the fencing deadline from being renewed.
 func TestRenewLeaseFailsWhenTheAPIServerRefuses(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /apis/coordination.k8s.io/v1/namespaces/mvmd/leases/node-1", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /apis/coordination.k8s.io/v1/namespaces/mica/leases/node-1", func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 	})
 	api := newNodeAPI(t, mux)
 
-	require.Error(t, api.RenewLease(t.Context(), "node-1", "mvm-node-abc", time.Minute))
+	require.Error(t, api.RenewLease(t.Context(), "node-1", "mica-node-abc", time.Minute))
 }

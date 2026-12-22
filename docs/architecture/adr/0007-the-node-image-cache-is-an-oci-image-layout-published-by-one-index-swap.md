@@ -7,9 +7,9 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#16 and decided in review of the pull request that adds this ADR.
+Raised as garamsh/mica#16 and decided in review of the pull request that adds this ADR.
 
-A MachineImage is distributed as an OCI artifact and carries run configuration, the root filesystem as EROFS and an integrity root hash (`image.md`, from garamsh/discussions#2 §5, discussioncomment-19288321). Pull image names a digest, succeeds when the image is already present, and leaves nothing visible in the cache after a failure (`runtime-api.md` §Images). The node cache and its garbage collection are built by mvmd (`image.md`).
+A MachineImage is distributed as an OCI artifact and carries run configuration, the root filesystem as EROFS and an integrity root hash (`image.md`, from garamsh/discussions#2 §5, discussioncomment-19288321). Pull image names a digest, succeeds when the image is already present, and leaves nothing visible in the cache after a failure (`runtime-api.md` §Images). The node cache and its garbage collection are built by micad (`image.md`).
 
 From the OCI image specification v1.1.1:
 
@@ -28,14 +28,14 @@ Candidates weighed:
 
 ## Decision
 
-The node image cache is one OCI image layout, `images/` under mvmd's state directory. A MachineImage is an artifact manifest in it. `index.json` is the cache's only record of which images exist: an image is visible exactly when `index.json` lists it.
+The node image cache is one OCI image layout, `images/` under micad's state directory. A MachineImage is an artifact manifest in it. `index.json` is the cache's only record of which images exist: an image is visible exactly when `index.json` lists it.
 
-- **What a MachineImage holds.** An artifact manifest whose `artifactType` is mvmd's MachineImage type, a config blob with the run configuration (entrypoint, command, environment, user, working directory, architecture), the converter it was produced by, and required kernel conditions (none at stage v1), and one layer blob, the EROFS. The EROFS descriptor carries its fs-verity digest as an annotation ([ADR 0008](./0008-fs-verity-on-the-host-guards-every-read-of-a-machineimage.md)). The media type names are defined with the code; at stage v1 the format is node-local and is published to no registry.
+- **What a MachineImage holds.** An artifact manifest whose `artifactType` is micad's MachineImage type, a config blob with the run configuration (entrypoint, command, environment, user, working directory, architecture), the converter it was produced by, and required kernel conditions (none at stage v1), and one layer blob, the EROFS. The EROFS descriptor carries its fs-verity digest as an annotation ([ADR 0008](./0008-fs-verity-on-the-host-guards-every-read-of-a-machineimage.md)). The media type names are defined with the code; at stage v1 the format is node-local and is published to no registry.
 - **Content addressing.** Every blob sits at `blobs/sha256/<hex>` named by its SHA-256, as the layout requires. The index entry for an image records the digest of the reference it was pulled by, which is how Pull image and Create Machine find it.
 - **Staging.** A pull works in its own directory under `images/staging/`, outside the layout, which the index never references.
 - **Publish.** The pull moves its blobs into `blobs/sha256/` by rename, keeping a blob already present under the same name, `fsync`s them and the directory, then writes a new `index.json` beside the old one, `fsync`s it, renames it over the old one and `fsync`s the directory. Commits are applied one at a time.
 - **Pulls of one digest are one pull.** A second Pull image naming a digest already being pulled waits for that pull's outcome rather than starting another.
-- **Start-up sweep.** Before serving any call, mvmd removes every staging directory and every blob no manifest listed in `index.json` reaches. Nothing else is removed by this ADR; removal of listed images is garbage collection, which stays open.
+- **Start-up sweep.** Before serving any call, micad removes every staging directory and every blob no manifest listed in `index.json` reaches. Nothing else is removed by this ADR; removal of listed images is garbage collection, which stays open.
 - **The source image is not kept.** Its manifest, config and layers live in staging only.
 
 ### Pull image
@@ -55,19 +55,19 @@ Each step's failure leaves the cache as `runtime-api.md` §Images requires, "Not
 | 9 | Publish, as above. The image is visible once `index.json` is replaced. | Before the replace: failed, and the moved blobs are unreferenced. |
 | 10 | The staging directory is removed. | Nothing visible changes; the start-up sweep removes what is left. |
 
-A crash of mvmd at any step leaves the old `index.json` or the new one, never a partial one; what it leaves in staging or as unreferenced blobs is removed by the start-up sweep before any call is served.
+A crash of micad at any step leaves the old `index.json` or the new one, never a partial one; what it leaves in staging or as unreferenced blobs is removed by the start-up sweep before any call is served.
 
 ## Consequences
 
 - Identical blobs, the same EROFS pulled by two references among them, are stored once.
 - A MachineImage on the node is already in the form a registry push takes, when distribution is decided.
 - Every publish rewrites `index.json`, and commits are serialised, so publish cost grows with the number of images on the node.
-- A crash between moving blobs and replacing the index costs disk space until the next start of mvmd.
+- A crash between moving blobs and replacing the index costs disk space until the next start of micad.
 - Reconverting an image with a newer converter means removing it and pulling again; nothing reconverts in place.
 
 ## Signs the decision was wrong
 
 - `index.json` grows to where rewriting it is a noticeable part of a pull.
-- A failed or interrupted pull leaves an image visible, or one mvmd lists that it cannot boot.
-- Unreferenced blobs accumulate between restarts enough to matter, so the sweep needs to run while mvmd serves calls.
+- A failed or interrupted pull leaves an image visible, or one micad lists that it cannot boot.
+- Unreferenced blobs accumulate between restarts enough to matter, so the sweep needs to run while micad serves calls.
 - A client needs a MachineImage found by something other than the digest it was pulled by.

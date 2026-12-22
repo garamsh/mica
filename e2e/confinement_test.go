@@ -78,7 +78,7 @@ func TestE2E_ARealVMMIsConfinedAsADR0015States(t *testing.T) {
 	// The controls: each reading made of a process that is not confined fails the same check, so
 	// the check cannot pass on an unconfined process.
 	daemonFacts := expected.observe(t, daemon)
-	daemonFacts.log(t, "control, mvmd")
+	daemonFacts.log(t, "control, micad")
 	wantFailing := []string{
 		"uid and gid", "CapEff", "CapPrm", "CapBnd", "NoNewPrivs", "Seccomp",
 		"mount namespace", "root contents", "cgroup", "memory.max", "pids.max", "cpu.max",
@@ -91,7 +91,7 @@ func TestE2E_ARealVMMIsConfinedAsADR0015States(t *testing.T) {
 	}
 	requireFailing(t, expected.failures(daemonFacts), wantFailing...)
 
-	// mvmd holds no ambient capability and no supplementary group, so these two readings and,
+	// micad holds no ambient capability and no supplementary group, so these two readings and,
 	// where the VMM shares the host's network namespace, that one have a process made for them.
 	other := expected.observe(t, spawn(t, &syscall.SysProcAttr{
 		Cloneflags:  syscall.CLONE_NEWNET,
@@ -270,17 +270,17 @@ func (c confinement) failures(o observed) map[string]string {
 		}
 	}
 	if o.mnt == c.daemonMnt {
-		fail("mount namespace", "%s is mvmd's", o.mnt)
+		fail("mount namespace", "%s is micad's", o.mnt)
 	}
 	if len(o.strays) > 0 {
 		fail("root contents", "paths ADR 0015 does not list: %v", o.strays)
 	}
 	if (o.net == c.daemonNet) != c.sameNet {
-		fail("network namespace", "%s, mvmd's is %s, and the Driver's decision is that it is the host's: %v", o.net, c.daemonNet, c.sameNet)
+		fail("network namespace", "%s, micad's is %s, and the Driver's decision is that it is the host's: %v", o.net, c.daemonNet, c.sameNet)
 	}
 	if o.cgroup != c.cgroup || o.cgroup == c.daemonCgroup || strings.HasPrefix(o.cgroup, c.daemonCgroup+"/") ||
 		slices.Contains(o.members, c.supervisor) {
-		fail("cgroup", "%s with members %v, wanted %s outside mvmd's %s and without the supervisor %d", o.cgroup, o.members, c.cgroup, c.daemonCgroup, c.supervisor)
+		fail("cgroup", "%s with members %v, wanted %s outside micad's %s and without the supervisor %d", o.cgroup, o.members, c.cgroup, c.daemonCgroup, c.supervisor)
 	}
 	if o.limits["memory.max"] != strconv.FormatUint(c.memoryMax, 10) {
 		fail("memory.max", "%q, wanted the guest's memory plus the Driver's overhead, %d", o.limits["memory.max"], c.memoryMax)

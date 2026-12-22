@@ -1,4 +1,4 @@
-# The EgressRoute CRD (ADR 0175). mvmd's chart installs it (#1112); the Go type is egress_route.go,
+# The EgressRoute CRD (ADR 0175). MICA's chart installs it (#1112); the Go type is egress_route.go,
 # and egress_route_test.go holds the two to the same fields.
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition

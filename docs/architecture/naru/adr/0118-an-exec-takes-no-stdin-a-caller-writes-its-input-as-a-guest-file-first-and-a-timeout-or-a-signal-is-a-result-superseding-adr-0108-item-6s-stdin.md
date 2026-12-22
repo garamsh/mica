@@ -1,6 +1,6 @@
 # ADR 0118: An exec takes no stdin, a caller writes its input as a guest file first, and a timeout or a signal is a result, superseding ADR 0108 item 6's stdin
 
-> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: the Machine API was removed with orch (garamsh/mica#1148); it was accepted
 > Date: 2026-11-25
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
@@ -10,11 +10,11 @@ Drafted for garamsh/naru#383, in goal garamsh/naru#378. It supersedes the part o
 ## Context
 
 - **What ADR 0108 decided.** Item 6's Exec row: `POST .../machines/{name}/exec` takes `command`, `stdin` and `timeoutSeconds` and returns the exit code, stdout and stderr. `lib/machineapi` carried `ExecRequest.Stdin`, and the conformance scenario RunningOnly ran `cat` on stdin.
-- **What mvmd's Exec takes.** The runtime API `v1alpha2` (`github.com/garamsh/mvmd/lib/runtimeapi` at `v0.0.0-20261123102822-b0a6fbe45116`, the version `host/go.mod` requires) has `ExecRequest{exec_id, request_id, machine_id, command, env, working_dir}`. mvmd's `docs/architecture/runtime-api.md` at `2a07ba313c0a2c424ba9badf40ea9c36ec670e14`, in its Exec row, says the same: "the command, and optionally an environment and a working directory".
+- **What micad's Exec takes.** The runtime API `v1alpha2` (`github.com/garamsh/mica/lib/runtimeapi` at `v0.0.0-20261123102822-b0a6fbe45116`, the version `host/go.mod` requires) has `ExecRequest{exec_id, request_id, machine_id, command, env, working_dir}`. micad's `docs/architecture/runtime-api.md` at `2a07ba313c0a2c424ba9badf40ea9c36ec670e14`, in its Exec row, says the same: "the command, and optionally an environment and a working directory".
   - The output is read apart from the start (Read exec output), and a running command is reached only by Signal exec.
   - Console takes input, but the input goes to the console, not to an exec.
-  - Nothing else carries input to an exec, and nothing in mvmd bounds an exec's time.
-- **What the host can do.** naru's host reaches a guest only through mvmd. So it cannot pass a request's input to a command. A host-side wrapper that wrote the input to a file and ran `sh -c '... < file'` would depend on a shell in every image.
+  - Nothing else carries input to an exec, and nothing in micad bounds an exec's time.
+- **What the host can do.** naru's host reaches a guest only through micad. So it cannot pass a request's input to a command. A host-side wrapper that wrote the input to a file and ran `sh -c '... < file'` would depend on a shell in every image.
 - **The PM's decision on #383 (2026-11-25).** Exec drops `stdin`; a caller writes its input as a file first; the host bounds an exec's time by Signal exec; a timeout or a signal is a result, not an error; output above 16 MiB is 413.
 
 ## Decision
@@ -40,8 +40,8 @@ Drafted for garamsh/naru#383, in goal garamsh/naru#378. It supersedes the part o
 
 ## Rationale
 
-- **Why not wait for mvmd.** A stdin on mvmd's Exec is mvmd's change, in its API's version. garamsh/mvmd#837 proposes it. naru's exec would wait on it, and a file written first covers every input a whole exec can take.
-- **How stdin returns.** With a streaming exec (an addition ADR 0108 item 6 names), on mvmd#837's input to an exec, in a Machine API version of its own.
+- **Why not wait for mica.** A stdin on micad's Exec is micad's change, in its API's version. garamsh/mica#837 proposes it. naru's exec would wait on it, and a file written first covers every input a whole exec can take.
+- **How stdin returns.** With a streaming exec (an addition ADR 0108 item 6 names), on mica#837's input to an exec, in a Machine API version of its own.
 - **Why no wrapper.** It works only in an image with a shell, and it would make one call two guest operations behind the caller's back.
 - **Why a result and not an error.** The command ran, and its output up to the kill is the caller's to read. An error would drop that output, and would say nothing a field cannot.
 

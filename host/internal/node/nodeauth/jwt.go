@@ -16,7 +16,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
-	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node"
 )
 
 // jwksAccept is the Accept of a key set's fetch: the API server's JWKS

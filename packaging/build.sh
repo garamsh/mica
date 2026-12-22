@@ -2,7 +2,7 @@
 # Builds the .deb, the .rpm and the Arch package (.pkg.tar.zst) of every package of packaging/nfpm
 # with the nfpm that tooling/nfpm pins (ADR 0080, ADR 0086), from the programs and the guest files
 # in <inputs>, into <out>. <inputs> holds
-# bin/ (mvmd, mvmd-supervisor, mvmctl, containerd-shim-mvmd-v2),
+# bin/ (micad, micad-supervisor, mica, containerd-shim-mica-v2),
 # guest/ (vmlinux, kernel.config, guest-initrd.cpio, converter-initrd.cpio) and the VMMs as
 # tooling/firecracker/fetch.sh and tooling/cloud-hypervisor/fetch.sh verified them against their
 # pins (ADR 0090): vmm/firecracker/ (firecracker, LICENSE, NOTICE, THIRD-PARTY and version, the
@@ -55,7 +55,7 @@ export ARCH_VERSION=$arch_pkgver-1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/in/bin" "$work/in/guest" "$work/in/vmm/firecracker" "$work/in/vmm/cloud_hypervisor"
-for f in bin/mvmd bin/mvmd-supervisor bin/mvmctl bin/containerd-shim-mvmd-v2 \
+for f in bin/micad bin/micad-supervisor bin/mica bin/containerd-shim-mica-v2 \
   guest/vmlinux guest/kernel.config guest/guest-initrd.cpio guest/converter-initrd.cpio \
   vmm/firecracker/firecracker vmm/firecracker/LICENSE vmm/firecracker/NOTICE vmm/firecracker/THIRD-PARTY \
   vmm/firecracker/version vmm/cloud_hypervisor/cloud-hypervisor vmm/cloud_hypervisor/Apache-2.0.txt \
@@ -67,7 +67,7 @@ for f in bin/mvmd bin/mvmd-supervisor bin/mvmctl bin/containerd-shim-mvmd-v2 \
   cp "$inputs/$f" "$work/in/$f"
 done
 
-guest=/usr/lib/mvmd/guest
+guest=/usr/lib/mica/guest
 sum() { sha256sum "$work/in/guest/$1" | cut -d' ' -f1; }
 cat >"$work/in/guest/guest.json" <<EOF
 {
@@ -77,8 +77,8 @@ cat >"$work/in/guest/guest.json" <<EOF
   "converter_initrd": {"path": "$guest/converter-initrd.cpio", "sha256": "$(sum converter-initrd.cpio)"}
 }
 EOF
-# Each VMM's manifest, under the name its directory has in /usr/lib/mvmd/vmm, which is the key of
-# mvmd's configuration whose binary it is and the one the template reads it as (ADR 0090).
+# Each VMM's manifest, under the name its directory has in /usr/lib/mica/vmm, which is the key of
+# micad's configuration whose binary it is and the one the template reads it as (ADR 0090).
 vmm_version() {
   local v
   v=$(cat "$work/in/vmm/$1/version")
@@ -93,7 +93,7 @@ CLOUD_HYPERVISOR_VERSION=$(vmm_version cloud_hypervisor)
 export FIRECRACKER_VERSION CLOUD_HYPERVISOR_VERSION
 vmm_manifest() {
   local dir=$1 bin=$2 version=$3
-  printf '{"version": "%s", "path": "/usr/lib/mvmd/vmm/%s/%s", "sha256": "%s"}\n' "$version" "$dir" "$bin" \
+  printf '{"version": "%s", "path": "/usr/lib/mica/vmm/%s/%s", "sha256": "%s"}\n' "$version" "$dir" "$bin" \
     "$(sha256sum "$work/in/vmm/$dir/$bin" | cut -d' ' -f1)" >"$work/in/vmm/$dir/vmm.json"
 }
 vmm_manifest firecracker firecracker "$FIRECRACKER_VERSION"
@@ -102,7 +102,7 @@ cat >"$work/in/guest/SOURCES" <<EOF
 The guest kernel in $guest/kernels/naru/vmlinux is Linux $KERNEL_VERSION, licensed
 $KERNEL_LICENSE. It was built from $KERNEL_URL
 (SHA-256 $KERNEL_SHA256) with the configuration beside it, kernels/naru/config.
-The release $version of mvmd publishes that tarball, the configuration and the
+The release $version of MICA publishes that tarball, the configuration and the
 script that built the kernel as its assets:
 $RELEASES_URL/$version/
 EOF
@@ -113,12 +113,12 @@ EOF
 # sysctl.d file its post-install script applies, and the other packages' units its scripts restart
 # on an upgrade and leave on a removal (ADR 0090).
 packages=(
-  "mvmctl|||"
-  "mvm-guest|||"
-  "mvmd|mvmd.service|60-mvmd.conf|"
-  "mvm-vmm-firecracker|||mvmd.service"
-  "mvm-vmm-cloud-hypervisor|||mvmd.service"
-  "mvmd-node|||"
+  "mica|||"
+  "mica-guest|||"
+  "micad|micad.service|60-mica.conf|"
+  "mica-vmm-firecracker|||micad.service"
+  "mica-vmm-cloud-hypervisor|||micad.service"
+  "mica-node|||"
 )
 rm -f "$out"/*.deb "$out"/*.rpm "$out"/*.pkg.tar.zst
 for p in "${packages[@]}"; do

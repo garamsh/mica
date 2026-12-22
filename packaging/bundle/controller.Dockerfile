@@ -1,6 +1,6 @@
-# The image of mvm-controller, the install bundle chart's controller and admission webhook (ADR 0120
+# The image of mica-controller, the install bundle chart's controller and admission webhook (ADR 0120
 # item 4, ADR 0178): the binary and a CA bundle, which its check of an image's registry reads.
-# packaging/bundle/images.sh builds it from a context that holds mvm-controller.
+# packaging/bundle/images.sh builds it from a context that holds mica-controller.
 #
 # Moved by: the PM, as image/builder/Dockerfile, when an advisory is published for the package below.
 
@@ -15,6 +15,6 @@ RUN rm -f /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list \
  && apt-get -o Acquire::https::Verify-Peer=false install --yes --no-install-recommends ca-certificates=20260816ubuntu0.24.04.2 \
  && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log /var/log/alternatives.log /var/cache/ldconfig/aux-cache
 
-COPY mvm-controller /usr/bin/mvm-controller
+COPY mica-controller /usr/bin/mica-controller
 USER 65532:65532
-ENTRYPOINT ["/usr/bin/mvm-controller"]
+ENTRYPOINT ["/usr/bin/mica-controller"]

@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/atomicfile
+module github.com/garamsh/mica/lib/atomicfile
 
 go 1.26.0
 

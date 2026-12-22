@@ -1,4 +1,4 @@
-// Package forward is the core of containerd-shim-mvmd-v2: it turns containerd's
+// Package forward is the core of containerd-shim-mica-v2: it turns containerd's
 // Task API calls into shim API requests to the node agent on the same node and
 // does no VM work of its own (ADR 0126).
 package forward
@@ -15,8 +15,8 @@ import (
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/shimapi"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // The failures a caller branches on, each the node agent's answer but

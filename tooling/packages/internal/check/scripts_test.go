@@ -12,7 +12,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/pkgfile"
+	"github.com/garamsh/mica/tooling/packages/internal/pkgfile"
 )
 
 // scriptCall is one call of a package's scripts by a package manager, and what it asks systemd.
@@ -23,43 +23,43 @@ type scriptCall struct {
 }
 
 // TestScripts_RestartTheUnitOnAnUpgradeAndStopItOnARemovalAsEachPackageManagerCallsThem runs the
-// scripts of mvmd's .deb, as dpkg and rpm call them, and its Arch package's .INSTALL, as pacman calls
+// scripts of micad's .deb, as dpkg and rpm call them, and its Arch package's .INSTALL, as pacman calls
 // it, with a systemctl and a systemd-sysctl that record what they are asked, and reads what each call
 // asked systemd to do. The scripts guard both with the directory systemd runs from, which the test
 // points at a directory of its own, and run systemd-sysctl by its path, which the test points at its
 // stand-in.
 func TestScripts_RestartTheUnitOnAnUpgradeAndStopItOnARemovalAsEachPackageManagerCallsThem(t *testing.T) {
-	// mvmd's post-install script applies its sysctl.d file before it reloads systemd (ADR 0087).
+	// micad's post-install script applies its sysctl.d file before it reloads systemd (ADR 0087).
 	const (
-		install = "sysctl 60-mvmd.conf\ndaemon-reload\n"
-		restart = install + "try-restart mvmd.service\n"
+		install = "sysctl 60-mica.conf\ndaemon-reload\n"
+		restart = install + "try-restart micad.service\n"
 	)
-	runScripts(t, build(t), "mvmd", []scriptCall{
+	runScripts(t, build(t), "micad", []scriptCall{
 		{"dpkg", []string{"sh", "postinst", "configure"}, install},
 		{"dpkg", []string{"sh", "postinst", "configure", "0.0.9"}, restart},
 		{"dpkg", []string{"sh", "prerm", "upgrade", "0.1.1"}, ""},
-		{"dpkg", []string{"sh", "prerm", "remove"}, "disable --now mvmd.service\n"},
+		{"dpkg", []string{"sh", "prerm", "remove"}, "disable --now micad.service\n"},
 		{"dpkg", []string{"sh", "postrm", "remove"}, "daemon-reload\n"},
 		{"rpm", []string{"sh", "postinst", "1"}, install},
 		{"rpm", []string{"sh", "postinst", "2"}, restart},
 		{"rpm", []string{"sh", "prerm", "1"}, ""},
-		{"rpm", []string{"sh", "prerm", "0"}, "disable --now mvmd.service\n"},
+		{"rpm", []string{"sh", "prerm", "0"}, "disable --now micad.service\n"},
 		{"pacman", []string{"bash", "-c", `. ./INSTALL; post_install 0.1.0rc.1-1`}, install},
 		{"pacman", []string{"bash", "-c", `. ./INSTALL; post_install 12.0.0-1`}, install},
 		{"pacman", []string{"bash", "-c", `. ./INSTALL; post_upgrade 0.1.0rc.1-1 0.0.9-1`}, restart},
-		{"pacman", []string{"bash", "-c", `. ./INSTALL; pre_remove 0.1.0rc.1-1`}, "disable --now mvmd.service\n"},
+		{"pacman", []string{"bash", "-c", `. ./INSTALL; pre_remove 0.1.0rc.1-1`}, "disable --now micad.service\n"},
 		{"pacman", []string{"bash", "-c", `. ./INSTALL; post_remove 0.1.0rc.1-1`}, "daemon-reload\n"},
 	})
 }
 
-// A VMM package's upgrade restarts mvmd.service, which renders its configuration again with the new
+// A VMM package's upgrade restarts micad.service, which renders its configuration again with the new
 // binary's digest and leaves the Machines running; its install restarts nothing, and its removal
-// stops nothing, so mvmd and the Machines whose VMM started from the removed binary go on (ADR 0090).
-// The control is mvmd's own scripts above, whose removal does stop its unit.
-func TestScripts_RestartMvmdOnAVMMUpgradeAndStopNothingOnItsRemoval(t *testing.T) {
-	const restart = "daemon-reload\ntry-restart mvmd.service\n"
+// stops nothing, so micad and the Machines whose VMM started from the removed binary go on (ADR 0090).
+// The control is micad's own scripts above, whose removal does stop its unit.
+func TestScripts_RestartMicadOnAVMMUpgradeAndStopNothingOnItsRemoval(t *testing.T) {
+	const restart = "daemon-reload\ntry-restart micad.service\n"
 	built := build(t)
-	for _, name := range []string{"mvm-vmm-firecracker", "mvm-vmm-cloud-hypervisor"} {
+	for _, name := range []string{"mica-vmm-firecracker", "mica-vmm-cloud-hypervisor"} {
 		t.Run(name, func(t *testing.T) {
 			runScripts(t, built, name, []scriptCall{
 				{"dpkg", []string{"sh", "postinst", "configure"}, "daemon-reload\n"},

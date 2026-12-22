@@ -10,7 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/release"
+	"github.com/garamsh/mica/lib/release"
 )
 
 // WindowConditionType is the Node condition the node agent writes on its
@@ -31,7 +31,7 @@ const DefaultWindowInterval = 5 * time.Minute
 
 // ShimCurrentConditionType is the Node condition the node agent writes on
 // whether the node's shim outlasts a restart of the node agent (ADR 0201).
-const ShimCurrentConditionType = corev1.NodeConditionType("mvmd.garam.sh/ShimCurrent")
+const ShimCurrentConditionType = corev1.NodeConditionType("mica.garam.sh/ShimCurrent")
 
 // The reasons of ShimCurrentConditionType; ReasonReleaseWindowUnstated is its
 // reason too when the shim's release is not known or not stamped.
@@ -104,7 +104,7 @@ func (w *Window) ShimCurrent() (corev1.ConditionStatus, string, string) {
 	}
 	safe, _ := release.Parse(RestartSafeShim)
 	if release.Compare(p, safe) < 0 {
-		return corev1.ConditionFalse, ReasonShimBehind, fmt.Sprintf("the shim is of %s, before %s: a restart of the node agent, as every rollout of mvm-node is, has containerd take each Pod of the node for ended and stop its VM once the node agent is back; upgrade the shim's system extension on the node to %s or later (ADR 0197, ADR 0201)", shim, RestartSafeShim, RestartSafeShim)
+		return corev1.ConditionFalse, ReasonShimBehind, fmt.Sprintf("the shim is of %s, before %s: a restart of the node agent, as every rollout of mica-node is, has containerd take each Pod of the node for ended and stop its VM once the node agent is back; upgrade the shim's system extension on the node to %s or later (ADR 0197, ADR 0201)", shim, RestartSafeShim, RestartSafeShim)
 	}
 	return corev1.ConditionTrue, ReasonShimCurrent, fmt.Sprintf("the shim is of %s, %s or later: it waits through a restart of the node agent", shim, RestartSafeShim)
 }
@@ -125,7 +125,7 @@ func (w *Window) Refusal() error {
 	if w.controllerErr == nil {
 		return nil
 	}
-	return fmt.Errorf("the node agent of %s is outside the release window of mvm-controller of %s: %v; a new container is refused until the node agent is upgraded (ADR 0188)", w.self, w.controller, w.controllerErr)
+	return fmt.Errorf("the node agent of %s is outside the release window of mica-controller of %s: %v; a new container is refused until the node agent is upgraded (ADR 0188)", w.self, w.controller, w.controllerErr)
 }
 
 // Condition answers the Node condition's status, reason and message.

@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#270. Attach disk takes "a disk the node holds" (`runtime-api.md` §Disks and resources), and no operation makes one: [ADR 0009](./0009-a-machines-root-disk-is-a-sparse-raw-file-with-one-holder.md) left open how a disk other than a root disk comes to exist on the node. [ADR 0021](./0021-a-root-disk-is-a-file-in-the-disks-directory-of-mvmds-state-directory.md) gave `disks/` to the Disk adapter alone. The e2e test of Attach disk (garamsh/mvmd#251) could only make its disk by writing into that directory itself, which review refused.
+Raised as garamsh/mica#270. Attach disk takes "a disk the node holds" (`runtime-api.md` §Disks and resources), and no operation makes one: [ADR 0009](./0009-a-machines-root-disk-is-a-sparse-raw-file-with-one-holder.md) left open how a disk other than a root disk comes to exist on the node. [ADR 0021](./0021-a-root-disk-is-a-file-in-the-disks-directory-of-micads-state-directory.md) gave `disks/` to the Disk adapter alone. The e2e test of Attach disk (garamsh/mica#251) could only make its disk by writing into that directory itself, which review refused.
 
 The forces:
 
@@ -19,7 +19,7 @@ The forces:
 Candidates weighed for how a non-root disk comes to exist:
 
 - **Create, list and delete calls of the runtime API, served by the Disk adapter** — chosen. The adapter already creates, formats and removes the files of `disks/`, so the calls add no second writer to the directory.
-- **A directory the operator provisions with disk files.** The node would hold files no mvmd call made, with no size or format mvmd chose and no record of which request made them, and `disks/` would have a second writer. A client cannot make a disk without a person on the node.
+- **A directory the operator provisions with disk files.** The node would hold files no micad call made, with no size or format micad chose and no record of which request made them, and `disks/` would have a second writer. A client cannot make a disk without a person on the node.
 - **Disks created implicitly by Create Machine**, as its root disk is. A Machine would own every disk it was created with, so a disk could not outlive its Machine or move to another, and the client could not create a disk before the Machine that attaches it.
 
 ## Decision
@@ -36,7 +36,7 @@ Candidates weighed for how a non-root disk comes to exist:
 - A client can make a disk, see it listed with its holder and delete it, and an attach e2e test needs nothing written into `disks/`.
 - A disk outlives the Machine that held it: Delete Machine releases an attached disk and leaves its file.
 - The disk file's filesystem must keep `user.*` extended attributes, which `disks/` on ext4, XFS and Btrfs do; a Create disk on one that does not fails.
-- A disk the Create call makes is owned by mvmd's user. How a VMM's user comes to open a disk it is attached to is not decided here.
+- A disk the Create call makes is owned by micad's user. How a VMM's user comes to open a disk it is attached to is not decided here.
 - This rules out disks provisioned by hand in `disks/`, and a disk that exists only as part of a Machine.
 
 ## Signs the decision was wrong

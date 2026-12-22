@@ -11,15 +11,15 @@ Drafted for garamsh/naru#3, which is the record of the decision. The direction i
 
 - **naru's first milestone needs a boundary.** gaon's end-to-end test (garamsh/gaon#9) waits on a Node that boots and runs services, so P0 is limited to that.
 - **The node API, its PKI, upgrade, reset, the installer and PXE are not decided** (Discussion #3 §제안, phases P1 and P2), so P0 cannot depend on any of them.
-- **mvmd's state directory needs fs-verity** (garamsh/mvmd `docs/architecture/adr/0008-fs-verity-on-the-host-guards-every-read-of-a-machineimage.md`, Decision "Where the cache lives"; the state-directory row of [ADR 0003](./0003-naru-deploys-and-supervises-mvmd-builds-both-kernels-and-carries-mvmds-deployment-constraints.md)), so it cannot sit on a read-only initramfs.
+- **micad's state directory needs fs-verity** (garamsh/mica `docs/architecture/adr/0008-fs-verity-on-the-host-guards-every-read-of-a-machineimage.md`, Decision "Where the cache lives"; the state-directory row of [ADR 0003](./0003-naru-deploys-and-supervises-micad-builds-both-kernels-and-carries-micads-deployment-constraints.md)), so it cannot sit on a read-only initramfs.
 
 ## Decision
 
 **P0 is done when a QEMU VM boots naru's host kernel and initramfs directly, and naru's init, as PID 1, starts and supervises the services its configuration names.**
 
-1. **The services** are mvmd, gaon's Node Agent (`gaon-node-agent`), and optionally gaon's control plane (gaon-apiserver, gaon-scheduler, gaon-controllers, a single-member etcd) on one node. naru knows each service's name, binary and arguments from configuration and nothing of gaon's or mvmd's internals.
+1. **The services** are micad, gaon's Node Agent (`gaon-node-agent`), and optionally gaon's control plane (gaon-apiserver, gaon-scheduler, gaon-controllers, a single-member etcd) on one node. naru knows each service's name, binary and arguments from configuration and nothing of gaon's or micad's internals.
 2. **QEMU boots a host kernel and an initramfs directly** (`-kernel`, `-initrd`). There is no installer and no disk layout for the system. The root is the read-only initramfs.
-3. **mvmd's state directory is on a separate data disk** formatted ext4 with the `verity` feature.
+3. **micad's state directory is on a separate data disk** formatted ext4 with the `verity` feature.
 4. **Out of P0:** the node API and its PKI, upgrade, reset, the installer, signing, and building the guest kernel.
 
 ## Consequences

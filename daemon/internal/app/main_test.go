@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // What the deadline acknowledged is on disk: a daemon started over the same
@@ -54,10 +54,10 @@ func TestMain_Exits(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(`{"driver":"memory"}`), 0o600))
 		var out bytes.Buffer
 		assert.Equal(t, 1, app.Main([]string{"-config", path}, &out))
-		assert.Contains(t, out.String(), "mvmd: configuration")
+		assert.Contains(t, out.String(), "micad: configuration")
 	})
 	t.Run("with a configuration that is missing", func(t *testing.T) {
 		var out bytes.Buffer
-		assert.Equal(t, 1, app.Main([]string{"-config", "/nonexistent/mvmd.json"}, &out))
+		assert.Equal(t, 1, app.Main([]string{"-config", "/nonexistent/micad.json"}, &out))
 	})
 }

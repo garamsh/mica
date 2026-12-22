@@ -1,4 +1,4 @@
-// Package releasemark writes the release mvm-controller was built for on each
+// Package releasemark writes the release mica-controller was built for on each
 // of its RuntimeClasses, where every node agent reads it to check that it is
 // within the controller's release window (ADR 0188).
 package releasemark
@@ -15,7 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/garamsh/mvmd/lib/release"
+	"github.com/garamsh/mica/lib/release"
 )
 
 // Annotation is the RuntimeClass annotation that holds the controller's

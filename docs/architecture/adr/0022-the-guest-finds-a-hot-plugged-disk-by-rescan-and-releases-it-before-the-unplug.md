@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#122, from the Driver's disk attach and detach (garamsh/mvmd#109, PR #120). The Driver puts a disk on a running VMM and takes one off, and tells the guest nothing ([driver.md](../driver.md) §Disk attach and detach). Firecracker v1.17.0's `docs/device-hotplug.md` says what that leaves to the guest:
+Raised as garamsh/mica#122, from the Driver's disk attach and detach (garamsh/mica#109, PR #120). The Driver puts a disk on a running VMM and takes one off, and tells the guest nothing ([driver.md](../driver.md) §Disk attach and detach). Firecracker v1.17.0's `docs/device-hotplug.md` says what that leaves to the guest:
 
 - Device hotplug is a developer preview and needs the VMM started with `--enable-pci`.
 - Firecracker does not deliver a hotplug notification to the guest. The guest discovers an added device by `echo 1 > /sys/bus/pci/rescan`.
@@ -18,7 +18,7 @@ So a guest that is not told neither sees an attached disk nor lets go of a detac
 Forces:
 
 - The pinned Kata Containers 4.3.1 kernel 6.18.56 builds `CONFIG_PCI`, `CONFIG_VIRTIO_PCI`, `CONFIG_VIRTIO_BLK`, `CONFIG_SYSFS`, `CONFIG_DEVTMPFS` and, for hotplug, `CONFIG_HOTPLUG_PCI_PCIE`, `CONFIG_HOTPLUG_PCI_ACPI` and `CONFIG_HOTPLUG_PCI_SHPC`, all `=y` in `config-6.18.56-208` (amd64). The kernel could act on a hotplug event, but Firecracker sends none, so something in the guest has to ask: that is the agent.
-- A boot-time disk is found by filesystem UUID ([ADR 0010](./0010-a-machine-boots-a-pinned-kernel-and-the-guest-agent-initrd-from-raw-block-devices.md)). mvmd never reads a guest disk and a disk's content is the guest's ([ADR 0009](./0009-a-machines-root-disk-is-a-sparse-raw-file-with-one-holder.md)), so a hot-plugged disk has no UUID mvmd knows.
+- A boot-time disk is found by filesystem UUID ([ADR 0010](./0010-a-machine-boots-a-pinned-kernel-and-the-guest-agent-initrd-from-raw-block-devices.md)). micad never reads a guest disk and a disk's content is the guest's ([ADR 0009](./0009-a-machines-root-disk-is-a-sparse-raw-file-with-one-holder.md)), so a hot-plugged disk has no UUID micad knows.
 - Firecracker builds a virtio-blk device's ID from the backing file's `st_dev`, `st_rdev` and `st_ino` (`build_device_id` in `src/vmm/src/devices/virtio/block/virtio/device.rs` at v1.17.0), and the `Drive` schema of `src/firecracker/swagger/firecracker.yaml` has no serial field. Neither a serial nor the drive ID can be chosen or is visible to the guest, which is ADR 0010's finding for boot disks as well.
 - What the guest does with a disk beyond finding it is open (garamsh/discussions#2 §6 item 9, [runtime.md](../runtime.md) §Open questions).
 - The guest can refuse (the disk is in use) or fail to answer, and the host must not remove a device under a mounted filesystem.
@@ -30,7 +30,7 @@ Candidates weighed for finding and identifying:
 - **A rescan the agent performs on a call, identifying the new device by appearance** — chosen.
 - **Waiting for the kernel's hotplug event.** Firecracker sends none (device-hotplug.md, v1.17.0).
 - **Identifying by serial or drive ID.** Not choosable on Firecracker, as above.
-- **Identifying by filesystem UUID.** mvmd knows none and never reads the disk.
+- **Identifying by filesystem UUID.** micad knows none and never reads the disk.
 - **Finding disks by order.** Rejected in ADR 0010 for boot disks, for the reason that applies here: attach order is not device order.
 
 Candidates weighed for deciding that a device is unused:
@@ -40,7 +40,7 @@ Candidates weighed for deciding that a device is unused:
 
 ## Decision
 
-- **Two calls on the Guest Agent, additions to `v1alpha1`:** `FindDisk` and `ReleaseDisk`, each naming the disk by the ID mvmd attached it under (`guest-agent/proto/mvmd/guest/v1alpha1/guest.proto`). They act on the kernel's device tree, which the agent has before it listens, and the daemon sends them only to a Machine that is Running, so they are served before `Boot` has succeeded, like `Terminate`. `guest-agent-channel` refuses them as a failed precondition, since it is not the guest and its `/sys` is the host's.
+- **Two calls on the Guest Agent, additions to `v1alpha1`:** `FindDisk` and `ReleaseDisk`, each naming the disk by the ID micad attached it under (`guest-agent/proto/mica/guest/v1alpha1/guest.proto`). They act on the kernel's device tree, which the agent has before it listens, and the daemon sends them only to a Machine that is Running, so they are served before `Boot` has succeeded, like `Terminate`. `guest-agent-channel` refuses them as a failed precondition, since it is not the guest and its `/sys` is the host's.
 - **`FindDisk` writes `1` to `/sys/bus/pci/rescan` and takes the virtio block device that appeared.** The agent lists the virtio block devices in `/sys/class/block` before, rescans, and waits up to a bound for exactly one new one. It records the disk ID against the device's PCI address, read from the canonical path of its `/sys/class/block` entry, and returns the device name, its size and whether it is read-only. Calls for one Machine are serialised, so two attaches cannot be mistaken for each other's device. A repeat for an ID the agent holds returns the record without rescanning; for an ID it has released, the call rescans as for a new one. Two or more new devices, or none within the bound, fail the call and record nothing.
 - **What the guest does with the device is nothing.** It does not mount, format or partition it, and its device node is left for the entrypoint. This stops at what #2 §6 item 9 leaves open and does not decide it.
 - **`ReleaseDisk` refuses while the device is claimed, and otherwise removes it holding the claim.** The agent opens `/dev/<name>` read-only with `O_EXCL`. If the kernel answers `EBUSY` the call fails as a failed precondition with a `DiskInUse` status detail naming the disk, and any other failure of the open fails the call. Otherwise, with the descriptor still open, it writes `1` to `/sys/bus/pci/devices/<address>/remove`, waits up to a bound for the block device to be gone, then closes the descriptor and marks the record released. The record stays: a repeat for a released ID succeeds without a removal, so a release the daemon could not follow with the Driver's detach is repeated safely. `NOT_FOUND` means the agent never found the ID.

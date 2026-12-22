@@ -17,7 +17,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
 	"github.com/spiffe/go-spiffe/v2/workloadapi"
 
-	"github.com/garamsh/mvmd/host/internal/node"
+	"github.com/garamsh/mica/host/internal/node"
 )
 
 // Caller sources of ADR 0125 item 2.

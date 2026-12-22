@@ -30,8 +30,8 @@ const (
 	// ReasonVMNotRunning is a Sandbox whose VM is not running or sleeping, so there is nothing
 	// to snapshot.
 	ReasonVMNotRunning = "VMNotRunning"
-	// ReasonSnapshotFailed is a snapshot the node's mvmd refused or failed to take; the message
-	// is mvmd's.
+	// ReasonSnapshotFailed is a snapshot the node's micad refused or failed to take; the message
+	// is micad's.
 	ReasonSnapshotFailed = "SnapshotFailed"
 )
 
@@ -55,13 +55,13 @@ type SandboxSnapshotSpec struct {
 
 // SandboxSnapshotStatus is where a SandboxSnapshot's snapshot is and whether it can be restored.
 type SandboxSnapshotStatus struct {
-	// Node is the node whose mvmd holds the snapshot; while snapshots are stored on the node, a
+	// Node is the node whose micad holds the snapshot; while snapshots are stored on the node, a
 	// Sandbox created from it runs there.
 	Node string `json:"node,omitempty"`
-	// Handler is the containerd runtime handler, the RuntimeClass, of the mvmd that holds it; a
+	// Handler is the containerd runtime handler, the RuntimeClass, of the micad that holds it; a
 	// Sandbox created from it runs under the same.
 	Handler string `json:"handler,omitempty"`
-	// SnapshotID is the snapshot's identifier on that mvmd.
+	// SnapshotID is the snapshot's identifier on that micad.
 	SnapshotID string `json:"snapshotID,omitempty"`
 	// Digest is the digest of the snapshot's OCI manifest, its reference (ADR 0150 item 5).
 	Digest string `json:"digest,omitempty"`
@@ -71,7 +71,7 @@ type SandboxSnapshotStatus struct {
 	// Images are the image digests of the Pod's containers the snapshotted VM runs, by their
 	// Kubernetes names; a Sandbox created from it pins the same by name (ADR 0193 item 6.4).
 	Images map[string]string `json:"images,omitempty"`
-	// SizeBytes is the disk space the node's files for the snapshot occupy, as mvmd counts it.
+	// SizeBytes is the disk space the node's files for the snapshot occupy, as micad counts it.
 	SizeBytes int64 `json:"sizeBytes,omitempty"`
 	// TakenAt is when the snapshot was stored.
 	TakenAt *metav1.Time `json:"takenAt,omitempty"`

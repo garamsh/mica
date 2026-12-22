@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/imagestore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/imagestore"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // A cache written by hand, for what List reads from files, which needs no
@@ -62,9 +62,9 @@ func (c *handCache) add(image machine.ImageDigest, write func(path string), crea
 	})
 	require.NoError(c.t, err)
 	mHex, mLen := c.blob(m)
-	annotations := map[string]string{"io.mvmd.image.digest": string(image)}
+	annotations := map[string]string{"io.mica.image.digest": string(image)}
 	if created != "" {
-		annotations["io.mvmd.image.created"] = created
+		annotations["io.mica.image.created"] = created
 	}
 	c.entries = append(c.entries, map[string]any{
 		"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": "sha256:" + mHex,

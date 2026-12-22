@@ -102,9 +102,9 @@ func TestErrorType(t *testing.T) {
 		want string
 	}{
 		{"a deadline", fmt.Errorf("resume: %w", context.DeadlineExceeded), "timeout"},
-		{"mvmd's deadline status", &runtimeCallError{"resume", status.Error(codes.DeadlineExceeded, "deadline")}, "timeout"},
+		{"micad's deadline status", &runtimeCallError{"resume", status.Error(codes.DeadlineExceeded, "deadline")}, "timeout"},
 		{"a canceled context", context.Canceled, "canceled"},
-		{"mvmd's canceled status", &runtimeCallError{"pause", status.Error(codes.Canceled, "canceled")}, "canceled"},
+		{"micad's canceled status", &runtimeCallError{"pause", status.Error(codes.Canceled, "canceled")}, "canceled"},
 		{"another error", errors.New("disk full"), "_OTHER"},
 	}
 	for _, tt := range tests {

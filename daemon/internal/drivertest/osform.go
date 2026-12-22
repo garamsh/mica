@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/statedir"
 )
 
 // AnOSFormGuestBootsItsBootSetAndTellsTheConsoleWhatTheKernelWasGiven boots an
@@ -36,7 +36,7 @@ func AnOSFormGuestBootsItsBootSetAndTellsTheConsoleWhatTheKernelWasGiven(t *test
 	spec := machine.BootSpec{
 		Kernel:      s.Kernel,
 		Initrd:      initrd,
-		CommandLine: "mvmd.test=osform",
+		CommandLine: "mica.test=osform",
 		Devices:     []machine.BlockDevice{diskFile(t, state, "data", true), diskFile(t, state, "scratch", false)},
 		Resources:   resources,
 		RunDir:      run,
@@ -65,9 +65,9 @@ func AnOSFormGuestBootsItsBootSetAndTellsTheConsoleWhatTheKernelWasGiven(t *test
 	i := bytes.Index(raw, []byte("os-form-guest: cmdline="))
 	require.GreaterOrEqual(t, i, 0, "the guest wrote its command line")
 	line, _, _ := bytes.Cut(raw[i:], []byte("\n"))
-	assert.Regexp(t, `cmdline=console=\S+ reboot=k panic=1( .*)? mvmd\.test=osform\r?$`, string(line),
+	assert.Regexp(t, `cmdline=console=\S+ reboot=k panic=1( .*)? mica\.test=osform\r?$`, string(line),
 		"the client's line follows the Driver's parameters")
-	assert.NotContains(t, string(line), "mvmd.end", "no Guest Agent reads it")
+	assert.NotContains(t, string(line), "mica.end", "no Guest Agent reads it")
 	first, second := bytes.Index(raw, []byte("os-form-guest: disk vda ro=1")), bytes.Index(raw, []byte("os-form-guest: disk vdb ro=0"))
 	assert.GreaterOrEqual(t, first, 0, "the first disk is drive 0, read-only")
 	assert.Greater(t, second, first, "the second disk follows, read-write")
@@ -79,7 +79,7 @@ func AnOSFormGuestBootsItsBootSetAndTellsTheConsoleWhatTheKernelWasGiven(t *test
 func osInitrd(t *testing.T, dir string) machine.KernelFile {
 	t.Helper()
 	bin := filepath.Join(dir, "osinit")
-	build := exec.Command("go", "build", "-o", bin, "github.com/garamsh/mvmd/daemon/internal/drivertest/osinit")
+	build := exec.Command("go", "build", "-o", bin, "github.com/garamsh/mica/daemon/internal/drivertest/osinit")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, string(out))

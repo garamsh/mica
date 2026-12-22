@@ -15,9 +15,9 @@ import (
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // SuspendResources are what the Suspender reads and writes on the cluster as
@@ -68,7 +68,7 @@ const (
 )
 
 // suspendTakeTimeout bounds a suspend's snapshot, record and annotation, which
-// run on a context of their own: mvmd finishes a snapshot whose caller has
+// run on a context of their own: micad finishes a snapshot whose caller has
 // gone, so a take the kubelet's deadline cut would leave a snapshot no record
 // names a digest of. suspendCleanupTimeout bounds what a failed suspend puts
 // right and the event it records.
@@ -79,7 +79,7 @@ const (
 
 // Suspender keeps the memory of a Sandbox made Suspended (ADR 0118 item 2,
 // ADR 0187): before the node agent stops the VM of its Pod, it writes the VM
-// to a snapshot on the node's mvmd, names it in the Sandbox's annotation and
+// to a snapshot on the node's micad, names it in the Sandbox's annotation and
 // pins the Sandbox's next Pod to the node; that Pod's VM is restored from the
 // snapshot, after which the annotation and the pin are taken off and the
 // snapshot deleted.
@@ -330,7 +330,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 		return sp.abandon(ctx, ref, *rec, failed(status.Convert(err).Message()))
 	}
 	if held == nil || held.GetDigest() != digest {
-		return sp.abandon(ctx, ref, *rec, failed("mvmd does not list the snapshot it took, "+id))
+		return sp.abandon(ctx, ref, *rec, failed("micad does not list the snapshot it took, "+id))
 	}
 	rec.Snapshot.Digest, rec.ImageDigest, rec.Images = digest, held.GetImageDigest(), sp.shim.podImages(ref)
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
@@ -356,8 +356,8 @@ func (sp *Suspender) failed(ctx context.Context, ref nodeapi.Sandbox, uid, why s
 }
 
 // take writes the VM of ref to snapshot id and answers its digest. A snapshot
-// mvmd already holds under id, which an earlier take of this VM left when it
-// stopped waiting and mvmd finished it, is older than the VM: it is deleted
+// micad already holds under id, which an earlier take of this VM left when it
+// stopped waiting and micad finished it, is older than the VM: it is deleted
 // and the VM written again.
 func (sp *Suspender) take(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, ref nodeapi.Sandbox, id string) (string, error) {
 	digest, err := sp.shim.snapshotSandbox(ctx, ref, id)
@@ -809,8 +809,8 @@ func (sp *Suspender) discard(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 	return nil
 }
 
-// deleteSnapshot deletes rec's snapshot from mvmd. A record written before
-// its snapshot was answered has no digest, which is read from mvmd's list.
+// deleteSnapshot deletes rec's snapshot from micad. A record written before
+// its snapshot was answered has no digest, which is read from micad's list.
 func (sp *Suspender) deleteSnapshot(ctx context.Context, rec suspendSnapshot) error {
 	runtime, ok := sp.shim.runtimes[rec.Handler]
 	if !ok {
@@ -826,7 +826,7 @@ func (sp *Suspender) deleteSnapshot(ctx context.Context, rec suspendSnapshot) er
 			ref.Digest = held.GetDigest()
 		}
 	}
-	// One mvmd does not list is deleted by its id all the same: mvmd refuses
+	// One micad does not list is deleted by its id all the same: micad refuses
 	// that while a snapshot call of the id runs, which a take cut short by a
 	// restart may have left, so the record stays until the snapshot is done.
 	return deleteSnapshot(ctx, runtime, ref)

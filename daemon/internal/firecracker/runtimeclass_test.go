@@ -7,13 +7,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/drivertest"
+	"github.com/garamsh/mica/daemon/internal/drivertest"
 )
 
-// The mvmd-light RuntimeClass's overhead covers the most the Driver adds to
+// The mica-light RuntimeClass's overhead covers the most the Driver adds to
 // its VMM's cgroup beside the guest, a boot's and a lazy restore's with its
 // page server, so the Pod's cgroup above it does not cut the VMM short.
-func TestOverhead_FitsTheMvmdLightRuntimeClass(t *testing.T) {
+func TestOverhead_FitsTheMicaLightRuntimeClass(t *testing.T) {
 	n := newNode(t)
 	booted, err := n.driver.Describe(context.Background(), "m1", n.spec())
 	require.NoError(t, err)
@@ -23,7 +23,7 @@ func TestOverhead_FitsTheMvmdLightRuntimeClass(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, restored.PageServer, "the restore is the lazy one, with the page server in the cgroup")
 
-	memory, cpus := drivertest.RuntimeClassOverhead(t, "mvmd-light")
+	memory, cpus := drivertest.RuntimeClassOverhead(t, "mica-light")
 	for name, o := range map[string]struct {
 		memory uint64
 		cpus   float64

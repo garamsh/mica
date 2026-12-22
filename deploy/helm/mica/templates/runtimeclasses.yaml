@@ -1,0 +1,30 @@
+{{- /*
+MICA's two RuntimeClasses (ADR 0118 item 3, ADR 0126 item 6), as packaging/kubernetes/runtimeclasses.yaml
+has them, with the operator's node selector and tolerations and the capabilities they announce (ADR 0194 item 6); the chart test holds a render with the node API and the gateway's table on
+and that file equal.
+*/ -}}
+{{- $overhead := dict "mica-light" (dict "cpu" "250m" "memory" "192Mi") "mica-computer" (dict "cpu" "250m" "memory" "128Mi") }}
+{{- range $name := list "mica-light" "mica-computer" }}
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "mica.labels" $ | nindent 4 }}
+  {{- with include "mica.capabilities" (dict "root" $ "class" $name) }}
+  annotations:
+    sandbox.garam.sh/capabilities: {{ . | quote }}
+  {{- end }}
+handler: {{ $name }}
+overhead:
+  podFixed:
+    {{- toYaml (index $overhead $name) | nindent 4 }}
+scheduling:
+  nodeSelector:
+    {{- toYaml $.Values.nodeSelector | nindent 4 }}
+  {{- with $.Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#178, from garamsh/mvmd#177 (garamsh/mvmd#142), which gives the Cloud Hypervisor Driver disk hot-plug. Its test `TestReal_AGuestFindsAHotPluggedDiskAndReleasesItBeforeTheUnplug` failed with `find the disk: no new virtio block device appeared after the rescan` (run 42712121030).
+Raised as garamsh/mica#178, from garamsh/mica#177 (garamsh/mica#142), which gives the Cloud Hypervisor Driver disk hot-plug. Its test `TestReal_AGuestFindsAHotPluggedDiskAndReleasesItBeforeTheUnplug` failed with `find the disk: no new virtio block device appeared after the rescan` (run 42712121030).
 
 - [ADR 0022](./0022-the-guest-finds-a-hot-plugged-disk-by-rescan-and-releases-it-before-the-unplug.md) has `FindDisk` list the virtio block devices just before its rescan and wait for exactly one that is not on that list. It rested on Firecracker v1.17.0 delivering no hotplug notification, so only the agent's rescan adds the device.
 - Cloud Hypervisor v54.0 sends an ACPI hotplug notification on `vm.add-disk`. The guest kernel probes `0000:00:05.0` and adds `vdc` on its own. A device the kernel has already added is on the listing taken before the rescan, so `FindDisk` never sees it as new.

@@ -13,14 +13,14 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/signature"
+	"github.com/garamsh/mica/tooling/packages/internal/signature"
 )
 
 // Inputs writes the stand-in programs, guest files and VMMs packaging/build.sh reads into in.
 func Inputs(in string) error {
 	files := map[string]string{}
 	modes := map[string]os.FileMode{}
-	for _, b := range []string{"mvmd", "mvmd-supervisor", "mvmctl", "containerd-shim-mvmd-v2"} {
+	for _, b := range []string{"micad", "micad-supervisor", "mica", "containerd-shim-mica-v2"} {
 		files["bin/"+b], modes["bin/"+b] = "#!/bin/sh\necho "+b+"\n", 0o755
 	}
 	for _, g := range []string{"vmlinux", "kernel.config", "guest-initrd.cpio", "converter-initrd.cpio"} {
@@ -47,14 +47,14 @@ func Inputs(in string) error {
 // returns what it printed.
 func Build(version, in, out string) ([]byte, error) {
 	cmd := exec.Command(script("build.sh"), version, in, out)
-	cmd.Env = append(os.Environ(), "RELEASES_URL=https://releases.example/mvmd")
+	cmd.Env = append(os.Environ(), "RELEASES_URL=https://releases.example/mica")
 	return cmd.CombinedOutput()
 }
 
 // Release builds the packages of version from the stand-in inputs into dir, adds one asset that is
 // not a package, as make release adds the programs, and writes SHA256SUMS over them all.
 func Release(version, dir string) error {
-	in, err := os.MkdirTemp("", "mvm-standin-")
+	in, err := os.MkdirTemp("", "mica-standin-")
 	if err != nil {
 		return err
 	}
@@ -65,7 +65,7 @@ func Release(version, dir string) error {
 	if out, err := Build(version, in, dir); err != nil {
 		return fmt.Errorf("build.sh: %w: %s", err, out)
 	}
-	if err := Write(filepath.Join(dir, "mvmd-"+version+"-linux-amd64"), "stand-in mvmd\n", 0o755); err != nil {
+	if err := Write(filepath.Join(dir, "micad-"+version+"-linux-amd64"), "stand-in micad\n", 0o755); err != nil {
 		return err
 	}
 	return signature.WriteSums(dir)
@@ -84,7 +84,7 @@ type Key struct {
 // sign, with the passphrase, in a new GNUPGHOME under the system's temporary directory, whose short
 // path fits gpg-agent's socket name. Close removes it.
 func NewKey(name, algo, passphrase string) (Key, error) {
-	home, err := os.MkdirTemp("", "mvm-key-")
+	home, err := os.MkdirTemp("", "mica-key-")
 	if err != nil {
 		return Key{}, err
 	}

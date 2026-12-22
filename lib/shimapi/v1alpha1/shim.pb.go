@@ -1,4 +1,4 @@
-// The mvmd shim API, version v1alpha1: what containerd's shim for mvmd asks the
+// The MICA shim API, version v1alpha1: what containerd's shim for MICA asks the
 // node agent on its node. Its meaning is fixed by docs/architecture/shim-api.md;
 // this file is the encoding.
 
@@ -6,7 +6,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        (unknown)
-// source: mvmd/shim/v1alpha1/shim.proto
+// source: mica/shim/v1alpha1/shim.proto
 
 package v1alpha1
 
@@ -62,11 +62,11 @@ func (x ContainerKind) String() string {
 }
 
 func (ContainerKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_mvmd_shim_v1alpha1_shim_proto_enumTypes[0].Descriptor()
+	return file_mica_shim_v1alpha1_shim_proto_enumTypes[0].Descriptor()
 }
 
 func (ContainerKind) Type() protoreflect.EnumType {
-	return &file_mvmd_shim_v1alpha1_shim_proto_enumTypes[0]
+	return &file_mica_shim_v1alpha1_shim_proto_enumTypes[0]
 }
 
 func (x ContainerKind) Number() protoreflect.EnumNumber {
@@ -75,7 +75,7 @@ func (x ContainerKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ContainerKind.Descriptor instead.
 func (ContainerKind) EnumDescriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{0}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{0}
 }
 
 // Status is a process's status, the values containerd's task states take.
@@ -118,11 +118,11 @@ func (x Status) String() string {
 }
 
 func (Status) Descriptor() protoreflect.EnumDescriptor {
-	return file_mvmd_shim_v1alpha1_shim_proto_enumTypes[1].Descriptor()
+	return file_mica_shim_v1alpha1_shim_proto_enumTypes[1].Descriptor()
 }
 
 func (Status) Type() protoreflect.EnumType {
-	return &file_mvmd_shim_v1alpha1_shim_proto_enumTypes[1]
+	return &file_mica_shim_v1alpha1_shim_proto_enumTypes[1]
 }
 
 func (x Status) Number() protoreflect.EnumNumber {
@@ -131,7 +131,7 @@ func (x Status) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Status.Descriptor instead.
 func (Status) EnumDescriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{1}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{1}
 }
 
 // Stdio names the host paths containerd opened for a process's standard
@@ -148,7 +148,7 @@ type Stdio struct {
 
 func (x *Stdio) Reset() {
 	*x = Stdio{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[0]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -160,7 +160,7 @@ func (x *Stdio) String() string {
 func (*Stdio) ProtoMessage() {}
 
 func (x *Stdio) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[0]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -173,7 +173,7 @@ func (x *Stdio) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Stdio.ProtoReflect.Descriptor instead.
 func (*Stdio) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{0}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *Stdio) GetStdin() string {
@@ -217,7 +217,7 @@ type Mount struct {
 
 func (x *Mount) Reset() {
 	*x = Mount{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[1]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -229,7 +229,7 @@ func (x *Mount) String() string {
 func (*Mount) ProtoMessage() {}
 
 func (x *Mount) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[1]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -242,7 +242,7 @@ func (x *Mount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Mount.ProtoReflect.Descriptor instead.
 func (*Mount) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{1}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *Mount) GetType() string {
@@ -284,7 +284,7 @@ type Exit struct {
 
 func (x *Exit) Reset() {
 	*x = Exit{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[2]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -296,7 +296,7 @@ func (x *Exit) String() string {
 func (*Exit) ProtoMessage() {}
 
 func (x *Exit) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[2]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -309,7 +309,7 @@ func (x *Exit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Exit.ProtoReflect.Descriptor instead.
 func (*Exit) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{2}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Exit) GetStatus() uint32 {
@@ -338,7 +338,7 @@ type InfoRequest struct {
 
 func (x *InfoRequest) Reset() {
 	*x = InfoRequest{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[3]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -350,7 +350,7 @@ func (x *InfoRequest) String() string {
 func (*InfoRequest) ProtoMessage() {}
 
 func (x *InfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[3]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -363,7 +363,7 @@ func (x *InfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoRequest.ProtoReflect.Descriptor instead.
 func (*InfoRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{3}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *InfoRequest) GetRelease() string {
@@ -389,7 +389,7 @@ type InfoResponse struct {
 
 func (x *InfoResponse) Reset() {
 	*x = InfoResponse{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[4]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -401,7 +401,7 @@ func (x *InfoResponse) String() string {
 func (*InfoResponse) ProtoMessage() {}
 
 func (x *InfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[4]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -414,7 +414,7 @@ func (x *InfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InfoResponse.ProtoReflect.Descriptor instead.
 func (*InfoResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{4}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *InfoResponse) GetApiVersions() []string {
@@ -443,10 +443,10 @@ type CreateRequest struct {
 	ContainerId string                 `protobuf:"bytes,1,opt,name=container_id,json=containerId,proto3" json:"container_id,omitempty"`
 	// The bundle directory containerd made, absolute.
 	Bundle string        `protobuf:"bytes,2,opt,name=bundle,proto3" json:"bundle,omitempty"`
-	Kind   ContainerKind `protobuf:"varint,3,opt,name=kind,proto3,enum=mvmd.shim.v1alpha1.ContainerKind" json:"kind,omitempty"`
+	Kind   ContainerKind `protobuf:"varint,3,opt,name=kind,proto3,enum=mica.shim.v1alpha1.ContainerKind" json:"kind,omitempty"`
 	// The sandbox the container belongs to; a sandbox names itself.
 	SandboxId string `protobuf:"bytes,4,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
-	// The containerd runtime handler the Pod runs under, such as "mvmd-light".
+	// The containerd runtime handler the Pod runs under, such as "mica-light".
 	RuntimeHandler string `protobuf:"bytes,5,opt,name=runtime_handler,json=runtimeHandler,proto3" json:"runtime_handler,omitempty"`
 	// The cgroup the container's processes are accounted in, below the Pod's,
 	// as the bundle's linux.cgroupsPath states it; the node agent runs the VMM
@@ -462,7 +462,7 @@ type CreateRequest struct {
 
 func (x *CreateRequest) Reset() {
 	*x = CreateRequest{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[5]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -474,7 +474,7 @@ func (x *CreateRequest) String() string {
 func (*CreateRequest) ProtoMessage() {}
 
 func (x *CreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[5]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -487,7 +487,7 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
 func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{5}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateRequest) GetContainerId() string {
@@ -562,7 +562,7 @@ type CreateResponse struct {
 
 func (x *CreateResponse) Reset() {
 	*x = CreateResponse{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[6]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -574,7 +574,7 @@ func (x *CreateResponse) String() string {
 func (*CreateResponse) ProtoMessage() {}
 
 func (x *CreateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[6]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -587,7 +587,7 @@ func (x *CreateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateResponse.ProtoReflect.Descriptor instead.
 func (*CreateResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{6}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateResponse) GetPid() uint32 {
@@ -607,7 +607,7 @@ type StartRequest struct {
 
 func (x *StartRequest) Reset() {
 	*x = StartRequest{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[7]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -619,7 +619,7 @@ func (x *StartRequest) String() string {
 func (*StartRequest) ProtoMessage() {}
 
 func (x *StartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[7]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -632,7 +632,7 @@ func (x *StartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartRequest.ProtoReflect.Descriptor instead.
 func (*StartRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{7}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *StartRequest) GetContainerId() string {
@@ -658,7 +658,7 @@ type StartResponse struct {
 
 func (x *StartResponse) Reset() {
 	*x = StartResponse{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[8]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -670,7 +670,7 @@ func (x *StartResponse) String() string {
 func (*StartResponse) ProtoMessage() {}
 
 func (x *StartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[8]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -683,7 +683,7 @@ func (x *StartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartResponse.ProtoReflect.Descriptor instead.
 func (*StartResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{8}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *StartResponse) GetPid() uint32 {
@@ -706,7 +706,7 @@ type ExecRequest struct {
 
 func (x *ExecRequest) Reset() {
 	*x = ExecRequest{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[9]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -718,7 +718,7 @@ func (x *ExecRequest) String() string {
 func (*ExecRequest) ProtoMessage() {}
 
 func (x *ExecRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[9]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -731,7 +731,7 @@ func (x *ExecRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecRequest.ProtoReflect.Descriptor instead.
 func (*ExecRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{9}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ExecRequest) GetContainerId() string {
@@ -770,7 +770,7 @@ type ExecResponse struct {
 
 func (x *ExecResponse) Reset() {
 	*x = ExecResponse{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[10]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -782,7 +782,7 @@ func (x *ExecResponse) String() string {
 func (*ExecResponse) ProtoMessage() {}
 
 func (x *ExecResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[10]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -795,7 +795,7 @@ func (x *ExecResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecResponse.ProtoReflect.Descriptor instead.
 func (*ExecResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{10}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{10}
 }
 
 type KillRequest struct {
@@ -811,7 +811,7 @@ type KillRequest struct {
 
 func (x *KillRequest) Reset() {
 	*x = KillRequest{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[11]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -823,7 +823,7 @@ func (x *KillRequest) String() string {
 func (*KillRequest) ProtoMessage() {}
 
 func (x *KillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[11]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -836,7 +836,7 @@ func (x *KillRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KillRequest.ProtoReflect.Descriptor instead.
 func (*KillRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{11}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *KillRequest) GetContainerId() string {
@@ -875,7 +875,7 @@ type KillResponse struct {
 
 func (x *KillResponse) Reset() {
 	*x = KillResponse{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[12]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -887,7 +887,7 @@ func (x *KillResponse) String() string {
 func (*KillResponse) ProtoMessage() {}
 
 func (x *KillResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[12]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -900,7 +900,7 @@ func (x *KillResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KillResponse.ProtoReflect.Descriptor instead.
 func (*KillResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{12}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{12}
 }
 
 type WaitRequest struct {
@@ -913,7 +913,7 @@ type WaitRequest struct {
 
 func (x *WaitRequest) Reset() {
 	*x = WaitRequest{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[13]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -925,7 +925,7 @@ func (x *WaitRequest) String() string {
 func (*WaitRequest) ProtoMessage() {}
 
 func (x *WaitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[13]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -938,7 +938,7 @@ func (x *WaitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitRequest.ProtoReflect.Descriptor instead.
 func (*WaitRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{13}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WaitRequest) GetContainerId() string {
@@ -964,7 +964,7 @@ type WaitResponse struct {
 
 func (x *WaitResponse) Reset() {
 	*x = WaitResponse{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[14]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -976,7 +976,7 @@ func (x *WaitResponse) String() string {
 func (*WaitResponse) ProtoMessage() {}
 
 func (x *WaitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[14]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -989,7 +989,7 @@ func (x *WaitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitResponse.ProtoReflect.Descriptor instead.
 func (*WaitResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{14}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WaitResponse) GetExit() *Exit {
@@ -1009,7 +1009,7 @@ type StateRequest struct {
 
 func (x *StateRequest) Reset() {
 	*x = StateRequest{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[15]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1021,7 +1021,7 @@ func (x *StateRequest) String() string {
 func (*StateRequest) ProtoMessage() {}
 
 func (x *StateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[15]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1034,7 +1034,7 @@ func (x *StateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateRequest.ProtoReflect.Descriptor instead.
 func (*StateRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{15}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *StateRequest) GetContainerId() string {
@@ -1053,7 +1053,7 @@ func (x *StateRequest) GetExecId() string {
 
 type StateResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
-	Status Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=mvmd.shim.v1alpha1.Status" json:"status,omitempty"`
+	Status Status                 `protobuf:"varint,1,opt,name=status,proto3,enum=mica.shim.v1alpha1.Status" json:"status,omitempty"`
 	Pid    uint32                 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
 	// Set once the status is STATUS_STOPPED.
 	Exit          *Exit  `protobuf:"bytes,3,opt,name=exit,proto3" json:"exit,omitempty"`
@@ -1065,7 +1065,7 @@ type StateResponse struct {
 
 func (x *StateResponse) Reset() {
 	*x = StateResponse{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[16]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1077,7 +1077,7 @@ func (x *StateResponse) String() string {
 func (*StateResponse) ProtoMessage() {}
 
 func (x *StateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[16]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1090,7 +1090,7 @@ func (x *StateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateResponse.ProtoReflect.Descriptor instead.
 func (*StateResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{16}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *StateResponse) GetStatus() Status {
@@ -1138,7 +1138,7 @@ type DeleteRequest struct {
 
 func (x *DeleteRequest) Reset() {
 	*x = DeleteRequest{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[17]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1150,7 +1150,7 @@ func (x *DeleteRequest) String() string {
 func (*DeleteRequest) ProtoMessage() {}
 
 func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[17]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1163,7 +1163,7 @@ func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRequest) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{17}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DeleteRequest) GetContainerId() string {
@@ -1190,7 +1190,7 @@ type DeleteResponse struct {
 
 func (x *DeleteResponse) Reset() {
 	*x = DeleteResponse{}
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[18]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1202,7 +1202,7 @@ func (x *DeleteResponse) String() string {
 func (*DeleteResponse) ProtoMessage() {}
 
 func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mvmd_shim_v1alpha1_shim_proto_msgTypes[18]
+	mi := &file_mica_shim_v1alpha1_shim_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1215,7 +1215,7 @@ func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteResponse) Descriptor() ([]byte, []int) {
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{18}
+	return file_mica_shim_v1alpha1_shim_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DeleteResponse) GetPid() uint32 {
@@ -1232,11 +1232,11 @@ func (x *DeleteResponse) GetExit() *Exit {
 	return nil
 }
 
-var File_mvmd_shim_v1alpha1_shim_proto protoreflect.FileDescriptor
+var File_mica_shim_v1alpha1_shim_proto protoreflect.FileDescriptor
 
-const file_mvmd_shim_v1alpha1_shim_proto_rawDesc = "" +
+const file_mica_shim_v1alpha1_shim_proto_rawDesc = "" +
 	"\n" +
-	"\x1dmvmd/shim/v1alpha1/shim.proto\x12\x12mvmd.shim.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\"i\n" +
+	"\x1dmica/shim/v1alpha1/shim.proto\x12\x12mica.shim.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\"i\n" +
 	"\x05Stdio\x12\x14\n" +
 	"\x05stdin\x18\x01 \x01(\tR\x05stdin\x12\x16\n" +
 	"\x06stdout\x18\x02 \x01(\tR\x06stdout\x12\x16\n" +
@@ -1259,15 +1259,15 @@ const file_mvmd_shim_v1alpha1_shim_proto_rawDesc = "" +
 	"\rCreateRequest\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x16\n" +
 	"\x06bundle\x18\x02 \x01(\tR\x06bundle\x125\n" +
-	"\x04kind\x18\x03 \x01(\x0e2!.mvmd.shim.v1alpha1.ContainerKindR\x04kind\x12\x1d\n" +
+	"\x04kind\x18\x03 \x01(\x0e2!.mica.shim.v1alpha1.ContainerKindR\x04kind\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x04 \x01(\tR\tsandboxId\x12'\n" +
 	"\x0fruntime_handler\x18\x05 \x01(\tR\x0eruntimeHandler\x12\x1f\n" +
 	"\vcgroup_path\x18\x06 \x01(\tR\n" +
 	"cgroupPath\x12\x12\n" +
 	"\x04spec\x18\a \x01(\fR\x04spec\x121\n" +
-	"\x06rootfs\x18\b \x03(\v2\x19.mvmd.shim.v1alpha1.MountR\x06rootfs\x12/\n" +
-	"\x05stdio\x18\t \x01(\v2\x19.mvmd.shim.v1alpha1.StdioR\x05stdio\"\"\n" +
+	"\x06rootfs\x18\b \x03(\v2\x19.mica.shim.v1alpha1.MountR\x06rootfs\x12/\n" +
+	"\x05stdio\x18\t \x01(\v2\x19.mica.shim.v1alpha1.StdioR\x05stdio\"\"\n" +
 	"\x0eCreateResponse\x12\x10\n" +
 	"\x03pid\x18\x01 \x01(\rR\x03pid\"J\n" +
 	"\fStartRequest\x12!\n" +
@@ -1279,7 +1279,7 @@ const file_mvmd_shim_v1alpha1_shim_proto_rawDesc = "" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x17\n" +
 	"\aexec_id\x18\x02 \x01(\tR\x06execId\x12\x18\n" +
 	"\aprocess\x18\x03 \x01(\fR\aprocess\x12/\n" +
-	"\x05stdio\x18\x04 \x01(\v2\x19.mvmd.shim.v1alpha1.StdioR\x05stdio\"\x0e\n" +
+	"\x05stdio\x18\x04 \x01(\v2\x19.mica.shim.v1alpha1.StdioR\x05stdio\"\x0e\n" +
 	"\fExecResponse\"s\n" +
 	"\vKillRequest\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x17\n" +
@@ -1291,22 +1291,22 @@ const file_mvmd_shim_v1alpha1_shim_proto_rawDesc = "" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x17\n" +
 	"\aexec_id\x18\x02 \x01(\tR\x06execId\"<\n" +
 	"\fWaitResponse\x12,\n" +
-	"\x04exit\x18\x01 \x01(\v2\x18.mvmd.shim.v1alpha1.ExitR\x04exit\"J\n" +
+	"\x04exit\x18\x01 \x01(\v2\x18.mica.shim.v1alpha1.ExitR\x04exit\"J\n" +
 	"\fStateRequest\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x17\n" +
 	"\aexec_id\x18\x02 \x01(\tR\x06execId\"\xcc\x01\n" +
 	"\rStateResponse\x122\n" +
-	"\x06status\x18\x01 \x01(\x0e2\x1a.mvmd.shim.v1alpha1.StatusR\x06status\x12\x10\n" +
+	"\x06status\x18\x01 \x01(\x0e2\x1a.mica.shim.v1alpha1.StatusR\x06status\x12\x10\n" +
 	"\x03pid\x18\x02 \x01(\rR\x03pid\x12,\n" +
-	"\x04exit\x18\x03 \x01(\v2\x18.mvmd.shim.v1alpha1.ExitR\x04exit\x12/\n" +
-	"\x05stdio\x18\x04 \x01(\v2\x19.mvmd.shim.v1alpha1.StdioR\x05stdio\x12\x16\n" +
+	"\x04exit\x18\x03 \x01(\v2\x18.mica.shim.v1alpha1.ExitR\x04exit\x12/\n" +
+	"\x05stdio\x18\x04 \x01(\v2\x19.mica.shim.v1alpha1.StdioR\x05stdio\x12\x16\n" +
 	"\x06bundle\x18\x05 \x01(\tR\x06bundle\"K\n" +
 	"\rDeleteRequest\x12!\n" +
 	"\fcontainer_id\x18\x01 \x01(\tR\vcontainerId\x12\x17\n" +
 	"\aexec_id\x18\x02 \x01(\tR\x06execId\"P\n" +
 	"\x0eDeleteResponse\x12\x10\n" +
 	"\x03pid\x18\x01 \x01(\rR\x03pid\x12,\n" +
-	"\x04exit\x18\x02 \x01(\v2\x18.mvmd.shim.v1alpha1.ExitR\x04exit*i\n" +
+	"\x04exit\x18\x02 \x01(\v2\x18.mica.shim.v1alpha1.ExitR\x04exit*i\n" +
 	"\rContainerKind\x12\x1e\n" +
 	"\x1aCONTAINER_KIND_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16CONTAINER_KIND_SANDBOX\x10\x01\x12\x1c\n" +
@@ -1318,80 +1318,80 @@ const file_mvmd_shim_v1alpha1_shim_proto_rawDesc = "" +
 	"\x0eSTATUS_STOPPED\x10\x03\x12\x11\n" +
 	"\rSTATUS_PAUSED\x10\x042\xf7\x04\n" +
 	"\vShimService\x12I\n" +
-	"\x04Info\x12\x1f.mvmd.shim.v1alpha1.InfoRequest\x1a .mvmd.shim.v1alpha1.InfoResponse\x12O\n" +
-	"\x06Create\x12!.mvmd.shim.v1alpha1.CreateRequest\x1a\".mvmd.shim.v1alpha1.CreateResponse\x12L\n" +
-	"\x05Start\x12 .mvmd.shim.v1alpha1.StartRequest\x1a!.mvmd.shim.v1alpha1.StartResponse\x12I\n" +
-	"\x04Exec\x12\x1f.mvmd.shim.v1alpha1.ExecRequest\x1a .mvmd.shim.v1alpha1.ExecResponse\x12I\n" +
-	"\x04Kill\x12\x1f.mvmd.shim.v1alpha1.KillRequest\x1a .mvmd.shim.v1alpha1.KillResponse\x12I\n" +
-	"\x04Wait\x12\x1f.mvmd.shim.v1alpha1.WaitRequest\x1a .mvmd.shim.v1alpha1.WaitResponse\x12L\n" +
-	"\x05State\x12 .mvmd.shim.v1alpha1.StateRequest\x1a!.mvmd.shim.v1alpha1.StateResponse\x12O\n" +
-	"\x06Delete\x12!.mvmd.shim.v1alpha1.DeleteRequest\x1a\".mvmd.shim.v1alpha1.DeleteResponseB7Z5github.com/garamsh/mvmd/lib/shimapi/v1alpha1;v1alpha1b\x06proto3"
+	"\x04Info\x12\x1f.mica.shim.v1alpha1.InfoRequest\x1a .mica.shim.v1alpha1.InfoResponse\x12O\n" +
+	"\x06Create\x12!.mica.shim.v1alpha1.CreateRequest\x1a\".mica.shim.v1alpha1.CreateResponse\x12L\n" +
+	"\x05Start\x12 .mica.shim.v1alpha1.StartRequest\x1a!.mica.shim.v1alpha1.StartResponse\x12I\n" +
+	"\x04Exec\x12\x1f.mica.shim.v1alpha1.ExecRequest\x1a .mica.shim.v1alpha1.ExecResponse\x12I\n" +
+	"\x04Kill\x12\x1f.mica.shim.v1alpha1.KillRequest\x1a .mica.shim.v1alpha1.KillResponse\x12I\n" +
+	"\x04Wait\x12\x1f.mica.shim.v1alpha1.WaitRequest\x1a .mica.shim.v1alpha1.WaitResponse\x12L\n" +
+	"\x05State\x12 .mica.shim.v1alpha1.StateRequest\x1a!.mica.shim.v1alpha1.StateResponse\x12O\n" +
+	"\x06Delete\x12!.mica.shim.v1alpha1.DeleteRequest\x1a\".mica.shim.v1alpha1.DeleteResponseB7Z5github.com/garamsh/mica/lib/shimapi/v1alpha1;v1alpha1b\x06proto3"
 
 var (
-	file_mvmd_shim_v1alpha1_shim_proto_rawDescOnce sync.Once
-	file_mvmd_shim_v1alpha1_shim_proto_rawDescData []byte
+	file_mica_shim_v1alpha1_shim_proto_rawDescOnce sync.Once
+	file_mica_shim_v1alpha1_shim_proto_rawDescData []byte
 )
 
-func file_mvmd_shim_v1alpha1_shim_proto_rawDescGZIP() []byte {
-	file_mvmd_shim_v1alpha1_shim_proto_rawDescOnce.Do(func() {
-		file_mvmd_shim_v1alpha1_shim_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mvmd_shim_v1alpha1_shim_proto_rawDesc), len(file_mvmd_shim_v1alpha1_shim_proto_rawDesc)))
+func file_mica_shim_v1alpha1_shim_proto_rawDescGZIP() []byte {
+	file_mica_shim_v1alpha1_shim_proto_rawDescOnce.Do(func() {
+		file_mica_shim_v1alpha1_shim_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_mica_shim_v1alpha1_shim_proto_rawDesc), len(file_mica_shim_v1alpha1_shim_proto_rawDesc)))
 	})
-	return file_mvmd_shim_v1alpha1_shim_proto_rawDescData
+	return file_mica_shim_v1alpha1_shim_proto_rawDescData
 }
 
-var file_mvmd_shim_v1alpha1_shim_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_mvmd_shim_v1alpha1_shim_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
-var file_mvmd_shim_v1alpha1_shim_proto_goTypes = []any{
-	(ContainerKind)(0),            // 0: mvmd.shim.v1alpha1.ContainerKind
-	(Status)(0),                   // 1: mvmd.shim.v1alpha1.Status
-	(*Stdio)(nil),                 // 2: mvmd.shim.v1alpha1.Stdio
-	(*Mount)(nil),                 // 3: mvmd.shim.v1alpha1.Mount
-	(*Exit)(nil),                  // 4: mvmd.shim.v1alpha1.Exit
-	(*InfoRequest)(nil),           // 5: mvmd.shim.v1alpha1.InfoRequest
-	(*InfoResponse)(nil),          // 6: mvmd.shim.v1alpha1.InfoResponse
-	(*CreateRequest)(nil),         // 7: mvmd.shim.v1alpha1.CreateRequest
-	(*CreateResponse)(nil),        // 8: mvmd.shim.v1alpha1.CreateResponse
-	(*StartRequest)(nil),          // 9: mvmd.shim.v1alpha1.StartRequest
-	(*StartResponse)(nil),         // 10: mvmd.shim.v1alpha1.StartResponse
-	(*ExecRequest)(nil),           // 11: mvmd.shim.v1alpha1.ExecRequest
-	(*ExecResponse)(nil),          // 12: mvmd.shim.v1alpha1.ExecResponse
-	(*KillRequest)(nil),           // 13: mvmd.shim.v1alpha1.KillRequest
-	(*KillResponse)(nil),          // 14: mvmd.shim.v1alpha1.KillResponse
-	(*WaitRequest)(nil),           // 15: mvmd.shim.v1alpha1.WaitRequest
-	(*WaitResponse)(nil),          // 16: mvmd.shim.v1alpha1.WaitResponse
-	(*StateRequest)(nil),          // 17: mvmd.shim.v1alpha1.StateRequest
-	(*StateResponse)(nil),         // 18: mvmd.shim.v1alpha1.StateResponse
-	(*DeleteRequest)(nil),         // 19: mvmd.shim.v1alpha1.DeleteRequest
-	(*DeleteResponse)(nil),        // 20: mvmd.shim.v1alpha1.DeleteResponse
+var file_mica_shim_v1alpha1_shim_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_mica_shim_v1alpha1_shim_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_mica_shim_v1alpha1_shim_proto_goTypes = []any{
+	(ContainerKind)(0),            // 0: mica.shim.v1alpha1.ContainerKind
+	(Status)(0),                   // 1: mica.shim.v1alpha1.Status
+	(*Stdio)(nil),                 // 2: mica.shim.v1alpha1.Stdio
+	(*Mount)(nil),                 // 3: mica.shim.v1alpha1.Mount
+	(*Exit)(nil),                  // 4: mica.shim.v1alpha1.Exit
+	(*InfoRequest)(nil),           // 5: mica.shim.v1alpha1.InfoRequest
+	(*InfoResponse)(nil),          // 6: mica.shim.v1alpha1.InfoResponse
+	(*CreateRequest)(nil),         // 7: mica.shim.v1alpha1.CreateRequest
+	(*CreateResponse)(nil),        // 8: mica.shim.v1alpha1.CreateResponse
+	(*StartRequest)(nil),          // 9: mica.shim.v1alpha1.StartRequest
+	(*StartResponse)(nil),         // 10: mica.shim.v1alpha1.StartResponse
+	(*ExecRequest)(nil),           // 11: mica.shim.v1alpha1.ExecRequest
+	(*ExecResponse)(nil),          // 12: mica.shim.v1alpha1.ExecResponse
+	(*KillRequest)(nil),           // 13: mica.shim.v1alpha1.KillRequest
+	(*KillResponse)(nil),          // 14: mica.shim.v1alpha1.KillResponse
+	(*WaitRequest)(nil),           // 15: mica.shim.v1alpha1.WaitRequest
+	(*WaitResponse)(nil),          // 16: mica.shim.v1alpha1.WaitResponse
+	(*StateRequest)(nil),          // 17: mica.shim.v1alpha1.StateRequest
+	(*StateResponse)(nil),         // 18: mica.shim.v1alpha1.StateResponse
+	(*DeleteRequest)(nil),         // 19: mica.shim.v1alpha1.DeleteRequest
+	(*DeleteResponse)(nil),        // 20: mica.shim.v1alpha1.DeleteResponse
 	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
 }
-var file_mvmd_shim_v1alpha1_shim_proto_depIdxs = []int32{
-	21, // 0: mvmd.shim.v1alpha1.Exit.exited_at:type_name -> google.protobuf.Timestamp
-	0,  // 1: mvmd.shim.v1alpha1.CreateRequest.kind:type_name -> mvmd.shim.v1alpha1.ContainerKind
-	3,  // 2: mvmd.shim.v1alpha1.CreateRequest.rootfs:type_name -> mvmd.shim.v1alpha1.Mount
-	2,  // 3: mvmd.shim.v1alpha1.CreateRequest.stdio:type_name -> mvmd.shim.v1alpha1.Stdio
-	2,  // 4: mvmd.shim.v1alpha1.ExecRequest.stdio:type_name -> mvmd.shim.v1alpha1.Stdio
-	4,  // 5: mvmd.shim.v1alpha1.WaitResponse.exit:type_name -> mvmd.shim.v1alpha1.Exit
-	1,  // 6: mvmd.shim.v1alpha1.StateResponse.status:type_name -> mvmd.shim.v1alpha1.Status
-	4,  // 7: mvmd.shim.v1alpha1.StateResponse.exit:type_name -> mvmd.shim.v1alpha1.Exit
-	2,  // 8: mvmd.shim.v1alpha1.StateResponse.stdio:type_name -> mvmd.shim.v1alpha1.Stdio
-	4,  // 9: mvmd.shim.v1alpha1.DeleteResponse.exit:type_name -> mvmd.shim.v1alpha1.Exit
-	5,  // 10: mvmd.shim.v1alpha1.ShimService.Info:input_type -> mvmd.shim.v1alpha1.InfoRequest
-	7,  // 11: mvmd.shim.v1alpha1.ShimService.Create:input_type -> mvmd.shim.v1alpha1.CreateRequest
-	9,  // 12: mvmd.shim.v1alpha1.ShimService.Start:input_type -> mvmd.shim.v1alpha1.StartRequest
-	11, // 13: mvmd.shim.v1alpha1.ShimService.Exec:input_type -> mvmd.shim.v1alpha1.ExecRequest
-	13, // 14: mvmd.shim.v1alpha1.ShimService.Kill:input_type -> mvmd.shim.v1alpha1.KillRequest
-	15, // 15: mvmd.shim.v1alpha1.ShimService.Wait:input_type -> mvmd.shim.v1alpha1.WaitRequest
-	17, // 16: mvmd.shim.v1alpha1.ShimService.State:input_type -> mvmd.shim.v1alpha1.StateRequest
-	19, // 17: mvmd.shim.v1alpha1.ShimService.Delete:input_type -> mvmd.shim.v1alpha1.DeleteRequest
-	6,  // 18: mvmd.shim.v1alpha1.ShimService.Info:output_type -> mvmd.shim.v1alpha1.InfoResponse
-	8,  // 19: mvmd.shim.v1alpha1.ShimService.Create:output_type -> mvmd.shim.v1alpha1.CreateResponse
-	10, // 20: mvmd.shim.v1alpha1.ShimService.Start:output_type -> mvmd.shim.v1alpha1.StartResponse
-	12, // 21: mvmd.shim.v1alpha1.ShimService.Exec:output_type -> mvmd.shim.v1alpha1.ExecResponse
-	14, // 22: mvmd.shim.v1alpha1.ShimService.Kill:output_type -> mvmd.shim.v1alpha1.KillResponse
-	16, // 23: mvmd.shim.v1alpha1.ShimService.Wait:output_type -> mvmd.shim.v1alpha1.WaitResponse
-	18, // 24: mvmd.shim.v1alpha1.ShimService.State:output_type -> mvmd.shim.v1alpha1.StateResponse
-	20, // 25: mvmd.shim.v1alpha1.ShimService.Delete:output_type -> mvmd.shim.v1alpha1.DeleteResponse
+var file_mica_shim_v1alpha1_shim_proto_depIdxs = []int32{
+	21, // 0: mica.shim.v1alpha1.Exit.exited_at:type_name -> google.protobuf.Timestamp
+	0,  // 1: mica.shim.v1alpha1.CreateRequest.kind:type_name -> mica.shim.v1alpha1.ContainerKind
+	3,  // 2: mica.shim.v1alpha1.CreateRequest.rootfs:type_name -> mica.shim.v1alpha1.Mount
+	2,  // 3: mica.shim.v1alpha1.CreateRequest.stdio:type_name -> mica.shim.v1alpha1.Stdio
+	2,  // 4: mica.shim.v1alpha1.ExecRequest.stdio:type_name -> mica.shim.v1alpha1.Stdio
+	4,  // 5: mica.shim.v1alpha1.WaitResponse.exit:type_name -> mica.shim.v1alpha1.Exit
+	1,  // 6: mica.shim.v1alpha1.StateResponse.status:type_name -> mica.shim.v1alpha1.Status
+	4,  // 7: mica.shim.v1alpha1.StateResponse.exit:type_name -> mica.shim.v1alpha1.Exit
+	2,  // 8: mica.shim.v1alpha1.StateResponse.stdio:type_name -> mica.shim.v1alpha1.Stdio
+	4,  // 9: mica.shim.v1alpha1.DeleteResponse.exit:type_name -> mica.shim.v1alpha1.Exit
+	5,  // 10: mica.shim.v1alpha1.ShimService.Info:input_type -> mica.shim.v1alpha1.InfoRequest
+	7,  // 11: mica.shim.v1alpha1.ShimService.Create:input_type -> mica.shim.v1alpha1.CreateRequest
+	9,  // 12: mica.shim.v1alpha1.ShimService.Start:input_type -> mica.shim.v1alpha1.StartRequest
+	11, // 13: mica.shim.v1alpha1.ShimService.Exec:input_type -> mica.shim.v1alpha1.ExecRequest
+	13, // 14: mica.shim.v1alpha1.ShimService.Kill:input_type -> mica.shim.v1alpha1.KillRequest
+	15, // 15: mica.shim.v1alpha1.ShimService.Wait:input_type -> mica.shim.v1alpha1.WaitRequest
+	17, // 16: mica.shim.v1alpha1.ShimService.State:input_type -> mica.shim.v1alpha1.StateRequest
+	19, // 17: mica.shim.v1alpha1.ShimService.Delete:input_type -> mica.shim.v1alpha1.DeleteRequest
+	6,  // 18: mica.shim.v1alpha1.ShimService.Info:output_type -> mica.shim.v1alpha1.InfoResponse
+	8,  // 19: mica.shim.v1alpha1.ShimService.Create:output_type -> mica.shim.v1alpha1.CreateResponse
+	10, // 20: mica.shim.v1alpha1.ShimService.Start:output_type -> mica.shim.v1alpha1.StartResponse
+	12, // 21: mica.shim.v1alpha1.ShimService.Exec:output_type -> mica.shim.v1alpha1.ExecResponse
+	14, // 22: mica.shim.v1alpha1.ShimService.Kill:output_type -> mica.shim.v1alpha1.KillResponse
+	16, // 23: mica.shim.v1alpha1.ShimService.Wait:output_type -> mica.shim.v1alpha1.WaitResponse
+	18, // 24: mica.shim.v1alpha1.ShimService.State:output_type -> mica.shim.v1alpha1.StateResponse
+	20, // 25: mica.shim.v1alpha1.ShimService.Delete:output_type -> mica.shim.v1alpha1.DeleteResponse
 	18, // [18:26] is the sub-list for method output_type
 	10, // [10:18] is the sub-list for method input_type
 	10, // [10:10] is the sub-list for extension type_name
@@ -1399,27 +1399,27 @@ var file_mvmd_shim_v1alpha1_shim_proto_depIdxs = []int32{
 	0,  // [0:10] is the sub-list for field type_name
 }
 
-func init() { file_mvmd_shim_v1alpha1_shim_proto_init() }
-func file_mvmd_shim_v1alpha1_shim_proto_init() {
-	if File_mvmd_shim_v1alpha1_shim_proto != nil {
+func init() { file_mica_shim_v1alpha1_shim_proto_init() }
+func file_mica_shim_v1alpha1_shim_proto_init() {
+	if File_mica_shim_v1alpha1_shim_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mvmd_shim_v1alpha1_shim_proto_rawDesc), len(file_mvmd_shim_v1alpha1_shim_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_shim_v1alpha1_shim_proto_rawDesc), len(file_mica_shim_v1alpha1_shim_proto_rawDesc)),
 			NumEnums:      2,
 			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_mvmd_shim_v1alpha1_shim_proto_goTypes,
-		DependencyIndexes: file_mvmd_shim_v1alpha1_shim_proto_depIdxs,
-		EnumInfos:         file_mvmd_shim_v1alpha1_shim_proto_enumTypes,
-		MessageInfos:      file_mvmd_shim_v1alpha1_shim_proto_msgTypes,
+		GoTypes:           file_mica_shim_v1alpha1_shim_proto_goTypes,
+		DependencyIndexes: file_mica_shim_v1alpha1_shim_proto_depIdxs,
+		EnumInfos:         file_mica_shim_v1alpha1_shim_proto_enumTypes,
+		MessageInfos:      file_mica_shim_v1alpha1_shim_proto_msgTypes,
 	}.Build()
-	File_mvmd_shim_v1alpha1_shim_proto = out.File
-	file_mvmd_shim_v1alpha1_shim_proto_goTypes = nil
-	file_mvmd_shim_v1alpha1_shim_proto_depIdxs = nil
+	File_mica_shim_v1alpha1_shim_proto = out.File
+	file_mica_shim_v1alpha1_shim_proto_goTypes = nil
+	file_mica_shim_v1alpha1_shim_proto_depIdxs = nil
 }

@@ -17,15 +17,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/cloudhypervisor"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/firecracker"
-	"github.com/garamsh/mvmd/daemon/internal/guestchannel"
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/imagestore"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/cloudhypervisor"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/firecracker"
+	"github.com/garamsh/mica/daemon/internal/guestchannel"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/imagestore"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // DriverMemory selects the in-memory Driver, Supervision, Network, Disk,
@@ -47,10 +47,10 @@ const DriverFirecracker = "firecracker"
 // Conversion, Disk and Supervision sections.
 const DriverCloudHypervisor = "cloud-hypervisor"
 
-// Config is mvmd's one configuration file.
+// Config is micad's one configuration file.
 type Config struct {
 	Socket SocketConfig `json:"socket"`
-	// StateDir holds mvmd's database. It is created if absent. Under the
+	// StateDir holds micad's database. It is created if absent. Under the
 	// real Drivers it also holds the Image Store, in "images", on a
 	// filesystem with fs-verity enabled unless image_store.integrity is
 	// "digest-at-pull" (image.md §Layout), and the state
@@ -107,11 +107,11 @@ type Config struct {
 	// attach plugin layers by digest (ADR 0180). Without it the layer calls
 	// and Apply plugins are refused.
 	Layers *LayersConfig `json:"layers,omitempty"`
-	// Supervision, when set, starts a real mvmd-supervisor per Machine in place
+	// Supervision, when set, starts a real micad-supervisor per Machine in place
 	// of the in-memory substitute.
 	Supervision *SupervisionConfig `json:"supervision,omitempty"`
 	// Network makes a real tap per Machine and one nftables table in place of
-	// the in-memory substitute, and mvmd then needs CAP_NET_ADMIN. A real
+	// the in-memory substitute, and micad then needs CAP_NET_ADMIN. A real
 	// Driver requires it; the memory Driver may leave it out.
 	Network *NetworkConfig `json:"network,omitempty"`
 	// BootTimeout is how long Start waits for a guest to finish booting, as a
@@ -129,7 +129,7 @@ type Config struct {
 	// after a pull. It is for a real Driver; without it the store is in
 	// "fs-verity" (ADR 0008).
 	ImageStore *ImageStoreConfig `json:"image_store,omitempty"`
-	// MetricsAddress, when set, is the host:port mvmd serves its metrics on,
+	// MetricsAddress, when set, is the host:port micad serves its metrics on,
 	// at /metrics over plain HTTP in the Prometheus exposition
 	// (runtime-api.md §Telemetry). It carries no authentication, so it names
 	// an address only the scraper reaches. Empty serves none.
@@ -255,7 +255,7 @@ func (c ConversionConfig) settings() (image.Settings, error) {
 }
 
 // platform is the one the node selects manifests for: Linux on the CPU
-// architecture mvmd runs on, which is the guests' (the Firecracker Driver
+// architecture micad runs on, which is the guests' (the Firecracker Driver
 // boots only the host's).
 func platform() image.Platform {
 	return image.Platform{OS: "linux", Architecture: runtime.GOARCH}
@@ -274,7 +274,7 @@ type RegistryConfig struct {
 	CredentialsFile string `json:"credentials_file,omitempty"`
 	// CredentialHelpers maps a registry, named as in CredentialsFile, to the
 	// name of a docker credential helper: a pull from that registry runs
-	// docker-credential-<name> get, found on mvmd's PATH, at each lookup. A
+	// docker-credential-<name> get, found on micad's PATH, at each lookup. A
 	// registry named here and in CredentialsFile is refused.
 	CredentialHelpers map[string]string `json:"credential_helpers,omitempty"`
 	// CAFile is the absolute path of a PEM bundle added to the system roots
@@ -318,7 +318,7 @@ func (c Config) bootTimeout() (time.Duration, error) {
 // (ADR 0171).
 type ImageStoreConfig struct {
 	// Integrity is "fs-verity", the default, under which the host kernel
-	// checks every read of an image and mvmd does not start where the image
+	// checks every read of an image and micad does not start where the image
 	// cache cannot hold fs-verity files (ADR 0008); or "digest-at-pull", for a
 	// node whose kernel has no fs-verity, under which a pull records the
 	// SHA-256 of the image's file with its mode, owner, size and modification
@@ -556,7 +556,7 @@ type NetworkConfig struct {
 	// which its taps, its free slots and its nftables tables are named by. A
 	// node that runs more than one daemon gives each a name of its own, or a
 	// restart of one removes the other's taps and rules and Faults its
-	// Machines. Empty is "mvm", whose taps start "mvmd".
+	// Machines. Empty is "mca", whose taps start "mcad".
 	Name string `json:"name"`
 	// IPv4Prefix is the node's IPv4 prefix, such as "10.77.0.0/24"; empty
 	// means the node does not serve IPv4.
@@ -680,7 +680,7 @@ type LayersConfig struct {
 
 // SupervisionConfig places the per-Machine supervisors (ADR 0003).
 type SupervisionConfig struct {
-	// Binary is the absolute path of mvmd-supervisor.
+	// Binary is the absolute path of micad-supervisor.
 	Binary string `json:"binary"`
 	// Dir holds one state directory per Machine, with the supervisor's socket
 	// in it. Empty is "machines" under the state directory. The directory is
@@ -689,7 +689,7 @@ type SupervisionConfig struct {
 	// directory, nor an ancestor of it, nor inside it other than "machines".
 	Dir string `json:"dir"`
 	// Cgroup is a cgroup v2 directory the supervisors start in, outside
-	// mvmd's cgroup. Empty leaves them in mvmd's.
+	// micad's cgroup. Empty leaves them in micad's.
 	Cgroup string `json:"cgroup"`
 	// VMMCgroup is the cgroup v2 parent under which each VMM gets a cgroup
 	// of its own (ADR 0015). It must be absolute when given; empty

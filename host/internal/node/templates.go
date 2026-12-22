@@ -19,9 +19,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	v1alpha2 "github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	v1alpha2 "github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // The agent-sandbox marks the node agent reads: the SandboxTemplate a
@@ -317,7 +317,7 @@ func (t *Templates) collect(sandboxID string, req *v1alpha2.CreateContainerReque
 
 // start answers how a new container of a Sandbox starts from a template
 // snapshot, or nil when it boots: the Sandbox names no template, the template
-// is not annotated, the handler's mvmd cannot give a restore a new identity,
+// is not annotated, the handler's micad cannot give a restore a new identity,
 // or the node has no snapshot of the template yet, which it is then asked to
 // make. A Sandbox whose plugins bake (ADR 0184) is restored from the snapshot
 // of its combination when the node holds one; while it does not, the
@@ -351,7 +351,7 @@ func (t *Templates) start(ctx context.Context, sandbox nodeapi.Sandbox, job temp
 		return nil, fmt.Errorf("read runtime info: %w", err)
 	}
 	if info.GetRelease() < identityRelease {
-		t.log.Warn("the Sandbox boots: the handler's mvmd serves a release of the runtime API before a restore's new identity", "sandbox", sandbox, "handler", job.handler, "release", info.GetRelease(), "needs", identityRelease)
+		t.log.Warn("the Sandbox boots: the handler's micad serves a release of the runtime API before a restore's new identity", "sandbox", sandbox, "handler", job.handler, "release", info.GetRelease(), "needs", identityRelease)
 		return nil, nil
 	}
 	job.template = sandbox.Namespace + "/" + name
@@ -651,7 +651,7 @@ func (t *Templates) exited(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 const bootSnapshotSuffix = "-boot"
 
 // recordPages restores the template's first snapshot into its Machine with a
-// new identity, which has the handler's mvmd record the pages the restored
+// new identity, which has the handler's micad record the pages the restored
 // guest touches, waits until that guest is ready and snapshots it again, so
 // that the template snapshot carries those pages for every restore of it to
 // fetch ahead (ADR 0181). It answers the second snapshot, and the Machine as

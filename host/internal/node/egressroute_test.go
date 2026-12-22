@@ -17,8 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // fakeRoutes holds the cluster's EgressRoutes and the Secrets of the
@@ -167,9 +167,9 @@ func TestEgress_BindsARoutesCredentialOnlyForItsHostsPathAndModels(t *testing.T)
 	assert.EqualValues(t, 1000, llm.LLM.Limits.TokensPerDay)
 
 	api := ws.Bindings[0]
-	assert.True(t, api.Allows("api.github.com", 443) && api.AllowsPath("/repos/garamsh/mvmd"))
+	assert.True(t, api.Allows("api.github.com", 443) && api.AllowsPath("/repos/garamsh/mica"))
 	assert.False(t, api.Allows("evil.github.com", 443), "a host *.github.com lets the workspace reach, which the route does not name")
-	assert.False(t, api.AllowsPath("/repos/other/mvmd"), "a path outside the route's prefix")
+	assert.False(t, api.AllowsPath("/repos/other/mica"), "a path outside the route's prefix")
 }
 
 func TestEgress_WritesEachRoutesReadyConditionAndBindsOnlyTheReadyOnes(t *testing.T) {

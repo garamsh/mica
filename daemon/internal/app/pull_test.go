@@ -11,11 +11,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	imagememory "github.com/garamsh/mvmd/daemon/internal/image/memory"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/image"
+	imagememory "github.com/garamsh/mica/daemon/internal/image/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const failed = v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED
@@ -195,9 +195,9 @@ func TestPull_AFailedSweepStopsTheStart(t *testing.T) {
 	assert.NotNil(t, n.client)
 }
 
-// The converter VMs a previous mvmd left are ended at start, so the users they
+// The converter VMs a previous micad left are ended at start, so the users they
 // run as are not handed out again, and before anything is served.
-func TestPull_ConversionsOfAPreviousMvmdAreEndedAtStart(t *testing.T) {
+func TestPull_ConversionsOfAPreviousMicadAreEndedAtStart(t *testing.T) {
 	ctx := context.Background()
 	user := machine.User{UID: 1000, GID: 1000}
 	var sup interface {
@@ -209,7 +209,7 @@ func TestPull_ConversionsOfAPreviousMvmdAreEndedAtStart(t *testing.T) {
 		require.NoError(t, s.Start(ctx, "convert-0123", machine.ProcessDescription{}, user))
 		live, err := s.Live(ctx)
 		require.NoError(t, err)
-		require.Equal(t, []machine.MachineID{"convert-0123"}, live, "the setup: a conversion outlived mvmd")
+		require.Equal(t, []machine.MachineID{"convert-0123"}, live, "the setup: a conversion outlived micad")
 	}
 	startWith(t, testConfig(t), startWithConversion)
 

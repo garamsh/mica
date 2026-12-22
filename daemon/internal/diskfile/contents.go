@@ -10,7 +10,7 @@ import (
 // contentsAttr is the extended attribute that holds the SHA-256, in hex, of the
 // bytes a disk was made holding, so a repeated create is compared against it
 // (ADR 0060). A file without it was made with none.
-const contentsAttr = "user.mvmd.contents"
+const contentsAttr = "user.mica.contents"
 
 // readContentsDigest returns the digest recorded on the disk file, empty for a
 // disk made with no contents.

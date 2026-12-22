@@ -9,13 +9,13 @@ import (
 	"github.com/google/nftables"
 	"github.com/vishvananda/netlink"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // adoptLegacy moves what a daemon of another network name made under the
-// default names, before every daemon had a name of its own, to the daemon's
-// own names: the tap of each of its Machines, found by the Machine's
-// identifier, and each free slot whose addresses are inside its prefixes. A
+// default names, when its configuration named none, to the daemon's own names:
+// the tap of each of its Machines, found by the Machine's identifier, and each
+// free slot whose addresses are inside its prefixes. A
 // tap it cannot tell is its own is left for the daemon whose it is. Once no
 // tap of the default names is left, the tables of the default name, whose
 // rules match no tap any more, are deleted. A daemon of the default name has

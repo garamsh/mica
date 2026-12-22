@@ -6,8 +6,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 func TestToPageServer(t *testing.T) {

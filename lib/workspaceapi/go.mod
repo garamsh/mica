@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/workspaceapi
+module github.com/garamsh/mica/lib/workspaceapi
 
 go 1.26.0
 

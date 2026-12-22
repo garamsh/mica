@@ -124,14 +124,14 @@ jobs:
               - *daemon
               - deploy/helm/**
               - docs/architecture/runtime-api.md
-              - packaging/mvmd.json.tmpl
+              - packaging/micad.json.tmpl
               - *guest-agent
               - *converter
               - *check-host
             go-e2e:
               - e2e/**
-              - packaging/containerd/20-mvmd.toml
-              - packaging/systemd/mvmd.service
+              - packaging/containerd/20-mica.toml
+              - packaging/systemd/micad.service
               - *lib-runtimeapi
               - *check-host
             go-host:
@@ -149,11 +149,11 @@ jobs:
               - *lib-trust
               - *lib-workspaceapi
               - *check-host
-            go-mvmctl: &go-mvmctl
-              - mvmctl/**
+            go-mica: &go-mica
+              - mica/**
               - converter/mkfs-erofs/**
               - docs/**
-              - packaging/mvmd.json.tmpl
+              - packaging/micad.json.tmpl
               - *lib-atomicfile
               - *lib-plugin
               - *lib-release
@@ -240,12 +240,12 @@ jobs:
               - e2e/**
               - tooling/firecracker/**
               - tooling/cloud-hypervisor/**
-              # The containerd path's test runs the built shim and mvm-node under the handlers'
+              # The containerd path's test runs the built shim and mica-node under the handlers'
               # containerd drop-in, on the pinned containerd and crictl.
               - host/**
               - shim/**
               - *lib-shimapi
-              - packaging/containerd/20-mvmd.toml
+              - packaging/containerd/20-mica.toml
               - tooling/containerd/**
               - image/pkgs/kernel/**
               - image/pkgs/build.sh
@@ -274,7 +274,7 @@ jobs:
               - '!host/**'
               - '!image/**'
               - '!lib/**'
-              - '!mvmctl/**'
+              - '!mica/**'
               - '!packaging/**'
               - '!plugins/**'
               - '!shim/**'
@@ -315,7 +315,7 @@ jobs:
             {"name":"daemon","modules":"./daemon","sums":"daemon/go.sum\ngo.work.sum","prep":"erofs-utils channel-binaries","rust":"true"},
             {"name":"e2e","modules":"./e2e","sums":"e2e/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"host","modules":"./host","sums":"host/go.sum\ngo.work.sum","prep":"","rust":"false"},
-            {"name":"mvmctl","modules":"./mvmctl","sums":"mvmctl/go.sum\ngo.work.sum","prep":"erofs-utils","rust":"false"},
+            {"name":"mica","modules":"./mica","sums":"mica/go.sum\ngo.work.sum","prep":"erofs-utils","rust":"false"},
             {"name":"shim","modules":"./shim","sums":"shim/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"lib","modules":"./lib/atomicfile ./lib/metrics ./lib/nodeapi ./lib/plugin ./lib/podpolicy ./lib/release ./lib/runtimeapi ./lib/shimapi ./lib/telemetry ./lib/trust ./lib/workspaceapi","sums":"lib/*/go.sum\ngo.work.sum","prep":"","rust":"false"},
             {"name":"tooling-other","modules":"./tooling/bench ./tooling/importcheck ./tooling/packages","sums":"tooling/*/go.sum\ngo.work.sum","prep":"","rust":"false"}
@@ -382,7 +382,7 @@ jobs:
       # TEST_TIMEOUT bounds each package's tests below the job's timeout: a test that hangs fails its
       # package with every goroutine printed, instead of the job being cancelled with no log. prep
       # names what the group's tests read before test-go: the pinned mkfs.erofs (the daemon's and
-      # mvmctl's) and the host-side channel binaries (the daemon's).
+      # mica's) and the host-side channel binaries (the daemon's).
       - name: Check the modules of the group
         env:
           TEST_TIMEOUT: 20m
@@ -395,7 +395,7 @@ jobs:
   # The checks that read the whole repository, which a unit's or a tool's change can break: no unit
   # imports another, lib imports no unit, the modules agree on every dependency, the scripts of
   # image/ and packaging/ pass shellcheck, no Go test reads a file that its group's path filter
-  # leaves out, mvmctl builds as the static binary it ships as, and the glob
+  # leaves out, mica builds as the static binary it ships as, and the glob
   # cases of the Guest Agent and of the daemon's in-memory Guest are one file.
   repo:
     needs: changes
@@ -411,7 +411,7 @@ jobs:
           cache-dependency-path: |
             go.work.sum
             host/go.sum
-            mvmctl/go.sum
+            mica/go.sum
             tooling/importcheck/go.sum
           rust: "false"
       - name: Check what reads the whole repository
@@ -593,7 +593,7 @@ jobs:
       - name: Boot the pinned Cloud Hypervisor on the guest kernel
         run: make test-cloud-hypervisor
 
-  # mvm-controller's envtest tests need the API server and etcd binaries, which make ci does not
+  # mica-controller's envtest tests need the API server and etcd binaries, which make ci does not
   # fetch, and helm, which the runner image has. make envtest-assets downloads the binaries at the
   # versions the Makefile pins; make test-controller fails, and does not skip, without either.
   controller:
@@ -616,10 +616,10 @@ jobs:
         run: |
           assets=$(make -s envtest-assets ENVTEST_DIR="$RUNNER_TEMP/envtest")
           echo "KUBEBUILDER_ASSETS=$assets" >> "$GITHUB_ENV"
-      - name: Run mvm-controller's webhooks, RBAC and chart against envtest
+      - name: Run mica-controller's webhooks, RBAC and chart against envtest
         run: make test-controller
 
-  # The end-to-end tests run the built mvmd on each real Driver, one Driver to a runner: they pull
+  # The end-to-end tests run the built micad on each real Driver, one Driver to a runner: they pull
   # images from a registry they serve through the converter microVM, check what it made, and check
   # the cache's pre-boot check. They need KVM, and loop mounts and fs-verity on ext4, which the
   # runner image has. A job fails, and does not skip, when /dev/kvm cannot be used or an input is

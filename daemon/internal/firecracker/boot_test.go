@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
-	"github.com/garamsh/mvmd/daemon/internal/firecracker"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/diskdevice"
+	"github.com/garamsh/mica/daemon/internal/firecracker"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // onX86 skips a test of what Firecracker v1.17.0 does on x86_64 only.
@@ -84,7 +84,7 @@ func TestBoot_AnOSFormBootGivesTheVMMItsDisksInOrderAndTheDriversParametersBefor
 		assert.Equal(t, w.path, puts[i].Path, "request %d", i)
 		assert.JSONEq(t, w.body, puts[i].Body, "request %d", i)
 	}
-	assert.NotContains(t, puts[1].Body, "mvmd.end", "no Guest Agent reads it")
+	assert.NotContains(t, puts[1].Body, "mica.end", "no Guest Agent reads it")
 }
 
 // A snapshot records the paths of the devices the VMM was configured with, and

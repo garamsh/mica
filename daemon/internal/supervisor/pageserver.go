@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 // pageServeCommand is the argument that makes this binary the page server of a

@@ -5,8 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/garamsh/mvmd/daemon/internal/events"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/events"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // A probe's new result is an event of its Machine, in the node's one sequence.

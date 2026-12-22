@@ -1,4 +1,4 @@
-// Package workspaceapi holds the Kubernetes resources of mvmd's own group, sandbox.garam.sh, that a
+// Package workspaceapi holds the Kubernetes resources of MICA's own group, sandbox.garam.sh, that a
 // workspace's cluster serves: their Go types and the CustomResourceDefinitions beside them.
 package workspaceapi
 

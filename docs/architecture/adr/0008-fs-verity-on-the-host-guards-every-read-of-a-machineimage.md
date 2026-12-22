@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#16 and decided in review of the pull request that adds this ADR.
+Raised as garamsh/mica#16 and decided in review of the pull request that adds this ADR.
 
 `image.md`, from garamsh/discussions#2 §5 (discussioncomment-19288321), security: integrity is verified with a root hash the MachineImage carries, and a converted image is never mounted on the host. #16 asks what the root hash covers and who verifies it when: dm-verity or fs-verity, the guest or the host.
 
@@ -23,8 +23,8 @@ How the VMMs open a read-only disk: Firecracker v1.17.0 opens a drive with write
 Candidates weighed:
 
 - **fs-verity on the host file, measured before each boot** — chosen.
-- **dm-verity in the guest**, set up by the Guest Agent from a root hash passed by mvmd. Verification would depend on the guest kernel carrying `dm-verity`, which mvmd does not configure (`guest.md`, guest kernel); the agent would gain device-mapper setup before mounting the root; and the guest it protects is the one running untrusted code.
-- **dm-verity on the host**, a loop device and a verity target per image. Host-side as fs-verity is, and independent of the host filesystem, but every image becomes kernel devices to create, track across restarts of mvmd and tear down, and a Driver gets a device path where it would otherwise get a file.
+- **dm-verity in the guest**, set up by the Guest Agent from a root hash passed by micad. Verification would depend on the guest kernel carrying `dm-verity`, which micad does not configure (`guest.md`, guest kernel); the agent would gain device-mapper setup before mounting the root; and the guest it protects is the one running untrusted code.
+- **dm-verity on the host**, a loop device and a verity target per image. Host-side as fs-verity is, and independent of the host filesystem, but every image becomes kernel devices to create, track across restarts of micad and tear down, and a Driver gets a device path where it would otherwise get a file.
 - **A whole-file hash at each boot.** Reads the entire image per boot, and covers nothing read after the check.
 - **The registry digest alone.** Covers the source, not the EROFS the node produced or what storage does to it afterwards.
 
@@ -37,15 +37,15 @@ The root hash of a MachineImage is the fs-verity digest of its EROFS file, SHA-2
 - **When it is checked.** Before every start and every restore that boots the image, the Image Store opens the file read-only and measures it. A file that is not a verity file, or whose digest differs from the recorded one, fails the call before the boot begins, with the reason.
 - **Who verifies a read.** The host kernel, on every read the VMM makes of the file, whatever I/O path the VMM uses; a corrupted block reaches the guest as a read error.
 - **What the host does with the file.** It hashes and measures bytes and never mounts or parses the filesystem.
-- **Where the cache lives.** mvmd's state directory is on a filesystem with fs-verity enabled (ext4 with the `verity` feature, f2fs with it, or btrfs). mvmd refuses to start if enabling fs-verity in its image cache fails as unsupported.
+- **Where the cache lives.** micad's state directory is on a filesystem with fs-verity enabled (ext4 with the `verity` feature, f2fs with it, or btrfs). micad refuses to start if enabling fs-verity in its image cache fails as unsupported.
 
 ## Consequences
 
 - The guest kernel needs nothing for integrity, and the Guest Agent sets up nothing.
 - A boot pays a constant-time measurement, not a read of the image.
 - A Driver passes a file path as for any disk and needs no integrity vocabulary; a VMM that opens the image with direct I/O gets buffered I/O instead.
-- Image files cannot be written once published, by mvmd or a VMM; a disk attached read-write by mistake fails to open rather than altering the image.
-- Hosts whose state directory is on XFS or another filesystem without fs-verity cannot run mvmd's image cache.
+- Image files cannot be written once published, by micad or a VMM; a disk attached read-write by mistake fails to open rather than altering the image.
+- Hosts whose state directory is on XFS or another filesystem without fs-verity cannot run micad's image cache.
 - The fs-verity digest is a property of the file's bytes and block parameters, so a MachineImage later distributed between nodes can carry the same root hash.
 - Integrity is the node's, not the guest's: a privileged host process can still replace a file and its record together, as it can do anything on the node.
 

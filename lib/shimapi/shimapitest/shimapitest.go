@@ -19,8 +19,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/lib/shimapi"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // Config is what the suite needs of the implementation under test.

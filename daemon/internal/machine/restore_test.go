@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // reopened is a second lifecycle over the same store, as a restarted daemon
@@ -37,7 +37,7 @@ func TestRestore_RunningAndPausedMachinesWithoutASupervisorAreStopped(t *testing
 			m, err := e.reopened(t).Inspect(ctx, "m")
 			require.NoError(t, err)
 			assert.Equal(t, machine.StateStopped, m.State)
-			assert.Contains(t, m.FailureReason, "the VMM ended while mvmd was not running: ")
+			assert.Contains(t, m.FailureReason, "the VMM ended while micad was not running: ")
 			_, tap := e.net.Applied("m")
 			assert.False(t, tap)
 			rec, _ := e.store.Record("m")

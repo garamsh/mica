@@ -7,12 +7,12 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#306, reported by gaon's PM: gaon's scheduler (garamsh/gaon#5) places Machines from runtime info.
+Raised as garamsh/mica#306, reported by gaon's PM: gaon's scheduler (garamsh/gaon#5) places Machines from runtime info.
 
 - Both Drivers refuse more than 32 vCPUs in `Describe`, which the lifecycle calls at Start (`daemon/internal/firecracker/describe.go`, `daemon/internal/cloudhypervisor/describe.go`). Firecracker's figure is the cap of v1.17.0's `MachineConfiguration` in its swagger; Cloud Hypervisor v54.0 accepts more, and its 32 is a bound the project chose. Cloud Hypervisor also holds the ceiling's vCPUs to it. Neither Driver checks an upper bound on memory.
 - The lifecycle checked a Machine's vCPUs only for zero. A Create Machine of 64 vCPUs was accepted and failed at its first Start, and a Restore or a live resize could meet the same bound later.
 - Runtime info reported a Driver's name, version, CPU model and capabilities, and no limit, so a client could not tell the largest Machine the node accepts.
-- [ADR 0039](./0039-runtime-info-reports-the-nodes-capacity-and-mvmd-admits-no-call-by-it.md) reports what the node has and admits no call by it. A Driver's limit is a different figure: what the VMM refuses regardless of the node's capacity.
+- [ADR 0039](./0039-runtime-info-reports-the-nodes-capacity-and-micad-admits-no-call-by-it.md) reports what the node has and admits no call by it. A Driver's limit is a different figure: what the VMM refuses regardless of the node's capacity.
 
 Candidates weighed:
 

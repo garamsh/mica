@@ -14,9 +14,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // fakeSandboxes holds Sandboxes in memory, each write bumping its version
@@ -252,7 +252,7 @@ func TestReporterWithdrawsAfterARestartWhenThePodLeft(t *testing.T) {
 func TestReporterSaysAVMRunsInAReplacedVMM(t *testing.T) {
 	r, rt, sandboxes, client := newReporter(t)
 	replaced := func() *metav1.Condition {
-		return meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, "mvmd.garam.sh/VMMReplaced")
+		return meta.FindStatusCondition(sandboxes.objects[ws1].Conditions, "mica.garam.sh/VMMReplaced")
 	}
 	rt.runIn("pod-1", fakeVMM)
 	r.report(t.Context())

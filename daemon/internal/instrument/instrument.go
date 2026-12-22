@@ -11,29 +11,29 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // Scope is the instrumentation scope of the daemon's own instruments.
-const Scope = "github.com/garamsh/mvmd/daemon"
+const Scope = "github.com/garamsh/mica/daemon"
 
 // The instruments' names.
 const (
 	// MachineCount is how many Machines the node holds, by state.
-	MachineCount = "mvmd.machine.count"
+	MachineCount = "mica.machine.count"
 	// DriverOperationDuration is how long a Driver operation took, by operation and outcome.
-	DriverOperationDuration = "mvmd.driver.operation.duration"
+	DriverOperationDuration = "mica.driver.operation.duration"
 )
 
 // The instruments' attributes.
 const (
 	// MachineState is a Machine's state as runtime-api.md spells it: Created, Running, Paused,
 	// Stopped or Faulted.
-	MachineState = attribute.Key("mvmd.machine.state")
+	MachineState = attribute.Key("mica.machine.state")
 	// DriverName is the Driver's name as runtime info reports it.
-	DriverName = attribute.Key("mvmd.driver.name")
+	DriverName = attribute.Key("mica.driver.name")
 	// DriverOperation is the Driver operation, the method's name in snake case.
-	DriverOperation = attribute.Key("mvmd.driver.operation")
+	DriverOperation = attribute.Key("mica.driver.operation")
 	// ErrorType is present only on an operation that failed: timeout for a deadline that passed,
 	// canceled for a context that ended, _OTHER for any other error (OpenTelemetry's error.type).
 	ErrorType = attribute.Key("error.type")

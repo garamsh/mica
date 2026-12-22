@@ -7,7 +7,7 @@
 // The layout: the state directory holds the supervisor's socket and log, the
 // console socket and the run directory. The run directory is the VMM user's,
 // and holds the VMM's own files and vmm.log, the supervisor's capture of the
-// VMM's output. Anything mvmd must trust is beside the run directory, not in
+// VMM's output. Anything micad must trust is beside the run directory, not in
 // it.
 package statedir
 
@@ -21,7 +21,7 @@ const (
 	vmmLog           = "vmm.log"
 )
 
-// SupervisorSocket is the socket mvmd speaks the supervisor API on, in the
+// SupervisorSocket is the socket micad speaks the supervisor API on, in the
 // state directory.
 func SupervisorSocket(stateDir string) string {
 	return filepath.Join(stateDir, supervisorSocket)
@@ -61,7 +61,7 @@ func VMMLog(runDir string) string {
 // Cgroup holds the host path of the cgroup a Machine created with one runs
 // its supervisor and VMM below, written at the start that makes it and
 // removed with it, in the state directory, so the end of the VMM finds what
-// to remove whichever process of mvmd sees it.
+// to remove whichever process of micad sees it.
 func Cgroup(stateDir string) string {
 	return filepath.Join(stateDir, "cgroup")
 }

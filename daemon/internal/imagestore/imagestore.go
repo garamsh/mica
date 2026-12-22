@@ -1,4 +1,4 @@
-// Package imagestore is mvmd's Image Store: the node image cache as one OCI
+// Package imagestore is micad's Image Store: the node image cache as one OCI
 // image layout on disk, with fs-verity on every EROFS file. A pull works in a
 // staging area outside the layout and becomes visible by one swap of
 // index.json (ADR 0007); Locate measures the file against the digest recorded
@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/image"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var _ image.Store = (*Store)(nil)
@@ -97,7 +97,7 @@ func New(dir string, clock machine.WallClock, options ...Option) (*Store, error)
 	if s.mode == DigestAtPull {
 		// No repair of modes: a changed mode is what Locate refuses.
 		if err := s.requireImagesDirs(); err != nil {
-			return nil, fmt.Errorf("the image cache at %s cannot be trusted under %s, so mvmd will not start: %w", dir, DigestAtPull, err)
+			return nil, fmt.Errorf("the image cache at %s cannot be trusted under %s, so micad will not start: %w", dir, DigestAtPull, err)
 		}
 		return s, nil
 	}
@@ -105,7 +105,7 @@ func New(dir string, clock machine.WallClock, options ...Option) (*Store, error)
 		return nil, fmt.Errorf("set the mode of the cache's images: %w", err)
 	}
 	if err := s.probeVerity(); err != nil {
-		return nil, fmt.Errorf("the image cache at %s cannot hold fs-verity files, so mvmd will not start; it has to be on ext4 or f2fs with the verity feature, or on btrfs, such as the ext4 in a file mvmctl host image-cache mounts there (ADR 0087); on a node whose kernel has no fs-verity, the operator may set image_store.integrity to %q (ADR 0171): %w", dir, DigestAtPull, err)
+		return nil, fmt.Errorf("the image cache at %s cannot hold fs-verity files, so micad will not start; it has to be on ext4 or f2fs with the verity feature, or on btrfs, such as the ext4 in a file mica host image-cache mounts there (ADR 0087); on a node whose kernel has no fs-verity, the operator may set image_store.integrity to %q (ADR 0171): %w", dir, DigestAtPull, err)
 	}
 	return s, nil
 }
@@ -201,11 +201,11 @@ func (s *Store) Locate(ctx context.Context, digest machine.ImageDigest) (machine
 	}
 	path := s.blobPath(h)
 	if have := modeOf(layer); have != s.mode {
-		return machine.LocatedImage{}, fmt.Errorf("image %s was pulled under the integrity mode %q and this cache is in %q; remove the image and pull it again (mvmd removes nothing by itself)", digest, have, s.mode)
+		return machine.LocatedImage{}, fmt.Errorf("image %s was pulled under the integrity mode %q and this cache is in %q; remove the image and pull it again (micad removes nothing by itself)", digest, have, s.mode)
 	}
 	if s.mode == DigestAtPull {
 		if err := s.checkDigestAtPull(path, layer, h); err != nil {
-			return machine.LocatedImage{}, fmt.Errorf("image %s: the file %s fails the %s check: %w; remove the image and pull it again (mvmd removes nothing by itself)", digest, path, DigestAtPull, err)
+			return machine.LocatedImage{}, fmt.Errorf("image %s: the file %s fails the %s check: %w; remove the image and pull it again (micad removes nothing by itself)", digest, path, DigestAtPull, err)
 		}
 		return machine.LocatedImage{Path: path, UUID: c.UUID, Run: c.Run.run()}, nil
 	}

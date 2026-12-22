@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/garamsh/mvmd/controller/internal/snapshotrelease"
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/controller/internal/snapshotrelease"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 func node(name string) *corev1.Node {

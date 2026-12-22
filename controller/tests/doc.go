@@ -1,4 +1,4 @@
-// Package tests runs mvm-controller's webhooks, wired as the binary wires them, the EgressRoute
+// Package tests runs mica-controller's webhooks, wired as the binary wires them, the EgressRoute
 // reader role's refusals and the install bundle's chart against a real API server and etcd from
 // envtest. Those tests are behind the envtest_real build tag, which names what they need: the
 // envtest binaries in KUBEBUILDER_ASSETS, which `make test-controller` fetches, and helm. The

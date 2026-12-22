@@ -1,4 +1,4 @@
-// Package podcheck decides which Pods of an mvmd RuntimeClass mvm-controller refuses at admission:
+// Package podcheck decides which Pods of a MICA RuntimeClass mica-controller refuses at admission:
 // one with a liveness, readiness or startup probe, which a paused VM would fail (ADR 0118 item 2),
 // one with a hostPath volume (ADR 0118 item 11), and one that holds a secret reference, as
 // lib/podpolicy judges it (ADR 0118 item 9, ADR 0119 item 4). A Pod of any other RuntimeClass, or
@@ -10,7 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/podpolicy"
+	"github.com/garamsh/mica/lib/podpolicy"
 )
 
 // Checker holds the names of the RuntimeClasses whose Pods it judges.
@@ -82,7 +82,7 @@ func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
 		if volume.HostPath != nil {
 			refusals = append(refusals, podpolicy.Refusal{
 				FieldPath: fmt.Sprintf("spec.volumes[%d].hostPath", i),
-				Reason:    "a Pod of an mvmd RuntimeClass mounts nothing of the node's file system",
+				Reason:    "a Pod of a MICA RuntimeClass mounts nothing of the node's file system",
 			})
 		}
 	}
@@ -91,10 +91,10 @@ func (c Checker) Check(spec corev1.PodSpec) []podpolicy.Refusal {
 
 // hostNamespaceReason is why hostNetwork, hostPID and hostIPC are refused: a Pod is a VM, which has
 // no namespace of the node to share, and giving it the VM's own would mislead.
-const hostNamespaceReason = "a Pod of an mvmd RuntimeClass runs in a VM and shares no network, PID or IPC namespace of the node"
+const hostNamespaceReason = "a Pod of a MICA RuntimeClass runs in a VM and shares no network, PID or IPC namespace of the node"
 
 // privilegedReason is why a privileged container is refused: the VM cannot honour the node's privilege.
-const privilegedReason = "a container of a Pod of an mvmd RuntimeClass is not privileged"
+const privilegedReason = "a container of a Pod of a MICA RuntimeClass is not privileged"
 
 // privileged refuses a container whose securityContext sets privileged.
 func privileged(sc *corev1.SecurityContext, path string) []podpolicy.Refusal {
@@ -106,7 +106,7 @@ func privileged(sc *corev1.SecurityContext, path string) []podpolicy.Refusal {
 
 // probeReason is why a probe is refused: the VM under a sleeping Pod is paused, and kubelet would
 // restart or unready a workspace that is only asleep.
-const probeReason = "a Pod of an mvmd RuntimeClass carries no probe, which its VM fails while it sleeps"
+const probeReason = "a Pod of a MICA RuntimeClass carries no probe, which its VM fails while it sleeps"
 
 // probes refuses each of a container's liveness, readiness and startup probes.
 func probes(container corev1.Container, path string) []podpolicy.Refusal {

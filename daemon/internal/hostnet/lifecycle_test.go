@@ -17,8 +17,8 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // linkWatch records the link changes the kernel announces, in the order it
@@ -67,7 +67,7 @@ func allChains() []string {
 	}
 	var names []string
 	for _, ch := range chains {
-		if ch.Table.Name == "mvmd" {
+		if ch.Table.Name == "mcad" {
 			names = append(names, ch.Name)
 		}
 	}
@@ -78,13 +78,13 @@ func allChains() []string {
 // test did before, so what it holds is complete.
 func (w *linkWatch) settle(t *testing.T) {
 	t.Helper()
-	marker := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: "mvmdsettle"}}
+	marker := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: "mcadsettle"}}
 	require.NoError(t, netlink.LinkAdd(marker))
 	defer func() { _ = netlink.LinkDel(marker) }()
 	require.True(t, eventually(func() bool {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		return w.seen["mvmdsettle"]
+		return w.seen["mcadsettle"]
 	}), "the watcher saw nothing of the marker device")
 }
 
@@ -129,7 +129,7 @@ func leftovers(t *testing.T, tap string) []string {
 	}
 	c, err := nftables.New()
 	require.NoError(t, err)
-	inet := &nftables.Table{Family: nftables.TableFamilyINet, Name: "mvmd"}
+	inet := &nftables.Table{Family: nftables.TableFamilyINet, Name: "mcad"}
 	for _, base := range []string{"forward", "input", "output"} {
 		rules, err := c.GetRules(inet, &nftables.Chain{Table: inet, Name: base})
 		if err != nil {
@@ -180,7 +180,7 @@ func TestApply_AFailureAtAnyStepLeavesNoTapAndNoRules(t *testing.T) {
 			// transaction.
 			c, err := nftables.New()
 			require.NoError(t, err)
-			inet := &nftables.Table{Family: nftables.TableFamilyINet, Name: "mvmd"}
+			inet := &nftables.Table{Family: nftables.TableFamilyINet, Name: "mcad"}
 			c.AddChain(&nftables.Chain{Table: inet, Name: "eg_" + tap, Type: nftables.ChainTypeFilter,
 				Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityFilter})
 			require.NoError(t, c.Flush())
@@ -325,7 +325,7 @@ func TestOutput_DropsIPFromTheSocketsOfVMMUsers(t *testing.T) {
 						return fmt.Errorf("setup: %v", err)
 					}
 					defer unix.Close(fd)
-					return unix.Sendto(fd, []byte("mvmd"), 0, &unix.SockaddrInet4{Port: int(dport), Addr: g.ip4.As4()})
+					return unix.Sendto(fd, []byte("mcad"), 0, &unix.SockaddrInet4{Port: int(dport), Addr: g.ip4.As4()})
 				}()
 			}()
 			return <-done

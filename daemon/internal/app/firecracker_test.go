@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
-	"github.com/garamsh/mvmd/daemon/internal/nstest"
+	"github.com/garamsh/mica/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/nstest"
 )
 
 // firecrackerConfig is a config for the Firecracker Driver over files that
@@ -47,7 +47,7 @@ func firecrackerConfig(t *testing.T) app.Config {
 	cfg.Disk = &app.DiskConfig{MKFS: mkfs}
 	cfg.Firecracker = f
 	cfg.Conversion = cv
-	cfg.Supervision = &app.SupervisionConfig{Binary: "/usr/libexec/mvmd-supervisor"}
+	cfg.Supervision = &app.SupervisionConfig{Binary: "/usr/libexec/micad-supervisor"}
 	cfg.Network = &app.NetworkConfig{IPv4Prefix: "10.78.0.0/24", IPv4Gateway: "10.78.0.1"}
 	forwarding(t, "1") // the node reads the host's forwarding at start, so a test of this config runs in nstest.Run
 	return cfg
@@ -117,7 +117,7 @@ const (
 	fcSection   = `,"firecracker":{"binary":"/opt/firecracker","binary_sha256":"` + digest64 + `",` + kernelsRaw + `,"initrd":"/opt/initrd.cpio","initrd_sha256":"` + digest64 + `"}`
 	dkSection   = `,"disk":{"mkfs":"/sbin/mkfs.ext4"}`
 	nwSection   = `,"network":{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1"}`
-	fcSupervise = `,"supervision":{"binary":"/usr/libexec/mvmd-supervisor"}`
+	fcSupervise = `,"supervision":{"binary":"/usr/libexec/micad-supervisor"}`
 	cvSection   = `,"conversion":{"kernel":"/opt/converter-vmlinux","kernel_sha256":"` + digest64 + `","initrd":"/opt/converter-initrd.cpio","initrd_sha256":"` + digest64 + `","converter":"converter-1","vcpus":2,"memory_bytes":536870912,"output_bytes":1073741824,"name_set_bytes":1048576,"limit":"10m"}`
 )
 
@@ -145,16 +145,16 @@ func TestFirecracker_ConfigParses(t *testing.T) {
 	assert.Nil(t, cfg.Registry)
 
 	// Control for the refusals of the registry section and the pull timeout.
-	withRegistry := strings.Replace(rawConfig("firecracker", fcSection+cvSection+dkSection+nwSection, fcSupervise), `"driver"`, `"registry":{"credentials_file":"/etc/mvmd/registry.json"},"pull_timeout":"45m","driver"`, 1)
+	withRegistry := strings.Replace(rawConfig("firecracker", fcSection+cvSection+dkSection+nwSection, fcSupervise), `"driver"`, `"registry":{"credentials_file":"/etc/mica/registry.json"},"pull_timeout":"45m","driver"`, 1)
 	cfg, err = app.ParseConfig([]byte(withRegistry))
 	require.NoError(t, err)
-	assert.Equal(t, &app.RegistryConfig{CredentialsFile: "/etc/mvmd/registry.json"}, cfg.Registry)
+	assert.Equal(t, &app.RegistryConfig{CredentialsFile: "/etc/mica/registry.json"}, cfg.Registry)
 	assert.Equal(t, "45m", cfg.PullTimeout)
 
-	allKeys := strings.Replace(rawConfig("firecracker", fcSection+cvSection+dkSection+nwSection, fcSupervise), `"driver"`, `"registry":{"credentials_file":"/etc/mvmd/registry.json","credential_helpers":{"helper.example":"example"},"ca_file":"/etc/mvmd/ca.pem"},"driver"`, 1)
+	allKeys := strings.Replace(rawConfig("firecracker", fcSection+cvSection+dkSection+nwSection, fcSupervise), `"driver"`, `"registry":{"credentials_file":"/etc/mica/registry.json","credential_helpers":{"helper.example":"example"},"ca_file":"/etc/mica/ca.pem"},"driver"`, 1)
 	cfg, err = app.ParseConfig([]byte(allKeys))
 	require.NoError(t, err)
-	assert.Equal(t, &app.RegistryConfig{CredentialsFile: "/etc/mvmd/registry.json", CredentialHelpers: map[string]string{"helper.example": "example"}, CAFile: "/etc/mvmd/ca.pem"}, cfg.Registry)
+	assert.Equal(t, &app.RegistryConfig{CredentialsFile: "/etc/mica/registry.json", CredentialHelpers: map[string]string{"helper.example": "example"}, CAFile: "/etc/mica/ca.pem"}, cfg.Registry)
 
 	// Control for the refusals of the image_store section: each mode, and the
 	// re-hash under digest-at-pull, is accepted.

@@ -112,7 +112,7 @@ func (nm names) ours() (map[string]netlink.Link, error) {
 
 // isTapName reports whether the name has the exact form tapName makes: the
 // prefix and 11 lowercase hexadecimal characters. A device of any other name,
-// "mvmd0" among them, is the operator's.
+// "mcad0" among them, is the operator's.
 func (nm names) isTapName(name string) bool {
 	rest, ok := strings.CutPrefix(name, nm.tap)
 	if !ok || len(rest) != tapHexLen {

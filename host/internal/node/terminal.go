@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // sigHUP ends a terminal's command when its client goes, as a closed
@@ -124,7 +124,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 }
 
 // relayTerminalInput writes each input line's data to the terminal, from
-// where mvmd last took it, and applies each resize, until the client closes
+// where micad last took it, and applies each resize, until the client closes
 // the input or the body ends.
 func relayTerminalInput(ctx context.Context, target *vm, container, execID string, lines *bufio.Scanner) error {
 	var offset uint64
@@ -164,15 +164,15 @@ func relayTerminalInput(ctx context.Context, target *vm, container, execID strin
 }
 
 // inputBackoff is the first and inputBackoffMax the longest wait before a
-// write of terminal input mvmd took none of is made again.
+// write of terminal input micad took none of is made again.
 const (
 	inputBackoff    = 5 * time.Millisecond
 	inputBackoffMax = 500 * time.Millisecond
 )
 
-// writeTerminalInput writes data at offset, again from mvmd's accepted
+// writeTerminalInput writes data at offset, again from micad's accepted
 // offset while the command has not taken all of it, and answers the offset
-// after it. A write mvmd took none of, as when the command reads no input,
+// after it. A write micad took none of, as when the command reads no input,
 // is made again after a wait that doubles up to inputBackoffMax, and is
 // back to inputBackoff once a write takes some.
 func writeTerminalInput(ctx context.Context, target *vm, container, execID string, offset uint64, data []byte, closing bool) (uint64, error) {
@@ -190,7 +190,7 @@ func writeTerminalInput(ctx context.Context, target *vm, container, execID strin
 			return end, nil
 		}
 		if accepted < offset {
-			return offset, fmt.Errorf("write input: mvmd took input to %d, before %d", accepted, offset)
+			return offset, fmt.Errorf("write input: micad took input to %d, before %d", accepted, offset)
 		}
 		if accepted == offset {
 			select {

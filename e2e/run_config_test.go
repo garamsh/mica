@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // secret stands for a secret: the value of the env var and the content of the file the tests below
@@ -165,7 +165,7 @@ func TestE2E_CreateRefusesAnInvalidRunConfiguration(t *testing.T) {
 		{"under /proc", func(r *v1alpha2.CreateMachineRequest) { r.Files = []*v1alpha2.File{file("/proc/x")} }, "/proc/x"},
 		{"under /sys", func(r *v1alpha2.CreateMachineRequest) { r.Files = []*v1alpha2.File{file("/sys/x")} }, "/sys/x"},
 		{"under /dev", func(r *v1alpha2.CreateMachineRequest) { r.Files = []*v1alpha2.File{file("/dev/x")} }, "/dev/x"},
-		{"under /run/mvmd", func(r *v1alpha2.CreateMachineRequest) { r.Files = []*v1alpha2.File{file("/run/mvmd/x")} }, "/run/mvmd/x"},
+		{"under /run/mica", func(r *v1alpha2.CreateMachineRequest) { r.Files = []*v1alpha2.File{file("/run/mica/x")} }, "/run/mica/x"},
 		{"mode above 07777", func(r *v1alpha2.CreateMachineRequest) {
 			r.Files = []*v1alpha2.File{{Path: "/etc/x", Content: []byte(secret), Mode: 0o10000}}
 		}, "/etc/x"},

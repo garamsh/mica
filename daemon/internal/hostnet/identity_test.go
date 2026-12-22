@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func nodeConfig() Config {
@@ -190,9 +190,9 @@ func TestTapName_IsStableDistinctAndFitsADevice(t *testing.T) {
 	assert.Equal(t, nm.tapName("a"), nm.tapName("a"))
 	assert.NotEqual(t, nm.tapName("a"), nm.tapName("b"))
 	assert.LessOrEqual(t, len(nm.tapName("a-very-long-machine-identifier-indeed")), 15, "a device name is at most 15 bytes")
-	assert.True(t, strings.HasPrefix(nm.tapName("a"), "mvmd"), "the default name keeps the taps every daemon made before")
-	assert.True(t, strings.HasPrefix(nm.slotName(0), "mvms"), "and the slots")
-	assert.Equal(t, "mvmd", nm.tables().inet.Name, "and the tables")
+	assert.True(t, strings.HasPrefix(nm.tapName("a"), "mcad"), "the default name's taps start with it and a d")
+	assert.True(t, strings.HasPrefix(nm.slotName(0), "mcas"), "its slots with it and an s")
+	assert.Equal(t, "mcad", nm.tables().inet.Name, "and its tables are named as the taps start")
 }
 
 func TestLinkLocalOf_IsTheEUI64AddressOfTheMAC(t *testing.T) {

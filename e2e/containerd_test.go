@@ -21,25 +21,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // The inputs of the containerd path, which `make test-e2e` builds or fetches.
 const (
-	envContainerd = "MVMD_E2E_CONTAINERD"
-	envCrictl     = "MVMD_E2E_CRICTL"
-	envShim       = "MVMD_E2E_SHIM"
-	envNodeAgent  = "MVMD_E2E_MVM_NODE"
+	envContainerd = "MICA_E2E_CONTAINERD"
+	envCrictl     = "MICA_E2E_CRICTL"
+	envShim       = "MICA_E2E_SHIM"
+	envNodeAgent  = "MICA_E2E_MICA_NODE"
 )
 
 // handlers is the containerd runtime handler, and RuntimeClass, of each Driver (ADR 0118 item 3).
-var handlers = map[string]string{"firecracker": "mvmd-light", "cloud-hypervisor": "mvmd-computer"}
+var handlers = map[string]string{"firecracker": "mica-light", "cloud-hypervisor": "mica-computer"}
 
 // A Pod of the Driver's handler runs as a kubelet runs it on a cluster node: containerd's CRI
-// plugin runs containerd-shim-mvmd-v2 under the drop-in the mvmd-node package ships, the shim
-// forwards to mvm-node, and mvm-node runs the Pod as one VM on the real mvmd and its container in
-// it (ADR 0193). Nothing arms the fencing deadline but mvm-node. The Pod and its container are
-// run, exec'd into, stopped and removed through crictl, and the VM is checked on mvmd.
+// plugin runs containerd-shim-mica-v2 under the drop-in the mica-node package ships, the shim
+// forwards to mica-node, and mica-node runs the Pod as one VM on the real micad and its container in
+// it (ADR 0193). Nothing arms the fencing deadline but mica-node. The Pod and its container are
+// run, exec'd into, stopped and removed through crictl, and the VM is checked on micad.
 func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testing.T) {
 	n := startNode(t)
 	handler := handlers[driver.driver]
@@ -49,9 +49,9 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 	image := n.registry.publish("pod", []string{"/bin/entry"}, layer(dir("bin"), executable("bin/entry", string(program))))
 	imageRef := image.Repository + "@" + image.Digest
 
-	require.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_NOT_ARMED, n.deadline(t).GetPhase(), "the deadline is not armed before mvm-node runs")
+	require.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_NOT_ARMED, n.deadline(t).GetPhase(), "the deadline is not armed before mica-node runs")
 	startNodeAgent(t, n, handler)
-	assert.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED, n.deadline(t).GetPhase(), "mvm-node armed the deadline before it served the shim")
+	assert.Equal(t, v1alpha2.DeadlinePhase_DEADLINE_PHASE_ARMED, n.deadline(t).GetPhase(), "mica-node armed the deadline before it served the shim")
 	cri := startContainerd(t, n, handler, imageRef)
 
 	cri.run(t, "pull", imageRef)
@@ -84,7 +84,7 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 	// The Pod's sandbox is its VM, made and started at runp.
 	podID := cri.run(t, "runp", "--runtime", handler, pod)
 	vm, err := n.client.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: podID})
-	require.NoError(t, err, "the Pod's VM is a Machine on mvmd")
+	require.NoError(t, err, "the Pod's VM is a Machine on micad")
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, vm.GetMachine().GetState())
 	assert.Equal(t, uint32(2), vm.GetMachine().GetResources().GetCpuCount(), "the vCPUs of the Pod's CPU limit")
 	assert.Equal(t, uint64(512<<20), vm.GetMachine().GetResources().GetMemoryBytes(), "the memory of the Pod's memory limit")
@@ -119,13 +119,13 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 // holding the run to go test's timeout.
 const startTimeout = 120 * time.Second
 
-// startNodeAgent runs the built mvm-node with the node's mvmd as the handler's runtime, as the
+// startNodeAgent runs the built mica-node with the node's micad as the handler's runtime, as the
 // chart's DaemonSet does with no API server to reach, and returns once it serves the shim API.
 func startNodeAgent(t *testing.T, n *node, handler string) *nodeAgent {
 	t.Helper()
 	dir := filepath.Join(n.work, "node-agent")
 	require.NoError(t, os.Mkdir(dir, 0o700))
-	a := runNodeAgent(t, n, handler, "mvm-node.log")
+	a := runNodeAgent(t, n, handler, "mica-node.log")
 	a.waitServing(t)
 	shimConfig, err := json.Marshal(map[string]string{"runtimeHandler": handler, "socket": a.socket})
 	require.NoError(t, err)
@@ -133,7 +133,7 @@ func startNodeAgent(t *testing.T, n *node, handler string) *nodeAgent {
 	return a
 }
 
-// nodeAgent is a running mvm-node of the node.
+// nodeAgent is a running mica-node of the node.
 type nodeAgent struct {
 	cmd     *exec.Cmd
 	exited  <-chan struct{}
@@ -141,7 +141,7 @@ type nodeAgent struct {
 	logFile string
 }
 
-// runNodeAgent starts mvm-node on the node's node-agent directory, its output in logName, and
+// runNodeAgent starts mica-node on the node's node-agent directory, its output in logName, and
 // returns without waiting for it to serve.
 func runNodeAgent(t *testing.T, n *node, handler, logName string) *nodeAgent {
 	t.Helper()
@@ -172,22 +172,22 @@ type crictlClient struct {
 	config string
 }
 
-// startContainerd runs containerd with its CRI plugin and the handlers' drop-in of the mvmd-node
+// startContainerd runs containerd with its CRI plugin and the handlers' drop-in of the mica-node
 // package, rewritten only to name the built shim and the test's shim configuration, trusting the
 // fixture registry, with imageRef as the Pods' sandbox image.
 func startContainerd(t *testing.T, n *node, handler, imageRef string) *crictlClient {
 	t.Helper()
 	dir := filepath.Join(n.work, "containerd")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "conf.d"), 0o700))
-	dropIn, err := os.ReadFile(filepath.Join("..", "packaging", "containerd", "20-mvmd.toml"))
+	dropIn, err := os.ReadFile(filepath.Join("..", "packaging", "containerd", "20-mica.toml"))
 	require.NoError(t, err)
 	rewritten := strings.NewReplacer(
-		"/usr/bin/containerd-shim-mvmd-v2", os.Getenv(envShim),
-		"/usr/share/mvmd-node/shim/", n.work+"/",
+		"/usr/bin/containerd-shim-mica-v2", os.Getenv(envShim),
+		"/usr/share/mica-node/shim/", n.work+"/",
 	).Replace(string(dropIn))
 	require.NotEqual(t, string(dropIn), rewritten, "the drop-in names the shim and its configuration where the test rewrites them")
 	require.Contains(t, rewritten, `runtimes.`+handler+`]`, "the drop-in declares the handler %s", handler)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "conf.d", "20-mvmd.toml"), []byte(rewritten), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conf.d", "20-mica.toml"), []byte(rewritten), 0o600))
 
 	certs := filepath.Join(dir, "certs.d", n.registry.host)
 	require.NoError(t, os.MkdirAll(certs, 0o700))

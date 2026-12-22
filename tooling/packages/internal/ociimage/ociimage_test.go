@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/tooling/packages/internal/ociimage"
+	"github.com/garamsh/mica/tooling/packages/internal/ociimage"
 )
 
 var created = time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
@@ -28,7 +28,7 @@ func tree(t *testing.T) string {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "manifest.yaml"), []byte("version: v1alpha1\n"), 0o644))
 	bin := filepath.Join(root, "rootfs", "usr", "local", "bin")
 	require.NoError(t, os.MkdirAll(bin, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "containerd-shim-mvmd-v2"), []byte("\x7fELF"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "containerd-shim-mica-v2"), []byte("\x7fELF"), 0o755))
 	return root
 }
 
@@ -114,10 +114,10 @@ func TestWrite_LayoutNamesEachBlobByItsDigest(t *testing.T) {
 	}
 	assert.Equal(t, []string{
 		"manifest.yaml", "rootfs/", "rootfs/usr/", "rootfs/usr/local/", "rootfs/usr/local/bin/",
-		"rootfs/usr/local/bin/containerd-shim-mvmd-v2",
+		"rootfs/usr/local/bin/containerd-shim-mica-v2",
 	}, names)
 	assert.Equal(t, int64(0o755), headers[len(headers)-1].Mode)
-	assert.Equal(t, []byte("\x7fELF"), layerFiles["rootfs/usr/local/bin/containerd-shim-mvmd-v2"])
+	assert.Equal(t, []byte("\x7fELF"), layerFiles["rootfs/usr/local/bin/containerd-shim-mica-v2"])
 }
 
 func TestWrite_SameTreeSameBytes(t *testing.T) {

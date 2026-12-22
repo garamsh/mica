@@ -6,9 +6,9 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/daemon/internal/events"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/events"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 var deadlineEvents = map[fencing.Event]v1alpha2.DeadlineEvent_Kind{

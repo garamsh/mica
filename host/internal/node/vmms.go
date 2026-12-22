@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/release"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/release"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 const (
@@ -27,8 +27,8 @@ type NodeAnnotator interface {
 	SetNodeAnnotation(ctx context.Context, name, key, value string) error
 }
 
-// VMMReporter writes on the Node the VMM each handler's mvmd starts and
-// restores VMs with, which mvmctl compares with a release's before an upgrade
+// VMMReporter writes on the Node the VMM each handler's micad starts and
+// restores VMs with, which mica compares with a release's before an upgrade
 // (ADR 0211).
 type VMMReporter struct {
 	release  string
@@ -37,7 +37,7 @@ type VMMReporter struct {
 	node     string
 	interval time.Duration
 	log      *slog.Logger
-	// known is each handler's VMM as its mvmd last answered.
+	// known is each handler's VMM as its micad last answered.
 	known map[string]release.VMM
 }
 
@@ -50,9 +50,9 @@ func NewVMMReporter(self string, runtimes Runtimes, nodes NodeAnnotator, node st
 	return &VMMReporter{release: self, runtimes: runtimes, nodes: nodes, node: node, interval: interval, log: log, known: map[string]release.VMM{}}
 }
 
-// Run reports as soon as every handler's mvmd has answered, asking again every
+// Run reports as soon as every handler's micad has answered, asking again every
 // vmmRetry, and at vmmGrace whether they have or not. Then it reports every
-// interval until ctx ends: a handler's mvmd can be replaced while the node
+// interval until ctx ends: a handler's micad can be replaced while the node
 // agent runs, and the Node made again without the annotation.
 func (r *VMMReporter) Run(ctx context.Context) {
 	start := time.Now()
@@ -70,7 +70,7 @@ func (r *VMMReporter) Run(ctx context.Context) {
 	}
 }
 
-// pass asks each handler's mvmd for its VMM and writes them, whether they
+// pass asks each handler's micad for its VMM and writes them, whether they
 // changed or not: the API server stores nothing for a patch that changes
 // nothing. A handler that does not answer keeps the VMM it last answered. One
 // that never has holds the write back, so that what an earlier node agent
@@ -100,7 +100,7 @@ func (r *VMMReporter) pass(ctx context.Context, late bool) bool {
 	return true
 }
 
-// vmmOf asks a handler's mvmd for its VMM, for vmmTimeout at most, so one that
+// vmmOf asks a handler's micad for its VMM, for vmmTimeout at most, so one that
 // hangs keeps no other handler's from being read.
 func vmmOf(ctx context.Context, runtime v1alpha2.RuntimeServiceClient) (release.VMM, error) {
 	ctx, cancel := context.WithTimeout(ctx, vmmTimeout)
@@ -109,16 +109,16 @@ func vmmOf(ctx context.Context, runtime v1alpha2.RuntimeServiceClient) (release.
 	if err != nil {
 		return release.VMM{}, err
 	}
-	// A node's mvmd serves one Driver (docs/architecture/driver.md).
+	// A node's micad serves one Driver (docs/architecture/driver.md).
 	for _, d := range info.GetDrivers() {
 		return release.VMM{Name: d.GetDriver().GetName(), Version: d.GetDriver().GetVersion()}, nil
 	}
-	return release.VMM{}, errors.New("its mvmd names no Driver")
+	return release.VMM{}, errors.New("its micad names no Driver")
 }
 
 // vmmReplaced says how the VMM a Machine runs in differs from the one its node
 // restores Machines with, which then refuses a snapshot of it. It is empty
-// where they are the same, for a Machine that runs in none, and for an mvmd of
+// where they are the same, for a Machine that runs in none, and for a micad of
 // a runtime API release before 15, which does not say.
 func vmmReplaced(m *v1alpha2.Machine) string {
 	runs, restores := m.GetVmmVersion(), m.GetDriver()

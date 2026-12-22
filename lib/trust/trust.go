@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // Digest is an artifact's sha256 digest, the subject every signature has to sign.

@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 // checkHostDirectory refuses a host directory the supervisor cannot serve
@@ -106,7 +106,7 @@ func virtiofsdArgs(d *pb.HostDirectory, shared string) []string {
 // openBeneath opens path, which lies strictly below root, as a directory in one
 // openat2 call that resolves it beneath root and follows no link: the check that
 // it is inside the root and the open are the same act, so a link put in the
-// path after mvmd resolved it makes the call fail and leads nowhere. The result
+// path after micad resolved it makes the call fail and leads nowhere. The result
 // is an O_PATH descriptor of that directory.
 func openBeneath(root, path string) (*os.File, error) {
 	rel, err := filepath.Rel(root, path)
@@ -129,7 +129,7 @@ func openBeneath(root, path string) (*os.File, error) {
 }
 
 // openHostDirectory opens the directory of d beneath its root and checks the
-// directory it opened, not the name: it is owned by the user and group mvmd
+// directory it opened, not the name: it is owned by the user and group micad
 // resolved it to, which are not root.
 func openHostDirectory(d *pb.HostDirectory) (*os.File, error) {
 	f, err := openBeneath(d.GetRoot(), d.GetPath())
@@ -240,7 +240,7 @@ func cloneDirectory(dir *os.File) (*os.File, error) {
 // guest sees the directory without it. It returns only on a failure.
 func serveMain(args []string) int {
 	fail := func(format string, a ...any) int {
-		fmt.Fprintf(os.Stderr, "mvmd-supervisor: serve the host directory: "+format+"\n", a...)
+		fmt.Fprintf(os.Stderr, "micad-supervisor: serve the host directory: "+format+"\n", a...)
 		return 1
 	}
 	if len(args) < 3 {

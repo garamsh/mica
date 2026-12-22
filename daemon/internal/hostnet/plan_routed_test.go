@@ -17,7 +17,7 @@ func TestPlan_NamesTheMachinesRoutedPrefixesAtItsTapAndItsPostroutingRule(t *tes
 
 	msgs := planOf(t, m)
 	var tap []byte
-	for _, r := range rulesIn(msgs, netdev, "mvmdtest") {
+	for _, r := range rulesIn(msgs, netdev, "mcadtest") {
 		tap = append(tap, r.raw...)
 	}
 	for _, p := range m.routed {
@@ -32,7 +32,7 @@ func TestPlan_NamesTheMachinesRoutedPrefixesAtItsTapAndItsPostroutingRule(t *tes
 
 	bare := planOf(t, testMachine(true, true))
 	var bareTap []byte
-	for _, r := range rulesIn(bare, netdev, "mvmdtest") {
+	for _, r := range rulesIn(bare, netdev, "mcadtest") {
 		bareTap = append(bareTap, r.raw...)
 	}
 	assert.False(t, bytes.Contains(bareTap, r4.Addr().AsSlice()), "control: a Machine with no routed prefix admits none")

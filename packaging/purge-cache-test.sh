@@ -52,8 +52,8 @@ run() {
   "$tool" <"$urls" >"$STUB/stdout" 2>"$STUB/stderr"
 }
 
-seq -f 'https://dl.test/mvmd/v1/f%g' 1 65 >"$work/many"
-printf 'https://dl.test/mvmd/v1/f1\n\n' >>"$work/many"
+seq -f 'https://dl.test/mica/v1/f%g' 1 65 >"$work/many"
+printf 'https://dl.test/mica/v1/f1\n\n' >>"$work/many"
 run "$work/many" "200 $ok" "200 $ok" "200 $ok" || { cat "$STUB/stderr" >&2; fail "65 URLs did not purge"; }
 [ "$(cat "$STUB/n")" -eq 3 ] || fail "65 URLs (one repeated, one blank line) were not 3 calls of at most 30"
 for i in 1 2 3; do

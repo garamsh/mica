@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 
-	"github.com/garamsh/mvmd/daemon/internal/app"
+	"github.com/garamsh/mica/daemon/internal/app"
 )
 
 // A daemon told to stop in the instant between its readiness and its first

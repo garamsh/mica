@@ -5,7 +5,7 @@ package held
 import (
 	"fmt"
 
-	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
+	"github.com/garamsh/mica/daemon/internal/nodecapacity"
 )
 
 // Reader reads the measured capacity of the Reader it wraps and sets the

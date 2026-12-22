@@ -3,7 +3,7 @@ package forward
 import (
 	"context"
 
-	"github.com/garamsh/mvmd/lib/shimapi/v1alpha1"
+	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 )
 
 // Create forwards a create with what the bundle says: whether the container

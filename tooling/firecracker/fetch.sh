@@ -13,7 +13,7 @@
 # with the digest pinned here and not the one read back from the file, so a test that checks a file
 # against it checks it against the pin, and names Firecracker's version. It also receives
 # firecracker-notices/, the licence notices the Firecracker release tarball carries (LICENSE, NOTICE
-# and THIRD-PARTY), each verified by its own pin, which the mvm-vmm-firecracker package installs
+# and THIRD-PARTY), each verified by its own pin, which the mica-vmm-firecracker package installs
 # beside the binary (ADR 0090). Files already there that match their pins are not fetched again.
 set -euo pipefail
 
@@ -118,7 +118,7 @@ else
 fi
 
 {
-  echo "MVMD_FIRECRACKER=$out/firecracker"
-  echo "MVMD_FIRECRACKER_SHA256=$fc_bin_sha256"
-  echo "MVMD_FIRECRACKER_VERSION=$FIRECRACKER_VERSION"
+  echo "MICA_FIRECRACKER=$out/firecracker"
+  echo "MICA_FIRECRACKER_SHA256=$fc_bin_sha256"
+  echo "MICA_FIRECRACKER_VERSION=$FIRECRACKER_VERSION"
 } >"$out/inputs.env"

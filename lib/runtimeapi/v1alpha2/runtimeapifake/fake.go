@@ -35,11 +35,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // Version is the API version the fake serves, as runtime info names it.
-const Version = "mvmd.runtime.v1alpha2"
+const Version = "mica.runtime.v1alpha2"
 
 // DriverName and DriverVersion name the fake's one Driver in runtime info and on each Machine.
 const (

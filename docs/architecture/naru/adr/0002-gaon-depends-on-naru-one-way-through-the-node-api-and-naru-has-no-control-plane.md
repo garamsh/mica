@@ -9,14 +9,14 @@ Drafted for garamsh/naru#2. The direction is the project owner's, recorded in ga
 
 ## Context
 
-- **naru's scope is the Node** (Discussion #3 decision 4): the OS image, init as PID 1, a small node API (apply config, upgrade, reset, status) and the installer. naru builds and manages the host kernel and the guest kernel (decision 6, [ADR 0003](./0003-naru-deploys-and-supervises-mvmd-builds-both-kernels-and-carries-mvmds-deployment-constraints.md)).
+- **naru's scope is the Node** (Discussion #3 decision 4): the OS image, init as PID 1, a small node API (apply config, upgrade, reset, status) and the installer. naru builds and manages the host kernel and the guest kernel (decision 6, [ADR 0003](./0003-naru-deploys-and-supervises-micad-builds-both-kernels-and-carries-micads-deployment-constraints.md)).
 - **Management of Nodes and clusters, and multi-cluster, are gaon's** (decision 5): gaon's resources and controllers. The owner's first proposal put a fleet manager in naru; that gave two control planes and two multi-cluster layers, and moving it into gaon leaves one API, one CLI, one authorization and one set of certificates (§결정 5의 이유, first bullet).
 - **The split inside a Node stays** (§결정 5의 이유, second bullet), for three reasons:
   - PID 1 stopping stops the Node, so no orchestrator logic (watch, lease, wake decisions) runs in it.
   - A first Node has to take configuration before gaon exists, so the Node takes it through an API of its own.
   - gaon has to be testable in a development environment and in CI without naru.
-- **naru starts the services its configuration names** (decisions 5 and 7): mvmd, gaon's Node Agent and gaon's control plane. The control plane runs as host services and not inside Machines, which avoids gaon having to start itself on a first Node.
-- **gaon's record agrees** at the commit above: its Decision 3 says naru owns the node OS, its installation and upgrade and the guest kernel, does not know gaon's resource API, starts gaon's control-plane services as host services and the Node Agent and mvmd as configured services, and that the node API (apply config, upgrade, reset, status) is naru's to define with its shape undecided. Its Decision 4 makes the dependencies gaon to mvmd and gaon to naru.
+- **naru starts the services its configuration names** (decisions 5 and 7): micad, gaon's Node Agent and gaon's control plane. The control plane runs as host services and not inside Machines, which avoids gaon having to start itself on a first Node.
+- **gaon's record agrees** at the commit above: its Decision 3 says naru owns the node OS, its installation and upgrade and the guest kernel, does not know gaon's resource API, starts gaon's control-plane services as host services and the Node Agent and micad as configured services, and that the node API (apply config, upgrade, reset, status) is naru's to define with its shape undecided. Its Decision 4 makes the dependencies gaon to micad and gaon to naru.
 - **The network driver interface reaches naru** ([discussioncomment-19533869](https://github.com/garamsh/discussions/discussions/2#discussioncomment-19533869), project owner, 2026-11-11). The interface takes CSI's shape with gaon as the caller, and connectivity between Nodes is host configuration that reaches naru's Node configuration. How Nodes connect (direct routing, WireGuard, overlay) is not decided, so this ADR takes no side on it.
 - **Two repositories** (decision 8). Merging them is revisited if changes during the three-node bootstrap phase keep needing both.
 

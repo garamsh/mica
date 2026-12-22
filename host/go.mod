@@ -1,14 +1,14 @@
-module github.com/garamsh/mvmd/host
+module github.com/garamsh/mica/host
 
 go 1.26.0
 
 require (
-	github.com/garamsh/mvmd/lib/atomicfile v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/nodeapi v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
-	github.com/garamsh/mvmd/lib/shimapi v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/workspaceapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/atomicfile v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/nodeapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/release v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/runtimeapi v0.0.0
+	github.com/garamsh/mica/lib/shimapi v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/workspaceapi v0.0.0-00010101000000-000000000000
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/grpc v1.86.0
@@ -114,7 +114,7 @@ require (
 )
 
 require (
-	github.com/garamsh/mvmd/lib/metrics v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/metrics v0.0.0-00010101000000-000000000000
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0
@@ -122,7 +122,7 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/metrics => ../lib/metrics
+replace github.com/garamsh/mica/lib/metrics => ../lib/metrics
 
 require (
 	github.com/garamsh/sluice/sealed v0.1.0-dev.5
@@ -143,30 +143,30 @@ require (
 )
 
 require (
-	github.com/garamsh/mvmd/lib/plugin v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/podpolicy v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/telemetry v0.0.0-00010101000000-000000000000
-	github.com/garamsh/mvmd/lib/trust v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/plugin v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/podpolicy v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/telemetry v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mica/lib/trust v0.0.0-00010101000000-000000000000
 	github.com/garamsh/sluice/egressapi v0.1.0-dev.5
 	golang.org/x/sync v0.25.0 // indirect
 )
 
-replace github.com/garamsh/mvmd/lib/atomicfile => ../lib/atomicfile
+replace github.com/garamsh/mica/lib/atomicfile => ../lib/atomicfile
 
-replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
+replace github.com/garamsh/mica/lib/runtimeapi => ../lib/runtimeapi
 
-replace github.com/garamsh/mvmd/lib/nodeapi => ../lib/nodeapi
+replace github.com/garamsh/mica/lib/nodeapi => ../lib/nodeapi
 
-replace github.com/garamsh/mvmd/lib/shimapi => ../lib/shimapi
+replace github.com/garamsh/mica/lib/shimapi => ../lib/shimapi
 
-replace github.com/garamsh/mvmd/lib/podpolicy => ../lib/podpolicy
+replace github.com/garamsh/mica/lib/podpolicy => ../lib/podpolicy
 
-replace github.com/garamsh/mvmd/lib/telemetry => ../lib/telemetry
+replace github.com/garamsh/mica/lib/telemetry => ../lib/telemetry
 
-replace github.com/garamsh/mvmd/lib/workspaceapi => ../lib/workspaceapi
+replace github.com/garamsh/mica/lib/workspaceapi => ../lib/workspaceapi
 
-replace github.com/garamsh/mvmd/lib/plugin => ../lib/plugin
+replace github.com/garamsh/mica/lib/plugin => ../lib/plugin
 
-replace github.com/garamsh/mvmd/lib/trust => ../lib/trust
+replace github.com/garamsh/mica/lib/trust => ../lib/trust
 
-replace github.com/garamsh/mvmd/lib/release => ../lib/release
+replace github.com/garamsh/mica/lib/release => ../lib/release

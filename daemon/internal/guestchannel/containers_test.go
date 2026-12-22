@@ -11,8 +11,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/garamsh/mvmd/daemon/internal/guestapi/v1alpha1"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/guestapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 func (a *agent) container(call, name string, state guestv1alpha1.ContainerState) (*guestv1alpha1.Container, error) {

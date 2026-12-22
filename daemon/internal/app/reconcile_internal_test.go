@@ -11,16 +11,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/boltstore"
-	"github.com/garamsh/mvmd/daemon/internal/bootclock"
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/lib/runtimeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/daemon/internal/boltstore"
+	"github.com/garamsh/mica/daemon/internal/bootclock"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/lib/runtimeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 func config(t *testing.T) Config {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "mvmd")
+	dir, err := os.MkdirTemp("", "micad")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return Config{

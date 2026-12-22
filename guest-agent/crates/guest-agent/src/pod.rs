@@ -3,7 +3,7 @@
 //! volumes, and each container's root, mount namespace and PID namespace.
 //!
 //! A container's root is assembled in the agent's mount namespace under
-//! `/run/mvmd/containers/<name>/root`, a shared mount, so what the agent mounts there later (a
+//! `/run/mica/containers/<name>/root`, a shared mount, so what the agent mounts there later (a
 //! plugin's trees) reaches the container's namespace, a slave copy that has pivoted into it.
 //!
 //! The guest has no user namespace and no device cgroup, so a container's root keeps
@@ -47,13 +47,13 @@ use crate::uuid::Filesystem;
 const DISK: &str = "/mnt/disk";
 const NEW_ROOT: &str = "/mnt/root";
 /// Where each container's root, files and run state are, by its name.
-const CONTAINERS: &str = "/run/mvmd/containers";
+const CONTAINERS: &str = "/run/mica/containers";
 /// Where a memory or an image volume is mounted, by its name.
-const MEMORY_VOLUMES: &str = "/run/mvmd/volumes";
+const MEMORY_VOLUMES: &str = "/run/mica/volumes";
 /// The reaper's root: an empty directory no one may write to.
-const REAPER_ROOT: &str = "/run/mvmd/reaper";
+const REAPER_ROOT: &str = "/run/mica/reaper";
 /// The Pod's one `/dev/shm`.
-const SHM: &str = "/run/mvmd/shm";
+const SHM: &str = "/run/mica/shm";
 const CGROUP: &str = "/sys/fs/cgroup";
 /// The cgroup under which each container has its own; the agent is outside it.
 const POD_GROUP: &str = "/sys/fs/cgroup/pod";
@@ -512,7 +512,7 @@ impl Pod for LinuxPod {
             MsFlags::empty(),
             Some("mode=0755"),
         )?;
-        let agent = Path::new(NEW_ROOT).join("run/mvmd");
+        let agent = Path::new(NEW_ROOT).join("run/mica");
         create_parents(&agent)?;
         fs::set_permissions(&agent, fs::Permissions::from_mode(0o700))?;
         let moves = [
@@ -1349,7 +1349,7 @@ mod tests {
             if !root_or_rerun("a_container_past_its_memory_bound_is_killed")? {
                 return Ok(());
             }
-            let parent = Path::new(CGROUP).join(format!("mvmd-test-oom-{}", std::process::id()));
+            let parent = Path::new(CGROUP).join(format!("mica-test-oom-{}", std::process::id()));
             fs::create_dir(&parent)?;
             let result = (|| -> io::Result<std::process::ExitStatus> {
                 fs::write(parent.join("cgroup.subtree_control"), CONTROLLERS)?;

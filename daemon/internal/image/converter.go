@@ -3,7 +3,7 @@ package image
 import (
 	"context"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // ConverterPort is the port the converter listens on in its microVM

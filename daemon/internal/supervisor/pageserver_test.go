@@ -8,22 +8,22 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
+	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
 var (
-	chunkA = "/var/lib/mvmd/snapshots/blobs/sha256/" + strings.Repeat("a", 64)
-	chunkB = "/var/lib/mvmd/snapshots/blobs/sha256/" + strings.Repeat("b", 64)
+	chunkA = "/var/lib/mica/snapshots/blobs/sha256/" + strings.Repeat("a", 64)
+	chunkB = "/var/lib/mica/snapshots/blobs/sha256/" + strings.Repeat("b", 64)
 )
 
 func pageServerStart() *pb.StartRequest {
 	return &pb.StartRequest{
 		Uid: 1001, Gid: 1001,
-		RunDir: "/var/lib/mvmd/run/m", RunDirInPath: "/run", Cgroup: "/sys/fs/cgroup/mvmd/m",
+		RunDir: "/var/lib/mica/run/m", RunDirInPath: "/run", Cgroup: "/sys/fs/cgroup/mica/m",
 		PageServer: &pb.PageServer{
-			Index:  "/var/lib/mvmd/snapshots/unpacked/x/state/snapshot.mem.chunks",
+			Index:  "/var/lib/mica/snapshots/unpacked/x/state/snapshot.mem.chunks",
 			Chunks: []string{chunkA, chunkB},
-			Socket: "/var/lib/mvmd/run/m/memory.sock",
+			Socket: "/var/lib/mica/run/m/memory.sock",
 		},
 	}
 }
@@ -38,7 +38,7 @@ func TestCheckPageServer(t *testing.T) {
 		"an upper-case digest":       func(r *pb.StartRequest) { r.PageServer.Chunks[0] = "/blobs/" + strings.Repeat("A", 64) },
 		"a chunk given twice":        func(r *pb.StartRequest) { r.PageServer.Chunks[1] = "/other/" + strings.Repeat("a", 64) },
 		"a socket outside":           func(r *pb.StartRequest) { r.PageServer.Socket = "/tmp/memory.sock" },
-		"a socket below the run dir": func(r *pb.StartRequest) { r.PageServer.Socket = "/var/lib/mvmd/run/m/d/memory.sock" },
+		"a socket below the run dir": func(r *pb.StartRequest) { r.PageServer.Socket = "/var/lib/mica/run/m/d/memory.sock" },
 	} {
 		req := pageServerStart()
 		change(req)
@@ -51,10 +51,10 @@ func TestCheckPageServer(t *testing.T) {
 // no device node and no tap, so a network namespace of its own.
 func TestPageServerRequest(t *testing.T) {
 	req := pageServerStart()
-	got := pageServerRequest("/usr/bin/mvmd-supervisor", req)
+	got := pageServerRequest("/usr/bin/micad-supervisor", req)
 	want := &pb.StartRequest{
 		Process: &pb.Process{
-			Executable: "/usr/bin/mvmd-supervisor",
+			Executable: "/usr/bin/micad-supervisor",
 			Args:       []string{"serve-memory", "/snapshot/memory.chunks", "/snapshot/chunks", "/run/memory.sock"},
 			BootFiles: []*pb.BlockDevice{
 				{Path: req.PageServer.Index, InPath: "/snapshot/memory.chunks", ReadOnly: true},

@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/diskdevice"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/diskdevice"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 // ejectWait bounds how long DetachDisk waits for the guest to eject a device.
@@ -21,7 +21,7 @@ const ejectPoll = 50 * time.Millisecond
 
 // AttachDisk implements machine.Driver. The VMM opens what is in its root,
 // which the supervisor fixed at its start, so the disk's file is hard linked
-// into the run directory, the one place mvmd adds files to a VMM that is
+// into the run directory, the one place micad adds files to a VMM that is
 // running (ADR 0015), and the device is added at that path (PUT /vm.add-disk).
 // It is a virtio-pci device, and the VMM tells the guest of it by an ACPI
 // notification (docs/hotplug.md); what the guest does with that is the guest

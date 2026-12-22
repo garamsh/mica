@@ -25,11 +25,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// node is a running mvmd, the built binary, with the selected Driver over the pinned inputs,
+// node is a running micad, the built binary, with the selected Driver over the pinned inputs,
 // a state directory on an ext4 with fs-verity, and the fixture registry it trusts.
 type node struct {
 	t        *testing.T
@@ -93,7 +93,7 @@ func (n *node) writeRegistryCredential(user, password string) {
 // startNodeWith is startNode with changes to the node's configuration.
 func startNodeWith(t *testing.T, options ...nodeOption) *node {
 	t.Helper()
-	work, err := os.MkdirTemp("", "mvmd-e2e-")
+	work, err := os.MkdirTemp("", "mica-e2e-")
 	require.NoError(t, err)
 	// The VMMs run as users of the node's UID range, which pass through this directory.
 	require.NoError(t, os.Chmod(work, 0o755))
@@ -123,7 +123,7 @@ func startNodeWith(t *testing.T, options ...nodeOption) *node {
 	require.NoError(t, os.Mkdir(supervisors, 0o755))
 	n.cgroups = []string{supervisors, base, base + "-conversion"}
 
-	n.socket = filepath.Join(work, "mvmd.sock")
+	n.socket = filepath.Join(work, "micad.sock")
 	config := map[string]any{
 		"socket":    map[string]any{"path": n.socket, "mode": "0600"},
 		"state_dir": n.stateDir,
@@ -165,10 +165,10 @@ func startNodeWith(t *testing.T, options ...nodeOption) *node {
 	}
 	raw, err := json.Marshal(config)
 	require.NoError(t, err)
-	n.configFile = filepath.Join(work, "mvmd.json")
+	n.configFile = filepath.Join(work, "micad.json")
 	require.NoError(t, os.WriteFile(n.configFile, raw, 0o600))
 
-	n.logFile, err = os.Create(filepath.Join(work, "mvmd.log"))
+	n.logFile, err = os.Create(filepath.Join(work, "micad.log"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = n.logFile.Close() })
 	t.Cleanup(n.stop)
@@ -187,9 +187,9 @@ func startNodeWith(t *testing.T, options ...nodeOption) *node {
 // answers, which it does after the daemon has reattached to the Machines that are running.
 func (n *node) startDaemon() {
 	n.t.Helper()
-	// The daemon, its supervisors and their virtiofsd keep only the capabilities mvmd.service
+	// The daemon, its supervisors and their virtiofsd keep only the capabilities micad.service
 	// bounds them to, so a call that needs one the unit leaves out fails here as on a host.
-	args := []string{"--bounding-set", unitBoundingSet(n.t), "--", os.Getenv(envMvmd), "-config", n.configFile}
+	args := []string{"--bounding-set", unitBoundingSet(n.t), "--", os.Getenv(envMicad), "-config", n.configFile}
 	if n.bootIDFile != "" {
 		// A mount namespace of the daemon's own in which only /proc is private, so that the bind
 		// reaches no other process while every other mount propagates as it does without it. The
@@ -223,11 +223,11 @@ func (n *node) startDaemon() {
 	}
 }
 
-// unitBoundingSet returns the CapabilityBoundingSet of packaging/systemd/mvmd.service as setpriv's
+// unitBoundingSet returns the CapabilityBoundingSet of packaging/systemd/micad.service as setpriv's
 // --bounding-set takes it: every capability dropped, then each the unit names added again.
 func unitBoundingSet(t *testing.T) string {
 	t.Helper()
-	unit, err := os.ReadFile(filepath.Join("..", "packaging", "systemd", "mvmd.service"))
+	unit, err := os.ReadFile(filepath.Join("..", "packaging", "systemd", "micad.service"))
 	require.NoError(t, err)
 	for line := range strings.SplitSeq(string(unit), "\n") {
 		names, ok := strings.CutPrefix(line, "CapabilityBoundingSet=")
@@ -242,7 +242,7 @@ func unitBoundingSet(t *testing.T) string {
 		}
 		return strings.Join(set, ",")
 	}
-	t.Fatal("mvmd.service sets no CapabilityBoundingSet")
+	t.Fatal("micad.service sets no CapabilityBoundingSet")
 	return ""
 }
 
@@ -261,7 +261,7 @@ func (n *node) dial(socket string, exited <-chan error) v1alpha2.RuntimeServiceC
 	for time.Now().Before(deadline) {
 		select {
 		case err := <-exited:
-			n.t.Fatalf("mvmd exited before it served: %v\n%s", err, n.log())
+			n.t.Fatalf("micad exited before it served: %v\n%s", err, n.log())
 		default:
 		}
 		if _, err := os.Stat(socket); err == nil {
@@ -275,17 +275,17 @@ func (n *node) dial(socket string, exited <-chan error) v1alpha2.RuntimeServiceC
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	n.t.Fatalf("mvmd did not serve %s within 60s\n%s", socket, n.log())
+	n.t.Fatalf("micad did not serve %s within 60s\n%s", socket, n.log())
 	return nil
 }
 
 // log is what the daemon wrote, which a failing test prints.
 func (n *node) log() string {
-	b, err := os.ReadFile(filepath.Join(n.work, "mvmd.log"))
+	b, err := os.ReadFile(filepath.Join(n.work, "micad.log"))
 	if err != nil {
 		return "no daemon log: " + err.Error()
 	}
-	return "mvmd log:\n" + string(b)
+	return "micad log:\n" + string(b)
 }
 
 // stopDaemon ends the daemon with SIGTERM, and with a kill if it has not ended in 30 seconds.
@@ -554,7 +554,7 @@ func (n *node) firstLineOf(t *testing.T, ctx context.Context, machine, execID st
 
 // entryProgram builds testdata/entry once as a static binary for the guest's architecture.
 var entryProgram = sync.OnceValues(func() ([]byte, error) {
-	out, err := os.MkdirTemp("", "mvmd-e2e-entry-")
+	out, err := os.MkdirTemp("", "mica-e2e-entry-")
 	if err != nil {
 		return nil, err
 	}
@@ -592,7 +592,7 @@ func (n *node) erofsOf(t *testing.T, digest string) string {
 	}
 	readJSON(t, filepath.Join(images, "index.json"), &index)
 	for _, entry := range index.Manifests {
-		if entry.Annotations["io.mvmd.image.digest"] != digest {
+		if entry.Annotations["io.mica.image.digest"] != digest {
 			continue
 		}
 		var manifest struct {

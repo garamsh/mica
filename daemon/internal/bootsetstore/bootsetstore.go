@@ -1,4 +1,4 @@
-// Package bootsetstore is mvmd's store of the boot sets a client added (ADR
+// Package bootsetstore is micad's store of the boot sets a client added (ADR
 // 0063): each is one directory of the node's boot-sets directory, holding the
 // kernel and the initrd read-only and the digests both were added with. A set
 // becomes visible by one rename of a directory built outside the boot sets, so
@@ -20,7 +20,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var _ machine.BootSetStore = (*Store)(nil)

@@ -9,12 +9,12 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"github.com/garamsh/mvmd/daemon/internal/instrument"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/instrument"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
-// operations collects the mvmd.driver.operation values r recorded.
+// operations collects the mica.driver.operation values r recorded.
 func operations(t *testing.T, r *sdkmetric.ManualReader) []string {
 	t.Helper()
 	var rm metricdata.ResourceMetrics

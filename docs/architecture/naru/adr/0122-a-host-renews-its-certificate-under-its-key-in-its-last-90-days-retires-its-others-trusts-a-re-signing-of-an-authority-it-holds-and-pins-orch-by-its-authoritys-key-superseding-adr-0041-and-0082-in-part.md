@@ -1,6 +1,6 @@
 # ADR 0122: a host renews its certificate under its key in its last 90 days, retires its others, trusts a re-signing of an authority it holds, and pins orch by its authority's key, superseding ADR 0041 and ADR 0082 in part
 
-> Status: retired by PR #1250: a host's renewal was removed with mvm-hostd and orch (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: a host's renewal was removed with mica-hostd and orch (garamsh/mica#1148); it was accepted
 > Date: 2026-11-28
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

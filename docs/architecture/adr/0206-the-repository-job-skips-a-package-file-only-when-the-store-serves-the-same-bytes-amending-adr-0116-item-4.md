@@ -9,7 +9,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 [ADR 0116](./0116-the-release-workflow-builds-the-signed-apt-and-dnf-repositories-of-every-release-that-is-not-a-pre-release-from-the-store-and-puts-them-under-apt-of-the-release-prefix-amending-adr-0095-item-5.md) item 4 skips a package file that the public address serves at the same size. Item 3 signs every `.rpm` again. `rpmsign --addsign` leaves a file alone when it already carries the signature of the same key, so while one key signs every release the bytes do not change. When the key that signs is not the one that signed the release, such as after a new signing subkey, each run writes a new signature into a file of the same size.
 
-The job was rehearsed on 2026-12-22 against a local S3 store holding the packages of `v0.1.0-dev.22`, with a key other than theirs. The second run skipped every `.rpm` by size and put `repodata/` listing the digests of the newly signed files, and `dnf install mvmd` in a Fedora container failed with `checksum doesn't match`.
+The job was rehearsed on 2026-12-22 against a local S3 store holding the packages of `v0.1.0-dev.22`, with a key other than theirs. The second run skipped every `.rpm` by size and put `repodata/` listing the digests of the newly signed files, and `dnf install micad` in a Fedora container failed with `checksum doesn't match`.
 
 ## Decision
 

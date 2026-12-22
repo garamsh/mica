@@ -64,10 +64,10 @@ func (s *Store) requireImagesDirs() error {
 			return fmt.Errorf("the owner of %s cannot be read", d)
 		}
 		if int(st.Uid) != os.Geteuid() {
-			return fmt.Errorf("%s is owned by user %d, not by mvmd's user %d", d, st.Uid, os.Geteuid())
+			return fmt.Errorf("%s is owned by user %d, not by micad's user %d", d, st.Uid, os.Geteuid())
 		}
 		if perm := info.Mode().Perm(); perm&0o022 != 0 {
-			return fmt.Errorf("%s has the mode %04o, which lets a user other than mvmd's write it; remove the group and other write bits", d, perm)
+			return fmt.Errorf("%s has the mode %04o, which lets a user other than micad's write it; remove the group and other write bits", d, perm)
 		}
 	}
 	return nil
@@ -89,7 +89,7 @@ func (s *Store) checkDigestAtPull(path string, layer descriptor, hexSum string) 
 	case !ok:
 		return errors.New("its owner cannot be read")
 	case int(st.Uid) != os.Geteuid():
-		return fmt.Errorf("is owned by user %d, not by mvmd's user %d", st.Uid, os.Geteuid())
+		return fmt.Errorf("is owned by user %d, not by micad's user %d", st.Uid, os.Geteuid())
 	case info.Size() != layer.Size:
 		return fmt.Errorf("has the size %d, recorded as %d", info.Size(), layer.Size)
 	}

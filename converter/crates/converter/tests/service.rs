@@ -392,9 +392,9 @@ async fn init_prepares_serves_one_conversion_and_powers_off() -> Result {
             "prepare",
             "output_device",
             "power_off",
-            "console: mvmd-converter: failed to power off: injected failure",
+            "console: mica-converter: failed to power off: injected failure",
             "restart",
-            "console: mvmd-converter: failed to restart: injected failure",
+            "console: mica-converter: failed to restart: injected failure",
             "halt",
         ]
     );
@@ -415,7 +415,7 @@ async fn init_reports_a_step_that_failed_on_the_console_and_powers_off() -> Resu
         entries[..3],
         [
             "prepare",
-            "console: mvmd-converter: failed to prepare the VM: no sysfs",
+            "console: mica-converter: failed to prepare the VM: no sysfs",
             "power_off"
         ]
     );
@@ -444,7 +444,7 @@ async fn init_reports_a_listener_that_could_not_be_bound() -> Result {
         [
             "prepare",
             "output_device",
-            "console: mvmd-converter: failed to listen for mvmd: no vsock",
+            "console: mica-converter: failed to listen for micad: no vsock",
             "power_off"
         ]
     );

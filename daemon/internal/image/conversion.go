@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // convert runs ADR 0007 step 6: it boots the converter VM, has it convert the

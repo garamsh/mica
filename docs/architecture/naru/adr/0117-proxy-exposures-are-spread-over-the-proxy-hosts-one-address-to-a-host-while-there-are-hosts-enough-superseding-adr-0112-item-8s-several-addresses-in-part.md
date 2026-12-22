@@ -1,6 +1,6 @@
 # ADR 0117: Proxy exposures are spread over the proxy hosts, one address to a host while there are hosts enough, superseding ADR 0112 item 8's "Several addresses" in part
 
-> Status: retired by PR #1250: mvm-proxy was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: mica-proxy was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-11-25
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

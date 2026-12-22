@@ -20,7 +20,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // fakeRuntime is an in-memory runtime API: machines change state as asked,
@@ -74,7 +74,7 @@ type fakeRuntime struct {
 	snapshotErr error
 	onSnapshot  func(id string)
 	// snapshotting is the id of a snapshot a SnapshotMachine is still
-	// writing, as mvmd's of a caller that stopped waiting is: unlisted, and
+	// writing, as micad's of a caller that stopped waiting is: unlisted, and
 	// its DeleteSnapshot refused.
 	snapshotting string
 	// onPull, onStart and onRestore, when set, are called first by each
@@ -105,7 +105,7 @@ type fakeRuntime struct {
 	// outside mu.
 	onReadFile func(path string)
 	// outputGone, by machine, is the earliest offset of its entrypoint's
-	// output mvmd still holds: a read from before it is answered gone.
+	// output micad still holds: a read from before it is answered gone.
 	outputGone map[string]uint64
 	// layerDir is the node's layer directory, where AttachLayer finds the
 	// file of a digest; layers are each machine's attached layers and the
@@ -206,7 +206,7 @@ func (f *fakeRuntime) setState(id string, s v1alpha2.MachineState) {
 }
 
 // endContainers ends the running containers of a machine that went down, as
-// mvmd does: each exits 255.
+// micad does: each exits 255.
 func (f *fakeRuntime) endContainers(id string) {
 	for _, c := range f.ctrs[id] {
 		if c.exec != nil && c.exec.record == nil {
@@ -321,7 +321,7 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachi
 	if _, ok := f.machines[req.GetMachineId()]; ok {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_CONFLICT, "machine exists")
 	}
-	// mvmd refuses these (daemon/internal/machine/lifecycle.go validateCreate).
+	// micad refuses these (daemon/internal/machine/lifecycle.go validateCreate).
 	switch {
 	case req.GetResources().GetCpuCount() == 0 || req.GetResources().GetMemoryBytes() == 0:
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the Machine needs at least one vCPU and some memory")
@@ -433,7 +433,7 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 	for _, l := range f.layers[req.GetMachineId()] {
 		m.Layers = append(m.Layers, &v1alpha2.Layer{Digest: l.digest})
 	}
-	// A probe the guest has sent no result for is UNKNOWN, as mvmd reports it
+	// A probe the guest has sent no result for is UNKNOWN, as micad reports it
 	// (RA-42).
 	var probes []*v1alpha2.Probe
 	for _, c := range f.ctrs[req.GetMachineId()] {

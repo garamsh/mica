@@ -1,5 +1,5 @@
 // Package telemetry gives a program its OpenTelemetry meter and tracer providers: the one place
-// mvmd's programs name the OpenTelemetry SDK, its Prometheus exporter and its OTLP exporters, so
+// MICA's programs name the OpenTelemetry SDK, its Prometheus exporter and its OTLP exporters, so
 // every program exports the same way (ADR 0161).
 package telemetry
 

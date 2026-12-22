@@ -12,7 +12,7 @@ import (
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
 	"github.com/sigstore/sigstore/pkg/signature"
 
-	"github.com/garamsh/mvmd/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
 // publicGoodRoot is the public-good Sigstore trusted root, as the TUF client of sigstore-go v1.3.0

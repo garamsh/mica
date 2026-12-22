@@ -7,10 +7,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
-// memoryStep is the unit a Machine's memory is a multiple of: mvmd refuses
+// memoryStep is the unit a Machine's memory is a multiple of: micad refuses
 // any other figure (ADR 0029).
 const memoryStep = 2 << 20
 

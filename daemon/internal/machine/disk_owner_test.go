@@ -8,21 +8,21 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // requireOwnedBy reads back who owns the disk file: the Machine's VMM user, or
-// mvmd when the Machine is empty.
+// micad when the Machine is empty.
 func (e *env) requireOwnedBy(t *testing.T, disk machine.DiskID, id machine.MachineID) {
 	t.Helper()
 	got, owned := e.disks.Owner(disk)
 	if id == "" {
-		assert.False(t, owned, "disk %q is owned by %+v, not by mvmd", disk, got)
+		assert.False(t, owned, "disk %q is owned by %+v, not by micad", disk, got)
 		return
 	}
 	m, err := e.svc.Inspect(context.Background(), id)
 	require.NoError(t, err)
-	require.True(t, owned, "disk %q is owned by mvmd, not by Machine %q", disk, id)
+	require.True(t, owned, "disk %q is owned by micad, not by Machine %q", disk, id)
 	assert.Equal(t, machine.DiskOwner{ID: id, UID: m.User.UID, GID: m.User.GID}, got)
 }
 
@@ -35,7 +35,7 @@ func TestDiskFileOwner(t *testing.T) {
 			e := newEnv(machine.CapabilityDiskHotplug)
 			e.disks.Provide("d")
 			e.inState(t, "m", state)
-			e.requireOwnedBy(t, "d", "") // setup: the file starts as mvmd's
+			e.requireOwnedBy(t, "d", "") // setup: the file starts as micad's
 
 			require.NoError(t, e.svc.AttachDisk(ctx, "m", rw("d")))
 			e.requireOwnedBy(t, "d", "m")
@@ -53,7 +53,7 @@ func TestDiskFileOwner(t *testing.T) {
 		assert.Equal(t, 1, e.disks.Calls("give"), "the file was given before it was asked")
 	})
 
-	t.Run("a detach gives the file back to mvmd", func(t *testing.T) {
+	t.Run("a detach gives the file back to micad", func(t *testing.T) {
 		e := newEnv(machine.CapabilityDiskHotplug)
 		e.disks.Provide("d")
 		e.inState(t, "m", machine.StateRunning)
@@ -195,7 +195,7 @@ func TestDiskFileOwner(t *testing.T) {
 		e.disks.Provide("d")
 		e.inState(t, "m", machine.StateStopped)
 		require.NoError(t, e.svc.AttachDisk(ctx, "m", rw("d")))
-		require.NoError(t, e.disks.Reclaim(ctx, "d")) // a death left the file as mvmd's
+		require.NoError(t, e.disks.Reclaim(ctx, "d")) // a death left the file as micad's
 		e.requireOwnedBy(t, "d", "")
 
 		svc := e.reopened(t)
@@ -211,7 +211,7 @@ func TestDiskFileOwner(t *testing.T) {
 		require.NoError(t, e.driver.DetachDisk(ctx, "m", "d"))
 
 		e.reopened(t)
-		e.requireOwnedBy(t, "d", "") // the record dropped the disk, so mvmd has it again
+		e.requireOwnedBy(t, "d", "") // the record dropped the disk, so micad has it again
 	})
 
 	t.Run("a Stop leaves the file with its holder", func(t *testing.T) {

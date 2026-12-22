@@ -191,5 +191,5 @@ func (s *service) endCause(ctx context.Context, id MachineID) (string, *ExecReco
 		}
 		return "the entrypoint ended: " + record.Reason, &record
 	}
-	return "its console log says the entrypoint's end in a form mvmd does not know", nil
+	return "its console log says the entrypoint's end in a form micad does not know", nil
 }

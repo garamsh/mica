@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/tooling/importcheck
+module github.com/garamsh/mica/tooling/importcheck
 
 go 1.26.0
 

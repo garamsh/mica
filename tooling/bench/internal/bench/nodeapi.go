@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mica/lib/nodeapi"
 )
 
 // NodeAPI is a client of the node API's wake, pause and exec (lib/nodeapi). It authenticates as

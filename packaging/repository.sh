@@ -6,10 +6,10 @@
 #                   Release signed as InRelease and Release.gpg
 #   rpm/            a dnf repository: the .rpm files signed with rpmsign, repodata/ written by
 #                   createrepo_c, and repodata/repomd.xml.asc
-#   mvmd.asc        the public key, armored, which a dnf .repo file names
-#   mvmd.gpg        the same key, binary, the keyring an apt source names with signed-by
-#   mvmd.repo       the dnf .repo file
-#   mvmd.sources    the apt source, in the deb822 form
+#   mica.asc        the public key, armored, which a dnf .repo file names
+#   mica.gpg        the same key, binary, the keyring an apt source names with signed-by
+#   mica.repo       the dnf .repo file
+#   mica.sources    the apt source, in the deb822 form
 #
 # The key is the OpenPGP secret key, armored, in the environment variable PACKAGES_SIGNING_KEY, and
 # its passphrase, if it has one, in PACKAGES_SIGNING_PASSPHRASE: a workflow that runs it passes the
@@ -62,8 +62,8 @@ echo "repository: signing with the key $fpr" >&2
 
 rm -rf "$out/deb" "$out/rpm"
 mkdir -p "$out/deb" "$out/rpm"
-gpg --batch --armor --export "$fpr" >"$out/mvmd.asc"
-gpg --batch --export "$fpr" >"$out/mvmd.gpg"
+gpg --batch --armor --export "$fpr" >"$out/mica.asc"
+gpg --batch --export "$fpr" >"$out/mica.gpg"
 
 # apt: a flat repository, whose Release lists the digests of the indexes and whose signature apt
 # checks against the keyring of the source's signed-by.
@@ -73,8 +73,8 @@ cp "${debs[@]}" "$out/deb/"
   dpkg-scanpackages --multiversion . /dev/null >Packages 2>/dev/null
   gzip -9n <Packages >Packages.gz
   {
-    echo "Origin: mvmd"
-    echo "Label: mvmd"
+    echo "Origin: mica"
+    echo "Label: mica"
     echo "Suite: stable"
     echo "Codename: stable"
     echo "Architectures: amd64"
@@ -99,24 +99,24 @@ rpmsign --addsign \
 createrepo_c --quiet "$out/rpm"
 "${sign[@]}" --armor --detach-sign --output "$out/rpm/repodata/repomd.xml.asc" "$out/rpm/repodata/repomd.xml"
 
-cat >"$out/mvmd.repo" <<EOF
-[mvmd]
-name=mvmd
+cat >"$out/mica.repo" <<EOF
+[mica]
+name=mica
 baseurl=$base/rpm
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1
-gpgkey=$base/mvmd.asc
+gpgkey=$base/mica.asc
 EOF
-cat >"$out/mvmd.sources" <<EOF
+cat >"$out/mica.sources" <<EOF
 Types: deb
 URIs: $base/deb/
 Suites: ./
-Signed-By: /usr/share/keyrings/mvmd.gpg
+Signed-By: /usr/share/keyrings/mica.gpg
 EOF
 
 # What was written is checked with the public key alone, as a host checks it.
-gpgv --keyring "$out/mvmd.gpg" "$out/deb/InRelease" 2>/dev/null
-gpgv --keyring "$out/mvmd.gpg" "$out/deb/Release.gpg" "$out/deb/Release" 2>/dev/null
-gpgv --keyring "$out/mvmd.gpg" "$out/rpm/repodata/repomd.xml.asc" "$out/rpm/repodata/repomd.xml" 2>/dev/null
+gpgv --keyring "$out/mica.gpg" "$out/deb/InRelease" 2>/dev/null
+gpgv --keyring "$out/mica.gpg" "$out/deb/Release.gpg" "$out/deb/Release" 2>/dev/null
+gpgv --keyring "$out/mica.gpg" "$out/rpm/repodata/repomd.xml.asc" "$out/rpm/repodata/repomd.xml" 2>/dev/null
 echo "repository: ${#debs[@]} .deb and ${#rpms[@]} .rpm file(s) in $out, signed by $fpr and checked with its public key" >&2

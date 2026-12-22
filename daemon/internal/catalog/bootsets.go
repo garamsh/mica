@@ -5,7 +5,7 @@ import (
 	"errors"
 	"regexp"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 var (

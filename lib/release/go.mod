@@ -1,4 +1,4 @@
-module github.com/garamsh/mvmd/lib/release
+module github.com/garamsh/mica/lib/release
 
 go 1.26.0
 

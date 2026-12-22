@@ -15,10 +15,10 @@ Drafted for garamsh/naru#116 (plan: garamsh/naru#113). It reorganizes the inputs
 
 ## Decision
 
-1. **`image/` has three folders.** `image/host/` holds what only the host image builds (the host kernel's script, `embed.sh` and `required.txt`; the host initramfs; the disk; the mvmd pin and its checkout script, `image/host/mvmd/checkout.sh`, formerly `image/mvmd-checkout.sh`; the guest kernels and initrds; gaon). `image/node/` holds what only the Node image builds (its kernel overlay, `required.txt` and script; its initramfs; `boot-set.env`, the boot set's name `naru-node`; Kubernetes, containerd, the CNI plugins and etcd). `image/common/` holds what both build. `image/build.env` stays directly under `image/`, because every script in all three sources it.
+1. **`image/` has three folders.** `image/host/` holds what only the host image builds (the host kernel's script, `embed.sh` and `required.txt`; the host initramfs; the disk; the MICA pin and its checkout script, `image/host/mica/checkout.sh`, formerly `image/mica-checkout.sh`; the guest kernels and initrds; gaon). `image/node/` holds what only the Node image builds (its kernel overlay, `required.txt` and script; its initramfs; `boot-set.env`, the boot set's name `naru-node`; Kubernetes, containerd, the CNI plugins and etcd). `image/common/` holds what both build. `image/build.env` stays directly under `image/`, because every script in all three sources it.
 2. **Each component of `image/common/` is there for a reason.**
    - `cacert`, `ecr-login` and `rolesanywhere`: both initramfs carry the bundle and the two helpers, for registry credentials ([ADR 0026](./0026-a-node-takes-registry-credentials-and-trust-as-configuration-an-ecr-credential-comes-from-iam-roles-anywhere-and-an-agent-pair-without-the-required-organization-is-set-aside.md)).
-   - `e2fsprogs` and `xfsprogs`: init formats a blank data disk and a storage disk in either image ([ADR 0011](./0011-mkfs-ext4-is-a-static-mke2fs-built-from-the-pinned-e2fsprogs-release-and-installed-in-the-image.md), [ADR 0027](./0027-a-node-offers-an-extra-disk-as-xfs-storage-for-mvmds-disks-formatted-when-blank-mounted-hardened-and-grown-at-boot.md)).
+   - `e2fsprogs` and `xfsprogs`: init formats a blank data disk and a storage disk in either image ([ADR 0011](./0011-mkfs-ext4-is-a-static-mke2fs-built-from-the-pinned-e2fsprogs-release-and-installed-in-the-image.md), [ADR 0027](./0027-a-node-offers-an-extra-disk-as-xfs-storage-for-micads-disks-formatted-when-blank-mounted-hardened-and-grown-at-boot.md)).
    - `nftables` and `util-linux`: `nft`, `mount` and `umount` are in both lists.
    - `kernel`: `pin.env` (the kernel tarball) and `naru.config` are the host kernel's configuration, which the Node's kernel is built over; `kernel.sh` builds a kernel from a directory holding a `naru.config`, a `required.txt` and optionally a `base` file, for the guest kernels and the Node's. Its argument is the kernel's directory, and the kernel's name is that directory's name.
    - `initramfs/lib.sh`: `gobuild`, `require_static` and `build_gen_init_cpio`, which the two initramfs builds share.
@@ -42,7 +42,7 @@ Drafted for garamsh/naru#116 (plan: garamsh/naru#113). It reorganizes the inputs
 - **What would remove the Node runtime from the host image.** Giving the boot disk's Node form up, or serving it from a boot set as the guest form is, would let the host list drop Kubernetes, containerd, runc, the CNI plugins and etcd. Neither is decided here.
 - **Moving `naru-orchd` and `naru-signer` out of the host initramfs** is a later change; the Node's list does not carry them.
 - **Paths that name the old tree** in the accepted ADRs are corrected by errata lines, and the responsibility documents `image.md`, `structure.md` and `init.md` name the new ones.
-- **The PM's final-check script** reads `image/host/mvmd/checkout.sh` where it read `image/mvmd-checkout.sh`.
+- **The PM's final-check script** reads `image/host/mica/checkout.sh` where it read `image/mica-checkout.sh`.
 
 ## Signs the decision was wrong
 

@@ -1,0 +1,18 @@
+# MICA's install bundle for a cluster the operator runs (ADR 0120 item 4): the CRDs, the two
+# RuntimeClasses, agent-sandbox's controller, mica-controller and its webhooks, the node agent and
+# the egress gateway. deploy/manifests/ is this chart rendered with helm template.
+apiVersion: v2
+name: mica
+description: MICA (Modular Isolated Computer Architecture) on a Kubernetes cluster you run, where a Pod of the RuntimeClass mica-light or mica-computer is an isolated computer in a virtual machine of its own
+type: application
+# The chart's version and appVersion are the release's (ADR 0120 item 6); the release sets both.
+version: 0.0.0-dev
+appVersion: 0.0.0-dev
+home: https://github.com/garamsh/mica
+sources:
+  - https://github.com/garamsh/mica
+dependencies:
+  # agent-sandbox's own chart at the version controller/go.mod pins, vendored unchanged under
+  # charts/ (the chart test compares it with the module); its CRDs are in its crds/.
+  - name: agent-sandbox
+    version: 0.1.0

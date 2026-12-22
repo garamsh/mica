@@ -37,7 +37,7 @@ const (
 
 // registry is the fixture registry the test serves: an OCI distribution endpoint, over TLS, for
 // the manifests and blobs of the images the test publishes. It answers by digest only, which is
-// all mvmd asks.
+// all micad asks.
 type registry struct {
 	// host is the address images are named under, such as 127.0.0.1:41233.
 	host string
@@ -120,7 +120,7 @@ func startRegistry(t *testing.T, dir string) *registry {
 	require.NoError(t, err)
 	caTemplate := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "mvmd e2e registry CA"},
+		Subject:               pkix.Name{CommonName: "micad e2e registry CA"},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(24 * time.Hour),
 		IsCA:                  true,
@@ -157,7 +157,7 @@ func startRegistry(t *testing.T, dir string) *registry {
 	return r
 }
 
-// serve answers the two routes of the distribution specification mvmd reads by digest, and the
+// serve answers the two routes of the distribution specification micad reads by digest, and the
 // version check.
 func (r *registry) serve(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet && req.Method != http.MethodHead {

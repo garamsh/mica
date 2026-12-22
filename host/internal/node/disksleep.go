@@ -15,8 +15,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
-	"github.com/garamsh/mvmd/lib/nodeapi"
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // errNotAsleep is a VM that cannot be moved to the node's disk because it is
@@ -45,7 +45,7 @@ type PodResizer interface {
 func snapshotID(c *container) string { return c.ID + "-s" + strconv.Itoa(c.Restores) }
 func restoredID(c *container) string { return c.ID + "-r" + strconv.Itoa(c.Restores) }
 
-// attemptID answers a request id for one attempt at a call: mvmd answers a
+// attemptID answers a request id for one attempt at a call: micad answers a
 // repeated request id with its first outcome, a failure included, so each
 // attempt takes its own.
 func attemptID(prefix string) string {
@@ -264,7 +264,7 @@ func (s *Shim) resumeSnapshotted(ctx context.Context, runtime v1alpha2.RuntimeSe
 // restoreFrom restores the VM of disk into the Machine disk.Restoring names,
 // adopting that Machine when a restore the records lost made it. The restored
 // Machine runs in the container's cgroup, as the one it was created as did
-// (ADR 0168 item 3), when the handler's mvmd takes a restore's cgroup.
+// (ADR 0168 item 3), when the handler's micad takes a restore's cgroup.
 func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, disk diskSleep, handler, cgroupPath string) (*v1alpha2.Machine, error) {
 	id := disk.Restoring
 	resp, err := runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: id})
@@ -292,7 +292,7 @@ func (s *Shim) restoreFrom(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 		SnapshotId: disk.Snapshot.ID, SnapshotDigest: disk.Snapshot.Digest,
 		Hostname: disk.Hostname,
 	}
-	cgroup, err := s.podCgroup(ctx, runtime, handler, cgroupPath, restoreCgroupRelease, "the restored VM does not run in the Pod's cgroup: the handler's mvmd serves a release of the runtime API before a restore's cgroup")
+	cgroup, err := s.podCgroup(ctx, runtime, handler, cgroupPath, restoreCgroupRelease, "the restored VM does not run in the Pod's cgroup: the handler's micad serves a release of the runtime API before a restore's cgroup")
 	if err != nil {
 		return nil, &runtimeCallError{"read runtime info", err}
 	}
@@ -400,7 +400,7 @@ func (s *Shim) adoptRecorded(ctx context.Context, runtime v1alpha2.RuntimeServic
 	return errors.Join(errs...)
 }
 
-// dropDiskSleep ends what a container's disk depth, disk, holds on mvmd: a
+// dropDiskSleep ends what a container's disk depth, disk, holds on micad: a
 // restored Machine not yet recorded and the snapshotted Machine not yet
 // ended, after which its snapshot, unless a template's, is stale too; then it
 // deletes the stale snapshots. It answers whether disk's Machines are ended
@@ -622,7 +622,7 @@ func (d *DiskSleeper) toDisk(ctx context.Context, sandbox nodeapi.Sandbox, h hel
 
 // pausedSince answers since when a VM has slept in memory with no use open
 // on it. A VM the book does not know as asleep, such as one paused before
-// the node agent started, is asked of mvmd and counts from now.
+// the node agent started, is asked of micad and counts from now.
 func (d *DiskSleeper) pausedSince(ctx context.Context, h heldVM) (sleepCause, bool) {
 	asleep, ok, inUse := d.shim.sleep.asleep(h.key)
 	if inUse {

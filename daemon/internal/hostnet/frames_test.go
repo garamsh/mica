@@ -69,7 +69,7 @@ func pseudoChecksum(src, dst netip.Addr, next byte, msg []byte) uint16 {
 
 // udp4 is an Ethernet frame holding an IPv4 UDP datagram.
 func udp4(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) []byte {
-	return ethernet(dst, src, 0x0800, ipv4Packet(from, to, 17, udpDatagram(sport, dport, []byte("mvmd"))))
+	return ethernet(dst, src, 0x0800, ipv4Packet(from, to, 17, udpDatagram(sport, dport, []byte("mcad"))))
 }
 
 // syn4 is an Ethernet frame holding an IPv4 TCP segment that opens a connection.
@@ -87,7 +87,7 @@ func syn4(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) [
 
 // udp6 is an Ethernet frame holding an IPv6 UDP datagram.
 func udp6(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) []byte {
-	d := udpDatagram(sport, dport, []byte("mvmd"))
+	d := udpDatagram(sport, dport, []byte("mcad"))
 	binary.BigEndian.PutUint16(d[6:], pseudoChecksum(from, to, 17, d))
 	return ethernet(dst, src, 0x86dd, ipv6Packet(from, to, 17, 64, d))
 }

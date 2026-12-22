@@ -26,7 +26,7 @@ Drafted for garamsh/naru#1. The direction is the project owner's, stated in the 
 2. **A `go.work` at the root names every Go module.**
 3. **A unit reaches another only through what that unit publishes.** Reaching into another unit's `internal/` packages is a defect even where it builds. This is the side taken on the point the domain structure leaves contested, whether a boundary may depend on a sibling at all.
 4. **A library linked by more than one unit, or required by another project, is a module of its own under `lib/`.** There is no `shared/`, `utils/` or `common/`, and a package that one unit alone imports belongs to that unit.
-5. **The node API client that gaon requires is such a module.** gaon requires it as an external module, as garamsh/mvmd's `lib/runtimeapi` is for gaon.
+5. **The node API client that gaon requires is such a module.** gaon requires it as an external module, as garamsh/mica's `lib/runtimeapi` is for gaon.
 6. **A unit's folder is created by its first pull request.** Bootstrap creates none.
 
 `docs/architecture/structure.md` carries the rules. Where the non-Go build inputs live is not decided and waits under its open questions (`docs/architecture/README.md` rule 7).

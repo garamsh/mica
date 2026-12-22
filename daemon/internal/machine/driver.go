@@ -144,7 +144,7 @@ type BootSpec struct {
 	// Ceiling is the most the guest can have (ADR 0029). A figure left zero is
 	// the figure of Resources.
 	Ceiling Resources
-	// RunDir is the Machine's run directory on the host, where mvmd connects to
+	// RunDir is the Machine's run directory on the host, where micad connects to
 	// the VMM's API socket and vsock socket by path (ADR 0015); the VMM names
 	// them under InRunDir. The Supervision port names it and the supervisor is
 	// given the same.

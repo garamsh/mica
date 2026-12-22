@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	fencingmemory "github.com/garamsh/mvmd/daemon/internal/fencing/memory"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	fencingmemory "github.com/garamsh/mica/daemon/internal/fencing/memory"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // A conversion's supervisor expires at the end of the conversion limit, counted

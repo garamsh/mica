@@ -1,6 +1,6 @@
 # ADR 0094: Each table the proxy loads re-checks every caller-only connection under way and ends only those it no longer admits, amending naru ADR 0138 item 2
 
-> Status: retired by PR #1250: mvm-proxy was removed with the old cluster (garamsh/mvmd#1148); it was accepted
+> Status: retired by PR #1250: mica-proxy was removed with the old cluster (garamsh/mica#1148); it was accepted
 > Date: 2026-12-12
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

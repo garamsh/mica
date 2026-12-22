@@ -1,4 +1,4 @@
-// Package events is the node's event log in the inside of the mvmd daemon: a
+// Package events is the node's event log in the inside of the micad daemon: a
 // numbered sequence of the state changes, deadline events and Driver events of
 // this node, held for a bounded number of events and read by a watcher that
 // may resume after a sequence number. It names no wire format; the driving
@@ -8,8 +8,8 @@ package events
 import (
 	"errors"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // ErrResync is what a watcher gets when the events after the sequence it

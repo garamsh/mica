@@ -11,5 +11,5 @@ for host in $hosts; do
     exit 1
   }
 done
-mkdir -p /usr/local/share/mvmd-resolve-check
-echo "$hosts" >/usr/local/share/mvmd-resolve-check/hosts
+mkdir -p /usr/local/share/mica-resolve-check
+echo "$hosts" >/usr/local/share/mica-resolve-check/hosts

@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/hostnet"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/hostnet"
+	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
 // The gateway's listeners in the lab, at the tap's gateway address.
@@ -128,7 +128,7 @@ func TestGateway_SendsAMachinesDNSToTheGatewaysListener(t *testing.T) {
 			buf := make([]byte, 64)
 			n, from, err := dns.ReadFromUDPAddrPort(buf)
 			require.NoError(t, err, "a query to %s reaches the gateway's DNS listener", resolver)
-			assert.Equal(t, "mvmd", string(buf[:n]))
+			assert.Equal(t, "mcad", string(buf[:n]))
 			assert.Equal(t, g.ip4, from.Addr(), "the query keeps the guest's address, which the gateway knows it by")
 		}
 		assert.True(t, g.answered(outside4, 40001, 53), "TCP 53 is answered by the gateway's DNS listener")

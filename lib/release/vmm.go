@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// The VMMs a release ships, by the name each mvmd reports, at the one version
+// The VMMs a release ships, by the name each micad reports, at the one version
 // its Driver is written against. A change of a version keeps every VM saved
 // under the one before from being restored (ADR 0211).
 const (
@@ -41,16 +41,16 @@ func Same(a, b string) bool {
 
 // AnnotationNodeVMMs is the annotation each node agent writes on its Node, the
 // VMM each of its handlers starts and restores VMs with, as JSON of NodeVMMs,
-// which mvmctl compares with a release's (ADR 0211).
-const AnnotationNodeVMMs = "mvmd.garam.sh/vmms"
+// which mica compares with a release's (ADR 0211).
+const AnnotationNodeVMMs = "mica.garam.sh/vmms"
 
 // ConditionVMMReplaced is the Sandbox condition the node agent writes while
 // the Sandbox's VM runs in a VMM of another version than the node restores a
 // VM with, as after an upgrade: a snapshot of it is not restored there. Its
 // message names both. It is absent otherwise (ADR 0211).
-const ConditionVMMReplaced = "mvmd.garam.sh/VMMReplaced"
+const ConditionVMMReplaced = "mica.garam.sh/VMMReplaced"
 
-// VMM is a VMM's name and version, as mvmd reports them.
+// VMM is a VMM's name and version, as micad reports them.
 type VMM struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
@@ -63,7 +63,7 @@ type NodeVMMs struct {
 	// agent running is of this release.
 	Release string `json:"release"`
 	// Handlers are the VMMs of every containerd runtime handler the node
-	// serves. The VMM of one whose mvmd has not answered is empty.
+	// serves. The VMM of one whose micad has not answered is empty.
 	Handlers map[string]VMM `json:"handlers"`
 }
 

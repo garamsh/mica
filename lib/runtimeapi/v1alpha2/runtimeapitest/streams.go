@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/prototext"
 
-	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
+	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
 // readDisk reads a disk or a disk snapshot as a stream and returns its header, the bytes the
@@ -102,7 +102,7 @@ func DiskStreams(t *testing.T, cfg Config) {
 
 	const size = 1 << 20
 	contents := make([]byte, 64<<10)
-	copy(contents, bytes.Repeat([]byte("mvmd conformance "), 512))
+	copy(contents, bytes.Repeat([]byte("micad conformance "), 512))
 	copy(contents[48<<10:], bytes.Repeat([]byte{0xa5}, 16<<10))
 	want := make([]byte, size)
 	copy(want, contents)

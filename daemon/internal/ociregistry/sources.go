@@ -90,7 +90,7 @@ func readRoots(path string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// runHelper runs docker-credential-<name> get for the registry, with mvmd's
+// runHelper runs docker-credential-<name> get for the registry, with micad's
 // environment. Neither its output nor its error text reaches the returned
 // error, since either can carry the secret.
 func runHelper(ctx context.Context, name, registry string) (Credential, error) {

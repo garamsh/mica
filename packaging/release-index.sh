@@ -3,7 +3,7 @@
 #
 #   release-index.sh <index> <version> <commit> <release dir> [<images file>]
 #
-# <index> is the index as published (mvmd/index.json), or a file that does not exist, which is an
+# <index> is the index as published (mica/index.json), or a file that does not exist, which is an
 # index with no release. <release dir> holds the release's assets and the SHA256SUMS that lists them
 # (ADR 0095). The index is {"releases": [...]}, newest first, and each release is
 #
@@ -11,7 +11,7 @@
 #    "files": [{"name": "...", "size": 123, "sha256": "..."}, ...]}
 #
 # where files are the assets SHA256SUMS lists, in its order, the package files' signatures and the
-# public key mvmd.asc among them when the release is signed (ADR 0106); SHA256SUMS and its
+# public key mica.asc among them when the release is signed (ADR 0106); SHA256SUMS and its
 # signatures SHA256SUMS.asc and SHA256SUMS.sigstore.json are published beside them and are not
 # listed. With an <images file>, the images.json that packaging/bundle/images.sh wrote, the entry
 # also carries "images": [{"name", "reference", "digest"}, ...], the container images of the

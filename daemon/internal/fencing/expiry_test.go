@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/garamsh/mvmd/daemon/internal/fencing"
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
+	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	machinememory "github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 func spec() machine.Spec {
@@ -155,8 +155,8 @@ func TestStart_FailureLeavesNoSupervisor(t *testing.T) {
 	assert.Equal(t, machine.StateCreated, e.state(t, "m"))
 }
 
-// runtime-api.md: "When the deadline passes, mvmd stops every Machine under it
-// by force, with no wait for the guest ... Disks are retained. mvmd then
+// runtime-api.md: "When the deadline passes, micad stops every Machine under it
+// by force, with no wait for the guest ... Disks are retained. micad then
 // starts nothing by itself; a later renewal re-arms the deadline."
 func TestExpiry_StopsEveryMachineByForce(t *testing.T) {
 	ctx := context.Background()
@@ -240,7 +240,7 @@ func TestExpiry_KillFailureIsReported(t *testing.T) {
 	assert.Equal(t, fencing.PhaseExpired, e.status(t).Phase)
 }
 
-// runtime-api.md: "On start, before it serves any call, mvmd reattaches ...
+// runtime-api.md: "On start, before it serves any call, micad reattaches ...
 // if the expiry has passed, it stops every Machine first; if not, the remaining
 // time is what is left of the recorded expiry, never the full length. If the
 // host has rebooted, no VM survived, and the deadline is treated as not armed."
@@ -272,7 +272,7 @@ func TestReconcile(t *testing.T) {
 		e := newEnv(t)
 		e.renew(t, time.Minute, 1)
 		e.running(t, "a", "b")
-		e.clock.Advance(2 * time.Minute) // mvmd was down across the expiry
+		e.clock.Advance(2 * time.Minute) // micad was down across the expiry
 
 		require.NoError(t, e.restart(t))
 		live, err := e.sup.Live(ctx)
@@ -305,7 +305,7 @@ func TestReconcile(t *testing.T) {
 		e := newEnv(t)
 		e.renew(t, time.Minute, 1)
 		e.running(t, "a")
-		e.sup.FailAt("set-expiry", errBoom) // mvmd "crashes" during the extension
+		e.sup.FailAt("set-expiry", errBoom) // micad "crashes" during the extension
 		_, err := e.svc.Renew(ctx, time.Hour, 2)
 		requireKind(t, err, machine.ErrFailed)
 		e.sup.Heal("set-expiry")
@@ -340,7 +340,7 @@ func TestReconcile(t *testing.T) {
 		e.requireSupervisorsAt(t)
 	})
 
-	t.Run("a supervisor mvmd cannot reach keeps what it holds, no later than the record", func(t *testing.T) {
+	t.Run("a supervisor micad cannot reach keeps what it holds, no later than the record", func(t *testing.T) {
 		e := newEnv(t)
 		e.renew(t, time.Minute, 1)
 		e.running(t, "a", "b")
@@ -354,12 +354,12 @@ func TestReconcile(t *testing.T) {
 		assert.Empty(t, e.store.Violations())
 	})
 
-	t.Run("a supervisor started by an mvmd that died while starting the Machine is reattached", func(t *testing.T) {
+	t.Run("a supervisor started by a micad that died while starting the Machine is reattached", func(t *testing.T) {
 		e := newEnv(t)
 		e.renew(t, time.Minute, 1)
 		require.NoError(t, e.m.Create(ctx, "a", "r", spec()))
 		e.driver.FailAt("boot", errBoom)
-		e.sup.FailAt("terminate", errBoom) // the dying mvmd never cleaned up
+		e.sup.FailAt("terminate", errBoom) // the dying micad never cleaned up
 		require.Error(t, e.m.Start(ctx, "a"))
 		_, alive := e.sup.Expiry("a")
 		require.True(t, alive, "the supervisor exists and holds the expiry it was started with")

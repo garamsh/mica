@@ -2,7 +2,7 @@ package machine
 
 import "context"
 
-// StateStore is mvmd's own durable record of Machines, request IDs and the
+// StateStore is micad's own durable record of Machines, request IDs and the
 // exec records of each Machine.
 type StateStore interface {
 	// Save durably replaces the record of one identifier. The record's Execs
@@ -24,8 +24,8 @@ type StateStore interface {
 	Load(ctx context.Context) ([]Record, error)
 }
 
-// ExecEntry is what mvmd keeps of one exec: the call that made it, for its
-// repeat, and the record as far as mvmd knows it.
+// ExecEntry is what micad keeps of one exec: the call that made it, for its
+// repeat, and the record as far as micad knows it.
 type ExecEntry struct {
 	Machine MachineID
 	ID      ExecID

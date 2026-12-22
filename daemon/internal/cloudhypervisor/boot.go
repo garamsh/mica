@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/garamsh/mvmd/daemon/internal/machine"
-	"github.com/garamsh/mvmd/daemon/internal/unixsock"
-	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
+	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/unixsock"
+	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
 // Boot implements machine.Driver. The process Describe states was started with

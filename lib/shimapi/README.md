@@ -1,6 +1,6 @@
 # shimapi
 
-The mvmd shim API contract and its Go client: what containerd's shim for mvmd asks the node agent on its node ([ADR 0126](../../docs/architecture/adr/0126-the-containerd-shim-forwards-each-task-api-call-to-the-node-agent-over-a-versioned-grpc-shim-api-on-a-unix-socket-and-one-runtimeclass-per-vmm-names-a-handler-of-its-own.md)).
+The MICA shim API contract and its Go client: what containerd's shim for MICA asks the node agent on its node ([ADR 0126](../../docs/architecture/adr/0126-the-containerd-shim-forwards-each-task-api-call-to-the-node-agent-over-a-versioned-grpc-shim-api-on-a-unix-socket-and-one-runtimeclass-per-vmm-names-a-handler-of-its-own.md)).
 
 - `proto/` holds the authored `.proto` source; the meaning of each call is in `docs/architecture/shim-api.md`.
 - `v1alpha1/` holds the generated Go for that version and, beside it, the hand-written request validation. A breaking change is a new package beside it.
