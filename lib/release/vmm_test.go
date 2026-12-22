@@ -1,6 +1,8 @@
 package release
 
 import (
+	"os"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,6 +26,21 @@ func TestShippedVMMs_AnswersOnlyForThisProgramsRelease(t *testing.T) {
 	version = ""
 	_, err = ShippedVMMs("v0.2.0")
 	require.ErrorContains(t, err, "checkout")
+}
+
+// The VMMs a release packs are the ones its fetch scripts pin, so a pin moved
+// without the version here would have upgrade-check compare another VMM.
+func TestVMMVersions_AreThePinnedOnes(t *testing.T) {
+	for _, c := range []struct{ script, pin, version string }{
+		{"../../tooling/firecracker/fetch.sh", "FIRECRACKER_VERSION", FirecrackerVersion},
+		{"../../tooling/cloud-hypervisor/fetch.sh", "CLOUD_HYPERVISOR_VERSION", CloudHypervisorVersion},
+	} {
+		script, err := os.ReadFile(c.script)
+		require.NoError(t, err)
+		pin := regexp.MustCompile(`(?m)^` + c.pin + `=v(\S+)$`).FindSubmatch(script)
+		require.NotNil(t, pin, "%s pins %s", c.script, c.pin)
+		assert.Equal(t, string(pin[1]), c.version, c.script)
+	}
 }
 
 func TestNodeVMMs_ReadsBackWhatItWrote(t *testing.T) {

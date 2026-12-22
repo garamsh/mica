@@ -171,6 +171,8 @@ jobs:
             go-lib:
               - lib/**
               - '!lib/initrd/**'
+              - tooling/firecracker/fetch.sh
+              - tooling/cloud-hypervisor/fetch.sh
               - *check-host
             go-tooling-other:
               # tooling/packages builds packages from the checkout's packaging/ with nfpm.

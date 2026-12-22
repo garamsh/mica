@@ -21,6 +21,7 @@ func TestInfo_NamesFirecrackerAtItsVersionAndReportsTheConsoleSnapshotAndDiskHot
 	info := newNode(t).driver.Info()
 	assert.Equal(t, "firecracker", info.Name)
 	assert.Equal(t, "1.17.0", info.Version)
+	assert.Equal(t, "1.17.0", info.UnrecordedVersion, "it stays when Version moves: a Machine without a version was started by a release that shipped this one")
 	assert.NotEmpty(t, info.CPUModel)
 	assert.Equal(t, []machine.Capability{machine.CapabilityConsole, machine.CapabilitySnapshot, machine.CapabilityDiskHotplug}, info.Capabilities, "resize is not one: v1.17.0 has none this Driver reaches")
 }
