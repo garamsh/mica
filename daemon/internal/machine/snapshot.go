@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -119,7 +120,7 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 	}
 	record := Snapshot{
 		ID: snapshot, Machine: m.ID, Request: request, Spec: spec, RootDiskUUID: m.RootDiskUUID, MAC: m.Network.MAC, Entrypoint: m.Entrypoint, Agent: m.Agent.clone(),
-		Compat:     SnapshotCompat{Driver: info.Name, Version: info.Version, CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
+		Compat:     SnapshotCompat{Driver: info.Name, Version: m.runningVMM(info), CPUModel: info.CPUModel, KernelDigest: m.KernelDigest, KernelName: m.Kernel},
 		Disks:      disks,
 		Layers:     slices.Clone(m.Layers),
 		Images:     slices.Clone(m.Images),
@@ -331,7 +332,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	}
 	t.given = disks
 	spec.Disks = attachments(held.Disks)
-	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: root, RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
+	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: root, RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: info.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
 
 	m.Layers = slices.Clone(held.Layers)
 	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
@@ -623,6 +624,16 @@ func (s *service) DeleteSnapshotRef(ctx context.Context, ref SnapshotRef) error 
 // the snapshot's memory (ADR 0209).
 func (c SnapshotCompat) compatible(on SnapshotCompat) bool {
 	return c.Driver == on.Driver && c.Version == on.Version && c.CPUModel == on.CPUModel
+}
+
+// runningVMM is the version of the VMM a recorded Machine runs in, empty for
+// one neither Running nor Paused. A record without a version is of the
+// Driver's UnrecordedVersion.
+func (m Machine) runningVMM(info DriverInfo) string {
+	if m.State != StateRunning && m.State != StatePaused {
+		return ""
+	}
+	return cmp.Or(m.VMMVersion, info.UnrecordedVersion)
 }
 
 // CheckHostname reports why a hostname a restore names is not a DNS label of 1

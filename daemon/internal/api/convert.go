@@ -213,6 +213,7 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 		Annotations:       maps.Clone(m.Annotations),
 		HostDirectory:     hostDirectoryToWire(m.HostDirectory),
 		Cgroup:            m.Cgroup,
+		VmmVersion:        m.VMMVersion,
 		NetworkPolicy: &v1alpha2.NetworkPolicy{
 			Egress:  rulesToWire(m.Policy.Egress),
 			Ingress: rulesToWire(m.Policy.Ingress),

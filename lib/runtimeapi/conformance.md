@@ -1,6 +1,6 @@
 # Runtime API Conformance
 
-Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 14, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
+Which `runtimeapitest` scenario checks each numbered requirement of `mvmd.runtime.v1alpha2`, release 15, and what no scenario checks. The requirements are `docs/architecture/runtime-api.md`; a number here is its `[RA-<n>]` tag there.
 
 A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/runtimeapitest`, which `Run` runs. The "Not checked" column was read from the scenarios' assertions; an implementation answers for it by its own tests. A scenario that a capability gates checks, on a node without it, that the call is refused as unsupported.
 
@@ -201,6 +201,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-194 | Pod-form Machines and containers: A container's capabilities are the set it names, or the guest's default | `Containers` (a create with `capabilities_set` and no names is taken) | What the guest keeps for each form of the field |
 | RA-195 | Images: Pull image may carry registry credentials | `PullImage` (a malformed credential refused without repeating its secret; credentials for another registry leave the pull succeeding; no response of the scenario holds the secret) | That a registry that asks for credentials is given the ones named for it, that a pull with other credentials or none is not served an image another pull's credentials made present until the registry allows it, and that none is logged or recorded: an implementation answers for those by its own tests |
 | RA-196 | Pod-form Machines and containers: A container whose VM ended under it starts again on its writable layer | `Containers` (a file written in a container read back after the Machine stopped and started and the container started again, the exit cleared, a container that ended in a running VM still refused) | That Delete container removes the layer; a Created container the Machine ended |
+| RA-197 | Machine lifecycle: Inspect and List report the version of the VMM a Machine runs in | `Lifecycle` (empty before the first start and after a stop, the Driver's after a start) | That it stays at the version the Machine was started or restored in when the node is upgraded under it: a call cannot upgrade a node, so an implementation answers for that by its own tests |
 
 ## What an implementation supplies
 

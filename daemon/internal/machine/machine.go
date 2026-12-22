@@ -235,6 +235,13 @@ type Machine struct {
 	// for a Machine that has never booted, and for a record written before it
 	// existed.
 	KernelDigest string
+	// VMMVersion is the version of the VMM the Machine runs in, the Driver's at
+	// its last start or restore, which an upgrade of the daemon leaves running
+	// (ADR 0211). In a record it is kept past the VMM's end, and empty for a
+	// Machine that has never booted and in one written before it existed.
+	// Inspect and List give the VMM of a Running or Paused Machine, and none
+	// for any other.
+	VMMVersion string
 	// User is the UID and GID allocated for this Machine's VMM (ADR 0015).
 	User User
 	// Entrypoint is the uid and gid the guest resolved the entrypoint's user

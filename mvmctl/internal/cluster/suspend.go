@@ -21,6 +21,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/lib/workspaceapi"
 )
 
@@ -53,6 +54,9 @@ type Suspend struct {
 	Out     io.Writer
 	// Poll is how often a wait reads the cluster again.
 	Poll time.Duration
+	// Shipped is what the release of this mvmctl ships, the upgrade a
+	// suspended node is taken to be about to get.
+	Shipped Shipped
 }
 
 // suspending is a Sandbox a command waits on and, where suspend-node suspended
@@ -61,6 +65,10 @@ type suspending struct {
 	namespace, name string
 	pod             types.UID
 	podName         string
+	handler         string
+	// replaced says how the VM's VMM differs from the node's, empty where the
+	// node agent does not say it does.
+	replaced string
 }
 
 func (s suspending) String() string { return s.namespace + "/" + s.name }
@@ -97,6 +105,7 @@ func (s Suspend) SuspendNode(ctx context.Context, node string, timeout time.Dura
 	if err != nil {
 		return err
 	}
+	s.warnVMMs(ctx, *n, targets)
 	var errs []error
 	var waiting []suspending
 	for _, t := range targets {
@@ -124,6 +133,65 @@ func (s Suspend) SuspendNode(ctx context.Context, node string, timeout time.Dura
 	}
 	s.say("node %s holds no running Sandbox of mvmd; reboot it, then run mvmctl cluster resume-node %s", node, node)
 	return nil
+}
+
+// warnVMMs says which VMs node n would not restore once suspended, since they
+// run in a VMM it has replaced, and which VMs, saved on it or about to be, are
+// not restored once it runs this mvmctl's release, or that it cannot tell. It
+// warns and no more, so nothing it fails to read stops the suspension.
+func (s Suspend) warnVMMs(ctx context.Context, n corev1.Node, targets []suspending) {
+	for _, t := range targets {
+		if t.replaced != "" {
+			s.say("warning: Sandbox %s is not restored once suspended: %s; its next Pod starts once its annotation %s is taken off, and boots cold", t, t.replaced, workspaceapi.AnnotationSuspendSnapshot)
+		}
+	}
+	if s.Shipped.VMMs == nil {
+		s.say("warning: cannot tell whether the VMs of node %s are restored after an upgrade: %s", n.Name, s.Shipped.Problem)
+		return
+	}
+	node := Node{Name: n.Name}
+	agent, err := s.agentOf(ctx, n.Name)
+	if err != nil {
+		node.VMMs.Problem = err.Error()
+	} else {
+		node.VMMs = vmmsOf(n, agent)
+	}
+	if now, err := release.Parse(agent.Release); err == nil {
+		if to, err := release.Parse(s.Shipped.Release); err == nil && release.Compare(now, to) > 0 {
+			s.say("warning: cannot tell whether the VMs of node %s are restored after an upgrade: its node agent is of %s, newer than this mvmctl of %s", n.Name, agent.Release, s.Shipped.Release)
+			return
+		}
+	}
+	saved, problem := savedVMs(ctx, s.Kube, s.Dynamic)
+	node.Saved, node.SavedProblem = saved[n.Name], problem
+	for _, t := range targets {
+		listed := slices.ContainsFunc(node.Saved, func(v SavedVM) bool { return strings.HasPrefix(v.What, "Sandbox "+t.String()+" ") })
+		if t.podName != "" && !listed {
+			node.Saved = append(node.Saved, SavedVM{What: "Sandbox " + t.String() + " (to be suspended)", Handler: t.handler})
+		}
+	}
+	warnings := vmmWarnings(node, s.Shipped)
+	for _, w := range warnings {
+		s.say("warning: %s", w)
+	}
+	if len(warnings) > 0 {
+		s.say("%s", vmmAdvice)
+	}
+}
+
+// agentOf reads the release of the node agent on a node, empty where none
+// runs there.
+func (s Suspend) agentOf(ctx context.Context, node string) (Part, error) {
+	pods, err := s.Kube.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: labelName + "=" + agentName})
+	if err != nil {
+		return Part{}, fmt.Errorf("list the node agents' Pods: %w", err)
+	}
+	for _, p := range pods.Items {
+		if p.Spec.NodeName == node {
+			return labelled("the node agent on "+node, p.Labels), nil
+		}
+	}
+	return Part{}, nil
 }
 
 // wait reads the cluster every Poll until done answers true for each of
@@ -301,7 +369,7 @@ func (s Suspend) running(ctx context.Context, node string) ([]suspending, error)
 		if mode != "" && mode != operatingModeRunning && sb.GetAnnotations()[AnnotationSuspendedForNode] != node {
 			continue
 		}
-		found[p.Namespace+"/"+owner] = suspending{namespace: p.Namespace, name: owner, pod: p.UID, podName: p.Name}
+		found[p.Namespace+"/"+owner] = suspending{namespace: p.Namespace, name: owner, pod: p.UID, podName: p.Name, handler: *p.Spec.RuntimeClassName, replaced: vmmReplaced(*sb)}
 	}
 	marked, err := s.Dynamic.Resource(sandboxResource).Namespace(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {

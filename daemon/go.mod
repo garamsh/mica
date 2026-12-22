@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/garamsh/mvmd/lib/metrics v0.0.0-00010101000000-000000000000
+	github.com/garamsh/mvmd/lib/release v0.0.0-00010101000000-000000000000
 	github.com/garamsh/mvmd/lib/runtimeapi v0.0.0
 	github.com/garamsh/mvmd/lib/telemetry v0.0.0-00010101000000-000000000000
 	github.com/google/nftables v0.3.0
@@ -68,6 +69,8 @@ require (
 )
 
 replace github.com/garamsh/mvmd/lib/runtimeapi => ../lib/runtimeapi
+
+replace github.com/garamsh/mvmd/lib/release => ../lib/release
 
 replace github.com/garamsh/mvmd/lib/metrics => ../lib/metrics
 

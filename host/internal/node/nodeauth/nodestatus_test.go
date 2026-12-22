@@ -75,6 +75,21 @@ func TestSetNodeConditionPatchesTheStatusByStrategicMerge(t *testing.T) {
 	}}}}, body)
 }
 
+func TestSetNodeAnnotationPatchesOneAnnotationThroughTheStatus(t *testing.T) {
+	var contentType string
+	var body map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("PATCH /api/v1/nodes/node-1/status", func(w http.ResponseWriter, r *http.Request) {
+		contentType = r.Header.Get("Content-Type")
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		_, _ = io.WriteString(w, `{}`)
+	})
+
+	require.NoError(t, newNodeAPI(t, mux).SetNodeAnnotation(context.Background(), "node-1", "mvmd.garam.sh/vmms", "{}"))
+	assert.Equal(t, "application/strategic-merge-patch+json", contentType)
+	assert.Equal(t, map[string]any{"metadata": map[string]any{"annotations": map[string]any{"mvmd.garam.sh/vmms": "{}"}}}, body)
+}
+
 func TestSetNodeConditionReturnsARefusal(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PATCH /api/v1/nodes/node-1/status", func(w http.ResponseWriter, _ *http.Request) {

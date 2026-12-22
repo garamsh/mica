@@ -684,6 +684,7 @@ func (s *service) Inspect(ctx context.Context, id MachineID) (Machine, error) {
 	}
 	m := rec.Machine.clone()
 	m.Driver = s.driver.Info()
+	m.VMMVersion = m.runningVMM(m.Driver)
 	m.ProbeResults = s.probeResultsOf(&m)
 	return m, nil
 }
@@ -696,6 +697,7 @@ func (s *service) List(ctx context.Context) ([]Machine, error) {
 		if rec.Machine != nil {
 			m := rec.Machine.clone()
 			m.Driver = s.driver.Info()
+			m.VMMVersion = m.runningVMM(m.Driver)
 			m.ProbeResults = s.probeResultsOf(&m)
 			out = append(out, m)
 		}

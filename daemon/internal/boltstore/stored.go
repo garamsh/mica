@@ -37,6 +37,8 @@ type storedMachine struct {
 	BootMemoryBytes uint64 `json:"BootMemoryBytes"`
 	// KernelDigest is empty in a record written before it existed.
 	KernelDigest string `json:"KernelDigest"`
+	// VMMVersion is absent from a record written before it existed (ADR 0211).
+	VMMVersion string `json:"VMMVersion,omitempty"`
 	// StartedInBoot and RestartPending are absent from a record written before
 	// they existed (ADR 0062), and from one that holds neither.
 	StartedInBoot  string `json:"StartedInBoot,omitempty"`
@@ -606,7 +608,7 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		RootDisk: m.RootDisk, RootDiskUUID: m.RootDiskUUID,
 		User:          storedUser{UID: m.User.UID, GID: m.User.GID},
 		Network:       storedNetwork{MAC: m.Network.MAC, Addresses: m.Network.Addresses, Gateways: m.Network.Gateways, Resolvers: m.Network.Resolvers, RoutedPrefixes: m.Network.RoutedPrefixes},
-		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest,
+		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest, VMMVersion: m.VMMVersion,
 		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending,
 		FenceLapsedAt:        m.FenceLapsedAt,
 		Entrypoint:           storeIDs(m.Entrypoint),
@@ -715,6 +717,7 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		Network:       machine.NetworkIdentity{MAC: s.Network.MAC, Addresses: s.Network.Addresses, Gateways: s.Network.Gateways, Resolvers: s.Network.Resolvers, RoutedPrefixes: s.Network.RoutedPrefixes},
 		FailureReason: s.FailureReason,
 		KernelDigest:  s.KernelDigest,
+		VMMVersion:    s.VMMVersion,
 		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending,
 		FenceLapsedAt: s.FenceLapsedAt,
 		Entrypoint:    s.Entrypoint.ids(),

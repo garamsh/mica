@@ -31,7 +31,8 @@ const (
 
 var crdResource = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 
-// Read reads the releases of mvmd's parts on a cluster.
+// Read reads the releases of mvmd's parts on a cluster, and each node's VMMs
+// and saved VMs.
 func Read(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (State, error) {
 	var s State
 	crds, err := dyn.Resource(crdResource).List(ctx, metav1.ListOptions{})
@@ -78,6 +79,7 @@ func Read(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (
 	if err != nil {
 		return State{}, fmt.Errorf("list the Nodes: %w", err)
 	}
+	saved, problem := savedVMs(ctx, cs, dyn)
 	for _, n := range nodes.Items {
 		pod, hasAgent := agents[n.Name]
 		window := windowOf(n)
@@ -90,6 +92,7 @@ func Read(ctx context.Context, cs kubernetes.Interface, dyn dynamic.Interface) (
 		} else {
 			node.Agent = Part{Name: "the node agent on " + n.Name, Problem: "no Pod of " + agentName + " runs on the node"}
 		}
+		node.VMMs, node.Saved, node.SavedProblem = vmmsOf(n, node.Agent), saved[n.Name], problem
 		s.Nodes = append(s.Nodes, node)
 	}
 	slices.SortFunc(s.Nodes, func(a, b Node) int { return strings.Compare(a.Name, b.Name) })

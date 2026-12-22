@@ -8,15 +8,16 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/mvmctl/internal/cluster"
 )
 
 // clusterTimeout bounds a cluster command's reads of the API server.
 const clusterTimeout = time.Minute
 
-const upgradeCheckLong = "upgrade-check reads the cluster the kubeconfig names: mvmd's CRDs by their app.kubernetes.io/version label, mvm-controller by the mvmd.garam.sh/controller-release annotation it writes on its RuntimeClasses, the gateway's DaemonSet by its label, each node agent by its Pod's label and each node's shim by its mvmd.garam.sh/ReleaseWindow condition (ADR 0188 item 8). It prints the upgrade's steps in the order ADR 0120 item 6 sets, the CRDs, then the controller and webhook, then the gateway, then each node, with the release each runs now, and marks a Talos node, whose upgrade reboots it, to be suspended first. It exits 1 where a later step runs a newer release than an earlier one, a node agent is more than one minor behind the target, a node is outside its window, a release cannot be read, or the target is older than the CRDs. It replaces nothing."
+const upgradeCheckLong = "upgrade-check reads the cluster the kubeconfig names: mvmd's CRDs by their app.kubernetes.io/version label, mvm-controller by the mvmd.garam.sh/controller-release annotation it writes on its RuntimeClasses, the gateway's DaemonSet by its label, each node agent by its Pod's label and each node's shim by its mvmd.garam.sh/ReleaseWindow condition (ADR 0188 item 8). It prints the upgrade's steps in the order ADR 0120 item 6 sets, the CRDs, then the controller and webhook, then the gateway, then each node, with the release each runs now, and marks a Talos node, whose upgrade reboots it, to be suspended first. It exits 1 where a later step runs a newer release than an earlier one, a node agent is more than one minor behind the target, a node is outside its window, a release cannot be read, or the target is older than the CRDs. It warns, and exits as it would without the warning, of each node where the target release ships another version of a handler's VMM than the node's mvmd.garam.sh/vmms annotation names, since no VM saved before is restored after, and names the Suspended Sandboxes, the VMs asleep on disk and the SandboxSnapshots saved there; where it cannot tell, it says so and why (ADR 0211). It knows only the VMMs of its own release: run the mvmctl of the target. It replaces nothing."
 
-const suspendNodeLong = "suspend-node cordons the node, recording on it that it did, and makes each running Sandbox whose Pod of an mvmd RuntimeClass runs there Suspended, marked mvmd.garam.sh/suspended-for-node, so its VM is written to the node's disk and its Pod ends (ADR 0187, ADR 0188 item 9). It waits until each such Pod is gone and its Sandbox names its snapshot, and exits 1 naming each Sandbox that did not get there within --timeout, with its last SuspendSnapshotFailed event. A Sandbox already Suspended is left as it is. It reboots nothing: reboot or upgrade the node with your own tool, then run resume-node."
+const suspendNodeLong = "suspend-node cordons the node, recording on it that it did, and makes each running Sandbox whose Pod of an mvmd RuntimeClass runs there Suspended, marked mvmd.garam.sh/suspended-for-node, so its VM is written to the node's disk and its Pod ends (ADR 0187, ADR 0188 item 9). It waits until each such Pod is gone and its Sandbox names its snapshot, and exits 1 naming each Sandbox that did not get there within --timeout, with its last SuspendSnapshotFailed event. Before it suspends any, it gives upgrade-check's warning of VMs an upgrade of the node to this mvmctl's release would not restore, and names each Sandbox whose VM runs in a VMM its node has replaced, which is not restored once suspended (ADR 0211). A Sandbox already Suspended is left as it is. It reboots nothing: reboot or upgrade the node with your own tool, then run resume-node."
 
 const resumeNodeLong = "resume-node sets each Sandbox suspend-node marked for the node Running again and uncordons the node if suspend-node cordoned it; a node that was cordoned before stays cordoned, and no Pod is scheduled on it until you uncordon it. Each Sandbox's next Pod is pinned to the node, where its VM is restored from the snapshot (ADR 0187, ADR 0188 item 9). It waits until each Sandbox's Pod runs, then removes the mark, and exits 1 naming each Sandbox whose Pod does not run within --timeout, with the Pod's last Warning event (ADR 0210). Run it again to wait again."
 
@@ -59,7 +60,7 @@ func upgradeCheck(fs *pflag.FlagSet) runner {
 		if err != nil {
 			return err
 		}
-		plan, err := cluster.NewPlan(state, *to)
+		plan, err := cluster.NewPlan(state, cluster.ShippedBy(*to))
 		if err != nil {
 			return err
 		}
@@ -110,5 +111,5 @@ func newSuspend(kube kubeFlags, stdout io.Writer) (cluster.Suspend, error) {
 	if err != nil {
 		return cluster.Suspend{}, err
 	}
-	return cluster.Suspend{Kube: cs, Dynamic: dyn, Out: stdout, Poll: 2 * time.Second}, nil
+	return cluster.Suspend{Kube: cs, Dynamic: dyn, Out: stdout, Poll: 2 * time.Second, Shipped: cluster.ShippedBy(release.Version())}, nil
 }

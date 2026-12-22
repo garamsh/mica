@@ -5,27 +5,30 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mvmd/lib/release"
 )
 
 // cluster is a cluster whose every part runs rel and whose nodes' windows
-// hold.
+// hold, on the VMMs plan's target ships.
 func cluster(rel string) State {
 	within := &Window{Status: "True", Reason: "WithinWindow"}
+	vmms := NodeVMMs{Handlers: map[string]release.VMM{"mvmd-light": {Name: "firecracker", Version: "1.17.0"}}}
 	gw := Part{Name: "the gateway", Release: rel}
 	return State{
 		CRDs:       []Part{{Name: "CRD egresspolicies.sandbox.garam.sh", Release: rel}, {Name: "CRD trustpolicies.sandbox.garam.sh", Release: rel}},
 		Controller: Part{Name: "mvm-controller", Release: rel},
 		Gateway:    &gw,
 		Nodes: []Node{
-			{Name: "a", Agent: Part{Name: "the node agent on a", Release: rel}, Window: within},
-			{Name: "b", Agent: Part{Name: "the node agent on b", Release: rel}, Window: within, Talos: true},
+			{Name: "a", Agent: Part{Name: "the node agent on a", Release: rel}, Window: within, VMMs: vmms},
+			{Name: "b", Agent: Part{Name: "the node agent on b", Release: rel}, Window: within, Talos: true, VMMs: vmms},
 		},
 	}
 }
 
 func plan(t *testing.T, s State, target string) Plan {
 	t.Helper()
-	p, err := NewPlan(s, target)
+	p, err := NewPlan(s, Shipped{Release: target, VMMs: map[string]string{"firecracker": "1.17.0"}})
 	require.NoError(t, err)
 	return p
 }
@@ -121,6 +124,6 @@ func TestNewPlan_RefusesATargetOlderThanTheCRDs(t *testing.T) {
 	p := plan(t, cluster("v0.2.0"), "v0.1.9")
 	assert.Contains(t, p.Refusals, "the target v0.1.9 is older than CRD egresspolicies.sandbox.garam.sh of v0.2.0; a rollback within the window is the previous chart, which this does not check")
 
-	_, err := NewPlan(cluster("v0.2.0"), "latest")
+	_, err := NewPlan(cluster("v0.2.0"), Shipped{Release: "latest"})
 	assert.ErrorContains(t, err, "--to")
 }

@@ -48,6 +48,11 @@ type Node struct {
 	Window *Window
 	// Talos is a node whose OS is Talos, which an upgrade reboots.
 	Talos bool
+	// VMMs are the VMMs of the node's handlers, and Saved the VMs saved on it.
+	VMMs  NodeVMMs
+	Saved []SavedVM
+	// SavedProblem is why Saved may lack some, empty where it is whole.
+	SavedProblem string
 }
 
 // Window is a Node's release window condition.
@@ -68,11 +73,13 @@ type Step struct {
 	Note string
 }
 
-// Plan is an upgrade's steps in order and the reasons it is refused.
+// Plan is an upgrade's steps in order, the reasons it is refused, and what it
+// loses or may lose, which refuses nothing (ADR 0211).
 type Plan struct {
 	Target   string
 	Steps    []Step
 	Refusals []string
+	Warnings []string
 }
 
 // entry is a part's release at a step, for checking the order.
@@ -89,8 +96,10 @@ type entry struct {
 // node agent is more than one minor behind target, where a node's window is
 // False, where a release is not readable, and where target is older than the
 // CRDs. A rollback within the window is the previous chart, which this does
-// not check.
-func NewPlan(s State, target string) (Plan, error) {
+// not check. It warns of each node whose VMMs change their version, where the
+// VMs saved are not restored after.
+func NewPlan(s State, shipped Shipped) (Plan, error) {
+	target := shipped.Release
 	to, err := release.Parse(target)
 	if err != nil {
 		return Plan{}, fmt.Errorf("--to: %w", err)
@@ -153,6 +162,15 @@ func NewPlan(s State, target string) (Plan, error) {
 			step.Note = fmt.Sprintf("Talos reboots this node: run mvmctl cluster suspend-node %s before its upgrade and mvmctl cluster resume-node %s after", n.Name, n.Name)
 		}
 		p.Steps = append(p.Steps, step)
+		if shipped.VMMs != nil {
+			p.Warnings = append(p.Warnings, vmmWarnings(n, shipped)...)
+		}
+	}
+	switch {
+	case shipped.VMMs == nil:
+		p.Warnings = []string{fmt.Sprintf("cannot tell whether the VMs saved on the nodes are restored after the upgrade: %s; run the mvmctl of %s", shipped.Problem, target)}
+	case len(p.Warnings) > 0:
+		p.Warnings = append(p.Warnings, vmmAdvice)
 	}
 
 	for i, later := range order {
@@ -176,8 +194,8 @@ func present(p Part) string {
 // joinDistinct joins the distinct values of a sorted slice.
 func joinDistinct(s []string) string { return strings.Join(slices.Compact(s), ", ") }
 
-// Print writes the plan's steps in order and its refusals, and answers an
-// error naming how many there are when the upgrade is refused.
+// Print writes the plan's steps in order, its warnings and its refusals, and
+// answers an error naming how many refusals there are when there is one.
 func (p Plan) Print(w io.Writer) error {
 	_, _ = fmt.Fprintf(w, "upgrade to %s, in this order:\n", p.Target)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -188,6 +206,12 @@ func (p Plan) Print(w io.Writer) error {
 		}
 	}
 	_ = tw.Flush()
+	if len(p.Warnings) > 0 {
+		_, _ = fmt.Fprintln(w, "warnings, which refuse nothing:")
+		for _, s := range p.Warnings {
+			_, _ = fmt.Fprintf(w, "- %s\n", s)
+		}
+	}
 	if len(p.Refusals) == 0 {
 		return nil
 	}
