@@ -346,6 +346,11 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return fail(ErrPreconditionFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("disk %q is %s", busy, holderIs(holder))))
 	}
 	t.slots = append(t.slots, RootDiskID(id))
+	if len(claims) > 0 {
+		if err := s.recordRestoring(ctx, id, asked); err != nil {
+			return fail(err.Kind, "%s", s.giveUp(ctx, t, err.Reason))
+		}
+	}
 	root, err := s.disks.CreateRootFrom(ctx, DiskOwner{ID: id, UID: uid, GID: uid}, files.RootDisk)
 	if err != nil {
 		return s.failRestore(ctx, id, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("create root disk: %v", err))))
@@ -364,15 +369,6 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
 	plan := s.restorePlan(m, request, files)
 	plan.restoredLayers, plan.claims = layers, claims
-	if len(claims) > 0 {
-		// A VMM no record holds outlives a micad that ends here (ADR 0071), with
-		// the claims locked. This record has the next start end it.
-		interrupted := asked
-		interrupted.Failure, interrupted.FailedAt = fail(ErrFailed, "micad ended during the restore"), s.clock.Now()
-		if err := s.store.Save(ctx, Record{ID: id, Request: interrupted}); err != nil {
-			return s.failRestore(ctx, id, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("record the restore: %v", err))))
-		}
-	}
 	res := s.bringUp(ctx, plan)
 	if res.failure != nil {
 		return s.restoreFailed(ctx, m, t, asked, res)
@@ -386,6 +382,27 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 	s.records[id] = rec
 	s.mu.Unlock()
 	s.setMachine(rec, &m)
+	return nil
+}
+
+// recordRestoring records that a restore with claims has begun, before it makes
+// its root disk and its VMM. A micad that ends during it leaves both: a VMM no
+// record holds would run on with the claims locked (ADR 0071), and the disk
+// would refuse every repeat under id. The next start ends the one and removes
+// the other. So a root disk that is there already, which this restore did not
+// make, refuses it first. The caller holds the disk's slot.
+func (s *service) recordRestoring(ctx context.Context, id MachineID, asked Request) *Error {
+	switch _, err := s.disks.Stat(ctx, RootDiskID(id)); {
+	case err == nil:
+		return fail(ErrPreconditionFailed, "create root disk: %v", ErrDiskExists)
+	case !errors.Is(err, ErrDiskAbsent):
+		return fail(ErrFailed, "read the root disk: %v", err)
+	}
+	asked.Interrupted = true
+	asked.Failure, asked.FailedAt = fail(ErrFailed, "micad ended during the restore"), s.clock.Now()
+	if err := s.store.Save(ctx, Record{ID: id, Request: asked}); err != nil {
+		return fail(ErrFailed, "record the restore: %v", err)
+	}
 	return nil
 }
 
