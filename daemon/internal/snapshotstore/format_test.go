@@ -33,6 +33,7 @@ const (
 func fixtureSnapshot() machine.Snapshot {
 	s := snapshot(fixtureID)
 	s.Spec.RootDiskBytes = fixtureDiskBytes
+	s.Claims = nil // The fixture was written before a record had claims.
 	return s
 }
 

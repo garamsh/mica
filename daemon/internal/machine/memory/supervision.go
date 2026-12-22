@@ -39,6 +39,7 @@ func (s *Supervision) Start(_ context.Context, id machine.MachineID, process mac
 		s.mu.Unlock()
 		return fmt.Errorf("a supervisor of Machine %q already runs", id)
 	}
+	process.HeldFiles = KeepOpen(process.HeldFiles)
 	s.running[id] = started{process, user}
 	s.state[id] = true
 	s.mu.Unlock()
@@ -59,6 +60,7 @@ func (s *Supervision) Terminate(_ context.Context, id machine.MachineID) error {
 		return err
 	}
 	s.mu.Lock()
+	LetGo(s.running[id].process.HeldFiles)
 	delete(s.running, id)
 	s.mu.Unlock()
 	return nil

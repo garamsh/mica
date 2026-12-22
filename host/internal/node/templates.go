@@ -762,7 +762,7 @@ func (s *Shim) templateStartFor(ctx context.Context, c *container, plan *podPlan
 	s.mu.Lock()
 	templates := s.templates
 	s.mu.Unlock()
-	if templates == nil || c.Pod.Namespace == "" || c.Pod.Name == "" || plan.spec == nil || hasFieldRef(*plan.spec) {
+	if templates == nil || c.Pod.Namespace == "" || c.Pod.Name == "" || plan.spec == nil || hasFieldRef(*plan.spec) || len(plan.claims) > 0 {
 		return nil, nil
 	}
 	return templates.start(ctx, nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}, templateJob{handler: c.Handler, plan: plan, sandboxID: c.ID})

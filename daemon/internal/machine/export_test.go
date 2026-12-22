@@ -27,6 +27,12 @@ func CompensatingOnTheCallsContext() Option {
 	}
 }
 
+// PausingOn makes a service read the time a pause over frozen claims takes from
+// now.
+func PausingOn(now func() time.Time) Option {
+	return func(s *service) { s.monotonic = now }
+}
+
 // LockCount returns how many per-Machine locks the service holds.
 func LockCount(s Service) int {
 	svc := s.(*service)

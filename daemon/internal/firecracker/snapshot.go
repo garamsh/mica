@@ -208,7 +208,7 @@ func indexedChunks(path string) ([]string, error) {
 }
 
 // Restore implements machine.Driver. It loads the snapshot DescribeRestore
-// described into the started VMM and resumes the guest. A memory file given
+// described into the started VMM and leaves the VM paused. A memory file given
 // whole is mapped from its path; on a node with userfaultfd the VMM is pointed
 // at the page server's socket, once the page server has made it, and hands the
 // page server its userfaultfd. The snapshot's network interface is attached to
@@ -234,7 +234,7 @@ func (d *Driver) Restore(ctx context.Context, id machine.MachineID, spec machine
 	load := map[string]any{
 		"snapshot_path": inSnapshot(inStateName),
 		"mem_backend":   backend,
-		"resume_vm":     true,
+		"resume_vm":     false,
 	}
 	if tap := spec.Network.Tap; tap != "" {
 		load["network_overrides"] = []map[string]any{{"iface_id": netIface, "host_dev_name": tap}}

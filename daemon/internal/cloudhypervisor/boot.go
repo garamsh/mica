@@ -20,14 +20,14 @@ import (
 // not the release this Driver is written against, and waits for the VM to be
 // Running. The spec is not read: it is what Describe was given.
 func (d *Driver) Boot(ctx context.Context, id machine.MachineID, _ machine.BootSpec) error {
-	return d.awaitRunning(ctx, id)
+	return d.awaitState(ctx, id, "Running")
 }
 
-// awaitRunning is what Boot and Restore both do, since the process of either
+// awaitState is what Boot and Restore both do, since the process of either
 // creates its VM from its own command line: it waits for the API socket,
 // refuses a VMM that is not the release this Driver is written against, and
-// waits for the VM to be Running.
-func (d *Driver) awaitRunning(ctx context.Context, id machine.MachineID) error {
+// waits for the VM to be in the state want.
+func (d *Driver) awaitState(ctx context.Context, id machine.MachineID, want string) error {
 	sock, err := vmmconfig.RunPath(d.cfg.Dirs, id, vmmconfig.APISocket)
 	if err != nil {
 		return err
@@ -49,16 +49,16 @@ func (d *Driver) awaitRunning(ctx context.Context, id machine.MachineID) error {
 	for wait := time.Millisecond; ; wait = min(2*wait, 50*time.Millisecond) {
 		state, err := c.state(ctx)
 		switch {
-		case err == nil && state == "Running":
+		case err == nil && state == want:
 			return nil
 		case err == nil && state != "Created":
-			return fmt.Errorf("the VM is %s, not Running", state)
+			return fmt.Errorf("the VM is %s, not %s", state, want)
 		case err != nil && !notYet(err):
 			return err
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the VM did not reach Running: %w", ctx.Err())
+			return fmt.Errorf("the VM did not reach %s: %w", want, ctx.Err())
 		case <-time.After(wait):
 		}
 	}

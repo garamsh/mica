@@ -48,6 +48,9 @@ const (
 	GuestService_GrowDisk_FullMethodName        = "/mica.guest.v1alpha1.GuestService/GrowDisk"
 	GuestService_OnlineVcpus_FullMethodName     = "/mica.guest.v1alpha1.GuestService/OnlineVcpus"
 	GuestService_ApplyPlugins_FullMethodName    = "/mica.guest.v1alpha1.GuestService/ApplyPlugins"
+	GuestService_SyncClaims_FullMethodName      = "/mica.guest.v1alpha1.GuestService/SyncClaims"
+	GuestService_FreezeClaims_FullMethodName    = "/mica.guest.v1alpha1.GuestService/FreezeClaims"
+	GuestService_ThawClaims_FullMethodName      = "/mica.guest.v1alpha1.GuestService/ThawClaims"
 	GuestService_Health_FullMethodName          = "/mica.guest.v1alpha1.GuestService/Health"
 	GuestService_Hello_FullMethodName           = "/mica.guest.v1alpha1.GuestService/Hello"
 )
@@ -219,6 +222,18 @@ type GuestServiceClient interface {
 	// until Boot has succeeded, and the calls are serialised. Feature
 	// "plugins/v1".
 	ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error)
+	// Write out what the guest holds of its claim volumes, however long that
+	// takes (ADR 0221). A write-out that fails, now or since the last call, fails
+	// the call. Feature "claims/v1", as the two that follow; each is safe to
+	// repeat and does nothing in a guest with no claim volume.
+	SyncClaims(ctx context.Context, in *SyncClaimsRequest, opts ...grpc.CallOption) (*SyncClaimsResponse, error)
+	// Freeze the filesystems of the claim volumes, whole on their disks, so that
+	// a write to one waits. The agent thaws them itself 10 seconds after it took
+	// the request, counted while the VM runs, unless ThawClaims or CatchUp came
+	// first; a repeat counts them anew. A freeze that fails leaves none frozen.
+	FreezeClaims(ctx context.Context, in *FreezeClaimsRequest, opts ...grpc.CallOption) (*FreezeClaimsResponse, error)
+	// Thaw the filesystems of the claim volumes. One not frozen is left as it is.
+	ThawClaims(ctx context.Context, in *ThawClaimsRequest, opts ...grpc.CallOption) (*ThawClaimsResponse, error)
 	// Whether the agent serves.
 	Health(ctx context.Context, in *HealthRequest, opts ...grpc.CallOption) (*HealthResponse, error)
 	// Negotiate with the client: the agent's version, the contract versions it
@@ -536,6 +551,36 @@ func (c *guestServiceClient) ApplyPlugins(ctx context.Context, in *ApplyPluginsR
 	return out, nil
 }
 
+func (c *guestServiceClient) SyncClaims(ctx context.Context, in *SyncClaimsRequest, opts ...grpc.CallOption) (*SyncClaimsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SyncClaimsResponse)
+	err := c.cc.Invoke(ctx, GuestService_SyncClaims_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) FreezeClaims(ctx context.Context, in *FreezeClaimsRequest, opts ...grpc.CallOption) (*FreezeClaimsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FreezeClaimsResponse)
+	err := c.cc.Invoke(ctx, GuestService_FreezeClaims_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) ThawClaims(ctx context.Context, in *ThawClaimsRequest, opts ...grpc.CallOption) (*ThawClaimsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ThawClaimsResponse)
+	err := c.cc.Invoke(ctx, GuestService_ThawClaims_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestServiceClient) Health(ctx context.Context, in *HealthRequest, opts ...grpc.CallOption) (*HealthResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HealthResponse)
@@ -723,6 +768,18 @@ type GuestServiceServer interface {
 	// until Boot has succeeded, and the calls are serialised. Feature
 	// "plugins/v1".
 	ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error)
+	// Write out what the guest holds of its claim volumes, however long that
+	// takes (ADR 0221). A write-out that fails, now or since the last call, fails
+	// the call. Feature "claims/v1", as the two that follow; each is safe to
+	// repeat and does nothing in a guest with no claim volume.
+	SyncClaims(context.Context, *SyncClaimsRequest) (*SyncClaimsResponse, error)
+	// Freeze the filesystems of the claim volumes, whole on their disks, so that
+	// a write to one waits. The agent thaws them itself 10 seconds after it took
+	// the request, counted while the VM runs, unless ThawClaims or CatchUp came
+	// first; a repeat counts them anew. A freeze that fails leaves none frozen.
+	FreezeClaims(context.Context, *FreezeClaimsRequest) (*FreezeClaimsResponse, error)
+	// Thaw the filesystems of the claim volumes. One not frozen is left as it is.
+	ThawClaims(context.Context, *ThawClaimsRequest) (*ThawClaimsResponse, error)
 	// Whether the agent serves.
 	Health(context.Context, *HealthRequest) (*HealthResponse, error)
 	// Negotiate with the client: the agent's version, the contract versions it
@@ -816,6 +873,15 @@ func (UnimplementedGuestServiceServer) OnlineVcpus(context.Context, *OnlineVcpus
 }
 func (UnimplementedGuestServiceServer) ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApplyPlugins not implemented")
+}
+func (UnimplementedGuestServiceServer) SyncClaims(context.Context, *SyncClaimsRequest) (*SyncClaimsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SyncClaims not implemented")
+}
+func (UnimplementedGuestServiceServer) FreezeClaims(context.Context, *FreezeClaimsRequest) (*FreezeClaimsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FreezeClaims not implemented")
+}
+func (UnimplementedGuestServiceServer) ThawClaims(context.Context, *ThawClaimsRequest) (*ThawClaimsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ThawClaims not implemented")
 }
 func (UnimplementedGuestServiceServer) Health(context.Context, *HealthRequest) (*HealthResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Health not implemented")
@@ -1248,6 +1314,60 @@ func _GuestService_ApplyPlugins_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GuestService_SyncClaims_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SyncClaimsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).SyncClaims(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_SyncClaims_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).SyncClaims(ctx, req.(*SyncClaimsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_FreezeClaims_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FreezeClaimsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).FreezeClaims(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_FreezeClaims_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).FreezeClaims(ctx, req.(*FreezeClaimsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_ThawClaims_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ThawClaimsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).ThawClaims(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_ThawClaims_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).ThawClaims(ctx, req.(*ThawClaimsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GuestService_Health_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(HealthRequest)
 	if err := dec(in); err != nil {
@@ -1366,6 +1486,18 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApplyPlugins",
 			Handler:    _GuestService_ApplyPlugins_Handler,
+		},
+		{
+			MethodName: "SyncClaims",
+			Handler:    _GuestService_SyncClaims_Handler,
+		},
+		{
+			MethodName: "FreezeClaims",
+			Handler:    _GuestService_FreezeClaims_Handler,
+		},
+		{
+			MethodName: "ThawClaims",
+			Handler:    _GuestService_ThawClaims_Handler,
 		},
 		{
 			MethodName: "Health",

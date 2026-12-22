@@ -46,7 +46,9 @@ type state struct {
 	fail map[string]error
 	// containerCalls are the container calls the agent took, as "method name".
 	containerCalls []string
-	created        *guestv1alpha1.CreateContainerRequest
+	// claimCalls are the calls on the claim volumes the agent took.
+	claimCalls []string
+	created    *guestv1alpha1.CreateContainerRequest
 
 	// apiVersions are the contract versions Hello reports, "v1alpha1" alone
 	// when it is unset.
@@ -778,7 +780,7 @@ func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
 			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
 			require.NoError(t, err)
 			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
-			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
 		})
 	}
 }

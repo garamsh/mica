@@ -103,8 +103,8 @@ const (
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 // ValidateVolumes refuses more than MaxVolumes volumes, a name that is not a
-// DNS label or is given twice, and a medium that is neither unspecified, disk
-// nor memory. A refusal names the volume.
+// DNS label or is given twice, a medium that is not one, and a field that is
+// not its medium's. A refusal names the volume.
 func ValidateVolumes(volumes []*Volume) error {
 	if len(volumes) > MaxVolumes {
 		return fmt.Errorf("volumes: %d volumes, at most %d", len(volumes), MaxVolumes)
@@ -116,16 +116,33 @@ func ValidateVolumes(volumes []*Volume) error {
 			return fmt.Errorf("volume %q: the name is not a DNS label", v.GetName())
 		case seen[v.GetName()]:
 			return fmt.Errorf("volume %q: the name is given twice", v.GetName())
-		case v.GetMedium() < VolumeMedium_VOLUME_MEDIUM_UNSPECIFIED || v.GetMedium() > VolumeMedium_VOLUME_MEDIUM_IMAGE:
-			return fmt.Errorf("volume %q: the medium %d is not disk, memory or image", v.GetName(), v.GetMedium())
+		case v.GetMedium() < VolumeMedium_VOLUME_MEDIUM_UNSPECIFIED || v.GetMedium() > VolumeMedium_VOLUME_MEDIUM_CLAIM:
+			return fmt.Errorf("volume %q: the medium %d is not disk, memory, image or claim", v.GetName(), v.GetMedium())
 		case v.GetMedium() == VolumeMedium_VOLUME_MEDIUM_IMAGE && !digestForm.MatchString(v.GetImageDigest()):
 			return fmt.Errorf("volume %q: image_digest %q is not a sha256 digest", v.GetName(), v.GetImageDigest())
 		case v.GetMedium() == VolumeMedium_VOLUME_MEDIUM_IMAGE && v.GetSizeBytes() != 0:
 			return fmt.Errorf("volume %q: an image volume has no size_bytes", v.GetName())
 		case v.GetMedium() != VolumeMedium_VOLUME_MEDIUM_IMAGE && v.GetImageDigest() != "":
 			return fmt.Errorf("volume %q: image_digest is for an image volume", v.GetName())
+		case v.GetMedium() == VolumeMedium_VOLUME_MEDIUM_CLAIM && v.GetSizeBytes() == 0:
+			return fmt.Errorf("volume %q: a claim volume needs its capacity in size_bytes", v.GetName())
+		case v.GetMedium() != VolumeMedium_VOLUME_MEDIUM_CLAIM && (v.GetHostPath() != "" || v.GetFsGroup() != 0):
+			return fmt.Errorf("volume %q: host_path and fs_group are for a claim volume", v.GetName())
+		case v.GetMedium() == VolumeMedium_VOLUME_MEDIUM_CLAIM:
+			if err := checkHostPath(v.GetHostPath()); err != nil {
+				return fmt.Errorf("volume %q: %w", v.GetName(), err)
+			}
 		}
 		seen[v.GetName()] = true
+	}
+	return nil
+}
+
+// checkHostPath refuses a claim's path that is not absolute and clean, or that
+// is the root.
+func checkHostPath(p string) error {
+	if !path.IsAbs(p) || path.Clean(p) != p || p == "/" {
+		return fmt.Errorf("host_path %q is not an absolute, clean path below /", p)
 	}
 	return nil
 }
@@ -308,6 +325,16 @@ func (r *RestoreMachineRequest) Validate() error {
 	if r.GetNetworkPolicy() != nil {
 		if err := r.GetNetworkPolicy().Validate(); err != nil {
 			return err
+		}
+	}
+	seen := make(map[string]bool, len(r.GetClaims()))
+	for _, c := range r.GetClaims() {
+		if seen[c.GetVolume()] {
+			return fmt.Errorf("claims: volume %q is given twice", c.GetVolume())
+		}
+		seen[c.GetVolume()] = true
+		if err := checkHostPath(c.GetHostPath()); err != nil {
+			return fmt.Errorf("claims: volume %q: %w", c.GetVolume(), err)
 		}
 	}
 	return nil

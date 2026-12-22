@@ -361,6 +361,11 @@ const (
 	// read-only and bound read-only wherever a container mounts it. Release 11
 	// (runtime-api.md, RA-192).
 	VolumeMedium_VOLUME_MEDIUM_IMAGE VolumeMedium = 3
+	// A Kubernetes PersistentVolumeClaim: a disk of the Machine whose image the
+	// node keeps in the claim's filesystem, mounted at Volume.host_path. It
+	// outlives the Machine and is in no snapshot. Release 16 (runtime-api.md,
+	// RA-198).
+	VolumeMedium_VOLUME_MEDIUM_CLAIM VolumeMedium = 4
 )
 
 // Enum value maps for VolumeMedium.
@@ -370,12 +375,14 @@ var (
 		1: "VOLUME_MEDIUM_DISK",
 		2: "VOLUME_MEDIUM_MEMORY",
 		3: "VOLUME_MEDIUM_IMAGE",
+		4: "VOLUME_MEDIUM_CLAIM",
 	}
 	VolumeMedium_value = map[string]int32{
 		"VOLUME_MEDIUM_UNSPECIFIED": 0,
 		"VOLUME_MEDIUM_DISK":        1,
 		"VOLUME_MEDIUM_MEMORY":      2,
 		"VOLUME_MEDIUM_IMAGE":       3,
+		"VOLUME_MEDIUM_CLAIM":       4,
 	}
 )
 
@@ -832,14 +839,19 @@ func (x DeadlineEvent_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeadlineEvent_Kind.Descriptor instead.
 func (DeadlineEvent_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{114, 0}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{115, 0}
 }
 
 // Failure is the status detail of every non-OK call.
 type Failure struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          OutcomeKind            `protobuf:"varint,1,opt,name=kind,proto3,enum=mica.runtime.v1alpha2.OutcomeKind" json:"kind,omitempty"`
-	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Kind   OutcomeKind            `protobuf:"varint,1,opt,name=kind,proto3,enum=mica.runtime.v1alpha2.OutcomeKind" json:"kind,omitempty"`
+	Reason string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Set on a restore refused as a failed precondition because the disk of this
+	// claim volume is not the one the snapshot was made with, or was written
+	// since: the volume's name. The Machine can still boot with the claim.
+	// Release 16 (runtime-api.md, RA-200).
+	StaleVolume   string `protobuf:"bytes,3,opt,name=stale_volume,json=staleVolume,proto3" json:"stale_volume,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -884,6 +896,13 @@ func (x *Failure) GetKind() OutcomeKind {
 func (x *Failure) GetReason() string {
 	if x != nil {
 		return x.Reason
+	}
+	return ""
+}
+
+func (x *Failure) GetStaleVolume() string {
+	if x != nil {
+		return x.StaleVolume
 	}
 	return ""
 }
@@ -3668,7 +3687,13 @@ type RestoreMachineRequest struct {
 	// nor ending with a hyphen; any other text is INVALID_ARGUMENT. Empty keeps
 	// the snapshot's hostname and machine ID, as a wake from the node's disk
 	// does. A repeat of the request with another hostname is CONFLICT.
-	Hostname      string `protobuf:"bytes,8,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	Hostname string `protobuf:"bytes,8,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	// Where each claim volume of the snapshot is on the node now (release 16),
+	// each volume once. One the snapshot has and the request does not name is at
+	// the path it was snapshotted with; one the snapshot has not is a failed
+	// precondition whose Failure names it as stale_volume. A repeat of the
+	// request with other paths is CONFLICT.
+	Claims        []*ClaimPath `protobuf:"bytes,9,rep,name=claims,proto3" json:"claims,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3757,6 +3782,13 @@ func (x *RestoreMachineRequest) GetHostname() string {
 		return x.Hostname
 	}
 	return ""
+}
+
+func (x *RestoreMachineRequest) GetClaims() []*ClaimPath {
+	if x != nil {
+		return x.Claims
+	}
+	return nil
 }
 
 type RestoreMachineResponse struct {
@@ -3941,7 +3973,7 @@ func (x *PodForm) GetShareProcessNamespace() bool {
 }
 
 // Volume is a directory the containers of a Pod-form Machine share. It lives
-// as long as the Machine and is in every snapshot of it.
+// as long as the Machine and is in every snapshot of it, except a claim's.
 type Volume struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A DNS label: 1 to 63 lowercase letters, digits and '-', neither starting
@@ -3951,12 +3983,21 @@ type Volume struct {
 	Medium VolumeMedium `protobuf:"varint,2,opt,name=medium,proto3,enum=mica.runtime.v1alpha2.VolumeMedium" json:"medium,omitempty"`
 	// The most the volume holds. Zero sets none: a disk volume then holds what
 	// the root disk has free, and a memory volume at most half the Machine's
-	// memory.
+	// memory. A claim volume names the claim's capacity here, which is not zero
+	// and which its disk is made or grown to at a start, or to the room its
+	// filesystem has where that is less.
 	SizeBytes uint64 `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	// The digest of the image of a VOLUME_MEDIUM_IMAGE volume, "sha256:" and 64
 	// lowercase hex digits; empty for every other medium. A volume of an image
 	// the node does not hold is NOT_FOUND, and its size_bytes is zero.
-	ImageDigest   string `protobuf:"bytes,4,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
+	ImageDigest string `protobuf:"bytes,4,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
+	// The absolute, clean path of the directory on the node where the filesystem
+	// of a VOLUME_MEDIUM_CLAIM volume is mounted; empty for every other medium.
+	// Release 16.
+	HostPath string `protobuf:"bytes,5,opt,name=host_path,json=hostPath,proto3" json:"host_path,omitempty"`
+	// Kubernetes' fsGroup, for a claim volume only: at each start its top
+	// directory takes this group and the setgid bit. Zero is none. Release 16.
+	FsGroup       uint32 `protobuf:"varint,6,opt,name=fs_group,json=fsGroup,proto3" json:"fs_group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4019,6 +4060,75 @@ func (x *Volume) GetImageDigest() string {
 	return ""
 }
 
+func (x *Volume) GetHostPath() string {
+	if x != nil {
+		return x.HostPath
+	}
+	return ""
+}
+
+func (x *Volume) GetFsGroup() uint32 {
+	if x != nil {
+		return x.FsGroup
+	}
+	return 0
+}
+
+// ClaimPath is where a claim volume of a restored Machine is on the node.
+type ClaimPath struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The name of the snapshot's claim volume.
+	Volume string `protobuf:"bytes,1,opt,name=volume,proto3" json:"volume,omitempty"`
+	// As Volume.host_path.
+	HostPath      string `protobuf:"bytes,2,opt,name=host_path,json=hostPath,proto3" json:"host_path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimPath) Reset() {
+	*x = ClaimPath{}
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimPath) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimPath) ProtoMessage() {}
+
+func (x *ClaimPath) ProtoReflect() protoreflect.Message {
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimPath.ProtoReflect.Descriptor instead.
+func (*ClaimPath) Descriptor() ([]byte, []int) {
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *ClaimPath) GetVolume() string {
+	if x != nil {
+		return x.Volume
+	}
+	return ""
+}
+
+func (x *ClaimPath) GetHostPath() string {
+	if x != nil {
+		return x.HostPath
+	}
+	return ""
+}
+
 // Container is one container of a Pod-form Machine as the Machine reports it.
 type Container struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -4044,7 +4154,7 @@ type Container struct {
 
 func (x *Container) Reset() {
 	*x = Container{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[42]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4056,7 +4166,7 @@ func (x *Container) String() string {
 func (*Container) ProtoMessage() {}
 
 func (x *Container) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[42]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4069,7 +4179,7 @@ func (x *Container) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Container.ProtoReflect.Descriptor instead.
 func (*Container) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{42}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *Container) GetName() string {
@@ -4139,7 +4249,7 @@ type ContainerMount struct {
 
 func (x *ContainerMount) Reset() {
 	*x = ContainerMount{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[43]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4151,7 +4261,7 @@ func (x *ContainerMount) String() string {
 func (*ContainerMount) ProtoMessage() {}
 
 func (x *ContainerMount) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[43]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4164,7 +4274,7 @@ func (x *ContainerMount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerMount.ProtoReflect.Descriptor instead.
 func (*ContainerMount) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{43}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ContainerMount) GetVolume() string {
@@ -4256,7 +4366,7 @@ type CreateContainerRequest struct {
 
 func (x *CreateContainerRequest) Reset() {
 	*x = CreateContainerRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[44]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4268,7 +4378,7 @@ func (x *CreateContainerRequest) String() string {
 func (*CreateContainerRequest) ProtoMessage() {}
 
 func (x *CreateContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[44]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4281,7 +4391,7 @@ func (x *CreateContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateContainerRequest.ProtoReflect.Descriptor instead.
 func (*CreateContainerRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{44}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *CreateContainerRequest) GetMachineId() string {
@@ -4447,7 +4557,7 @@ type CreateContainerResponse struct {
 
 func (x *CreateContainerResponse) Reset() {
 	*x = CreateContainerResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[45]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4459,7 +4569,7 @@ func (x *CreateContainerResponse) String() string {
 func (*CreateContainerResponse) ProtoMessage() {}
 
 func (x *CreateContainerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[45]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4472,7 +4582,7 @@ func (x *CreateContainerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateContainerResponse.ProtoReflect.Descriptor instead.
 func (*CreateContainerResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{45}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *CreateContainerResponse) GetMachine() *Machine {
@@ -4498,7 +4608,7 @@ type StartContainerRequest struct {
 
 func (x *StartContainerRequest) Reset() {
 	*x = StartContainerRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[46]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4510,7 +4620,7 @@ func (x *StartContainerRequest) String() string {
 func (*StartContainerRequest) ProtoMessage() {}
 
 func (x *StartContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[46]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4523,7 +4633,7 @@ func (x *StartContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartContainerRequest.ProtoReflect.Descriptor instead.
 func (*StartContainerRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{46}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *StartContainerRequest) GetMachineId() string {
@@ -4549,7 +4659,7 @@ type StartContainerResponse struct {
 
 func (x *StartContainerResponse) Reset() {
 	*x = StartContainerResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[47]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4561,7 +4671,7 @@ func (x *StartContainerResponse) String() string {
 func (*StartContainerResponse) ProtoMessage() {}
 
 func (x *StartContainerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[47]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4574,7 +4684,7 @@ func (x *StartContainerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartContainerResponse.ProtoReflect.Descriptor instead.
 func (*StartContainerResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{47}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *StartContainerResponse) GetMachine() *Machine {
@@ -4602,7 +4712,7 @@ type StopContainerRequest struct {
 
 func (x *StopContainerRequest) Reset() {
 	*x = StopContainerRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[48]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4614,7 +4724,7 @@ func (x *StopContainerRequest) String() string {
 func (*StopContainerRequest) ProtoMessage() {}
 
 func (x *StopContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[48]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4627,7 +4737,7 @@ func (x *StopContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopContainerRequest.ProtoReflect.Descriptor instead.
 func (*StopContainerRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{48}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *StopContainerRequest) GetMachineId() string {
@@ -4667,7 +4777,7 @@ type StopContainerResponse struct {
 
 func (x *StopContainerResponse) Reset() {
 	*x = StopContainerResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[49]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4679,7 +4789,7 @@ func (x *StopContainerResponse) String() string {
 func (*StopContainerResponse) ProtoMessage() {}
 
 func (x *StopContainerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[49]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4692,7 +4802,7 @@ func (x *StopContainerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopContainerResponse.ProtoReflect.Descriptor instead.
 func (*StopContainerResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{49}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *StopContainerResponse) GetMachine() *Machine {
@@ -4714,7 +4824,7 @@ type DeleteContainerRequest struct {
 
 func (x *DeleteContainerRequest) Reset() {
 	*x = DeleteContainerRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[50]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4726,7 +4836,7 @@ func (x *DeleteContainerRequest) String() string {
 func (*DeleteContainerRequest) ProtoMessage() {}
 
 func (x *DeleteContainerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[50]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4739,7 +4849,7 @@ func (x *DeleteContainerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteContainerRequest.ProtoReflect.Descriptor instead.
 func (*DeleteContainerRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{50}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *DeleteContainerRequest) GetMachineId() string {
@@ -4765,7 +4875,7 @@ type DeleteContainerResponse struct {
 
 func (x *DeleteContainerResponse) Reset() {
 	*x = DeleteContainerResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[51]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4777,7 +4887,7 @@ func (x *DeleteContainerResponse) String() string {
 func (*DeleteContainerResponse) ProtoMessage() {}
 
 func (x *DeleteContainerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[51]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4790,7 +4900,7 @@ func (x *DeleteContainerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteContainerResponse.ProtoReflect.Descriptor instead.
 func (*DeleteContainerResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{51}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *DeleteContainerResponse) GetMachine() *Machine {
@@ -4831,7 +4941,7 @@ type CreateDiskRequest struct {
 
 func (x *CreateDiskRequest) Reset() {
 	*x = CreateDiskRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[52]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4843,7 +4953,7 @@ func (x *CreateDiskRequest) String() string {
 func (*CreateDiskRequest) ProtoMessage() {}
 
 func (x *CreateDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[52]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4856,7 +4966,7 @@ func (x *CreateDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDiskRequest.ProtoReflect.Descriptor instead.
 func (*CreateDiskRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{52}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CreateDiskRequest) GetDiskId() string {
@@ -4910,7 +5020,7 @@ type CreateDiskResponse struct {
 
 func (x *CreateDiskResponse) Reset() {
 	*x = CreateDiskResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[53]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4922,7 +5032,7 @@ func (x *CreateDiskResponse) String() string {
 func (*CreateDiskResponse) ProtoMessage() {}
 
 func (x *CreateDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[53]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4935,7 +5045,7 @@ func (x *CreateDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDiskResponse.ProtoReflect.Descriptor instead.
 func (*CreateDiskResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{53}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *CreateDiskResponse) GetDisk() *Disk {
@@ -4961,7 +5071,7 @@ type Disk struct {
 
 func (x *Disk) Reset() {
 	*x = Disk{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[54]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4973,7 +5083,7 @@ func (x *Disk) String() string {
 func (*Disk) ProtoMessage() {}
 
 func (x *Disk) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[54]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4986,7 +5096,7 @@ func (x *Disk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Disk.ProtoReflect.Descriptor instead.
 func (*Disk) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{54}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *Disk) GetId() string {
@@ -5025,7 +5135,7 @@ type ListDisksRequest struct {
 
 func (x *ListDisksRequest) Reset() {
 	*x = ListDisksRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[55]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5037,7 +5147,7 @@ func (x *ListDisksRequest) String() string {
 func (*ListDisksRequest) ProtoMessage() {}
 
 func (x *ListDisksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[55]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5050,7 +5160,7 @@ func (x *ListDisksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDisksRequest.ProtoReflect.Descriptor instead.
 func (*ListDisksRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{55}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{56}
 }
 
 type ListDisksResponse struct {
@@ -5063,7 +5173,7 @@ type ListDisksResponse struct {
 
 func (x *ListDisksResponse) Reset() {
 	*x = ListDisksResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[56]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5075,7 +5185,7 @@ func (x *ListDisksResponse) String() string {
 func (*ListDisksResponse) ProtoMessage() {}
 
 func (x *ListDisksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[56]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5088,7 +5198,7 @@ func (x *ListDisksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDisksResponse.ProtoReflect.Descriptor instead.
 func (*ListDisksResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{56}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ListDisksResponse) GetDisks() []*Disk {
@@ -5111,7 +5221,7 @@ type ResizeDiskRequest struct {
 
 func (x *ResizeDiskRequest) Reset() {
 	*x = ResizeDiskRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[57]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5123,7 +5233,7 @@ func (x *ResizeDiskRequest) String() string {
 func (*ResizeDiskRequest) ProtoMessage() {}
 
 func (x *ResizeDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[57]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5136,7 +5246,7 @@ func (x *ResizeDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeDiskRequest.ProtoReflect.Descriptor instead.
 func (*ResizeDiskRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{57}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ResizeDiskRequest) GetDiskId() string {
@@ -5161,7 +5271,7 @@ type ResizeDiskResponse struct {
 
 func (x *ResizeDiskResponse) Reset() {
 	*x = ResizeDiskResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[58]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5173,7 +5283,7 @@ func (x *ResizeDiskResponse) String() string {
 func (*ResizeDiskResponse) ProtoMessage() {}
 
 func (x *ResizeDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[58]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5186,7 +5296,7 @@ func (x *ResizeDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeDiskResponse.ProtoReflect.Descriptor instead.
 func (*ResizeDiskResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{58}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{59}
 }
 
 // SnapshotDiskRequest copies a disk into a disk snapshot, at most once per
@@ -5209,7 +5319,7 @@ type SnapshotDiskRequest struct {
 
 func (x *SnapshotDiskRequest) Reset() {
 	*x = SnapshotDiskRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[59]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5221,7 +5331,7 @@ func (x *SnapshotDiskRequest) String() string {
 func (*SnapshotDiskRequest) ProtoMessage() {}
 
 func (x *SnapshotDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[59]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5234,7 +5344,7 @@ func (x *SnapshotDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotDiskRequest.ProtoReflect.Descriptor instead.
 func (*SnapshotDiskRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{59}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *SnapshotDiskRequest) GetDiskId() string {
@@ -5267,7 +5377,7 @@ type SnapshotDiskResponse struct {
 
 func (x *SnapshotDiskResponse) Reset() {
 	*x = SnapshotDiskResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[60]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5279,7 +5389,7 @@ func (x *SnapshotDiskResponse) String() string {
 func (*SnapshotDiskResponse) ProtoMessage() {}
 
 func (x *SnapshotDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[60]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5292,7 +5402,7 @@ func (x *SnapshotDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotDiskResponse.ProtoReflect.Descriptor instead.
 func (*SnapshotDiskResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{60}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *SnapshotDiskResponse) GetDiskSnapshot() *DiskSnapshot {
@@ -5323,7 +5433,7 @@ type DiskSnapshot struct {
 
 func (x *DiskSnapshot) Reset() {
 	*x = DiskSnapshot{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[61]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5335,7 +5445,7 @@ func (x *DiskSnapshot) String() string {
 func (*DiskSnapshot) ProtoMessage() {}
 
 func (x *DiskSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[61]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5348,7 +5458,7 @@ func (x *DiskSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskSnapshot.ProtoReflect.Descriptor instead.
 func (*DiskSnapshot) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{61}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *DiskSnapshot) GetId() string {
@@ -5401,7 +5511,7 @@ type ListDiskSnapshotsRequest struct {
 
 func (x *ListDiskSnapshotsRequest) Reset() {
 	*x = ListDiskSnapshotsRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[62]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5413,7 +5523,7 @@ func (x *ListDiskSnapshotsRequest) String() string {
 func (*ListDiskSnapshotsRequest) ProtoMessage() {}
 
 func (x *ListDiskSnapshotsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[62]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5426,7 +5536,7 @@ func (x *ListDiskSnapshotsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDiskSnapshotsRequest.ProtoReflect.Descriptor instead.
 func (*ListDiskSnapshotsRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{62}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{63}
 }
 
 type ListDiskSnapshotsResponse struct {
@@ -5439,7 +5549,7 @@ type ListDiskSnapshotsResponse struct {
 
 func (x *ListDiskSnapshotsResponse) Reset() {
 	*x = ListDiskSnapshotsResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[63]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5451,7 +5561,7 @@ func (x *ListDiskSnapshotsResponse) String() string {
 func (*ListDiskSnapshotsResponse) ProtoMessage() {}
 
 func (x *ListDiskSnapshotsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[63]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5464,7 +5574,7 @@ func (x *ListDiskSnapshotsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDiskSnapshotsResponse.ProtoReflect.Descriptor instead.
 func (*ListDiskSnapshotsResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{63}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ListDiskSnapshotsResponse) GetDiskSnapshots() []*DiskSnapshot {
@@ -5486,7 +5596,7 @@ type DeleteDiskSnapshotRequest struct {
 
 func (x *DeleteDiskSnapshotRequest) Reset() {
 	*x = DeleteDiskSnapshotRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[64]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5498,7 +5608,7 @@ func (x *DeleteDiskSnapshotRequest) String() string {
 func (*DeleteDiskSnapshotRequest) ProtoMessage() {}
 
 func (x *DeleteDiskSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[64]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5511,7 +5621,7 @@ func (x *DeleteDiskSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDiskSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*DeleteDiskSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{64}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *DeleteDiskSnapshotRequest) GetSnapshotId() string {
@@ -5529,7 +5639,7 @@ type DeleteDiskSnapshotResponse struct {
 
 func (x *DeleteDiskSnapshotResponse) Reset() {
 	*x = DeleteDiskSnapshotResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[65]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5541,7 +5651,7 @@ func (x *DeleteDiskSnapshotResponse) String() string {
 func (*DeleteDiskSnapshotResponse) ProtoMessage() {}
 
 func (x *DeleteDiskSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[65]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5554,7 +5664,7 @@ func (x *DeleteDiskSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDiskSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*DeleteDiskSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{65}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{66}
 }
 
 // ReadDiskRequest reads the bytes of a disk, or of a disk snapshot, as a
@@ -5574,7 +5684,7 @@ type ReadDiskRequest struct {
 
 func (x *ReadDiskRequest) Reset() {
 	*x = ReadDiskRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[66]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5586,7 +5696,7 @@ func (x *ReadDiskRequest) String() string {
 func (*ReadDiskRequest) ProtoMessage() {}
 
 func (x *ReadDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[66]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5599,7 +5709,7 @@ func (x *ReadDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadDiskRequest.ProtoReflect.Descriptor instead.
 func (*ReadDiskRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{66}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ReadDiskRequest) GetDiskId() string {
@@ -5632,7 +5742,7 @@ type ReadDiskResponse struct {
 
 func (x *ReadDiskResponse) Reset() {
 	*x = ReadDiskResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[67]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5644,7 +5754,7 @@ func (x *ReadDiskResponse) String() string {
 func (*ReadDiskResponse) ProtoMessage() {}
 
 func (x *ReadDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[67]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5657,7 +5767,7 @@ func (x *ReadDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadDiskResponse.ProtoReflect.Descriptor instead.
 func (*ReadDiskResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{67}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ReadDiskResponse) GetPart() isReadDiskResponse_Part {
@@ -5728,7 +5838,7 @@ type DiskStreamHeader struct {
 
 func (x *DiskStreamHeader) Reset() {
 	*x = DiskStreamHeader{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[68]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5740,7 +5850,7 @@ func (x *DiskStreamHeader) String() string {
 func (*DiskStreamHeader) ProtoMessage() {}
 
 func (x *DiskStreamHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[68]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5753,7 +5863,7 @@ func (x *DiskStreamHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskStreamHeader.ProtoReflect.Descriptor instead.
 func (*DiskStreamHeader) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{68}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *DiskStreamHeader) GetSizeBytes() uint64 {
@@ -5783,7 +5893,7 @@ type DiskExtent struct {
 
 func (x *DiskExtent) Reset() {
 	*x = DiskExtent{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[69]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5795,7 +5905,7 @@ func (x *DiskExtent) String() string {
 func (*DiskExtent) ProtoMessage() {}
 
 func (x *DiskExtent) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[69]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5808,7 +5918,7 @@ func (x *DiskExtent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskExtent.ProtoReflect.Descriptor instead.
 func (*DiskExtent) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{69}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *DiskExtent) GetOffset() uint64 {
@@ -5836,7 +5946,7 @@ type DiskStreamDigest struct {
 
 func (x *DiskStreamDigest) Reset() {
 	*x = DiskStreamDigest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[70]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5848,7 +5958,7 @@ func (x *DiskStreamDigest) String() string {
 func (*DiskStreamDigest) ProtoMessage() {}
 
 func (x *DiskStreamDigest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[70]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5861,7 +5971,7 @@ func (x *DiskStreamDigest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiskStreamDigest.ProtoReflect.Descriptor instead.
 func (*DiskStreamDigest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{70}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *DiskStreamDigest) GetSha256() string {
@@ -5888,7 +5998,7 @@ type CreateDiskFromStreamRequest struct {
 
 func (x *CreateDiskFromStreamRequest) Reset() {
 	*x = CreateDiskFromStreamRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[71]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5900,7 +6010,7 @@ func (x *CreateDiskFromStreamRequest) String() string {
 func (*CreateDiskFromStreamRequest) ProtoMessage() {}
 
 func (x *CreateDiskFromStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[71]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5913,7 +6023,7 @@ func (x *CreateDiskFromStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDiskFromStreamRequest.ProtoReflect.Descriptor instead.
 func (*CreateDiskFromStreamRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{71}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *CreateDiskFromStreamRequest) GetPart() isCreateDiskFromStreamRequest_Part {
@@ -5993,7 +6103,7 @@ type CreateDiskFromStreamStart struct {
 
 func (x *CreateDiskFromStreamStart) Reset() {
 	*x = CreateDiskFromStreamStart{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[72]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6005,7 +6115,7 @@ func (x *CreateDiskFromStreamStart) String() string {
 func (*CreateDiskFromStreamStart) ProtoMessage() {}
 
 func (x *CreateDiskFromStreamStart) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[72]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6018,7 +6128,7 @@ func (x *CreateDiskFromStreamStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDiskFromStreamStart.ProtoReflect.Descriptor instead.
 func (*CreateDiskFromStreamStart) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{72}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *CreateDiskFromStreamStart) GetDiskId() string {
@@ -6058,7 +6168,7 @@ type CreateDiskFromStreamResponse struct {
 
 func (x *CreateDiskFromStreamResponse) Reset() {
 	*x = CreateDiskFromStreamResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[73]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6070,7 +6180,7 @@ func (x *CreateDiskFromStreamResponse) String() string {
 func (*CreateDiskFromStreamResponse) ProtoMessage() {}
 
 func (x *CreateDiskFromStreamResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[73]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6083,7 +6193,7 @@ func (x *CreateDiskFromStreamResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateDiskFromStreamResponse.ProtoReflect.Descriptor instead.
 func (*CreateDiskFromStreamResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{73}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *CreateDiskFromStreamResponse) GetDisk() *Disk {
@@ -6102,7 +6212,7 @@ type DeleteDiskRequest struct {
 
 func (x *DeleteDiskRequest) Reset() {
 	*x = DeleteDiskRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[74]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6114,7 +6224,7 @@ func (x *DeleteDiskRequest) String() string {
 func (*DeleteDiskRequest) ProtoMessage() {}
 
 func (x *DeleteDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[74]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6127,7 +6237,7 @@ func (x *DeleteDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDiskRequest.ProtoReflect.Descriptor instead.
 func (*DeleteDiskRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{74}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *DeleteDiskRequest) GetDiskId() string {
@@ -6145,7 +6255,7 @@ type DeleteDiskResponse struct {
 
 func (x *DeleteDiskResponse) Reset() {
 	*x = DeleteDiskResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[75]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6157,7 +6267,7 @@ func (x *DeleteDiskResponse) String() string {
 func (*DeleteDiskResponse) ProtoMessage() {}
 
 func (x *DeleteDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[75]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6170,7 +6280,7 @@ func (x *DeleteDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDiskResponse.ProtoReflect.Descriptor instead.
 func (*DeleteDiskResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{75}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{76}
 }
 
 type AttachDiskRequest struct {
@@ -6183,7 +6293,7 @@ type AttachDiskRequest struct {
 
 func (x *AttachDiskRequest) Reset() {
 	*x = AttachDiskRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[76]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6195,7 +6305,7 @@ func (x *AttachDiskRequest) String() string {
 func (*AttachDiskRequest) ProtoMessage() {}
 
 func (x *AttachDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[76]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6208,7 +6318,7 @@ func (x *AttachDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachDiskRequest.ProtoReflect.Descriptor instead.
 func (*AttachDiskRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{76}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *AttachDiskRequest) GetMachineId() string {
@@ -6234,7 +6344,7 @@ type AttachDiskResponse struct {
 
 func (x *AttachDiskResponse) Reset() {
 	*x = AttachDiskResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[77]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6246,7 +6356,7 @@ func (x *AttachDiskResponse) String() string {
 func (*AttachDiskResponse) ProtoMessage() {}
 
 func (x *AttachDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[77]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6259,7 +6369,7 @@ func (x *AttachDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachDiskResponse.ProtoReflect.Descriptor instead.
 func (*AttachDiskResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{77}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *AttachDiskResponse) GetMachine() *Machine {
@@ -6279,7 +6389,7 @@ type DetachDiskRequest struct {
 
 func (x *DetachDiskRequest) Reset() {
 	*x = DetachDiskRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[78]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6291,7 +6401,7 @@ func (x *DetachDiskRequest) String() string {
 func (*DetachDiskRequest) ProtoMessage() {}
 
 func (x *DetachDiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[78]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6304,7 +6414,7 @@ func (x *DetachDiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachDiskRequest.ProtoReflect.Descriptor instead.
 func (*DetachDiskRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{78}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *DetachDiskRequest) GetMachineId() string {
@@ -6330,7 +6440,7 @@ type DetachDiskResponse struct {
 
 func (x *DetachDiskResponse) Reset() {
 	*x = DetachDiskResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[79]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6342,7 +6452,7 @@ func (x *DetachDiskResponse) String() string {
 func (*DetachDiskResponse) ProtoMessage() {}
 
 func (x *DetachDiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[79]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6355,7 +6465,7 @@ func (x *DetachDiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachDiskResponse.ProtoReflect.Descriptor instead.
 func (*DetachDiskResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{79}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *DetachDiskResponse) GetMachine() *Machine {
@@ -6377,7 +6487,7 @@ type AttachLayerRequest struct {
 
 func (x *AttachLayerRequest) Reset() {
 	*x = AttachLayerRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[80]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6389,7 +6499,7 @@ func (x *AttachLayerRequest) String() string {
 func (*AttachLayerRequest) ProtoMessage() {}
 
 func (x *AttachLayerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[80]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6402,7 +6512,7 @@ func (x *AttachLayerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachLayerRequest.ProtoReflect.Descriptor instead.
 func (*AttachLayerRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{80}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *AttachLayerRequest) GetMachineId() string {
@@ -6428,7 +6538,7 @@ type AttachLayerResponse struct {
 
 func (x *AttachLayerResponse) Reset() {
 	*x = AttachLayerResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[81]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6440,7 +6550,7 @@ func (x *AttachLayerResponse) String() string {
 func (*AttachLayerResponse) ProtoMessage() {}
 
 func (x *AttachLayerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[81]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6453,7 +6563,7 @@ func (x *AttachLayerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachLayerResponse.ProtoReflect.Descriptor instead.
 func (*AttachLayerResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{81}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *AttachLayerResponse) GetMachine() *Machine {
@@ -6473,7 +6583,7 @@ type DetachLayerRequest struct {
 
 func (x *DetachLayerRequest) Reset() {
 	*x = DetachLayerRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[82]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6485,7 +6595,7 @@ func (x *DetachLayerRequest) String() string {
 func (*DetachLayerRequest) ProtoMessage() {}
 
 func (x *DetachLayerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[82]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6498,7 +6608,7 @@ func (x *DetachLayerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachLayerRequest.ProtoReflect.Descriptor instead.
 func (*DetachLayerRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{82}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *DetachLayerRequest) GetMachineId() string {
@@ -6524,7 +6634,7 @@ type DetachLayerResponse struct {
 
 func (x *DetachLayerResponse) Reset() {
 	*x = DetachLayerResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[83]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6536,7 +6646,7 @@ func (x *DetachLayerResponse) String() string {
 func (*DetachLayerResponse) ProtoMessage() {}
 
 func (x *DetachLayerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[83]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6549,7 +6659,7 @@ func (x *DetachLayerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachLayerResponse.ProtoReflect.Descriptor instead.
 func (*DetachLayerResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{83}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *DetachLayerResponse) GetMachine() *Machine {
@@ -6578,7 +6688,7 @@ type ApplyPluginsRequest struct {
 
 func (x *ApplyPluginsRequest) Reset() {
 	*x = ApplyPluginsRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[84]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6590,7 +6700,7 @@ func (x *ApplyPluginsRequest) String() string {
 func (*ApplyPluginsRequest) ProtoMessage() {}
 
 func (x *ApplyPluginsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[84]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6603,7 +6713,7 @@ func (x *ApplyPluginsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyPluginsRequest.ProtoReflect.Descriptor instead.
 func (*ApplyPluginsRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{84}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ApplyPluginsRequest) GetMachineId() string {
@@ -6646,7 +6756,7 @@ type Plugin struct {
 
 func (x *Plugin) Reset() {
 	*x = Plugin{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[85]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6658,7 +6768,7 @@ func (x *Plugin) String() string {
 func (*Plugin) ProtoMessage() {}
 
 func (x *Plugin) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[85]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6671,7 +6781,7 @@ func (x *Plugin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Plugin.ProtoReflect.Descriptor instead.
 func (*Plugin) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{85}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *Plugin) GetName() string {
@@ -6722,7 +6832,7 @@ type PluginBase struct {
 
 func (x *PluginBase) Reset() {
 	*x = PluginBase{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[86]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6734,7 +6844,7 @@ func (x *PluginBase) String() string {
 func (*PluginBase) ProtoMessage() {}
 
 func (x *PluginBase) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[86]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6747,7 +6857,7 @@ func (x *PluginBase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginBase.ProtoReflect.Descriptor instead.
 func (*PluginBase) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{86}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *PluginBase) GetOsId() string {
@@ -6783,7 +6893,7 @@ type PluginService struct {
 
 func (x *PluginService) Reset() {
 	*x = PluginService{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[87]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6795,7 +6905,7 @@ func (x *PluginService) String() string {
 func (*PluginService) ProtoMessage() {}
 
 func (x *PluginService) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[87]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6808,7 +6918,7 @@ func (x *PluginService) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginService.ProtoReflect.Descriptor instead.
 func (*PluginService) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{87}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *PluginService) GetName() string {
@@ -6836,7 +6946,7 @@ type ApplyPluginsResponse struct {
 
 func (x *ApplyPluginsResponse) Reset() {
 	*x = ApplyPluginsResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[88]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6848,7 +6958,7 @@ func (x *ApplyPluginsResponse) String() string {
 func (*ApplyPluginsResponse) ProtoMessage() {}
 
 func (x *ApplyPluginsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[88]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6861,7 +6971,7 @@ func (x *ApplyPluginsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyPluginsResponse.ProtoReflect.Descriptor instead.
 func (*ApplyPluginsResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{88}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *ApplyPluginsResponse) GetServices() []*PluginServiceExec {
@@ -6882,7 +6992,7 @@ type PluginServiceExec struct {
 
 func (x *PluginServiceExec) Reset() {
 	*x = PluginServiceExec{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[89]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6894,7 +7004,7 @@ func (x *PluginServiceExec) String() string {
 func (*PluginServiceExec) ProtoMessage() {}
 
 func (x *PluginServiceExec) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[89]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6907,7 +7017,7 @@ func (x *PluginServiceExec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginServiceExec.ProtoReflect.Descriptor instead.
 func (*PluginServiceExec) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{89}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *PluginServiceExec) GetPlugin() string {
@@ -6944,7 +7054,7 @@ type SetResourcesRequest struct {
 
 func (x *SetResourcesRequest) Reset() {
 	*x = SetResourcesRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[90]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6956,7 +7066,7 @@ func (x *SetResourcesRequest) String() string {
 func (*SetResourcesRequest) ProtoMessage() {}
 
 func (x *SetResourcesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[90]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6969,7 +7079,7 @@ func (x *SetResourcesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetResourcesRequest.ProtoReflect.Descriptor instead.
 func (*SetResourcesRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{90}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *SetResourcesRequest) GetMachineId() string {
@@ -7005,7 +7115,7 @@ type SetResourcesResponse struct {
 
 func (x *SetResourcesResponse) Reset() {
 	*x = SetResourcesResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[91]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7017,7 +7127,7 @@ func (x *SetResourcesResponse) String() string {
 func (*SetResourcesResponse) ProtoMessage() {}
 
 func (x *SetResourcesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[91]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7030,7 +7140,7 @@ func (x *SetResourcesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetResourcesResponse.ProtoReflect.Descriptor instead.
 func (*SetResourcesResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{91}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *SetResourcesResponse) GetResources() *Resources {
@@ -7065,7 +7175,7 @@ type SetNetworkPolicyRequest struct {
 
 func (x *SetNetworkPolicyRequest) Reset() {
 	*x = SetNetworkPolicyRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[92]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7077,7 +7187,7 @@ func (x *SetNetworkPolicyRequest) String() string {
 func (*SetNetworkPolicyRequest) ProtoMessage() {}
 
 func (x *SetNetworkPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[92]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7090,7 +7200,7 @@ func (x *SetNetworkPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetNetworkPolicyRequest.ProtoReflect.Descriptor instead.
 func (*SetNetworkPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{92}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *SetNetworkPolicyRequest) GetMachineId() string {
@@ -7116,7 +7226,7 @@ type SetNetworkPolicyResponse struct {
 
 func (x *SetNetworkPolicyResponse) Reset() {
 	*x = SetNetworkPolicyResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[93]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7128,7 +7238,7 @@ func (x *SetNetworkPolicyResponse) String() string {
 func (*SetNetworkPolicyResponse) ProtoMessage() {}
 
 func (x *SetNetworkPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[93]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7141,7 +7251,7 @@ func (x *SetNetworkPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetNetworkPolicyResponse.ProtoReflect.Descriptor instead.
 func (*SetNetworkPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{93}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *SetNetworkPolicyResponse) GetMachine() *Machine {
@@ -7159,7 +7269,7 @@ type GetRuntimeInfoRequest struct {
 
 func (x *GetRuntimeInfoRequest) Reset() {
 	*x = GetRuntimeInfoRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[94]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7171,7 +7281,7 @@ func (x *GetRuntimeInfoRequest) String() string {
 func (*GetRuntimeInfoRequest) ProtoMessage() {}
 
 func (x *GetRuntimeInfoRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[94]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7184,7 +7294,7 @@ func (x *GetRuntimeInfoRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuntimeInfoRequest.ProtoReflect.Descriptor instead.
 func (*GetRuntimeInfoRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{94}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{95}
 }
 
 type DriverInfo struct {
@@ -7208,7 +7318,7 @@ type DriverInfo struct {
 
 func (x *DriverInfo) Reset() {
 	*x = DriverInfo{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[95]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7220,7 +7330,7 @@ func (x *DriverInfo) String() string {
 func (*DriverInfo) ProtoMessage() {}
 
 func (x *DriverInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[95]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7233,7 +7343,7 @@ func (x *DriverInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DriverInfo.ProtoReflect.Descriptor instead.
 func (*DriverInfo) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{95}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *DriverInfo) GetDriver() *Driver {
@@ -7283,7 +7393,7 @@ type DriverLimits struct {
 
 func (x *DriverLimits) Reset() {
 	*x = DriverLimits{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[96]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7295,7 +7405,7 @@ func (x *DriverLimits) String() string {
 func (*DriverLimits) ProtoMessage() {}
 
 func (x *DriverLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[96]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7308,7 +7418,7 @@ func (x *DriverLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DriverLimits.ProtoReflect.Descriptor instead.
 func (*DriverLimits) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{96}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *DriverLimits) GetMaxVcpus() uint32 {
@@ -7349,7 +7459,7 @@ type NodeCapacity struct {
 
 func (x *NodeCapacity) Reset() {
 	*x = NodeCapacity{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[97]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7361,7 +7471,7 @@ func (x *NodeCapacity) String() string {
 func (*NodeCapacity) ProtoMessage() {}
 
 func (x *NodeCapacity) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[97]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7374,7 +7484,7 @@ func (x *NodeCapacity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeCapacity.ProtoReflect.Descriptor instead.
 func (*NodeCapacity) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{97}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *NodeCapacity) GetCpus() uint32 {
@@ -7434,7 +7544,7 @@ type NodeKernel struct {
 
 func (x *NodeKernel) Reset() {
 	*x = NodeKernel{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[98]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7446,7 +7556,7 @@ func (x *NodeKernel) String() string {
 func (*NodeKernel) ProtoMessage() {}
 
 func (x *NodeKernel) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[98]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7459,7 +7569,7 @@ func (x *NodeKernel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeKernel.ProtoReflect.Descriptor instead.
 func (*NodeKernel) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{98}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *NodeKernel) GetName() string {
@@ -7500,7 +7610,7 @@ type BootSet struct {
 
 func (x *BootSet) Reset() {
 	*x = BootSet{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[99]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7512,7 +7622,7 @@ func (x *BootSet) String() string {
 func (*BootSet) ProtoMessage() {}
 
 func (x *BootSet) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[99]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7525,7 +7635,7 @@ func (x *BootSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BootSet.ProtoReflect.Descriptor instead.
 func (*BootSet) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{99}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *BootSet) GetName() string {
@@ -7573,7 +7683,7 @@ type AddBootSetRequest struct {
 
 func (x *AddBootSetRequest) Reset() {
 	*x = AddBootSetRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[100]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7585,7 +7695,7 @@ func (x *AddBootSetRequest) String() string {
 func (*AddBootSetRequest) ProtoMessage() {}
 
 func (x *AddBootSetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[100]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7598,7 +7708,7 @@ func (x *AddBootSetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddBootSetRequest.ProtoReflect.Descriptor instead.
 func (*AddBootSetRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{100}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *AddBootSetRequest) GetPart() isAddBootSetRequest_Part {
@@ -7671,7 +7781,7 @@ type AddBootSetStart struct {
 
 func (x *AddBootSetStart) Reset() {
 	*x = AddBootSetStart{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[101]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7683,7 +7793,7 @@ func (x *AddBootSetStart) String() string {
 func (*AddBootSetStart) ProtoMessage() {}
 
 func (x *AddBootSetStart) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[101]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7696,7 +7806,7 @@ func (x *AddBootSetStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddBootSetStart.ProtoReflect.Descriptor instead.
 func (*AddBootSetStart) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{101}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *AddBootSetStart) GetName() string {
@@ -7731,7 +7841,7 @@ type AddBootSetResponse struct {
 
 func (x *AddBootSetResponse) Reset() {
 	*x = AddBootSetResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[102]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7743,7 +7853,7 @@ func (x *AddBootSetResponse) String() string {
 func (*AddBootSetResponse) ProtoMessage() {}
 
 func (x *AddBootSetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[102]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7756,7 +7866,7 @@ func (x *AddBootSetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddBootSetResponse.ProtoReflect.Descriptor instead.
 func (*AddBootSetResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{102}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *AddBootSetResponse) GetBootSet() *BootSet {
@@ -7775,7 +7885,7 @@ type RemoveBootSetRequest struct {
 
 func (x *RemoveBootSetRequest) Reset() {
 	*x = RemoveBootSetRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[103]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7787,7 +7897,7 @@ func (x *RemoveBootSetRequest) String() string {
 func (*RemoveBootSetRequest) ProtoMessage() {}
 
 func (x *RemoveBootSetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[103]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7800,7 +7910,7 @@ func (x *RemoveBootSetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveBootSetRequest.ProtoReflect.Descriptor instead.
 func (*RemoveBootSetRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{103}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *RemoveBootSetRequest) GetName() string {
@@ -7818,7 +7928,7 @@ type RemoveBootSetResponse struct {
 
 func (x *RemoveBootSetResponse) Reset() {
 	*x = RemoveBootSetResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[104]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7830,7 +7940,7 @@ func (x *RemoveBootSetResponse) String() string {
 func (*RemoveBootSetResponse) ProtoMessage() {}
 
 func (x *RemoveBootSetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[104]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7843,7 +7953,7 @@ func (x *RemoveBootSetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveBootSetResponse.ProtoReflect.Descriptor instead.
 func (*RemoveBootSetResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{104}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{105}
 }
 
 type GetRuntimeInfoResponse struct {
@@ -7885,7 +7995,7 @@ type GetRuntimeInfoResponse struct {
 
 func (x *GetRuntimeInfoResponse) Reset() {
 	*x = GetRuntimeInfoResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[105]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7897,7 +8007,7 @@ func (x *GetRuntimeInfoResponse) String() string {
 func (*GetRuntimeInfoResponse) ProtoMessage() {}
 
 func (x *GetRuntimeInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[105]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7910,7 +8020,7 @@ func (x *GetRuntimeInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuntimeInfoResponse.ProtoReflect.Descriptor instead.
 func (*GetRuntimeInfoResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{105}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *GetRuntimeInfoResponse) GetApiVersions() []string {
@@ -7988,7 +8098,7 @@ type OrphanedSupervisor struct {
 
 func (x *OrphanedSupervisor) Reset() {
 	*x = OrphanedSupervisor{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[106]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8000,7 +8110,7 @@ func (x *OrphanedSupervisor) String() string {
 func (*OrphanedSupervisor) ProtoMessage() {}
 
 func (x *OrphanedSupervisor) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[106]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8013,7 +8123,7 @@ func (x *OrphanedSupervisor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrphanedSupervisor.ProtoReflect.Descriptor instead.
 func (*OrphanedSupervisor) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{106}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *OrphanedSupervisor) GetMachineId() string {
@@ -8032,7 +8142,7 @@ type InspectMachineRequest struct {
 
 func (x *InspectMachineRequest) Reset() {
 	*x = InspectMachineRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[107]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8044,7 +8154,7 @@ func (x *InspectMachineRequest) String() string {
 func (*InspectMachineRequest) ProtoMessage() {}
 
 func (x *InspectMachineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[107]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8057,7 +8167,7 @@ func (x *InspectMachineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectMachineRequest.ProtoReflect.Descriptor instead.
 func (*InspectMachineRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{107}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *InspectMachineRequest) GetMachineId() string {
@@ -8076,7 +8186,7 @@ type InspectMachineResponse struct {
 
 func (x *InspectMachineResponse) Reset() {
 	*x = InspectMachineResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[108]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8088,7 +8198,7 @@ func (x *InspectMachineResponse) String() string {
 func (*InspectMachineResponse) ProtoMessage() {}
 
 func (x *InspectMachineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[108]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8101,7 +8211,7 @@ func (x *InspectMachineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectMachineResponse.ProtoReflect.Descriptor instead.
 func (*InspectMachineResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{108}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *InspectMachineResponse) GetMachine() *Machine {
@@ -8119,7 +8229,7 @@ type ListMachinesRequest struct {
 
 func (x *ListMachinesRequest) Reset() {
 	*x = ListMachinesRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[109]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8131,7 +8241,7 @@ func (x *ListMachinesRequest) String() string {
 func (*ListMachinesRequest) ProtoMessage() {}
 
 func (x *ListMachinesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[109]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8144,7 +8254,7 @@ func (x *ListMachinesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMachinesRequest.ProtoReflect.Descriptor instead.
 func (*ListMachinesRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{109}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{110}
 }
 
 type ListMachinesResponse struct {
@@ -8156,7 +8266,7 @@ type ListMachinesResponse struct {
 
 func (x *ListMachinesResponse) Reset() {
 	*x = ListMachinesResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[110]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8168,7 +8278,7 @@ func (x *ListMachinesResponse) String() string {
 func (*ListMachinesResponse) ProtoMessage() {}
 
 func (x *ListMachinesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[110]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8181,7 +8291,7 @@ func (x *ListMachinesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMachinesResponse.ProtoReflect.Descriptor instead.
 func (*ListMachinesResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{110}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *ListMachinesResponse) GetMachines() []*Machine {
@@ -8201,7 +8311,7 @@ type WatchEventsRequest struct {
 
 func (x *WatchEventsRequest) Reset() {
 	*x = WatchEventsRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[111]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8213,7 +8323,7 @@ func (x *WatchEventsRequest) String() string {
 func (*WatchEventsRequest) ProtoMessage() {}
 
 func (x *WatchEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[111]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8226,7 +8336,7 @@ func (x *WatchEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchEventsRequest.ProtoReflect.Descriptor instead.
 func (*WatchEventsRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{111}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *WatchEventsRequest) GetAfterSequence() uint64 {
@@ -8245,7 +8355,7 @@ type StateChanged struct {
 
 func (x *StateChanged) Reset() {
 	*x = StateChanged{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[112]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8257,7 +8367,7 @@ func (x *StateChanged) String() string {
 func (*StateChanged) ProtoMessage() {}
 
 func (x *StateChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[112]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8270,7 +8380,7 @@ func (x *StateChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateChanged.ProtoReflect.Descriptor instead.
 func (*StateChanged) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{112}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *StateChanged) GetState() MachineState {
@@ -8290,7 +8400,7 @@ type MachineDeleted struct {
 
 func (x *MachineDeleted) Reset() {
 	*x = MachineDeleted{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[113]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8302,7 +8412,7 @@ func (x *MachineDeleted) String() string {
 func (*MachineDeleted) ProtoMessage() {}
 
 func (x *MachineDeleted) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[113]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8315,7 +8425,7 @@ func (x *MachineDeleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MachineDeleted.ProtoReflect.Descriptor instead.
 func (*MachineDeleted) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{113}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{114}
 }
 
 type DeadlineEvent struct {
@@ -8327,7 +8437,7 @@ type DeadlineEvent struct {
 
 func (x *DeadlineEvent) Reset() {
 	*x = DeadlineEvent{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[114]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8339,7 +8449,7 @@ func (x *DeadlineEvent) String() string {
 func (*DeadlineEvent) ProtoMessage() {}
 
 func (x *DeadlineEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[114]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8352,7 +8462,7 @@ func (x *DeadlineEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeadlineEvent.ProtoReflect.Descriptor instead.
 func (*DeadlineEvent) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{114}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *DeadlineEvent) GetKind() DeadlineEvent_Kind {
@@ -8372,7 +8482,7 @@ type DriverEvent struct {
 
 func (x *DriverEvent) Reset() {
 	*x = DriverEvent{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[115]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8384,7 +8494,7 @@ func (x *DriverEvent) String() string {
 func (*DriverEvent) ProtoMessage() {}
 
 func (x *DriverEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[115]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8397,7 +8507,7 @@ func (x *DriverEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DriverEvent.ProtoReflect.Descriptor instead.
 func (*DriverEvent) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{115}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *DriverEvent) GetName() string {
@@ -8427,7 +8537,7 @@ type ProbeChanged struct {
 
 func (x *ProbeChanged) Reset() {
 	*x = ProbeChanged{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[116]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8439,7 +8549,7 @@ func (x *ProbeChanged) String() string {
 func (*ProbeChanged) ProtoMessage() {}
 
 func (x *ProbeChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[116]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8452,7 +8562,7 @@ func (x *ProbeChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeChanged.ProtoReflect.Descriptor instead.
 func (*ProbeChanged) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{116}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *ProbeChanged) GetResult() *ProbeResult {
@@ -8473,7 +8583,7 @@ type SupervisorOrphaned struct {
 
 func (x *SupervisorOrphaned) Reset() {
 	*x = SupervisorOrphaned{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[117]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8485,7 +8595,7 @@ func (x *SupervisorOrphaned) String() string {
 func (*SupervisorOrphaned) ProtoMessage() {}
 
 func (x *SupervisorOrphaned) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[117]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8498,7 +8608,7 @@ func (x *SupervisorOrphaned) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SupervisorOrphaned.ProtoReflect.Descriptor instead.
 func (*SupervisorOrphaned) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{117}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{118}
 }
 
 // ResyncRequired says the events after the requested sequence are no longer
@@ -8511,7 +8621,7 @@ type ResyncRequired struct {
 
 func (x *ResyncRequired) Reset() {
 	*x = ResyncRequired{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[118]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8523,7 +8633,7 @@ func (x *ResyncRequired) String() string {
 func (*ResyncRequired) ProtoMessage() {}
 
 func (x *ResyncRequired) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[118]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8536,7 +8646,7 @@ func (x *ResyncRequired) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResyncRequired.ProtoReflect.Descriptor instead.
 func (*ResyncRequired) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{118}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{119}
 }
 
 type WatchEventsResponse struct {
@@ -8561,7 +8671,7 @@ type WatchEventsResponse struct {
 
 func (x *WatchEventsResponse) Reset() {
 	*x = WatchEventsResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[119]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8573,7 +8683,7 @@ func (x *WatchEventsResponse) String() string {
 func (*WatchEventsResponse) ProtoMessage() {}
 
 func (x *WatchEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[119]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8586,7 +8696,7 @@ func (x *WatchEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchEventsResponse.ProtoReflect.Descriptor instead.
 func (*WatchEventsResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{119}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *WatchEventsResponse) GetSequence() uint64 {
@@ -8746,7 +8856,7 @@ type ExecRecord struct {
 
 func (x *ExecRecord) Reset() {
 	*x = ExecRecord{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[120]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8758,7 +8868,7 @@ func (x *ExecRecord) String() string {
 func (*ExecRecord) ProtoMessage() {}
 
 func (x *ExecRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[120]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8771,7 +8881,7 @@ func (x *ExecRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecRecord.ProtoReflect.Descriptor instead.
 func (*ExecRecord) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{120}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *ExecRecord) GetExecId() string {
@@ -8873,7 +8983,7 @@ type ExecRequest struct {
 
 func (x *ExecRequest) Reset() {
 	*x = ExecRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[121]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8885,7 +8995,7 @@ func (x *ExecRequest) String() string {
 func (*ExecRequest) ProtoMessage() {}
 
 func (x *ExecRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[121]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8898,7 +9008,7 @@ func (x *ExecRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecRequest.ProtoReflect.Descriptor instead.
 func (*ExecRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{121}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *ExecRequest) GetExecId() string {
@@ -8990,7 +9100,7 @@ type TerminalSize struct {
 
 func (x *TerminalSize) Reset() {
 	*x = TerminalSize{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[122]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9002,7 +9112,7 @@ func (x *TerminalSize) String() string {
 func (*TerminalSize) ProtoMessage() {}
 
 func (x *TerminalSize) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[122]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9015,7 +9125,7 @@ func (x *TerminalSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalSize.ProtoReflect.Descriptor instead.
 func (*TerminalSize) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{122}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *TerminalSize) GetRows() uint32 {
@@ -9041,7 +9151,7 @@ type ExecResponse struct {
 
 func (x *ExecResponse) Reset() {
 	*x = ExecResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[123]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9053,7 +9163,7 @@ func (x *ExecResponse) String() string {
 func (*ExecResponse) ProtoMessage() {}
 
 func (x *ExecResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[123]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9066,7 +9176,7 @@ func (x *ExecResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecResponse.ProtoReflect.Descriptor instead.
 func (*ExecResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{123}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *ExecResponse) GetRecord() *ExecRecord {
@@ -9100,7 +9210,7 @@ type ReadExecOutputRequest struct {
 
 func (x *ReadExecOutputRequest) Reset() {
 	*x = ReadExecOutputRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[124]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9112,7 +9222,7 @@ func (x *ReadExecOutputRequest) String() string {
 func (*ReadExecOutputRequest) ProtoMessage() {}
 
 func (x *ReadExecOutputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[124]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9125,7 +9235,7 @@ func (x *ReadExecOutputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadExecOutputRequest.ProtoReflect.Descriptor instead.
 func (*ReadExecOutputRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{124}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *ReadExecOutputRequest) GetMachineId() string {
@@ -9177,7 +9287,7 @@ type OutputChunk struct {
 
 func (x *OutputChunk) Reset() {
 	*x = OutputChunk{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[125]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9189,7 +9299,7 @@ func (x *OutputChunk) String() string {
 func (*OutputChunk) ProtoMessage() {}
 
 func (x *OutputChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[125]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9202,7 +9312,7 @@ func (x *OutputChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputChunk.ProtoReflect.Descriptor instead.
 func (*OutputChunk) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{125}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *OutputChunk) GetStream() OutputStream {
@@ -9241,7 +9351,7 @@ type ReadExecOutputResponse struct {
 
 func (x *ReadExecOutputResponse) Reset() {
 	*x = ReadExecOutputResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[126]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9253,7 +9363,7 @@ func (x *ReadExecOutputResponse) String() string {
 func (*ReadExecOutputResponse) ProtoMessage() {}
 
 func (x *ReadExecOutputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[126]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9266,7 +9376,7 @@ func (x *ReadExecOutputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadExecOutputResponse.ProtoReflect.Descriptor instead.
 func (*ReadExecOutputResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{126}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *ReadExecOutputResponse) GetPart() isReadExecOutputResponse_Part {
@@ -9330,7 +9440,7 @@ type SignalExecRequest struct {
 
 func (x *SignalExecRequest) Reset() {
 	*x = SignalExecRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[127]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9342,7 +9452,7 @@ func (x *SignalExecRequest) String() string {
 func (*SignalExecRequest) ProtoMessage() {}
 
 func (x *SignalExecRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[127]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9355,7 +9465,7 @@ func (x *SignalExecRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalExecRequest.ProtoReflect.Descriptor instead.
 func (*SignalExecRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{127}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *SignalExecRequest) GetMachineId() string {
@@ -9394,7 +9504,7 @@ type SignalExecResponse struct {
 
 func (x *SignalExecResponse) Reset() {
 	*x = SignalExecResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[128]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9406,7 +9516,7 @@ func (x *SignalExecResponse) String() string {
 func (*SignalExecResponse) ProtoMessage() {}
 
 func (x *SignalExecResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[128]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9419,7 +9529,7 @@ func (x *SignalExecResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalExecResponse.ProtoReflect.Descriptor instead.
 func (*SignalExecResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{128}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{129}
 }
 
 // WriteExecInputRequest writes to the input of a command that was started
@@ -9449,7 +9559,7 @@ type WriteExecInputRequest struct {
 
 func (x *WriteExecInputRequest) Reset() {
 	*x = WriteExecInputRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[129]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9461,7 +9571,7 @@ func (x *WriteExecInputRequest) String() string {
 func (*WriteExecInputRequest) ProtoMessage() {}
 
 func (x *WriteExecInputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[129]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9474,7 +9584,7 @@ func (x *WriteExecInputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteExecInputRequest.ProtoReflect.Descriptor instead.
 func (*WriteExecInputRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{129}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *WriteExecInputRequest) GetMachineId() string {
@@ -9543,7 +9653,7 @@ type ResizeTerminalRequest struct {
 
 func (x *ResizeTerminalRequest) Reset() {
 	*x = ResizeTerminalRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[130]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9555,7 +9665,7 @@ func (x *ResizeTerminalRequest) String() string {
 func (*ResizeTerminalRequest) ProtoMessage() {}
 
 func (x *ResizeTerminalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[130]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9568,7 +9678,7 @@ func (x *ResizeTerminalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeTerminalRequest.ProtoReflect.Descriptor instead.
 func (*ResizeTerminalRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{130}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *ResizeTerminalRequest) GetMachineId() string {
@@ -9607,7 +9717,7 @@ type ResizeTerminalResponse struct {
 
 func (x *ResizeTerminalResponse) Reset() {
 	*x = ResizeTerminalResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[131]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9619,7 +9729,7 @@ func (x *ResizeTerminalResponse) String() string {
 func (*ResizeTerminalResponse) ProtoMessage() {}
 
 func (x *ResizeTerminalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[131]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9632,7 +9742,7 @@ func (x *ResizeTerminalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeTerminalResponse.ProtoReflect.Descriptor instead.
 func (*ResizeTerminalResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{131}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{132}
 }
 
 type WriteExecInputResponse struct {
@@ -9649,7 +9759,7 @@ type WriteExecInputResponse struct {
 
 func (x *WriteExecInputResponse) Reset() {
 	*x = WriteExecInputResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[132]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9661,7 +9771,7 @@ func (x *WriteExecInputResponse) String() string {
 func (*WriteExecInputResponse) ProtoMessage() {}
 
 func (x *WriteExecInputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[132]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9674,7 +9784,7 @@ func (x *WriteExecInputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteExecInputResponse.ProtoReflect.Descriptor instead.
 func (*WriteExecInputResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{132}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *WriteExecInputResponse) GetAcceptedOffset() uint64 {
@@ -9708,7 +9818,7 @@ type ReadFileRequest struct {
 
 func (x *ReadFileRequest) Reset() {
 	*x = ReadFileRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[133]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9720,7 +9830,7 @@ func (x *ReadFileRequest) String() string {
 func (*ReadFileRequest) ProtoMessage() {}
 
 func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[133]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9733,7 +9843,7 @@ func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileRequest.ProtoReflect.Descriptor instead.
 func (*ReadFileRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{133}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *ReadFileRequest) GetMachineId() string {
@@ -9767,7 +9877,7 @@ type ReadFileResponse struct {
 
 func (x *ReadFileResponse) Reset() {
 	*x = ReadFileResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[134]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9779,7 +9889,7 @@ func (x *ReadFileResponse) String() string {
 func (*ReadFileResponse) ProtoMessage() {}
 
 func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[134]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9792,7 +9902,7 @@ func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileResponse.ProtoReflect.Descriptor instead.
 func (*ReadFileResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{134}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *ReadFileResponse) GetChunk() []byte {
@@ -9825,7 +9935,7 @@ type WriteFileStart struct {
 
 func (x *WriteFileStart) Reset() {
 	*x = WriteFileStart{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[135]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9837,7 +9947,7 @@ func (x *WriteFileStart) String() string {
 func (*WriteFileStart) ProtoMessage() {}
 
 func (x *WriteFileStart) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[135]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9850,7 +9960,7 @@ func (x *WriteFileStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileStart.ProtoReflect.Descriptor instead.
 func (*WriteFileStart) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{135}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *WriteFileStart) GetMachineId() string {
@@ -9894,7 +10004,7 @@ type FileOwner struct {
 
 func (x *FileOwner) Reset() {
 	*x = FileOwner{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[136]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9906,7 +10016,7 @@ func (x *FileOwner) String() string {
 func (*FileOwner) ProtoMessage() {}
 
 func (x *FileOwner) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[136]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9919,7 +10029,7 @@ func (x *FileOwner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileOwner.ProtoReflect.Descriptor instead.
 func (*FileOwner) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{136}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *FileOwner) GetUid() uint32 {
@@ -9952,7 +10062,7 @@ type WriteFileRequest struct {
 
 func (x *WriteFileRequest) Reset() {
 	*x = WriteFileRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[137]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9964,7 +10074,7 @@ func (x *WriteFileRequest) String() string {
 func (*WriteFileRequest) ProtoMessage() {}
 
 func (x *WriteFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[137]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9977,7 +10087,7 @@ func (x *WriteFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileRequest.ProtoReflect.Descriptor instead.
 func (*WriteFileRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{137}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *WriteFileRequest) GetPart() isWriteFileRequest_Part {
@@ -10029,7 +10139,7 @@ type WriteFileResponse struct {
 
 func (x *WriteFileResponse) Reset() {
 	*x = WriteFileResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[138]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10041,7 +10151,7 @@ func (x *WriteFileResponse) String() string {
 func (*WriteFileResponse) ProtoMessage() {}
 
 func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[138]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10054,7 +10164,7 @@ func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileResponse.ProtoReflect.Descriptor instead.
 func (*WriteFileResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{138}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{139}
 }
 
 type PatchFileRequest struct {
@@ -10081,7 +10191,7 @@ type PatchFileRequest struct {
 
 func (x *PatchFileRequest) Reset() {
 	*x = PatchFileRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[139]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10093,7 +10203,7 @@ func (x *PatchFileRequest) String() string {
 func (*PatchFileRequest) ProtoMessage() {}
 
 func (x *PatchFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[139]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10106,7 +10216,7 @@ func (x *PatchFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PatchFileRequest.ProtoReflect.Descriptor instead.
 func (*PatchFileRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{139}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *PatchFileRequest) GetMachineId() string {
@@ -10166,7 +10276,7 @@ type PatchFileResponse struct {
 
 func (x *PatchFileResponse) Reset() {
 	*x = PatchFileResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[140]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10178,7 +10288,7 @@ func (x *PatchFileResponse) String() string {
 func (*PatchFileResponse) ProtoMessage() {}
 
 func (x *PatchFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[140]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10191,7 +10301,7 @@ func (x *PatchFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PatchFileResponse.ProtoReflect.Descriptor instead.
 func (*PatchFileResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{140}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{141}
 }
 
 // RemoveFileRequest removes the file, link or other entry at a path in a
@@ -10219,7 +10329,7 @@ type RemoveFileRequest struct {
 
 func (x *RemoveFileRequest) Reset() {
 	*x = RemoveFileRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[141]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10231,7 +10341,7 @@ func (x *RemoveFileRequest) String() string {
 func (*RemoveFileRequest) ProtoMessage() {}
 
 func (x *RemoveFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[141]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10244,7 +10354,7 @@ func (x *RemoveFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveFileRequest.ProtoReflect.Descriptor instead.
 func (*RemoveFileRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{141}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *RemoveFileRequest) GetMachineId() string {
@@ -10276,7 +10386,7 @@ type RemoveFileResponse struct {
 
 func (x *RemoveFileResponse) Reset() {
 	*x = RemoveFileResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[142]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10288,7 +10398,7 @@ func (x *RemoveFileResponse) String() string {
 func (*RemoveFileResponse) ProtoMessage() {}
 
 func (x *RemoveFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[142]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10301,7 +10411,7 @@ func (x *RemoveFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveFileResponse.ProtoReflect.Descriptor instead.
 func (*RemoveFileResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{142}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{143}
 }
 
 type ListFilesRequest struct {
@@ -10322,7 +10432,7 @@ type ListFilesRequest struct {
 
 func (x *ListFilesRequest) Reset() {
 	*x = ListFilesRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[143]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10334,7 +10444,7 @@ func (x *ListFilesRequest) String() string {
 func (*ListFilesRequest) ProtoMessage() {}
 
 func (x *ListFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[143]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10347,7 +10457,7 @@ func (x *ListFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesRequest.ProtoReflect.Descriptor instead.
 func (*ListFilesRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{143}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *ListFilesRequest) GetMachineId() string {
@@ -10383,7 +10493,7 @@ type FileEntry struct {
 
 func (x *FileEntry) Reset() {
 	*x = FileEntry{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[144]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10395,7 +10505,7 @@ func (x *FileEntry) String() string {
 func (*FileEntry) ProtoMessage() {}
 
 func (x *FileEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[144]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10408,7 +10518,7 @@ func (x *FileEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEntry.ProtoReflect.Descriptor instead.
 func (*FileEntry) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{144}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *FileEntry) GetPath() string {
@@ -10443,7 +10553,7 @@ type ListFilesResponse struct {
 
 func (x *ListFilesResponse) Reset() {
 	*x = ListFilesResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[145]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10455,7 +10565,7 @@ func (x *ListFilesResponse) String() string {
 func (*ListFilesResponse) ProtoMessage() {}
 
 func (x *ListFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[145]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10468,7 +10578,7 @@ func (x *ListFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFilesResponse.ProtoReflect.Descriptor instead.
 func (*ListFilesResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{145}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *ListFilesResponse) GetEntries() []*FileEntry {
@@ -10501,7 +10611,7 @@ type SearchFilesRequest struct {
 
 func (x *SearchFilesRequest) Reset() {
 	*x = SearchFilesRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[146]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10513,7 +10623,7 @@ func (x *SearchFilesRequest) String() string {
 func (*SearchFilesRequest) ProtoMessage() {}
 
 func (x *SearchFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[146]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10526,7 +10636,7 @@ func (x *SearchFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchFilesRequest.ProtoReflect.Descriptor instead.
 func (*SearchFilesRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{146}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *SearchFilesRequest) GetMachineId() string {
@@ -10568,7 +10678,7 @@ type SearchFilesResponse struct {
 
 func (x *SearchFilesResponse) Reset() {
 	*x = SearchFilesResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[147]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10580,7 +10690,7 @@ func (x *SearchFilesResponse) String() string {
 func (*SearchFilesResponse) ProtoMessage() {}
 
 func (x *SearchFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[147]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10593,7 +10703,7 @@ func (x *SearchFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchFilesResponse.ProtoReflect.Descriptor instead.
 func (*SearchFilesResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{147}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *SearchFilesResponse) GetMatches() []string {
@@ -10615,7 +10725,7 @@ type ConsoleRequest struct {
 
 func (x *ConsoleRequest) Reset() {
 	*x = ConsoleRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[148]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10627,7 +10737,7 @@ func (x *ConsoleRequest) String() string {
 func (*ConsoleRequest) ProtoMessage() {}
 
 func (x *ConsoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[148]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10640,7 +10750,7 @@ func (x *ConsoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsoleRequest.ProtoReflect.Descriptor instead.
 func (*ConsoleRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{148}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *ConsoleRequest) GetMachineId() string {
@@ -10666,7 +10776,7 @@ type ConsoleResponse struct {
 
 func (x *ConsoleResponse) Reset() {
 	*x = ConsoleResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[149]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10678,7 +10788,7 @@ func (x *ConsoleResponse) String() string {
 func (*ConsoleResponse) ProtoMessage() {}
 
 func (x *ConsoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[149]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10691,7 +10801,7 @@ func (x *ConsoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConsoleResponse.ProtoReflect.Descriptor instead.
 func (*ConsoleResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{149}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *ConsoleResponse) GetOutput() []byte {
@@ -10717,7 +10827,7 @@ type PullImageRequest struct {
 
 func (x *PullImageRequest) Reset() {
 	*x = PullImageRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[150]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10729,7 +10839,7 @@ func (x *PullImageRequest) String() string {
 func (*PullImageRequest) ProtoMessage() {}
 
 func (x *PullImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[150]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10742,7 +10852,7 @@ func (x *PullImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PullImageRequest.ProtoReflect.Descriptor instead.
 func (*PullImageRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{150}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *PullImageRequest) GetImage() *ImageRef {
@@ -10777,7 +10887,7 @@ type RegistryCredential struct {
 
 func (x *RegistryCredential) Reset() {
 	*x = RegistryCredential{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[151]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10789,7 +10899,7 @@ func (x *RegistryCredential) String() string {
 func (*RegistryCredential) ProtoMessage() {}
 
 func (x *RegistryCredential) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[151]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10802,7 +10912,7 @@ func (x *RegistryCredential) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegistryCredential.ProtoReflect.Descriptor instead.
 func (*RegistryCredential) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{151}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *RegistryCredential) GetUsername() string {
@@ -10834,7 +10944,7 @@ type PullImageResponse struct {
 
 func (x *PullImageResponse) Reset() {
 	*x = PullImageResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[152]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10846,7 +10956,7 @@ func (x *PullImageResponse) String() string {
 func (*PullImageResponse) ProtoMessage() {}
 
 func (x *PullImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[152]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10859,7 +10969,7 @@ func (x *PullImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PullImageResponse.ProtoReflect.Descriptor instead.
 func (*PullImageResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{152}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{153}
 }
 
 // Image is what the node holds of one image, for a client to decide whether to
@@ -10880,7 +10990,7 @@ type Image struct {
 
 func (x *Image) Reset() {
 	*x = Image{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[153]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10892,7 +11002,7 @@ func (x *Image) String() string {
 func (*Image) ProtoMessage() {}
 
 func (x *Image) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[153]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10905,7 +11015,7 @@ func (x *Image) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Image.ProtoReflect.Descriptor instead.
 func (*Image) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{153}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *Image) GetDigest() string {
@@ -10937,7 +11047,7 @@ type ListImagesRequest struct {
 
 func (x *ListImagesRequest) Reset() {
 	*x = ListImagesRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[154]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10949,7 +11059,7 @@ func (x *ListImagesRequest) String() string {
 func (*ListImagesRequest) ProtoMessage() {}
 
 func (x *ListImagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[154]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10962,7 +11072,7 @@ func (x *ListImagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListImagesRequest.ProtoReflect.Descriptor instead.
 func (*ListImagesRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{154}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{155}
 }
 
 type ListImagesResponse struct {
@@ -10975,7 +11085,7 @@ type ListImagesResponse struct {
 
 func (x *ListImagesResponse) Reset() {
 	*x = ListImagesResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[155]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10987,7 +11097,7 @@ func (x *ListImagesResponse) String() string {
 func (*ListImagesResponse) ProtoMessage() {}
 
 func (x *ListImagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[155]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11000,7 +11110,7 @@ func (x *ListImagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListImagesResponse.ProtoReflect.Descriptor instead.
 func (*ListImagesResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{155}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *ListImagesResponse) GetImages() []*Image {
@@ -11020,7 +11130,7 @@ type RemoveImageRequest struct {
 
 func (x *RemoveImageRequest) Reset() {
 	*x = RemoveImageRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[156]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11032,7 +11142,7 @@ func (x *RemoveImageRequest) String() string {
 func (*RemoveImageRequest) ProtoMessage() {}
 
 func (x *RemoveImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[156]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11045,7 +11155,7 @@ func (x *RemoveImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveImageRequest.ProtoReflect.Descriptor instead.
 func (*RemoveImageRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{156}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *RemoveImageRequest) GetDigest() string {
@@ -11063,7 +11173,7 @@ type RemoveImageResponse struct {
 
 func (x *RemoveImageResponse) Reset() {
 	*x = RemoveImageResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[157]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11075,7 +11185,7 @@ func (x *RemoveImageResponse) String() string {
 func (*RemoveImageResponse) ProtoMessage() {}
 
 func (x *RemoveImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[157]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11088,7 +11198,7 @@ func (x *RemoveImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveImageResponse.ProtoReflect.Descriptor instead.
 func (*RemoveImageResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{157}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{158}
 }
 
 // Snapshot is what the node holds of one snapshot, for a client to decide
@@ -11133,7 +11243,7 @@ type Snapshot struct {
 
 func (x *Snapshot) Reset() {
 	*x = Snapshot{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[158]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11145,7 +11255,7 @@ func (x *Snapshot) String() string {
 func (*Snapshot) ProtoMessage() {}
 
 func (x *Snapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[158]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11158,7 +11268,7 @@ func (x *Snapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
 func (*Snapshot) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{158}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *Snapshot) GetId() string {
@@ -11259,7 +11369,7 @@ type SnapshotDisk struct {
 
 func (x *SnapshotDisk) Reset() {
 	*x = SnapshotDisk{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[159]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11271,7 +11381,7 @@ func (x *SnapshotDisk) String() string {
 func (*SnapshotDisk) ProtoMessage() {}
 
 func (x *SnapshotDisk) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[159]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11284,7 +11394,7 @@ func (x *SnapshotDisk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotDisk.ProtoReflect.Descriptor instead.
 func (*SnapshotDisk) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{159}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *SnapshotDisk) GetDiskId() string {
@@ -11323,7 +11433,7 @@ type ListSnapshotsRequest struct {
 
 func (x *ListSnapshotsRequest) Reset() {
 	*x = ListSnapshotsRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[160]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11335,7 +11445,7 @@ func (x *ListSnapshotsRequest) String() string {
 func (*ListSnapshotsRequest) ProtoMessage() {}
 
 func (x *ListSnapshotsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[160]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11348,7 +11458,7 @@ func (x *ListSnapshotsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSnapshotsRequest.ProtoReflect.Descriptor instead.
 func (*ListSnapshotsRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{160}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{161}
 }
 
 type ListSnapshotsResponse struct {
@@ -11361,7 +11471,7 @@ type ListSnapshotsResponse struct {
 
 func (x *ListSnapshotsResponse) Reset() {
 	*x = ListSnapshotsResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[161]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11373,7 +11483,7 @@ func (x *ListSnapshotsResponse) String() string {
 func (*ListSnapshotsResponse) ProtoMessage() {}
 
 func (x *ListSnapshotsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[161]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11386,7 +11496,7 @@ func (x *ListSnapshotsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSnapshotsResponse.ProtoReflect.Descriptor instead.
 func (*ListSnapshotsResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{161}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *ListSnapshotsResponse) GetSnapshots() []*Snapshot {
@@ -11412,7 +11522,7 @@ type DeleteSnapshotRequest struct {
 
 func (x *DeleteSnapshotRequest) Reset() {
 	*x = DeleteSnapshotRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[162]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11424,7 +11534,7 @@ func (x *DeleteSnapshotRequest) String() string {
 func (*DeleteSnapshotRequest) ProtoMessage() {}
 
 func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[162]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11437,7 +11547,7 @@ func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{162}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *DeleteSnapshotRequest) GetSnapshotId() string {
@@ -11462,7 +11572,7 @@ type DeleteSnapshotResponse struct {
 
 func (x *DeleteSnapshotResponse) Reset() {
 	*x = DeleteSnapshotResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[163]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11474,7 +11584,7 @@ func (x *DeleteSnapshotResponse) String() string {
 func (*DeleteSnapshotResponse) ProtoMessage() {}
 
 func (x *DeleteSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[163]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11487,7 +11597,7 @@ func (x *DeleteSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{163}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{164}
 }
 
 type DeadlineStatus struct {
@@ -11502,7 +11612,7 @@ type DeadlineStatus struct {
 
 func (x *DeadlineStatus) Reset() {
 	*x = DeadlineStatus{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[164]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11514,7 +11624,7 @@ func (x *DeadlineStatus) String() string {
 func (*DeadlineStatus) ProtoMessage() {}
 
 func (x *DeadlineStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[164]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11527,7 +11637,7 @@ func (x *DeadlineStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeadlineStatus.ProtoReflect.Descriptor instead.
 func (*DeadlineStatus) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{164}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *DeadlineStatus) GetPhase() DeadlinePhase {
@@ -11571,7 +11681,7 @@ type RenewDeadlineRequest struct {
 
 func (x *RenewDeadlineRequest) Reset() {
 	*x = RenewDeadlineRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[165]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11583,7 +11693,7 @@ func (x *RenewDeadlineRequest) String() string {
 func (*RenewDeadlineRequest) ProtoMessage() {}
 
 func (x *RenewDeadlineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[165]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11596,7 +11706,7 @@ func (x *RenewDeadlineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewDeadlineRequest.ProtoReflect.Descriptor instead.
 func (*RenewDeadlineRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{165}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *RenewDeadlineRequest) GetLength() *durationpb.Duration {
@@ -11629,7 +11739,7 @@ type RenewDeadlineResponse struct {
 
 func (x *RenewDeadlineResponse) Reset() {
 	*x = RenewDeadlineResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[166]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11641,7 +11751,7 @@ func (x *RenewDeadlineResponse) String() string {
 func (*RenewDeadlineResponse) ProtoMessage() {}
 
 func (x *RenewDeadlineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[166]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11654,7 +11764,7 @@ func (x *RenewDeadlineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewDeadlineResponse.ProtoReflect.Descriptor instead.
 func (*RenewDeadlineResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{166}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *RenewDeadlineResponse) GetStatus() *DeadlineStatus {
@@ -11675,7 +11785,7 @@ type InspectDeadlineRequest struct {
 
 func (x *InspectDeadlineRequest) Reset() {
 	*x = InspectDeadlineRequest{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[167]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11687,7 +11797,7 @@ func (x *InspectDeadlineRequest) String() string {
 func (*InspectDeadlineRequest) ProtoMessage() {}
 
 func (x *InspectDeadlineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[167]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11700,7 +11810,7 @@ func (x *InspectDeadlineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectDeadlineRequest.ProtoReflect.Descriptor instead.
 func (*InspectDeadlineRequest) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{167}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *InspectDeadlineRequest) GetMachineId() string {
@@ -11719,7 +11829,7 @@ type InspectDeadlineResponse struct {
 
 func (x *InspectDeadlineResponse) Reset() {
 	*x = InspectDeadlineResponse{}
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[168]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11731,7 +11841,7 @@ func (x *InspectDeadlineResponse) String() string {
 func (*InspectDeadlineResponse) ProtoMessage() {}
 
 func (x *InspectDeadlineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[168]
+	mi := &file_mica_runtime_v1alpha2_runtime_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11744,7 +11854,7 @@ func (x *InspectDeadlineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InspectDeadlineResponse.ProtoReflect.Descriptor instead.
 func (*InspectDeadlineResponse) Descriptor() ([]byte, []int) {
-	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{168}
+	return file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *InspectDeadlineResponse) GetStatus() *DeadlineStatus {
@@ -11758,10 +11868,11 @@ var File_mica_runtime_v1alpha2_runtime_proto protoreflect.FileDescriptor
 
 const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\n" +
-	"#mica/runtime/v1alpha2/runtime.proto\x12\x15mica.runtime.v1alpha2\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"Y\n" +
+	"#mica/runtime/v1alpha2/runtime.proto\x12\x15mica.runtime.v1alpha2\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"|\n" +
 	"\aFailure\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".mica.runtime.v1alpha2.OutcomeKindR\x04kind\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"5\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12!\n" +
+	"\fstale_volume\x18\x03 \x01(\tR\vstaleVolume\"5\n" +
 	"\n" +
 	"OutputGone\x12'\n" +
 	"\x0fearliest_offset\x18\x01 \x01(\x04R\x0eearliestOffset\"B\n" +
@@ -11976,7 +12087,7 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x17SnapshotMachineResponse\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xc9\x02\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"\x83\x03\n" +
 	"\x15RestoreMachineRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12\x1d\n" +
@@ -11988,7 +12099,8 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x0frouted_prefixes\x18\x05 \x03(\tR\x0eroutedPrefixes\x12'\n" +
 	"\x0fsnapshot_digest\x18\x06 \x01(\tR\x0esnapshotDigest\x12\x16\n" +
 	"\x06cgroup\x18\a \x01(\tR\x06cgroup\x12\x1a\n" +
-	"\bhostname\x18\b \x01(\tR\bhostname\"R\n" +
+	"\bhostname\x18\b \x01(\tR\bhostname\x128\n" +
+	"\x06claims\x18\t \x03(\v2 .mica.runtime.v1alpha2.ClaimPathR\x06claims\"R\n" +
 	"\x16RestoreMachineResponse\x128\n" +
 	"\amachine\x18\x01 \x01(\v2\x1e.mica.runtime.v1alpha2.MachineR\amachine\"5\n" +
 	"\x14DeleteMachineRequest\x12\x1d\n" +
@@ -11997,13 +12109,18 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x15DeleteMachineResponse\"z\n" +
 	"\aPodForm\x127\n" +
 	"\avolumes\x18\x01 \x03(\v2\x1d.mica.runtime.v1alpha2.VolumeR\avolumes\x126\n" +
-	"\x17share_process_namespace\x18\x02 \x01(\bR\x15shareProcessNamespace\"\x9b\x01\n" +
+	"\x17share_process_namespace\x18\x02 \x01(\bR\x15shareProcessNamespace\"\xd3\x01\n" +
 	"\x06Volume\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12;\n" +
 	"\x06medium\x18\x02 \x01(\x0e2#.mica.runtime.v1alpha2.VolumeMediumR\x06medium\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\x12!\n" +
-	"\fimage_digest\x18\x04 \x01(\tR\vimageDigest\"\xd1\x02\n" +
+	"\fimage_digest\x18\x04 \x01(\tR\vimageDigest\x12\x1b\n" +
+	"\thost_path\x18\x05 \x01(\tR\bhostPath\x12\x19\n" +
+	"\bfs_group\x18\x06 \x01(\rR\afsGroup\"@\n" +
+	"\tClaimPath\x12\x16\n" +
+	"\x06volume\x18\x01 \x01(\tR\x06volume\x12\x1b\n" +
+	"\thost_path\x18\x02 \x01(\tR\bhostPath\"\xd1\x02\n" +
 	"\tContainer\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12'\n" +
 	"\x0fkubernetes_name\x18\x02 \x01(\tR\x0ekubernetesName\x12!\n" +
@@ -12570,12 +12687,13 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"\x18PROBE_STATUS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PROBE_STATUS_UNKNOWN\x10\x01\x12\x18\n" +
 	"\x14PROBE_STATUS_PASSING\x10\x02\x12\x18\n" +
-	"\x14PROBE_STATUS_FAILING\x10\x03*x\n" +
+	"\x14PROBE_STATUS_FAILING\x10\x03*\x91\x01\n" +
 	"\fVolumeMedium\x12\x1d\n" +
 	"\x19VOLUME_MEDIUM_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12VOLUME_MEDIUM_DISK\x10\x01\x12\x18\n" +
 	"\x14VOLUME_MEDIUM_MEMORY\x10\x02\x12\x17\n" +
-	"\x13VOLUME_MEDIUM_IMAGE\x10\x03*\x87\x01\n" +
+	"\x13VOLUME_MEDIUM_IMAGE\x10\x03\x12\x17\n" +
+	"\x13VOLUME_MEDIUM_CLAIM\x10\x04*\x87\x01\n" +
 	"\x0eContainerState\x12\x1f\n" +
 	"\x1bCONTAINER_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17CONTAINER_STATE_CREATED\x10\x01\x12\x1b\n" +
@@ -12690,7 +12808,7 @@ func file_mica_runtime_v1alpha2_runtime_proto_rawDescGZIP() []byte {
 }
 
 var file_mica_runtime_v1alpha2_runtime_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_mica_runtime_v1alpha2_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 173)
+var file_mica_runtime_v1alpha2_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 174)
 var file_mica_runtime_v1alpha2_runtime_proto_goTypes = []any{
 	(OutcomeKind)(0),                     // 0: mica.runtime.v1alpha2.OutcomeKind
 	(MachineState)(0),                    // 1: mica.runtime.v1alpha2.MachineState
@@ -12748,139 +12866,140 @@ var file_mica_runtime_v1alpha2_runtime_proto_goTypes = []any{
 	(*DeleteMachineResponse)(nil),        // 53: mica.runtime.v1alpha2.DeleteMachineResponse
 	(*PodForm)(nil),                      // 54: mica.runtime.v1alpha2.PodForm
 	(*Volume)(nil),                       // 55: mica.runtime.v1alpha2.Volume
-	(*Container)(nil),                    // 56: mica.runtime.v1alpha2.Container
-	(*ContainerMount)(nil),               // 57: mica.runtime.v1alpha2.ContainerMount
-	(*CreateContainerRequest)(nil),       // 58: mica.runtime.v1alpha2.CreateContainerRequest
-	(*CreateContainerResponse)(nil),      // 59: mica.runtime.v1alpha2.CreateContainerResponse
-	(*StartContainerRequest)(nil),        // 60: mica.runtime.v1alpha2.StartContainerRequest
-	(*StartContainerResponse)(nil),       // 61: mica.runtime.v1alpha2.StartContainerResponse
-	(*StopContainerRequest)(nil),         // 62: mica.runtime.v1alpha2.StopContainerRequest
-	(*StopContainerResponse)(nil),        // 63: mica.runtime.v1alpha2.StopContainerResponse
-	(*DeleteContainerRequest)(nil),       // 64: mica.runtime.v1alpha2.DeleteContainerRequest
-	(*DeleteContainerResponse)(nil),      // 65: mica.runtime.v1alpha2.DeleteContainerResponse
-	(*CreateDiskRequest)(nil),            // 66: mica.runtime.v1alpha2.CreateDiskRequest
-	(*CreateDiskResponse)(nil),           // 67: mica.runtime.v1alpha2.CreateDiskResponse
-	(*Disk)(nil),                         // 68: mica.runtime.v1alpha2.Disk
-	(*ListDisksRequest)(nil),             // 69: mica.runtime.v1alpha2.ListDisksRequest
-	(*ListDisksResponse)(nil),            // 70: mica.runtime.v1alpha2.ListDisksResponse
-	(*ResizeDiskRequest)(nil),            // 71: mica.runtime.v1alpha2.ResizeDiskRequest
-	(*ResizeDiskResponse)(nil),           // 72: mica.runtime.v1alpha2.ResizeDiskResponse
-	(*SnapshotDiskRequest)(nil),          // 73: mica.runtime.v1alpha2.SnapshotDiskRequest
-	(*SnapshotDiskResponse)(nil),         // 74: mica.runtime.v1alpha2.SnapshotDiskResponse
-	(*DiskSnapshot)(nil),                 // 75: mica.runtime.v1alpha2.DiskSnapshot
-	(*ListDiskSnapshotsRequest)(nil),     // 76: mica.runtime.v1alpha2.ListDiskSnapshotsRequest
-	(*ListDiskSnapshotsResponse)(nil),    // 77: mica.runtime.v1alpha2.ListDiskSnapshotsResponse
-	(*DeleteDiskSnapshotRequest)(nil),    // 78: mica.runtime.v1alpha2.DeleteDiskSnapshotRequest
-	(*DeleteDiskSnapshotResponse)(nil),   // 79: mica.runtime.v1alpha2.DeleteDiskSnapshotResponse
-	(*ReadDiskRequest)(nil),              // 80: mica.runtime.v1alpha2.ReadDiskRequest
-	(*ReadDiskResponse)(nil),             // 81: mica.runtime.v1alpha2.ReadDiskResponse
-	(*DiskStreamHeader)(nil),             // 82: mica.runtime.v1alpha2.DiskStreamHeader
-	(*DiskExtent)(nil),                   // 83: mica.runtime.v1alpha2.DiskExtent
-	(*DiskStreamDigest)(nil),             // 84: mica.runtime.v1alpha2.DiskStreamDigest
-	(*CreateDiskFromStreamRequest)(nil),  // 85: mica.runtime.v1alpha2.CreateDiskFromStreamRequest
-	(*CreateDiskFromStreamStart)(nil),    // 86: mica.runtime.v1alpha2.CreateDiskFromStreamStart
-	(*CreateDiskFromStreamResponse)(nil), // 87: mica.runtime.v1alpha2.CreateDiskFromStreamResponse
-	(*DeleteDiskRequest)(nil),            // 88: mica.runtime.v1alpha2.DeleteDiskRequest
-	(*DeleteDiskResponse)(nil),           // 89: mica.runtime.v1alpha2.DeleteDiskResponse
-	(*AttachDiskRequest)(nil),            // 90: mica.runtime.v1alpha2.AttachDiskRequest
-	(*AttachDiskResponse)(nil),           // 91: mica.runtime.v1alpha2.AttachDiskResponse
-	(*DetachDiskRequest)(nil),            // 92: mica.runtime.v1alpha2.DetachDiskRequest
-	(*DetachDiskResponse)(nil),           // 93: mica.runtime.v1alpha2.DetachDiskResponse
-	(*AttachLayerRequest)(nil),           // 94: mica.runtime.v1alpha2.AttachLayerRequest
-	(*AttachLayerResponse)(nil),          // 95: mica.runtime.v1alpha2.AttachLayerResponse
-	(*DetachLayerRequest)(nil),           // 96: mica.runtime.v1alpha2.DetachLayerRequest
-	(*DetachLayerResponse)(nil),          // 97: mica.runtime.v1alpha2.DetachLayerResponse
-	(*ApplyPluginsRequest)(nil),          // 98: mica.runtime.v1alpha2.ApplyPluginsRequest
-	(*Plugin)(nil),                       // 99: mica.runtime.v1alpha2.Plugin
-	(*PluginBase)(nil),                   // 100: mica.runtime.v1alpha2.PluginBase
-	(*PluginService)(nil),                // 101: mica.runtime.v1alpha2.PluginService
-	(*ApplyPluginsResponse)(nil),         // 102: mica.runtime.v1alpha2.ApplyPluginsResponse
-	(*PluginServiceExec)(nil),            // 103: mica.runtime.v1alpha2.PluginServiceExec
-	(*SetResourcesRequest)(nil),          // 104: mica.runtime.v1alpha2.SetResourcesRequest
-	(*SetResourcesResponse)(nil),         // 105: mica.runtime.v1alpha2.SetResourcesResponse
-	(*SetNetworkPolicyRequest)(nil),      // 106: mica.runtime.v1alpha2.SetNetworkPolicyRequest
-	(*SetNetworkPolicyResponse)(nil),     // 107: mica.runtime.v1alpha2.SetNetworkPolicyResponse
-	(*GetRuntimeInfoRequest)(nil),        // 108: mica.runtime.v1alpha2.GetRuntimeInfoRequest
-	(*DriverInfo)(nil),                   // 109: mica.runtime.v1alpha2.DriverInfo
-	(*DriverLimits)(nil),                 // 110: mica.runtime.v1alpha2.DriverLimits
-	(*NodeCapacity)(nil),                 // 111: mica.runtime.v1alpha2.NodeCapacity
-	(*NodeKernel)(nil),                   // 112: mica.runtime.v1alpha2.NodeKernel
-	(*BootSet)(nil),                      // 113: mica.runtime.v1alpha2.BootSet
-	(*AddBootSetRequest)(nil),            // 114: mica.runtime.v1alpha2.AddBootSetRequest
-	(*AddBootSetStart)(nil),              // 115: mica.runtime.v1alpha2.AddBootSetStart
-	(*AddBootSetResponse)(nil),           // 116: mica.runtime.v1alpha2.AddBootSetResponse
-	(*RemoveBootSetRequest)(nil),         // 117: mica.runtime.v1alpha2.RemoveBootSetRequest
-	(*RemoveBootSetResponse)(nil),        // 118: mica.runtime.v1alpha2.RemoveBootSetResponse
-	(*GetRuntimeInfoResponse)(nil),       // 119: mica.runtime.v1alpha2.GetRuntimeInfoResponse
-	(*OrphanedSupervisor)(nil),           // 120: mica.runtime.v1alpha2.OrphanedSupervisor
-	(*InspectMachineRequest)(nil),        // 121: mica.runtime.v1alpha2.InspectMachineRequest
-	(*InspectMachineResponse)(nil),       // 122: mica.runtime.v1alpha2.InspectMachineResponse
-	(*ListMachinesRequest)(nil),          // 123: mica.runtime.v1alpha2.ListMachinesRequest
-	(*ListMachinesResponse)(nil),         // 124: mica.runtime.v1alpha2.ListMachinesResponse
-	(*WatchEventsRequest)(nil),           // 125: mica.runtime.v1alpha2.WatchEventsRequest
-	(*StateChanged)(nil),                 // 126: mica.runtime.v1alpha2.StateChanged
-	(*MachineDeleted)(nil),               // 127: mica.runtime.v1alpha2.MachineDeleted
-	(*DeadlineEvent)(nil),                // 128: mica.runtime.v1alpha2.DeadlineEvent
-	(*DriverEvent)(nil),                  // 129: mica.runtime.v1alpha2.DriverEvent
-	(*ProbeChanged)(nil),                 // 130: mica.runtime.v1alpha2.ProbeChanged
-	(*SupervisorOrphaned)(nil),           // 131: mica.runtime.v1alpha2.SupervisorOrphaned
-	(*ResyncRequired)(nil),               // 132: mica.runtime.v1alpha2.ResyncRequired
-	(*WatchEventsResponse)(nil),          // 133: mica.runtime.v1alpha2.WatchEventsResponse
-	(*ExecRecord)(nil),                   // 134: mica.runtime.v1alpha2.ExecRecord
-	(*ExecRequest)(nil),                  // 135: mica.runtime.v1alpha2.ExecRequest
-	(*TerminalSize)(nil),                 // 136: mica.runtime.v1alpha2.TerminalSize
-	(*ExecResponse)(nil),                 // 137: mica.runtime.v1alpha2.ExecResponse
-	(*ReadExecOutputRequest)(nil),        // 138: mica.runtime.v1alpha2.ReadExecOutputRequest
-	(*OutputChunk)(nil),                  // 139: mica.runtime.v1alpha2.OutputChunk
-	(*ReadExecOutputResponse)(nil),       // 140: mica.runtime.v1alpha2.ReadExecOutputResponse
-	(*SignalExecRequest)(nil),            // 141: mica.runtime.v1alpha2.SignalExecRequest
-	(*SignalExecResponse)(nil),           // 142: mica.runtime.v1alpha2.SignalExecResponse
-	(*WriteExecInputRequest)(nil),        // 143: mica.runtime.v1alpha2.WriteExecInputRequest
-	(*ResizeTerminalRequest)(nil),        // 144: mica.runtime.v1alpha2.ResizeTerminalRequest
-	(*ResizeTerminalResponse)(nil),       // 145: mica.runtime.v1alpha2.ResizeTerminalResponse
-	(*WriteExecInputResponse)(nil),       // 146: mica.runtime.v1alpha2.WriteExecInputResponse
-	(*ReadFileRequest)(nil),              // 147: mica.runtime.v1alpha2.ReadFileRequest
-	(*ReadFileResponse)(nil),             // 148: mica.runtime.v1alpha2.ReadFileResponse
-	(*WriteFileStart)(nil),               // 149: mica.runtime.v1alpha2.WriteFileStart
-	(*FileOwner)(nil),                    // 150: mica.runtime.v1alpha2.FileOwner
-	(*WriteFileRequest)(nil),             // 151: mica.runtime.v1alpha2.WriteFileRequest
-	(*WriteFileResponse)(nil),            // 152: mica.runtime.v1alpha2.WriteFileResponse
-	(*PatchFileRequest)(nil),             // 153: mica.runtime.v1alpha2.PatchFileRequest
-	(*PatchFileResponse)(nil),            // 154: mica.runtime.v1alpha2.PatchFileResponse
-	(*RemoveFileRequest)(nil),            // 155: mica.runtime.v1alpha2.RemoveFileRequest
-	(*RemoveFileResponse)(nil),           // 156: mica.runtime.v1alpha2.RemoveFileResponse
-	(*ListFilesRequest)(nil),             // 157: mica.runtime.v1alpha2.ListFilesRequest
-	(*FileEntry)(nil),                    // 158: mica.runtime.v1alpha2.FileEntry
-	(*ListFilesResponse)(nil),            // 159: mica.runtime.v1alpha2.ListFilesResponse
-	(*SearchFilesRequest)(nil),           // 160: mica.runtime.v1alpha2.SearchFilesRequest
-	(*SearchFilesResponse)(nil),          // 161: mica.runtime.v1alpha2.SearchFilesResponse
-	(*ConsoleRequest)(nil),               // 162: mica.runtime.v1alpha2.ConsoleRequest
-	(*ConsoleResponse)(nil),              // 163: mica.runtime.v1alpha2.ConsoleResponse
-	(*PullImageRequest)(nil),             // 164: mica.runtime.v1alpha2.PullImageRequest
-	(*RegistryCredential)(nil),           // 165: mica.runtime.v1alpha2.RegistryCredential
-	(*PullImageResponse)(nil),            // 166: mica.runtime.v1alpha2.PullImageResponse
-	(*Image)(nil),                        // 167: mica.runtime.v1alpha2.Image
-	(*ListImagesRequest)(nil),            // 168: mica.runtime.v1alpha2.ListImagesRequest
-	(*ListImagesResponse)(nil),           // 169: mica.runtime.v1alpha2.ListImagesResponse
-	(*RemoveImageRequest)(nil),           // 170: mica.runtime.v1alpha2.RemoveImageRequest
-	(*RemoveImageResponse)(nil),          // 171: mica.runtime.v1alpha2.RemoveImageResponse
-	(*Snapshot)(nil),                     // 172: mica.runtime.v1alpha2.Snapshot
-	(*SnapshotDisk)(nil),                 // 173: mica.runtime.v1alpha2.SnapshotDisk
-	(*ListSnapshotsRequest)(nil),         // 174: mica.runtime.v1alpha2.ListSnapshotsRequest
-	(*ListSnapshotsResponse)(nil),        // 175: mica.runtime.v1alpha2.ListSnapshotsResponse
-	(*DeleteSnapshotRequest)(nil),        // 176: mica.runtime.v1alpha2.DeleteSnapshotRequest
-	(*DeleteSnapshotResponse)(nil),       // 177: mica.runtime.v1alpha2.DeleteSnapshotResponse
-	(*DeadlineStatus)(nil),               // 178: mica.runtime.v1alpha2.DeadlineStatus
-	(*RenewDeadlineRequest)(nil),         // 179: mica.runtime.v1alpha2.RenewDeadlineRequest
-	(*RenewDeadlineResponse)(nil),        // 180: mica.runtime.v1alpha2.RenewDeadlineResponse
-	(*InspectDeadlineRequest)(nil),       // 181: mica.runtime.v1alpha2.InspectDeadlineRequest
-	(*InspectDeadlineResponse)(nil),      // 182: mica.runtime.v1alpha2.InspectDeadlineResponse
-	nil,                                  // 183: mica.runtime.v1alpha2.Machine.AnnotationsEntry
-	nil,                                  // 184: mica.runtime.v1alpha2.CreateMachineRequest.AnnotationsEntry
-	nil,                                  // 185: mica.runtime.v1alpha2.ExecRequest.EnvEntry
-	nil,                                  // 186: mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry
-	(*timestamppb.Timestamp)(nil),        // 187: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),          // 188: google.protobuf.Duration
+	(*ClaimPath)(nil),                    // 56: mica.runtime.v1alpha2.ClaimPath
+	(*Container)(nil),                    // 57: mica.runtime.v1alpha2.Container
+	(*ContainerMount)(nil),               // 58: mica.runtime.v1alpha2.ContainerMount
+	(*CreateContainerRequest)(nil),       // 59: mica.runtime.v1alpha2.CreateContainerRequest
+	(*CreateContainerResponse)(nil),      // 60: mica.runtime.v1alpha2.CreateContainerResponse
+	(*StartContainerRequest)(nil),        // 61: mica.runtime.v1alpha2.StartContainerRequest
+	(*StartContainerResponse)(nil),       // 62: mica.runtime.v1alpha2.StartContainerResponse
+	(*StopContainerRequest)(nil),         // 63: mica.runtime.v1alpha2.StopContainerRequest
+	(*StopContainerResponse)(nil),        // 64: mica.runtime.v1alpha2.StopContainerResponse
+	(*DeleteContainerRequest)(nil),       // 65: mica.runtime.v1alpha2.DeleteContainerRequest
+	(*DeleteContainerResponse)(nil),      // 66: mica.runtime.v1alpha2.DeleteContainerResponse
+	(*CreateDiskRequest)(nil),            // 67: mica.runtime.v1alpha2.CreateDiskRequest
+	(*CreateDiskResponse)(nil),           // 68: mica.runtime.v1alpha2.CreateDiskResponse
+	(*Disk)(nil),                         // 69: mica.runtime.v1alpha2.Disk
+	(*ListDisksRequest)(nil),             // 70: mica.runtime.v1alpha2.ListDisksRequest
+	(*ListDisksResponse)(nil),            // 71: mica.runtime.v1alpha2.ListDisksResponse
+	(*ResizeDiskRequest)(nil),            // 72: mica.runtime.v1alpha2.ResizeDiskRequest
+	(*ResizeDiskResponse)(nil),           // 73: mica.runtime.v1alpha2.ResizeDiskResponse
+	(*SnapshotDiskRequest)(nil),          // 74: mica.runtime.v1alpha2.SnapshotDiskRequest
+	(*SnapshotDiskResponse)(nil),         // 75: mica.runtime.v1alpha2.SnapshotDiskResponse
+	(*DiskSnapshot)(nil),                 // 76: mica.runtime.v1alpha2.DiskSnapshot
+	(*ListDiskSnapshotsRequest)(nil),     // 77: mica.runtime.v1alpha2.ListDiskSnapshotsRequest
+	(*ListDiskSnapshotsResponse)(nil),    // 78: mica.runtime.v1alpha2.ListDiskSnapshotsResponse
+	(*DeleteDiskSnapshotRequest)(nil),    // 79: mica.runtime.v1alpha2.DeleteDiskSnapshotRequest
+	(*DeleteDiskSnapshotResponse)(nil),   // 80: mica.runtime.v1alpha2.DeleteDiskSnapshotResponse
+	(*ReadDiskRequest)(nil),              // 81: mica.runtime.v1alpha2.ReadDiskRequest
+	(*ReadDiskResponse)(nil),             // 82: mica.runtime.v1alpha2.ReadDiskResponse
+	(*DiskStreamHeader)(nil),             // 83: mica.runtime.v1alpha2.DiskStreamHeader
+	(*DiskExtent)(nil),                   // 84: mica.runtime.v1alpha2.DiskExtent
+	(*DiskStreamDigest)(nil),             // 85: mica.runtime.v1alpha2.DiskStreamDigest
+	(*CreateDiskFromStreamRequest)(nil),  // 86: mica.runtime.v1alpha2.CreateDiskFromStreamRequest
+	(*CreateDiskFromStreamStart)(nil),    // 87: mica.runtime.v1alpha2.CreateDiskFromStreamStart
+	(*CreateDiskFromStreamResponse)(nil), // 88: mica.runtime.v1alpha2.CreateDiskFromStreamResponse
+	(*DeleteDiskRequest)(nil),            // 89: mica.runtime.v1alpha2.DeleteDiskRequest
+	(*DeleteDiskResponse)(nil),           // 90: mica.runtime.v1alpha2.DeleteDiskResponse
+	(*AttachDiskRequest)(nil),            // 91: mica.runtime.v1alpha2.AttachDiskRequest
+	(*AttachDiskResponse)(nil),           // 92: mica.runtime.v1alpha2.AttachDiskResponse
+	(*DetachDiskRequest)(nil),            // 93: mica.runtime.v1alpha2.DetachDiskRequest
+	(*DetachDiskResponse)(nil),           // 94: mica.runtime.v1alpha2.DetachDiskResponse
+	(*AttachLayerRequest)(nil),           // 95: mica.runtime.v1alpha2.AttachLayerRequest
+	(*AttachLayerResponse)(nil),          // 96: mica.runtime.v1alpha2.AttachLayerResponse
+	(*DetachLayerRequest)(nil),           // 97: mica.runtime.v1alpha2.DetachLayerRequest
+	(*DetachLayerResponse)(nil),          // 98: mica.runtime.v1alpha2.DetachLayerResponse
+	(*ApplyPluginsRequest)(nil),          // 99: mica.runtime.v1alpha2.ApplyPluginsRequest
+	(*Plugin)(nil),                       // 100: mica.runtime.v1alpha2.Plugin
+	(*PluginBase)(nil),                   // 101: mica.runtime.v1alpha2.PluginBase
+	(*PluginService)(nil),                // 102: mica.runtime.v1alpha2.PluginService
+	(*ApplyPluginsResponse)(nil),         // 103: mica.runtime.v1alpha2.ApplyPluginsResponse
+	(*PluginServiceExec)(nil),            // 104: mica.runtime.v1alpha2.PluginServiceExec
+	(*SetResourcesRequest)(nil),          // 105: mica.runtime.v1alpha2.SetResourcesRequest
+	(*SetResourcesResponse)(nil),         // 106: mica.runtime.v1alpha2.SetResourcesResponse
+	(*SetNetworkPolicyRequest)(nil),      // 107: mica.runtime.v1alpha2.SetNetworkPolicyRequest
+	(*SetNetworkPolicyResponse)(nil),     // 108: mica.runtime.v1alpha2.SetNetworkPolicyResponse
+	(*GetRuntimeInfoRequest)(nil),        // 109: mica.runtime.v1alpha2.GetRuntimeInfoRequest
+	(*DriverInfo)(nil),                   // 110: mica.runtime.v1alpha2.DriverInfo
+	(*DriverLimits)(nil),                 // 111: mica.runtime.v1alpha2.DriverLimits
+	(*NodeCapacity)(nil),                 // 112: mica.runtime.v1alpha2.NodeCapacity
+	(*NodeKernel)(nil),                   // 113: mica.runtime.v1alpha2.NodeKernel
+	(*BootSet)(nil),                      // 114: mica.runtime.v1alpha2.BootSet
+	(*AddBootSetRequest)(nil),            // 115: mica.runtime.v1alpha2.AddBootSetRequest
+	(*AddBootSetStart)(nil),              // 116: mica.runtime.v1alpha2.AddBootSetStart
+	(*AddBootSetResponse)(nil),           // 117: mica.runtime.v1alpha2.AddBootSetResponse
+	(*RemoveBootSetRequest)(nil),         // 118: mica.runtime.v1alpha2.RemoveBootSetRequest
+	(*RemoveBootSetResponse)(nil),        // 119: mica.runtime.v1alpha2.RemoveBootSetResponse
+	(*GetRuntimeInfoResponse)(nil),       // 120: mica.runtime.v1alpha2.GetRuntimeInfoResponse
+	(*OrphanedSupervisor)(nil),           // 121: mica.runtime.v1alpha2.OrphanedSupervisor
+	(*InspectMachineRequest)(nil),        // 122: mica.runtime.v1alpha2.InspectMachineRequest
+	(*InspectMachineResponse)(nil),       // 123: mica.runtime.v1alpha2.InspectMachineResponse
+	(*ListMachinesRequest)(nil),          // 124: mica.runtime.v1alpha2.ListMachinesRequest
+	(*ListMachinesResponse)(nil),         // 125: mica.runtime.v1alpha2.ListMachinesResponse
+	(*WatchEventsRequest)(nil),           // 126: mica.runtime.v1alpha2.WatchEventsRequest
+	(*StateChanged)(nil),                 // 127: mica.runtime.v1alpha2.StateChanged
+	(*MachineDeleted)(nil),               // 128: mica.runtime.v1alpha2.MachineDeleted
+	(*DeadlineEvent)(nil),                // 129: mica.runtime.v1alpha2.DeadlineEvent
+	(*DriverEvent)(nil),                  // 130: mica.runtime.v1alpha2.DriverEvent
+	(*ProbeChanged)(nil),                 // 131: mica.runtime.v1alpha2.ProbeChanged
+	(*SupervisorOrphaned)(nil),           // 132: mica.runtime.v1alpha2.SupervisorOrphaned
+	(*ResyncRequired)(nil),               // 133: mica.runtime.v1alpha2.ResyncRequired
+	(*WatchEventsResponse)(nil),          // 134: mica.runtime.v1alpha2.WatchEventsResponse
+	(*ExecRecord)(nil),                   // 135: mica.runtime.v1alpha2.ExecRecord
+	(*ExecRequest)(nil),                  // 136: mica.runtime.v1alpha2.ExecRequest
+	(*TerminalSize)(nil),                 // 137: mica.runtime.v1alpha2.TerminalSize
+	(*ExecResponse)(nil),                 // 138: mica.runtime.v1alpha2.ExecResponse
+	(*ReadExecOutputRequest)(nil),        // 139: mica.runtime.v1alpha2.ReadExecOutputRequest
+	(*OutputChunk)(nil),                  // 140: mica.runtime.v1alpha2.OutputChunk
+	(*ReadExecOutputResponse)(nil),       // 141: mica.runtime.v1alpha2.ReadExecOutputResponse
+	(*SignalExecRequest)(nil),            // 142: mica.runtime.v1alpha2.SignalExecRequest
+	(*SignalExecResponse)(nil),           // 143: mica.runtime.v1alpha2.SignalExecResponse
+	(*WriteExecInputRequest)(nil),        // 144: mica.runtime.v1alpha2.WriteExecInputRequest
+	(*ResizeTerminalRequest)(nil),        // 145: mica.runtime.v1alpha2.ResizeTerminalRequest
+	(*ResizeTerminalResponse)(nil),       // 146: mica.runtime.v1alpha2.ResizeTerminalResponse
+	(*WriteExecInputResponse)(nil),       // 147: mica.runtime.v1alpha2.WriteExecInputResponse
+	(*ReadFileRequest)(nil),              // 148: mica.runtime.v1alpha2.ReadFileRequest
+	(*ReadFileResponse)(nil),             // 149: mica.runtime.v1alpha2.ReadFileResponse
+	(*WriteFileStart)(nil),               // 150: mica.runtime.v1alpha2.WriteFileStart
+	(*FileOwner)(nil),                    // 151: mica.runtime.v1alpha2.FileOwner
+	(*WriteFileRequest)(nil),             // 152: mica.runtime.v1alpha2.WriteFileRequest
+	(*WriteFileResponse)(nil),            // 153: mica.runtime.v1alpha2.WriteFileResponse
+	(*PatchFileRequest)(nil),             // 154: mica.runtime.v1alpha2.PatchFileRequest
+	(*PatchFileResponse)(nil),            // 155: mica.runtime.v1alpha2.PatchFileResponse
+	(*RemoveFileRequest)(nil),            // 156: mica.runtime.v1alpha2.RemoveFileRequest
+	(*RemoveFileResponse)(nil),           // 157: mica.runtime.v1alpha2.RemoveFileResponse
+	(*ListFilesRequest)(nil),             // 158: mica.runtime.v1alpha2.ListFilesRequest
+	(*FileEntry)(nil),                    // 159: mica.runtime.v1alpha2.FileEntry
+	(*ListFilesResponse)(nil),            // 160: mica.runtime.v1alpha2.ListFilesResponse
+	(*SearchFilesRequest)(nil),           // 161: mica.runtime.v1alpha2.SearchFilesRequest
+	(*SearchFilesResponse)(nil),          // 162: mica.runtime.v1alpha2.SearchFilesResponse
+	(*ConsoleRequest)(nil),               // 163: mica.runtime.v1alpha2.ConsoleRequest
+	(*ConsoleResponse)(nil),              // 164: mica.runtime.v1alpha2.ConsoleResponse
+	(*PullImageRequest)(nil),             // 165: mica.runtime.v1alpha2.PullImageRequest
+	(*RegistryCredential)(nil),           // 166: mica.runtime.v1alpha2.RegistryCredential
+	(*PullImageResponse)(nil),            // 167: mica.runtime.v1alpha2.PullImageResponse
+	(*Image)(nil),                        // 168: mica.runtime.v1alpha2.Image
+	(*ListImagesRequest)(nil),            // 169: mica.runtime.v1alpha2.ListImagesRequest
+	(*ListImagesResponse)(nil),           // 170: mica.runtime.v1alpha2.ListImagesResponse
+	(*RemoveImageRequest)(nil),           // 171: mica.runtime.v1alpha2.RemoveImageRequest
+	(*RemoveImageResponse)(nil),          // 172: mica.runtime.v1alpha2.RemoveImageResponse
+	(*Snapshot)(nil),                     // 173: mica.runtime.v1alpha2.Snapshot
+	(*SnapshotDisk)(nil),                 // 174: mica.runtime.v1alpha2.SnapshotDisk
+	(*ListSnapshotsRequest)(nil),         // 175: mica.runtime.v1alpha2.ListSnapshotsRequest
+	(*ListSnapshotsResponse)(nil),        // 176: mica.runtime.v1alpha2.ListSnapshotsResponse
+	(*DeleteSnapshotRequest)(nil),        // 177: mica.runtime.v1alpha2.DeleteSnapshotRequest
+	(*DeleteSnapshotResponse)(nil),       // 178: mica.runtime.v1alpha2.DeleteSnapshotResponse
+	(*DeadlineStatus)(nil),               // 179: mica.runtime.v1alpha2.DeadlineStatus
+	(*RenewDeadlineRequest)(nil),         // 180: mica.runtime.v1alpha2.RenewDeadlineRequest
+	(*RenewDeadlineResponse)(nil),        // 181: mica.runtime.v1alpha2.RenewDeadlineResponse
+	(*InspectDeadlineRequest)(nil),       // 182: mica.runtime.v1alpha2.InspectDeadlineRequest
+	(*InspectDeadlineResponse)(nil),      // 183: mica.runtime.v1alpha2.InspectDeadlineResponse
+	nil,                                  // 184: mica.runtime.v1alpha2.Machine.AnnotationsEntry
+	nil,                                  // 185: mica.runtime.v1alpha2.CreateMachineRequest.AnnotationsEntry
+	nil,                                  // 186: mica.runtime.v1alpha2.ExecRequest.EnvEntry
+	nil,                                  // 187: mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry
+	(*timestamppb.Timestamp)(nil),        // 188: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),          // 189: google.protobuf.Duration
 }
 var file_mica_runtime_v1alpha2_runtime_proto_depIdxs = []int32{
 	0,   // 0: mica.runtime.v1alpha2.Failure.kind:type_name -> mica.runtime.v1alpha2.OutcomeKind
@@ -12897,23 +13016,23 @@ var file_mica_runtime_v1alpha2_runtime_proto_depIdxs = []int32{
 	36,  // 11: mica.runtime.v1alpha2.Machine.files:type_name -> mica.runtime.v1alpha2.FileInfo
 	33,  // 12: mica.runtime.v1alpha2.Machine.probes:type_name -> mica.runtime.v1alpha2.ProbeResult
 	28,  // 13: mica.runtime.v1alpha2.Machine.os_boot:type_name -> mica.runtime.v1alpha2.OsBoot
-	187, // 14: mica.runtime.v1alpha2.Machine.fence_lapsed_at:type_name -> google.protobuf.Timestamp
-	183, // 15: mica.runtime.v1alpha2.Machine.annotations:type_name -> mica.runtime.v1alpha2.Machine.AnnotationsEntry
+	188, // 14: mica.runtime.v1alpha2.Machine.fence_lapsed_at:type_name -> google.protobuf.Timestamp
+	184, // 15: mica.runtime.v1alpha2.Machine.annotations:type_name -> mica.runtime.v1alpha2.Machine.AnnotationsEntry
 	27,  // 16: mica.runtime.v1alpha2.Machine.host_directory:type_name -> mica.runtime.v1alpha2.HostDirectory
 	26,  // 17: mica.runtime.v1alpha2.Machine.guest_agent:type_name -> mica.runtime.v1alpha2.GuestAgent
-	134, // 18: mica.runtime.v1alpha2.Machine.entrypoint_end:type_name -> mica.runtime.v1alpha2.ExecRecord
+	135, // 18: mica.runtime.v1alpha2.Machine.entrypoint_end:type_name -> mica.runtime.v1alpha2.ExecRecord
 	25,  // 19: mica.runtime.v1alpha2.Machine.layers:type_name -> mica.runtime.v1alpha2.Layer
 	24,  // 20: mica.runtime.v1alpha2.Machine.hardware:type_name -> mica.runtime.v1alpha2.Hardware
 	54,  // 21: mica.runtime.v1alpha2.Machine.pod:type_name -> mica.runtime.v1alpha2.PodForm
-	56,  // 22: mica.runtime.v1alpha2.Machine.containers:type_name -> mica.runtime.v1alpha2.Container
+	57,  // 22: mica.runtime.v1alpha2.Machine.containers:type_name -> mica.runtime.v1alpha2.Container
 	30,  // 23: mica.runtime.v1alpha2.Probe.exec:type_name -> mica.runtime.v1alpha2.ExecProbe
 	31,  // 24: mica.runtime.v1alpha2.Probe.tcp:type_name -> mica.runtime.v1alpha2.TcpProbe
 	32,  // 25: mica.runtime.v1alpha2.Probe.http_get:type_name -> mica.runtime.v1alpha2.HttpGetProbe
-	188, // 26: mica.runtime.v1alpha2.Probe.initial_delay:type_name -> google.protobuf.Duration
-	188, // 27: mica.runtime.v1alpha2.Probe.period:type_name -> google.protobuf.Duration
-	188, // 28: mica.runtime.v1alpha2.Probe.timeout:type_name -> google.protobuf.Duration
+	189, // 26: mica.runtime.v1alpha2.Probe.initial_delay:type_name -> google.protobuf.Duration
+	189, // 27: mica.runtime.v1alpha2.Probe.period:type_name -> google.protobuf.Duration
+	189, // 28: mica.runtime.v1alpha2.Probe.timeout:type_name -> google.protobuf.Duration
 	4,   // 29: mica.runtime.v1alpha2.ProbeResult.status:type_name -> mica.runtime.v1alpha2.ProbeStatus
-	187, // 30: mica.runtime.v1alpha2.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
+	188, // 30: mica.runtime.v1alpha2.ProbeResult.changed_at:type_name -> google.protobuf.Timestamp
 	20,  // 31: mica.runtime.v1alpha2.CreateMachineRequest.resources:type_name -> mica.runtime.v1alpha2.Resources
 	21,  // 32: mica.runtime.v1alpha2.CreateMachineRequest.disks:type_name -> mica.runtime.v1alpha2.DiskAttachment
 	17,  // 33: mica.runtime.v1alpha2.CreateMachineRequest.network_policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
@@ -12922,7 +13041,7 @@ var file_mica_runtime_v1alpha2_runtime_proto_depIdxs = []int32{
 	35,  // 36: mica.runtime.v1alpha2.CreateMachineRequest.files:type_name -> mica.runtime.v1alpha2.File
 	29,  // 37: mica.runtime.v1alpha2.CreateMachineRequest.probes:type_name -> mica.runtime.v1alpha2.Probe
 	28,  // 38: mica.runtime.v1alpha2.CreateMachineRequest.os_boot:type_name -> mica.runtime.v1alpha2.OsBoot
-	184, // 39: mica.runtime.v1alpha2.CreateMachineRequest.annotations:type_name -> mica.runtime.v1alpha2.CreateMachineRequest.AnnotationsEntry
+	185, // 39: mica.runtime.v1alpha2.CreateMachineRequest.annotations:type_name -> mica.runtime.v1alpha2.CreateMachineRequest.AnnotationsEntry
 	27,  // 40: mica.runtime.v1alpha2.CreateMachineRequest.host_directory:type_name -> mica.runtime.v1alpha2.HostDirectory
 	54,  // 41: mica.runtime.v1alpha2.CreateMachineRequest.pod:type_name -> mica.runtime.v1alpha2.PodForm
 	23,  // 42: mica.runtime.v1alpha2.CreateMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
@@ -12931,223 +13050,224 @@ var file_mica_runtime_v1alpha2_runtime_proto_depIdxs = []int32{
 	39,  // 45: mica.runtime.v1alpha2.StartMachineRequest.run_update:type_name -> mica.runtime.v1alpha2.RunUpdate
 	24,  // 46: mica.runtime.v1alpha2.StartMachineRequest.hardware:type_name -> mica.runtime.v1alpha2.Hardware
 	23,  // 47: mica.runtime.v1alpha2.StartMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	188, // 48: mica.runtime.v1alpha2.StopMachineRequest.grace_period:type_name -> google.protobuf.Duration
+	189, // 48: mica.runtime.v1alpha2.StopMachineRequest.grace_period:type_name -> google.protobuf.Duration
 	23,  // 49: mica.runtime.v1alpha2.StopMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
 	23,  // 50: mica.runtime.v1alpha2.PauseMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
 	23,  // 51: mica.runtime.v1alpha2.ResumeMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
 	17,  // 52: mica.runtime.v1alpha2.RestoreMachineRequest.network_policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
-	23,  // 53: mica.runtime.v1alpha2.RestoreMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	55,  // 54: mica.runtime.v1alpha2.PodForm.volumes:type_name -> mica.runtime.v1alpha2.Volume
-	5,   // 55: mica.runtime.v1alpha2.Volume.medium:type_name -> mica.runtime.v1alpha2.VolumeMedium
-	6,   // 56: mica.runtime.v1alpha2.Container.state:type_name -> mica.runtime.v1alpha2.ContainerState
-	134, // 57: mica.runtime.v1alpha2.Container.exit:type_name -> mica.runtime.v1alpha2.ExecRecord
-	187, // 58: mica.runtime.v1alpha2.Container.started_at:type_name -> google.protobuf.Timestamp
-	187, // 59: mica.runtime.v1alpha2.Container.ended_at:type_name -> google.protobuf.Timestamp
-	34,  // 60: mica.runtime.v1alpha2.CreateContainerRequest.env:type_name -> mica.runtime.v1alpha2.EnvVar
-	35,  // 61: mica.runtime.v1alpha2.CreateContainerRequest.files:type_name -> mica.runtime.v1alpha2.File
-	29,  // 62: mica.runtime.v1alpha2.CreateContainerRequest.probes:type_name -> mica.runtime.v1alpha2.Probe
-	136, // 63: mica.runtime.v1alpha2.CreateContainerRequest.terminal:type_name -> mica.runtime.v1alpha2.TerminalSize
-	57,  // 64: mica.runtime.v1alpha2.CreateContainerRequest.mounts:type_name -> mica.runtime.v1alpha2.ContainerMount
-	23,  // 65: mica.runtime.v1alpha2.CreateContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 66: mica.runtime.v1alpha2.StartContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	188, // 67: mica.runtime.v1alpha2.StopContainerRequest.grace_period:type_name -> google.protobuf.Duration
-	23,  // 68: mica.runtime.v1alpha2.StopContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 69: mica.runtime.v1alpha2.DeleteContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	7,   // 70: mica.runtime.v1alpha2.CreateDiskRequest.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	68,  // 71: mica.runtime.v1alpha2.CreateDiskResponse.disk:type_name -> mica.runtime.v1alpha2.Disk
-	7,   // 72: mica.runtime.v1alpha2.Disk.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	68,  // 73: mica.runtime.v1alpha2.ListDisksResponse.disks:type_name -> mica.runtime.v1alpha2.Disk
-	75,  // 74: mica.runtime.v1alpha2.SnapshotDiskResponse.disk_snapshot:type_name -> mica.runtime.v1alpha2.DiskSnapshot
-	7,   // 75: mica.runtime.v1alpha2.DiskSnapshot.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	187, // 76: mica.runtime.v1alpha2.DiskSnapshot.created_at:type_name -> google.protobuf.Timestamp
-	75,  // 77: mica.runtime.v1alpha2.ListDiskSnapshotsResponse.disk_snapshots:type_name -> mica.runtime.v1alpha2.DiskSnapshot
-	82,  // 78: mica.runtime.v1alpha2.ReadDiskResponse.header:type_name -> mica.runtime.v1alpha2.DiskStreamHeader
-	83,  // 79: mica.runtime.v1alpha2.ReadDiskResponse.extent:type_name -> mica.runtime.v1alpha2.DiskExtent
-	84,  // 80: mica.runtime.v1alpha2.ReadDiskResponse.digest:type_name -> mica.runtime.v1alpha2.DiskStreamDigest
-	7,   // 81: mica.runtime.v1alpha2.DiskStreamHeader.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	86,  // 82: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.start:type_name -> mica.runtime.v1alpha2.CreateDiskFromStreamStart
-	83,  // 83: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.extent:type_name -> mica.runtime.v1alpha2.DiskExtent
-	84,  // 84: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.digest:type_name -> mica.runtime.v1alpha2.DiskStreamDigest
-	7,   // 85: mica.runtime.v1alpha2.CreateDiskFromStreamStart.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
-	68,  // 86: mica.runtime.v1alpha2.CreateDiskFromStreamResponse.disk:type_name -> mica.runtime.v1alpha2.Disk
-	21,  // 87: mica.runtime.v1alpha2.AttachDiskRequest.disk:type_name -> mica.runtime.v1alpha2.DiskAttachment
-	23,  // 88: mica.runtime.v1alpha2.AttachDiskResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 89: mica.runtime.v1alpha2.DetachDiskResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 90: mica.runtime.v1alpha2.AttachLayerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 91: mica.runtime.v1alpha2.DetachLayerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	99,  // 92: mica.runtime.v1alpha2.ApplyPluginsRequest.plugins:type_name -> mica.runtime.v1alpha2.Plugin
-	100, // 93: mica.runtime.v1alpha2.Plugin.base:type_name -> mica.runtime.v1alpha2.PluginBase
-	101, // 94: mica.runtime.v1alpha2.Plugin.services:type_name -> mica.runtime.v1alpha2.PluginService
-	103, // 95: mica.runtime.v1alpha2.ApplyPluginsResponse.services:type_name -> mica.runtime.v1alpha2.PluginServiceExec
-	20,  // 96: mica.runtime.v1alpha2.SetResourcesRequest.target:type_name -> mica.runtime.v1alpha2.Resources
-	20,  // 97: mica.runtime.v1alpha2.SetResourcesRequest.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
-	20,  // 98: mica.runtime.v1alpha2.SetResourcesResponse.resources:type_name -> mica.runtime.v1alpha2.Resources
-	20,  // 99: mica.runtime.v1alpha2.SetResourcesResponse.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
-	17,  // 100: mica.runtime.v1alpha2.SetNetworkPolicyRequest.policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
-	23,  // 101: mica.runtime.v1alpha2.SetNetworkPolicyResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	22,  // 102: mica.runtime.v1alpha2.DriverInfo.driver:type_name -> mica.runtime.v1alpha2.Driver
-	2,   // 103: mica.runtime.v1alpha2.DriverInfo.capabilities:type_name -> mica.runtime.v1alpha2.Capability
-	110, // 104: mica.runtime.v1alpha2.DriverInfo.limits:type_name -> mica.runtime.v1alpha2.DriverLimits
-	8,   // 105: mica.runtime.v1alpha2.BootSet.origin:type_name -> mica.runtime.v1alpha2.BootSetOrigin
-	115, // 106: mica.runtime.v1alpha2.AddBootSetRequest.start:type_name -> mica.runtime.v1alpha2.AddBootSetStart
-	113, // 107: mica.runtime.v1alpha2.AddBootSetResponse.boot_set:type_name -> mica.runtime.v1alpha2.BootSet
-	109, // 108: mica.runtime.v1alpha2.GetRuntimeInfoResponse.drivers:type_name -> mica.runtime.v1alpha2.DriverInfo
-	111, // 109: mica.runtime.v1alpha2.GetRuntimeInfoResponse.capacity:type_name -> mica.runtime.v1alpha2.NodeCapacity
-	112, // 110: mica.runtime.v1alpha2.GetRuntimeInfoResponse.kernels:type_name -> mica.runtime.v1alpha2.NodeKernel
-	113, // 111: mica.runtime.v1alpha2.GetRuntimeInfoResponse.boot_sets:type_name -> mica.runtime.v1alpha2.BootSet
-	120, // 112: mica.runtime.v1alpha2.GetRuntimeInfoResponse.orphaned_supervisors:type_name -> mica.runtime.v1alpha2.OrphanedSupervisor
-	23,  // 113: mica.runtime.v1alpha2.InspectMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
-	23,  // 114: mica.runtime.v1alpha2.ListMachinesResponse.machines:type_name -> mica.runtime.v1alpha2.Machine
-	1,   // 115: mica.runtime.v1alpha2.StateChanged.state:type_name -> mica.runtime.v1alpha2.MachineState
-	13,  // 116: mica.runtime.v1alpha2.DeadlineEvent.kind:type_name -> mica.runtime.v1alpha2.DeadlineEvent.Kind
-	33,  // 117: mica.runtime.v1alpha2.ProbeChanged.result:type_name -> mica.runtime.v1alpha2.ProbeResult
-	126, // 118: mica.runtime.v1alpha2.WatchEventsResponse.state_changed:type_name -> mica.runtime.v1alpha2.StateChanged
-	128, // 119: mica.runtime.v1alpha2.WatchEventsResponse.deadline:type_name -> mica.runtime.v1alpha2.DeadlineEvent
-	129, // 120: mica.runtime.v1alpha2.WatchEventsResponse.driver:type_name -> mica.runtime.v1alpha2.DriverEvent
-	132, // 121: mica.runtime.v1alpha2.WatchEventsResponse.resync_required:type_name -> mica.runtime.v1alpha2.ResyncRequired
-	127, // 122: mica.runtime.v1alpha2.WatchEventsResponse.machine_deleted:type_name -> mica.runtime.v1alpha2.MachineDeleted
-	130, // 123: mica.runtime.v1alpha2.WatchEventsResponse.probe_changed:type_name -> mica.runtime.v1alpha2.ProbeChanged
-	131, // 124: mica.runtime.v1alpha2.WatchEventsResponse.supervisor_orphaned:type_name -> mica.runtime.v1alpha2.SupervisorOrphaned
-	9,   // 125: mica.runtime.v1alpha2.ExecRecord.status:type_name -> mica.runtime.v1alpha2.ExecStatus
-	187, // 126: mica.runtime.v1alpha2.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
-	185, // 127: mica.runtime.v1alpha2.ExecRequest.env:type_name -> mica.runtime.v1alpha2.ExecRequest.EnvEntry
-	136, // 128: mica.runtime.v1alpha2.ExecRequest.terminal:type_name -> mica.runtime.v1alpha2.TerminalSize
-	134, // 129: mica.runtime.v1alpha2.ExecResponse.record:type_name -> mica.runtime.v1alpha2.ExecRecord
-	10,  // 130: mica.runtime.v1alpha2.OutputChunk.stream:type_name -> mica.runtime.v1alpha2.OutputStream
-	139, // 131: mica.runtime.v1alpha2.ReadExecOutputResponse.chunk:type_name -> mica.runtime.v1alpha2.OutputChunk
-	134, // 132: mica.runtime.v1alpha2.ReadExecOutputResponse.record:type_name -> mica.runtime.v1alpha2.ExecRecord
-	136, // 133: mica.runtime.v1alpha2.ResizeTerminalRequest.size:type_name -> mica.runtime.v1alpha2.TerminalSize
-	150, // 134: mica.runtime.v1alpha2.WriteFileStart.owner:type_name -> mica.runtime.v1alpha2.FileOwner
-	149, // 135: mica.runtime.v1alpha2.WriteFileRequest.start:type_name -> mica.runtime.v1alpha2.WriteFileStart
-	150, // 136: mica.runtime.v1alpha2.PatchFileRequest.owner:type_name -> mica.runtime.v1alpha2.FileOwner
-	11,  // 137: mica.runtime.v1alpha2.FileEntry.kind:type_name -> mica.runtime.v1alpha2.EntryKind
-	158, // 138: mica.runtime.v1alpha2.ListFilesResponse.entries:type_name -> mica.runtime.v1alpha2.FileEntry
-	16,  // 139: mica.runtime.v1alpha2.PullImageRequest.image:type_name -> mica.runtime.v1alpha2.ImageRef
-	186, // 140: mica.runtime.v1alpha2.PullImageRequest.registry_credentials:type_name -> mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry
-	187, // 141: mica.runtime.v1alpha2.Image.created_at:type_name -> google.protobuf.Timestamp
-	167, // 142: mica.runtime.v1alpha2.ListImagesResponse.images:type_name -> mica.runtime.v1alpha2.Image
-	22,  // 143: mica.runtime.v1alpha2.Snapshot.driver:type_name -> mica.runtime.v1alpha2.Driver
-	173, // 144: mica.runtime.v1alpha2.Snapshot.disks:type_name -> mica.runtime.v1alpha2.SnapshotDisk
-	187, // 145: mica.runtime.v1alpha2.Snapshot.created_at:type_name -> google.protobuf.Timestamp
-	172, // 146: mica.runtime.v1alpha2.ListSnapshotsResponse.snapshots:type_name -> mica.runtime.v1alpha2.Snapshot
-	12,  // 147: mica.runtime.v1alpha2.DeadlineStatus.phase:type_name -> mica.runtime.v1alpha2.DeadlinePhase
-	188, // 148: mica.runtime.v1alpha2.DeadlineStatus.length:type_name -> google.protobuf.Duration
-	188, // 149: mica.runtime.v1alpha2.DeadlineStatus.remaining:type_name -> google.protobuf.Duration
-	188, // 150: mica.runtime.v1alpha2.RenewDeadlineRequest.length:type_name -> google.protobuf.Duration
-	178, // 151: mica.runtime.v1alpha2.RenewDeadlineResponse.status:type_name -> mica.runtime.v1alpha2.DeadlineStatus
-	178, // 152: mica.runtime.v1alpha2.InspectDeadlineResponse.status:type_name -> mica.runtime.v1alpha2.DeadlineStatus
-	165, // 153: mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry.value:type_name -> mica.runtime.v1alpha2.RegistryCredential
-	37,  // 154: mica.runtime.v1alpha2.RuntimeService.CreateMachine:input_type -> mica.runtime.v1alpha2.CreateMachineRequest
-	40,  // 155: mica.runtime.v1alpha2.RuntimeService.StartMachine:input_type -> mica.runtime.v1alpha2.StartMachineRequest
-	42,  // 156: mica.runtime.v1alpha2.RuntimeService.StopMachine:input_type -> mica.runtime.v1alpha2.StopMachineRequest
-	44,  // 157: mica.runtime.v1alpha2.RuntimeService.PauseMachine:input_type -> mica.runtime.v1alpha2.PauseMachineRequest
-	46,  // 158: mica.runtime.v1alpha2.RuntimeService.ResumeMachine:input_type -> mica.runtime.v1alpha2.ResumeMachineRequest
-	48,  // 159: mica.runtime.v1alpha2.RuntimeService.SnapshotMachine:input_type -> mica.runtime.v1alpha2.SnapshotMachineRequest
-	50,  // 160: mica.runtime.v1alpha2.RuntimeService.RestoreMachine:input_type -> mica.runtime.v1alpha2.RestoreMachineRequest
-	52,  // 161: mica.runtime.v1alpha2.RuntimeService.DeleteMachine:input_type -> mica.runtime.v1alpha2.DeleteMachineRequest
-	58,  // 162: mica.runtime.v1alpha2.RuntimeService.CreateContainer:input_type -> mica.runtime.v1alpha2.CreateContainerRequest
-	60,  // 163: mica.runtime.v1alpha2.RuntimeService.StartContainer:input_type -> mica.runtime.v1alpha2.StartContainerRequest
-	62,  // 164: mica.runtime.v1alpha2.RuntimeService.StopContainer:input_type -> mica.runtime.v1alpha2.StopContainerRequest
-	64,  // 165: mica.runtime.v1alpha2.RuntimeService.DeleteContainer:input_type -> mica.runtime.v1alpha2.DeleteContainerRequest
-	66,  // 166: mica.runtime.v1alpha2.RuntimeService.CreateDisk:input_type -> mica.runtime.v1alpha2.CreateDiskRequest
-	69,  // 167: mica.runtime.v1alpha2.RuntimeService.ListDisks:input_type -> mica.runtime.v1alpha2.ListDisksRequest
-	71,  // 168: mica.runtime.v1alpha2.RuntimeService.ResizeDisk:input_type -> mica.runtime.v1alpha2.ResizeDiskRequest
-	73,  // 169: mica.runtime.v1alpha2.RuntimeService.SnapshotDisk:input_type -> mica.runtime.v1alpha2.SnapshotDiskRequest
-	76,  // 170: mica.runtime.v1alpha2.RuntimeService.ListDiskSnapshots:input_type -> mica.runtime.v1alpha2.ListDiskSnapshotsRequest
-	78,  // 171: mica.runtime.v1alpha2.RuntimeService.DeleteDiskSnapshot:input_type -> mica.runtime.v1alpha2.DeleteDiskSnapshotRequest
-	88,  // 172: mica.runtime.v1alpha2.RuntimeService.DeleteDisk:input_type -> mica.runtime.v1alpha2.DeleteDiskRequest
-	80,  // 173: mica.runtime.v1alpha2.RuntimeService.ReadDisk:input_type -> mica.runtime.v1alpha2.ReadDiskRequest
-	85,  // 174: mica.runtime.v1alpha2.RuntimeService.CreateDiskFromStream:input_type -> mica.runtime.v1alpha2.CreateDiskFromStreamRequest
-	90,  // 175: mica.runtime.v1alpha2.RuntimeService.AttachDisk:input_type -> mica.runtime.v1alpha2.AttachDiskRequest
-	92,  // 176: mica.runtime.v1alpha2.RuntimeService.DetachDisk:input_type -> mica.runtime.v1alpha2.DetachDiskRequest
-	104, // 177: mica.runtime.v1alpha2.RuntimeService.SetResources:input_type -> mica.runtime.v1alpha2.SetResourcesRequest
-	94,  // 178: mica.runtime.v1alpha2.RuntimeService.AttachLayer:input_type -> mica.runtime.v1alpha2.AttachLayerRequest
-	96,  // 179: mica.runtime.v1alpha2.RuntimeService.DetachLayer:input_type -> mica.runtime.v1alpha2.DetachLayerRequest
-	98,  // 180: mica.runtime.v1alpha2.RuntimeService.ApplyPlugins:input_type -> mica.runtime.v1alpha2.ApplyPluginsRequest
-	106, // 181: mica.runtime.v1alpha2.RuntimeService.SetNetworkPolicy:input_type -> mica.runtime.v1alpha2.SetNetworkPolicyRequest
-	108, // 182: mica.runtime.v1alpha2.RuntimeService.GetRuntimeInfo:input_type -> mica.runtime.v1alpha2.GetRuntimeInfoRequest
-	121, // 183: mica.runtime.v1alpha2.RuntimeService.InspectMachine:input_type -> mica.runtime.v1alpha2.InspectMachineRequest
-	123, // 184: mica.runtime.v1alpha2.RuntimeService.ListMachines:input_type -> mica.runtime.v1alpha2.ListMachinesRequest
-	125, // 185: mica.runtime.v1alpha2.RuntimeService.WatchEvents:input_type -> mica.runtime.v1alpha2.WatchEventsRequest
-	135, // 186: mica.runtime.v1alpha2.RuntimeService.Exec:input_type -> mica.runtime.v1alpha2.ExecRequest
-	138, // 187: mica.runtime.v1alpha2.RuntimeService.ReadExecOutput:input_type -> mica.runtime.v1alpha2.ReadExecOutputRequest
-	141, // 188: mica.runtime.v1alpha2.RuntimeService.SignalExec:input_type -> mica.runtime.v1alpha2.SignalExecRequest
-	143, // 189: mica.runtime.v1alpha2.RuntimeService.WriteExecInput:input_type -> mica.runtime.v1alpha2.WriteExecInputRequest
-	144, // 190: mica.runtime.v1alpha2.RuntimeService.ResizeTerminal:input_type -> mica.runtime.v1alpha2.ResizeTerminalRequest
-	147, // 191: mica.runtime.v1alpha2.RuntimeService.ReadFile:input_type -> mica.runtime.v1alpha2.ReadFileRequest
-	151, // 192: mica.runtime.v1alpha2.RuntimeService.WriteFile:input_type -> mica.runtime.v1alpha2.WriteFileRequest
-	153, // 193: mica.runtime.v1alpha2.RuntimeService.PatchFile:input_type -> mica.runtime.v1alpha2.PatchFileRequest
-	155, // 194: mica.runtime.v1alpha2.RuntimeService.RemoveFile:input_type -> mica.runtime.v1alpha2.RemoveFileRequest
-	157, // 195: mica.runtime.v1alpha2.RuntimeService.ListFiles:input_type -> mica.runtime.v1alpha2.ListFilesRequest
-	160, // 196: mica.runtime.v1alpha2.RuntimeService.SearchFiles:input_type -> mica.runtime.v1alpha2.SearchFilesRequest
-	162, // 197: mica.runtime.v1alpha2.RuntimeService.Console:input_type -> mica.runtime.v1alpha2.ConsoleRequest
-	164, // 198: mica.runtime.v1alpha2.RuntimeService.PullImage:input_type -> mica.runtime.v1alpha2.PullImageRequest
-	168, // 199: mica.runtime.v1alpha2.RuntimeService.ListImages:input_type -> mica.runtime.v1alpha2.ListImagesRequest
-	170, // 200: mica.runtime.v1alpha2.RuntimeService.RemoveImage:input_type -> mica.runtime.v1alpha2.RemoveImageRequest
-	114, // 201: mica.runtime.v1alpha2.RuntimeService.AddBootSet:input_type -> mica.runtime.v1alpha2.AddBootSetRequest
-	117, // 202: mica.runtime.v1alpha2.RuntimeService.RemoveBootSet:input_type -> mica.runtime.v1alpha2.RemoveBootSetRequest
-	174, // 203: mica.runtime.v1alpha2.RuntimeService.ListSnapshots:input_type -> mica.runtime.v1alpha2.ListSnapshotsRequest
-	176, // 204: mica.runtime.v1alpha2.RuntimeService.DeleteSnapshot:input_type -> mica.runtime.v1alpha2.DeleteSnapshotRequest
-	179, // 205: mica.runtime.v1alpha2.RuntimeService.RenewDeadline:input_type -> mica.runtime.v1alpha2.RenewDeadlineRequest
-	181, // 206: mica.runtime.v1alpha2.RuntimeService.InspectDeadline:input_type -> mica.runtime.v1alpha2.InspectDeadlineRequest
-	38,  // 207: mica.runtime.v1alpha2.RuntimeService.CreateMachine:output_type -> mica.runtime.v1alpha2.CreateMachineResponse
-	41,  // 208: mica.runtime.v1alpha2.RuntimeService.StartMachine:output_type -> mica.runtime.v1alpha2.StartMachineResponse
-	43,  // 209: mica.runtime.v1alpha2.RuntimeService.StopMachine:output_type -> mica.runtime.v1alpha2.StopMachineResponse
-	45,  // 210: mica.runtime.v1alpha2.RuntimeService.PauseMachine:output_type -> mica.runtime.v1alpha2.PauseMachineResponse
-	47,  // 211: mica.runtime.v1alpha2.RuntimeService.ResumeMachine:output_type -> mica.runtime.v1alpha2.ResumeMachineResponse
-	49,  // 212: mica.runtime.v1alpha2.RuntimeService.SnapshotMachine:output_type -> mica.runtime.v1alpha2.SnapshotMachineResponse
-	51,  // 213: mica.runtime.v1alpha2.RuntimeService.RestoreMachine:output_type -> mica.runtime.v1alpha2.RestoreMachineResponse
-	53,  // 214: mica.runtime.v1alpha2.RuntimeService.DeleteMachine:output_type -> mica.runtime.v1alpha2.DeleteMachineResponse
-	59,  // 215: mica.runtime.v1alpha2.RuntimeService.CreateContainer:output_type -> mica.runtime.v1alpha2.CreateContainerResponse
-	61,  // 216: mica.runtime.v1alpha2.RuntimeService.StartContainer:output_type -> mica.runtime.v1alpha2.StartContainerResponse
-	63,  // 217: mica.runtime.v1alpha2.RuntimeService.StopContainer:output_type -> mica.runtime.v1alpha2.StopContainerResponse
-	65,  // 218: mica.runtime.v1alpha2.RuntimeService.DeleteContainer:output_type -> mica.runtime.v1alpha2.DeleteContainerResponse
-	67,  // 219: mica.runtime.v1alpha2.RuntimeService.CreateDisk:output_type -> mica.runtime.v1alpha2.CreateDiskResponse
-	70,  // 220: mica.runtime.v1alpha2.RuntimeService.ListDisks:output_type -> mica.runtime.v1alpha2.ListDisksResponse
-	72,  // 221: mica.runtime.v1alpha2.RuntimeService.ResizeDisk:output_type -> mica.runtime.v1alpha2.ResizeDiskResponse
-	74,  // 222: mica.runtime.v1alpha2.RuntimeService.SnapshotDisk:output_type -> mica.runtime.v1alpha2.SnapshotDiskResponse
-	77,  // 223: mica.runtime.v1alpha2.RuntimeService.ListDiskSnapshots:output_type -> mica.runtime.v1alpha2.ListDiskSnapshotsResponse
-	79,  // 224: mica.runtime.v1alpha2.RuntimeService.DeleteDiskSnapshot:output_type -> mica.runtime.v1alpha2.DeleteDiskSnapshotResponse
-	89,  // 225: mica.runtime.v1alpha2.RuntimeService.DeleteDisk:output_type -> mica.runtime.v1alpha2.DeleteDiskResponse
-	81,  // 226: mica.runtime.v1alpha2.RuntimeService.ReadDisk:output_type -> mica.runtime.v1alpha2.ReadDiskResponse
-	87,  // 227: mica.runtime.v1alpha2.RuntimeService.CreateDiskFromStream:output_type -> mica.runtime.v1alpha2.CreateDiskFromStreamResponse
-	91,  // 228: mica.runtime.v1alpha2.RuntimeService.AttachDisk:output_type -> mica.runtime.v1alpha2.AttachDiskResponse
-	93,  // 229: mica.runtime.v1alpha2.RuntimeService.DetachDisk:output_type -> mica.runtime.v1alpha2.DetachDiskResponse
-	105, // 230: mica.runtime.v1alpha2.RuntimeService.SetResources:output_type -> mica.runtime.v1alpha2.SetResourcesResponse
-	95,  // 231: mica.runtime.v1alpha2.RuntimeService.AttachLayer:output_type -> mica.runtime.v1alpha2.AttachLayerResponse
-	97,  // 232: mica.runtime.v1alpha2.RuntimeService.DetachLayer:output_type -> mica.runtime.v1alpha2.DetachLayerResponse
-	102, // 233: mica.runtime.v1alpha2.RuntimeService.ApplyPlugins:output_type -> mica.runtime.v1alpha2.ApplyPluginsResponse
-	107, // 234: mica.runtime.v1alpha2.RuntimeService.SetNetworkPolicy:output_type -> mica.runtime.v1alpha2.SetNetworkPolicyResponse
-	119, // 235: mica.runtime.v1alpha2.RuntimeService.GetRuntimeInfo:output_type -> mica.runtime.v1alpha2.GetRuntimeInfoResponse
-	122, // 236: mica.runtime.v1alpha2.RuntimeService.InspectMachine:output_type -> mica.runtime.v1alpha2.InspectMachineResponse
-	124, // 237: mica.runtime.v1alpha2.RuntimeService.ListMachines:output_type -> mica.runtime.v1alpha2.ListMachinesResponse
-	133, // 238: mica.runtime.v1alpha2.RuntimeService.WatchEvents:output_type -> mica.runtime.v1alpha2.WatchEventsResponse
-	137, // 239: mica.runtime.v1alpha2.RuntimeService.Exec:output_type -> mica.runtime.v1alpha2.ExecResponse
-	140, // 240: mica.runtime.v1alpha2.RuntimeService.ReadExecOutput:output_type -> mica.runtime.v1alpha2.ReadExecOutputResponse
-	142, // 241: mica.runtime.v1alpha2.RuntimeService.SignalExec:output_type -> mica.runtime.v1alpha2.SignalExecResponse
-	146, // 242: mica.runtime.v1alpha2.RuntimeService.WriteExecInput:output_type -> mica.runtime.v1alpha2.WriteExecInputResponse
-	145, // 243: mica.runtime.v1alpha2.RuntimeService.ResizeTerminal:output_type -> mica.runtime.v1alpha2.ResizeTerminalResponse
-	148, // 244: mica.runtime.v1alpha2.RuntimeService.ReadFile:output_type -> mica.runtime.v1alpha2.ReadFileResponse
-	152, // 245: mica.runtime.v1alpha2.RuntimeService.WriteFile:output_type -> mica.runtime.v1alpha2.WriteFileResponse
-	154, // 246: mica.runtime.v1alpha2.RuntimeService.PatchFile:output_type -> mica.runtime.v1alpha2.PatchFileResponse
-	156, // 247: mica.runtime.v1alpha2.RuntimeService.RemoveFile:output_type -> mica.runtime.v1alpha2.RemoveFileResponse
-	159, // 248: mica.runtime.v1alpha2.RuntimeService.ListFiles:output_type -> mica.runtime.v1alpha2.ListFilesResponse
-	161, // 249: mica.runtime.v1alpha2.RuntimeService.SearchFiles:output_type -> mica.runtime.v1alpha2.SearchFilesResponse
-	163, // 250: mica.runtime.v1alpha2.RuntimeService.Console:output_type -> mica.runtime.v1alpha2.ConsoleResponse
-	166, // 251: mica.runtime.v1alpha2.RuntimeService.PullImage:output_type -> mica.runtime.v1alpha2.PullImageResponse
-	169, // 252: mica.runtime.v1alpha2.RuntimeService.ListImages:output_type -> mica.runtime.v1alpha2.ListImagesResponse
-	171, // 253: mica.runtime.v1alpha2.RuntimeService.RemoveImage:output_type -> mica.runtime.v1alpha2.RemoveImageResponse
-	116, // 254: mica.runtime.v1alpha2.RuntimeService.AddBootSet:output_type -> mica.runtime.v1alpha2.AddBootSetResponse
-	118, // 255: mica.runtime.v1alpha2.RuntimeService.RemoveBootSet:output_type -> mica.runtime.v1alpha2.RemoveBootSetResponse
-	175, // 256: mica.runtime.v1alpha2.RuntimeService.ListSnapshots:output_type -> mica.runtime.v1alpha2.ListSnapshotsResponse
-	177, // 257: mica.runtime.v1alpha2.RuntimeService.DeleteSnapshot:output_type -> mica.runtime.v1alpha2.DeleteSnapshotResponse
-	180, // 258: mica.runtime.v1alpha2.RuntimeService.RenewDeadline:output_type -> mica.runtime.v1alpha2.RenewDeadlineResponse
-	182, // 259: mica.runtime.v1alpha2.RuntimeService.InspectDeadline:output_type -> mica.runtime.v1alpha2.InspectDeadlineResponse
-	207, // [207:260] is the sub-list for method output_type
-	154, // [154:207] is the sub-list for method input_type
-	154, // [154:154] is the sub-list for extension type_name
-	154, // [154:154] is the sub-list for extension extendee
-	0,   // [0:154] is the sub-list for field type_name
+	56,  // 53: mica.runtime.v1alpha2.RestoreMachineRequest.claims:type_name -> mica.runtime.v1alpha2.ClaimPath
+	23,  // 54: mica.runtime.v1alpha2.RestoreMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	55,  // 55: mica.runtime.v1alpha2.PodForm.volumes:type_name -> mica.runtime.v1alpha2.Volume
+	5,   // 56: mica.runtime.v1alpha2.Volume.medium:type_name -> mica.runtime.v1alpha2.VolumeMedium
+	6,   // 57: mica.runtime.v1alpha2.Container.state:type_name -> mica.runtime.v1alpha2.ContainerState
+	135, // 58: mica.runtime.v1alpha2.Container.exit:type_name -> mica.runtime.v1alpha2.ExecRecord
+	188, // 59: mica.runtime.v1alpha2.Container.started_at:type_name -> google.protobuf.Timestamp
+	188, // 60: mica.runtime.v1alpha2.Container.ended_at:type_name -> google.protobuf.Timestamp
+	34,  // 61: mica.runtime.v1alpha2.CreateContainerRequest.env:type_name -> mica.runtime.v1alpha2.EnvVar
+	35,  // 62: mica.runtime.v1alpha2.CreateContainerRequest.files:type_name -> mica.runtime.v1alpha2.File
+	29,  // 63: mica.runtime.v1alpha2.CreateContainerRequest.probes:type_name -> mica.runtime.v1alpha2.Probe
+	137, // 64: mica.runtime.v1alpha2.CreateContainerRequest.terminal:type_name -> mica.runtime.v1alpha2.TerminalSize
+	58,  // 65: mica.runtime.v1alpha2.CreateContainerRequest.mounts:type_name -> mica.runtime.v1alpha2.ContainerMount
+	23,  // 66: mica.runtime.v1alpha2.CreateContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	23,  // 67: mica.runtime.v1alpha2.StartContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	189, // 68: mica.runtime.v1alpha2.StopContainerRequest.grace_period:type_name -> google.protobuf.Duration
+	23,  // 69: mica.runtime.v1alpha2.StopContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	23,  // 70: mica.runtime.v1alpha2.DeleteContainerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	7,   // 71: mica.runtime.v1alpha2.CreateDiskRequest.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
+	69,  // 72: mica.runtime.v1alpha2.CreateDiskResponse.disk:type_name -> mica.runtime.v1alpha2.Disk
+	7,   // 73: mica.runtime.v1alpha2.Disk.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
+	69,  // 74: mica.runtime.v1alpha2.ListDisksResponse.disks:type_name -> mica.runtime.v1alpha2.Disk
+	76,  // 75: mica.runtime.v1alpha2.SnapshotDiskResponse.disk_snapshot:type_name -> mica.runtime.v1alpha2.DiskSnapshot
+	7,   // 76: mica.runtime.v1alpha2.DiskSnapshot.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
+	188, // 77: mica.runtime.v1alpha2.DiskSnapshot.created_at:type_name -> google.protobuf.Timestamp
+	76,  // 78: mica.runtime.v1alpha2.ListDiskSnapshotsResponse.disk_snapshots:type_name -> mica.runtime.v1alpha2.DiskSnapshot
+	83,  // 79: mica.runtime.v1alpha2.ReadDiskResponse.header:type_name -> mica.runtime.v1alpha2.DiskStreamHeader
+	84,  // 80: mica.runtime.v1alpha2.ReadDiskResponse.extent:type_name -> mica.runtime.v1alpha2.DiskExtent
+	85,  // 81: mica.runtime.v1alpha2.ReadDiskResponse.digest:type_name -> mica.runtime.v1alpha2.DiskStreamDigest
+	7,   // 82: mica.runtime.v1alpha2.DiskStreamHeader.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
+	87,  // 83: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.start:type_name -> mica.runtime.v1alpha2.CreateDiskFromStreamStart
+	84,  // 84: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.extent:type_name -> mica.runtime.v1alpha2.DiskExtent
+	85,  // 85: mica.runtime.v1alpha2.CreateDiskFromStreamRequest.digest:type_name -> mica.runtime.v1alpha2.DiskStreamDigest
+	7,   // 86: mica.runtime.v1alpha2.CreateDiskFromStreamStart.filesystem:type_name -> mica.runtime.v1alpha2.Filesystem
+	69,  // 87: mica.runtime.v1alpha2.CreateDiskFromStreamResponse.disk:type_name -> mica.runtime.v1alpha2.Disk
+	21,  // 88: mica.runtime.v1alpha2.AttachDiskRequest.disk:type_name -> mica.runtime.v1alpha2.DiskAttachment
+	23,  // 89: mica.runtime.v1alpha2.AttachDiskResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	23,  // 90: mica.runtime.v1alpha2.DetachDiskResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	23,  // 91: mica.runtime.v1alpha2.AttachLayerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	23,  // 92: mica.runtime.v1alpha2.DetachLayerResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	100, // 93: mica.runtime.v1alpha2.ApplyPluginsRequest.plugins:type_name -> mica.runtime.v1alpha2.Plugin
+	101, // 94: mica.runtime.v1alpha2.Plugin.base:type_name -> mica.runtime.v1alpha2.PluginBase
+	102, // 95: mica.runtime.v1alpha2.Plugin.services:type_name -> mica.runtime.v1alpha2.PluginService
+	104, // 96: mica.runtime.v1alpha2.ApplyPluginsResponse.services:type_name -> mica.runtime.v1alpha2.PluginServiceExec
+	20,  // 97: mica.runtime.v1alpha2.SetResourcesRequest.target:type_name -> mica.runtime.v1alpha2.Resources
+	20,  // 98: mica.runtime.v1alpha2.SetResourcesRequest.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
+	20,  // 99: mica.runtime.v1alpha2.SetResourcesResponse.resources:type_name -> mica.runtime.v1alpha2.Resources
+	20,  // 100: mica.runtime.v1alpha2.SetResourcesResponse.resource_ceiling:type_name -> mica.runtime.v1alpha2.Resources
+	17,  // 101: mica.runtime.v1alpha2.SetNetworkPolicyRequest.policy:type_name -> mica.runtime.v1alpha2.NetworkPolicy
+	23,  // 102: mica.runtime.v1alpha2.SetNetworkPolicyResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	22,  // 103: mica.runtime.v1alpha2.DriverInfo.driver:type_name -> mica.runtime.v1alpha2.Driver
+	2,   // 104: mica.runtime.v1alpha2.DriverInfo.capabilities:type_name -> mica.runtime.v1alpha2.Capability
+	111, // 105: mica.runtime.v1alpha2.DriverInfo.limits:type_name -> mica.runtime.v1alpha2.DriverLimits
+	8,   // 106: mica.runtime.v1alpha2.BootSet.origin:type_name -> mica.runtime.v1alpha2.BootSetOrigin
+	116, // 107: mica.runtime.v1alpha2.AddBootSetRequest.start:type_name -> mica.runtime.v1alpha2.AddBootSetStart
+	114, // 108: mica.runtime.v1alpha2.AddBootSetResponse.boot_set:type_name -> mica.runtime.v1alpha2.BootSet
+	110, // 109: mica.runtime.v1alpha2.GetRuntimeInfoResponse.drivers:type_name -> mica.runtime.v1alpha2.DriverInfo
+	112, // 110: mica.runtime.v1alpha2.GetRuntimeInfoResponse.capacity:type_name -> mica.runtime.v1alpha2.NodeCapacity
+	113, // 111: mica.runtime.v1alpha2.GetRuntimeInfoResponse.kernels:type_name -> mica.runtime.v1alpha2.NodeKernel
+	114, // 112: mica.runtime.v1alpha2.GetRuntimeInfoResponse.boot_sets:type_name -> mica.runtime.v1alpha2.BootSet
+	121, // 113: mica.runtime.v1alpha2.GetRuntimeInfoResponse.orphaned_supervisors:type_name -> mica.runtime.v1alpha2.OrphanedSupervisor
+	23,  // 114: mica.runtime.v1alpha2.InspectMachineResponse.machine:type_name -> mica.runtime.v1alpha2.Machine
+	23,  // 115: mica.runtime.v1alpha2.ListMachinesResponse.machines:type_name -> mica.runtime.v1alpha2.Machine
+	1,   // 116: mica.runtime.v1alpha2.StateChanged.state:type_name -> mica.runtime.v1alpha2.MachineState
+	13,  // 117: mica.runtime.v1alpha2.DeadlineEvent.kind:type_name -> mica.runtime.v1alpha2.DeadlineEvent.Kind
+	33,  // 118: mica.runtime.v1alpha2.ProbeChanged.result:type_name -> mica.runtime.v1alpha2.ProbeResult
+	127, // 119: mica.runtime.v1alpha2.WatchEventsResponse.state_changed:type_name -> mica.runtime.v1alpha2.StateChanged
+	129, // 120: mica.runtime.v1alpha2.WatchEventsResponse.deadline:type_name -> mica.runtime.v1alpha2.DeadlineEvent
+	130, // 121: mica.runtime.v1alpha2.WatchEventsResponse.driver:type_name -> mica.runtime.v1alpha2.DriverEvent
+	133, // 122: mica.runtime.v1alpha2.WatchEventsResponse.resync_required:type_name -> mica.runtime.v1alpha2.ResyncRequired
+	128, // 123: mica.runtime.v1alpha2.WatchEventsResponse.machine_deleted:type_name -> mica.runtime.v1alpha2.MachineDeleted
+	131, // 124: mica.runtime.v1alpha2.WatchEventsResponse.probe_changed:type_name -> mica.runtime.v1alpha2.ProbeChanged
+	132, // 125: mica.runtime.v1alpha2.WatchEventsResponse.supervisor_orphaned:type_name -> mica.runtime.v1alpha2.SupervisorOrphaned
+	9,   // 126: mica.runtime.v1alpha2.ExecRecord.status:type_name -> mica.runtime.v1alpha2.ExecStatus
+	188, // 127: mica.runtime.v1alpha2.ExecRecord.ended_at:type_name -> google.protobuf.Timestamp
+	186, // 128: mica.runtime.v1alpha2.ExecRequest.env:type_name -> mica.runtime.v1alpha2.ExecRequest.EnvEntry
+	137, // 129: mica.runtime.v1alpha2.ExecRequest.terminal:type_name -> mica.runtime.v1alpha2.TerminalSize
+	135, // 130: mica.runtime.v1alpha2.ExecResponse.record:type_name -> mica.runtime.v1alpha2.ExecRecord
+	10,  // 131: mica.runtime.v1alpha2.OutputChunk.stream:type_name -> mica.runtime.v1alpha2.OutputStream
+	140, // 132: mica.runtime.v1alpha2.ReadExecOutputResponse.chunk:type_name -> mica.runtime.v1alpha2.OutputChunk
+	135, // 133: mica.runtime.v1alpha2.ReadExecOutputResponse.record:type_name -> mica.runtime.v1alpha2.ExecRecord
+	137, // 134: mica.runtime.v1alpha2.ResizeTerminalRequest.size:type_name -> mica.runtime.v1alpha2.TerminalSize
+	151, // 135: mica.runtime.v1alpha2.WriteFileStart.owner:type_name -> mica.runtime.v1alpha2.FileOwner
+	150, // 136: mica.runtime.v1alpha2.WriteFileRequest.start:type_name -> mica.runtime.v1alpha2.WriteFileStart
+	151, // 137: mica.runtime.v1alpha2.PatchFileRequest.owner:type_name -> mica.runtime.v1alpha2.FileOwner
+	11,  // 138: mica.runtime.v1alpha2.FileEntry.kind:type_name -> mica.runtime.v1alpha2.EntryKind
+	159, // 139: mica.runtime.v1alpha2.ListFilesResponse.entries:type_name -> mica.runtime.v1alpha2.FileEntry
+	16,  // 140: mica.runtime.v1alpha2.PullImageRequest.image:type_name -> mica.runtime.v1alpha2.ImageRef
+	187, // 141: mica.runtime.v1alpha2.PullImageRequest.registry_credentials:type_name -> mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry
+	188, // 142: mica.runtime.v1alpha2.Image.created_at:type_name -> google.protobuf.Timestamp
+	168, // 143: mica.runtime.v1alpha2.ListImagesResponse.images:type_name -> mica.runtime.v1alpha2.Image
+	22,  // 144: mica.runtime.v1alpha2.Snapshot.driver:type_name -> mica.runtime.v1alpha2.Driver
+	174, // 145: mica.runtime.v1alpha2.Snapshot.disks:type_name -> mica.runtime.v1alpha2.SnapshotDisk
+	188, // 146: mica.runtime.v1alpha2.Snapshot.created_at:type_name -> google.protobuf.Timestamp
+	173, // 147: mica.runtime.v1alpha2.ListSnapshotsResponse.snapshots:type_name -> mica.runtime.v1alpha2.Snapshot
+	12,  // 148: mica.runtime.v1alpha2.DeadlineStatus.phase:type_name -> mica.runtime.v1alpha2.DeadlinePhase
+	189, // 149: mica.runtime.v1alpha2.DeadlineStatus.length:type_name -> google.protobuf.Duration
+	189, // 150: mica.runtime.v1alpha2.DeadlineStatus.remaining:type_name -> google.protobuf.Duration
+	189, // 151: mica.runtime.v1alpha2.RenewDeadlineRequest.length:type_name -> google.protobuf.Duration
+	179, // 152: mica.runtime.v1alpha2.RenewDeadlineResponse.status:type_name -> mica.runtime.v1alpha2.DeadlineStatus
+	179, // 153: mica.runtime.v1alpha2.InspectDeadlineResponse.status:type_name -> mica.runtime.v1alpha2.DeadlineStatus
+	166, // 154: mica.runtime.v1alpha2.PullImageRequest.RegistryCredentialsEntry.value:type_name -> mica.runtime.v1alpha2.RegistryCredential
+	37,  // 155: mica.runtime.v1alpha2.RuntimeService.CreateMachine:input_type -> mica.runtime.v1alpha2.CreateMachineRequest
+	40,  // 156: mica.runtime.v1alpha2.RuntimeService.StartMachine:input_type -> mica.runtime.v1alpha2.StartMachineRequest
+	42,  // 157: mica.runtime.v1alpha2.RuntimeService.StopMachine:input_type -> mica.runtime.v1alpha2.StopMachineRequest
+	44,  // 158: mica.runtime.v1alpha2.RuntimeService.PauseMachine:input_type -> mica.runtime.v1alpha2.PauseMachineRequest
+	46,  // 159: mica.runtime.v1alpha2.RuntimeService.ResumeMachine:input_type -> mica.runtime.v1alpha2.ResumeMachineRequest
+	48,  // 160: mica.runtime.v1alpha2.RuntimeService.SnapshotMachine:input_type -> mica.runtime.v1alpha2.SnapshotMachineRequest
+	50,  // 161: mica.runtime.v1alpha2.RuntimeService.RestoreMachine:input_type -> mica.runtime.v1alpha2.RestoreMachineRequest
+	52,  // 162: mica.runtime.v1alpha2.RuntimeService.DeleteMachine:input_type -> mica.runtime.v1alpha2.DeleteMachineRequest
+	59,  // 163: mica.runtime.v1alpha2.RuntimeService.CreateContainer:input_type -> mica.runtime.v1alpha2.CreateContainerRequest
+	61,  // 164: mica.runtime.v1alpha2.RuntimeService.StartContainer:input_type -> mica.runtime.v1alpha2.StartContainerRequest
+	63,  // 165: mica.runtime.v1alpha2.RuntimeService.StopContainer:input_type -> mica.runtime.v1alpha2.StopContainerRequest
+	65,  // 166: mica.runtime.v1alpha2.RuntimeService.DeleteContainer:input_type -> mica.runtime.v1alpha2.DeleteContainerRequest
+	67,  // 167: mica.runtime.v1alpha2.RuntimeService.CreateDisk:input_type -> mica.runtime.v1alpha2.CreateDiskRequest
+	70,  // 168: mica.runtime.v1alpha2.RuntimeService.ListDisks:input_type -> mica.runtime.v1alpha2.ListDisksRequest
+	72,  // 169: mica.runtime.v1alpha2.RuntimeService.ResizeDisk:input_type -> mica.runtime.v1alpha2.ResizeDiskRequest
+	74,  // 170: mica.runtime.v1alpha2.RuntimeService.SnapshotDisk:input_type -> mica.runtime.v1alpha2.SnapshotDiskRequest
+	77,  // 171: mica.runtime.v1alpha2.RuntimeService.ListDiskSnapshots:input_type -> mica.runtime.v1alpha2.ListDiskSnapshotsRequest
+	79,  // 172: mica.runtime.v1alpha2.RuntimeService.DeleteDiskSnapshot:input_type -> mica.runtime.v1alpha2.DeleteDiskSnapshotRequest
+	89,  // 173: mica.runtime.v1alpha2.RuntimeService.DeleteDisk:input_type -> mica.runtime.v1alpha2.DeleteDiskRequest
+	81,  // 174: mica.runtime.v1alpha2.RuntimeService.ReadDisk:input_type -> mica.runtime.v1alpha2.ReadDiskRequest
+	86,  // 175: mica.runtime.v1alpha2.RuntimeService.CreateDiskFromStream:input_type -> mica.runtime.v1alpha2.CreateDiskFromStreamRequest
+	91,  // 176: mica.runtime.v1alpha2.RuntimeService.AttachDisk:input_type -> mica.runtime.v1alpha2.AttachDiskRequest
+	93,  // 177: mica.runtime.v1alpha2.RuntimeService.DetachDisk:input_type -> mica.runtime.v1alpha2.DetachDiskRequest
+	105, // 178: mica.runtime.v1alpha2.RuntimeService.SetResources:input_type -> mica.runtime.v1alpha2.SetResourcesRequest
+	95,  // 179: mica.runtime.v1alpha2.RuntimeService.AttachLayer:input_type -> mica.runtime.v1alpha2.AttachLayerRequest
+	97,  // 180: mica.runtime.v1alpha2.RuntimeService.DetachLayer:input_type -> mica.runtime.v1alpha2.DetachLayerRequest
+	99,  // 181: mica.runtime.v1alpha2.RuntimeService.ApplyPlugins:input_type -> mica.runtime.v1alpha2.ApplyPluginsRequest
+	107, // 182: mica.runtime.v1alpha2.RuntimeService.SetNetworkPolicy:input_type -> mica.runtime.v1alpha2.SetNetworkPolicyRequest
+	109, // 183: mica.runtime.v1alpha2.RuntimeService.GetRuntimeInfo:input_type -> mica.runtime.v1alpha2.GetRuntimeInfoRequest
+	122, // 184: mica.runtime.v1alpha2.RuntimeService.InspectMachine:input_type -> mica.runtime.v1alpha2.InspectMachineRequest
+	124, // 185: mica.runtime.v1alpha2.RuntimeService.ListMachines:input_type -> mica.runtime.v1alpha2.ListMachinesRequest
+	126, // 186: mica.runtime.v1alpha2.RuntimeService.WatchEvents:input_type -> mica.runtime.v1alpha2.WatchEventsRequest
+	136, // 187: mica.runtime.v1alpha2.RuntimeService.Exec:input_type -> mica.runtime.v1alpha2.ExecRequest
+	139, // 188: mica.runtime.v1alpha2.RuntimeService.ReadExecOutput:input_type -> mica.runtime.v1alpha2.ReadExecOutputRequest
+	142, // 189: mica.runtime.v1alpha2.RuntimeService.SignalExec:input_type -> mica.runtime.v1alpha2.SignalExecRequest
+	144, // 190: mica.runtime.v1alpha2.RuntimeService.WriteExecInput:input_type -> mica.runtime.v1alpha2.WriteExecInputRequest
+	145, // 191: mica.runtime.v1alpha2.RuntimeService.ResizeTerminal:input_type -> mica.runtime.v1alpha2.ResizeTerminalRequest
+	148, // 192: mica.runtime.v1alpha2.RuntimeService.ReadFile:input_type -> mica.runtime.v1alpha2.ReadFileRequest
+	152, // 193: mica.runtime.v1alpha2.RuntimeService.WriteFile:input_type -> mica.runtime.v1alpha2.WriteFileRequest
+	154, // 194: mica.runtime.v1alpha2.RuntimeService.PatchFile:input_type -> mica.runtime.v1alpha2.PatchFileRequest
+	156, // 195: mica.runtime.v1alpha2.RuntimeService.RemoveFile:input_type -> mica.runtime.v1alpha2.RemoveFileRequest
+	158, // 196: mica.runtime.v1alpha2.RuntimeService.ListFiles:input_type -> mica.runtime.v1alpha2.ListFilesRequest
+	161, // 197: mica.runtime.v1alpha2.RuntimeService.SearchFiles:input_type -> mica.runtime.v1alpha2.SearchFilesRequest
+	163, // 198: mica.runtime.v1alpha2.RuntimeService.Console:input_type -> mica.runtime.v1alpha2.ConsoleRequest
+	165, // 199: mica.runtime.v1alpha2.RuntimeService.PullImage:input_type -> mica.runtime.v1alpha2.PullImageRequest
+	169, // 200: mica.runtime.v1alpha2.RuntimeService.ListImages:input_type -> mica.runtime.v1alpha2.ListImagesRequest
+	171, // 201: mica.runtime.v1alpha2.RuntimeService.RemoveImage:input_type -> mica.runtime.v1alpha2.RemoveImageRequest
+	115, // 202: mica.runtime.v1alpha2.RuntimeService.AddBootSet:input_type -> mica.runtime.v1alpha2.AddBootSetRequest
+	118, // 203: mica.runtime.v1alpha2.RuntimeService.RemoveBootSet:input_type -> mica.runtime.v1alpha2.RemoveBootSetRequest
+	175, // 204: mica.runtime.v1alpha2.RuntimeService.ListSnapshots:input_type -> mica.runtime.v1alpha2.ListSnapshotsRequest
+	177, // 205: mica.runtime.v1alpha2.RuntimeService.DeleteSnapshot:input_type -> mica.runtime.v1alpha2.DeleteSnapshotRequest
+	180, // 206: mica.runtime.v1alpha2.RuntimeService.RenewDeadline:input_type -> mica.runtime.v1alpha2.RenewDeadlineRequest
+	182, // 207: mica.runtime.v1alpha2.RuntimeService.InspectDeadline:input_type -> mica.runtime.v1alpha2.InspectDeadlineRequest
+	38,  // 208: mica.runtime.v1alpha2.RuntimeService.CreateMachine:output_type -> mica.runtime.v1alpha2.CreateMachineResponse
+	41,  // 209: mica.runtime.v1alpha2.RuntimeService.StartMachine:output_type -> mica.runtime.v1alpha2.StartMachineResponse
+	43,  // 210: mica.runtime.v1alpha2.RuntimeService.StopMachine:output_type -> mica.runtime.v1alpha2.StopMachineResponse
+	45,  // 211: mica.runtime.v1alpha2.RuntimeService.PauseMachine:output_type -> mica.runtime.v1alpha2.PauseMachineResponse
+	47,  // 212: mica.runtime.v1alpha2.RuntimeService.ResumeMachine:output_type -> mica.runtime.v1alpha2.ResumeMachineResponse
+	49,  // 213: mica.runtime.v1alpha2.RuntimeService.SnapshotMachine:output_type -> mica.runtime.v1alpha2.SnapshotMachineResponse
+	51,  // 214: mica.runtime.v1alpha2.RuntimeService.RestoreMachine:output_type -> mica.runtime.v1alpha2.RestoreMachineResponse
+	53,  // 215: mica.runtime.v1alpha2.RuntimeService.DeleteMachine:output_type -> mica.runtime.v1alpha2.DeleteMachineResponse
+	60,  // 216: mica.runtime.v1alpha2.RuntimeService.CreateContainer:output_type -> mica.runtime.v1alpha2.CreateContainerResponse
+	62,  // 217: mica.runtime.v1alpha2.RuntimeService.StartContainer:output_type -> mica.runtime.v1alpha2.StartContainerResponse
+	64,  // 218: mica.runtime.v1alpha2.RuntimeService.StopContainer:output_type -> mica.runtime.v1alpha2.StopContainerResponse
+	66,  // 219: mica.runtime.v1alpha2.RuntimeService.DeleteContainer:output_type -> mica.runtime.v1alpha2.DeleteContainerResponse
+	68,  // 220: mica.runtime.v1alpha2.RuntimeService.CreateDisk:output_type -> mica.runtime.v1alpha2.CreateDiskResponse
+	71,  // 221: mica.runtime.v1alpha2.RuntimeService.ListDisks:output_type -> mica.runtime.v1alpha2.ListDisksResponse
+	73,  // 222: mica.runtime.v1alpha2.RuntimeService.ResizeDisk:output_type -> mica.runtime.v1alpha2.ResizeDiskResponse
+	75,  // 223: mica.runtime.v1alpha2.RuntimeService.SnapshotDisk:output_type -> mica.runtime.v1alpha2.SnapshotDiskResponse
+	78,  // 224: mica.runtime.v1alpha2.RuntimeService.ListDiskSnapshots:output_type -> mica.runtime.v1alpha2.ListDiskSnapshotsResponse
+	80,  // 225: mica.runtime.v1alpha2.RuntimeService.DeleteDiskSnapshot:output_type -> mica.runtime.v1alpha2.DeleteDiskSnapshotResponse
+	90,  // 226: mica.runtime.v1alpha2.RuntimeService.DeleteDisk:output_type -> mica.runtime.v1alpha2.DeleteDiskResponse
+	82,  // 227: mica.runtime.v1alpha2.RuntimeService.ReadDisk:output_type -> mica.runtime.v1alpha2.ReadDiskResponse
+	88,  // 228: mica.runtime.v1alpha2.RuntimeService.CreateDiskFromStream:output_type -> mica.runtime.v1alpha2.CreateDiskFromStreamResponse
+	92,  // 229: mica.runtime.v1alpha2.RuntimeService.AttachDisk:output_type -> mica.runtime.v1alpha2.AttachDiskResponse
+	94,  // 230: mica.runtime.v1alpha2.RuntimeService.DetachDisk:output_type -> mica.runtime.v1alpha2.DetachDiskResponse
+	106, // 231: mica.runtime.v1alpha2.RuntimeService.SetResources:output_type -> mica.runtime.v1alpha2.SetResourcesResponse
+	96,  // 232: mica.runtime.v1alpha2.RuntimeService.AttachLayer:output_type -> mica.runtime.v1alpha2.AttachLayerResponse
+	98,  // 233: mica.runtime.v1alpha2.RuntimeService.DetachLayer:output_type -> mica.runtime.v1alpha2.DetachLayerResponse
+	103, // 234: mica.runtime.v1alpha2.RuntimeService.ApplyPlugins:output_type -> mica.runtime.v1alpha2.ApplyPluginsResponse
+	108, // 235: mica.runtime.v1alpha2.RuntimeService.SetNetworkPolicy:output_type -> mica.runtime.v1alpha2.SetNetworkPolicyResponse
+	120, // 236: mica.runtime.v1alpha2.RuntimeService.GetRuntimeInfo:output_type -> mica.runtime.v1alpha2.GetRuntimeInfoResponse
+	123, // 237: mica.runtime.v1alpha2.RuntimeService.InspectMachine:output_type -> mica.runtime.v1alpha2.InspectMachineResponse
+	125, // 238: mica.runtime.v1alpha2.RuntimeService.ListMachines:output_type -> mica.runtime.v1alpha2.ListMachinesResponse
+	134, // 239: mica.runtime.v1alpha2.RuntimeService.WatchEvents:output_type -> mica.runtime.v1alpha2.WatchEventsResponse
+	138, // 240: mica.runtime.v1alpha2.RuntimeService.Exec:output_type -> mica.runtime.v1alpha2.ExecResponse
+	141, // 241: mica.runtime.v1alpha2.RuntimeService.ReadExecOutput:output_type -> mica.runtime.v1alpha2.ReadExecOutputResponse
+	143, // 242: mica.runtime.v1alpha2.RuntimeService.SignalExec:output_type -> mica.runtime.v1alpha2.SignalExecResponse
+	147, // 243: mica.runtime.v1alpha2.RuntimeService.WriteExecInput:output_type -> mica.runtime.v1alpha2.WriteExecInputResponse
+	146, // 244: mica.runtime.v1alpha2.RuntimeService.ResizeTerminal:output_type -> mica.runtime.v1alpha2.ResizeTerminalResponse
+	149, // 245: mica.runtime.v1alpha2.RuntimeService.ReadFile:output_type -> mica.runtime.v1alpha2.ReadFileResponse
+	153, // 246: mica.runtime.v1alpha2.RuntimeService.WriteFile:output_type -> mica.runtime.v1alpha2.WriteFileResponse
+	155, // 247: mica.runtime.v1alpha2.RuntimeService.PatchFile:output_type -> mica.runtime.v1alpha2.PatchFileResponse
+	157, // 248: mica.runtime.v1alpha2.RuntimeService.RemoveFile:output_type -> mica.runtime.v1alpha2.RemoveFileResponse
+	160, // 249: mica.runtime.v1alpha2.RuntimeService.ListFiles:output_type -> mica.runtime.v1alpha2.ListFilesResponse
+	162, // 250: mica.runtime.v1alpha2.RuntimeService.SearchFiles:output_type -> mica.runtime.v1alpha2.SearchFilesResponse
+	164, // 251: mica.runtime.v1alpha2.RuntimeService.Console:output_type -> mica.runtime.v1alpha2.ConsoleResponse
+	167, // 252: mica.runtime.v1alpha2.RuntimeService.PullImage:output_type -> mica.runtime.v1alpha2.PullImageResponse
+	170, // 253: mica.runtime.v1alpha2.RuntimeService.ListImages:output_type -> mica.runtime.v1alpha2.ListImagesResponse
+	172, // 254: mica.runtime.v1alpha2.RuntimeService.RemoveImage:output_type -> mica.runtime.v1alpha2.RemoveImageResponse
+	117, // 255: mica.runtime.v1alpha2.RuntimeService.AddBootSet:output_type -> mica.runtime.v1alpha2.AddBootSetResponse
+	119, // 256: mica.runtime.v1alpha2.RuntimeService.RemoveBootSet:output_type -> mica.runtime.v1alpha2.RemoveBootSetResponse
+	176, // 257: mica.runtime.v1alpha2.RuntimeService.ListSnapshots:output_type -> mica.runtime.v1alpha2.ListSnapshotsResponse
+	178, // 258: mica.runtime.v1alpha2.RuntimeService.DeleteSnapshot:output_type -> mica.runtime.v1alpha2.DeleteSnapshotResponse
+	181, // 259: mica.runtime.v1alpha2.RuntimeService.RenewDeadline:output_type -> mica.runtime.v1alpha2.RenewDeadlineResponse
+	183, // 260: mica.runtime.v1alpha2.RuntimeService.InspectDeadline:output_type -> mica.runtime.v1alpha2.InspectDeadlineResponse
+	208, // [208:261] is the sub-list for method output_type
+	155, // [155:208] is the sub-list for method input_type
+	155, // [155:155] is the sub-list for extension type_name
+	155, // [155:155] is the sub-list for extension extendee
+	0,   // [0:155] is the sub-list for field type_name
 }
 
 func init() { file_mica_runtime_v1alpha2_runtime_proto_init() }
@@ -13161,22 +13281,22 @@ func file_mica_runtime_v1alpha2_runtime_proto_init() {
 		(*Probe_Tcp)(nil),
 		(*Probe_HttpGet)(nil),
 	}
-	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[67].OneofWrappers = []any{
+	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[68].OneofWrappers = []any{
 		(*ReadDiskResponse_Header)(nil),
 		(*ReadDiskResponse_Extent)(nil),
 		(*ReadDiskResponse_Digest)(nil),
 	}
-	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[71].OneofWrappers = []any{
+	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[72].OneofWrappers = []any{
 		(*CreateDiskFromStreamRequest_Start)(nil),
 		(*CreateDiskFromStreamRequest_Extent)(nil),
 		(*CreateDiskFromStreamRequest_Digest)(nil),
 	}
-	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[100].OneofWrappers = []any{
+	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[101].OneofWrappers = []any{
 		(*AddBootSetRequest_Start)(nil),
 		(*AddBootSetRequest_KernelChunk)(nil),
 		(*AddBootSetRequest_InitrdChunk)(nil),
 	}
-	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[119].OneofWrappers = []any{
+	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[120].OneofWrappers = []any{
 		(*WatchEventsResponse_StateChanged)(nil),
 		(*WatchEventsResponse_Deadline)(nil),
 		(*WatchEventsResponse_Driver)(nil),
@@ -13185,11 +13305,11 @@ func file_mica_runtime_v1alpha2_runtime_proto_init() {
 		(*WatchEventsResponse_ProbeChanged)(nil),
 		(*WatchEventsResponse_SupervisorOrphaned)(nil),
 	}
-	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[126].OneofWrappers = []any{
+	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[127].OneofWrappers = []any{
 		(*ReadExecOutputResponse_Chunk)(nil),
 		(*ReadExecOutputResponse_Record)(nil),
 	}
-	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[137].OneofWrappers = []any{
+	file_mica_runtime_v1alpha2_runtime_proto_msgTypes[138].OneofWrappers = []any{
 		(*WriteFileRequest_Start)(nil),
 		(*WriteFileRequest_Chunk)(nil),
 	}
@@ -13199,7 +13319,7 @@ func file_mica_runtime_v1alpha2_runtime_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_runtime_v1alpha2_runtime_proto_rawDesc), len(file_mica_runtime_v1alpha2_runtime_proto_rawDesc)),
 			NumEnums:      14,
-			NumMessages:   173,
+			NumMessages:   174,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

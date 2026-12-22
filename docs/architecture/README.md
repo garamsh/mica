@@ -238,5 +238,6 @@ Decisions:
 - [ADR 0218](./adr/0218-a-node-builds-no-plugin-from-a-raw-feature-reference-amending-adr-0122-item-12.md) — a node builds no plugin from a raw Feature reference (amends ADR 0122 item 12)
 - [ADR 0219](./adr/0219-sluice-is-a-part-of-mica-installed-with-it-and-the-door-of-each-box-we-close-not-a-layer-under-everything-amending-adr-0081-item-2-adr-0151-items-2-and-7-and-adr-0173-items-2-and-3.md) — sluice is a part of MICA, installed with it, and the door of each box we close, not a layer under everything (amends ADR 0081 item 2, ADR 0151 items 2 and 7 and ADR 0173 items 2 and 3)
 - [ADR 0220](./adr/0220-a-pod-that-mounts-a-volume-a-mica-vm-does-not-carry-does-not-start-amending-adr-0193-item-7.md) — a Pod that mounts a volume other than an `emptyDir` or an image volume does not start, the service account token volume excepted, which is left out of the VM (amends ADR 0193 item 7)
+- [ADR 0221](./adr/0221-a-claim-reaches-a-vm-as-one-disk-image-file-in-the-claims-filesystem-attached-at-boot-under-a-lock-with-a-generation-a-snapshot-must-match-amending-adr-0193-item-7-and-adr-0187.md) — a claim reaches a VM as one disk image file in the claim's filesystem, attached at boot under a lock, with a generation a snapshot must match (amends ADR 0193 item 7 and ADR 0187)
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).

@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -388,6 +388,9 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		booted.Agent = machine.GuestAgent{Version: hello.GetAgentVersion(), Features: commonFeatures(hello.GetFeatures())}
 		if boot.Pod != nil && !slices.Contains(booted.Agent.Features, machine.FeatureContainers) {
 			return machine.ErrPodUnsupported
+		}
+		if boot.Pod.HasClaims() && !slices.Contains(booted.Agent.Features, machine.FeatureClaims) {
+			return machine.ErrClaimsUnsupported
 		}
 		// The time is read here, after the agent has answered: the agent
 		// listens some time after the VMM starts.
@@ -879,6 +882,30 @@ func (g *Guest) SearchFiles(ctx context.Context, id machine.MachineID, path, pat
 	})
 }
 
+// SyncClaims implements machine.Guest (ADR 0221).
+func (g *Guest) SyncClaims(ctx context.Context, id machine.MachineID) error {
+	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.SyncClaims(ctx, &guestv1alpha1.SyncClaimsRequest{})
+		return err
+	})
+}
+
+// FreezeClaims implements machine.Guest (ADR 0221).
+func (g *Guest) FreezeClaims(ctx context.Context, id machine.MachineID) error {
+	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.FreezeClaims(ctx, &guestv1alpha1.FreezeClaimsRequest{})
+		return err
+	})
+}
+
+// ThawClaims implements machine.Guest (ADR 0221).
+func (g *Guest) ThawClaims(ctx context.Context, id machine.MachineID) error {
+	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.ThawClaims(ctx, &guestv1alpha1.ThawClaimsRequest{})
+		return err
+	})
+}
+
 // podForm is the Pod-form part of a boot as the agent takes it.
 func podForm(p *machine.GuestPod) *guestv1alpha1.PodForm {
 	form := &guestv1alpha1.PodForm{ShareProcessNamespace: p.ShareProcessNamespace}
@@ -891,8 +918,10 @@ func podForm(p *machine.GuestPod) *guestv1alpha1.PodForm {
 			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_MEMORY
 		case machine.VolumeImage:
 			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_IMAGE
+		case machine.VolumeClaim:
+			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_CLAIM
 		}
-		form.Volumes = append(form.Volumes, &guestv1alpha1.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, ImageUuid: v.ImageUUID})
+		form.Volumes = append(form.Volumes, &guestv1alpha1.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, ImageUuid: v.ImageUUID, DiskUuid: v.DiskUUID, FsGroup: v.FSGroup})
 	}
 	return form
 }

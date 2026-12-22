@@ -493,7 +493,7 @@ func (d *Driver) Restore(_ context.Context, id machine.MachineID, spec machine.B
 	}
 	d.mu.Lock()
 	d.restoreSpec[id] = spec
-	d.running[id] = true
+	d.running[id], d.paused[id] = true, true
 	d.mu.Unlock()
 	return nil
 }

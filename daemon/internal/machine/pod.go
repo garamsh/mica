@@ -35,19 +35,28 @@ const (
 	// VolumeImage is a Kubernetes image volume (KEP-4639): the image named by
 	// Volume.Image, attached read-only and bound read-only (ADR 0193 errata).
 	VolumeImage
+	// VolumeClaim is a disk the node keeps in the filesystem of a Kubernetes
+	// PersistentVolumeClaim (ADR 0221). It outlives the Machine and is in no
+	// snapshot.
+	VolumeClaim
 )
 
 // Volume is a directory the containers of a Pod-form Machine share. It lives
-// as long as the Machine and is in every snapshot of it.
+// as long as the Machine and is in every snapshot of it, but for a claim's.
 type Volume struct {
 	Name   string
 	Medium VolumeMedium
 	// SizeBytes is the volume's bound; zero sets none, and an image volume has
-	// none.
+	// none. A claim volume's is the claim's capacity.
 	SizeBytes uint64
 	// Image is the image of an image volume, pinned by digest; empty for every
 	// other medium.
 	Image ImageDigest
+	// HostPath is where the filesystem of a claim volume is mounted on the node,
+	// and FSGroup the group its top directory takes at a start, zero for none;
+	// both are empty for every other medium.
+	HostPath string
+	FSGroup  uint32
 }
 
 // PodSpec is what a Pod-form Machine holds besides what every Machine does.
@@ -220,12 +229,21 @@ type GuestPod struct {
 }
 
 // GuestVolume is a volume as the guest takes it: an image volume by the
-// filesystem UUID of its attached EROFS.
+// filesystem UUID of its attached EROFS, a claim volume by that of the ext4 of
+// its disk, with the group its top directory takes.
 type GuestVolume struct {
 	Name      string
 	Medium    VolumeMedium
 	SizeBytes uint64
 	ImageUUID string
+	DiskUUID  string
+	FSGroup   uint32
+}
+
+// HasClaims reports whether the Pod has a claim volume, which needs a guest that
+// serves FeatureClaims.
+func (p *GuestPod) HasClaims() bool {
+	return p != nil && slices.ContainsFunc(p.Volumes, func(v GuestVolume) bool { return v.Medium == VolumeClaim })
 }
 
 // GuestContainer is a container as the guest takes it: its image by the
@@ -326,7 +344,7 @@ func (s Spec) validatePod() error {
 			return fail(ErrInvalid, "volumes: name %q is not a DNS label", v.Name)
 		case names[v.Name]:
 			return fail(ErrInvalid, "volumes: name %q is given twice", v.Name)
-		case v.Medium != VolumeDisk && v.Medium != VolumeMemory && v.Medium != VolumeImage:
+		case v.Medium < VolumeDisk || v.Medium > VolumeClaim:
 			return fail(ErrInvalid, "volumes: volume %q has a medium that is none", v.Name)
 		case v.Medium == VolumeImage && v.Image == "":
 			return fail(ErrInvalid, "volumes: image volume %q names no image", v.Name)
@@ -334,6 +352,12 @@ func (s Spec) validatePod() error {
 			return fail(ErrInvalid, "volumes: image volume %q has a size", v.Name)
 		case v.Medium != VolumeImage && v.Image != "":
 			return fail(ErrInvalid, "volumes: volume %q is not an image volume and names an image", v.Name)
+		case v.Medium == VolumeClaim && (!absoluteClean(v.HostPath) || v.HostPath == "/"):
+			return fail(ErrInvalid, "volumes: claim volume %q has the host path %q, which is not absolute, clean and below /", v.Name, v.HostPath)
+		case v.Medium == VolumeClaim && v.SizeBytes == 0:
+			return fail(ErrInvalid, "volumes: claim volume %q names no capacity", v.Name)
+		case v.Medium != VolumeClaim && (v.HostPath != "" || v.FSGroup != 0):
+			return fail(ErrInvalid, "volumes: volume %q is not a claim volume and names a host path or a group", v.Name)
 		}
 		names[v.Name] = true
 	}
@@ -629,8 +653,8 @@ func (s *service) plugImagesAtStart(ctx context.Context, m Machine) (Machine, er
 }
 
 // guestPod is the Pod the guest is booted with: the volumes, an image volume
-// by the filesystem UUID of its image.
-func (m Machine) guestPod() (*GuestPod, error) {
+// by the filesystem UUID of its image and a claim volume by that of its disk.
+func (m Machine) guestPod(claims heldClaims) (*GuestPod, error) {
 	pod := &GuestPod{ShareProcessNamespace: m.Pod.ShareProcessNamespace}
 	for _, v := range m.Pod.Volumes {
 		gv := GuestVolume{Name: v.Name, Medium: v.Medium, SizeBytes: v.SizeBytes}
@@ -640,6 +664,9 @@ func (m Machine) guestPod() (*GuestPod, error) {
 				return nil, fmt.Errorf("image volume %q: the Machine has not attached image %s", v.Name, v.Image)
 			}
 			gv.ImageUUID = l.UUID
+		}
+		if v.Medium == VolumeClaim {
+			gv.DiskUUID, gv.FSGroup = claims.uuid(v.Name), v.FSGroup
 		}
 		pod.Volumes = append(pod.Volumes, gv)
 	}

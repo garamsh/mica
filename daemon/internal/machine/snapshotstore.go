@@ -111,6 +111,9 @@ type Snapshot struct {
 	// containers (ADR 0193). Empty for any other Machine.
 	Images     []Layer
 	Containers []Container
+	// Claims are the states the disks of the Machine's claim volumes were in,
+	// which a restore needs them to be in still (ADR 0221).
+	Claims []SnapshotClaim
 	// CreatedAt is when the snapshot was stored, written into its record by
 	// Put. It is the zero time in a record written before it existed.
 	CreatedAt time.Time

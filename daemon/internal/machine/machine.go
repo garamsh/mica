@@ -312,12 +312,17 @@ type Request struct {
 	// Machine comes from the snapshot.
 	Snapshot SnapshotID
 	Spec     Spec
+	// Claims are the paths a restoring call gave the snapshot's claim volumes.
+	Claims []ClaimPath
 	// Failure is the original outcome when the call failed, nil on success.
 	Failure *Error
 	// FailedAt is when a failure that left no Machine was recorded, which
 	// orders the failed attempts the node forgets first (ADR 0164). It is zero
 	// on success and on a record written before it was kept.
 	FailedAt time.Time
+	// Interrupted is set on the record of a restore with claims while it runs,
+	// so a start that finds it knows the root disk is that restore's to remove.
+	Interrupted bool
 }
 
 // Record is micad's durable record of one identifier: the Machine, if one
@@ -350,6 +355,9 @@ var (
 type Error struct {
 	Kind   error
 	Reason string
+	// StaleVolume is the claim volume whose disk is not the one a refused
+	// restore's snapshot was made with; empty for any other outcome.
+	StaleVolume string
 }
 
 func (e *Error) Error() string { return e.Kind.Error() + ": " + e.Reason }

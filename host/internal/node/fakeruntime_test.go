@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -134,6 +135,10 @@ type fakeRuntime struct {
 	noNested bool
 	// restoreErr, when set, is what every RestoreMachine answers.
 	restoreErr error
+	// graces is the grace period of each machine's last stop, and claimed the
+	// machines with a claim volume, whose snapshot needs them paused.
+	graces  map[string]time.Duration
+	claimed map[string]bool
 	// prefixes are the Machine prefixes runtime info reports.
 	prefixes []string
 }
@@ -166,6 +171,7 @@ func newFakeRuntime() *fakeRuntime {
 		annotations: map[string]map[string]string{},
 		layers:      map[string][]fakeLayer{}, hardware: map[string]*v1alpha2.Hardware{}, merged: map[string][]*v1alpha2.Plugin{},
 		applies: map[string]int{}, noPlugins: map[string]bool{},
+		graces: map[string]time.Duration{}, claimed: map[string]bool{},
 		snapLayers: map[string][]fakeLayer{}, snapMerged: map[string][]*v1alpha2.Plugin{},
 	}
 }
@@ -335,6 +341,9 @@ func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachi
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, "the root disk size is zero")
 	}
 	f.created[req.GetMachineId()] = req
+	f.claimed[req.GetMachineId()] = slices.ContainsFunc(req.GetPod().GetVolumes(), func(v *v1alpha2.Volume) bool {
+		return v.GetMedium() == v1alpha2.VolumeMedium_VOLUME_MEDIUM_CLAIM
+	})
 	f.annotations["machine/"+req.GetMachineId()] = req.GetAnnotations()
 	f.machines[req.GetMachineId()] = v1alpha2.MachineState_MACHINE_STATE_CREATED
 	return &v1alpha2.CreateMachineResponse{Machine: &v1alpha2.Machine{Id: req.GetMachineId(), State: v1alpha2.MachineState_MACHINE_STATE_CREATED}}, nil
@@ -380,6 +389,9 @@ func (f *fakeRuntime) StartMachine(_ context.Context, req *v1alpha2.StartMachine
 }
 
 func (f *fakeRuntime) StopMachine(_ context.Context, req *v1alpha2.StopMachineRequest) (*v1alpha2.StopMachineResponse, error) {
+	f.mu.Lock()
+	f.graces[req.GetMachineId()] = req.GetGracePeriod().AsDuration()
+	f.mu.Unlock()
 	m, err := f.transition("StopMachine", req.GetMachineId(), v1alpha2.MachineState_MACHINE_STATE_STOPPED)
 	return &v1alpha2.StopMachineResponse{Machine: m}, err
 }
@@ -503,6 +515,9 @@ func (f *fakeRuntime) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotM
 	default:
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine not running or paused")
 	}
+	if f.claimed[req.GetMachineId()] && f.machines[req.GetMachineId()] != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine with a claim not paused")
+	}
 	if len(f.layers[req.GetMachineId()]) > 0 && f.release < 9 {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "machine holds layers")
 	}
@@ -550,6 +565,7 @@ func (f *fakeRuntime) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMac
 	}
 	id := req.GetMachineId()
 	f.restores[id] = req
+	f.claimed[id] = len(req.GetClaims()) > 0
 	f.layers[id] = slices.Clone(f.snapLayers[req.GetSnapshotId()])
 	f.merged[id] = slices.Clone(f.snapMerged[req.GetSnapshotId()])
 	f.annotations["machine/"+id] = f.annotations["snapshot/"+req.GetSnapshotId()]

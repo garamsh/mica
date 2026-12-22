@@ -21,8 +21,10 @@ type snapshot struct {
 	env  map[string]string
 	// containers are the requests that made the source Machine's containers, by name.
 	containers map[string]*v1alpha2.CreateContainerRequest
-	created    proto.Message
-	request    string
+	// claims are the disk and generation of each claim volume, by name.
+	claims  map[string]claimMark
+	created proto.Message
+	request string
 }
 
 // SnapshotMachine implements v1alpha2.RuntimeServiceServer. The snapshot's digest is the SHA-256
@@ -55,6 +57,9 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 	if m.pb.GetHostDirectory() != nil {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" shares a host directory, which a snapshot cannot hold")
 	}
+	if len(claimsOf(m.pb)) > 0 && m.pb.GetState() != v1alpha2.MachineState_MACHINE_STATE_PAUSED {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" has a claim volume, so it is snapshotted while Paused")
+	}
 	pb := &v1alpha2.Snapshot{
 		Id: req.GetSnapshotId(), MachineId: m.pb.GetId(), ImageDigest: m.pb.GetImageDigest(),
 		Driver: proto.CloneOf(m.pb.GetDriver()), CpuModel: cpuModel, RootDiskBytes: m.pb.GetRootDiskBytes(),
@@ -78,7 +83,7 @@ func (s *Server) SnapshotMachine(_ context.Context, req *v1alpha2.SnapshotMachin
 	for name, c := range m.containers {
 		requests[name] = proto.CloneOf(c.created)
 	}
-	s.snapshots[pb.GetId()] = &snapshot{pb: pb, machine: proto.CloneOf(m.pb), user: m.user, env: maps.Clone(m.env), containers: requests, created: proto.CloneOf(req), request: req.GetRequestId()}
+	s.snapshots[pb.GetId()] = &snapshot{pb: pb, machine: proto.CloneOf(m.pb), user: m.user, env: maps.Clone(m.env), containers: requests, claims: s.markClaims(m.pb), created: proto.CloneOf(req), request: req.GetRequestId()}
 	return &v1alpha2.SnapshotMachineResponse{SnapshotId: pb.GetId(), Digest: pb.GetDigest()}, nil
 }
 
@@ -145,12 +150,18 @@ func (s *Server) RestoreMachine(_ context.Context, req *v1alpha2.RestoreMachineR
 			return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "layer "+l.GetDigest()+" of the snapshot is not in the node's layer directory")
 		}
 	}
+	pb := proto.CloneOf(snap.machine)
+	pb.Id = req.GetMachineId()
+	if err := s.placeClaims(pb, snap.claims, req.GetClaims()); err != nil {
+		return nil, err
+	}
 	address, routed, err := s.network("", "", req.GetRoutedPrefixes())
 	if err != nil {
 		return nil, err
 	}
-	pb := proto.CloneOf(snap.machine)
-	pb.Id = req.GetMachineId()
+	if err := s.takeClaims(pb); err != nil {
+		return nil, err
+	}
 	pb.Addresses = nil
 	if address != "" {
 		pb.Addresses = []string{address}

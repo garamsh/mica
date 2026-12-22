@@ -18,6 +18,7 @@ var (
 			machine.VolumeDisk:   "disk",
 			machine.VolumeMemory: "memory",
 			machine.VolumeImage:  "image",
+			machine.VolumeClaim:  "claim",
 		},
 	}
 	containerStates = enum[machine.ContainerState]{
@@ -40,6 +41,14 @@ type storedVolume struct {
 	Medium    json.RawMessage     `json:"Medium"`
 	SizeBytes uint64              `json:"SizeBytes,omitempty"`
 	Image     machine.ImageDigest `json:"Image,omitempty"`
+	HostPath  string              `json:"HostPath,omitempty"`
+	FSGroup   uint32              `json:"FSGroup,omitempty"`
+}
+
+// storedClaimPath is a claim's path of a restoring request (ADR 0221).
+type storedClaimPath struct {
+	Volume   string `json:"Volume"`
+	HostPath string `json:"HostPath"`
 }
 
 type storedMount struct {
@@ -83,7 +92,7 @@ func storePod(p *machine.PodSpec) (*storedPod, error) {
 	}
 	volumes, err := mapSlice(p.Volumes, func(v machine.Volume) (storedVolume, error) {
 		medium, err := volumeMedia.encode(v.Medium)
-		return storedVolume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: v.Image}, err
+		return storedVolume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: v.Image, HostPath: v.HostPath, FSGroup: v.FSGroup}, err
 	})
 	return &storedPod{Volumes: volumes, ShareProcessNamespace: p.ShareProcessNamespace}, err
 }
@@ -94,7 +103,7 @@ func (p *storedPod) load() (*machine.PodSpec, error) {
 	}
 	volumes, err := mapSlice(p.Volumes, func(v storedVolume) (machine.Volume, error) {
 		medium, err := volumeMedia.decode(v.Medium)
-		return machine.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: v.Image}, err
+		return machine.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, Image: v.Image, HostPath: v.HostPath, FSGroup: v.FSGroup}, err
 	})
 	return &machine.PodSpec{Volumes: volumes, ShareProcessNamespace: p.ShareProcessNamespace}, err
 }

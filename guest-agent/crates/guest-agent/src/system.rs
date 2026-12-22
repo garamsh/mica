@@ -227,6 +227,13 @@ pub enum Medium {
     Memory,
     /// An image volume: the attached EROFS of this filesystem UUID, read-only.
     Image(crate::Uuid),
+    /// A claim volume (ADR 0221): the directory `volume` of the ext4 of this filesystem UUID.
+    Claim {
+        /// The filesystem UUID of the claim's disk.
+        disk: crate::Uuid,
+        /// The group its top directory takes, with the setgid bit; 0 for none.
+        fs_group: u32,
+    },
 }
 
 /// A Pod's `emptyDir` volume, parsed.
@@ -272,6 +279,22 @@ pub trait Pod: Send + Sync {
     /// holds no record of because the guest booted again since it was made. Nothing to remove is
     /// a success.
     fn remove_layer(&self, _name: &str) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Write out what the guest holds of the claim volumes, and fail when any of it was lost
+    /// since they were mounted.
+    fn sync_claims(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Freeze the filesystems of the claim volumes; one already frozen stays so.
+    fn freeze_claims(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Thaw the filesystems of the claim volumes; one not frozen is left as it is.
+    fn thaw_claims(&self) -> io::Result<()> {
         Ok(())
     }
 }

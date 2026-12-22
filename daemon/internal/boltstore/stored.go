@@ -238,11 +238,19 @@ type storedRequest struct {
 	// was recorded at, absent on success and from a record written before it
 	// was kept (ADR 0164).
 	FailedAt int64 `json:"FailedAt,omitempty"`
+	// Claims is absent from a record of any other request than a restore that
+	// named claim volumes, and from one written before they existed.
+	Claims []storedClaimPath `json:"Claims,omitempty"`
+	// Interrupted is absent but from the record of a restore with claims that
+	// has not ended.
+	Interrupted bool `json:"Interrupted,omitempty"`
 }
 
 type failureJSON struct {
 	Kind   string `json:"Kind"`
 	Reason string `json:"Reason"`
+	// StaleVolume is absent but for a restore a claim volume refused (ADR 0221).
+	StaleVolume string `json:"StaleVolume,omitempty"`
 }
 
 // storedAgent is what a Machine's Guest Agent said of itself at its boot.

@@ -73,11 +73,12 @@ func (s *Server) setState(m *machine, state v1alpha2.MachineState) {
 		if m.pb.GetGuestAgent() == nil && m.pb.GetOsBoot() == nil {
 			m.pb.GuestAgent = &v1alpha2.GuestAgent{Version: AgentVersion, Features: []string{featureTerminal, featurePlugins}}
 			if m.pb.GetPod() != nil {
-				m.pb.GuestAgent.Features = append(m.pb.GuestAgent.Features, featureContainers)
+				m.pb.GuestAgent.Features = append(m.pb.GuestAgent.Features, featureContainers, featureClaims)
 			}
 		}
 	case v1alpha2.MachineState_MACHINE_STATE_PAUSED:
 	default:
+		s.giveClaims(m.pb)
 		m.endContainers(s.now())
 		m.cutShort("the Machine left Running")
 		for _, sc := range m.scopes() {
@@ -337,6 +338,9 @@ func (s *Server) StartMachine(_ context.Context, req *v1alpha2.StartMachineReque
 	if h := req.GetHardware(); h.GetNestedVirtualization() && !s.capable(v1alpha2.Capability_CAPABILITY_NESTED_VIRTUALIZATION) {
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, "the Driver cannot give nested virtualization")
 	}
+	if err := s.takeClaims(m.pb); err != nil {
+		return nil, err
+	}
 	if h := req.GetHardware(); h != nil {
 		m.pb.Hardware = nil
 		if h.GetNestedVirtualization() {
@@ -424,6 +428,9 @@ func (s *Server) move(id string, from, to v1alpha2.MachineState) (*v1alpha2.Mach
 	switch m.pb.GetState() {
 	case to:
 	case from:
+		if to == v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+			s.raiseClaims(m.pb)
+		}
 		s.setState(m, to)
 	default:
 		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+id+" is "+m.pb.GetState().String()+", not "+from.String())

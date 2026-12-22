@@ -100,6 +100,8 @@ type Server struct {
 	layers map[string]layerFile
 	// bootSets are the boot sets a client added, by name, with the Creates resolving each.
 	bootSets map[string]*bootSet
+	// claims are the disks the node keeps in the claims' filesystems, by host path.
+	claims   map[string]*claimDisk
 	deadline fence
 	// events are the latest eventRetention events, oldest first, after the dropped ones.
 	events         []*v1alpha2.WatchEventsResponse
@@ -145,6 +147,7 @@ func New(options ...Option) *Server {
 		machines:       map[string]*machine{},
 		disks:          map[string]*disk{},
 		snapshots:      map[string]*snapshot{},
+		claims:         map[string]*claimDisk{},
 		diskSnapshots:  map[string]*diskSnapshot{},
 		pullable:       map[string]pullable{},
 		bootSets:       map[string]*bootSet{},
