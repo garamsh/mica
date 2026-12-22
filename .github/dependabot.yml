@@ -38,10 +38,19 @@ updates:
     # Without this, a module that requires a dependency only indirectly is left at the old version.
     allow:
       - dependency-type: all
-    # One pull request for each dependency, across all the directories that require it.
     groups:
+      # One pull request a week for every minor and patch update of every module.
       go:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+      # A major update gets a pull request of its own, one for all the directories that require it.
+      go-major:
         group-by: dependency-name
+        update-types:
+          - major
   - package-ecosystem: cargo
     directories:
       - /guest-agent
