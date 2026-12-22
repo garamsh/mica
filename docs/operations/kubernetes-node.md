@@ -2,7 +2,7 @@
 
 What the operator puts on each node of their cluster before MICA's RuntimeClasses run there: the node's requirements, the shim and its runtime handlers on Talos and on Debian 13 with kubeadm or k3s, how the node agent reports the node on its Node, and where the node agent, the shim and `mica-controller` serve their metrics and send their spans ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) items 4 and 5). The cluster is the operator's; this document says what MICA needs of it.
 
-Checked against the files this document names in the repository, by reading them and running the tests of `host/internal/nodecheck/` and `tooling/packages/`; no step was run on a node, and a step marked "read" rests on reading alone.
+Checked against the files this document names in the repository, by reading them and running the tests of `host/internal/nodecheck/` and `tooling/packages/`; a step marked "read" rests on reading alone. `make test-kubernetes` runs the steps of §Debian 13 with k3s on a node of k3s v1.36.8 (`e2e/kubernetes/node.sh`), on Ubuntu 24.04, whose package manager is Debian's; no step was run on Debian 13, on Talos or with kubeadm.
 
 ## Contents
 - The node's requirements
@@ -73,7 +73,7 @@ machine:
 k3s renders its containerd's configuration from a template of its own under `/var/lib/rancher/k3s/agent/etc/containerd/` (k3s's documentation, "Configuring containerd"), so the handlers go in that template, not in `/etc/containerd/conf.d`. Install the package as for kubeadm, then:
 
 1. Copy the template into k3s's containerd directory: `sudo cp /usr/share/mica-node/k3s/config-v3.toml.tmpl /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`. It is k3s's own configuration, `{{ template "base" . }}`, followed by both handlers. Where the node already has a template of its own, add the two `runtimes` tables of the package's template to it instead, their `pod_annotations` lines included: without them the VMs get no probes.
-2. Restart k3s (`k3s` on a server, `k3s-agent` on an agent), which renders the template into its containerd's configuration and restarts its containerd. (read)
+2. Restart k3s (`k3s` on a server, `k3s-agent` on an agent), which renders the template into its containerd's configuration and restarts its containerd.
 
 The template is for a k3s release whose containerd is 2, which reads `config-v3.toml.tmpl`; a k3s whose containerd is 1.7 does not meet the containerd 2 requirement.
 

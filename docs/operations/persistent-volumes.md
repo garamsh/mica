@@ -2,7 +2,7 @@
 
 A Pod of a MICA RuntimeClass that keeps files in a PersistentVolumeClaim: what the cluster needs for it, which claims work, and how the files are kept, grown and taken out.
 
-Checked by reading `host/internal/node/claims.go`, `daemon/internal/claimfile/` and the chart, and by the tests `e2e/claims_test.go`, which run a claim on a loop device through both VMMs with the kubelet's mounts made by the test. No CSI driver and no Talos node was used; what rests on reading alone says so. Why it works this way: [ADR 0221](../architecture/adr/0221-a-claim-reaches-a-vm-as-one-disk-image-file-in-the-claims-filesystem-attached-at-boot-under-a-lock-with-a-generation-a-snapshot-must-match-amending-adr-0193-item-7-and-adr-0187.md).
+Checked by reading `host/internal/node/claims.go`, `daemon/internal/claimfile/` and the chart, and by the tests `e2e/claims_test.go`, which run a claim on a loop device through both VMMs with the kubelet's mounts made by the test, and `e2e/kubernetes/claims_test.go`, which run Sandboxes of `mica-light` with a claim of a `local` PersistentVolume on a k3s node. No CSI driver and no Talos node was used; what rests on reading alone says so. Why it works this way: [ADR 0221](../architecture/adr/0221-a-claim-reaches-a-vm-as-one-disk-image-file-in-the-claims-filesystem-attached-at-boot-under-a-lock-with-a-generation-a-snapshot-must-match-amending-adr-0193-item-7-and-adr-0187.md).
 
 ## What a claim needs beyond v0.2.0
 
