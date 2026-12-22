@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +19,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -110,9 +115,9 @@ func claimVolume(at string, bytes uint64) *v1alpha2.Volume {
 	return &v1alpha2.Volume{Name: "work", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_CLAIM, HostPath: at, SizeBytes: bytes}
 }
 
-func claimPod(id string, volume *v1alpha2.Volume) *v1alpha2.CreateMachineRequest {
+func claimPod(id string, volumes ...*v1alpha2.Volume) *v1alpha2.CreateMachineRequest {
 	req := createRequest(id, "")
-	req.Pod = &v1alpha2.PodForm{Volumes: []*v1alpha2.Volume{volume}}
+	req.Pod = &v1alpha2.PodForm{Volumes: volumes}
 	return req
 }
 
@@ -121,6 +126,13 @@ func claimPod(id string, volume *v1alpha2.Volume) *v1alpha2.CreateMachineRequest
 func (n *node) runClaimPod(t *testing.T, ctx context.Context, id, image string, volume *v1alpha2.Volume, mounts ...*v1alpha2.ContainerMount) {
 	t.Helper()
 	n.runMachine(t, ctx, claimPod(id, volume))
+	n.startMain(t, ctx, id, image, mounts...)
+}
+
+// startMain starts the container "main" of the image in the VM id, with the volume "work" at
+// workspace and the other mounts.
+func (n *node) startMain(t *testing.T, ctx context.Context, id, image string, mounts ...*v1alpha2.ContainerMount) {
+	t.Helper()
 	_, err := n.client.CreateContainer(ctx, &v1alpha2.CreateContainerRequest{
 		MachineId: id, RequestId: "create-main", Name: "main", KubernetesName: "main", ImageDigest: image,
 		Command: []string{"/bin/entry", "wait"},
@@ -501,4 +513,226 @@ func applyFSGroup(t *testing.T, root string, group int) {
 		}
 		return errors.Join(os.Lchown(path, -1, group), os.Chmod(path, mode))
 	}))
+}
+
+// blockRenewal puts a mount of a filesystem of its own where micad writes a
+// disk's next record, so that a renewal of the generation fails, or hangs while that filesystem is
+// frozen. The renewal comes after a restore's load and before its resume.
+func blockRenewal(t *testing.T, n *node, at string) (frozen string, clear func()) {
+	t.Helper()
+	backed, frozen := filepath.Join(n.work, "blocker.volume"), filepath.Join(n.work, "blocker")
+	require.NoError(t, os.MkdirAll(frozen, 0o755))
+	hostRun(t, "truncate", "-s", "16M", backed)
+	hostRun(t, mkfsExt4(), "-q", "-F", backed)
+	hostRun(t, "mount", "-o", "loop", backed, frozen)
+	target := filepath.Join(at, ".mica-volume", "disk.json.new")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	hostRun(t, "mount", "--bind", frozen, target)
+	t.Cleanup(func() {
+		_ = exec.Command("fsfreeze", "-u", frozen).Run()
+		_ = exec.Command("umount", "-l", target, frozen).Run()
+	})
+	return frozen, func() {
+		hostRun(t, "umount", target)
+		hostRun(t, "umount", frozen)
+		require.NoError(t, os.Remove(target))
+	}
+}
+
+// stuck says whether a thread of the process waits in the kernel to write to a frozen filesystem.
+func stuck(pid int) bool {
+	stacks, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/stack", pid))
+	for _, path := range stacks {
+		if raw, err := os.ReadFile(path); err == nil && (strings.Contains(string(raw), "mnt_want_write") || strings.Contains(string(raw), "percpu_rwsem_wait")) {
+			return true
+		}
+	}
+	return false
+}
+
+// A snapshot stays good through a restore that fails after the VMM has loaded it, and through a
+// micad killed between the load and the resume, since the VM ran in neither: a later restore has
+// the files. A backup of the claim put back and written by another VM is not the snapshot's disk.
+func TestE2E_ASnapshotWithAClaimOutlivesFailedRestoresAndIsNotTakenForABackup(t *testing.T) {
+	n := startNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), claimTestBound)
+	defer cancel()
+	n.arm(t)
+	image := n.pullEntryAs(t, "failures", "0:0", nil)
+	c := newClaim(t, n, "data", 96<<20)
+	at := c.publish(t, "pod")
+	volume := claimVolume(at, 96<<20)
+	disk := filepath.Join(at, ".mica-volume")
+
+	n.runClaimPod(t, ctx, "one", image.Digest, volume)
+	n.must(t, ctx, "one", "append", workspace+"/notes", "backed up")
+	n.end(t, ctx, "one", 30*time.Second)
+	backup := filepath.Join(n.work, "backup")
+	hostRun(t, "cp", "-a", "--sparse=always", disk, backup)
+	n.runClaimPod(t, ctx, "two", image.Digest, volume)
+	n.must(t, ctx, "two", "append", workspace+"/notes", "suspended")
+	n.suspend(t, ctx, "two", "asleep")
+
+	_, unblock := blockRenewal(t, n, at)
+	err := n.restoreWithClaim(ctx, "failed", "asleep", at)
+	require.Error(t, err, "the generation could not be renewed")
+	_, stale := v1alpha2.StaleVolume(err)
+	assert.False(t, stale, "%v", err)
+	assert.NotContains(t, n.listed(t, ctx), "failed")
+	assert.Empty(t, n.vmmPIDs(t, "failed"), "the VMM that loaded the snapshot is ended")
+	unblock()
+
+	frozen, unblock := blockRenewal(t, n, at)
+	hostRun(t, "fsfreeze", "-f", frozen)
+	restored := make(chan error, 1)
+	client := n.client
+	go func() {
+		_, err := client.RestoreMachine(ctx, &v1alpha2.RestoreMachineRequest{
+			MachineId: "killed", RequestId: "restore-killed", SnapshotId: "asleep",
+			Claims: []*v1alpha2.ClaimPath{{Volume: "work", HostPath: at}},
+		})
+		restored <- err
+	}()
+	require.Eventually(t, func() bool { return stuck(n.cmd.Process.Pid) }, 2*time.Minute, 50*time.Millisecond, "the restore waits at the renewal")
+	require.NotEmpty(t, n.vmmPIDs(t, "killed"), "the VMM has loaded the snapshot")
+	loaded := modified(t, filepath.Join(disk, "disk.img"))
+	require.NoError(t, n.cmd.Process.Kill())
+	hostRun(t, "fsfreeze", "-u", frozen) // The kill takes effect once the call it waits in returns.
+	<-n.exited
+	require.Error(t, <-restored)
+	// A VM that ran would thaw its claim by itself within 10 seconds, a write to the disk.
+	time.Sleep(12 * time.Second)
+	assert.Equal(t, loaded, modified(t, filepath.Join(disk, "disk.img")), "the VM ran with no micad to renew its generation")
+	unblock()
+	n.startDaemon()
+	n.renew(t, time.Hour, 2)
+	assert.NotContains(t, n.listed(t, ctx), "killed")
+	n.waitVMMGone(t, "killed")
+
+	require.NoError(t, n.restoreWithClaim(ctx, "three", "asleep", at), "the snapshot is as good as before both")
+	assert.Equal(t, "backed up\nsuspended\n", n.must(t, ctx, "three", "cat", workspace+"/notes"))
+	n.suspend(t, ctx, "three", "again")
+
+	require.NoError(t, os.RemoveAll(disk))
+	hostRun(t, "cp", "-a", "--sparse=always", backup, disk)
+	requireStale(t, n.restoreWithClaim(ctx, "stale", "again", at))
+	n.runClaimPod(t, ctx, "four", image.Digest, volume)
+	assert.Equal(t, "backed up\n", n.must(t, ctx, "four", "cat", workspace+"/notes"))
+	n.end(t, ctx, "four", 30*time.Second)
+	requireStale(t, n.restoreWithClaim(ctx, "stale", "again", at))
+	c.release(t, at)
+}
+
+func modified(t *testing.T, path string) time.Time {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	return info.ModTime()
+}
+
+// A Pod with two claims has each at its own path. What it wrote and did not sync is written out by
+// the stop the node agent makes of containerd's SIGKILL, what it synced outlives a killed VMM, and a
+// frozen claim that nobody thaws is writable again by itself. A disk marked with errors is mounted
+// with its files and does not grow until it is repaired.
+func TestE2E_ClaimsOutliveAStopAKillAndAnErrorMark(t *testing.T) {
+	const small, large = 96 << 20, 192 << 20
+	n := startNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), claimTestBound)
+	defer cancel()
+	n.arm(t)
+	image := n.pullEntryAs(t, "ends", "0:0", nil)
+	work, more := newClaim(t, n, "work", small), newClaim(t, n, "more", small)
+	workAt, moreAt := work.publish(t, "pod"), more.publish(t, "pod")
+	run := func(id string, bytes uint64) {
+		t.Helper()
+		second := claimVolume(moreAt, small)
+		second.Name = "more"
+		n.runMachine(t, ctx, claimPod(id, claimVolume(workAt, bytes), second))
+		n.startMain(t, ctx, id, image.Digest, &v1alpha2.ContainerMount{Volume: "more", Path: "/more"})
+	}
+
+	run("one", small)
+	n.must(t, ctx, "one", "append", "/more/of-more", "in the page cache")
+	n.must(t, ctx, "one", "make-tree", workspace)
+	written := n.must(t, ctx, "one", "list-tree", workspace)
+	n.end(t, ctx, "one", 30*time.Second)
+
+	run("two", small)
+	assert.Equal(t, written, n.must(t, ctx, "two", "list-tree", workspace), "what was not synced at the stop")
+	assert.Equal(t, "in the page cache\n", n.must(t, ctx, "two", "cat", "/more/of-more"))
+	assert.Equal(t, "of-more\n", n.must(t, ctx, "two", "ls", "/more"), "each claim at its own path")
+	n.must(t, ctx, "two", "append", workspace+"/synced", "....")
+	n.must(t, ctx, "two", "put", workspace+"/synced", "kept")
+	for _, pid := range n.vmmPIDs(t, "two") {
+		number, err := strconv.Atoi(pid)
+		require.NoError(t, err)
+		require.NoError(t, syscall.Kill(number, syscall.SIGKILL))
+	}
+	n.waitState(t, ctx, "two", v1alpha2.MachineState_MACHINE_STATE_STOPPED)
+	n.end(t, ctx, "two", 0)
+
+	run("three", small)
+	assert.Equal(t, "kept\n", n.must(t, ctx, "three", "cat", workspace+"/synced"), "what was synced before the VMM was killed")
+	n.freezeClaims(t, ctx, "three")
+	begun := time.Now()
+	n.must(t, ctx, "three", "append", workspace+"/after", "written after the guest's own thaw")
+	waited := time.Since(begun)
+	assert.Greater(t, waited, 5*time.Second, "the control: the claim was frozen")
+	assert.Less(t, waited, 25*time.Second)
+	before := claimBytes(t, n.must(t, ctx, "three", "disk-size", workspace))
+	n.end(t, ctx, "three", 30*time.Second)
+
+	disk := filepath.Join(workAt, ".mica-volume", "disk.img")
+	hostRun(t, "debugfs", "-w", "-R", "set_super_value state 2", disk)
+	work.grow(t, large)
+	run("four", large)
+	assert.Equal(t, "kept\n", n.must(t, ctx, "four", "cat", workspace+"/synced"), "a disk marked with errors is mounted")
+	assert.Equal(t, before, claimBytes(t, n.must(t, ctx, "four", "disk-size", workspace)), "and has its old size")
+	n.end(t, ctx, "four", 30*time.Second)
+	out, err := exec.Command("e2fsck", "-fy", disk).CombinedOutput()
+	if exit := (*exec.ExitError)(nil); err != nil {
+		require.ErrorAs(t, err, &exit, "%s", out)
+		require.Equal(t, 1, exit.ExitCode(), "1 is repaired: %s", out)
+	}
+	run("five", large)
+	assert.Equal(t, "kept\n", n.must(t, ctx, "five", "cat", workspace+"/synced"))
+	assert.Greater(t, claimBytes(t, n.must(t, ctx, "five", "disk-size", workspace)), int64(small), "the repaired disk grows")
+	n.end(t, ctx, "five", 30*time.Second)
+	work.release(t, workAt)
+	more.release(t, moreAt)
+}
+
+// freezeClaims asks the Guest Agent of the VM to freeze its claims, as micad does before a pause,
+// over the VMM's vsock socket and with nothing to thaw them after.
+func (n *node) freezeClaims(t *testing.T, ctx context.Context, machine string) {
+	t.Helper()
+	const agentPort = 1024
+	run := filepath.Join(n.stateDir, "machines", machine, "run")
+	// The socket's path is longer than an address holds, so it is named by its open directory.
+	dir, err := os.OpenFile(run, unix.O_PATH|unix.O_DIRECTORY, 0)
+	require.NoError(t, err)
+	defer dir.Close()
+	conn, err := grpc.NewClient("passthrough:///guest",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			conn, err := (&net.Dialer{}).DialContext(ctx, "unix", fmt.Sprintf("/proc/self/fd/%d/vsock.sock", dir.Fd()))
+			if err != nil {
+				return nil, err
+			}
+			if _, err := fmt.Fprintf(conn, "CONNECT %d\n", agentPort); err != nil {
+				return nil, errors.Join(err, conn.Close())
+			}
+			for one := make([]byte, 1); one[0] != '\n'; {
+				if _, err := conn.Read(one); err != nil {
+					return nil, errors.Join(err, conn.Close())
+				}
+			}
+			return conn, nil
+		}))
+	require.NoError(t, err)
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	// The guest's protocol is not a module of the tests; the request and the answer have no fields.
+	require.NoError(t, conn.Invoke(ctx, "/mica.guest.v1alpha1.GuestService/FreezeClaims", &emptypb.Empty{}, &emptypb.Empty{}))
 }
