@@ -1393,8 +1393,8 @@ func (s *Shim) Delete(ctx context.Context, req *v1alpha1.DeleteRequest) (*v1alph
 }
 
 // awaitExecs waits until each running exec of a container whose process has
-// ended is recorded ended, which endExecs bounds, so a Delete of the container
-// is not refused for one.
+// ended is recorded ended, which endExecs sees to once its relay stops
+// advancing, so a Delete of the container is not refused for one.
 func (s *Shim) awaitExecs(ctx context.Context, containerID string) error {
 	var running []chan struct{}
 	s.mu.Lock()

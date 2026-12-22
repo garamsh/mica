@@ -185,16 +185,27 @@ func (s *Shim) movedOn(sandboxID, machineID string, epoch uint64) bool {
 // relayEntrypoint copies a running container's own output, its entrypoint's in
 // its Pod's VM, to its stdout and stderr paths from where an earlier relay
 // stopped, until micad answers the entrypoint's record, the VM is gone or the
-// container's process ends, and then closes the channel settle waits on. A VM
-// that is not running for a while, such as one that sleeps, is read again on
-// the next tick; one restored from the node's disk is read under its new
-// Machine, from the same offset, since its guest keeps the output. The caller
-// holds s.mu.
+// container's process ends, and then closes the channel settle waits on. The
+// caller holds s.mu.
 func (s *Shim) relayEntrypoint(containerID string) {
-	c := s.recs.Containers[containerID]
-	runtime, streams, done := s.runtimes[c.Handler], c.Proc.Stdio, s.done[procKey{containerID, ""}]
 	relayed := make(chan struct{})
 	s.relayed[containerID] = relayed
+	ctx, cancel := s.processContext(procKey{containerID, ""})
+	s.wg.Go(func() {
+		defer close(relayed)
+		defer cancel()
+		// The paths are closed under a blocked write only by the node agent's
+		// stop: the container's end leaves its last output to the reader.
+		if _, err := s.relayOutput(ctx, s.ctx, containerID, ""); err != nil && ctx.Err() == nil {
+			s.log.Warn("relay container output", "container", containerID, "error", err)
+		}
+	})
+}
+
+// processContext answers a context that ends once the process of k is recorded
+// ended or the node agent stops. The caller holds s.mu.
+func (s *Shim) processContext(k procKey) (context.Context, context.CancelFunc) {
+	done := s.done[k]
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.wg.Go(func() {
 		select {
@@ -203,55 +214,7 @@ func (s *Shim) relayEntrypoint(containerID string) {
 		}
 		cancel()
 	})
-	s.wg.Go(func() {
-		defer close(relayed)
-		defer cancel()
-		for {
-			s.mu.Lock()
-			cur, ok := s.recs.Containers[containerID]
-			var after, epoch uint64
-			var sandboxID, machineID, name string
-			onDisk := false
-			if ok {
-				sandbox := s.recs.Containers[cur.SandboxID]
-				if ok = sandbox != nil; ok {
-					after, sandboxID, machineID, name, onDisk = cur.Proc.Relayed, sandbox.ID, sandbox.MachineID, cur.Name, sandbox.Disk != nil
-					epoch = s.restarts[machineID]
-				}
-			}
-			s.mu.Unlock()
-			if !ok {
-				return
-			}
-			var err error
-			if !onDisk {
-				_, err = s.relayOutput(ctx, runtime, containerID, "", machineID, name, entrypointExec, streams, after)
-				if ctx.Err() != nil {
-					return
-				}
-				if earliest, gone := v1alpha2.EarliestOffset(err); gone {
-					if err := s.setRelayed(containerID, "", earliest); err != nil {
-						s.log.Warn("record the relayed output", "container", containerID, "error", err)
-					}
-					continue
-				}
-				if !s.movedOn(sandboxID, machineID, epoch) {
-					if err == nil {
-						return
-					}
-					if v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED {
-						s.log.Warn("relay container output", "machine", machineID, "container", name, "error", err)
-						return
-					}
-				}
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(s.watchInterval):
-			}
-		}
-	})
+	return ctx, cancel
 }
 
 // setRelayed records how much of a process's output its stdio paths hold. A
@@ -274,28 +237,40 @@ func (s *Shim) setRelayed(containerID, execID string, offset uint64) error {
 }
 
 // endExecs records as cut short each exec of c, a container whose process has
-// ended, that its relay has not recorded within relayGrace, so none stays
-// running whatever became of its relay. The caller holds s.mu.
+// ended, whose relay neither records its exit nor advances for relayGrace, so
+// none stays running whatever became of its relay. The caller holds s.mu.
 func (s *Shim) endExecs(c *container) {
 	for id, p := range c.Execs {
 		if p.Status != statusRunning {
 			continue
 		}
 		done := s.done[procKey{c.ID, id}]
+		relayed, since := p.Relayed, time.Now()
 		s.wg.Go(func() {
-			select {
-			case <-done:
-				return
-			case <-s.ctx.Done():
-				return
-			case <-time.After(relayGrace):
-			}
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if cur, ok := s.recs.Containers[c.ID]; ok && cur == c && cur.Execs[id] == p && p.Status == statusRunning {
-				s.stop(c.ID, id, p, exitCutShort)
-				if err := s.save(); err != nil {
-					s.log.Warn("save records", "error", err)
+			ticker := time.NewTicker(relayGrace / 50)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-s.ctx.Done():
+					return
+				case <-ticker.C:
+				}
+				s.mu.Lock()
+				if p.Relayed != relayed {
+					relayed, since = p.Relayed, time.Now()
+				}
+				stuck := time.Since(since) >= relayGrace
+				if cur, ok := s.recs.Containers[c.ID]; stuck && ok && cur == c && cur.Execs[id] == p && p.Status == statusRunning {
+					s.stop(c.ID, id, p, exitCutShort)
+					if err := s.save(); err != nil {
+						s.log.Warn("save records", "error", err)
+					}
+				}
+				s.mu.Unlock()
+				if stuck {
+					return
 				}
 			}
 		})
@@ -311,9 +286,8 @@ func (s *Shim) relay(containerID, execID string) {
 	c := s.recs.Containers[containerID]
 	p := c.Execs[execID]
 	runtime, machineID, name, runtimeExecID := s.runtimes[c.Handler], s.recs.Containers[c.SandboxID].MachineID, c.Name, p.RuntimeExecID
-	streams := p.Stdio
-	after, inputAt := p.Relayed, p.InputWritten
-	ctx, cancel := context.WithCancel(s.ctx)
+	streams, inputAt := p.Stdio, p.InputWritten
+	ctx, cancel := s.processContext(procKey{containerID, execID})
 	used := s.sleep.use(c.SandboxID)
 	if streams.Stdin != "" {
 		s.wg.Go(func() {
@@ -323,29 +297,17 @@ func (s *Shim) relay(containerID, execID string) {
 	s.wg.Go(func() {
 		defer cancel()
 		defer used()
-		record, err := s.relayOutput(ctx, runtime, containerID, execID, machineID, name, runtimeExecID, streams, after)
-		for {
-			earliest, gone := v1alpha2.EarliestOffset(err)
-			if !gone {
-				break
-			}
-			if err := s.setRelayed(containerID, execID, earliest); err != nil {
-				s.log.Warn("record the relayed output", "exec", runtimeExecID, "error", err)
-			}
-			record, err = s.relayOutput(ctx, runtime, containerID, execID, machineID, name, runtimeExecID, streams, earliest)
-		}
+		record, err := s.relayOutput(ctx, ctx, containerID, execID)
 		var exitStatus uint32
 		switch {
-		case err == nil:
-			exitStatus = execExitStatus(record)
-		case ctx.Err() != nil:
+		case ctx.Err() != nil || record == nil && err == nil:
 			return
-		case v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
-			s.log.Warn("exec ended with no exit of its own", "machine", machineID, "exec", runtimeExecID, "error", err)
+		case err != nil:
+			// The runtime does not hold the exec or its Machine.
+			s.log.Warn("exec ended with no exit of its own", "exec", runtimeExecID, "error", err)
 			exitStatus = exitCutShort
 		default:
-			s.log.Warn("relay exec output", "machine", machineID, "exec", runtimeExecID, "error", err)
-			return
+			exitStatus = execExitStatus(record)
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -409,54 +371,92 @@ func openOutput(ctx context.Context, path string) (*os.File, error) {
 	}
 }
 
-// relayOutput copies a process's output from micad to its stdout and stderr
-// paths until micad answers its record. An exec's stream that cannot be opened
-// or written is dropped and the output is read on, since only its record ends
-// the exec. A container's ends the relay instead, so the output its path did
-// not take is not counted as relayed.
-func (s *Shim) relayOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, name, runtimeExecID string, streams stdio, after uint64) (*v1alpha2.ExecRecord, error) {
-	drop := execID != ""
+// openOutputs opens a process's stdout and stderr paths, waiting for a FIFO's
+// reader until opening ends, and closes them once closing ends, which wakes a
+// write blocked on a reader that does not read. The answered func closes them.
+// An exec's path that cannot be opened is left nil, its stream dropped.
+func (s *Shim) openOutputs(opening, closing context.Context, execID string, streams stdio) (outs [2]*os.File, release func(), err error) {
+	var releases []func()
+	release = func() {
+		for _, f := range releases {
+			f()
+		}
+	}
+	for i, path := range []string{streams.Stdout, streams.Stderr} {
+		out, err := openOutput(opening, path)
+		switch {
+		case err != nil && execID == "":
+			release()
+			return outs, nil, err
+		case err != nil:
+			s.log.Warn("drop an exec output stream", "path", path, "exec", execID, "error", err)
+		case out != nil:
+			stop := context.AfterFunc(closing, func() { _ = out.Close() })
+			releases = append(releases, func() {
+				stop()
+				_ = out.Close()
+			})
+			outs[i] = out
+		}
+	}
+	return outs, release, nil
+}
+
+// relayOutput copies the output of a container, or of its exec execID, from
+// micad to its stdout and stderr paths from where its records say, until
+// micad answers its record. The paths stay open meanwhile, so their reader
+// sees no end while the output is read again: after a failed read, from the
+// Machine the records then name, every s.watchInterval. A VM that sleeps on
+// the node's disk or restarts is waited for. It answers an error once ctx ends
+// or the runtime does not hold the process, and neither record nor error for a
+// process the records no longer hold. closing is openOutputs'.
+//
+// An exec's stream that cannot be written is dropped and its other errors are
+// retried, since only its record ends the exec. A container's ends the relay on
+// either, so the output its path did not take is not counted as relayed.
+func (s *Shim) relayOutput(ctx, closing context.Context, containerID, execID string) (*v1alpha2.ExecRecord, error) {
+	s.mu.Lock()
+	c, p, err := s.find(containerID, execID)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, nil
+	}
+	runtime, streams, runtimeExecID := s.runtimes[c.Handler], p.Stdio, p.RuntimeExecID
+	s.mu.Unlock()
 	opening := ctx
-	if drop {
+	if execID == "" {
+		runtimeExecID = entrypointExec
+	} else {
 		var cancel context.CancelFunc
 		opening, cancel = context.WithTimeout(ctx, readerGrace)
 		defer cancel()
 	}
-	var outs [2]*os.File
-	for i, path := range []string{streams.Stdout, streams.Stderr} {
-		out, err := openOutput(opening, path)
-		switch {
-		case ctx.Err() != nil:
-			if out != nil {
-				_ = out.Close()
-			}
-			return nil, ctx.Err()
-		case err != nil && !drop:
-			return nil, err
-		case err != nil:
-			s.log.Warn("drop an exec output stream", "exec", runtimeExecID, "error", err)
-		case out != nil:
-			defer out.Close()
-			outs[i] = out
-		}
+	outs, release, err := s.openOutputs(opening, closing, execID, streams)
+	if err != nil {
+		return nil, err
 	}
-	var unrecorded bool
-	return v1alpha2.ReadContainerOutput(ctx, runtime, machineID, name, runtimeExecID, after, func(chunk *v1alpha2.OutputChunk) error {
+	defer release()
+
+	var unrecorded, failed bool
+	sink := func(chunk *v1alpha2.OutputChunk) error {
 		i := 0
 		if chunk.GetStream() == v1alpha2.OutputStream_OUTPUT_STREAM_STDERR {
 			i = 1
 		}
 		if outs[i] != nil {
 			if _, err := outs[i].Write(chunk.GetData()); err != nil {
-				if !drop {
+				switch {
+				case execID == "":
 					return err
+				case ctx.Err() != nil:
+					return ctx.Err()
 				}
 				s.log.Warn("drop an exec output stream", "exec", runtimeExecID, "error", err)
 				outs[i] = nil
 			}
 		}
 		err := s.setRelayed(containerID, execID, chunk.GetOffset()+uint64(len(chunk.GetData())))
-		if err == nil || !drop {
+		if err == nil || execID == "" {
 			return err
 		}
 		if !unrecorded {
@@ -464,7 +464,58 @@ func (s *Shim) relayOutput(ctx context.Context, runtime v1alpha2.RuntimeServiceC
 			unrecorded = true
 		}
 		return nil
-	})
+	}
+	for {
+		s.mu.Lock()
+		c, p, err := s.find(containerID, execID)
+		var sandbox *container
+		if err == nil {
+			sandbox = s.recs.Containers[c.SandboxID]
+		}
+		if sandbox == nil {
+			s.mu.Unlock()
+			return nil, nil
+		}
+		after, name, sandboxID, machineID := p.Relayed, c.Name, sandbox.ID, sandbox.MachineID
+		epoch := s.restarts[machineID]
+		away := sandbox.Disk != nil || epoch%2 != 0
+		s.mu.Unlock()
+		if !away {
+			record, err := v1alpha2.ReadContainerOutput(ctx, runtime, machineID, name, runtimeExecID, after, sink)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if earliest, gone := v1alpha2.EarliestOffset(err); gone {
+				if err := s.setRelayed(containerID, execID, earliest); err != nil {
+					s.log.Warn("record the relayed output", "container", containerID, "exec", execID, "error", err)
+				}
+				continue
+			}
+			// An exec's record stands wherever it was read; anything else a
+			// Machine answered that the VM has since left says nothing.
+			if err == nil && execID != "" {
+				return record, nil
+			}
+			if !s.movedOn(sandboxID, machineID, epoch) {
+				kind := v1alpha2.KindOf(err)
+				switch {
+				case err == nil:
+					return record, nil
+				case kind == v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED:
+				case execID == "" || kind == v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
+					return nil, err
+				case !failed:
+					s.log.Warn("relay exec output", "machine", machineID, "exec", runtimeExecID, "error", err)
+					failed = true
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(s.watchInterval):
+		}
+	}
 }
 
 func (s *Shim) relayInput(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, containerID, execID, machineID, name, runtimeExecID, path string, offset uint64) {
