@@ -44,6 +44,12 @@ func Same(a, b string) bool {
 // which mvmctl compares with a release's (ADR 0211).
 const AnnotationNodeVMMs = "mvmd.garam.sh/vmms"
 
+// ConditionVMMReplaced is the Sandbox condition the node agent writes while
+// the Sandbox's VM runs in a VMM of another version than the node restores a
+// VM with, as after an upgrade: a snapshot of it is not restored there. Its
+// message names both. It is absent otherwise (ADR 0211).
+const ConditionVMMReplaced = "mvmd.garam.sh/VMMReplaced"
+
 // VMM is a VMM's name and version, as mvmd reports them.
 type VMM struct {
 	Name    string `json:"name"`

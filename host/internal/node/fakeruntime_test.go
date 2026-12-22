@@ -47,9 +47,12 @@ type fakeRuntime struct {
 	// snapCtrs are the containers each snapshot held, which a restore of it
 	// runs again.
 	snapCtrs map[string][]*fakeCtr
-	release  uint32
-	files    map[string][]byte
-	patches  []*v1alpha2.PatchFileRequest
+	// vmms is the version of the VMM each machine runs in, where a test sets
+	// it, beside the Driver's, fakeVMM.
+	vmms    map[string]string
+	release uint32
+	files   map[string][]byte
+	patches []*v1alpha2.PatchFileRequest
 	// patchErr, when set, is what a patch of an existing file answers, after
 	// onPatch runs.
 	patchErr error
@@ -385,6 +388,19 @@ func (f *fakeRuntime) ResumeMachine(_ context.Context, req *v1alpha2.ResumeMachi
 	return &v1alpha2.ResumeMachineResponse{Machine: m}, err
 }
 
+// fakeVMM is the version of the fake's Driver.
+const fakeVMM = "2"
+
+// runIn has a machine run in a VMM of version, as one an upgrade left running.
+func (f *fakeRuntime) runIn(id, version string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.vmms == nil {
+		f.vmms = map[string]string{}
+	}
+	f.vmms[id] = version
+}
+
 func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMachineRequest) (*v1alpha2.InspectMachineResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -396,6 +412,7 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 		Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()],
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
 		GuestAgent: &v1alpha2.GuestAgent{Version: "fake", Features: []string{"terminal/v1"}},
+		Driver:     &v1alpha2.Driver{Name: "firecracker", Version: fakeVMM}, VmmVersion: f.vmms[req.GetMachineId()],
 	}
 	for _, c := range f.ctrs[req.GetMachineId()] {
 		held := &v1alpha2.Container{Name: c.req.GetName(), KubernetesName: c.req.GetKubernetesName(), ImageDigest: c.req.GetImageDigest(), State: v1alpha2.ContainerState_CONTAINER_STATE_CREATED}

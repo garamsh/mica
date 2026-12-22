@@ -42,7 +42,7 @@ func (f *fakeAnnotations) SetNodeAnnotation(_ context.Context, node, key, value 
 	return nil
 }
 
-func TestVMMReporter_WritesEachHandlersVMMWhenItChanges(t *testing.T) {
+func TestVMMReporter_WritesEachHandlersVMMAtEveryPass(t *testing.T) {
 	light, computer := &vmmRuntime{name: "firecracker", version: "1.17.0"}, &vmmRuntime{name: "cloud-hypervisor", version: "54.0", down: true}
 	nodes := &fakeAnnotations{err: status.Error(codes.Unavailable, "no API server")}
 	r := NewVMMReporter("v0.2.0", Runtimes{"mvmd-light": light, "mvmd-computer": computer}, nodes, "node-1", 0, testLog())
@@ -68,9 +68,9 @@ func TestVMMReporter_WritesEachHandlersVMMWhenItChanges(t *testing.T) {
 
 	computer.down = true
 	r.pass(t.Context())
-	assert.Len(t, nodes.values, 2, "a handler that stops answering keeps its VMM")
+	assert.Equal(t, "54.0", wrote(2).Handlers["mvmd-computer"].Version, "a handler that stops answering keeps its VMM, which is written again in case the Node lost it")
 
 	computer.down, computer.version = false, "55.0"
 	r.pass(t.Context())
-	assert.Equal(t, "55.0", wrote(2).Handlers["mvmd-computer"].Version, "an mvmd replaced under the node agent is read again")
+	assert.Equal(t, "55.0", wrote(3).Handlers["mvmd-computer"].Version, "an mvmd replaced under the node agent is read again")
 }

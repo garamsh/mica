@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"time"
@@ -26,8 +27,7 @@ type VMMReporter struct {
 	interval time.Duration
 	log      *slog.Logger
 	// known is each handler's VMM as its mvmd last answered.
-	known   map[string]release.VMM
-	written string
+	known map[string]release.VMM
 }
 
 // NewVMMReporter answers the reporter of a node agent of release self on the
@@ -39,8 +39,9 @@ func NewVMMReporter(self string, runtimes Runtimes, nodes NodeAnnotator, node st
 	return &VMMReporter{release: self, runtimes: runtimes, nodes: nodes, node: node, interval: interval, log: log, known: map[string]release.VMM{}}
 }
 
-// Run reports at start and every interval until ctx ends, since a handler's
-// mvmd can be replaced while the node agent runs.
+// Run reports at start and every interval until ctx ends: a handler's mvmd can
+// be replaced while the node agent runs, and the Node made again without the
+// annotation.
 func (r *VMMReporter) Run(ctx context.Context) {
 	t := time.NewTicker(r.interval)
 	defer t.Stop()
@@ -54,8 +55,9 @@ func (r *VMMReporter) Run(ctx context.Context) {
 	}
 }
 
-// pass asks each handler's mvmd for its VMM and writes them when they changed.
-// A handler that does not answer keeps the VMM it last answered.
+// pass asks each handler's mvmd for its VMM and writes them, whether they
+// changed or not: the API server stores nothing for a patch that changes
+// nothing. A handler that does not answer keeps the VMM it last answered.
 func (r *VMMReporter) pass(ctx context.Context) {
 	for handler, runtime := range r.runtimes {
 		info, err := runtime.GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})
@@ -69,12 +71,19 @@ func (r *VMMReporter) pass(ctx context.Context) {
 		}
 	}
 	value := release.NodeVMMs{Release: r.release, Handlers: maps.Clone(r.known)}.String()
-	if value == r.written {
-		return
-	}
 	if err := r.nodes.SetNodeAnnotation(ctx, r.node, release.AnnotationNodeVMMs, value); err != nil {
 		r.log.Warn("write the handlers' VMMs on the Node", "node", r.node, "error", err)
-		return
 	}
-	r.written = value
+}
+
+// vmmReplaced says how the VMM a Machine runs in differs from the one its node
+// restores Machines with, which then refuses a snapshot of it. It is empty
+// where they are the same, for a Machine that runs in none, and for an mvmd of
+// a runtime API release before 15, which does not say.
+func vmmReplaced(m *v1alpha2.Machine) string {
+	runs, restores := m.GetVmmVersion(), m.GetDriver()
+	if runs == "" || runs == restores.GetVersion() {
+		return ""
+	}
+	return fmt.Sprintf("it runs in %s %s and the node restores a snapshot of %s alone", restores.GetName(), runs, restores.GetVersion())
 }

@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/garamsh/mvmd/lib/nodeapi"
+	"github.com/garamsh/mvmd/lib/release"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
 
@@ -35,6 +36,9 @@ const (
 	ReasonVMNotRunning          = "VMNotRunning"
 	ReasonVMGone                = "VMGone"
 )
+
+// ReasonVMMVersionDiffers is the reason of release.ConditionVMMReplaced.
+const ReasonVMMVersionDiffers = "VMMVersionDiffers"
 
 // SandboxObject is what the node agent reads of a Sandbox.
 type SandboxObject struct {
@@ -88,7 +92,8 @@ const reportResync = 5 * time.Minute
 
 // Reporter writes, on the Sandbox of each Pod whose VM the node runs, the
 // node API's endpoint in AnnotationNodeEndpoint, the VM's guest health in
-// ConditionGuestReady and, while the VM sleeps, ConditionSleep, and takes
+// ConditionGuestReady, while the VM sleeps ConditionSleep and, while the node
+// would not restore a snapshot of it, release.ConditionVMMReplaced, and takes
 // them off a Sandbox whose Pod has left the node unless another node's
 // endpoint is there.
 type Reporter struct {
@@ -116,11 +121,13 @@ type report struct {
 	message   string
 	keepGuest bool
 	asleep    *sleepCause
-	at        time.Time
+	// vmmReplaced is ConditionVMMReplaced's message, empty for none.
+	vmmReplaced string
+	at          time.Time
 }
 
 func (r report) same(o report) bool {
-	return r.endpoint == o.endpoint && r.status == o.status && r.reason == o.reason && r.message == o.message && r.keepGuest == o.keepGuest &&
+	return r.endpoint == o.endpoint && r.status == o.status && r.reason == o.reason && r.message == o.message && r.keepGuest == o.keepGuest && r.vmmReplaced == o.vmmReplaced &&
 		(r.asleep == nil) == (o.asleep == nil) && (r.asleep == nil || *r.asleep == *o.asleep)
 }
 
@@ -309,6 +316,7 @@ func (r *Reporter) wanted(ctx context.Context, h heldVM) (report, bool) {
 		return report{}, false
 	}
 	want.status, want.reason, want.message = guestReady(m.GetMachine())
+	want.vmmReplaced = vmmReplaced(m.GetMachine())
 	if m.GetMachine().GetState() == v1alpha2.MachineState_MACHINE_STATE_PAUSED {
 		asleep := r.shim.sleep.paused(h.key, causeUnknown)
 		want.asleep = &asleep
@@ -376,11 +384,19 @@ func (r *Reporter) write(ctx context.Context, sandbox nodeapi.Sandbox, want repo
 	if setSleep(&conditions, want.asleep) {
 		changed = true
 	}
+	if want.vmmReplaced == "" {
+		changed = meta.RemoveStatusCondition(&conditions, release.ConditionVMMReplaced) || changed
+	} else {
+		changed = meta.SetStatusCondition(&conditions, metav1.Condition{
+			Type: release.ConditionVMMReplaced, Status: metav1.ConditionTrue, Reason: ReasonVMMVersionDiffers, Message: want.vmmReplaced,
+			LastTransitionTime: metav1.NewTime(r.now()),
+		}) || changed
+	}
 	if !changed {
 		return nil
 	}
 	if _, err := r.sandboxes.SetConditions(ctx, sandbox, rv, conditions); err != nil {
-		return fmt.Errorf("set %s and %s: %w", ConditionGuestReady, ConditionSleep, err)
+		return fmt.Errorf("set %s, %s and %s: %w", ConditionGuestReady, ConditionSleep, release.ConditionVMMReplaced, err)
 	}
 	return nil
 }
@@ -434,11 +450,12 @@ func (r *Reporter) withdraw(ctx context.Context, sandbox nodeapi.Sandbox) error 
 	conditions := slices.Clone(obj.Conditions)
 	removedGuest := meta.RemoveStatusCondition(&conditions, ConditionGuestReady)
 	removedSleep := meta.RemoveStatusCondition(&conditions, ConditionSleep)
-	if !removedGuest && !removedSleep {
+	removedVMM := meta.RemoveStatusCondition(&conditions, release.ConditionVMMReplaced)
+	if !removedGuest && !removedSleep && !removedVMM {
 		return nil
 	}
 	if _, err := r.sandboxes.SetConditions(ctx, sandbox, rv, conditions); err != nil {
-		return fmt.Errorf("remove %s and %s: %w", ConditionGuestReady, ConditionSleep, err)
+		return fmt.Errorf("remove %s, %s and %s: %w", ConditionGuestReady, ConditionSleep, release.ConditionVMMReplaced, err)
 	}
 	return nil
 }
