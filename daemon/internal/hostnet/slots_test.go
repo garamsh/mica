@@ -37,7 +37,7 @@ func newPoolLab(t *testing.T, cfg hostnet.Config) *lab {
 // their alias records.
 func freeSlots(t *testing.T) map[string][]netip.Addr {
 	t.Helper()
-	links, err := netlink.LinkList()
+	links, err := hostnet.Dump(netlink.LinkList)
 	require.NoError(t, err)
 	slots := make(map[string][]netip.Addr)
 	for _, l := range links {
@@ -158,7 +158,7 @@ func TestPool_AReleasedSlotLosesItsRulesAndIsTakenAgainFirst(t *testing.T) {
 		assert.Equal(t, index, link.Attrs().Index, "it is the same device")
 		assert.Zero(t, link.Attrs().RawFlags&unix.IFF_UP, "with its link down")
 		assert.Equal(t, uint32(0), link.(*netlink.Tuntap).Owner, "and no VMM user's")
-		routes, err := netlink.RouteList(link, netlink.FAMILY_ALL)
+		routes, err := hostnet.Dump(func() ([]netlink.Route, error) { return netlink.RouteList(link, netlink.FAMILY_ALL) })
 		require.NoError(t, err)
 		for _, r := range routes {
 			assert.Equal(t, unix.RTPROT_KERNEL, int(r.Protocol), "no route of the Machine's is left: %s", r.Dst)

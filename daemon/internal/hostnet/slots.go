@@ -356,7 +356,9 @@ func (n *Network) reslot(link netlink.Link) (string, error) {
 	if err := setTapOwner(name, 0, 0); err != nil {
 		return "", err
 	}
-	routes, err := netlink.RouteListFiltered(netlink.FAMILY_ALL, &netlink.Route{LinkIndex: link.Attrs().Index}, netlink.RT_FILTER_OIF)
+	routes, err := dump(func() ([]netlink.Route, error) {
+		return netlink.RouteListFiltered(netlink.FAMILY_ALL, &netlink.Route{LinkIndex: link.Attrs().Index}, netlink.RT_FILTER_OIF)
+	})
 	if err != nil {
 		return "", fmt.Errorf("list the routes of %s: %w", name, err)
 	}
@@ -383,7 +385,7 @@ func (n *Network) reslot(link netlink.Link) (string, error) {
 
 // slotTaps lists the free slots' taps in the namespace, by name.
 func (nm names) slotTaps() (map[string]netlink.Link, error) {
-	links, err := netlink.LinkList()
+	links, err := dump(netlink.LinkList)
 	if err != nil {
 		return nil, fmt.Errorf("list links: %w", err)
 	}

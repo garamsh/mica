@@ -17,6 +17,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
+	"github.com/garamsh/mvmd/daemon/internal/hostnet"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
@@ -276,17 +277,19 @@ func TestApply_AddressesAndRoutesFollowADR0011(t *testing.T) {
 		g := l.start("m", machine.NetworkPolicy{})
 		link := linkNamed(t, g.tap)
 
-		v4, err := netlink.AddrList(link, netlink.FAMILY_V4)
+		v4, err := hostnet.Dump(func() ([]netlink.Addr, error) { return netlink.AddrList(link, netlink.FAMILY_V4) })
 		require.NoError(t, err)
 		require.Len(t, v4, 1)
 		assert.Equal(t, "10.77.0.1/32", v4[0].IPNet.String(), "the IPv4 gateway")
-		v6, err := netlink.AddrList(link, netlink.FAMILY_V6)
+		v6, err := hostnet.Dump(func() ([]netlink.Addr, error) { return netlink.AddrList(link, netlink.FAMILY_V6) })
 		require.NoError(t, err)
 		require.Len(t, v6, 1, "addr_gen_mode 1: fe80::1 is the host's only IPv6 address on the tap")
 		assert.Equal(t, "fe80::1", v6[0].IP.String())
 
 		routed := func(family int, dst netip.Addr) bool {
-			routes, err := netlink.RouteListFiltered(family, &netlink.Route{LinkIndex: link.Attrs().Index}, netlink.RT_FILTER_OIF)
+			routes, err := hostnet.Dump(func() ([]netlink.Route, error) {
+				return netlink.RouteListFiltered(family, &netlink.Route{LinkIndex: link.Attrs().Index}, netlink.RT_FILTER_OIF)
+			})
 			require.NoError(t, err)
 			return slices.ContainsFunc(routes, func(r netlink.Route) bool {
 				a, _ := netip.AddrFromSlice(r.Dst.IP)
