@@ -1,4 +1,4 @@
-# ADR 0213: A computer must answer only `describe`, everything else is a versioned capability, and devices and processes are held in a session by lease, amending ADR 0194 and ADR 0125 item 6
+# ADR 0213: A computer must answer only `describe`, everything else is a versioned capability, and devices and processes are held in a session by lease, amending ADR 0194 and ADR 0125 items 2, 3 and 6
 
 > Status: accepted
 > Date: 2026-12-22
@@ -22,20 +22,25 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 4. **Devices and processes are held in a session, `session/v1`.** A client acquires them for watching or for control and gets a lease; observations, actions, results and stop flow in it. `acquire` states a role, person or agent, that the policy has to grant.
 5. **`process` is a capability in the session**: start with a key, write input, read output from a cursor, signal the group, attach again after a lost connection, and say at the start whether it ends with the lease. `exec` stays as the short form.
 6. **Devices each have their own capability and version**: `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `camera`, `clipboard`, `elements`. v1.0.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements`; the other names are kept. `snapshot`, `restore` and `copy` are capabilities of a computer's states.
-7. **A lease is renewed with a fresh token.** At each renewal the computer checks the token's binding to its key and asks the policy again, so a lost right ends the lease within one renewal. This is for the session; an `exec` or terminal stream of node API v1 stays authorized once.
+7. **A lease is renewed with the credential the client has**: a token, a certificate or the scoped socket of item 12. At each renewal the computer checks the binding where the token has one and asks the policy again, so a lost right ends the lease within one renewal. This is for the session. An open `exec` or terminal stream of node API v1 stays authorized once and outlives a lost right; `process` under a lease is the form that does not.
 8. **A watch does not keep a computer awake.** The capability says so, since node API v1 counts every call as use. A device action on a sleeping computer is refused as `asleep`.
 9. **The capability specification moves from garamsh/garam to this repository after garam 0.1.0, history kept, and keeps the name `sandbox.garam.sh`.**
 10. **MICA hands its frame slots as sealed, read-only descriptors** on its Unix socket, and takes a slot back when the client releases it. The list of picture formats is part of `monitor`.
 11. **The contract has one server by nature, MICA: an exception to the rule of two production implementations** in [interfaces.md](../../convention/interfaces.md), whose words are "The first stable version (v1 under semver) needs two production implementations that pass the conformance test." In their place it has a fake that passes the suite, a black-box suite that reaches into no internals, and three independent callers: the `mica` command, garam's screen page and Adam's connection.
 12. **On one host, a shared peer identity does not open every computer.** MICA gives a client a credential, or a socket of its own, that opens only the computers named and only the roles named. Adam's connection gets the role agent only.
+13. **Halt has two scopes.** A client halts its own session: its devices go neutral and its processes are signalled. A person, or whoever holds the right, halts the computer: every agent session is halted, agents' `exec`, `terminal` and `process` are ended, and new ones are refused. Programs that already run on their own in the guest go on unless the computer is paused. What a person halted, only a person resumes.
+14. **Each device says which actions need an observation**, and such an action is refused without one. An unknown field is refused in an action and in a request, and ignored in an observation and in an answer. The present v1 capabilities keep today's rules. Of control events only the latest for each device or lease is kept.
+15. **A login is not taken out of the computer it was made in.** That computer's own sleep and local snapshots hold it. `copy` and an exported snapshot are refused for a computer of the kind engine inside. MICA cannot see a login made in another computer, so a copy carries whatever is in it, and the documents say so. A copy is a new computer with an identity of its own.
 
 ## What this amends
 
 - [interfaces.md](../../convention/interfaces.md), for this contract only: item 11.
-- garam ADR 0366 decision A, where it makes other machines implement MICA's computer contract: each keeps its own protocol behind a connection plugin. It is garam's to amend.
+- garam ADR 0366 decision A item 4, "The browser, android and ios capabilities go into sandbox-capabilities v1": the contract is MICA's own, and another machine keeps its own protocol behind a connection plugin. It is garam's to amend.
 - [ADR 0194](./0194-mica-implements-sandbox-capabilities-v1.md) item 1 and its erratum of 2026-12-21: the specification no longer lives in garam's repository once it has moved. This repository is its main user and implementer. Until the move, ADR 0194 stands as written.
 - ADR 0194 item 6: a `RuntimeClass` annotation stays how Kubernetes announces capabilities, and `describe` is what the contract requires.
-- [ADR 0125](./0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md) item 6: a session is authorized again at each renewal.
+- [ADR 0125](./0125-the-node-api-authenticates-a-caller-by-oidc-jwt-or-mutual-tls-and-authorizes-it-by-openid-authzen-or-by-kubernetes-rbac-when-no-decision-server-is-set-superseding-adr-0120-item-3-and-adr-0121.md) item 2: on one host, the scoped socket of item 12 is a credential too.
+- ADR 0125 item 3: a session checks a token's binding to its key at each renewal.
+- ADR 0125 item 6: a session is authorized again at each renewal.
 
 ## Consequences
 

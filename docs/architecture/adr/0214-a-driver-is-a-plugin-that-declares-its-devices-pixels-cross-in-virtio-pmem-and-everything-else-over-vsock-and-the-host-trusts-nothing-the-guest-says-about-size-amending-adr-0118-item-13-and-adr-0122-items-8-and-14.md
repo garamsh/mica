@@ -19,7 +19,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 3. **`monitor` is Xvfb with a capture program that pushes changes, and `pointer` and `keyboard` inject with XTest.** The driver gathers the parts X reports of one redraw before it sends. A Wayland compositor is a later second implementation.
 4. **Sound and camera go through PipeWire in the guest.**
 5. **The host never trusts guest sizes.** It takes sizes from the message, checks them, copies the pixels into its own sealed pool, and only then hands out a reference. It decodes nothing from a guest outside a confined process.
-6. **Who holds a device, and a person's precedence, are decided on the host**, since the user of a computer may be root in it. A person's first input releases the agent's held keys and refuses its later actions until the person releases or has been still for a time the lease names.
+6. **Who holds a device, and a person's precedence, are decided on the host**, since the user of a computer may be root in it. A person's first input releases the agent's held keys and refuses its later actions until the person releases or has been still for a time the lease names. A person's precedence holds for the session, not for programs already in the computer: an agent with `exec` can inject input inside the guest. The sure ways are halt and pausing the computer.
 7. **With no driver on, no process starts and no shared memory is made.** On wake or copy the host makes a new empty shared file, reconnects, asks for a whole frame and releases every key.
 8. **`display/v1` stays beside the new devices until garam's screen page uses them, and is then removed.**
 
