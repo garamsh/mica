@@ -61,6 +61,16 @@ func (a *APIServer) SetNodeCondition(ctx context.Context, name string, condition
 	return a.call(ctx, http.MethodPatch, nodePath(name)+"/status", strategicMergePatch, patch, &out)
 }
 
+// SetNodeAnnotation sets one annotation of the Node through its status, as the
+// kubelet does: a write of a Node's status keeps the metadata it carries and
+// drops only the spec, so the node agent needs no permission on Nodes beyond
+// the status it writes its conditions on.
+func (a *APIServer) SetNodeAnnotation(ctx context.Context, name, key, value string) error {
+	patch := map[string]any{"metadata": map[string]any{"annotations": map[string]string{key: value}}}
+	var out struct{}
+	return a.call(ctx, http.MethodPatch, nodePath(name)+"/status", strategicMergePatch, patch, &out)
+}
+
 // eventComponent is the source component of the events the node agent
 // records.
 const eventComponent = "mvm-node"

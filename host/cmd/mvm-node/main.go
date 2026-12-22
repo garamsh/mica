@@ -224,7 +224,9 @@ func run() error {
 	window := node.NewWindow(release.Version())
 	shim.SetWindow(window)
 	var windows *node.WindowReporter
+	var vmms *node.VMMReporter
 	if api != nil && *nodeName != "" {
+		vmms = node.NewVMMReporter(release.Version(), clients, api, *nodeName, 0, log)
 		windows = node.NewWindowReporter(window, api, api, api, *nodeName, slices.Sorted(maps.Keys(clients)), 0, log)
 	}
 	switch {
@@ -315,6 +317,9 @@ func run() error {
 	}
 	if windows != nil {
 		go windows.Run(ctx)
+	}
+	if vmms != nil {
+		go vmms.Run(ctx)
 	}
 	if templates != nil {
 		go templates.Run(ctx)
