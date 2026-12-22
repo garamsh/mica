@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
@@ -982,6 +982,229 @@ async fn output_within_the_retention_is_all_held() -> Result {
 
     assert_eq!(stream_bytes(&chunks, OutputStream::Stdout), b"short");
     assert_eq!(record.earliest_offset, 0);
+    Ok(())
+}
+
+/// What a client that follows a held command to its end was given.
+struct Followed {
+    bytes: Vec<u8>,
+    record: ExecRecord,
+}
+
+impl Harness {
+    /// Start a shell script whose output is held for its reader.
+    async fn exec_held(&mut self, id: &str, script: &str) -> Result {
+        self.client
+            .exec(ExecRequest {
+                exec_id: id.into(),
+                argv: vec![SH.into(), "-c".into(), script.into()],
+                hold_output: true,
+                ..ExecRequest::default()
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Follow a held command from `after` to its record, reading again after the last byte taken
+    /// each time a stream ends, and waiting `pause` before each read. It fails after a minute.
+    async fn follow(&mut self, id: &str, after: u64, pause: Duration) -> Result<Followed> {
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            self.follow_to_record(id, after, pause),
+        )
+        .await?
+    }
+
+    async fn follow_to_record(
+        &mut self,
+        id: &str,
+        after: u64,
+        pause: Duration,
+    ) -> Result<Followed> {
+        let mut bytes = Vec::new();
+        loop {
+            tokio::time::sleep(pause).await;
+            let had = bytes.len();
+            let mut stream = self
+                .client
+                .read_exec_output(ReadExecOutputRequest {
+                    exec_id: id.into(),
+                    after_offset: after + bytes.len() as u64,
+                    ..ReadExecOutputRequest::default()
+                })
+                .await?
+                .into_inner();
+            while let Some(message) = stream.message().await? {
+                match message.part.ok_or("no part")? {
+                    read_exec_output_response::Part::Chunk(chunk) => {
+                        assert_eq!(chunk.offset, after + bytes.len() as u64, "no gap");
+                        bytes.extend(chunk.data);
+                    }
+                    read_exec_output_response::Part::Record(record) => {
+                        return Ok(Followed { bytes, record });
+                    }
+                }
+            }
+            // A client reads again at once, so an empty stream would have it spin.
+            assert!(
+                bytes.len() > had,
+                "a stream ended with neither byte nor record"
+            );
+        }
+    }
+
+    /// Wait until `path` exists and answer whether it did within `limit`.
+    async fn appears(path: &Path, limit: Duration) -> bool {
+        tokio::time::timeout(limit, async {
+            while !path.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+}
+
+/// Numbered lines, so a byte lost, repeated or moved changes them.
+fn lines(count: u32) -> Vec<u8> {
+    (1..=count)
+        .flat_map(|n| format!("{n}\n").into_bytes())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_held_command_waits_for_a_slow_reader_that_gets_every_byte() -> Result {
+    let mut h = Harness::start_with(retention(4096)).await?;
+    let done = h.path("done");
+    h.exec_held("e1", &format!("seq 1 60000; : > {}", done.display()))
+        .await?;
+
+    assert!(
+        !Harness::appears(&done, Duration::from_millis(500)).await,
+        "the command waits while nobody has taken its output"
+    );
+    let followed = h.follow("e1", 0, Duration::from_millis(1)).await?;
+
+    assert!(
+        followed.bytes == lines(60000),
+        "{} bytes",
+        followed.bytes.len()
+    );
+    assert_eq!(followed.record.status(), ExecStatus::Exited);
+    assert!(done.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_that_is_not_held_does_not_wait_for_a_reader() -> Result {
+    let mut h = Harness::start_with(retention(4096)).await?;
+    let done = h.path("done");
+    h.exec(
+        "e1",
+        &[SH, "-c", &format!("seq 1 60000; : > {}", done.display())],
+    )
+    .await?;
+
+    assert!(Harness::appears(&done, Duration::from_secs(10)).await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bytes_sent_to_a_reader_and_not_taken_are_still_held() -> Result {
+    let mut h = Harness::start_with(retention(4096)).await?;
+    h.exec_held("e1", "seq 1 60000").await?;
+    // The first stream is read to its end, and its reader takes nothing.
+    let mut stream = h.output_from_the_start("e1").await?;
+    let mut sent = 0;
+    while let Some(message) = stream.message().await? {
+        if let Some(read_exec_output_response::Part::Chunk(chunk)) = message.part {
+            sent += chunk.data.len();
+        }
+    }
+    assert!(sent > 0, "the setup: the stream carried output");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let followed = h.follow("e1", 0, Duration::ZERO).await?;
+
+    assert!(
+        followed.bytes == lines(60000),
+        "{} bytes",
+        followed.bytes.len()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_last_output_of_a_held_command_that_ended_is_kept_for_its_reader() -> Result {
+    let mut h = Harness::start_with(retention(4096)).await?;
+    // It fits the retention and the pipe behind it, so the command ends with nobody reading.
+    h.exec_held("e1", "seq 1 10000").await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    let followed = h.follow("e1", 0, Duration::ZERO).await?;
+
+    assert!(
+        followed.bytes == lines(10000),
+        "{} bytes",
+        followed.bytes.len()
+    );
+    assert_eq!(followed.record.status(), ExecStatus::Exited);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_signal_and_a_time_limit_end_a_held_command_that_waits() -> Result {
+    let mut h = Harness::start_with(retention(4096)).await?;
+    h.exec_held("signalled", "exec cat /dev/zero").await?;
+    h.client
+        .exec(ExecRequest {
+            exec_id: "limited".into(),
+            argv: vec!["/bin/cat".into(), "/dev/zero".into()],
+            hold_output: true,
+            timeout_seconds: 1,
+            ..ExecRequest::default()
+        })
+        .await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    h.client
+        .signal(SignalRequest {
+            exec_id: "signalled".into(),
+            signal: 15,
+            ..SignalRequest::default()
+        })
+        .await?;
+
+    for (id, signal) in [("signalled", 15), ("limited", 9)] {
+        let followed = h.follow(id, 0, Duration::ZERO).await?;
+        assert_eq!(followed.record.term_signal, signal, "{id}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_held_command_on_a_terminal_waits_for_its_reader() -> Result {
+    let mut h = Harness::start_with(retention(4096)).await?;
+    h.client
+        .exec(ExecRequest {
+            exec_id: "e1".into(),
+            argv: vec![SH.into(), "-c".into(), "stty -opost; seq 1 60000".into()],
+            hold_output: true,
+            terminal: Some(TerminalSize {
+                rows: 24,
+                columns: 80,
+            }),
+            ..ExecRequest::default()
+        })
+        .await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let followed = h.follow("e1", 0, Duration::ZERO).await?;
+
+    assert!(
+        followed.bytes == lines(60000),
+        "{} bytes",
+        followed.bytes.len()
+    );
     Ok(())
 }
 

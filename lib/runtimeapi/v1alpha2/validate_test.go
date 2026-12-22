@@ -513,6 +513,43 @@ func TestValidateVolumes_ImageVolumes(t *testing.T) {
 	assert.Error(t, v1alpha2.ValidateVolumes(image(func(v *v1alpha2.Volume) { v.Medium = v1alpha2.VolumeMedium_VOLUME_MEDIUM_DISK })), "a digest on a disk volume")
 }
 
+func TestValidateVolumes_ClaimVolumes(t *testing.T) {
+	for name, tt := range map[string]struct {
+		mutate func(*v1alpha2.Volume)
+		ok     bool
+	}{
+		"a claim":                       {func(*v1alpha2.Volume) {}, true},
+		"a claim with a group":          {func(v *v1alpha2.Volume) { v.FsGroup = 1000 }, true},
+		"no capacity":                   {func(v *v1alpha2.Volume) { v.SizeBytes = 0 }, false},
+		"no path":                       {func(v *v1alpha2.Volume) { v.HostPath = "" }, false},
+		"a path that is not clean":      {func(v *v1alpha2.Volume) { v.HostPath = "/pods/../etc" }, false},
+		"the root":                      {func(v *v1alpha2.Volume) { v.HostPath = "/" }, false},
+		"an image digest":               {func(v *v1alpha2.Volume) { v.ImageDigest = digest }, false},
+		"a path of a volume in memory":  {func(v *v1alpha2.Volume) { v.Medium = v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY }, false},
+		"a group of a volume on a disk": {func(v *v1alpha2.Volume) { v.Medium, v.HostPath, v.FsGroup = 0, "", 1000 }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := &v1alpha2.Volume{Name: "data", Medium: v1alpha2.VolumeMedium_VOLUME_MEDIUM_CLAIM, HostPath: "/pods/data", SizeBytes: 1 << 30}
+			tt.mutate(v)
+			err := v1alpha2.ValidateVolumes([]*v1alpha2.Volume{v})
+			if tt.ok {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorContains(t, err, `volume "data"`)
+			}
+		})
+	}
+}
+
+func TestRestoreMachineRequest_Claims(t *testing.T) {
+	req := func(claims ...*v1alpha2.ClaimPath) *v1alpha2.RestoreMachineRequest {
+		return &v1alpha2.RestoreMachineRequest{MachineId: "m", RequestId: "r", SnapshotId: "s", Claims: claims}
+	}
+	assert.NoError(t, req(&v1alpha2.ClaimPath{Volume: "data", HostPath: "/pods/data"}).Validate())
+	assert.Error(t, req(&v1alpha2.ClaimPath{Volume: "data", HostPath: "data"}).Validate(), "a path that is not absolute")
+	assert.Error(t, req(&v1alpha2.ClaimPath{Volume: "data", HostPath: "/a"}, &v1alpha2.ClaimPath{Volume: "data", HostPath: "/b"}).Validate(), "a volume given twice")
+}
+
 func TestPullImageRequest_RegistryCredentials(t *testing.T) {
 	ref := &v1alpha2.ImageRef{Repository: "registry.example/app", Digest: "sha256:" + strings.Repeat("a", 64)}
 	ok := map[string]*v1alpha2.RegistryCredential{

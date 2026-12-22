@@ -1,0 +1,9 @@
+# The chart's values of make test-kubernetes: those docs/operations/kubernetes-node.md names for k3s,
+# and no egress gateway, whose image and keys the tests have no use for.
+node:
+  kubelet:
+    kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
+    pkiDir: /var/lib/rancher/k3s/agent
+  containerdRunDir: /run/k3s/containerd
+gateway:
+  enabled: false

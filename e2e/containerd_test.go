@@ -5,14 +5,19 @@ package e2e_test
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -98,6 +103,41 @@ func TestE2E_ContainerdRunsAPodsContainerThroughTheShimAndTheNodeAgent(t *testin
 	}, time.Minute, time.Second, "the container's log")
 
 	assert.Equal(t, "through containerd", cri.run(t, "exec", ctrID, "/bin/entry", "echo", "through", "containerd"))
+
+	// A long output arrives whole and in order (#1386): its reader is a hash, so the test holds
+	// none of it, and the time it took is logged as the path's throughput.
+	const long = 300 << 20
+	got, began := sha256.New(), time.Now()
+	run := cri.execOutput(ctx, t, ctrID, "/bin/entry", "noise", strconv.Itoa(long))
+	size, err := io.Copy(got, run.stdout)
+	require.NoError(t, err)
+	took := time.Since(began)
+	run.wait(t)
+	assert.Equal(t, int64(long), size)
+	assert.Equal(t, noiseSum(t, long), hex.EncodeToString(got.Sum(nil)), "the SHA-256 of the output")
+	t.Logf("%d MiB through crictl exec in %s, %.0f MiB/s", long>>20, took, float64(long>>20)/took.Seconds())
+
+	// Input and output at once, each longer than what the guest keeps, whose reader comes after the
+	// command has waited longer than one write of its input does: every byte goes in and comes out.
+	const both = 40 << 20
+	echoed := cri.execCommand(ctx, "exec", "-i", ctrID, "/bin/entry", "copy")
+	echoed.cmd.Stdin = io.LimitReader(rand.NewChaCha8([32]byte{}), both)
+	echoed.start(t)
+	time.Sleep(8 * time.Second)
+	back := sha256.New()
+	size, err = io.Copy(back, echoed.stdout)
+	require.NoError(t, err)
+	echoed.wait(t)
+	assert.Equal(t, int64(both), size)
+	assert.Equal(t, noiseSum(t, both), hex.EncodeToString(back.Sum(nil)), "the SHA-256 of the input that came back")
+
+	// A reader that leaves in the middle of an output leaves the container usable (#1380).
+	early := cri.execOutput(ctx, t, ctrID, "/bin/entry", "noise", strconv.Itoa(long))
+	_, err = io.CopyN(io.Discard, early.stdout, 1<<20)
+	require.NoError(t, err)
+	require.NoError(t, early.cmd.Process.Kill())
+	_ = early.cmd.Wait()
+	assert.Equal(t, "after a reader left", cri.run(t, "exec", ctrID, "/bin/entry", "echo", "after", "a", "reader", "left"))
 
 	cri.run(t, "stop", "--timeout", "30", ctrID)
 	assert.Equal(t, "CONTAINER_EXITED", cri.containerState(t, ctrID))
@@ -267,6 +307,52 @@ func (c *crictlClient) run(t *testing.T, args ...string) string {
 	err := cmd.Run()
 	require.NoError(t, err, "crictl %s:\n%s%s", strings.Join(args, " "), stdout.String(), stderr.String())
 	return strings.TrimSpace(stdout.String())
+}
+
+// runningExec is a crictl exec whose standard output the test reads itself.
+type runningExec struct {
+	cmd    *exec.Cmd
+	stdout io.Reader
+	stderr *strings.Builder
+}
+
+// execOutput starts a command in the container and leaves its output to the test.
+func (c *crictlClient) execOutput(ctx context.Context, t *testing.T, id string, command ...string) *runningExec {
+	t.Helper()
+	r := c.execCommand(ctx, append([]string{"exec", id}, command...)...)
+	r.start(t)
+	return r
+}
+
+// execCommand is a crictl exec, not started yet.
+func (c *crictlClient) execCommand(ctx context.Context, args ...string) *runningExec {
+	r := &runningExec{cmd: exec.CommandContext(ctx, os.Getenv(envCrictl), append([]string{"--config", c.config}, args...)...), stderr: &strings.Builder{}}
+	r.cmd.Stderr = r.stderr
+	return r
+}
+
+func (r *runningExec) start(t *testing.T) {
+	t.Helper()
+	stdout, err := r.cmd.StdoutPipe()
+	require.NoError(t, err)
+	r.stdout = stdout
+	require.NoError(t, r.cmd.Start())
+	t.Cleanup(func() { _ = r.cmd.Process.Kill() })
+}
+
+// wait waits for the exec once its output was read to its end, and fails the test when it failed.
+func (r *runningExec) wait(t *testing.T) {
+	t.Helper()
+	require.NoError(t, r.cmd.Wait(), "crictl exec: %s", r.stderr)
+}
+
+// noiseSum is the SHA-256 of what "noise" of testdata/entry prints for size.
+func noiseSum(t *testing.T, size int64) string {
+	t.Helper()
+	sum := sha256.New()
+	_, err := io.CopyN(sum, rand.NewChaCha8([32]byte{}), size)
+	require.NoError(t, err)
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 func (c *crictlClient) writeJSON(t *testing.T, name string, v any) string {

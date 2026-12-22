@@ -1,6 +1,6 @@
 # ADR 0194: MICA implements sandbox-capabilities v1
 
-> Status: accepted
+> Status: accepted; items 1 and 6 and the erratum of 2026-12-21 on where the specification lives amended by [ADR 0213](./0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md)
 > Date: 2026-12-20
 
 결정 (sauce, 2026-12-20, cupa 정리)

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/garamsh/mica/daemon/internal/guestapi/v1alpha1"
+	"github.com/garamsh/mica/daemon/internal/guestchannel"
 	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
@@ -59,26 +60,77 @@ func (a *agent) DeleteContainer(_ context.Context, r *guestv1alpha1.DeleteContai
 	return &guestv1alpha1.DeleteContainerResponse{}, err
 }
 
+func (a *agent) claims(call string) error {
+	a.mu.Lock()
+	a.claimCalls = append(a.claimCalls, call)
+	a.mu.Unlock()
+	return a.failure(call)
+}
+
+func (a *agent) SyncClaims(context.Context, *guestv1alpha1.SyncClaimsRequest) (*guestv1alpha1.SyncClaimsResponse, error) {
+	return &guestv1alpha1.SyncClaimsResponse{}, a.claims("SyncClaims")
+}
+
+func (a *agent) FreezeClaims(context.Context, *guestv1alpha1.FreezeClaimsRequest) (*guestv1alpha1.FreezeClaimsResponse, error) {
+	return &guestv1alpha1.FreezeClaimsResponse{}, a.claims("FreezeClaims")
+}
+
+func (a *agent) ThawClaims(context.Context, *guestv1alpha1.ThawClaimsRequest) (*guestv1alpha1.ThawClaimsResponse, error) {
+	return &guestv1alpha1.ThawClaimsResponse{}, a.claims("ThawClaims")
+}
+
 func TestBoot_APodFormBootSendsTheVolumesAndNoImage(t *testing.T) {
 	h := newHarness(t)
 	a := h.agentOf(t, "m")
-	a.features = []string{"containers/v1"}
+	a.features = []string{"containers/v1", "claims/v1"}
 
 	_, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{Pod: &machine.GuestPod{ShareProcessNamespace: true, Volumes: []machine.GuestVolume{
 		{Name: "d", Medium: machine.VolumeDisk},
 		{Name: "m", Medium: machine.VolumeMemory, SizeBytes: 1 << 20},
 		{Name: "i", Medium: machine.VolumeImage, ImageUUID: "u"},
+		{Name: "c", Medium: machine.VolumeClaim, SizeBytes: 1 << 30, DiskUUID: "d", FSGroup: 2000},
 	}}})
 	require.NoError(t, err)
 	assert.Empty(t, a.boot.GetImageUuid())
 	assert.Nil(t, a.boot.GetRun(), "a Pod-form guest runs nothing of its own")
 	assert.True(t, a.boot.GetPod().GetShareProcessNamespace())
 	vs := a.boot.GetPod().GetVolumes()
-	require.Len(t, vs, 3)
+	require.Len(t, vs, 4)
 	assert.Equal(t, guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_DISK, vs[0].GetMedium())
 	assert.EqualValues(t, 1<<20, vs[1].GetSizeBytes())
 	assert.Equal(t, "u", vs[2].GetImageUuid())
 	assert.Equal(t, guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_IMAGE, vs[2].GetMedium())
+	assert.Equal(t, guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_CLAIM, vs[3].GetMedium())
+	assert.Equal(t, "d", vs[3].GetDiskUuid())
+	assert.EqualValues(t, 2000, vs[3].GetFsGroup())
+}
+
+func TestBoot_AClaimIsRefusedBeforeItIsSentToAnAgentWithoutClaims(t *testing.T) {
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+	a.features = []string{"containers/v1"}
+
+	_, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{Pod: &machine.GuestPod{Volumes: []machine.GuestVolume{{Name: "c", Medium: machine.VolumeClaim, DiskUUID: "d"}}}})
+	require.ErrorIs(t, err, machine.ErrClaimsUnsupported)
+	assert.Nil(t, a.boot, "nothing of the boot reached the agent")
+}
+
+// Each call reaches the agent as itself, and its failure comes back.
+func TestClaimCalls_AreSentAndTheirFailuresAnswered(t *testing.T) {
+	for name, call := range map[string]func(*guestchannel.Guest, context.Context, machine.MachineID) error{
+		"SyncClaims":   (*guestchannel.Guest).SyncClaims,
+		"FreezeClaims": (*guestchannel.Guest).FreezeClaims,
+		"ThawClaims":   (*guestchannel.Guest).ThawClaims,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.agentOf(t, "m")
+			require.NoError(t, call(h.guest, context.Background(), "m"))
+			assert.Equal(t, []string{name}, a.claimCalls)
+			a.fail = map[string]error{name: status.Error(codes.Internal, "input/output error")}
+			require.ErrorContains(t, call(h.guest, context.Background(), "m"), "input/output error")
+		})
+	}
 }
 
 func TestBoot_APodFormBootIsRefusedBeforeItIsSentToAnAgentWithoutContainers(t *testing.T) {

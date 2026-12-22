@@ -1,11 +1,13 @@
 package runtimeapitest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +24,7 @@ const terminalFeature = "terminal/v1"
 // Exec checks exec and its companions on a Running Machine, with the programs Config.ExecPrefix
 // reaches: a command's output is read apart from its start, by offset and by tail_bytes, with its
 // final record once it ends; a repeated request ID runs nothing twice; an input is written by
-// offset and closed; a signal ends a command and is refused once it has ended; a time limit ends
+// offset and closed; a held command waits for a late reader, which gets every byte; a signal ends a command and is refused once it has ended; a time limit ends
 // one with SIGKILL; a command that cannot start says so in its record; on a Machine whose agent
 // serves terminal/v1 a command runs on a terminal that a resize reaches; an empty exec identifier
 // is rejected; and a Created Machine refuses an exec.
@@ -145,6 +147,39 @@ func Exec(t *testing.T, cfg Config) {
 		_, _, record := r.readExec(id, req.GetExecId())
 		assert.Equal(t, int32(15), record.GetTermSignal(), "the command ended by the signal")
 		assert.False(t, record.GetTimedOut())
+	})
+
+	t.Run("held output", func(t *testing.T) {
+		require.GreaterOrEqual(t, r.info().GetRelease(), uint32(17), "hold_output is release 17")
+		req := r.execRequest(id, r.name("held"), r.program("copy"))
+		req.Stdin, req.HoldOutput = true, true
+		_, err := r.c.Exec(r.ctx(), req)
+		require.NoError(t, err)
+		// Several times what a Guest Agent keeps of a command's output by default.
+		var want []byte
+		for n := 0; len(want) < 40<<20; n++ {
+			want = strconv.AppendInt(want, int64(n), 10)
+			want = append(want, '\n')
+		}
+		written := make(chan error, 1)
+		go func() {
+			var at uint64
+			for {
+				end := min(at+1<<20, uint64(len(want)))
+				in, err := r.c.WriteExecInput(r.ctx(), &v1alpha2.WriteExecInputRequest{MachineId: id, ExecId: req.GetExecId(), Offset: at, Data: want[at:end], Close: end == uint64(len(want))})
+				if err != nil || in.GetClosed() {
+					written <- err
+					return
+				}
+				at = in.GetAcceptedOffset()
+			}
+		}()
+		// The reader comes late, when a command that is not held has lost output.
+		time.Sleep(2 * time.Second)
+		out, _, record := r.readExec(id, req.GetExecId())
+		require.NoError(t, <-written, "write the input")
+		assert.True(t, bytes.Equal(want, out), "every byte in order: %d of %d", len(out), len(want))
+		assert.Zero(t, record.GetExitCode())
 	})
 
 	t.Run("time limit", func(t *testing.T) {

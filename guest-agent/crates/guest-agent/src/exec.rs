@@ -4,16 +4,18 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
+use nix::fcntl::{FcntlArg, fcntl};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::wait::{WaitPidFlag, waitpid};
 use nix::unistd::Pid;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::ChildStdin;
 use tokio::process::Command;
 use tokio::sync::watch;
@@ -35,6 +37,20 @@ use crate::v1alpha1::{
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
 
 const READ_SIZE: usize = 64 * 1024;
+
+/// The most a held command's follower copies of its output at once, so a slow reader does not cost
+/// the guest the retention twice.
+const FOLLOW_BATCH: u64 = 1024 * 1024;
+
+/// The most read of a stream that is not a pipe once its command has ended and its time is over: a
+/// terminal's buffer is below it.
+const LAST_READ: usize = 1024 * 1024;
+
+/// How often a held command that waits looks whether a read was opened, and how many looks without
+/// one release it. The looks add up to 4 hours, the longest a kubelet keeps an idle exec session,
+/// and are counted, so the time a VM slept does not count.
+const LOOK: Duration = Duration::from_secs(60);
+const LOOKS: u32 = 4 * 60;
 
 /// How long one write of input waits for the command to read its pipe. A write that the pipe did
 /// not take whole in that time answers with what it took, and the client retries the rest, so no
@@ -107,6 +123,13 @@ struct State {
     pid: Option<u32>,
     /// How the command ended, between its being reaped and the record being final.
     ended: Option<Ended>,
+    /// The command waits while the output nobody has taken fills the retention
+    /// (`ExecRequest.hold_output`).
+    held: bool,
+    /// Where the newest read by offset began: its client has taken everything before it.
+    taken: u64,
+    /// How many reads by offset were opened.
+    reads: u64,
     /// The newest output, from `record.earliest_offset` to `len`.
     chunks: VecDeque<OutputChunk>,
     /// The length of the output sequence: stdout and stderr in the order they were read.
@@ -133,6 +156,9 @@ pub(crate) struct Follower {
     exec: Arc<Exec>,
     changed: watch::Receiver<()>,
     after: u64,
+    /// Where the stream of a held command's read ends, for the client to say what it has taken by
+    /// reading again; `None` follows to the record.
+    end: Option<u64>,
     /// Set once the final record has been delivered.
     done: bool,
 }
@@ -275,7 +301,9 @@ impl Execs {
         }
         let exec = match table.entry(request.exec_id.clone()) {
             Entry::Occupied(known) => return Ok(lock(&known.get().state).record.clone()),
-            Entry::Vacant(slot) => slot.insert(Arc::new(Exec::new(&request.exec_id))).clone(),
+            Entry::Vacant(slot) => slot
+                .insert(Arc::new(Exec::new(&request.exec_id, request.hold_output)))
+                .clone(),
         };
 
         let process = self.sandbox.is_some() && request.exec_id == ENTRYPOINT;
@@ -314,9 +342,19 @@ impl Execs {
         };
         match opened.and_then(|terminal| Ok((spawn(&mut command)?, terminal))) {
             Ok((mut child, terminal)) => {
-                let streams = match &terminal {
-                    Some(terminal) => Streams::Terminal(terminal.clone()),
-                    None => Streams::Pipes(child.stdout.take(), child.stderr.take()),
+                let sources = match &terminal {
+                    Some(terminal) => {
+                        vec![(OutputStream::Stdout, Source::Terminal(terminal.clone()))]
+                    }
+                    None => {
+                        let stdout = child.stdout.take().map(Source::Stdout);
+                        let stderr = child.stderr.take().map(Source::Stderr);
+                        stdout
+                            .map(|source| (OutputStream::Stdout, source))
+                            .into_iter()
+                            .chain(stderr.map(|source| (OutputStream::Stderr, source)))
+                            .collect()
+                    }
                 };
                 let writer = match terminal {
                     Some(terminal) => {
@@ -344,7 +382,7 @@ impl Execs {
                     state.pid = child.id();
                     state.record.clone()
                 };
-                tokio::spawn(supervise(exec, self.retention, timeout, child, streams));
+                tokio::spawn(supervise(exec, self.retention, timeout, child, sources));
                 Ok(record)
             }
             Err(error) => {
@@ -357,7 +395,8 @@ impl Execs {
     }
 
     /// Follow an exec's output from after the offset, or from `tail` bytes before the end of what
-    /// is held now when `tail` is non-zero. Both at once is invalid.
+    /// is held now when `tail` is non-zero. Both at once is invalid. A read by offset of a held
+    /// command takes what is before the offset.
     pub(crate) fn follow(&self, exec_id: &str, after: u64, tail: u64) -> Result<Follower, Error> {
         let exec = self.find(exec_id)?;
         if tail != 0 && after != 0 {
@@ -365,13 +404,14 @@ impl Execs {
                 "tail_bytes and after_offset are both set".to_owned(),
             ));
         }
-        let after = {
-            let state = lock(&exec.state);
+        let (after, end) = {
+            let mut state = lock(&exec.state);
             if tail != 0 {
-                state
+                let after = state
                     .len
                     .saturating_sub(tail)
-                    .max(state.record.earliest_offset)
+                    .max(state.record.earliest_offset);
+                (after, None)
             } else {
                 if after > state.len {
                     return Err(Error::Invalid(format!(
@@ -380,14 +420,19 @@ impl Execs {
                     )));
                 }
                 check_held(&state, after)?;
-                after
+                state.taken = state.taken.max(after);
+                state.reads += 1;
+                let window = (self.retention / 2).max(1);
+                (after, state.held.then(|| after + window))
             }
         };
+        exec.changed.send_replace(());
         let changed = exec.changed.subscribe();
         Ok(Follower {
             exec,
             changed,
             after,
+            end,
             done: false,
         })
     }
@@ -558,7 +603,7 @@ impl Execs {
 }
 
 impl Exec {
-    fn new(exec_id: &str) -> Self {
+    fn new(exec_id: &str, held: bool) -> Self {
         Self {
             state: Mutex::new(State {
                 record: ExecRecord {
@@ -567,6 +612,9 @@ impl Exec {
                 },
                 pid: None,
                 ended: None,
+                held,
+                taken: 0,
+                reads: 0,
                 chunks: VecDeque::new(),
                 len: 0,
                 timed_out: false,
@@ -577,17 +625,59 @@ impl Exec {
         }
     }
 
-    /// Add output, dropping the oldest bytes beyond `retention`.
+    /// How many bytes may be read of a command's stream now, waiting while a held command's output
+    /// not taken fills `retention`. A command whose wait nobody reads through is held no longer.
+    async fn room(&self, retention: u64) -> usize {
+        let mut changed = self.changed.subscribe();
+        let mut waited = (0, None);
+        loop {
+            changed.borrow_and_update();
+            {
+                let mut state = lock(&self.state);
+                let room = retention.saturating_sub(state.len - state.taken);
+                if !state.held || room > 0 {
+                    let room = if state.held { room } else { u64::MAX };
+                    return usize::try_from(room).map_or(READ_SIZE, |room| room.min(READ_SIZE));
+                }
+                if waited.1.replace(state.reads) != Some(state.reads) {
+                    waited.0 = 0;
+                }
+                if waited.0 >= LOOKS {
+                    state.held = false;
+                    continue;
+                }
+            }
+            // The sender lives as long as the exec, so the wait ends by a change or by the look.
+            if tokio::time::timeout(LOOK, changed.changed()).await.is_err() {
+                waited.0 += 1;
+            }
+        }
+    }
+
+    /// Add output, dropping the oldest bytes beyond `retention`, of a held command only those that
+    /// were taken.
     fn append(&self, retention: u64, stream: OutputStream, data: &[u8]) {
         let mut state = lock(&self.state);
         let offset = state.len;
         state.len += data.len() as u64;
-        state.chunks.push_back(OutputChunk {
-            stream: stream.into(),
-            offset,
-            data: data.to_vec(),
-        });
+        match state.chunks.back_mut() {
+            // Small writes share a chunk, so what a chunk costs besides its bytes stays small.
+            Some(last)
+                if last.stream == i32::from(stream)
+                    && last.data.len() + data.len() <= READ_SIZE =>
+            {
+                last.data.extend_from_slice(data);
+            }
+            _ => state.chunks.push_back(OutputChunk {
+                stream: stream.into(),
+                offset,
+                data: data.to_vec(),
+            }),
+        }
         let mut excess = (state.len - state.record.earliest_offset).saturating_sub(retention);
+        if state.held {
+            excess = excess.min(state.taken.saturating_sub(state.record.earliest_offset));
+        }
         while excess > 0 {
             let Some(front) = state.chunks.front_mut() else {
                 break;
@@ -693,7 +783,8 @@ fn check_held(state: &State, after: u64) -> Result<(), Error> {
 }
 
 impl Follower {
-    /// The output not yet delivered, waiting while there is none and the command still runs.
+    /// The output not yet delivered, waiting while there is none and the command still runs, and
+    /// `None` after the record or at the end of a held command's read.
     ///
     /// Fails when the retention has dropped output the follower has not yet been given.
     pub(crate) async fn next(&mut self) -> Result<Option<Output>, Error> {
@@ -703,9 +794,13 @@ impl Follower {
             let output = {
                 let state = lock(&self.exec.state);
                 check_held(&state, self.after)?;
-                let finished = state.record.status() != ExecStatus::Started;
-                let chunks = chunks_after(&state.chunks, self.after);
-                self.after = state.len;
+                let upto = match self.end {
+                    Some(end) => state.len.min(end).min(self.after + FOLLOW_BATCH),
+                    None => state.len,
+                };
+                let finished = state.record.status() != ExecStatus::Started && upto == state.len;
+                let chunks = chunks_between(&state.chunks, self.after, upto);
+                self.after = upto;
                 Output {
                     chunks,
                     record: finished.then(|| state.record.clone()),
@@ -715,6 +810,9 @@ impl Follower {
                 self.done = output.record.is_some();
                 return Ok(Some(output));
             }
+            if self.end.is_some_and(|end| self.after >= end) {
+                return Ok(None);
+            }
             if self.changed.changed().await.is_err() {
                 return Ok(None);
             }
@@ -723,30 +821,63 @@ impl Follower {
     }
 }
 
-/// The part of the output sequence after `after`, cutting the chunk that straddles it.
-fn chunks_after(chunks: &VecDeque<OutputChunk>, after: u64) -> Vec<OutputChunk> {
+/// The part of the output sequence after `after` and up to `upto`, cutting the chunks that straddle
+/// them.
+fn chunks_between(chunks: &VecDeque<OutputChunk>, after: u64, upto: u64) -> Vec<OutputChunk> {
     chunks
         .iter()
-        .filter(|chunk| chunk.offset + chunk.data.len() as u64 > after)
+        .skip_while(|chunk| chunk.offset + chunk.data.len() as u64 <= after)
+        .take_while(|chunk| chunk.offset.max(after) < upto)
         .map(|chunk| {
-            let skip = usize::try_from(after.saturating_sub(chunk.offset)).unwrap_or(usize::MAX);
+            // Both are within the chunk, whose length fits memory.
+            let within = |at: u64| {
+                usize::try_from(at.saturating_sub(chunk.offset))
+                    .map_or(chunk.data.len(), |at| at.min(chunk.data.len()))
+            };
+            let skip = within(after);
             OutputChunk {
                 stream: chunk.stream,
                 offset: chunk.offset + skip as u64,
-                data: chunk.data[skip..].to_vec(),
+                data: chunk.data[skip..within(upto)].to_vec(),
             }
         })
         .collect()
 }
 
 /// Where a command's output is read from.
-enum Streams {
-    Pipes(
-        Option<tokio::process::ChildStdout>,
-        Option<tokio::process::ChildStderr>,
-    ),
+enum Source {
+    Stdout(tokio::process::ChildStdout),
+    Stderr(tokio::process::ChildStderr),
     /// The command's terminal, whose output is read as stdout.
     Terminal(Arc<Terminal>),
+}
+
+impl Source {
+    async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Stdout(pipe) => pipe.read(buf).await,
+            Self::Stderr(pipe) => pipe.read(buf).await,
+            Self::Terminal(terminal) => terminal.read(buf).await,
+        }
+    }
+
+    /// The most the kernel holds of the stream.
+    fn capacity(&self) -> usize {
+        fcntl(self.as_fd(), FcntlArg::F_GETPIPE_SZ)
+            .ok()
+            .and_then(|size| usize::try_from(size).ok())
+            .unwrap_or(LAST_READ)
+    }
+}
+
+impl AsFd for Source {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        match self {
+            Self::Stdout(pipe) => pipe.as_fd(),
+            Self::Stderr(pipe) => pipe.as_fd(),
+            Self::Terminal(terminal) => terminal.as_fd(),
+        }
+    }
 }
 
 /// Own the child until it ends: collect its output, then record how it ended.
@@ -755,21 +886,18 @@ async fn supervise(
     retention: u64,
     timeout: Option<Duration>,
     mut child: tokio::process::Child,
-    streams: Streams,
+    sources: Vec<(OutputStream, Source)>,
 ) {
     let mut pumps = tokio::task::JoinSet::new();
-    match streams {
-        Streams::Pipes(stdout, stderr) => {
-            if let Some(stdout) = stdout {
-                pumps.spawn(pump(exec.clone(), retention, OutputStream::Stdout, stdout));
-            }
-            if let Some(stderr) = stderr {
-                pumps.spawn(pump(exec.clone(), retention, OutputStream::Stderr, stderr));
-            }
-        }
-        Streams::Terminal(terminal) => {
-            pumps.spawn(pump_terminal(exec.clone(), retention, terminal));
-        }
+    let over = watch::Sender::new(false);
+    for (stream, source) in sources {
+        pumps.spawn(pump(
+            exec.clone(),
+            retention,
+            stream,
+            source,
+            over.subscribe(),
+        ));
     }
     // The process ID is out of reach of a signal from here on, whatever the pipes still hold.
     let waited = match timeout {
@@ -795,7 +923,8 @@ async fn supervise(
     })
     .await;
     if drained.is_err() {
-        pumps.abort_all();
+        over.send_replace(true);
+        while pumps.join_next().await.is_some() {}
     }
     exec.finish();
     // A terminal is closed once its command has ended, so the agent holds no descriptor for a
@@ -805,29 +934,39 @@ async fn supervise(
     }
 }
 
+/// Read a command's stream to its end, or until `over` says the time for it has passed. What the
+/// kernel then holds of it is read whatever the retention, since the command may have written it
+/// before it ended.
 async fn pump(
     exec: Arc<Exec>,
     retention: u64,
     stream: OutputStream,
-    mut pipe: impl AsyncRead + Unpin,
+    mut source: Source,
+    mut over: watch::Receiver<bool>,
 ) {
     let mut buf = vec![0; READ_SIZE];
     // A read error ends the stream like end of file; the command's own end is still recorded.
-    while let Ok(n) = pipe.read(&mut buf).await {
-        if n == 0 {
-            break;
-        }
+    loop {
+        let read = async {
+            let room = exec.room(retention).await;
+            source.read(&mut buf[..room]).await
+        };
+        let n = tokio::select! {
+            read = read => match read {
+                Ok(n) if n > 0 => n,
+                _ => return,
+            },
+            _ = over.wait_for(|over| *over) => break,
+        };
         exec.append(retention, stream, &buf[..n]);
     }
-}
-
-async fn pump_terminal(exec: Arc<Exec>, retention: u64, terminal: Arc<Terminal>) {
-    let mut buf = vec![0; READ_SIZE];
-    // A read error ends the output like end of file; the command's own end is still recorded.
-    while let Ok(n) = terminal.read(&mut buf).await {
-        if n == 0 {
-            break;
-        }
-        exec.append(retention, OutputStream::Stdout, &buf[..n]);
+    let mut left = source.capacity();
+    while left > 0 {
+        let most = left.min(READ_SIZE);
+        let Ok(n @ 1..) = nix::unistd::read(source.as_fd(), &mut buf[..most]) else {
+            return;
+        };
+        exec.append(retention, stream, &buf[..n]);
+        left -= n;
     }
 }

@@ -417,3 +417,67 @@ func TestTheContainersOfAStoppedSandboxEnd137(t *testing.T) {
 	_ = rt
 	_ = shim
 }
+
+// createSandbox creates the sandbox of the Pod ws-1, which plans its VM.
+func createSandbox(t *testing.T, api v1alpha1.ShimServiceClient) error {
+	t.Helper()
+	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "sb-1", SandboxId: "sb-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
+	return err
+}
+
+// A Pod that mounts a volume of a kind the VM does not carry does not start,
+// and the refusal names the volume, the kind and what to do.
+func TestAMountedVolumeTheVMDoesNotCarryIsRefused(t *testing.T) {
+	for kind, source := range map[string]corev1.VolumeSource{
+		"configMap":   {ConfigMap: &corev1.ConfigMapVolumeSource{}},
+		"secret":      {Secret: &corev1.SecretVolumeSource{}},
+		"projected":   {Projected: &corev1.ProjectedVolumeSource{}},
+		"downwardAPI": {DownwardAPI: &corev1.DownwardAPIVolumeSource{}},
+		"ephemeral":   {Ephemeral: &corev1.EphemeralVolumeSource{}},
+		"hostPath":    {HostPath: &corev1.HostPathVolumeSource{Path: "/"}},
+		"csi":         {CSI: &corev1.CSIVolumeSource{Driver: "d"}},
+		"nfs":         {NFS: &corev1.NFSVolumeSource{Server: "s", Path: "/"}},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			pod := fourContainerPod()
+			pod.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: source}}
+			pod.Spec.InitContainers[0].VolumeMounts = []corev1.VolumeMount{{Name: "data", MountPath: "/data"}}
+			rt, _, api := podMachineFixture(t, pod)
+			err := createSandbox(t, api)
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), `the volume "data" is of kind `+kind+`,`)
+			assert.Contains(t, err.Error(), "use an emptyDir, a persistentVolumeClaim or an image volume, or remove its mount")
+			assert.NotContains(t, rt.created, "sb-1")
+		})
+	}
+}
+
+// The service account token volume Kubernetes adds by itself is left out of
+// the VM and refuses nothing; the same volume mounted elsewhere is refused.
+func TestTheServiceAccountTokenVolumeIsLeftOut(t *testing.T) {
+	const name = "kube-api-access-x7k2q"
+	tokenPod := func(mountPath string) *Pod {
+		pod := fourContainerPod()
+		pod.Spec.Volumes = []corev1.Volume{{Name: name, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{}}}}
+		pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: name, MountPath: mountPath, ReadOnly: true}}
+		return pod
+	}
+	rt, _, api := podMachineFixture(t, tokenPod("/var/run/secrets/kubernetes.io/serviceaccount"))
+	require.NoError(t, createSandbox(t, api))
+	require.Contains(t, rt.created, "sb-1")
+	assert.Empty(t, rt.created["sb-1"].GetPod().GetVolumes())
+
+	_, _, api = podMachineFixture(t, tokenPod("/token"))
+	require.ErrorContains(t, createSandbox(t, api), "of kind projected,")
+}
+
+// A volume no container mounts refuses nothing.
+func TestAnUnmountedVolumeRefusesNothing(t *testing.T) {
+	pod := fourContainerPod()
+	pod.Spec.Volumes = []corev1.Volume{{Name: "unused", VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{}}}}
+	rt, _, api := podMachineFixture(t, pod)
+	require.NoError(t, createSandbox(t, api))
+	require.Contains(t, rt.created, "sb-1")
+	assert.Empty(t, rt.created["sb-1"].GetPod().GetVolumes())
+}

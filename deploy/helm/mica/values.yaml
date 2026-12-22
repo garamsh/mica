@@ -51,8 +51,11 @@ node:
   # other distribution (the file must exist on every node, as the mount is a hostPath File). The
   # certificate is read again when the kubelet rotates it. A node without the file refuses a Pod's
   # pull when the Pod names an image pull secret, and pulls a Pod that names none. An empty
-  # kubeconfig mounts nothing.
+  # kubeconfig mounts nothing. rootDir is the kubelet's --root-dir: each micad mounts its pods
+  # directory at the same path, where the kubelet mounts the PersistentVolumeClaims of the node's
+  # Pods (docs/operations/persistent-volumes.md).
   kubelet:
+    rootDir: /var/lib/kubelet
     kubeconfig: /etc/kubernetes/kubeconfig-kubelet
     pkiDir: /var/lib/kubelet/pki
   # micad's state directory on the node, mounted at the same path in the Pods (hostPath), so a path

@@ -18,6 +18,9 @@ import (
 // Machines report it.
 const featureContainers = "containers/v1"
 
+// featureClaims is what an agent that mounts claim volumes announces.
+const featureClaims = "claims/v1"
+
 // podContainer is a container of a Pod-form Machine: its own root of the guest, and the request
 // that made it, which a repeat is compared with.
 type podContainer struct {

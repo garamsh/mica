@@ -87,12 +87,19 @@ var userTerm = corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRe
 // Running with a node affinity term of its own.
 func newSuspendFixture(t *testing.T) *suspendFixture {
 	t.Helper()
-	rt := newFakeRuntime()
+	return suspendFixtureOf(t, newFakeRuntime(), podWithMemory("uid-1", "1Gi"), func(*Shim) {})
+}
+
+// suspendFixtureOf is newSuspendFixture with Pod team-a/ws-1 as pod, on a Shim
+// configure has set up.
+func suspendFixtureOf(t *testing.T, rt *fakeRuntime, pod *Pod, configure func(*Shim)) *suspendFixture {
+	t.Helper()
 	path, shim := serveShim(t, t.TempDir()+"/state.json", rt, rt.serve(t))
+	configure(shim)
 	f := &suspendFixture{rt: rt, shim: shim, client: shimClient(t, path), api: &fakeSuspendAPI{fakeSandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
 		ws1: {UID: "sb-uid", ResourceVersion: "1", Annotations: map[string]string{}, OperatingMode: "Running", NodeSelectorTerms: []corev1.NodeSelectorTerm{userTerm}},
 	}}}}
-	f.cluster = newFakeCluster(map[string]*Pod{"team-a/ws-1": podWithMemory("uid-1", "1Gi")})
+	f.cluster = newFakeCluster(map[string]*Pod{"team-a/ws-1": pod})
 	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, f.cluster))
 	f.sp = NewSuspender(shim, f.api, f.cluster, testNode, 0, 0, testLog())
 	startPod(t, f.client, "pod-1", "ctr-1")
@@ -295,7 +302,7 @@ func TestAStaleSuspendSnapshotIsNotRestoredIntoALaterPod(t *testing.T) {
 	})
 	t.Run("a restore", func(t *testing.T) {
 		f := stale(t)
-		_, err := f.sp.toRestore(t.Context(), ws1, "uid-1", testHandler, nil)
+		_, err := f.sp.toRestore(t.Context(), ws1, "uid-1", testHandler, nil, nil)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		assert.Contains(t, err.Error(), "older than its VM")
 	})
@@ -369,6 +376,34 @@ func TestTwoKillsOfASuspendedPodTakeOneSnapshot(t *testing.T) {
 	assert.Empty(t, callsWith(f.rt, "DeleteSnapshot"))
 	assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 	assert.True(t, namesSnapshot(*f.sandbox(), "suspend-pod-1"))
+}
+
+// A VM with much to write out holds its own Kill alone: another Pod ends, and
+// a pass goes by, meanwhile.
+func TestALongSuspendHoldsUpNoOtherPod(t *testing.T) {
+	f := newSuspendFixture(t)
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	ws2 := nodeapi.Sandbox{Namespace: "team-a", Name: "ws-2"}
+	f.api.objects[ws2] = &SandboxObject{UID: "sb-2", ResourceVersion: "1", Annotations: map[string]string{}, OperatingMode: "Running"}
+	require.NoError(t, f.shim.putSuspend(ws1, &suspendSnapshot{Handler: testHandler, Snapshot: snapshotRef{ID: "suspend-pod-1"}, ContainerID: "pod-1"}))
+	release := f.sp.turn(ws1) // the Kill of ws-1, writing its VM out
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.sp.pass(context.Background())
+		f.sp.turn(ws2)()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("another Sandbox waits for the suspend of this one")
+	}
+	assert.NotNil(t, f.shim.suspendRecord(ws1), "the pass left the Sandbox in its Kill's hands")
+	release()
+	f.sp.pass(t.Context())
+	assert.Nil(t, f.shim.suspendRecord(ws1), "the control: a pass takes an unfinished suspend off")
+	assert.Empty(t, f.sp.turns)
 }
 
 // A Pod that asks for a device, which has no snapshot, ends without its
@@ -528,8 +563,7 @@ func TestASuspendOutlivesTheKillsDeadline(t *testing.T) {
 
 	_, err := f.client.Kill(ctx, &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
 	require.Equal(t, codes.DeadlineExceeded, status.Code(err), "the setup: the kubelet stops waiting during the snapshot: %v", err)
-	f.sp.mu.Lock() // held by the Kill until it signalled the VM
-	f.sp.mu.Unlock()
+	f.sp.turn(ws1)() // the Kill's until it signalled the VM
 	f.rt.onSnapshot = nil
 
 	named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])

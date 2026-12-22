@@ -46,6 +46,7 @@ jobs:
       firecracker: ${{ steps.select.outputs.firecracker }}
       cloud-hypervisor: ${{ steps.select.outputs.cloud-hypervisor }}
       e2e: ${{ steps.select.outputs.e2e }}
+      kubernetes: ${{ steps.select.outputs.kubernetes }}
     steps:
       # Moved by Dependabot (.github/dependabot.yml), which proposes the bump of each pinned
       # action SHA. dorny/paths-filter v4.0.3 is MIT licensed and open source, and the GitHub
@@ -238,6 +239,7 @@ jobs:
               - *guest-agent
               - *converter
               - e2e/**
+              - '!e2e/kubernetes/**'
               - tooling/firecracker/**
               - tooling/cloud-hypervisor/**
               # The containerd path's test runs the built shim and mica-node under the handlers'
@@ -253,6 +255,10 @@ jobs:
               - image/pkgs/docker-bake.hcl
               - image/build.env
               - *kvm
+            kubernetes:
+              - e2e/kubernetes/**
+              - tooling/k3s/**
+              - .github/workflows/kubernetes.yml
       # The paths no job reads: the documents, the files of the repository's own housekeeping and
       # the workflows other than this one. Any other path is one this file has not classified, and
       # the run takes it for a change to everything.
@@ -288,6 +294,7 @@ jobs:
               - '!.github/PULL_REQUEST_TEMPLATE.md'
               - '!.github/ISSUE_TEMPLATE/**'
               - '!.github/dependabot.yml'
+              - '!.github/workflows/kubernetes.yml'
               - '!.github/workflows/**'
               - '!.github/actions/**'
       - name: Select the jobs
@@ -334,6 +341,10 @@ jobs:
           on() { # the filter's name: whether its job is selected
             if [ "$all" = true ] || jq -e --arg n "$1" 'index($n) != null' <<<"$matched" >/dev/null; then echo true; else echo false; fi
           }
+          # The Kubernetes node is made on a full run and on a change to what makes it, and not on
+          # the other changes that select every job.
+          kubernetes=$full
+          if jq -e 'index("kubernetes") != null' <<<"$matched" >/dev/null; then kubernetes=true; fi
           repo=false
           if [ "$all" = true ] || [ "$go" != '[]' ] || [ "$rust" != '[]' ] || [ "$(on repo-paths)" = true ]; then repo=true; fi
 
@@ -349,6 +360,7 @@ jobs:
             echo "firecracker=$(on firecracker)"
             echo "cloud-hypervisor=$(on cloud-hypervisor)"
             echo "e2e=$(on e2e)"
+            echo "kubernetes=$kubernetes"
           } | tee -a "$GITHUB_OUTPUT"
 
   # The checks of the Go modules of one group, over the modules the group names: lint, format,
@@ -698,13 +710,19 @@ jobs:
           E2E_DRIVER: ${{ matrix.driver }}
         run: make test-e2e "E2E_DRIVER=$E2E_DRIVER"
 
+  # MICA on one real Kubernetes node, installed from this tree.
+  kubernetes:
+    needs: changes
+    if: ${{ needs.changes.outputs.kubernetes == 'true' }}
+    uses: ./.github/workflows/kubernetes.yml
+
   # The one check a branch protection requires. It passes when every job that was selected passed
   # and every other job was skipped, and it fails when one failed or was cancelled, and when the
   # changes job did not run. Its log lists what ran and what was skipped.
   gate:
     name: ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci' && 'ci-ok (label ignored)' || 'ci-ok' }}
     if: ${{ always() && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'full-ci') }}
-    needs: [changes, go, repo, rust, initrd, scripts, builder, firecracker, cloud-hypervisor, controller, e2e]
+    needs: [changes, go, repo, rust, initrd, scripts, builder, firecracker, cloud-hypervisor, controller, e2e, kubernetes]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

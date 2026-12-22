@@ -224,7 +224,7 @@ func (s *service) readEntrypoint(ctx context.Context, id MachineID, after, tail 
 	var unreached error
 	switch state {
 	case StateRunning:
-		record, unreachable, err := s.execs.readGuest(ctx, id, entrypointExec, after, tail, send)
+		record, unreachable, err := s.execs.readGuest(ctx, id, entrypointExec, OutputRead{After: after, Tail: tail}, send)
 		switch {
 		case err == nil:
 			return record, nil

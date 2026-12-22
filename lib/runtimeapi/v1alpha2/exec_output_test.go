@@ -172,6 +172,27 @@ func TestReadExecOutput_ResumesAfterABrokenStream(t *testing.T) {
 	}
 }
 
+// A stream that ends after a chunk, as one of a held command does, is read
+// again at once, so reading a long output costs no wait: twenty streams of a
+// byte each end well inside the second that a wait of 50 ms before each takes.
+func TestReadExecOutput_ReadsAgainAtOnceAfterAStreamThatEnded(t *testing.T) {
+	s := &outputServer{attempt: func(_ int, after uint64, stream outputStream) error {
+		if after == uint64(len(execOutput)) {
+			return sendRest(stream, after)
+		}
+		return sendOutput(stream, after, int(after)+1)
+	}}
+	sink, got := collect(t, 0)
+	began := time.Now()
+
+	_, err := v1alpha2.ReadExecOutput(testContext(t), serveOutput(t, s), "m", "e", 0, sink)
+
+	require.NoError(t, err)
+	assert.Equal(t, execOutput, got())
+	assert.Len(t, s.afterOffsets(), len(execOutput)+1)
+	assert.Less(t, time.Since(began), 500*time.Millisecond)
+}
+
 // An error that carries an outcome kind is the call's answer and is returned
 // at once; the control is the Unavailable of the test above, which is read
 // again.

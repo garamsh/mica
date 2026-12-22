@@ -64,6 +64,46 @@ func TestNodeAPITerminalRelaysBothWays(t *testing.T) {
 	assert.Equal(t, "xterm", started.GetEnv()["TERM"])
 }
 
+// A terminal some of whose output was lost says so and ends with an exit that is
+// no success, and its command is hung up.
+func TestNodeAPITerminalWhoseOutputWasLostFails(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	first := true
+	rt.onExecRead = func(string) error {
+		if !first {
+			return nil
+		}
+		first = false
+		return v1alpha2.NewOutputGone("the output before it was dropped", 9)
+	}
+	body, input := io.Pipe()
+	defer input.Close()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+sandboxPath+"/terminal", body)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer alice")
+	go func() {
+		_ = json.NewEncoder(input).Encode(nodeapi.TerminalStart{Command: []string{"sh"}, Size: nodeapi.TerminalSize{Rows: 24, Columns: 80}})
+	}()
+	resp, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var events []nodeapi.TerminalEvent
+	for lines := bufio.NewScanner(resp.Body); lines.Scan(); {
+		var e nodeapi.TerminalEvent
+		require.NoError(t, json.Unmarshal(lines.Bytes(), &e))
+		events = append(events, e)
+	}
+	require.Len(t, events, 2)
+	assert.Equal(t, "mica: 9 bytes of the command's output are missing\r\n", string(events[0].Data))
+	require.NotNil(t, events[1].Exit)
+	assert.Equal(t, int32(exitCutShort), events[1].Exit.Code)
+	assert.Eventually(t, func() bool {
+		return strings.Contains(strings.Join(rt.callsMade(), "\n"), "SignalExec nodeapi-terminal-")
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 func TestNodeAPITerminalRefusesABadStart(t *testing.T) {
 	srv, _, _ := newNodeAPI(t)
 	for name, body := range map[string]string{
@@ -119,7 +159,7 @@ func (s *slowInput) WriteExecInput(_ context.Context, req *v1alpha2.WriteExecInp
 // command took none at first, so the input was written more than once.
 func TestTerminalInputTakenByNoneBacksOff(t *testing.T) {
 	rt := &slowInput{takeAfter: time.Now().Add(200 * time.Millisecond)}
-	end, err := writeTerminalInput(t.Context(), &vm{runtime: rt, machineID: "m"}, "", "e", 0, []byte("hello"), false)
+	end, err := writeInput(t.Context(), rt, "m", "", "e", 0, []byte("hello"), false)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(5), end)
 	require.Greater(t, rt.writes.Load(), int32(1), "the setup: the command took no input at first")

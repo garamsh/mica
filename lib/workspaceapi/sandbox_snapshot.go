@@ -27,6 +27,9 @@ const (
 	// ReasonDeviceAttached is a Sandbox whose Pod asks for a device, which is passed to the VM by
 	// VFIO and has no snapshot (ADR 0118 item 14).
 	ReasonDeviceAttached = "DeviceAttached"
+	// ReasonClaimMounted is a Sandbox whose Pod mounts a PersistentVolumeClaim, whose disk a VM
+	// restored from the snapshot would write to beside the first (ADR 0221 item 17).
+	ReasonClaimMounted = "ClaimMounted"
 	// ReasonVMNotRunning is a Sandbox whose VM is not running or sleeping, so there is nothing
 	// to snapshot.
 	ReasonVMNotRunning = "VMNotRunning"

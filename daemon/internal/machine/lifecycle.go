@@ -42,6 +42,9 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 	if err := s.refuseOrphan(ctx, id); err != nil {
 		return err
 	}
+	if err := s.settleInterrupted(ctx, id); err != nil {
+		return err
+	}
 	held := spec
 	if spec.OS != nil {
 		// Shared from resolving the name until the record is set, so
@@ -92,6 +95,10 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 	// An OS-form Machine's disks are drives of its boot, so it needs no hot-plug.
 	if spec.OS == nil && len(spec.Disks) > 0 && !s.driver.Info().has(CapabilityDiskHotplug) {
 		return fail(ErrUnsupported, "the Driver cannot hot-plug, so it cannot start a Machine with a disk")
+	}
+
+	if s.claims == nil && len(spec.Pod.claimVolumes()) > 0 {
+		return fail(ErrUnsupported, "the node carries no claim volumes")
 	}
 
 	// Shared from Locate until the record is set, so RemoveImage cannot pass
@@ -401,6 +408,11 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 		permitRefused = true
 		return fail(ErrPreconditionFailed, "starting is not permitted: %v", err)
 	}
+	claims, err := s.takeClaims(ctx, m)
+	if err != nil {
+		return err
+	}
+	defer claims.close()
 	// What is recorded before the boot: the new env and files, the end of a
 	// pending restart, and for a Machine with RestartOnBoot the boot this start
 	// begins in, so that a host that goes down during it is seen to (ADR 0062).
@@ -428,6 +440,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 	plan := bootPlan{
 		machine: m,
 		kernel:  kernel,
+		claims:  claims,
 		describe: func(ctx context.Context, boot BootSpec) (ProcessDescription, error) {
 			return s.driver.Describe(ctx, id, boot)
 		},
@@ -461,7 +474,7 @@ func (s *service) start(ctx context.Context, id MachineID, update *RunUpdate, ha
 					return err
 				}
 				images = refreshed.Images
-				if description.Pod, err = refreshed.guestPod(); err != nil {
+				if description.Pod, err = refreshed.guestPod(claims); err != nil {
 					return err
 				}
 			} else {
@@ -771,17 +784,20 @@ func (s *service) awaitVMMEnd(ctx context.Context, id MachineID) {
 }
 
 func (s *service) Pause(ctx context.Context, id MachineID) error {
-	return s.move(ctx, id, "pause", StateRunning, StatePaused, s.driver.Pause)
+	caller := ctx
+	return s.move(ctx, id, "pause", StateRunning, StatePaused, func(ctx context.Context, m Machine) error {
+		return s.pauseVM(ctx, caller, m)
+	})
 }
 
 func (s *service) Resume(ctx context.Context, id MachineID) error {
-	return s.move(ctx, id, "resume", StatePaused, StateRunning, s.driver.Resume)
+	return s.move(ctx, id, "resume", StatePaused, StateRunning, s.resumeVM)
 }
 
 // move takes a Machine from one state to the other through the Driver.
 // Already being in the target state succeeds; a failure leaves the state it
 // was in.
-func (s *service) move(ctx context.Context, id MachineID, call string, from, to State, effect func(context.Context, MachineID) error) error {
+func (s *service) move(ctx context.Context, id MachineID, call string, from, to State, effect func(context.Context, Machine) error) error {
 	defer s.lock(id)()
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
@@ -796,7 +812,7 @@ func (s *service) move(ctx context.Context, id MachineID, call string, from, to 
 	default:
 		return fail(ErrPreconditionFailed, "Machine %q is %s; %s needs %s", id, rec.Machine.State, call, from)
 	}
-	if err := effect(ctx, id); err != nil {
+	if err := effect(ctx, *rec.Machine); err != nil {
 		return fail(ErrFailed, "%s: %v", call, err)
 	}
 	next := rec.Machine.clone()

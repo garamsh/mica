@@ -27,17 +27,18 @@ use crate::v1alpha1::{
     BootStep as ProtoStep, CatchUpRequest, CatchUpResponse, CreateContainerRequest,
     CreateContainerResponse, DeleteContainerRequest, DeleteContainerResponse, DiskInUse, EntryKind,
     ExecOutputGone, ExecRequest, ExecResponse, FileEntry, FindDiskRequest, FindDiskResponse,
-    GrowDiskRequest, GrowDiskResponse, HealthRequest, HealthResponse, HelloRequest, HelloResponse,
-    Ids, ListFilesRequest, ListFilesResponse, NotBooted, OnlineVcpusRequest, OnlineVcpusResponse,
-    PatchFileRequest, PatchFileResponse, PluginRefused, ReadExecOutputRequest,
-    ReadExecOutputResponse, ReadFileRequest, ReadFileResponse, ReleaseDiskRequest,
-    ReleaseDiskResponse, RemoveFileRequest, RemoveFileResponse, ResizeTerminalRequest,
-    ResizeTerminalResponse, SearchFilesRequest, SearchFilesResponse, SignalRequest, SignalResponse,
-    StartContainerRequest, StartContainerResponse, StopContainerRequest, StopContainerResponse,
-    TerminateRequest, TerminateResponse, UpdateNetworkRequest, UpdateNetworkResponse,
-    WatchProbesRequest, WatchProbesResponse, WriteExecInputRequest, WriteExecInputResponse,
-    WriteFileRequest, WriteFileResponse, WrongFileKind, read_exec_output_response,
-    write_file_request,
+    FreezeClaimsRequest, FreezeClaimsResponse, GrowDiskRequest, GrowDiskResponse, HealthRequest,
+    HealthResponse, HelloRequest, HelloResponse, Ids, ListFilesRequest, ListFilesResponse,
+    NotBooted, OnlineVcpusRequest, OnlineVcpusResponse, PatchFileRequest, PatchFileResponse,
+    PluginRefused, ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest,
+    ReadFileResponse, ReleaseDiskRequest, ReleaseDiskResponse, RemoveFileRequest,
+    RemoveFileResponse, ResizeTerminalRequest, ResizeTerminalResponse, SearchFilesRequest,
+    SearchFilesResponse, SignalRequest, SignalResponse, StartContainerRequest,
+    StartContainerResponse, StopContainerRequest, StopContainerResponse, SyncClaimsRequest,
+    SyncClaimsResponse, TerminateRequest, TerminateResponse, ThawClaimsRequest, ThawClaimsResponse,
+    UpdateNetworkRequest, UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse,
+    WriteExecInputRequest, WriteExecInputResponse, WriteFileRequest, WriteFileResponse,
+    WrongFileKind, read_exec_output_response, write_file_request,
 };
 
 /// The contract versions the agent serves.
@@ -45,11 +46,13 @@ const API_VERSIONS: [&str; 1] = ["v1alpha1"];
 
 /// The features the agent serves, each a name and a major version, which `Hello` answers with
 /// those the client also serves.
-const FEATURES: [&str; 4] = [
+const FEATURES: [&str; 6] = [
     "terminal/v1",
     "plugins/v1",
     "remove-file/v1",
     "containers/v1",
+    "claims/v1",
+    "hold-output/v1",
 ];
 
 /// The features of `FEATURES` that the client lists, in the agent's order.
@@ -727,6 +730,30 @@ impl GuestService for Guest {
             })?
             .map_err(|error| disk_error("grow the disk", error))?;
         Ok(Response::new(GrowDiskResponse { size_bytes }))
+    }
+
+    async fn sync_claims(
+        &self,
+        _request: Request<SyncClaimsRequest>,
+    ) -> Result<Response<SyncClaimsResponse>, Status> {
+        self.boot.sync_claims().await?;
+        Ok(Response::new(SyncClaimsResponse {}))
+    }
+
+    async fn freeze_claims(
+        &self,
+        _request: Request<FreezeClaimsRequest>,
+    ) -> Result<Response<FreezeClaimsResponse>, Status> {
+        self.boot.freeze_claims().await?;
+        Ok(Response::new(FreezeClaimsResponse {}))
+    }
+
+    async fn thaw_claims(
+        &self,
+        _request: Request<ThawClaimsRequest>,
+    ) -> Result<Response<ThawClaimsResponse>, Status> {
+        self.boot.thaw_claims().await?;
+        Ok(Response::new(ThawClaimsResponse {}))
     }
 
     async fn online_vcpus(

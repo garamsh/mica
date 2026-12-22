@@ -186,6 +186,19 @@ service GuestService {
   // "plugins/v1".
   rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
 
+  // Write out what the guest holds of its claim volumes, however long that
+  // takes (ADR 0221). A write-out that fails, now or since the last call, fails
+  // the call. Feature "claims/v1", as the two that follow; each is safe to
+  // repeat and does nothing in a guest with no claim volume.
+  rpc SyncClaims(SyncClaimsRequest) returns (SyncClaimsResponse);
+  // Freeze the filesystems of the claim volumes, whole on their disks, so that
+  // a write to one waits. The agent thaws them itself 10 seconds after it took
+  // the request, counted while the VM runs, unless ThawClaims or CatchUp came
+  // first; a repeat counts them anew. A freeze that fails leaves none frozen.
+  rpc FreezeClaims(FreezeClaimsRequest) returns (FreezeClaimsResponse);
+  // Thaw the filesystems of the claim volumes. One not frozen is left as it is.
+  rpc ThawClaims(ThawClaimsRequest) returns (ThawClaimsResponse);
+
   // Whether the agent serves.
   rpc Health(HealthRequest) returns (HealthResponse);
   // Negotiate with the client: the agent's version, the contract versions it
@@ -245,6 +258,10 @@ enum VolumeMedium {
   // A Kubernetes image volume: the attached EROFS Volume.image_uuid names,
   // mounted read-only; every mount of it is read-only, and size_bytes is 0.
   VOLUME_MEDIUM_IMAGE = 3;
+  // A Kubernetes PersistentVolumeClaim (ADR 0221): the directory "volume" of
+  // the ext4 of the disk Volume.disk_uuid names, which the agent mounts and
+  // grows to its device. Feature "claims/v1".
+  VOLUME_MEDIUM_CLAIM = 4;
 }
 
 // A Pod's emptyDir volume (ADR 0193 item 7.1), or an image volume, which
@@ -258,6 +275,12 @@ message Volume {
   // For VOLUME_MEDIUM_IMAGE, the filesystem UUID of the attached image's
   // EROFS, in the form of BootRequest.image_uuid; empty for any other medium.
   string image_uuid = 4;
+  // For VOLUME_MEDIUM_CLAIM, the filesystem UUID of the claim's disk, in the
+  // form of BootRequest.image_uuid; empty for any other medium.
+  string disk_uuid = 5;
+  // For VOLUME_MEDIUM_CLAIM, the group the volume's top directory takes, with
+  // the setgid bit; 0 for none.
+  uint32 fs_group = 6;
 }
 
 // A volume bound into a container.
@@ -611,6 +634,18 @@ message GuestIdentity {
 
 message CatchUpResponse {}
 
+message SyncClaimsRequest {}
+
+message SyncClaimsResponse {}
+
+message FreezeClaimsRequest {}
+
+message FreezeClaimsResponse {}
+
+message ThawClaimsRequest {}
+
+message ThawClaimsResponse {}
+
 enum ExecStatus {
   EXEC_STATUS_UNSPECIFIED = 0;
   // The command did not start; the record's reason says why.
@@ -680,6 +715,17 @@ message ExecRequest {
   // the guest's own root, outside every container. An image-form guest refuses
   // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
   string container = 9;
+  // Hold the command for the client that follows its output: while the output
+  // the client has not taken fills what the agent keeps, the agent stops
+  // reading the command's output, so the command waits in its write as it does
+  // on a pipe. A read with after_offset says that everything before that offset
+  // was taken; one with tail_bytes says nothing. The stream of a read ends
+  // without a record once it has carried half of what the agent keeps, and the
+  // client reads again after the last byte it took. With no read opened for 4
+  // hours while the command waits, the command is held no longer. Unset, the
+  // agent keeps the newest bytes and the command never waits. Feature
+  // "hold-output/v1".
+  bool hold_output = 10;
 }
 
 // The window size of a terminal, in character cells. Each is 1 to 65535.
@@ -726,7 +772,8 @@ message OutputChunk {
 message ReadExecOutputResponse {
   oneof part {
     OutputChunk chunk = 1;
-    // Last message of the stream.
+    // Last message of the stream, except where ExecRequest.hold_output says a
+    // stream ends without it.
     ExecRecord record = 2;
   }
 }
@@ -1048,9 +1095,10 @@ message HelloResponse {
   // "terminal/v1"; a change a client could not detect otherwise, a call or a
   // field an older agent would ignore, is announced as one. The features of
   // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal;
-  // "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile; and
+  // "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
   // "containers/v1": BootRequest.pod, the container calls and the container
-  // field of the guest access calls.
+  // field of the guest access calls; and "hold-output/v1":
+  // ExecRequest.hold_output.
   repeated string features = 3;
 }
 

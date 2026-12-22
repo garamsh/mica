@@ -17,9 +17,9 @@ MODULES := $(shell GOTOOLCHAIN=$(GOTOOLCHAIN) go list -m -f '{{.Dir}}')
 OUTSIDE_WORK := tooling/protogen tooling/nfpm
 
 # The build tags of the tests that need real infrastructure: test-firecracker,
-# test-cloud-hypervisor, test-e2e and test-controller. vet, go fix and govulncheck
+# test-cloud-hypervisor, test-e2e, test-kubernetes and test-controller. vet, go fix and govulncheck
 # read the files behind them in a pass of their own.
-REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real
+REAL_TAGS := firecracker_real,cloud_hypervisor_real,e2e_real,envtest_real,kubernetes_real
 
 # Where build puts the static binary of mica.
 BIN := $(CURDIR)/bin
@@ -499,7 +499,10 @@ PACKAGE_PROGRAMS := daemon:micad daemon:micad-supervisor mica:mica shim:containe
 # node agent and mica-controller check their release window by (ADR 0188); a program that does not
 # link lib/release is not changed by it.
 RELEASE_STAMP = -ldflags='-X github.com/garamsh/mica/lib/release.version=$(VERSION)'
-packages: guest-initrd converter-initrd guest-kernel
+# PACKAGES_KERNEL is the target that makes the guest kernel of the packages: guest-kernel builds it
+# anew, and test-kubernetes takes the one that is there.
+PACKAGES_KERNEL ?= guest-kernel
+packages: guest-initrd converter-initrd $(PACKAGES_KERNEL)
 	@set -e; \
 	if [ "$(RELEASE_ARCH)" != amd64 ]; then echo "$@: the packages are amd64 only, not $(RELEASE_ARCH)" >&2; exit 1; fi; \
 	rm -rf $(PACKAGE_INPUTS) $(PACKAGES_DIR) $(TALOS_EXTENSION_DIR); \
@@ -532,6 +535,34 @@ REPOSITORY_DIR := $(BUILD)/repository
 REPOSITORY_URL ?= $(error REPOSITORY_URL is not set)
 repository:
 	packaging/repository.sh $(PACKAGES_DIR) $(REPOSITORY_DIR) $(REPOSITORY_URL)
+
+# test-kubernetes makes this machine a Kubernetes node that runs MICA (e2e/kubernetes/node.sh: k3s,
+# the package mica-node and the chart, built from this tree) and runs the tests of e2e/kubernetes/ on
+# it, Pods of mica-light with a claim among them. It changes the whole machine and takes nothing
+# back, so it needs MICA_DISPOSABLE_MACHINE=1, and with it sudo, KVM, Docker and helm. It is not part
+# of ci: the pipeline runs it on a full run (.github/workflows/kubernetes.yml). It takes the guest
+# kernel test-e2e boots, which is built only when it is missing.
+KUBERNETES_OUT := $(BUILD)/kubernetes
+KUBERNETES_VERSION := v0.0.0
+.PHONY: test-kubernetes
+test-kubernetes:
+	@if [ "$$MICA_DISPOSABLE_MACHINE" != 1 ]; then \
+	  echo "$@: this installs a Kubernetes node on this machine and takes nothing back; set MICA_DISPOSABLE_MACHINE=1 on one that is thrown away" >&2; exit 1; fi
+	$(MAKE) packages VERSION=$(KUBERNETES_VERSION) PACKAGES_KERNEL=$(GUEST_VMLINUX)
+	$(MAKE) bundle VERSION=$(KUBERNETES_VERSION)
+	tooling/k3s/fetch.sh tooling/k3s/target
+	@set -e; mkdir -p $(KUBERNETES_OUT); \
+	docker buildx create --name mica-kubernetes --driver docker-container >/dev/null; \
+	BUILDX_BUILDER=mica-kubernetes packaging/bundle/images.sh $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(KUBERNETES_OUT)/images; \
+	docker buildx rm mica-kubernetes; \
+	(cd e2e && go test -c -tags kubernetes_real -o $(KUBERNETES_OUT)/kubernetes.test ./kubernetes); \
+	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
+	node="sudo MICA_DISPOSABLE_MACHINE=1 e2e/kubernetes/node.sh"; \
+	$$node $(KUBERNETES_VERSION) $(PACKAGES_DIR) $(BUNDLE_DIR)/mica-chart-$(KUBERNETES_VERSION).tgz $(KUBERNETES_OUT)/images tooling/k3s/target || { $$node logs; exit 1; }; \
+	sudo MICA_DISPOSABLE_MACHINE=1 KUBECONFIG=/etc/rancher/k3s/k3s.yaml $(KUBERNETES_OUT)/kubernetes.test -test.v -test.parallel 8 -test.timeout 20m 2>&1 | tee "$$log"; \
+	n=$$(grep -c '^--- PASS: Test' "$$log" || true); \
+	echo "$@: $$n test(s) passed, selected by the kubernetes_real tag in e2e/kubernetes"; \
+	if [ "$$n" -eq 0 ] || grep -q '^FAIL\|^panic:\|^--- FAIL' "$$log" || ! grep -q '^PASS$$' "$$log"; then $$node logs; exit 1; fi
 
 # bundle builds the files of the install bundle (ADR 0120 item 4, ADR 0178) that a release carries as
 # assets, into $(BUNDLE_DIR) for VERSION: the chart as mica-chart-<VERSION>.tgz, the same objects

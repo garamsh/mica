@@ -219,6 +219,9 @@ func (s *Server) ServeListener(ctx context.Context, lis net.Listener) error {
 			case <-ctx.Done():
 				shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 				defer cancel()
+				// Shutdown waits for the open calls, and a call's command may wait
+				// for its client.
+				s.opts.Shim.EndCalls()
 				_ = srv.Shutdown(shutdown)
 				return
 			case <-tick.C:

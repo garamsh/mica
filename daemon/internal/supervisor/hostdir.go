@@ -232,7 +232,8 @@ func cloneDirectory(dir *os.File) (*os.File, error) {
 }
 
 // serveMain is the process serveCommand names. In its own mount namespace, which
-// shares nothing back, it attaches the detached clone of the directory it was
+// shares nothing back but follows the host's unmounts, so it keeps no volume of
+// a Pod that ended mounted (ADR 0221), it attaches the detached clone of the directory it was
 // given as descriptor 4 (see cloneDirectory) at the mount point and execs
 // virtiofsd, whose --shared-dir names that mount point: whatever virtiofsd opens
 // by that name is the directory that was opened beneath the root, and what is
@@ -247,8 +248,8 @@ func serveMain(args []string) int {
 		return fail("it is given the mount point, virtiofsd and its arguments")
 	}
 	mountPoint, virtiofsd, rest := args[0], args[1], args[2:]
-	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
-		return fail("make the mounts private: %v", err)
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_SLAVE, ""); err != nil {
+		return fail("keep the mounts from the host: %v", err)
 	}
 	if err := unix.MoveMount(directoryFD, "", unix.AT_FDCWD, mountPoint, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
 		return fail("mount the directory at %s: %v", mountPoint, err)

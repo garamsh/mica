@@ -217,6 +217,32 @@ func TestNodeAPIExecStreamsOutputAndExit(t *testing.T) {
 	assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, rt.state("pod-1"), "an exec wakes the VM")
 }
 
+// A command some of whose output was lost ends the stream with a line on stderr
+// and an exit that is no success, and is killed, since nobody reads the rest.
+func TestNodeAPIExecWhoseOutputWasLostFails(t *testing.T) {
+	srv, rt, _ := newNodeAPI(t)
+	rt.onExecRead = func(string) error {
+		return v1alpha2.NewOutputGone("the output before it was dropped", 9)
+	}
+	resp := call(t, srv, "alice", sandboxPath+"/exec", `{"command":["sleep","infinity"]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var events []nodeapi.ExecEvent
+	for dec := json.NewDecoder(resp.Body); ; {
+		var e nodeapi.ExecEvent
+		if err := dec.Decode(&e); err != nil {
+			require.ErrorIs(t, err, io.EOF)
+			break
+		}
+		events = append(events, e)
+	}
+	require.Len(t, events, 2)
+	assert.Equal(t, nodeapi.StreamStderr, events[0].Stream)
+	assert.Equal(t, "mica: 9 bytes of the command's output are missing\n", string(events[0].Data))
+	require.NotNil(t, events[1].Exit)
+	assert.Equal(t, int32(exitCutShort), events[1].Exit.Code)
+	assert.Contains(t, strings.Join(rt.callsMade(), "\n"), "SignalExec nodeapi-")
+}
+
 func TestNodeAPIProblems(t *testing.T) {
 	srv, _, _ := newNodeAPI(t)
 	for _, tc := range []struct {

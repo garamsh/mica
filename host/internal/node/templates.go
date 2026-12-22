@@ -451,7 +451,7 @@ var perPodMountPaths = []string{"/etc/hosts", "/etc/hostname", "/etc/resolv.conf
 // name or contents differ from one Pod to the next: the projected
 // service-account token (kube-api-access-<random>), or a file of perPodMountPaths.
 func perPodMount(m corev1.VolumeMount) bool {
-	return strings.HasPrefix(m.Name, "kube-api-access-") || slices.Contains(perPodMountPaths, path.Clean(m.MountPath))
+	return strings.HasPrefix(m.Name, tokenVolumePrefix) || slices.Contains(perPodMountPaths, path.Clean(m.MountPath))
 }
 
 // keyed answers containers as the template key sees them: without the mounts
@@ -762,7 +762,7 @@ func (s *Shim) templateStartFor(ctx context.Context, c *container, plan *podPlan
 	s.mu.Lock()
 	templates := s.templates
 	s.mu.Unlock()
-	if templates == nil || c.Pod.Namespace == "" || c.Pod.Name == "" || plan.spec == nil || hasFieldRef(*plan.spec) {
+	if templates == nil || c.Pod.Namespace == "" || c.Pod.Name == "" || plan.spec == nil || hasFieldRef(*plan.spec) || len(plan.claims) > 0 {
 		return nil, nil
 	}
 	return templates.start(ctx, nodeapi.Sandbox{Namespace: c.Pod.Namespace, Name: c.Pod.Name}, templateJob{handler: c.Handler, plan: plan, sandboxID: c.ID})

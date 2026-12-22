@@ -26,13 +26,19 @@ type bootPlan struct {
 	// restoredLayers are a restore's recorded plugin layers, which its saved
 	// state holds as it holds the recorded disks (ADR 0184).
 	restoredLayers []BlockDevice
+	// claims are the locked disks of the Machine's claim volumes, which follow
+	// the root disk in the VMM at a boot and at a restore (ADR 0221).
+	claims heldClaims
 	// newIdentity is set for a restore that gives the guest a new identity
 	// (BootSpec.NewIdentity).
 	newIdentity bool
 	// describe is the Driver's description of the VMM process.
 	describe func(ctx context.Context, boot BootSpec) (ProcessDescription, error)
-	// vmm is the Driver step that returns once the started VMM's VM runs.
+	// vmm is the Driver step that returns once the started VMM's VM runs, or,
+	// for a restore, is loaded and paused.
 	vmm func(ctx context.Context, boot BootSpec) error
+	// resume runs the VM a restore loaded; a boot has none.
+	resume func(ctx context.Context) error
 	// guest is the step that tells the guest what it needs, given the image as
 	// the node holds it. Its errors are framed by the plan. An OS-form boot has
 	// none.
@@ -102,7 +108,10 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	if err != nil {
 		return stopped(asFailure(err))
 	}
-	boot.Devices, boot.RecordedDisks = devices, append(restored, p.restoredLayers...)
+	if err := p.claims.give(m.User); err != nil {
+		return stopped(fail(ErrFailed, "%v", err))
+	}
+	boot.Devices, boot.RecordedDisks = append(devices, p.claims.devices()...), append(restored, p.restoredLayers...)
 	tap, err := s.network.Apply(ctx, id, m.User, m.Policy)
 	if err != nil {
 		return stopped(fail(ErrPreconditionFailed, "the network policy was not applied: %v", err))
@@ -116,12 +125,30 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	if err != nil {
 		return stopped(fail(ErrFailed, "describe the VMM process: %v", err))
 	}
-	if err := s.supervisor.Start(ctx, id, process.For(boot), m.User); err != nil {
+	process = process.For(boot)
+	process.HeldFiles = p.claims.locks()
+	if err := s.supervisor.Start(ctx, id, process, m.User); err != nil {
 		return stopped(fail(ErrFailed, "start the VMM process: %v", err))
 	}
 	up.vmm = true
+	if p.resume == nil {
+		if err := p.claims.renew(); err != nil {
+			return stopped(fail(ErrFailed, "%v", err))
+		}
+	}
 	if err := s.awaitVMM(ctx, id, func(ctx context.Context) error { return p.vmm(ctx, boot) }); err != nil {
 		return stopped(fail(ErrFailed, "%v%s", err, s.vmmOutput(ctx, id)))
+	}
+	if p.resume != nil {
+		// Between the load and the first vCPU: a load that failed leaves the
+		// snapshot as good as it was, and nothing runs on a claim whose
+		// generation is still the snapshot's (ADR 0221 item 13).
+		if err := p.claims.renew(); err != nil {
+			return stopped(fail(ErrFailed, "%v", err))
+		}
+		if err := s.awaitVMM(ctx, id, p.resume); err != nil {
+			return stopped(fail(ErrFailed, "%v%s", err, s.vmmOutput(ctx, id)))
+		}
 	}
 	if p.guest != nil {
 		if err := s.awaitGuest(ctx, p.guestWhile, func(ctx context.Context) error { return p.guest(ctx, image) }); err != nil {

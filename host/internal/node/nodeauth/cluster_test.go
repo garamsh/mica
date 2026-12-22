@@ -42,6 +42,9 @@ func newClusterAPI(t *testing.T) (*fakeCluster, *APIServer) {
 	mux.HandleFunc("GET /apis/agents.x-k8s.io/v1beta1/namespaces/team-a/sandboxes/ws-1", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"7","annotations":{"a":"b"}},"status":{"conditions":[{"type":"Ready","status":"True","reason":"R","message":"","lastTransitionTime":"2026-12-17T00:00:00Z"}]}}`)
 	})
+	mux.HandleFunc("GET /api/v1/namespaces/team-a/persistentvolumeclaims/data", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"spec":{"volumeName":"pvc-1","accessModes":["ReadWriteOnce"],"volumeMode":"Filesystem","resources":{"requests":{"storage":"3Gi"}}},"status":{"capacity":{"storage":"2Gi"}}}`)
+	})
 	patch := func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
@@ -92,6 +95,19 @@ func TestAPIServer_ReadsAPodAndASandbox(t *testing.T) {
 
 	_, err = api.Sandbox(t.Context(), nodeapi.Sandbox{Namespace: "team-a", Name: "other"})
 	assert.ErrorIs(t, err, node.ErrSandboxNotFound)
+}
+
+func TestAPIServer_ReadsAClaim(t *testing.T) {
+	_, api := newClusterAPI(t)
+	claim, err := api.PersistentVolumeClaim(t.Context(), "team-a", "data")
+	require.NoError(t, err)
+	assert.Equal(t, node.Claim{
+		VolumeName: "pvc-1", AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+		VolumeMode: corev1.PersistentVolumeFilesystem, Capacity: 2 << 30,
+	}, claim, "the capacity is the volume's, not what the claim asks for")
+
+	_, err = api.PersistentVolumeClaim(t.Context(), "team-a", "other")
+	assert.ErrorIs(t, err, node.ErrClaimNotFound)
 }
 
 func TestAPIServer_WritesByMergePatchAgainstTheVersionRead(t *testing.T) {

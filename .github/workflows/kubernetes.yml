@@ -1,0 +1,43 @@
+name: kubernetes
+
+# Makes the runner one real Kubernetes node with k3s, the package mica-node and the chart of the
+# tree, as docs/operations describes, and runs Pods of mica-light with a claim on it (make
+# test-kubernetes). ci.yml calls it on a full run, which the release procedure asks for before a tag,
+# and on a pull request that changes what makes the node; workflow_dispatch runs it alone.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kubernetes:
+    # A hosted runner label cannot be pinned. It names the version, and the setup action records what
+    # it resolved to. Moved by: the PM, when GitHub announces the label's retirement.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-dependency-path: |
+            **/go.sum
+      # make packages checks the .rpm files with rpm, which check-host installs.
+      - uses: ./.github/actions/check-host
+      - uses: ./.github/actions/erofs-downloads
+      # The guest kernel ci.yml's jobs keep, under the same key.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/guest-kernel/kernel-guest-naru
+          key: guest-kernel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('image/pkgs/kernel/**', 'image/pkgs/build.sh', 'image/pkgs/fetch.sh', 'image/pkgs/docker-bake.hcl', 'image/build.env') }}
+      - uses: ./.github/actions/kvm
+      - name: Run Pods with claims on a Kubernetes node
+        env:
+          MICA_DISPOSABLE_MACHINE: "1"
+        run: |
+          helm version --short
+          docker buildx version
+          make test-kubernetes

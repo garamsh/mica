@@ -89,6 +89,10 @@ type Config struct {
 	// (release 10). PodForm and Containers run only then, and are skipped on a node that does not
 	// serve them yet.
 	Pods bool
+	// ClaimDirectory is an empty directory of the node's host that stands for the filesystem of a
+	// claim, which Claims gives Machines and leaves the node's disk in. Without it Claims is
+	// skipped.
+	ClaimDirectory string
 	// Timeout bounds each call and each wait for an event; zero is 5 minutes, room for a boot of
 	// a real guest.
 	Timeout time.Duration
@@ -144,6 +148,7 @@ func Run(t *testing.T, cfg Config) {
 	t.Run("Hardware", func(t *testing.T) { Hardware(t, cfg) })
 	t.Run("PodForm", func(t *testing.T) { PodForm(t, cfg) })
 	t.Run("Containers", func(t *testing.T) { Containers(t, cfg) })
+	t.Run("Claims", func(t *testing.T) { Claims(t, cfg) })
 }
 
 // armedFor is the length the scenarios renew the deadline to: longer than any run of them.

@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -402,7 +401,9 @@ func (a *NodeAPI) pause(w http.ResponseWriter, r *http.Request, t *callTarget) {
 
 // exec runs a command in the VM, waking it first, and streams its output as
 // one ExecEvent per line until the line that carries its exit. Once the
-// stream has begun an error ends it without an exit line.
+// stream has begun an error ends it without an exit line, except that lost
+// output is a line on stderr and an exit that is no success. A command whose
+// output is no longer read is killed.
 func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	target, id := t.vm, t.id
 	var req nodeapi.ExecRequest
@@ -419,8 +420,14 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	if !ensureRunning(r.Context(), w, target, id) {
 		return
 	}
+	hold, err := holdsOutput(r.Context(), target.runtime)
+	if err != nil {
+		runtimeProblem(w, id, "read runtime info", err)
+		return
+	}
 	execID := "nodeapi-" + id
-	_, err := target.runtime.Exec(r.Context(), &v1alpha2.ExecRequest{
+	a.shim.holdCallExec(execID, callExec{Sandbox: target.key, Container: t.container, Signal: int32(sigKill)})
+	_, err = target.runtime.Exec(r.Context(), &v1alpha2.ExecRequest{
 		ExecId:         execID,
 		RequestId:      execID,
 		MachineId:      target.machineID,
@@ -430,8 +437,10 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		WorkingDir:     req.WorkingDir,
 		User:           req.User,
 		TimeoutSeconds: req.TimeoutSeconds,
+		HoldOutput:     hold,
 	})
 	if err != nil {
+		a.endUnstarted(execID, err)
 		runtimeProblem(w, id, "exec", err)
 		return
 	}
@@ -448,7 +457,9 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		}
 		return nil
 	}
+	var taken uint64
 	record, err := v1alpha2.ReadContainerOutput(r.Context(), target.runtime, target.machineID, t.container, execID, 0, func(chunk *v1alpha2.OutputChunk) error {
+		taken = chunk.GetOffset() + uint64(len(chunk.GetData()))
 		stream := nodeapi.StreamStdout
 		if chunk.GetStream() == v1alpha2.OutputStream_OUTPUT_STREAM_STDERR {
 			stream = nodeapi.StreamStderr
@@ -456,29 +467,32 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		return send(nodeapi.ExecEvent{Stream: stream, Data: chunk.GetData()})
 	})
 	if err != nil {
+		// Nothing reads the command's output or exit any more: it is killed
+		// rather than left to run, or to wait for a reader, in the VM.
+		a.shim.endCallExec(execID)
 		if r.Context().Err() != nil {
-			// The caller is gone, and nothing reads the command's output or
-			// exit: it is killed rather than left to run in the VM.
-			a.killExec(target, t.container, execID, id)
 			return
 		}
 		a.log.Warn("node API exec output", "request_id", id, "error", err)
+		if earliest, gone := v1alpha2.EarliestOffset(err); gone {
+			missing := missingOutput(earliest - min(taken, earliest))
+			_ = send(nodeapi.ExecEvent{Stream: nodeapi.StreamStderr, Data: []byte(missing + "\n")})
+			_ = send(nodeapi.ExecEvent{Exit: &nodeapi.ExecExit{Code: exitCutShort, Reason: missing}})
+		}
 		return
 	}
+	a.shim.dropCallExec(execID)
 	_ = send(nodeapi.ExecEvent{Exit: execExit(record)})
 }
 
-// execKillTimeout bounds the kill of a command whose caller went away.
-const execKillTimeout = 10 * time.Second
-
-// killExec kills a node API command whose caller disconnected.
-func (a *NodeAPI) killExec(target *vm, container, execID, id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), execKillTimeout)
-	defer cancel()
-	_, err := target.runtime.SignalExec(ctx, &v1alpha2.SignalExecRequest{MachineId: target.machineID, Container: container, ExecId: execID, Signal: int32(sigKill)})
-	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
-		a.log.Warn("node API exec: kill the command of a caller that disconnected", "request_id", id, "error", err)
+// endUnstarted forgets a command whose start failed with err, and ends it where
+// micad may have started it all the same: it gave no outcome.
+func (a *NodeAPI) endUnstarted(execID string, err error) {
+	if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_UNSPECIFIED {
+		a.shim.endCallExec(execID)
+		return
 	}
+	a.shim.dropCallExec(execID)
 }
 
 // execExit answers how an exec ended, as the node API states it.

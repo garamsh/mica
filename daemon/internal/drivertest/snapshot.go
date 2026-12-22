@@ -112,6 +112,8 @@ func ASnapshotRestoresAsANewMachineThatAnswersThroughGuestConn(t *testing.T, s S
 	}
 
 	require.NoError(t, d.Restore(ctx, "m2", spec2))
+	assert.False(t, answers("m2", 2*time.Second)(), "the VM is left paused")
+	require.NoError(t, d.Resume(ctx, "m2"))
 	require.Eventually(t, answers("m2", 5*time.Second), time.Minute, 500*time.Millisecond, "the Guest Agent never answered on the restored Machine")
 	assert.Eventually(t, answers("m1", 5*time.Second), 10*time.Second, 200*time.Millisecond, "the first Machine is unaffected by its restore")
 
@@ -215,6 +217,7 @@ func ARestoredMachineHoldsTheDiskItsSnapshotRecordedAsAHotPluggedDrive(t *testin
 
 	startLogged(t, s, p2.For(spec2), runs["m2"])
 	require.NoError(t, d.Restore(ctx, "m2", spec2))
+	require.NoError(t, d.Resume(ctx, "m2"))
 	require.Eventually(t, func() bool { return answers("m2") }, time.Minute, 500*time.Millisecond, "the Guest Agent never answered on the restored Machine")
 
 	linked, err := os.Stat(filepath.Join(runs["m2"], diskdevice.Name(0, data.Disk)))

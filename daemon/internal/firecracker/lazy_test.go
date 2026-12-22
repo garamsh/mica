@@ -140,7 +140,7 @@ func TestRestore_LoadsFromThePageServerOnceItsSocketIsThere(t *testing.T) {
 	assert.JSONEq(t, `{
 		"snapshot_path": "/snapshot/state",
 		"mem_backend": {"backend_type": "Uffd", "backend_path": "/run/memory.sock"},
-		"resume_vm": true,
+		"resume_vm": false,
 		"network_overrides": [{"iface_id": "eth0", "host_dev_name": "tap-m2"}]
 	}`, seen[1].Body)
 }

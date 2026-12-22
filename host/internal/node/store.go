@@ -66,8 +66,26 @@ type process struct {
 	// Relayed is how many output bytes were written to the stdio paths, so a
 	// relay started again after a restart writes none twice.
 	Relayed uint64 `json:"relayed,omitempty"`
+	// Missing is how many bytes of an exec's output, of those Relayed counts, no
+	// path got though a reader follows them, so the exec does not end as a
+	// success.
+	Missing uint64 `json:"missing,omitempty"`
+	// Notices are what an exec's reader is told at its end of what a node agent's
+	// end may have done to its streams. An exec with one does not end as a
+	// success.
+	Notices []string `json:"notices,omitempty"`
 	// InputWritten is how many input bytes were sent to micad.
 	InputWritten uint64 `json:"inputWritten,omitempty"`
+	// InputRest is input read from the stdin path after InputWritten that the
+	// command had not taken when the node agent stopped.
+	InputRest []byte `json:"inputRest,omitempty"`
+	// InputAwaited says no writer had opened the stdin path when the node
+	// agent stopped.
+	InputAwaited bool `json:"inputAwaited,omitempty"`
+	// InputEnded says the input's end was read from the stdin path, and
+	// InputClosed that nothing of it is left to relay.
+	InputEnded  bool `json:"inputEnded,omitempty"`
+	InputClosed bool `json:"inputClosed,omitempty"`
 	// Signalled is the last signal Kill delivered to a container's VM, so a
 	// VM seen stopped after it is answered as that signal ended it.
 	Signalled uint32 `json:"signalled,omitempty"`
@@ -142,6 +160,11 @@ type container struct {
 	// (ADR 0172). The snapshot is the node's, never deleted with the
 	// container.
 	FromTemplate *templateStart `json:"fromTemplate,omitempty"`
+	// Claims are the Pod's claims the VM has disks in.
+	Claims []heldClaim `json:"claims,omitempty"`
+	// Suspended says the VM, which has claims, was ended with its suspend
+	// snapshot kept: no Machine runs, and the Pod's processes end at their Kill.
+	Suspended bool `json:"suspended,omitempty"`
 }
 
 // templateStart is how a container's VM starts from its template's snapshot.
@@ -269,8 +292,11 @@ type podMemory struct {
 // records is everything the node agent keeps, as written to its state file.
 type records struct {
 	// Version is the file's format; a file of another is refused.
-	Version    int                   `json:"version"`
-	NextPID    uint32                `json:"nextPid"`
+	Version int    `json:"version"`
+	NextPID uint32 `json:"nextPid"`
+	// Stopped says the node agent that wrote the file stopped its relays, so
+	// every offset is what the paths took; one that was killed left it unset.
+	Stopped    bool                  `json:"stopped,omitempty"`
 	Containers map[string]*container `json:"containers"`
 	// Templates are the template snapshots the node holds, by their key.
 	Templates map[string]*templateSnapshot `json:"templates,omitempty"`
@@ -282,6 +308,9 @@ type records struct {
 	// Sandbox's namespace and name, which bound how long its Pod is kept
 	// from ending (ADR 0202).
 	SuspendFailures map[string]*suspendFailures `json:"suspendFailures,omitempty"`
+	// CallExecs are the node API's commands not known to have ended, by their
+	// exec id on micad.
+	CallExecs map[string]callExec `json:"callExecs,omitempty"`
 	// Reported are the Sandboxes the Reporter wrote its report on and has
 	// not taken it off, so a restarted node agent takes it off one whose
 	// Pod left the node meanwhile.
@@ -301,6 +330,8 @@ type suspendSnapshot struct {
 	// Images are the image digests of the Pod's containers when it was taken,
 	// by their Kubernetes names, which the next Pod's must match.
 	Images map[string]string `json:"images,omitempty"`
+	// Claims are the claims the VM had, which the next Pod's must match.
+	Claims []heldClaim `json:"claims,omitempty"`
 	// SandboxUID is the uid of the Sandbox it was taken for, and ContainerID
 	// the sandbox, the Pod's VM, it was taken of.
 	SandboxUID  string `json:"sandboxUid,omitempty"`

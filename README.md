@@ -4,6 +4,8 @@ MICA (Modular Isolated Computer Architecture) runs isolated computers. Each one 
 
 MICA runs on one Linux host, or on a Kubernetes cluster you run.
 
+The target of v1.0.0 is a computer that a person, a program or an agent can ask what it offers, and use its commands, files and chosen devices (screen, pointer, keyboard, sound) through one contract, on a cluster or on one host. It is accepted and not built: [docs/architecture/v1.md](./docs/architecture/v1.md).
+
 ## What works today
 
 - **An isolated computer from a container image.** Each runs in a virtual machine of its own, on Firecracker or Cloud Hypervisor. It can be started, stopped, paused, saved to disk with its memory and restored on the same node.

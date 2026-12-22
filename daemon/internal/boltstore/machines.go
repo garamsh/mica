@@ -49,7 +49,10 @@ func (s *MachineStore) Save(ctx context.Context, r machine.Record) error {
 	if err != nil {
 		return fmt.Errorf("record %q: %w", r.ID, err)
 	}
-	j := storedRecord{ID: r.ID, Machine: stored, Request: storedRequest{ID: r.Request.ID, Snapshot: r.Request.Snapshot, Spec: spec}}
+	j := storedRecord{ID: r.ID, Machine: stored, Request: storedRequest{ID: r.Request.ID, Snapshot: r.Request.Snapshot, Spec: spec, Interrupted: r.Request.Interrupted}}
+	for _, c := range r.Request.Claims {
+		j.Request.Claims = append(j.Request.Claims, storedClaimPath(c))
+	}
 	if !r.Request.FailedAt.IsZero() {
 		j.Request.FailedAt = r.Request.FailedAt.UnixNano()
 	}
@@ -58,7 +61,7 @@ func (s *MachineStore) Save(ctx context.Context, r machine.Record) error {
 		if !ok {
 			return fmt.Errorf("record %q: unknown outcome kind %v", r.ID, f.Kind)
 		}
-		j.Request.Failure = &failureJSON{Kind: name, Reason: f.Reason}
+		j.Request.Failure = &failureJSON{Kind: name, Reason: f.Reason, StaleVolume: f.StaleVolume}
 	}
 	raw, err := json.Marshal(j)
 	if err != nil {
@@ -190,7 +193,10 @@ func decode(raw []byte) (machine.Record, error) {
 	if err != nil {
 		return machine.Record{}, fmt.Errorf("decode the record: %w", err)
 	}
-	r := machine.Record{ID: j.ID, Machine: m, Request: machine.Request{ID: j.Request.ID, Snapshot: j.Request.Snapshot, Spec: spec}}
+	r := machine.Record{ID: j.ID, Machine: m, Request: machine.Request{ID: j.Request.ID, Snapshot: j.Request.Snapshot, Spec: spec, Interrupted: j.Request.Interrupted}}
+	for _, c := range j.Request.Claims {
+		r.Request.Claims = append(r.Request.Claims, machine.ClaimPath(c))
+	}
 	if j.Request.FailedAt != 0 {
 		r.Request.FailedAt = time.Unix(0, j.Request.FailedAt).UTC()
 	}
@@ -199,7 +205,7 @@ func decode(raw []byte) (machine.Record, error) {
 		if !ok {
 			return machine.Record{}, fmt.Errorf("the record names the unknown outcome kind %q", f.Kind)
 		}
-		r.Request.Failure = machine.NewError(kind, "%s", f.Reason)
+		r.Request.Failure = &machine.Error{Kind: kind, Reason: f.Reason, StaleVolume: f.StaleVolume}
 	}
 	return r, nil
 }

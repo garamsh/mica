@@ -148,6 +148,10 @@ func (s *Snapshotter) take(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 			snap.Status.Node, snap.Status.Handler = s.node, handler
 			return s.fail(ctx, snap, workspaceapi.ReasonDeviceAttached, refused)
 		}
+		if claims := s.shim.claimsOf(sandbox); len(claims) > 0 {
+			snap.Status.Node, snap.Status.Handler = s.node, handler
+			return s.fail(ctx, snap, workspaceapi.ReasonClaimMounted, fmt.Sprintf("the Pod mounts a claim in its volume %q, which a VM restored from the snapshot would write to beside this one", claims[0].Volume))
+		}
 		if !snap.HasFinalizer() {
 			rv, err := s.snapshots.SetSnapshotFinalizers(ctx, snap, append(slices.Clone(snap.Finalizers), workspaceapi.SnapshotFinalizer))
 			if err != nil {
@@ -385,7 +389,8 @@ func (s *Shim) sandboxVM(sandbox nodeapi.Sandbox) (handler string, held, running
 // snapshotSandbox snapshots the VM of the Pod a Sandbox runs as into the
 // snapshot id and answers its digest. A VM asleep on the node's disk is
 // woken first, since its Machine is ended; a VM paused in memory stays
-// paused. The VM is held in use and turning meanwhile, so it is neither
+// paused, and one with claims is left paused, also when the snapshot failed.
+// The VM is held in use and turning meanwhile, so it is neither
 // paused nor moved to the disk under the snapshot.
 func (s *Shim) snapshotSandbox(ctx context.Context, sandbox nodeapi.Sandbox, id string) (string, error) {
 	target, _ := s.vmOf(sandbox)
@@ -404,6 +409,9 @@ func (s *Shim) snapshotSandbox(ctx context.Context, sandbox nodeapi.Sandbox, id 
 	defer s.sleep.turning(target.key)()
 	if _, onDisk := s.onDisk(target); onDisk {
 		return "", fmt.Errorf("%w: it went back to the node's disk", errNotAwake)
+	}
+	if err := s.pauseForSnapshot(ctx, target); err != nil {
+		return "", err
 	}
 	resp, err := target.runtime.SnapshotMachine(ctx, &v1alpha2.SnapshotMachineRequest{SnapshotId: id, RequestId: attemptID("snapshot-" + id), MachineId: target.machineID})
 	if err != nil {

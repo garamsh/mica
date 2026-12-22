@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -389,6 +389,9 @@ func (g *Guest) Boot(ctx context.Context, id machine.MachineID, boot machine.Gue
 		if boot.Pod != nil && !slices.Contains(booted.Agent.Features, machine.FeatureContainers) {
 			return machine.ErrPodUnsupported
 		}
+		if boot.Pod.HasClaims() && !slices.Contains(booted.Agent.Features, machine.FeatureClaims) {
+			return machine.ErrClaimsUnsupported
+		}
 		// The time is read here, after the agent has answered: the agent
 		// listens some time after the VMM starts.
 		req.HostUnixNanos = hostUnixNanos(boot.Clock)
@@ -480,6 +483,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 			Stdin:          spec.Stdin,
 			TimeoutSeconds: spec.TimeoutSeconds,
 			Terminal:       terminalSize(spec.Terminal),
+			HoldOutput:     spec.HoldOutput,
 		})
 		if err != nil {
 			return err
@@ -508,15 +512,16 @@ func (g *Guest) ResizeTerminal(ctx context.Context, id machine.MachineID, exec m
 }
 
 // ReadExecOutput implements machine.Guest. A stream that breaks is resumed
-// after the last byte passed on, and from the tail again if none was.
-func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, after, tail uint64, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
+// after the last byte passed on, and from the tail again if none was; one of a
+// held command that passed bytes on ends the read.
+func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec machine.ExecID, read machine.OutputRead, send func(machine.OutputChunk) error) (machine.ExecRecord, error) {
 	var record machine.ExecRecord
-	next := after
+	next := read.After
 	var passed bool
 	err := g.run(ctx, id, opExec, func(c guestv1alpha1.GuestServiceClient) error {
 		req := &guestv1alpha1.ReadExecOutputRequest{ExecId: string(exec), Container: machine.ContainerOf(ctx), AfterOffset: next}
 		if !passed {
-			req.TailBytes = tail
+			req.TailBytes = read.Tail
 		}
 		stream, err := c.ReadExecOutput(ctx, req)
 		if err != nil {
@@ -525,7 +530,11 @@ func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec m
 		for {
 			msg, err := stream.Recv()
 			if err == io.EOF {
-				return errCut
+				err = errCut
+			}
+			if err != nil && read.Held && passed && reset(err) {
+				record = machine.ExecRecord{ID: exec, Status: machine.ExecStarted}
+				return nil
 			}
 			if err != nil {
 				return err
@@ -879,6 +888,30 @@ func (g *Guest) SearchFiles(ctx context.Context, id machine.MachineID, path, pat
 	})
 }
 
+// SyncClaims implements machine.Guest (ADR 0221).
+func (g *Guest) SyncClaims(ctx context.Context, id machine.MachineID) error {
+	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.SyncClaims(ctx, &guestv1alpha1.SyncClaimsRequest{})
+		return err
+	})
+}
+
+// FreezeClaims implements machine.Guest (ADR 0221).
+func (g *Guest) FreezeClaims(ctx context.Context, id machine.MachineID) error {
+	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.FreezeClaims(ctx, &guestv1alpha1.FreezeClaimsRequest{})
+		return err
+	})
+}
+
+// ThawClaims implements machine.Guest (ADR 0221).
+func (g *Guest) ThawClaims(ctx context.Context, id machine.MachineID) error {
+	return g.run(ctx, id, opOther, func(c guestv1alpha1.GuestServiceClient) error {
+		_, err := c.ThawClaims(ctx, &guestv1alpha1.ThawClaimsRequest{})
+		return err
+	})
+}
+
 // podForm is the Pod-form part of a boot as the agent takes it.
 func podForm(p *machine.GuestPod) *guestv1alpha1.PodForm {
 	form := &guestv1alpha1.PodForm{ShareProcessNamespace: p.ShareProcessNamespace}
@@ -891,8 +924,10 @@ func podForm(p *machine.GuestPod) *guestv1alpha1.PodForm {
 			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_MEMORY
 		case machine.VolumeImage:
 			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_IMAGE
+		case machine.VolumeClaim:
+			medium = guestv1alpha1.VolumeMedium_VOLUME_MEDIUM_CLAIM
 		}
-		form.Volumes = append(form.Volumes, &guestv1alpha1.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, ImageUuid: v.ImageUUID})
+		form.Volumes = append(form.Volumes, &guestv1alpha1.Volume{Name: v.Name, Medium: medium, SizeBytes: v.SizeBytes, ImageUuid: v.ImageUUID, DiskUuid: v.DiskUUID, FsGroup: v.FSGroup})
 	}
 	return form
 }

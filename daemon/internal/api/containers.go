@@ -11,6 +11,7 @@ var volumeMedia = map[v1alpha2.VolumeMedium]machine.VolumeMedium{
 	v1alpha2.VolumeMedium_VOLUME_MEDIUM_DISK:   machine.VolumeDisk,
 	v1alpha2.VolumeMedium_VOLUME_MEDIUM_MEMORY: machine.VolumeMemory,
 	v1alpha2.VolumeMedium_VOLUME_MEDIUM_IMAGE:  machine.VolumeImage,
+	v1alpha2.VolumeMedium_VOLUME_MEDIUM_CLAIM:  machine.VolumeClaim,
 }
 
 var containerStates = map[machine.ContainerState]v1alpha2.ContainerState{
@@ -32,6 +33,7 @@ func podOf(in *v1alpha2.PodForm) *machine.PodSpec {
 		}
 		pod.Volumes = append(pod.Volumes, machine.Volume{
 			Name: v.GetName(), Medium: medium, SizeBytes: v.GetSizeBytes(), Image: machine.ImageDigest(v.GetImageDigest()),
+			HostPath: v.GetHostPath(), FSGroup: v.GetFsGroup(),
 		})
 	}
 	return pod
@@ -41,7 +43,7 @@ func podOf(in *v1alpha2.PodForm) *machine.PodSpec {
 func podToWire(p *machine.PodSpec) *v1alpha2.PodForm {
 	out := &v1alpha2.PodForm{ShareProcessNamespace: p.ShareProcessNamespace}
 	for _, v := range p.Volumes {
-		wire := &v1alpha2.Volume{Name: v.Name, SizeBytes: v.SizeBytes, ImageDigest: string(v.Image)}
+		wire := &v1alpha2.Volume{Name: v.Name, SizeBytes: v.SizeBytes, ImageDigest: string(v.Image), HostPath: v.HostPath, FsGroup: v.FSGroup}
 		for w, m := range volumeMedia {
 			if m == v.Medium {
 				wire.Medium = w
