@@ -389,8 +389,8 @@ func (s *Shim) sandboxVM(sandbox nodeapi.Sandbox) (handler string, held, running
 // snapshotSandbox snapshots the VM of the Pod a Sandbox runs as into the
 // snapshot id and answers its digest. A VM asleep on the node's disk is
 // woken first, since its Machine is ended; a VM paused in memory stays
-// paused, and one with claims is left paused, or running again when the
-// snapshot failed. The VM is held in use and turning meanwhile, so it is neither
+// paused, and one with claims is left paused, also when the snapshot failed.
+// The VM is held in use and turning meanwhile, so it is neither
 // paused nor moved to the disk under the snapshot.
 func (s *Shim) snapshotSandbox(ctx context.Context, sandbox nodeapi.Sandbox, id string) (string, error) {
 	target, _ := s.vmOf(sandbox)
@@ -410,13 +410,11 @@ func (s *Shim) snapshotSandbox(ctx context.Context, sandbox nodeapi.Sandbox, id 
 	if _, onDisk := s.onDisk(target); onDisk {
 		return "", fmt.Errorf("%w: it went back to the node's disk", errNotAwake)
 	}
-	undo, err := s.pauseForSnapshot(ctx, target)
-	if err != nil {
+	if err := s.pauseForSnapshot(ctx, target); err != nil {
 		return "", err
 	}
 	resp, err := target.runtime.SnapshotMachine(ctx, &v1alpha2.SnapshotMachineRequest{SnapshotId: id, RequestId: attemptID("snapshot-" + id), MachineId: target.machineID})
 	if err != nil {
-		undo()
 		return "", err
 	}
 	return resp.GetDigest(), nil

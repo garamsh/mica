@@ -94,10 +94,48 @@ type Suspender struct {
 	keepGrace time.Duration
 	log       *slog.Logger
 	now       func() time.Time
-	// mu runs one Kill's suspend and signal, or one pass, at a time, so none
-	// sees another's record half written: of two Kills of one container, such
-	// as the kubelet's TERM and its KILL, the second sees the VM signalled.
-	mu sync.Mutex
+	// turns has one lock per Sandbox (see turn).
+	mu    sync.Mutex
+	turns map[string]*sandboxTurn
+}
+
+// sandboxTurn is a Sandbox's lock and how many hold it or wait for it.
+type sandboxTurn struct {
+	sync.Mutex
+	users int
+}
+
+// turn runs one Kill's suspend and signal, or a pass's look at the Sandbox, at
+// a time, so none sees another's record half written: of two Kills of one
+// container, such as the kubelet's TERM and its KILL, the second sees the VM
+// signalled. Other Sandboxes go on meanwhile, since a suspend takes as long as
+// its VM has data to write out.
+func (sp *Suspender) turn(ref nodeapi.Sandbox) (release func()) {
+	key := suspendKey(ref)
+	sp.mu.Lock()
+	t := sp.turns[key]
+	if t == nil {
+		t = &sandboxTurn{}
+		sp.turns[key] = t
+	}
+	t.users++
+	sp.mu.Unlock()
+	t.Lock()
+	return func() {
+		t.Unlock()
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		if t.users--; t.users == 0 {
+			delete(sp.turns, key)
+		}
+	}
+}
+
+// inTurn says whether a Sandbox's turn is taken.
+func (sp *Suspender) inTurn(ref nodeapi.Sandbox) bool {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.turns[suspendKey(ref)] != nil
 }
 
 // NewSuspender answers the Suspender of shim's VMs on the node named node and
@@ -110,7 +148,7 @@ func NewSuspender(shim *Shim, api SuspendResources, pods PodReader, node string,
 	if keepGrace == 0 {
 		keepGrace = DefaultSuspendKeepGrace
 	}
-	s := &Suspender{shim: shim, api: api, pods: pods, node: node, interval: interval, keepGrace: keepGrace, log: log, now: time.Now}
+	s := &Suspender{shim: shim, api: api, pods: pods, node: node, interval: interval, keepGrace: keepGrace, log: log, now: time.Now, turns: map[string]*sandboxTurn{}}
 	shim.mu.Lock()
 	shim.suspends = s
 	shim.mu.Unlock()
@@ -129,7 +167,7 @@ func suspendSnapshotID(containerID string) string { return "suspend-" + containe
 // leaves the VM running, so the Pod does not end without its memory. Every
 // signal Kill delivers to a container's own process or the sandbox's VM is
 // preceded by this. Kill calls the answered release once it has signalled:
-// until then no other suspend or pass runs, so a later Kill sees the VM
+// until then no other suspend or pass of the Sandbox runs, so a later Kill sees the VM
 // signalled and the snapshot kept.
 func (s *Shim) suspendFirst(ctx context.Context, id string) (release func(), err error) {
 	s.mu.Lock()
@@ -147,12 +185,13 @@ func (s *Shim) suspendFirst(ctx context.Context, id string) (release func(), err
 	if sp == nil || p.Namespace == "" || p.Name == "" {
 		return func() {}, nil
 	}
-	sp.mu.Lock()
-	if err := sp.suspend(ctx, nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}, vmID, handler); err != nil {
-		sp.mu.Unlock()
+	ref := nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}
+	release = sp.turn(ref)
+	if err := sp.suspend(ctx, ref, vmID, handler); err != nil {
+		release()
 		return nil, err
 	}
-	return sp.mu.Unlock, nil
+	return release, nil
 }
 
 // suspendRecord answers a copy of the Sandbox's suspend record, or nil.
@@ -191,7 +230,7 @@ func (s *Shim) stopping(containerID string) bool {
 // A suspend that fails refuses the Kill until it has failed
 // maxSuspendAttempts times or the Pod's grace period has passed since it
 // first did; then the Pod ends without its memory (see endOrRetry).
-// The caller holds sp.mu.
+// The caller has the Sandbox's turn.
 func (sp *Suspender) suspend(ctx context.Context, ref nodeapi.Sandbox, containerID, handler string) error {
 	if sp.shim.suspendGaveUp(ref, containerID) {
 		return nil
@@ -710,42 +749,49 @@ func (sp *Suspender) Run(ctx context.Context) {
 // names or that is older than its VM, which still runs, not stopped by a
 // Kill, while the Sandbox is no longer Suspended. Within keepGrace a Sandbox
 // read that names no snapshot or another mode is not taken as later than the
-// suspend, and a Sandbox that cannot be read deletes nothing.
+// suspend, and a Sandbox that cannot be read deletes nothing. A Sandbox whose
+// Kill runs is left to the next pass.
 func (sp *Suspender) pass(ctx context.Context) {
-	sp.mu.Lock()
-	defer sp.mu.Unlock()
 	sp.shim.mu.Lock()
-	recs := map[string]suspendSnapshot{}
-	for key, rec := range sp.shim.recs.Suspended {
-		recs[key] = *rec
-	}
+	keys := slices.Sorted(maps.Keys(sp.shim.recs.Suspended))
 	sp.shim.mu.Unlock()
 	if err := sp.shim.forgetEndedSuspendFailures(); err != nil {
 		sp.log.Warn("forget the failed suspends of ended VMs", "error", err)
 	}
-	for _, key := range slices.Sorted(maps.Keys(recs)) {
-		rec := recs[key]
-		ref := sandboxOfKey(key)
-		obj, err := sp.api.Sandbox(ctx, ref)
-		switch {
-		case errors.Is(err, ErrSandboxNotFound):
-			err = sp.discard(ctx, ref, rec, false)
-		case err != nil:
-		case rec.SandboxUID != "" && obj.UID != rec.SandboxUID:
-			err = sp.discard(ctx, ref, rec, false)
-		case rec.Restored:
-			err = sp.release(ctx, ref, rec)
-		case !rec.Annotated, namesAnother(obj, rec.Snapshot.ID):
-			err = sp.discard(ctx, ref, rec, true)
-		case sp.now().Before(rec.AnnotatedAt.Add(sp.keepGrace)):
-		case !namesSnapshot(obj, rec.Snapshot.ID):
-			err = sp.discard(ctx, ref, rec, true)
-		case obj.OperatingMode != workspaceapi.OperatingModeSuspended && !sp.shim.stopping(rec.ContainerID):
-			err = sp.discard(ctx, ref, rec, true)
+	for _, key := range keys {
+		if ref := sandboxOfKey(key); !sp.inTurn(ref) {
+			sp.lookAfter(ctx, ref)
 		}
-		if err != nil {
-			sp.log.Warn("look after a suspend snapshot", "namespace", ref.Namespace, "name", ref.Name, "snapshot", rec.Snapshot.ID, "error", err)
-		}
+	}
+}
+
+// lookAfter is pass for one Sandbox.
+func (sp *Suspender) lookAfter(ctx context.Context, ref nodeapi.Sandbox) {
+	defer sp.turn(ref)()
+	held := sp.shim.suspendRecord(ref)
+	if held == nil {
+		return
+	}
+	rec := *held
+	obj, err := sp.api.Sandbox(ctx, ref)
+	switch {
+	case errors.Is(err, ErrSandboxNotFound):
+		err = sp.discard(ctx, ref, rec, false)
+	case err != nil:
+	case rec.SandboxUID != "" && obj.UID != rec.SandboxUID:
+		err = sp.discard(ctx, ref, rec, false)
+	case rec.Restored:
+		err = sp.release(ctx, ref, rec)
+	case !rec.Annotated, namesAnother(obj, rec.Snapshot.ID):
+		err = sp.discard(ctx, ref, rec, true)
+	case sp.now().Before(rec.AnnotatedAt.Add(sp.keepGrace)):
+	case !namesSnapshot(obj, rec.Snapshot.ID):
+		err = sp.discard(ctx, ref, rec, true)
+	case obj.OperatingMode != workspaceapi.OperatingModeSuspended && !sp.shim.stopping(rec.ContainerID):
+		err = sp.discard(ctx, ref, rec, true)
+	}
+	if err != nil {
+		sp.log.Warn("look after a suspend snapshot", "namespace", ref.Namespace, "name", ref.Name, "snapshot", rec.Snapshot.ID, "error", err)
 	}
 }
 

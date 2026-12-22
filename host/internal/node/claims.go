@@ -220,33 +220,22 @@ func (s *Shim) claimsOf(sandbox nodeapi.Sandbox) []heldClaim {
 }
 
 // pauseForSnapshot pauses the VM of target when it has claims, whose snapshot
-// micad takes of a paused VM alone, and answers the call that has it run on.
+// micad takes of a paused VM alone. A suspend that fails wakes it (see runOn).
 // The caller holds target's turning lock.
-func (s *Shim) pauseForSnapshot(ctx context.Context, target *vm) (undo func(), err error) {
+func (s *Shim) pauseForSnapshot(ctx context.Context, target *vm) error {
 	s.mu.Lock()
 	c := s.recs.Containers[target.key]
 	claims := c != nil && len(c.Claims) > 0
 	s.mu.Unlock()
 	if !claims {
-		return func() {}, nil
+		return nil
 	}
 	resp, err := target.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: target.machineID})
-	if err != nil {
-		return nil, err
+	if err != nil || resp.GetMachine().GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return err
 	}
-	if resp.GetMachine().GetState() != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
-		return func() {}, nil
-	}
-	if _, err := target.runtime.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: target.machineID}); err != nil {
-		return nil, err
-	}
-	return func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suspendCleanupTimeout)
-		defer cancel()
-		if _, err := target.runtime.ResumeMachine(ctx, &v1alpha2.ResumeMachineRequest{MachineId: target.machineID}); err != nil {
-			s.log.Warn("resume a VM whose snapshot was not taken", "machine", target.machineID, "error", err)
-		}
-	}, nil
+	_, err = target.runtime.PauseMachine(ctx, &v1alpha2.PauseMachineRequest{MachineId: target.machineID})
+	return err
 }
 
 // runOn wakes the VM of a Sandbox with claims, which a suspend that did not
