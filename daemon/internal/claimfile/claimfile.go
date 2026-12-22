@@ -446,6 +446,23 @@ func (c *claim) grow(root *os.Root, capacity uint64) error {
 	return nil
 }
 
+// requireEmpty refuses a lost+found with files in it: a repair of the claim's
+// filesystem may have moved the disk there, which a new one would hide.
+func requireEmpty(root *os.Root, name string) error {
+	d, err := root.OpenFile(name, os.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	switch _, err := d.ReadDir(1); {
+	case errors.Is(err, io.EOF):
+		return nil
+	case err != nil:
+		return fmt.Errorf("list %s of the claim: %w", name, err)
+	}
+	return refused("its %s is not empty, and a repair of its filesystem may have moved a VM's disk there; put %s back at the claim's top, or empty %s", name, volumeDir, name)
+}
+
 // create makes the disk of a claim that has none, whole or not at all.
 func (cs *Claims) create(ctx context.Context, root *os.Root, capacity uint64) (err error) {
 	// Locked, so that no two creations on the node run in one claim and what an
@@ -466,7 +483,13 @@ func (cs *Claims) create(ctx context.Context, root *os.Root, capacity uint64) (e
 		return fmt.Errorf("list the claim: %w", err)
 	}
 	for _, e := range entries {
-		if e.Name() != "lost+found" && !strings.HasPrefix(e.Name(), newPrefix) {
+		if e.Name() == "lost+found" && e.IsDir() {
+			if err := requireEmpty(root, e.Name()); err != nil {
+				return err
+			}
+			continue
+		}
+		if !strings.HasPrefix(e.Name(), newPrefix) {
 			return refused("it already holds other files, %q among them, and a VM keeps its files in a disk image of its own; use an empty claim", e.Name())
 		}
 	}

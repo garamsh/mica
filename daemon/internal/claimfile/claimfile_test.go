@@ -72,6 +72,21 @@ func TestTake_RefusesAClaimThatHoldsOtherFilesAndChangesNothing(t *testing.T) {
 	assert.Len(t, entries, 1)
 }
 
+// A repair of the claim's filesystem moves what lost its name to lost+found,
+// which may be the disk.
+func TestTake_RefusesAClaimWhoseRepairMayHaveMovedTheDisk(t *testing.T) {
+	c, dir := newClaims(t), t.TempDir()
+	found := filepath.Join(dir, "lost+found", "#12")
+	require.NoError(t, os.MkdirAll(found, 0o700))
+	_, err := c.Take(context.Background(), dir, capacity)
+	require.ErrorIs(t, err, machine.ErrClaimRefused)
+	assert.ErrorContains(t, err, "lost+found")
+	assert.NoDirExists(t, filepath.Join(dir, ".mica-volume"))
+
+	require.NoError(t, os.Remove(found))
+	taken(t, c, dir, capacity)
+}
+
 // The kubelet makes the directory of a subPath in the claim once a Pod used it.
 func TestTake_LeavesOtherEntriesBesideItsDiskAlone(t *testing.T) {
 	c, dir := newClaims(t), t.TempDir()
