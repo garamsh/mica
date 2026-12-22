@@ -21,6 +21,9 @@ type schema struct {
 	Type       string            `json:"type"`
 	Properties map[string]schema `json:"properties"`
 	Items      *schema           `json:"items"`
+	MaxLength  int               `json:"maxLength"`
+	Pattern    string            `json:"pattern"`
+	Enum       []string          `json:"enum"`
 }
 
 type crd struct {

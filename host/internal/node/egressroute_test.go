@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/garamsh/sluice/egressapi"
+	"github.com/garamsh/sluice/sealed"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -463,4 +464,60 @@ func TestEgress_SeesAPrincipalSetOnTheSandboxLater(t *testing.T) {
 	ws := gw.table(t).Workspaces[0]
 	assert.Equal(t, "p", ws.Principal)
 	assert.Len(t, ws.Bindings, 2, "the connection route is bound now")
+}
+
+// pathRoute is an LLM route to a gateway that serves the model API below a path of its own.
+func pathRoute() workspaceapi.EgressRoute {
+	r := llmRoute("anthropic", "anthropic-key")
+	r.Spec.LLM.BasePath, r.Spec.LLM.KeyHeader = "/api", egressapi.KeyHeaderAuthorization
+	return r
+}
+
+func TestEgress_GivesTheGatewayARoutesBasePathAndKeyHeaderAndSealsEachChangeAgain(t *testing.T) {
+	routes := routeFixture()
+	routes.items[0] = pathRoute()
+	e, gw, _ := newRouteEgress(t, routes, testLog())
+	require.NoError(t, e.sync(t.Context()))
+
+	check := func(basePath, keyHeader string, sets int) {
+		t.Helper()
+		assert.Equal(t, sets, gw.sets)
+		llm, ok := gw.workspace(t, vmAddress).LLMBinding("anthropic")
+		require.True(t, ok)
+		assert.Equal(t, basePath, llm.LLM.BasePath)
+		assert.Equal(t, keyHeader, llm.LLM.KeyHeader)
+		assert.Equal(t, egressapi.Value(anthropicKey), llm.Value, "the gateway opens the value, so the seal binds the fields it was set with")
+	}
+	check("/api", egressapi.KeyHeaderAuthorization, 1)
+
+	routes.items[0].Spec.LLM.BasePath = "/api/v2"
+	require.NoError(t, e.sync(t.Context()))
+	check("/api/v2", egressapi.KeyHeaderAuthorization, 2)
+
+	routes.items[0].Spec.LLM.KeyHeader = egressapi.KeyHeaderXAPIKey
+	require.NoError(t, e.sync(t.Context()))
+	check("/api/v2", egressapi.KeyHeaderXAPIKey, 3)
+}
+
+// A route that names neither setting is set and sealed as before them: neither its secret nor
+// the info its seal binds names one. The control is the route that names both.
+func TestRouteSecret_NamesNoBasePathOrKeyHeaderForARouteWithoutThem(t *testing.T) {
+	encoded := func(r workspaceapi.EgressRoute) (secret, info string) {
+		t.Helper()
+		s, err := routeSecret(&r)
+		require.NoError(t, err)
+		b, err := json.Marshal(s)
+		require.NoError(t, err)
+		i, err := s.Fields().Info(sealed.ValueLabel)
+		require.NoError(t, err)
+		return string(b), string(i)
+	}
+	plainSecret, plainInfo := encoded(llmRoute("anthropic", "anthropic-key"))
+	pathSecret, pathInfo := encoded(pathRoute())
+	for _, field := range []string{"basePath", "keyHeader"} {
+		assert.NotContains(t, plainSecret, field)
+		assert.NotContains(t, plainInfo, field)
+		assert.Contains(t, pathSecret, field, "control")
+		assert.Contains(t, pathInfo, field, "control")
+	}
 }
