@@ -95,9 +95,11 @@ type fakeRuntime struct {
 	// onDelete, onExec and onSignal, when set, are called first by each
 	// DeleteMachine, Exec and SignalExec with its machine, outside mu;
 	// onDeleteSnapshot by each DeleteSnapshot with its snapshot.
-	onDelete         func(id string)
-	onExec           func(id string)
-	onSignal         func(id string)
+	onDelete func(id string)
+	onExec   func(id string)
+	onSignal func(id string)
+	// outlives, when set, has a command run on after its signal.
+	outlives         bool
 	onDeleteSnapshot func(id string)
 	// onRemove, when set, is called first by each RemoveFile with its path,
 	// outside mu; removeUnsupported answers each RemoveFile unsupported.
@@ -735,6 +737,9 @@ func (f *fakeRuntime) SignalExec(_ context.Context, req *v1alpha2.SignalExecRequ
 	e, ok := f.execs[req.GetExecId()]
 	if !ok || e.record != nil {
 		return nil, v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND, "exec "+req.GetExecId())
+	}
+	if f.outlives {
+		return &v1alpha2.SignalExecResponse{}, nil
 	}
 	e.finish(&v1alpha2.ExecRecord{ExecId: req.GetExecId(), Status: v1alpha2.ExecStatus_EXEC_STATUS_EXITED, TermSignal: req.GetSignal()})
 	return &v1alpha2.SignalExecResponse{}, nil

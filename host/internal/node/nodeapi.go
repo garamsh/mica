@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -427,6 +426,7 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		return
 	}
 	execID := "nodeapi-" + id
+	a.shim.holdCallExec(execID, callExec{Sandbox: target.key, Container: t.container, Signal: int32(sigKill)})
 	_, err = target.runtime.Exec(r.Context(), &v1alpha2.ExecRequest{
 		ExecId:         execID,
 		RequestId:      execID,
@@ -440,6 +440,7 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		HoldOutput:     hold,
 	})
 	if err != nil {
+		a.endUnstarted(execID, err)
 		runtimeProblem(w, id, "exec", err)
 		return
 	}
@@ -468,7 +469,7 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 	if err != nil {
 		// Nothing reads the command's output or exit any more: it is killed
 		// rather than left to run, or to wait for a reader, in the VM.
-		a.killExec(target, t.container, execID, id)
+		a.shim.endCallExec(execID)
 		if r.Context().Err() != nil {
 			return
 		}
@@ -480,20 +481,18 @@ func (a *NodeAPI) exec(w http.ResponseWriter, r *http.Request, t *callTarget) {
 		}
 		return
 	}
+	a.shim.dropCallExec(execID)
 	_ = send(nodeapi.ExecEvent{Exit: execExit(record)})
 }
 
-// execKillTimeout bounds the kill of a command whose caller went away.
-const execKillTimeout = 10 * time.Second
-
-// killExec kills a node API command whose output is no longer read.
-func (a *NodeAPI) killExec(target *vm, container, execID, id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), execKillTimeout)
-	defer cancel()
-	_, err := target.runtime.SignalExec(ctx, &v1alpha2.SignalExecRequest{MachineId: target.machineID, Container: container, ExecId: execID, Signal: int32(sigKill)})
-	if err != nil && v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
-		a.log.Warn("node API exec: kill a command nobody reads", "request_id", id, "error", err)
+// endUnstarted forgets a command whose start failed with err, and ends it where
+// micad may have started it all the same: it gave no outcome.
+func (a *NodeAPI) endUnstarted(execID string, err error) {
+	if v1alpha2.KindOf(err) == v1alpha2.OutcomeKind_OUTCOME_KIND_UNSPECIFIED {
+		a.shim.endCallExec(execID)
+		return
 	}
+	a.shim.dropCallExec(execID)
 }
 
 // execExit answers how an exec ended, as the node API states it.

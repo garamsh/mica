@@ -189,13 +189,19 @@ func NewShim(statePath string, runtimes Runtimes, log *slog.Logger, watchInterva
 			s.endExecs(c)
 		}
 	}
+	for id := range recs.CallExecs {
+		s.drainCallExec(id, false)
+	}
 	return s, nil
 }
 
 // Close stops the watches and relays. The VMs and the processes in them run
 // on; a node agent started again on the same state file takes them up.
 func (s *Shim) Close() {
+	// Under mu no call's end starts a drain after it.
+	s.mu.Lock()
 	s.cancel()
+	s.mu.Unlock()
 	s.wg.Wait()
 }
 

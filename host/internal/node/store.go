@@ -291,6 +291,9 @@ type records struct {
 	// Sandbox's namespace and name, which bound how long its Pod is kept
 	// from ending (ADR 0202).
 	SuspendFailures map[string]*suspendFailures `json:"suspendFailures,omitempty"`
+	// CallExecs are the node API's commands not known to have ended, by their
+	// exec id on micad.
+	CallExecs map[string]callExec `json:"callExecs,omitempty"`
 	// Reported are the Sandboxes the Reporter wrote its report on and has
 	// not taken it off, so a restarted node agent takes it off one whose
 	// Pod left the node meanwhile.

@@ -23,10 +23,6 @@ const sigHUP = 1
 // terminalLineBytes bounds one request line of a terminal.
 const terminalLineBytes = 1 << 20
 
-// signalGrace bounds the SIGHUP sent after a client goes, since the call's
-// own context has ended by then.
-const signalGrace = 5 * time.Second
-
 // terminal runs a command on a new pseudo-terminal in the VM, waking it
 // first, and relays both ways at once: request lines after the first are
 // written to the terminal or resize it, and its output is answered as one
@@ -65,6 +61,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		return
 	}
 	execID := "nodeapi-terminal-" + t.id
+	a.shim.holdCallExec(execID, callExec{Sandbox: t.key, Container: t.container, Signal: sigHUP})
 	_, err = t.runtime.Exec(r.Context(), &v1alpha2.ExecRequest{
 		ExecId:     execID,
 		RequestId:  execID,
@@ -78,6 +75,7 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		HoldOutput: hold,
 	})
 	if err != nil {
+		a.endUnstarted(execID, err)
 		runtimeProblem(w, t.id, "terminal", err)
 		return
 	}
@@ -113,12 +111,12 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 		return send(nodeapi.TerminalEvent{Data: chunk.GetData()})
 	})
 	if err == nil {
+		a.shim.dropCallExec(execID)
 		_ = send(nodeapi.TerminalEvent{Exit: execExit(record)})
 	} else if earliest, gone := v1alpha2.EarliestOffset(err); gone {
 		missing := missingOutput(earliest - min(taken, earliest))
 		_ = send(nodeapi.TerminalEvent{Data: []byte(missing + "\r\n")})
 		_ = send(nodeapi.TerminalEvent{Exit: &nodeapi.ExecExit{Code: exitCutShort, Reason: missing}})
-		taken = earliest
 	}
 	// Closing the body ends a read the input relay is blocked in.
 	cancel()
@@ -127,20 +125,8 @@ func (a *NodeAPI) terminal(w http.ResponseWriter, r *http.Request, t *callTarget
 	if err != nil {
 		// The client went, or the output broke off: the command is ended as
 		// a closed terminal ends it.
-		hup, done := context.WithTimeout(context.Background(), signalGrace)
-		defer done()
-		if _, serr := t.runtime.SignalExec(hup, &v1alpha2.SignalExecRequest{MachineId: t.machineID, Container: t.container, ExecId: execID, Signal: sigHUP}); serr != nil && v1alpha2.KindOf(serr) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND {
-			a.log.Warn("node API terminal hangup", "request_id", t.id, "error", serr)
-		}
+		a.shim.endCallExec(execID)
 		a.log.Info("node API terminal ended before its command", "request_id", t.id, "error", err)
-		if hold {
-			// A command that outlives its hangup writes on with nobody to read
-			// it, as after a closed terminal, so its output is taken and
-			// dropped until it ends.
-			go func() {
-				_, _ = v1alpha2.ReadContainerOutput(context.WithoutCancel(ctx), t.runtime, t.machineID, t.container, execID, taken, func(*v1alpha2.OutputChunk) error { return nil })
-			}()
-		}
 	}
 }
 
