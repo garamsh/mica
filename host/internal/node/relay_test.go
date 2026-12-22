@@ -693,9 +693,9 @@ func TestInputTheCommandDoesNotTakeAtOnceReachesItWhole(t *testing.T) {
 	assert.True(t, bytes.Equal(input, got), "%d of %d bytes", len(got), len(input))
 }
 
-// A command that takes no more input has its input's writer told: the path is
-// closed. It is not written to again, and the exec runs on.
-func TestInputARunningCommandRefusesEndsItsRelay(t *testing.T) {
+// Input a running command refuses is read and dropped, so its writer does not
+// wait on the shim's end of the FIFO, and micad is not asked again.
+func TestInputARunningCommandRefusesIsDropped(t *testing.T) {
 	rt := newFakeRuntime()
 	var calls atomic.Int32
 	rt.takeInput = func([]byte) (int, error) {
@@ -707,10 +707,17 @@ func TestInputARunningCommandRefusesEndsItsRelay(t *testing.T) {
 	startPod(t, api, "pod-1", "ctr-1")
 	id, w := startExecWithInput(t, api, shim)
 
-	require.Eventually(t, func() bool {
-		_, err := w.WriteString("x")
-		return errors.Is(err, syscall.EPIPE)
-	}, 5*time.Second, 10*time.Millisecond)
+	written := make(chan error, 1)
+	go func() {
+		_, err := w.Write(make([]byte, 1<<20))
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the writer waits for a command that takes no more")
+	}
 	assert.Equal(t, int32(1), calls.Load())
 	rt.exitExec(id, "")
 	assert.Equal(t, uint32(3), waitFor(t, api, "ctr-1", "e1").GetExit().GetStatus())
@@ -777,54 +784,149 @@ func TestAnExecAKilledNodeAgentRelayedEndsAsFailed(t *testing.T) {
 	}
 }
 
-// Input the node agent read and its command had not taken at the node agent's
-// stop is lost with it, so the exec does not end as a success. What the command
-// did take is recorded, so what follows is written after it.
-func TestInputLostWithTheNodeAgentsStopFailsTheExec(t *testing.T) {
+// Input goes on across a node agent's restart, whole and in order, to its end:
+// what the node agent had read and the command not taken is kept, and the shim
+// holds the FIFO, so its writer may write and leave meanwhile, or have left with
+// its end unread. Where nobody held it, as with an older shim, a writer that left
+// may have had more to give, so the command is given the end and the exec fails.
+func TestInputGoesOnAcrossARestart(t *testing.T) {
+	for name, tt := range map[string]struct {
+		held   bool
+		leaves bool
+		input  string
+		status uint32
+		stderr string
+	}{
+		"held":                                  {true, false, "0123456789abc", 0, ""},
+		"held, the writer left before the stop": {true, true, "0123456789", 0, ""},
+		"not held":                              {false, false, "0123456789", exitCutShort, noticeInputLeft + "\n"},
+		"not held, the writer left before that": {false, true, "0123456789", exitCutShort, noticeInputLeft + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			took := false
+			rt.takeInput = func(data []byte) (int, error) {
+				if took {
+					return 0, nil
+				}
+				took = true
+				return min(4, len(data)), nil
+			}
+			client := rt.serve(t)
+			statePath := filepath.Join(t.TempDir(), "state.json")
+			first, firstShim := serveShim(t, statePath, rt, client)
+			api := shimClient(t, first)
+			startPod(t, api, "pod-1", "ctr-1")
+			stdin := filepath.Join(t.TempDir(), "stdin")
+			require.NoError(t, syscall.Mkfifo(stdin, 0o600))
+			id, _, stderr := streamsExec(t, api, firstShim, stdin)
+			w, err := os.OpenFile(stdin, os.O_WRONLY, 0)
+			require.NoError(t, err)
+			defer w.Close()
+			if tt.held {
+				// The containerd shim's end.
+				defer openStdin(t, stdin).Close()
+			}
+			_, err = w.WriteString("0123456789")
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				rt.mu.Lock()
+				defer rt.mu.Unlock()
+				return string(rt.execs[id].input) == "0123"
+			}, 5*time.Second, 10*time.Millisecond, "the setup: the command took a part")
+			if tt.leaves {
+				require.NoError(t, w.Close())
+			}
+			firstShim.Close()
+			if !tt.leaves {
+				_, err = w.WriteString("abc")
+				if tt.held {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, syscall.EPIPE, "the setup: nobody holds the FIFO")
+				}
+				require.NoError(t, w.Close())
+			}
+			rt.mu.Lock()
+			rt.takeInput = func(data []byte) (int, error) { return len(data), nil }
+			rt.mu.Unlock()
+
+			second, _ := serveShim(t, statePath, rt, client)
+			require.Eventually(t, func() bool {
+				rt.mu.Lock()
+				defer rt.mu.Unlock()
+				return rt.execs[id].inputClosed
+			}, 5*time.Second, 10*time.Millisecond, "the command is given the end of its input")
+			rt.mu.Lock()
+			assert.Equal(t, tt.input, string(rt.execs[id].input))
+			rt.mu.Unlock()
+			rt.endExec(id, nil)
+
+			assert.Equal(t, tt.status, waitFor(t, shimClient(t, second), "ctr-1", "e1").GetExit().GetStatus())
+			told, err := os.ReadFile(stderr)
+			require.NoError(t, err)
+			assert.Equal(t, tt.stderr, string(told))
+		})
+	}
+}
+
+// The end of an input that was read and not taken before a restart, with nobody
+// holding the FIFO since, reaches the command, and nothing is said to be missing.
+func TestAnInputsEndGoesOnAcrossARestart(t *testing.T) {
 	rt := newFakeRuntime()
-	took := false
+	var refuse atomic.Bool
+	refuse.Store(true)
+	var ends atomic.Int32
 	rt.takeInput = func(data []byte) (int, error) {
-		if took {
-			return 0, nil
+		if len(data) == 0 && refuse.Load() {
+			ends.Add(1)
+			return 0, status.Error(codes.Unavailable, "the guest is away")
 		}
-		took = true
-		return min(4, len(data)), nil
+		return len(data), nil
 	}
 	client := rt.serve(t)
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	first, firstShim := serveShim(t, statePath, rt, client)
 	api := shimClient(t, first)
 	startPod(t, api, "pod-1", "ctr-1")
-	stdin := filepath.Join(t.TempDir(), "stdin")
-	require.NoError(t, syscall.Mkfifo(stdin, 0o600))
-	w, err := os.OpenFile(stdin, os.O_RDWR, 0)
+	id, w := startExecWithInput(t, api, firstShim)
+	_, err := w.WriteString("all of it")
 	require.NoError(t, err)
-	defer w.Close()
-	id, _, stderr := streamsExec(t, api, firstShim, stdin)
-	_, err = w.WriteString("0123456789")
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		rt.mu.Lock()
-		defer rt.mu.Unlock()
-		return string(rt.execs[id].input) == "0123"
-	}, 5*time.Second, 10*time.Millisecond, "the setup: the command took a part")
+	require.NoError(t, w.Close())
+	require.Eventually(t, func() bool { return ends.Load() > 0 }, 5*time.Second, 10*time.Millisecond, "the setup: the end is not taken")
 	firstShim.Close()
-	rt.mu.Lock()
-	rt.takeInput = func(data []byte) (int, error) { return len(data), nil }
-	rt.mu.Unlock()
+	refuse.Store(false)
 
 	second, _ := serveShim(t, statePath, rt, client)
-	_, err = w.WriteString("abc")
-	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		rt.mu.Lock()
 		defer rt.mu.Unlock()
-		return string(rt.execs[id].input) == "0123abc"
-	}, 5*time.Second, 10*time.Millisecond)
+		return rt.execs[id].inputClosed
+	}, 5*time.Second, 10*time.Millisecond, "the command is given the end of its input")
 	rt.endExec(id, nil)
+	assert.Zero(t, waitFor(t, shimClient(t, second), "ctr-1", "e1").GetExit().GetStatus())
+}
 
-	assert.Equal(t, uint32(exitCutShort), waitFor(t, shimClient(t, second), "ctr-1", "e1").GetExit().GetStatus())
-	told, err := os.ReadFile(stderr)
-	require.NoError(t, err)
-	assert.Equal(t, missingInput(6)+"\n", string(told))
+// An input whose end reached the command before a restart is over: its FIFO,
+// which nobody holds then, is not taken for one whose writer was cut off.
+func TestInputThatEndedBeforeARestartIsNotReadAgain(t *testing.T) {
+	rt := newFakeRuntime()
+	client := rt.serve(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	first, firstShim := serveShim(t, statePath, rt, client)
+	api := shimClient(t, first)
+	startPod(t, api, "pod-1", "ctr-1")
+	id, w := startExecWithInput(t, api, firstShim)
+	require.NoError(t, w.Close())
+	require.Eventually(t, func() bool {
+		firstShim.mu.Lock()
+		defer firstShim.mu.Unlock()
+		return firstShim.recs.Containers["ctr-1"].Execs["e1"].InputClosed
+	}, 5*time.Second, 10*time.Millisecond, "the setup: the input ended")
+	firstShim.Close()
+
+	second, _ := serveShim(t, statePath, rt, client)
+	time.Sleep(100 * time.Millisecond)
+	rt.endExec(id, nil)
+	assert.Zero(t, waitFor(t, shimClient(t, second), "ctr-1", "e1").GetExit().GetStatus())
 }

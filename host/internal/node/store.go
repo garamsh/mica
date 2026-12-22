@@ -76,6 +76,13 @@ type process struct {
 	Notices []string `json:"notices,omitempty"`
 	// InputWritten is how many input bytes were sent to micad.
 	InputWritten uint64 `json:"inputWritten,omitempty"`
+	// InputRest is input read from the stdin path after InputWritten that the
+	// command had not taken when the node agent stopped.
+	InputRest []byte `json:"inputRest,omitempty"`
+	// InputEnded says the input's end was read from the stdin path, and
+	// InputClosed that nothing of it is left to relay.
+	InputEnded  bool `json:"inputEnded,omitempty"`
+	InputClosed bool `json:"inputClosed,omitempty"`
 	// Signalled is the last signal Kill delivered to a container's VM, so a
 	// VM seen stopped after it is answered as that signal ended it.
 	Signalled uint32 `json:"signalled,omitempty"`

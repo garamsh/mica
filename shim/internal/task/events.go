@@ -38,7 +38,7 @@ func (s *Service) serving(fwd *forward.Forwarder) bool {
 // process is gone, or the shim shutting down, ends the watch; any other
 // failure, such as the node agent restarting, is retried.
 func (s *Service) watchExit(fwd *forward.Forwarder, containerID, execID string, pid uint32) {
-	defer s.closeOutputs(execKey{containerID, execID})
+	defer s.closeStreams(execKey{containerID, execID})
 	id := execID
 	if id == "" {
 		id = containerID
@@ -46,7 +46,7 @@ func (s *Service) watchExit(fwd *forward.Forwarder, containerID, execID string, 
 	for {
 		exit, err := fwd.Wait(s.ctx, containerID, execID)
 		if err == nil {
-			s.closeOutputs(execKey{containerID, execID})
+			s.closeStreams(execKey{containerID, execID})
 			s.publish(&eventstypes.TaskExit{
 				ContainerID: containerID,
 				ID:          id,

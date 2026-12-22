@@ -3,6 +3,7 @@ package task_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -271,6 +272,42 @@ func TestExec_ForwardsProcessSpecAndRaisesExecEvents(t *testing.T) {
 	topics, evs := h.events.snapshot()
 	assert.Equal(t, []string{"/tasks/create", "/tasks/start", "/tasks/exec-added", "/tasks/exec-started"}, topics)
 	assert.Equal(t, started.GetPid(), evs[3].(*eventstypes.TaskExecStarted).GetPid())
+}
+
+// containerd's writer of an exec's input is not broken while the node agent is
+// away, as at its restart, and what it wrote is there for the next one; once the
+// exec has ended the shim lets the FIFO go.
+func TestExec_KeepsItsInputOpenUntilItEnds(t *testing.T) {
+	h := newHarness(t)
+	h.create(t, "pod-1")
+	_, err := h.svc.Start(t.Context(), &taskapi.StartRequest{ID: "pod-1"})
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "stdin")
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	_, err = h.svc.Exec(t.Context(), &taskapi.ExecProcessRequest{ID: "pod-1", ExecID: "sh", Stdin: path, Spec: &anypb.Any{Value: []byte(`{"args":["/bin/sh"]}`)}})
+	require.NoError(t, err)
+	_, err = h.svc.Start(t.Context(), &taskapi.StartRequest{ID: "pod-1", ExecID: "sh"})
+	require.NoError(t, err)
+
+	writer, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err, "the shim reads the input")
+	defer writer.Close()
+	_, err = writer.WriteString("while away")
+	require.NoError(t, err)
+	agent, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	got := make([]byte, 10)
+	_, err = io.ReadFull(agent, got)
+	require.NoError(t, err)
+	assert.Equal(t, "while away", string(got))
+	require.NoError(t, agent.Close())
+
+	_, err = h.svc.Kill(t.Context(), &taskapi.KillRequest{ID: "pod-1", ExecID: "sh", Signal: 9})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, err := writer.WriteString("x")
+		return errors.Is(err, syscall.EPIPE)
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 // containerd reads no end of an exec's output while the exec runs, though the

@@ -19,7 +19,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 3. **The node agent holds the execs of the shim, and the node API's execs and terminals.** Without the field a command keeps its newest output and never waits, and a container's own output stays so.
 4. **Streams not kept whole are a failure.** Where output was dropped all the same, a line on the command's stderr says how many bytes are missing, and an exit code of 0 becomes 137. For a container's own output the node agent logs one warning with the number of bytes at each gap.
 5. **A reader that left holds nothing.** The node agent goes on taking the output of a shim's exec and drops it; the node API kills an exec whose caller left and hangs a terminal up. The node agent does the same to a node API command its own stop or end leaves without its call: at a stop before it waits for the calls, and after a kill at its next start, from a record it keeps of each. A command nobody opened a read for in 4 hours, the time the kubelet keeps an idle exec stream, is held no longer.
-6. **The shim holds a write end of an exec's output FIFOs** from the exec's start to its exit, and writes nothing to them. A node agent started again continues after the offset it recorded: a stop loses and repeats no output. The records say whether the node agent stopped; after one that did not, it may have written a chunk, at most 64 KiB, or read input that it did not record, so an exec it relayed goes on and item 4 applies, its line saying that output may be repeated and input missing. So it does to an exec whose command had not taken all the input read when the node agent stopped.
+6. **The shim holds an end of each of an exec's FIFOs** from the exec's start to its exit, a write end of the outputs and a read end of the input, and neither writes nor reads. A node agent started again continues after the offset it recorded: a stop loses and repeats nothing, the input it had read and the command not taken being kept in its records. The records say whether the node agent stopped; after one that did not, it may have written a chunk, at most 64 KiB, or read input that it did not record, so an exec it relayed goes on and item 4 applies, its line saying that output may be repeated and input missing. It applies as well where nobody held the input FIFO while the node agent was away, as with an older shim, and its writer is gone: the command is given the end of its input and the line says that input may be missing.
 
 ## What this amends
 
@@ -31,7 +31,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 - A command whose reader stops reading and stays connected waits as long as the reader does.
 - On a VM restored with an older Guest Agent the command does not wait, and item 4 applies.
 - A killed node agent fails each exec that runs then, one that wrote nothing at the time too, since the records cannot tell. So does the first start after an upgrade from a node agent that leaves no mark of its stop.
-- An exec started by a shim older than item 6 ends as failed when the node agent restarts in the middle of its output, where it ended as a success before.
+- An exec started by a shim older than item 6 ends as failed when the node agent restarts in the middle of its output, or after its input's writer left with input the node agent had not read, where it ended as a success before.
 
 ## Signs the decision was wrong
 

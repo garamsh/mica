@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -67,6 +68,14 @@ func TestE2E_APodsVMOutlivesARestartOfTheNodeAgentAndItsMicad(t *testing.T) {
 	_, err = io.CopyN(got, across.stdout, 1<<20)
 	require.NoError(t, err)
 
+	// Input goes on too: the command waits for its reader, so input is on every part of the way.
+	echoed := cri.execCommand(ctx, "exec", "-i", ctrID, "/bin/entry", "copy")
+	echoed.cmd.Stdin = io.LimitReader(rand.NewChaCha8([32]byte{}), long)
+	echoed.start(t)
+	back := sha256.New()
+	_, err = io.CopyN(back, echoed.stdout, 1<<20)
+	require.NoError(t, err)
+
 	// The node agent's stop, as the kubelet's at a rollout: a SIGTERM, and the Pod's grace of 30
 	// seconds before a kill. The shim holds a Wait open on the sandbox and on the container.
 	began := time.Now()
@@ -103,6 +112,11 @@ func TestE2E_APodsVMOutlivesARestartOfTheNodeAgentAndItsMicad(t *testing.T) {
 	across.wait(t)
 	assert.Equal(t, int64(long-1<<20), rest, "the output that followed the restart")
 	assert.Equal(t, noiseSum(t, long), hex.EncodeToString(got.Sum(nil)), "the SHA-256 of the output across the restart")
+	rest, err = io.Copy(back, echoed.stdout)
+	require.NoError(t, err)
+	echoed.wait(t)
+	assert.Equal(t, int64(long-1<<20), rest, "the input that came back after the restart")
+	assert.Equal(t, noiseSum(t, long), hex.EncodeToString(back.Sum(nil)), "the SHA-256 of the input across the restart")
 	assert.NotContains(t, string(readFile(t, restarted.logFile)), "ended with no exit of its own")
 
 	cri.run(t, "stop", "--timeout", "30", ctrID)

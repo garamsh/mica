@@ -52,8 +52,8 @@ type Service struct {
 	fwd        *forward.Forwarder
 	cfg        forward.Config
 	containers map[string]struct{}
-	// outputs are the output paths of each exec registered and not yet ended.
-	outputs map[execKey]*outputs
+	// streams are the stdio paths of each exec registered and not yet ended.
+	streams map[execKey]*streams
 }
 
 // New returns a Service whose events go to publisher and which calls shutdown
@@ -62,7 +62,7 @@ type Service struct {
 // watches of running processes. tel's tracer provider and propagator trace
 // each call.
 func New(ctx context.Context, publisher Publisher, shutdown func(), tel *telemetry.Telemetry) *Service {
-	return &Service{ctx: ctx, publisher: publisher, shutdown: shutdown, telemetry: tel, containers: map[string]struct{}{}, outputs: map[execKey]*outputs{}}
+	return &Service{ctx: ctx, publisher: publisher, shutdown: shutdown, telemetry: tel, containers: map[string]struct{}{}, streams: map[execKey]*streams{}}
 }
 
 // UnaryServerInterceptor makes each Task API call a server span that
