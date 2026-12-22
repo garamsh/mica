@@ -8,20 +8,40 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: gomod
+    # Every module of go.work, since `make lint-modules` fails when two of them require one
+    # dependency at different versions: a module added to go.work is added here too.
     directories:
+      - /controller
       - /daemon
       - /e2e
+      - /host
+      - /lib/atomicfile
+      - /lib/metrics
+      - /lib/nodeapi
+      - /lib/plugin
+      - /lib/podpolicy
+      - /lib/release
       - /lib/runtimeapi
+      - /lib/shimapi
+      - /lib/telemetry
+      - /lib/trust
+      - /lib/workspaceapi
+      - /mica
+      - /shim
+      - /tooling/bench
+      - /tooling/importcheck
       - /tooling/packages
       - /tooling/protogen
     target-branch: dev
     schedule:
       interval: weekly
+    # Without this, a module that requires a dependency only indirectly is left at the old version.
+    allow:
+      - dependency-type: all
+    # One pull request for each dependency, across all the directories that require it.
     groups:
-      protobuf:
+      go:
         group-by: dependency-name
-        patterns:
-          - google.golang.org/protobuf
   - package-ecosystem: cargo
     directories:
       - /guest-agent
