@@ -28,7 +28,8 @@ Checked by reading `host/internal/node/claims.go`, `daemon/internal/claimfile/` 
 | volumeMode `Block`, or `volumeDevices` in the Pod | refused |
 | `persistentVolumeClaim.readOnly: true` in the Pod's volume | refused: set `readOnly` on the `volumeMounts` |
 | A `hostPath` PersistentVolume, which some local provisioners make | refused: the kubelet mounts nothing for it. Have the provisioner make `local` volumes |
-| One that already holds files of another runtime | refused, and nothing of it is changed. Use an empty claim; `lost+found` alone is empty |
+| One that already holds files of another runtime | refused, and nothing of it is changed. Use an empty claim; an empty `lost+found` alone is empty |
+| One without `.mica-volume` whose `lost+found` holds something | refused: a repair of the claim's filesystem may have moved the disk there. Move its directory back to `.mica-volume` at the claim's top, or empty `lost+found` |
 
 A refused Pod does not start, and its events name the volume and why. `readOnly` and `subPath` of a `volumeMounts` entry work. No `claim` figure counts into the VM's root disk, whose size is still the containers' ephemeral storage or `node.machineDefaults.rootDisk`.
 
@@ -50,13 +51,25 @@ The directory a container is given is mode 0777, as an `emptyDir`'s, at every st
 | Suspended, then Running with another image, or after the annotation `sandbox.garam.sh/suspend-snapshot` was taken off | lost | kept, with what the programs had written and not yet synced |
 | Asleep in memory or on the node's disk, then woken | kept | kept |
 | Another Pod wrote to the claim, or a backup of it was put back, after the suspend | lost: the Pod's Warning Event `SuspendSnapshotDiscarded` says so | what the claim holds |
-| The Pod deleted | lost | kept |
+| The Pod deleted | lost | what was synced is kept, and so is the rest when the VM writes it out within 30 seconds |
 | The node or the VM lost its power | lost | as after a power cut: what was synced is there |
 
 - A Suspended Pod with a claim ends with its VM paused, so its programs get no SIGTERM: they go on in the next Pod.
 - A `SandboxSnapshot` of a Sandbox with a claim fails with the reason `ClaimMounted`, and a Pod with one starts from no template snapshot, a warm pool's included, which boots instead.
+- A suspend writes the claim out first. One that takes longer than 5 minutes fails and is tried again; after three failures, or once the Pod's grace period has passed, the Pod ends without its memory, within the 30 seconds of a deletion.
+- A node agent killed in the middle of a restore can cost the memory, never the files: the next Pod boots cold.
 - **One VM writes at a time.** The node refuses a second VM on the same claim. Between nodes it is the claim's access mode and the storage driver that keep the volume on one node, and nothing of MICA's does. A Pod of another runtime on the same node can mount the same `ReadWriteOnce` claim: do not let one.
 - Keeping copies of the data and moving the volume to another node are the storage class's. A backup taken while the VM sleeps or is Suspended is whole; one taken while it runs is what a power cut leaves.
+
+## A disk marked with errors
+
+ext4 marks a filesystem in which its kernel found an error. The VM still mounts such a disk, with its files, and does not grow it. The only word of it is a line on the VM's console, which begins `guest-agent: warning: the filesystem of claim volume`; no Event is recorded. Nothing repairs it by itself. To repair it, end every Pod on the claim, mount the claim on a machine you trust with its content, take a copy, and check the image:
+
+```sh
+e2fsck -f <claim>/.mica-volume/disk.img
+```
+
+The next Pod grows the disk again. A Sandbox that was Suspended before the repair has to boot cold: take the annotation `sandbox.garam.sh/suspend-snapshot` off it before it runs, since its memory is of the disk as it was.
 
 ## Getting the files out
 
