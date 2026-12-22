@@ -27,6 +27,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 9. **The capability specification moves from garamsh/garam to this repository after garam 0.1.0, history kept, and keeps the name `sandbox.garam.sh`.**
 10. **MICA hands its frame slots as sealed, read-only descriptors** on its Unix socket, and takes a slot back when the client releases it. The list of picture formats is part of `monitor`.
 11. **The contract has one server by nature, MICA: an exception to the rule of two production implementations** in [interfaces.md](../../convention/interfaces.md), whose words are "The first stable version (v1 under semver) needs two production implementations that pass the conformance test." In their place it has a fake that passes the suite, a black-box suite that reaches into no internals, and three independent callers: the `mica` command, garam's screen page and Adam's connection.
+12. **On one host, a shared peer identity does not open every computer.** MICA gives a client a credential, or a socket of its own, that opens only the computers named and only the roles named. Adam's connection gets the role agent only.
 
 ## What this amends
 
@@ -56,4 +57,5 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 - **Discovery by `RuntimeClass` only.** A computer on a host without Kubernetes then has no way to say what it can do.
 - **Commands only as `exec`.** A lost connection leaves a long command dead or running with nobody able to stop it.
 - **Authorize a session once.** A lost right would not end it.
+- **The local socket's peer identity alone on one host.** Every client of one user would reach every computer of that user.
 - **Leave the specification in garam's repository.** MICA is its main user and implementer, and the devices it adds are MICA's work.
