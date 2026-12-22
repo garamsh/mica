@@ -1,4 +1,4 @@
-# ADR 0211: A snapshot records the version of the VMM its Machine runs in, and upgrade-check warns of the saved VMs a release's VMM does not restore, amending ADR 0188 items 8 and 9
+# ADR 0211: A snapshot records the version of the VMM its Machine runs in, and upgrade-check warns of the saved VMs a release's VMM does not restore, amending ADR 0167 items 1 and 4 and ADR 0188 items 8 and 9
 
 > Status: accepted
 > Date: 2026-12-22
@@ -22,9 +22,9 @@ Restoring across VMM versions is garamsh/mvmd#1364 and not decided here.
 4. **`mvm-node` does not move a VM to the disk whose snapshot its node would refuse**: one whose `vmm_version` is not the Driver's version stays paused in memory, past `--disk-after` and while the wake reserve is short, and is logged once. This amends [ADR 0167](./0167-a-vm-asleep-on-the-nodes-disk-is-a-snapshot-whose-machine-is-ended-its-pod-memory-request-shrinks-in-place-and-a-wake-restores-at-once-on-the-nodes-wake-reserve-while-the-grow-is-asked.md) items 1 and 4. A suspend or a `SandboxSnapshot` that is asked for is not held back.
 5. **It writes such a VM on its Sandbox**, as the condition `mvmd.garam.sh/VMMReplaced`, whose message names both versions, in the write that reports the guest's health. `suspend-node` names each such Sandbox before it suspends it.
 6. **`lib/release` holds the VMMs' versions**, which the Drivers are built on and `mvmctl` compares, so a release has one statement of them.
-7. **`mvm-node` writes the VMM of each of its handlers on its Node**, in the annotation `mvmd.garam.sh/vmms`, with its own release, at start and every 5 minutes, so a Node made again or an annotation removed gets it back; the API server stores nothing for a patch that changes nothing. It writes through the Node's status, which it may patch already.
+7. **`mvm-node` writes the VMM of each of its handlers on its Node**, in the annotation `mvmd.garam.sh/vmms`, with its own release, at start and every 5 minutes, so a Node made again or an annotation removed gets it back; the API server stores nothing for a patch that changes nothing. After a start it writes nothing until every handler has answered, asking every 5 seconds, so what the Node carries is not replaced by less; after a minute it writes what it has, a handler that has not answered being there without a VMM. It writes through the Node's status, which it may patch already.
 8. **`upgrade-check` warns of each node and handler whose VMM the target release ships at another version**, naming the Suspended Sandboxes, the VMs asleep on the node's disk and the `SandboxSnapshot`s saved there, and what the operator can do. `suspend-node` gives the same warning before it suspends any Sandbox, taking the release of its own `mvmctl` for the target and naming the Sandboxes it is about to suspend too.
-9. **What cannot be told is said, with why**: a node agent that wrote no annotation, an annotation another release's node agent left behind, a handler whose mvmd did not answer, a list the caller may not read, or an `mvmctl` of another release than the target, which knows only its own release's VMMs. None of these stops either command.
+9. **What cannot be told is said, with why**: a node agent that wrote no annotation, an annotation another release's node agent left behind, a handler whose mvmd did not answer, though no VM is saved there, a list the caller may not read, or an `mvmctl` of another release than the target, which knows only its own release's VMMs. None of these stops either command.
 10. **All of these are warnings and leave the exit code as it is.** ADR 0188's exit 1 means the upgrade is out of order, outside the window or not readable, each of which the operator can put right and run again. A changed VMM cannot be put right, so a refusal would stand against every release that carries a VMM's security fix; and every cluster of a release before this one would be refused for an annotation it cannot have.
 
 ## Options considered
@@ -41,7 +41,7 @@ Restoring across VMM versions is garamsh/mvmd#1364 and not decided here.
 - A VM started before an upgrade that changes the VMM and suspended after it is refused at its restore with the two versions named, where before the VMM decided.
 - Such a VM keeps its memory on the node for as long as it lives, so after an upgrade that changes a VMM fewer VMs can leave memory and the wake reserve can stay short, until each has been restarted.
 - An Infeasible grow (ADR 0167 item 4) still makes a Sandbox `Suspended`, whatever its VMM. A VM is on that path only after a wake from the disk, which starts it in the node's VMM, so it meets this only when the node is upgraded between the wake and the grow.
-- `suspend-node` learns of a replaced VMM from a node agent of this release or later, up to one report, 5 seconds, after the node agent starts.
+- `suspend-node` learns of a replaced VMM from a node agent of this release or later, up to one report, 5 seconds, after the node agent starts. A node agent gone back to from before the condition leaves it standing on the Sandboxes that carry it, and `suspend-node` still names them ([cluster-upgrade.md](../../operations/cluster-upgrade.md) §Going back).
 - A change of a VMM's version is a change of `lib/release`, and `unrecordedVersion` of the Driver stays as it is.
 - The daemon imports `lib/release`.
 
