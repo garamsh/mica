@@ -23,6 +23,8 @@ const (
 	machineImageConfig   = "application/vnd.mvmd.machineimage.config.v1+json"
 	machineImageFilesys  = "application/vnd.mvmd.machineimage.erofs.v1"
 	verityAnnotation     = "io.mvmd.fsverity.digest"
+	integrityAnnotation  = "io.mvmd.image.integrity"
+	mtimeAnnotation      = "io.mvmd.image.mtime"
 	pulledByAnnotation   = "io.mvmd.image.digest"
 	createdAnnotation    = "io.mvmd.image.created"
 	layoutVersionContent = `{"imageLayoutVersion":"1.0.0"}`

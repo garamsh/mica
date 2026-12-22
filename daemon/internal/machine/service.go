@@ -33,6 +33,12 @@ type Service interface {
 	// place of the ones it holds, validated as Create validates them and
 	// recorded before the boot (ADR 0052).
 	StartWith(ctx context.Context, id MachineID, update RunUpdate) error
+	// StartWithHardware is Start, or StartWith for a non-nil update, that
+	// gives a Created or Stopped Machine the hardware for this start and its
+	// later ones (ADR 0180 item 7). A Running Machine is ErrPreconditionFailed
+	// unless the hardware equals its own; hardware the Driver's capabilities
+	// do not report is ErrUnsupported.
+	StartWithHardware(ctx context.Context, id MachineID, update *RunUpdate, hardware Hardware) error
 	// Stop asks the guest to stop, waits up to grace, then forces the VMM down.
 	Stop(ctx context.Context, id MachineID, grace time.Duration) error
 	// ForceStop ends the Machine's VMM at once, with no request to the guest and
@@ -81,12 +87,53 @@ type Service interface {
 	// given: a ceiling figure of zero is left as the Machine holds it
 	// (ADR 0029).
 	SetResources(ctx context.Context, id MachineID, target, ceiling Resources) error
+	// SetNetworkPolicy replaces the Machine's network policy (ADR 0163). A
+	// Running or Paused Machine's tap takes it before its record does; a
+	// Created or Stopped Machine's record takes it for the next start. A
+	// policy equal to the one in effect succeeds and changes nothing, and a
+	// failure leaves the one in effect.
+	SetNetworkPolicy(ctx context.Context, id MachineID, policy NetworkPolicy) error
+	// AttachLayer and DetachLayer attach and detach the node's plugin layer of
+	// the digest, read-only and shared by any number of Machines (ADR 0180).
+	// A node with no layer directory, and a Paused or Faulted Machine, are
+	// ErrPreconditionFailed; a digest the directory holds no file of is
+	// ErrNotFound.
+	AttachLayer(ctx context.Context, id MachineID, digest string) error
+	DetachLayer(ctx context.Context, id MachineID, digest string) error
+	// ApplyPlugins has the Running Machine's guest merge the plugins, the
+	// whole list, and returns each service's exec. A layer the Machine has not
+	// attached, a guest that did not name FeaturePlugins at its boot and a
+	// plugin the guest refuses for its base are ErrPreconditionFailed.
+	ApplyPlugins(ctx context.Context, id MachineID, plugins []Plugin) ([]PluginServiceExec, error)
 
-	// The guest access calls need the Machine Running and fail with
+	// CreateContainer creates a container in the Running Pod-form Machine, at
+	// most once per request ID: the image is attached to the Machine read-only,
+	// once however many containers use it, and the container's root is made.
+	// An image-form Machine and a Machine that is not Running are
+	// ErrPreconditionFailed, an image the node lacks ErrNotFound, and another
+	// request under the name ErrConflict.
+	CreateContainer(ctx context.Context, id MachineID, request RequestID, spec ContainerSpec) error
+	// StartContainer starts the process of a Created container; a Running one
+	// is a success, and an Exited one ErrPreconditionFailed.
+	StartContainer(ctx context.Context, id MachineID, name string) error
+	// StopContainer signals the process (zero is SIGTERM) and kills the
+	// container's cgroup when the grace period passes. A container that does
+	// not run is a success.
+	StopContainer(ctx context.Context, id MachineID, name string, signal int32, grace time.Duration) error
+	// DeleteContainer deletes a container that does not run with its writable
+	// layer, and detaches its image when it was the last to use it. A container
+	// the Machine does not have is a success.
+	DeleteContainer(ctx context.Context, id MachineID, name string) error
+
+	// The guest access calls act on a container's root when ctx names one
+	// (WithContainer), and need the Machine Running and fail with
 	// ErrPreconditionFailed otherwise.
 	//
 	// Exec starts a command under the exec identifier, at most once per request
-	// ID, and returns its record.
+	// ID, and returns its record. A command on a terminal is refused with
+	// ErrPreconditionFailed on a Machine whose agent did not name
+	// FeatureTerminal at its boot, since an agent without it would run the
+	// command on pipes.
 	Exec(ctx context.Context, id MachineID, exec ExecID, request RequestID, spec ExecSpec) (ExecRecord, error)
 	// ReadExecOutput sends the output after the offset, or from tail bytes
 	// before the end of the output the guest holds when tail is non-zero (with a
@@ -100,11 +147,28 @@ type Service interface {
 	// SignalExec delivers the signal to the exec's command. The guest answers
 	// for a command that has ended: ErrPreconditionFailed.
 	SignalExec(ctx context.Context, id MachineID, exec ExecID, signal int32) error
+	// WriteExecInput writes data at the offset of the input of a command started
+	// with ExecSpec.Stdin, closing the input when closeInput is set, and returns
+	// how much of the input the guest has taken. A repeat of what was taken
+	// writes nothing. An exec that has ended, has no input or has it closed is
+	// ErrPreconditionFailed, and an offset past what was taken ErrInvalid.
+	WriteExecInput(ctx context.Context, id MachineID, exec ExecID, offset uint64, data []byte, closeInput bool) (ExecInput, error)
+	// ResizeTerminal sets the window size of the terminal of a command started
+	// with ExecSpec.Terminal. A size with a dimension of zero or above
+	// MaxTerminalCells is ErrInvalid; a Machine whose agent did not name
+	// FeatureTerminal at its boot, and an exec that has ended or runs on no
+	// terminal, are ErrPreconditionFailed.
+	ResizeTerminal(ctx context.Context, id MachineID, exec ExecID, size TerminalSize) error
 	ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error
 	// WriteFile commits the whole content or leaves the old. A non-nil owner
 	// is given the file, and one that names math.MaxUint32 is ErrInvalid.
 	WriteFile(ctx context.Context, id MachineID, path string, owner *IDs, content io.Reader) error
 	PatchFile(ctx context.Context, id MachineID, path, baseDigest, expectedDigest string, owner *IDs, patch []byte) error
+	// RemoveFile removes the file, link or other entry at path, or the
+	// directory there when it is empty. A path that names nothing succeeds;
+	// a directory that is not empty, and a Machine whose agent did not name
+	// FeatureRemoveFile at its boot, are ErrPreconditionFailed.
+	RemoveFile(ctx context.Context, id MachineID, path string) error
 	// ListFiles and SearchFiles send their result in runs as the guest sends
 	// them and hold none of it, so no result is bounded by a message.
 	ListFiles(ctx context.Context, id MachineID, path string, send func(entries []FileEntry) error) error
@@ -131,6 +195,19 @@ type Service interface {
 	// succeeds. A snapshot a Snapshot or a restore call is using is refused
 	// with ErrPreconditionFailed; a snapshot whose Machine exists is not.
 	DeleteSnapshot(ctx context.Context, snapshot SnapshotID) error
+	// RestoreSnapshotRef is RestoreSnapshot of the snapshot a reference names:
+	// a digest no snapshot has is not found, and an identifier and a digest
+	// that name two snapshots, or none, are a failed precondition. The cgroup,
+	// in a form CgroupPath reads, is the restored Machine's as Create's is its
+	// Machine's; empty is none, and a snapshot carries none.
+	RestoreSnapshotRef(ctx context.Context, id MachineID, request RequestID, ref SnapshotRef, opts RestoreOptions, policy NetworkPolicy, routed ...netip.Prefix) error
+	// DeleteSnapshotRef is DeleteSnapshot of the snapshot a reference names. A
+	// digest no snapshot has names an absent snapshot; an identifier whose
+	// snapshot has another digest is a failed precondition.
+	DeleteSnapshotRef(ctx context.Context, ref SnapshotRef) error
+	// SnapshotDigest returns the digest of the snapshot's manifest, or not
+	// found.
+	SnapshotDigest(ctx context.Context, snapshot SnapshotID) (string, error)
 
 	// SnapshotDisk copies the disk the node holds into the disk snapshot, at
 	// most once per request ID (ADR 0056). A disk a Running Machine holds is
@@ -171,6 +248,8 @@ type machineLock struct {
 }
 
 type service struct {
+	// layers is nil where the node has no layer directory (ADR 0180).
+	layers     Layers
 	driver     Driver
 	supervisor Supervision
 	network    Network
@@ -181,6 +260,9 @@ type service struct {
 	clock      WallClock
 	store      StateStore
 	permitter  StartPermitter
+	// failedKept is how many failed attempts that left no Machine the node
+	// remembers under their request IDs (ADR 0164).
+	failedKept int
 	// fences is nil where the node keeps no fences of Machines.
 	fences Fences
 	uids   *UIDs
@@ -234,12 +316,20 @@ type service struct {
 	orphans map[MachineID]bool
 	// following holds the follower of the probes of each Running or Paused
 	// Machine that has probes, and the results it holds. mu guards it.
-	following  map[MachineID]*probeFollow
-	probeRetry time.Duration
+	following map[MachineID]*probeFollow
+	// containerFollowing holds the follower of each Running container's probes,
+	// by containerFollowKey; s.mu guards it.
+	containerFollowing map[string]*probeFollow
+	probeRetry         time.Duration
 	// boot names the host's boot, or is nil where the node names none.
 	boot BootIdentity
 	// restarts counts the restarts Watch has begun and that have not ended.
 	restarts sync.WaitGroup
+	// hostDirs resolves a Machine's host directory, nil where the node allows
+	// none (ADR 0110). hostDirMu is held by a Create that names a directory from
+	// the check against the other Machines' to the setting of its record.
+	hostDirs  HostDirectories
+	hostDirMu sync.Mutex
 }
 
 // DefaultBootTimeout is how long Start waits for the guest's boot when the
@@ -290,6 +380,16 @@ func WithCallTimeout(d time.Duration) Option {
 	return func(s *service) {
 		if d > 0 {
 			s.callTimeout = d
+		}
+	}
+}
+
+// WithFailedAttemptsKept sets how many failed attempts that left no Machine
+// the node remembers (ADR 0164). A figure that is not positive is ignored.
+func WithFailedAttemptsKept(n int) Option {
+	return func(s *service) {
+		if n > 0 {
+			s.failedKept = n
 		}
 	}
 }
@@ -373,31 +473,33 @@ func WithDiskSnapshots(d DiskSnapshotStore) Option {
 func NewService(driver Driver, supervisor Supervision, network Network, disks Disk, images ImageStore, snapshots SnapshotStore, guest Guest, clock WallClock, store StateStore, permitter StartPermitter, uids *UIDs, events Events, options ...Option) Service {
 	driver.Observe(events.Reported)
 	s := &service{
-		bootTimeout:   DefaultBootTimeout,
-		callTimeout:   DefaultCallTimeout,
-		vmmEndPoll:    DefaultVMMEndPoll,
-		resizeTimeout: DefaultResizeTimeout,
-		catalog:       noCatalog{},
-		callContext:   detached,
-		compensate:    detached,
-		driver:        driver,
-		supervisor:    supervisor,
-		network:       network,
-		disks:         disks,
-		images:        images,
-		snapshots:     snapshots,
-		guest:         guest,
-		clock:         clock,
-		execs:         newExecLedger(store, guest),
-		store:         store,
-		permitter:     permitter,
-		uids:          uids,
-		events:        events,
-		records:       make(map[MachineID]*Record),
-		locks:         make(map[MachineID]*machineLock),
-		held:          make(map[DiskID]MachineID),
-		following:     make(map[MachineID]*probeFollow),
-		probeRetry:    DefaultProbeRetry,
+		bootTimeout:        DefaultBootTimeout,
+		callTimeout:        DefaultCallTimeout,
+		vmmEndPoll:         DefaultVMMEndPoll,
+		resizeTimeout:      DefaultResizeTimeout,
+		catalog:            noCatalog{},
+		callContext:        detached,
+		compensate:         detached,
+		driver:             driver,
+		supervisor:         supervisor,
+		network:            network,
+		disks:              disks,
+		images:             images,
+		snapshots:          snapshots,
+		guest:              guest,
+		clock:              clock,
+		execs:              newExecLedger(store, guest),
+		store:              store,
+		permitter:          permitter,
+		uids:               uids,
+		events:             events,
+		records:            make(map[MachineID]*Record),
+		locks:              make(map[MachineID]*machineLock),
+		held:               make(map[DiskID]MachineID),
+		following:          make(map[MachineID]*probeFollow),
+		containerFollowing: make(map[string]*probeFollow),
+		probeRetry:         DefaultProbeRetry,
+		failedKept:         DefaultFailedAttemptsKept,
 	}
 	for _, o := range options {
 		o(s)
@@ -482,6 +584,13 @@ func (s *service) setMachine(rec *Record, m *Machine) {
 	switch m.State {
 	case StateRunning:
 		s.followProbes(rec.ID, m.Probes)
+		for _, c := range m.Containers {
+			if c.State == ContainerRunning {
+				s.followContainerProbes(rec.ID, c.Name, c.Probes)
+			} else {
+				s.unfollowContainerProbes(rec.ID, c.Name)
+			}
+		}
 	case StatePaused:
 	default:
 		s.unfollowProbes(rec.ID)
@@ -509,6 +618,10 @@ func (s *service) commit(ctx context.Context, rec *Record, next Machine) error {
 // record is commit without the rule on StartedInBoot, for the start that sets it.
 func (s *service) record(ctx context.Context, rec *Record, next Machine) error {
 	next = next.clone()
+	if next.State == StateStopped || next.State == StateFaulted {
+		// What ran in the VM is cut short: each container ends with 255.
+		next = next.endContainers(s.clock.Now())
+	}
 	s.mu.Lock()
 	ends := (rec.Machine == nil || rec.Machine.State != next.State) && (next.State == StateStopped || next.State == StateFaulted)
 	s.mu.Unlock()
@@ -562,6 +675,7 @@ func (s *service) release(disks ...DiskID) {
 }
 
 func (s *service) Inspect(ctx context.Context, id MachineID) (Machine, error) {
+	s.settleContainers(ctx, id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.records[id]

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/opencontainers/go-digest"
+	specs "github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -176,17 +177,107 @@ func TestRegistry_ChosenManifestMustBeWhatTheIndexDescribes(t *testing.T) {
 	require.ErrorIs(t, err, ociregistry.ErrDigest, "other bytes of the size the index states, under the digest it names")
 }
 
-func TestRegistry_ManifestOfAnotherKindIsRefused(t *testing.T) {
+const (
+	dockerManifest     = "application/vnd.docker.distribution.manifest.v2+json"
+	dockerManifestList = "application/vnd.docker.distribution.manifest.list.v2+json"
+	dockerConfig       = "application/vnd.docker.container.image.v1+json"
+	dockerGzipLayer    = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+)
+
+func TestRegistry_DockerV2ManifestIsReadAsItsOCIEquivalent(t *testing.T) {
+	tests := []struct {
+		name      string
+		dockerTyp string
+		ociTyp    string
+	}{
+		{"tar", "application/vnd.docker.image.rootfs.diff.tar", "application/vnd.oci.image.layer.v1.tar"},
+		{"tar+gzip", dockerGzipLayer, "application/vnd.oci.image.layer.v1.tar+gzip"},
+		{"foreign tar", "application/vnd.docker.image.rootfs.foreign.diff.tar", "application/vnd.oci.image.layer.nondistributable.v1.tar"},
+		{"foreign tar+gzip", "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip", "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeRegistry(t)
+			layer := []byte("layer " + tt.name)
+			digest, _ := f.imageOfTypes(mediaTypes{dockerManifest, dockerConfig, tt.dockerTyp}, `{"config":{"Cmd":["docker"]}}`, layer)
+			r := f.registry(nil)
+			ref := f.reference(digest)
+
+			m, err := r.Manifest(context.Background(), ref, amd64)
+			require.NoError(t, err)
+			assert.Equal(t, ocispec.MediaTypeImageConfig, m.Config.MediaType)
+			require.Len(t, m.Layers, 1)
+			assert.Equal(t, image.Descriptor{MediaType: tt.ociTyp, Digest: sha(layer), Size: int64(len(layer))}, m.Layers[0])
+			assert.Contains(t, f.accepted()[0], dockerManifest, "the fetch asked for a Docker v2 manifest")
+
+			c, err := r.Config(context.Background(), ref, m.Config)
+			require.NoError(t, err)
+			assert.Equal(t, image.Config{Cmd: []string{"docker"}}, c)
+		})
+	}
+}
+
+// dockerList publishes a Docker manifest list of the manifests, each with the
+// media type and architecture given, and returns its digest.
+func dockerList(t *testing.T, f *fakeRegistry, entries ...ocispec.Descriptor) string {
+	t.Helper()
+	body, err := json.Marshal(ocispec.Index{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: dockerManifestList, Manifests: entries})
+	require.NoError(t, err)
+	return f.addManifest(dockerManifestList, body)
+}
+
+// listEntry describes the manifest published under digest as the list's
+// manifest for linux and the architecture.
+func listEntry(f *fakeRegistry, mediaType, digest, arch string) ocispec.Descriptor {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return ocispec.Descriptor{MediaType: mediaType, Digest: digestOfString(digest), Size: int64(len(f.manifests[digest].body)),
+		Platform: &ocispec.Platform{OS: "linux", Architecture: arch}}
+}
+
+func TestRegistry_DockerManifestListSelectsThePlatformManifest(t *testing.T) {
 	f := newFakeRegistry(t)
-	body := []byte(`{"schemaVersion":2}`)
-	oci := f.addManifest(ocispec.MediaTypeImageManifest, body)
-	docker := f.addManifest("application/vnd.docker.distribution.manifest.v2+json", append(body, ' '))
+	docker := mediaTypes{dockerManifest, dockerConfig, dockerGzipLayer}
+	amdDigest, _ := f.imageOfTypes(docker, `{}`, []byte("amd layer"))
+	armDigest, arm := f.imageOfTypes(docker, `{"config":{"Cmd":["arm"]}}`, []byte("arm layer"))
+	list := dockerList(t, f, listEntry(f, dockerManifest, amdDigest, "amd64"), listEntry(f, dockerManifest, armDigest, "arm64"))
 	r := f.registry(nil)
 
-	_, err := r.Manifest(context.Background(), f.reference(oci), amd64)
-	assert.ErrorContains(t, err, "manifest config", "control: an OCI manifest is read, and this one is refused only for what it holds")
-	_, err = r.Manifest(context.Background(), f.reference(docker), amd64)
-	assert.ErrorContains(t, err, "not an OCI image manifest or index")
+	got, err := r.Manifest(context.Background(), f.reference(list), image.Platform{OS: "linux", Architecture: "arm64"})
+	require.NoError(t, err)
+	require.Len(t, got.Layers, 1)
+	assert.Equal(t, image.Descriptor{MediaType: "application/vnd.oci.image.layer.v1.tar+gzip", Digest: arm.Layers[0].Digest.String(), Size: arm.Layers[0].Size}, got.Layers[0], "the arm64 manifest, its layer read as OCI")
+	assert.Equal(t, ocispec.MediaTypeImageConfig, got.Config.MediaType)
+	accepts := f.accepted()
+	require.Len(t, accepts, 2, "the list, then the platform manifest")
+	assert.Contains(t, accepts[0], dockerManifestList, "the list's fetch asked for a Docker manifest list")
+	assert.Equal(t, dockerManifest, accepts[1], "the platform manifest's fetch asked for the type the list gives it")
+}
+
+func TestRegistry_SchemaOneManifestIsRefused(t *testing.T) {
+	f := newFakeRegistry(t)
+	v2, _ := f.imageOfTypes(mediaTypes{dockerManifest, dockerConfig, dockerGzipLayer}, `{}`, []byte("x"))
+	f.mu.Lock()
+	body := f.manifests[v2].body
+	f.mu.Unlock()
+	r := f.registry(nil)
+
+	_, err := r.Manifest(context.Background(), f.reference(v2), amd64)
+	require.NoError(t, err, "control: the same manifest as Docker v2 schema 2 is read")
+	_, err = r.Manifest(context.Background(), f.reference(dockerList(t, f, listEntry(f, dockerManifest, v2, "amd64"))), amd64)
+	require.NoError(t, err, "control: a list naming it as Docker v2 schema 2 is read")
+
+	for i, schema1 := range []string{"application/vnd.docker.distribution.manifest.v1+prettyjws", "application/vnd.docker.distribution.manifest.v1+json"} {
+		t.Run(schema1, func(t *testing.T) {
+			d := f.addManifest(schema1, append(bytes.Clone(body), bytes.Repeat([]byte(" "), i+1)...))
+			_, err := r.Manifest(context.Background(), f.reference(d), amd64)
+			assert.ErrorContains(t, err, "which is not an OCI or Docker v2 image manifest or index")
+
+			list := dockerList(t, f, listEntry(f, schema1, d, "amd64"))
+			_, err = r.Manifest(context.Background(), f.reference(list), amd64)
+			assert.ErrorContains(t, err, "which is not an OCI or Docker v2 image manifest")
+		})
+	}
 }
 
 // readLayer returns what a pull of the layer reads, and the error that ended

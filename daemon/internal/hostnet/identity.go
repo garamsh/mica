@@ -14,28 +14,52 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
-// tapPrefix starts the name of every tap the adapter makes, so that
-// reconciliation can tell them from other devices. A name is at most 15 bytes.
 const (
-	tapPrefix = "mvmd"
-	// tapHexLen is how many hexadecimal characters of the digest follow it.
+	// DefaultName is the network name of a daemon whose configuration names
+	// none: its taps start "mvmd", its free slots "mvms", and its tables are
+	// "mvmd", the names every daemon used before a node ran two.
+	DefaultName = "mvm"
+	// tapHexLen is how many hexadecimal characters follow a tap's prefix. A
+	// name is at most 15 bytes.
 	tapHexLen = 11
 )
 
+// names are what a daemon's network goes by on the node: the prefix of its
+// Machines' taps, which is also the name of its two nftables tables, and the
+// prefix of its free slots' taps. Each is the daemon's network name and one
+// letter, so two daemons of distinct names share no device, no table and no
+// prefix a rule matches by, and neither reconciles away what is the other's.
+type names struct {
+	tap, slot string
+}
+
+// namesOf is the names of the network name.
+func namesOf(name string) names {
+	return names{tap: name + "d", slot: name + "s"}
+}
+
 // tapName is the Machine's tap, derived from its identifier so that it is found
 // again without any record.
-func tapName(id machine.MachineID) string {
+func (nm names) tapName(id machine.MachineID) string {
 	sum := sha256.Sum256([]byte(id))
-	return tapPrefix + hex.EncodeToString(sum[:])[:tapHexLen]
+	return nm.tap + hex.EncodeToString(sum[:])[:tapHexLen]
 }
 
 // linkLocalGateway is the host's only IPv6 address on a tap (ADR 0011).
 var linkLocalGateway = netip.MustParseAddr("fe80::1")
 
-// allocate chooses the identity of a Machine that holds none. A MAC of want is
-// kept, and so is an address of it, which takes the place of the one the node
-// would choose for its family. Callers hold n.mu.
-func (n *Network) allocate(want machine.Want) (machine.NetworkIdentity, error) {
+// allocate chooses the identity of the Machine id, which holds none. A MAC of
+// want is kept, and so is an address of it, which takes the place of the one
+// the node would choose for its family; a free slot that holds such an address
+// is dissolved first. A Machine that asks for no address takes a free slot's
+// addresses when the pool has one. Callers hold n.mu.
+//
+// The dissolve comes after every check that refuses a request (the routed
+// prefixes, the addresses asked for, the MAC), and nothing after it can fail:
+// a free slot holds one address of each family the node serves, so the slot
+// dissolved leaves its own address of a family not asked for free to choose.
+// A slot is dissolved only for a request that is then granted.
+func (n *Network) allocate(id machine.MachineID, want machine.Want) (machine.NetworkIdentity, error) {
 	asked, err := n.checkRequested(want.Addresses)
 	if err != nil {
 		return machine.NetworkIdentity{}, err
@@ -45,6 +69,21 @@ func (n *Network) allocate(want machine.Want) (machine.NetworkIdentity, error) {
 		return machine.NetworkIdentity{}, err
 	}
 	identity := machine.NetworkIdentity{MAC: hw.String(), Resolvers: slices.Clone(n.cfg.Resolvers)}
+	if len(asked) == 0 {
+		if s, ok := n.takeSlot(id); ok {
+			for _, a := range s.addrs {
+				identity.Addresses = append(identity.Addresses, a)
+				if a.Is4() {
+					identity.Gateways = append(identity.Gateways, n.cfg.IPv4Gateway)
+				} else {
+					identity.Gateways = append(identity.Gateways, linkLocalGateway)
+				}
+			}
+			return identity, nil
+		}
+	} else if err := n.dissolve(want.Addresses); err != nil {
+		return machine.NetworkIdentity{}, err
+	}
 	if p := n.cfg.IPv4Prefix; p.IsValid() {
 		a, err := n.addressIn(p, asked[4])
 		if err != nil {
@@ -184,7 +223,8 @@ func (n *Network) chooseMAC(mac string) (net.HardwareAddr, error) {
 }
 
 // freeAddress is the lowest address of the prefix that no held identity has and
-// that is not the network or broadcast address, a gateway or a resolver.
+// that is not the network or broadcast address, a gateway, a resolver or a free
+// slot's.
 func (n *Network) freeAddress(p netip.Prefix) (netip.Addr, error) {
 	taken := map[netip.Addr]bool{n.cfg.IPv4Gateway: true, linkLocalGateway: true}
 	for _, r := range n.cfg.Resolvers {
@@ -192,6 +232,11 @@ func (n *Network) freeAddress(p netip.Prefix) (netip.Addr, error) {
 	}
 	for _, held := range n.held {
 		for _, a := range held.Addresses {
+			taken[a] = true
+		}
+	}
+	for _, s := range n.free {
+		for _, a := range s.addrs {
 			taken[a] = true
 		}
 	}
@@ -251,6 +296,7 @@ func (c Config) assignable(p netip.Prefix) uint32 {
 
 // machineNet is what the rules and the tap of one Machine are made from.
 type machineNet struct {
+	id   machine.MachineID
 	tap  string
 	mac  net.HardwareAddr
 	user machine.User
@@ -267,6 +313,9 @@ type machineNet struct {
 	// routed prefix is masqueraded out of.
 	node4, node6 netip.Prefix
 	policy       machine.NetworkPolicy
+	// viaGateway is whether the node sends the Machine to an egress
+	// gateway (Config.Gateway).
+	viaGateway bool
 }
 
 func (n *Network) machineNet(id machine.MachineID, identity machine.NetworkIdentity, user machine.User, policy machine.NetworkPolicy) (machineNet, error) {
@@ -274,7 +323,7 @@ func (n *Network) machineNet(id machine.MachineID, identity machine.NetworkIdent
 	if err != nil || len(hw) != 6 {
 		return machineNet{}, fmt.Errorf("Machine %q holds the MAC %q", id, identity.MAC)
 	}
-	m := machineNet{tap: tapName(id), mac: hw, user: user, policy: policy, routed: slices.Clone(identity.RoutedPrefixes), node4: n.cfg.IPv4Prefix, node6: n.cfg.IPv6Prefix}
+	m := machineNet{id: id, tap: n.names.tapName(id), mac: hw, user: user, policy: policy, routed: slices.Clone(identity.RoutedPrefixes), node4: n.cfg.IPv4Prefix, node6: n.cfg.IPv6Prefix, viaGateway: n.cfg.Gateway.On()}
 	for _, a := range identity.Addresses {
 		if a.Is4() {
 			m.ip4 = a

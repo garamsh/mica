@@ -33,7 +33,7 @@ func TestCreateMachine_CarriesTheProbesAndInspectReportsTheirResults(t *testing.
 		{Name: "ready", Status: machine.ProbeFailing, ChangedAt: changed, ConsecutiveFailures: 3, LastFailure: "exit status 1", LastOutput: []byte("out")},
 		{Name: "port"},
 	}}
-	server := api.New(p, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(p, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 
 	_, err := server.CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{
 		MachineId: "m", RequestId: "r",
@@ -64,7 +64,7 @@ func TestCreateMachine_CarriesTheProbesAndInspectReportsTheirResults(t *testing.
 
 	// Control: none given, none carried.
 	c := &probed{}
-	_, err = api.New(c, nil, nil, machine.DriverInfo{}, nil, nil).CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r"})
+	_, err = api.New(c, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r"})
 	require.NoError(t, err)
 	assert.Empty(t, c.spec.Probes)
 }
@@ -86,10 +86,36 @@ func (w *watchStream) Send(m *v1alpha2.WatchEventsResponse) error {
 }
 
 // A probe change is streamed as a probe_changed event naming the Machine.
+// A probe the Guest Agent would refuse, a period or a timeout of 0s among them, is rejected before
+// anything reaches the service, as the runtime API states one rule for every node.
+func TestCreateMachine_RejectsAProbeTheAgentWouldRefuse(t *testing.T) {
+	tcp := func(mod func(*v1alpha2.Probe)) []*v1alpha2.Probe {
+		p := &v1alpha2.Probe{Name: "p", Kind: &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{Port: 80}}}
+		mod(p)
+		return []*v1alpha2.Probe{p}
+	}
+	for name, probes := range map[string][]*v1alpha2.Probe{
+		"a period of 0s":            tcp(func(p *v1alpha2.Probe) { p.Period = durationpb.New(0) }),
+		"a timeout of 0s":           tcp(func(p *v1alpha2.Probe) { p.Timeout = durationpb.New(0) }),
+		"a period over 24 h":        tcp(func(p *v1alpha2.Probe) { p.Period = durationpb.New(25 * time.Hour) }),
+		"an initial delay over 24h": tcp(func(p *v1alpha2.Probe) { p.InitialDelay = durationpb.New(25 * time.Hour) }),
+		"a port of 0":               tcp(func(p *v1alpha2.Probe) { p.Kind = &v1alpha2.Probe_Tcp{Tcp: &v1alpha2.TcpProbe{}} }),
+		"a name with a space":       tcp(func(p *v1alpha2.Probe) { p.Name = "a b" }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &probed{}
+			server := api.New(p, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
+			_, err := server.CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r", Probes: probes})
+			assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, v1alpha2.KindOf(err))
+			assert.Empty(t, p.spec.Probes, "the service is not called")
+		})
+	}
+}
+
 func TestWatchEvents_StreamsAProbeChange(t *testing.T) {
 	log := events.NewService(10)
 	log.ProbeChanged("m", machine.ProbeResult{Name: "ready", Status: machine.ProbePassing, ConsecutiveSuccesses: 1})
-	server := api.New(nil, nil, nil, machine.DriverInfo{}, nil, log)
+	server := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, log)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

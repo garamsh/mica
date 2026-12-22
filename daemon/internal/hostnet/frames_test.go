@@ -72,6 +72,19 @@ func udp4(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) [
 	return ethernet(dst, src, 0x0800, ipv4Packet(from, to, 17, udpDatagram(sport, dport, []byte("mvmd"))))
 }
 
+// syn4 is an Ethernet frame holding an IPv4 TCP segment that opens a connection.
+func syn4(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) []byte {
+	t := make([]byte, 20)
+	binary.BigEndian.PutUint16(t, sport)
+	binary.BigEndian.PutUint16(t[2:], dport)
+	binary.BigEndian.PutUint32(t[4:], 1)
+	t[12], t[13] = 5<<4, 0x02
+	binary.BigEndian.PutUint16(t[14:], 65535)
+	// The sum over IPv4's pseudo-header is the sum over IPv6's for the same fields.
+	binary.BigEndian.PutUint16(t[16:], pseudoChecksum(from, to, 6, t))
+	return ethernet(dst, src, 0x0800, ipv4Packet(from, to, 6, t))
+}
+
 // udp6 is an Ethernet frame holding an IPv6 UDP datagram.
 func udp6(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16) []byte {
 	d := udpDatagram(sport, dport, []byte("mvmd"))
@@ -180,7 +193,7 @@ func parse(f []byte) (seen, bool) {
 		s.src, _ = netip.AddrFromSlice(p[12:16])
 		s.dst, _ = netip.AddrFromSlice(p[16:20])
 		s.proto, s.hop = p[9], p[8]
-		if t := p[int(p[0]&0x0f)*4:]; s.proto == 17 && len(t) >= 4 {
+		if t := p[int(p[0]&0x0f)*4:]; (s.proto == 17 || s.proto == 6) && len(t) >= 4 {
 			s.sport, s.dport = binary.BigEndian.Uint16(t), binary.BigEndian.Uint16(t[2:])
 		}
 	case 0x86dd:

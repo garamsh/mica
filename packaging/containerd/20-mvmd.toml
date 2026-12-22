@@ -1,0 +1,22 @@
+# The containerd runtime handlers of mvmd's RuntimeClasses mvmd-light and mvmd-computer (ADR 0126
+# item 3, ADR 0120 item 4), which the mvmd-node package installs in /etc/containerd/conf.d/: both
+# run containerd-shim-mvmd-v2, and each names the shim's configuration file of its own, whose
+# runtimeHandler the shim passes to the node agent in every create, and passes a Pod's annotation
+# sandbox.garam.sh/probes into its container's spec, where the node agent reads the VM's probes (ADR
+# 0170). containerd 2 reads this directory at start where the imports of /etc/containerd/config.toml
+# name /etc/containerd/conf.d/*.toml, as `containerd config default` writes them.
+version = 3
+
+[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light]
+  runtime_type = "io.containerd.mvmd.v2"
+  runtime_path = "/usr/bin/containerd-shim-mvmd-v2"
+  pod_annotations = ["sandbox.garam.sh/probes"]
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-light.options]
+    ConfigPath = "/usr/share/mvmd-node/shim/mvmd-light.json"
+
+[plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-computer]
+  runtime_type = "io.containerd.mvmd.v2"
+  runtime_path = "/usr/bin/containerd-shim-mvmd-v2"
+  pod_annotations = ["sandbox.garam.sh/probes"]
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.mvmd-computer.options]
+    ConfigPath = "/usr/share/mvmd-node/shim/mvmd-computer.json"

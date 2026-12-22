@@ -79,11 +79,13 @@ func TestTap_DropsAFrameThatIsNotTheMachinesOwn(t *testing.T) {
 		l := newLab(t, dualStack())
 		g := l.start("m", egressTo(5000))
 		otherMAC := net.HardwareAddr{0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee}
+		peer := l.start("n", egressTo(5000))
 
 		t.Run("IPv4", func(t *testing.T) {
 			assert.True(t, g.reaches(t, g.to4(outside4, 5000), outside4, 5000), "control: its own frame passes")
 			spoofed := netip.MustParseAddr("10.77.0.99")
 			assert.False(t, g.reaches(t, udp4(g.hostMAC, g.mac, spoofed, outside4, 40000, 5000), outside4, 5000), "another source address")
+			assert.False(t, g.reaches(t, udp4(g.hostMAC, g.mac, peer.ip4, outside4, 40000, 5000), outside4, 5000), "another Machine's address, which a host's firewall that admits Machines by their address would take for that Machine's")
 			assert.False(t, g.reaches(t, udp4(g.hostMAC, otherMAC, g.ip4, outside4, 40000, 5000), outside4, 5000), "another MAC")
 		})
 		t.Run("IPv6", func(t *testing.T) {

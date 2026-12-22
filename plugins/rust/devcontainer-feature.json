@@ -1,0 +1,19 @@
+{
+  "id": "rust",
+  "version": "1.0.0",
+  "name": "Rust",
+  "description": "A Rust toolchain installed by rustup, rustup-init checked against static.rust-lang.org's SHA-256, under /usr/local/rustup and /usr/local/cargo, with a C compiler for linking.",
+  "documentationURL": "https://rust-lang.github.io/rustup/installation/other.html",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "1.100.1",
+      "description": "The toolchain, a release such as 1.100.1."
+    }
+  },
+  "containerEnv": {
+    "RUSTUP_HOME": "/usr/local/rustup",
+    "CARGO_HOME": "/usr/local/cargo",
+    "PATH": "/usr/local/cargo/bin:${PATH}"
+  }
+}

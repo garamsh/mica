@@ -40,7 +40,7 @@ func (s *starter) Inspect(context.Context, machine.MachineID) (machine.Machine, 
 // one is the plain start.
 func TestStartMachine_ARunUpdateReachesTheLifecycleAndAnAbsentOneDoesNot(t *testing.T) {
 	s := &starter{}
-	server := api.New(s, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(s, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 
 	_, err := server.StartMachine(context.Background(), &v1alpha2.StartMachineRequest{MachineId: "m"})
 	require.NoError(t, err)
@@ -70,7 +70,7 @@ func TestStartMachine_ARunUpdateReachesTheLifecycleAndAnAbsentOneDoesNot(t *test
 
 func TestStartMachine_ARefusedRunUpdateEchoesNoSecret(t *testing.T) {
 	s := &starter{err: machine.NewError(machine.ErrInvalid, "files: path %q is under a reserved directory", "/proc/x")}
-	server := api.New(s, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(s, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 
 	_, err := server.StartMachine(context.Background(), &v1alpha2.StartMachineRequest{
 		MachineId: "m",
@@ -85,7 +85,7 @@ func TestStartMachine_ARefusedRunUpdateEchoesNoSecret(t *testing.T) {
 // CreateMachine carries working_dir into the Spec and Inspect reports it.
 func TestCreateMachine_CarriesTheWorkingDirectoryAndInspectReportsIt(t *testing.T) {
 	c := &creator{}
-	server := api.New(c, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(c, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 
 	resp, err := server.CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r", WorkingDir: "/srv/app"})
 	require.NoError(t, err)
@@ -98,7 +98,7 @@ func TestCreateMachine_CarriesTheWorkingDirectoryAndInspectReportsIt(t *testing.
 
 	// Control: none given, none carried.
 	c2 := &creator{}
-	_, err = api.New(c2, nil, nil, machine.DriverInfo{}, nil, nil).CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r"})
+	_, err = api.New(c2, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r"})
 	require.NoError(t, err)
 	assert.Empty(t, c2.spec.WorkingDir)
 }

@@ -35,7 +35,7 @@ func TestPull_ConcurrentPullsOfOneDigestAreOnePull(t *testing.T) {
 	assert.Equal(t, 1, r.calls("stage"), "a second pull of the digest began")
 	assert.Equal(t, 1, r.calls("convert"))
 	assert.Equal(t, 1, r.calls("publish"))
-	assert.Equal(t, 1, r.calls("terminate"))
+	assert.Equal(t, 2, r.calls("terminate"), "one pull ends a leftover converter and its own")
 	r.requireListed(t, ref)
 }
 

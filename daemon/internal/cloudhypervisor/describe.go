@@ -146,6 +146,10 @@ func args(spec machine.BootSpec, goarch string) []string {
 		}
 		a = append(a, fmt.Sprintf("path=%s,readonly=%s,image_type=raw,id=%s", machine.InDisk(i), ro, diskdevice.Name(i, dev.Disk)))
 	}
+	if spec.HostDirectory != nil {
+		// The virtiofsd's socket is the supervisor's, in the run directory (ADR 0110).
+		a = append(a, "--fs", fmt.Sprintf("tag=%s,socket=%s", machine.HostDirectoryTag, vmmconfig.InRun(machine.HostDirectorySocket)))
+	}
 	if spec.Network.Tap != "" {
 		a = append(a, "--net", fmt.Sprintf("id=%s,fd=[%d],mac=%s", netID, tapDescriptor, spec.Network.MAC))
 	}
@@ -169,14 +173,28 @@ func cpusArg(spec machine.BootSpec, goarch string) string {
 	return a
 }
 
+// virtioMemAlign is what v54.0 requires of a virtio-mem region's size: a
+// multiple of 128 MiB, the memory block of Linux. A region of any other size
+// fails the device's creation, and the VMM ends before its VM runs
+// (virtio-devices/src/mem.rs, VIRTIO_MEM_ALIGN_SIZE, v54.0).
+const virtioMemAlign = 128 * vmmboot.MiB
+
 // memoryArg is the --memory value: the memory at boot and, when a resize is
-// possible and the ceiling is above it, a virtio-mem region the size of the
-// difference, which a resize plugs into and out of. A ceiling equal to the
-// resources adds no device.
+// possible and the ceiling is above it, a virtio-mem region at least the size
+// of the difference, which a resize plugs into and out of. The region is the
+// difference rounded up to virtioMemAlign: the lifecycle refuses a target above
+// the ceiling, so the rest of the region is never plugged (ADR 0029, Errata). A
+// ceiling equal to the resources adds no device.
 func memoryArg(spec machine.BootSpec, goarch string) string {
 	a := fmt.Sprintf("size=%dM", spec.Resources.MemoryBytes/vmmboot.MiB)
+	if spec.HostDirectory != nil {
+		// A vhost-user device reads and writes the guest's memory from another
+		// process, which needs it shared.
+		a += ",shared=on"
+	}
 	if extra := ceiling(spec).MemoryBytes - spec.Resources.MemoryBytes; extra > 0 && resizeCapable(goarch) {
-		a += fmt.Sprintf(",hotplug_method=virtio-mem,hotplug_size=%dM", extra/vmmboot.MiB)
+		region := (extra + virtioMemAlign - 1) / virtioMemAlign * virtioMemAlign
+		a += fmt.Sprintf(",hotplug_method=virtio-mem,hotplug_size=%dM", region/vmmboot.MiB)
 	}
 	return a
 }

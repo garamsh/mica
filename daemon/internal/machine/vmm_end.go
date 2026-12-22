@@ -59,7 +59,7 @@ func (s *service) restartDue(ctx context.Context, wait bool) {
 			defer started.Done()
 			defer s.restarts.Done()
 			// A refusal or a failure is recorded on the Machine by start.
-			_ = s.start(ctx, id, nil, true)
+			_ = s.start(ctx, id, nil, nil, true)
 		}()
 	}
 	if wait {
@@ -145,9 +145,10 @@ func (s *service) settleEnd(ctx context.Context, id MachineID) {
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
 
-	reason := reasonVMMEndedOnItsOwn + ": " + s.endCause(ctx, id)
+	cause, end := s.endCause(ctx, id)
+	reason := reasonVMMEndedOnItsOwn + ": " + cause
 	next := m.clone()
-	next.State, next.FailureReason = StateStopped, reason
+	next.State, next.FailureReason, next.EntrypointEnd = StateStopped, reason, end
 	if err := s.network.Withdraw(ctx, id); err != nil {
 		next.State = StateFaulted
 		next.FailureReason = fmt.Sprintf("%s; the network could not be removed: %v", reason, err)
@@ -162,31 +163,33 @@ func (s *service) settleEnd(ctx context.Context, id MachineID) {
 const reasonVMMEndedOnItsOwn = "the VMM ended with no call asking it to"
 
 // endCause says why a VMM that has ended did, from the lines the Guest Agent
-// wrote to the console (guest.md §PID 1 duties, "The console lines"). A VMM
-// that ended with no such line is reported as that.
-func (s *service) endCause(ctx context.Context, id MachineID) string {
+// wrote to the console (guest.md §PID 1 duties, "The console lines"), and
+// answers the entrypoint's record those lines give, nil when they give none.
+// A VMM that ended with no such line is reported as that.
+func (s *service) endCause(ctx context.Context, id MachineID) (string, *ExecRecord) {
 	record, found, err := s.entrypointFromLog(ctx, id)
 	switch {
 	case errors.Is(err, ErrConsoleUnavailable):
-		return "the Machine has no console log"
+		return "the Machine has no console log", nil
 	case err != nil:
-		return fmt.Sprintf("its console log could not be read: %v", err)
+		return fmt.Sprintf("its console log could not be read: %v", err), nil
 	case !found:
-		return "its console log has no line of the Guest Agent about the entrypoint's end, as when the VMM was killed or crashed"
+		return "its console log has no line of the Guest Agent about the entrypoint's end, as when the VMM was killed or crashed", nil
 	}
+	record.ID = entrypointExec
 	switch record.Status {
 	case ExecExited:
 		if record.TermSignal != 0 {
-			return fmt.Sprintf("the entrypoint was ended by signal %d", record.TermSignal)
+			return fmt.Sprintf("the entrypoint was ended by signal %d", record.TermSignal), &record
 		}
-		return fmt.Sprintf("the entrypoint exited with code %d", record.ExitCode)
+		return fmt.Sprintf("the entrypoint exited with code %d", record.ExitCode), &record
 	case ExecNotStarted:
-		return "the entrypoint did not start: " + record.Reason
+		return "the entrypoint did not start: " + record.Reason, &record
 	case ExecCutShort:
 		if strings.HasPrefix(record.Reason, "the Guest Agent ended: ") {
-			return record.Reason
+			return record.Reason, &record
 		}
-		return "the entrypoint ended: " + record.Reason
+		return "the entrypoint ended: " + record.Reason, &record
 	}
-	return "its console log says the entrypoint's end in a form mvmd does not know"
+	return "its console log says the entrypoint's end in a form mvmd does not know", nil
 }

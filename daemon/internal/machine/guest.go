@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -21,6 +22,71 @@ type ExecSpec struct {
 	// User is the OCI-form user an exec runs as; empty is the entrypoint's.
 	// The entrypoint's own spec does not set it: Boot carries that user apart.
 	User string
+	// Stdin gives the command an input WriteExecInput writes to, in place of
+	// an empty one.
+	Stdin bool
+	// TimeoutSeconds, when non-zero, has the guest end the command with SIGKILL
+	// that many seconds after it started.
+	TimeoutSeconds uint32
+	// Terminal, when set, runs the command on a new pseudo-terminal of this
+	// size in place of pipes: its output is OutputStdout alone and its input is
+	// written with WriteExecInput, whatever Stdin says. It needs a guest whose
+	// agent serves FeatureTerminal.
+	Terminal *TerminalSize
+	// Container is the container of a Pod-form Machine whose root the command
+	// runs in; empty is the guest's own root.
+	Container string
+}
+
+// TerminalSize is a terminal's window size in character cells, each 1 to
+// MaxTerminalCells.
+type TerminalSize struct {
+	Rows    uint32
+	Columns uint32
+}
+
+// MaxTerminalCells is the most rows or columns a terminal has: the kernel's
+// window size holds each in 16 bits.
+const MaxTerminalCells = math.MaxUint16
+
+// check refuses a size with a dimension of zero or above MaxTerminalCells.
+func (t TerminalSize) check() error {
+	if t.Rows < 1 || t.Rows > MaxTerminalCells || t.Columns < 1 || t.Columns > MaxTerminalCells {
+		return fail(ErrInvalid, "the terminal size %dx%d is not 1 to %d rows and columns", t.Rows, t.Columns, MaxTerminalCells)
+	}
+	return nil
+}
+
+// FeatureTerminal is the Guest Agent's feature of a terminal exec and its
+// resize (guest.md §Hello). An agent that does not serve it ignores
+// ExecSpec.Terminal and runs the command on pipes, so a terminal is asked
+// only of a guest that named it at its boot.
+const FeatureTerminal = "terminal/v1"
+
+// FeatureRemoveFile is the Guest Agent's feature of RemoveFile (guest.md
+// §Hello). An agent that does not serve it refuses the call as one it does
+// not know, so a removal is asked only of a guest that named it at its boot.
+const FeatureRemoveFile = "remove-file/v1"
+
+// GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
+// boot: its version, and the features both it and the daemon serve.
+type GuestAgent struct {
+	Version  string
+	Features []string
+}
+
+// Serves reports whether the agent named the feature.
+func (a *GuestAgent) Serves(feature string) bool {
+	return a != nil && slices.Contains(a.Features, feature)
+}
+
+// GuestBooted is what a guest answered to Boot.
+type GuestBooted struct {
+	// Entrypoint is the uid and gid the guest resolved the entrypoint's user
+	// to, nil when the guest did not report them.
+	Entrypoint *IDs
+	// Agent is what the agent said of itself before the boot.
+	Agent GuestAgent
 }
 
 // ExecStatus is where an exec record is.
@@ -52,6 +118,17 @@ type ExecRecord struct {
 	// Guest Agent read it when it reaped the command. It is zero where the
 	// guest gave no time; mvmd never puts its own in its place.
 	EndedAt time.Time
+	// TimedOut is a command the guest ended with SIGKILL at its
+	// ExecSpec.TimeoutSeconds.
+	TimedOut bool
+}
+
+// ExecInput is how much of a command's input the guest has taken.
+type ExecInput struct {
+	// Accepted is the length of the input the command's pipe has taken.
+	Accepted uint64
+	// Closed is the input closed.
+	Closed bool
 }
 
 // OutputStream names which of the command's streams a chunk came from.
@@ -122,6 +199,12 @@ const (
 
 // The errors a Guest returns, which the lifecycle maps to outcome kinds.
 var (
+	// ErrPodUnsupported is what Boot returns for a Pod-form boot description
+	// sent to an agent that does not serve FeatureContainers: it would mount
+	// nothing of the Pod, so the boot is refused before the description is sent.
+	ErrPodUnsupported = errors.New("the Guest Agent does not serve " + FeatureContainers + ", which a Pod-form Machine needs")
+	// ErrContainerAbsent is a container the guest does not hold.
+	ErrContainerAbsent = errors.New("the guest holds no such container")
 	// ErrGuestUnreachable is a call that did not reach the Guest Agent.
 	ErrGuestUnreachable = errors.New("the Guest Agent is not reachable")
 	// ErrExecAbsent is an exec the guest holds no record of.
@@ -131,6 +214,12 @@ var (
 	// ErrSignalInvalid is a signal the guest does not take: a number that is
 	// not a signal.
 	ErrSignalInvalid = errors.New("not a signal number")
+	// ErrInputInvalid is a write of input at an offset past what the guest has
+	// taken.
+	ErrInputInvalid = errors.New("the input offset is past what the guest has taken")
+	// ErrExecLimit is a start the guest refuses because it already runs the most
+	// commands it allows.
+	ErrExecLimit = errors.New("the guest runs the most commands")
 	// ErrPatternInvalid is a Search pattern the guest refuses because it is
 	// not a valid glob; the reason names it.
 	ErrPatternInvalid = errors.New("not a valid glob pattern")
@@ -145,6 +234,8 @@ var (
 	// ErrPatchPrecondition is a patch whose file is at neither the base nor the
 	// expected digest.
 	ErrPatchPrecondition = errors.New("the file is at neither the base nor the expected digest")
+	// ErrDirectoryNotEmpty is a removal of a directory that holds anything.
+	ErrDirectoryNotEmpty = errors.New("the directory is not empty")
 	// ErrDiskInUse is a disk whose device the guest has mounted or holds, so
 	// it is not released.
 	ErrDiskInUse = errors.New("the guest is using the disk")
@@ -172,6 +263,17 @@ type CatchUp struct {
 	// HostTime is the host's wall clock when the restore sent this.
 	HostTime time.Time
 	Network  GuestNetwork
+	// Identity, when set, is the new identity the guest takes (ADR 0172); nil
+	// keeps the snapshot's.
+	Identity *GuestIdentity
+}
+
+// GuestIdentity is the name a guest gives itself and its machine ID.
+type GuestIdentity struct {
+	// Hostname is a DNS label (CheckHostname).
+	Hostname string
+	// MachineID is 32 lower-case hex digits drawn afresh for one restore.
+	MachineID string
 }
 
 // WallClock is the host's wall clock, which a restored guest is set to.
@@ -194,12 +296,18 @@ type GuestBoot struct {
 	// entrypoint's start.
 	Probes  []Probe
 	Network GuestNetwork
+	// HostDirectory is the directory the agent mounts from the virtio-fs device
+	// tagged HostDirectoryTag, nil for none (ADR 0110).
+	HostDirectory *HostDirectory
 	// Clock is the host's wall clock. The Guest reads it as it sends the
 	// request, after the agent answers and not before, because the agent
 	// listens some time after the VMM starts, and the guest sets its clock to
 	// the reading (ADR 0044). A nil Clock sends no time and leaves the guest's
 	// clock as its kernel set it.
 	Clock WallClock
+	// Pod is set for a Pod-form Machine, whose guest mounts the root disk
+	// alone, takes no image and runs nothing: ImageUUID and Run are then unset.
+	Pod *GuestPod
 }
 
 // IDs are a uid and a gid as a guest numbers them: the user a Machine's
@@ -228,6 +336,11 @@ type GuestSize struct {
 	MemoryBytes uint64
 }
 
+// Every call of Guest that acts inside the guest's root acts on a container's
+// root instead when its context names one (WithContainer): the exec calls, the
+// file calls, ApplyPlugins and WatchProbes. A context that names none acts on
+// the guest's own root.
+//
 // Guest is the conversation with the Guest Agent inside a Machine, over the
 // channel the Driver's VMM provides. Calls other than Health reach a guest that
 // is Running; the lifecycle checks that and the port does not. A call that did
@@ -235,11 +348,22 @@ type GuestSize struct {
 type Guest interface {
 	// Health returns nil when the agent answers.
 	Health(ctx context.Context, id MachineID) error
-	// Boot sends the boot description and returns when the entrypoint runs,
-	// with the uid and gid the guest resolved the entrypoint's user to, or nil
-	// when the guest did not report them. Repeating it is safe, and a repeat
-	// does not move the guest's clock again.
-	Boot(ctx context.Context, id MachineID, boot GuestBoot) (*IDs, error)
+	// Boot learns the agent's version and the features both serve, sends the
+	// boot description and returns when the entrypoint runs, with the uid and
+	// gid the guest resolved the entrypoint's user to. Repeating it is safe,
+	// and a repeat does not move the guest's clock again.
+	Boot(ctx context.Context, id MachineID, boot GuestBoot) (GuestBooted, error)
+	// CreateContainer, StartContainer, StopContainer and DeleteContainer are
+	// the container calls of a Pod-form guest (guest.md; feature
+	// FeatureContainers). Each answers with the container as the guest holds it,
+	// but DeleteContainer, which answers nothing, and returns
+	// ErrContainerAbsent for a container the guest does not hold. StopContainer
+	// signals the container's process (zero is SIGTERM) and kills every process
+	// of its cgroup when the grace period passes.
+	CreateContainer(ctx context.Context, id MachineID, container GuestContainer) (GuestContainerStatus, error)
+	StartContainer(ctx context.Context, id MachineID, name string) (GuestContainerStatus, error)
+	StopContainer(ctx context.Context, id MachineID, name string, signal int32, grace time.Duration) (GuestContainerStatus, error)
+	DeleteContainer(ctx context.Context, id MachineID, name string) error
 	// CatchUp brings a restored guest up to date and returns when it has caught
 	// up. Repeating it with the same restore ID is safe (ADR 0016).
 	CatchUp(ctx context.Context, id MachineID, catchUp CatchUp) error
@@ -266,6 +390,21 @@ type Guest interface {
 	// ErrExecNotRunning for a command that has ended and ErrSignalInvalid for a
 	// number that is not a signal.
 	Signal(ctx context.Context, id MachineID, exec ExecID, signal int32) error
+	// WriteExecInput writes data at the offset of the command's input and
+	// closes the input when close is set, and returns how much the guest has
+	// taken, which is less than the offset plus the length of data when the
+	// command did not read in time. A repeat of bytes already taken writes
+	// nothing. It returns ErrExecAbsent for an exec the guest does not hold,
+	// ErrExecNotRunning for a command that has ended, was started with no input
+	// or has its input closed, and ErrInputInvalid for an offset past what the
+	// guest has taken.
+	WriteExecInput(ctx context.Context, id MachineID, exec ExecID, offset uint64, data []byte, closeInput bool) (ExecInput, error)
+	// ResizeTerminal sets the window size of the terminal of a command started
+	// with ExecSpec.Terminal; the guest's kernel tells the command's
+	// foreground process group. A repeat sets the same size again. It returns
+	// ErrExecAbsent for an exec the guest does not hold and ErrExecNotRunning
+	// for a command that has ended or was started with no terminal.
+	ResizeTerminal(ctx context.Context, id MachineID, exec ExecID, size TerminalSize) error
 	// ReadFile sends the file's content in chunks.
 	ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error
 	// WriteFile replaces the file with what content yields until io.EOF. Any
@@ -276,6 +415,12 @@ type Guest interface {
 	// non-nil owner, and leaves a file at the expected digest as it is. Any
 	// other digest is ErrPatchPrecondition.
 	PatchFile(ctx context.Context, id MachineID, path, baseDigest, expectedDigest string, owner *IDs, patch []byte) (PatchOutcome, error)
+	// RemoveFile removes the file, link or other entry at path, or the
+	// directory there when it is empty, following no link at any component.
+	// A path that names nothing is ErrFileAbsent, a directory that is not
+	// empty ErrDirectoryNotEmpty, and a link or a non-directory at a
+	// component other than the last ErrNotDirectory.
+	RemoveFile(ctx context.Context, id MachineID, path string) error
 	// ListFiles sends the entries of the directory in runs, one run to a
 	// message of the guest's, sorted by path across the runs. send is not
 	// called with an empty run.
@@ -299,6 +444,11 @@ type Guest interface {
 	// has the agent mount the disk there (ADR 0053); a repeat carries the same
 	// MountPath and ReadOnly.
 	FindDisk(ctx context.Context, id MachineID, a DiskAttachment) error
+	// ApplyPlugins asks the agent to merge the plugins, the whole list, the
+	// first lowest, and returns the exec each service runs under. A plugin
+	// built for another base is a *PluginRefusedError, and the guest changed
+	// nothing.
+	ApplyPlugins(ctx context.Context, id MachineID, plugins []GuestPlugin) ([]PluginServiceExec, error)
 	// GrowDisk asks the agent to read the device size of a disk it found and
 	// to grow the ext4 filesystem mounted from it to that size (ADR 0050,
 	// 0055), and returns the device size the guest sees. A disk with no mount

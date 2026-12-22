@@ -33,7 +33,7 @@ func TestCreateDisk_ContentsAreRefusedNamingTheFieldOrPassedOn(t *testing.T) {
 			m := &diskKeeper{}
 			tt.req.DiskId, tt.req.RequestId = "seed", "req"
 
-			resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).CreateDisk(context.Background(), tt.req)
+			resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).CreateDisk(context.Background(), tt.req)
 
 			if tt.refused {
 				require.Error(t, err)

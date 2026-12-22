@@ -30,7 +30,7 @@ func TestGetRuntimeInfo_ListsTheOrphanedSupervisors(t *testing.T) {
 			memory.NewGuest(0), memory.NewWallClock(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)), memory.NewStateStore(), memory.NewStartPermitter(),
 			machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), memory.NewEvents(), machine.WithKernels(memory.Kernels()))
 		require.NoError(t, svc.Restore(ctx))
-		return api.New(svc, nil, nil, info, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
+		return api.New(svc, emptyCatalog(), nil, nil, info, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
 	}
 
 	resp, err := build(sup).GetRuntimeInfo(ctx, &v1alpha2.GetRuntimeInfoRequest{})

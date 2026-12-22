@@ -92,7 +92,7 @@ func TestPull_OutputIsTakenBackOnceTheVMMHasEnded(t *testing.T) {
 func TestPull_OutputIsNotTakenBackFromAVMMThatCannotBeEnded(t *testing.T) {
 	r := newRig(t)
 	ref := r.add("one")
-	r.failAt("terminate", errors.New("stuck"))
+	r.failToEnd(errors.New("stuck"))
 	r.failAt("discard", errors.New("kept"))
 
 	err := r.pull(ref)

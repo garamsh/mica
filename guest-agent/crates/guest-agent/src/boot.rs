@@ -6,13 +6,17 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::sync::watch;
 
-use crate::description::{BootDescription, CatchUp, NetworkConfig, RunConfig};
+use crate::containers::{Containers, Host};
+use crate::description::{
+    BootDescription, CatchUp, Description, NetworkConfig, PodDescription, RunConfig,
+};
 use crate::error::{BootStep, Error, Unbooted};
 use crate::exec::Execs;
+use crate::plugins::{self, Applied, Plugin};
 use crate::probes::{self, Probes};
 use crate::system::{Disks, Resources, System};
 use crate::uuid::Filesystem;
-use crate::v1alpha1::{ExecRequest, ExecStatus};
+use crate::v1alpha1::{ExecRequest, ExecStatus, RunningService};
 
 /// The exec ID the entrypoint runs under.
 pub const ENTRYPOINT: &str = "entrypoint";
@@ -59,8 +63,9 @@ enum Phase {
     Pending,
     /// A description arrived and its steps are running.
     Booting,
-    /// Every step succeeded, and the entrypoint runs as the uid and gid it holds.
-    Booted(Arc<BootDescription>, (u32, u32)),
+    /// Every step succeeded, and the entrypoint runs as the uid and gid it holds; a Pod-form
+    /// guest runs none and holds 0:0.
+    Booted(Arc<Description>, (u32, u32)),
     /// A step failed; the guest stays as that step left it.
     Failed(Failure),
 }
@@ -76,6 +81,10 @@ pub(crate) struct Boot {
     last_restore: tokio::sync::Mutex<Option<String>>,
     /// The workload's probes, set by the boot step that starts the entrypoint.
     probes: OnceLock<Arc<Probes>>,
+    /// The plugins merged now. It is held while a change runs, so changes take turns.
+    plugins: tokio::sync::Mutex<Applied>,
+    /// The containers of a Pod-form guest.
+    containers: Containers,
 }
 
 impl Boot {
@@ -87,6 +96,8 @@ impl Boot {
             execs,
             last_restore: tokio::sync::Mutex::new(None),
             probes: OnceLock::new(),
+            plugins: tokio::sync::Mutex::default(),
+            containers: Containers::default(),
         }
     }
 
@@ -98,6 +109,8 @@ impl Boot {
             execs,
             last_restore: tokio::sync::Mutex::new(None),
             probes: OnceLock::new(),
+            plugins: tokio::sync::Mutex::default(),
+            containers: Containers::default(),
         }
     }
 
@@ -115,7 +128,34 @@ impl Boot {
     /// does not boot the guest. Called after `ready`, so a guest still booting has none.
     pub(crate) fn run_config(&self) -> Option<RunConfig> {
         match &*self.phase.borrow() {
-            Phase::Booted(description, _) => Some(description.run.clone()),
+            Phase::Booted(description, _) => match description.as_ref() {
+                Description::Image(image) => Some(image.run.clone()),
+                Description::Pod(_) => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The containers of the guest.
+    pub(crate) fn containers(&self) -> &Containers {
+        &self.containers
+    }
+
+    /// What the containers are made and run with, once a Pod-form guest has booted; `None` for
+    /// any other guest. Called after `ready`.
+    pub(crate) fn pod(&self) -> Option<Host> {
+        let system = self.system.as_ref()?;
+        match &*self.phase.borrow() {
+            Phase::Booted(description, _) => match description.as_ref() {
+                Description::Pod(pod) => Some(Host {
+                    pod: system.pod.clone(),
+                    layers: system.layers.clone(),
+                    execs: self.execs.clone(),
+                    network: pod.network.clone(),
+                    volumes: pod.volumes.clone().into(),
+                }),
+                Description::Image(_) => None,
+            },
             _ => None,
         }
     }
@@ -192,7 +232,7 @@ impl Boot {
     /// repeat finds its outcome.
     pub(crate) async fn boot(
         self: &Arc<Self>,
-        description: BootDescription,
+        description: Description,
         host_unix_nanos: Option<i64>,
     ) -> Result<(u32, u32), Error> {
         let Some(system) = self.system.clone() else {
@@ -256,7 +296,40 @@ impl Boot {
         Ok(blocking(BootStep::Network, move || network.apply(&config)).await?)
     }
 
-    /// Catch a restored guest up: entropy, then the clock, then the network. A call with the
+    /// Make `wanted` the plugins merged over the booted root, once the guest has booted, and
+    /// answer the services that run for them.
+    pub(crate) async fn apply_plugins(
+        &self,
+        wanted: Vec<Plugin>,
+    ) -> Result<Vec<RunningService>, Error> {
+        let Some(system) = &self.system else {
+            return Err(Error::PreconditionFailed(
+                "this agent does not boot the guest".into(),
+            ));
+        };
+        if let Some(refusal) =
+            self.unbooted("plugins are merged into a booted root, and Boot has not succeeded")
+        {
+            return Err(refusal);
+        }
+        if self.pod().is_some() {
+            return Err(Error::PreconditionFailed(
+                "a Pod-form guest merges plugins into a container, and none is named".into(),
+            ));
+        }
+        let run = self.run_config();
+        let context = plugins::Context {
+            layers: system.layers.clone(),
+            execs: self.execs.clone(),
+            env: run.as_ref().map(|run| run.env.clone()).unwrap_or_default(),
+            working_dir: run.map(|run| run.working_dir).unwrap_or_default(),
+            architecture: plugins::guest_architecture().to_owned(),
+        };
+        self.plugins.lock().await.apply(&context, wanted).await
+    }
+
+    /// Catch a restored guest up: entropy, then the clock, then a new identity when the restore
+    /// gives one, then the network. A call with the
     /// restore ID of the last one that succeeded has nothing left to do.
     ///
     /// A call dropped part-way leaves the ID unrecorded, so a repeat does every step again,
@@ -283,6 +356,13 @@ impl Boot {
         let clock = system.clock.clone();
         let nanos = request.host_unix_nanos;
         io_step("set the wall clock", move || clock.set_realtime(nanos)).await?;
+        if let Some(given) = request.identity {
+            let identity = system.identity.clone();
+            io_step("take the new identity", move || {
+                identity.take(&given.hostname, &given.machine_id)
+            })
+            .await?;
+        }
         let network = system.network.clone();
         let config = request.network;
         io_step("configure the network", move || network.apply(&config)).await?;
@@ -290,17 +370,76 @@ impl Boot {
         Ok(())
     }
 
-    /// The steps of the boot, each reported by its own name when it fails.
+    /// The steps of the boot of either form, after the clock is set.
     async fn steps(
         &self,
         system: &System,
-        description: &BootDescription,
+        description: &Description,
         host_unix_nanos: Option<i64>,
     ) -> Result<(u32, u32), Failure> {
         if let Some(nanos) = host_unix_nanos {
             let clock = system.clock.clone();
             blocking(BootStep::Clock, move || clock.set_realtime(nanos)).await?;
         }
+        match description {
+            Description::Image(image) => self.image_steps(system, image).await,
+            Description::Pod(pod) => self.pod_steps(system, pod).await,
+        }
+    }
+
+    /// The steps of a Pod-form boot (ADR 0193 item 3.1): the root disk alone, a root of the
+    /// agent's own, the network, the disks and the volumes, and no entrypoint.
+    async fn pod_steps(
+        &self,
+        system: &System,
+        description: &PodDescription,
+    ) -> Result<(u32, u32), Failure> {
+        let mounts = system.mounts.clone();
+        let root_disk = description.root_disk;
+        let device = blocking(BootStep::Check, move || {
+            mounts.find_device(Filesystem::Ext4, &root_disk)
+        })
+        .await?;
+        let pod = system.pod.clone();
+        blocking(BootStep::MountRootDisk, move || {
+            pod.mount_root_disk(&device)
+        })
+        .await?;
+        let pod = system.pod.clone();
+        blocking(BootStep::SwitchRoot, move || pod.switch_root()).await?;
+
+        let network = system.network.clone();
+        let config = description.network.clone();
+        blocking(BootStep::Network, move || network.apply(&config)).await?;
+
+        let disks = system.disks.clone();
+        let mounts = system.mounts.clone();
+        let host_directory = description.host_directory.clone();
+        blocking(BootStep::MountDisks, move || {
+            disks.mount_recorded().map_err(io::Error::other)?;
+            match host_directory {
+                Some(share) => mounts.mount_host_directory(&share.tag, &share.mount_path),
+                None => Ok(()),
+            }
+        })
+        .await?;
+
+        let pod = system.pod.clone();
+        let (volumes, config) = (description.volumes.clone(), description.network.clone());
+        let shared = description.share_process_namespace;
+        blocking(BootStep::Volumes, move || {
+            pod.prepare(&volumes, &config, shared)
+        })
+        .await?;
+        Ok((0, 0))
+    }
+
+    /// The steps of an image-form boot, each reported by its own name when it fails.
+    async fn image_steps(
+        &self,
+        system: &System,
+        description: &BootDescription,
+    ) -> Result<(u32, u32), Failure> {
         let mounts = system.mounts.clone();
         let (image, root_disk) = (description.image, description.root_disk);
         let (image_device, root_device) = blocking(BootStep::Check, move || {
@@ -337,8 +476,14 @@ impl Boot {
         }
 
         let disks = system.disks.clone();
+        let mounts = system.mounts.clone();
+        let host_directory = description.host_directory.clone();
         blocking(BootStep::MountDisks, move || {
-            disks.mount_recorded().map_err(io::Error::other)
+            disks.mount_recorded().map_err(io::Error::other)?;
+            match host_directory {
+                Some(share) => mounts.mount_host_directory(&share.tag, &share.mount_path),
+                None => Ok(()),
+            }
         })
         .await?;
 
@@ -369,6 +514,10 @@ impl Boot {
                     env: run.env.clone(),
                     working_dir: run.working_dir.clone(),
                     user: String::new(),
+                    stdin: false,
+                    timeout_seconds: 0,
+                    terminal: None,
+                    container: String::new(),
                 },
                 identity.as_ref(),
             )

@@ -1,0 +1,6 @@
+{
+  "id": "git-trailer",
+  "version": "1.0.0",
+  "name": "Git trailer",
+  "description": "A system git hook that adds the trailer lines the environment variable COMMIT_TRAILERS names to each commit message, once; the trailer is advisory, since a commit made with --no-verify does not run it."
+}

@@ -30,7 +30,7 @@ type Descriptor struct {
 }
 
 // Manifest is what the Registry found for the node's platform: the image's
-// config and its layers in manifest order.
+// config and its layers in manifest order, each media type in its OCI form.
 type Manifest struct {
 	Config Descriptor
 	Layers []Descriptor

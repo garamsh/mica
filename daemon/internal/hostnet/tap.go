@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/vishvananda/netlink"
-	"golang.org/x/sys/unix"
 )
 
 // addrGenModeNone is addr_gen_mode 1, with which ADR 0011 creates the tap so
@@ -57,20 +56,17 @@ func createTap(m machineNet) (netlink.Link, error) {
 // up, or the kernel refuses the route.
 func route(link netlink.Link, m machineNet) error {
 	index := link.Attrs().Index
+	// A slot's tap holds the gateways already (slots.go).
+	if err := addGateways(link, m.ip4.IsValid(), m.ip6.IsValid(), m.gw4); err != nil {
+		return err
+	}
 	if m.ip4.IsValid() {
-		if err := netlink.AddrAdd(link, &netlink.Addr{IPNet: hostNet(m.gw4)}); err != nil {
-			return fmt.Errorf("add the IPv4 gateway %s to %s: %w", m.gw4, m.tap, err)
-		}
 		err := netlink.RouteAdd(&netlink.Route{LinkIndex: index, Scope: netlink.SCOPE_LINK, Dst: hostNet(m.ip4)})
 		if err != nil {
 			return fmt.Errorf("route %s to %s: %w", m.ip4, m.tap, err)
 		}
 	}
 	if m.ip6.IsValid() {
-		gateway := &netlink.Addr{IPNet: &net.IPNet{IP: linkLocalGateway.AsSlice(), Mask: net.CIDRMask(64, 128)}, Flags: unix.IFA_F_NODAD}
-		if err := netlink.AddrAdd(link, gateway); err != nil {
-			return fmt.Errorf("add %s to %s: %w", linkLocalGateway, m.tap, err)
-		}
 		if err := netlink.RouteAdd(&netlink.Route{LinkIndex: index, Dst: hostNet(m.ip6)}); err != nil {
 			return fmt.Errorf("route %s to %s: %w", m.ip6, m.tap, err)
 		}
@@ -98,15 +94,16 @@ func hostNet(a netip.Addr) *net.IPNet {
 	return &net.IPNet{IP: a.AsSlice(), Mask: net.CIDRMask(a.BitLen(), a.BitLen())}
 }
 
-// ours lists the taps of the adapter in the namespace, by name.
-func ours() (map[string]netlink.Link, error) {
-	links, err := netlink.LinkList()
+// ours lists the taps of the daemon in the namespace, by name. Another
+// daemon's taps, whose names start otherwise, are not listed.
+func (nm names) ours() (map[string]netlink.Link, error) {
+	links, err := dump(netlink.LinkList)
 	if err != nil {
 		return nil, fmt.Errorf("list links: %w", err)
 	}
 	taps := make(map[string]netlink.Link)
 	for _, l := range links {
-		if l.Type() == "tuntap" && isTapName(l.Attrs().Name) {
+		if l.Type() == "tuntap" && nm.isTapName(l.Attrs().Name) {
 			taps[l.Attrs().Name] = l
 		}
 	}
@@ -116,8 +113,8 @@ func ours() (map[string]netlink.Link, error) {
 // isTapName reports whether the name has the exact form tapName makes: the
 // prefix and 11 lowercase hexadecimal characters. A device of any other name,
 // "mvmd0" among them, is the operator's.
-func isTapName(name string) bool {
-	rest, ok := strings.CutPrefix(name, tapPrefix)
+func (nm names) isTapName(name string) bool {
+	rest, ok := strings.CutPrefix(name, nm.tap)
 	if !ok || len(rest) != tapHexLen {
 		return false
 	}

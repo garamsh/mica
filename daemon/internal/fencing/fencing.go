@@ -5,15 +5,26 @@
 // port declared here.
 package fencing
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // BootTime is a point on the host's boot clock, as an offset from boot. The
 // clock counts suspension and cannot be set, so two values compare the same
 // to mvmd and to a supervisor.
 type BootTime time.Duration
 
-// Add returns the point d after t.
-func (t BootTime) Add(d time.Duration) BootTime { return t + BootTime(d) }
+// Add returns the point d after t, or the latest point the clock can name
+// when that is beyond it, so that a length a client chose as long as it likes
+// is held as the furthest expiry and never wraps to one already passed (ADR
+// 0162).
+func (t BootTime) Add(d time.Duration) BootTime {
+	if d > 0 && t > BootTime(math.MaxInt64)-BootTime(d) {
+		return BootTime(math.MaxInt64)
+	}
+	return t + BootTime(d)
+}
 
 // Sub returns the time from u to t.
 func (t BootTime) Sub(u BootTime) time.Duration { return time.Duration(t - u) }

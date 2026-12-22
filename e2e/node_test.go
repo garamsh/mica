@@ -187,15 +187,20 @@ func startNodeWith(t *testing.T, options ...nodeOption) *node {
 // answers, which it does after the daemon has reattached to the Machines that are running.
 func (n *node) startDaemon() {
 	n.t.Helper()
-	cmd := exec.Command(os.Getenv(envMvmd), "-config", n.configFile)
+	// The daemon, its supervisors and their virtiofsd keep only the capabilities mvmd.service
+	// bounds them to, so a call that needs one the unit leaves out fails here as on a host.
+	args := []string{"--bounding-set", unitBoundingSet(n.t), "--", os.Getenv(envMvmd), "-config", n.configFile}
 	if n.bootIDFile != "" {
 		// A mount namespace of the daemon's own in which only /proc is private, so that the bind
 		// reaches no other process while every other mount propagates as it does without it. The
 		// supervisors the daemon starts inherit the namespace.
-		cmd = exec.Command("unshare", "--mount", "--propagation", "unchanged", "sh", "-c",
+		args = append([]string{"unshare", "--mount", "--propagation", "unchanged", "sh", "-c",
 			`mount --make-private /proc && mount --bind "$1" /proc/sys/kernel/random/boot_id && shift && exec "$@"`,
-			"sh", n.bootIDFile, os.Getenv(envMvmd), "-config", n.configFile)
+			"sh", n.bootIDFile, "setpriv"}, args...)
+	} else {
+		args = append([]string{"setpriv"}, args...)
 	}
+	cmd := exec.Command(args[0], args[1:]...)
 	// The daemon trusts the fixture registry's authority and no other.
 	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+n.registry.caFile)
 	cmd.Stdout, cmd.Stderr = n.logFile, n.logFile
@@ -206,6 +211,8 @@ func (n *node) startDaemon() {
 	go func() { exited <- cmd.Wait(); close(exited) }()
 	n.cmd, n.exited = cmd, exited
 	n.client = n.dial(n.socket, exited)
+	// The bound took: the daemon's bounding set is narrower than this test's, which is root's.
+	require.NotEqual(n.t, statusOf(n.t, os.Getpid())["CapBnd"], statusOf(n.t, cmd.Process.Pid)["CapBnd"], "the daemon's bounding set")
 	if n.bootIDFile != "" {
 		// The bind took: the daemon reads the boot identity the test set, not the host's.
 		seen, err := os.ReadFile(fmt.Sprintf("/proc/%d/root/proc/sys/kernel/random/boot_id", cmd.Process.Pid))
@@ -214,6 +221,29 @@ func (n *node) startDaemon() {
 		require.NoError(n.t, err)
 		require.Equal(n.t, string(want), string(seen), "the boot identity the daemon reads")
 	}
+}
+
+// unitBoundingSet returns the CapabilityBoundingSet of packaging/systemd/mvmd.service as setpriv's
+// --bounding-set takes it: every capability dropped, then each the unit names added again.
+func unitBoundingSet(t *testing.T) string {
+	t.Helper()
+	unit, err := os.ReadFile(filepath.Join("..", "packaging", "systemd", "mvmd.service"))
+	require.NoError(t, err)
+	for line := range strings.SplitSeq(string(unit), "\n") {
+		names, ok := strings.CutPrefix(line, "CapabilityBoundingSet=")
+		if !ok {
+			continue
+		}
+		set := []string{"-all"}
+		for name := range strings.FieldsSeq(names) {
+			c, ok := strings.CutPrefix(name, "CAP_")
+			require.True(t, ok, "%q in the unit's CapabilityBoundingSet is not a capability's name", name)
+			set = append(set, "+"+strings.ToLower(c))
+		}
+		return strings.Join(set, ",")
+	}
+	t.Fatal("mvmd.service sets no CapabilityBoundingSet")
+	return ""
 }
 
 // restartDaemon ends the daemon the way a service manager does and starts it again. The
@@ -287,7 +317,7 @@ func (n *node) stop() {
 // VMM's output and the guest's serial console. They say whether the guest never listened or the
 // converter's initrd failed.
 func (n *node) conversionLogs() string {
-	const tail = 6000
+	const tail = 20000
 	var b strings.Builder
 	dirs, _ := filepath.Glob(filepath.Join(n.stateDir, "conversions", "*"))
 	machines, _ := filepath.Glob(filepath.Join(n.stateDir, "machines", "*"))
@@ -380,13 +410,13 @@ func copyFile(t *testing.T, from, to string, mode os.FileMode) string {
 }
 
 // alternateKernel writes a copy of the kernel file to `to` in which the version the kernel reports,
-// "#1 SMP ..." in both places the file holds it, reads "#2 SMP ...", and returns the copy's path
+// "#1 SMP ..." wherever the file holds it, reads "#2 SMP ...", and returns the copy's path
 // and SHA-256. The edit keeps the file's length and touches only that text.
 func alternateKernel(t *testing.T, from, to string) (string, string) {
 	t.Helper()
 	raw, err := os.ReadFile(from)
 	require.NoError(t, err)
-	require.Equal(t, 2, bytes.Count(raw, []byte("#1 SMP ")), "the kernel file holds its version in two places")
+	require.Positive(t, bytes.Count(raw, []byte("#1 SMP ")), "the kernel file holds its version")
 	changed := bytes.ReplaceAll(raw, []byte("#1 SMP "), []byte("#2 SMP "))
 	require.Len(t, changed, len(raw))
 	require.NoError(t, os.WriteFile(to, changed, 0o644))

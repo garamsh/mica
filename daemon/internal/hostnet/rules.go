@@ -11,18 +11,16 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
-// The table mvmd owns is two kernel tables of one name: nftables gives a table
-// one family, and ADR 0012 puts a netdev chain at each tap and inet chains
-// for the policy. Both are created, replaced and changed in one transaction,
-// and neither carries the owner flag, so they outlive the process.
-const tableName = "mvmd"
-
 // The inet table's base chains, shared by every Machine.
 const (
 	chainForward     = "forward"
 	chainInput       = "input"
 	chainOutput      = "output"
 	chainPostrouting = "postrouting"
+	// chainPrerouting and chainGateway are the inet table's when the node
+	// sends its Machines to an egress gateway (Config.Gateway).
+	chainPrerouting = "prerouting"
+	chainGateway    = "gateway"
 )
 
 // Ethertypes and protocol numbers the rules name.
@@ -40,12 +38,21 @@ const (
 
 type tables struct {
 	netdev, inet *nftables.Table
+	// tap starts the name of every tap of the daemon, which the rules that
+	// concern all of its Machines match by.
+	tap string
 }
 
-func newTables() tables {
+// tables are the daemon's two tables, named as its taps start. The table a
+// daemon owns is two kernel tables of one name: nftables gives a table one
+// family, and ADR 0012 puts a netdev chain at each tap and inet chains for the
+// policy. Both are created, replaced and changed in one transaction, and
+// neither carries the owner flag, so they outlive the process.
+func (nm names) tables() tables {
 	return tables{
-		netdev: &nftables.Table{Family: nftables.TableFamilyNetdev, Name: tableName},
-		inet:   &nftables.Table{Family: nftables.TableFamilyINet, Name: tableName},
+		netdev: &nftables.Table{Family: nftables.TableFamilyNetdev, Name: nm.tap},
+		inet:   &nftables.Table{Family: nftables.TableFamilyINet, Name: nm.tap},
+		tap:    nm.tap,
 	}
 }
 
@@ -59,7 +66,9 @@ func egressChain(tap string) string  { return "eg_" + tap }
 func ingressChain(tap string) string { return "in_" + tap }
 
 // addBase adds the tables, the base chains and the rules that do not belong to
-// one Machine: the VMM users' output drop (ADR 0015) and the masquerade of
+// one Machine: the VMM users' output drop (ADR 0015), the accept of the
+// client's marked connections to its Machines (ADR 0200), the drop of a Machine's new
+// connections to private ranges (ADR 0114) and the masquerade of
 // what leaves the node (ADR 0011). Adding a table that exists changes nothing.
 func (n *Network) addBase(c *nftables.Conn, t tables) {
 	c.AddTable(t.netdev)
@@ -70,8 +79,8 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 			Hooknum: hook, Priority: nftables.ChainPriorityFilter, Policy: &policyAccept,
 		})
 	}
-	filter(chainForward, nftables.ChainHookForward)
-	filter(chainInput, nftables.ChainHookInput)
+	forward := filter(chainForward, nftables.ChainHookForward)
+	input := filter(chainInput, nftables.ChainHookInput)
 	output := filter(chainOutput, nftables.ChainHookOutput)
 	post := c.AddChain(&nftables.Chain{
 		Table: t.inet, Name: chainPostrouting, Type: nftables.ChainTypeNAT,
@@ -83,6 +92,20 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 		Table: t.inet, Chain: output,
 		Exprs: join(skuidIn(r.First, r.First+r.Count-1), verdict(expr.VerdictDrop)),
 	})
+	// The client's own connection to a port of a Machine, such as a Pod's
+	// port-forward the node agent passes on, is admitted whatever the
+	// Machine's ingress policy says (ADR 0200). It follows the VMM users' drop
+	// and comes before every Machine's jump to its ingress chain.
+	if m := n.cfg.ClientMark; m != 0 {
+		c.AddRule(&nftables.Rule{
+			Table: t.inet, Chain: output,
+			Exprs: join(oifnameStarting(t.tap), l4protoIs(unix.IPPROTO_TCP), markHas(m), verdict(expr.VerdictAccept)),
+		})
+	}
+	if n.cfg.Gateway.On() {
+		n.addGateway(c, t)
+	}
+	n.addPrivateRangeDrops(c, t, forward, input)
 	// An accept ends the chain, so a destination in a no-masquerade prefix
 	// skips the masquerade rules below it.
 	for _, p := range n.cfg.NoMasquerade {
@@ -99,9 +122,49 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 		}
 		c.AddRule(&nftables.Rule{
 			Table: t.inet, Chain: post,
-			Exprs: join(nfprotoIs(familyOf(p.Addr())), addrIn(p, false), addrOutside(p, true), oifnameNotStarting(tapPrefix), []expr.Any{&expr.Masq{}}),
+			Exprs: join(nfprotoIs(familyOf(p.Addr())), addrIn(p, false), addrOutside(p, true), oifnameNotStarting(t.tap), []expr.Any{&expr.Masq{}}),
 		})
 	}
+}
+
+// addGateway adds what sends the node's Machines to the egress gateway (ADR
+// 0118 item 7): the translation of their TCP 80 and 443 and their port 53 to
+// the gateway's listeners, and the chain each Machine's packets meet before
+// its policy, which admits the gateway's ports and drops the rest of the
+// Machine's UDP, its ICMP and its IPv6.
+func (n *Network) addGateway(c *nftables.Conn, t tables) {
+	g := n.cfg.Gateway
+	pre := c.AddChain(&nftables.Chain{
+		Table: t.inet, Name: chainPrerouting, Type: nftables.ChainTypeNAT,
+		Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityNATDest,
+	})
+	fromTap := join(iifnameStarting(t.tap), nfprotoIs(unix.NFPROTO_IPV4))
+	for _, r := range []struct {
+		proto    byte
+		port, to uint16
+	}{
+		{unix.IPPROTO_TCP, 80, g.HTTPPort},
+		{unix.IPPROTO_TCP, 443, g.TLSPort},
+		{unix.IPPROTO_UDP, 53, g.DNSPort},
+		{unix.IPPROTO_TCP, 53, g.DNSPort},
+	} {
+		c.AddRule(&nftables.Rule{
+			Table: t.inet, Chain: pre,
+			Exprs: join(fromTap, l4protoIs(r.proto), portIn(r.port, r.port), dnatTo(g.Address, r.to)),
+		})
+	}
+
+	gw := c.AddChain(&nftables.Chain{Table: t.inet, Name: chainGateway})
+	add := func(exprs ...[]expr.Any) { c.AddRule(&nftables.Rule{Table: t.inet, Chain: gw, Exprs: join(exprs...)}) }
+	toGateway := join(nfprotoIs(unix.NFPROTO_IPV4), addrIs(g.Address, true))
+	accept, drop := verdict(expr.VerdictAccept), verdict(expr.VerdictDrop)
+	for _, p := range g.tcpPorts() {
+		add(toGateway, l4protoIs(unix.IPPROTO_TCP), portIn(p, p), accept)
+	}
+	add(toGateway, l4protoIs(unix.IPPROTO_UDP), portIn(g.DNSPort, g.DNSPort), accept)
+	add(nfprotoIs(unix.NFPROTO_IPV6), drop)
+	add(l4protoIs(unix.IPPROTO_UDP), drop)
+	add(l4protoIs(unix.IPPROTO_ICMP), drop)
 }
 
 // machinePlan is everything one Machine adds to the kernel: its chains, then
@@ -134,12 +197,22 @@ func (t tables) plan(m machineNet) (*machinePlan, error) {
 	p.chains = []*nftables.Chain{tapChain, eg, in}
 
 	p.tapRules(t, tapChain, m)
+	if err := p.policyRules(t, eg, in, m.policy); err != nil {
+		return nil, err
+	}
+	p.baseRules(t, m)
+	return p, nil
+}
 
+// policyRules are the rules of the Machine's egress and ingress chains, which
+// hold its policy and nothing else, so that a replaced policy is these chains'
+// rules made again (ADR 0163).
+func (p *machinePlan) policyRules(t tables, eg, in *nftables.Chain, policy machine.NetworkPolicy) error {
 	for _, side := range []struct {
 		chain  *nftables.Chain
 		rules  []machine.NetworkRule
 		egress bool
-	}{{eg, m.policy.Egress, true}, {in, m.policy.Ingress, false}} {
+	}{{eg, policy.Egress, true}, {in, policy.Ingress, false}} {
 		// A packet the policy allows leaves the chain and the jump that
 		// reached it, so the other Machine's chain in the forward chain is
 		// still looked at whichever jump comes first; the base chains accept it.
@@ -149,7 +222,7 @@ func (t tables) plan(m machineNet) (*machinePlan, error) {
 		for _, r := range side.rules {
 			matches, err := ruleMatches(r, side.egress)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			for _, match := range matches {
 				p.rule(t.inet, side.chain, "", join(match, matched))
@@ -157,9 +230,7 @@ func (t tables) plan(m machineNet) (*machinePlan, error) {
 		}
 		p.rule(t.inet, side.chain, "", verdict(expr.VerdictDrop))
 	}
-
-	p.baseRules(t, m)
-	return p, nil
+	return nil
 }
 
 // tapRules is the check at the tap (ADR 0012): the Machine's frames, by family
@@ -227,6 +298,11 @@ func (p *machinePlan) baseRules(t tables, m machineNet) {
 	from, to := iifnameIs(m.tap), oifnameIs(m.tap)
 	accept := verdict(expr.VerdictAccept)
 
+	// The gateway's chain comes before the policy's, so a policy cannot open
+	// what the gateway takes or drops.
+	if m.viaGateway {
+		p.rule(t.inet, t.inetChain(chainForward), tag, join(from, jump(chainGateway)))
+	}
 	p.rule(t.inet, t.inetChain(chainForward), tag, join(from, jump(eg)))
 	p.rule(t.inet, t.inetChain(chainForward), tag, join(to, jump(in)))
 
@@ -238,6 +314,9 @@ func (p *machinePlan) baseRules(t tables, m machineNet) {
 	}
 	if m.ip6.IsValid() {
 		p.rule(t.inet, t.inetChain(chainInput), tag, nd(from))
+	}
+	if m.viaGateway {
+		p.rule(t.inet, t.inetChain(chainInput), tag, join(from, jump(chainGateway)))
 	}
 	p.rule(t.inet, t.inetChain(chainInput), tag, join(from, jump(eg)))
 	p.rule(t.inet, t.inetChain(chainInput), tag, join(from, accept))
@@ -258,7 +337,7 @@ func (p *machinePlan) baseRules(t tables, m machineNet) {
 			node = m.node6
 		}
 		p.rule(t.inet, t.inetChain(chainPostrouting), tag,
-			join(nfprotoIs(familyOf(rp.Addr())), addrIn(rp, false), addrOutside(node, true), oifnameNotStarting(tapPrefix), []expr.Any{&expr.Masq{}}))
+			join(nfprotoIs(familyOf(rp.Addr())), addrIn(rp, false), addrOutside(node, true), oifnameNotStarting(t.tap), []expr.Any{&expr.Masq{}}))
 	}
 }
 

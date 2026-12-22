@@ -15,8 +15,8 @@ use crate::uuid::{Filesystem, Uuid};
 
 /// The mounts of the boot. Where each filesystem is mounted is the implementation's.
 pub trait Mounts: Send + Sync {
-    /// Mount the pseudo filesystems the agent needs (devices, process information, kernel
-    /// information) and attach the console to the agent's standard streams.
+    /// Mount the pseudo filesystems the agent needs (devices, pseudo-terminals, process
+    /// information, kernel information) and attach the console to the agent's standard streams.
     fn prepare(&self) -> io::Result<()>;
 
     /// The block device whose `filesystem` carries `uuid`; an error when none or several do.
@@ -38,6 +38,42 @@ pub trait Mounts: Send + Sync {
     /// agent mounts, each bound read-only onto its path, with the directories and the empty target
     /// it needs created. Nothing is written to the root disk, and no error shows content.
     fn place_files(&self, files: &[BootFile]) -> io::Result<()>;
+
+    /// Mount the virtio-fs device `tag` read-write at `path` in the booted root, with no device
+    /// nodes and no set-user-id files. `path` is resolved as a disk's mount path is, following no
+    /// link out of the root, and its directories are created.
+    fn mount_host_directory(&self, tag: &str, path: &str) -> io::Result<()>;
+}
+
+/// The trees of the booted root a plugin's layers are merged over, by the name of the root's
+/// directory, in the order they are merged.
+pub const MERGED_TREES: [&str; 3] = ["usr", "opt", "etc"];
+
+/// The plugin layers of a running guest and the overlays of `MERGED_TREES` they are merged in
+/// (ADR 0122 item 4). The boot mounts each tree's overlay over the image's own tree alone; this
+/// changes what is merged afterwards.
+pub trait Layers: Send + Sync {
+    /// Mount the EROFS that carries `uuid` read-only, and return the directory it is mounted at.
+    /// A layer already mounted is returned as it is, not mounted twice.
+    fn mount(&self, uuid: &Uuid) -> io::Result<PathBuf>;
+
+    /// Detach the layer mounted for `uuid` lazily: an overlay or a process that still uses it
+    /// keeps it until it is done. A layer not mounted is left as it is.
+    fn unmount(&self, uuid: &Uuid) -> io::Result<()>;
+
+    /// The text of the image's own `os-release`, as the image holds it under `etc` or `usr/lib`.
+    fn image_os_release(&self) -> io::Result<String>;
+
+    /// The text of the file at `relative` under the mounted layer `layer`, or `None` when it has
+    /// none.
+    fn read(&self, layer: &Path, relative: &str) -> io::Result<Option<String>>;
+
+    /// Make `tree`, one of `MERGED_TREES`, the overlay of `lowers` (each the directory to merge,
+    /// the highest first; one that does not exist is left out) over the image's own tree, with
+    /// the root disk's directory as its upper. The new overlay is mounted beneath the one there
+    /// and the old one detached lazily, so the tree is never unmounted and a process keeps the
+    /// files it has open.
+    fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()>;
 }
 
 /// The Machine's network, as the boot and a restore configure it.
@@ -78,6 +114,14 @@ pub trait Entropy: Send + Sync {
 pub trait Clock: Send + Sync {
     /// Set the wall clock to `unix_nanos` nanoseconds after the Unix epoch.
     fn set_realtime(&self, unix_nanos: i64) -> io::Result<()>;
+}
+
+/// The name the guest gives itself and its machine ID, which a restore into a new workspace
+/// replaces (ADR 0172).
+pub trait MachineIdentity: Send + Sync {
+    /// Set the kernel's hostname and `/etc/hostname` to `hostname`, and `/etc/machine-id` to
+    /// `machine_id`, each file only where the guest's `/etc` exists.
+    fn take(&self, hostname: &str, machine_id: &str) -> io::Result<()>;
 }
 
 /// What a hot-plugged disk looks like to the guest.
@@ -174,6 +218,94 @@ pub trait Resources: Send + Sync {
     fn online_vcpus(&self, target: u32) -> io::Result<GuestSize>;
 }
 
+/// Where a Pod's volume keeps its data (ADR 0193 item 7.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Medium {
+    /// The directory `volumes/<name>` of the root disk.
+    Disk,
+    /// A tmpfs of the guest.
+    Memory,
+    /// An image volume: the attached EROFS of this filesystem UUID, read-only.
+    Image(crate::Uuid),
+}
+
+/// A Pod's `emptyDir` volume, parsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeSpec {
+    /// The name containers bind it by.
+    pub name: String,
+    /// Where its data lives.
+    pub medium: Medium,
+    /// Its bound in bytes; 0 for none, which a memory volume takes as half the guest's memory.
+    pub size_bytes: u64,
+}
+
+/// The kernel side of a Pod-form guest (ADR 0193 item 3): its own root, its cgroups, its volumes
+/// and each container's root and namespaces.
+pub trait Pod: Send + Sync {
+    /// Mount the root disk's ext4 from `device` with project quotas enforced.
+    fn mount_root_disk(&self, device: &Path) -> io::Result<()>;
+
+    /// Make a tmpfs of the agent's own the root, with the root disk and the pseudo filesystems
+    /// moved into it, so each container's mount namespace can `pivot_root` out of it.
+    fn switch_root(&self) -> io::Result<()>;
+
+    /// Mount cgroup v2 with its `pod` group, the Pod's `/dev/shm`, write `/etc/hosts` and
+    /// `/etc/hostname` from `network` and the kernel's hostname, and make `volumes`. With
+    /// `share_process_namespace`, start the reaper that is PID 1 of the Pod's one PID namespace.
+    fn prepare(
+        &self,
+        volumes: &[VolumeSpec],
+        network: &crate::NetworkConfig,
+        share_process_namespace: bool,
+    ) -> io::Result<()>;
+
+    /// Make the root of `container` over the image mounted at `image`, its cgroup and its mount
+    /// namespace. Nothing runs in it yet.
+    fn create(
+        &self,
+        container: &crate::ContainerSpec,
+        image: &Path,
+    ) -> io::Result<Arc<dyn Sandbox>>;
+
+    /// Remove the writable layer the root disk keeps for the container `name`, which the agent
+    /// holds no record of because the guest booted again since it was made. Nothing to remove is
+    /// a success.
+    fn remove_layer(&self, _name: &str) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// One container's root, namespaces and cgroup, as `Pod::create` made them.
+pub trait Sandbox: Send + Sync {
+    /// The container's root, as the agent reaches it; its file calls resolve beneath it.
+    fn root(&self) -> &Path;
+
+    /// Make `command` start in the container: in its mount namespace, its cgroup, with its
+    /// capabilities and `no_new_privs`, in `working_dir` (`/` when empty). `process` is set for the
+    /// container's own process, which mounts the container's `/proc` as PID 1 of its namespace.
+    /// It runs before the command takes on its user.
+    fn enter(&self, command: &mut std::process::Command, working_dir: &str, process: bool);
+
+    /// Spawn `command`, which `enter` prepared, in the container's PID namespace: the Pod's one
+    /// when it shares one, otherwise a new one for its `process` and the process's for any other.
+    fn spawn(
+        &self,
+        command: &mut tokio::process::Command,
+        process: bool,
+    ) -> io::Result<tokio::process::Child>;
+
+    /// Kill every process of the container's cgroup.
+    fn kill(&self) -> io::Result<()>;
+
+    /// Make `tree`, one of `MERGED_TREES`, of the container's root the overlay of `lowers` over
+    /// the image's own tree, as `Layers::merge` does for the guest's.
+    fn merge(&self, tree: &str, lowers: &[PathBuf]) -> io::Result<()>;
+
+    /// Remove the container's root, its writable layer and its cgroup. Its processes have ended.
+    fn delete(&self) -> io::Result<()>;
+}
+
 /// Where the agent writes the lines that say why it ended, which the VMM's console carries to
 /// the daemon.
 pub trait Console: Send + Sync {
@@ -196,14 +328,20 @@ pub struct System {
     pub entropy: Arc<dyn Entropy>,
     /// The wall clock.
     pub clock: Arc<dyn Clock>,
+    /// The guest's hostname and machine ID.
+    pub identity: Arc<dyn MachineIdentity>,
     /// The disks hot-plugged into the Machine.
     pub disks: Arc<dyn Disks>,
     /// The guest's vCPUs and memory.
     pub resources: Arc<dyn Resources>,
+    /// The plugin layers and the overlays they are merged in.
+    pub layers: Arc<dyn Layers>,
     /// The kernel command line.
     pub command_line: Arc<dyn KernelCommandLine>,
     /// The guest's accounts, and how a command takes on a user.
     pub users: Arc<dyn Users>,
+    /// The kernel side of a Pod-form guest.
+    pub pod: Arc<dyn Pod>,
     /// The method that ends the Machine, set once the agent has read `command_line`.
     pub end_method: EndMethodCell,
 }

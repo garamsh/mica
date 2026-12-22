@@ -30,6 +30,10 @@ const (
 	RuntimeService_SnapshotMachine_FullMethodName      = "/mvmd.runtime.v1alpha2.RuntimeService/SnapshotMachine"
 	RuntimeService_RestoreMachine_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/RestoreMachine"
 	RuntimeService_DeleteMachine_FullMethodName        = "/mvmd.runtime.v1alpha2.RuntimeService/DeleteMachine"
+	RuntimeService_CreateContainer_FullMethodName      = "/mvmd.runtime.v1alpha2.RuntimeService/CreateContainer"
+	RuntimeService_StartContainer_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/StartContainer"
+	RuntimeService_StopContainer_FullMethodName        = "/mvmd.runtime.v1alpha2.RuntimeService/StopContainer"
+	RuntimeService_DeleteContainer_FullMethodName      = "/mvmd.runtime.v1alpha2.RuntimeService/DeleteContainer"
 	RuntimeService_CreateDisk_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/CreateDisk"
 	RuntimeService_ListDisks_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/ListDisks"
 	RuntimeService_ResizeDisk_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/ResizeDisk"
@@ -42,6 +46,10 @@ const (
 	RuntimeService_AttachDisk_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/AttachDisk"
 	RuntimeService_DetachDisk_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/DetachDisk"
 	RuntimeService_SetResources_FullMethodName         = "/mvmd.runtime.v1alpha2.RuntimeService/SetResources"
+	RuntimeService_AttachLayer_FullMethodName          = "/mvmd.runtime.v1alpha2.RuntimeService/AttachLayer"
+	RuntimeService_DetachLayer_FullMethodName          = "/mvmd.runtime.v1alpha2.RuntimeService/DetachLayer"
+	RuntimeService_ApplyPlugins_FullMethodName         = "/mvmd.runtime.v1alpha2.RuntimeService/ApplyPlugins"
+	RuntimeService_SetNetworkPolicy_FullMethodName     = "/mvmd.runtime.v1alpha2.RuntimeService/SetNetworkPolicy"
 	RuntimeService_GetRuntimeInfo_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/GetRuntimeInfo"
 	RuntimeService_InspectMachine_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/InspectMachine"
 	RuntimeService_ListMachines_FullMethodName         = "/mvmd.runtime.v1alpha2.RuntimeService/ListMachines"
@@ -49,9 +57,12 @@ const (
 	RuntimeService_Exec_FullMethodName                 = "/mvmd.runtime.v1alpha2.RuntimeService/Exec"
 	RuntimeService_ReadExecOutput_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/ReadExecOutput"
 	RuntimeService_SignalExec_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/SignalExec"
+	RuntimeService_WriteExecInput_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/WriteExecInput"
+	RuntimeService_ResizeTerminal_FullMethodName       = "/mvmd.runtime.v1alpha2.RuntimeService/ResizeTerminal"
 	RuntimeService_ReadFile_FullMethodName             = "/mvmd.runtime.v1alpha2.RuntimeService/ReadFile"
 	RuntimeService_WriteFile_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/WriteFile"
 	RuntimeService_PatchFile_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/PatchFile"
+	RuntimeService_RemoveFile_FullMethodName           = "/mvmd.runtime.v1alpha2.RuntimeService/RemoveFile"
 	RuntimeService_ListFiles_FullMethodName            = "/mvmd.runtime.v1alpha2.RuntimeService/ListFiles"
 	RuntimeService_SearchFiles_FullMethodName          = "/mvmd.runtime.v1alpha2.RuntimeService/SearchFiles"
 	RuntimeService_Console_FullMethodName              = "/mvmd.runtime.v1alpha2.RuntimeService/Console"
@@ -83,6 +94,11 @@ type RuntimeServiceClient interface {
 	SnapshotMachine(ctx context.Context, in *SnapshotMachineRequest, opts ...grpc.CallOption) (*SnapshotMachineResponse, error)
 	RestoreMachine(ctx context.Context, in *RestoreMachineRequest, opts ...grpc.CallOption) (*RestoreMachineResponse, error)
 	DeleteMachine(ctx context.Context, in *DeleteMachineRequest, opts ...grpc.CallOption) (*DeleteMachineResponse, error)
+	// Containers of a Pod-form Machine (release 10, ADR 0193).
+	CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error)
+	StartContainer(ctx context.Context, in *StartContainerRequest, opts ...grpc.CallOption) (*StartContainerResponse, error)
+	StopContainer(ctx context.Context, in *StopContainerRequest, opts ...grpc.CallOption) (*StopContainerResponse, error)
+	DeleteContainer(ctx context.Context, in *DeleteContainerRequest, opts ...grpc.CallOption) (*DeleteContainerResponse, error)
 	// Disks and resources.
 	CreateDisk(ctx context.Context, in *CreateDiskRequest, opts ...grpc.CallOption) (*CreateDiskResponse, error)
 	ListDisks(ctx context.Context, in *ListDisksRequest, opts ...grpc.CallOption) (*ListDisksResponse, error)
@@ -96,6 +112,12 @@ type RuntimeServiceClient interface {
 	AttachDisk(ctx context.Context, in *AttachDiskRequest, opts ...grpc.CallOption) (*AttachDiskResponse, error)
 	DetachDisk(ctx context.Context, in *DetachDiskRequest, opts ...grpc.CallOption) (*DetachDiskResponse, error)
 	SetResources(ctx context.Context, in *SetResourcesRequest, opts ...grpc.CallOption) (*SetResourcesResponse, error)
+	// Plugin layers and plugins (release 7, ADR 0180).
+	AttachLayer(ctx context.Context, in *AttachLayerRequest, opts ...grpc.CallOption) (*AttachLayerResponse, error)
+	DetachLayer(ctx context.Context, in *DetachLayerRequest, opts ...grpc.CallOption) (*DetachLayerResponse, error)
+	ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error)
+	// Network policy (release 3).
+	SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
 	GetRuntimeInfo(ctx context.Context, in *GetRuntimeInfoRequest, opts ...grpc.CallOption) (*GetRuntimeInfoResponse, error)
 	InspectMachine(ctx context.Context, in *InspectMachineRequest, opts ...grpc.CallOption) (*InspectMachineResponse, error)
@@ -105,9 +127,12 @@ type RuntimeServiceClient interface {
 	Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResponse, error)
 	ReadExecOutput(ctx context.Context, in *ReadExecOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadExecOutputResponse], error)
 	SignalExec(ctx context.Context, in *SignalExecRequest, opts ...grpc.CallOption) (*SignalExecResponse, error)
+	WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error)
+	ResizeTerminal(ctx context.Context, in *ResizeTerminalRequest, opts ...grpc.CallOption) (*ResizeTerminalResponse, error)
 	ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadFileResponse], error)
 	WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileRequest, WriteFileResponse], error)
 	PatchFile(ctx context.Context, in *PatchFileRequest, opts ...grpc.CallOption) (*PatchFileResponse, error)
+	RemoveFile(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*RemoveFileResponse, error)
 	ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListFilesResponse], error)
 	SearchFiles(ctx context.Context, in *SearchFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SearchFilesResponse], error)
 	Console(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ConsoleRequest, ConsoleResponse], error)
@@ -208,6 +233,46 @@ func (c *runtimeServiceClient) DeleteMachine(ctx context.Context, in *DeleteMach
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteMachineResponse)
 	err := c.cc.Invoke(ctx, RuntimeService_DeleteMachine_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateContainerResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_CreateContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) StartContainer(ctx context.Context, in *StartContainerRequest, opts ...grpc.CallOption) (*StartContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartContainerResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_StartContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) StopContainer(ctx context.Context, in *StopContainerRequest, opts ...grpc.CallOption) (*StopContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopContainerResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_StopContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) DeleteContainer(ctx context.Context, in *DeleteContainerRequest, opts ...grpc.CallOption) (*DeleteContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteContainerResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_DeleteContainer_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -346,6 +411,46 @@ func (c *runtimeServiceClient) SetResources(ctx context.Context, in *SetResource
 	return out, nil
 }
 
+func (c *runtimeServiceClient) AttachLayer(ctx context.Context, in *AttachLayerRequest, opts ...grpc.CallOption) (*AttachLayerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AttachLayerResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_AttachLayer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) DetachLayer(ctx context.Context, in *DetachLayerRequest, opts ...grpc.CallOption) (*DetachLayerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DetachLayerResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_DetachLayer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApplyPluginsResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_ApplyPlugins_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) SetNetworkPolicy(ctx context.Context, in *SetNetworkPolicyRequest, opts ...grpc.CallOption) (*SetNetworkPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetNetworkPolicyResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_SetNetworkPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeServiceClient) GetRuntimeInfo(ctx context.Context, in *GetRuntimeInfoRequest, opts ...grpc.CallOption) (*GetRuntimeInfoResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetRuntimeInfoResponse)
@@ -434,6 +539,26 @@ func (c *runtimeServiceClient) SignalExec(ctx context.Context, in *SignalExecReq
 	return out, nil
 }
 
+func (c *runtimeServiceClient) WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WriteExecInputResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_WriteExecInput_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) ResizeTerminal(ctx context.Context, in *ResizeTerminalRequest, opts ...grpc.CallOption) (*ResizeTerminalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResizeTerminalResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_ResizeTerminal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *runtimeServiceClient) ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadFileResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &RuntimeService_ServiceDesc.Streams[4], RuntimeService_ReadFile_FullMethodName, cOpts...)
@@ -470,6 +595,16 @@ func (c *runtimeServiceClient) PatchFile(ctx context.Context, in *PatchFileReque
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PatchFileResponse)
 	err := c.cc.Invoke(ctx, RuntimeService_PatchFile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) RemoveFile(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*RemoveFileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveFileResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_RemoveFile_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -637,6 +772,11 @@ type RuntimeServiceServer interface {
 	SnapshotMachine(context.Context, *SnapshotMachineRequest) (*SnapshotMachineResponse, error)
 	RestoreMachine(context.Context, *RestoreMachineRequest) (*RestoreMachineResponse, error)
 	DeleteMachine(context.Context, *DeleteMachineRequest) (*DeleteMachineResponse, error)
+	// Containers of a Pod-form Machine (release 10, ADR 0193).
+	CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error)
+	StartContainer(context.Context, *StartContainerRequest) (*StartContainerResponse, error)
+	StopContainer(context.Context, *StopContainerRequest) (*StopContainerResponse, error)
+	DeleteContainer(context.Context, *DeleteContainerRequest) (*DeleteContainerResponse, error)
 	// Disks and resources.
 	CreateDisk(context.Context, *CreateDiskRequest) (*CreateDiskResponse, error)
 	ListDisks(context.Context, *ListDisksRequest) (*ListDisksResponse, error)
@@ -650,6 +790,12 @@ type RuntimeServiceServer interface {
 	AttachDisk(context.Context, *AttachDiskRequest) (*AttachDiskResponse, error)
 	DetachDisk(context.Context, *DetachDiskRequest) (*DetachDiskResponse, error)
 	SetResources(context.Context, *SetResourcesRequest) (*SetResourcesResponse, error)
+	// Plugin layers and plugins (release 7, ADR 0180).
+	AttachLayer(context.Context, *AttachLayerRequest) (*AttachLayerResponse, error)
+	DetachLayer(context.Context, *DetachLayerRequest) (*DetachLayerResponse, error)
+	ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error)
+	// Network policy (release 3).
+	SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error)
 	// Observation. These change nothing and can be repeated freely.
 	GetRuntimeInfo(context.Context, *GetRuntimeInfoRequest) (*GetRuntimeInfoResponse, error)
 	InspectMachine(context.Context, *InspectMachineRequest) (*InspectMachineResponse, error)
@@ -659,9 +805,12 @@ type RuntimeServiceServer interface {
 	Exec(context.Context, *ExecRequest) (*ExecResponse, error)
 	ReadExecOutput(*ReadExecOutputRequest, grpc.ServerStreamingServer[ReadExecOutputResponse]) error
 	SignalExec(context.Context, *SignalExecRequest) (*SignalExecResponse, error)
+	WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error)
+	ResizeTerminal(context.Context, *ResizeTerminalRequest) (*ResizeTerminalResponse, error)
 	ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[ReadFileResponse]) error
 	WriteFile(grpc.ClientStreamingServer[WriteFileRequest, WriteFileResponse]) error
 	PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error)
+	RemoveFile(context.Context, *RemoveFileRequest) (*RemoveFileResponse, error)
 	ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error
 	SearchFiles(*SearchFilesRequest, grpc.ServerStreamingServer[SearchFilesResponse]) error
 	Console(grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]) error
@@ -712,6 +861,18 @@ func (UnimplementedRuntimeServiceServer) RestoreMachine(context.Context, *Restor
 func (UnimplementedRuntimeServiceServer) DeleteMachine(context.Context, *DeleteMachineRequest) (*DeleteMachineResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteMachine not implemented")
 }
+func (UnimplementedRuntimeServiceServer) CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateContainer not implemented")
+}
+func (UnimplementedRuntimeServiceServer) StartContainer(context.Context, *StartContainerRequest) (*StartContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartContainer not implemented")
+}
+func (UnimplementedRuntimeServiceServer) StopContainer(context.Context, *StopContainerRequest) (*StopContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopContainer not implemented")
+}
+func (UnimplementedRuntimeServiceServer) DeleteContainer(context.Context, *DeleteContainerRequest) (*DeleteContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteContainer not implemented")
+}
 func (UnimplementedRuntimeServiceServer) CreateDisk(context.Context, *CreateDiskRequest) (*CreateDiskResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateDisk not implemented")
 }
@@ -748,6 +909,18 @@ func (UnimplementedRuntimeServiceServer) DetachDisk(context.Context, *DetachDisk
 func (UnimplementedRuntimeServiceServer) SetResources(context.Context, *SetResourcesRequest) (*SetResourcesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetResources not implemented")
 }
+func (UnimplementedRuntimeServiceServer) AttachLayer(context.Context, *AttachLayerRequest) (*AttachLayerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AttachLayer not implemented")
+}
+func (UnimplementedRuntimeServiceServer) DetachLayer(context.Context, *DetachLayerRequest) (*DetachLayerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DetachLayer not implemented")
+}
+func (UnimplementedRuntimeServiceServer) ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApplyPlugins not implemented")
+}
+func (UnimplementedRuntimeServiceServer) SetNetworkPolicy(context.Context, *SetNetworkPolicyRequest) (*SetNetworkPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetNetworkPolicy not implemented")
+}
 func (UnimplementedRuntimeServiceServer) GetRuntimeInfo(context.Context, *GetRuntimeInfoRequest) (*GetRuntimeInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRuntimeInfo not implemented")
 }
@@ -769,6 +942,12 @@ func (UnimplementedRuntimeServiceServer) ReadExecOutput(*ReadExecOutputRequest, 
 func (UnimplementedRuntimeServiceServer) SignalExec(context.Context, *SignalExecRequest) (*SignalExecResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SignalExec not implemented")
 }
+func (UnimplementedRuntimeServiceServer) WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteExecInput not implemented")
+}
+func (UnimplementedRuntimeServiceServer) ResizeTerminal(context.Context, *ResizeTerminalRequest) (*ResizeTerminalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResizeTerminal not implemented")
+}
 func (UnimplementedRuntimeServiceServer) ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[ReadFileResponse]) error {
 	return status.Error(codes.Unimplemented, "method ReadFile not implemented")
 }
@@ -777,6 +956,9 @@ func (UnimplementedRuntimeServiceServer) WriteFile(grpc.ClientStreamingServer[Wr
 }
 func (UnimplementedRuntimeServiceServer) PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PatchFile not implemented")
+}
+func (UnimplementedRuntimeServiceServer) RemoveFile(context.Context, *RemoveFileRequest) (*RemoveFileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveFile not implemented")
 }
 func (UnimplementedRuntimeServiceServer) ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error {
 	return status.Error(codes.Unimplemented, "method ListFiles not implemented")
@@ -979,6 +1161,78 @@ func _RuntimeService_DeleteMachine_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_CreateContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).CreateContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_CreateContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).CreateContainer(ctx, req.(*CreateContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_StartContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).StartContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_StartContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).StartContainer(ctx, req.(*StartContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_StopContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).StopContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_StopContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).StopContainer(ctx, req.(*StopContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_DeleteContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).DeleteContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_DeleteContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).DeleteContainer(ctx, req.(*DeleteContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_CreateDisk_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateDiskRequest)
 	if err := dec(in); err != nil {
@@ -1177,6 +1431,78 @@ func _RuntimeService_SetResources_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_AttachLayer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AttachLayerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).AttachLayer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_AttachLayer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).AttachLayer(ctx, req.(*AttachLayerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_DetachLayer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DetachLayerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).DetachLayer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_DetachLayer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).DetachLayer(ctx, req.(*DetachLayerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_ApplyPlugins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApplyPluginsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).ApplyPlugins(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_ApplyPlugins_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).ApplyPlugins(ctx, req.(*ApplyPluginsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_SetNetworkPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetNetworkPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).SetNetworkPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_SetNetworkPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).SetNetworkPolicy(ctx, req.(*SetNetworkPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_GetRuntimeInfo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetRuntimeInfoRequest)
 	if err := dec(in); err != nil {
@@ -1289,6 +1615,42 @@ func _RuntimeService_SignalExec_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_WriteExecInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WriteExecInputRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).WriteExecInput(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_WriteExecInput_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).WriteExecInput(ctx, req.(*WriteExecInputRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_ResizeTerminal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResizeTerminalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).ResizeTerminal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_ResizeTerminal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).ResizeTerminal(ctx, req.(*ResizeTerminalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RuntimeService_ReadFile_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ReadFileRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1321,6 +1683,24 @@ func _RuntimeService_PatchFile_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RuntimeServiceServer).PatchFile(ctx, req.(*PatchFileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_RemoveFile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveFileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).RemoveFile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_RemoveFile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).RemoveFile(ctx, req.(*RemoveFileRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1545,6 +1925,22 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RuntimeService_DeleteMachine_Handler,
 		},
 		{
+			MethodName: "CreateContainer",
+			Handler:    _RuntimeService_CreateContainer_Handler,
+		},
+		{
+			MethodName: "StartContainer",
+			Handler:    _RuntimeService_StartContainer_Handler,
+		},
+		{
+			MethodName: "StopContainer",
+			Handler:    _RuntimeService_StopContainer_Handler,
+		},
+		{
+			MethodName: "DeleteContainer",
+			Handler:    _RuntimeService_DeleteContainer_Handler,
+		},
+		{
 			MethodName: "CreateDisk",
 			Handler:    _RuntimeService_CreateDisk_Handler,
 		},
@@ -1585,6 +1981,22 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RuntimeService_SetResources_Handler,
 		},
 		{
+			MethodName: "AttachLayer",
+			Handler:    _RuntimeService_AttachLayer_Handler,
+		},
+		{
+			MethodName: "DetachLayer",
+			Handler:    _RuntimeService_DetachLayer_Handler,
+		},
+		{
+			MethodName: "ApplyPlugins",
+			Handler:    _RuntimeService_ApplyPlugins_Handler,
+		},
+		{
+			MethodName: "SetNetworkPolicy",
+			Handler:    _RuntimeService_SetNetworkPolicy_Handler,
+		},
+		{
 			MethodName: "GetRuntimeInfo",
 			Handler:    _RuntimeService_GetRuntimeInfo_Handler,
 		},
@@ -1605,8 +2017,20 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RuntimeService_SignalExec_Handler,
 		},
 		{
+			MethodName: "WriteExecInput",
+			Handler:    _RuntimeService_WriteExecInput_Handler,
+		},
+		{
+			MethodName: "ResizeTerminal",
+			Handler:    _RuntimeService_ResizeTerminal_Handler,
+		},
+		{
 			MethodName: "PatchFile",
 			Handler:    _RuntimeService_PatchFile_Handler,
+		},
+		{
+			MethodName: "RemoveFile",
+			Handler:    _RuntimeService_RemoveFile_Handler,
 		},
 		{
 			MethodName: "PullImage",

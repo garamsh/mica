@@ -10,6 +10,7 @@ use nix::mount::{MsFlags, mount};
 use nix::unistd::{chdir, chroot, dup2_stderr, dup2_stdin, dup2_stdout};
 
 use crate::description::{BootFile, is_reserved};
+use crate::layers::{DISK_IN_ROOT, IMAGE_IN_ROOT, Paths, merge_at_boot};
 use crate::system::Mounts;
 use crate::uuid::{Filesystem, SUPERBLOCK_PROBE_BYTES, Uuid};
 
@@ -20,13 +21,22 @@ const UPPER: &str = "/mnt/disk/upper";
 const WORK: &str = "/mnt/disk/work";
 /// The tmpfs that holds the content of the files, which only the agent mounts.
 const FILES: &str = "/run/mvmd/files";
+/// What a host directory is mounted with: no device node and no set-id bit of the
+/// share takes effect, and it can be executed from, since a workspace holds the
+/// programs built in it (ADR 0110 item 6).
+const HOST_DIRECTORY_FLAGS: MsFlags = MsFlags::MS_NODEV.union(MsFlags::MS_NOSUID);
+/// Where the pseudo-terminals are, mounted inside /dev so they move with it into the new root.
+const DEVPTS: &str = "/dev/pts";
+/// A terminal's secondary side is readable and writable by its owner and writable by the tty
+/// group, and anyone may open the multiplexer.
+const DEVPTS_OPTIONS: &str = "mode=0620,gid=5,ptmxmode=0666";
 const OVERLAY_OPTIONS: &str = "lowerdir=/mnt/image,upperdir=/mnt/disk/upper,workdir=/mnt/disk/work";
 
 /// Mounts through the `mount` system call.
 #[derive(Debug, Default)]
 pub struct LinuxMounts;
 
-fn mount_at(
+pub(crate) fn mount_at(
     source: Option<&str>,
     target: &Path,
     fstype: Option<&str>,
@@ -38,7 +48,7 @@ fn mount_at(
 }
 
 /// Create `dir`, which may already hold what an earlier boot of this root disk left.
-fn create_dir_if_absent(dir: &str) -> io::Result<()> {
+pub(crate) fn create_dir_if_absent(dir: impl AsRef<Path>) -> io::Result<()> {
     match fs::create_dir(dir) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
         _ => Ok(()),
@@ -48,7 +58,7 @@ fn create_dir_if_absent(dir: &str) -> io::Result<()> {
 /// Delete the files of the initramfs at `root`, as `switch_root(8)` does, leaving every mount.
 ///
 /// Nothing is deleted unless `root` is a ramfs or a tmpfs: a root on a disk is not ours to empty.
-fn free_initramfs(root: &Path) -> io::Result<()> {
+pub(crate) fn free_initramfs(root: &Path) -> io::Result<()> {
     const RAMFS_MAGIC: u64 = 0x8584_58f6;
     const TMPFS_MAGIC: u64 = 0x0102_1994;
     let kind = u64::try_from(nix::sys::statfs::statfs(root)?.filesystem_type().0).unwrap_or(0);
@@ -78,7 +88,53 @@ fn delete_within(dir: &Path, device: u64) -> io::Result<()> {
     Ok(())
 }
 
+/// The block device whose `filesystem` carries `uuid`, found by reading each device's superblock;
+/// an error when none or several do.
+pub(crate) fn find_block_device(filesystem: Filesystem, uuid: &Uuid) -> io::Result<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir("/sys/class/block")? {
+        let device = Path::new("/dev").join(entry?.file_name());
+        let mut head = [0u8; SUPERBLOCK_PROBE_BYTES];
+        // A device that cannot be read, or is smaller than the probe, holds no filesystem
+        // of ours.
+        let probed = File::open(&device).and_then(|mut file| file.read_exact(&mut head));
+        if probed.is_ok() && filesystem.uuid_in(&head) == Some(*uuid) {
+            found.push(device);
+        }
+    }
+    match found.as_slice() {
+        [device] => Ok(device.clone()),
+        [] => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no block device carries a {filesystem:?} with UUID {uuid}"),
+        )),
+        several => Err(io::Error::other(format!(
+            "{} block devices carry a {filesystem:?} with UUID {uuid}",
+            several.len()
+        ))),
+    }
+}
+
 impl Mounts for LinuxMounts {
+    fn mount_host_directory(&self, tag: &str, path: &str) -> io::Result<()> {
+        let target = resolve_target(Path::new("/"), path)?;
+        create_parents(&target)?;
+        if !fs::metadata(&target)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "is not a directory",
+            ));
+        }
+        mount(
+            Some(tag),
+            &target,
+            Some("virtiofs"),
+            HOST_DIRECTORY_FLAGS,
+            None::<&str>,
+        )
+        .map_err(io::Error::from)
+    }
+
     fn prepare(&self) -> io::Result<()> {
         let none = MsFlags::empty();
         mount_at(
@@ -90,6 +146,15 @@ impl Mounts for LinuxMounts {
         )?;
         mount_at(Some("proc"), Path::new("/proc"), Some("proc"), none, None)?;
         mount_at(Some("sysfs"), Path::new("/sys"), Some("sysfs"), none, None)?;
+        // A terminal of an exec is a pseudo-terminal of this instance; devtmpfs's /dev/ptmx reaches
+        // it too, for a workload that opens its own. Group 5 is tty by the convention images follow.
+        mount_at(
+            Some("devpts"),
+            Path::new(DEVPTS),
+            Some("devpts"),
+            MsFlags::MS_NOSUID | MsFlags::MS_NOEXEC,
+            Some(DEVPTS_OPTIONS),
+        )?;
         // Current kernels attach /dev/console to init before it runs; attaching it again through
         // devtmpfs covers a kernel that did not. With no console configured it cannot be
         // opened, and the agent then has no stream to report on.
@@ -102,28 +167,7 @@ impl Mounts for LinuxMounts {
     }
 
     fn find_device(&self, filesystem: Filesystem, uuid: &Uuid) -> io::Result<PathBuf> {
-        let mut found = Vec::new();
-        for entry in fs::read_dir("/sys/class/block")? {
-            let device = Path::new("/dev").join(entry?.file_name());
-            let mut head = [0u8; SUPERBLOCK_PROBE_BYTES];
-            // A device that cannot be read, or is smaller than the probe, holds no filesystem
-            // of ours.
-            let probed = File::open(&device).and_then(|mut file| file.read_exact(&mut head));
-            if probed.is_ok() && filesystem.uuid_in(&head) == Some(*uuid) {
-                found.push(device);
-            }
-        }
-        match found.as_slice() {
-            [device] => Ok(device.clone()),
-            [] => Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("no block device carries a {filesystem:?} with UUID {uuid}"),
-            )),
-            several => Err(io::Error::other(format!(
-                "{} block devices carry a {filesystem:?} with UUID {uuid}",
-                several.len()
-            ))),
-        }
+        find_block_device(filesystem, uuid)
     }
 
     fn mount_image(&self, device: &Path) -> io::Result<()> {
@@ -155,10 +199,37 @@ impl Mounts for LinuxMounts {
             Some("overlay"),
             MsFlags::empty(),
             Some(OVERLAY_OPTIONS),
+        )?;
+        // /usr, /opt and /etc are overlays of their own from the first boot, so a plugin's layers
+        // can be merged in and out of them while the guest runs (ADR 0122 item 4).
+        merge_at_boot(
+            &Paths {
+                image: IMAGE.into(),
+                disk: DISK.into(),
+                root: ROOT.into(),
+            },
+            MsFlags::empty(),
         )
     }
 
     fn switch_root(&self) -> io::Result<()> {
+        // The image and the root disk move into the directory of the new root that only the agent
+        // uses, where merging a plugin's layers reaches them after the switch.
+        let agent = Path::new(ROOT).join("run/mvmd");
+        create_parents(&agent)?;
+        fs::set_permissions(&agent, fs::Permissions::from_mode(0o700))?;
+        for (from, to) in [(IMAGE, IMAGE_IN_ROOT), (DISK, DISK_IN_ROOT)] {
+            let target = Path::new(ROOT).join(to.trim_start_matches('/'));
+            fs::create_dir_all(&target)?;
+            mount(
+                Some(from),
+                &target,
+                None::<&str>,
+                MsFlags::MS_MOVE,
+                None::<&str>,
+            )
+            .map_err(io::Error::from)?;
+        }
         // The pseudo filesystems move into the new root, which creates their mount points in the
         // overlay's upper layer when the image has none.
         for name in ["dev", "proc", "sys"] {
@@ -222,7 +293,7 @@ fn create_store(store: &Path) -> io::Result<()> {
 ///
 /// The file under `root` is created empty where missing, and an existing one is shadowed, never
 /// written. An error names the file's path and nothing of its content.
-fn place_files_in(root: &Path, store: &Path, files: &[BootFile]) -> io::Result<()> {
+pub(crate) fn place_files_in(root: &Path, store: &Path, files: &[BootFile]) -> io::Result<()> {
     if let Some(parent) = store.parent() {
         create_parents(parent)?;
     }
@@ -251,7 +322,7 @@ const MAX_LINKS: usize = 40;
 /// The path `path` names in `root`, as a path under `root`: every link in it, the last included,
 /// is followed with an absolute target read from `root`, not from the agent's own. A part that
 /// does not exist ends the walk, and what follows it is kept as given.
-fn resolve_within(root: &Path, path: &str) -> io::Result<PathBuf> {
+pub(crate) fn resolve_within(root: &Path, path: &str) -> io::Result<PathBuf> {
     use std::collections::VecDeque;
     use std::path::Component;
     let mut rest: VecDeque<std::ffi::OsString> = Path::new(path)
@@ -820,5 +891,13 @@ mod tests {
             assert_eq!(fs::read(control.root().join("etc/shadowed"))?, b"ok");
             Ok(())
         }
+    }
+
+    /// The share is mounted `nodev,nosuid` and not `noexec` (ADR 0110 item 6).
+    #[test]
+    fn a_host_directory_is_mounted_nodev_nosuid_and_executable() {
+        assert!(HOST_DIRECTORY_FLAGS.contains(MsFlags::MS_NODEV | MsFlags::MS_NOSUID));
+        assert!(!HOST_DIRECTORY_FLAGS.contains(MsFlags::MS_NOEXEC));
+        assert!(!HOST_DIRECTORY_FLAGS.contains(MsFlags::MS_RDONLY));
     }
 }

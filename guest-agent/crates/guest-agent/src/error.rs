@@ -31,6 +31,10 @@ pub enum Error {
         earliest_offset: u64,
     },
 
+    /// A bound the agent keeps on a resource is reached, and nothing changed.
+    #[error("resource exhausted: {0}")]
+    Exhausted(String),
+
     /// The path or the exec ID names nothing.
     #[error("not found: {0}")]
     NotFound(String),
@@ -63,6 +67,15 @@ pub enum Error {
         disk_id: String,
         /// The path of the busy filesystem the agent mounted for it, if that is why.
         mount: Option<String>,
+    },
+
+    /// A plugin was built for another base than the guest's, and nothing changed.
+    #[error("precondition failed: plugin {plugin} is refused: {reason}")]
+    PluginRefused {
+        /// The plugin's name.
+        plugin: String,
+        /// Why, as text for people.
+        reason: String,
     },
 
     /// Content received does not match the digest that came with it.
@@ -145,6 +158,8 @@ pub enum BootStep {
     ApplyUser,
     /// Starting the entrypoint.
     Entrypoint,
+    /// Making a Pod-form guest's cgroups, shared memory, `/etc` files and volumes.
+    Volumes,
 }
 
 impl fmt::Display for BootStep {
@@ -161,6 +176,7 @@ impl fmt::Display for BootStep {
             Self::MountDisks => "mount the disks",
             Self::ApplyUser => "apply the user",
             Self::Entrypoint => "start the entrypoint",
+            Self::Volumes => "make the volumes",
         })
     }
 }

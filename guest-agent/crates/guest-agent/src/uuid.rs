@@ -5,7 +5,7 @@ use std::fmt;
 use crate::error::Error;
 
 /// A filesystem UUID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Uuid([u8; 16]);
 
 impl Uuid {

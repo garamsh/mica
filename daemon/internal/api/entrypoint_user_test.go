@@ -23,7 +23,7 @@ func TestListMachines_ReportsTheEntrypointsUserOrNone(t *testing.T) {
 		{ID: "never"},
 	}}
 
-	resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).ListMachines(context.Background(), &v1alpha2.ListMachinesRequest{})
+	resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).ListMachines(context.Background(), &v1alpha2.ListMachinesRequest{})
 
 	require.NoError(t, err)
 	require.Len(t, resp.Machines, 3)
@@ -78,7 +78,7 @@ func (s *writeStream) SendAndClose(*v1alpha2.WriteFileResponse) error { return n
 func TestWriteFileAndPatchFile_PassTheOwner(t *testing.T) {
 	ctx := context.Background()
 	w := &writer{}
-	srv := api.New(w, nil, nil, machine.DriverInfo{}, nil, nil)
+	srv := api.New(w, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 	owner := &v1alpha2.FileOwner{Uid: 1000, Gid: 2000}
 	write := func(owner *v1alpha2.FileOwner) error {
 		return srv.WriteFile(&writeStream{messages: []*v1alpha2.WriteFileRequest{

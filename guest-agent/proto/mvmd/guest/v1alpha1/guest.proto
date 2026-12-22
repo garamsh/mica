@@ -15,7 +15,7 @@ service GuestService {
   // agent sets the wall clock to host_unix_nanos when that is positive, and
   // leaves it as the kernel set it when it is 0. The call returns once the
   // entrypoint runs, or fails naming the boot step that failed; every other
-  // call except Terminate, Health, Info, FindDisk, ReleaseDisk, GrowDisk and
+  // call except Terminate, Health, Hello, FindDisk, ReleaseDisk, GrowDisk and
   // OnlineVcpus is refused until it has succeeded. A repeat with the same
   // description succeeds and changes nothing, whatever time it carries, and
   // does not set the clock again; a repeat after a failure fails the same
@@ -32,6 +32,32 @@ service GuestService {
   // restore ID of the last call that succeeded succeeds and changes nothing.
   rpc CatchUp(CatchUpRequest) returns (CatchUpResponse);
 
+  // Create a container in a Pod-form guest (ADR 0193 item 3): its root is an
+  // overlay of its image's EROFS under a writable layer on the root disk, in
+  // a mount namespace of its own, with a cgroup pod/<name>. Nothing runs
+  // until StartContainer. A repeat with the same request returns the
+  // container as it is; one with another request under the same name is
+  // FAILED_PRECONDITION. A guest booted in the image form refuses it as
+  // FAILED_PRECONDITION. Feature "containers/v1".
+  rpc CreateContainer(CreateContainerRequest)
+      returns (CreateContainerResponse);
+  // Start a created container's process, the exec record "entrypoint" of the
+  // container, as PID 1 of a PID namespace of its own. A repeat returns the
+  // container as it is and starts nothing; the agent never restarts a
+  // process that ended. Feature "containers/v1".
+  rpc StartContainer(StartContainerRequest) returns (StartContainerResponse);
+  // Stop a running container: send its process the signal, then, when it has
+  // not ended within the grace, kill every process of its cgroup. It
+  // returns once the process has ended. A container not running is returned
+  // as it is. Feature "containers/v1".
+  rpc StopContainer(StopContainerRequest) returns (StopContainerResponse);
+  // Delete a container that is not running: its root, its writable layer and
+  // its cgroup are removed, and its image is unmounted when no other
+  // container uses it. A running container is FAILED_PRECONDITION; a name
+  // the agent does not hold succeeds. Feature "containers/v1".
+  rpc DeleteContainer(DeleteContainerRequest)
+      returns (DeleteContainerResponse);
+
   // Start a command under the client's exec ID. A repeated start with the
   // same ID returns the same record and never runs the command twice.
   rpc Exec(ExecRequest) returns (ExecResponse);
@@ -41,6 +67,17 @@ service GuestService {
       returns (stream ReadExecOutputResponse);
   // Deliver a signal to a running command.
   rpc Signal(SignalRequest) returns (SignalResponse);
+  // Write to the standard input of a running command that was started with
+  // ExecRequest.stdin, at a byte offset of the input as one sequence, and
+  // optionally close it. A repeat of a write is safe: the bytes before the
+  // offset the agent has taken are skipped.
+  rpc WriteExecInput(WriteExecInputRequest) returns (WriteExecInputResponse);
+  // Set the window size of the terminal of a running command that was started
+  // with ExecRequest.terminal. The kernel sends the terminal's foreground
+  // process group SIGWINCH. A repeat sets the same size again. An exec the
+  // agent does not hold is NOT_FOUND; one started without a terminal, or one
+  // that has ended, is FAILED_PRECONDITION. Feature "terminal/v1".
+  rpc ResizeTerminal(ResizeTerminalRequest) returns (ResizeTerminalResponse);
 
   // Follow the results of the probes RunConfig.probes describes. On open the
   // stream sends the current result of every probe, one message each in the
@@ -61,6 +98,13 @@ service GuestService {
   rpc WriteFile(stream WriteFileRequest) returns (WriteFileResponse);
   // Patch a file, guarded by a base and an expected digest.
   rpc PatchFile(PatchFileRequest) returns (PatchFileResponse);
+  // Remove the file, link or other entry at a path, or the directory there
+  // when it is empty. No link is followed at any component: a link at the
+  // last is removed itself, and one at another is INVALID_ARGUMENT with a
+  // WrongFileKind detail naming a directory. A path that names nothing is
+  // NOT_FOUND, and a directory that is not empty FAILED_PRECONDITION. Feature
+  // "remove-file/v1".
+  rpc RemoveFile(RemoveFileRequest) returns (RemoveFileResponse);
 
   // List a directory. The entries come sorted by path across the messages
   // of the stream, so no listing is bounded by one message.
@@ -126,10 +170,31 @@ service GuestService {
   // before Boot has succeeded.
   rpc OnlineVcpus(OnlineVcpusRequest) returns (OnlineVcpusResponse);
 
+  // Make the plugins listed the ones merged over /usr, /opt and /etc, in the
+  // order given, the first lowest (ADR 0122 item 4). The agent mounts each
+  // layer's EROFS, found by its filesystem UUID among the block devices, which
+  // mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+  // for another base, by the request's base and by the extension-release file
+  // the layer may carry, with a PluginRefused detail and nothing changed. It
+  // stops the services of the plugins that leave, mounts each tree's new
+  // overlay beneath the old one and detaches the old one lazily, so a process
+  // keeps the files it has open, detaches the layers no plugin names, and
+  // starts the services of the plugins that arrive. Writes under the three
+  // trees stay in the root disk whatever is merged. A repeat of the list
+  // applied changes nothing; an empty list unmerges every plugin. It is refused
+  // until Boot has succeeded, and the calls are serialised. Feature
+  // "plugins/v1".
+  rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
+
   // Whether the agent serves.
   rpc Health(HealthRequest) returns (HealthResponse);
-  // The agent version and the contract versions it serves.
-  rpc Info(InfoRequest) returns (InfoResponse);
+  // Negotiate with the client: the agent's version, the contract versions it
+  // serves, and the features both the agent and the client serve. A client
+  // calls it before it relies on a feature, on the connection it uses, and
+  // uses only the features the answer lists, so a node and a guest of
+  // different releases use what they have in common. It is served before
+  // Boot has succeeded, changes nothing, and a repeat answers the same.
+  rpc Hello(HelloRequest) returns (HelloResponse);
 }
 
 message BootRequest {
@@ -147,6 +212,189 @@ message BootRequest {
   // leaves the clock alone; a negative value is refused as invalid. It is not
   // part of the description a repeat is compared by.
   int64 host_unix_nanos = 5;
+  // The directory of the host the Machine shares, mounted at the step that
+  // mounts the disks (ADR 0110). Absent for a Machine with none.
+  HostDirectory host_directory = 6;
+  // Set for a Pod-form Machine (ADR 0193 item 3.1), with image_uuid empty and
+  // run absent: the agent mounts the root disk alone, makes a tmpfs of its
+  // own the root, makes the Pod's volumes and runs nothing until a container
+  // is created. Feature "containers/v1".
+  PodForm pod = 7;
+}
+
+// What a Pod-form guest is booted with besides its root disk and network.
+message PodForm {
+  // The Pod's volumes, each name unique; at most 64.
+  repeated Volume volumes = 1;
+  // Kubernetes' shareProcessNamespace: every container's process and execs
+  // run in one PID namespace of the Pod, whose PID 1 is a reaper the agent
+  // starts at the boot. Unset gives each container a PID namespace of its
+  // own, its process PID 1 in it.
+  bool share_process_namespace = 2;
+}
+
+// Where a volume's data lives.
+enum VolumeMedium {
+  VOLUME_MEDIUM_UNSPECIFIED = 0;
+  // The directory volumes/<name> of the root disk, with a project quota of
+  // size_bytes when that is set.
+  VOLUME_MEDIUM_DISK = 1;
+  // A tmpfs of the guest of size_bytes, or of half the guest's memory when
+  // that is 0.
+  VOLUME_MEDIUM_MEMORY = 2;
+  // A Kubernetes image volume: the attached EROFS Volume.image_uuid names,
+  // mounted read-only; every mount of it is read-only, and size_bytes is 0.
+  VOLUME_MEDIUM_IMAGE = 3;
+}
+
+// A Pod's emptyDir volume (ADR 0193 item 7.1), or an image volume, which
+// lives as long as the Machine and which containers bind by name.
+message Volume {
+  // 1 to 63 bytes of lower-case letters, digits and "-".
+  string name = 1;
+  VolumeMedium medium = 2;
+  // The volume's bound in bytes; 0 for none.
+  uint64 size_bytes = 3;
+  // For VOLUME_MEDIUM_IMAGE, the filesystem UUID of the attached image's
+  // EROFS, in the form of BootRequest.image_uuid; empty for any other medium.
+  string image_uuid = 4;
+}
+
+// A volume bound into a container.
+message VolumeMount {
+  // The name of one of PodForm.volumes.
+  string volume = 1;
+  // Where it is bound in the container's root: an absolute, clean path other
+  // than "/", outside /proc, /sys and /dev.
+  string path = 2;
+  // A relative, clean path under the volume that is bound in its place,
+  // created when missing; empty binds the volume's root.
+  string sub_path = 3;
+  bool read_only = 4;
+}
+
+// The capabilities a container's process keeps: every other is dropped from
+// its bounding set before it starts. Names are as capabilities(7) spells
+// them, with or without the "CAP_" prefix.
+message Capabilities {
+  repeated string names = 1;
+}
+
+message CreateContainerRequest {
+  // The client's name for the container, which every call that acts on it
+  // names: 1 to 128 bytes of letters, digits, "-", "_" and ".", not starting
+  // with ".".
+  string name = 1;
+  // The container's name in its Pod, which the agent reports and acts on in
+  // no other way.
+  string kubernetes_name = 2;
+  // The filesystem UUID of the attached image's EROFS, in the form of
+  // BootRequest.image_uuid, and the image's digest, which the agent reports.
+  string image_uuid = 3;
+  string image_digest = 4;
+  // The process's command line is command followed by args; not empty.
+  repeated string command = 5;
+  repeated string args = 6;
+  // The process's whole environment.
+  map<string, string> env = 7;
+  // The user, in the form of RunConfig.user, resolved against the
+  // container's own /etc/passwd and /etc/group; empty is root.
+  string user = 8;
+  // An absolute path in the container's root; empty is "/".
+  string working_dir = 9;
+  // Placed over the container's root as RunConfig.files are over the booted
+  // root, under the same bounds.
+  repeated File files = 10;
+  // Run against the container's process as RunConfig.probes are against the
+  // entrypoint, exec probes in the container; WatchProbes names the
+  // container.
+  repeated Probe probes = 11;
+  // Present keeps only those it names; absent keeps containerd's default
+  // set (CHOWN, DAC_OVERRIDE, FSETID, FOWNER, MKNOD, NET_RAW, SETGID, SETUID,
+  // SETFCAP, SETPCAP, NET_BIND_SERVICE, SYS_CHROOT, KILL, AUDIT_WRITE).
+  Capabilities capabilities = 12;
+  // The cgroup's CPU bound, in thousandths of a vCPU, as its cpu.max; 0 for
+  // none.
+  uint64 cpu_millis = 13;
+  // The cgroup's memory.max in bytes; 0 for none.
+  uint64 memory_bytes = 14;
+  // The writable layer's project quota in bytes; 0 for none.
+  uint64 writable_layer_bytes = 15;
+  // Set to run the process on a terminal of this size, as ExecRequest.terminal.
+  TerminalSize terminal = 16;
+  // Give the process a pipe for stdin, which WriteExecInput fills.
+  bool stdin = 17;
+  repeated VolumeMount mounts = 18;
+  // Start the process with no_new_privs set.
+  bool no_new_privileges = 19;
+  // Mount the container's root read-only; its volumes keep their own flag.
+  bool read_only_root = 20;
+}
+
+// Where a container stands.
+enum ContainerState {
+  CONTAINER_STATE_UNSPECIFIED = 0;
+  // Created, its process not started.
+  CONTAINER_STATE_CREATED = 1;
+  // Its process runs.
+  CONTAINER_STATE_RUNNING = 2;
+  // Its process ended, or did not start; process says how.
+  CONTAINER_STATE_EXITED = 3;
+}
+
+// A container as the agent holds it.
+message Container {
+  string name = 1;
+  string kubernetes_name = 2;
+  string image_digest = 3;
+  ContainerState state = 4;
+  // The exec record of the container's process, "entrypoint"; absent while
+  // CREATED. Its exit is the container's: exit_code, or term_signal, which a
+  // client reports as 128 plus the signal (137 for a memory kill).
+  ExecRecord process = 5;
+  // The uid and gid the process runs as; absent while CREATED.
+  Ids user = 6;
+}
+
+message CreateContainerResponse {
+  Container container = 1;
+}
+
+message StartContainerRequest {
+  string name = 1;
+}
+
+message StartContainerResponse {
+  Container container = 1;
+}
+
+message StopContainerRequest {
+  string name = 1;
+  // The signal sent first; 0 is SIGTERM.
+  int32 signal = 2;
+  // How long the process has to end before every process of the container's
+  // cgroup is killed; unset or 0 kills at once.
+  google.protobuf.Duration grace = 3;
+}
+
+message StopContainerResponse {
+  Container container = 1;
+}
+
+message DeleteContainerRequest {
+  string name = 1;
+}
+
+message DeleteContainerResponse {}
+
+// A host directory given to the guest as a virtio-fs device.
+message HostDirectory {
+  // The tag the virtio-fs device is known by; the mount's source.
+  string tag = 1;
+  // Where the agent mounts it in the booted root: an absolute, clean path other
+  // than "/", outside the directories the agent reserves, read-write with nodev
+  // and nosuid.
+  string mount_path = 2;
 }
 
 message BootResponse {
@@ -276,7 +524,12 @@ message ProbeResult {
   bytes last_output = 7;
 }
 
-message WatchProbesRequest {}
+message WatchProbesRequest {
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 1;
+}
 
 message WatchProbesResponse {
   ProbeResult result = 1;
@@ -341,6 +594,19 @@ message CatchUpRequest {
   int64 host_unix_nanos = 3;
   // The Machine's network after the restore; required.
   NetworkConfig network = 4;
+  // Optional. A new identity for the guest, given by a restore that makes a
+  // new workspace from a template; absent keeps the snapshot's.
+  GuestIdentity identity = 5;
+}
+
+// The name a guest gives itself and the identifier systemd and D-Bus read.
+message GuestIdentity {
+  // A DNS label of 1 to 63 lower-case letters, digits and hyphens; the agent
+  // sets it as the kernel's hostname and writes it to /etc/hostname.
+  string hostname = 1;
+  // 32 lower-case hex digits drawn on the host for this restore; the agent
+  // writes it to /etc/machine-id.
+  string machine_id = 2;
 }
 
 message CatchUpResponse {}
@@ -374,6 +640,9 @@ message ExecRecord {
   // The guest's CLOCK_REALTIME when the agent reaped the command; set when
   // status is EXITED and unset otherwise.
   google.protobuf.Timestamp ended_at = 7;
+  // The agent ended the command with SIGKILL because it ran past
+  // ExecRequest.timeout_seconds; set when status is EXITED, with term_signal 9.
+  bool timed_out = 8;
 }
 
 message ExecRequest {
@@ -391,6 +660,32 @@ message ExecRequest {
   // RunConfig.user. Empty is RunConfig.user, which is root where that is
   // empty too. A name that does not resolve is NOT_FOUND and starts nothing.
   string user = 5;
+  // Give the command a standard input it reads what WriteExecInput writes
+  // from, instead of an empty one. The input ends when a write closes it, and
+  // when the command ends.
+  bool stdin = 6;
+  // When non-zero, the agent ends the command with SIGKILL this many seconds
+  // after it started, whether or not a client is reading. Zero sets no limit.
+  uint32 timeout_seconds = 7;
+  // Run the command on a new pseudo-terminal of this window size, in place of
+  // pipes: the terminal is its standard input, output and error and its
+  // controlling terminal, in a session of its own, owned by the command's
+  // user. Its output is read as OUTPUT_STREAM_STDOUT alone, and its input is
+  // written with WriteExecInput, whatever stdin says. Closing that input stops
+  // the writes and leaves the terminal open; a client that wants the command
+  // to read end of file writes the terminal's end-of-file character. The agent
+  // sets no TERM: the client gives one in env. Feature "terminal/v1".
+  TerminalSize terminal = 8;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 9;
+}
+
+// The window size of a terminal, in character cells. Each is 1 to 65535.
+message TerminalSize {
+  uint32 rows = 1;
+  uint32 columns = 2;
 }
 
 message ExecResponse {
@@ -407,6 +702,10 @@ message ReadExecOutputRequest {
   // The stream then follows as usual. Setting it with a non-zero
   // after_offset is INVALID_ARGUMENT.
   uint64 tail_bytes = 3;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 4;
 }
 
 enum OutputStream {
@@ -436,13 +735,58 @@ message SignalRequest {
   string exec_id = 1;
   // A signal number, as on Linux.
   int32 signal = 2;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 3;
 }
 
 message SignalResponse {}
 
+message WriteExecInputRequest {
+  string exec_id = 1;
+  // The position of data in the command's input as one sequence of bytes.
+  // Past what the agent has taken is INVALID_ARGUMENT, since a gap would be
+  // input the command never gets.
+  uint64 offset = 2;
+  bytes data = 3;
+  // Close the input once data is taken, so the command reads end of file. A
+  // repeat of a close succeeds.
+  bool close = 4;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 5;
+}
+
+message WriteExecInputResponse {
+  // The length of the input the agent has taken: the command's pipe took the
+  // bytes before it. Less than offset plus the length of data when the command
+  // did not read fast enough within the agent's wait, which the client
+  // retries from this offset.
+  uint64 accepted_offset = 1;
+  // The input is closed.
+  bool closed = 2;
+}
+
+message ResizeTerminalRequest {
+  string exec_id = 1;
+  TerminalSize size = 2;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 3;
+}
+
+message ResizeTerminalResponse {}
+
 message ReadFileRequest {
   // An absolute path.
   string path = 1;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 2;
 }
 
 message ReadFileResponse {
@@ -457,6 +801,10 @@ message WriteFileStart {
   // which chown reads as no change; a request with it is invalid. Set, a
   // replaced file loses its set-user-ID and set-group-ID bits.
   Ids owner = 2;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 3;
 }
 
 message WriteFileEnd {
@@ -486,6 +834,10 @@ message PatchFileRequest {
   // The owner and group the patched file is given, as WriteFileStart.owner.
   // A file already at the expected digest is left as it is.
   Ids owner = 5;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 6;
 }
 
 enum PatchOutcome {
@@ -500,9 +852,24 @@ message PatchFileResponse {
   PatchOutcome outcome = 1;
 }
 
+message RemoveFileRequest {
+  // An absolute path.
+  string path = 1;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 2;
+}
+
+message RemoveFileResponse {}
+
 message ListFilesRequest {
   // An absolute directory path.
   string path = 1;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 2;
 }
 
 enum EntryKind {
@@ -533,6 +900,10 @@ message SearchFilesRequest {
   // and "?" do not cross "/", "**" does, and "{a,b}" and "[ab]" are
   // supported.
   string pattern = 2;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 3;
 }
 
 message SearchFilesResponse {
@@ -596,17 +967,91 @@ message OnlineVcpusResponse {
   uint64 memory_bytes = 2;
 }
 
+message ApplyPluginsRequest {
+  // The plugins to have merged, at most 32, the first lowest. Each name is
+  // given once.
+  repeated Plugin plugins = 1;
+  // The container the call acts on, by CreateContainerRequest.name; empty is
+  // the guest's own root, outside every container. An image-form guest refuses
+  // a non-empty one as INVALID_ARGUMENT. Feature "containers/v1".
+  string container = 2;
+}
+
+// A plugin as the agent merges it: its layers, the base it was built for and
+// the services it starts.
+message Plugin {
+  // 1 to 63 bytes of letters, digits, "_", "." and "-".
+  string name = 1;
+  // The filesystem UUID of the EROFS holding the plugin's usr/ and opt/, in
+  // the 8-4-4-4-12 form.
+  string usr_layer_uuid = 2;
+  // The filesystem UUID of the EROFS holding its etc/; empty when it has none.
+  string etc_layer_uuid = 3;
+  // The base the layers were built for; the agent compares it with the
+  // os-release of the image's own tree and its architecture.
+  PluginBase base = 4;
+  // The services the agent runs while the plugin is merged, at most 8.
+  repeated PluginService services = 5;
+}
+
+message PluginBase {
+  // os-release's ID and VERSION_ID.
+  string os_id = 1;
+  string os_version_id = 2;
+  // The OCI name of the architecture: amd64 or arm64.
+  string architecture = 3;
+}
+
+// A command the agent starts as root, after the plugin's layers are merged,
+// with the run configuration's environment and working directory, and stops
+// with SIGTERM, then SIGKILL after ten seconds, before they are unmerged. It
+// runs as an exec record, read with the exec calls; the agent does not restart
+// it when it ends.
+message PluginService {
+  // 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
+  string name = 1;
+  // The program and its arguments; the first element is the program.
+  repeated string argv = 2;
+}
+
+message ApplyPluginsResponse {
+  // The service of each merged plugin and the exec ID it runs under, in the
+  // order of the request: "service/<plugin>/<service>/<n>", n counting the
+  // starts. The agent refuses an Exec whose ID starts with "service/".
+  repeated RunningService services = 1;
+}
+
+message RunningService {
+  string plugin = 1;
+  string service = 2;
+  string exec_id = 3;
+}
+
 message HealthRequest {}
 
 message HealthResponse {}
 
-message InfoRequest {}
+message HelloRequest {
+  // The client's version. The agent acts on the features alone.
+  string client_version = 1;
+  // The features the client serves, by name.
+  repeated string features = 2;
+}
 
-message InfoResponse {
+message HelloResponse {
   // The agent's version.
   string agent_version = 1;
   // The contract versions the agent serves, for example "v1alpha1".
   repeated string api_versions = 2;
+  // The features both serve: those of the agent that the request lists, in
+  // the agent's order. A feature is a name and a major version, such as
+  // "terminal/v1"; a change a client could not detect otherwise, a call or a
+  // field an older agent would ignore, is announced as one. The features of
+  // this contract are "terminal/v1": ExecRequest.terminal and ResizeTerminal;
+  // "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile; and
+  // "containers/v1": BootRequest.pod, the container calls and the container
+  // field of the guest access calls.
+  repeated string features = 3;
 }
 
 // Status details. An error a client must act on carries one of these messages
@@ -639,6 +1084,9 @@ enum BootStep {
   // Mounting the disks FindDisk recorded with a mount_path, after the files
   // are placed and before the user is resolved.
   BOOT_STEP_MOUNT_DISKS = 11;
+  // Making a Pod-form guest's cgroups, its /dev/shm, the files it binds over
+  // each container's /etc and its volumes, after the disks are mounted.
+  BOOT_STEP_VOLUMES = 12;
 }
 
 // The detail of an OUT_OF_RANGE status from ReadExecOutput: the read starts
@@ -685,4 +1133,13 @@ message NotBooted {
 message DiskInUse {
   // The disk_id the call named.
   string disk_id = 1;
+}
+
+// The detail of a FAILED_PRECONDITION status from ApplyPlugins: a plugin was
+// built for another base than the guest's, and nothing was changed.
+message PluginRefused {
+  // The plugin's name, as the request gave it.
+  string plugin = 1;
+  // Why, as text for people.
+  string reason = 2;
 }

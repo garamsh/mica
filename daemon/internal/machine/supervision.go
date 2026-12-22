@@ -30,7 +30,8 @@ type Supervision interface {
 	// RemoveState removes what the Machine's supervision keeps of it on the
 	// host: its state directory, the run directory and every link in it
 	// included. It succeeds when nothing is kept, and fails while the Machine
-	// has a supervisor.
+	// has a supervisor, or, wrapping ErrNotAttempted and keeping everything,
+	// while a cgroup of the Machine's that the state names stays.
 	RemoveState(ctx context.Context, id MachineID) error
 	// ListState lists the Machines that have state kept on the host.
 	ListState(ctx context.Context) ([]MachineID, error)

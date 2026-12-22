@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"time"
@@ -92,14 +93,15 @@ func (s *service) Restore(ctx context.Context) error {
 		case m.State == StateRunning || m.State == StatePaused:
 			switch {
 			case liveErr != nil:
-				err = s.settleRestored(ctx, stored, StateFaulted, fmt.Sprintf("the supervisors could not be listed: %v", liveErr), false)
+				err = s.settleRestored(ctx, stored, StateFaulted, fmt.Sprintf("the supervisors could not be listed: %v", liveErr), nil, false)
 			case !live[rec.ID]:
 				// Only a Running Machine is restarted: a Paused one was asked to pause.
 				if reason, at, lapsed := s.fenceLapse(ctx, *m); lapsed {
 					err = s.settleLapsed(ctx, stored, reason, at)
 					break
 				}
-				err = s.settleRestored(ctx, stored, StateStopped, reasonVMMEnded+": "+s.endCause(ctx, rec.ID), m.State == StateRunning && s.bootChanged(*m))
+				cause, end := s.endCause(ctx, rec.ID)
+				err = s.settleRestored(ctx, stored, StateStopped, reasonVMMEnded+": "+cause, end, m.State == StateRunning && s.bootChanged(*m))
 			}
 		case m.StartedInBoot != "" && (m.State == StateCreated || m.State == StateStopped):
 			err = s.settleInterruptedStart(ctx, stored)
@@ -192,6 +194,9 @@ func (s *service) forgetEndedOrphans(live []MachineID) {
 // sweepState removes the state kept for each Machine the State Store does not
 // hold, so that no state outlives the Machine it belonged to. A supervisor
 // that still lives was ended above; one that cannot be ended is reported.
+// State the supervision did not attempt to remove, which a cgroup of the
+// Machine's that the host still holds keeps, is logged and left for the next
+// start, so a stuck cgroup does not stop the daemon from starting.
 func (s *service) sweepState(ctx context.Context) error {
 	ids, err := s.supervisor.ListState(ctx)
 	if err != nil {
@@ -202,7 +207,12 @@ func (s *service) sweepState(ctx context.Context) error {
 		if _, recorded := s.lookup(id); recorded || s.isOrphan(id) {
 			continue
 		}
-		if err := s.supervisor.RemoveState(ctx, id); err != nil {
+		err := s.supervisor.RemoveState(ctx, id)
+		switch {
+		case errors.Is(err, ErrNotAttempted):
+			// Nothing was removed, so the next start's sweep tries again.
+			slog.Warn("the state of an unrecorded Machine is kept for the next start", "machine", id, "error", err)
+		case err != nil:
 			errs = append(errs, fmt.Errorf("remove the state of unrecorded Machine %q: %w", id, err))
 		}
 	}
@@ -239,6 +249,14 @@ func (s *service) reconcileDisks(ctx context.Context) error {
 				errs = append(errs, err)
 			}
 		}
+		for _, l := range slices.Clone(rec.Machine.Layers) {
+			if rec.Machine.State != StateRunning {
+				break
+			}
+			if err := s.settleLayer(ctx, rec, l.Digest); err != nil {
+				errs = append(errs, err)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -269,6 +287,32 @@ func (s *service) settleDisk(ctx context.Context, rec *Record, att DiskAttachmen
 			recorded = fmt.Errorf("record the restored disks of %q: %w", rec.ID, err)
 		}
 		return errors.Join(recorded, s.giveBack(ctx, disk))
+	}
+	return nil
+}
+
+// settleLayer checks one layer of a Running Machine's record against its VMM
+// and its guest, as settleDisk does a disk (ADR 0180 item 5): a layer the VMM
+// has no drive for is dropped from the record, a hot-plugged one is found by
+// the guest again.
+func (s *service) settleLayer(ctx context.Context, rec *Record, digest string) error {
+	disk := layerDisk(digest)
+	state, err := s.driver.Drive(ctx, rec.ID, disk)
+	if err != nil {
+		return s.faultRestored(ctx, rec, "layer %s: the drives of the VMM could not be read after mvmd restarted: %v", digest, err)
+	}
+	switch state {
+	case DriveHotPlugged:
+		if err := s.guest.FindDisk(ctx, rec.ID, layerAttachment(digest)); err != nil {
+			return s.faultRestored(ctx, rec, "layer %s is on the VMM and the guest could not find it after mvmd restarted: %v", digest, err)
+		}
+	case DriveAbsent:
+		next := rec.Machine.clone()
+		next.Layers = slices.DeleteFunc(next.Layers, func(l Layer) bool { return l.Digest == digest })
+		if err := s.commit(ctx, rec, next); err != nil {
+			s.setMachine(rec, &next)
+			return fmt.Errorf("record the restored layers of %q: %w", rec.ID, err)
+		}
 	}
 	return nil
 }
@@ -420,9 +464,9 @@ func (s *service) settleLapsed(ctx context.Context, rec *Record, reason string, 
 // has ended no longer holds its tap, so it goes with the state change. A
 // Machine that ends Stopped with restart set is marked for the restart ADR 0062
 // describes.
-func (s *service) settleRestored(ctx context.Context, rec *Record, state State, reason string, restart bool) error {
+func (s *service) settleRestored(ctx context.Context, rec *Record, state State, reason string, end *ExecRecord, restart bool) error {
 	next := rec.Machine.clone()
-	next.State, next.FailureReason = state, reason
+	next.State, next.FailureReason, next.EntrypointEnd = state, reason, end
 	if state == StateStopped {
 		if err := s.network.Withdraw(ctx, rec.ID); err != nil {
 			next.State = StateFaulted

@@ -1,0 +1,64 @@
+# Cloud Hypervisor, the VMM of mvmd's other Driver, as its upstream release publishes it: the static
+# binary tooling/cloud-hypervisor/fetch.sh pins and verifies, the licence texts its licence names,
+# and vmm.json naming the binary by its path and SHA-256, which mvmd's template reads (ADR 0090).
+# packaging/build.sh runs nfpm on it with the variables it names.
+name: mvm-vmm-cloud-hypervisor
+arch: amd64
+platform: linux
+# build.sh gives each format its own spelling of the release's version (ADR 0086), so nfpm
+# takes it as it is. The package's version is mvmd's release, whose Driver runs this Cloud
+# Hypervisor version alone.
+version: ${PKG_VERSION}
+version_schema: none
+section: admin
+priority: optional
+maintainer: garamsh <https://github.com/garamsh/mvmd>
+vendor: garamsh
+homepage: https://github.com/garamsh/mvmd
+archlinux:
+  packager: garamsh <https://github.com/garamsh/mvmd>
+  # pacman runs post_upgrade on an upgrade and post_install only on an install; the post-install
+  # script tells them apart by its arguments (ADR 0086).
+  scripts:
+    postupgrade: scripts/postinstall
+# The upstream licence, as the cloud-hypervisor crate's Cargo.toml declares it at the tag. Nothing of
+# this repository's code is installed but vmm.json, which only names the binary (ADR 0090).
+license: Apache-2.0 AND BSD-3-Clause
+description: |-
+  Cloud Hypervisor ${CLOUD_HYPERVISOR_VERSION}, the VMM of mvmd's cloud-hypervisor Driver, from its upstream release.
+# Only the mvmd of the same release runs this version, and mvmd does not depend on this package, so
+# it depends on mvmd (ADR 0090).
+overrides:
+  deb:
+    depends:
+      - mvmd (= ${DEB_VERSION})
+  rpm:
+    depends:
+      - mvmd = ${RPM_VERSION}
+  archlinux:
+    depends:
+      - mvmd=${ARCH_VERSION}
+contents:
+  - src: ${INPUTS}/vmm/cloud_hypervisor/cloud-hypervisor
+    dst: /usr/lib/mvmd/vmm/cloud_hypervisor/cloud-hypervisor
+    expand: true
+    file_info: {mode: 0755}
+  - src: ${INPUTS}/vmm/cloud_hypervisor/vmm.json
+    dst: /usr/lib/mvmd/vmm/cloud_hypervisor/vmm.json
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${INPUTS}/vmm/cloud_hypervisor/Apache-2.0.txt
+    dst: /usr/share/doc/mvm-vmm-cloud-hypervisor/Apache-2.0.txt
+    expand: true
+    file_info: {mode: 0644}
+  - src: ${INPUTS}/vmm/cloud_hypervisor/BSD-3-Clause.txt
+    dst: /usr/share/doc/mvm-vmm-cloud-hypervisor/BSD-3-Clause.txt
+    expand: true
+    file_info: {mode: 0644}
+# build.sh renders the maintainer scripts into the directory it runs nfpm from. On an upgrade they
+# restart mvmd.service, which renders its configuration again with the new binary's digest; no
+# script stops a unit, and a running Machine keeps the binary it started from (ADR 0090).
+scripts:
+  postinstall: scripts/postinstall
+  preremove: scripts/preremove
+  postremove: scripts/postremove

@@ -57,3 +57,11 @@ func Of(runDir string) string {
 func VMMLog(runDir string) string {
 	return filepath.Join(runDir, vmmLog)
 }
+
+// Cgroup holds the host path of the cgroup a Machine created with one runs
+// its supervisor and VMM below, written at the start that makes it and
+// removed with it, in the state directory, so the end of the VMM finds what
+// to remove whichever process of mvmd sees it.
+func Cgroup(stateDir string) string {
+	return filepath.Join(stateDir, "cgroup")
+}

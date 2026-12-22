@@ -2,7 +2,9 @@
 //! names a gRPC status.
 
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use nix::sys::signal::Signal;
 use prost::{Message, Name};
@@ -10,29 +12,54 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
 
-use crate::boot::Boot;
-use crate::description::{BootDescription, CatchUp, NetworkConfig, boot_time};
+use crate::boot::{Boot, ENTRYPOINT};
+use crate::containers::{ContainerSpec, Defaults, Host};
+use crate::description::{CatchUp, Description, NetworkConfig, boot_time};
 use crate::error::{BootStep, Error, Expected, Unbooted};
-use crate::exec::Execs;
+use crate::exec::{self, Execs};
 use crate::files::{self, Locks, Owner, Reader, Upload};
+use crate::plugins::{self, SERVICE_PREFIX};
 use crate::system::{DiskError, DiskMount};
 use crate::user::UserSpec;
 use crate::v1alpha1::guest_service_server::GuestService;
 use crate::v1alpha1::{
-    BootFailed, BootRequest, BootResponse, BootState, BootStep as ProtoStep, CatchUpRequest,
-    CatchUpResponse, DiskInUse, EntryKind, ExecOutputGone, ExecRequest, ExecResponse, FileEntry,
-    FindDiskRequest, FindDiskResponse, GrowDiskRequest, GrowDiskResponse, HealthRequest,
-    HealthResponse, Ids, InfoRequest, InfoResponse, ListFilesRequest, ListFilesResponse, NotBooted,
-    OnlineVcpusRequest, OnlineVcpusResponse, PatchFileRequest, PatchFileResponse,
-    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, ReadFileResponse,
-    ReleaseDiskRequest, ReleaseDiskResponse, SearchFilesRequest, SearchFilesResponse,
-    SignalRequest, SignalResponse, TerminateRequest, TerminateResponse, UpdateNetworkRequest,
-    UpdateNetworkResponse, WatchProbesRequest, WatchProbesResponse, WriteFileRequest,
-    WriteFileResponse, WrongFileKind, read_exec_output_response, write_file_request,
+    ApplyPluginsRequest, ApplyPluginsResponse, BootFailed, BootRequest, BootResponse, BootState,
+    BootStep as ProtoStep, CatchUpRequest, CatchUpResponse, CreateContainerRequest,
+    CreateContainerResponse, DeleteContainerRequest, DeleteContainerResponse, DiskInUse, EntryKind,
+    ExecOutputGone, ExecRequest, ExecResponse, FileEntry, FindDiskRequest, FindDiskResponse,
+    GrowDiskRequest, GrowDiskResponse, HealthRequest, HealthResponse, HelloRequest, HelloResponse,
+    Ids, ListFilesRequest, ListFilesResponse, NotBooted, OnlineVcpusRequest, OnlineVcpusResponse,
+    PatchFileRequest, PatchFileResponse, PluginRefused, ReadExecOutputRequest,
+    ReadExecOutputResponse, ReadFileRequest, ReadFileResponse, ReleaseDiskRequest,
+    ReleaseDiskResponse, RemoveFileRequest, RemoveFileResponse, ResizeTerminalRequest,
+    ResizeTerminalResponse, SearchFilesRequest, SearchFilesResponse, SignalRequest, SignalResponse,
+    StartContainerRequest, StartContainerResponse, StopContainerRequest, StopContainerResponse,
+    TerminateRequest, TerminateResponse, UpdateNetworkRequest, UpdateNetworkResponse,
+    WatchProbesRequest, WatchProbesResponse, WriteExecInputRequest, WriteExecInputResponse,
+    WriteFileRequest, WriteFileResponse, WrongFileKind, read_exec_output_response,
+    write_file_request,
 };
 
 /// The contract versions the agent serves.
 const API_VERSIONS: [&str; 1] = ["v1alpha1"];
+
+/// The features the agent serves, each a name and a major version, which `Hello` answers with
+/// those the client also serves.
+const FEATURES: [&str; 4] = [
+    "terminal/v1",
+    "plugins/v1",
+    "remove-file/v1",
+    "containers/v1",
+];
+
+/// The features of `FEATURES` that the client lists, in the agent's order.
+fn common_features(client: &[String]) -> Vec<String> {
+    FEATURES
+        .iter()
+        .filter(|feature| client.iter().any(|named| named == *feature))
+        .map(|feature| (*feature).to_owned())
+        .collect()
+}
 
 /// Messages buffered between a producing task and its stream.
 const STREAM_DEPTH: usize = 16;
@@ -91,6 +118,47 @@ pub(crate) struct Guest {
     pub(crate) terminate: Option<mpsc::Sender<Signal>>,
 }
 
+impl Guest {
+    /// What the containers are made with, or the refusal of a container call on a guest that was
+    /// not booted in the Pod form.
+    fn host(&self) -> Result<Host, Error> {
+        self.boot.ready()?;
+        self.boot.pod().ok_or_else(|| {
+            Error::PreconditionFailed("the guest was not booted in the Pod form".into())
+        })
+    }
+
+    /// The container a guest access call names, or `None` for the guest's own root. Only a
+    /// Pod-form guest has containers.
+    fn named<'a>(&self, container: &'a str) -> Result<Option<&'a str>, Error> {
+        if container.is_empty() {
+            return Ok(None);
+        }
+        if self.boot.pod().is_none() {
+            return Err(Error::Invalid(
+                "container is set, and the guest was not booted in the Pod form".into(),
+            ));
+        }
+        Ok(Some(container))
+    }
+
+    /// The exec table of the root a call names.
+    fn execs_for(&self, container: &str) -> Result<Arc<Execs>, Error> {
+        match self.named(container)? {
+            None => Ok(self.execs.clone()),
+            Some(name) => self.boot.containers().execs(name),
+        }
+    }
+
+    /// The root the file calls resolve beneath.
+    fn root_for(&self, container: &str) -> Result<PathBuf, Error> {
+        match self.named(container)? {
+            None => Ok(PathBuf::from("/")),
+            Some(name) => self.boot.containers().root(name),
+        }
+    }
+}
+
 /// A `google.rpc.Status`, the message the `grpc-status-details-bin` trailer carries. It is spelled
 /// out here because a detail of the agent's own is a message tonic's standard error types do not
 /// cover.
@@ -145,6 +213,7 @@ impl From<Error> for Status {
                 Status::out_of_range(message),
                 &ExecOutputGone { earliest_offset },
             ),
+            Error::Exhausted(_) => Status::resource_exhausted(message),
             Error::NotFound(_) => Status::not_found(message),
             Error::PermissionDenied(_) => Status::permission_denied(message),
             Error::PreconditionFailed(_) => Status::failed_precondition(message),
@@ -160,6 +229,10 @@ impl From<Error> for Status {
             Error::DiskInUse { disk_id, .. } => {
                 with_detail(Status::failed_precondition(message), &DiskInUse { disk_id })
             }
+            Error::PluginRefused { plugin, reason } => with_detail(
+                Status::failed_precondition(message),
+                &PluginRefused { plugin, reason },
+            ),
             Error::DigestMismatch(_) => Status::data_loss(message),
             Error::Boot { step, detail } => with_detail(
                 Status::internal(message),
@@ -176,6 +249,7 @@ impl From<Error> for Status {
                         BootStep::MountDisks => ProtoStep::MountDisks,
                         BootStep::ApplyUser => ProtoStep::ApplyUser,
                         BootStep::Entrypoint => ProtoStep::Entrypoint,
+                        BootStep::Volumes => ProtoStep::Volumes,
                     } as i32,
                     detail,
                 },
@@ -190,7 +264,7 @@ impl GuestService for Guest {
     async fn boot(&self, request: Request<BootRequest>) -> Result<Response<BootResponse>, Status> {
         let request = request.into_inner();
         let time = boot_time(&request)?;
-        let description = BootDescription::try_from(request)?;
+        let description = Description::try_from(request)?;
         let (uid, gid) = self.boot.boot(description, time).await?;
         Ok(Response::new(BootResponse {
             entrypoint_user: Some(Ids { uid, gid }),
@@ -221,41 +295,108 @@ impl GuestService for Guest {
         Ok(Response::new(CatchUpResponse {}))
     }
 
+    async fn create_container(
+        &self,
+        request: Request<CreateContainerRequest>,
+    ) -> Result<Response<CreateContainerResponse>, Status> {
+        let host = self.host()?;
+        let spec = ContainerSpec::parse(request.into_inner(), &host.volumes)?;
+        let container = self.boot.containers().create(&host, spec).await?;
+        Ok(Response::new(CreateContainerResponse {
+            container: Some(container),
+        }))
+    }
+
+    async fn start_container(
+        &self,
+        request: Request<StartContainerRequest>,
+    ) -> Result<Response<StartContainerResponse>, Status> {
+        let host = self.host()?;
+        let name = request.into_inner().name;
+        let container = self.boot.containers().start(&host, &name).await?;
+        Ok(Response::new(StartContainerResponse {
+            container: Some(container),
+        }))
+    }
+
+    async fn stop_container(
+        &self,
+        request: Request<StopContainerRequest>,
+    ) -> Result<Response<StopContainerResponse>, Status> {
+        self.host()?;
+        let request = request.into_inner();
+        let signal = match request.signal {
+            0 => Signal::SIGTERM,
+            number => Signal::try_from(number)
+                .map_err(|_| Error::Invalid(format!("{number} is not a signal number")))?,
+        };
+        let grace = match request.grace {
+            None => Duration::ZERO,
+            Some(grace) => Duration::try_from(grace)
+                .map_err(|_| Error::Invalid("grace is negative or out of range".into()))?,
+        };
+        let container = self
+            .boot
+            .containers()
+            .stop(&request.name, signal, grace)
+            .await?;
+        Ok(Response::new(StopContainerResponse {
+            container: Some(container),
+        }))
+    }
+
+    async fn delete_container(
+        &self,
+        request: Request<DeleteContainerRequest>,
+    ) -> Result<Response<DeleteContainerResponse>, Status> {
+        let host = self.host()?;
+        let name = request.into_inner().name;
+        self.boot.containers().delete(&host, &name).await?;
+        Ok(Response::new(DeleteContainerResponse {}))
+    }
+
     async fn exec(&self, request: Request<ExecRequest>) -> Result<Response<ExecResponse>, Status> {
         self.boot.ready()?;
         let mut request = request.into_inner();
-        // A command starts as the entrypoint does: the run configuration's environment under the
-        // request's, and its working directory and user where the request names none.
-        let mut user = UserSpec::parse(&request.user)?;
-        if let Some(run) = self.boot.run_config() {
-            let mut env = run.env;
-            env.extend(std::mem::take(&mut request.env));
-            request.env = env;
-            if request.working_dir.is_empty() {
-                request.working_dir = run.working_dir;
+        if request.exec_id.starts_with(SERVICE_PREFIX) {
+            return Err(Error::Invalid(format!(
+                "exec IDs starting {SERVICE_PREFIX:?} are the plugins' services'"
+            ))
+            .into());
+        }
+        let execs = self.execs_for(&request.container)?;
+        // A command starts as the entrypoint, or the container's process, does: its environment
+        // under the request's, and its working directory and user where the request names none.
+        let defaults = match self.named(&request.container)? {
+            None => self.boot.run_config().map(|run| Defaults {
+                env: run.env,
+                working_dir: run.working_dir,
+                user: run.user,
+            }),
+            Some(name) => {
+                if request.exec_id == ENTRYPOINT {
+                    return Err(Error::Invalid(format!(
+                        "exec ID {ENTRYPOINT:?} is the container's process, which StartContainer starts"
+                    ))
+                    .into());
+                }
+                Some(self.boot.containers().defaults(name)?)
             }
-            user = user.or(run.user);
+        };
+        let mut user = UserSpec::parse(&request.user)?;
+        if let Some(mut defaults) = defaults {
+            defaults.env.extend(std::mem::take(&mut request.env));
+            request.env = defaults.env;
+            if request.working_dir.is_empty() {
+                request.working_dir = defaults.working_dir;
+            }
+            user = user.or(defaults.user);
         }
         let identity = match user {
-            Some(spec) => {
-                let execs = self.execs.clone();
-                let resolved = tokio::task::spawn_blocking(move || execs.identity(&spec))
-                    .await
-                    .map_err(|joined| Error::Io {
-                        context: "resolve the user".into(),
-                        source: std::io::Error::other(joined),
-                    })?;
-                Some(resolved.map_err(|error| match error.kind() {
-                    std::io::ErrorKind::NotFound => Error::NotFound(error.to_string()),
-                    _ => Error::Io {
-                        context: "resolve the user".into(),
-                        source: error,
-                    },
-                })?)
-            }
+            Some(spec) => Some(exec::resolve(execs.clone(), spec).await?),
             None => None,
         };
-        let record = self.execs.start(request, identity.as_ref())?;
+        let record = execs.start(request, identity.as_ref())?;
         Ok(Response::new(ExecResponse {
             record: Some(record),
         }))
@@ -269,9 +410,11 @@ impl GuestService for Guest {
     ) -> Result<Response<Self::ReadExecOutputStream>, Status> {
         self.boot.ready()?;
         let request = request.into_inner();
-        let mut follower =
-            self.execs
-                .follow(&request.exec_id, request.after_offset, request.tail_bytes)?;
+        let mut follower = self.execs_for(&request.container)?.follow(
+            &request.exec_id,
+            request.after_offset,
+            request.tail_bytes,
+        )?;
         let (tx, rx) = mpsc::channel(STREAM_DEPTH);
         tokio::spawn(async move {
             loop {
@@ -308,17 +451,58 @@ impl GuestService for Guest {
     ) -> Result<Response<SignalResponse>, Status> {
         self.boot.ready()?;
         let request = request.into_inner();
-        self.execs.signal(&request.exec_id, request.signal)?;
+        self.execs_for(&request.container)?
+            .signal(&request.exec_id, request.signal)?;
         Ok(Response::new(SignalResponse {}))
+    }
+
+    async fn write_exec_input(
+        &self,
+        request: Request<WriteExecInputRequest>,
+    ) -> Result<Response<WriteExecInputResponse>, Status> {
+        self.boot.ready()?;
+        let request = request.into_inner();
+        let answer = self
+            .execs_for(&request.container)?
+            .write_input(
+                &request.exec_id,
+                request.offset,
+                &request.data,
+                request.close,
+            )
+            .await?;
+        Ok(Response::new(answer))
     }
 
     type WatchProbesStream = ReceiverStream<Result<WatchProbesResponse, Status>>;
 
+    async fn resize_terminal(
+        &self,
+        request: Request<ResizeTerminalRequest>,
+    ) -> Result<Response<ResizeTerminalResponse>, Status> {
+        self.boot.ready()?;
+        let request = request.into_inner();
+        let size = request
+            .size
+            .ok_or_else(|| Error::Invalid("size is missing".into()))?;
+        self.execs_for(&request.container)?
+            .resize(&request.exec_id, &size)?;
+        Ok(Response::new(ResizeTerminalResponse {}))
+    }
+
     async fn watch_probes(
         &self,
-        _request: Request<WatchProbesRequest>,
+        request: Request<WatchProbesRequest>,
     ) -> Result<Response<Self::WatchProbesStream>, Status> {
-        let mut watch = self.boot.probes()?.watch();
+        let container = request.into_inner().container;
+        let probes = match self.named(&container)? {
+            None => self.boot.probes()?,
+            Some(name) => {
+                self.boot.ready()?;
+                self.boot.containers().probes(name)?
+            }
+        };
+        let mut watch = probes.watch();
         let (tx, rx) = mpsc::channel(STREAM_DEPTH);
         tokio::spawn(async move {
             while let Some(result) = watch.next().await {
@@ -341,7 +525,8 @@ impl GuestService for Guest {
         request: Request<ReadFileRequest>,
     ) -> Result<Response<Self::ReadFileStream>, Status> {
         self.boot.ready()?;
-        let mut reader = Reader::open(&request.into_inner().path).await?;
+        let request = request.into_inner();
+        let mut reader = Reader::open(&self.root_for(&request.container)?, &request.path).await?;
         let (tx, rx) = mpsc::channel(STREAM_DEPTH);
         tokio::spawn(async move {
             loop {
@@ -369,7 +554,9 @@ impl GuestService for Guest {
         while let Some(message) = stream.message().await? {
             match (message.part, upload.as_mut()) {
                 (Some(write_file_request::Part::Start(start)), None) => {
-                    upload = Some(Upload::begin(&start.path, Owner::of(start.owner)?).await?);
+                    let root = self.root_for(&start.container)?;
+                    upload =
+                        Some(Upload::begin(&root, &start.path, Owner::of(start.owner)?).await?);
                 }
                 (Some(write_file_request::Part::Chunk(chunk)), Some(upload)) => {
                     upload.chunk(&chunk).await?;
@@ -399,6 +586,7 @@ impl GuestService for Guest {
         let request = request.into_inner();
         let outcome = files::patch(
             &self.locks,
+            &self.root_for(&request.container)?,
             &request.path,
             &request.base_digest,
             &request.expected_digest,
@@ -411,6 +599,21 @@ impl GuestService for Guest {
         }))
     }
 
+    async fn remove_file(
+        &self,
+        request: Request<RemoveFileRequest>,
+    ) -> Result<Response<RemoveFileResponse>, Status> {
+        self.boot.ready()?;
+        let request = request.into_inner();
+        files::remove(
+            &self.locks,
+            &self.root_for(&request.container)?,
+            &request.path,
+        )
+        .await?;
+        Ok(Response::new(RemoveFileResponse {}))
+    }
+
     type ListFilesStream = Batches<ListFilesResponse>;
 
     async fn list_files(
@@ -418,7 +621,8 @@ impl GuestService for Guest {
         request: Request<ListFilesRequest>,
     ) -> Result<Response<Self::ListFilesStream>, Status> {
         self.boot.ready()?;
-        let entries = files::list(&request.into_inner().path).await?;
+        let request = request.into_inner();
+        let entries = files::list(&self.root_for(&request.container)?, &request.path).await?;
         Ok(Response::new(batches(entries, |entries| {
             ListFilesResponse { entries }
         })))
@@ -432,7 +636,12 @@ impl GuestService for Guest {
     ) -> Result<Response<Self::SearchFilesStream>, Status> {
         self.boot.ready()?;
         let request = request.into_inner();
-        let matches = files::search(&request.path, &request.pattern).await?;
+        let matches = files::search(
+            &self.root_for(&request.container)?,
+            &request.path,
+            &request.pattern,
+        )
+        .await?;
         Ok(Response::new(batches(matches, |matches| {
             SearchFilesResponse { matches }
         })))
@@ -546,6 +755,26 @@ impl GuestService for Guest {
         }))
     }
 
+    async fn apply_plugins(
+        &self,
+        request: Request<ApplyPluginsRequest>,
+    ) -> Result<Response<ApplyPluginsResponse>, Status> {
+        let request = request.into_inner();
+        let container = request.container.clone();
+        let wanted = plugins::parse(request)?;
+        let services = match self.named(&container)? {
+            None => self.boot.apply_plugins(wanted).await?,
+            Some(name) => {
+                let host = self.host()?;
+                self.boot
+                    .containers()
+                    .apply_plugins(&host, name, wanted)
+                    .await?
+            }
+        };
+        Ok(Response::new(ApplyPluginsResponse { services }))
+    }
+
     async fn health(
         &self,
         _request: Request<HealthRequest>,
@@ -553,10 +782,14 @@ impl GuestService for Guest {
         Ok(Response::new(HealthResponse {}))
     }
 
-    async fn info(&self, _request: Request<InfoRequest>) -> Result<Response<InfoResponse>, Status> {
-        Ok(Response::new(InfoResponse {
+    async fn hello(
+        &self,
+        request: Request<HelloRequest>,
+    ) -> Result<Response<HelloResponse>, Status> {
+        Ok(Response::new(HelloResponse {
             agent_version: env!("CARGO_PKG_VERSION").to_owned(),
             api_versions: API_VERSIONS.map(str::to_owned).to_vec(),
+            features: common_features(&request.into_inner().features),
         }))
     }
 }

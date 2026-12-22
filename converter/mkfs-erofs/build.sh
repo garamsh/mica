@@ -37,6 +37,14 @@ ZLIB_SHA256=4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c
 EROFS=https://github.com/erofs/erofs-utils/archive/f36cadb5c563995ab3aa8572a60ed6b721b9557d.tar.gz
 EROFS_SHA256=8cd7818c2733f95e91cc830bbb08648054b88181e7cfe130d60d346824a70c94
 EROFS_VERSION=1.9.4
+# The licences of the files compiled into mkfs.erofs at that commit, read from their headers and COPYING
+# (ADR 0093): GPL-2.0-or-later OR MIT lib files, GPL-2.0 lib/hashmap.c, MIT mkfs/main.c,
+# BSD-2-Clause OR GPL-2.0-only lib/xxhash.c, Unlicense lib/sha256.c.
+EROFS_LICENSE='GPL-2.0-only AND GPL-2.0-or-later AND MIT AND BSD-2-Clause AND Unlicense'
+# What is linked into it besides erofs-utils, read from the pinned sources (ADR 0096): zlib's LICENSE
+# is the zlib licence; musl, which zig carries, is MIT as a whole, with the TRE regex that regcomp
+# and regexec come from under BSD-2-Clause; zig's own runtime is MIT. Both are named above already.
+ZLIB_LICENSE=Zlib
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || { [ "$#" -eq 3 ] && [ "$3" != --rebuild ]; }; then
   echo "usage: $0 <cache-dir> <output-dir> [--rebuild]" >&2

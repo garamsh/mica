@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# prepare-commit-msg adds each line of COMMIT_TRAILERS, a trailer such as "Token: value", to the
+# message in the file $1, once: a line the message already carries is not added again, so an amend
+# keeps one. With the variable unset or empty the message is not touched. It then runs the
+# repository's own prepare-commit-msg with the arguments git gave. The trailer is advisory: a commit
+# made with --no-verify runs no hook.
+set -euo pipefail
+
+message=$1
+trailers=()
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  # A line that is not a trailer, a token and a value, is left out rather than written as prose.
+  if [[ $line =~ ^[A-Za-z0-9][A-Za-z0-9-]*:\ [^[:space:]] ]]; then
+    trailers+=(--trailer "$line")
+  else
+    echo "prepare-commit-msg: a line of the environment variable COMMIT_TRAILERS is not a trailer and is left out: $line" >&2
+  fi
+done <<<"${COMMIT_TRAILERS:-}"
+# editing says whether git opens the editor on the message: no $2, or a message given with -m or -F
+# and the -e or --edit that opens the editor on it, which only the arguments of git commit, this
+# hook's parent, show. A value of -m, -F, -c or -C is not an option.
+editing() {
+  local arg skip=0
+  [ "${2:-}" = message ] || return 0
+  [ -r "/proc/$PPID/cmdline" ] || return 1
+  while IFS= read -r -d '' arg; do
+    if [ $skip = 1 ]; then skip=0; continue; fi
+    case $arg in
+      -m | -F | -c | -C | --message | --file) skip=1 ;;
+      --edit) return 0 ;;
+      --*) ;;
+      -*e*) return 0 ;;
+    esac
+  done <"/proc/$PPID/cmdline"
+  return 1
+}
+
+# A message with nothing in it is empty, and git aborts a commit with an empty message: a trailer
+# written into it would make the commit. A message the editor is opened on has its comment lines
+# removed before that is judged, and one given with -m or -F alone keeps a line that starts with #
+# as text.
+if editing "$@"; then
+  content=$(git stripspace --strip-comments <"$message")
+else
+  content=$(git stripspace <"$message")
+fi
+if [ ${#trailers[@]} -gt 0 ] && [ -n "$content" ]; then
+  git interpret-trailers --in-place --if-exists addIfDifferent --if-missing add "${trailers[@]}" "$message"
+fi
+
+# --git-path would name this directory, which core.hooksPath replaces the repository's with.
+repo_hook=$(git rev-parse --git-common-dir)/hooks/prepare-commit-msg
+if [ -f "$repo_hook" ] && [ -x "$repo_hook" ]; then
+  exec "$repo_hook" "$@"
+fi

@@ -35,7 +35,7 @@ func TestStatus_MapsEachDomainKindToItsOutcomeKind(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &diskKeeper{err: tt.err}
 
-			_, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).DeleteDisk(context.Background(), &v1alpha2.DeleteDiskRequest{DiskId: "data"})
+			_, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).DeleteDisk(context.Background(), &v1alpha2.DeleteDiskRequest{DiskId: "data"})
 
 			assert.Equal(t, tt.kind, v1alpha2.KindOf(err))
 			assert.Equal(t, tt.code, grpcstatus.Code(err))

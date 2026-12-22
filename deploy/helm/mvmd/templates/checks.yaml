@@ -1,0 +1,71 @@
+{{- /*
+The chart's checks before anything is installed (ADR 0120 items 4 and 5). Each refuses the install
+or the render with the reason; none makes an object.
+*/ -}}
+{{- if semverCompare "<1.35.0-0" .Capabilities.KubeVersion.Version -}}
+{{- fail (printf "mvmd needs Kubernetes 1.35 or later, where in-place Pod resize is GA, for a workspace's node-disk sleep; this cluster is %s" .Capabilities.KubeVersion.Version) -}}
+{{- end -}}
+{{- if not (isAbs .Values.node.stateDir) -}}
+{{- fail (printf "node.stateDir must be an absolute path on the node, not %q" .Values.node.stateDir) -}}
+{{- end -}}
+{{- if not (has .Values.node.imageStore.integrity (list "fs-verity" "digest-at-pull")) -}}
+{{- fail (printf "node.imageStore.integrity must be fs-verity or digest-at-pull, not %q" .Values.node.imageStore.integrity) -}}
+{{- end -}}
+{{- if and .Values.node.imageStore.rehashOnBoot (ne .Values.node.imageStore.integrity "digest-at-pull") -}}
+{{- fail "node.imageStore.rehashOnBoot is for node.imageStore.integrity digest-at-pull" -}}
+{{- end -}}
+{{- if and .Values.gateway.enabled (not .Values.gateway.keySecretName) -}}
+{{- fail "gateway.keySecretName must name the Secret of the gateway's keys" -}}
+{{- end -}}
+{{- with .Values.gateway.transparent -}}
+{{- if and (include "mvmd.egressControl" $) (not (and .httpPort .tlsPort .dnsPort)) -}}
+{{- fail "gateway.transparent.httpPort, tlsPort and dnsPort must each be set with gateway.listenAddress: mvmd opens the gateway to a workspace only with all three" -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.tokenBroker.address (not .Values.gateway.enabled) -}}
+{{- fail "tokenBroker.address is the gateway's setting, and gateway.enabled is false" -}}
+{{- end -}}
+{{- if and .Values.tokenBroker.address (not (or (hasPrefix "unix:///" .Values.tokenBroker.address) (hasPrefix "dns:///" .Values.tokenBroker.address))) -}}
+{{- fail (printf "tokenBroker.address must be unix:///<path> or dns:///<host>:<port>, not %q" .Values.tokenBroker.address) -}}
+{{- end -}}
+{{- if and (hasPrefix "dns:///" .Values.tokenBroker.address) (not .Values.tokenBroker.audience) -}}
+{{- fail "tokenBroker.audience must be set with a dns:/// tokenBroker.address: the gateway authenticates to the broker with a ServiceAccount token of that audience" -}}
+{{- end -}}
+{{- if and .Values.tokenBroker.audience (not .Values.tokenBroker.address) -}}
+{{- fail "tokenBroker.audience is set without tokenBroker.address" -}}
+{{- end -}}
+{{- if and .Values.tokenBroker.ca.configMap (not (hasPrefix "dns:///" .Values.tokenBroker.address)) -}}
+{{- fail "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address: the gateway reaches only a dns:/// broker over TLS" -}}
+{{- end -}}
+{{- if and .Values.tokenBroker.clientCertificate.secret (not (hasPrefix "dns:///" .Values.tokenBroker.address)) -}}
+{{- fail "tokenBroker.clientCertificate.secret is set without a dns:/// tokenBroker.address: the gateway shows a client certificate to a dns:/// broker over TLS alone" -}}
+{{- end -}}
+{{- /*
+A dns:/// broker with no CA is verified against the host's roots, which a broker with a certificate of
+its own, as garam's connector's, does not chain to. The install goes on, since a broker may hold one the
+host trusts; the warning is in the rendered manifest and in the notes helm install prints.
+*/ -}}
+{{- with include "mvmd.tokenBrokerCAWarning" . }}
+# WARNING: {{ . }}
+{{- end }}
+{{- /*
+Each labelled node that reports its runtime handlers must have mvmd's: the shim's, from the Talos
+extension or the mvmd-node package (docs/operations/kubernetes-node.md). lookup reads the cluster at
+install and upgrade; helm template and a dry run read nothing, so they check nothing here.
+*/ -}}
+{{- $nodes := lookup "v1" "Node" "" "" -}}
+{{- range $node := ($nodes.items | default list) -}}
+{{- $selected := true -}}
+{{- range $k, $v := $.Values.nodeSelector -}}
+{{- if ne (index ($node.metadata.labels | default dict) $k | default "") (toString $v) -}}{{- $selected = false -}}{{- end -}}
+{{- end -}}
+{{- $handlers := list -}}
+{{- range ($node.status.runtimeHandlers | default list) -}}{{- $handlers = append $handlers .name -}}{{- end -}}
+{{- if and $selected $handlers -}}
+{{- range $h, $_ := $.Values.node.handlers -}}
+{{- if not (has $h $handlers) -}}
+{{- fail (printf "node %s is selected for mvmd but its kubelet reports no runtime handler %s; add the mvmd Talos extension or the mvmd-node package and restart containerd" $node.metadata.name $h) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

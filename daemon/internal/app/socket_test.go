@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"testing"
@@ -90,6 +91,35 @@ func TestSocket_ReplacesAStaleSocketAndRefusesOtherFiles(t *testing.T) {
 	require.NoError(t, err)
 	err = a.Serve(context.Background())
 	require.ErrorContains(t, err, "is not a socket")
+}
+
+// A socket under a directory nothing made, as a handler's under a fresh
+// /run/mvmd in the node agent's Pod, is served: its missing directories are
+// made 0750 and of the socket's group (garamsh/mvmd#1286). A directory that
+// exists keeps its mode.
+func TestSocket_MakesItsMissingDirectories(t *testing.T) {
+	cfg := testConfig(t)
+	base := filepath.Dir(cfg.Socket.Path)
+	require.NoError(t, os.Chmod(base, 0o711))
+	cfg.Socket.Path = filepath.Join(base, "run", "mvmd-light", "mvmd.sock")
+	cfg.Socket.Group, _ = otherGroup(t)
+	_, wantGID := otherGroup(t)
+	_, err := os.Stat(filepath.Dir(cfg.Socket.Path))
+	require.ErrorIs(t, err, fs.ErrNotExist, "the socket's directory is absent before the start")
+	start(t, cfg)
+
+	info, err := os.Lstat(cfg.Socket.Path)
+	require.NoError(t, err)
+	assert.Equal(t, fs.ModeSocket, info.Mode().Type())
+	for _, d := range []string{filepath.Join(base, "run"), filepath.Join(base, "run", "mvmd-light")} {
+		info, err := os.Stat(d)
+		require.NoError(t, err)
+		assert.Equal(t, fs.FileMode(0o750), info.Mode().Perm(), d)
+		assert.Equal(t, uint32(wantGID), info.Sys().(*syscall.Stat_t).Gid, d)
+	}
+	info, err = os.Stat(base)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o711), info.Mode().Perm(), "a directory that exists keeps its mode")
 }
 
 func TestSocket_UnknownGroupIsRefused(t *testing.T) {

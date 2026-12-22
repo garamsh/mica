@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
@@ -32,6 +34,7 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/supervisor"
 	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
 	"github.com/garamsh/mvmd/daemon/internal/unixsock"
+	"github.com/garamsh/mvmd/daemon/internal/vmconsole"
 	"github.com/garamsh/mvmd/daemon/internal/vmmconfig"
 )
 
@@ -39,6 +42,9 @@ const (
 	// DefaultVMMCgroup is the parent of the VMMs' cgroups when Config names
 	// none: a child of the cgroup v2 root, outside mvmd's own cgroup.
 	DefaultVMMCgroup = "/sys/fs/cgroup/mvmd-vmm"
+	// DefaultCgroupRoot is where the cgroup v2 hierarchy is mounted when Config
+	// names no other.
+	DefaultCgroupRoot = "/sys/fs/cgroup"
 
 	rpcTimeout   = 5 * time.Second
 	startTimeout = 10 * time.Second
@@ -61,6 +67,10 @@ type Config struct {
 	// VMM has ended (ADR 0015). It must be outside mvmd's cgroup. Empty means
 	// DefaultVMMCgroup.
 	VMMCgroup string
+	// CgroupRoot is the mount point of the cgroup v2 hierarchy, which the
+	// cgroup a Machine was created with is a path below (runtime-api.md,
+	// RA-161). Empty means DefaultCgroupRoot.
+	CgroupRoot string
 }
 
 // Adapter is a fencing.Supervisors over mvmd-supervisor processes.
@@ -90,12 +100,17 @@ func New(cfg Config) (*Adapter, error) {
 		return nil, fmt.Errorf("supervisor cgroup %q is not an absolute path", cfg.Cgroup)
 	case cfg.VMMCgroup != "" && !filepath.IsAbs(cfg.VMMCgroup):
 		return nil, fmt.Errorf("VMM cgroup %q is not an absolute path", cfg.VMMCgroup)
+	case cfg.CgroupRoot != "" && (!filepath.IsAbs(cfg.CgroupRoot) || filepath.Clean(cfg.CgroupRoot) != cfg.CgroupRoot || cfg.CgroupRoot == "/"):
+		return nil, fmt.Errorf("cgroup root %q is not a clean absolute path below /", cfg.CgroupRoot)
 	}
 	if err := supervisor.CheckHost(); err != nil {
 		return nil, err
 	}
 	if cfg.VMMCgroup == "" {
 		cfg.VMMCgroup = DefaultVMMCgroup
+	}
+	if cfg.CgroupRoot == "" {
+		cfg.CgroupRoot = DefaultCgroupRoot
 	}
 	return &Adapter{cfg: cfg, starting: map[machine.MachineID]int{}}, nil
 }
@@ -129,7 +144,7 @@ func (a *Adapter) removeEnded(id machine.MachineID, sock string) {
 		return
 	}
 	_ = os.Remove(sock)
-	a.removeVMMCgroup(id)
+	_ = a.removeVMMCgroup(id)
 }
 
 // machineDir returns the Machine's state directory. The identifier is the
@@ -203,17 +218,17 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			return err
 		}
 	}
-	vmmCgroup, err := a.createVMMCgroup(id)
-	if err != nil {
-		return err
-	}
-	// The VMM cgroup is released on every path out that is not a start.
+	// The cgroups are released on every path out that is not a start.
 	started := false
 	defer func() {
 		if !started {
-			a.removeVMMCgroup(id)
+			_ = a.removeVMMCgroup(id)
 		}
 	}()
+	cgroups, err := a.placeCgroups(id, dir, process.Cgroup)
+	if err != nil {
+		return err
+	}
 
 	logFile, err := os.OpenFile(statedir.SupervisorLog(dir), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -235,8 +250,8 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			fmt.Sprintf("--expiry-boottime-ns=%d", int64(expiry)))
 		cmd.Stdout, cmd.Stderr = logFile, logFile
 		cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWPID, Setpgid: true}
-		if a.cfg.Cgroup != "" {
-			fd, err := os.Open(a.cfg.Cgroup)
+		if cgroups.supervisor != "" {
+			fd, err := os.Open(cgroups.supervisor)
 			if err != nil {
 				return nil, fmt.Errorf("open the supervisor cgroup: %w", err)
 			}
@@ -264,13 +279,13 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 		select {
 		case <-c.exited:
 			var ee *exec.ExitError
-			if a.cfg.Cgroup != "" && !retried && errors.As(c.err, &ee) && ee.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL {
+			if cgroups.supervisor != "" && !retried && errors.As(c.err, &ee) && ee.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL {
 				// The kernel ends every process created into, or cloning
 				// into another cgroup from, a cgroup that cgroup.kill was
 				// written to (#745). The cgroup is made again if nothing is
 				// in it; a supervisor killed again is reported as it ended.
 				retried = true
-				if err := recreateCgroup(a.cfg.Cgroup); err != nil {
+				if err := recreateCgroup(cgroups.supervisor); err != nil {
 					return fmt.Errorf("the supervisor was killed before it was ready, and its cgroup is not made again: %w", err)
 				}
 				if c, err = begin(); err != nil {
@@ -299,7 +314,9 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			GuestVcpus:       process.Guest.VCPUs,
 			RunDir:           runDir,
 			RunDirInPath:     machine.InRunDir,
-			Cgroup:           vmmCgroup,
+			Cgroup:           cgroups.vmm,
+			HostDirectory:    toHostDirectory(process, runDir),
+			PageServer:       toPageServer(process, runDir),
 		})
 		return err
 	})
@@ -309,7 +326,9 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 		var h *attached
 		if h, err = attach(ctx, sock); err == nil {
 			if h.vmmFD < 0 {
-				err = errors.New("the supervisor reported no VMM process after its start")
+				// The VMM, or the virtiofsd before it, ended at once, and its
+				// supervisor with it: what they wrote says why.
+				err = fmt.Errorf("the supervisor reported no VMM process after its start: %s", endedTail(ctx, dir, runDir))
 			}
 			h.close()
 		}
@@ -348,7 +367,7 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	h, err := attach(ctx, sock)
 	if isAbsent(err) {
 		_ = os.Remove(sock)
-		a.removeVMMCgroup(id)
+		_ = a.removeVMMCgroup(id)
 		return nil
 	}
 	if err != nil {
@@ -370,7 +389,7 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 		return fmt.Errorf("wait for the namespace of %q to empty: %w", id, err)
 	}
 	_ = os.Remove(sock)
-	a.removeVMMCgroup(id)
+	_ = a.removeVMMCgroup(id)
 	return nil
 }
 
@@ -378,7 +397,10 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 // directory: the run directory, the supervisor's log and sockets, and every hard
 // link in them, which gives the linked files' inodes back. It takes the lock
 // that orders it against beginStart, so a Machine whose start is in progress
-// keeps its directory, and it refuses a Machine whose supervisor listens.
+// keeps its directory, and it refuses a Machine whose supervisor listens. The
+// Machine's VMM cgroup goes first: one the kernel still holds keeps the
+// directory, whose record names it, so that a cgroup below a Pod's does not
+// outlive every record of it and hold up the Pod cgroup's removal.
 func (a *Adapter) RemoveState(_ context.Context, id machine.MachineID) error {
 	dir, err := a.machineDir(id)
 	if err != nil {
@@ -394,6 +416,9 @@ func (a *Adapter) RemoveState(_ context.Context, id machine.MachineID) error {
 			err = errors.New("its supervisor is running")
 		}
 		return fmt.Errorf("remove the state directory %s: %w", dir, err)
+	}
+	if err := a.removeVMMCgroup(id); err != nil {
+		return fmt.Errorf("remove the state directory %s: %w, since the Machine's VMM cgroup stays: %w", dir, machine.ErrNotAttempted, err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("remove the state directory %s: %w", dir, err)
@@ -576,13 +601,80 @@ func exitReason(err error) string {
 
 // logTail returns what the supervisor wrote to its log, for an error.
 func logTail(dir string) string {
+	return supervisorLogTail(dir, 512)
+}
+
+// supervisorLogTail is at most the last n bytes of the supervisor's log, which
+// holds what a virtiofsd it started wrote, or the error reading it.
+func supervisorLogTail(dir string, n int) string {
 	raw, err := os.ReadFile(statedir.SupervisorLog(dir))
 	if err != nil {
 		return err.Error()
 	}
-	s := strings.TrimSpace(string(raw))
-	if len(s) > 512 {
-		s = s[len(s)-512:]
+	return tail(raw, n)
+}
+
+// endedTail is what a supervisor whose VMM was gone after its start, and the
+// VMM, wrote: the end of the supervisor's log, which says how the VMM or the
+// virtiofsd ended and holds what the virtiofsd wrote, and the end of the VMM's
+// log, which holds the VMM's standard error. The VMM's log is opened as the
+// console log is, since the run directory is the VMM user's.
+func endedTail(ctx context.Context, dir, runDir string) string {
+	var vmm string
+	if log, err := vmconsole.OpenLog(ctx, runDir); err != nil {
+		vmm = err.Error()
+	} else {
+		raw, err := io.ReadAll(log)
+		_ = log.Close()
+		vmm = tail(raw, 1024)
+		if err != nil {
+			vmm = err.Error()
+		}
+	}
+	return fmt.Sprintf("the supervisor's log ends with:\n%s\nthe VMM's log ends with:\n%s", supervisorLogTail(dir, 1536), vmm)
+}
+
+// tail is at most the last n bytes of raw, without the space around them,
+// starting at a character: a cut that falls inside one starts after it.
+func tail(raw []byte, n int) string {
+	s := strings.TrimSpace(strings.ToValidUTF8(string(raw), "?"))
+	if len(s) > n {
+		i := len(s) - n
+		for i < len(s) && !utf8.RuneStart(s[i]) {
+			i++
+		}
+		s = s[i:]
 	}
 	return s
+}
+
+// toPageServer is the page server of a process description as the supervisor
+// is asked to start it, its socket a file in the run directory (ADR 0177); nil
+// for a process with none.
+func toPageServer(p machine.ProcessDescription, runDir string) *pb.PageServer {
+	if p.PageServer == nil {
+		return nil
+	}
+	return &pb.PageServer{
+		Index:  p.PageServer.Index,
+		Chunks: p.PageServer.Chunks,
+		Socket: filepath.Join(runDir, machine.PageServerSocket),
+	}
+}
+
+// toHostDirectory is the host directory of a process description as the
+// supervisor is asked to serve it, its virtiofsd's socket a file in the run
+// directory (ADR 0110); nil for a process with none.
+func toHostDirectory(p machine.ProcessDescription, runDir string) *pb.HostDirectory {
+	if p.HostDirectory == nil {
+		return nil
+	}
+	return &pb.HostDirectory{
+		Virtiofsd: p.Virtiofsd,
+		Root:      p.HostDirectoryRoot,
+		Path:      p.HostDirectory.Path,
+		Uid:       p.HostDirectory.UID,
+		Gid:       p.HostDirectory.GID,
+		Socket:    filepath.Join(runDir, machine.HostDirectorySocket),
+	}
 }

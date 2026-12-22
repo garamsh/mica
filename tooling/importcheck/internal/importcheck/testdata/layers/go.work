@@ -1,0 +1,11 @@
+go 1.26.0
+
+use (
+	./daemon
+	./host
+	./lib/nodeapi
+	./lib/runtimeapi
+	./lib/shimapi
+	./mvmctl
+	./shim
+)

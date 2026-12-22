@@ -31,7 +31,7 @@ func (e *execer) Exec(_ context.Context, _ machine.MachineID, _ machine.ExecID, 
 func TestExec_PassesTheRequestsCommandEnvironmentWorkingDirectoryAndUser(t *testing.T) {
 	m := &execer{record: machine.ExecRecord{ID: "e", Status: machine.ExecStarted}}
 
-	_, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).Exec(context.Background(), &v1alpha2.ExecRequest{
+	_, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).Exec(context.Background(), &v1alpha2.ExecRequest{
 		ExecId: "e", RequestId: "r", MachineId: "m", Command: []string{"x", "y"},
 		Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff",
 	})
@@ -56,7 +56,7 @@ func TestExec_ReportsWhenTheCommandEndedAndNothingWhereItIsUnknown(t *testing.T)
 		t.Run(tt.name, func(t *testing.T) {
 			m := &execer{record: tt.record}
 
-			resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).Exec(context.Background(), &v1alpha2.ExecRequest{ExecId: "e", RequestId: "r", MachineId: "m", Command: []string{"x"}})
+			resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).Exec(context.Background(), &v1alpha2.ExecRequest{ExecId: "e", RequestId: "r", MachineId: "m", Command: []string{"x"}})
 
 			require.NoError(t, err)
 			if tt.want == nil {
@@ -83,7 +83,7 @@ func TestExec_ReportsTheSignalThatEndedTheCommand(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &execer{record: tt.record}
 
-			resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).Exec(context.Background(), &v1alpha2.ExecRequest{ExecId: "e", RequestId: "r", MachineId: "m", Command: []string{"x"}})
+			resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).Exec(context.Background(), &v1alpha2.ExecRequest{ExecId: "e", RequestId: "r", MachineId: "m", Command: []string{"x"}})
 
 			require.NoError(t, err)
 			assert.Equal(t, v1alpha2.ExecStatus_EXEC_STATUS_EXITED, resp.GetRecord().GetStatus())

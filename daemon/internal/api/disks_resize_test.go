@@ -28,7 +28,7 @@ func (r *resizer) ResizeDisk(_ context.Context, disk machine.DiskID, size uint64
 func TestResizeDisk_PassesTheDiskAndTheSize(t *testing.T) {
 	m := &resizer{}
 
-	resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).ResizeDisk(context.Background(), &v1alpha2.ResizeDiskRequest{DiskId: "data", SizeBytes: 4 << 20})
+	resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).ResizeDisk(context.Background(), &v1alpha2.ResizeDiskRequest{DiskId: "data", SizeBytes: 4 << 20})
 
 	require.NoError(t, err)
 	assert.NotNil(t, resp)
@@ -47,7 +47,7 @@ func TestResizeDisk_RejectsAnEmptyDiskAndAZeroSizeBeforeTheUseCase(t *testing.T)
 		t.Run(tt.name, func(t *testing.T) {
 			m := &resizer{}
 
-			_, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).ResizeDisk(context.Background(), tt.req)
+			_, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).ResizeDisk(context.Background(), tt.req)
 
 			assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, v1alpha2.KindOf(err))
 			assert.Empty(t, m.asked, "the use case was not asked")
@@ -71,7 +71,7 @@ func TestResizeDisk_MapsTheUseCaseOutcome(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &resizer{err: tt.err}
 
-			_, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).ResizeDisk(context.Background(), &v1alpha2.ResizeDiskRequest{DiskId: "data", SizeBytes: 1})
+			_, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).ResizeDisk(context.Background(), &v1alpha2.ResizeDiskRequest{DiskId: "data", SizeBytes: 1})
 
 			assert.Equal(t, tt.kind, v1alpha2.KindOf(err))
 		})

@@ -10,8 +10,16 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/mvmd/daemon/internal/api"
+	"github.com/garamsh/mvmd/daemon/internal/catalog"
+	"github.com/garamsh/mvmd/daemon/internal/machine/memory"
 	"github.com/garamsh/mvmd/lib/runtimeapi/v1alpha2"
 )
+
+// emptyCatalog is the catalog of a node that holds no image, boot set or disk
+// snapshot, for a test whose calls do not reach the catalog.
+func emptyCatalog() catalog.Service {
+	return catalog.NewService(memory.NewImageStore(), memory.NewSnapshotStore(), memory.NewStateStore())
+}
 
 // feed is a server stream whose received message is a fixed one.
 type feed struct {

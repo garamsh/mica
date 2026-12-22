@@ -19,7 +19,7 @@ type snapshotter struct {
 	listed  []machine.Snapshot
 	sizes   map[machine.SnapshotID]uint64
 	err     error
-	deleted []machine.SnapshotID
+	deleted []machine.SnapshotRef
 }
 
 func (s *snapshotter) ListSnapshots(context.Context) ([]machine.SnapshotInfo, error) {
@@ -30,8 +30,8 @@ func (s *snapshotter) ListSnapshots(context.Context) ([]machine.SnapshotInfo, er
 	return out, s.err
 }
 
-func (s *snapshotter) DeleteSnapshot(_ context.Context, id machine.SnapshotID) error {
-	s.deleted = append(s.deleted, id)
+func (s *snapshotter) DeleteSnapshotRef(_ context.Context, ref machine.SnapshotRef) error {
+	s.deleted = append(s.deleted, ref)
 	return s.err
 }
 
@@ -43,7 +43,7 @@ func TestListSnapshots_ReportsEverySnapshotWhole(t *testing.T) {
 		Compat:  machine.SnapshotCompat{Driver: "fake", Version: "1", CPUModel: "cpu"},
 	}}}
 
-	resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).ListSnapshots(context.Background(), &v1alpha2.ListSnapshotsRequest{})
+	resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).ListSnapshots(context.Background(), &v1alpha2.ListSnapshotsRequest{})
 
 	require.NoError(t, err)
 	require.Len(t, resp.Snapshots, 1)
@@ -60,7 +60,7 @@ func TestListSnapshots_ReportsEverySnapshotWhole(t *testing.T) {
 func TestListSnapshots_MapsTheUseCaseOutcome(t *testing.T) {
 	m := &snapshotter{err: machine.NewError(machine.ErrFailed, "list: boom")}
 
-	resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).ListSnapshots(context.Background(), &v1alpha2.ListSnapshotsRequest{})
+	resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).ListSnapshots(context.Background(), &v1alpha2.ListSnapshotsRequest{})
 
 	require.Error(t, err)
 	assert.Nil(t, resp)
@@ -81,17 +81,17 @@ func TestDeleteSnapshot_PassesTheIdentifierAndMapsTheUseCaseOutcome(t *testing.T
 		t.Run(tt.name, func(t *testing.T) {
 			m := &snapshotter{err: tt.err}
 
-			_, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).DeleteSnapshot(context.Background(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: "snap"})
+			_, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).DeleteSnapshot(context.Background(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: "snap"})
 
 			assert.Equal(t, tt.kind, v1alpha2.KindOf(err))
-			assert.Equal(t, []machine.SnapshotID{"snap"}, m.deleted)
+			assert.Equal(t, []machine.SnapshotRef{{ID: "snap"}}, m.deleted)
 		})
 	}
 }
 
 func TestDeleteSnapshot_RejectsAnEmptyIdentifierBeforeTheUseCase(t *testing.T) {
 	m := &snapshotter{}
-	server := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 
 	_, err := server.DeleteSnapshot(context.Background(), &v1alpha2.DeleteSnapshotRequest{})
 	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, v1alpha2.KindOf(err))
@@ -99,13 +99,15 @@ func TestDeleteSnapshot_RejectsAnEmptyIdentifierBeforeTheUseCase(t *testing.T) {
 
 	_, err = server.DeleteSnapshot(context.Background(), &v1alpha2.DeleteSnapshotRequest{SnapshotId: "snap"}) // control
 	assert.NoError(t, err)
-	assert.Equal(t, []machine.SnapshotID{"snap"}, m.deleted)
+	_, err = server.DeleteSnapshot(context.Background(), &v1alpha2.DeleteSnapshotRequest{SnapshotDigest: "sha256:ab"})
+	assert.NoError(t, err, "a digest alone names the snapshot")
+	assert.Equal(t, []machine.SnapshotRef{{ID: "snap"}, {Digest: "sha256:ab"}}, m.deleted)
 }
 
 func TestListSnapshots_ReportsTheKernelDigest(t *testing.T) {
 	m := &snapshotter{listed: []machine.Snapshot{{ID: "snap", Compat: machine.SnapshotCompat{KernelDigest: "abc123"}}}}
 
-	resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).ListSnapshots(context.Background(), &v1alpha2.ListSnapshotsRequest{})
+	resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).ListSnapshots(context.Background(), &v1alpha2.ListSnapshotsRequest{})
 
 	require.NoError(t, err)
 	require.Len(t, resp.Snapshots, 1)
@@ -118,7 +120,7 @@ func TestListSnapshots_ReportsTheDisksOfEverySnapshot(t *testing.T) {
 		{ID: "without"},
 	}}
 
-	resp, err := api.New(m, nil, nil, machine.DriverInfo{}, nil, nil).ListSnapshots(context.Background(), &v1alpha2.ListSnapshotsRequest{})
+	resp, err := api.New(m, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).ListSnapshots(context.Background(), &v1alpha2.ListSnapshotsRequest{})
 
 	require.NoError(t, err)
 	require.Len(t, resp.Snapshots, 2)

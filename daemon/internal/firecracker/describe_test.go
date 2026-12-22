@@ -35,7 +35,7 @@ func TestDescribe_StatesTheProcessAndWhatItNeedsOpen(t *testing.T) {
 		{Host: "/disks/root.img", In: "/disk/1"},
 	}, p.BootFiles)
 	assert.Equal(t, n.cfg.BinarySHA256, p.ExecutableSHA256)
-	assert.Equal(t, machine.ProcessOverhead{MemoryBytes: 128 << 20, Tasks: 2 + 8, CPUs: 1}, p.Overhead)
+	assert.Equal(t, machine.ProcessOverhead{MemoryBytes: 128 << 20, Tasks: 2 + 8, CPUs: 0.25}, p.Overhead)
 }
 
 func TestDescribe_ATapIsOpenedOnlyForAMachineWithANetworkDevice(t *testing.T) {

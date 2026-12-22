@@ -6,10 +6,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/garamsh/mvmd/daemon/internal/machine"
+	"github.com/garamsh/mvmd/daemon/internal/statedir"
 )
 
 // vmmControllers are the controllers a VMM's cgroup limits it with (ADR 0015).
@@ -36,19 +38,121 @@ func (a *Adapter) createVMMCgroup(id machine.MachineID) (string, error) {
 	return path, nil
 }
 
+// Names of the two cgroups mvmd makes below a Machine's own cgroup: the
+// cgroup v2 rule that a cgroup with controllers enabled for its children holds
+// no process of its own puts the VMM and its supervisor in children of it.
+const (
+	machineVMMCgroup        = "vmm"
+	machineSupervisorCgroup = "supervisor"
+)
+
+// cgroupPlacement is where a Machine's supervisor and VMM run: the
+// supervisor's cgroup ("" for mvmd's own) and the VMM's.
+type cgroupPlacement struct {
+	supervisor, vmm string
+}
+
+// placeCgroups makes the cgroups the Machine's supervisor and VMM start in.
+// A Machine created with no cgroup gets the node's: the supervisors' cgroup
+// and a VMM cgroup of its own under the VMMs' parent. One created with a
+// cgroup gets that cgroup, made below its parent, which must exist, with a
+// supervisor and a VMM cgroup in it; its host path is recorded in the state
+// directory, where removeVMMCgroup finds it.
+func (a *Adapter) placeCgroups(id machine.MachineID, stateDir, cgroup string) (cgroupPlacement, error) {
+	if cgroup == "" {
+		vmm, err := a.createVMMCgroup(id)
+		return cgroupPlacement{supervisor: a.cfg.Cgroup, vmm: vmm}, err
+	}
+	rel, err := machine.CgroupPath(cgroup)
+	if err != nil {
+		return cgroupPlacement{}, err
+	}
+	dir := filepath.Join(a.cfg.CgroupRoot, rel)
+	parent := filepath.Dir(dir)
+	if info, err := os.Stat(parent); err != nil || !info.IsDir() {
+		return cgroupPlacement{}, fmt.Errorf("the parent %s of the Machine's cgroup %q is not a cgroup on this host", parent, cgroup)
+	}
+	// Children an earlier VMM of the Machine left hold no process, since no
+	// supervisor of the Machine exists.
+	for _, child := range []string{machineVMMCgroup, machineSupervisorCgroup} {
+		if err := os.Remove(filepath.Join(dir, child)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return cgroupPlacement{}, fmt.Errorf("remove the cgroup an earlier VMM left: %w", err)
+		}
+	}
+	// The kubelet enables the controllers of a Pod's ancestors and not of the
+	// Pod's cgroup, which holds no process; an OCI runtime enables them there
+	// as it makes a container's cgroup, and mvmd does the same, or the
+	// Machine's cgroup has none to enable for its children.
+	if err := os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte(vmmControllers), 0o644); err != nil {
+		return cgroupPlacement{}, fmt.Errorf("enable %q in %s: %w", vmmControllers, parent, err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return cgroupPlacement{}, fmt.Errorf("create the Machine's cgroup %s: %w", dir, err)
+	}
+	if err := os.WriteFile(statedir.Cgroup(stateDir), []byte(dir), 0o600); err != nil {
+		return cgroupPlacement{}, fmt.Errorf("record the Machine's cgroup: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.subtree_control"), []byte(vmmControllers), 0o644); err != nil {
+		return cgroupPlacement{}, fmt.Errorf("enable %q in %s: %w", vmmControllers, dir, err)
+	}
+	p := cgroupPlacement{supervisor: filepath.Join(dir, machineSupervisorCgroup), vmm: filepath.Join(dir, machineVMMCgroup)}
+	for _, c := range []string{p.supervisor, p.vmm} {
+		if err := os.Mkdir(c, 0o755); err != nil {
+			return cgroupPlacement{}, fmt.Errorf("create the cgroup %s: %w", c, err)
+		}
+	}
+	return p, nil
+}
+
 // removeVMMCgroup removes the Machine's VMM cgroup once its processes have
-// gone. The kernel releases a cgroup of exited processes a moment after the
-// last exit, so a busy cgroup is retried briefly. A cgroup that stays is left
-// for the next start of the Machine to remove.
-func (a *Adapter) removeVMMCgroup(id machine.MachineID) {
-	path := filepath.Join(a.cfg.VMMCgroup, string(id))
+// gone: for a Machine with a cgroup of its own, the VMM's, the supervisor's
+// and that cgroup, and then its record. The kernel releases a cgroup of exited
+// processes a moment after the last exit, so a busy cgroup is retried briefly.
+// A cgroup that stays keeps its record and is the error: the next start of the
+// Machine removes it, and RemoveState refuses to remove the state directory,
+// and the record in it, while it stays.
+func (a *Adapter) removeVMMCgroup(id machine.MachineID) error {
+	stateDir, err := a.machineDir(id)
+	if err != nil {
+		return nil
+	}
+	record := statedir.Cgroup(stateDir)
+	dir, err := os.ReadFile(record)
+	if err != nil {
+		return removeCgroup(filepath.Join(a.cfg.VMMCgroup, string(id)))
+	}
+	own := string(dir)
+	if !filepath.IsAbs(own) || !strings.HasPrefix(own, a.cfg.CgroupRoot+"/") {
+		return nil
+	}
+	var errs []error
+	for _, c := range []string{filepath.Join(own, machineVMMCgroup), filepath.Join(own, machineSupervisorCgroup), own} {
+		if err := removeCgroup(c); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	_ = os.Remove(record)
+	return nil
+}
+
+// removeCgroup removes an empty cgroup, retrying while the kernel still holds
+// it busy, and succeeds when it is gone.
+func removeCgroup(path string) error {
+	var err error
 	for range 20 {
-		err := os.Remove(path)
-		if err == nil || errors.Is(err, fs.ErrNotExist) || !errors.Is(err, syscall.EBUSY) {
-			return
+		err = os.Remove(path)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if !errors.Is(err, syscall.EBUSY) {
+			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	return fmt.Errorf("remove the cgroup %s: %w", path, err)
 }
 
 // recreateCgroup makes an empty cgroup again with the mode and owner it had.

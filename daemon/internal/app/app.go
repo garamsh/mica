@@ -15,10 +15,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc"
 
 	"github.com/garamsh/mvmd/daemon/internal/api"
@@ -31,18 +35,24 @@ import (
 	fencingmemory "github.com/garamsh/mvmd/daemon/internal/fencing/memory"
 	"github.com/garamsh/mvmd/daemon/internal/guestchannel"
 	"github.com/garamsh/mvmd/daemon/internal/hostcapacity"
+	"github.com/garamsh/mvmd/daemon/internal/hostdir"
 	"github.com/garamsh/mvmd/daemon/internal/hostnet"
 	imagememory "github.com/garamsh/mvmd/daemon/internal/image/memory"
+	"github.com/garamsh/mvmd/daemon/internal/instrument"
+	"github.com/garamsh/mvmd/daemon/internal/layerdir"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 	machinememory "github.com/garamsh/mvmd/daemon/internal/machine/memory"
 	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
 	"github.com/garamsh/mvmd/daemon/internal/nodecapacity/held"
 	capacitymemory "github.com/garamsh/mvmd/daemon/internal/nodecapacity/memory"
 	"github.com/garamsh/mvmd/daemon/internal/supervision"
+	"github.com/garamsh/mvmd/daemon/internal/vmmboot"
+	"github.com/garamsh/mvmd/lib/metrics"
+	"github.com/garamsh/mvmd/lib/telemetry"
 )
 
-// eventsKept is how many events the node holds for a client that resumes.
-// runtime-api.md leaves how long events are kept open.
+// eventsKept is how many events the node holds for a client that resumes,
+// which runtime info reports (ADR 0164).
 const eventsKept = 1024
 
 // wallClock is the host's wall clock, which a restored guest is set to.
@@ -87,12 +97,22 @@ type App struct {
 	supervisors fencing.Supervisors
 	images      images
 	server      *api.Server
+	// registry is what the metrics address serves, and telemetry the
+	// providers that feed it and export to OTLP when the environment says so.
+	registry    *prometheus.Registry
+	telemetry   *telemetry.Telemetry
 	Substitutes *Substitutes
+	// closeNetwork stops the host network adapter's background work; nil
+	// when the node has no network configured.
+	closeNetwork func()
 
 	ready chan struct{}
 	// beforeReconcile, when set, runs before the reconciliation. Tests use it
 	// to hold the daemon there.
 	beforeReconcile func()
+	// beforeServe, when set, runs with the gRPC server after the daemon is
+	// ready and before it serves. Tests use it to end the daemon there.
+	beforeServe func(*grpc.Server)
 }
 
 // New builds the graph: it opens the database and constructs every adapter the
@@ -127,19 +147,29 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The database stays open only for an App that is returned, so every exit
-	// below closes it without saying so.
+	registry := metrics.New()
+	tel, err := telemetry.New(context.Background(), telemetry.Config{Service: "mvmd", Registry: registry})
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	meter := tel.Meters.Meter(instrument.Scope)
+	// The database and the telemetry stay open only for an App that is
+	// returned, so every exit below closes them without saying so.
 	built := false
 	defer func() {
 		if !built {
 			_ = db.Close()
+			_ = tel.Shutdown(context.Background())
 		}
 	}()
 
 	sub := &Substitutes{
 		Driver: machinememory.NewDriver(machine.DriverInfo{
 			Name: "memory", Version: "1", CPUModel: "memory-cpu",
-			Capabilities: []machine.Capability{machine.CapabilityDiskHotplug, machine.CapabilityCPUResize, machine.CapabilityMemoryResize, machine.CapabilitySnapshot},
+			// The limit of the VMM Drivers, so a node on the memory Driver refuses what one of them would.
+			Limits:       machine.DriverLimits{MaxVCPUs: vmmboot.MaxVCPUs},
+			Capabilities: []machine.Capability{machine.CapabilityDiskHotplug, machine.CapabilityCPUResize, machine.CapabilityMemoryResize, machine.CapabilitySnapshot, machine.CapabilityHostDirectory, machine.CapabilityNestedVirtualization},
 		}),
 		Network:       machinememory.NewNetwork(),
 		Disks:         machinememory.NewDisk(),
@@ -151,6 +181,7 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		Capacity:      capacitymemory.NewReader(nodecapacity.Capacity{CPUs: 4, MemoryBytes: 8<<30 + 1, StateTotalBytes: 100<<30 + 1, StateAvailableBytes: 60<<30 + 1}),
 	}
 	var network machine.Network = sub.Network
+	var closeNetwork func()
 	machineLimit := cfg.VMMUIDRange.Count
 	var prefixes []netip.Prefix
 	if n := cfg.Network; n != nil {
@@ -159,7 +190,9 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 			err = hc.CheckForwarding(os.ReadFile)
 		}
 		if err == nil {
-			network, err = hostnet.New(hc)
+			var hn *hostnet.Network
+			hn, err = hostnet.New(hc)
+			network, closeNetwork = hn, hn.Close
 			machineLimit = min(machineLimit, hc.MachineAddresses())
 			for _, p := range []netip.Prefix{hc.IPv4Prefix, hc.IPv6Prefix} {
 				if p.IsValid() {
@@ -187,8 +220,8 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		supervisors, sub.Supervisors = real, nil
 	}
 	// The selected real Driver replaces the in-memory Driver, and the Guest
-	// Agent channel adapter over it replaces the in-memory Guest. Its Machines'
-	// run directories are the supervisors' (driver.md).
+	// Agent channel adapter over it, once measured, replaces the in-memory
+	// Guest. Its Machines' run directories are the supervisors' (driver.md).
 	var driver machine.Driver = sub.Driver
 	var guest machine.Guest = sub.Guest
 	var capacity nodecapacity.Reader = sub.Capacity
@@ -205,9 +238,12 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 		if err != nil {
 			return nil, err
 		}
-		driver, guest = d, guestchannel.NewGuest(d)
+		driver, guest = d, nil
 		sub.Driver, sub.Guest = nil, nil
 		capacity, sub.Capacity = hostcapacity.New(cfg.StateDir), nil
+	}
+	if driver, guest, err = measured(driver, guest, meter); err != nil {
+		return nil, err
 	}
 	// The one allocator of VMM users: the lifecycle's Machines and the
 	// conversions of pulls draw from it, so they never share a user.
@@ -233,32 +269,53 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 	var snapshots machine.SnapshotStore = sub.Snapshots
 	var diskSnapshots machine.DiskSnapshotStore = sub.DiskSnapshots
 	if cfg.Disk != nil {
-		disks, snapshots, diskSnapshots, err = realStorage(cfg, runDirs)
+		disks, snapshots, diskSnapshots, err = realStorage(cfg)
 		if err != nil {
 			return nil, err
 		}
 		sub.Disks, sub.Snapshots, sub.DiskSnapshots = nil, nil, nil
 	}
+	var machineOpts []machine.Option
+	if h := cfg.HostDirectory; h != nil {
+		host, err := hostdir.New(h.Root, h.Virtiofsd, cfg.StateDir, runDirs)
+		if err != nil {
+			return nil, err
+		}
+		machineOpts = append(machineOpts, machine.WithHostDirectories(host))
+	}
+	if l := cfg.Layers; l != nil {
+		layers, err := layerdir.New(l.Directory)
+		if err != nil {
+			return nil, err
+		}
+		machineOpts = append(machineOpts, machine.WithLayers(layers))
+	}
 	log := events.NewService(eventsKept)
 	deadline := fencing.NewService(clock, db.Deadline(), supervisors, log, fencing.WithFences(db.Fences()))
 	nodeCatalog := catalog.NewService(located, snapshots, db.Machines(), catalog.WithCallTimeout(callTimeout), catalog.WithBootSets(bootSets), catalog.WithAddedBootSets(addedSets), catalog.WithDiskSnapshots(diskSnapshots))
-	machines := machine.NewService(driver, deadline, network, disks, located, snapshots, guest, wallClock{}, db.Machines(), deadline, uids, log, machine.WithBootTimeout(bootTimeout), machine.WithCatalog(nodeCatalog), machine.WithCallTimeout(callTimeout), machine.WithKernels(kernels), machine.WithBootFiles(bootFiles), machine.WithDiskSnapshots(diskSnapshots), machine.WithBootIdentity(clock), machine.WithFences(deadline))
+	machines := machine.NewService(driver, deadline, network, disks, located, snapshots, guest, wallClock{}, db.Machines(), deadline, uids, log, append(machineOpts, machine.WithBootTimeout(bootTimeout), machine.WithCatalog(nodeCatalog), machine.WithCallTimeout(callTimeout), machine.WithKernels(kernels), machine.WithBootFiles(bootFiles), machine.WithDiskSnapshots(diskSnapshots), machine.WithBootIdentity(clock), machine.WithFences(deadline))...)
 
+	if err := instrument.Machines(meter, machines); err != nil {
+		return nil, err
+	}
 	machinesHeld := func() (uint32, error) {
 		all, err := machines.List(context.Background())
 		return uint32(len(all)), err
 	}
 	built = true
 	return &App{
-		cfg:         cfg,
-		db:          db,
-		machines:    machines,
-		deadline:    deadline,
-		supervisors: supervisors,
-		images:      imgs,
-		server:      api.New(machines, deadline, imgs.service, driver.Info(), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithCatalog(nodeCatalog), api.WithBootSets(nodeCatalog.ListBootSets), api.WithMachinePrefixes(prefixes...)),
-		Substitutes: sub,
-		ready:       make(chan struct{}),
+		cfg:          cfg,
+		db:           db,
+		machines:     machines,
+		deadline:     deadline,
+		supervisors:  supervisors,
+		images:       imgs,
+		server:       api.New(machines, nodeCatalog, deadline, imgs.service, reportedInfo(driver.Info(), cfg), held.New(capacity, machineLimit, machinesHeld), log, api.WithKernels(kernels), api.WithMachinePrefixes(prefixes...)),
+		registry:     registry,
+		telemetry:    tel,
+		Substitutes:  sub,
+		closeNetwork: closeNetwork,
+		ready:        make(chan struct{}),
 	}, nil
 }
 
@@ -275,6 +332,15 @@ func (a *App) Ready() <-chan struct{} { return a.ready }
 // then. It closes the database before it returns.
 func (a *App) Serve(ctx context.Context) error {
 	defer a.db.Close()
+	defer func() {
+		// Flushes what an OTLP exporter holds; the serving context has ended.
+		flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = a.telemetry.Shutdown(flush)
+	}()
+	if a.closeNetwork != nil {
+		defer a.closeNetwork()
+	}
 	if a.beforeReconcile != nil {
 		a.beforeReconcile()
 	}
@@ -312,13 +378,26 @@ func (a *App) Serve(ctx context.Context) error {
 	g := grpc.NewServer(
 		grpc.UnaryInterceptor(api.Interceptor),
 		grpc.StreamInterceptor(api.StreamInterceptor),
+		grpc.StatsHandler(otelgrpc.NewServerHandler(
+			otelgrpc.WithMeterProvider(a.telemetry.Meters),
+			otelgrpc.WithTracerProvider(a.telemetry.Tracers),
+			otelgrpc.WithPropagators(a.telemetry.Propagator),
+		)),
 	)
 	a.server.Register(g)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	var wg sync.WaitGroup
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
+	if addr := a.cfg.MetricsAddress; addr != "" {
+		wg.Go(func() {
+			if err := metrics.Serve(ctx, addr, a.registry); err != nil {
+				errs <- fmt.Errorf("serve metrics on %s: %w", addr, err)
+				cancel()
+			}
+		})
+	}
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
@@ -338,7 +417,15 @@ func (a *App) Serve(ctx context.Context) error {
 		g.GracefulStop()
 	}()
 	close(a.ready)
+	if a.beforeServe != nil {
+		a.beforeServe(g)
+	}
 	serveErr := g.Serve(l)
+	if errors.Is(serveErr, grpc.ErrServerStopped) && ctx.Err() != nil {
+		// The context ended, and the stopper above stopped the server,
+		// before Serve began: that is a shutdown, not a failure.
+		serveErr = nil
+	}
 	cancel()
 	wg.Wait()
 	close(errs)
@@ -403,4 +490,29 @@ func Main(args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// reportedInfo is the Driver's info as the runtime API reports it: a node that
+// allows no host directory does not report the capability, though its Driver
+// has it, so that a client learns the node's answer without a create (ADR 0110).
+func reportedInfo(info machine.DriverInfo, cfg Config) machine.DriverInfo {
+	if cfg.HostDirectory == nil {
+		info.Capabilities = slices.DeleteFunc(slices.Clone(info.Capabilities), func(c machine.Capability) bool { return c == machine.CapabilityHostDirectory })
+	}
+	return info
+}
+
+// measured wraps the Machines' Driver so that each of its operations records
+// mvmd.driver.operation.duration, and answers the Guest: the memory one as
+// given, or, where guest is nil, the Guest Agent channel over the wrapped
+// Driver, so that each connection the channel opens is measured as guest_conn.
+func measured(driver machine.Driver, guest machine.Guest, meter metric.Meter) (machine.Driver, machine.Guest, error) {
+	driver, err := instrument.Driver(driver, meter)
+	if err != nil {
+		return nil, nil, err
+	}
+	if guest == nil {
+		guest = guestchannel.NewGuest(driver)
+	}
+	return driver, guest, nil
 }

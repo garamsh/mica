@@ -9,8 +9,14 @@ import (
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
-// recordVersion is the form of record.json this package writes and reads.
-const recordVersion = 1
+// recordVersion is the form of the record this package writes, as a
+// snapshot's config blob. legacyRecordVersion is the record.json of a snapshot
+// directory from before snapshots were OCI artifacts, which New reads once to
+// take the snapshot into the layout.
+const (
+	recordVersion       = 2
+	legacyRecordVersion = 1
+)
 
 // record is the form a snapshot's record takes on disk. It is this package's:
 // every field is named by a tag, so a change in package machine cannot change
@@ -41,6 +47,15 @@ type record struct {
 	State      []string `json:"state"`
 	// Disks is absent from a record written before disks were recorded.
 	Disks []recordDisk `json:"disks,omitempty"`
+	// Layers is absent from a record written before layers were recorded, and
+	// from one whose Machine attached none (ADR 0184).
+	Layers []recordLayer `json:"layers,omitempty"`
+	// Pod, Images and Containers are absent from a record written before the
+	// Pod form existed (ADR 0193), and from one of any other Machine: its
+	// volumes, the images it attached, and its containers as they stood.
+	Pod        *recordPod        `json:"pod,omitempty"`
+	Images     []recordLayer     `json:"images,omitempty"`
+	Containers []recordContainer `json:"containers,omitempty"`
 	// CreatedUnixNano is when the snapshot was stored, in nanoseconds since the
 	// Unix epoch. It is absent from a record written before it was recorded.
 	CreatedUnixNano int64 `json:"created_unix_nano,omitempty"`
@@ -65,6 +80,26 @@ type record struct {
 	// Entrypoint is absent from a record written before it existed (ADR 0075),
 	// and from one whose Machine's guest had not reported it.
 	Entrypoint *recordIDs `json:"entrypoint,omitempty"`
+	// GuestAgent is absent from a record written before it existed, and from
+	// one whose Machine's agent had not said what it serves (ADR 0118 item 12).
+	GuestAgent *recordAgent `json:"guest_agent,omitempty"`
+	// Contents are the files the snapshot's chunks make up, absent from a
+	// legacy record.
+	Contents []recordContent `json:"contents,omitempty"`
+}
+
+// recordContent is a file of the snapshot: a state file by its name, or the
+// root disk, and its length.
+type recordContent struct {
+	Name      string `json:"name"`
+	MediaType string `json:"media_type"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// recordAgent is what a Machine's Guest Agent said of itself at its boot.
+type recordAgent struct {
+	Version  string   `json:"version"`
+	Features []string `json:"features,omitempty"`
 }
 
 // recordIDs is a uid and a gid as the record holds them.
@@ -144,10 +179,34 @@ type recordDisk struct {
 	ModUnixNano int64  `json:"mod_unix_nano"`
 }
 
-func encodeRecord(s machine.Snapshot, state []string) ([]byte, error) {
+// recordLayer is a plugin layer the Machine had attached: its digest, its
+// size and the filesystem UUID of its superblock.
+type recordLayer struct {
+	Digest    string `json:"digest"`
+	SizeBytes uint64 `json:"size_bytes"`
+	UUID      string `json:"uuid"`
+}
+
+func encodeRecord(s machine.Snapshot, state []string, contents []recordContent) ([]byte, error) {
 	var disks []recordDisk
 	for _, d := range s.Disks {
 		disks = append(disks, recordDisk{ID: string(d.Disk), ReadOnly: d.ReadOnly, MountPath: d.MountPath, SizeBytes: d.SizeBytes, ModUnixNano: d.ModTime.UnixNano()})
+	}
+	var layers []recordLayer
+	for _, l := range s.Layers {
+		layers = append(layers, recordLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	var images []recordLayer
+	for _, l := range s.Images {
+		images = append(images, recordLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	pod, err := encodePod(s.Spec.Pod)
+	if err != nil {
+		return nil, err
+	}
+	containers, err := encodeContainers(s.Containers)
+	if err != nil {
+		return nil, err
 	}
 	var env []recordEnv
 	for _, e := range s.Spec.Env {
@@ -160,6 +219,10 @@ func encodeRecord(s machine.Snapshot, state []string) ([]byte, error) {
 	var entrypoint *recordIDs
 	if e := s.Entrypoint; e != nil {
 		entrypoint = &recordIDs{UID: e.UID, GID: e.GID}
+	}
+	var agent *recordAgent
+	if a := s.Agent; a != nil {
+		agent = &recordAgent{Version: a.Version, Features: a.Features}
 	}
 	var probes []recordProbe
 	for _, p := range s.Spec.Probes {
@@ -194,6 +257,10 @@ func encodeRecord(s machine.Snapshot, state []string) ([]byte, error) {
 		KernelName:         s.Compat.KernelName,
 		State:              state,
 		Disks:              disks,
+		Layers:             layers,
+		Pod:                pod,
+		Images:             images,
+		Containers:         containers,
 		CreatedUnixNano:    created,
 		Command:            s.Spec.Command,
 		Args:               s.Spec.Args,
@@ -204,27 +271,39 @@ func encodeRecord(s machine.Snapshot, state []string) ([]byte, error) {
 		Probes:             probes,
 		Annotations:        s.Spec.Annotations,
 		Entrypoint:         entrypoint,
+		GuestAgent:         agent,
+		Contents:           contents,
 	})
 }
 
-// decodeRecord parses record.json. The names of the state files are checked
-// to be plain file names, so no record leads a path out of its directory.
-func decodeRecord(raw []byte) (machine.Snapshot, []string, error) {
+// decodeRecord parses a record of the version given. The names of the state
+// files and contents are checked to be plain file names, so no record leads a
+// path out of its directory.
+func decodeRecord(raw []byte, version int) (machine.Snapshot, record, error) {
 	var r record
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return machine.Snapshot{}, nil, err
+		return machine.Snapshot{}, record{}, err
 	}
-	if r.Version != recordVersion {
-		return machine.Snapshot{}, nil, fmt.Errorf("record version %d, this store reads %d", r.Version, recordVersion)
+	if r.Version != version {
+		return machine.Snapshot{}, record{}, fmt.Errorf("record version %d, this store reads %d", r.Version, version)
 	}
 	for _, name := range r.State {
 		if err := checkName(name); err != nil {
-			return machine.Snapshot{}, nil, err
+			return machine.Snapshot{}, record{}, err
+		}
+	}
+	for _, c := range r.Contents {
+		if err := checkName(c.Name); err != nil {
+			return machine.Snapshot{}, record{}, err
 		}
 	}
 	var entrypoint *machine.IDs
 	if e := r.Entrypoint; e != nil {
 		entrypoint = &machine.IDs{UID: e.UID, GID: e.GID}
+	}
+	var agent *machine.GuestAgent
+	if a := r.GuestAgent; a != nil {
+		agent = &machine.GuestAgent{Version: a.Version, Features: a.Features}
 	}
 	resources := machine.Resources{VCPUs: r.VCPUs, MemoryBytes: r.MemoryBytes}
 	ceiling := machine.Resources{VCPUs: r.CeilingVCPUs, MemoryBytes: r.CeilingMemoryBytes}.OrElse(resources)
@@ -234,6 +313,22 @@ func decodeRecord(raw []byte) (machine.Snapshot, []string, error) {
 	var disks []machine.SnapshotDisk
 	for _, d := range r.Disks {
 		disks = append(disks, machine.SnapshotDisk{Disk: machine.DiskID(d.ID), ReadOnly: d.ReadOnly, MountPath: d.MountPath, SizeBytes: d.SizeBytes, ModTime: time.Unix(0, d.ModUnixNano)})
+	}
+	var layers []machine.Layer
+	for _, l := range r.Layers {
+		layers = append(layers, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	var images []machine.Layer
+	for _, l := range r.Images {
+		images = append(images, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	pod, err := decodePod(r.Pod)
+	if err != nil {
+		return machine.Snapshot{}, record{}, err
+	}
+	containers, err := decodeContainers(r.Containers)
+	if err != nil {
+		return machine.Snapshot{}, record{}, err
 	}
 	var env []machine.EnvVar
 	for _, e := range r.Env {
@@ -247,7 +342,7 @@ func decodeRecord(raw []byte) (machine.Snapshot, []string, error) {
 	for _, rp := range r.Probes {
 		probe, err := decodeProbe(rp)
 		if err != nil {
-			return machine.Snapshot{}, nil, err
+			return machine.Snapshot{}, record{}, err
 		}
 		probes = append(probes, probe)
 	}
@@ -274,15 +369,19 @@ func decodeRecord(raw []byte) (machine.Snapshot, []string, error) {
 			WorkingDir:      r.WorkingDir,
 			Probes:          probes,
 			Annotations:     r.Annotations,
+			Pod:             pod,
 		},
 		RootDiskUUID: r.RootDiskUUID,
 		MAC:          r.MAC,
 		Entrypoint:   entrypoint,
+		Agent:        agent,
 		Compat: machine.SnapshotCompat{
 			Driver: r.Driver, Version: r.DriverVersion, CPUModel: r.CPUModel, KernelDigest: r.KernelDigest, KernelName: r.KernelName,
 		},
-		Disks: disks,
-	}, r.State, nil
+		Disks:  disks,
+		Layers: layers,
+		Images: images, Containers: containers,
+	}, r, nil
 }
 
 // checkName rejects a name that is not one file name inside a directory.

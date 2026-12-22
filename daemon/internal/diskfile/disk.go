@@ -124,7 +124,7 @@ func (d *Disk) CreateRoot(_ context.Context, owner machine.DiskOwner, sizeBytes 
 		return "", "", fmt.Errorf("set size: %w", err)
 	}
 
-	if err := runMKFS(d.mkfs, tmpName, uuid); err != nil {
+	if err := runMKFS(d.mkfs, tmpName, uuid, owner.ProjectQuota); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 		return "", "", fmt.Errorf("format: %w", err)
@@ -291,7 +291,7 @@ func (d *Disk) create(ctx context.Context, entry machine.DiskEntry, fill func(*o
 		return fail("set size", err)
 	}
 	if fs == machine.FilesystemExt4 && fill == nil {
-		if err := runMKFS(d.mkfs, tmpName, uuid); err != nil {
+		if err := runMKFS(d.mkfs, tmpName, uuid, false); err != nil {
 			return fail("format", err)
 		}
 	}
@@ -464,9 +464,14 @@ func randomUUID() (string, error) {
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// runMKFS runs mkfs.ext4 on the file at path with the given UUID.
-func runMKFS(mkfs, path, uuid string) error {
-	cmd := exec.Command(mkfs, "-q", "-F", "-U", uuid, path)
+// runMKFS runs mkfs.ext4 on the file at path with the given UUID, with project
+// quotas when quota is set (a Pod-form Machine's root disk, ADR 0193).
+func runMKFS(mkfs, path, uuid string, quota bool) error {
+	args := []string{"-q", "-F", "-U", uuid}
+	if quota {
+		args = append(args, "-O", "project,quota", "-E", "quotatype=prjquota")
+	}
+	cmd := exec.Command(mkfs, append(args, path)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("mkfs.ext4 %s: %w, output: %s", path, err, string(out))

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/garamsh/mvmd/daemon/internal/image"
@@ -30,6 +31,39 @@ type Image struct {
 	Platform image.Platform
 	Config   image.Config
 	Layers   []Layer
+	// Docker serves the image as a Docker image manifest v2 schema 2: its
+	// manifest and config carry the Docker media types, and a layer's Docker
+	// media type is kept as given. Manifest reads them as the OCI ones, as the
+	// node's registry client does (ADR 0078).
+	Docker bool
+}
+
+// The manifest media types the Registry serves.
+const (
+	ociManifest    = "application/vnd.oci.image.manifest.v1+json"
+	dockerManifest = "application/vnd.docker.distribution.manifest.v2+json"
+	// Schema1Manifest is the media type of a Docker image manifest schema 1,
+	// which a pull refuses.
+	Schema1Manifest = "application/vnd.docker.distribution.manifest.v1+prettyjws"
+)
+
+// dockerTypes maps each Docker image manifest v2 schema 2 media type of a
+// config or a layer to the OCI media type it is read as, one for one, as the
+// node's registry client does (ADR 0078).
+var dockerTypes = map[string]string{
+	"application/vnd.docker.container.image.v1+json":            "application/vnd.oci.image.config.v1+json",
+	"application/vnd.docker.image.rootfs.diff.tar":              "application/vnd.oci.image.layer.v1.tar",
+	"application/vnd.docker.image.rootfs.diff.tar.gzip":         "application/vnd.oci.image.layer.v1.tar+gzip",
+	"application/vnd.docker.image.rootfs.foreign.diff.tar":      "application/vnd.oci.image.layer.nondistributable.v1.tar",
+	"application/vnd.docker.image.rootfs.foreign.diff.tar.gzip": "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip",
+}
+
+// ociType is the OCI media type a descriptor's media type is read as.
+func ociType(mediaType string) string {
+	if oci, ok := dockerTypes[mediaType]; ok {
+		return oci
+	}
+	return mediaType
 }
 
 // Registry is an in-memory image.Registry. Its steps are "manifest", "config"
@@ -41,12 +75,18 @@ type Registry struct {
 	mu     sync.Mutex
 	images map[string]stored
 	blobs  map[string][]byte
+	// required maps a registry host to the credential a request for a
+	// repository of it must carry in its context.
+	required map[string]image.RegistryCredential
 }
 
 type stored struct {
 	platform image.Platform
-	manifest image.Manifest
-	config   image.Config
+	// mediaType is the media type of the manifest as served, and manifest its
+	// descriptors with the media types they are served with.
+	mediaType string
+	manifest  image.Manifest
+	config    image.Config
 }
 
 // NewRegistry returns a Registry that holds no image.
@@ -61,9 +101,13 @@ func (r *Registry) Add(repository string, img Image) image.Reference {
 	defer r.mu.Unlock()
 	config := img.Config
 	encoded := fmt.Appendf(nil, "%#v", config)
-	manifest := image.Manifest{Config: image.Descriptor{MediaType: "application/vnd.oci.image.config.v1+json", Digest: digestOf(encoded), Size: int64(len(encoded))}}
+	mediaType, configType := ociManifest, "application/vnd.oci.image.config.v1+json"
+	if img.Docker {
+		mediaType, configType = dockerManifest, "application/vnd.docker.container.image.v1+json"
+	}
+	manifest := image.Manifest{Config: image.Descriptor{MediaType: configType, Digest: digestOf(encoded), Size: int64(len(encoded))}}
 	id := sha256.New()
-	fmt.Fprintf(id, "%v|%s|", img.Platform, manifest.Config.Digest)
+	fmt.Fprintf(id, "%s|%v|%s|", mediaType, img.Platform, manifest.Config.Digest)
 	for _, l := range img.Layers {
 		d := image.Descriptor{MediaType: l.MediaType, Digest: digestOf(l.Content), Size: int64(len(l.Content))}
 		manifest.Layers = append(manifest.Layers, d)
@@ -71,7 +115,21 @@ func (r *Registry) Add(repository string, img Image) image.Reference {
 		fmt.Fprintf(id, "%s,", d.Digest)
 	}
 	digest := "sha256:" + hex.EncodeToString(id.Sum(nil))
-	r.images[repository+"@"+digest] = stored{platform: img.Platform, manifest: manifest, config: config}
+	r.images[repository+"@"+digest] = stored{platform: img.Platform, mediaType: mediaType, manifest: manifest, config: config}
+	return image.Reference{Repository: repository, Digest: machine.ImageDigest(digest)}
+}
+
+// AddSchema1 makes the repository hold a Docker image manifest schema 1 for
+// the platform and returns the reference that names it. Manifest refuses it,
+// as the node's registry client refuses any manifest that is not an OCI or a
+// Docker v2 one (ADR 0078).
+func (r *Registry) AddSchema1(repository string, platform image.Platform) image.Reference {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id := sha256.New()
+	fmt.Fprintf(id, "%s|%v|%s", Schema1Manifest, platform, repository)
+	digest := "sha256:" + hex.EncodeToString(id.Sum(nil))
+	r.images[repository+"@"+digest] = stored{platform: platform, mediaType: Schema1Manifest}
 	return image.Reference{Repository: repository, Digest: machine.ImageDigest(digest)}
 }
 
@@ -84,8 +142,11 @@ func (r *Registry) Tamper(layer image.Descriptor, content []byte) {
 }
 
 // Manifest implements image.Registry.
-func (r *Registry) Manifest(_ context.Context, ref image.Reference, platform image.Platform) (image.Manifest, error) {
+func (r *Registry) Manifest(ctx context.Context, ref image.Reference, platform image.Platform) (image.Manifest, error) {
 	if err := r.Enter("manifest"); err != nil {
+		return image.Manifest{}, err
+	}
+	if err := r.authorized(ctx, ref); err != nil {
 		return image.Manifest{}, err
 	}
 	r.mu.Lock()
@@ -94,23 +155,60 @@ func (r *Registry) Manifest(_ context.Context, ref image.Reference, platform ima
 	if !ok {
 		return image.Manifest{}, fmt.Errorf("%s@%s is not in the registry", ref.Repository, ref.Digest)
 	}
+	if s.mediaType != ociManifest && s.mediaType != dockerManifest {
+		return image.Manifest{}, fmt.Errorf("manifest %s has media type %q, which is not an OCI or Docker v2 image manifest or index", ref.Digest, s.mediaType)
+	}
 	if s.platform != platform {
 		return image.Manifest{}, fmt.Errorf("no manifest for platform %v", platform)
 	}
+	return s.read(), nil
+}
+
+// read is the stored manifest, a Docker one with each descriptor's media type
+// as the OCI one it is read as. An OCI manifest's descriptors are read as
+// served.
+func (s stored) read() image.Manifest {
 	m := s.manifest
 	m.Layers = slices.Clone(m.Layers)
-	return m, nil
+	if s.mediaType != dockerManifest {
+		return m
+	}
+	m.Config.MediaType = ociType(m.Config.MediaType)
+	for i := range m.Layers {
+		m.Layers[i].MediaType = ociType(m.Layers[i].MediaType)
+	}
+	return m
+}
+
+// Check implements image.Registry: it fails when the context's credentials
+// do not satisfy the registry, or the image is not in it.
+func (r *Registry) Check(ctx context.Context, ref image.Reference) error {
+	if err := r.Enter("check"); err != nil {
+		return err
+	}
+	if err := r.authorized(ctx, ref); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.images[ref.Repository+"@"+string(ref.Digest)]; !ok {
+		return fmt.Errorf("%s@%s is not in the registry", ref.Repository, ref.Digest)
+	}
+	return nil
 }
 
 // Config implements image.Registry.
-func (r *Registry) Config(_ context.Context, ref image.Reference, config image.Descriptor) (image.Config, error) {
+func (r *Registry) Config(ctx context.Context, ref image.Reference, config image.Descriptor) (image.Config, error) {
 	if err := r.Enter("config"); err != nil {
+		return image.Config{}, err
+	}
+	if err := r.authorized(ctx, ref); err != nil {
 		return image.Config{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, ok := r.images[ref.Repository+"@"+string(ref.Digest)]
-	if !ok || s.manifest.Config != config {
+	if !ok || s.read().Config != config {
 		return image.Config{}, fmt.Errorf("config %s is not in the registry", config.Digest)
 	}
 	c := s.config
@@ -119,8 +217,11 @@ func (r *Registry) Config(_ context.Context, ref image.Reference, config image.D
 }
 
 // Layer implements image.Registry.
-func (r *Registry) Layer(_ context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
+func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
 	if err := r.Enter("layer"); err != nil {
+		return nil, err
+	}
+	if err := r.authorized(ctx, ref); err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
@@ -165,4 +266,33 @@ func (v *verifying) Read(p []byte) (int, error) {
 func digestOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// RequireCredential makes the registry refuse every request for a repository
+// of the host unless the request's context carries exactly this credential
+// for the host (image.WithRegistryCredentials), as a registry that asks for
+// authentication does.
+func (r *Registry) RequireCredential(host string, c image.RegistryCredential) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.required == nil {
+		r.required = map[string]image.RegistryCredential{}
+	}
+	r.required[host] = c
+}
+
+// authorized refuses a request that lacks the credential its repository's
+// host requires. The refusal names the host and never a credential.
+func (r *Registry) authorized(ctx context.Context, ref image.Reference) error {
+	host, _, _ := strings.Cut(ref.Repository, "/")
+	r.mu.Lock()
+	want, ok := r.required[host]
+	r.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	if got, brought := image.RegistryCredentialsFrom(ctx)[host]; !brought || got != want {
+		return fmt.Errorf("%s: unauthorized: basic credential not found", host)
+	}
+	return nil
 }

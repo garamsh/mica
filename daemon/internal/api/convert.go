@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/garamsh/mvmd/daemon/internal/fencing"
@@ -89,6 +90,9 @@ func filesOf(in []*v1alpha2.File) []machine.PlacedFile {
 }
 
 func specOf(req *v1alpha2.CreateMachineRequest) (machine.Spec, error) {
+	if err := v1alpha2.ValidateProbes(req.GetProbes()); err != nil {
+		return machine.Spec{}, err
+	}
 	spec := machine.Spec{
 		Image:         machine.ImageDigest(req.GetImageDigest()),
 		Resources:     resourcesOf(req.GetResources()),
@@ -108,9 +112,14 @@ func specOf(req *v1alpha2.CreateMachineRequest) (machine.Spec, error) {
 	for _, d := range req.GetDisks() {
 		spec.Disks = append(spec.Disks, machine.DiskAttachment{Disk: machine.DiskID(d.GetDiskId()), ReadOnly: d.GetReadOnly(), MountPath: d.GetMountPath()})
 	}
+	spec.Pod = podOf(req.GetPod())
 	spec.RestartOnBoot = req.GetRestartOnBoot()
 	spec.Fenced = req.GetFenced()
 	spec.Annotations = req.GetAnnotations()
+	spec.Cgroup = req.GetCgroup()
+	if d := req.GetHostDirectory(); d != nil {
+		spec.HostDirectory = &machine.HostDirectory{Path: d.GetPath(), MountPath: d.GetMountPath()}
+	}
 	var err error
 	if spec.RoutedPrefixes, err = routedOf(req.GetRoutedPrefixes()); err != nil {
 		return spec, err
@@ -202,10 +211,21 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 		Fenced:            m.Fenced,
 		FenceLapsedAt:     timeToWire(m.FenceLapsedAt),
 		Annotations:       maps.Clone(m.Annotations),
+		HostDirectory:     hostDirectoryToWire(m.HostDirectory),
+		Cgroup:            m.Cgroup,
 		NetworkPolicy: &v1alpha2.NetworkPolicy{
 			Egress:  rulesToWire(m.Policy.Egress),
 			Ingress: rulesToWire(m.Policy.Ingress),
 		},
+	}
+	if m.Pod != nil {
+		out.Pod = podToWire(m.Pod)
+	}
+	for _, c := range m.Containers {
+		out.Containers = append(out.Containers, containerToWire(c))
+	}
+	if m.EntrypointEnd != nil {
+		out.EntrypointEnd = execRecordToWire(*m.EntrypointEnd)
 	}
 	if m.OS != nil {
 		out.OsBoot = &v1alpha2.OsBoot{BootSet: m.OS.BootSet, KernelCmdline: m.OS.CommandLine}
@@ -213,8 +233,17 @@ func machineToWire(m machine.Machine) *v1alpha2.Machine {
 	if e := m.Entrypoint; e != nil {
 		out.EntrypointUid, out.EntrypointGid = &e.UID, &e.GID
 	}
+	if a := m.Agent; a != nil {
+		out.GuestAgent = &v1alpha2.GuestAgent{Version: a.Version, Features: slices.Clone(a.Features)}
+	}
 	for _, d := range m.Disks {
 		out.Disks = append(out.Disks, &v1alpha2.DiskAttachment{DiskId: string(d.Disk), ReadOnly: d.ReadOnly, MountPath: d.MountPath})
+	}
+	if m.Hardware.NestedVirtualization {
+		out.Hardware = &v1alpha2.Hardware{NestedVirtualization: true}
+	}
+	for _, l := range m.Layers {
+		out.Layers = append(out.Layers, &v1alpha2.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, FilesystemUuid: l.UUID})
 	}
 	for _, e := range m.Env {
 		out.EnvNames = append(out.EnvNames, e.Name)
@@ -239,4 +268,13 @@ func deadlineToWire(st fencing.Status) *v1alpha2.DeadlineStatus {
 		Remaining:         durationpb.New(st.Remaining),
 		LastRenewalNumber: st.Renewal,
 	}
+}
+
+// hostDirectoryToWire is a Machine's host directory as the runtime API reports
+// it: the resolved path and the owner's ids (ADR 0110).
+func hostDirectoryToWire(d *machine.HostDirectory) *v1alpha2.HostDirectory {
+	if d == nil {
+		return nil
+	}
+	return &v1alpha2.HostDirectory{Path: d.Path, MountPath: d.MountPath, Uid: d.UID, Gid: d.GID}
 }

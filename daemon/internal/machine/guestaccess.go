@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 )
@@ -30,6 +31,16 @@ func (s *service) requireRunning(id MachineID, call string) error {
 	return nil
 }
 
+// requireRunningIn is requireRunning for a call that acts inside the guest: it
+// also refuses a container the call names that the Machine has not, that is not
+// running, or that an image-form Machine cannot have.
+func (s *service) requireRunningIn(ctx context.Context, id MachineID, call string) error {
+	if err := s.requireRunning(id, call); err != nil {
+		return err
+	}
+	return s.containerRunning(ctx, id, call)
+}
+
 // requireOwnerAgent refuses an owner for a Machine whose guest reported no
 // entrypoint user at its boot. An agent from before the owner existed reports
 // none and drops the field, so the write would succeed without it.
@@ -46,6 +57,27 @@ func (s *service) requireOwnerAgent(id MachineID, owner *IDs) error {
 	s.mu.Unlock()
 	if !reported {
 		return fail(ErrPreconditionFailed, "Machine %q's guest agent reported no entrypoint user, so it may ignore an owner; stop and start the Machine to name one", id)
+	}
+	return nil
+}
+
+// requireFeature refuses a call that needs a feature of the Guest Agent on a
+// Machine whose agent did not name it at the Machine's boot: an agent without
+// it ignores what the feature adds (ADR 0118 item 12).
+func (s *service) requireFeature(id MachineID, feature, call string) error {
+	rec, err := s.machine(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	agent := rec.Machine.Agent.clone()
+	s.mu.Unlock()
+	if !agent.Serves(feature) {
+		version := "an agent that said nothing of itself"
+		if agent != nil {
+			version = fmt.Sprintf("agent version %q", agent.Version)
+		}
+		return fail(ErrPreconditionFailed, "Machine %q's guest has %s, which does not serve %q, so %s is refused", id, version, feature, call)
 	}
 	return nil
 }
@@ -76,7 +108,7 @@ func requireGuestPath(path string) error {
 }
 
 // requireFilePath refuses, besides what requireGuestPath refuses, a path a
-// write or a patch names no file at, as the Guest Agent does: one with a ".."
+// read, a write, a patch or a removal names no file at, as the Guest Agent does: one with a ".."
 // component, or one with no component but the root, such as "/".
 func requireFilePath(path string) error {
 	if err := requireGuestPath(path); err != nil {
@@ -101,11 +133,13 @@ func requireFilePath(path string) error {
 // guestFailure maps what a Guest returned to an outcome.
 func guestFailure(err error, call string) *Error {
 	switch {
-	case errors.Is(err, ErrFileAbsent), errors.Is(err, ErrExecAbsent):
+	case errors.Is(err, ErrFileAbsent), errors.Is(err, ErrExecAbsent), errors.Is(err, ErrContainerAbsent):
 		return fail(ErrNotFound, "%s: %v", call, err)
-	case errors.Is(err, ErrNotRegular), errors.Is(err, ErrNotDirectory), errors.Is(err, ErrSignalInvalid), errors.Is(err, ErrPatternInvalid):
+	case errors.Is(err, ErrNotRegular), errors.Is(err, ErrNotDirectory), errors.Is(err, ErrSignalInvalid), errors.Is(err, ErrInputInvalid), errors.Is(err, ErrPatternInvalid):
 		return fail(ErrInvalid, "%s: %v", call, err)
-	case errors.Is(err, ErrPatchPrecondition), errors.Is(err, ErrExecNotRunning):
+	case errors.Is(err, ErrExecLimit):
+		return fail(ErrExhausted, "%s: %v", call, err)
+	case errors.Is(err, ErrPatchPrecondition), errors.Is(err, ErrExecNotRunning), errors.Is(err, ErrDirectoryNotEmpty):
 		return fail(ErrPreconditionFailed, "%s: %v", call, err)
 	default:
 		return fail(ErrFailed, "%s: %v", call, err)
@@ -124,18 +158,48 @@ func (s *service) Exec(ctx context.Context, id MachineID, exec ExecID, request R
 	if exec == entrypointExec {
 		return ExecRecord{}, fail(ErrInvalid, "the exec identifier %q belongs to the guest's entrypoint", exec)
 	}
+	if serviceExec(exec) {
+		return ExecRecord{}, fail(ErrInvalid, "the exec identifier %q starts %q, which names a plugin's service", exec, serviceExecPrefix)
+	}
+	if spec.Terminal != nil {
+		if err := spec.Terminal.check(); err != nil {
+			return ExecRecord{}, err
+		}
+	}
+	spec.Container = ContainerOf(ctx)
 	defer s.lock(id)()
-	return s.execs.start(ctx, id, exec, request, spec, func() error { return s.requireRunning(id, "exec") })
+	return s.execs.start(ctx, id, exec, request, spec, func() error {
+		if err := s.requireRunningIn(ctx, id, "exec"); err != nil {
+			return err
+		}
+		if spec.Terminal != nil {
+			return s.requireFeature(id, FeatureTerminal, "an exec on a terminal")
+		}
+		return nil
+	})
 }
 
 func (s *service) ReadExecOutput(ctx context.Context, id MachineID, exec ExecID, after, tail uint64, send func(OutputChunk) error) (ExecRecord, error) {
+	if exec == entrypointExec && ContainerOf(ctx) != "" {
+		return s.readContainerEntrypoint(ctx, id, after, tail, send)
+	}
 	if exec == entrypointExec {
 		if err := s.requireAgentOf(id, "read exec output"); err != nil {
 			return ExecRecord{}, err
 		}
 		return s.readEntrypoint(ctx, id, after, tail, send)
 	}
-	return s.execs.read(ctx, id, exec, after, tail, send, func() error { return s.requireRunning(id, "read exec output") })
+	if serviceExec(exec) {
+		// A plugin's service is the guest's (ADR 0180 item 4): mvmd keeps no
+		// entry of it, and its output and record are the guest's while the
+		// Machine runs.
+		if err := s.requireRunningIn(ctx, id, "read exec output"); err != nil {
+			return ExecRecord{}, err
+		}
+		record, _, err := s.execs.readGuest(ctx, id, exec, after, tail, send)
+		return record, err
+	}
+	return s.execs.read(ctx, id, exec, after, tail, send, func() error { return s.requireRunningIn(ctx, id, "read exec output") })
 }
 
 func (s *service) SignalExec(ctx context.Context, id MachineID, exec ExecID, signal int32) error {
@@ -145,7 +209,7 @@ func (s *service) SignalExec(ctx context.Context, id MachineID, exec ExecID, sig
 	case signal < 1:
 		return fail(ErrInvalid, "%d is not a signal number", signal)
 	}
-	if err := s.requireRunning(id, "signal exec"); err != nil {
+	if err := s.requireRunningIn(ctx, id, "signal exec"); err != nil {
 		return err
 	}
 	if exec == entrypointExec {
@@ -156,8 +220,10 @@ func (s *service) SignalExec(ctx context.Context, id MachineID, exec ExecID, sig
 		}
 		return nil
 	}
-	if err := s.execs.known(id, exec); err != nil {
-		return err
+	if !serviceExec(exec) {
+		if err := s.execs.known(id, exec); err != nil {
+			return err
+		}
 	}
 	if err := s.guest.Signal(ctx, id, exec, signal); err != nil {
 		return guestFailure(err, "signal exec")
@@ -165,11 +231,66 @@ func (s *service) SignalExec(ctx context.Context, id MachineID, exec ExecID, sig
 	return nil
 }
 
-func (s *service) ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error {
-	if err := requireGuestPath(path); err != nil {
+// maxExecInput is the most one WriteExecInput carries, which keeps one call
+// to one message of the channel.
+const maxExecInput = 1 << 20
+
+func (s *service) WriteExecInput(ctx context.Context, id MachineID, exec ExecID, offset uint64, data []byte, closeInput bool) (ExecInput, error) {
+	switch {
+	case exec == "":
+		return ExecInput{}, fail(ErrInvalid, "the exec identifier is empty")
+	case exec == entrypointExec:
+		return ExecInput{}, fail(ErrInvalid, "the guest's entrypoint takes no input")
+	case len(data) > maxExecInput:
+		return ExecInput{}, fail(ErrInvalid, "the input is %d bytes; at most %d to a call", len(data), maxExecInput)
+	}
+	if err := s.requireRunningIn(ctx, id, "write exec input"); err != nil {
+		return ExecInput{}, err
+	}
+	if err := s.execs.known(id, exec); err != nil {
+		return ExecInput{}, err
+	}
+	taken, err := s.guest.WriteExecInput(ctx, id, exec, offset, data, closeInput)
+	if err != nil {
+		return ExecInput{}, guestFailure(err, "write exec input")
+	}
+	return taken, nil
+}
+
+func (s *service) ResizeTerminal(ctx context.Context, id MachineID, exec ExecID, size TerminalSize) error {
+	switch {
+	case exec == "":
+		return fail(ErrInvalid, "the exec identifier is empty")
+	case exec == entrypointExec:
+		return fail(ErrInvalid, "the guest's entrypoint runs on no terminal")
+	}
+	if err := size.check(); err != nil {
 		return err
 	}
-	if err := s.requireRunning(id, "read file"); err != nil {
+	if err := s.requireRunningIn(ctx, id, "resize terminal"); err != nil {
+		return err
+	}
+	if err := s.requireFeature(id, FeatureTerminal, "a terminal resize"); err != nil {
+		return err
+	}
+	held, err := s.execs.entryOf(id, exec)
+	if err != nil {
+		return err
+	}
+	if held.Spec.Terminal == nil {
+		return fail(ErrPreconditionFailed, "exec %q was started with no terminal", exec)
+	}
+	if err := s.guest.ResizeTerminal(ctx, id, exec, size); err != nil {
+		return guestFailure(err, "resize terminal")
+	}
+	return nil
+}
+
+func (s *service) ReadFile(ctx context.Context, id MachineID, path string, send func(chunk []byte) error) error {
+	if err := requireFilePath(path); err != nil {
+		return err
+	}
+	if err := s.requireRunningIn(ctx, id, "read file"); err != nil {
 		return err
 	}
 	if err := s.guest.ReadFile(ctx, id, path, send); err != nil {
@@ -185,7 +306,7 @@ func (s *service) WriteFile(ctx context.Context, id MachineID, path string, owne
 	if err := checkOwner(owner); err != nil {
 		return err
 	}
-	if err := s.requireRunning(id, "write file"); err != nil {
+	if err := s.requireRunningIn(ctx, id, "write file"); err != nil {
 		return err
 	}
 	if err := s.requireOwnerAgent(id, owner); err != nil {
@@ -204,7 +325,7 @@ func (s *service) PatchFile(ctx context.Context, id MachineID, path, baseDigest,
 	if err := checkOwner(owner); err != nil {
 		return err
 	}
-	if err := s.requireRunning(id, "patch file"); err != nil {
+	if err := s.requireRunningIn(ctx, id, "patch file"); err != nil {
 		return err
 	}
 	if err := s.requireOwnerAgent(id, owner); err != nil {
@@ -216,11 +337,29 @@ func (s *service) PatchFile(ctx context.Context, id MachineID, path, baseDigest,
 	return nil
 }
 
+// RemoveFile names a target state, so a path the guest finds nothing at is
+// the success a repeat answers.
+func (s *service) RemoveFile(ctx context.Context, id MachineID, path string) error {
+	if err := requireFilePath(path); err != nil {
+		return err
+	}
+	if err := s.requireRunningIn(ctx, id, "remove file"); err != nil {
+		return err
+	}
+	if err := s.requireFeature(id, FeatureRemoveFile, "remove file"); err != nil {
+		return err
+	}
+	if err := s.guest.RemoveFile(ctx, id, path); err != nil && !errors.Is(err, ErrFileAbsent) {
+		return guestFailure(err, "remove file")
+	}
+	return nil
+}
+
 func (s *service) ListFiles(ctx context.Context, id MachineID, path string, send func(entries []FileEntry) error) error {
 	if err := requireGuestPath(path); err != nil {
 		return err
 	}
-	if err := s.requireRunning(id, "list files"); err != nil {
+	if err := s.requireRunningIn(ctx, id, "list files"); err != nil {
 		return err
 	}
 	if err := s.guest.ListFiles(ctx, id, path, send); err != nil {
@@ -233,7 +372,7 @@ func (s *service) SearchFiles(ctx context.Context, id MachineID, path, pattern s
 	if err := requireGuestPath(path); err != nil {
 		return err
 	}
-	if err := s.requireRunning(id, "search files"); err != nil {
+	if err := s.requireRunningIn(ctx, id, "search files"); err != nil {
 		return err
 	}
 	if err := s.guest.SearchFiles(ctx, id, path, pattern, send); err != nil {

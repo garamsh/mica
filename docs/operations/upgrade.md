@@ -8,6 +8,7 @@ Checked as `README.md` states. Every step here rests on reading the code and the
 - What a restart keeps and what it loses
 - Before you stop mvmd
 - The order
+- Upgrading the packages
 - What this does not cover
 - Going back
 
@@ -28,7 +29,7 @@ The supervisor outlives the upgrade. A Machine's supervisor is the binary that s
 
 1. **Read the deadline.** The fencing deadline keeps counting while mvmd is down, and the client cannot renew it then. If the expiry passes in the gap, every supervisor ends its VMM (`docs/architecture/runtime-api.md` §Fencing deadline). Ask the node to Inspect the deadline, and find the time left and the last renewal number.
 2. **Renew it for the gap.** Renew the deadline with a length that covers the whole stop, the start and the time mvmd takes to restore, with the margin the client keeps for its own validity, and a renewal number above the last. A Machine created `fenced` has a fence of its own, which is renewed the same way by naming the Machine, and it needs the same length (`docs/architecture/runtime-api.md` §Fencing deadline).
-3. **Stop the client's calls that change state**, so that none is accepted and then cut off by the stop. gaon's Node Agent is the client: pause it for the window, and let it renew again once mvmd answers.
+3. **Stop the client's calls that change state**, so that none is accepted and then cut off by the stop. On a Kubernetes node the client is the node agent `mvm-node`: pause it for the window, and let it renew again once mvmd answers.
 4. **Place the new files beside the old.** Put the new `mvmd` and `mvmd-supervisor` at new paths, and the pinned files the new configuration names at new paths, with their digests. Do not overwrite a binary a process is running: write to a new name and rename, since a running file cannot be opened for writing and a running process keeps the file it started from.
 5. **Keep every name a Machine records.** A Machine records the name of its kernel and, in the OS form, of its boot set. A name the new configuration no longer offers strands the Machines that recorded it: they fail to start with the name in the error, and their records and disks are kept (`docs/architecture/adr/0045-a-node-offers-named-kernels-a-machine-records-the-name-it-is-created-with-and-a-restore-matches-the-recorded-digest.md` §Consequences). A name may point at a new file, which a Machine boots at its next start.
 6. **Check the new configuration while the old mvmd runs.** Run `/opt/mvmd/mvmd -check -config <new file>` with the new binary. It loads the configuration, checks the digest of each pinned file, the kernel's Landlock ABI and `mkfs.ext4`, prints what it covered on standard error, and exits 0, or 1 with the reason. It opens no database and no socket, makes no directory and starts nothing, so it can run beside the old mvmd. It does not check the host's forwarding sysctls, the network, the cgroups or the state directory's file system, which only a start does. Keep the old configuration to go back with.
@@ -45,11 +46,23 @@ Only one process holds `mvmd.db`, so the new mvmd cannot start while the old one
 
 A Machine that is stopped and started again now runs under the new supervisor binary, and a Machine that is not stays on the old one. To move every Machine, the client stops and starts each, which is its decision.
 
+## Upgrading the packages
+
+On a host installed from the packages ([install.md](./install.md) §Install the packages), the package manager replaces the files and restarts the units (read; not yet run on a host).
+
+1. Do steps 1 to 3 of Before you stop mvmd: the deadline covers the restart, and the client that renews it resumes once mvmd answers.
+2. Upgrade every package of the release together: fetch and check the new release's files as step 1 of Install the packages in [install.md](./install.md) says, comparing the key's fingerprint with garam.sh's again (a host installed from the repositories at `https://dl.garam.sh/mvmd/apt/`, [install.md](./install.md) step 1, runs `apt update && apt upgrade` or `dnf upgrade` instead, after the same comparison; a pre-release is in neither, [ADR 0116](../architecture/adr/0116-the-release-workflow-builds-the-signed-apt-and-dnf-repositories-of-every-release-that-is-not-a-pre-release-from-the-store-and-puts-them-under-apt-of-the-release-prefix-amending-adr-0095-item-5.md)), then `apt install ./<package>_<version>_amd64.deb ...` with every `.deb` of it that the host has installed, or `dnf upgrade ./*.rpm`, or on Arch `pacman -U` with every `.pkg.tar.zst` file, each with its `.sig` beside it. The packages depend on each other at one exact version, so the package manager moves them as a set.
+3. Each package's post-install script, which pacman runs as `post_upgrade` ([ADR 0086](../architecture/adr/0086-each-package-is-also-built-as-an-arch-package-file-that-a-release-carries-beside-its-deb-and-rpm-with-no-pacman-repository-amending-adr-0080-items-1-9-and-10-and-naru-adr-0143-item-3.md)), reloads systemd and runs `systemctl try-restart` on its own unit: a unit that ran restarts on the new binary, and one that was stopped stays stopped. `mvmd.service` renders its configuration again from `/etc/mvmd/mvmd.json.tmpl`, the new `guest.json` and the new `vmm.json` of each VMM package, so a release that changes the guest kernel, the initrds or a VMM binary needs no change to the template. A VMM package's post-install script restarts `mvmd.service` the same way and stops nothing ([ADR 0090](../architecture/adr/0090-each-vmm-ships-as-an-mvm-vmm-package-of-its-pinned-upstream-binary-and-licence-notices-whose-vmm-json-gives-mvmds-template-its-path-and-digest-amending-adr-0080-items-1-7-8-and-9-adr-0085-item-1-and-adr-0086-item-4.md)): the package manager replaces the binary at its path by rename, a running VMM keeps the file its supervisor started it from, and each Machine runs the new VMM from its next start (read; dpkg's rename was run here with a stand-in binary, rpm's and pacman's were not). A Machine's supervisor stays the one that started it, as above; the new `mvmd-supervisor` replaces the file at its path by rename, which a running supervisor does not notice.
+4. Do steps 4 and 5 of The order.
+
+The supervisors and VMMs are in `/sys/fs/cgroup/mvmd-supervisors` and `/sys/fs/cgroup/mvmd-vmm`, outside every unit, so neither the restart nor a removal of the packages stops a Machine. A removal stops and disables the package's units and leaves the Machines running until their fencing expiry.
+
+
 ## What this does not cover
 
 - A change to the shape of `mvmd.db` between two releases: the repository holds no migration, and whether an older mvmd reads what a newer wrote has not been tried. A record a mvmd cannot read is not discarded: the Machine is Faulted with the reason, and its stored bytes stay (`daemon/internal/machine/restore.go:22`, read).
-- A change of the host's kernel or of the VMM binary under running Machines. A new VMM binary applies to the next start of each Machine, and a new host kernel needs a reboot, which is [recovery.md](./recovery.md) §After the host reboots.
+- A change of the host's kernel or of the VMM binary under running Machines. A new VMM binary applies to the next start of each Machine, and until then the new mvmd drives a VMM of the previous version, which the Driver checks only at Boot. A new host kernel needs a reboot, which is [recovery.md](./recovery.md) §After the host reboots.
 
 ## Going back
 
-Put the old binaries and configuration back and start mvmd as above, within the same deadline. Nothing here was tried: the old mvmd has to read the records the new one wrote, and no step of this document has been run against a pair of releases.
+Put the old binaries and configuration back and start mvmd as above, within the same deadline. On a package host, install the previous release's packages, all of them: `apt install --allow-downgrades ./<package>_<version>_amd64.deb ...` from that release's files at `https://dl.garam.sh/mvmd/<version>/`, which the store never deletes; on dnf, `dnf downgrade` to the version, or `dnf install ./*.rpm` with the files; on Arch, `pacman -U` with the previous release's `.pkg.tar.zst` files. The units restart as on an upgrade. Nothing here was tried: the old mvmd has to read the records the new one wrote, and no step of this document has been run against a pair of releases.

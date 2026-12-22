@@ -1,0 +1,37 @@
+{
+  "socket": {"path": "/run/mvmd.sock", "mode": "0660"},
+  "state_dir": "/var/lib/mvmd",
+  "driver": "firecracker",
+  "vmm_uid_range": {"first": 100000, "count": 4096},
+  "firecracker": {
+    "binary": {{json .vmm.firecracker.path}},
+    "binary_sha256": {{json .vmm.firecracker.sha256}},
+    "kernels": {{json .kernels}},
+    "default_kernel": {{json .default_kernel}},
+    "initrd": {{json .guest_initrd.path}},
+    "initrd_sha256": {{json .guest_initrd.sha256}}
+  },
+  "conversion": {
+    "kernel": {{json (index .kernels .default_kernel).path}},
+    "kernel_sha256": {{json (index .kernels .default_kernel).sha256}},
+    "initrd": {{json .converter_initrd.path}},
+    "initrd_sha256": {{json .converter_initrd.sha256}},
+    "converter": "mvmd-converter",
+    "vcpus": 2,
+    "memory_bytes": 2147483648,
+    "output_bytes": 8589934592,
+    "name_set_bytes": 67108864,
+    "limit": "10m"
+  },
+  "disk": {"mkfs": "/usr/sbin/mkfs.ext4"},
+  "supervision": {
+    "binary": "/usr/libexec/mvmd/mvmd-supervisor",
+    "cgroup": "/sys/fs/cgroup/mvmd-supervisors",
+    "vmm_cgroup": "/sys/fs/cgroup/mvmd-vmm"
+  },
+  "network": {
+    "ipv4_prefix": "10.77.0.0/24",
+    "ipv4_gateway": "10.77.0.1",
+    "resolvers": ["10.77.0.1"]
+  }
+}

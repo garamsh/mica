@@ -1,0 +1,56 @@
+{
+    "version": 2,
+    "nextPid": 4194306,
+    "containers": {
+        "ctr-1": {
+            "id": "ctr-1",
+            "kind": "container",
+            "sandboxId": "sb-1",
+            "handler": "mvmd-light",
+            "bundle": "/run/ctr-1",
+            "process": {
+                "pid": 4194305,
+                "status": "running",
+                "stdio": {}
+            },
+            "name": "ctr-1",
+            "kubernetesName": "ws",
+            "imageDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "sb-1": {
+            "id": "sb-1",
+            "kind": "sandbox",
+            "sandboxId": "sb-1",
+            "handler": "mvmd-light",
+            "bundle": "/run/sb-1",
+            "pod": {
+                "namespace": "team-a",
+                "name": "ws-1",
+                "uid": "uid-1"
+            },
+            "process": {
+                "pid": 4194304,
+                "status": "running",
+                "stdio": {}
+            },
+            "machineId": "sb-1",
+            "diskSleep": {
+                "snapshot": {
+                    "id": "sb-1-s1",
+                    "digest": "sha256:aa"
+                },
+                "since": "2026-12-19T09:00:00Z",
+                "cause": "idle",
+                "memoryBytes": 1073741824,
+                "ended": true
+            },
+            "restores": 1,
+            "podMemory": {
+                "requests": {
+                    "ws": "1Gi"
+                },
+                "shrunk": true
+            }
+        }
+    }
+}

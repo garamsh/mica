@@ -25,10 +25,16 @@ const (
 // EarliestOffset), the error of sink, and the error of ctx. sink returning an
 // error stops the read and is returned as it is.
 func ReadExecOutput(ctx context.Context, client RuntimeServiceClient, machineID, execID string, after uint64, sink func(*OutputChunk) error) (*ExecRecord, error) {
+	return ReadContainerOutput(ctx, client, machineID, "", execID, after, sink)
+}
+
+// ReadContainerOutput is ReadExecOutput of an exec of the named container of a
+// Pod-form Machine; an empty container is the Machine's own.
+func ReadContainerOutput(ctx context.Context, client RuntimeServiceClient, machineID, container, execID string, after uint64, sink func(*OutputChunk) error) (*ExecRecord, error) {
 	next := after
 	wait := firstRetryWait
 	for {
-		stream, err := client.ReadExecOutput(ctx, &ReadExecOutputRequest{MachineId: machineID, ExecId: execID, AfterOffset: next})
+		stream, err := client.ReadExecOutput(ctx, &ReadExecOutputRequest{MachineId: machineID, Container: container, ExecId: execID, AfterOffset: next})
 		var record *ExecRecord
 		var passed bool
 		if err == nil {

@@ -2,6 +2,9 @@ package memory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -10,7 +13,8 @@ import (
 )
 
 // SnapshotStore is an in-memory machine.SnapshotStore. Its steps are "put",
-// "get", "list" and "remove". It holds the files by name only: nothing is copied.
+// "get", "record", "resolve", "list" and "remove". A snapshot's digest is the
+// SHA-256 of its identifier and request. It holds the files by name only: nothing is copied.
 type SnapshotStore struct {
 	Failures
 
@@ -50,15 +54,22 @@ func (s *SnapshotStore) Put(ctx context.Context, snapshot machine.Snapshot, file
 		return machine.ErrSnapshotExists
 	}
 	files.State = slices.Clone(files.State)
+	sum := sha256.Sum256([]byte(string(snapshot.ID) + "\x00" + string(snapshot.Request)))
+	snapshot.Digest = "sha256:" + hex.EncodeToString(sum[:])
 	s.held[snapshot.ID] = heldSnapshot{snapshot, files}
 	s.order = append(s.order, snapshot.ID)
 	return nil
 }
 
 // Get implements machine.SnapshotStore.
-func (s *SnapshotStore) Get(_ context.Context, id machine.SnapshotID) (machine.Snapshot, machine.SnapshotFiles, error) {
+// It holds whole files only, so it refuses to index one: the memory Driver
+// names none.
+func (s *SnapshotStore) Get(_ context.Context, id machine.SnapshotID, indexed ...string) (machine.Snapshot, machine.SnapshotFiles, error) {
 	if err := s.Enter("get"); err != nil {
 		return machine.Snapshot{}, machine.SnapshotFiles{}, err
+	}
+	if len(indexed) > 0 {
+		return machine.Snapshot{}, machine.SnapshotFiles{}, fmt.Errorf("the memory store indexes no state file, and %q were asked", indexed)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -68,6 +79,35 @@ func (s *SnapshotStore) Get(_ context.Context, id machine.SnapshotID) (machine.S
 	}
 	h.files.State = slices.Clone(h.files.State)
 	return h.snapshot, h.files, nil
+}
+
+// Record implements machine.SnapshotStore.
+func (s *SnapshotStore) Record(_ context.Context, id machine.SnapshotID) (machine.Snapshot, error) {
+	if err := s.Enter("record"); err != nil {
+		return machine.Snapshot{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.held[id]
+	if !ok {
+		return machine.Snapshot{}, machine.ErrSnapshotAbsent
+	}
+	return h.snapshot, nil
+}
+
+// Resolve implements machine.SnapshotStore.
+func (s *SnapshotStore) Resolve(_ context.Context, digest string) (machine.SnapshotID, error) {
+	if err := s.Enter("resolve"); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, h := range s.held {
+		if h.snapshot.Digest == digest {
+			return id, nil
+		}
+	}
+	return "", machine.ErrSnapshotAbsent
 }
 
 // List implements machine.SnapshotStore.

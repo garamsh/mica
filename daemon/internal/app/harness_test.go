@@ -126,6 +126,12 @@ func (n *node) shutdown(t *testing.T) {
 // the client would have refused.
 func (n *node) raw(t *testing.T) v1alpha2.RuntimeServiceClient {
 	t.Helper()
+	return v1alpha2.NewRuntimeServiceClient(n.rawConn(t))
+}
+
+// rawConn is raw's connection, for a caller that makes its own client.
+func (n *node) rawConn(t *testing.T) *grpc.ClientConn {
+	t.Helper()
 	conn, err := grpc.NewClient("passthrough:///"+n.cfg.Socket.Path,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
@@ -133,7 +139,7 @@ func (n *node) raw(t *testing.T) v1alpha2.RuntimeServiceClient {
 		}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
-	return v1alpha2.NewRuntimeServiceClient(conn)
+	return conn
 }
 
 // requireKind requires err to end a call in the kind, with a reason.

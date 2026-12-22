@@ -30,6 +30,9 @@ type DiskOwner struct {
 	ID  MachineID
 	UID uint32
 	GID uint32
+	// ProjectQuota formats a root disk with ext4 project quotas, which a
+	// Pod-form Machine's volumes and writable layers are bounded by (ADR 0193).
+	ProjectQuota bool
 }
 
 // UIDRange names a contiguous range of UIDs (and GIDs) the node reserves
@@ -146,8 +149,8 @@ type Spec struct {
 	// Machine's resources; a Machine holds every figure set, and none below
 	// its resources.
 	Ceiling Resources
-	// Kernel is the name of the node's guest kernel the Machine boots (ADR
-	// 0045). Create is given a name or none, and records the name it resolved;
+	// Kernel is the name of the node's guest kernel the Machine's next start
+	// boots (ADR 0045); KernelDigest is the kernel it runs. Create is given a name or none, and records the name it resolved;
 	// a record written before names existed holds none, which Start reads as the
 	// node's default.
 	Kernel        string
@@ -173,6 +176,10 @@ type Spec struct {
 	// image-form fields above: no Image, Kernel, RootDiskBytes, Command, Args,
 	// Env, User, Files, WorkingDir or Probes.
 	OS *OSBoot
+	// Pod is set for a Pod-form Machine (ADR 0193), which has none of the
+	// image-form fields above and no OS form: its guest runs nothing until a
+	// container is created in it.
+	Pod *PodSpec
 	// RoutedPrefixes are the prefixes the Machine owns besides its addresses
 	// (ADR 0061): at most MaxRoutedPrefixes, fixed for its life. The node
 	// routes each to the Machine's tap, accepts it as a source from that tap
@@ -194,6 +201,18 @@ type Spec struct {
 	// written at Create and never changed (ADR 0073). A Machine restored from a
 	// snapshot of this one holds the same.
 	Annotations map[string]string
+	// HostDirectory is the one directory of the host the Machine shares with its
+	// guest (ADR 0110). Create records it as the node resolved it; fixed for the
+	// Machine's life.
+	HostDirectory *HostDirectory
+	// Cgroup is the cgroup the client named for the Machine's VMM and its
+	// supervisor, in a form CgroupPath reads, as the client gave it; empty
+	// keeps the node's own parents. Fixed for the Machine's life.
+	Cgroup string
+	// Hostname is the hostname a restore gave the guest with a new identity
+	// (ADR 0172); empty for a created Machine and for a restore that kept the
+	// snapshot's identity. A snapshot carries none.
+	Hostname string
 }
 
 // Machine is a Machine as Inspect reports it.
@@ -224,6 +243,31 @@ type Machine struct {
 	// an OS-form Machine, a guest that did not report it, and a record written
 	// before it existed.
 	Entrypoint *IDs
+	// Agent is what the Machine's Guest Agent said of itself at its last start,
+	// its version and the features both it and the daemon serve, or what the
+	// snapshot it was restored from recorded. It is nil for a Machine that has
+	// never booted, an OS-form Machine and a record written before it existed,
+	// and a call that needs a feature is refused while it is (ADR 0118 item 12).
+	Agent *GuestAgent
+	// Layers are the plugin layers the Machine has attached, in the order it
+	// attached them (ADR 0180); a Created or Stopped Machine's are plugged at
+	// its next start, after its disks.
+	Layers []Layer
+	// Images are the images a Pod-form Machine has attached, read-only: those
+	// of its image volumes and of its containers, once each. Like Layers, a
+	// Created or Stopped Machine's are plugged at its next start, and the
+	// snapshot of the Machine records them (ADR 0193).
+	Images []Layer
+	// Containers are the containers of a Pod-form Machine, ordered by name, in
+	// every state.
+	Containers []Container
+	// DeletedLayers are the names of containers deleted while the Machine was not
+	// running, whose writable layers the root disk still holds. The guest removes
+	// them at the Machine's next boot, before any container is made.
+	DeletedLayers []string
+	// Hardware is what the Machine's last start that named one gave it, kept
+	// for its later starts (ADR 0180 item 7).
+	Hardware Hardware
 	// Network is the identity mvmd assigned for the Machine's life.
 	Network NetworkIdentity
 	// FailureReason is the reason for the last failure, empty if none.
@@ -241,6 +285,11 @@ type Machine struct {
 	// FenceLapsedAt is when the Machine's own fence lapsed and ended its VMM,
 	// zero if it did not. A start clears it (ADR 0064).
 	FenceLapsedAt time.Time
+	// EntrypointEnd is the entrypoint's end as the console log gave it when the
+	// Machine's VMM last ended with no call asking it to; nil when it has not
+	// since the last start, or the log said nothing of the entrypoint. A start
+	// clears it.
+	EntrypointEnd *ExecRecord
 	// Driver is the Driver in service, set by Inspect.
 	Driver DriverInfo
 	// ProbeResults is one result for each of the Probes, in order, set by
@@ -258,6 +307,10 @@ type Request struct {
 	Spec     Spec
 	// Failure is the original outcome when the call failed, nil on success.
 	Failure *Error
+	// FailedAt is when a failure that left no Machine was recorded, which
+	// orders the failed attempts the node forgets first (ADR 0164). It is zero
+	// on success and on a record written before it was kept.
+	FailedAt time.Time
 }
 
 // Record is mvmd's durable record of one identifier: the Machine, if one
@@ -281,6 +334,7 @@ var (
 	ErrConflict           = errors.New("conflict")
 	ErrPreconditionFailed = errors.New("precondition failed")
 	ErrUnsupported        = errors.New("unsupported")
+	ErrExhausted          = errors.New("exhausted")
 	ErrFailed             = errors.New("failed")
 )
 
@@ -316,7 +370,24 @@ func (m Machine) clone() Machine {
 		entrypoint := *m.Entrypoint
 		m.Entrypoint = &entrypoint
 	}
+	m.Agent = m.Agent.clone()
+	m.Layers = slices.Clone(m.Layers)
+	m.Images = slices.Clone(m.Images)
+	m.Containers = cloneContainers(m.Containers)
+	m.DeletedLayers = slices.Clone(m.DeletedLayers)
+	if m.EntrypointEnd != nil {
+		end := *m.EntrypointEnd
+		m.EntrypointEnd = &end
+	}
 	return m
+}
+
+// clone is a copy of the agent that shares nothing with it, nil for nil.
+func (a *GuestAgent) clone() *GuestAgent {
+	if a == nil {
+		return nil
+	}
+	return &GuestAgent{Version: a.Version, Features: slices.Clone(a.Features)}
 }
 
 func (s Spec) clone() Spec {
@@ -334,6 +405,11 @@ func (s Spec) clone() Spec {
 		os := *s.OS
 		s.OS = &os
 	}
+	s.Pod = s.Pod.clone()
+	if s.HostDirectory != nil {
+		d := *s.HostDirectory
+		s.HostDirectory = &d
+	}
 	return s
 }
 
@@ -348,4 +424,10 @@ func (m Machine) attachment(disk DiskID) (DiskAttachment, bool) {
 		}
 	}
 	return DiskAttachment{}, false
+}
+
+// Hardware is what a start gives a Machine beyond its resources (ADR 0180
+// item 7).
+type Hardware struct {
+	NestedVirtualization bool
 }

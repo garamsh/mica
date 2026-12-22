@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +77,12 @@ func checkRequest(req *pb.StartRequest) error {
 			return err
 		}
 	}
+	if err := checkHostDirectory(req); err != nil {
+		return err
+	}
+	if err := checkPageServer(req); err != nil {
+		return err
+	}
 	// The root's layout is refused here, before anything is made for the start.
 	_, err := mountsFor(req)
 	return err
@@ -103,23 +108,9 @@ func newNetworkNamespace(req *pb.StartRequest) bool {
 }
 
 // openVMMLog makes the file the VMM's output goes to, in its run directory, so
-// that the supervisor's own log stays the supervisor's. A file or a link a
-// former VMM left there is removed first, and the new file is made exclusively
-// and not through a link, since the supervisor creates it as root.
+// that the supervisor's own log stays the supervisor's.
 func openVMMLog(runDir string, uid, gid uint32) (*os.File, error) {
-	path := statedir.VMMLog(runDir)
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := f.Chown(int(uid), int(gid)); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
+	return openLog(statedir.VMMLog(runDir), uid, gid)
 }
 
 // ended reports whether the process has ended, through its pidfd, which the

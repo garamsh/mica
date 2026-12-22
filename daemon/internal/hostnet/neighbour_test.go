@@ -12,6 +12,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
+	"github.com/garamsh/mvmd/daemon/internal/hostnet"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
@@ -19,7 +20,9 @@ import (
 // the device through the router.
 func defaultRouterVia(t *testing.T, ifindex int, router netip.Addr) bool {
 	t.Helper()
-	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V6, &netlink.Route{LinkIndex: ifindex}, netlink.RT_FILTER_OIF)
+	routes, err := hostnet.Dump(func() ([]netlink.Route, error) {
+		return netlink.RouteListFiltered(netlink.FAMILY_V6, &netlink.Route{LinkIndex: ifindex}, netlink.RT_FILTER_OIF)
+	})
 	require.NoError(t, err)
 	for _, r := range routes {
 		if gw, ok := netip.AddrFromSlice(r.Gw); ok && gw == router {
@@ -34,11 +37,13 @@ func defaultRouterVia(t *testing.T, ifindex int, router netip.Addr) bool {
 // ff02::1 are delivered by.
 func ipv6Ready(t *testing.T, link netlink.Link) bool {
 	t.Helper()
-	addrs, err := netlink.AddrList(link, netlink.FAMILY_V6)
+	addrs, err := hostnet.Dump(func() ([]netlink.Addr, error) { return netlink.AddrList(link, netlink.FAMILY_V6) })
 	require.NoError(t, err)
-	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V6,
-		&netlink.Route{LinkIndex: link.Attrs().Index, Table: unix.RT_TABLE_LOCAL},
-		netlink.RT_FILTER_OIF|netlink.RT_FILTER_TABLE)
+	routes, err := hostnet.Dump(func() ([]netlink.Route, error) {
+		return netlink.RouteListFiltered(netlink.FAMILY_V6,
+			&netlink.Route{LinkIndex: link.Attrs().Index, Table: unix.RT_TABLE_LOCAL},
+			netlink.RT_FILTER_OIF|netlink.RT_FILTER_TABLE)
+	})
 	require.NoError(t, err)
 	return len(addrs) > 0 && len(routes) > 0
 }

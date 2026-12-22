@@ -132,6 +132,7 @@ async fn the_handshake_is_answered_and_health_and_exec_are_served_on_the_host() 
     assert_eq!(ended.ok_or("no final record")?.status(), ExecStatus::Exited);
     // Boot is refused: this agent does not boot a guest.
     let valid = BootRequest {
+        pod: None,
         image_uuid: "00000000-0000-0000-0000-000000000001".into(),
         root_disk_uuid: "00000000-0000-0000-0000-000000000002".into(),
         run: Some(RunConfig {
@@ -140,6 +141,7 @@ async fn the_handshake_is_answered_and_health_and_exec_are_served_on_the_host() 
         }),
         network: Some(NetworkConfig::default()),
         host_unix_nanos: 0,
+        host_directory: None,
     };
     let boot = client.boot(valid).await.unwrap_err();
     assert_eq!(boot.code(), Code::FailedPrecondition);

@@ -91,7 +91,7 @@ func TestRestoreMachine_RoutedPrefixesAreTheRequestsAndRefusedAsCreatesAre(t *te
 
 // A Machine with no routed prefixes reports none.
 func TestMachineToWire_AMachineWithNoRoutedPrefixesReportsNone(t *testing.T) {
-	server := api.New(&creator{}, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(&creator{}, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 	resp, err := server.CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{MachineId: "m", RequestId: "r"})
 	require.NoError(t, err)
 	assert.Empty(t, resp.GetMachine().GetRoutedPrefixes())

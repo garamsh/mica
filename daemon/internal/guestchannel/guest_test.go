@@ -31,7 +31,7 @@ import (
 var errBoom = errors.New("injected failure")
 
 // booted is the error of a Boot, whose user these tests do not read.
-func booted(_ *machine.IDs, err error) error { return err }
+func booted(_ machine.GuestBooted, err error) error { return err }
 
 // state is what one Machine's fake Guest Agent holds and was sent. Its
 // connections are numbered from one, in the order the adapter opened them.
@@ -44,10 +44,17 @@ type state struct {
 	dropOnConnect func(n int) bool
 	// fail is the status a method answers with, by method name.
 	fail map[string]error
+	// containerCalls are the container calls the agent took, as "method name".
+	containerCalls []string
+	created        *guestv1alpha1.CreateContainerRequest
 
-	// apiVersions are the contract versions Info reports, "v1alpha1" alone
+	// apiVersions are the contract versions Hello reports, "v1alpha1" alone
 	// when it is unset.
 	apiVersions []string
+	// features are what Hello answers it serves in common with the client, as
+	// they are: an agent older than every feature answers none.
+	features []string
+	hello    *guestv1alpha1.HelloRequest
 
 	boot       *guestv1alpha1.BootRequest
 	entrypoint *guestv1alpha1.Ids // the user Boot answers it resolved, none when nil
@@ -64,9 +71,12 @@ type state struct {
 	outTail    []uint64
 	patchOut   guestv1alpha1.PatchOutcome
 	patch      *guestv1alpha1.PatchFileRequest
+	removes    []string // the path of each RemoveFile, in the order they arrived
 	paths      []string
 	entries    []*guestv1alpha1.FileEntry
 	signals    []*guestv1alpha1.SignalRequest
+	inputs     []*guestv1alpha1.WriteExecInputRequest
+	resizes    []*guestv1alpha1.ResizeTerminalRequest
 
 	// output is the exec's bytes, sent in chunks of 100 bytes, and the
 	// connection numbered 1 stops after holdAfter chunks until it is closed.
@@ -174,14 +184,15 @@ func (a *agent) Health(context.Context, *guestv1alpha1.HealthRequest) (*guestv1a
 	return &guestv1alpha1.HealthResponse{}, a.failure("Health")
 }
 
-func (a *agent) Info(context.Context, *guestv1alpha1.InfoRequest) (*guestv1alpha1.InfoResponse, error) {
+func (a *agent) Hello(_ context.Context, r *guestv1alpha1.HelloRequest) (*guestv1alpha1.HelloResponse, error) {
 	a.mu.Lock()
-	versions := a.apiVersions
+	a.hello = r
+	versions, features := a.apiVersions, a.features
 	a.mu.Unlock()
 	if versions == nil {
 		versions = []string{"v1alpha1"}
 	}
-	return &guestv1alpha1.InfoResponse{AgentVersion: "9.9.9", ApiVersions: versions}, a.failure("Info")
+	return &guestv1alpha1.HelloResponse{AgentVersion: "9.9.9", ApiVersions: versions, Features: features}, a.failure("Hello")
 }
 
 func (a *agent) Boot(_ context.Context, r *guestv1alpha1.BootRequest) (*guestv1alpha1.BootResponse, error) {
@@ -264,7 +275,7 @@ func (a *agent) Exec(_ context.Context, r *guestv1alpha1.ExecRequest) (*guestv1a
 	if err := a.failure("Exec"); err != nil {
 		return nil, err
 	}
-	return &guestv1alpha1.ExecResponse{Record: &guestv1alpha1.ExecRecord{ExecId: r.GetExecId(), Status: st, Reason: "why", ExitCode: 3, TermSignal: 9, EndedAt: endedAt}}, nil
+	return &guestv1alpha1.ExecResponse{Record: &guestv1alpha1.ExecRecord{ExecId: r.GetExecId(), Status: st, Reason: "why", ExitCode: 3, TermSignal: 9, EndedAt: endedAt, TimedOut: true}}, nil
 }
 
 func (a *agent) ReadExecOutput(r *guestv1alpha1.ReadExecOutputRequest, srv grpc.ServerStreamingServer[guestv1alpha1.ReadExecOutputResponse]) error {
@@ -370,6 +381,16 @@ func (a *agent) PatchFile(_ context.Context, r *guestv1alpha1.PatchFileRequest) 
 	return &guestv1alpha1.PatchFileResponse{Outcome: out}, nil
 }
 
+func (a *agent) RemoveFile(_ context.Context, r *guestv1alpha1.RemoveFileRequest) (*guestv1alpha1.RemoveFileResponse, error) {
+	a.mu.Lock()
+	a.removes = append(a.removes, r.GetPath())
+	a.mu.Unlock()
+	if err := a.failure("RemoveFile"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.RemoveFileResponse{}, nil
+}
+
 func (a *agent) SearchFiles(_ *guestv1alpha1.SearchFilesRequest, srv grpc.ServerStreamingServer[guestv1alpha1.SearchFilesResponse]) error {
 	a.mu.Lock()
 	paths, hold := a.paths, a.holdAfter
@@ -413,6 +434,26 @@ func (a *agent) ListFiles(_ *guestv1alpha1.ListFilesRequest, srv grpc.ServerStre
 		entries = entries[n:]
 	}
 	return nil
+}
+
+func (a *agent) WriteExecInput(_ context.Context, r *guestv1alpha1.WriteExecInputRequest) (*guestv1alpha1.WriteExecInputResponse, error) {
+	a.mu.Lock()
+	a.inputs = append(a.inputs, r)
+	a.mu.Unlock()
+	if err := a.failure("WriteExecInput"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.WriteExecInputResponse{AcceptedOffset: r.GetOffset() + uint64(len(r.GetData())), Closed: r.GetClose()}, nil
+}
+
+func (a *agent) ResizeTerminal(_ context.Context, r *guestv1alpha1.ResizeTerminalRequest) (*guestv1alpha1.ResizeTerminalResponse, error) {
+	a.mu.Lock()
+	a.resizes = append(a.resizes, r)
+	a.mu.Unlock()
+	if err := a.failure("ResizeTerminal"); err != nil {
+		return nil, err
+	}
+	return &guestv1alpha1.ResizeTerminalResponse{}, nil
 }
 
 func (a *agent) Signal(_ context.Context, r *guestv1alpha1.SignalRequest) (*guestv1alpha1.SignalResponse, error) {
@@ -520,6 +561,22 @@ func TestBoot_SendsTheWholeDescriptionToTheMachineNamed(t *testing.T) {
 	assert.Nil(t, b.boot.GetNetwork().GetIpv6(), "a family not served gets nothing")
 }
 
+// A host directory is sent as the device tag and the mount path; a Machine with
+// none sends none (ADR 0110).
+func TestBoot_SendsTheHostDirectoryOnlyWhenTheMachineHasOne(t *testing.T) {
+	h := newHarness(t)
+	with, without := h.agentOf(t, "with"), h.agentOf(t, "without")
+	boot := machine.GuestBoot{HostDirectory: &machine.HostDirectory{Path: "/srv/a", MountPath: "/work", UID: 1001, GID: 1001}}
+
+	require.NoError(t, booted(h.guest.Boot(context.Background(), "with", boot)))
+	assert.Equal(t, "host", with.boot.GetHostDirectory().GetTag())
+	assert.Equal(t, "/work", with.boot.GetHostDirectory().GetMountPath())
+	assert.NotContains(t, with.boot.GetHostDirectory().String(), "/srv/a", "the host path stays on the host")
+
+	require.NoError(t, booted(h.guest.Boot(context.Background(), "without", machine.GuestBoot{})))
+	assert.Nil(t, without.boot.GetHostDirectory())
+}
+
 // Boot sends the description only to an agent that serves the version the
 // daemon speaks, and says which versions the refused agent served.
 func TestBoot_RefusesAnAgentThatDoesNotServeTheDaemonsVersion(t *testing.T) {
@@ -601,15 +658,17 @@ func TestExec_MapsEachStatus(t *testing.T) {
 			h := newHarness(t)
 			a := h.agentOf(t, "m")
 			a.execStatus = tt.sent
-			rec, err := h.guest.Exec(context.Background(), "m", "x", machine.ExecSpec{Command: []string{"ls", "-l"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff"})
+			rec, err := h.guest.Exec(context.Background(), "m", "x", machine.ExecSpec{Command: []string{"ls", "-l"}, Env: map[string]string{"A": "b"}, WorkingDir: "/w", User: "app:staff", Stdin: true, TimeoutSeconds: 30})
 			if tt.bad {
 				require.Error(t, err)
 				assert.NotErrorIs(t, err, machine.ErrGuestUnreachable)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, machine.ExecRecord{ID: "x", Status: tt.want, Reason: "why", ExitCode: 3, TermSignal: 9}, rec)
+			assert.Equal(t, machine.ExecRecord{ID: "x", Status: tt.want, Reason: "why", ExitCode: 3, TermSignal: 9, TimedOut: true}, rec)
 			assert.Equal(t, "x", a.exec.GetExecId())
+			assert.True(t, a.exec.GetStdin())
+			assert.Equal(t, uint32(30), a.exec.GetTimeoutSeconds())
 			assert.Equal(t, []string{"ls", "-l"}, a.exec.GetArgv())
 			assert.Equal(t, map[string]string{"A": "b"}, a.exec.GetEnv())
 			assert.Equal(t, "/w", a.exec.GetWorkingDir())
@@ -689,13 +748,74 @@ func TestBoot_ReturnsTheUserTheAgentReports(t *testing.T) {
 
 	got, err := h.guest.Boot(context.Background(), "a", machine.GuestBoot{})
 	require.NoError(t, err)
-	assert.Equal(t, &machine.IDs{UID: 1000, GID: 2000}, got)
+	assert.Equal(t, &machine.IDs{UID: 1000, GID: 2000}, got.Entrypoint)
 
 	// Control: an agent that reports no user, as one older than the field.
 	h.agentOf(t, "b")
 	got, err = h.guest.Boot(context.Background(), "b", machine.GuestBoot{})
 	require.NoError(t, err)
-	assert.Nil(t, got, "an agent that reports no user gives none, not root")
+	assert.Nil(t, got.Entrypoint, "an agent that reports no user gives none, not root")
+}
+
+// ADR 0118 item 12: Boot's Hello names the features the daemon serves, and
+// Boot returns the agent's version and the features it answered, keeping only
+// those the daemon asked for. An agent older than every feature answers none.
+func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		answered []string
+		want     []string
+	}{
+		{"an agent that serves the terminal", []string{"terminal/v1"}, []string{"terminal/v1"}},
+		{"an agent that answers a feature it was not asked for", []string{"display/v1", "terminal/v1"}, []string{"terminal/v1"}},
+		{"an agent older than every feature", nil, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			a := h.agentOf(t, "m")
+			a.features = tt.answered
+
+			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
+			require.NoError(t, err)
+			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+		})
+	}
+}
+
+// An exec on a terminal carries its size to the agent, and one on pipes none.
+func TestExec_SendsTheTerminal(t *testing.T) {
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+
+	_, err := h.guest.Exec(context.Background(), "m", "t", machine.ExecSpec{Command: []string{"sh"}, Terminal: &machine.TerminalSize{Rows: 24, Columns: 80}})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(24), a.exec.GetTerminal().GetRows())
+	assert.Equal(t, uint32(80), a.exec.GetTerminal().GetColumns())
+
+	// Control: a command on pipes sends no terminal.
+	_, err = h.guest.Exec(context.Background(), "m", "p", machine.ExecSpec{Command: []string{"sh"}})
+	require.NoError(t, err)
+	assert.Nil(t, a.exec.GetTerminal())
+}
+
+// A resize carries the exec and the size, and the agent's refusals map as for
+// the other exec calls: an exec it does not hold is absent, and one that ended
+// or runs on no terminal is not running.
+func TestResizeTerminal_SendsTheSizeAndMapsTheAgentsAnswer(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+	require.NoError(t, h.guest.ResizeTerminal(ctx, "m", "x", machine.TerminalSize{Rows: 50, Columns: 132}))
+	require.Len(t, a.resizes, 1)
+	assert.Equal(t, "x", a.resizes[0].GetExecId())
+	assert.Equal(t, uint32(50), a.resizes[0].GetSize().GetRows())
+	assert.Equal(t, uint32(132), a.resizes[0].GetSize().GetColumns())
+
+	a.fail["ResizeTerminal"] = status.Error(codes.NotFound, "no such exec")
+	require.ErrorIs(t, h.guest.ResizeTerminal(ctx, "m", "x", machine.TerminalSize{Rows: 1, Columns: 1}), machine.ErrExecAbsent)
+	a.fail["ResizeTerminal"] = status.Error(codes.FailedPrecondition, "no terminal")
+	require.ErrorIs(t, h.guest.ResizeTerminal(ctx, "m", "x", machine.TerminalSize{Rows: 1, Columns: 1}), machine.ErrExecNotRunning)
 }
 
 // ADR 0075: a write and a patch carry the owner they were given, and none
@@ -755,6 +875,14 @@ func TestPatchFile_MapsEachOutcome(t *testing.T) {
 
 // Terminate sends one request, which carries no signal, and a connection that
 // breaks before the answer is repeated on another: the agent takes a repeat.
+func TestRemoveFile_SendsThePath(t *testing.T) {
+	h := newHarness(t)
+	a := h.agentOf(t, "m")
+
+	require.NoError(t, h.guest.RemoveFile(context.Background(), "m", "/work/a.txt"))
+	assert.Equal(t, []string{"/work/a.txt"}, a.removes)
+}
+
 func TestTerminate_SendsOneRequestAndRepeatsAfterAReset(t *testing.T) {
 	ctx := context.Background()
 
@@ -883,6 +1011,11 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 			return err
 		},
 		"Signal": func(h *harness) error { return h.guest.Signal(ctx, "m", "x", 15) },
+		"WriteExecInput": func(h *harness) error {
+			_, err := h.guest.WriteExecInput(ctx, "m", "x", 0, []byte("a"), false)
+			return err
+		},
+		"RemoveFile": func(h *harness) error { return h.guest.RemoveFile(ctx, "m", "/f") },
 		"ListFiles": func(h *harness) error {
 			return h.guest.ListFiles(ctx, "m", "/", func([]machine.FileEntry) error { return nil })
 		},
@@ -890,7 +1023,7 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 			return h.guest.SearchFiles(ctx, "m", "/", "*", func([]string) error { return nil })
 		},
 	}
-	sentinels := []error{machine.ErrExecAbsent, machine.ErrFileAbsent, machine.ErrNotRegular, machine.ErrPatchPrecondition, machine.ErrGuestUnreachable, machine.ErrDiskInUse, machine.ErrDiskUnknown, machine.ErrExecNotRunning, machine.ErrSignalInvalid, machine.ErrNotDirectory, machine.ErrPatternInvalid}
+	sentinels := []error{machine.ErrExecAbsent, machine.ErrFileAbsent, machine.ErrNotRegular, machine.ErrPatchPrecondition, machine.ErrGuestUnreachable, machine.ErrDiskInUse, machine.ErrDiskUnknown, machine.ErrExecNotRunning, machine.ErrSignalInvalid, machine.ErrInputInvalid, machine.ErrNotDirectory, machine.ErrPatternInvalid, machine.ErrExecLimit, machine.ErrDirectoryNotEmpty}
 	tests := []struct {
 		name   string
 		call   string
@@ -898,6 +1031,7 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		want   error // a sentinel, or nil when none may match
 		check  func(t *testing.T, err error)
 	}{
+		{name: "a start past the most commands", call: "Exec", answer: st(codes.ResourceExhausted, "16 running"), want: machine.ErrExecLimit},
 		{name: "an exec that is not held", call: "Exec", answer: st(codes.NotFound, "not found: exec x"), want: machine.ErrExecAbsent},
 		{name: "output of an exec that is not held", call: "ReadExecOutput", answer: st(codes.NotFound, "not found: exec x"), want: machine.ErrExecAbsent},
 		// Signal: the code and the call decide, as for a patch; a guest that has
@@ -906,6 +1040,9 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		{name: "a signal to a command that has ended", call: "Signal", answer: st(codes.FailedPrecondition, "exec x is not running"), want: machine.ErrExecNotRunning},
 		{name: "a signal to a guest that has not booted", call: "Signal", answer: detailed(codes.FailedPrecondition, "x", &guestv1alpha1.NotBooted{State: guestv1alpha1.BootState_BOOT_STATE_PENDING})},
 		{name: "a number that is not a signal", call: "Signal", answer: st(codes.InvalidArgument, "invalid request: 99 is not a signal number"), want: machine.ErrSignalInvalid},
+		{name: "input to an exec that is not held", call: "WriteExecInput", answer: st(codes.NotFound, "not found: exec x"), want: machine.ErrExecAbsent},
+		{name: "input to a command that has ended or has none", call: "WriteExecInput", answer: st(codes.FailedPrecondition, "exec x is not running"), want: machine.ErrExecNotRunning},
+		{name: "input past what the agent has taken", call: "WriteExecInput", answer: st(codes.InvalidArgument, "invalid request: offset 9 is beyond the 3 bytes of input taken"), want: machine.ErrInputInvalid},
 		{name: "a signal the kernel refused", call: "Signal", answer: st(codes.Internal, "signal exec x: EPERM")},
 		{name: "the same code on an exec is not a signal number", call: "Exec", answer: st(codes.InvalidArgument, "invalid request: x")},
 		// A pattern the agent refuses is the caller's, for a search only: the same
@@ -927,6 +1064,10 @@ func TestErrors_AreMappedToThePortsErrors(t *testing.T) {
 		{name: "invalid input is not a missing file", call: "ReadFile", answer: st(codes.InvalidArgument, "invalid request: path f is not absolute")},
 		// Patch: a precondition with no detail is the digests' by its code and
 		// call, whatever its message says; one with NotBooted is not.
+		{name: "a path that names nothing, removed", call: "RemoveFile", answer: st(codes.NotFound, "not found: /f"), want: machine.ErrFileAbsent},
+		{name: "a directory that is not empty, removed", call: "RemoveFile", answer: st(codes.FailedPrecondition, "precondition failed: /f is a directory that is not empty"), want: machine.ErrDirectoryNotEmpty},
+		{name: "a removal to a guest that has not booted", call: "RemoveFile", answer: detailed(codes.FailedPrecondition, "x", &guestv1alpha1.NotBooted{State: guestv1alpha1.BootState_BOOT_STATE_PENDING})},
+		{name: "a link at an inner component, removed", call: "RemoveFile", answer: detailed(codes.InvalidArgument, "x", &guestv1alpha1.WrongFileKind{Path: "/l", Expected: guestv1alpha1.EntryKind_ENTRY_KIND_DIRECTORY}), want: machine.ErrNotDirectory},
 		{name: "a patch whose file is at neither digest", call: "PatchFile", answer: st(codes.FailedPrecondition, "x"), want: machine.ErrPatchPrecondition},
 		{name: "a patch precondition whose message talks of booting", call: "PatchFile", answer: st(codes.FailedPrecondition, "the guest has not booted"), want: machine.ErrPatchPrecondition},
 		{name: "a patch to a guest that has not booted", call: "PatchFile", answer: detailed(codes.FailedPrecondition, "x", &guestv1alpha1.NotBooted{State: guestv1alpha1.BootState_BOOT_STATE_PENDING})},

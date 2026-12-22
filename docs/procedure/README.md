@@ -6,6 +6,7 @@ How to carry out a recurring act in this repository: the files to open, the orde
 
 | File | Covers |
 |---|---|
+| `release.md` | Tagging a release: the `ci` run to read before the tag, and the tags to push |
 | `review-a-pull-request.md` | Reviewing a pull request, from choosing the conventions to read to posting the verdict |
 | `anchor-a-claim.md` | Turning a claim in a document or a GitHub artifact into one a reader can check |
 | `dispatch-a-worker.md` | Starting a worker as a Claude Code subagent, confirming the start, reusing it across rounds, judging it by its output, and releasing it |

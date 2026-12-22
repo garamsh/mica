@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -51,6 +52,60 @@ func cloneRules(rules []NetworkRule) []NetworkRule {
 		rules[i].Ports = slices.Clone(rules[i].Ports)
 	}
 	return rules
+}
+
+// samePolicy is whether two policies hold the same rules in the same order, an
+// empty list and none being the same.
+func samePolicy(a, b NetworkPolicy) bool {
+	sameRule := func(x, y NetworkRule) bool {
+		return x.Prefix == y.Prefix && x.Protocol == y.Protocol && slices.Equal(x.Ports, y.Ports)
+	}
+	return slices.EqualFunc(a.Egress, b.Egress, sameRule) && slices.EqualFunc(a.Ingress, b.Ingress, sameRule)
+}
+
+// SetNetworkPolicy implements Service. The tap of a Machine that has one is
+// changed first, so the record never names a policy the tap does not enforce
+// for longer than the call; a record that cannot be written puts the old
+// policy back at the tap, and a tap that cannot take it back leaves the
+// Machine Faulted, since its enforcement is then unknown.
+func (s *service) SetNetworkPolicy(ctx context.Context, id MachineID, policy NetworkPolicy) error {
+	defer s.lock(id)()
+	ctx, cancel := s.accepted(ctx, 0)
+	defer cancel()
+	rec, err := s.machine(id)
+	if err != nil {
+		return err
+	}
+	m := *rec.Machine
+	if err := s.requireNotFaulted(m, "set network policy"); err != nil {
+		return err
+	}
+	if err := policy.validate(); err != nil {
+		return fail(ErrInvalid, "network policy: %v", err)
+	}
+	if samePolicy(m.Policy, policy) {
+		return nil
+	}
+	tapped := m.State == StateRunning || m.State == StatePaused
+	if tapped {
+		if err := s.network.Replace(ctx, id, policy.clone()); err != nil {
+			return fail(ErrFailed, "replace the network policy at the tap: %v", err)
+		}
+	}
+	next := m.clone()
+	next.Policy = policy.clone()
+	if err := s.commit(ctx, rec, next); err != nil {
+		if !tapped {
+			return fail(ErrFailed, "record the network policy: %v", err)
+		}
+		cctx, ccancel := s.compensating(ctx)
+		defer ccancel()
+		if back := s.network.Replace(cctx, id, m.Policy.clone()); back != nil {
+			return s.unrecorded(rec, fmt.Errorf("%v; the policy in effect before could not be put back at the tap: %v", err, back))
+		}
+		return fail(ErrFailed, "record the network policy, the one in effect before put back at the tap: %v", err)
+	}
+	return nil
 }
 
 // validate rejects a policy by the rules of runtime-api.md §Network policy.

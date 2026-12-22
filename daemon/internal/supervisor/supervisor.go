@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 
@@ -23,6 +24,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/garamsh/mvmd/daemon/internal/pageserver"
 	pb "github.com/garamsh/mvmd/daemon/internal/supervisorapi/v1alpha1"
 	"github.com/garamsh/mvmd/daemon/internal/unixsock"
 )
@@ -76,7 +78,13 @@ type server struct {
 	expiry  int64
 	started bool
 	vmm     int
-	console *Console
+	// virtiofsd is the id of the process that serves the host directory, zero
+	// when there is none.
+	virtiofsd int
+	// pageServer is the id of the page server of a restore whose guest memory
+	// is served through userfaultfd, zero when there is none.
+	pageServer int
+	console    *Console
 }
 
 // Run counts the expiry and serves the socket until the process exits, which
@@ -135,6 +143,20 @@ func (s *server) reap(ctx context.Context) {
 				break
 			}
 			s.mu.Lock()
+			if s.virtiofsd != 0 && pid == s.virtiofsd {
+				s.mu.Unlock()
+				// The guest's share is gone, so the Machine is: ending the
+				// namespace ends the VMM with it.
+				slog.Error("virtiofsd ended; ending the namespace", "pid", pid, "status", waitReason(ws))
+				os.Exit(1)
+			}
+			if s.pageServer != 0 && pid == s.pageServer {
+				s.mu.Unlock()
+				// The guest's untouched pages would read as zeros without it
+				// (ADR 0177): ending the namespace ends the VMM with it.
+				slog.Error("the page server ended; ending the namespace", "pid", pid, "status", waitReason(ws))
+				os.Exit(1)
+			}
 			ended := s.started && pid == s.vmm
 			console := s.console
 			s.mu.Unlock()
@@ -193,8 +215,28 @@ func (s *server) Start(_ context.Context, req *pb.StartRequest) (*pb.StartRespon
 	if s.expiry <= now {
 		return nil, status.Error(codes.FailedPrecondition, "the expiry has passed")
 	}
+	if req.GetHostDirectory() != nil {
+		if s.virtiofsd, err = startVirtiofsd(filepath.Dir(s.cfg.Socket), req); err != nil {
+			return nil, status.Errorf(codes.Unavailable, "start the host directory's virtiofsd: %v", err)
+		}
+	}
+	stopHelpers := func() {
+		for _, pid := range []*int{&s.virtiofsd, &s.pageServer} {
+			if *pid != 0 {
+				_ = unix.Kill(*pid, unix.SIGKILL)
+				*pid = 0
+			}
+		}
+	}
+	if req.GetPageServer() != nil {
+		if s.pageServer, err = startPageServer(s.cfg.Socket, req, lim); err != nil {
+			stopHelpers()
+			return nil, status.Errorf(codes.Unavailable, "start the page server: %v", err)
+		}
+	}
 	pid, console, err := launch(s.cfg.Socket, req, lim)
 	if err != nil {
+		stopHelpers()
 		return nil, status.Errorf(codes.Unavailable, "start the process: %v", err)
 	}
 	s.started, s.vmm, s.console = true, pid, console
@@ -238,6 +280,12 @@ func (s *server) Inspect(context.Context, *pb.InspectRequest) (*pb.InspectRespon
 func Main(args []string, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == confineCommand {
 		return confineMain(args[1:])
+	}
+	if len(args) > 0 && args[0] == serveCommand {
+		return serveMain(args[1:])
+	}
+	if len(args) > 0 && args[0] == pageServeCommand {
+		return pageserver.Main(args[1:])
 	}
 	fs := flag.NewFlagSet("mvmd-supervisor", flag.ContinueOnError)
 	fs.SetOutput(stderr)

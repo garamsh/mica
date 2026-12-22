@@ -1,0 +1,22 @@
+name: Prepare the runner for make ci
+description: Gives the runner what make ci needs beyond the toolchains. Run it before make ci in every job that runs it.
+
+runs:
+  using: composite
+  steps:
+    # make lint runs the shellcheck the runner image carries, so its version is recorded here.
+    - name: Record shellcheck's version
+      shell: bash
+      run: shellcheck --version | sed -n 2p
+    # Tests of the daemon and the node agent run in user and network namespaces of their own. Ubuntu
+    # 24.04 denies an unprivileged user the capabilities inside one unless this is off.
+    - name: Allow unprivileged user namespaces
+      shell: bash
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+    # The signing tests under tooling/packages sign and check .rpm files with rpmsign and rpmkeys,
+    # which the runner image does not carry. It is the distribution's package, not pinned.
+    - name: Install rpm
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends rpm

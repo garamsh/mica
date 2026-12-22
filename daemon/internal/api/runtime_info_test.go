@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/daemon/internal/api"
+	"github.com/garamsh/mvmd/daemon/internal/events"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 	"github.com/garamsh/mvmd/daemon/internal/nodecapacity"
 	capacitymemory "github.com/garamsh/mvmd/daemon/internal/nodecapacity/memory"
@@ -62,7 +63,7 @@ func driverCapabilities(t *testing.T) []machine.Capability {
 
 func runtimeInfo(t *testing.T, caps ...machine.Capability) []v1alpha2.Capability {
 	t.Helper()
-	srv := api.New(nil, nil, nil, machine.DriverInfo{Name: "d", Version: "1", Capabilities: caps}, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{Name: "d", Version: "1", Capabilities: caps}, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
 	resp, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err)
 	require.Len(t, resp.GetDrivers(), 1)
@@ -80,7 +81,7 @@ func TestGetRuntimeInfo_EveryDriverCapabilityHasAWireValue(t *testing.T) {
 }
 
 func TestGetRuntimeInfo_ReportsTheDriversCPUModel(t *testing.T) {
-	srv := api.New(nil, nil, nil, machine.DriverInfo{Name: "a", Version: "1", CPUModel: "model of a"}, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{Name: "a", Version: "1", CPUModel: "model of a"}, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
 	resp, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err)
 	require.Len(t, resp.GetDrivers(), 1)
@@ -93,4 +94,21 @@ func TestGetRuntimeInfo_ReportsSnapshotAndConsole(t *testing.T) {
 	assert.Equal(t, []v1alpha2.Capability{v1alpha2.Capability_CAPABILITY_CONSOLE},
 		runtimeInfo(t, machine.CapabilityConsole))
 	assert.Empty(t, runtimeInfo(t), "a Driver with no capability reports none")
+}
+
+func TestGetRuntimeInfo_ReportsTheReleaseItServes(t *testing.T) {
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{Name: "a", Version: "1"}, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
+	resp, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, v1alpha2.Release, resp.GetRelease())
+	assert.NotZero(t, resp.GetRelease(), "zero is a node built before releases were numbered")
+}
+
+// Runtime info states how many of its latest events the node's log holds
+// (ADR 0164).
+func TestGetRuntimeInfo_ReportsTheEventRetention(t *testing.T) {
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{Name: "a", Version: "1"}, capacitymemory.NewReader(nodecapacity.Capacity{}), events.NewService(37))
+	resp, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, uint32(37), resp.GetEventRetention())
 }

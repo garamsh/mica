@@ -1,6 +1,6 @@
 # ADR 0051: Create Machine takes a command, args, env, user and files, which the Machine keeps and sends at every boot
 
-> Status: accepted
+> Status: accepted; amended by [ADR 0118](./0118-a-workspace-is-an-agent-sandbox-sandbox-on-an-mvmd-runtimeclass-on-a-desktop-and-on-a-cluster-and-our-sleep-depths-node-wake-and-template-restore-go-under-it-through-its-extension-points-from-the-first-version.md) (run configuration holds no secret)
 > Date: 2026-11-13
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

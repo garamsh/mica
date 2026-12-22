@@ -38,7 +38,7 @@ func (c *creator) Inspect(context.Context, machine.MachineID) (machine.Machine, 
 // without a value or any content.
 func TestCreateMachine_CarriesTheRunConfigurationAndReportsNoSecret(t *testing.T) {
 	c := &creator{}
-	server := api.New(c, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(c, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 
 	resp, err := server.CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{
 		MachineId: "m",
@@ -79,7 +79,7 @@ func TestCreateMachine_CarriesTheRunConfigurationAndReportsNoSecret(t *testing.T
 // the content that was refused.
 func TestCreateMachine_ARefusedRunConfigurationEchoesNoSecret(t *testing.T) {
 	refuse := &refuser{err: machine.NewError(machine.ErrInvalid, "files: path %q is under a reserved directory", "/proc/x")}
-	server := api.New(refuse, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(refuse, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 
 	_, err := server.CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{
 		MachineId: "m",

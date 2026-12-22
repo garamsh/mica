@@ -57,7 +57,10 @@ type fakeRegistry struct {
 	manifests map[string]served
 	blobs     map[string]http.HandlerFunc
 	requests  []string
+	accepts   []string
 	tokens    int
+	// withAuthHeader counts the requests that carried an Authorization header.
+	withAuthHeader int
 }
 
 func newFakeRegistry(t *testing.T) *fakeRegistry {
@@ -96,6 +99,13 @@ func (f *fakeRegistry) seen() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.requests...)
+}
+
+// accepted returns the Accept header of each manifest request, in order.
+func (f *fakeRegistry) accepted() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.accepts...)
 }
 
 func (f *fakeRegistry) tokensIssued() int {
@@ -172,6 +182,9 @@ func (f *fakeRegistry) authorized(r *http.Request) bool {
 func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, r.URL.Path)
+	if r.Header.Get("Authorization") != "" {
+		f.withAuthHeader++
+	}
 	f.mu.Unlock()
 
 	if r.URL.Path == "/token" {
@@ -197,6 +210,7 @@ func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, prefix+"/manifests/"):
 		f.mu.Lock()
 		m, ok := f.manifests[strings.TrimPrefix(r.URL.Path, prefix+"/manifests/")]
+		f.accepts = append(f.accepts, r.Header.Get("Accept"))
 		f.mu.Unlock()
 		if !ok {
 			http.NotFound(w, r)
@@ -225,23 +239,44 @@ func (f *fakeRegistry) serve(w http.ResponseWriter, r *http.Request) {
 // imageOf publishes a config and layers and returns the manifest naming them,
 // published under its digest, with the descriptors.
 func (f *fakeRegistry) imageOf(config string, layers ...[]byte) (digest string, manifest ocispec.Manifest) {
+	return f.imageOfTypes(mediaTypes{ocispec.MediaTypeImageManifest, ocispec.MediaTypeImageConfig, "application/vnd.oci.image.layer.v1.tar"}, config, layers...)
+}
+
+// mediaTypes are the media types an image is published with.
+type mediaTypes struct {
+	manifest, config, layer string
+}
+
+// imageOfTypes is imageOf with the media types given.
+func (f *fakeRegistry) imageOfTypes(types mediaTypes, config string, layers ...[]byte) (digest string, manifest ocispec.Manifest) {
 	cfg := []byte(config)
 	cd := f.addBlob(cfg)
 	manifest = ocispec.Manifest{
-		MediaType: ocispec.MediaTypeImageManifest,
-		Config:    toSpec(cd, ocispec.MediaTypeImageConfig),
+		MediaType: types.manifest,
+		Config:    toSpec(cd, types.config),
 	}
 	for _, l := range layers {
-		manifest.Layers = append(manifest.Layers, toSpec(f.addBlob(l), "application/vnd.oci.image.layer.v1.tar"))
+		manifest.Layers = append(manifest.Layers, toSpec(f.addBlob(l), types.layer))
 	}
 	manifest.SchemaVersion = 2
 	body, err := json.Marshal(manifest)
 	if err != nil {
 		panic(err)
 	}
-	return f.addManifest(ocispec.MediaTypeImageManifest, body), manifest
+	return f.addManifest(types.manifest, body), manifest
 }
 
 func toSpec(d image.Descriptor, mediaType string) ocispec.Descriptor {
 	return ocispec.Descriptor{MediaType: mediaType, Digest: digest.Digest(d.Digest), Size: d.Size}
 }
+
+// authorizedRequests is how many requests carried an Authorization header.
+func (f *fakeRegistry) authorizedRequests() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.withAuthHeader
+}
+
+func portOf(hostport string) string { return hostport[strings.LastIndex(hostport, ":")+1:] }
+
+func upper(s string) string { return strings.ToUpper(s) }

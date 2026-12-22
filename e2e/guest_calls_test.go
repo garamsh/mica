@@ -325,3 +325,17 @@ func TestE2E_AGuestsClockIsTheHostsRightAfterStart(t *testing.T) {
 	assert.False(t, guest.Before(before), "the guest's clock %s is %s behind the host's reading before the exec", guest, before.Sub(guest))
 	assert.False(t, guest.After(after), "the guest's clock %s is %s ahead of the host's reading after the exec", guest, guest.Sub(after))
 }
+
+// The guest kernel has System V IPC (CONFIG_SYSVIPC), which x11vnc of the display plugin, PostgreSQL
+// and browsers use for shared memory: a program creates a segment, attaches it, writes and reads it
+// back. Without the option shmget fails with ENOSYS.
+func TestE2E_AGuestHasSystemVSharedMemory(t *testing.T) {
+	n := startNode(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	n.startRunning(t, ctx, "sysv")
+
+	out, code := n.exec(t, ctx, "sysv", "shm-1", "/bin/entry", "shm")
+	require.Equal(t, int32(0), code, "the guest printed %q", out)
+	assert.Equal(t, "shm ok", strings.TrimSpace(out))
+}

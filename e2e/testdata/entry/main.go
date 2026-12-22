@@ -9,15 +9,17 @@
 // on each port, prints "listening PORT" once each is bound, and stays running, "serve PORT" answers
 // HTTP on the port, 200 to GET /ok, 500 to GET /broken and 404 to any other path, prints "serving
 // PORT" once it is bound, and stays running, "uname" prints the
-// release and the version of the kernel the guest booted, one to a line, and "ignore-term" ignores
+// release and the version of the kernel the guest booted, one to a line, "shm" creates a System V
+// shared memory segment, attaches it, writes and reads it back, removes it, and prints "shm ok", and "ignore-term" ignores
 // SIGTERM, prints "ignoring SIGTERM" once it does, and stays running, "probe NAME..." prints one line
 // with the user and group the program runs as, its supplementary groups, and each named environment
 // variable as NAME=value, and stays running, "stat FILE" prints the file's mode, owner and group, and
 // "mount-check PATH" prints one line saying whether PATH is a mount, whether it holds an ext4
 // filesystem and whether a file written there reads back, and stays running, as "mount-check-once
 // PATH" does not, "disk-size PATH" prints the size of the filesystem under PATH and of the block
-// device it is on, in bytes, and "pwd" prints the working directory the program runs in and stays
-// running.
+// device it is on, in bytes, "pwd" prints the working directory the program runs in and stays
+// running, and the programs "copy", "wait", "getenv", "cwd" and "id" that the runtime API's
+// conformance test runs, whose contract is its Config.ExecPrefix's.
 package main
 
 import (
@@ -34,6 +36,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 func main() {
@@ -51,6 +54,37 @@ func command(name string, args []string) {
 		fmt.Println(strings.Join(args, " "))
 	case "now":
 		fmt.Println(time.Now().UnixNano())
+	case "copy":
+		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	case "wait":
+		for {
+			time.Sleep(time.Hour)
+		}
+	case "append":
+		appendLine(args)
+	case "append-wait":
+		appendLine(args)
+		for {
+			time.Sleep(time.Hour)
+		}
+	case "getenv":
+		value, ok := os.LookupEnv(args[0])
+		if !ok {
+			os.Exit(1)
+		}
+		fmt.Println(value)
+	case "cwd":
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println(cwd)
+	case "id":
+		fmt.Printf("uid=%d gid=%d\n", os.Getuid(), os.Getgid())
 	case "exit":
 		code, err := strconv.Atoi(args[0])
 		if err != nil {
@@ -125,6 +159,12 @@ func command(name string, args []string) {
 		}
 		fmt.Println(utsField(name.Release[:]))
 		fmt.Println(utsField(name.Version[:]))
+	case "shm":
+		if err := sysvShm(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println("shm ok")
 	case "ignore-term":
 		signal.Ignore(syscall.SIGTERM)
 		fmt.Println("ignoring SIGTERM")
@@ -332,4 +372,49 @@ func listen(ports []string) {
 		}()
 	}
 	wg.Wait()
+}
+
+// appendLine appends the line args[1:] to the file args[0], creating it.
+func appendLine(args []string) {
+	file, err := os.OpenFile(args[0], os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if _, err := file.WriteString(strings.Join(args[1:], " ") + "\n"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if err := file.Close(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+}
+
+// sysvShm makes the calls x11vnc makes of System V shared memory: shmget of a private segment,
+// shmat, a write and a read back through the mapping, shmdt and shmctl IPC_RMID. A kernel without
+// CONFIG_SYSVIPC answers shmget with ENOSYS.
+func sysvShm() error {
+	const (
+		ipcPrivate = 0
+		ipcCreat   = 0o1000
+		ipcRmid    = 0
+		size       = 4096
+	)
+	id, _, errno := syscall.Syscall(syscall.SYS_SHMGET, ipcPrivate, size, ipcCreat|0o600)
+	if errno != 0 {
+		return fmt.Errorf("shmget: %w", errno)
+	}
+	defer syscall.Syscall(syscall.SYS_SHMCTL, id, ipcRmid, 0)
+	addr, _, errno := syscall.Syscall(syscall.SYS_SHMAT, id, 0, 0)
+	if errno != 0 {
+		return fmt.Errorf("shmat: %w", errno)
+	}
+	defer syscall.Syscall(syscall.SYS_SHMDT, addr, 0, 0)
+	mem := unsafe.Slice(*(**byte)(unsafe.Pointer(&addr)), size) // addr is the kernel's mapping, not a Go pointer
+	copy(mem, "shared")
+	if got := string(mem[:6]); got != "shared" {
+		return fmt.Errorf("the segment read back %q", got)
+	}
+	return nil
 }

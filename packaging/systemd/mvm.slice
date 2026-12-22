@@ -1,0 +1,7 @@
+# The slice the daemons of mvmd's packages run in (ADR 0080). It holds the daemons alone: the
+# Machines' supervisors and VMMs are in cgroups outside every unit, so stopping a unit or this slice
+# never ends a Machine.
+[Unit]
+Description=mvmd and its host daemons
+Documentation=https://github.com/garamsh/mvmd/blob/dev/docs/operations/install.md
+Before=slices.target

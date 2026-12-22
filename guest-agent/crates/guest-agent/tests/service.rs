@@ -8,11 +8,12 @@ use std::time::SystemTime;
 
 use guest_agent::v1alpha1::guest_service_client::GuestServiceClient;
 use guest_agent::v1alpha1::{
-    EntryKind, ExecOutputGone, ExecRecord, ExecRequest, ExecStatus, FileEntry, HealthRequest, Ids,
-    InfoRequest, ListFilesRequest, OutputChunk, OutputStream, PatchFileRequest, PatchOutcome,
-    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, SearchFilesRequest,
-    SignalRequest, WriteFileEnd, WriteFileRequest, WriteFileStart, WrongFileKind,
-    read_exec_output_response, write_file_request,
+    EntryKind, ExecOutputGone, ExecRecord, ExecRequest, ExecStatus, FileEntry, HealthRequest,
+    HelloRequest, Ids, ListFilesRequest, OutputChunk, OutputStream, PatchFileRequest, PatchOutcome,
+    ReadExecOutputRequest, ReadExecOutputResponse, ReadFileRequest, RemoveFileRequest,
+    ResizeTerminalRequest, SearchFilesRequest, SignalRequest, TerminalSize, WriteExecInputRequest,
+    WriteFileEnd, WriteFileRequest, WriteFileStart, WrongFileKind, read_exec_output_response,
+    write_file_request,
 };
 use hyper_util::rt::TokioIo;
 use sha2::{Digest, Sha256};
@@ -148,6 +149,7 @@ impl Harness {
     ) -> std::result::Result<(), tonic::Status> {
         let mut parts = vec![WriteFileRequest {
             part: Some(write_file_request::Part::Start(WriteFileStart {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
                 owner,
             })),
@@ -168,6 +170,7 @@ impl Harness {
         let mut stream = self
             .client
             .read_file(ReadFileRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
             })
             .await?
@@ -201,6 +204,7 @@ impl Harness {
         let response = self
             .client
             .patch_file(PatchFileRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
                 base_digest: digest_of(base),
                 expected_digest: digest_of(expected),
@@ -211,6 +215,16 @@ impl Harness {
         Ok(response.into_inner().outcome())
     }
 
+    async fn remove(&mut self, path: &Path) -> std::result::Result<(), tonic::Status> {
+        self.client
+            .remove_file(RemoveFileRequest {
+                container: String::new(),
+                path: path.to_str().unwrap_or_default().into(),
+            })
+            .await?;
+        Ok(())
+    }
+
     /// The messages of a listing, each as its run of entries.
     async fn list(
         &mut self,
@@ -219,6 +233,7 @@ impl Harness {
         let mut stream = self
             .client
             .list_files(ListFilesRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
             })
             .await?
@@ -239,6 +254,7 @@ impl Harness {
         let mut stream = self
             .client
             .search_files(SearchFilesRequest {
+                container: String::new(),
                 path: path.to_str().unwrap_or_default().into(),
                 pattern: pattern.into(),
             })
@@ -547,6 +563,7 @@ async fn a_tail_with_an_offset_is_refused_and_a_tail_alone_is_accepted() -> Resu
     let refused = h
         .client
         .read_exec_output(ReadExecOutputRequest {
+            container: String::new(),
             exec_id: "e1".into(),
             after_offset: 2,
             tail_bytes: 4,
@@ -585,6 +602,7 @@ async fn signal_ends_a_running_command_and_the_record_names_it() -> Result {
 
     h.client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "e1".into(),
             signal: 15,
         })
@@ -597,6 +615,7 @@ async fn signal_ends_a_running_command_and_the_record_names_it() -> Result {
     let again = h
         .client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "e1".into(),
             signal: 15,
         })
@@ -604,6 +623,174 @@ async fn signal_ends_a_running_command_and_the_record_names_it() -> Result {
         .err()
         .ok_or("a signal to an ended command was accepted")?;
     assert_eq!(again.code(), Code::FailedPrecondition);
+    Ok(())
+}
+
+async fn start_with_input(
+    h: &mut Harness,
+    id: &str,
+    argv: &[&str],
+    timeout_seconds: u32,
+) -> Result {
+    h.client
+        .exec(ExecRequest {
+            exec_id: id.into(),
+            argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+            stdin: true,
+            timeout_seconds,
+            ..ExecRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+async fn write_input(
+    h: &mut Harness,
+    id: &str,
+    offset: u64,
+    data: &[u8],
+    close: bool,
+) -> std::result::Result<guest_agent::v1alpha1::WriteExecInputResponse, tonic::Status> {
+    Ok(h.client
+        .write_exec_input(WriteExecInputRequest {
+            container: String::new(),
+            exec_id: id.into(),
+            offset,
+            data: data.to_vec(),
+            close,
+        })
+        .await?
+        .into_inner())
+}
+
+#[tokio::test]
+async fn input_written_after_the_start_reaches_the_command_and_a_repeat_writes_nothing_twice()
+-> Result {
+    let mut h = Harness::start().await?;
+    start_with_input(&mut h, "e1", &["/bin/cat"], 0).await?;
+
+    let first = write_input(&mut h, "e1", 0, b"abc", false).await?;
+    assert_eq!(first.accepted_offset, 3);
+    // The same write again, and one that overlaps it, add only what is new.
+    assert_eq!(
+        write_input(&mut h, "e1", 0, b"abc", false)
+            .await?
+            .accepted_offset,
+        3
+    );
+    assert_eq!(
+        write_input(&mut h, "e1", 1, b"bcdef", false)
+            .await?
+            .accepted_offset,
+        6
+    );
+    let gap = write_input(&mut h, "e1", 9, b"x", false)
+        .await
+        .err()
+        .ok_or("a write past the end of the input was accepted")?;
+    assert_eq!(gap.code(), Code::InvalidArgument);
+
+    let closed = write_input(&mut h, "e1", 6, b"\n", true).await?;
+    assert!(closed.closed);
+    // A repeat of the close succeeds; a byte after it does not.
+    assert!(write_input(&mut h, "e1", 7, b"", true).await?.closed);
+    let late = write_input(&mut h, "e1", 7, b"x", false)
+        .await
+        .err()
+        .ok_or("a write after the close was accepted")?;
+    assert_eq!(late.code(), Code::FailedPrecondition);
+
+    let (chunks, record) = h.output("e1", 0).await?;
+    assert_eq!(stream_bytes(&chunks, OutputStream::Stdout), b"abcdef\n");
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert_eq!(record.exit_code, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_so_many_commands_run_at_once() -> Result {
+    let mut h = Harness::start().await?;
+    for n in 0..16 {
+        start_with_input(&mut h, &format!("s{n}"), &["/bin/sleep", "30"], 0).await?;
+    }
+    let refused = start_with_input(&mut h, "s16", &["/bin/sleep", "30"], 0)
+        .await
+        .err()
+        .ok_or("a seventeenth command started")?;
+    assert!(
+        refused.to_string().contains("resource exhausted"),
+        "{refused}"
+    );
+    // A command without an input is held to it too, and a repeat of a start is not new.
+    let plain = h
+        .exec("plain", &["/bin/sleep", "30"])
+        .await
+        .err()
+        .ok_or("a seventeenth command without an input started")?;
+    assert!(plain.to_string().contains("resource exhausted"), "{plain}");
+    start_with_input(&mut h, "s0", &["/bin/sleep", "30"], 0).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_entrypoint_is_not_one_of_the_commands_the_bound_counts() -> Result {
+    let mut h = Harness::start().await?;
+    h.exec("entrypoint", &["/bin/sleep", "30"]).await?;
+    for n in 0..16 {
+        start_with_input(&mut h, &format!("s{n}"), &["/bin/sleep", "30"], 0).await?;
+    }
+    let refused = h
+        .exec("s16", &["/bin/sleep", "30"])
+        .await
+        .err()
+        .ok_or("a seventeenth command started beside the entrypoint")?;
+    assert!(
+        refused.to_string().contains("resource exhausted"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn input_to_a_command_started_without_one_or_already_ended_is_refused() -> Result {
+    let mut h = Harness::start().await?;
+    h.exec("plain", &["/bin/sleep", "30"]).await?;
+    let none = write_input(&mut h, "plain", 0, b"x", false)
+        .await
+        .err()
+        .ok_or("input to a command with none was accepted")?;
+    assert_eq!(none.code(), Code::FailedPrecondition);
+
+    start_with_input(&mut h, "short", &["/bin/true"], 0).await?;
+    h.output("short", 0).await?;
+    let ended = write_input(&mut h, "short", 0, b"x", false)
+        .await
+        .err()
+        .ok_or("input to an ended command was accepted")?;
+    assert_eq!(ended.code(), Code::FailedPrecondition);
+
+    let absent = write_input(&mut h, "nope", 0, b"x", false)
+        .await
+        .err()
+        .ok_or("input to an unknown exec was accepted")?;
+    assert_eq!(absent.code(), Code::NotFound);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_past_its_time_limit_is_killed_and_the_record_says_so() -> Result {
+    let mut h = Harness::start().await?;
+    start_with_input(&mut h, "slow", &["/bin/sleep", "30"], 1).await?;
+
+    let (_, record) = h.output("slow", 0).await?;
+
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert_eq!(record.term_signal, 9);
+    assert!(record.timed_out);
+    // A command that ends by itself is not marked.
+    h.exec("quick", &["/bin/true"]).await?;
+    let (_, quick) = h.output("quick", 0).await?;
+    assert!(!quick.timed_out);
     Ok(())
 }
 
@@ -683,6 +870,7 @@ async fn a_signal_after_the_command_was_reaped_does_not_reach_a_process_id() -> 
     let late = h
         .client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "e1".into(),
             signal: 15,
         })
@@ -695,6 +883,7 @@ async fn a_signal_after_the_command_was_reaped_does_not_reach_a_process_id() -> 
     h.exec("e2", &["/bin/sleep", "30"]).await?;
     h.client
         .signal(SignalRequest {
+            container: String::new(),
             exec_id: "e2".into(),
             signal: 15,
         })
@@ -882,6 +1071,7 @@ async fn a_write_stream_that_ends_before_its_end_message_leaves_the_old_content(
     let parts = vec![
         WriteFileRequest {
             part: Some(write_file_request::Part::Start(WriteFileStart {
+                container: String::new(),
                 path: file.to_str().ok_or("path")?.into(),
                 owner: None,
             })),
@@ -1179,6 +1369,7 @@ async fn two_patches_from_one_base_apply_once_and_the_other_is_refused() -> Resu
         std::fs::write(&file, BEFORE)?;
         let (mut first, mut second) = (h.client.clone(), h.client.clone());
         let request = |expected: &[u8], diff: &str| PatchFileRequest {
+            container: String::new(),
             path: file.to_str().unwrap_or_default().into(),
             base_digest: digest_of(BEFORE),
             expected_digest: digest_of(expected),
@@ -1219,6 +1410,27 @@ async fn read_file_returns_the_content_in_chunks() -> Result {
 
     assert!(chunks.len() > 1, "{} chunk(s)", chunks.len());
     assert_eq!(chunks.concat(), content);
+    Ok(())
+}
+
+/// The node agent finds the ports a guest listens on by reading this table (ADR 0208): a file of
+/// `/proc`, whose size reads as zero, under a process's own number, since `/proc/net` is a link.
+#[tokio::test]
+async fn read_file_returns_the_kernels_table_of_listening_ports() -> Result {
+    let mut h = Harness::start().await?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let local = format!("0100007F:{:04X}", listener.local_addr()?.port());
+
+    let table = PathBuf::from(format!("/proc/{}/net/tcp", std::process::id()));
+    let table = String::from_utf8(h.read(&table).await?.concat())?;
+
+    let listens = table.lines().any(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        fields.get(1) == Some(&local.as_str()) && fields.get(3) == Some(&"0A")
+    });
+    assert!(listens, "{local} does not listen in:\n{table}");
+    let link = h.read(Path::new("/proc/net/tcp")).await.err();
+    assert_eq!(link.ok_or("a link was read")?.code(), Code::InvalidArgument);
     Ok(())
 }
 
@@ -1328,7 +1540,7 @@ fn tree(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 #[tokio::test]
-async fn a_read_follows_a_link_and_a_write_replaces_the_link_at_the_final_component() -> Result {
+async fn a_write_replaces_a_link_at_the_final_component_and_leaves_its_target() -> Result {
     let mut h = Harness::start().await?;
     let real = h.path("real");
     let link = h.path("link");
@@ -1336,7 +1548,6 @@ async fn a_read_follows_a_link_and_a_write_replaces_the_link_at_the_final_compon
     std::os::unix::fs::symlink(&real, &link)?;
     assert!(std::fs::symlink_metadata(&link)?.is_symlink());
 
-    assert_eq!(h.read(&link).await?.concat(), BEFORE);
     h.write(&link, b"written at the link").await?;
 
     assert!(
@@ -1352,6 +1563,99 @@ async fn a_read_follows_a_link_and_a_write_replaces_the_link_at_the_final_compon
     // Control: a write to the target itself replaces it.
     h.write(&real, b"written at the target").await?;
     assert_eq!(std::fs::read(&real)?, b"written at the target");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_refuses_a_link_at_the_final_component() -> Result {
+    let mut h = Harness::start().await?;
+    let real = h.path("real");
+    let link = h.path("link");
+    let dangling = h.path("dangling");
+    std::fs::write(&real, BEFORE)?;
+    std::os::unix::fs::symlink(&real, &link)?;
+    std::os::unix::fs::symlink(h.path("missing"), &dangling)?;
+    for planted in [&link, &dangling] {
+        assert!(std::fs::symlink_metadata(planted)?.is_symlink());
+    }
+
+    for linked in [&link, &dangling] {
+        let refused = h
+            .read(linked)
+            .await
+            .err()
+            .ok_or("a read through a link was accepted")?;
+        assert_eq!(refused.code(), Code::InvalidArgument);
+        assert_eq!(expected_kind(&refused)?, EntryKind::File);
+    }
+    // Control: the same read of the target itself is served.
+    assert_eq!(h.read(&real).await?.concat(), BEFORE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_refuses_a_link_at_an_inner_component() -> Result {
+    let mut h = Harness::start().await?;
+    let outside = tempfile::tempdir()?;
+    std::fs::write(outside.path().join("f"), BEFORE)?;
+    let inner = h.path("inner");
+    std::os::unix::fs::symlink(outside.path(), &inner)?;
+    // A relative link to a directory beside it, which stays beneath the root, the same.
+    std::fs::create_dir(h.path("sibling"))?;
+    std::fs::write(h.path("sibling/f"), BEFORE)?;
+    let relative = h.path("relative");
+    std::os::unix::fs::symlink("sibling", &relative)?;
+    // A link below a real directory, and a file where the path needs a directory.
+    std::fs::create_dir(h.path("real"))?;
+    std::os::unix::fs::symlink(outside.path(), h.path("real/deep"))?;
+    std::fs::write(h.path("plain"), BEFORE)?;
+    for planted in [&inner, &relative, &h.path("real/deep")] {
+        assert!(std::fs::symlink_metadata(planted)?.is_symlink());
+    }
+
+    for through in [
+        inner.join("f"),
+        relative.join("f"),
+        h.path("real/deep/f"),
+        inner.join("missing/f"),
+    ] {
+        let refused = h
+            .read(&through)
+            .await
+            .err()
+            .ok_or("a read through a link was accepted")?;
+        assert_eq!(refused.code(), Code::InvalidArgument, "{through:?}");
+        assert_eq!(
+            expected_kind(&refused)?,
+            EntryKind::Directory,
+            "{through:?}"
+        );
+    }
+    let plain = h
+        .read(&h.path("plain/f"))
+        .await
+        .err()
+        .ok_or("a read below a file was accepted")?;
+    assert_eq!(expected_kind(&plain)?, EntryKind::Directory);
+    // Control: the same read by the directory's own path is served.
+    assert_eq!(h.read(&outside.path().join("f")).await?.concat(), BEFORE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_refuses_a_path_with_a_parent_component_or_naming_only_the_root() -> Result {
+    let mut h = Harness::start().await?;
+    std::fs::create_dir(h.path("d"))?;
+    std::fs::write(h.path("f"), BEFORE)?;
+    // The agent's refusal of these carries no detail: the daemon refuses them first (ADR 0103).
+    for refused in [h.path("d/../f"), PathBuf::from("/")] {
+        let status = h
+            .read(&refused)
+            .await
+            .err()
+            .ok_or("an unclean path was accepted")?;
+        assert_eq!(status.code(), Code::InvalidArgument, "{refused:?}");
+    }
     Ok(())
 }
 
@@ -1675,6 +1979,7 @@ async fn a_request_over_the_size_limit_is_refused_and_one_under_it_is_served() -
     let file = h.path("f");
     std::fs::write(&file, BEFORE)?;
     let patch_of = |size: usize| PatchFileRequest {
+        container: String::new(),
         path: file.to_str().unwrap_or_default().into(),
         base_digest: digest_of(BEFORE),
         expected_digest: digest_of(AFTER),
@@ -1747,13 +2052,359 @@ async fn search_files_matches_a_glob_against_paths_below_the_directory() -> Resu
 }
 
 #[tokio::test]
-async fn health_answers_and_info_names_the_version_and_the_contracts_served() -> Result {
+async fn health_answers_and_hello_names_the_version_the_contracts_and_the_common_features() -> Result
+{
     let mut h = Harness::start().await?;
 
     h.client.health(HealthRequest {}).await?;
-    let info = h.client.info(InfoRequest {}).await?.into_inner();
+    let hello = h
+        .client
+        .hello(HelloRequest {
+            client_version: "0.0.0-test".into(),
+            features: vec![
+                "remove-file/v1".into(),
+                "plugins/v1".into(),
+                "display/v1".into(),
+                "terminal/v1".into(),
+            ],
+        })
+        .await?
+        .into_inner();
 
-    assert_eq!(info.agent_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(info.api_versions, ["v1alpha1"]);
+    assert_eq!(hello.agent_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(hello.api_versions, ["v1alpha1"]);
+    // Only what both serve, in the agent's order: the agent does not serve display/v1.
+    assert_eq!(
+        hello.features,
+        ["terminal/v1", "plugins/v1", "remove-file/v1"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn hello_to_a_client_that_serves_no_feature_of_the_agent_lists_none() -> Result {
+    let mut h = Harness::start().await?;
+
+    let hello = h
+        .client
+        .hello(HelloRequest {
+            client_version: "0.0.0-old".into(),
+            features: vec!["terminal/v2".into()],
+        })
+        .await?
+        .into_inner();
+
+    assert!(hello.features.is_empty(), "{:?}", hello.features);
+    assert_eq!(hello.api_versions, ["v1alpha1"]);
+    Ok(())
+}
+
+async fn start_on_terminal(
+    h: &mut Harness,
+    id: &str,
+    script: &str,
+    rows: u32,
+    columns: u32,
+) -> Result {
+    h.client
+        .exec(ExecRequest {
+            exec_id: id.into(),
+            argv: vec![SH.into(), "-c".into(), script.into()],
+            terminal: Some(TerminalSize { rows, columns }),
+            ..ExecRequest::default()
+        })
+        .await?;
+    Ok(())
+}
+
+async fn resize(
+    h: &mut Harness,
+    id: &str,
+    rows: u32,
+    columns: u32,
+) -> std::result::Result<(), tonic::Status> {
+    h.client
+        .resize_terminal(ResizeTerminalRequest {
+            container: String::new(),
+            exec_id: id.into(),
+            size: Some(TerminalSize { rows, columns }),
+        })
+        .await?;
+    Ok(())
+}
+
+/// Read the stream until its output so far contains `text`, and return that output.
+async fn read_until(stream: &mut Streaming<ReadExecOutputResponse>, text: &str) -> Result<String> {
+    let mut seen = Vec::new();
+    while !String::from_utf8_lossy(&seen).contains(text) {
+        match stream.message().await?.ok_or("the stream ended")?.part {
+            Some(read_exec_output_response::Part::Chunk(chunk)) => {
+                assert_eq!(
+                    chunk.stream(),
+                    OutputStream::Stdout,
+                    "a terminal's output is stdout"
+                );
+                seen.extend(chunk.data);
+            }
+            _ => {
+                return Err(format!(
+                    "the command ended before {text:?}: {:?}",
+                    String::from_utf8_lossy(&seen)
+                )
+                .into());
+            }
+        }
+    }
+    Ok(String::from_utf8_lossy(&seen).into_owned())
+}
+
+#[tokio::test]
+async fn a_command_on_a_terminal_reads_its_size_takes_input_and_sees_a_resize() -> Result {
+    let mut h = Harness::start().await?;
+    start_on_terminal(
+        &mut h,
+        "t1",
+        "[ -t 0 ] && [ -t 1 ] && echo on-a-terminal; stty size; read line; stty size; echo got-$line",
+        24,
+        80,
+    )
+    .await?;
+    let mut stream = h.output_from_the_start("t1").await?;
+    let first = read_until(&mut stream, "24 80").await?;
+    assert!(first.contains("on-a-terminal"), "{first:?}");
+
+    resize(&mut h, "t1", 40, 100).await?;
+    let taken = write_input(&mut h, "t1", 0, b"hello\n", false).await?;
+    assert_eq!(taken.accepted_offset, 6);
+
+    let (chunks, record) = collect_output(&mut stream).await?;
+    let rest = String::from_utf8_lossy(&stream_bytes(&chunks, OutputStream::Stdout)).into_owned();
+    assert!(rest.contains("40 100"), "{rest:?}");
+    assert!(rest.contains("got-hello"), "{rest:?}");
+    assert!(stream_bytes(&chunks, OutputStream::Stderr).is_empty());
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert_eq!(record.exit_code, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_terminal_session_ends_with_its_command_and_then_takes_no_resize_or_input() -> Result {
+    let mut h = Harness::start().await?;
+    start_on_terminal(&mut h, "t1", "echo ready; sleep 30", 24, 80).await?;
+    let mut stream = h.output_from_the_start("t1").await?;
+    read_until(&mut stream, "ready").await?;
+
+    // The terminal's hangup ends the shell, as closing a terminal window does.
+    h.client
+        .signal(SignalRequest {
+            container: String::new(),
+            exec_id: "t1".into(),
+            signal: 1,
+        })
+        .await?;
+    let (_, record) = collect_output(&mut stream).await?;
+    assert_eq!(record.status(), ExecStatus::Exited);
+    assert_eq!(record.term_signal, 1);
+
+    let late = resize(&mut h, "t1", 30, 90)
+        .await
+        .err()
+        .ok_or("a resize of an ended terminal was accepted")?;
+    assert_eq!(late.code(), Code::FailedPrecondition);
+    let input = write_input(&mut h, "t1", 0, b"x", false)
+        .await
+        .err()
+        .ok_or("input to an ended terminal was accepted")?;
+    assert_eq!(input.code(), Code::FailedPrecondition);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_resize_needs_a_running_terminal_exec_and_a_size_of_one_to_65535() -> Result {
+    let mut h = Harness::start().await?;
+    start_with_input(&mut h, "piped", &["/bin/cat"], 0).await?;
+    start_on_terminal(&mut h, "t1", "sleep 30", 24, 80).await?;
+
+    let piped = resize(&mut h, "piped", 24, 80)
+        .await
+        .err()
+        .ok_or("a resize of an exec with no terminal was accepted")?;
+    assert_eq!(piped.code(), Code::FailedPrecondition);
+    let unknown = resize(&mut h, "absent", 24, 80)
+        .await
+        .err()
+        .ok_or("a resize of an unknown exec was accepted")?;
+    assert_eq!(unknown.code(), Code::NotFound);
+    for (rows, columns) in [(0, 80), (24, 65536)] {
+        let wrong = resize(&mut h, "t1", rows, columns)
+            .await
+            .err()
+            .ok_or("a resize to a size out of range was accepted")?;
+        assert_eq!(wrong.code(), Code::InvalidArgument);
+    }
+    let start = h
+        .client
+        .exec(ExecRequest {
+            exec_id: "t2".into(),
+            argv: vec!["/bin/true".into()],
+            terminal: Some(TerminalSize {
+                rows: 0,
+                columns: 80,
+            }),
+            ..ExecRequest::default()
+        })
+        .await
+        .err()
+        .ok_or("a terminal with no rows was started")?;
+    assert_eq!(start.code(), Code::InvalidArgument);
+    // The control: a size in range is taken.
+    resize(&mut h, "t1", 1, 65535).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_takes_a_file_a_link_and_an_empty_directory_and_not_a_links_target() -> Result {
+    let mut h = Harness::start().await?;
+    let real = h.path("real");
+    let link = h.path("link");
+    let empty = h.path("empty");
+    let file = h.path("file");
+    std::fs::write(&real, BEFORE)?;
+    std::fs::write(&file, BEFORE)?;
+    std::os::unix::fs::symlink(&real, &link)?;
+    std::fs::create_dir(&empty)?;
+    assert_eq!(
+        tree(h.dir.path())?,
+        ["empty", "file", "link", "real"]
+            .map(PathBuf::from)
+            .to_vec()
+    );
+
+    h.remove(&file).await?;
+    h.remove(&link).await?;
+    h.remove(&empty).await?;
+
+    assert_eq!(
+        tree(h.dir.path())?,
+        vec![PathBuf::from("real")],
+        "the file, the link and the empty directory are gone"
+    );
+    assert_eq!(
+        std::fs::read(&real)?,
+        BEFORE,
+        "the link's target is untouched"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_of_a_path_that_names_nothing_is_not_found_and_a_repeat_the_same() -> Result {
+    let mut h = Harness::start().await?;
+    let file = h.path("file");
+    std::fs::write(&file, BEFORE)?;
+    h.remove(&file).await?;
+
+    let again = h
+        .remove(&file)
+        .await
+        .err()
+        .ok_or("a second remove succeeded")?;
+    assert_eq!(again.code(), Code::NotFound);
+    let deeper = h
+        .remove(&h.path("missing/file"))
+        .await
+        .err()
+        .ok_or("a remove under a missing directory succeeded")?;
+    assert_eq!(deeper.code(), Code::NotFound);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_refuses_a_directory_that_is_not_empty_and_removes_nothing() -> Result {
+    let mut h = Harness::start().await?;
+    let dir = h.path("dir");
+    std::fs::create_dir(&dir)?;
+    std::fs::write(dir.join("f"), BEFORE)?;
+
+    let refused = h
+        .remove(&dir)
+        .await
+        .err()
+        .ok_or("a directory that is not empty was removed")?;
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+    assert_eq!(
+        tree(h.dir.path())?,
+        ["dir", "dir/f"].map(PathBuf::from).to_vec()
+    );
+    // Control: once it is empty the same remove takes it.
+    h.remove(&dir.join("f")).await?;
+    h.remove(&dir).await?;
+    assert!(tree(h.dir.path())?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_through_a_link_at_an_inner_component_removes_nothing() -> Result {
+    let mut h = Harness::start().await?;
+    let outside = tempfile::tempdir()?;
+    std::fs::write(outside.path().join("f"), BEFORE)?;
+    let inner = h.path("inner");
+    std::os::unix::fs::symlink(outside.path(), &inner)?;
+    assert!(std::fs::symlink_metadata(&inner)?.is_symlink());
+
+    let refused = h
+        .remove(&inner.join("f"))
+        .await
+        .err()
+        .ok_or("a remove through a link was accepted")?;
+    assert_eq!(refused.code(), Code::InvalidArgument);
+    assert_eq!(expected_kind(&refused)?, EntryKind::Directory);
+    let named = h
+        .remove(&h.path("file/f"))
+        .await
+        .err()
+        .ok_or("a remove under a regular file was accepted")?;
+    assert_eq!(
+        named.code(),
+        Code::NotFound,
+        "no file is there to be a component"
+    );
+    std::fs::write(h.path("file"), BEFORE)?;
+    let under_file = h
+        .remove(&h.path("file/f"))
+        .await
+        .err()
+        .ok_or("a remove under a regular file was accepted")?;
+    assert_eq!(expected_kind(&under_file)?, EntryKind::Directory);
+
+    assert_eq!(std::fs::read(outside.path().join("f"))?, BEFORE);
+    // Control: the same remove at the directory the link names is accepted.
+    h.remove(&outside.path().join("f")).await?;
+    assert!(tree(outside.path())?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_remove_refuses_a_path_with_a_parent_component_or_naming_only_the_root() -> Result {
+    let mut h = Harness::start().await?;
+    let file = h.path("file");
+    std::fs::write(&file, BEFORE)?;
+    for path in [
+        h.dir
+            .path()
+            .join("..")
+            .join(h.dir.path().file_name().ok_or("no name")?)
+            .join("file"),
+        PathBuf::from("/"),
+        PathBuf::from("relative"),
+    ] {
+        let refused = h
+            .remove(&path)
+            .await
+            .err()
+            .ok_or_else(|| format!("{} was accepted", path.display()))?;
+        assert_eq!(refused.code(), Code::InvalidArgument, "{}", path.display());
+    }
+    assert_eq!(std::fs::read(&file)?, BEFORE);
     Ok(())
 }

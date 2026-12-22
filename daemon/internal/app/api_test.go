@@ -78,7 +78,7 @@ func TestAPI_DrivesTheWholeLifecycle(t *testing.T) {
 	assert.Equal(t, "memory-cpu", info.GetDrivers()[0].GetCpuModel())
 	assert.ElementsMatch(t, []v1alpha2.Capability{
 		v1alpha2.Capability_CAPABILITY_SNAPSHOT, v1alpha2.Capability_CAPABILITY_CONSOLE, v1alpha2.Capability_CAPABILITY_DISK_HOTPLUG,
-		v1alpha2.Capability_CAPABILITY_CPU_RESIZE, v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE,
+		v1alpha2.Capability_CAPABILITY_CPU_RESIZE, v1alpha2.Capability_CAPABILITY_MEMORY_RESIZE, v1alpha2.Capability_CAPABILITY_NESTED_VIRTUALIZATION,
 	}, info.GetDrivers()[0].GetCapabilities())
 	assert.EqualValues(t, 4, info.GetCapacity().GetCpus(), "the memory substitute's capacity")
 	n.app.Substitutes.Capacity.Set(nodecapacity.Capacity{CPUs: 9})

@@ -51,7 +51,7 @@ func (f *filler) fill(v reflect.Value) {
 		// A time is an instant in UTC, as the store reads one back.
 		v.Set(reflect.ValueOf(time.Date(2026, 11, 11, 12, 34, 56, f.number(), time.UTC)))
 		return
-	case reflect.TypeFor[machine.State](), reflect.TypeFor[machine.Protocol](), reflect.TypeFor[machine.ExecStatus](), reflect.TypeFor[machine.ProbeKind]():
+	case reflect.TypeFor[machine.State](), reflect.TypeFor[machine.Protocol](), reflect.TypeFor[machine.ExecStatus](), reflect.TypeFor[machine.ProbeKind](), reflect.TypeFor[machine.VolumeMedium](), reflect.TypeFor[machine.ContainerState]():
 		// An enum holds one of its own values; 2 is one of each.
 		v.SetInt(2)
 		return

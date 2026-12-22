@@ -50,6 +50,16 @@ func oifnameNotStarting(prefix string) []expr.Any {
 	return []expr.Any{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, cmp(expr.CmpOpNeq, []byte(prefix))}
 }
 
+// oifnameStarting matches an output interface whose name starts with prefix.
+func oifnameStarting(prefix string) []expr.Any {
+	return []expr.Any{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, cmp(expr.CmpOpEq, []byte(prefix))}
+}
+
+// iifnameStarting matches an input interface whose name starts with prefix.
+func iifnameStarting(prefix string) []expr.Any {
+	return []expr.Any{&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1}, cmp(expr.CmpOpEq, []byte(prefix))}
+}
+
 // nfprotoIs matches the family of the packet, which an inet chain must do
 // before it reads an address.
 func nfprotoIs(family byte) []expr.Any {
@@ -161,6 +171,16 @@ func ctStateIs(states uint32) []expr.Any {
 	}
 }
 
+// markHas matches a packet whose mark holds every bit of mark.
+func markHas(mark uint32) []expr.Any {
+	m := binaryutil.NativeEndian.PutUint32(mark)
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: m, Xor: make([]byte, 4)},
+		cmp(expr.CmpOpEq, m),
+	}
+}
+
 // skuidIn matches a packet whose socket belongs to a user in the inclusive
 // range. The user is in host byte order, so it is converted before it is
 // compared.
@@ -171,6 +191,15 @@ func skuidIn(first, last uint32) []expr.Any {
 		&expr.Byteorder{SourceRegister: 1, DestRegister: 1, Op: expr.ByteorderHton, Len: 4, Size: 4},
 		cmp(expr.CmpOpGte, be(first)),
 		cmp(expr.CmpOpLte, be(last)),
+	}
+}
+
+// dnatTo translates an IPv4 packet's destination to the address and port.
+func dnatTo(a netip.Addr, port uint16) []expr.Any {
+	return []expr.Any{
+		&expr.Immediate{Register: 1, Data: a.AsSlice()},
+		&expr.Immediate{Register: 2, Data: be16(port)},
+		&expr.NAT{Type: expr.NATTypeDestNAT, Family: unix.NFPROTO_IPV4, RegAddrMin: 1, RegProtoMin: 2, Specified: true},
 	}
 }
 

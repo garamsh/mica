@@ -55,7 +55,7 @@ func TestDescribe_StatesTheProcessAndWhatItNeedsOpen(t *testing.T) {
 		{Host: "/disks/root.img", In: "/disk/1"},
 	}, p.BootFiles)
 	assert.Equal(t, n.cfg.BinarySHA256, p.ExecutableSHA256)
-	assert.Equal(t, machine.ProcessOverhead{MemoryBytes: 128 << 20, Tasks: 2 + 16 + 2, CPUs: 1}, p.Overhead)
+	assert.Equal(t, machine.ProcessOverhead{MemoryBytes: 128 << 20, Tasks: 2 + 16 + 2, CPUs: 0.25}, p.Overhead)
 }
 
 func TestDescribe_ConfiguresEachPartOfTheVMFromTheSpec(t *testing.T) {
@@ -78,8 +78,9 @@ func TestDescribe_ConfiguresEachPartOfTheVMFromTheSpec(t *testing.T) {
 }
 
 // A ceiling above the resources is the VM's maximum vCPUs and a virtio-mem
-// region the size of the difference; with no ceiling, or one equal to the
-// resources, there is no region to plug (ADR 0029).
+// region the size of the difference, rounded up to the 128 MiB the VMM takes;
+// with no ceiling, or one equal to the resources, there is no region to plug
+// (ADR 0029).
 func TestArgs_ConfigureTheCeilingAsMaxVCPUsAndAVirtioMemRegion(t *testing.T) {
 	n := newNode(t)
 	tests := []struct {
@@ -93,6 +94,10 @@ func TestArgs_ConfigureTheCeilingAsMaxVCPUsAndAVirtioMemRegion(t *testing.T) {
 		{"a ceiling above the vCPUs only", machine.Resources{VCPUs: 8}, "amd64",
 			"boot=2,max=8", "size=256M"},
 		{"a ceiling above the memory only", machine.Resources{MemoryBytes: 512 << 20}, "amd64",
+			"boot=2,max=2", "size=256M,hotplug_method=virtio-mem,hotplug_size=256M"},
+		{"a memory ceiling 64 MiB above the resources, a region of 128 MiB", machine.Resources{MemoryBytes: 320 << 20}, "amd64",
+			"boot=2,max=2", "size=256M,hotplug_method=virtio-mem,hotplug_size=128M"},
+		{"a memory ceiling 130 MiB above the resources, a region of 256 MiB", machine.Resources{MemoryBytes: 386 << 20}, "amd64",
 			"boot=2,max=2", "size=256M,hotplug_method=virtio-mem,hotplug_size=256M"},
 		{"a ceiling equal to the resources", machine.Resources{VCPUs: 2, MemoryBytes: 256 << 20}, "amd64",
 			"boot=2,max=2", "size=256M"},
@@ -358,4 +363,20 @@ func TestInfo_ReportsTheLongestCommandLineDescribeAccepts(t *testing.T) {
 	spec.CommandLine += "a"
 	_, err = n.driver.Describe(context.Background(), "m1", spec)
 	require.ErrorContains(t, err, "command line")
+}
+
+// A boot with a host directory has a virtio-fs device on the virtiofsd's socket
+// in the run directory and shared guest memory; one without has neither (ADR 0110).
+func TestArgs_HostDirectory(t *testing.T) {
+	spec := machine.BootSpec{Resources: machine.Resources{VCPUs: 1, MemoryBytes: 256 << 20}}
+	plain := strings.Join(cloudhypervisor.Args(spec, "amd64"), " ")
+	assert.NotContains(t, plain, "--fs")
+	assert.NotContains(t, plain, "shared=on")
+
+	spec.HostDirectory = &machine.HostDirectory{Path: "/srv/a", MountPath: "/work", UID: 1001, GID: 1001}
+	shared := cloudhypervisor.Args(spec, "amd64")
+	i := slices.Index(shared, "--fs")
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, "tag=host,socket=/run/virtiofsd.sock", shared[i+1])
+	assert.Contains(t, shared, "size=256M,shared=on")
 }

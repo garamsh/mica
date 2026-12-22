@@ -1,0 +1,30 @@
+# mvmd (ADR 0080). Each Machine's supervisor runs in /sys/fs/cgroup/mvmd-supervisors and each VMM
+# under /sys/fs/cgroup/mvmd-vmm, cgroups outside every unit's (ADR 0003 of the runtime), so the
+# default KillMode=control-group ends mvmd alone and a restart keeps the Machines running. The
+# supervisors' cgroup is made again at each start: /sys/fs/cgroup is not persistent.
+[Unit]
+Description=mvmd microVM runtime
+Documentation=https://github.com/garamsh/mvmd/blob/dev/docs/operations/install.md
+Requires=mvm-host-check.service
+After=mvm-host-check.service network-online.target
+Wants=network-online.target
+# The image cache, where var-lib-mvmd-images.mount puts it on a file system of its own (ADR 0087).
+RequiresMountsFor=/var/lib/mvmd/images
+
+[Service]
+Type=exec
+Slice=mvm.slice
+RuntimeDirectory=mvmd
+# mvmd runs as root with only the capabilities it, its supervisors and each virtiofsd use; the call
+# each one is for, and why the user stays root, are in docs/architecture/runtime.md §Privileges.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_IPC_LOCK CAP_KILL CAP_MKNOD CAP_NET_ADMIN CAP_SETFCAP CAP_SETGID CAP_SETPCAP CAP_SETUID CAP_SYS_ADMIN CAP_SYS_NICE CAP_SYS_PTRACE
+ExecStartPre=/usr/bin/mkdir -p /sys/fs/cgroup/mvmd-supervisors
+# The configuration is rendered at each start from the operator's template, the guest files the
+# installed mvm-guest package names and the VMMs the installed mvm-vmm-* packages name (ADR 0090), so
+# an upgrade that changes their digests needs no edit.
+ExecStartPre=/usr/bin/mvmctl gen mvmd-config --template /etc/mvmd/mvmd.json.tmpl --guest /usr/lib/mvmd/guest/guest.json --vmm-dir /usr/lib/mvmd/vmm --out /run/mvmd/config.json
+ExecStart=/usr/bin/mvmd -config /run/mvmd/config.json
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

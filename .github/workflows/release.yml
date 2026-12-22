@@ -1,7 +1,14 @@
 name: release
 
-# A pushed tag v* builds the release assets with `make release` and publishes them as a GitHub
-# Release named after the tag. workflow_dispatch repeats a run for a tag that already exists.
+# A pushed tag v* builds the release assets with `make release` and publishes them to the project's
+# release store (ADR 0095), under <prefix>/<tag>/ of an S3-compatible bucket, at the address
+# RELEASES_PUBLIC_URL serves; <prefix>/index.json lists the releases. workflow_dispatch repeats a
+# run for a tag that already exists. The store, its address and the secrets that write to it are
+# settings (the env block below), and no step names a vendor.
+# The assets include the .deb and .rpm packages (ADR 0080), the Arch package files (.pkg.tar.zst,
+# ADR 0086), among them the VMM packages of the pinned upstream binaries (ADR 0090), and the guest
+# kernel's source, .config and build scripts; the guest kernel is built in BuildKit, which the
+# hosted runner's Docker daemon runs.
 # The boot tests are `make test-firecracker`, `make test-cloud-hypervisor` and `make test-e2e`,
 # which ci.yml runs on a pull request; this workflow runs `make ci` on the tag, as naru's does.
 #
@@ -10,13 +17,48 @@ name: release
 # unless that tag exists and names the same commit as <tag>, so a release never goes out beside a
 # library version a client cannot fetch. The two tags are pushed together.
 #
-# A tag whose name contains "-" (v0.1.0-dev.1 or v0.1.0-rc.1) is published as a pre-release and
-# not as the latest release; any other tag is published as the latest.
+# A tag with "-" in its name (v0.1.0-dev.1 or v0.1.0-rc.1) is a pre-release, which the index says.
 #
-# A tag publishes once. A run for a tag whose release exists compares the new build's SHA256SUMS
-# with the published one: if they agree it uploads, signs and attests nothing, and if they differ
-# it fails. The publish job signs SHA256SUMS with cosign, keyless through this workflow's OIDC
-# identity, and attests the provenance of every asset in it.
+# The sign job signs the package files with the project's OpenPGP key (make sign-release, ADR 0106):
+# a header signature in each .rpm, a detached <file>.sig beside each Arch package, the public key as
+# mvmd.asc, and SHA256SUMS, written again over all of them, as SHA256SUMS.asc; it checks each
+# signature with the public key alone. The key is the armored OpenPGP secret key in the secret
+# PACKAGES_SIGNING_KEY and its passphrase in PACKAGES_SIGNING_PASSPHRASE (empty when the key has
+# none), secrets of the repository or of the environment `releases`. Only the owner holds the key;
+# nothing here makes one. Without the secret a pre-release is published unsigned with a notice, and
+# a release fails. Every signature is dated at the tag's commit (or the key's creation, if later), so
+# a second run of a tag signs to the same bytes.
+#
+# A tag publishes once. A run for a tag whose SHA256SUMS is published compares the new build's,
+# signed, with it: if they agree it uploads, signs and attests nothing more, and if they differ it
+# fails. The publish job signs SHA256SUMS with cosign, keyless through this workflow's OIDC
+# identity, and attests the provenance of every asset in it, then puts the files, SHA256SUMS last. The index job then adds the
+# tag to index.json. The store is written with a key that only the environment `releases`, which
+# only a v* tag deploys to, holds; GitHub holds no other copy of a release.
+#
+# The repository job builds the signed apt and dnf repositories (packaging/repository.sh) of every
+# release that is not a pre-release, read back from the store, and puts them under <prefix>/apt/
+# (ADR 0116). A pre-release changes none.
+#
+# The release also carries the install bundle (ADR 0120 item 4, ADR 0178), all at the tag's one
+# version: the Helm chart as mvmd-chart-<tag>.tgz, the same objects rendered as
+# mvmd-manifests-<tag>.yaml, and the Talos system extension of the shim, three of the assets above;
+# and, pushed to the registry, the OCI chart <CHART_REPOSITORY>/mvmd:<version>, which is the same
+# .tgz, and the images <IMAGE_PREFIX>/mvm-node:<tag> and <IMAGE_PREFIX>/mvm-controller:<tag>, which
+# the chart names, and the Talos extension, the same OCI layout tar copied to <IMAGE_PREFIX>/talos/mvmd-shim:<version> (ADR 0190), which stays an asset. The gateway's image is sluice's release, which sluice's workflow pushes and the
+# chart pins; this one builds none. The images job pushes after the files are published, signs each
+# image, the chart and the extension by digest with cosign, keyless, and writes their digests into the index entry
+# of the tag. The registry, its address and the secrets REGISTRY_USERNAME and REGISTRY_PASSWORD of
+# the environment `releases` are settings, as the store's. A tag's image, once pushed, is not
+# built or pushed again, and the chart's values name the registry the release pushes to or the
+# build fails.
+#
+# The plugins job builds the default plugins (ADR 0122 item 14: node, python, go, rust, docker,
+# display and git-trailer, plugins/release.sh), each on debian:bookworm and ubuntu:24.04 by digest, amd64 only, with
+# mvmctl plugin build against this release's own mvmd, which it installs from the release's packages
+# and starts on the runner's KVM; pushes them to <PLUGIN_PREFIX>/<id> under lib/plugin's tag
+# (ADR 0182) and signs each by its digest with cosign, keyless, as the images. A plugin whose tags
+# are all published is not built again: a change to it is a new version of its Feature.
 #
 # Moved by (every pin below): Dependabot (.github/dependabot.yml) proposes the bump of each action
 # SHA. The cosign version is moved by the PM, in a pull request that reads cosign's current
@@ -41,6 +83,35 @@ concurrency:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  # Where a release is put and where it is read: an S3-compatible store, addressed by path, and the
+  # public address its objects are served at. They are settings, repository or environment
+  # variables, and the values here are the ones that stand when none is set; a release store that
+  # moves changes them and nothing else (ADR 0095). The write-only key pair is the secrets
+  # RELEASES_ACCESS_KEY_ID and RELEASES_SECRET_ACCESS_KEY of the environment `releases`.
+  RELEASES_ENDPOINT: ${{ vars.RELEASES_ENDPOINT || 'https://s3.garam.sh' }}
+  RELEASES_BUCKET: ${{ vars.RELEASES_BUCKET || 'releases' }}
+  RELEASES_PREFIX: ${{ vars.RELEASES_PREFIX || 'mvmd' }}
+  RELEASES_REGION: ${{ vars.RELEASES_REGION || 'us-east-1' }}
+  RELEASES_PUBLIC_URL: ${{ vars.RELEASES_PUBLIC_URL || 'https://dl.garam.sh' }}
+  # The Cloudflare zone that serves RELEASES_PUBLIC_URL, whose cache a step purges (packaging/purge-cache.sh)
+  # right after it puts files there. The zone id is not a secret; the token that may purge is the
+  # secret CLOUDFLARE_PURGE_TOKEN of the environment `releases`.
+  CLOUDFLARE_ZONE_ID: 378f17032f7b9e9dff2e35d933d217a6
+  # Where the install bundle's images and OCI chart are pushed: the repository prefix of the images
+  # and the repository of the chart. The chart's values name the same prefix (deploy/helm/mvmd/
+  # values.yaml), which the build checks. The secrets are REGISTRY_USERNAME and REGISTRY_PASSWORD,
+  # which may push under the prefix.
+  IMAGE_PREFIX: ${{ vars.IMAGE_PREFIX || 'registry.garam.sh/mvmd' }}
+  CHART_REPOSITORY: ${{ vars.CHART_REPOSITORY || format('{0}/charts', vars.IMAGE_PREFIX || 'registry.garam.sh/mvmd') }}
+  # Where the default plugins are pushed, <PLUGIN_PREFIX>/<Feature id>: lib/plugin's
+  # DefaultRepositoryPrefix unless the setting replaces it (ADR 0182 item 2).
+  PLUGIN_PREFIX: ${{ vars.PLUGIN_PREFIX || 'registry.garam.sh/mvmd/plugins' }}
+  # The S3 client: the region the store signs for, the checksums an operation requires and no more,
+  # and no lookup of an instance's credentials.
+  AWS_DEFAULT_REGION: ${{ vars.RELEASES_REGION || 'us-east-1' }}
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  AWS_EC2_METADATA_DISABLED: "true"
 
 jobs:
   build:
@@ -107,15 +178,27 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-dependency-path: |
-            lib/runtimeapi/go.sum
-            tooling/protogen/go.sum
+            **/go.sum
 
-      # The checks of a contributor's tree, before any asset is built from it.
+      # The checks of a contributor's tree, before any asset is built from it, on a runner prepared
+      # as ci.yml's.
+      - uses: ./.github/actions/check-host
       - name: Check the tree
+        env:
+          TEST_TIMEOUT: 20m
         run: make ci
 
+      # The runner image's helm packages the chart and renders the manifests (make manifests).
       - name: Build the release assets
-        run: make release VERSION="$TAG"
+        env:
+          RELEASES_URL: ${{ env.RELEASES_PUBLIC_URL }}/${{ env.RELEASES_PREFIX }}
+        run: |
+          helm version --short
+          make release VERSION="$TAG"
+
+      # The chart and the manifests name this tag's images under the registry the images job pushes to.
+      - name: Check the install bundle names this release's images
+        run: packaging/bundle/check.sh "$TAG" build/bundle "$IMAGE_PREFIX"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -124,84 +207,130 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  # The signing key is given to this job alone, which runs only the signing tool over the built
+  # assets. The environment `releases`, which only a v* tag deploys to, may hold the key's secrets.
+  sign:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment: releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      # Go for the signing tool; Moved by Dependabot as in .github/actions/setup.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: tooling/packages/go.sum
+
+      # The distribution's rpm, not pinned: rpmsign and rpmkeys. gpg and gpgv are the runner image's.
+      - name: Install rpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          rpm --version
+          gpg --version | head -n 1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: build/release
+
+      - name: Sign the package files
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+          PACKAGES_SIGNING_PASSPHRASE: ${{ secrets.PACKAGES_SIGNING_PASSPHRASE }}
+        run: make sign-release VERSION="$TAG"
+
+      # The fingerprint a user compares with the one garam.sh shows, in the run's summary.
+      - name: Record the signing key
+        run: |
+          if [ ! -e build/release/SHA256SUMS.asc ]; then
+            echo "::notice::sign: the secret PACKAGES_SIGNING_KEY is not set, so the package files of the pre-release $TAG are not signed; SHA256SUMS and its cosign signature cover them"
+            exit 0
+          fi
+          {
+            echo "Signed with the key below; compare its fingerprint with the one garam.sh shows."
+            echo '```'
+            gpg --show-keys --with-fingerprint build/release/mvmd.asc
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signed
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The environment holds the secrets of the release store, which only a v* tag may use (its
+    # deployment rule). A run for a tag by workflow_dispatch is the tag's too.
+    environment: releases
     permissions:
-      contents: write
       # id-token: the keyless signature and the provenance attestation are made with this run's
       # OIDC token. attestations: the attestation is stored with the repository.
       id-token: write
       attestations: write
-    env:
-      COMMIT: ${{ needs.build.outputs.commit }}
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
+          name: release-signed
           path: release
 
-      # The assets and their SHA256SUMS and nothing else; the signature bundle is added below, and
-      # is not in SHA256SUMS because it signs it.
+      # The assets and their SHA256SUMS and nothing else: signed, 28 assets, the 6 Arch packages'
+      # .sig files and mvmd.asc, with SHA256SUMS.asc beside SHA256SUMS; unsigned (a pre-release
+      # without the key), the 28 assets. The cosign bundle is added below, and is not in SHA256SUMS
+      # because it signs it.
       - name: Check the assets against SHA256SUMS
         working-directory: release
         run: |
           sha256sum --check SHA256SUMS
           n=$(ls | wc -l)
-          echo "release: $n file(s), SHA256SUMS lists $(wc -l <SHA256SUMS)"
-          [ "$n" -eq 5 ] || { echo "release: expected 4 assets and SHA256SUMS" >&2; exit 1; }
+          listed=$(wc -l <SHA256SUMS)
+          echo "release: $n file(s), SHA256SUMS lists $listed"
+          if [ -e SHA256SUMS.asc ]; then
+            [ "$n" -eq 37 ] && [ "$listed" -eq 35 ] \
+              || { echo "release: expected 28 assets, 6 .sig files, mvmd.asc, SHA256SUMS and SHA256SUMS.asc" >&2; exit 1; }
+          else
+            case "$TAG" in
+              *-*) ;;
+              *) echo "release: $TAG is not a pre-release and its files are not signed" >&2; exit 1 ;;
+            esac
+            [ "$n" -eq 29 ] && [ "$listed" -eq 28 ] || { echo "release: expected 28 assets and SHA256SUMS" >&2; exit 1; }
+          fi
 
-      # A tag publishes once. If the tag's release exists, its SHA256SUMS must be this build's, and
-      # then nothing is uploaded, signed or attested again; a release without SHA256SUMS is not
-      # repaired here.
+      # A tag publishes once. SHA256SUMS is the last file a publication puts, so a tag with one is
+      # complete. It is read from the public address, which is what a user reads. If it is there it
+      # must be this build's, and then nothing is uploaded, signed or attested again; a run that
+      # stopped before SHA256SUMS is put leaves a tag that is published again, over what it put.
       - name: Compare with the release already published for the tag
         id: existing
         run: |
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release: $TAG has no release yet"
-            echo "identical=false" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
           mkdir published
-          gh release download "$TAG" --pattern SHA256SUMS --dir published || true
-          if [ ! -s published/SHA256SUMS ]; then
-            echo "release: the release of $TAG has no SHA256SUMS, so it cannot be compared; if nobody has used it, delete it (gh release delete $TAG) and run again" >&2
-            exit 1
-          fi
+          url="$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/$TAG/SHA256SUMS"
+          code=$(curl -sS --retry 3 -o published/SHA256SUMS -w '%{http_code}' "$url")
+          case "$code" in
+            404)
+              echo "release: $TAG has no release yet"
+              echo "identical=false" >>"$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            200) ;;
+            *) echo "release: $url answered $code" >&2; exit 1 ;;
+          esac
           if ! diff published/SHA256SUMS release/SHA256SUMS; then
             echo "release: this build of $TAG differs from the published release in the lines above" >&2
             exit 1
           fi
           echo "release: $TAG is already published and this build agrees with it; nothing to upload, sign or attest"
           echo "identical=true" >>"$GITHUB_OUTPUT"
-
-      - name: Write the release notes
-        if: steps.existing.outputs.identical != 'true'
-        run: |
-          {
-            echo "Commit $COMMIT."
-            echo
-            echo "The Go library of the runtime API is \`github.com/$GH_REPO/lib/runtimeapi\` at \`$TAG\`, tagged \`lib/runtimeapi/$TAG\`."
-            echo
-            echo "SHA256SUMS lists every asset and SHA256SUMS.sigstore.json is its cosign signature, made keyless with this workflow's identity. Verify it with:"
-            echo
-            echo '```'
-            echo "cosign verify-blob --bundle SHA256SUMS.sigstore.json \\"
-            echo "  --certificate-identity \"https://github.com/$GH_REPO/.github/workflows/release.yml@refs/tags/$TAG\" \\"
-            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS"
-            echo "sha256sum --check SHA256SUMS"
-            echo '```'
-            echo
-            echo "SHA-256 of each asset:"
-            echo
-            echo '```'
-            cat release/SHA256SUMS
-            echo '```'
-          } >notes.md
-          cat notes.md
 
       # cosign signs SHA256SUMS keyless: Fulcio issues a certificate for this workflow's OIDC
       # identity, and the bundle holds the signature, the certificate and the Rekor entry. SHA256SUMS
@@ -224,16 +353,457 @@ jobs:
         with:
           subject-checksums: release/SHA256SUMS
 
-      - name: Publish the release
+      # Every file is put under <prefix>/<tag>/, SHA256SUMS last, as immutable: a tag is never put
+      # over. `aws s3 cp` of one file to a full key lists nothing, which the key could not do; it
+      # puts a file above 64 MB as a multipart upload, since Cloudflare caps a request at 100 MB.
+      # The store never deletes a file, and the key may write only under the prefix.
+      - name: Upload the release
+        if: steps.existing.outputs.identical != 'true'
+        working-directory: release
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_ACCESS_KEY }}
+        run: |
+          test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY" \
+            || { echo "release: the environment releases lacks the secrets RELEASES_ACCESS_KEY_ID and RELEASES_SECRET_ACCESS_KEY" >&2; exit 1; }
+          aws --version
+          aws configure set default.s3.addressing_style path
+          aws configure set default.s3.multipart_threshold 64MB
+          aws configure set default.s3.multipart_chunksize 64MB
+          put() {
+            aws s3 cp --endpoint-url "$RELEASES_ENDPOINT" --only-show-errors \
+              --cache-control 'public, max-age=31536000, immutable' \
+              "$1" "s3://$RELEASES_BUCKET/$RELEASES_PREFIX/$TAG/$1"
+            echo "release: uploaded $RELEASES_PREFIX/$TAG/$1"
+            echo "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/$TAG/$1" >>"$RUNNER_TEMP/purge-urls"
+          }
+          for f in *; do
+            case "$f" in
+              SHA256SUMS | SHA256SUMS.asc | SHA256SUMS.sigstore.json) ;;
+              *) put "$f" ;;
+            esac
+          done
+          if [ -e SHA256SUMS.asc ]; then put SHA256SUMS.asc; fi
+          put SHA256SUMS.sigstore.json
+          put SHA256SUMS
+
+      # The URLs the step above put, and the index, are purged from the CDN's cache. A job that put
+      # nothing (the tag's release is published already) purges nothing. The checkout goes to src/:
+      # the workspace holds release/ and published/, which a checkout of the root would clean away.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.existing.outputs.identical != 'true'
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          path: src
+          persist-credentials: false
+
+      - name: Purge the cache of the uploaded files
+        if: steps.existing.outputs.identical != 'true'
+        env:
+          CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
+        # The files are uploaded already, so a failed purge warns and does not fail the release.
+        run: |
+          if ! { cat "$RUNNER_TEMP/purge-urls"; echo "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json"; } | src/packaging/purge-cache.sh
+          then
+            echo "::warning::the cache purge failed; the files are uploaded and stale copies may be served until they expire"
+            echo "The cache purge of ${{ github.job }} failed after the upload. Purge by hand the URLs the job's log lists." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      # What a user is told to check: a file is the one SHA256SUMS lists, and SHA256SUMS the one this
+      # workflow signed, with cosign and, when the files are signed, with the published mvmd.asc
+      # alone. The first run of a tag is checked from outside by this step.
+      - name: Check the published files
         if: steps.existing.outputs.identical != 'true'
         run: |
-          # A tag with "-" is a pre-release and never the latest release.
-          case "$TAG" in
-            *-*) kind="--prerelease --latest=false" ;;
-            *) kind="" ;;
+          mkdir check
+          files="SHA256SUMS SHA256SUMS.sigstore.json"
+          if [ -e release/SHA256SUMS.asc ]; then files="$files SHA256SUMS.asc mvmd.asc"; fi
+          for f in $files; do
+            curl -fsS --retry 3 -o "check/$f" "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/$TAG/$f"
+          done
+          cmp check/SHA256SUMS release/SHA256SUMS
+          cosign verify-blob --bundle check/SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com check/SHA256SUMS
+          if [ -e check/mvmd.asc ]; then
+            gpg --batch --dearmor --output check/mvmd.gpg check/mvmd.asc
+            gpgv --keyring "$PWD/check/mvmd.gpg" check/SHA256SUMS.asc check/SHA256SUMS
+          fi
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+
+  # The images and the OCI chart are pushed once the release's files are published, so a release that
+  # failed publishes no image. The registry's secrets are the environment `releases`'s. Each is
+  # signed by its digest with cosign, keyless through this workflow's OIDC identity, as SHA256SUMS is.
+  # A tag whose image is in the registry is not built or pushed again: its digest is read, and
+  # signed again, which a run that stopped before signing needs.
+  images:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: releases
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      # Go for the programs of the images; Moved by Dependabot as in .github/actions/setup.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: |
+            **/go.sum
+
+      # The packages the node image holds, as the build job built them.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: "v3.1.6"
+
+      - name: Log in to the registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          test -n "$REGISTRY_USERNAME" && test -n "$REGISTRY_PASSWORD" \
+            || { echo "release: the environment releases lacks the secrets REGISTRY_USERNAME and REGISTRY_PASSWORD" >&2; exit 1; }
+          registry=${IMAGE_PREFIX%%/*}
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$registry" --username "$REGISTRY_USERNAME" --password-stdin
+          printf '%s' "$REGISTRY_PASSWORD" | helm registry login "$registry" --username "$REGISTRY_USERNAME" --password-stdin
+          docker buildx create --name release --driver docker-container --use
+
+      - name: Build and push the images
+        run: packaging/bundle/images.sh "$TAG" release images "$IMAGE_PREFIX"
+
+      # The chart is the release's mvmd-chart-<tag>.tgz, pushed as it is, so the OCI chart and the
+      # file are one chart. helm names the artifact after the chart (mvmd) and its version.
+      - name: Push the chart
+        run: |
+          version=${TAG#v}
+          ref="$CHART_REPOSITORY/mvmd:$version"
+          if docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' >chart-digest.json 2>/dev/null; then
+            digest=$(jq -r . chart-digest.json)
+            echo "release: $ref is published already, at $digest"
+          else
+            helm push "release/mvmd-chart-$TAG.tgz" "oci://$CHART_REPOSITORY" 2>&1 | tee helm-push.out
+            digest=$(sed -n 's/^Digest: *//p' helm-push.out)
+          fi
+          case "$digest" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "release: the chart has no digest: $digest" >&2; exit 1 ;; esac
+          jq --arg ref "$ref" --arg digest "$digest" '.images += [{name: "mvmd-chart", reference: $ref, digest: $digest}]' images/images.json >images/bundle.json
+
+      # The Talos extension is the release's mvmd-shim-talos-extension-<tag>-linux-amd64.oci.tar, an
+      # OCI image layout, copied to <prefix>/talos/mvmd-shim:<version> as it is, so a schematic or an
+      # installer names an image. The tar stays an asset. skopeo is the distribution's, not pinned,
+      # as the repository job's tools; it reads the login above.
+      - name: Push the Talos extension
+        run: |
+          command -v skopeo >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo; }
+          skopeo --version
+          packaging/bundle/talos-image.sh "$TAG" release images/bundle.json "$IMAGE_PREFIX"
+
+      - name: Sign the images, the chart and the Talos extension
+        run: |
+          jq -r '.images[] | "\(.reference | sub(":[^:/]*$"; ""))@\(.digest)"' images/bundle.json | while read -r ref; do
+            cosign sign --yes "$ref"
+            echo "release: signed $ref"
+          done
+
+      # What a user is told to check: each digest is signed by this workflow.
+      - name: Check the signatures
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          jq -r '.images[] | "\(.reference | sub(":[^:/]*$"; ""))@\(.digest)"' images/bundle.json | while read -r ref; do
+            cosign verify \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null
+            echo "release: $ref verifies"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-images
+          path: images/bundle.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # The default plugins are built once the release's files are published, from the release's own
+  # packages, so a release that failed publishes no plugin. The runner's KVM runs this release's
+  # mvmd; its runtime API makes each builder VM (ADR 0185). The node's fencing deadline is armed
+  # once by grpcurl, pinned by the SHA-256 of its release archive and moved by the PM with cosign.
+  plugins:
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment: releases
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      # Go for the KVM action's record; Moved by Dependabot as in .github/actions/setup.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: |
+            **/go.sum
+
+      - uses: ./.github/actions/kvm
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: "v3.1.6"
+
+      - name: Log in to the registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          test -n "$REGISTRY_USERNAME" && test -n "$REGISTRY_PASSWORD" \
+            || { echo "release: the environment releases lacks the secrets REGISTRY_USERNAME and REGISTRY_PASSWORD" >&2; exit 1; }
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "${PLUGIN_PREFIX%%/*}" --username "$REGISTRY_USERNAME" --password-stdin
+
+      # A plugin is built when any of its tags is not in the registry yet.
+      - name: Find the plugins to build
+        id: wanted
+        run: |
+          ids=$(plugins/release.sh tags "$PLUGIN_PREFIX" | while read -r tag; do
+            docker buildx imagetools inspect "$tag" >/dev/null 2>&1 || basename "${tag%%:*}"
+          done | sort -u | tr '\n' ' ')
+          echo "release: plugins to build: ${ids:-none}"
+          echo "ids=$ids" >>"$GITHUB_OUTPUT"
+
+      # Installs the release's mvmd, starts it, builds the plugins and stops it; it pushes nothing.
+      - name: Build the plugins
+        if: steps.wanted.outputs.ids != ''
+        uses: ./.github/actions/build-plugins
+        with:
+          packages: release
+          ids: ${{ steps.wanted.outputs.ids }}
+
+      - name: Push the plugins
+        if: steps.wanted.outputs.ids != ''
+        env:
+          IDS: ${{ steps.wanted.outputs.ids }}
+        run: plugins/release.sh push "$RUNNER_TEMP/plugins" "$PLUGIN_PREFIX"
+
+      # Every tag of the release is signed by its digest, those published by an earlier run too,
+      # which a run that stopped before signing needs.
+      - name: Sign the plugins
+        run: |
+          plugins/release.sh tags "$PLUGIN_PREFIX" | while read -r tag; do
+            digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' | jq -r .)
+            case "$digest" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "release: $tag has no digest: $digest" >&2; exit 1 ;; esac
+            echo "${tag%%:*}@$digest"
+          done >plugins.txt
+          while read -r ref; do
+            cosign sign --yes "$ref"
+            echo "release: signed $ref"
+          done <plugins.txt
+
+      - name: Check the signatures
+        env:
+          WORKFLOW_REF: ${{ github.ref }}
+        run: |
+          while read -r ref; do
+            cosign verify \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref" >/dev/null
+            echo "release: $ref verifies"
+          done <plugins.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-plugins
+          path: plugins.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # The index is put after every file of the tag, and by one run at a time, so two tags never read
+  # the same index and each put over the other's.
+  index:
+    needs: [build, sign, publish, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: releases
+    concurrency:
+      group: release-index
+      cancel-in-progress: false
+    env:
+      COMMIT: ${{ needs.build.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: release
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-images
+          path: images
+
+      # <prefix>/index.json lists every release: packaging/release-index.sh adds this tag's, with its images, keeps
+      # an identical one and refuses a differing one. A missing index (404) is the first.
+      - name: Add the release to the index
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_ACCESS_KEY }}
+        run: |
+          aws configure set default.s3.addressing_style path
+          key="$RELEASES_PREFIX/index.json"
+          # The key only writes, so the index is read where users read it.
+          url="$RELEASES_PUBLIC_URL/$key"
+          code=$(curl -sS --retry 3 -o index.json -w '%{http_code}' "$url")
+          case "$code" in
+            200) echo "release: read $url" ;;
+            404)
+              echo "release: $url does not exist yet; this is the first release"
+              rm -f index.json
+              ;;
+            *) echo "release: $url answered $code" >&2; exit 1 ;;
           esac
-          # The release of the tag does not exist (the step above failed on one that differs, and
-          # this step is skipped for one that agrees), so it is created, never edited or overwritten.
-          # shellcheck disable=SC2086
-          gh release create "$TAG" release/* --verify-tag --title "$TAG" --notes-file notes.md $kind
-          gh release view "$TAG" --json tagName,url,assets --jq '.tagName, .url, (.assets[] | "\(.name) \(.size)")'
+          packaging/release-index.sh index.json "$TAG" "$COMMIT" release images/bundle.json >index.new.json
+          cat index.new.json
+          aws s3api put-object --endpoint-url "$RELEASES_ENDPOINT" --bucket "$RELEASES_BUCKET" --key "$key" \
+            --body index.new.json --content-type application/json --cache-control 'public, max-age=60' --output text --query ETag >/dev/null
+          echo "release: put $key"
+
+      - name: Purge the cache of the index
+        env:
+          CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
+        # The index is put already, so a failed purge warns and does not fail the release.
+        run: |
+          if ! echo "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json" | packaging/purge-cache.sh
+          then
+            echo "::warning::the cache purge failed; the files are uploaded and stale copies may be served until they expire"
+            echo "The cache purge of ${{ github.job }} failed after the upload. Purge by hand the URLs the job's log lists." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check the published index
+        run: |
+          curl -fsS --retry 3 -o published.json "$RELEASES_PUBLIC_URL/$RELEASES_PREFIX/index.json"
+          jq -e --arg v "$TAG" '.releases | map(.version) | index($v) != null' published.json
+
+  # The repositories hold the packages of every release that is not a pre-release, so each run reads
+  # them back from the store, as a user does, and checks them against the SHA256SUMS of their release
+  # (packaging/repository-inputs.sh). The key only writes, so a package file is skipped when the
+  # public address already serves its bytes; the indexes are put over, with a short cache, and the
+  # file that makes a repository current last.
+  repository:
+    if: ${{ !contains(inputs.tag || github.ref_name, '-') }}
+    needs: [build, index]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: releases
+    concurrency:
+      group: release-repository
+      cancel-in-progress: false
+    env:
+      STORE: ${{ vars.RELEASES_PUBLIC_URL || 'https://dl.garam.sh' }}/${{ vars.RELEASES_PREFIX || 'mvmd' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          persist-credentials: false
+
+      # The distribution's tools, not pinned, as the sign job's rpm: dpkg-scanpackages, rpmsign and
+      # createrepo_c. gpg, gpgv, jq and curl are the runner image's.
+      - name: Install the repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev rpm createrepo-c
+          createrepo_c --version
+
+      - name: Read the packages of the releases
+        run: packaging/repository-inputs.sh "$STORE" packages
+
+      - name: Build the repositories
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+          PACKAGES_SIGNING_PASSPHRASE: ${{ secrets.PACKAGES_SIGNING_PASSPHRASE }}
+        run: make repository PACKAGES_DIR="$PWD/packages" REPOSITORY_DIR="$PWD/repository" REPOSITORY_URL="$STORE/apt"
+
+      - name: Upload the repositories
+        working-directory: repository
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_ACCESS_KEY }}
+        run: |
+          test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY" \
+            || { echo "repository: the environment releases lacks the secrets RELEASES_ACCESS_KEY_ID and RELEASES_SECRET_ACCESS_KEY" >&2; exit 1; }
+          aws configure set default.s3.addressing_style path
+          aws configure set default.s3.multipart_threshold 64MB
+          aws configure set default.s3.multipart_chunksize 64MB
+          # put <file> <cache-control>: the file at <prefix>/apt/<file>.
+          put() {
+            aws s3 cp --endpoint-url "$RELEASES_ENDPOINT" --only-show-errors --cache-control "$2" \
+              "$1" "s3://$RELEASES_BUCKET/$RELEASES_PREFIX/apt/$1"
+            echo "repository: uploaded $RELEASES_PREFIX/apt/$1"
+            echo "$STORE/apt/$1" >>"$RUNNER_TEMP/purge-urls"
+          }
+          # package <file>: a package file is put when the store does not serve these bytes. Size does
+          # not tell: an rpm signed again with another key keeps its size, and repodata/ lists the
+          # digest of the file built here (ADR 0206). A file the store does not serve differs too.
+          package() {
+            if curl -fs --retry 3 "$STORE/apt/$1" | cmp -s - "$1"; then
+              echo "repository: $1 is served already"
+            else
+              put "$1" 'public, max-age=31536000, immutable'
+            fi
+          }
+          short='public, max-age=60'
+          for f in deb/*.deb rpm/*.rpm; do package "$f"; done
+          # An index names the files above it, so it is put after them; the signed file of each
+          # repository, which makes it current, is last.
+          for f in mvmd.asc mvmd.gpg mvmd.repo mvmd.sources deb/Packages deb/Packages.gz deb/Release deb/Release.gpg; do put "$f" "$short"; done
+          put deb/InRelease "$short"
+          find rpm/repodata -type f ! -name 'repomd.xml*' | sort | while read -r f; do put "$f" 'public, max-age=31536000, immutable'; done
+          put rpm/repodata/repomd.xml "$short"
+          put rpm/repodata/repomd.xml.asc "$short"
+
+      # The URLs the step above put, and the index, are purged from the CDN's cache; a package it
+      # found served already is not among them.
+      - name: Purge the cache of the uploaded files
+        env:
+          CLOUDFLARE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
+        # The files are uploaded already, so a failed purge warns and does not fail the release.
+        run: |
+          if ! { cat "$RUNNER_TEMP/purge-urls"; echo "$STORE/index.json"; } | packaging/purge-cache.sh
+          then
+            echo "::warning::the cache purge failed; the files are uploaded and stale copies may be served until they expire"
+            echo "The cache purge of ${{ github.job }} failed after the upload. Purge by hand the URLs the job's log lists." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      # What a host checks, from the public address and with the key alone: apt's InRelease and
+      # dnf's repomd.xml against the key the repository publishes.
+      - name: Check the published repositories
+        run: |
+          mkdir check
+          for f in mvmd.gpg deb/InRelease deb/Release deb/Release.gpg rpm/repodata/repomd.xml rpm/repodata/repomd.xml.asc; do
+            mkdir -p "check/$(dirname "$f")"
+            curl -fsS --retry 3 -o "check/$f" "$STORE/apt/$f"
+          done
+          gpgv --keyring "$PWD/check/mvmd.gpg" check/deb/InRelease
+          gpgv --keyring "$PWD/check/mvmd.gpg" check/deb/Release.gpg check/deb/Release
+          gpgv --keyring "$PWD/check/mvmd.gpg" check/rpm/repodata/repomd.xml.asc check/rpm/repodata/repomd.xml
+          echo "repository: $STORE/apt serves repositories signed by the key of mvmd.gpg"

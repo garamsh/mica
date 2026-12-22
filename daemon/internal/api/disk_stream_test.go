@@ -28,7 +28,7 @@ func streamNode(t *testing.T, opts ...api.Option) (v1alpha2.RuntimeServiceClient
 	svc := machine.NewService(memory.NewDriver(info), memory.NewSupervision(), memory.NewNetwork(), disks, images, snapshots,
 		memory.NewGuest(0), memory.NewWallClock(time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)), store, memory.NewStartPermitter(),
 		machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), memory.NewEvents(), machine.WithKernels(memory.Kernels()), machine.WithCatalog(nodeCatalog))
-	srv := api.New(svc, nil, nil, info, capacitymemory.NewReader(nodecapacity.Capacity{}), nil, append([]api.Option{api.WithCatalog(nodeCatalog)}, opts...)...)
+	srv := api.New(svc, nodeCatalog, nil, nil, info, capacitymemory.NewReader(nodecapacity.Capacity{}), nil, opts...)
 	return dialThroughInterceptors(t, srv), disks
 }
 
@@ -108,7 +108,7 @@ func TestReadDisk_ThenCreateDiskFromStream_ReachTheService(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "copy", resp.GetDisk().GetId())
 	assert.Equal(t, uint64(4096), resp.GetDisk().GetSizeBytes())
-	assert.Equal(t, data, toDisks.Bytes("/disks/copy"))
+	assert.Equal(t, data, toDisks.ReadAt("/disks/copy", 0, 4096))
 
 	again, err := createFromStream(t, to, msgs...)
 	require.NoError(t, err, "a retry streams again and succeeds")

@@ -59,6 +59,8 @@ func TestConfig_Parses(t *testing.T) {
 		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1"}`,
 		`{"ipv6_prefix":"fd77::/64"}`,
 		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","ipv6_prefix":"fd77::/64","no_masquerade":["10.78.0.0/16","fd78::/48"]}`,
+		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","allow_prefixes":["192.168.0.0/24","fd00::/16"]}`,
+		`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"10.77.0.1","http_port":8080,"tls_port":8443,"dns_port":5353,"ports":[3128,8090]}}`,
 	} {
 		withNetwork, err := app.ParseConfig([]byte(networkConfig(section)))
 		require.NoError(t, err, section)
@@ -108,6 +110,8 @@ func TestConfig_Refuses(t *testing.T) {
 		{"a supervisor directory inside the state directory named like ..runs", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v/s","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","dir":"/v/s/..runs"}}`, "supervision.dir"},
 		{"a relative supervisor cgroup", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","cgroup":"c"}}`, "supervision.cgroup"},
 		{"a relative vmm cgroup", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"supervision":{"binary":"/b","vmm_cgroup":"vmm"}}`, "supervision.vmm_cgroup"},
+		{"a relative layer directory", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"layers":{"directory":"layers"}}`, "layers.directory"},
+		{"a layer directory that is not clean", `{"socket":{"path":"/s","mode":"0660"},"state_dir":"/v","driver":"memory","vmm_uid_range":{"first":1000,"count":10},"layers":{"directory":"/v/layers/"}}`, "layers.directory"},
 		{"a network that serves no family", networkConfig(`{}`), "serves neither"},
 		{"an IPv4 prefix that does not parse", networkConfig(`{"ipv4_prefix":"10.77.0.0","ipv4_gateway":"10.77.0.1"}`), "network.ipv4_prefix"},
 		{"an IPv4 prefix without a gateway", networkConfig(`{"ipv4_prefix":"10.77.0.0/24"}`), "network.ipv4_gateway"},
@@ -115,6 +119,9 @@ func TestConfig_Refuses(t *testing.T) {
 		{"a gateway outside the prefix", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"192.0.2.1"}`), "not inside"},
 		{"an IPv6 prefix that does not parse", networkConfig(`{"ipv6_prefix":"fd77::"}`), "network.ipv6_prefix"},
 		{"a resolver that does not parse", networkConfig(`{"ipv6_prefix":"fd77::/64","resolvers":["dns"]}`), "network.resolvers"},
+		{"an allowed prefix that does not parse", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","allow_prefixes":["192.168.0.0"]}`), `network.allow_prefixes: netip.ParsePrefix("192.168.0.0")`},
+		{"a gateway address that does not parse", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"gw","http_port":8080,"tls_port":8443,"dns_port":5353}}`), "network.gateway.address"},
+		{"a gateway without its DNS port", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","gateway":{"address":"10.77.0.1","http_port":8080,"tls_port":8443}}`), "a gateway port is 0"},
 		{"a no-masquerade entry that does not parse", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","no_masquerade":["10.78.0.0"]}`), `network.no_masquerade: netip.ParsePrefix("10.78.0.0")`},
 		{"a no-masquerade entry of a family the node does not serve", networkConfig(`{"ipv4_prefix":"10.77.0.0/24","ipv4_gateway":"10.77.0.1","no_masquerade":["fd78::/64"]}`), "no-masquerade prefix fd78::/64"},
 		{"a no-masquerade IPv4 entry on an IPv6-only node", networkConfig(`{"ipv6_prefix":"fd77::/64","no_masquerade":["10.78.0.0/16"]}`), "no-masquerade prefix 10.78.0.0/16"},

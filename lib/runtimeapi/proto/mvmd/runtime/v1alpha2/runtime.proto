@@ -23,6 +23,12 @@ service RuntimeService {
   rpc RestoreMachine(RestoreMachineRequest) returns (RestoreMachineResponse);
   rpc DeleteMachine(DeleteMachineRequest) returns (DeleteMachineResponse);
 
+  // Containers of a Pod-form Machine (release 10, ADR 0193).
+  rpc CreateContainer(CreateContainerRequest) returns (CreateContainerResponse);
+  rpc StartContainer(StartContainerRequest) returns (StartContainerResponse);
+  rpc StopContainer(StopContainerRequest) returns (StopContainerResponse);
+  rpc DeleteContainer(DeleteContainerRequest) returns (DeleteContainerResponse);
+
   // Disks and resources.
   rpc CreateDisk(CreateDiskRequest) returns (CreateDiskResponse);
   rpc ListDisks(ListDisksRequest) returns (ListDisksResponse);
@@ -37,6 +43,14 @@ service RuntimeService {
   rpc DetachDisk(DetachDiskRequest) returns (DetachDiskResponse);
   rpc SetResources(SetResourcesRequest) returns (SetResourcesResponse);
 
+  // Plugin layers and plugins (release 7, ADR 0180).
+  rpc AttachLayer(AttachLayerRequest) returns (AttachLayerResponse);
+  rpc DetachLayer(DetachLayerRequest) returns (DetachLayerResponse);
+  rpc ApplyPlugins(ApplyPluginsRequest) returns (ApplyPluginsResponse);
+
+  // Network policy (release 3).
+  rpc SetNetworkPolicy(SetNetworkPolicyRequest) returns (SetNetworkPolicyResponse);
+
   // Observation. These change nothing and can be repeated freely.
   rpc GetRuntimeInfo(GetRuntimeInfoRequest) returns (GetRuntimeInfoResponse);
   rpc InspectMachine(InspectMachineRequest) returns (InspectMachineResponse);
@@ -47,9 +61,12 @@ service RuntimeService {
   rpc Exec(ExecRequest) returns (ExecResponse);
   rpc ReadExecOutput(ReadExecOutputRequest) returns (stream ReadExecOutputResponse);
   rpc SignalExec(SignalExecRequest) returns (SignalExecResponse);
+  rpc WriteExecInput(WriteExecInputRequest) returns (WriteExecInputResponse);
+  rpc ResizeTerminal(ResizeTerminalRequest) returns (ResizeTerminalResponse);
   rpc ReadFile(ReadFileRequest) returns (stream ReadFileResponse);
   rpc WriteFile(stream WriteFileRequest) returns (WriteFileResponse);
   rpc PatchFile(PatchFileRequest) returns (PatchFileResponse);
+  rpc RemoveFile(RemoveFileRequest) returns (RemoveFileResponse);
   rpc ListFiles(ListFilesRequest) returns (stream ListFilesResponse);
   rpc SearchFiles(SearchFilesRequest) returns (stream SearchFilesResponse);
   rpc Console(stream ConsoleRequest) returns (stream ConsoleResponse);
@@ -76,7 +93,8 @@ service RuntimeService {
 // gRPC status code carries the kind for a caller that reads no details:
 // SUCCESS is OK, REJECTED is INVALID_ARGUMENT, NOT_FOUND is NOT_FOUND,
 // CONFLICT is ALREADY_EXISTS, PRECONDITION_FAILED is FAILED_PRECONDITION,
-// UNSUPPORTED is UNIMPLEMENTED, FAILED is INTERNAL.
+// UNSUPPORTED is UNIMPLEMENTED, FAILED is INTERNAL, EXHAUSTED is
+// RESOURCE_EXHAUSTED.
 enum OutcomeKind {
   OUTCOME_KIND_UNSPECIFIED = 0;
   OUTCOME_KIND_SUCCESS = 1;
@@ -90,6 +108,9 @@ enum OutcomeKind {
   // (runtime-api.md, Calling rules). Kept because removing a value is a new
   // version (runtime-api.md, Scope and version).
   OUTCOME_KIND_IN_PROGRESS = 8;
+  // A bound the daemon or the guest keeps is reached and nothing changed:
+  // too many commands running at once. Maps to RESOURCE_EXHAUSTED.
+  OUTCOME_KIND_EXHAUSTED = 9;
 }
 
 // Failure is the status detail of every non-OK call.
@@ -122,6 +143,11 @@ enum Capability {
   CAPABILITY_MEMORY_RESIZE = 4;
   CAPABILITY_CONSOLE = 5;
   CAPABILITY_DISK_RESIZE = 6;
+  // The Driver serves one host directory to a Machine's guest (ADR 0110).
+  CAPABILITY_HOST_DIRECTORY = 7;
+  // The Driver gives a Machine's guest nested virtualization, which a start
+  // asks for in Hardware (release 8, ADR 0180 item 7).
+  CAPABILITY_NESTED_VIRTUALIZATION = 8;
 }
 
 // ImageRef locates an image to pull: the repository to fetch it from and the
@@ -217,8 +243,10 @@ message Machine {
   // one its snapshot recorded for a Machine restored from it. Empty for a
   // Machine that has never booted.
   string kernel_digest = 11;
-  // The name of the node's guest kernel the Machine boots, recorded at Create.
-  // Empty for a Machine recorded before kernels had names, which boots the
+  // The name of the node's guest kernel the Machine's next start boots,
+  // recorded at Create, or at a restore: the name the node offers the
+  // snapshot's kernel_digest under, or its default when it offers it under
+  // none. Empty for a Machine recorded before kernels had names, which boots the
   // node's default.
   string kernel = 12;
   // The digest of the image the Machine was created or restored from, in the
@@ -262,6 +290,92 @@ message Machine {
   // did not report them.
   optional uint32 entrypoint_uid = 24;
   optional uint32 entrypoint_gid = 25;
+  // The host directory the Machine was created with (ADR 0110), absent when it
+  // has none.
+  HostDirectory host_directory = 26;
+  // What the Machine's Guest Agent said of itself at the Machine's last start,
+  // or what the snapshot a restored Machine came from recorded (ADR 0118 item
+  // 12). Kept through Stop and a restart of the daemon. Unset for a Machine
+  // that has never booted, an OS-form Machine, and one recorded before it
+  // existed.
+  GuestAgent guest_agent = 27;
+  // The cgroup the request set (release 2; a restore's, release 5), as it set
+  // it; empty when it set none.
+  string cgroup = 28;
+  // The entrypoint's end as the Guest Agent wrote it to the console when the
+  // Machine's VMM last ended with no call asking it to (release 2): the
+  // record that a read of the exec output "entrypoint" ends with, its status
+  // EXITED with exit_code or term_signal, NOT_STARTED or CUT_SHORT with the
+  // reason. Kept through a restart of the daemon and cleared when the Machine
+  // starts again. Unset for a Machine whose VMM has not ended on its own since
+  // its last start, one ended by a call (Stop, the fencing deadline, a lapsed
+  // fence), one whose console said nothing of the entrypoint, and an OS-form
+  // Machine.
+  ExecRecord entrypoint_end = 29;
+  // The plugin layers attached to the Machine (release 7, ADR 0180), in the
+  // order they were attached.
+  repeated Layer layers = 30;
+  // The hardware the Machine's last start that named one gave it, kept for its
+  // later starts (release 8, ADR 0180 item 7); absent for none.
+  Hardware hardware = 31;
+  // The Pod form's volumes (release 10, ADR 0193), absent for an image-form
+  // or OS-form Machine. A Pod-form Machine has no image_digest, env_names,
+  // files, working_dir or entrypoint; its probes are those of its containers,
+  // each result naming its container.
+  PodForm pod = 32;
+  // The Machine's containers (release 10), ordered by name, in every state of
+  // the Machine and in the record of a snapshot of it; empty for an image-form
+  // or OS-form Machine and for a Pod-form one with none.
+  repeated Container containers = 33;
+}
+
+// Hardware is what a start gives a Created or Stopped Machine beyond its
+// resources (ADR 0180 item 7).
+message Hardware {
+  // Nested virtualization, on a Driver that reports
+  // CAPABILITY_NESTED_VIRTUALIZATION.
+  bool nested_virtualization = 1;
+}
+
+// A plugin layer: a read-only EROFS file of the node's layer directory, named
+// by the digest of its content, which any number of Machines attach (ADR
+// 0180).
+message Layer {
+  // sha256:<64 lowercase hex digits>.
+  string digest = 1;
+  uint64 size_bytes = 2;
+  // The filesystem UUID the layer's EROFS superblock holds, in the
+  // 8-4-4-4-12 form.
+  string filesystem_uuid = 3;
+}
+
+// GuestAgent is a Guest Agent's version and the features it and the node both
+// serve, by name and major version, such as "terminal/v1" (runtime-api.md
+// §Guest access). A call that needs a feature the Machine's agent does not
+// serve is PRECONDITION_FAILED.
+message GuestAgent {
+  string version = 1;
+  repeated string features = 2;
+}
+
+// A host directory shared with a Machine's guest (ADR 0110). At Create only
+// path and mount_path are set; Inspect and List report them with the path as
+// the node resolved it and the owner's ids.
+message HostDirectory {
+  // An absolute, clean path on the node's host. The node resolves every link in
+  // it and allows only a directory strictly below the root its configuration
+  // names, owned by a user other than root, that no other Machine holds or
+  // lies inside or contains; anything else is REJECTED, naming the path, a node
+  // that allows none is PRECONDITION_FAILED, and a directory another Machine
+  // holds is CONFLICT naming it.
+  string path = 1;
+  // Where the guest mounts it: absolute and clean, not "/", not under /proc,
+  // /sys, /dev or /run/mvmd, and not a mount path of a disk of the Machine.
+  string mount_path = 2;
+  // Set by the node in Inspect and List: the uid and gid of the directory's
+  // owner, which every write of the guest lands as. Ignored at Create.
+  uint32 uid = 3;
+  uint32 gid = 4;
 }
 
 // OsBoot is the OS form of a Machine (ADR 0058): the guest boots a whole
@@ -353,6 +467,9 @@ message ProbeResult {
   // The first 1 KiB of the output of an ExecProbe's most recent run; empty for
   // the other kinds.
   bytes last_output = 7;
+  // The container whose probe this is (release 10); empty for a probe of an
+  // image-form Machine.
+  string container = 8;
 }
 
 // An environment variable of the entrypoint. The value may be secret: mvmd
@@ -492,6 +609,37 @@ message CreateMachineRequest {
   // A repeat of the request with other annotations is CONFLICT, as with any
   // other changed parameter.
   map<string, string> annotations = 23;
+  // Optional (ADR 0110). One host directory shared with the guest, read-write,
+  // fixed for the Machine's life. It needs the Driver's CAPABILITY_HOST_DIRECTORY
+  // and a node whose configuration allows a root; an OS-form Machine refuses it.
+  // A Machine that has one is not snapshotted (PRECONDITION_FAILED). A repeat of
+  // the request with another directory is CONFLICT, as with any changed
+  // parameter.
+  HostDirectory host_directory = 24;
+  // Optional (release 2). The cgroup v2 the Machine's VMM and its supervisor
+  // run in, in place of the node's own parents, so that what they use is
+  // accounted and limited where the client's other processes are. It takes
+  // the two forms an OCI runtime specification's linux.cgroupsPath does: a
+  // path from the cgroup v2 root, absolute and clean ("/kubepods/pod<uid>/<id>"),
+  // or the systemd form "<slice>:<prefix>:<name>", which names the cgroup
+  // "<prefix>-<name>.scope" under the slice's path ("a-b.slice" is
+  // "/a.slice/a-b.slice"). Any other text, and a systemd form whose slice is
+  // not a slice name, is REJECTED, naming the field. The cgroup's parent must
+  // exist when the Machine starts; mvmd makes the cgroup itself at each start,
+  // with "vmm" and "supervisor" below it, and removes the three once the VMM
+  // has ended. A start whose parent is gone fails and leaves the Machine
+  // Stopped. Empty keeps the node's own parents. Both forms of Machine accept
+  // it. A repeat of the request with another cgroup is CONFLICT, as with any
+  // changed parameter.
+  string cgroup = 25;
+  // Optional (release 10, ADR 0193). Present makes a Pod-form Machine: one VM
+  // whose guest runs nothing until a container is created in it. With it,
+  // root_disk_bytes is the root disk's size, as in the image form, and
+  // image_digest, command, args, env, user, files, working_dir, probes and
+  // os_boot must all be unset: a field set is REJECTED, naming it. resources,
+  // resource_ceiling, kernel, disks and network_policy mean what they mean for
+  // the image form. A repeat of the request with other volumes is CONFLICT.
+  PodForm pod = 26;
 }
 
 message CreateMachineResponse {
@@ -518,6 +666,11 @@ message StartMachineRequest {
   // user and working directory are not changed by a start. On a Machine that is
   // Running, present is accepted only when it equals what the record holds.
   RunUpdate run_update = 2;
+  // Optional (release 8). Present replaces the hardware of a Created or
+  // Stopped Machine for this start and its later ones; on a Running Machine it
+  // is PRECONDITION_FAILED unless it equals the Machine's, and hardware a
+  // Driver cannot give is UNSUPPORTED. Absent keeps the Machine's.
+  Hardware hardware = 3;
 }
 
 message StartMachineResponse {
@@ -558,17 +711,46 @@ message SnapshotMachineRequest {
 
 message SnapshotMachineResponse {
   string snapshot_id = 1;
+  // The digest of the snapshot's OCI manifest, "sha256:" and 64 lower-case hex
+  // digits (ADR 0118 item 8): the snapshot's reference, which Restore and
+  // Delete snapshot take in place of snapshot_id. A repeat returns the same.
+  string digest = 2;
 }
 
 message RestoreMachineRequest {
   // The new Machine's identifier, chosen by the client.
   string machine_id = 1;
   string request_id = 2;
+  // The snapshot, by its identifier, by its digest (snapshot_digest) or by
+  // both; at least one is set.
   string snapshot_id = 3;
   NetworkPolicy network_policy = 4;
   // Optional. The new Machine's routed prefixes, under the rules of
   // CreateMachineRequest.routed_prefixes. A snapshot carries none.
   repeated string routed_prefixes = 5;
+  // The digest of the snapshot's manifest, as SnapshotMachineResponse.digest
+  // gives it. Alone, it names the snapshot whose manifest has it, and one no
+  // snapshot has is not found; with snapshot_id, a snapshot of another digest
+  // is a failed precondition. A digest of another form is rejected. It is
+  // resolved to the identifier when the call is made, so a repeat after the
+  // snapshot is deleted is answered by snapshot_id alone.
+  string snapshot_digest = 6;
+  // Optional (release 5). The cgroup v2 the new Machine's VMM and its
+  // supervisor run in, under the rules of CreateMachineRequest.cgroup: the
+  // same two forms, the same refusal of other text, made below a parent that
+  // must exist, with "vmm" and "supervisor" below it, and removed once the VMM
+  // has ended. A snapshot carries none. A parent that is gone fails the
+  // restore, and no Machine exists. Empty keeps the node's own parents. A
+  // repeat of the request with another cgroup is CONFLICT.
+  string cgroup = 7;
+  // Optional (release 6). Gives the restored guest a new identity: this
+  // hostname, a machine ID drawn afresh, and the addresses the node assigns,
+  // so that two Machines restored from one snapshot share none of them. A DNS
+  // label of 1 to 63 lower-case letters, digits and hyphens, neither starting
+  // nor ending with a hyphen; any other text is INVALID_ARGUMENT. Empty keeps
+  // the snapshot's hostname and machine ID, as a wake from the node's disk
+  // does. A repeat of the request with another hostname is CONFLICT.
+  string hostname = 8;
 }
 
 message RestoreMachineResponse {
@@ -580,6 +762,192 @@ message DeleteMachineRequest {
 }
 
 message DeleteMachineResponse {}
+
+// PodForm is what a Pod-form Machine (release 10, ADR 0193) holds besides what
+// every Machine does: the volumes its containers mount.
+message PodForm {
+  // At most 64, each name used once.
+  repeated Volume volumes = 1;
+  // Kubernetes' shareProcessNamespace: every container's process and execs
+  // share one PID namespace of the Pod. Release 12 (runtime-api.md, RA-193).
+  bool share_process_namespace = 2;
+}
+
+enum VolumeMedium {
+  VOLUME_MEDIUM_UNSPECIFIED = 0;
+  // A directory of the Machine's root disk.
+  VOLUME_MEDIUM_DISK = 1;
+  // A tmpfs of the guest.
+  VOLUME_MEDIUM_MEMORY = 2;
+  // A Kubernetes image volume (KEP-4639): the OCI image named by
+  // Volume.image_digest, which the node holds, attached to the Machine
+  // read-only and bound read-only wherever a container mounts it. Release 11
+  // (runtime-api.md, RA-192).
+  VOLUME_MEDIUM_IMAGE = 3;
+}
+
+// Volume is a directory the containers of a Pod-form Machine share. It lives
+// as long as the Machine and is in every snapshot of it.
+message Volume {
+  // A DNS label: 1 to 63 lowercase letters, digits and '-', neither starting
+  // nor ending with '-'.
+  string name = 1;
+  // Unspecified is VOLUME_MEDIUM_DISK; any other value is REJECTED.
+  VolumeMedium medium = 2;
+  // The most the volume holds. Zero sets none: a disk volume then holds what
+  // the root disk has free, and a memory volume at most half the Machine's
+  // memory.
+  uint64 size_bytes = 3;
+  // The digest of the image of a VOLUME_MEDIUM_IMAGE volume, "sha256:" and 64
+  // lowercase hex digits; empty for every other medium. A volume of an image
+  // the node does not hold is NOT_FOUND, and its size_bytes is zero.
+  string image_digest = 4;
+}
+
+enum ContainerState {
+  CONTAINER_STATE_UNSPECIFIED = 0;
+  // Created and not started.
+  CONTAINER_STATE_CREATED = 1;
+  CONTAINER_STATE_RUNNING = 2;
+  // The process ended, or never started; exit says how.
+  CONTAINER_STATE_EXITED = 3;
+}
+
+// Container is one container of a Pod-form Machine as the Machine reports it.
+message Container {
+  // The client's identifier for it, unique in the Machine.
+  string name = 1;
+  // The Kubernetes name of the container.
+  string kubernetes_name = 2;
+  // The digest of the container's image, in the form ImageRef.digest has.
+  string image_digest = 3;
+  ContainerState state = 4;
+  // The container's process's end, as an exec record of the exec ID
+  // "entrypoint": status EXITED with exit_code, or term_signal when a signal
+  // ended it, or NOT_STARTED with the reason. A container in a VM that ended
+  // under it is EXITED with exit_code 255. Unset until the container exits.
+  ExecRecord exit = 5;
+  // When the container's process started, and when it ended; unset until each
+  // happens.
+  google.protobuf.Timestamp started_at = 6;
+  google.protobuf.Timestamp ended_at = 7;
+}
+
+// ContainerMount mounts a volume of the Machine in a container.
+message ContainerMount {
+  // The name of a volume of the Machine.
+  string volume = 1;
+  // Where the container sees it: absolute and clean, not "/", not under /proc,
+  // /sys or /dev, and used by one mount only.
+  string path = 2;
+  // A path below the volume's directory: relative and clean, with no ".."
+  // element. Empty is the volume's directory.
+  string sub_path = 3;
+  bool read_only = 4;
+}
+
+// CreateContainerRequest creates a container in a Running Pod-form Machine
+// (release 10, ADR 0193). The container runs in a root of its own: its image
+// read-only below a writable layer on the Machine's root disk. An image-form
+// Machine, and a Pod-form one that is not Running, are PRECONDITION_FAILED. A
+// request that sets a field outside its rules is REJECTED, naming the field.
+message CreateContainerRequest {
+  string machine_id = 1;
+  string request_id = 2;
+  // The client's identifier for the container: 1 to 128 letters, digits, '-',
+  // '_' and '.', unique in the Machine. A repeat of the request is answered as
+  // Create Machine's is, and another request under the name is CONFLICT.
+  string name = 3;
+  // The Kubernetes name: a DNS label. It need not be unique, since a restart
+  // is a new container of the same name.
+  string kubernetes_name = 4;
+  // The digest of an image already on the node, in the form ImageRef.digest
+  // has; one the node lacks is NOT_FOUND. The Machine holds the image while
+  // a container uses it.
+  string image_digest = 5;
+  // As CreateMachineRequest's, for this container.
+  repeated string command = 6;
+  repeated string args = 7;
+  repeated EnvVar env = 8;
+  string user = 9;
+  repeated File files = 10;
+  string working_dir = 11;
+  repeated Probe probes = 12;
+  // Capability names the container keeps, each "CAP_" and capital letters and
+  // '_', as the OCI specification names them, at most 64, none twice.
+  repeated string capabilities = 13;
+  // The container's limits. Zero sets no cap.
+  uint64 cpu_limit_millis = 14;
+  uint64 memory_limit_bytes = 15;
+  // The most its writable layer holds. Zero sets none.
+  uint64 writable_layer_bytes = 16;
+  // Give the process a pseudo-terminal of this size, as ExecRequest.terminal
+  // does, and an input WriteExecInput writes to.
+  TerminalSize terminal = 17;
+  // Give the process an input that WriteExecInput writes to, in place of an
+  // empty one.
+  bool stdin = 18;
+  // At most 64.
+  repeated ContainerMount mounts = 19;
+  // Start the process with no_new_privs set, as a Pod's securityContext
+  // allowPrivilegeEscalation=false asks. Release 11 (runtime-api.md, RA-191).
+  bool no_new_privileges = 20;
+  // Mount the container's root read-only, as readOnlyRootFilesystem asks; its
+  // mounts keep their own flag. Release 11.
+  bool read_only_root = 21;
+  // Whether `capabilities` is the set the container keeps, an empty one
+  // meaning none. False with an empty `capabilities` leaves the set to the
+  // guest's default; a non-empty `capabilities` is the set whatever this is.
+  // Release 12 (runtime-api.md, RA-194).
+  bool capabilities_set = 22;
+}
+
+message CreateContainerResponse {
+  Machine machine = 1;
+}
+
+// StartContainerRequest starts the process of a Created container; a Running
+// one is a success with no change. An Exited one whose process ended in a VM
+// that ended under it (exit 255) starts again once the Machine is Running, on
+// the writable layer the container kept, so what it wrote is there; its exit
+// and end time are cleared. Any other Exited one is PRECONDITION_FAILED: a
+// restart is a new container.
+message StartContainerRequest {
+  string machine_id = 1;
+  string name = 2;
+}
+
+message StartContainerResponse {
+  Machine machine = 1;
+}
+
+// StopContainerRequest signals a Running container's process and, if it has
+// not ended when the grace period ends, kills it with SIGKILL, every process of
+// the container's cgroup included. A container that does not run is a success
+// with no change.
+message StopContainerRequest {
+  string machine_id = 1;
+  string name = 2;
+  // A Linux signal number, 1 to 64. Zero is SIGTERM.
+  int32 signal = 3;
+  // Unset is zero: the kill follows the signal at once. Negative is REJECTED.
+  google.protobuf.Duration grace_period = 4;
+}
+
+message StopContainerResponse {
+  Machine machine = 1;
+}
+
+// DeleteContainerRequest deletes a container that does not run, with its
+// writable layer; a container that does not exist is a success.
+message DeleteContainerRequest {
+  string machine_id = 1;
+  string name = 2;
+}
+
+message DeleteContainerResponse {
+  Machine machine = 1;
+}
 
 // Filesystem is what a disk's file holds when CreateDisk has made it.
 enum Filesystem {
@@ -800,6 +1168,81 @@ message DetachDiskResponse {
   Machine machine = 1;
 }
 
+message AttachLayerRequest {
+  string machine_id = 1;
+  // The layer's digest, sha256:<64 lowercase hex digits>; the node finds the
+  // layer at <layers.directory>/<hex>.
+  string digest = 2;
+}
+
+message AttachLayerResponse {
+  Machine machine = 1;
+}
+
+message DetachLayerRequest {
+  string machine_id = 1;
+  string digest = 2;
+}
+
+message DetachLayerResponse {
+  Machine machine = 1;
+}
+
+message ApplyPluginsRequest {
+  string machine_id = 1;
+  // The plugins to have merged, at most 32, the first lowest; each name is
+  // given once. An empty list unmerges every plugin.
+  repeated Plugin plugins = 2;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 3;
+}
+
+// A plugin as the guest merges it, its layers named by the digests of layers
+// the Machine has attached.
+message Plugin {
+  // 1 to 63 bytes of letters, digits, "_", "." and "-".
+  string name = 1;
+  // The digest of the layer holding the plugin's usr/ and opt/.
+  string usr_layer = 2;
+  // The digest of the layer holding its etc/; empty when it has none.
+  string etc_layer = 3;
+  PluginBase base = 4;
+  // The services the guest runs while the plugin is merged, at most 8.
+  repeated PluginService services = 5;
+}
+
+message PluginBase {
+  // os-release's ID and VERSION_ID.
+  string os_id = 1;
+  string os_version_id = 2;
+  // The OCI name of the architecture: amd64 or arm64.
+  string architecture = 3;
+}
+
+message PluginService {
+  // 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
+  string name = 1;
+  // The program and its arguments; the first element is the program.
+  repeated string argv = 2;
+}
+
+message ApplyPluginsResponse {
+  // Each merged plugin's service and the exec ID it runs under, which the
+  // exec calls read.
+  repeated PluginServiceExec services = 1;
+}
+
+message PluginServiceExec {
+  string plugin = 1;
+  string service = 2;
+  string exec_id = 3;
+}
+
 message SetResourcesRequest {
   string machine_id = 1;
   Resources target = 2;
@@ -815,6 +1258,23 @@ message SetResourcesResponse {
   Resources resource_ceiling = 2;
 }
 
+// SetNetworkPolicyRequest replaces a Machine's network policy (release 3,
+// ADR 0163). It names a target state, so a repeat is safe: a policy equal to
+// the one in effect succeeds and changes nothing. A Running or Paused
+// Machine's tap takes the policy in one step before the record does; a
+// Created or Stopped Machine's record takes it for its next start. A Faulted
+// Machine is PRECONDITION_FAILED, and a policy that is not valid is REJECTED,
+// as at Create Machine. A FAILED call leaves the policy that was in effect.
+message SetNetworkPolicyRequest {
+  string machine_id = 1;
+  // The whole policy; empty is closed, as at Create Machine.
+  NetworkPolicy policy = 2;
+}
+
+message SetNetworkPolicyResponse {
+  Machine machine = 1;
+}
+
 message GetRuntimeInfoRequest {}
 
 message DriverInfo {
@@ -827,6 +1287,10 @@ message DriverInfo {
   // beyond them is REJECTED; a Restore of a snapshot beyond them is
   // PRECONDITION_FAILED. Absent when the Driver reports none.
   DriverLimits limits = 4;
+  // The SHA-256 digest, in hex, of the Guest Agent initrd the node pinned for
+  // this Driver, which every Machine it boots runs (release 9). Empty from a
+  // node before release 9.
+  string guest_agent_digest = 5;
 }
 
 // DriverLimits are the upper bounds the Driver in service enforces on a
@@ -945,6 +1409,18 @@ message GetRuntimeInfoResponse {
   // its VMM, and it leaves this list when it has ended. Empty when there is
   // none.
   repeated OrphanedSupervisor orphaned_supervisors = 7;
+  // The release of v1alpha2 the node serves (runtime-api.md, Scope and
+  // version): each addition to the version is the next release, so a caller
+  // uses an element only once the release it was added in is at most this
+  // figure. Zero is a node built before releases were numbered, which a caller
+  // takes as older than release 1.
+  uint32 release = 8;
+  // How many of its latest events the node holds for a watcher that resumes
+  // (release 3, ADR 0164): a WatchEvents after any of the latest
+  // event_retention sequences this run of mvmd emitted is served without
+  // resync_required, unless the watcher reads too slowly. Zero is a node
+  // older than release 3, which states none.
+  uint32 event_retention = 9;
 }
 
 // OrphanedSupervisor is a supervisor, and with it a VMM, that runs under a
@@ -1055,6 +1531,10 @@ message ExecRecord {
   // guest's own. Set only when status is EXITED, and unset where the time is
   // not known.
   google.protobuf.Timestamp ended_at = 6;
+  // The Guest Agent ended the command with SIGKILL because it ran past the
+  // request's timeout_seconds. Set only when status is EXITED, with
+  // term_signal 9.
+  bool timed_out = 7;
 }
 
 // ExecRequest starts a command as the Machine's entrypoint is started. The
@@ -1076,6 +1556,37 @@ message ExecRequest {
   // guest as CreateMachine's user is. Empty is the entrypoint's user. A name
   // that does not resolve is NOT_FOUND and starts nothing.
   string user = 7;
+  // Give the command an input that WriteExecInput writes to, in place of an
+  // empty one. Part of the request's repeat key.
+  bool stdin = 8;
+  // When non-zero, the Guest Agent ends the command with SIGKILL this many
+  // seconds after it started, whether or not a client reads its output. Zero
+  // sets no limit. Part of the request's repeat key.
+  uint32 timeout_seconds = 9;
+  // When set, run the command on a new pseudo-terminal of this size in place
+  // of pipes: the terminal is its input, output and error and its controlling
+  // terminal, in a session of its own. Its output is OUTPUT_STREAM_STDOUT
+  // alone and its input is written with WriteExecInput whatever stdin says;
+  // closing the input leaves the terminal open, so a client that wants the
+  // command to read end of file writes the terminal's end-of-file character.
+  // No TERM is set: give one in env. It needs the feature "terminal/v1" of the
+  // Machine's Guest Agent, and is PRECONDITION_FAILED on a Machine whose
+  // agent does not serve it. Part of the request's repeat key.
+  TerminalSize terminal = 10;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 11;
+}
+
+// TerminalSize is a terminal's window size in character cells, each 1 to
+// 65535.
+message TerminalSize {
+  uint32 rows = 1;
+  uint32 columns = 2;
 }
 
 message ExecResponse {
@@ -1092,6 +1603,13 @@ message ReadExecOutputRequest {
   // and then follow as usual. Zero leaves it unset. Setting it with a
   // non-zero after_offset is rejected.
   uint64 tail_bytes = 4;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 5;
 }
 
 enum OutputStream {
@@ -1124,13 +1642,79 @@ message SignalExecRequest {
   string machine_id = 1;
   string exec_id = 2;
   int32 signal = 3;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 4;
 }
 
 message SignalExecResponse {}
 
+// WriteExecInputRequest writes to the input of a command that was started
+// with ExecRequest.stdin or ExecRequest.terminal, at a byte offset of the
+// input as one sequence, and optionally closes it. A repeat is safe: the bytes
+// before the offset mvmd has taken are skipped.
+message WriteExecInputRequest {
+  string machine_id = 1;
+  string exec_id = 2;
+  // Past what the Guest Agent has taken is rejected, since a gap would be
+  // input the command never gets.
+  uint64 offset = 3;
+  bytes data = 4;
+  // Close the input once data is taken, so the command reads end of file.
+  bool close = 5;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 6;
+}
+
+// ResizeTerminalRequest sets the window size of the terminal of a running
+// command started with ExecRequest.terminal; the command's foreground process
+// group is told by the guest's kernel. A repeat sets the same size again. An
+// exec the node does not hold is NOT_FOUND; one that has ended or runs on no
+// terminal, and a Machine whose Guest Agent does not serve "terminal/v1", are
+// PRECONDITION_FAILED.
+message ResizeTerminalRequest {
+  string machine_id = 1;
+  string exec_id = 2;
+  TerminalSize size = 3;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 4;
+}
+
+message ResizeTerminalResponse {}
+
+message WriteExecInputResponse {
+  // The length of the input taken. Less than offset plus the length of data
+  // when the command did not read fast enough within the Guest Agent's wait;
+  // the client retries from this offset.
+  uint64 accepted_offset = 1;
+  // The input is closed.
+  bool closed = 2;
+}
+
 message ReadFileRequest {
   string machine_id = 1;
   string path = 2;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 3;
 }
 
 // ReadFileResponse is one chunk of the file, in order.
@@ -1147,6 +1731,13 @@ message WriteFileStart {
   // reports no entrypoint_uid refuses the call as PRECONDITION_FAILED: its
   // guest may not know the field.
   FileOwner owner = 3;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 4;
 }
 
 // FileOwner is a uid and a gid as the guest numbers them, for example the
@@ -1179,14 +1770,50 @@ message PatchFileRequest {
   // The owner and group the patched file is given, as WriteFileStart.owner. A
   // file already at the expected digest is left as it is.
   FileOwner owner = 6;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 7;
 }
 
 message PatchFileResponse {}
+
+// RemoveFileRequest removes the file, link or other entry at a path in a
+// Running Machine's guest, or the directory there when it is empty (release
+// 4). No link is followed at any component: a link at the last is removed
+// itself, and one at another, or a component that is no directory, is
+// REJECTED. It names a target state, so a path that names nothing succeeds. A
+// directory that is not empty, and a guest whose agent does not serve the
+// removal, are PRECONDITION_FAILED, and nothing is removed.
+message RemoveFileRequest {
+  string machine_id = 1;
+  // An absolute path that names more than the root, with no ".." component.
+  string path = 2;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 3;
+}
+
+message RemoveFileResponse {}
 
 message ListFilesRequest {
   string machine_id = 1;
   // An absolute directory path.
   string path = 2;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 3;
 }
 
 enum EntryKind {
@@ -1219,6 +1846,13 @@ message SearchFilesRequest {
   // syntax is the Guest Agent's, the globset crate's glob with "/" a literal
   // separator (https://docs.rs/globset/0.4.21/globset/#syntax).
   string pattern = 3;
+  // Optional (release 10, ADR 0193). The container of a Pod-form Machine whose
+  // root the call reaches (runtime-api.md, RA-180). Empty is the guest's own
+  // root; on an image-form Machine it must be empty, or the call is REJECTED.
+  // A name no container of the Machine has is NOT_FOUND, and a container that
+  // is not running PRECONDITION_FAILED, except where a call only reads what a
+  // container's process left.
+  string container = 4;
 }
 
 // SearchFilesResponse is a run of the paths that match. The paths of all the
@@ -1240,6 +1874,26 @@ message ConsoleResponse {
 
 message PullImageRequest {
   ImageRef image = 1;
+  // What the pull may present to a registry, by the registry's host or
+  // host:port as the repository of `image` names it: the `auths` of a
+  // Kubernetes dockerconfigjson Secret. At most 16. Release 13
+  // (runtime-api.md, RA-195). Input only: the node uses an entry for the
+  // pull of this call alone, only at the registry it is named for, and never
+  // records it, logs it or returns it.
+  map<string, RegistryCredential> registry_credentials = 2;
+}
+
+// RegistryCredential is a username and password, or an identity token, for
+// one registry. Its secrets carry debug_redact, which the protobuf runtimes
+// that implement it honour; Go's does not, so a Go program does not print a
+// request holding one.
+message RegistryCredential {
+  // With a password; empty with an identity token.
+  string username = 1;
+  string password = 2 [debug_redact = true];
+  // A registry's identity (refresh) token, in place of a username and
+  // password.
+  string identity_token = 3 [debug_redact = true];
 }
 
 message PullImageResponse {}
@@ -1289,19 +1943,23 @@ message Snapshot {
   // running when the snapshot was taken. Empty when the snapshot recorded none.
   string kernel_digest = 7;
   // The name the snapshot's Machine had recorded for its kernel. Empty when the
-  // snapshot recorded none. A restore matches on kernel_digest alone.
+  // snapshot recorded none. A restore needs no kernel: the node may offer
+  // neither the name nor the digest.
   string kernel = 9;
   // The disks the snapshot's Machine had attached. A restore takes exactly
   // these, and is refused for one the node does not hold, one a Machine holds
   // or one whose file was written since.
   repeated SnapshotDisk disks = 8;
   // The disk space the node's files for the snapshot occupy: allocated blocks,
-  // not apparent size, summed over every file in its directory, the root disk
-  // copy included.
+  // not apparent size, summed over the blobs it holds, each once, and the files
+  // a restore unpacked from them. A blob two snapshots share is counted in
+  // each, so the sum over snapshots may exceed what the node holds.
   uint64 size_bytes = 10;
   // When the node stored the snapshot. Unset for a snapshot stored before the
   // node recorded it.
   google.protobuf.Timestamp created_at = 11;
+  // The digest of the snapshot's OCI manifest, its reference.
+  string digest = 12;
 }
 
 message SnapshotDisk {
@@ -1321,7 +1979,14 @@ message ListSnapshotsResponse {
 }
 
 message DeleteSnapshotRequest {
+  // The snapshot, by its identifier, by its digest or by both; at least one is
+  // set.
   string snapshot_id = 1;
+  // The digest of the snapshot's manifest. Alone, a digest no snapshot has is
+  // an absent snapshot, whose delete succeeds; with snapshot_id, a snapshot of
+  // another digest is a failed precondition and is not deleted. A digest of
+  // another form is rejected.
+  string snapshot_digest = 2;
 }
 
 message DeleteSnapshotResponse {}

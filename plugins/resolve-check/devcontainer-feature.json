@@ -1,0 +1,13 @@
+{
+  "id": "resolve-check",
+  "version": "1.0.0",
+  "name": "Resolve check",
+  "description": "Not a plugin a release publishes: release.sh builds it before the default plugins to fail at once when the builder VM cannot resolve the names their Features download from.",
+  "options": {
+    "hosts": {
+      "type": "string",
+      "default": "deb.debian.org",
+      "description": "The names to resolve, separated by spaces."
+    }
+  }
+}

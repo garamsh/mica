@@ -1,0 +1,247 @@
+# The values of mvmd's install bundle. Every value is the operator's: nothing here names a service
+# of garam's or of anyone else's (ADR 0120 items 1 and 2). No value holds a secret: a secret is a
+# Secret the operator makes, which a value names.
+
+# The nodes mvmd runs on, which the operator labels (docs/operations/kubernetes-node.md): the
+# RuntimeClasses' scheduling and the node agent's and the gateway's DaemonSets select them.
+nodeSelector:
+  mvmd.garam.sh/node: "true"
+
+# Tolerations of the node agent's and the gateway's DaemonSets, and of the RuntimeClasses'
+# scheduling, for nodes the operator keeps for workspaces with a taint.
+tolerations: []
+
+# The capabilities each RuntimeClass announces in sandbox.garam.sh/capabilities (ADR 0194 item 6),
+# by class name, as the comma-separated list the specification defines. A class not named here
+# announces what its nodes serve: node-api and node-wake once node.nodeAPI.tlsSecretName is set,
+# egress once the gateway's table is set (gateway.listenAddress), and always suspend-memory,
+# snapshot, template-restore, plugins, display, trust-policy and multi-container. An empty string announces none.
+# Never list grow-disk, which mvmd does not do.
+runtimeClassCapabilities: {}
+
+# Make the release's namespace, as the plain manifests do; helm install --create-namespace is the
+# chart's way.
+createNamespace: false
+
+# The Pod Security Admission labels (pod-security.kubernetes.io/<mode>) of the release's namespace,
+# when the chart makes it (createNamespace). The node agent's Pod is privileged and on the host's
+# network and PID namespace, which only the level privileged admits; a mode set to "" puts no label.
+podSecurity:
+  enforce: privileged
+  audit: privileged
+  warn: privileged
+
+# Pull secrets of every Pod the chart makes, by name in its namespace.
+imagePullSecrets: []
+
+# The node agent DaemonSet: mvm-node, and one mvmd with its supervisor per RuntimeClass handler,
+# in one privileged Pod per node (ADR 0120 item 4).
+node:
+  image:
+    repository: registry.garam.sh/mvmd/mvm-node
+    # Empty is the chart's appVersion.
+    tag: ""
+    pullPolicy: IfNotPresent
+  # The node's own kubelet identity (system:node:<name>), which mvm-node reads a Pod's image pull
+  # secrets with: the API server's Node authorizer lets it read only the Secrets of Pods bound to
+  # this node, so no Secret is readable as mvm-node's ServiceAccount. kubeconfig is the kubelet's
+  # kubeconfig on the host and pkiDir the directory of the client certificate it names, both
+  # mounted read-only at the same path. The defaults are Talos's; kubeadm and most other
+  # distributions keep the kubeconfig at /etc/kubernetes/kubelet.conf, so set kubeconfig for any
+  # other distribution (the file must exist on every node, as the mount is a hostPath File). The
+  # certificate is read again when the kubelet rotates it. A node without the file refuses a Pod's
+  # pull when the Pod names an image pull secret, and pulls a Pod that names none. An empty
+  # kubeconfig mounts nothing.
+  kubelet:
+    kubeconfig: /etc/kubernetes/kubeconfig-kubelet
+    pkiDir: /var/lib/kubelet/pki
+  # mvmd's state directory on the node, mounted at the same path in the Pods (hostPath), so a path
+  # mvmd records is the host's. Each handler's mvmd keeps its state in <stateDir>/<handler>, and the
+  # node agent its records in <stateDir>/mvm-node. The image cache under it needs an ext4 with
+  # fs-verity unless imageStore.integrity is digest-at-pull (ADR 0171).
+  stateDir: /var/lib/mvmd
+  # containerd's run directory on the node, mounted at the same path in mvm-node, which relays a
+  # container's stdio through the FIFOs the CRI makes under it (<dir>/io.containerd.grpc.v1.cri/
+  # containers/<id>/io/); without it exec and logs have nothing to open.
+  containerdRunDir: /run/containerd
+  # image_store of each handler's mvmd: integrity is fs-verity or digest-at-pull (ADR 0171), and
+  # rehashOnBoot, under digest-at-pull alone, measures an image's file again before each boot.
+  imageStore:
+    integrity: fs-verity
+    rehashOnBoot: false
+  # Each RuntimeClass handler's mvmd: its Driver and the rest of its configuration, merged over the
+  # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers
+  # and network.gateway), which a value here does not override. The defaults are the image's files:
+  # the Driver's section (firecracker or cloud_hypervisor) with the image's VMM, kernel and initrd
+  # and their digests, conversion with the image's converter initrd, disk.mkfs and supervision, its
+  # VMM cgroups under /sys/fs/cgroup/<handler>-vmm. vmm_uid_range and network have no default:
+  # two handlers on one node take ranges and prefixes that do not overlap, and network names of
+  # their own, which their taps and nftables tables are named by.
+  handlers:
+    mvmd-light:
+      driver: firecracker
+      config:
+        vmm_uid_range: {first: 100000, count: 4096}
+        network:
+          name: mvl
+          ipv4_prefix: 10.77.0.0/24
+          ipv4_gateway: 10.77.0.1
+          resolvers: [10.77.0.1]
+    mvmd-computer:
+      driver: cloud-hypervisor
+      config:
+        vmm_uid_range: {first: 104096, count: 4096}
+        network:
+          name: mvc
+          ipv4_prefix: 10.77.1.0/24
+          ipv4_gateway: 10.77.1.1
+          resolvers: [10.77.1.1]
+  # mvm-node's sleep and reclaim flags (docs/architecture/workspace.md); empty or 0 leaves a flag
+  # at mvm-node's default.
+  idleAfter: ""
+  diskAfter: ""
+  wakeReserve: ""
+  diskSleepMemory: ""
+  reclaimAfter: ""
+  # The most disk the node's template snapshots hold together, as a quantity such as 40Gi; past
+  # it the least used is dropped (docs/architecture/workspace.md). Empty or 0 is no budget.
+  templateDiskBudget: ""
+  # What a container's VM takes where its Pod states no figure (docs/architecture/workspace.md):
+  # vcpus without a CPU limit, memory (a multiple of 2Mi) without a memory limit, rootDisk (a
+  # multiple of 1Mi) without an ephemeral-storage limit or request. Empty leaves mvm-node's default.
+  machineDefaults:
+    vcpus: 1
+    memory: 1Gi
+    rootDisk: 16Gi
+  # Prefixes no destination of the gateway's may resolve into, such as the nodes' LAN.
+  egressForbidden: []
+  # The address mvm-node's metrics are served on, host:port; empty serves none.
+  metricsAddress: ""
+  resources: {}
+  # The node API (ADR 0125, ADR 0158): its port, the address a Sandbox's annotation names (empty
+  # is https://$NODE_IP:<port>), the Secret of kind kubernetes.io/tls holding its serving pair,
+  # which the operator's CA issues, and the nodeAPI sections of mvm-node's configuration by the
+  # same names. authorization.authzen.url is the AuthZEN decision server, optional; without it a
+  # call is authorized by a SubjectAccessReview. preview.urlTemplate is the preview URL of an
+  # exposed port, optional ({port} and {sandbox}).
+  nodeAPI:
+    port: 7443
+    endpoint: ""
+    tlsSecretName: ""
+    authentication: {}
+    authorization: {}
+    preview:
+      urlTemplate: ""
+
+# mvm-controller and its admission webhooks.
+controller:
+  image:
+    repository: registry.garam.sh/mvmd/mvm-controller
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicas: 1
+  runtimeClasses: [mvmd-light, mvmd-computer]
+  imageCheckTimeout: 5s
+  # A ConfigMap of PEM registry certificate authorities trusted beside the system's, by name, with
+  # the key ca.crt; empty trusts the system's alone.
+  registryCAConfigMap: ""
+  resources: {}
+  webhook:
+    port: 9443
+    timeoutSeconds: 10
+    # Where the webhook's serving pair comes from. With certManager.enabled, cert-manager's
+    # Certificate of the issuer named (a self-signed Issuer the chart makes when no name is given),
+    # and its CA injector fills the webhooks' caBundle; otherwise
+    # the chart makes a CA and the pair at install and keeps them at upgrade.
+    certManager:
+      enabled: false
+      issuerRef:
+        kind: Issuer
+        name: ""
+
+# The egress gateway, sluice (ADR 0151), a DaemonSet in a namespace of its own, which also holds
+# its key Secret and the EgressRoutes' Secrets (ADR 0175).
+gateway:
+  enabled: true
+  namespace: mvmd-gateway
+  # The Pod Security Admission labels of the gateway's namespace. sluice runs on the host's network
+  # (hostNetwork) with hostPath volumes, which the level baseline refuses, so the lowest level that
+  # admits it is privileged; a mode set to "" puts no label.
+  podSecurity:
+    enforce: privileged
+    audit: privileged
+    warn: privileged
+  image:
+    repository: registry.garam.sh/sluice
+    # The sluice release mvmd pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
+    tag: v0.1.0-dev.5
+    pullPolicy: IfNotPresent
+  # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
+  # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
+  keySecretName: sluice-keys
+  # The IPv4 address on each node the gateway listens on, which mvm-node gives the gateway's table
+  # and each handler's mvmd sends a workspace's traffic to. Empty starts no egress control: the
+  # node agent sets no table.
+  listenAddress: ""
+  proxyPort: 3128
+  llmPort: 3129
+  # The gateway's listeners mvmd sends a workspace's TCP 80, TCP 443 and port 53 to (ADR 0173),
+  # 0 for none. With listenAddress set all three are needed: they turn on each handler's
+  # network.gateway, without which no workspace reaches the gateway.
+  transparent:
+    httpPort: 3180
+    tlsPort: 3443
+    dnsPort: 3053
+  # The CloudEvents sink the gateway sends usage and limits to (ADR 0118 item 6), and a Secret in
+  # the gateway's namespace whose key token is the bearer token sent with them; empty sends none.
+  events:
+    sink: ""
+    tokenSecretName: ""
+  # The Pod's and the container's securityContext, as the Pod and the container take them. The
+  # defaults run as root with no capability and a read-only root filesystem, because the gateway's
+  # hostPath directories (/run/sluice and /var/lib/sluice/state) are made by the kubelet and owned
+  # by root, and the gateway writes both. The image's own user is 65532; running as it needs those
+  # directories owned by it first.
+  podSecurityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  resources: {}
+
+# The app token broker the caller runs (ADR 0174): its address, unix:///<path> or
+# dns:///<host>:<port>, and the audience of the gateway's projected ServiceAccount token it checks.
+# Empty installs no broker setting, and a route naming a connection is refused.
+tokenBroker:
+  address: ""
+  audience: ""
+  # ca is a ConfigMap in gateway.namespace holding, under key, the PEM roots a dns:/// broker's
+  # certificate must chain to, mounted read-only and passed as --token-broker-ca-file; empty, the
+  # gateway trusts the host's roots. A Pod mounts a ConfigMap of its own namespace alone, so the
+  # ConfigMap must be in gateway.namespace: the caller's install writes it there, as garam's
+  # connector writes <release>-token-broker with key ca.crt in its connector.tokenBroker.caNamespaces,
+  # or the operator copies it there or has a tool such as trust-manager put it there.
+  ca:
+    configMap: ""
+    key: ca.crt
+  # clientCertificate is a Secret in gateway.namespace holding the certificate and private key, PEM,
+  # the gateway shows a dns:/// broker (sluice ADR 0016), such as the cluster's X.509-SVID; mounted
+  # read-only and passed as --token-broker-cert-file and --token-broker-key-file, which sluice reads
+  # again at each new connection. The operator, or a tool such as cert-manager, keeps the Secret.
+  # Empty, the gateway shows none and the projected ServiceAccount token alone authenticates it.
+  clientCertificate:
+    secret: ""
+    certKey: tls.crt
+    keyKey: tls.key
+
+# agent-sandbox's chart, at the version controller/go.mod pins, with its extensions on.
+agent-sandbox:
+  image:
+    tag: v1.0.1
+  controller:
+    extensions: true

@@ -7,7 +7,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 ## Context
 
-Raised as garamsh/mvmd#279. Runtime info reported the API versions and the Drivers with their capabilities and CPU model, and nothing of what the node has. A client that places Machines (gaon's Node Agent) could not tell from mvmd whether a Create Machine, Create disk or Restore would fit, so it had to read the host behind mvmd's back. Which Machine runs where is the client's decision ([runtime.md](../runtime.md) §Boundary with gaon).
+Raised as garamsh/mvmd#279. Runtime info reported the API versions and the Drivers with their capabilities and CPU model, and nothing of what the node has. A client that places Machines (gaon's Node Agent) could not tell from mvmd whether a Create Machine, Create disk or Restore would fit, so it had to read the host behind mvmd's back. Which Machine runs where is the client's decision ([runtime.md](../runtime.md) §Boundary with the client).
 
 The forces:
 

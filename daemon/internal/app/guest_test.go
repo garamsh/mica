@@ -276,7 +276,7 @@ func TestGuestAPI_Files(t *testing.T) {
 	assert.Equal(t, "new content", string(read))
 
 	_, err = c.PatchFile(ctx, &v1alpha2.PatchFileRequest{MachineId: "m", Path: "/etc/motd",
-		BaseDigest: memory.Digest([]byte("new content")), ExpectedDigest: memory.Digest([]byte("patched")), Patch: []byte("patched")})
+		BaseDigest: memory.Digest([]byte("new content")), ExpectedDigest: memory.Digest([]byte("patched")), Patch: memory.Rewrite("new content", "patched")})
 	require.NoError(t, err)
 	_, err = c.PatchFile(ctx, &v1alpha2.PatchFileRequest{MachineId: "m", Path: "/etc/motd",
 		BaseDigest: "sha256:0", ExpectedDigest: "sha256:1", Patch: []byte("x")})
@@ -364,4 +364,94 @@ func TestGuestAPI_AnInvalidMessageIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	_, err = ok.Recv()
 	requireKind(t, err, notFound)
+}
+
+// Write exec input through the wired graph: the bytes reach the command once,
+// whatever the number of times the call is repeated, and the command's record
+// carries the time limit's kill.
+func TestGuestAPI_WriteExecInput(t *testing.T) {
+	ctx := context.Background()
+	n := running(t)
+	g := n.app.Substitutes.Guest
+	c := n.client
+	req := execRequest()
+	req.Stdin, req.TimeoutSeconds = true, 60
+	_, err := c.Exec(ctx, req)
+	require.NoError(t, err)
+
+	got, err := c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: "m", ExecId: "x", Data: []byte("code")})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(4), got.GetAcceptedOffset())
+	got, err = c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: "m", ExecId: "x", Data: []byte("code"), Close: true})
+	require.NoError(t, err)
+	assert.Equal(t, uint64(4), got.GetAcceptedOffset(), "the repeat wrote nothing")
+	assert.True(t, got.GetClosed())
+	data, closed := g.Input("x")
+	assert.Equal(t, "code", string(data))
+	assert.True(t, closed)
+
+	_, err = c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: "m", ExecId: "other"})
+	requireKind(t, err, notFound)
+	_, err = c.WriteExecInput(ctx, &v1alpha2.WriteExecInputRequest{MachineId: "m", ExecId: "x", Offset: 9, Data: []byte("z")})
+	requireKind(t, err, rejected)
+
+	g.FinishTimedOut("x")
+	out, err := c.ReadExecOutput(ctx, &v1alpha2.ReadExecOutputRequest{MachineId: "m", ExecId: "x"})
+	require.NoError(t, err)
+	var last *v1alpha2.ExecRecord
+	for {
+		msg, err := out.Recv()
+		if err != nil {
+			break
+		}
+		if r := msg.GetRecord(); r != nil {
+			last = r
+		}
+	}
+	require.NotNil(t, last)
+	assert.True(t, last.GetTimedOut())
+	assert.Equal(t, int32(9), last.GetTermSignal())
+}
+
+// Through the runtime API: a Machine reports its Guest Agent, a terminal exec
+// and its resize reach the guest, a size that is not one is rejected, and a
+// Machine whose agent serves no terminal refuses both.
+func TestGuestAPI_Terminal(t *testing.T) {
+	ctx := context.Background()
+	n := running(t)
+	g := n.app.Substitutes.Guest
+	c := n.client
+
+	m, err := c.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: "m"})
+	require.NoError(t, err)
+	assert.Equal(t, memory.AgentVersion, m.GetMachine().GetGuestAgent().GetVersion())
+	assert.Equal(t, []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers}, m.GetMachine().GetGuestAgent().GetFeatures())
+
+	req := execRequest()
+	req.Terminal = &v1alpha2.TerminalSize{Rows: 24, Columns: 80}
+	_, err = c.Exec(ctx, req)
+	require.NoError(t, err)
+	_, err = c.ResizeTerminal(ctx, &v1alpha2.ResizeTerminalRequest{MachineId: "m", ExecId: "x", Size: &v1alpha2.TerminalSize{Rows: 50, Columns: 132}})
+	require.NoError(t, err)
+	assert.Equal(t, []machine.TerminalSize{{Rows: 24, Columns: 80}, {Rows: 50, Columns: 132}}, g.TerminalSizes("x"))
+
+	// The client refuses a size that is not one before it is sent.
+	_, err = c.ResizeTerminal(ctx, &v1alpha2.ResizeTerminalRequest{MachineId: "m", ExecId: "x", Size: &v1alpha2.TerminalSize{Rows: 0, Columns: 132}})
+	require.Equal(t, rejected, v1alpha2.KindOf(err), "%v", err)
+	_, err = c.ResizeTerminal(ctx, &v1alpha2.ResizeTerminalRequest{MachineId: "m", ExecId: "other", Size: &v1alpha2.TerminalSize{Rows: 1, Columns: 1}})
+	requireKind(t, err, notFound)
+
+	// A Machine started on an agent that names no feature.
+	g.SetAgent(machine.GuestAgent{Version: "0.0.1"})
+	_, err = c.StopMachine(ctx, &v1alpha2.StopMachineRequest{MachineId: "m"})
+	require.NoError(t, err)
+	_, err = c.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: "m"})
+	require.NoError(t, err)
+	old := execRequest()
+	old.ExecId, old.RequestId, old.Terminal = "y", "ry", &v1alpha2.TerminalSize{Rows: 24, Columns: 80}
+	_, err = c.Exec(ctx, old)
+	requireKind(t, err, precondition)
+	old.Terminal = nil
+	_, err = c.Exec(ctx, old)
+	require.NoError(t, err, "control: the same agent runs a command on pipes")
 }

@@ -46,7 +46,7 @@ func TestPullImage_PassesTheReferenceAndMapsTheUseCaseOutcome(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := &puller{err: tt.err}
-			s := api.New(nil, nil, p, machine.DriverInfo{}, nil, nil)
+			s := api.New(nil, emptyCatalog(), nil, p, machine.DriverInfo{}, nil, nil)
 
 			resp, err := s.PullImage(context.Background(), &v1alpha2.PullImageRequest{
 				Image: &v1alpha2.ImageRef{Repository: "registry.example/ns/app", Digest: pulled},
@@ -86,14 +86,14 @@ func (i *imager) RemoveImage(_ context.Context, digest machine.ImageDigest) erro
 
 func TestListImages_ReportsEveryImageAndMapsTheUseCaseOutcome(t *testing.T) {
 	m := &imager{listed: []machine.ImageInfo{{Digest: pulled}, {Digest: "sha256:b"}}}
-	resp, err := api.New(nil, nil, nil, machine.DriverInfo{}, nil, nil, api.WithCatalog(m)).ListImages(context.Background(), &v1alpha2.ListImagesRequest{})
+	resp, err := api.New(nil, m, nil, nil, machine.DriverInfo{}, nil, nil).ListImages(context.Background(), &v1alpha2.ListImagesRequest{})
 	require.NoError(t, err)
 	require.Len(t, resp.Images, 2)
 	assert.Equal(t, pulled, resp.Images[0].Digest)
 	assert.Equal(t, "sha256:b", resp.Images[1].Digest)
 
 	failing := &imager{err: machine.NewError(machine.ErrFailed, "list: boom")}
-	resp, err = api.New(nil, nil, nil, machine.DriverInfo{}, nil, nil, api.WithCatalog(failing)).ListImages(context.Background(), &v1alpha2.ListImagesRequest{})
+	resp, err = api.New(nil, failing, nil, nil, machine.DriverInfo{}, nil, nil).ListImages(context.Background(), &v1alpha2.ListImagesRequest{})
 	require.Error(t, err)
 	assert.Nil(t, resp)
 	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, v1alpha2.KindOf(err))
@@ -113,7 +113,7 @@ func TestRemoveImage_PassesTheDigestAndMapsTheUseCaseOutcome(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &imager{err: tt.err}
 
-			_, err := api.New(nil, nil, nil, machine.DriverInfo{}, nil, nil, api.WithCatalog(m)).RemoveImage(context.Background(), &v1alpha2.RemoveImageRequest{Digest: pulled})
+			_, err := api.New(nil, m, nil, nil, machine.DriverInfo{}, nil, nil).RemoveImage(context.Background(), &v1alpha2.RemoveImageRequest{Digest: pulled})
 
 			assert.Equal(t, tt.kind, v1alpha2.KindOf(err))
 			assert.Equal(t, []machine.ImageDigest{pulled}, m.removed)
@@ -123,7 +123,7 @@ func TestRemoveImage_PassesTheDigestAndMapsTheUseCaseOutcome(t *testing.T) {
 
 func TestRemoveImage_RejectsAnEmptyDigestBeforeTheUseCase(t *testing.T) {
 	m := &imager{}
-	server := api.New(nil, nil, nil, machine.DriverInfo{}, nil, nil, api.WithCatalog(m))
+	server := api.New(nil, m, nil, nil, machine.DriverInfo{}, nil, nil)
 
 	_, err := server.RemoveImage(context.Background(), &v1alpha2.RemoveImageRequest{})
 	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_REJECTED, v1alpha2.KindOf(err))
@@ -132,13 +132,4 @@ func TestRemoveImage_RejectsAnEmptyDigestBeforeTheUseCase(t *testing.T) {
 	_, err = server.RemoveImage(context.Background(), &v1alpha2.RemoveImageRequest{Digest: pulled}) // control
 	assert.NoError(t, err)
 	assert.Equal(t, []machine.ImageDigest{pulled}, m.removed)
-}
-
-func TestImageCalls_AreUnsupportedWhereTheNodeKeepsNoCatalog(t *testing.T) {
-	server := api.New(nil, nil, nil, machine.DriverInfo{}, nil, nil)
-
-	_, err := server.ListImages(context.Background(), &v1alpha2.ListImagesRequest{})
-	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, v1alpha2.KindOf(err))
-	_, err = server.RemoveImage(context.Background(), &v1alpha2.RemoveImageRequest{Digest: pulled})
-	assert.Equal(t, v1alpha2.OutcomeKind_OUTCOME_KIND_UNSUPPORTED, v1alpha2.KindOf(err))
 }

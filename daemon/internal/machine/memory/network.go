@@ -11,7 +11,7 @@ import (
 )
 
 // Network is an in-memory machine.Network. Its steps are "allocate", "apply",
-// "withdraw" and "release".
+// "replace", "withdraw" and "release".
 type Network struct {
 	Failures
 
@@ -143,6 +143,24 @@ func (n *Network) Apply(_ context.Context, id machine.MachineID, _ machine.User,
 	n.applied[id] = policy
 	n.mu.Unlock()
 	return "tap-" + string(id), nil
+}
+
+// Replace implements machine.Network. Its step is "replace"; a Machine with no
+// policy applied has no tap, which is an error as it is at the real adapter.
+func (n *Network) Replace(ctx context.Context, id machine.MachineID, policy machine.NetworkPolicy) error {
+	if err := n.Enter("replace"); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, ok := n.applied[id]; !ok {
+		return fmt.Errorf("Machine %q has no tap to replace the policy at", id)
+	}
+	n.applied[id] = policy
+	return nil
 }
 
 // Withdraw implements machine.Network.

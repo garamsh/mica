@@ -16,7 +16,7 @@ import (
 // the Machine the call answers with.
 func TestCreateMachine_CarriesTheMountPathOfADisk(t *testing.T) {
 	c := &creator{}
-	server := api.New(c, nil, nil, machine.DriverInfo{}, nil, nil)
+	server := api.New(c, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil)
 
 	resp, err := server.CreateMachine(context.Background(), &v1alpha2.CreateMachineRequest{
 		MachineId: "m",
@@ -49,7 +49,7 @@ func (a *attacher) Inspect(context.Context, machine.MachineID) (machine.Machine,
 func TestAttachDisk_CarriesTheMountPath(t *testing.T) {
 	a := &attacher{}
 
-	resp, err := api.New(a, nil, nil, machine.DriverInfo{}, nil, nil).AttachDisk(context.Background(), &v1alpha2.AttachDiskRequest{
+	resp, err := api.New(a, emptyCatalog(), nil, nil, machine.DriverInfo{}, nil, nil).AttachDisk(context.Background(), &v1alpha2.AttachDiskRequest{
 		MachineId: "m",
 		Disk:      &v1alpha2.DiskAttachment{DiskId: "data", ReadOnly: true, MountPath: "/data"},
 	})

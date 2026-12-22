@@ -1,0 +1,177 @@
+// The mvmd shim API, version v1alpha1: what containerd's shim for mvmd asks the
+// node agent on its node. Its meaning is fixed by docs/architecture/shim-api.md;
+// this file is the encoding.
+syntax = "proto3";
+
+package mvmd.shim.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/garamsh/mvmd/lib/shimapi/v1alpha1;v1alpha1";
+
+// ShimService is the whole shim API. Every call names a container by the id
+// containerd gave it, and a process of that container by an exec id, empty
+// for the container's own process.
+service ShimService {
+  // Info answers the versions the node agent serves. It changes nothing.
+  rpc Info(InfoRequest) returns (InfoResponse);
+  // Create creates a container from its bundle without starting it.
+  rpc Create(CreateRequest) returns (CreateResponse);
+  // Start starts a created container's process or a registered exec process.
+  rpc Start(StartRequest) returns (StartResponse);
+  // Exec registers a process to run in a container; Start runs it.
+  rpc Exec(ExecRequest) returns (ExecResponse);
+  // Kill sends a signal to a running process.
+  rpc Kill(KillRequest) returns (KillResponse);
+  // Wait answers once the process has exited.
+  rpc Wait(WaitRequest) returns (WaitResponse);
+  // State answers a process's status. It changes nothing.
+  rpc State(StateRequest) returns (StateResponse);
+  // Delete removes a process that is not running, or a container whose
+  // process is not running together with its exec processes.
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+}
+
+// ContainerKind says what a container is in its Pod.
+enum ContainerKind {
+  CONTAINER_KIND_UNSPECIFIED = 0;
+  // The Pod's sandbox: creating it creates the Pod's VM.
+  CONTAINER_KIND_SANDBOX = 1;
+  // A container of the Pod, run inside its sandbox's VM.
+  CONTAINER_KIND_CONTAINER = 2;
+}
+
+// Status is a process's status, the values containerd's task states take.
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_CREATED = 1;
+  STATUS_RUNNING = 2;
+  STATUS_STOPPED = 3;
+  STATUS_PAUSED = 4;
+}
+
+// Stdio names the host paths containerd opened for a process's standard
+// streams; an empty path is a stream the process does not have.
+message Stdio {
+  string stdin = 1;
+  string stdout = 2;
+  string stderr = 3;
+  bool terminal = 4;
+}
+
+// Mount is one of the root filesystem mounts containerd passes a container.
+message Mount {
+  string type = 1;
+  string source = 2;
+  string target = 3;
+  repeated string options = 4;
+}
+
+// Exit is how a process ended.
+message Exit {
+  uint32 status = 1;
+  google.protobuf.Timestamp exited_at = 2;
+}
+
+message InfoRequest {
+  // The release the shim was built for, such as "v0.2.0", empty for a build
+  // that was not stamped. The node agent refuses a shim more than one minor
+  // release from its own (ADR 0188).
+  string release = 1;
+}
+
+message InfoResponse {
+  // The shim API versions served, such as "v1alpha1".
+  repeated string api_versions = 1;
+  // The node agent's own version, for a reader; nothing branches on it.
+  string node_agent_version = 2;
+  // The release the node agent was built for, empty for a build that was not
+  // stamped. The shim refuses a node agent more than one minor release from
+  // its own (ADR 0188).
+  string release = 3;
+}
+
+message CreateRequest {
+  string container_id = 1;
+  // The bundle directory containerd made, absolute.
+  string bundle = 2;
+  ContainerKind kind = 3;
+  // The sandbox the container belongs to; a sandbox names itself.
+  string sandbox_id = 4;
+  // The containerd runtime handler the Pod runs under, such as "mvmd-light".
+  string runtime_handler = 5;
+  // The cgroup the container's processes are accounted in, below the Pod's,
+  // as the bundle's linux.cgroupsPath states it; the node agent runs the VMM
+  // of the container's VM in it (ADR 0160 item 4).
+  string cgroup_path = 6;
+  // The bundle's config.json, the OCI runtime specification, as read.
+  bytes spec = 7;
+  repeated Mount rootfs = 8;
+  Stdio stdio = 9;
+}
+
+message CreateResponse {
+  uint32 pid = 1;
+}
+
+message StartRequest {
+  string container_id = 1;
+  string exec_id = 2;
+}
+
+message StartResponse {
+  uint32 pid = 1;
+}
+
+message ExecRequest {
+  string container_id = 1;
+  string exec_id = 2;
+  // The OCI runtime specification's process object, JSON.
+  bytes process = 3;
+  Stdio stdio = 4;
+}
+
+message ExecResponse {}
+
+message KillRequest {
+  string container_id = 1;
+  string exec_id = 2;
+  uint32 signal = 3;
+  // Also signal every exec process of the container.
+  bool all = 4;
+}
+
+message KillResponse {}
+
+message WaitRequest {
+  string container_id = 1;
+  string exec_id = 2;
+}
+
+message WaitResponse {
+  Exit exit = 1;
+}
+
+message StateRequest {
+  string container_id = 1;
+  string exec_id = 2;
+}
+
+message StateResponse {
+  Status status = 1;
+  uint32 pid = 2;
+  // Set once the status is STATUS_STOPPED.
+  Exit exit = 3;
+  Stdio stdio = 4;
+  string bundle = 5;
+}
+
+message DeleteRequest {
+  string container_id = 1;
+  string exec_id = 2;
+}
+
+message DeleteResponse {
+  uint32 pid = 1;
+  Exit exit = 2;
+}

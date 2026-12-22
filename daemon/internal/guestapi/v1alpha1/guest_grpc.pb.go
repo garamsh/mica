@@ -23,25 +23,33 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GuestService_Boot_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Boot"
-	GuestService_UpdateNetwork_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/UpdateNetwork"
-	GuestService_CatchUp_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/CatchUp"
-	GuestService_Exec_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Exec"
-	GuestService_ReadExecOutput_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/ReadExecOutput"
-	GuestService_Signal_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/Signal"
-	GuestService_WatchProbes_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/WatchProbes"
-	GuestService_ReadFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/ReadFile"
-	GuestService_WriteFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/WriteFile"
-	GuestService_PatchFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/PatchFile"
-	GuestService_ListFiles_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/ListFiles"
-	GuestService_SearchFiles_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/SearchFiles"
-	GuestService_Terminate_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/Terminate"
-	GuestService_FindDisk_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/FindDisk"
-	GuestService_ReleaseDisk_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/ReleaseDisk"
-	GuestService_GrowDisk_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/GrowDisk"
-	GuestService_OnlineVcpus_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/OnlineVcpus"
-	GuestService_Health_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/Health"
-	GuestService_Info_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Info"
+	GuestService_Boot_FullMethodName            = "/mvmd.guest.v1alpha1.GuestService/Boot"
+	GuestService_UpdateNetwork_FullMethodName   = "/mvmd.guest.v1alpha1.GuestService/UpdateNetwork"
+	GuestService_CatchUp_FullMethodName         = "/mvmd.guest.v1alpha1.GuestService/CatchUp"
+	GuestService_CreateContainer_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/CreateContainer"
+	GuestService_StartContainer_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/StartContainer"
+	GuestService_StopContainer_FullMethodName   = "/mvmd.guest.v1alpha1.GuestService/StopContainer"
+	GuestService_DeleteContainer_FullMethodName = "/mvmd.guest.v1alpha1.GuestService/DeleteContainer"
+	GuestService_Exec_FullMethodName            = "/mvmd.guest.v1alpha1.GuestService/Exec"
+	GuestService_ReadExecOutput_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/ReadExecOutput"
+	GuestService_Signal_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Signal"
+	GuestService_WriteExecInput_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/WriteExecInput"
+	GuestService_ResizeTerminal_FullMethodName  = "/mvmd.guest.v1alpha1.GuestService/ResizeTerminal"
+	GuestService_WatchProbes_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/WatchProbes"
+	GuestService_ReadFile_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/ReadFile"
+	GuestService_WriteFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/WriteFile"
+	GuestService_PatchFile_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/PatchFile"
+	GuestService_RemoveFile_FullMethodName      = "/mvmd.guest.v1alpha1.GuestService/RemoveFile"
+	GuestService_ListFiles_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/ListFiles"
+	GuestService_SearchFiles_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/SearchFiles"
+	GuestService_Terminate_FullMethodName       = "/mvmd.guest.v1alpha1.GuestService/Terminate"
+	GuestService_FindDisk_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/FindDisk"
+	GuestService_ReleaseDisk_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/ReleaseDisk"
+	GuestService_GrowDisk_FullMethodName        = "/mvmd.guest.v1alpha1.GuestService/GrowDisk"
+	GuestService_OnlineVcpus_FullMethodName     = "/mvmd.guest.v1alpha1.GuestService/OnlineVcpus"
+	GuestService_ApplyPlugins_FullMethodName    = "/mvmd.guest.v1alpha1.GuestService/ApplyPlugins"
+	GuestService_Health_FullMethodName          = "/mvmd.guest.v1alpha1.GuestService/Health"
+	GuestService_Hello_FullMethodName           = "/mvmd.guest.v1alpha1.GuestService/Hello"
 )
 
 // GuestServiceClient is the client API for GuestService service.
@@ -55,7 +63,7 @@ type GuestServiceClient interface {
 	// agent sets the wall clock to host_unix_nanos when that is positive, and
 	// leaves it as the kernel set it when it is 0. The call returns once the
 	// entrypoint runs, or fails naming the boot step that failed; every other
-	// call except Terminate, Health, Info, FindDisk, ReleaseDisk, GrowDisk and
+	// call except Terminate, Health, Hello, FindDisk, ReleaseDisk, GrowDisk and
 	// OnlineVcpus is refused until it has succeeded. A repeat with the same
 	// description succeeds and changes nothing, whatever time it carries, and
 	// does not set the clock again; a repeat after a failure fails the same
@@ -71,6 +79,29 @@ type GuestServiceClient interface {
 	// done, which tells the client the agent has caught up. A repeat with the
 	// restore ID of the last call that succeeded succeeds and changes nothing.
 	CatchUp(ctx context.Context, in *CatchUpRequest, opts ...grpc.CallOption) (*CatchUpResponse, error)
+	// Create a container in a Pod-form guest (ADR 0193 item 3): its root is an
+	// overlay of its image's EROFS under a writable layer on the root disk, in
+	// a mount namespace of its own, with a cgroup pod/<name>. Nothing runs
+	// until StartContainer. A repeat with the same request returns the
+	// container as it is; one with another request under the same name is
+	// FAILED_PRECONDITION. A guest booted in the image form refuses it as
+	// FAILED_PRECONDITION. Feature "containers/v1".
+	CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error)
+	// Start a created container's process, the exec record "entrypoint" of the
+	// container, as PID 1 of a PID namespace of its own. A repeat returns the
+	// container as it is and starts nothing; the agent never restarts a
+	// process that ended. Feature "containers/v1".
+	StartContainer(ctx context.Context, in *StartContainerRequest, opts ...grpc.CallOption) (*StartContainerResponse, error)
+	// Stop a running container: send its process the signal, then, when it has
+	// not ended within the grace, kill every process of its cgroup. It
+	// returns once the process has ended. A container not running is returned
+	// as it is. Feature "containers/v1".
+	StopContainer(ctx context.Context, in *StopContainerRequest, opts ...grpc.CallOption) (*StopContainerResponse, error)
+	// Delete a container that is not running: its root, its writable layer and
+	// its cgroup are removed, and its image is unmounted when no other
+	// container uses it. A running container is FAILED_PRECONDITION; a name
+	// the agent does not hold succeeds. Feature "containers/v1".
+	DeleteContainer(ctx context.Context, in *DeleteContainerRequest, opts ...grpc.CallOption) (*DeleteContainerResponse, error)
 	// Start a command under the client's exec ID. A repeated start with the
 	// same ID returns the same record and never runs the command twice.
 	Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResponse, error)
@@ -79,6 +110,17 @@ type GuestServiceClient interface {
 	ReadExecOutput(ctx context.Context, in *ReadExecOutputRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ReadExecOutputResponse], error)
 	// Deliver a signal to a running command.
 	Signal(ctx context.Context, in *SignalRequest, opts ...grpc.CallOption) (*SignalResponse, error)
+	// Write to the standard input of a running command that was started with
+	// ExecRequest.stdin, at a byte offset of the input as one sequence, and
+	// optionally close it. A repeat of a write is safe: the bytes before the
+	// offset the agent has taken are skipped.
+	WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error)
+	// Set the window size of the terminal of a running command that was started
+	// with ExecRequest.terminal. The kernel sends the terminal's foreground
+	// process group SIGWINCH. A repeat sets the same size again. An exec the
+	// agent does not hold is NOT_FOUND; one started without a terminal, or one
+	// that has ended, is FAILED_PRECONDITION. Feature "terminal/v1".
+	ResizeTerminal(ctx context.Context, in *ResizeTerminalRequest, opts ...grpc.CallOption) (*ResizeTerminalResponse, error)
 	// Follow the results of the probes RunConfig.probes describes. On open the
 	// stream sends the current result of every probe, one message each in the
 	// order of the description, and then one message for each probe's change of
@@ -97,6 +139,13 @@ type GuestServiceClient interface {
 	WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileRequest, WriteFileResponse], error)
 	// Patch a file, guarded by a base and an expected digest.
 	PatchFile(ctx context.Context, in *PatchFileRequest, opts ...grpc.CallOption) (*PatchFileResponse, error)
+	// Remove the file, link or other entry at a path, or the directory there
+	// when it is empty. No link is followed at any component: a link at the
+	// last is removed itself, and one at another is INVALID_ARGUMENT with a
+	// WrongFileKind detail naming a directory. A path that names nothing is
+	// NOT_FOUND, and a directory that is not empty FAILED_PRECONDITION. Feature
+	// "remove-file/v1".
+	RemoveFile(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*RemoveFileResponse, error)
 	// List a directory. The entries come sorted by path across the messages
 	// of the stream, so no listing is bounded by one message.
 	ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ListFilesResponse], error)
@@ -155,10 +204,30 @@ type GuestServiceClient interface {
 	// the message names it. A repeat returns the same counts. It is served
 	// before Boot has succeeded.
 	OnlineVcpus(ctx context.Context, in *OnlineVcpusRequest, opts ...grpc.CallOption) (*OnlineVcpusResponse, error)
+	// Make the plugins listed the ones merged over /usr, /opt and /etc, in the
+	// order given, the first lowest (ADR 0122 item 4). The agent mounts each
+	// layer's EROFS, found by its filesystem UUID among the block devices, which
+	// mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+	// for another base, by the request's base and by the extension-release file
+	// the layer may carry, with a PluginRefused detail and nothing changed. It
+	// stops the services of the plugins that leave, mounts each tree's new
+	// overlay beneath the old one and detaches the old one lazily, so a process
+	// keeps the files it has open, detaches the layers no plugin names, and
+	// starts the services of the plugins that arrive. Writes under the three
+	// trees stay in the root disk whatever is merged. A repeat of the list
+	// applied changes nothing; an empty list unmerges every plugin. It is refused
+	// until Boot has succeeded, and the calls are serialised. Feature
+	// "plugins/v1".
+	ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error)
 	// Whether the agent serves.
 	Health(ctx context.Context, in *HealthRequest, opts ...grpc.CallOption) (*HealthResponse, error)
-	// The agent version and the contract versions it serves.
-	Info(ctx context.Context, in *InfoRequest, opts ...grpc.CallOption) (*InfoResponse, error)
+	// Negotiate with the client: the agent's version, the contract versions it
+	// serves, and the features both the agent and the client serve. A client
+	// calls it before it relies on a feature, on the connection it uses, and
+	// uses only the features the answer lists, so a node and a guest of
+	// different releases use what they have in common. It is served before
+	// Boot has succeeded, changes nothing, and a repeat answers the same.
+	Hello(ctx context.Context, in *HelloRequest, opts ...grpc.CallOption) (*HelloResponse, error)
 }
 
 type guestServiceClient struct {
@@ -199,6 +268,46 @@ func (c *guestServiceClient) CatchUp(ctx context.Context, in *CatchUpRequest, op
 	return out, nil
 }
 
+func (c *guestServiceClient) CreateContainer(ctx context.Context, in *CreateContainerRequest, opts ...grpc.CallOption) (*CreateContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateContainerResponse)
+	err := c.cc.Invoke(ctx, GuestService_CreateContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) StartContainer(ctx context.Context, in *StartContainerRequest, opts ...grpc.CallOption) (*StartContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartContainerResponse)
+	err := c.cc.Invoke(ctx, GuestService_StartContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) StopContainer(ctx context.Context, in *StopContainerRequest, opts ...grpc.CallOption) (*StopContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopContainerResponse)
+	err := c.cc.Invoke(ctx, GuestService_StopContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) DeleteContainer(ctx context.Context, in *DeleteContainerRequest, opts ...grpc.CallOption) (*DeleteContainerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteContainerResponse)
+	err := c.cc.Invoke(ctx, GuestService_DeleteContainer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestServiceClient) Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ExecResponse)
@@ -232,6 +341,26 @@ func (c *guestServiceClient) Signal(ctx context.Context, in *SignalRequest, opts
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SignalResponse)
 	err := c.cc.Invoke(ctx, GuestService_Signal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) WriteExecInput(ctx context.Context, in *WriteExecInputRequest, opts ...grpc.CallOption) (*WriteExecInputResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WriteExecInputResponse)
+	err := c.cc.Invoke(ctx, GuestService_WriteExecInput_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) ResizeTerminal(ctx context.Context, in *ResizeTerminalRequest, opts ...grpc.CallOption) (*ResizeTerminalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResizeTerminalResponse)
+	err := c.cc.Invoke(ctx, GuestService_ResizeTerminal_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -293,6 +422,16 @@ func (c *guestServiceClient) PatchFile(ctx context.Context, in *PatchFileRequest
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PatchFileResponse)
 	err := c.cc.Invoke(ctx, GuestService_PatchFile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestServiceClient) RemoveFile(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*RemoveFileResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveFileResponse)
+	err := c.cc.Invoke(ctx, GuestService_RemoveFile_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -387,6 +526,16 @@ func (c *guestServiceClient) OnlineVcpus(ctx context.Context, in *OnlineVcpusReq
 	return out, nil
 }
 
+func (c *guestServiceClient) ApplyPlugins(ctx context.Context, in *ApplyPluginsRequest, opts ...grpc.CallOption) (*ApplyPluginsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApplyPluginsResponse)
+	err := c.cc.Invoke(ctx, GuestService_ApplyPlugins_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestServiceClient) Health(ctx context.Context, in *HealthRequest, opts ...grpc.CallOption) (*HealthResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HealthResponse)
@@ -397,10 +546,10 @@ func (c *guestServiceClient) Health(ctx context.Context, in *HealthRequest, opts
 	return out, nil
 }
 
-func (c *guestServiceClient) Info(ctx context.Context, in *InfoRequest, opts ...grpc.CallOption) (*InfoResponse, error) {
+func (c *guestServiceClient) Hello(ctx context.Context, in *HelloRequest, opts ...grpc.CallOption) (*HelloResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(InfoResponse)
-	err := c.cc.Invoke(ctx, GuestService_Info_FullMethodName, in, out, cOpts...)
+	out := new(HelloResponse)
+	err := c.cc.Invoke(ctx, GuestService_Hello_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +567,7 @@ type GuestServiceServer interface {
 	// agent sets the wall clock to host_unix_nanos when that is positive, and
 	// leaves it as the kernel set it when it is 0. The call returns once the
 	// entrypoint runs, or fails naming the boot step that failed; every other
-	// call except Terminate, Health, Info, FindDisk, ReleaseDisk, GrowDisk and
+	// call except Terminate, Health, Hello, FindDisk, ReleaseDisk, GrowDisk and
 	// OnlineVcpus is refused until it has succeeded. A repeat with the same
 	// description succeeds and changes nothing, whatever time it carries, and
 	// does not set the clock again; a repeat after a failure fails the same
@@ -434,6 +583,29 @@ type GuestServiceServer interface {
 	// done, which tells the client the agent has caught up. A repeat with the
 	// restore ID of the last call that succeeded succeeds and changes nothing.
 	CatchUp(context.Context, *CatchUpRequest) (*CatchUpResponse, error)
+	// Create a container in a Pod-form guest (ADR 0193 item 3): its root is an
+	// overlay of its image's EROFS under a writable layer on the root disk, in
+	// a mount namespace of its own, with a cgroup pod/<name>. Nothing runs
+	// until StartContainer. A repeat with the same request returns the
+	// container as it is; one with another request under the same name is
+	// FAILED_PRECONDITION. A guest booted in the image form refuses it as
+	// FAILED_PRECONDITION. Feature "containers/v1".
+	CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error)
+	// Start a created container's process, the exec record "entrypoint" of the
+	// container, as PID 1 of a PID namespace of its own. A repeat returns the
+	// container as it is and starts nothing; the agent never restarts a
+	// process that ended. Feature "containers/v1".
+	StartContainer(context.Context, *StartContainerRequest) (*StartContainerResponse, error)
+	// Stop a running container: send its process the signal, then, when it has
+	// not ended within the grace, kill every process of its cgroup. It
+	// returns once the process has ended. A container not running is returned
+	// as it is. Feature "containers/v1".
+	StopContainer(context.Context, *StopContainerRequest) (*StopContainerResponse, error)
+	// Delete a container that is not running: its root, its writable layer and
+	// its cgroup are removed, and its image is unmounted when no other
+	// container uses it. A running container is FAILED_PRECONDITION; a name
+	// the agent does not hold succeeds. Feature "containers/v1".
+	DeleteContainer(context.Context, *DeleteContainerRequest) (*DeleteContainerResponse, error)
 	// Start a command under the client's exec ID. A repeated start with the
 	// same ID returns the same record and never runs the command twice.
 	Exec(context.Context, *ExecRequest) (*ExecResponse, error)
@@ -442,6 +614,17 @@ type GuestServiceServer interface {
 	ReadExecOutput(*ReadExecOutputRequest, grpc.ServerStreamingServer[ReadExecOutputResponse]) error
 	// Deliver a signal to a running command.
 	Signal(context.Context, *SignalRequest) (*SignalResponse, error)
+	// Write to the standard input of a running command that was started with
+	// ExecRequest.stdin, at a byte offset of the input as one sequence, and
+	// optionally close it. A repeat of a write is safe: the bytes before the
+	// offset the agent has taken are skipped.
+	WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error)
+	// Set the window size of the terminal of a running command that was started
+	// with ExecRequest.terminal. The kernel sends the terminal's foreground
+	// process group SIGWINCH. A repeat sets the same size again. An exec the
+	// agent does not hold is NOT_FOUND; one started without a terminal, or one
+	// that has ended, is FAILED_PRECONDITION. Feature "terminal/v1".
+	ResizeTerminal(context.Context, *ResizeTerminalRequest) (*ResizeTerminalResponse, error)
 	// Follow the results of the probes RunConfig.probes describes. On open the
 	// stream sends the current result of every probe, one message each in the
 	// order of the description, and then one message for each probe's change of
@@ -460,6 +643,13 @@ type GuestServiceServer interface {
 	WriteFile(grpc.ClientStreamingServer[WriteFileRequest, WriteFileResponse]) error
 	// Patch a file, guarded by a base and an expected digest.
 	PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error)
+	// Remove the file, link or other entry at a path, or the directory there
+	// when it is empty. No link is followed at any component: a link at the
+	// last is removed itself, and one at another is INVALID_ARGUMENT with a
+	// WrongFileKind detail naming a directory. A path that names nothing is
+	// NOT_FOUND, and a directory that is not empty FAILED_PRECONDITION. Feature
+	// "remove-file/v1".
+	RemoveFile(context.Context, *RemoveFileRequest) (*RemoveFileResponse, error)
 	// List a directory. The entries come sorted by path across the messages
 	// of the stream, so no listing is bounded by one message.
 	ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error
@@ -518,10 +708,30 @@ type GuestServiceServer interface {
 	// the message names it. A repeat returns the same counts. It is served
 	// before Boot has succeeded.
 	OnlineVcpus(context.Context, *OnlineVcpusRequest) (*OnlineVcpusResponse, error)
+	// Make the plugins listed the ones merged over /usr, /opt and /etc, in the
+	// order given, the first lowest (ADR 0122 item 4). The agent mounts each
+	// layer's EROFS, found by its filesystem UUID among the block devices, which
+	// mvmd has hot-plugged and named to FindDisk first; it refuses a plugin built
+	// for another base, by the request's base and by the extension-release file
+	// the layer may carry, with a PluginRefused detail and nothing changed. It
+	// stops the services of the plugins that leave, mounts each tree's new
+	// overlay beneath the old one and detaches the old one lazily, so a process
+	// keeps the files it has open, detaches the layers no plugin names, and
+	// starts the services of the plugins that arrive. Writes under the three
+	// trees stay in the root disk whatever is merged. A repeat of the list
+	// applied changes nothing; an empty list unmerges every plugin. It is refused
+	// until Boot has succeeded, and the calls are serialised. Feature
+	// "plugins/v1".
+	ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error)
 	// Whether the agent serves.
 	Health(context.Context, *HealthRequest) (*HealthResponse, error)
-	// The agent version and the contract versions it serves.
-	Info(context.Context, *InfoRequest) (*InfoResponse, error)
+	// Negotiate with the client: the agent's version, the contract versions it
+	// serves, and the features both the agent and the client serve. A client
+	// calls it before it relies on a feature, on the connection it uses, and
+	// uses only the features the answer lists, so a node and a guest of
+	// different releases use what they have in common. It is served before
+	// Boot has succeeded, changes nothing, and a repeat answers the same.
+	Hello(context.Context, *HelloRequest) (*HelloResponse, error)
 	mustEmbedUnimplementedGuestServiceServer()
 }
 
@@ -541,6 +751,18 @@ func (UnimplementedGuestServiceServer) UpdateNetwork(context.Context, *UpdateNet
 func (UnimplementedGuestServiceServer) CatchUp(context.Context, *CatchUpRequest) (*CatchUpResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CatchUp not implemented")
 }
+func (UnimplementedGuestServiceServer) CreateContainer(context.Context, *CreateContainerRequest) (*CreateContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateContainer not implemented")
+}
+func (UnimplementedGuestServiceServer) StartContainer(context.Context, *StartContainerRequest) (*StartContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartContainer not implemented")
+}
+func (UnimplementedGuestServiceServer) StopContainer(context.Context, *StopContainerRequest) (*StopContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopContainer not implemented")
+}
+func (UnimplementedGuestServiceServer) DeleteContainer(context.Context, *DeleteContainerRequest) (*DeleteContainerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteContainer not implemented")
+}
 func (UnimplementedGuestServiceServer) Exec(context.Context, *ExecRequest) (*ExecResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Exec not implemented")
 }
@@ -549,6 +771,12 @@ func (UnimplementedGuestServiceServer) ReadExecOutput(*ReadExecOutputRequest, gr
 }
 func (UnimplementedGuestServiceServer) Signal(context.Context, *SignalRequest) (*SignalResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Signal not implemented")
+}
+func (UnimplementedGuestServiceServer) WriteExecInput(context.Context, *WriteExecInputRequest) (*WriteExecInputResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WriteExecInput not implemented")
+}
+func (UnimplementedGuestServiceServer) ResizeTerminal(context.Context, *ResizeTerminalRequest) (*ResizeTerminalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResizeTerminal not implemented")
 }
 func (UnimplementedGuestServiceServer) WatchProbes(*WatchProbesRequest, grpc.ServerStreamingServer[WatchProbesResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchProbes not implemented")
@@ -561,6 +789,9 @@ func (UnimplementedGuestServiceServer) WriteFile(grpc.ClientStreamingServer[Writ
 }
 func (UnimplementedGuestServiceServer) PatchFile(context.Context, *PatchFileRequest) (*PatchFileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PatchFile not implemented")
+}
+func (UnimplementedGuestServiceServer) RemoveFile(context.Context, *RemoveFileRequest) (*RemoveFileResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveFile not implemented")
 }
 func (UnimplementedGuestServiceServer) ListFiles(*ListFilesRequest, grpc.ServerStreamingServer[ListFilesResponse]) error {
 	return status.Error(codes.Unimplemented, "method ListFiles not implemented")
@@ -583,11 +814,14 @@ func (UnimplementedGuestServiceServer) GrowDisk(context.Context, *GrowDiskReques
 func (UnimplementedGuestServiceServer) OnlineVcpus(context.Context, *OnlineVcpusRequest) (*OnlineVcpusResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OnlineVcpus not implemented")
 }
+func (UnimplementedGuestServiceServer) ApplyPlugins(context.Context, *ApplyPluginsRequest) (*ApplyPluginsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApplyPlugins not implemented")
+}
 func (UnimplementedGuestServiceServer) Health(context.Context, *HealthRequest) (*HealthResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Health not implemented")
 }
-func (UnimplementedGuestServiceServer) Info(context.Context, *InfoRequest) (*InfoResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method Info not implemented")
+func (UnimplementedGuestServiceServer) Hello(context.Context, *HelloRequest) (*HelloResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Hello not implemented")
 }
 func (UnimplementedGuestServiceServer) mustEmbedUnimplementedGuestServiceServer() {}
 func (UnimplementedGuestServiceServer) testEmbeddedByValue()                      {}
@@ -664,6 +898,78 @@ func _GuestService_CatchUp_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GuestService_CreateContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).CreateContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_CreateContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).CreateContainer(ctx, req.(*CreateContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_StartContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).StartContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_StartContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).StartContainer(ctx, req.(*StartContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_StopContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).StopContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_StopContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).StopContainer(ctx, req.(*StopContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_DeleteContainer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteContainerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).DeleteContainer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_DeleteContainer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).DeleteContainer(ctx, req.(*DeleteContainerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GuestService_Exec_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ExecRequest)
 	if err := dec(in); err != nil {
@@ -711,6 +1017,42 @@ func _GuestService_Signal_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GuestService_WriteExecInput_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WriteExecInputRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).WriteExecInput(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_WriteExecInput_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).WriteExecInput(ctx, req.(*WriteExecInputRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_ResizeTerminal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResizeTerminalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).ResizeTerminal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_ResizeTerminal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).ResizeTerminal(ctx, req.(*ResizeTerminalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GuestService_WatchProbes_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(WatchProbesRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -754,6 +1096,24 @@ func _GuestService_PatchFile_Handler(srv interface{}, ctx context.Context, dec f
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GuestServiceServer).PatchFile(ctx, req.(*PatchFileRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GuestService_RemoveFile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveFileRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).RemoveFile(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_RemoveFile_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).RemoveFile(ctx, req.(*RemoveFileRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -870,6 +1230,24 @@ func _GuestService_OnlineVcpus_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _GuestService_ApplyPlugins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApplyPluginsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServiceServer).ApplyPlugins(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GuestService_ApplyPlugins_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServiceServer).ApplyPlugins(ctx, req.(*ApplyPluginsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _GuestService_Health_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(HealthRequest)
 	if err := dec(in); err != nil {
@@ -888,20 +1266,20 @@ func _GuestService_Health_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
-func _GuestService_Info_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(InfoRequest)
+func _GuestService_Hello_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HelloRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(GuestServiceServer).Info(ctx, in)
+		return srv.(GuestServiceServer).Hello(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: GuestService_Info_FullMethodName,
+		FullMethod: GuestService_Hello_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(GuestServiceServer).Info(ctx, req.(*InfoRequest))
+		return srv.(GuestServiceServer).Hello(ctx, req.(*HelloRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -926,6 +1304,22 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _GuestService_CatchUp_Handler,
 		},
 		{
+			MethodName: "CreateContainer",
+			Handler:    _GuestService_CreateContainer_Handler,
+		},
+		{
+			MethodName: "StartContainer",
+			Handler:    _GuestService_StartContainer_Handler,
+		},
+		{
+			MethodName: "StopContainer",
+			Handler:    _GuestService_StopContainer_Handler,
+		},
+		{
+			MethodName: "DeleteContainer",
+			Handler:    _GuestService_DeleteContainer_Handler,
+		},
+		{
 			MethodName: "Exec",
 			Handler:    _GuestService_Exec_Handler,
 		},
@@ -934,8 +1328,20 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _GuestService_Signal_Handler,
 		},
 		{
+			MethodName: "WriteExecInput",
+			Handler:    _GuestService_WriteExecInput_Handler,
+		},
+		{
+			MethodName: "ResizeTerminal",
+			Handler:    _GuestService_ResizeTerminal_Handler,
+		},
+		{
 			MethodName: "PatchFile",
 			Handler:    _GuestService_PatchFile_Handler,
+		},
+		{
+			MethodName: "RemoveFile",
+			Handler:    _GuestService_RemoveFile_Handler,
 		},
 		{
 			MethodName: "Terminate",
@@ -958,12 +1364,16 @@ var GuestService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _GuestService_OnlineVcpus_Handler,
 		},
 		{
+			MethodName: "ApplyPlugins",
+			Handler:    _GuestService_ApplyPlugins_Handler,
+		},
+		{
 			MethodName: "Health",
 			Handler:    _GuestService_Health_Handler,
 		},
 		{
-			MethodName: "Info",
-			Handler:    _GuestService_Info_Handler,
+			MethodName: "Hello",
+			Handler:    _GuestService_Hello_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

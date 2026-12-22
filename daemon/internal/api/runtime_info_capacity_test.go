@@ -22,7 +22,7 @@ func TestGetRuntimeInfo_ReportsEachFigureOfTheNodesCapacity(t *testing.T) {
 		CPUs: 6, MemoryBytes: 17 << 30, StateTotalBytes: 500 << 30, StateAvailableBytes: 123 << 30,
 		MachineLimit: 250, Machines: 7,
 	})
-	srv := api.New(nil, nil, nil, machine.DriverInfo{}, reader, nil)
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{}, reader, nil)
 	resp, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err)
 	c := resp.GetCapacity()
@@ -37,7 +37,7 @@ func TestGetRuntimeInfo_ReportsEachFigureOfTheNodesCapacity(t *testing.T) {
 
 func TestGetRuntimeInfo_ReadsTheCapacityAtEachCall(t *testing.T) {
 	reader := capacitymemory.NewReader(nodecapacity.Capacity{StateAvailableBytes: 100})
-	srv := api.New(nil, nil, nil, machine.DriverInfo{}, reader, nil)
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{}, reader, nil)
 	first, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err)
 	require.EqualValues(t, 100, first.GetCapacity().GetStateAvailableBytes(), "the setup reported what it was given")
@@ -50,7 +50,7 @@ func TestGetRuntimeInfo_ReadsTheCapacityAtEachCall(t *testing.T) {
 
 func TestGetRuntimeInfo_FailsRatherThanReportZeroWhenTheCapacityCannotBeRead(t *testing.T) {
 	reader := capacitymemory.NewReader(nodecapacity.Capacity{CPUs: 2})
-	srv := api.New(nil, nil, nil, machine.DriverInfo{}, reader, nil)
+	srv := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{}, reader, nil)
 	_, err := srv.GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err, "control: the same server answers while the capacity reads")
 
@@ -64,11 +64,11 @@ func TestGetRuntimeInfo_FailsRatherThanReportZeroWhenTheCapacityCannotBeRead(t *
 func TestGetRuntimeInfo_ReportsTheMachinePrefixesInCIDRFormOneForEachFamily(t *testing.T) {
 	reader := capacitymemory.NewReader(nodecapacity.Capacity{})
 	prefixes := []netip.Prefix{netip.MustParsePrefix("10.77.0.5/24"), netip.MustParsePrefix("fd77::/64")}
-	resp, err := api.New(nil, nil, nil, machine.DriverInfo{}, reader, nil, api.WithMachinePrefixes(prefixes...)).GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
+	resp, err := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{}, reader, nil, api.WithMachinePrefixes(prefixes...)).GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"10.77.0.0/24", "fd77::/64"}, resp.GetMachinePrefixes(), "each with its host bits clear")
 
-	none, err := api.New(nil, nil, nil, machine.DriverInfo{}, reader, nil).GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
+	none, err := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{}, reader, nil).GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, none.GetMachinePrefixes(), "a node with no network section reports none")
 }

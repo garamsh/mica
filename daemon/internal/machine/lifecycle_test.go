@@ -58,19 +58,19 @@ func TestStart_ARunDirectoryThatCannotBeNamedFailsTheStart(t *testing.T) {
 	e.created(t, "m")
 	e.sup.FailAt("run-dir", errBoom)
 
-	requireKind(t, e.svc.Start(context.Background(), "m"), machine.ErrFailed)
+	requireKind(t, e.svc.Start(t.Context(), "m"), machine.ErrFailed)
 	e.requireState(t, "m", machine.StateCreated)
 	_, running := e.sup.Running("m")
 	assert.False(t, running)
 
 	// Control: the same start succeeds once the step stops failing.
 	e.sup.Heal("run-dir")
-	require.NoError(t, e.svc.Start(context.Background(), "m"))
+	require.NoError(t, e.svc.Start(t.Context(), "m"))
 }
 
 // Row "Start", column Needs.
 func TestStart_Needs(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("Created and Stopped start; other states and absent Machines do not", func(t *testing.T) {
 		tests := []struct {
@@ -150,7 +150,7 @@ func TestStart_Needs(t *testing.T) {
 // Row "Start", column On success.
 func TestStart_OnSuccess(t *testing.T) {
 	e := newEnv(machine.CapabilityDiskHotplug)
-	ctx := context.Background()
+	ctx := t.Context()
 	e.disks.Provide("data")
 	spec := baseSpec()
 	spec.Disks = []machine.DiskAttachment{{Disk: "data", ReadOnly: true}}
@@ -190,7 +190,7 @@ func TestStart_OnSuccess(t *testing.T) {
 // Row "Start", column Effects: the supervisor starts the VMM as the Machine's
 // allocated user and never as root (ADR 0015).
 func TestStart_RunsAsTheMachinesUser(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	e := newEnv()
 	e.created(t, "a")
 	e.created(t, "b")
@@ -225,7 +225,7 @@ func TestStart_Repeat(t *testing.T) {
 	e.inState(t, "m", machine.StateRunning)
 	e.permit.FailAt("permit", errBoom)
 
-	require.NoError(t, e.svc.Start(context.Background(), "m"), "Running stays success even when starting is no longer permitted")
+	require.NoError(t, e.svc.Start(t.Context(), "m"), "Running stays success even when starting is no longer permitted")
 	assert.Equal(t, 1, e.sup.Calls("start"))
 	assert.Equal(t, 1, e.driver.Calls("boot"))
 	e.requireState(t, "m", machine.StateRunning)
@@ -233,7 +233,7 @@ func TestStart_Repeat(t *testing.T) {
 
 // Row "Start", column State after failure.
 func TestStart_StateAfterFailure(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, from := range []machine.State{machine.StateCreated, machine.StateStopped} {
 		t.Run("from "+from.String()+": before the boot began the prior state stays", func(t *testing.T) {
 			for _, step := range []string{"describe", "start"} {
@@ -297,7 +297,7 @@ func TestStart_StateAfterFailure(t *testing.T) {
 
 // Row "Stop", column Needs.
 func TestStop_Needs(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tests := []struct {
 		from, to machine.State
 	}{
@@ -320,7 +320,7 @@ func TestStop_Needs(t *testing.T) {
 
 // Row "Stop", column On success.
 func TestStop_OnSuccess(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("asks the guest for the grace period and ends the VMM", func(t *testing.T) {
 		e := newEnv()
@@ -355,7 +355,7 @@ func TestStop_Repeat(t *testing.T) {
 			e.inState(t, "m", from)
 			shutdowns, terminates := e.driver.Calls("shutdown"), e.sup.Calls("terminate")
 
-			require.NoError(t, e.svc.Stop(context.Background(), "m", time.Second))
+			require.NoError(t, e.svc.Stop(t.Context(), "m", time.Second))
 			e.requireState(t, "m", from)
 			assert.Equal(t, shutdowns, e.driver.Calls("shutdown"), "no change")
 			assert.Equal(t, terminates, e.sup.Calls("terminate"), "no change")
@@ -365,7 +365,7 @@ func TestStop_Repeat(t *testing.T) {
 
 // Row "Stop", column State after failure.
 func TestStop_StateAfterFailure(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("a stop that never began leaves Running or Paused", func(t *testing.T) {
 		for _, from := range []machine.State{machine.StateRunning, machine.StatePaused} {
@@ -409,7 +409,7 @@ func TestStop_StateAfterFailure(t *testing.T) {
 
 // The Faulted state: only stop, delete, inspect and reads apply.
 func TestFaulted_OnlyStopDeleteInspectAndReadsApply(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	e := newEnv(hotplugAndResize...)
 	e.disks.Provide("d")
 	e.inState(t, "m", machine.StateFaulted)
@@ -442,7 +442,7 @@ func TestFaulted_OnlyStopDeleteInspectAndReadsApply(t *testing.T) {
 
 // Rows "Pause" and "Resume", column Needs.
 func TestPauseAndResume_Needs(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, op := range pauseResume(t) {
 		t.Run(op.name, func(t *testing.T) {
 			for _, from := range []machine.State{machine.StateCreated, machine.StateRunning, machine.StatePaused, machine.StateStopped, machine.StateFaulted} {
@@ -467,7 +467,7 @@ func TestPauseAndResume_OnSuccess(t *testing.T) {
 		t.Run(op.name, func(t *testing.T) {
 			e := newEnv()
 			e.inState(t, "m", op.from)
-			require.NoError(t, op.call(e.svc, context.Background(), "m"))
+			require.NoError(t, op.call(e.svc, t.Context(), "m"))
 			e.requireState(t, "m", op.to)
 			e.requireStored(t, "m", op.to)
 			assert.Equal(t, 1, e.driver.Calls(op.step))
@@ -482,7 +482,7 @@ func TestPauseAndResume_Repeat(t *testing.T) {
 			e := newEnv()
 			e.inState(t, "m", op.to)
 			calls := e.driver.Calls(op.step)
-			require.NoError(t, op.call(e.svc, context.Background(), "m"))
+			require.NoError(t, op.call(e.svc, t.Context(), "m"))
 			e.requireState(t, "m", op.to)
 			assert.Equal(t, calls, e.driver.Calls(op.step), "the Driver was not asked again")
 		})
@@ -497,7 +497,7 @@ func TestPauseAndResume_StateAfterFailure(t *testing.T) {
 			e.inState(t, "m", op.from)
 			e.driver.FailAt(op.step, errBoom)
 
-			requireKind(t, op.call(e.svc, context.Background(), "m"), machine.ErrFailed)
+			requireKind(t, op.call(e.svc, t.Context(), "m"), machine.ErrFailed)
 			e.requireState(t, "m", op.from)
 			e.requireStored(t, "m", op.from)
 		})
@@ -506,7 +506,7 @@ func TestPauseAndResume_StateAfterFailure(t *testing.T) {
 			e.inState(t, "m", op.from)
 			e.store.FailAt("save", errBoom)
 
-			requireKind(t, op.call(e.svc, context.Background(), "m"), machine.ErrFailed)
+			requireKind(t, op.call(e.svc, t.Context(), "m"), machine.ErrFailed)
 			e.requireState(t, "m", machine.StateFaulted)
 		})
 	}
@@ -528,7 +528,7 @@ func pauseResume(t *testing.T) []moveOp {
 
 // Row "Delete Machine", column Needs.
 func TestDelete_Needs(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tests := []struct {
 		from machine.State
 		kind error
@@ -560,7 +560,7 @@ func TestDelete_Needs(t *testing.T) {
 // Row "Delete Machine", column On success.
 func TestDelete_OnSuccess(t *testing.T) {
 	e := newEnv()
-	ctx := context.Background()
+	ctx := t.Context()
 	e.inState(t, "m", machine.StateFaulted)
 
 	require.NoError(t, e.svc.Delete(ctx, "m"))
@@ -580,7 +580,7 @@ func TestDelete_OnSuccess(t *testing.T) {
 // Row "Delete Machine", column Repeat.
 func TestDelete_Repeat(t *testing.T) {
 	e := newEnv()
-	ctx := context.Background()
+	ctx := t.Context()
 	e.created(t, "m")
 	require.NoError(t, e.svc.Delete(ctx, "m"))
 	require.NoError(t, e.svc.Delete(ctx, "m"), "absent: success")
@@ -589,7 +589,7 @@ func TestDelete_Repeat(t *testing.T) {
 
 // Row "Delete Machine", column State after failure.
 func TestDelete_StateAfterFailure(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	steps := []struct {
 		name string
 		fail func(*env)
@@ -628,7 +628,7 @@ func TestDelete_StateAfterFailure(t *testing.T) {
 }
 
 func TestInspectAndList_ReadWithoutChangingState(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	e := newEnv()
 	e.created(t, "b")
 	e.created(t, "a")
@@ -652,7 +652,7 @@ func TestInspectAndList_ReadWithoutChangingState(t *testing.T) {
 
 // ADR 0011: the tap exists while the VMM process exists, and goes after it.
 func TestNetwork_RemovedWhenNoVMMHoldsIt(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	requireNoTap := func(t *testing.T, e *env) {
 		t.Helper()
 		_, applied := e.net.Applied("m")
@@ -738,7 +738,7 @@ func TestNetwork_RemovedWhenNoVMMHoldsIt(t *testing.T) {
 // ForceStop is Stop without the request to the guest: the fencing expiry
 // allows no grace period.
 func TestForceStop_EndsTheVMMWithoutAskingTheGuest(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, from := range []machine.State{machine.StateRunning, machine.StatePaused, machine.StateFaulted} {
 		e := newEnv()
 		e.inState(t, "m", from)

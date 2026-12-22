@@ -14,6 +14,7 @@ var codeOfKind = map[OutcomeKind]codes.Code{
 	OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED: codes.FailedPrecondition,
 	OutcomeKind_OUTCOME_KIND_UNSUPPORTED:         codes.Unimplemented,
 	OutcomeKind_OUTCOME_KIND_FAILED:              codes.Internal,
+	OutcomeKind_OUTCOME_KIND_EXHAUSTED:           codes.ResourceExhausted,
 }
 
 // NewError returns the error that ends a call in the given non-success

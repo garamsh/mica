@@ -1,6 +1,7 @@
 package image_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -9,13 +10,48 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mvmd/daemon/internal/image"
+	"github.com/garamsh/mvmd/daemon/internal/image/memory"
 	"github.com/garamsh/mvmd/daemon/internal/machine"
 )
 
 // pullSteps are the calls of a successful pull in the order it reaches them.
 // Each is the point ADR 0007's table has a failure at, with the ports' own
-// calls the table folds into a step.
-var pullSteps = []string{"locate", "stage", "manifest", "config", "layer", "put-layer", "describe", "start", "boot", "convert", "terminate", "seal", "record", "publish"}
+// calls the table folds into a step. "end leftover" is the Terminate that ends
+// a converter an earlier pull left running, and "terminate" the one that ends
+// the pull's own.
+var pullSteps = []string{"locate", "end leftover", "stage", "manifest", "config", "layer", "put-layer", "describe", "start", "boot", "convert", "terminate", "seal", "record", "publish"}
+
+// inject makes the step of pullSteps fail with err, and heal makes it succeed
+// again.
+func inject(r *rig, step string, err error) {
+	switch step {
+	case "end leftover":
+		r.failAt("terminate", err)
+	case "terminate":
+		r.failToEnd(err)
+	default:
+		r.failAt(step, err)
+	}
+}
+
+func heal(r *rig, step string) {
+	if step == "end leftover" {
+		step = "terminate"
+	}
+	r.heal(step)
+}
+
+// ran is how many times a pull reached the step of pullSteps. Its two
+// Terminates are told apart by their order.
+func ran(r *rig, step string) int {
+	switch step {
+	case "end leftover":
+		return min(r.calls("terminate"), 1)
+	case "terminate":
+		return max(r.calls("terminate")-1, 0)
+	}
+	return r.calls(step)
+}
 
 // A failure at any step leaves nothing visible in the cache, and no step
 // after it runs. The control of each is the same pull succeeding once the
@@ -33,16 +69,16 @@ func TestPull_FailureAtAStepLeavesNothingVisible(t *testing.T) {
 			r := newRig(t)
 			ref := r.add("one")
 			boom := errors.New("injected at " + step)
-			r.failAt(step, boom)
+			inject(r, step, boom)
 
 			err := r.pull(ref)
 
 			e := requireKind(t, err, machine.ErrFailed)
 			assert.Contains(t, e.Reason, boom.Error())
-			assert.NotZero(t, r.calls(step), "the step never ran, so nothing was injected")
+			assert.NotZero(t, ran(r, step), "the step never ran, so nothing was injected")
 			for _, later := range pullSteps[i+1:] {
 				if !cleanup(step, later) {
-					assert.Zero(t, r.calls(later), "step %s ran after %s failed", later, step)
+					assert.Zero(t, ran(r, later), "step %s ran after %s failed", later, step)
 				}
 			}
 			assert.Empty(t, r.store.Listed(), "the cache lists an image")
@@ -52,8 +88,7 @@ func TestPull_FailureAtAStepLeavesNothingVisible(t *testing.T) {
 			}
 			assert.Zero(t, r.store.Staging(), "a staging area is left")
 
-			r.heal(step)
-			r.endStuckConverter(t, ref)
+			heal(r, step)
 			require.NoError(t, r.pull(ref), "the pull did not succeed once the failure was withdrawn")
 			r.requireListed(t, ref)
 			assert.Zero(t, r.store.Staging())
@@ -76,14 +111,14 @@ func TestPull_ConverterVMEndsWhateverHappened(t *testing.T) {
 			require.Error(t, r.pull(ref))
 
 			r.requireNothingVisible(t, ref)
-			assert.Equal(t, 1, r.calls("terminate"), "the converter's VMM was not ended")
+			assert.Equal(t, 1, ran(r, "terminate"), "the converter's VMM was not ended")
 		})
 	}
 
 	t.Run("a VMM that cannot be ended keeps its user and fails the pull before the output is used", func(t *testing.T) {
 		r := newRig(t)
 		ref := r.add("one")
-		r.failAt("terminate", errors.New("injected"))
+		r.failToEnd(errors.New("injected"))
 
 		err := requireKind(t, r.pull(ref), machine.ErrFailed)
 
@@ -95,10 +130,42 @@ func TestPull_ConverterVMEndsWhateverHappened(t *testing.T) {
 
 		// The control: where the VMM ends, the user is released.
 		r.heal("terminate")
-		r.endStuckConverter(t, ref)
 		require.NoError(t, r.pull(ref))
 		assert.Equal(t, 1, r.uids.Held(), "only the first attempt's user is held")
 	})
+}
+
+// A pull ends a converter left running under the image's identifier, as a
+// Terminate that failed leaves it, and converts under the same identifier. The
+// control is a second start of the identifier while the leftover runs, which
+// the supervision refuses as the real adapter does: without the first stage,
+// that start is the pull's.
+func TestPull_EndsTheConverterAFailedTerminateLeftRunning(t *testing.T) {
+	r := newRig(t)
+	ref := r.add("one")
+	id := conversionID(ref)
+	stuck := machine.User{UID: firstUID + 7, GID: firstUID + 7}
+	require.NoError(t, r.sup.Start(t.Context(), id, machine.ProcessDescription{}, stuck))
+	user, running := r.sup.User(id)
+	require.True(t, running, "no converter is left running, so there is nothing to end")
+	require.Equal(t, stuck, user)
+
+	err := r.sup.Start(t.Context(), id, machine.ProcessDescription{}, stuck)
+
+	require.Error(t, err, "a second start of the identifier was not refused while the leftover runs")
+
+	var converted machine.MachineID
+	r.conv.Serve(func(_ context.Context, got machine.MachineID, _ image.ConversionJob) (uint64, error) {
+		converted = got
+		return memory.DefaultLength, nil
+	})
+
+	require.NoError(t, r.pull(ref))
+
+	r.requireListed(t, ref)
+	assert.Equal(t, id, converted, "the pull converted under another identifier")
+	_, running = r.sup.Running(id)
+	assert.False(t, running, "a converter outlived the pull")
 }
 
 // A publish that fails has moved its blobs, which no listed image reaches
@@ -170,12 +237,4 @@ func TestPull_FailedRemovalAfterThePublishIsSuccess(t *testing.T) {
 	require.NoError(t, r.svc.Sweep(t.Context()))
 	assert.Zero(t, r.store.Staging())
 	r.requireListed(t, ref)
-}
-
-// endStuckConverter ends the converter VM a failed Terminate left running, as the host's
-// operator would before the pull is tried again: a supervisor of the identifier that still
-// runs is refused a second start, as the real adapter refuses it.
-func (r *rig) endStuckConverter(t *testing.T, ref image.Reference) {
-	t.Helper()
-	require.NoError(t, r.sup.Terminate(t.Context(), conversionID(ref)))
 }

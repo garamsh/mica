@@ -3,6 +3,8 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -56,6 +58,10 @@ type SnapshotSpec struct {
 	// Annotations are the Machine's (ADR 0073); a restored Machine holds the
 	// same. Absent from a record written before they existed.
 	Annotations map[string]string
+	// Pod is a Pod-form Machine's volumes, nil for any other Machine; the
+	// snapshot has no Image then, and records the images it attached in
+	// Snapshot.Images.
+	Pod *PodSpec
 }
 
 // SnapshotDisk is a disk its Machine had attached when the snapshot was taken,
@@ -87,20 +93,55 @@ type Snapshot struct {
 	// restored Machine reports (ADR 0075). It is nil when the Machine had none,
 	// and in a record written before it existed.
 	Entrypoint *IDs
-	Compat     SnapshotCompat
+	// Agent is what the Machine's Guest Agent said of itself at its boot, which
+	// a restored Machine keeps, since its memory holds the same agent. It is nil
+	// when the Machine had none, and in a record written before it existed.
+	Agent  *GuestAgent
+	Compat SnapshotCompat
 	// Disks are the disks the Machine had attached, in the order it listed
 	// them. A snapshot made before they were recorded has none.
 	Disks []SnapshotDisk
+	// Layers are the plugin layers the Machine had attached, in the order it
+	// listed them, which a restore attaches again (ADR 0184). A snapshot made
+	// before they were recorded has none.
+	Layers []Layer
+	// Images are the images a Pod-form Machine had attached, with the
+	// filesystem UUIDs its guest holds them by, and Containers its containers
+	// as they stood; a restore attaches the same images and holds the same
+	// containers (ADR 0193). Empty for any other Machine.
+	Images     []Layer
+	Containers []Container
 	// CreatedAt is when the snapshot was stored, written into its record by
 	// Put. It is the zero time in a record written before it existed.
 	CreatedAt time.Time
+	// Digest is the digest of the snapshot's OCI manifest, its reference to a
+	// client (ADR 0118 item 8). The store sets it; Put ignores it.
+	Digest string
+}
+
+// SnapshotRef names a snapshot by its identifier, by the digest of its
+// manifest, or by both, which must name the same snapshot.
+type SnapshotRef struct {
+	ID     SnapshotID
+	Digest string
+}
+
+// CheckSnapshotDigest refuses a digest that is not an OCI SHA-256 digest in
+// lower-case hex.
+func CheckSnapshotDigest(digest string) error {
+	h, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok || len(h) != 64 || strings.Trim(h, "0123456789abcdef") != "" {
+		return fmt.Errorf("%q is not a sha256 digest", digest)
+	}
+	return nil
 }
 
 // SnapshotInfo is a snapshot's record and what the store holds of it.
 type SnapshotInfo struct {
 	Snapshot
 	// SizeBytes is the disk space the store's files for the snapshot occupy:
-	// allocated blocks, summed over every file in its directory.
+	// allocated blocks, summed over the blobs it holds, each once, a blob it
+	// shares with another snapshot included, and its unpacked files.
 	SizeBytes uint64
 }
 
@@ -118,6 +159,27 @@ type SnapshotFiles struct {
 	RootDisk string
 }
 
+// StateIndexSuffix is appended to the path of a state file the store gives as
+// its StateIndex (ADR 0177).
+const StateIndexSuffix = ".chunks"
+
+// StateIndex is where the bytes of a state file are stored: SizeBytes long, of
+// Chunks in order and apart, and zero wherever no chunk covers it.
+type StateIndex struct {
+	SizeBytes int64        `json:"sizeBytes"`
+	Chunks    []StateChunk `json:"chunks"`
+}
+
+// StateChunk is SizeBytes of a state file at Offset, held from its start by the
+// host file at Path, whose SHA-256, in hex, is SHA256. Nothing has checked the
+// file against the digest when the index is given: its reader does.
+type StateChunk struct {
+	Offset    int64  `json:"offset"`
+	SizeBytes int64  `json:"sizeBytes"`
+	SHA256    string `json:"sha256"`
+	Path      string `json:"path"`
+}
+
 // SnapshotStore is the conversation with the node's snapshots: the files of
 // each and its record.
 type SnapshotStore interface {
@@ -126,8 +188,16 @@ type SnapshotStore interface {
 	// error nothing of the snapshot is left, and State is left where it was.
 	Put(ctx context.Context, snapshot Snapshot, files SnapshotFiles) error
 	// Get returns the snapshot and where its files are now, or
+	// ErrSnapshotAbsent. A state file whose name is in indexed is not made
+	// whole: in its place, at its path with StateIndexSuffix appended, is its
+	// StateIndex, whose chunks the Machine's user can read (ADR 0177).
+	Get(ctx context.Context, id SnapshotID, indexed ...string) (Snapshot, SnapshotFiles, error)
+	// Record returns the snapshot without making its files readable, or
 	// ErrSnapshotAbsent.
-	Get(ctx context.Context, id SnapshotID) (Snapshot, SnapshotFiles, error)
+	Record(ctx context.Context, id SnapshotID) (Snapshot, error)
+	// Resolve returns the identifier of the snapshot whose manifest has the
+	// digest, or ErrSnapshotAbsent.
+	Resolve(ctx context.Context, digest string) (SnapshotID, error)
 	// List returns every snapshot the store holds, ordered by identifier. A
 	// snapshot being put or removed at the time is either in it or not.
 	List(ctx context.Context) ([]SnapshotInfo, error)

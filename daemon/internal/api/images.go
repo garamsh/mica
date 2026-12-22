@@ -12,7 +12,9 @@ import (
 // errors reach the caller through status, like every other call's.
 func (s *Server) PullImage(ctx context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
 	ref := image.Reference{Repository: req.GetImage().GetRepository(), Digest: machine.ImageDigest(req.GetImage().GetDigest())}
-	if err := s.images.Pull(ctx, ref); err != nil {
+	// The credentials are the pull's own: they ride its context and are kept
+	// nowhere.
+	if err := s.images.Pull(image.WithRegistryCredentials(ctx, credentialsOf(req.GetRegistryCredentials())), ref); err != nil {
 		return nil, status(err)
 	}
 	return &v1alpha2.PullImageResponse{}, nil
@@ -22,9 +24,6 @@ func (s *Server) PullImage(ctx context.Context, req *v1alpha2.PullImageRequest) 
 // removal needs the Machine records, the snapshots and the leases Create and
 // restore hold (ADR 0067).
 func (s *Server) ListImages(ctx context.Context, _ *v1alpha2.ListImagesRequest) (*v1alpha2.ListImagesResponse, error) {
-	if s.catalog == nil {
-		return nil, status(machine.NewError(machine.ErrUnsupported, "the node keeps no catalog of images"))
-	}
 	all, err := s.catalog.ListImages(ctx)
 	if err != nil {
 		return nil, status(err)
@@ -40,11 +39,17 @@ func (s *Server) RemoveImage(ctx context.Context, req *v1alpha2.RemoveImageReque
 	if req.GetDigest() == "" {
 		return nil, rejected("digest is empty")
 	}
-	if s.catalog == nil {
-		return nil, status(machine.NewError(machine.ErrUnsupported, "the node keeps no catalog of images"))
-	}
 	if err := s.catalog.RemoveImage(ctx, machine.ImageDigest(req.GetDigest())); err != nil {
 		return nil, status(err)
 	}
 	return &v1alpha2.RemoveImageResponse{}, nil
+}
+
+// credentialsOf is the registry credentials a Pull image request brings.
+func credentialsOf(in map[string]*v1alpha2.RegistryCredential) image.RegistryCredentials {
+	out := make(image.RegistryCredentials, len(in))
+	for host, c := range in {
+		out[host] = image.RegistryCredential{Username: c.GetUsername(), Password: c.GetPassword(), IdentityToken: c.GetIdentityToken()}
+	}
+	return out
 }

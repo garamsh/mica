@@ -1,0 +1,15 @@
+# mvmd's image cache on an ext4 with the verity feature in a file of its state directory, for a host
+# whose own file system takes no fs-verity (ADR 0087 item 1). mvmctl host image-cache makes the file;
+# where it does not exist the unit is skipped and the cache stays on the host's file system.
+# mvmd.service and mvm-host-check.service require the mounts of /var/lib/mvmd/images, so the cache
+# is mounted before either runs.
+[Unit]
+Description=mvmd's image cache on an ext4 with fs-verity
+Documentation=https://github.com/garamsh/mvmd/blob/dev/docs/operations/install.md
+ConditionPathExists=/var/lib/mvmd/images.ext4
+
+[Mount]
+What=/var/lib/mvmd/images.ext4
+Where=/var/lib/mvmd/images
+Type=ext4
+Options=loop,nodev,nosuid,noexec

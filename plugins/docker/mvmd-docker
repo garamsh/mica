@@ -1,0 +1,8 @@
+#!/bin/sh
+# The docker plugin's service: dockerd, once the cgroup v2 hierarchy it and runc need is mounted at
+# /sys/fs/cgroup, which a workspace VM's init does not mount.
+set -eu
+if ! grep -qs ' /sys/fs/cgroup cgroup2 ' /proc/mounts; then
+  mount -t cgroup2 cgroup2 /sys/fs/cgroup
+fi
+exec dockerd

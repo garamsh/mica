@@ -26,7 +26,7 @@ func osServer() *api.Server {
 	svc := machine.NewService(memory.NewDriver(info), memory.NewSupervision(), memory.NewNetwork(), memory.NewDisk(), images, snapshots,
 		memory.NewGuest(0), memory.NewWallClock(time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)), store, memory.NewStartPermitter(),
 		machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), memory.NewEvents(), machine.WithKernels(memory.Kernels()), machine.WithBootFiles(&memory.BootFiles{}), machine.WithCatalog(nodeCatalog))
-	return api.New(svc, nil, nil, info, capacitymemory.NewReader(nodecapacity.Capacity{}), nil, api.WithBootSets(nodeCatalog.ListBootSets), api.WithCatalog(nodeCatalog))
+	return api.New(svc, nodeCatalog, nil, nil, info, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
 }
 
 func osRequest(id string) *v1alpha2.CreateMachineRequest {
@@ -45,7 +45,7 @@ func TestGetRuntimeInfo_ListsTheBootSetsByName(t *testing.T) {
 	assert.Equal(t, memory.BootSets()["os"].Kernel.SHA256, resp.GetBootSets()[0].GetKernelDigest())
 	assert.Equal(t, memory.BootSets()["os"].Initrd.SHA256, resp.GetBootSets()[0].GetInitrdDigest())
 
-	bare, err := api.New(nil, nil, nil, machine.DriverInfo{}, capacitymemory.NewReader(nodecapacity.Capacity{}), nil).GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
+	bare, err := api.New(nil, emptyCatalog(), nil, nil, machine.DriverInfo{}, capacitymemory.NewReader(nodecapacity.Capacity{}), nil).GetRuntimeInfo(context.Background(), &v1alpha2.GetRuntimeInfoRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, bare.GetBootSets(), "control: a node with none lists none")
 }

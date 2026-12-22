@@ -443,3 +443,39 @@ func TestCgroup_ASupervisorStartedAfterCgroupKillRuns(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.Terminate(ctx, "killed") })
 }
+
+// A Machine created with a cgroup runs its supervisor in "supervisor" below
+// that cgroup, made under its parent, and its VMM's cgroup is "vmm" beside it;
+// the three are removed once the VMM has ended. The parent is as the kubelet
+// leaves a Pod's cgroup, its controllers enabled for none of its children. A
+// parent that does not exist fails the start and leaves nothing.
+func TestCgroup_AMachinesOwnCgroupHoldsItsSupervisorAndVMM(t *testing.T) {
+	pod := filepath.Join("/sys/fs/cgroup", "mvmd-test-pod-"+strconv.Itoa(os.Getpid()))
+	require.NoError(t, os.Mkdir(pod, 0o755), "the test creates a cgroup, which needs a writable cgroup v2 mount")
+	t.Cleanup(func() { _ = os.Remove(pod) })
+	enabled, err := os.ReadFile(filepath.Join(pod, "cgroup.subtree_control"))
+	require.NoError(t, err)
+	require.Empty(t, strings.TrimSpace(string(enabled)), "the Pod's cgroup enables no controller for its children")
+
+	cfg := adapterConfig(shortDir(t))
+	a, err := supervision.New(cfg)
+	require.NoError(t, err)
+	process := vmmProcess(runDir(cfg.Dir, "own"))
+	process.Cgroup = "/" + filepath.Base(pod) + "/ctr-1"
+	require.NoError(t, a.Start(ctx, "own", process, vmmUser, fencing.BootTime(boottime(t)+int64(time.Hour))))
+	own := filepath.Join(pod, "ctr-1")
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(supervisorOf(t, "own")) + "/cgroup")
+	require.NoError(t, err)
+	assert.Equal(t, "0::/"+filepath.Base(pod)+"/ctr-1/supervisor", strings.TrimSpace(string(raw)))
+	procs, err := os.ReadFile(filepath.Join(own, "vmm", "cgroup.procs"))
+	require.NoError(t, err)
+	assert.NotEmpty(t, strings.TrimSpace(string(procs)), "the VMM runs in the Machine's vmm cgroup")
+
+	require.NoError(t, a.Terminate(ctx, "own"))
+	assert.NoDirExists(t, own, "the Machine's cgroup is removed once its VMM has ended")
+
+	process = vmmProcess(runDir(cfg.Dir, "orphan"))
+	process.Cgroup = "/mvmd-test-absent-" + strconv.Itoa(os.Getpid()) + "/ctr-1"
+	err = a.Start(ctx, "orphan", process, vmmUser, fencing.BootTime(boottime(t)+int64(time.Hour)))
+	require.ErrorContains(t, err, "is not a cgroup on this host")
+}

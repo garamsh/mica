@@ -30,3 +30,8 @@ target/
 bin/
 *.test
 *.out
+vendor/
+*.exe
+coverage.*
+.gocache/
+.gomodcache/

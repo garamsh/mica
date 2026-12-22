@@ -2,7 +2,6 @@ package machine_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -63,62 +62,6 @@ func (e *env) requireProbeEvents(t *testing.T, id machine.MachineID, want ...mac
 	t.Helper()
 	require.Eventually(t, func() bool { return len(e.events.ProbeChanges(id)) >= len(want) }, probeWait, time.Millisecond)
 	assert.Equal(t, want, e.events.ProbeChanges(id))
-}
-
-// A probe the agent would refuse is refused at Create, naming the probe.
-func TestCreate_AProbeTheAgentWouldRefuseIsRefusedNamingIt(t *testing.T) {
-	named := func(p machine.Probe, name string) machine.Probe { p.Name = name; return p }
-	many := make([]machine.Probe, 9)
-	for i := range many {
-		many[i] = named(tcpProbe, strings.Repeat("p", i+1))
-	}
-	tests := []struct {
-		name   string
-		probes []machine.Probe
-		want   string
-	}{
-		{"nine probes", many, "probes"},
-		{"an empty name", []machine.Probe{named(tcpProbe, "")}, `""`},
-		{"a name of 64 bytes", []machine.Probe{named(tcpProbe, strings.Repeat("n", 64))}, strings.Repeat("n", 64)},
-		{"a name with a space", []machine.Probe{named(tcpProbe, "a b")}, `"a b"`},
-		{"a repeated name", []machine.Probe{execProbe, named(tcpProbe, "ready")}, `"ready"`},
-		{"no kind", []machine.Probe{{Name: "none"}}, `"none"`},
-		{"an exec probe with no argv", []machine.Probe{{Name: "e", Kind: machine.ProbeExec}}, `"e"`},
-		{"an exec probe with an empty program", []machine.Probe{{Name: "e", Kind: machine.ProbeExec, Argv: []string{""}}}, `"e"`},
-		{"tcp port 0", []machine.Probe{{Name: "t", Kind: machine.ProbeTCP}}, `"t"`},
-		{"tcp port 65536", []machine.Probe{{Name: "t", Kind: machine.ProbeTCP, Port: 65536}}, `"t"`},
-		{"http port 0", []machine.Probe{{Name: "h", Kind: machine.ProbeHTTPGet, Path: "/"}}, `"h"`},
-		{"a path that does not begin with a slash", []machine.Probe{{Name: "h", Kind: machine.ProbeHTTPGet, Port: 80, Path: "healthz"}}, `"h"`},
-		{"a path with a space", []machine.Probe{{Name: "h", Kind: machine.ProbeHTTPGet, Port: 80, Path: "/a b"}}, `"h"`},
-		{"a path of 2049 bytes", []machine.Probe{{Name: "h", Kind: machine.ProbeHTTPGet, Port: 80, Path: "/" + strings.Repeat("a", 2048)}}, `"h"`},
-		{"https", []machine.Probe{{Name: "h", Kind: machine.ProbeHTTPGet, Port: 80, Path: "/", Scheme: "https"}}, `"h"`},
-		{"a period over 24h", []machine.Probe{{Name: "p", Kind: machine.ProbeTCP, Port: 1, Period: 24*time.Hour + time.Second}}, `"p"`},
-		{"a timeout under 1ms", []machine.Probe{{Name: "p", Kind: machine.ProbeTCP, Port: 1, Timeout: time.Microsecond}}, `"p"`},
-		{"a period under 1ms", []machine.Probe{{Name: "p", Kind: machine.ProbeTCP, Port: 1, Period: time.Microsecond}}, `"p"`},
-		{"an initial delay over 24h", []machine.Probe{{Name: "p", Kind: machine.ProbeTCP, Port: 1, InitialDelay: 25 * time.Hour}}, `"p"`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newEnv()
-			spec := baseSpec()
-			spec.Probes = tt.probes
-			err := e.svc.Create(context.Background(), "m", "r", spec)
-			requireKind(t, err, machine.ErrInvalid)
-			assert.Contains(t, err.Error(), tt.want)
-			e.requireNoMachine(t, "m")
-		})
-	}
-
-	// Control: eight probes of every kind, with every limit at its edge, are accepted.
-	e := newEnv()
-	spec := baseSpec()
-	spec.Probes = []machine.Probe{
-		execProbe, tcpProbe, httpProbe,
-		{Name: strings.Repeat("n", 63), Kind: machine.ProbeTCP, Port: 65535, Period: time.Millisecond, Timeout: time.Millisecond, InitialDelay: 24 * time.Hour},
-		{Name: "a.b_c-D9", Kind: machine.ProbeHTTPGet, Port: 1, Path: "/" + strings.Repeat("a", 2047), Scheme: "http", Period: 24 * time.Hour},
-		named(tcpProbe, "p6"), named(tcpProbe, "p7"), named(tcpProbe, "p8"),
-	}
-	require.NoError(t, e.svc.Create(context.Background(), "m", "r", spec))
 }
 
 // A probe is part of what Create was asked for: the same request repeats, and

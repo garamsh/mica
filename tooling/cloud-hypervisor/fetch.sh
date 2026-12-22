@@ -11,10 +11,14 @@
 # advisories, and at once when an advisory names the pinned version (driver.md). No bot proposes it.
 #
 # Usage: fetch.sh <output-dir>
-# <output-dir> keeps the download in dl/ and receives cloud-hypervisor and inputs.env, which names
+# <output-dir> keeps the downloads in dl/ and receives cloud-hypervisor and inputs.env, which names
 # the binary with the digest pinned here and not the one read back from the file, so a test that
-# checks the file against it checks it against the pin. A file already there that matches its pin is
-# not fetched again.
+# checks the file against it checks it against the pin, and names the version. It also receives
+# cloud-hypervisor-notices/, the licence texts of the release's tag that the binary's licence names
+# (LICENSES/Apache-2.0.txt and LICENSES/BSD-3-Clause.txt; cloud-hypervisor/Cargo.toml declares
+# "Apache-2.0 AND BSD-3-Clause"), each verified by its own pin, which the mvm-vmm-cloud-hypervisor
+# package installs beside the binary (ADR 0090); the release publishes no notice file of its own. A
+# file already there that matches its pin is not fetched again.
 set -euo pipefail
 
 # Cloud Hypervisor v54.0, the statically linked build.
@@ -24,6 +28,11 @@ CLOUD_HYPERVISOR_SHA256_x86_64=4f4f98a3d661a40f3e5272627cc895a1b2e525f2f6bedf5f8
 CLOUD_HYPERVISOR_SHA256_aarch64=e8a6d9786ea678e739f1a386682846e93742dcb9c7b6e3e0c62e3bda6cff0ef3
 CLOUD_HYPERVISOR_ASSET_x86_64=cloud-hypervisor-static
 CLOUD_HYPERVISOR_ASSET_aarch64=cloud-hypervisor-static-aarch64
+# The licence texts at the tag, the same for both architectures, as fetched from the tag's tree.
+CLOUD_HYPERVISOR_NOTICE_URL_BASE=https://raw.githubusercontent.com/cloud-hypervisor/cloud-hypervisor/$CLOUD_HYPERVISOR_VERSION/LICENSES
+CLOUD_HYPERVISOR_NOTICES="Apache-2.0.txt BSD-3-Clause.txt"
+CLOUD_HYPERVISOR_APACHE_2_0_TXT_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+CLOUD_HYPERVISOR_BSD_3_CLAUSE_TXT_SHA256=a6d3ebd1c2f37d4fd83d0676621f695fc0cc2d8c6e646cdbb831b46e0650c208
 
 if [ "$#" -ne 1 ]; then
   echo "usage: $0 <output-dir>" >&2
@@ -78,7 +87,34 @@ else
   echo "fetch.sh: fetched Cloud Hypervisor $CLOUD_HYPERVISOR_VERSION, SHA-256 $bin_sha256"
 fi
 
+# notice_sha256 prints the pin of a notice file: CLOUD_HYPERVISOR_<name>_SHA256, upper case, with
+# "-" and "." as "_".
+notice_sha256() {
+  local name
+  name=CLOUD_HYPERVISOR_$(printf '%s' "$1" | tr 'a-z.-' 'A-Z__')_SHA256
+  echo "${!name}"
+}
+# Each text is kept in dl/ under the version, as the binary is, and is retried as the binary is.
+for n in $CLOUD_HYPERVISOR_NOTICES; do
+  sum=$(notice_sha256 "$n")
+  if digest_is "$out/cloud-hypervisor-notices/$n" "$sum"; then
+    continue
+  fi
+  mkdir -p "$out/dl" "$out/cloud-hypervisor-notices"
+  file="$out/dl/$CLOUD_HYPERVISOR_VERSION-$n"
+  if ! digest_is "$file" "$sum"; then
+    rm -f "$file" "$file.part"
+    curl --fail --silent --show-error --location --connect-timeout 30 --retry 4 --retry-all-errors \
+      --output "$file.part" "$CLOUD_HYPERVISOR_NOTICE_URL_BASE/$n" || { echo "fetch.sh: downloading $n failed" >&2; exit 1; }
+    verified "$file.part" "$sum"
+    mv "$file.part" "$file"
+  fi
+  install -m 0644 "$file" "$out/cloud-hypervisor-notices/$n"
+  echo "fetch.sh: fetched Cloud Hypervisor's $n, SHA-256 $sum"
+done
+
 cat >"$out/inputs.env" <<EOT
 MVMD_CLOUD_HYPERVISOR=$out/cloud-hypervisor
 MVMD_CLOUD_HYPERVISOR_SHA256=$bin_sha256
+MVMD_CLOUD_HYPERVISOR_VERSION=$CLOUD_HYPERVISOR_VERSION
 EOT

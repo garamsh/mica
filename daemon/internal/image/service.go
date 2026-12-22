@@ -17,7 +17,8 @@ type Service interface {
 	// a call naming a digest being pulled waits for that pull's outcome. A pull
 	// runs to its end, within a bound, whether or not its caller waits.
 	Pull(ctx context.Context, ref Reference) error
-	// Sweep removes the staging areas and the unreferenced blobs a crash left.
+	// Sweep removes the staging areas and the unreferenced blobs a crash left,
+	// and the pull records of images the cache no longer holds.
 	// The composition site calls it once, before any other call.
 	Sweep(ctx context.Context) error
 }
@@ -64,6 +65,9 @@ func WithPullTimeout(d time.Duration) Option {
 type pullCall struct {
 	done chan struct{}
 	err  error
+	// creds is the hash of the credentials the pull brought for the image's
+	// registry, "" for none. Only a call with the same hash joins it.
+	creds string
 }
 
 type service struct {
@@ -74,6 +78,8 @@ type service struct {
 	driver     machine.Driver
 	supervisor machine.Supervision
 	settings   Settings
+
+	provenance Provenance
 
 	pullTimeout time.Duration
 	// joined is called, when set, by each Pull that waits for a pull already
@@ -104,6 +110,7 @@ func NewService(registry Registry, converter Converter, store Store, uids *machi
 		settings:    settings,
 		pullTimeout: DefaultPullTimeout,
 		pulls:       make(map[machine.ImageDigest]*pullCall),
+		provenance:  &memoryProvenance{},
 	}
 	for _, o := range options {
 		o(s)

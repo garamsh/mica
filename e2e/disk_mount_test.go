@@ -51,9 +51,10 @@ func TestE2E_AnExt4DiskIsMountedAtItsPathWhenTheEntrypointStarts(t *testing.T) {
 	assert.Equal(t, "mounted", n.holders(t, ctx)["data"], "the Machine holds the disk")
 
 	// The control: the program does not report every path as a mount, so the line above is the
-	// disk's and not the program's default.
-	out, code := n.exec(t, ctx, "mounted", "control", "/bin/entry", "mount-check-once", "/etc")
-	require.Equal(t, int32(0), code, "mount-check-once /etc: %s", out)
+	// disk's and not the program's default. /bin is a directory of the root's overlay; /usr, /opt
+	// and /etc are overlays of their own (ADR 0122 item 4).
+	out, code := n.exec(t, ctx, "mounted", "control", "/bin/entry", "mount-check-once", "/bin")
+	require.Equal(t, int32(0), code, "mount-check-once /bin: %s", out)
 	assert.Contains(t, out, "mounted=false", "a directory of the root is not a mount")
 }
 

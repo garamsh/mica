@@ -47,6 +47,32 @@ type storedMachine struct {
 	// Entrypoint is absent from a record written before it existed (ADR 0075),
 	// and from one whose Machine's guest has not reported it.
 	Entrypoint *storedUser `json:"Entrypoint,omitempty"`
+	// EntrypointEnd is absent from a record written before it existed, and
+	// from one whose Machine's VMM has not ended on its own since its last
+	// start or whose console said nothing of the entrypoint.
+	EntrypointEnd *storedExecRecord `json:"EntrypointEnd,omitempty"`
+	// Agent is absent from a record written before it existed, and from one
+	// whose Machine's agent has not said what it serves (ADR 0118 item 12).
+	Agent *storedAgent `json:"Agent,omitempty"`
+	// Layers is absent from a record written before it existed (ADR 0180),
+	// and from one whose Machine has attached no layer.
+	Layers []storedLayer `json:"Layers,omitempty"`
+	// NestedVirtualization is absent from a record written before it existed
+	// (ADR 0180 item 7), and from one whose Machine has none.
+	NestedVirtualization bool `json:"NestedVirtualization,omitempty"`
+	// Images and Containers are absent from a record written before the Pod
+	// form existed (ADR 0193), and from one of any other Machine.
+	Images     []storedLayer     `json:"Images,omitempty"`
+	Containers []storedContainer `json:"Containers,omitempty"`
+	// DeletedLayers is absent from a record of a Machine with none.
+	DeletedLayers []string `json:"DeletedLayers,omitempty"`
+}
+
+// storedLayer is a plugin layer a Machine has attached.
+type storedLayer struct {
+	Digest    string `json:"Digest"`
+	SizeBytes uint64 `json:"SizeBytes"`
+	UUID      string `json:"UUID"`
 }
 
 type storedSpec struct {
@@ -91,6 +117,38 @@ type storedSpec struct {
 	// Annotations is absent from a record written before they existed (ADR
 	// 0073), and from one whose Machine has none.
 	Annotations map[string]string `json:"Annotations,omitempty"`
+	// HostDirectory is absent from a record written before it existed (ADR
+	// 0110), and from one whose Machine has none.
+	HostDirectory *storedHostDirectory `json:"HostDirectory,omitempty"`
+	// Cgroup is absent from a record written before it existed, and from one
+	// whose Machine was created with none.
+	Cgroup string `json:"Cgroup,omitempty"`
+	// Hostname is absent from a record written before it existed (ADR 0172),
+	// and from one whose Machine kept its snapshot's identity or was created.
+	Hostname string `json:"Hostname,omitempty"`
+	// Pod is absent from a record of any Machine but a Pod-form one (ADR 0193).
+	Pod *storedPod `json:"Pod,omitempty"`
+}
+
+// storedHostDirectory is a Machine's host directory as it is written.
+type storedHostDirectory struct {
+	Path      string
+	MountPath string
+	UID, GID  uint32
+}
+
+func storeHostDirectory(d *machine.HostDirectory) *storedHostDirectory {
+	if d == nil {
+		return nil
+	}
+	return &storedHostDirectory{Path: d.Path, MountPath: d.MountPath, UID: d.UID, GID: d.GID}
+}
+
+func loadHostDirectory(d *storedHostDirectory) *machine.HostDirectory {
+	if d == nil {
+		return nil
+	}
+	return &machine.HostDirectory{Path: d.Path, MountPath: d.MountPath, UID: d.UID, GID: d.GID}
 }
 
 // storedOS is the OS form of a Machine as it is written.
@@ -174,11 +232,27 @@ type storedRequest struct {
 	Snapshot machine.SnapshotID `json:"Snapshot"`
 	Spec     storedSpec         `json:"Spec"`
 	Failure  *failureJSON       `json:"Failure"`
+	// FailedAt is the Unix time in nanoseconds a failure that left no Machine
+	// was recorded at, absent on success and from a record written before it
+	// was kept (ADR 0164).
+	FailedAt int64 `json:"FailedAt,omitempty"`
 }
 
 type failureJSON struct {
 	Kind   string `json:"Kind"`
 	Reason string `json:"Reason"`
+}
+
+// storedAgent is what a Machine's Guest Agent said of itself at its boot.
+type storedAgent struct {
+	Version  string   `json:"Version"`
+	Features []string `json:"Features,omitempty"`
+}
+
+// storedTerminal is a terminal's window size.
+type storedTerminal struct {
+	Rows    uint32 `json:"Rows"`
+	Columns uint32 `json:"Columns"`
 }
 
 type storedExec struct {
@@ -195,6 +269,16 @@ type storedExecSpec struct {
 	Env        map[string]string `json:"Env"`
 	WorkingDir string            `json:"WorkingDir"`
 	User       string            `json:"User,omitempty"`
+	// Stdin and TimeoutSeconds are absent from an entry written before they existed, which read
+	// as a command with no input and no time limit, as it was.
+	Stdin          bool   `json:"Stdin,omitempty"`
+	TimeoutSeconds uint32 `json:"TimeoutSeconds,omitempty"`
+	// Terminal is absent from an entry written before it existed, and from one
+	// whose command ran on pipes.
+	Terminal *storedTerminal `json:"Terminal,omitempty"`
+	// Container is absent from an entry written before the Pod form existed,
+	// and from one of a command that ran in the guest's own root.
+	Container string `json:"Container,omitempty"`
 }
 
 type storedExecRecord struct {
@@ -204,6 +288,8 @@ type storedExecRecord struct {
 	ExitCode   int32           `json:"ExitCode"`
 	TermSignal int32           `json:"TermSignal"`
 	EndedAt    time.Time       `json:"EndedAt,omitzero"`
+	// TimedOut is absent from an entry written before it existed, which read as false.
+	TimedOut bool `json:"TimedOut,omitempty"`
 }
 
 // enum is the stored names of one lifecycle enum. A value is written as its
@@ -346,7 +432,12 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 	if err != nil {
 		return storedSpec{}, err
 	}
+	pod, err := storePod(s.Pod)
+	if err != nil {
+		return storedSpec{}, err
+	}
 	return storedSpec{
+		Pod:                pod,
 		Image:              s.Image,
 		Resources:          storedResources{VCPUs: s.Resources.VCPUs, MemoryBytes: s.Resources.MemoryBytes},
 		Ceiling:            storedResources{VCPUs: s.Ceiling.VCPUs, MemoryBytes: s.Ceiling.MemoryBytes},
@@ -367,6 +458,9 @@ func storeSpec(s machine.Spec) (storedSpec, error) {
 		RestartOnBoot:      s.RestartOnBoot,
 		Fenced:             s.Fenced,
 		Annotations:        s.Annotations,
+		HostDirectory:      storeHostDirectory(s.HostDirectory),
+		Cgroup:             s.Cgroup,
+		Hostname:           s.Hostname,
 	}, nil
 }
 
@@ -439,7 +533,12 @@ func (s storedSpec) load() (machine.Spec, error) {
 	if err != nil {
 		return machine.Spec{}, err
 	}
+	pod, err := s.Pod.load()
+	if err != nil {
+		return machine.Spec{}, err
+	}
 	return machine.Spec{
+		Pod:                pod,
 		Image:              s.Image,
 		Resources:          machine.Resources{VCPUs: s.Resources.VCPUs, MemoryBytes: s.Resources.MemoryBytes},
 		Ceiling:            machine.Resources{VCPUs: s.Ceiling.VCPUs, MemoryBytes: s.Ceiling.MemoryBytes},
@@ -460,6 +559,9 @@ func (s storedSpec) load() (machine.Spec, error) {
 		RestartOnBoot:      s.RestartOnBoot,
 		Fenced:             s.Fenced,
 		Annotations:        s.Annotations,
+		HostDirectory:      loadHostDirectory(s.HostDirectory),
+		Cgroup:             s.Cgroup,
+		Hostname:           s.Hostname,
 	}, nil
 }
 
@@ -486,16 +588,83 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 	if err != nil {
 		return nil, err
 	}
+	var end *storedExecRecord
+	if m.EntrypointEnd != nil {
+		r, err := storeExecRecord(*m.EntrypointEnd)
+		if err != nil {
+			return nil, err
+		}
+		end = &r
+	}
+	containers, err := storeContainers(m.Containers)
+	if err != nil {
+		return nil, err
+	}
 	return &storedMachine{
+		Images: storeLayers(m.Images), Containers: containers, DeletedLayers: m.DeletedLayers,
 		ID: m.ID, State: state, storedSpec: spec,
 		RootDisk: m.RootDisk, RootDiskUUID: m.RootDiskUUID,
 		User:          storedUser{UID: m.User.UID, GID: m.User.GID},
 		Network:       storedNetwork{MAC: m.Network.MAC, Addresses: m.Network.Addresses, Gateways: m.Network.Gateways, Resolvers: m.Network.Resolvers, RoutedPrefixes: m.Network.RoutedPrefixes},
 		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest,
 		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending,
-		FenceLapsedAt: m.FenceLapsedAt,
-		Entrypoint:    storeIDs(m.Entrypoint),
+		FenceLapsedAt:        m.FenceLapsedAt,
+		Entrypoint:           storeIDs(m.Entrypoint),
+		EntrypointEnd:        end,
+		Agent:                storeAgent(m.Agent),
+		Layers:               storeLayers(m.Layers),
+		NestedVirtualization: m.Hardware.NestedVirtualization,
 	}, nil
+}
+
+// storeLayers is the stored form of the layers, nil for none.
+func storeLayers(layers []machine.Layer) []storedLayer {
+	var out []storedLayer
+	for _, l := range layers {
+		out = append(out, storedLayer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	return out
+}
+
+// layersOf is what the stored layers are, nil for none.
+func layersOf(stored []storedLayer) []machine.Layer {
+	var out []machine.Layer
+	for _, l := range stored {
+		out = append(out, machine.Layer{Digest: l.Digest, SizeBytes: l.SizeBytes, UUID: l.UUID})
+	}
+	return out
+}
+
+// storeAgent is the stored form of the agent, nil for none.
+func storeAgent(a *machine.GuestAgent) *storedAgent {
+	if a == nil {
+		return nil
+	}
+	return &storedAgent{Version: a.Version, Features: a.Features}
+}
+
+// agent is what the stored agent is, nil for none.
+func (a *storedAgent) agent() *machine.GuestAgent {
+	if a == nil {
+		return nil
+	}
+	return &machine.GuestAgent{Version: a.Version, Features: a.Features}
+}
+
+// storeTerminal is the stored form of the size, nil for none.
+func storeTerminal(t *machine.TerminalSize) *storedTerminal {
+	if t == nil {
+		return nil
+	}
+	return &storedTerminal{Rows: t.Rows, Columns: t.Columns}
+}
+
+// size is what the stored size is, nil for none.
+func (t *storedTerminal) size() *machine.TerminalSize {
+	if t == nil {
+		return nil
+	}
+	return &machine.TerminalSize{Rows: t.Rows, Columns: t.Columns}
 }
 
 // storeIDs is the stored form of ids, nil for none.
@@ -518,6 +687,14 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 	if err != nil {
 		return nil, err
 	}
+	var end *machine.ExecRecord
+	if s.EntrypointEnd != nil {
+		r, err := s.EntrypointEnd.load()
+		if err != nil {
+			return nil, err
+		}
+		end = &r
+	}
 	// A record written before the ceiling and the boot memory existed holds
 	// neither: the Machine had no ceiling above its resources, and booted
 	// with its memory (ADR 0029).
@@ -525,7 +702,12 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 	if s.BootMemoryBytes == 0 {
 		s.BootMemoryBytes = spec.Resources.MemoryBytes
 	}
+	containers, err := loadContainers(s.Containers)
+	if err != nil {
+		return nil, err
+	}
 	return &machine.Machine{
+		Images: layersOf(s.Images), Containers: containers, DeletedLayers: s.DeletedLayers,
 		BootMemoryBytes: s.BootMemoryBytes,
 		ID:              s.ID, State: state, Spec: spec,
 		RootDisk: s.RootDisk, RootDiskUUID: s.RootDiskUUID,
@@ -536,6 +718,10 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending,
 		FenceLapsedAt: s.FenceLapsedAt,
 		Entrypoint:    s.Entrypoint.ids(),
+		EntrypointEnd: end,
+		Agent:         s.Agent.agent(),
+		Layers:        layersOf(s.Layers),
+		Hardware:      machine.Hardware{NestedVirtualization: s.NestedVirtualization},
 	}, nil
 }
 
@@ -548,25 +734,41 @@ func (u *storedUser) ids() *machine.IDs {
 }
 
 func storeExec(e machine.ExecEntry) (storedExec, error) {
-	status, err := execStatuses.encode(e.Record.Status)
+	record, err := storeExecRecord(e.Record)
 	if err != nil {
 		return storedExec{}, err
 	}
 	return storedExec{
 		Machine: e.Machine, ID: e.ID, Request: e.Request, Answered: e.Answered,
-		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User},
-		Record: storedExecRecord{ID: e.Record.ID, Status: status, Reason: e.Record.Reason, ExitCode: e.Record.ExitCode, TermSignal: e.Record.TermSignal, EndedAt: e.Record.EndedAt},
+		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container},
+		Record: record,
 	}, nil
 }
 
 func (s storedExec) load() (machine.ExecEntry, error) {
-	status, err := execStatuses.decode(s.Record.Status)
+	record, err := s.Record.load()
 	if err != nil {
 		return machine.ExecEntry{}, err
 	}
 	return machine.ExecEntry{
 		Machine: s.Machine, ID: s.ID, Request: s.Request, Answered: s.Answered,
-		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User},
-		Record: machine.ExecRecord{ID: s.Record.ID, Status: status, Reason: s.Record.Reason, ExitCode: s.Record.ExitCode, TermSignal: s.Record.TermSignal, EndedAt: s.Record.EndedAt.UTC()},
+		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container},
+		Record: record,
 	}, nil
+}
+
+func storeExecRecord(r machine.ExecRecord) (storedExecRecord, error) {
+	status, err := execStatuses.encode(r.Status)
+	if err != nil {
+		return storedExecRecord{}, err
+	}
+	return storedExecRecord{ID: r.ID, Status: status, Reason: r.Reason, ExitCode: r.ExitCode, TermSignal: r.TermSignal, EndedAt: r.EndedAt, TimedOut: r.TimedOut}, nil
+}
+
+func (s storedExecRecord) load() (machine.ExecRecord, error) {
+	status, err := execStatuses.decode(s.Status)
+	if err != nil {
+		return machine.ExecRecord{}, err
+	}
+	return machine.ExecRecord{ID: s.ID, Status: status, Reason: s.Reason, ExitCode: s.ExitCode, TermSignal: s.TermSignal, EndedAt: s.EndedAt.UTC(), TimedOut: s.TimedOut}, nil
 }

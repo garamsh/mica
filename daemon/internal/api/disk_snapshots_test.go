@@ -64,11 +64,11 @@ func (k *snapKeeper) CreateDiskFromSnapshot(_ context.Context, _ machine.DiskID,
 func (k *snapKeeper) ListDisks(context.Context) ([]machine.DiskInfo, error) { return k.disks, nil }
 
 func serverOf(m machine.Service) *api.Server {
-	var options []api.Option
+	c := emptyCatalog()
 	if k, ok := m.(*snapKeeper); ok {
-		options = append(options, api.WithCatalog(snapCatalog{k: k}))
+		c = snapCatalog{k: k}
 	}
-	return api.New(m, nil, nil, machine.DriverInfo{}, nil, nil, options...)
+	return api.New(m, c, nil, nil, machine.DriverInfo{}, nil, nil)
 }
 
 func TestSnapshotDisk_PassesTheIdentifiersAndReportsTheSnapshot(t *testing.T) {

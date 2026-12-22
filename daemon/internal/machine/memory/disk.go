@@ -1,10 +1,12 @@
 package memory
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"hash"
 	"io"
 	"sort"
 	"sync"
@@ -33,14 +35,57 @@ type Disk struct {
 	from map[machine.DiskID]machine.DiskSnapshotID
 	// contents is the digest of what each disk CreateWithContents made holds.
 	contents map[machine.DiskID]string
-	// files is the bytes of each file by path: what Fill put there and what
-	// CreateFromExtents received.
-	files map[string][]byte
+	// files is each file by path: what Fill put there and what
+	// CreateWithContents and CreateFromExtents laid there.
+	files map[string]*file
+}
+
+// file is a disk's or a disk snapshot's file as the Disk holds it, sparse: the
+// runs of bytes laid in it, in ascending order, and its size, the bytes outside
+// the runs being zero. A disk of many gigabytes takes the memory of what was
+// written to it, not of its size.
+type file struct {
+	extents []extent
+	size    uint64
+}
+
+// extent is a run of a file's bytes at its offset.
+type extent struct {
+	offset uint64
+	data   []byte
+}
+
+// zeros is the zero bytes a digest takes for a file's runs of zeros, a block at
+// a time.
+var zeros [64 << 10]byte
+
+// digest answers the SHA-256, in hex, of the file's whole size, its runs of
+// zeros included.
+func (f *file) digest() string {
+	h := sha256.New()
+	var at uint64
+	for _, e := range f.extents {
+		hashZeros(h, e.offset-at)
+		h.Write(e.data)
+		at = e.offset + uint64(len(e.data))
+	}
+	if f.size > at {
+		hashZeros(h, f.size-at)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func hashZeros(h hash.Hash, n uint64) {
+	for n > 0 {
+		k := min(n, uint64(len(zeros)))
+		h.Write(zeros[:k])
+		n -= k
+	}
 }
 
 // NewDisk returns a Disk that holds no disk.
 func NewDisk() *Disk {
-	return &Disk{disks: make(map[machine.DiskID]uint64), written: make(map[machine.DiskID]time.Time), owner: make(map[machine.DiskID]machine.DiskOwner), source: make(map[machine.DiskID]string), request: make(map[machine.DiskID]machine.RequestID), filesystem: make(map[machine.DiskID]machine.Filesystem), from: make(map[machine.DiskID]machine.DiskSnapshotID), contents: make(map[machine.DiskID]string), files: make(map[string][]byte)}
+	return &Disk{disks: make(map[machine.DiskID]uint64), written: make(map[machine.DiskID]time.Time), owner: make(map[machine.DiskID]machine.DiskOwner), source: make(map[machine.DiskID]string), request: make(map[machine.DiskID]machine.RequestID), filesystem: make(map[machine.DiskID]machine.Filesystem), from: make(map[machine.DiskID]machine.DiskSnapshotID), contents: make(map[machine.DiskID]string), files: make(map[string]*file)}
 }
 
 // Provide makes the node hold a disk, as how one comes to exist is not the
@@ -159,6 +204,11 @@ func (d *Disk) CreateWithContents(_ context.Context, entry machine.DiskEntry, co
 	d.request[entry.ID] = entry.Request
 	d.filesystem[entry.ID] = entry.Filesystem
 	d.contents[entry.ID] = machine.ContentsDigest(contents)
+	f := &file{size: entry.SizeBytes}
+	if len(contents) > 0 {
+		f.extents = []extent{{data: bytes.Clone(contents)}}
+	}
+	d.files["/disks/"+string(entry.ID)] = f
 	return nil
 }
 
@@ -187,25 +237,38 @@ func (d *Disk) CreateFrom(_ context.Context, entry machine.DiskEntry, source str
 func (d *Disk) Fill(path string, data []byte) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.files[path] = append([]byte(nil), data...)
+	d.files[path] = &file{extents: []extent{{data: bytes.Clone(data)}}, size: uint64(len(data))}
 }
 
-// Bytes returns what the file at path holds, as Fill and CreateFromExtents set
-// it.
-func (d *Disk) Bytes(path string) []byte {
+// ReadAt returns the n bytes of the file at path from offset, as Fill, CreateWithContents and
+// CreateFromExtents set it, fewer where the file ends first; it takes the memory of n, not of the
+// file's size.
+func (d *Disk) ReadAt(path string, offset, n uint64) []byte {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return append([]byte(nil), d.files[path]...)
+	f, ok := d.files[path]
+	if !ok || offset >= f.size {
+		return nil
+	}
+	end := offset + min(n, f.size-offset)
+	out := make([]byte, end-offset)
+	for _, e := range f.extents {
+		lo, hi := max(e.offset, offset), min(e.offset+uint64(len(e.data)), end)
+		if lo < hi {
+			copy(out[lo-offset:], e.data[lo-e.offset:hi-e.offset])
+		}
+	}
+	return out
 }
 
 // CreateFromExtents implements machine.Disk: the extents are laid in a file of
-// the entry's size, and the disk is made only when their SHA-256 is the
-// extents' Digest. It returns the digest, also when the disk exists.
+// the entry's size, and the disk is made only when the SHA-256 of that file is
+// the extents' Digest. It returns the digest, also when the disk exists.
 func (d *Disk) CreateFromExtents(ctx context.Context, entry machine.DiskEntry, extents machine.DiskExtents) (string, error) {
 	if err := d.Enter("create-from-extents"); err != nil {
 		return "", err
 	}
-	data := make([]byte, entry.SizeBytes)
+	f := &file{size: entry.SizeBytes}
 	var next uint64
 	for {
 		if err := ctx.Err(); err != nil {
@@ -221,11 +284,12 @@ func (d *Disk) CreateFromExtents(ctx context.Context, entry machine.DiskEntry, e
 		if offset < next || offset+uint64(len(chunk)) > entry.SizeBytes {
 			return "", machine.ErrDiskStreamMismatch
 		}
-		copy(data[offset:], chunk)
+		if len(chunk) > 0 {
+			f.extents = append(f.extents, extent{offset: offset, data: bytes.Clone(chunk)})
+		}
 		next = offset + uint64(len(chunk))
 	}
-	sum := sha256.Sum256(data)
-	digest := hex.EncodeToString(sum[:])
+	digest := f.digest()
 	if digest != extents.Digest() {
 		return "", machine.ErrDiskStreamMismatch
 	}
@@ -238,27 +302,30 @@ func (d *Disk) CreateFromExtents(ctx context.Context, entry machine.DiskEntry, e
 	d.request[entry.ID] = entry.Request
 	d.filesystem[entry.ID] = entry.Filesystem
 	d.contents[entry.ID] = digest
-	d.files["/disks/"+string(entry.ID)] = data
+	d.files["/disks/"+string(entry.ID)] = f
 	return digest, nil
 }
 
-// ReadExtents implements machine.Disk: the whole file is one extent, zero blocks
-// included where the port leaves them out, which a reader of the stream cannot
-// tell apart; and a path nothing was Filled at holds nothing.
+// ReadExtents implements machine.Disk: the file's runs of bytes as they were
+// laid, its runs of zeros between and after them left out, as the port leaves
+// them out, and the digest of its whole size; a path nothing was laid at holds
+// nothing.
 func (d *Disk) ReadExtents(_ context.Context, path string, emit func(uint64, []byte) error) (string, error) {
 	if err := d.Enter("read-extents"); err != nil {
 		return "", err
 	}
 	d.mu.Lock()
-	data := append([]byte(nil), d.files[path]...)
+	f, ok := d.files[path]
 	d.mu.Unlock()
-	if len(data) > 0 {
-		if err := emit(0, data); err != nil {
+	if !ok {
+		f = &file{}
+	}
+	for _, e := range f.extents {
+		if err := emit(e.offset, e.data); err != nil {
 			return "", err
 		}
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	return f.digest(), nil
 }
 
 // Get implements machine.Disk.

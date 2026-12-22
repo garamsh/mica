@@ -436,7 +436,7 @@ func TestWriteFile(t *testing.T) {
 func TestPatchFile(t *testing.T) {
 	ctx := context.Background()
 	refusedUnlessRunning(t, func(e *env) error {
-		return e.svc.PatchFile(ctx, "m", "/f", memory.Digest([]byte("old")), memory.Digest([]byte("new")), nil, []byte("new"))
+		return e.svc.PatchFile(ctx, "m", "/f", memory.Digest([]byte("old")), memory.Digest([]byte("new")), nil, memory.Rewrite("old", "new"))
 	})
 
 	base, expected := memory.Digest([]byte("old")), memory.Digest([]byte("new"))
@@ -444,7 +444,7 @@ func TestPatchFile(t *testing.T) {
 	e.inState(t, "m", machine.StateRunning)
 	e.guest.PutFile("m", "/f", "old")
 
-	require.NoError(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, []byte("new")), "at the base digest: applied")
+	require.NoError(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, memory.Rewrite("old", "new")), "at the base digest: applied")
 	got, _ := e.guest.File("m", "/f")
 	assert.Equal(t, "new", got)
 
@@ -455,11 +455,58 @@ func TestPatchFile(t *testing.T) {
 	assert.Equal(t, before+1, e.guest.Calls("patch-file"))
 
 	e.guest.PutFile("m", "/f", "elsewhere")
-	requireKind(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, []byte("new")), machine.ErrPreconditionFailed)
+	requireKind(t, e.svc.PatchFile(ctx, "m", "/f", base, expected, nil, memory.Rewrite("old", "new")), machine.ErrPreconditionFailed)
 	got, _ = e.guest.File("m", "/f")
 	assert.Equal(t, "elsewhere", got, "the old content")
 
 	requireKind(t, e.svc.PatchFile(ctx, "m", "/missing", base, expected, nil, nil), machine.ErrNotFound)
+}
+
+// Row "Remove file".
+func TestRemoveFile(t *testing.T) {
+	ctx := context.Background()
+	refusedUnlessRunning(t, func(e *env) error { return e.svc.RemoveFile(ctx, "m", "/f") })
+
+	e := newEnv()
+	e.inState(t, "m", machine.StateRunning)
+	e.guest.PutFile("m", "/f", "x")
+	e.guest.PutFile("m", "/d/g", "y")
+
+	require.NoError(t, e.svc.RemoveFile(ctx, "m", "/f"))
+	_, held := e.guest.File("m", "/f")
+	assert.False(t, held, "the file is removed")
+	require.NoError(t, e.svc.RemoveFile(ctx, "m", "/f"), "a path that names nothing: success, as a repeat")
+
+	requireKind(t, e.svc.RemoveFile(ctx, "m", "/d"), machine.ErrPreconditionFailed)
+	_, held = e.guest.File("m", "/d/g")
+	assert.True(t, held, "a directory that is not empty keeps what it holds")
+
+	for _, p := range []string{"", "f", "/", "/d/../f"} {
+		requireKind(t, e.svc.RemoveFile(ctx, "m", p), machine.ErrInvalid)
+	}
+	assert.Equal(t, 3, e.guest.Calls("remove-file"), "a refused path reaches no guest")
+}
+
+// An agent that did not name the removal at its boot is not asked to remove.
+func TestRemoveFile_RefusedOnAnAgentWithoutTheFeature(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	e.guest.SetAgent(machine.GuestAgent{Version: "0.0.1", Features: []string{machine.FeatureTerminal}})
+	e.inState(t, "m", machine.StateRunning)
+	e.guest.PutFile("m", "/f", "x")
+
+	requireKind(t, e.svc.RemoveFile(ctx, "m", "/f"), machine.ErrPreconditionFailed)
+	_, held := e.guest.File("m", "/f")
+	assert.True(t, held)
+	assert.Zero(t, e.guest.Calls("remove-file"))
+
+	// Control: the agent of the next boot names it, and the same call removes.
+	require.NoError(t, e.svc.Stop(ctx, "m", 0))
+	e.guest.SetAgent(machine.GuestAgent{Version: "memory", Features: []string{machine.FeatureRemoveFile}})
+	require.NoError(t, e.svc.Start(ctx, "m"))
+	require.NoError(t, e.svc.RemoveFile(ctx, "m", "/f"))
+	_, held = e.guest.File("m", "/f")
+	assert.False(t, held)
 }
 
 // Row "Search".
@@ -584,7 +631,7 @@ func TestGuestFileOperations_RejectAPathThatIsNotAbsolute(t *testing.T) {
 			return e.svc.WriteFile(ctx, "m", path, nil, bytes.NewReader([]byte("new")))
 		},
 		"patch file": func(e *env, path string) error {
-			return e.svc.PatchFile(ctx, "m", path, base, expected, nil, []byte("new"))
+			return e.svc.PatchFile(ctx, "m", path, base, expected, nil, memory.Rewrite("old", "new"))
 		},
 		"list files": func(e *env, path string) error { _, err := listEntries(ctx, e.svc, path); return err },
 		"search files": func(e *env, path string) error {
@@ -616,18 +663,21 @@ func TestGuestFileOperations_RejectAPathThatIsNotAbsolute(t *testing.T) {
 	}
 }
 
-// Rows "Write file" and "Patch file": a path with a ".." component, or with no
-// component but the root, names no file to write and is rejected as invalid
+// Rows "Read file", "Write file" and "Patch file": a path with a ".." component,
+// or with no component but the root, names no file and is rejected as invalid
 // before the Guest is called.
-func TestWriteAndPatch_RejectAPathThatNamesNoFile(t *testing.T) {
+func TestReadWriteAndPatch_RejectAPathThatNamesNoFile(t *testing.T) {
 	ctx := context.Background()
 	base, expected := memory.Digest([]byte("old")), memory.Digest([]byte("new"))
 	ops := map[string]func(e *env, path string) error{
+		"read file": func(e *env, path string) error {
+			return e.svc.ReadFile(ctx, "m", path, func([]byte) error { return nil })
+		},
 		"write file": func(e *env, path string) error {
 			return e.svc.WriteFile(ctx, "m", path, nil, bytes.NewReader([]byte("new")))
 		},
 		"patch file": func(e *env, path string) error {
-			return e.svc.PatchFile(ctx, "m", path, base, expected, nil, []byte("new"))
+			return e.svc.PatchFile(ctx, "m", path, base, expected, nil, memory.Rewrite("old", "new"))
 		},
 	}
 	for name, op := range ops {
@@ -644,7 +694,7 @@ func TestWriteAndPatch_RejectAPathThatNamesNoFile(t *testing.T) {
 			got, _ := e.guest.File("m", "/d/f")
 			assert.Equal(t, "old", string(got), "nothing changed")
 
-			require.NoError(t, op(e, "/d/f"), "control: the file named without them is written")
+			require.NoError(t, op(e, "/d/f"), "control: the file named without them is accepted")
 		})
 	}
 }
@@ -753,4 +803,78 @@ func TestSignalExec_OutcomeRepeatAndFailure(t *testing.T) {
 	require.NoError(t, err)
 	requireKind(t, e.svc.SignalExec(ctx, "m", "y", 15), machine.ErrFailed)
 	e.requireState(t, "m", machine.StateRunning)
+}
+
+// Row "Write exec input": a command started with an input takes the bytes at
+// their offset once, the close ends the input, and what cannot take input is
+// refused before the guest is asked.
+func TestWriteExecInput_OffsetsAndRefusals(t *testing.T) {
+	ctx := context.Background()
+	refusedUnlessRunning(t, func(e *env) error {
+		_, err := e.svc.WriteExecInput(ctx, "m", "x", 0, []byte("a"), false)
+		return err
+	})
+
+	e := newEnv()
+	e.inState(t, "m", machine.StateRunning)
+	withInput := machine.ExecSpec{Command: []string{"cat"}, Stdin: true}
+	_, err := e.svc.Exec(ctx, "m", "x", "r", withInput)
+	require.NoError(t, err)
+	_, err = e.svc.Exec(ctx, "m", "plain", "r2", echo)
+	require.NoError(t, err)
+
+	_, err = e.svc.WriteExecInput(ctx, "m", "", 0, nil, false)
+	requireKind(t, err, machine.ErrInvalid)
+	_, err = e.svc.WriteExecInput(ctx, "m", "entrypoint", 0, nil, false)
+	requireKind(t, err, machine.ErrInvalid)
+	_, err = e.svc.WriteExecInput(ctx, "m", "unknown", 0, []byte("a"), false)
+	requireKind(t, err, machine.ErrNotFound)
+	_, err = e.svc.WriteExecInput(ctx, "other", "x", 0, []byte("a"), false)
+	requireKind(t, err, machine.ErrNotFound)
+	_, err = e.svc.WriteExecInput(ctx, "m", "x", 0, make([]byte, 1<<20+1), false)
+	requireKind(t, err, machine.ErrInvalid)
+	_, err = e.svc.WriteExecInput(ctx, "m", "plain", 0, []byte("a"), false)
+	requireKind(t, err, machine.ErrPreconditionFailed)
+	assert.Zero(t, e.guest.Calls("write-exec-input")-1, "only the call to the exec with no input reached the guest")
+
+	taken, err := e.svc.WriteExecInput(ctx, "m", "x", 0, []byte("abc"), false)
+	require.NoError(t, err)
+	assert.Equal(t, machine.ExecInput{Accepted: 3}, taken)
+	taken, err = e.svc.WriteExecInput(ctx, "m", "x", 1, []byte("bcd"), true)
+	require.NoError(t, err)
+	assert.Equal(t, machine.ExecInput{Accepted: 4, Closed: true}, taken)
+	data, closed := e.guest.Input("x")
+	assert.Equal(t, "abcd", string(data), "an overlapping write adds only what is new")
+	assert.True(t, closed)
+
+	_, err = e.svc.WriteExecInput(ctx, "m", "x", 9, []byte("z"), false)
+	requireKind(t, err, machine.ErrInvalid)
+	_, err = e.svc.WriteExecInput(ctx, "m", "x", 4, []byte("z"), false)
+	requireKind(t, err, machine.ErrPreconditionFailed)
+
+	e.guest.Finish("x", 0)
+	_, err = e.svc.WriteExecInput(ctx, "m", "x", 4, nil, false)
+	requireKind(t, err, machine.ErrPreconditionFailed)
+}
+
+// The input and the time limit are part of what a repeat of an exec is
+// compared by.
+func TestExec_InputAndTimeoutAreInTheRepeatKey(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	e.inState(t, "m", machine.StateRunning)
+	spec := machine.ExecSpec{Command: []string{"cat"}, Stdin: true, TimeoutSeconds: 60}
+	_, err := e.svc.Exec(ctx, "m", "x", "r", spec)
+	require.NoError(t, err)
+	_, err = e.svc.Exec(ctx, "m", "x", "r", spec)
+	require.NoError(t, err, "the same call repeated")
+
+	other := spec
+	other.Stdin = false
+	_, err = e.svc.Exec(ctx, "m", "x", "r", other)
+	requireKind(t, err, machine.ErrConflict)
+	other = spec
+	other.TimeoutSeconds = 61
+	_, err = e.svc.Exec(ctx, "m", "x", "r", other)
+	requireKind(t, err, machine.ErrConflict)
 }

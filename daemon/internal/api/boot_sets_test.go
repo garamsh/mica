@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,13 +32,18 @@ func initrdChunk(b []byte) *v1alpha2.AddBootSetRequest {
 	return &v1alpha2.AddBootSetRequest{Part: &v1alpha2.AddBootSetRequest_InitrdChunk{InitrdChunk: b}}
 }
 
-// addBootSet streams the messages and returns the call's outcome.
+// addBootSet streams the messages and returns the call's outcome. A server
+// that refuses mid-stream ends it, so a later Send reports only io.EOF and
+// the refusal itself is read from CloseAndRecv.
 func addBootSet(t *testing.T, client v1alpha2.RuntimeServiceClient, msgs ...*v1alpha2.AddBootSetRequest) (*v1alpha2.AddBootSetResponse, error) {
 	t.Helper()
 	stream, err := client.AddBootSet(context.Background())
 	require.NoError(t, err)
 	for _, m := range msgs {
-		require.NoError(t, stream.Send(m))
+		if err := stream.Send(m); err != nil {
+			require.ErrorIs(t, err, io.EOF)
+			break
+		}
 	}
 	return stream.CloseAndRecv()
 }

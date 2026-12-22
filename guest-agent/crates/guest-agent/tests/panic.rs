@@ -7,9 +7,10 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use guest_agent::{
-    Accounts, BootFile, Clock, Console, DiskDevice, DiskError, DiskMount, Disks, EndMethod,
-    Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Mounts, Network, NetworkConfig,
-    Power, Resources, System, Users, Uuid,
+    Accounts, BootFile, Clock, Console, ContainerSpec, DiskDevice, DiskError, DiskMount, Disks,
+    EndMethod, Entropy, Filesystem, GuestSize, Identity, KernelCommandLine, Layers,
+    MachineIdentity, Mounts, Network, NetworkConfig, Pod, Power, Resources, Sandbox, System, Users,
+    Uuid, VolumeSpec,
 };
 
 type Log = Arc<Mutex<Vec<String>>>;
@@ -69,6 +70,24 @@ impl Mounts for Unused {
     fn place_files(&self, _: &[BootFile]) -> io::Result<()> {
         Ok(())
     }
+    fn mount_host_directory(&self, _: &str, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Pod for Unused {
+    fn mount_root_disk(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+    fn switch_root(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn prepare(&self, _: &[VolumeSpec], _: &NetworkConfig, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+    fn create(&self, _: &ContainerSpec, _: &Path) -> io::Result<Arc<dyn Sandbox>> {
+        Err(io::Error::other("no containers here"))
+    }
 }
 
 impl Users for Unused {
@@ -87,6 +106,12 @@ impl Network for Unused {
 
 impl Entropy for Unused {
     fn mix_and_reseed(&self, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl MachineIdentity for Unused {
+    fn take(&self, _: &str, _: &str) -> io::Result<()> {
         Ok(())
     }
 }
@@ -139,16 +164,41 @@ impl Resources for Unused {
     }
 }
 
+impl Layers for Unused {
+    fn mount(&self, _: &Uuid) -> io::Result<PathBuf> {
+        Err(io::Error::other("unused"))
+    }
+
+    fn unmount(&self, _: &Uuid) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn image_os_release(&self) -> io::Result<String> {
+        Ok(String::new())
+    }
+
+    fn read(&self, _: &Path, _: &str) -> io::Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn merge(&self, _: &str, _: &[PathBuf]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 fn system(log: &Log) -> System {
     System {
+        pod: Arc::new(Unused),
         mounts: Arc::new(Unused),
         network: Arc::new(Unused),
         power: Arc::new(Recorder(log.clone())),
         console: Arc::new(Recorder(log.clone())),
         entropy: Arc::new(Unused),
         clock: Arc::new(Unused),
+        identity: Arc::new(Unused),
         disks: Arc::new(Unused),
         resources: Arc::new(Unused),
+        layers: Arc::new(Unused),
         command_line: Arc::new(Unused),
         users: Arc::new(Unused),
         end_method: Arc::default(),
