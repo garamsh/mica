@@ -1,6 +1,6 @@
 # ADR 0101: the mvmd the image carries is the commit the Go modules pin, and a Machine that does not hold the requested address is refused
 
-> Status: accepted
+> Status: retired by PR #1355: the image that carried mvmd was removed
 > Date: 2026-11-23
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

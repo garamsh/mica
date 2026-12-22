@@ -1,6 +1,6 @@
 # ADR 0080: A seed-joined host accepts an operator certificate the signer issued and takes its role from the certificate's organizational unit
 
-> Status: accepted
+> Status: retired by PR #1355: the Node API and the install seed were removed
 > Date: 2026-11-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -1,6 +1,6 @@
 # ADR 0133: the person-made client authorities are refused where naru does not write them, and a joined host's derived client CA stays, superseding ADR 0125 in part
 
-> Status: accepted; item 2 superseded by [ADR 0145](./0145-the-host-api-is-internal-to-one-release-and-the-node-api-ends-with-init.md)
+> Status: retired by PR #1355: the Node API and init were removed
 > Date: 2026-12-05
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

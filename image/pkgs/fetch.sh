@@ -1,6 +1,6 @@
 #!/bin/sh
 # Downloads one pinned source and fails unless it has the pinned SHA-256: the only way a package's
-# Dockerfile gets a source (docs/architecture/naru/image.md §The package graph).
+# Dockerfile gets a source (docs/architecture/naru/image.md).
 #
 # Usage: fetch.sh <url> <sha256> <file>
 set -eu

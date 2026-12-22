@@ -9,10 +9,6 @@ use (
 	./e2e
 	./host
 	./lib/atomicfile
-	./lib/identity
-	./lib/init
-	./lib/iso9660
-	./lib/layout
 	./lib/metrics
 	./lib/nodeapi
 	./lib/plugin
@@ -22,15 +18,10 @@ use (
 	./lib/shimapi
 	./lib/telemetry
 	./lib/trust
-	./lib/wire
 	./lib/workspaceapi
 	./mvmctl
-	./node
 	./shim
 	./tooling/bench
-	./tooling/disk
 	./tooling/importcheck
 	./tooling/packages
-	./tooling/probe
-	./tooling/qemu
 )

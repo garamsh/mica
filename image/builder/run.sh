@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs a command in the builder container (docs/architecture/naru/image.md §The builder, naru ADR 0063): builds
+# Runs a command in the builder container (docs/architecture/naru/image.md, naru ADR 0063): builds
 # the image from image/builder/Dockerfile unless this machine already holds it, fails unless the
 # image has the config digest of builder.env, then runs the command with the repository mounted at
 # /naru as the calling user. Any Docker daemon the user can reach works, rootful or not; DOCKER=podman
