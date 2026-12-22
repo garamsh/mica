@@ -84,6 +84,9 @@ type guestExec struct {
 	closed bool
 	// holdOutput is whether the command was started with its output held.
 	holdOutput bool
+	// heldReads and reads are how many reads of its output were opened as of a
+	// held command, and in all.
+	heldReads, reads int
 	// sizes are the window sizes of the command's terminal, the one it was
 	// started with first, and none for a command on pipes.
 	sizes []machine.TerminalSize
@@ -474,6 +477,19 @@ func (g *Guest) Held(exec machine.ExecID) bool {
 	return false
 }
 
+// Reads reports how many reads of the output of the command of the Machines'
+// own roots were opened, and how many of them as of a held command.
+func (g *Guest) Reads(exec machine.ExecID) (held, all int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, e := range g.execs {
+		if e.record.ID == exec {
+			held, all = held+e.heldReads, all+e.reads
+		}
+	}
+	return held, all
+}
+
 // Signals returns the signals the command took, in order.
 func (g *Guest) Signals(exec machine.ExecID) []int32 {
 	g.mu.Lock()
@@ -491,6 +507,10 @@ func (g *Guest) ReadExecOutput(ctx context.Context, id machine.MachineID, exec m
 	if !ok {
 		g.mu.Unlock()
 		return machine.ExecRecord{}, machine.ErrExecAbsent
+	}
+	e.reads++
+	if read.Held {
+		e.heldReads++
 	}
 	after, tail := read.After, read.Tail
 	if tail > 0 {

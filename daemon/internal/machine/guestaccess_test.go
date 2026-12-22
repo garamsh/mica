@@ -896,6 +896,18 @@ func TestExec_HoldsItsOutputWhereTheAgentCan(t *testing.T) {
 			_, err = e.svc.Exec(ctx, "m", "x", "r", spec)
 			require.NoError(t, err, "the same call repeated")
 			assert.Equal(t, features != nil, e.guest.Held("x"))
+			_, err = e.svc.ReadExecOutput(ctx, "m", "x", 0, 0, func(machine.OutputChunk) error { return nil })
+			require.NoError(t, err)
+			held, all := e.guest.Reads("x")
+			assert.Equal(t, []int{1, 1}, []int{held, all}, "the guest is told that the read is a held command's")
+
+			// Control: a command that is not held is read as one that is not.
+			_, err = e.svc.Exec(ctx, "m", "y", "r2", machine.ExecSpec{Command: []string{"cat"}})
+			require.NoError(t, err)
+			_, err = e.svc.ReadExecOutput(ctx, "m", "y", 0, 0, func(machine.OutputChunk) error { return nil })
+			require.NoError(t, err)
+			held, all = e.guest.Reads("y")
+			assert.Equal(t, []int{0, 1}, []int{held, all})
 
 			other := spec
 			other.HoldOutput = false
