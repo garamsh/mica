@@ -277,6 +277,20 @@ func TestAFailedSuspendWithAClaimEndsByTheStopThatWritesOut(t *testing.T) {
 	assert.NotContains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
 }
 
+// The API server may not answer for as long as the cleanup may take, so the VM
+// runs on before the snapshot is taken off the Sandbox.
+func TestAVMWithAClaimRunsOnBeforeItsSuspendIsCleanedUp(t *testing.T) {
+	f := newClaimFixture(t)
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	f.api.termsErr = errors.New("the API server is away")
+	require.Error(t, f.endPod(t, "pod-1", "ctr-1"))
+	calls := f.rt.callsMade()
+	wake, drop := indexOf(calls, "ResumeMachine pod-1"), indexOf(calls, "DeleteSnapshot suspend-pod-1")
+	require.GreaterOrEqual(t, wake, 0, "%v", calls)
+	require.GreaterOrEqual(t, drop, 0, "%v", calls)
+	assert.Less(t, wake, drop, "%v", calls)
+}
+
 // containerd stops every sandbox with SIGKILL.
 func TestASandboxWithAClaimIsGivenTimeToWriteItOut(t *testing.T) {
 	for _, tc := range []struct {

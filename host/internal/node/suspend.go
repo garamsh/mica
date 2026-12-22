@@ -421,18 +421,21 @@ func (sp *Suspender) take(ctx context.Context, runtime v1alpha2.RuntimeServiceCl
 	return sp.shim.snapshotSandbox(ctx, ref, id)
 }
 
-// abandon takes a snapshot whose suspend did not finish off the Sandbox and
-// deletes it, since the VM runs on and outdates it, then answers failure.
-// What cannot be taken off now, a pass takes off, the record being
-// unannotated.
+// abandon lets the VM of a suspend that did not finish run on, takes its
+// snapshot, which that outdates, off the Sandbox and deletes it, then answers
+// failure. What cannot be taken off now, a pass takes off, the record being
+// unannotated. The VM comes first and has a time of its own, so an API server
+// that does not answer leaves no VM paused.
 func (sp *Suspender) abandon(ctx context.Context, ref nodeapi.Sandbox, rec suspendSnapshot, failure error) error {
+	wakeCtx, cancelWake := context.WithTimeout(context.WithoutCancel(ctx), suspendCleanupTimeout)
+	defer cancelWake()
+	if err := sp.shim.runOn(wakeCtx, ref); err != nil {
+		sp.log.Warn("wake a VM whose suspend did not finish", "namespace", ref.Namespace, "name", ref.Name, "error", err)
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), suspendCleanupTimeout)
 	defer cancel()
 	if err := sp.discard(ctx, ref, rec, true); err != nil {
 		sp.log.Warn("take an unfinished suspend snapshot off", "namespace", ref.Namespace, "name", ref.Name, "snapshot", rec.Snapshot.ID, "error", err)
-	}
-	if err := sp.shim.runOn(ctx, ref); err != nil {
-		sp.log.Warn("wake a VM whose suspend did not finish", "namespace", ref.Namespace, "name", ref.Name, "error", err)
 	}
 	return failure
 }
