@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -37,6 +38,11 @@ type fakeRuntime struct {
 	machines map[string]v1alpha2.MachineState
 	inspect  map[string]*v1alpha2.Machine
 	execs    map[string]*fakeExec
+	// onExecRead, when set, runs at each read of an exec's output, and its
+	// error is what the read answers. chunkBytes, when set, is the most bytes
+	// of output one chunk carries.
+	onExecRead func(machineID string) error
+	chunkBytes int
 	// entrypoints is each machine's entrypoint, as an exec its runtime ID
 	// "entrypoint" reads, and ends the entrypoint end Inspect reports.
 	entrypoints map[string]*fakeExec
@@ -642,6 +648,11 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 	if f.onRead != nil {
 		f.onRead(req.GetMachineId())
 	}
+	if req.GetExecId() != entrypointExec && f.onExecRead != nil {
+		if err := f.onExecRead(req.GetMachineId()); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	e, ok := f.execs[req.GetExecId()]
 	earliest, gone := uint64(0), false
@@ -651,6 +662,8 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 		if c := f.container(req.GetMachineId(), req.GetContainer()); c != nil {
 			e, ok = c.exec, c.exec != nil
 		}
+	} else if ok {
+		earliest, gone = f.outputGone[req.GetExecId()]
 	}
 	f.mu.Unlock()
 	if gone && req.GetAfterOffset() < earliest {
@@ -664,8 +677,9 @@ func (f *fakeRuntime) ReadExecOutput(req *v1alpha2.ReadExecOutputRequest, stream
 	case <-stream.Context().Done():
 		return stream.Context().Err()
 	}
-	if after := req.GetAfterOffset(); after < uint64(len(e.output)) {
-		chunk := &v1alpha2.OutputChunk{Stream: v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, Offset: after, Data: e.output[after:]}
+	size := uint64(cmp.Or(f.chunkBytes, len(e.output)))
+	for after := req.GetAfterOffset(); after < uint64(len(e.output)); after += size {
+		chunk := &v1alpha2.OutputChunk{Stream: v1alpha2.OutputStream_OUTPUT_STREAM_STDOUT, Offset: after, Data: e.output[after:min(after+size, uint64(len(e.output)))]}
 		if err := stream.Send(&v1alpha2.ReadExecOutputResponse{Part: &v1alpha2.ReadExecOutputResponse_Chunk{Chunk: chunk}}); err != nil {
 			return err
 		}
