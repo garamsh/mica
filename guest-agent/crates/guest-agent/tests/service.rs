@@ -1413,6 +1413,27 @@ async fn read_file_returns_the_content_in_chunks() -> Result {
     Ok(())
 }
 
+/// The node agent finds the ports a guest listens on by reading this table (ADR 0208): a file of
+/// `/proc`, whose size reads as zero, under a process's own number, since `/proc/net` is a link.
+#[tokio::test]
+async fn read_file_returns_the_kernels_table_of_listening_ports() -> Result {
+    let mut h = Harness::start().await?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let local = format!("0100007F:{:04X}", listener.local_addr()?.port());
+
+    let table = PathBuf::from(format!("/proc/{}/net/tcp", std::process::id()));
+    let table = String::from_utf8(h.read(&table).await?.concat())?;
+
+    let listens = table.lines().any(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        fields.get(1) == Some(&local.as_str()) && fields.get(3) == Some(&"0A")
+    });
+    assert!(listens, "{local} does not listen in:\n{table}");
+    let link = h.read(Path::new("/proc/net/tcp")).await.err();
+    assert_eq!(link.ok_or("a link was read")?.code(), Code::InvalidArgument);
+    Ok(())
+}
+
 #[tokio::test]
 async fn read_file_refuses_a_missing_file_a_directory_and_a_relative_path() -> Result {
     let mut h = Harness::start().await?;

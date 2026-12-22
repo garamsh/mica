@@ -350,3 +350,9 @@ func TestPodsDifferingOnlyInHostnameShareATemplate(t *testing.T) {
 	err := start("sb-3", "c-3", "ws-1", "uid-3", `,"EXTRA=1"`)
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "the control: another variable is another environment")
 }
+
+// pass makes one pass of each of Run's two loops.
+func (t *Templates) pass(ctx context.Context) {
+	t.wakeClaimed(ctx)
+	t.makeSnapshots(ctx)
+}

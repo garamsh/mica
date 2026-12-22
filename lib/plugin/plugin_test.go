@@ -66,3 +66,13 @@ func TestRepository(t *testing.T) {
 	assert.Equal(t, "registry.garam.sh/mvmd/plugins/go:1.2.0-debian-12-amd64",
 		plugin.Repository(plugin.DefaultRepositoryPrefix, "go")+":"+plugin.Tag("1.2.0", b))
 }
+
+func TestValidListen(t *testing.T) {
+	for address, want := range map[string]bool{
+		"tcp:1": true, "tcp:6080": true, "tcp:65535": true, "unix:/run/docker.sock": true,
+		"tcp:0": false, "tcp:65536": false, "tcp:": false, "tcp:127.0.0.1:5900": false, "6080": false,
+		"udp:53": false, "unix:run/x.sock": false, "unix:/a b": false, "tcp:6080\n": false, "": false,
+	} {
+		assert.Equal(t, want, plugin.ValidListen(address), "%q", address)
+	}
+}

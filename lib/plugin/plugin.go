@@ -14,6 +14,7 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -58,6 +59,11 @@ type Config struct {
 	Env map[string]string `json:"env,omitempty"`
 	// Services are the services the Guest Agent starts while the plugin is on.
 	Services []string `json:"services,omitempty"`
+	// Listens are the addresses the services listen on once they answer, each tcp:<port>, on any of
+	// the guest's addresses, or unix:<path>, as the service binds it. A template snapshot that bakes
+	// the plugin is taken once all of them listen; a plugin that names none is not waited for
+	// (ADR 0208).
+	Listens []string `json:"listens,omitempty"`
 	// Requires is the hardware the plugin needs, which only a restart adds (ADR 0122 item 6).
 	Requires Requirements `json:"requires"`
 	// Feature is the Feature the plugin was built from.
@@ -65,6 +71,22 @@ type Config struct {
 	// Installed is every Feature the build installed, in install order: the dependsOn closure of
 	// Feature, ordered by dependsOn and installsAfter, and Feature last.
 	Installed []Feature `json:"installed"`
+}
+
+var listenAddress = regexp.MustCompile(`^(?:tcp:([1-9][0-9]{0,4})|unix:/\S+)$`)
+
+// ValidListen says whether address is one Config.Listens may hold: tcp:<port>, the port 1 to
+// 65535, or unix:<absolute path>, the path without white space.
+func ValidListen(address string) bool {
+	m := listenAddress.FindStringSubmatch(address)
+	if m == nil {
+		return false
+	}
+	if m[1] == "" {
+		return true
+	}
+	_, err := strconv.ParseUint(m[1], 10, 16)
+	return err == nil
 }
 
 // Base names a base image by its os-release and architecture.

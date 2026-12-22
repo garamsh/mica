@@ -121,8 +121,11 @@ type Templates struct {
 	plugins   *Plugins
 	budget    uint64
 	interval  time.Duration
-	log       *slog.Logger
-	now       func() time.Time
+	// servicesTimeout bounds the wait for a template VM's baked services to
+	// listen.
+	servicesTimeout time.Duration
+	log             *slog.Logger
+	now             func() time.Time
 
 	mu      sync.Mutex
 	pending map[string]templateJob
@@ -144,7 +147,7 @@ func NewTemplates(shim *Shim, sandboxes SandboxWriter, templates TemplateReader,
 		opts.Interval = DefaultTemplateInterval
 	}
 	t := &Templates{
-		shim: shim, sandboxes: sandboxes, templates: templates, plugins: opts.Plugins, budget: opts.DiskBudget, interval: opts.Interval, log: log, now: time.Now,
+		shim: shim, sandboxes: sandboxes, templates: templates, plugins: opts.Plugins, budget: opts.DiskBudget, interval: opts.Interval, servicesTimeout: servicesReadyTimeout, log: log, now: time.Now,
 		pending: map[string]templateJob{}, plans: map[string]*templatePlan{}, owners: map[string]string{}, asks: map[string][]time.Time{}, prebakes: map[string]prebake{},
 	}
 	shim.mu.Lock()
@@ -153,12 +156,22 @@ func NewTemplates(shim *Shim, sandboxes SandboxWriter, templates TemplateReader,
 	return t
 }
 
-// Run makes a pass every interval until ctx ends.
+// Run wakes the claimed warm pool VMs and makes the template snapshots, each
+// every interval until ctx ends and neither waiting for the other: a snapshot
+// takes as long as its template's VM needs to be ready.
 func (t *Templates) Run(ctx context.Context) {
+	var wakes sync.WaitGroup
+	wakes.Go(func() { t.every(ctx, t.wakeClaimed) })
+	t.every(ctx, t.makeSnapshots)
+	wakes.Wait()
+}
+
+// every calls pass now and every interval until ctx ends.
+func (t *Templates) every(ctx context.Context, pass func(context.Context)) {
 	tick := time.NewTicker(t.interval)
 	defer tick.Stop()
 	for {
-		t.pass(ctx)
+		pass(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -167,10 +180,9 @@ func (t *Templates) Run(ctx context.Context) {
 	}
 }
 
-// pass wakes the claimed warm pool VMs, queues the prebaked combinations
-// whose plugins are pulled, makes one pending template snapshot, deletes the
-// superseded ones no VM waits on and keeps the rest within the disk budget.
-func (t *Templates) pass(ctx context.Context) {
+// wakeClaimed restores the VM of each warm pool's Sandbox a claim adopted or
+// that is gone.
+func (t *Templates) wakeClaimed(ctx context.Context) {
 	for _, sandbox := range t.pooled() {
 		obj, err := t.sandboxes.Sandbox(ctx, sandbox.ref)
 		if err != nil && !errors.Is(err, ErrSandboxNotFound) {
@@ -184,6 +196,12 @@ func (t *Templates) pass(ctx context.Context) {
 			t.log.Warn("restore a claimed Sandbox from its template snapshot", "sandbox", sandbox.ref, "error", err)
 		}
 	}
+}
+
+// makeSnapshots queues the prebaked combinations whose plugins are pulled,
+// makes one pending template snapshot, deletes the superseded ones no VM
+// waits on and keeps the rest within the disk budget.
+func (t *Templates) makeSnapshots(ctx context.Context) {
 	t.resolvePrebakes(ctx)
 	t.keepPresent(ctx)
 	if job, ok := t.next(); ok {
@@ -502,8 +520,8 @@ func hostnameOf(pod string) string {
 // templateID is the identifier of a template's Machine and snapshot.
 func templateID(key string) string { return "template-" + key[:16] }
 
-// make boots the template's VM, merges the plugins it bakes, waits for its
-// guest to be ready, snapshots it, records the pages a restore of that
+// make boots the template's VM, merges the plugins it bakes, waits for their
+// services to listen and its guest to be ready, snapshots it, records the pages a restore of that
 // snapshot touches into a second one (recordPages), ends it and records the
 // snapshot with its size, superseding the older ones of the template's same
 // combination.
@@ -534,6 +552,7 @@ func (t *Templates) make(ctx context.Context, job templateJob) error {
 	if err := bake(ctx, runtime, id, job.baked, names, job.plan.layout.Main); err != nil {
 		return err
 	}
+	t.awaitServices(ctx, runtime, id, job)
 	m, err := t.ready(ctx, runtime, id)
 	if err != nil {
 		return err

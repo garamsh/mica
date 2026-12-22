@@ -36,7 +36,9 @@ type bakeFixture struct {
 	n         int
 }
 
-func newBakeFixture(t *testing.T, extra map[string]string) *bakeFixture {
+// newBakeFixture answers the fixture, with extra annotations on its template
+// and docker declaring that its service listens on listens.
+func newBakeFixture(t *testing.T, extra map[string]string, listens ...string) *bakeFixture {
 	t.Helper()
 	rt := newFakeRuntime()
 	_, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
@@ -44,8 +46,11 @@ func newBakeFixture(t *testing.T, extra map[string]string) *bakeFixture {
 	reg := &fakeRegistry{blobs: map[string][]byte{}, reads: map[string]int{}}
 	f := &bakeFixture{
 		rt: rt, shim: shim, sandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{}},
-		dir:    filepath.Join(t.TempDir(), "plugins"),
-		docker: addPluginOf(t, reg, "docker", "ubuntu", plugin.Requirements{}, "dockerd"),
+		dir: filepath.Join(t.TempDir(), "plugins"),
+		docker: addPluginConfig(t, reg, plugin.Config{
+			Name: "docker", Version: "1.0.0", Base: plugin.Base{OSID: "ubuntu", OSVersionID: "24.04", Architecture: "amd64"},
+			Services: []string{"dockerd"}, Listens: listens,
+		}),
 		golang: addPlugin(t, reg, "go", plugin.ArtifactType),
 	}
 	f.tmpl = &fakeTemplates{annotations: map[string]string{

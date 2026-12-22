@@ -19,9 +19,15 @@ import (
 // addPluginOf puts in reg a plugin built for base that needs requires and runs services.
 func addPluginOf(t *testing.T, reg *fakeRegistry, name, base string, requires plugin.Requirements, services ...string) testPlugin {
 	t.Helper()
-	config, err := json.Marshal(plugin.Config{Name: name, Version: "1.0.0", Base: plugin.Base{OSID: base, OSVersionID: "24.04", Architecture: "amd64"}, Requires: requires, Services: services})
+	return addPluginConfig(t, reg, plugin.Config{Name: name, Version: "1.0.0", Base: plugin.Base{OSID: base, OSVersionID: "24.04", Architecture: "amd64"}, Requires: requires, Services: services})
+}
+
+// addPluginConfig puts in reg a plugin of one usr layer with the config c.
+func addPluginConfig(t *testing.T, reg *fakeRegistry, c plugin.Config) testPlugin {
+	t.Helper()
+	config, err := json.Marshal(c)
 	require.NoError(t, err)
-	usrBytes := []byte("erofs of " + name)
+	usrBytes := []byte("erofs of " + c.Name)
 	p := testPlugin{config: reg.add(config), usr: reg.add(usrBytes)}
 	manifest, err := json.Marshal(map[string]any{
 		"schemaVersion": 2,

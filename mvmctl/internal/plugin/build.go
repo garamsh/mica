@@ -20,6 +20,8 @@ type Options struct {
 	// Mkfs is the mkfs.erofs program.
 	Mkfs     string
 	Services []string
+	// Listens are the addresses the services listen on, as the config blob's.
+	Listens  []string
 	Requires libplugin.Requirements
 }
 
@@ -87,7 +89,7 @@ func buildOn(ctx context.Context, b Builder, steps []Step, o Options, image, tmp
 	}
 	cfg := libplugin.Config{
 		Name: root.Feature.Metadata.ID, Version: root.Feature.Metadata.Version, Base: built.Base,
-		Env: env, Services: o.Services, Requires: o.Requires, Feature: root.Record(), Installed: records,
+		Env: env, Services: o.Services, Listens: o.Listens, Requires: o.Requires, Feature: root.Record(), Installed: records,
 	}
 	return AddToLayout(ctx, o.Layout, cfg, layers)
 }

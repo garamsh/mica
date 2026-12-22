@@ -49,7 +49,7 @@ declare -A flags=(
   [go]="--option version=1.27.5"
   [rust]="--option version=1.100.1"
   [docker]="--service mvmd-docker"
-  [display]="--option resolution=1280x800 --option depth=24 --service mvmd-display-screen --service mvmd-display-wm --service mvmd-display-vnc --service mvmd-display-web"
+  [display]="--option resolution=1280x800 --option depth=24 --service mvmd-display-screen --service mvmd-display-wm --service mvmd-display-vnc --service mvmd-display-web --listen tcp:5900 --listen tcp:6080"
   [git-trailer]=""
 )
 # The names the Features download from, which build's resolve check resolves first.

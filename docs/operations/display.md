@@ -15,13 +15,14 @@ The base must be Debian or Ubuntu: the Feature installs their `xvfb`, `openbox`,
 
 ## Building
 
-The services are named at the build, in their order:
+The services are named at the build, in their order, with the ports they listen on, which a template snapshot waits for:
 
 ```sh
 mvmctl plugin build ./plugins/display --base <image>@sha256:<digest> --output ./out \
   --runtime /run/mvmd/light/mvmd.sock --option resolution=1920x1080 \
   --service mvmd-display-screen --service mvmd-display-wm \
-  --service mvmd-display-vnc --service mvmd-display-web
+  --service mvmd-display-vnc --service mvmd-display-web \
+  --listen tcp:5900 --listen tcp:6080
 mvmctl plugin push ./out <repository>/display --sign-key cosign.key
 ```
 
@@ -29,7 +30,7 @@ mvmctl plugin push ./out <repository>/display --sign-key cosign.key
 
 ## Turning it on
 
-The template lists the plugin and prebakes it, so its snapshot is taken with the screen up:
+The template lists the plugin and prebakes it, so its snapshot is taken once ports 5900 and 6080 listen, and a restored workspace accepts a viewer at once ([ADR 0208](../architecture/adr/0208-a-template-snapshot-waits-up-to-a-minute-for-the-addresses-its-baked-plugins-declare-to-listen-amending-adr-0184-item-8.md)):
 
 ```yaml
 apiVersion: extensions.agents.x-k8s.io/v1beta1
@@ -49,6 +50,8 @@ spec:
         - name: workspace
           image: <base image>@sha256:<digest>
 ```
+
+When a port does not listen within a minute, the snapshot is taken all the same and the node agent logs `a template snapshot is taken before its plugins' services listen`, with the missing ports. A `display` plugin built without `--listen`, as in releases up to v0.1.0-dev.23, is not waited for: its first connections after a restore can be refused for some seconds. Name the digest of a newer build in the template to change that.
 
 A Sandbox is made from the template through a warm pool: a `SandboxClaim` names a pool in `warmPoolRef`, which is required, and the pool names the template in `sandboxTemplateRef`:
 
