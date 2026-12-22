@@ -2,7 +2,7 @@
 
 How the operator upgrades mvmd on a cluster they run: the order and the window it keeps, the check before anything is replaced, the chart, each node's shim with its workspaces kept across a reboot, and going back ([ADR 0120](../architecture/adr/0120-we-run-no-default-bot-cluster-a-workspace-runs-on-the-users-desktop-or-on-a-cluster-the-user-runs-and-connects-to-garam-with-one-install-bundle-amending-adr-0118.md) item 6, [ADR 0188](../architecture/adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mvmctl-checks-upgrades-and-suspends-a-rebooting-node.md)). The upgrade is the operator's to run; mvmd gives the order, the check and the window. Installing is [cluster-install.md](./cluster-install.md), and upgrading mvmd on a host outside Kubernetes is [upgrade.md](./upgrade.md).
 
-Checked by reading `deploy/helm/mvmd/`, `mvmctl/internal/cluster/` and `mvmctl/internal/command/cluster.go`, whose tests run the check and the suspension against fake clusters. No step was run on a real cluster; the rehearsal on our test cluster is garamsh/mvmd#1119.
+Checked by reading `deploy/helm/mvmd/`, `mvmctl/internal/cluster/` and `mvmctl/internal/command/cluster.go`, whose tests run the check and the suspension against fake clusters. §A node that reboots was run once on a real cluster, garam-dev, a Talos cluster, on 2026-12-22: the VM was saved and not restored, because the release's guest kernel had changed, which [ADR 0209](../architecture/adr/0209-a-restore-needs-no-kernel-of-the-node-and-a-machine-whose-recorded-kernel-is-gone-boots-the-nodes-default-at-its-next-start-amending-adr-0045-item-4.md) ends. It was not run there again since; the rehearsal was garamsh/mvmd#1119.
 
 ## Contents
 - The order and the window
@@ -21,7 +21,16 @@ Checked by reading `deploy/helm/mvmd/`, `mvmctl/internal/cluster/` and `mvmctl/i
 | 3 | the egress gateway | the chart |
 | 4 | each node's agent, then its shim | the chart rolls the node agent one node at a time; the shim is the node's (§Upgrade each node) |
 
-A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mvmd.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A snapshot taken by the previous minor is restored by the current one. A program built from a checkout carries no release and is not checked.
+A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mvmd.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A program built from a checkout carries no release and is not checked.
+
+A snapshot taken under the previous minor, of a Suspended Sandbox, a VM asleep on the node's disk or a `SandboxSnapshot`, is restored under the current one only while these are as they were:
+
+| What | A change means |
+|---|---|
+| the VMM's version, `version` in `/usr/lib/mvmd/vmm/<firecracker or cloud_hypervisor>/vmm.json` of the release's `mvm-node` image | the snapshot is refused, "was made by ..."; `upgrade-check` does not read this |
+| the node's CPU model | the same refusal |
+
+The guest kernel may change: a restored VM runs the kernel it was saved with, and boots the node's at its next cold start. Compare the two releases' VMM versions yourself before the chart is upgraded, since it replaces the VMM's binary and the node agent that restores. Where they differ, no memory saved before the chart's upgrade is restored after it. A VM started before it and suspended after was written by the old VMM and is restored by the new one, which mvmd does not check and neither VMM promises. Plan for those workspaces to boot cold: a Suspended Sandbox boots cold once its annotation `sandbox.garam.sh/suspend-snapshot` is taken off.
 
 ## Check before replacing anything
 
@@ -68,13 +77,13 @@ The repositories carry only releases that are not pre-releases. A kernel upgrade
 A reboot ends every VM on the node. Before it, suspend the node's workspaces so each VM is written to the node's disk and restored there afterwards ([ADR 0187](../architecture/adr/0187-a-suspended-sandboxs-vm-is-snapshotted-by-the-node-agent-before-its-pods-kill-named-in-an-annotation-and-restored-into-the-next-pod-pinned-to-the-node-by-required-node-affinity-amending-adr-0118-item-2.md)):
 
 1. `mvmctl cluster suspend-node <node> [--timeout 10m]` cordons the node, recording `mvmd.garam.sh/cordoned-for-reboot` on it, and sets each running Sandbox whose Pod of an mvmd RuntimeClass runs there `Suspended`, marked `mvmd.garam.sh/suspended-for-node`. It waits until each Pod is gone and its Sandbox carries `sandbox.garam.sh/suspend-snapshot`, then prints that the node holds no running Sandbox. It exits 1 naming each Sandbox that did not get there in time, with the node agent's last `SuspendSnapshotFailed` event. Run it again to wait again: a run again waits for every Sandbox it marked, and fails again for one whose VM was not kept, which boots afresh when resumed.
-2. Reboot or upgrade the node with your own tool.
-3. `mvmctl cluster resume-node <node>` sets each marked Sandbox `Running` and removes the mark. Each Sandbox's next Pod is pinned to the node, where its VM is restored. It uncordons the node only if `suspend-node` cordoned it; a node you cordoned before stays cordoned. A Sandbox suspended before `suspend-node` ran stays `Suspended`.
+2. Reboot or upgrade the node with your own tool. `talosctl upgrade` uncordons the node itself when it ends (seen on garam-dev, 2026-12-22), so new Pods can land on it before step 3 and take the room the suspended workspaces, which are pinned to the node, come back to. Run step 3 as soon as the upgrade ends, or cordon the node again with `kubectl cordon <node>` until you do: step 3 uncordons it.
+3. `mvmctl cluster resume-node <node> [--timeout 10m]` sets each marked Sandbox `Running` and uncordons the node only if `suspend-node` cordoned it; a node you cordoned before stays cordoned, and no Pod lands on it until you uncordon it. Each Sandbox's next Pod is pinned to the node, where its VM is restored. The command waits until each Sandbox's Pod runs and takes the mark off then. It exits 1 naming each Sandbox whose Pod does not run in time, with the Pod's last Warning event. Run it again to wait again for those. A Sandbox suspended before `suspend-node` ran stays `Suspended`.
 
 Neither command reboots, drains or upgrades anything.
 
 ## Going back
 
-Within the window, going back is the previous release's chart: `helm rollback mvmd <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mvmd-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the previous minor's snapshots.
+Within the window, going back is the previous release's chart: `helm rollback mvmd <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mvmd-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the format of the previous minor's snapshots.
 
 Going back further than one minor is outside the window, and this document gives no steps for it.
