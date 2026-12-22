@@ -1,6 +1,6 @@
 # ADR 0151: The egress gateway is sluice, a program of another repository; MICA pins one sluice release by the tag of its modules, and mica-hostd depends on its package, superseding ADR 0124 items 4 to 6
 
-> Status: accepted; items 3 to 5 (hostd's side of the gateway, `mica-hostd`'s drop-in, hostd finding the gateway's user) and item 2's package dependency and `SLUICE_VERSION` retired by PR #1250 with `mica-hostd` (garamsh/mica#1148); `mica-node` keeps the pinned modules; item 2 (a host installs sluice from sluice's release) and item 7 (on a desktop micad provides nothing) amended by [ADR 0219](./0219-sluice-is-a-part-of-mica-installed-with-it-and-the-door-of-each-box-we-close-not-a-layer-under-everything-amending-adr-0151-items-2-and-7.md)
+> Status: accepted; items 3 to 5 (hostd's side of the gateway, `mica-hostd`'s drop-in, hostd finding the gateway's user) and item 2's package dependency and `SLUICE_VERSION` retired by PR #1250 with `mica-hostd` (garamsh/mica#1148); `mica-node` keeps the pinned modules; item 2 (a host installs sluice from sluice's release) and item 7 (on a desktop micad provides nothing) amended by [ADR 0219](./0219-sluice-is-a-part-of-mica-installed-with-it-and-the-door-of-each-box-we-close-not-a-layer-under-everything-amending-adr-0081-item-2-adr-0151-items-2-and-7-and-adr-0173-item-3.md)
 > Date: 2026-12-16
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.
