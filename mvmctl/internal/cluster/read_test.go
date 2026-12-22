@@ -31,7 +31,7 @@ func crd(name, group, rel string) *unstructured.Unstructured {
 }
 
 func dynamicWith(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
-	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{crdResource: "CustomResourceDefinitionList"}, objs...)
+	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{crdResource: "CustomResourceDefinitionList", sandboxResource: "SandboxList", snapshotResource: "SandboxSnapshotList"}, objs...)
 }
 
 func TestRead_TakesEachReleaseFromWhereTheChartAndThePartsWriteIt(t *testing.T) {
@@ -62,7 +62,7 @@ func TestRead_TakesEachReleaseFromWhereTheChartAndThePartsWriteIt(t *testing.T) 
 	require.NotNil(t, s.Gateway)
 	assert.Equal(t, "v0.2.0", s.Gateway.Release)
 	require.Len(t, s.Nodes, 2, "a node no node agent runs on is not mvmd's")
-	assert.Equal(t, Node{Name: "a", Agent: Part{Name: "the node agent on a", Release: "v0.1.3"}, Window: &Window{Status: "True", Reason: "WithinWindow", Message: "node agent v0.1.3, shim v0.1.3, controller v0.2.1"}}, s.Nodes[0])
+	assert.Equal(t, Node{Name: "a", Agent: Part{Name: "the node agent on a", Release: "v0.1.3"}, Window: &Window{Status: "True", Reason: "WithinWindow", Message: "node agent v0.1.3, shim v0.1.3, controller v0.2.1"}, VMMs: vmmsOf(corev1.Node{}, Part{})}, s.Nodes[0])
 	assert.True(t, s.Nodes[1].Talos)
 	assert.Empty(t, s.Nodes[1].Agent.Release)
 	assert.Nil(t, s.Nodes[1].Window)

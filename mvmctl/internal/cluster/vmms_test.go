@@ -1,0 +1,157 @@
+package cluster
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/garamsh/mvmd/lib/release"
+)
+
+// saveVMs puts on world's cluster one VM saved in each way on n1, a Sandbox
+// asleep in memory and a SandboxSnapshot not taken, which are saved nowhere.
+func saveVMs(t *testing.T, cs *fake.Clientset, dyn *dynamicfake.FakeDynamicClient) {
+	t.Helper()
+	ctx := context.Background()
+	sleeping := func(name, reason string) *unstructured.Unstructured {
+		sb := sandbox(name, "Running")
+		sb.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "sandbox.garam.sh/Sleep", "status": "True", "reason": reason}}}
+		return sb
+	}
+	kept := sandbox("kept", "Suspended")
+	kept.SetAnnotations(map[string]string{"sandbox.garam.sh/suspend-snapshot": `{"node":"n1","handler":"mvmd-light","snapshotId":"s","digest":"sha256:1"}`})
+	for _, sb := range []*unstructured.Unstructured{kept, sleeping("disk", "NodeSnapshot"), sleeping("paused", "Paused")} {
+		_, err := dyn.Resource(sandboxResource).Namespace("ws").Create(ctx, sb, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	for _, p := range []*corev1.Pod{podOf("disk-pod", "disk", "n1", "mvmd-computer"), podOf("paused-pod", "paused", "n1", "mvmd-light")} {
+		_, err := cs.CoreV1().Pods("ws").Create(ctx, p, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	for name, ready := range map[string]string{"snap": "True", "untaken": "False"} {
+		_, err := dyn.Resource(snapshotResource).Namespace("ws").Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "sandbox.garam.sh/v1alpha1", "kind": "SandboxSnapshot",
+			"metadata": map[string]any{"name": name, "namespace": "ws"},
+			"spec":     map[string]any{"sandboxName": "a"},
+			"status": map[string]any{"node": "n1", "handler": "mvmd-light", "digest": "sha256:2",
+				"conditions": []any{map[string]any{"type": "Ready", "status": ready, "reason": "x", "message": "", "lastTransitionTime": "2026-12-22T00:00:00Z"}}},
+		}}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+}
+
+// runAgent runs a node agent of release rel on n1, whose Node names the VMMs
+// one of release wrote put there, or none where wrote is empty.
+func runAgent(t *testing.T, cs *fake.Clientset, rel, wrote string) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := cs.CoreV1().Pods("mvmd").Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "mvm-node-x", Namespace: "mvmd", Labels: map[string]string{labelName: agentName, labelVersion: rel}}, Spec: corev1.PodSpec{NodeName: "n1"}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	if wrote == "" {
+		return
+	}
+	n, err := cs.CoreV1().Nodes().Get(ctx, "n1", metav1.GetOptions{})
+	require.NoError(t, err)
+	metav1.SetMetaDataAnnotation(&n.ObjectMeta, "mvmd.garam.sh/vmms", release.NodeVMMs{Release: wrote, Handlers: map[string]release.VMM{
+		"mvmd-light": {Name: "firecracker", Version: "1.17.0"}, "mvmd-computer": {Name: "cloud-hypervisor", Version: "54.0"},
+	}}.String())
+	_, err = cs.CoreV1().Nodes().Update(ctx, n, metav1.UpdateOptions{})
+	require.NoError(t, err)
+}
+
+const allSaved = "saved there: Sandbox ws/disk (asleep on disk), Sandbox ws/kept (suspended), SandboxSnapshot ws/snap"
+
+func TestUpgradeCheck_WarnsOfTheSavedVMsATargetsVMMDoesNotRestore(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// wrote is the release of the node agent that wrote the VMMs, of
+		// which the one of v0.1.0 runs.
+		wrote string
+		to    Shipped
+		want  []string
+	}{
+		{"the control: the same VMMs", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}}, nil},
+		{"one handler's VMM changes", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.1", "cloud-hypervisor": "54.0"}},
+			[]string{"node n1: handler mvmd-light runs firecracker 1.17.0 and v0.2.0 ships 1.17.1: a VM saved before the upgrade is not restored after it, nor is one started before it and suspended after; saved there: Sandbox ws/kept (suspended), SandboxSnapshot ws/snap", vmmAdvice}},
+		{"a VMM the target does not name", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0"}},
+			[]string{"handler mvmd-computer runs cloud-hypervisor 54.0, which that release does not name; saved there: Sandbox ws/disk (asleep on disk)", vmmAdvice}},
+		{"a node agent too old to write them", "", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}},
+			[]string{"node n1: cannot tell whether a saved VM is restored after the upgrade to v0.2.0: its node agent is too old", vmmAdvice}},
+		{"written by a node agent gone back from", "v0.2.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}},
+			[]string{`written by a node agent of release "v0.2.0", not by the one running, of "v0.1.0"`, vmmAdvice}},
+		{"an mvmctl of another release", "v0.1.0", ShippedBy("v0.2.0"),
+			[]string{"cannot tell whether the VMs saved on the nodes are restored after the upgrade: this program was built from a checkout and is of no release; run the mvmctl of v0.2.0"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cs, dyn := world(t, false)
+			saveVMs(t, cs, dyn)
+			runAgent(t, cs, "v0.1.0", c.wrote)
+			read, err := Read(context.Background(), cs, dyn)
+			require.NoError(t, err)
+			require.Len(t, read.Nodes, 1)
+			// The releases of the rest, so that nothing else is refused.
+			s := cluster("v0.1.0")
+			read.Nodes[0].Window = s.Nodes[0].Window
+			s.Nodes = read.Nodes
+
+			p, err := NewPlan(s, c.to)
+			require.NoError(t, err)
+			require.Len(t, p.Warnings, len(c.want))
+			for i, want := range c.want {
+				assert.Contains(t, p.Warnings[i], want)
+			}
+			if len(read.Nodes[0].VMMs.Handlers) == 0 {
+				assert.Contains(t, p.Warnings[0], allSaved, "every VM saved there is named while its handler's VMM is not known")
+			}
+			var out bytes.Buffer
+			for _, unsaved := range []string{"ws/paused", "ws/untaken", "ws/a "} {
+				assert.NotContains(t, strings.Join(p.Warnings, " "), unsaved)
+			}
+			require.NoError(t, p.Print(&out), "a warning refuses nothing")
+			for _, w := range p.Warnings {
+				assert.Contains(t, out.String(), w)
+			}
+		})
+	}
+}
+
+func TestSuspendNode_WarnsBeforeItSuspendsOfAVMMTheUpgradeChanges(t *testing.T) {
+	changed := Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.1", "cloud-hypervisor": "54.0"}}
+	for _, c := range []struct {
+		name, agent, wrote string
+		shipped            Shipped
+		want               string
+	}{
+		{"the VMM changes", "v0.1.0", "v0.1.0", changed, "saved there: Sandbox ws/a (to be suspended)"},
+		{"the control: the same VMMs", "v0.1.0", "v0.1.0", Shipped{Release: "v0.2.0", VMMs: map[string]string{"firecracker": "1.17.0", "cloud-hypervisor": "54.0"}}, ""},
+		{"a node agent too old to write them", "v0.1.0", "", changed, "cannot tell whether a saved VM is restored"},
+		{"a node agent newer than mvmctl", "v0.3.0", "v0.3.0", changed, "is of v0.3.0, newer than this mvmctl of v0.2.0"},
+		{"an mvmctl of no release", "v0.1.0", "v0.1.0", ShippedBy(""), "cannot tell whether the VMs of node n1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cs, dyn := world(t, false)
+			runAgent(t, cs, c.agent, c.wrote)
+			go keepVM(t, cs, dyn, "a")
+			var out bytes.Buffer
+			s := Suspend{Kube: cs, Dynamic: dyn, Out: &out, Poll: time.Millisecond, Shipped: c.shipped}
+			require.NoError(t, s.SuspendNode(context.Background(), "n1", 5*time.Second), "a warning refuses nothing")
+			if c.want == "" {
+				assert.NotContains(t, out.String(), "warning")
+				return
+			}
+			warned, suspended := strings.Index(out.String(), c.want), strings.Index(out.String(), "suspending Sandbox ws/a")
+			require.GreaterOrEqual(t, warned, 0, out.String())
+			assert.Less(t, warned, suspended)
+		})
+	}
+}

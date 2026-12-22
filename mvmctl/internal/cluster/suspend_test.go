@@ -55,7 +55,7 @@ func world(t *testing.T, cordoned bool) (*fake.Clientset, *dynamicfake.FakeDynam
 	)
 	// The fake would guess the resource of kind Sandbox as "sandboxs", so the
 	// Sandboxes are made through the client rather than given to it.
-	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{sandboxResource: "SandboxList"})
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{crdResource: "CustomResourceDefinitionList", sandboxResource: "SandboxList", snapshotResource: "SandboxSnapshotList"})
 	for _, sb := range []*unstructured.Unstructured{sandbox("a", "Running"), sandbox("own", "Suspended"), sandbox("runc", "Running"), sandbox("far", "Running")} {
 		_, err := dyn.Resource(sandboxResource).Namespace("ws").Create(context.Background(), sb, metav1.CreateOptions{})
 		require.NoError(t, err)
