@@ -46,7 +46,7 @@ The supervisor outlives the upgrade. A Machine's supervisor is the binary that s
 
 Only one process holds `micad.db`, so the new micad cannot start while the old one runs: it fails after a second with `open .../micad.db: timeout` (run on the `memory` Driver). Stop the old one first.
 
-A Machine that is stopped and started again now runs under the new supervisor binary, and a Machine that is not stays on the old one. To move every Machine, the client stops and starts each, which is its decision.
+A Machine that is stopped and started again now runs under the new supervisor binary, and a Machine that is not stays on the old one, with its page server where the old one put it: one restored by v0.3.3 or earlier under a CPU limit can hang until its next start or restore ([kubernetes-node.md](./kubernetes-node.md) §Kernels whose CPU limits a page fault escapes). To move every Machine, the client stops and starts each, which is its decision.
 
 ## Upgrading the packages
 
@@ -68,3 +68,8 @@ The supervisors and VMMs are in `/sys/fs/cgroup/mica-supervisors` and `/sys/fs/c
 ## Going back
 
 Put the old binaries and configuration back and start micad as above, within the same deadline. On a package host, install the previous release's packages, all of them: `apt install --allow-downgrades ./<package>_<version>_amd64.deb ...` from that release's files at `https://dl.garam.sh/mica/<version>/`, which the store never deletes; on dnf, `dnf downgrade` to the version, or `dnf install ./*.rpm` with the files; on Arch, `pacman -U` with the previous release's `.pkg.tar.zst` files. The units restart as on an upgrade. Nothing here was tried: the old micad has to read the records the new one wrote, and no step of this document has been run against a pair of releases.
+
+Going back to v0.3.3 or earlier has two effects of its own ([ADR 0226](../architecture/adr/0226-a-restores-page-server-runs-in-a-cgroup-of-its-own-outside-the-pods-and-a-machine-that-is-ended-leaves-its-cpu-limits-first-amending-adr-0015-and-adr-0177-item-3.md)), read from the code:
+
+- The old micad does not know the mark that has a Faulted Machine's VMM ended later, and drops it from the record. Such a Machine stays Faulted until the client stops or deletes it.
+- The empty cgroups below `/sys/fs/cgroup/mica-vmm-pages` and `/sys/fs/cgroup/mica-vmm-ending` stay until the node reboots. They hold nothing.

@@ -53,9 +53,9 @@ The state directory holds `micad.db`, the disks, the snapshots, the boot sets an
 
 ## A supervisors' cgroup made again
 
-The kernel ends every process created into a cgroup that `cgroup.kill` was written to, and only a new cgroup clears that. So when a supervisor that micad starts into `supervision.cgroup`, for a Machine's start or restore or for a conversion, is killed by `SIGKILL` before it is ready, micad removes that cgroup, makes it again and starts the supervisor once more. It does this once per start, and only while the cgroup holds no process and no child cgroup: removing one that does fails (`daemon/internal/supervision/supervision.go:325`; `daemon/internal/supervision/cgroup.go:257`).
+The kernel ends every process created into a cgroup that `cgroup.kill` was written to, and only a new cgroup clears that. So when a supervisor that micad starts into `supervision.cgroup`, for a Machine's start or restore or for a conversion, is killed by `SIGKILL` before it is ready, micad removes that cgroup, makes it again and starts the supervisor once more. It does this once per start, and only while the cgroup holds no process and no child cgroup: removing one that does fails (`daemon/internal/supervision/supervision.go:325`; `daemon/internal/supervision/cgroup.go:264`).
 
-The new cgroup keeps only the directory's mode and its owner and group (`cgroup.go:260`, `cgroup.go:264`). Everything else the operator wrote there is gone, and micad logs nothing when it makes the cgroup again:
+The new cgroup keeps only the directory's mode and its owner and group (`cgroup.go:272`, `cgroup.go:276`). Everything else the operator wrote there is gone, and micad logs nothing when it makes the cgroup again:
 
 - **The values written to its interface files**, such as limits in `pids.max`, `memory.max` or `cpu.max`, read as the kernel's defaults again.
 - **The owners given to the files inside it**, such as `cgroup.procs` for a delegation: micad gives the owner back to the directory only.
