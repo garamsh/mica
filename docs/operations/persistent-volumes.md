@@ -48,13 +48,15 @@ The directory a container is given is mode 0777, as an `emptyDir`'s, at every st
 | What happens | Memory | Files in the claim |
 |---|---|---|
 | Suspended, then Running with the same images and Pod template | kept | kept, of the same moment |
-| Suspended, then Running with other CPU or memory limits, command, arguments, working directory, environment, security context, volume mounts, volumes, `shareProcessNamespace` or init container `restartPolicy` | lost: the Pod's Warning Event `SuspendSnapshotDiscarded` names what differs | kept, with what the programs had written and not yet synced |
-| Suspended, then Running with another image, or after the annotation `sandbox.garam.sh/suspend-snapshot` was taken off | lost | kept, with what the programs had written and not yet synced |
+| Suspended, then given other CPU or memory limits, command, arguments, working directory, environment, security context, volume mounts, volumes, `shareProcessNamespace` or init container `restartPolicy` | lost: `mica-controller` releases it while no Pod is scheduled, with the Warning Event `SuspendSnapshotDiscarded` on the Sandbox; where a Pod reaches the node first, the Event is on the Pod and names what differs | kept, with what the programs had written and not yet synced |
+| Suspended, then given another image | lost, as for the change above | kept, with what the programs had written and not yet synced |
+| Suspended, then Running after the annotation `sandbox.garam.sh/suspend-snapshot` was taken off | lost | kept, with what the programs had written and not yet synced |
 | Asleep in memory or on the node's disk, then woken | kept | kept |
 | Another Pod wrote to the claim, or a backup of it was put back, after the suspend | lost: the Pod's Warning Event `SuspendSnapshotDiscarded` says so | what the claim holds |
 | The Pod deleted | lost | what was synced is kept, and so is the rest when the VM writes it out within 30 seconds |
 | The node or the VM lost its power | lost | as after a power cut: what was synced is there |
 
+- A changed Sandbox that `mica-controller` releases loses the annotation `sandbox.garam.sh/suspend-snapshot` and the pin to its node, and gets `sandbox.garam.sh/suspend-released`: changing the Pod template back does not bring the memory back. An annotation written by v0.3.2 or earlier is left as it is.
 - What the Pod declares is what is compared: a changed Secret or ConfigMap behind `valueFrom` or `envFrom` is not seen, and the programs of the restored VM keep the old value.
 - A Suspended Pod with a claim ends with its VM paused, so its programs get no SIGTERM: they go on in the next Pod.
 - A `SandboxSnapshot` of a Sandbox with a claim fails with the reason `ClaimMounted`, and a Pod with one starts from no template snapshot, a warm pool's included, which boots instead.

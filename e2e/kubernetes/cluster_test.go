@@ -24,7 +24,8 @@ const (
 	busybox = "public.ecr.aws/docker/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 	alpine  = "public.ecr.aws/docker/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 
-	suspendAnnotation = "sandbox.garam.sh/suspend-snapshot"
+	suspendAnnotation  = "sandbox.garam.sh/suspend-snapshot"
+	releasedAnnotation = "sandbox.garam.sh/suspend-released"
 
 	// stepBound is how long one step of the cluster may take, a first pull and boot included.
 	stepBound = 4 * time.Minute
@@ -222,7 +223,8 @@ func patch(t *testing.T, name string, change object) {
 }
 
 // suspend makes the Sandbox Suspended with the podTemplate spec, or its own for nil, and waits until
-// its Pod is gone and its VM's memory kept.
+// its Pod is gone and its VM's memory kept: with a spec, which is a change, until that memory is
+// released (ADR 0225).
 func suspend(t *testing.T, name string, spec object) {
 	t.Helper()
 	change := object{"operatingMode": "Suspended"}
@@ -231,7 +233,28 @@ func suspend(t *testing.T, name string, spec object) {
 	}
 	patch(t, name, object{"spec": change})
 	gone(t, name)
-	require.NotEmpty(t, annotation(t, name), "the memory of the VM is kept")
+	if spec == nil {
+		require.NotEmpty(t, annotation(t, name, suspendAnnotation), "the memory of the VM is kept")
+		return
+	}
+	released(t, name)
+}
+
+// released waits until mica-controller has let the changed Sandbox go: no suspend annotation, the
+// released one in its place, no pin on the podTemplate, which had no affinity of its own, and the
+// Sandbox's event.
+func released(t *testing.T, name string) {
+	t.Helper()
+	uid := must(t, "kubectl", "get", "sandbox", name, "-o", "jsonpath={.metadata.uid}")
+	eventually(t, "the suspend snapshot of "+name+" is released", func() error {
+		kept, left := annotation(t, name, suspendAnnotation), annotation(t, name, releasedAnnotation)
+		pin := must(t, "kubectl", "get", "sandbox", name, "-o", "jsonpath={.spec.podTemplate.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution}")
+		events := eventsOf(t, uid)
+		if kept != "" || left == "" || pin != "" || !strings.Contains(events, "Warning SuspendSnapshotDiscarded: the podTemplate no longer declares") {
+			return fmt.Errorf("the suspend annotation is %q, the released one %q, the pin %q and the events %q", kept, left, pin, events)
+		}
+		return nil
+	})
 }
 
 func resume(t *testing.T, name string) string {
@@ -240,9 +263,9 @@ func resume(t *testing.T, name string) string {
 	return ready(t, name)
 }
 
-func annotation(t *testing.T, name string) string {
+func annotation(t *testing.T, name, key string) string {
 	t.Helper()
-	return must(t, "kubectl", "get", "sandbox", name, "-o", `jsonpath={.metadata.annotations.sandbox\.garam\.sh/suspend-snapshot}`)
+	return must(t, "kubectl", "get", "sandbox", name, "-o", "jsonpath={.metadata.annotations."+strings.ReplaceAll(key, ".", `\.`)+"}")
 }
 
 // sh runs a script in the Pod's container.
@@ -280,8 +303,8 @@ func requireMemory(t *testing.T, pod, boot string, n int) {
 	})
 }
 
-// podEvents are the reasons of the Events on the Pod of uid.
-func podEvents(t *testing.T, uid string) string {
+// eventsOf are the type, reason and message of each Event on the object of uid.
+func eventsOf(t *testing.T, uid string) string {
 	t.Helper()
 	return must(t, "kubectl", "get", "events", "--field-selector", "involvedObject.uid="+uid, "-o", `jsonpath={range .items[*]}{.type} {.reason}: {.message}{"\n"}{end}`)
 }
