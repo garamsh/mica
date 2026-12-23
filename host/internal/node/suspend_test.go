@@ -788,7 +788,7 @@ func TestAPassKeepsAJustFinishedSuspendUntilTheSandboxShowsALaterState(t *testin
 // boot cold, as a suspend that gave up does, and not from the SandboxSnapshot
 // the Sandbox was created from, which is older.
 func TestASuspendCutOffBeforeItNamedItsSnapshotBootsTheNextPodCold(t *testing.T) {
-	cutOff := func(t *testing.T, annotated bool) *suspendFixture {
+	cutOff := func(t *testing.T, annotated, passed bool) *suspendFixture {
 		f := newSuspendFixture(t)
 		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 		require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
@@ -799,19 +799,27 @@ func TestASuspendCutOffBeforeItNamedItsSnapshotBootsTheNextPodCold(t *testing.T)
 			require.NoError(t, f.shim.putSuspend(ws1, rec))
 			delete(f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
 		}
-		f.sp.pass(t.Context())
+		if passed {
+			f.sp.pass(t.Context())
+		}
 		f.sandbox().OperatingMode = "Running"
 		f.shim.restores = restoresFrom{ID: "older"}
 		startPod(t, f.client, "pod-2", "ctr-2")
 		return f
 	}
-	f := cutOff(t, false)
+	f := cutOff(t, false, true)
 	require.Empty(t, f.shim.recs.Suspended, "the setup: the pass discarded the record")
 	assert.Nil(t, f.rt.restores["pod-2"], "nothing older is restored")
 	assert.Contains(t, f.rt.created, "pod-2", "it boots cold")
 
+	t.Run("a Pod made before the first pass", func(t *testing.T) {
+		f := cutOff(t, false, false)
+		assert.Nil(t, f.rt.restores["pod-2"], "nothing older is restored")
+		assert.Contains(t, f.rt.created, "pod-2", "it boots cold")
+	})
+
 	t.Run("the control: a finished suspend is restored", func(t *testing.T) {
-		f := cutOff(t, true)
+		f := cutOff(t, true, true)
 		require.NotNil(t, f.rt.restores["pod-2"])
 		assert.Equal(t, "suspend-pod-1", f.rt.restores["pod-2"].GetSnapshotId())
 	})
@@ -890,6 +898,21 @@ func TestTheNodePutsBackItsOwnNodeNameTermAfterAReleaseTookThePinOff(t *testing.
 	f.sp.pass(t.Context())
 
 	assert.Equal(t, own, f.sandbox().NodeSelectorTerms)
+}
+
+// keep, the other half of a cut-off suspend: a Kill that finds its Sandbox no
+// longer Suspended discards the record and has the next Pod boot cold.
+func TestAKillAfterACutOffSuspendBootsTheNextPodCold(t *testing.T) {
+	f := newSuspendFixture(t)
+	require.NoError(t, f.shim.putSuspend(ws1, &suspendSnapshot{Handler: testHandler, Snapshot: snapshotRef{ID: "suspend-pod-1"}, ContainerID: "pod-1", SandboxUID: "sb-uid"}))
+	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+	require.Nil(t, f.shim.suspendRecord(ws1), "the setup: the Kill discarded the record")
+
+	f.shim.restores = restoresFrom{ID: "older"}
+	startPod(t, f.client, "pod-2", "ctr-2")
+
+	assert.Nil(t, f.rt.restores["pod-2"], "nothing older is restored")
+	assert.Contains(t, f.rt.created, "pod-2", "it boots cold")
 }
 
 // Once a later suspend's memory is restored, the mark of an earlier release

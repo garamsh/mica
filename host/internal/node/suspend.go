@@ -723,6 +723,13 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 	}
 	value, ok := obj.Annotations[workspaceapi.AnnotationSuspendSnapshot]
 	if !ok {
+		// A suspend cut off before it named its snapshot, which no pass has
+		// discarded yet, such as right after the node agent restarted.
+		if rec := sp.shim.suspendRecord(ref); rec != nil && (rec.SandboxUID == "" || rec.SandboxUID == obj.UID) {
+			if err := sp.bootColdIfCutOff(ref, *rec); err != nil {
+				return nil, false, status.Errorf(codes.Unavailable, "record that the Sandbox boots cold: %v", err)
+			}
+		}
 		cold := sp.shim.coldBoot(ref, obj.UID)
 		_, released := obj.Annotations[workspaceapi.AnnotationSuspendReleased]
 		return nil, cold || released, nil

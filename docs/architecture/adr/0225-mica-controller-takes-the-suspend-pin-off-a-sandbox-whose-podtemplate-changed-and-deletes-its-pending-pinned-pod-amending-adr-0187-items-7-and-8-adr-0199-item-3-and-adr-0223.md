@@ -23,7 +23,7 @@ A Suspended Sandbox is pinned to the node that holds its memory by required node
 
 - ADR 0187 items 7 and 8 and ADR 0199 item 3: `mica-controller` too removes the annotation and the pin, in the case of item 3. The ClusterRole `mica-controller` gains `watch` and `patch` on `sandboxes`, and `get`, `list`, `watch` and `delete` on `pods`.
 - ADR 0223 item 2: such a Sandbox's snapshot is discarded before a Pod reaches a node.
-- ADR 0223 Consequences, a suspend cut off before it named its snapshot: the pass that discards it now has the next Pod boot cold (issue #1405).
+- ADR 0223 Consequences, a suspend cut off before it named its snapshot: the pass that discards it, or a Pod made before that pass, now has the next Pod boot cold (issue #1405).
 
 ## Consequences
 
