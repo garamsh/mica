@@ -28,9 +28,9 @@ type limits struct {
 	// memoryHigh is where the kernel throttles what the cgroup holds; zero for
 	// no such point.
 	memoryHigh uint64
-	pidsMax   uint32
-	cpuQuota  uint64
-	cpuPeriod uint64
+	pidsMax    uint32
+	cpuQuota   uint64
+	cpuPeriod  uint64
 }
 
 // limitsFor computes the limits from the Machine's guest and the Driver's
@@ -69,8 +69,8 @@ func limitsFor(req *pb.StartRequest) (limits, error) {
 		memoryMax:  memoryMax,
 		memoryHigh: memoryHigh,
 		pidsMax:    tasks,
-		cpuQuota:  uint64(math.Round(cpus * cpuPeriod)),
-		cpuPeriod: cpuPeriod,
+		cpuQuota:   uint64(math.Round(cpus * cpuPeriod)),
+		cpuPeriod:  cpuPeriod,
 	}, nil
 }
 
