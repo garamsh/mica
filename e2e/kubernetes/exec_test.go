@@ -36,8 +36,9 @@ func TestExec_300MiBOfOutputArriveWhole(t *testing.T) {
 }
 
 // connectionLost matches what kubectl prints when the connection is reset or
-// cut before the command's status reaches it.
-var connectionLost = regexp.MustCompile(`error reading from error stream: .*(connection reset by peer|websocket: close 1006 \(abnormal closure\): unexpected EOF)`)
+// cut before the command's status reaches it, or what it prints when containerd loses the shim's
+// connection while it waits for that status.
+var connectionLost = regexp.MustCompile(`error reading from error stream: .*(connection reset by peer|websocket: close 1006 \(abnormal closure\): unexpected EOF)|failed while waiting for exec "[0-9a-f]+": rpc error: code = Unknown desc = ttrpc: closed`)
 
 // A client that does not read holds its command's output back up to the guest. The suspend does not
 // wait for it, and the client is told that its command was cut off.
