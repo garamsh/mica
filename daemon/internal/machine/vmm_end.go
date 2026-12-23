@@ -96,9 +96,9 @@ func (s *service) endPending(ctx context.Context) {
 
 // endLater ends the VMM that an earlier call could not and does what that call
 // would have done next: the Machine of a failed restore ceases to exist, with
-// the failure kept under its request, and any other is Stopped. While the VMM
-// does not end, the Machine stays Faulted with its reason. The caller holds the
-// Machine's lock.
+// the failure kept under its request, and any other is Stopped, one that a
+// Delete could not end too. While the VMM does not end, the Machine stays
+// Faulted with its reason. The caller holds the Machine's lock.
 func (s *service) endLater(ctx context.Context, id MachineID) {
 	rec, err := s.machine(id)
 	if err != nil || !rec.Machine.EndPending {
@@ -107,8 +107,12 @@ func (s *service) endLater(ctx context.Context, id MachineID) {
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
 	if err := s.supervisor.Terminate(ctx, id); err != nil {
+		s.warnUnended(id, err)
 		return
 	}
+	s.mu.Lock()
+	delete(s.endWarned, id)
+	s.mu.Unlock()
 	if asked := rec.Request; asked.Snapshot != "" && asked.Failure != nil {
 		asked.FailedAt = s.clock.Now()
 		err = s.remove(ctx, id, rec, &asked)
@@ -120,6 +124,26 @@ func (s *service) endLater(ctx context.Context, id MachineID) {
 		return
 	}
 	slog.Info("ended the VMM of a Faulted Machine, which a call could not", "machine", id)
+}
+
+// unendedEvery is how often the log repeats that a VMM still does not end, which
+// each pass of Watch finds anew.
+const unendedEvery = 10 * time.Minute
+
+// warnUnended logs that the Machine's VMM still does not end, once per
+// unendedEvery.
+func (s *service) warnUnended(id MachineID, err error) {
+	now := s.monotonic()
+	s.mu.Lock()
+	last, warned := s.endWarned[id]
+	due := !warned || now.Sub(last) >= unendedEvery
+	if due {
+		s.endWarned[id] = now
+	}
+	s.mu.Unlock()
+	if due {
+		slog.Warn("the VMM of a Faulted Machine still does not end; it is tried again", "machine", id, "error", err)
+	}
 }
 
 // observeEnds settles each Machine recorded as Running or Paused that the

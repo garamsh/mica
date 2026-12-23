@@ -1,8 +1,12 @@
 package machine_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,4 +86,28 @@ func TestEndPending_LeavesAMachineNobodyAskedToEnd(t *testing.T) {
 	e.sup.Heal("terminate")
 	machine.EndPending(ctx, e.svc)
 	e.requireState(t, "m", machine.StateStopped)
+}
+
+// Each pass finds the same VMM that does not end, and the log says so at a rate
+// an operator can read.
+func TestEndPending_LogsAVMMThatDoesNotEndAtALowRate(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	e := newEnvWith(nil, machine.TellingTimeBy(func() time.Time { return now }))
+	e.inState(t, "m", machine.StateRunning)
+	e.sup.FailAt("terminate", errBoom)
+	require.Error(t, e.svc.ForceStop(ctx, "m"))
+
+	logged, before := &bytes.Buffer{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	lines := func() int { return strings.Count(logged.String(), "still does not end") }
+	for range 3 {
+		machine.EndPending(ctx, e.svc)
+	}
+	assert.Equal(t, 1, lines())
+	assert.Contains(t, logged.String(), errBoom.Error())
+	now = now.Add(time.Hour)
+	machine.EndPending(ctx, e.svc)
+	assert.Equal(t, 2, lines())
 }

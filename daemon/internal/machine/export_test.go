@@ -27,9 +27,9 @@ func CompensatingOnTheCallsContext() Option {
 	}
 }
 
-// PausingOn makes a service read the time a pause over frozen claims takes from
-// now.
-func PausingOn(now func() time.Time) Option {
+// TellingTimeBy makes a service read from now how long a pause over frozen claims
+// takes and how long ago the log named a VMM that does not end.
+func TellingTimeBy(now func() time.Time) Option {
 	return func(s *service) { s.monotonic = now }
 }
 

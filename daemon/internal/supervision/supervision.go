@@ -392,6 +392,13 @@ func (a *Adapter) SetExpiry(ctx context.Context, id machine.MachineID, expiry fe
 	})
 }
 
+// leaveLimits is liftLimits for an end that goes on without it, only slower.
+func (a *Adapter) leaveLimits(id machine.MachineID) {
+	if err := a.liftLimits(id); err != nil {
+		slog.Warn("a Machine that is ending stays under its CPU limit", "machine", id, "error", err)
+	}
+}
+
 // Terminate implements fencing.Supervisors. It kills the supervisor through a
 // pidfd taken from its socket and returns once the supervisor, its VMM and
 // every process of its namespace have ended.
@@ -405,7 +412,9 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	if isAbsent(err) {
 		// A supervisor that ended by itself, which no listing has seen yet.
 		a.removeEnded(id, sock)
-		// A supervisor killed before whose VMM has not ended yet is absent too.
+		// A supervisor whose VMM has not ended yet, killed before or by its
+		// expiry, is absent too.
+		a.leaveLimits(id)
 		if err := waitCgroupsEmpty(a.cgroupsOf(id), endTimeout); err != nil {
 			return fmt.Errorf("wait for the processes of %q to end: %w", id, err)
 		}
@@ -420,10 +429,7 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	if err := unix.PidfdSendSignal(h.supFD, unix.SIGKILL, nil, 0); err != nil && !errors.Is(err, unix.ESRCH) {
 		return fmt.Errorf("kill the supervisor of %q: %w", id, err)
 	}
-	if err := a.liftLimits(id); err != nil {
-		// The end is only slower without it.
-		slog.Warn("a Machine that is ending stays under its CPU limit", "machine", id, "error", err)
-	}
+	a.leaveLimits(id)
 	if err := waitReadable(h.supFD, endTimeout); err != nil {
 		return fmt.Errorf("wait for the supervisor of %q to end: %w", id, err)
 	}

@@ -330,6 +330,9 @@ type service struct {
 	boot BootIdentity
 	// restarts counts the restarts, and the ends of VMMs, that Watch has begun and that have not ended.
 	restarts sync.WaitGroup
+	// endWarned is when the log last said that the VMM of a Machine marked
+	// EndPending still does not end; mu guards it.
+	endWarned map[MachineID]time.Time
 	// hostDirs resolves a Machine's host directory, nil where the node allows
 	// none (ADR 0110). hostDirMu is held by a Create that names a directory from
 	// the check against the other Machines' to the setting of its record.
@@ -502,6 +505,7 @@ func NewService(driver Driver, supervisor Supervision, network Network, disks Di
 		events:             events,
 		records:            make(map[MachineID]*Record),
 		locks:              make(map[MachineID]*machineLock),
+		endWarned:          make(map[MachineID]time.Time),
 		held:               make(map[DiskID]MachineID),
 		following:          make(map[MachineID]*probeFollow),
 		containerFollowing: make(map[string]*probeFollow),

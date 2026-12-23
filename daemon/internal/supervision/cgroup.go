@@ -18,11 +18,16 @@ import (
 const vmmControllers = "+cpu +memory +pids"
 
 // pageServerCgroups is the parent of the page servers' cgroups, one per lazily
-// restored Machine. It is outside every Pod's cgroup: a vCPU that faults on a
-// page while a signal is pending spins in the kernel, where task-based CFS
-// throttling does not stop it, and uses up any cpu.max it shares with the page
-// server that would answer it (ADR 0226).
+// restored Machine. It is outside every Pod's cgroup: a vCPU thread whose own
+// access to guest memory faults in the kernel while a signal is pending spins
+// there, where task-based CFS throttling does not stop it, and uses up any
+// cpu.max it shares with the page server that would answer it (ADR 0226).
 func (a *Adapter) pageServerCgroups() string { return a.cfg.VMMCgroup + "-pages" }
+
+// pageServersWeight is the cpu.weight of all page servers together, where a
+// cgroup has 100 unless it is given another. A weight only shares out CPU that
+// is contended for: it slows restores on a busy node, and stops none.
+const pageServersWeight = "10"
 
 // endingCgroups is the parent of the cgroups the processes of a Machine that is
 // being ended are moved to, which limit nothing (liftLimits).
@@ -77,6 +82,9 @@ func (a *Adapter) placeCgroups(id machine.MachineID, stateDir, cgroup string, pa
 		if pages, err = createCgroup(a.pageServerCgroups(), id); err != nil {
 			return cgroupPlacement{}, err
 		}
+		if err := os.WriteFile(filepath.Join(a.pageServerCgroups(), "cpu.weight"), []byte(pageServersWeight), 0o644); err != nil {
+			return cgroupPlacement{}, fmt.Errorf("weigh the page servers' CPU: %w", err)
+		}
 	}
 	if cgroup == "" {
 		vmm, err := createCgroup(a.cfg.VMMCgroup, id)
@@ -124,9 +132,9 @@ func (a *Adapter) placeCgroups(id machine.MachineID, stateDir, cgroup string, pa
 }
 
 // cgroupsOf returns the cgroups that hold the Machine's processes and no other
-// Machine's, each before the one it is below: the VMM's, or for a Machine with a
-// cgroup of its own that cgroup and its children, the page server's, and the one
-// the Machine is ended in. Not all of them exist.
+// Machine's, each before the one it is below: for a Machine with a cgroup of its
+// own its supervisor's, its VMM's and that cgroup, for any other the VMM's, and
+// the page server's and the one the Machine is ended in. Not all of them exist.
 func (a *Adapter) cgroupsOf(id machine.MachineID) []string {
 	stateDir, err := a.machineDir(id)
 	if err != nil {
@@ -141,7 +149,7 @@ func (a *Adapter) cgroupsOf(id machine.MachineID) []string {
 	if !filepath.IsAbs(own) || !strings.HasPrefix(own, a.cfg.CgroupRoot+"/") {
 		return shared
 	}
-	return append(shared, filepath.Join(own, machineVMMCgroup), filepath.Join(own, machineSupervisorCgroup), own)
+	return append([]string{filepath.Join(own, machineSupervisorCgroup), filepath.Join(own, machineVMMCgroup), own}, shared...)
 }
 
 // removeVMMCgroup removes the Machine's cgroups once its processes have gone,
@@ -168,32 +176,36 @@ func (a *Adapter) removeVMMCgroup(id machine.MachineID) error {
 	return nil
 }
 
-// liftLimits moves the Machine's processes, which are being killed, to a cgroup
-// that limits nothing. The kernel lets a cgroup overrun its cpu.max and has it
-// pay that back period by period, and a throttled process does not get to its
-// exit before; after a long overrun that takes minutes, while the VMM holds its
-// memory and its disks (ADR 0226). The Pod's own cpu.max is the kubelet's and is
-// not written.
+// liftLimits kills what is left of a Machine whose supervisor was killed or is
+// gone and moves it to a cgroup that limits nothing. The kernel lets a cgroup
+// overrun its cpu.max and has it pay that back period by period, and a throttled
+// process does not get to its exit before; after a long overrun that takes
+// minutes, while the VMM holds its memory and its disks (ADR 0226). The Pod's own
+// cpu.max is the kubelet's and is not written.
+//
+// Each cgroup is killed before a process leaves it, so that no guest code runs
+// without the limits: a vCPU with a kill pending does not enter the guest. The
+// supervisor's end is no sign to wait for, since it is the init of the VMM's PID
+// namespace and does not end before the VMM.
 func (a *Adapter) liftLimits(id machine.MachineID) error {
 	to := filepath.Join(a.endingCgroups(), string(id))
-	if err := os.MkdirAll(to, 0o755); err != nil {
-		return fmt.Errorf("create the cgroup to end the Machine in: %w", err)
-	}
 	var errs []error
 	for _, from := range a.cgroupsOf(id) {
-		if from == to {
+		if from == to || len(processesIn(from)) == 0 {
 			continue
 		}
-		// A process that forked while it was moved is found by the next pass.
-		for range 3 {
-			pids := processesIn(from)
-			if len(pids) == 0 {
-				break
-			}
-			for _, pid := range pids {
-				if err := os.WriteFile(filepath.Join(to, "cgroup.procs"), []byte(pid), 0o644); err != nil && !errors.Is(err, syscall.ESRCH) {
-					errs = append(errs, fmt.Errorf("move process %s out of %s: %w", pid, from, err))
-				}
+		if err := os.MkdirAll(to, 0o755); err != nil {
+			return fmt.Errorf("create the cgroup to end the Machine in: %w", err)
+		}
+		// The cgroup is made anew for the Machine's next start, which a kill of
+		// it would otherwise reach (recreateCgroup).
+		if err := os.WriteFile(filepath.Join(from, "cgroup.kill"), []byte("1"), 0o644); err != nil {
+			errs = append(errs, fmt.Errorf("kill the processes in %s: %w", from, err))
+			continue
+		}
+		for _, pid := range processesIn(from) {
+			if err := os.WriteFile(filepath.Join(to, "cgroup.procs"), []byte(pid), 0o644); err != nil && !errors.Is(err, syscall.ESRCH) {
+				errs = append(errs, fmt.Errorf("move process %s out of %s: %w", pid, from, err))
 			}
 		}
 	}
