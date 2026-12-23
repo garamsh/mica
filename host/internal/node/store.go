@@ -162,6 +162,9 @@ type container struct {
 	FromTemplate *templateStart `json:"fromTemplate,omitempty"`
 	// Claims are the Pod's claims the VM has disks in.
 	Claims []heldClaim `json:"claims,omitempty"`
+	// Declared is what the sandbox's Pod declared when its VM was made or
+	// restored.
+	Declared *declaration `json:"declared,omitempty"`
 	// Suspended says the VM, which has claims, was ended with its suspend
 	// snapshot kept: no Machine runs, and the Pod's processes end at their Kill.
 	Suspended bool `json:"suspended,omitempty"`
@@ -217,6 +220,10 @@ type templateSnapshot struct {
 	SizeBytes uint64 `json:"sizeBytes,omitempty"`
 	// LastUsed is when a container last started from it.
 	LastUsed time.Time `json:"lastUsed,omitzero"`
+	// Made names what its key took from the node agent and its handler
+	// (templatesMadeBy), which no key takes once either changed; empty in a
+	// record written before it was kept.
+	Made string `json:"made,omitempty"`
 }
 
 // templatePlugin is a plugin baked into a template snapshot: its name, its
@@ -308,6 +315,10 @@ type records struct {
 	// Sandbox's namespace and name, which bound how long its Pod is kept
 	// from ending (ADR 0202).
 	SuspendFailures map[string]*suspendFailures `json:"suspendFailures,omitempty"`
+	// ColdBoots are the Sandboxes a suspend gave up on since their memory was
+	// last kept, by the same key, each with the Sandbox's uid: their Pods are
+	// not restored from a SandboxSnapshot, which is older than what was lost.
+	ColdBoots map[string]string `json:"coldBoots,omitempty"`
 	// CallExecs are the node API's commands not known to have ended, by their
 	// exec id on micad.
 	CallExecs map[string]callExec `json:"callExecs,omitempty"`
@@ -332,6 +343,9 @@ type suspendSnapshot struct {
 	Images map[string]string `json:"images,omitempty"`
 	// Claims are the claims the VM had, which the next Pod's must match.
 	Claims []heldClaim `json:"claims,omitempty"`
+	// Declared is what the Pod of the VM declared, which the next Pod's must
+	// match; nil in a record written before, which is restored unchecked.
+	Declared *declaration `json:"declared,omitempty"`
 	// SandboxUID is the uid of the Sandbox it was taken for, and ContainerID
 	// the sandbox, the Pod's VM, it was taken of.
 	SandboxUID  string `json:"sandboxUid,omitempty"`

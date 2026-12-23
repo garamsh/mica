@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -270,7 +271,7 @@ func (sp *Suspender) endOrRetry(ctx context.Context, ref nodeapi.Sandbox, contai
 	if attempts < maxSuspendAttempts && now.Sub(since) < f.grace {
 		return sp.failed(ctx, ref, f.uid, f.why)
 	}
-	if err := sp.shim.giveUpSuspend(ref, containerID); err != nil {
+	if err := sp.shim.giveUpSuspend(ref, containerID, f.uid); err != nil {
 		return sp.failed(ctx, ref, f.uid, f.why+"; "+err.Error())
 	}
 	sp.event(ctx, ref, f.uid, ReasonSuspendMemoryNotKept, fmt.Sprintf("the Pod ends without its VM's memory, which %d attempts in %s failed to keep, and its next Pod boots cold: %s", attempts, now.Sub(since).Round(time.Second), f.why), true)
@@ -372,7 +373,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 		return sp.abandon(ctx, ref, *rec, failed("micad does not list the snapshot it took, "+id))
 	}
 	rec.Snapshot.Digest, rec.ImageDigest, rec.Images = digest, held.GetImageDigest(), sp.shim.podImages(ref)
-	rec.Claims = sp.shim.claimsOf(ref)
+	rec.Claims, rec.Declared = sp.shim.claimsOf(ref), sp.shim.declarationFor(ref)
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
 	}
@@ -383,6 +384,7 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 	if err := sp.shim.putSuspend(ref, rec); err != nil {
 		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
 	}
+	sp.shim.forgetColdBoot(ref)
 	if err := sp.shim.endSuspended(ctx, containerID); errors.Is(err, errRanOn) {
 		return sp.abandon(ctx, ref, *rec, failed(err.Error()))
 	} else if err != nil {
@@ -567,13 +569,17 @@ func (s *Shim) suspendFailed(ref nodeapi.Sandbox, containerID string, now time.T
 }
 
 // giveUpSuspend records that the Sandbox's VM containerID ends without its
-// memory.
-func (s *Shim) giveUpSuspend(ref nodeapi.Sandbox, containerID string) error {
+// memory, and that the Pods of the Sandbox of uid boot cold.
+func (s *Shim) giveUpSuspend(ref nodeapi.Sandbox, containerID, uid string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if f, ok := s.recs.SuspendFailures[suspendKey(ref)]; ok && f.ContainerID == containerID {
 		f.GaveUp = true
 	}
+	if s.recs.ColdBoots == nil {
+		s.recs.ColdBoots = map[string]string{}
+	}
+	s.recs.ColdBoots[suspendKey(ref)] = uid
 	return s.recs.save(s.path)
 }
 
@@ -584,6 +590,30 @@ func (s *Shim) suspendGaveUp(ref nodeapi.Sandbox, containerID string) bool {
 	defer s.mu.Unlock()
 	f, ok := s.recs.SuspendFailures[suspendKey(ref)]
 	return ok && f.ContainerID == containerID && f.GaveUp
+}
+
+// coldBoot says whether a suspend of the Sandbox of uid gave up since its
+// memory was last kept. An empty recorded uid, of a Sandbox that could not be
+// read, stands for any.
+func (s *Shim) coldBoot(ref nodeapi.Sandbox, uid string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held, ok := s.recs.ColdBoots[suspendKey(ref)]
+	return ok && (held == "" || held == uid)
+}
+
+// forgetColdBoot drops the mark of a Sandbox whose memory was kept again, or
+// which is gone.
+func (s *Shim) forgetColdBoot(ref nodeapi.Sandbox) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.recs.ColdBoots[suspendKey(ref)]; !ok {
+		return
+	}
+	delete(s.recs.ColdBoots, suspendKey(ref))
+	if err := s.recs.save(s.path); err != nil {
+		s.log.Warn("save records", "error", err)
+	}
 }
 
 // forgetSuspendFailures drops the failed suspends of the Sandbox's VM, once
@@ -641,27 +671,30 @@ func (s *Shim) restoredSuspend(c *container) {
 // toRestore answers the suspend snapshot a new Pod of a Sandbox, whose Pod has
 // uid, is restored from, or nil when its Sandbox names none or names one that
 // does not match the Pod: stored on another node or handler, of other images or
-// claims, of a claim that has grown since,
-// or one this node does not hold. A snapshot that does not match is discarded
-// and the Pod boots (see discardMismatch). One whose suspend did not finish,
-// or older than a VM that still runs, is refused as a failed precondition, so
-// the kubelet tries again and the Pod does not boot without the memory its
-// Sandbox kept nor with memory it outdated.
-func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string, claims []heldClaim) (*snapshotRef, error) {
+// claims, of a claim that has grown since, taken of a Pod that declared other
+// limits, programs or volumes, or one this node does not hold. A snapshot that
+// does not match is discarded and the Pod boots (see discardMismatch). One
+// whose suspend did not finish, or older than a VM that still runs, is refused
+// as a failed precondition, so the kubelet tries again and the Pod does not
+// boot without the memory its Sandbox kept nor with memory it outdated.
+// discarded says the Pod boots without the memory its Sandbox last had, its
+// snapshot not matching or its suspend having given up, so it is not restored
+// from a SandboxSnapshot, which is older.
+func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string, claims []heldClaim, declared *declaration) (from *snapshotRef, discarded bool, err error) {
 	obj, err := sp.api.Sandbox(ctx, ref)
 	if errors.Is(err, ErrSandboxNotFound) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, status.Errorf(codes.Unavailable, "read the Sandbox %s/%s: %v", ref.Namespace, ref.Name, err)
+		return nil, false, status.Errorf(codes.Unavailable, "read the Sandbox %s/%s: %v", ref.Namespace, ref.Name, err)
 	}
 	value, ok := obj.Annotations[workspaceapi.AnnotationSuspendSnapshot]
 	if !ok {
-		return nil, nil
+		return nil, sp.shim.coldBoot(ref, obj.UID), nil
 	}
 	named, err := workspaceapi.ParseSuspendSnapshot(value)
 	if err != nil {
-		return nil, sp.discardMismatch(ctx, ref, uid, "", fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
+		return nil, true, sp.discardMismatch(ctx, ref, uid, "", fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
 	}
 	rec := sp.shim.suspendRecord(ref)
 	held := rec != nil && rec.Snapshot.ID == named.SnapshotID && rec.Snapshot.Digest == named.Digest
@@ -677,7 +710,7 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 		} else if !held {
 			why = fmt.Sprintf("node %s holds no suspend snapshot %s of the Sandbox", sp.node, named.SnapshotID)
 		} else {
-			why = claimsMismatch(rec.Claims, claims)
+			why = cmp.Or(claimsMismatch(rec.Claims, claims), declarationMismatch(rec.Declared, declared))
 		}
 	}
 	if why != "" {
@@ -685,15 +718,20 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 		if rec != nil && rec.Snapshot.ID == named.SnapshotID {
 			owned = named.SnapshotID
 		}
-		return nil, sp.discardMismatch(ctx, ref, uid, owned, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
+		return nil, true, sp.discardMismatch(ctx, ref, uid, owned, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
 	}
 	switch {
 	case !rec.Annotated:
-		return nil, status.Errorf(codes.FailedPrecondition, "the suspend of snapshot %s did not finish, and the node takes it off the Sandbox", named.SnapshotID)
+		return nil, false, status.Errorf(codes.FailedPrecondition, "the suspend of snapshot %s did not finish, and the node takes it off the Sandbox", named.SnapshotID)
 	case !sp.shim.stopping(rec.ContainerID):
-		return nil, status.Errorf(codes.FailedPrecondition, "the suspend snapshot %s is older than its VM, which runs on, and the node takes it off the Sandbox", named.SnapshotID)
+		return nil, false, status.Errorf(codes.FailedPrecondition, "the suspend snapshot %s is older than its VM, which runs on, and the node takes it off the Sandbox", named.SnapshotID)
 	}
-	return &snapshotRef{ID: named.SnapshotID, Digest: named.Digest}, nil
+	// The VM keeps the limits it was made with, which a record without them
+	// does not say.
+	if declared != nil && (rec.Declared == nil || rec.Declared.LimitsUnknown) {
+		declared.LimitsUnknown = true
+	}
+	return &snapshotRef{ID: named.SnapshotID, Digest: named.Digest}, false, nil
 }
 
 // discardMismatch lets a Pod boot though its Sandbox names a suspend snapshot
@@ -757,6 +795,7 @@ func (sp *Suspender) Run(ctx context.Context) {
 func (sp *Suspender) pass(ctx context.Context) {
 	sp.shim.mu.Lock()
 	keys := slices.Sorted(maps.Keys(sp.shim.recs.Suspended))
+	cold := maps.Clone(sp.shim.recs.ColdBoots)
 	sp.shim.mu.Unlock()
 	if err := sp.shim.forgetEndedSuspendFailures(); err != nil {
 		sp.log.Warn("forget the failed suspends of ended VMs", "error", err)
@@ -764,6 +803,13 @@ func (sp *Suspender) pass(ctx context.Context) {
 	for _, key := range keys {
 		if ref := sandboxOfKey(key); !sp.inTurn(ref) {
 			sp.lookAfter(ctx, ref)
+		}
+	}
+	for key, uid := range cold {
+		ref := sandboxOfKey(key)
+		obj, err := sp.api.Sandbox(ctx, ref)
+		if errors.Is(err, ErrSandboxNotFound) || err == nil && uid != "" && obj.UID != uid {
+			sp.shim.forgetColdBoot(ref)
 		}
 	}
 }

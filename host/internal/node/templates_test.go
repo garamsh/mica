@@ -68,6 +68,7 @@ func TestTemplateSnapshotRestoresEachSandboxWithANewIdentity(t *testing.T) {
 	assert.NotContains(t, rt.heldSnapshots(), boot)
 	assert.False(t, rt.exists(id), "the template's own Machine is ended once snapshotted")
 	assert.Contains(t, rt.callsMade(), "CreateContainer "+id+" c-1", "the template runs the Pod's containers as its Sandboxes do")
+	assert.Equal(t, templatesMadeBy(nil), shim.recs.Templates[key].Made, "recorded as its handler now makes it, which a pass keeps")
 
 	startPodNamed(t, shim, "sb-2", "c-2", "ws-2", "uid-2")
 	require.Contains(t, rt.restores, "sb-2", "a later Sandbox is restored, not booted")
@@ -128,6 +129,10 @@ func TestTemplateKeyAndHostname(t *testing.T) {
 		"the init container a sidecar": func(s *corev1.PodSpec) {
 			always := corev1.ContainerRestartPolicyAlways
 			s.InitContainers[0].RestartPolicy = &always
+		},
+		"another user of the Pod": func(s *corev1.PodSpec) {
+			user := int64(2000)
+			s.SecurityContext = &corev1.PodSecurityContext{RunAsUser: &user}
 		},
 		"a volume": func(s *corev1.PodSpec) {
 			s.Volumes = []corev1.Volume{{Name: "v", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
