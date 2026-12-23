@@ -521,3 +521,56 @@ func TestRouteSecret_NamesNoBasePathOrKeyHeaderForARouteWithoutThem(t *testing.T
 		assert.Contains(t, pathInfo, field, "control")
 	}
 }
+
+// denyRoute is an LLM route whose requests may not have the model API reach elsewhere itself.
+func denyRoute() workspaceapi.EgressRoute {
+	r := llmRoute("anthropic", "anthropic-key")
+	r.Spec.LLM.RemoteTools = egressapi.RemoteToolsDeny
+	return r
+}
+
+func TestEgress_GivesTheGatewayARoutesRemoteToolsAndSealsEachChangeAgain(t *testing.T) {
+	routes := routeFixture()
+	routes.items[0] = denyRoute()
+	e, gw, _ := newRouteEgress(t, routes, testLog())
+	require.NoError(t, e.sync(t.Context()))
+
+	check := func(remoteTools string, sets int) {
+		t.Helper()
+		assert.Equal(t, sets, gw.sets)
+		llm, ok := gw.workspace(t, vmAddress).LLMBinding("anthropic")
+		require.True(t, ok)
+		assert.Equal(t, remoteTools, llm.LLM.RemoteTools)
+		assert.Equal(t, egressapi.Value(anthropicKey), llm.Value, "the gateway opens the value, so the seal binds the fields it was set with")
+	}
+	check(egressapi.RemoteToolsDeny, 1)
+
+	routes.items[0].Spec.LLM.RemoteTools = egressapi.RemoteToolsAllow
+	require.NoError(t, e.sync(t.Context()))
+	check(egressapi.RemoteToolsAllow, 2)
+
+	routes.items[0].Spec.LLM.RemoteTools = ""
+	require.NoError(t, e.sync(t.Context()))
+	check("", 3)
+}
+
+// A route that does not state remoteTools is set and sealed as before it: neither its secret nor
+// the info its seal binds names it. The control is the route that states it.
+func TestRouteSecret_NamesNoRemoteToolsForARouteWithoutIt(t *testing.T) {
+	encoded := func(r workspaceapi.EgressRoute) (secret, info string) {
+		t.Helper()
+		s, err := routeSecret(&r)
+		require.NoError(t, err)
+		b, err := json.Marshal(s)
+		require.NoError(t, err)
+		i, err := s.Fields().Info(sealed.ValueLabel)
+		require.NoError(t, err)
+		return string(b), string(i)
+	}
+	plainSecret, plainInfo := encoded(llmRoute("anthropic", "anthropic-key"))
+	denySecret, denyInfo := encoded(denyRoute())
+	assert.NotContains(t, plainSecret, "remoteTools")
+	assert.NotContains(t, plainInfo, "remoteTools")
+	assert.Contains(t, denySecret, "remoteTools", "control")
+	assert.Contains(t, denyInfo, "remoteTools", "control")
+}

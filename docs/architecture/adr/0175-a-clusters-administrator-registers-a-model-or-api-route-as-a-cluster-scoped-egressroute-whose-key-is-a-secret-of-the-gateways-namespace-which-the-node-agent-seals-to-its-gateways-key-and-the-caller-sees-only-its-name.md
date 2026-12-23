@@ -48,3 +48,7 @@ Alternatives:
 ## Note, 2026-12-23
 
 The decision stands; item 1's `llm` also takes two optional settings, for a gateway that speaks the provider's protocol under a path of its own. `basePath` is that path, in a path prefix's form with no `/` at the end: the gateway sends a workspace's `/v1/messages` to `<basePath>/v1/messages`. `keyHeader`, `x-api-key` or `authorization` (as a bearer token), is the header the key goes in, in place of the provider's own. The node agent binds both into the seal (item 3). A route with neither is sealed and set as before. `pathPrefix` stays a route's without an `llm`.
+
+## Second note, 2026-12-23
+
+The decision stands; item 1's `llm` also takes an optional `remoteTools`, `allow` or `deny`, absent being `allow`. With `deny` the gateway refuses a request that asks the model API to run, fetch or store something itself, which would carry the prompt around the workspace's egress policy ([sluice ADR 0018](https://github.com/garamsh/sluice/blob/9af446101b4a584804f89219a56f8df343a20936/docs/architecture/adr/0018-an-llm-secret-may-deny-the-tools-a-model-api-runs-itself-and-with-deny-only-a-tool-known-to-run-at-the-client-passes.md)). The node agent binds it into the seal (item 3) when the route states it. A route without it is sealed and set as before.

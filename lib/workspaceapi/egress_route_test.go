@@ -55,6 +55,11 @@ func TestEgressRouteCRD_TakesAKeyHeaderOfTheTwoNamesOnly(t *testing.T) {
 	assert.Equal(t, []string{"x-api-key", "authorization"}, root.Properties["spec"].Properties["llm"].Properties["keyHeader"].Enum)
 }
 
+func TestEgressRouteCRD_TakesRemoteToolsOfAllowOrDenyOnly(t *testing.T) {
+	root := readCRD(t, "egressroutes.yaml").Spec.Versions[0].Schema.OpenAPIV3Schema
+	assert.Equal(t, []string{"allow", "deny"}, root.Properties["spec"].Properties["llm"].Properties["remoteTools"].Enum)
+}
+
 func TestEgressRoute_DeepCopySharesNothing(t *testing.T) {
 	r := &workspaceapi.EgressRoute{
 		Spec: workspaceapi.EgressRouteSpec{
