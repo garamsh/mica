@@ -1,6 +1,6 @@
-# MICA v1.0.0
+# MICA v0.4.0
 
-The target of MICA v1.0.0: the Computer and Driver contracts, the computers MICA makes, their speed and the order of the work.
+The target of MICA v0.4.0: the Computer and Driver contracts, the computers MICA makes, their speed and the order of the work.
 
 **Nothing in this document is built.** The owner accepted this design on 2026-12-22. Implementation starts after garam 0.1.0, codehub and the move to our own service. What MICA does today is in the other responsibility documents. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
 
@@ -30,9 +30,9 @@ The present Computer contract is the capability specification, garam's [`specs/s
 |---|---|
 | `describe` | the only thing every computer must answer: who it is, its capabilities with versions, sizes, formats, state; everything else is a capability. A client needs a URL and a credential; a `Sandbox` annotation and a `RuntimeClass` are how Kubernetes hands those out, not part of the contract |
 | Base capabilities | `exec`, `terminal`, `files`, `ports`, `sleep` (wake and pause), as in node API v1. MICA has them |
-| `session/v1` | the client acquires devices for watching or for control and gets a lease; observations, actions, results and stop then flow. Protobuf, two bindings |
+| `session/v1alpha1`, `session/v1beta1` in MICA v0.4.0 (§Compatibility and conformance) | the client acquires devices for watching or for control and gets a lease; observations, actions, results and stop then flow. Protobuf, two bindings |
 | `process` (in the session) | start a command with a key, write its input, read its output from a cursor, signal its group, attach again after a lost connection, and say at the start whether it ends with the lease. It is the main hand of a brain that works by commands; `exec` stays as the short form |
-| Devices | `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `camera`, `clipboard`, `elements` (the tree of buttons and text), each its own capability and version. v1.0.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements`; the other names are kept. The list of picture formats is part of `monitor` |
+| Devices | `monitor`, `pointer`, `keyboard`, `touch`, `speaker`, `microphone`, `camera`, `clipboard`, `elements` (the tree of buttons and text), each its own capability and version. MICA v0.4.0 builds `monitor`, `pointer`, `keyboard`, `speaker`, `microphone` and `elements`; the other names are kept. The list of picture formats is part of `monitor` |
 | States | `snapshot`, `restore`, `copy` (many computers from one saved state) |
 
 A position is in pixels of a named observation. The computer converts, so scaling never reaches the brain.
@@ -96,7 +96,7 @@ On a cluster, garam asks for a body on its computer's node as a preference, not 
 
 MICA serves the same Computer contract there and takes the same `Sandbox` object to make a computer. It does not emulate Kubernetes: no Pods, claims or upstream controllers on a PC, so a Pod manifest cannot be used there as it is ([ADR 0216](./adr/0216-one-host-without-kubernetes-serves-the-computer-contract-and-takes-a-sandbox-object-and-emulates-no-kubernetes-amending-adr-0118-items-1-and-5-and-adr-0124-item-7.md)).
 
-It is in v1.0.0, built as a part of step 3 after the session ([#1086](https://github.com/garamsh/mica/issues/1086)), before Adam and MICA are joined on one PC.
+It is in MICA v0.4.0, built as a part of step 3 after the session ([#1086](https://github.com/garamsh/mica/issues/1086)), before Adam and MICA are joined on one PC.
 
 Adam's PC sandbox, without a VM (bubblewrap on Linux, Seatbelt on macOS), lives in adam as a connection plugin with commands and files. It does not serve MICA's contract ([ADR 0217](./adr/0217-the-desktop-os-sandbox-belongs-to-adam-engine-plugins-move-to-adams-images-and-mcp-is-an-adapter-at-the-computer-contracts-edge-amending-adr-0123-adr-0124-items-2-7-and-9-and-adr-0183-item-1.md)). MCP is not the inner contract; an MCP adapter at the Computer contract's edge is added if a client wants one.
 
@@ -129,8 +129,8 @@ An engine in an *engine inside* computer runs its own commands: they pass no che
 A MICA computer is such a box, holding the computer's programs and an engine of the kind *engine inside*: the VM closes it, the node sends its traffic to the gateway and drops the rest, and its door is MICA's sluice. The boxes of a body, on a PC and in a cluster, are Adam's: [boxes.md](https://github.com/garamsh/adam/blob/dev/docs/architecture/boxes.md).
 
 - **One process, many boxes.** One sluice for each product on a machine (Adam's on a PC, MICA's on a host or node) serves all its boxes, each with its own socket or VM address, rules, keys and records. One process for each box would hold the same keys many times and cost memory for every idle box; the price of sharing is that a fault or a break-in there touches all boxes of that machine. On a cluster the body's boxes use the node's sluice, which MICA's chart installs; without MICA, Adam's own chart brings it. Adam and MICA on one PC each run theirs.
-- **No second way out.** The direct TCP destination a Machine's policy can open today ends in v1.0.0. The tunnel that replaces it works for a program that knows no proxy: the node sends the named port to the gateway, which knows the destination from the name it answered in DNS or from the address ([garamsh/sluice#51](https://github.com/garamsh/sluice/issues/51)). Until sluice has that, the direct exception stands. UDP stays dropped.
-- **No box without a door.** The chart's `gateway.enabled` goes in v1.0.0; until then it stays as it is. A computer that shall reach nothing has an empty policy.
+- **No second way out.** The direct TCP destination a Machine's policy can open today ends in MICA v0.4.0. The tunnel that replaces it works for a program that knows no proxy: the node sends the named port to the gateway, which knows the destination from the name it answered in DNS or from the address ([garamsh/sluice#51](https://github.com/garamsh/sluice/issues/51)). Until sluice has that, the direct exception stands. UDP stays dropped.
+- **No box without a door.** The chart's `gateway.enabled` goes in MICA v0.4.0; until then it stays as it is. A computer that shall reach nothing has an empty policy.
 - **On one host**, sluice's settings are a part of MICA's own configuration file, with the same meanings as the chart's `gateway` values. The file's form belongs to [#1086](https://github.com/garamsh/mica/issues/1086).
 - **What is not in a box has no sluice.** A phone's or a robot's own network use, and that of a person's own PC outside the sandbox, is not limited, seen or recorded by us. Its own protections are all there is. The documents for users say this where such a device is attached.
 - **Work in sluice this needs**: a tunnel for any TCP protocol to a named address, for a program that knows no proxy too, a plugin of a body as a workspace of its own, a write token for a place given out only after a person's yes, a WebSocket with a key put in (today it answers 501, and realtime models need it), and running as a part of Adam on a PC, which then writes its table and seals its keys.
@@ -166,14 +166,25 @@ What the measurements decided for MICA, with the numbers in [evidence/drivers.md
 
 ### Compatibility and conformance
 
-- Protobuf with a breaking-change check in CI. An unknown field is refused in an action and in a request, and ignored in an observation and in an answer. Unknown names are ignored in observations and answers. The present v1 capabilities keep today's rules: the node API already refuses an unknown field in an exec request and a file patch.
-- Each capability has its own version. A new version stands beside the old one for two minor releases after v1.0.0.
+- Protobuf with a breaking-change check in CI that blocks a break in beta and `v1` names, and for alpha names runs and reports without blocking. An unknown field is refused in an action and in a request, and ignored in an observation and in an answer. Unknown names are ignored in observations and answers. The present v1 capabilities keep today's rules: the node API already refuses an unknown field in an exec request and a file patch.
+- Each capability has its own version, and its name carries its stage: a new contract or capability begins as `v1alpha1`, becomes `v1beta1` in MICA v0.4.0 and `v1` in 1.0.0. The session is `session/v1alpha1` while it is built and `session/v1beta1` in MICA v0.4.0, and the protobuf packages of the Driver and Computer contracts are named the same way ([ADR 0224](./adr/0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md)).
+
+| Name | What may change |
+|---|---|
+| alpha | anything, and the name may go, in any release, with no overlap; both sides pin the exact release |
+| beta, from MICA v0.4.0 through 0.x | what would break a caller gets a new name (`v1beta2`), and the old name works beside it for one minor release; the release notes name each such change and what a caller does |
+| `v1`, from 1.0.0 | contracts proven in use become `v1`, and their last beta names work beside them for two minor releases; from then on a new version stands beside the old for two minor releases. A contract not yet proven stays a beta and says so |
+
+- Within one beta or `v1` name, only what these compatibility rules call compatible changes.
+- An Adam kind without two devices that differ in nature stays an alpha, in Adam's target release too ([compatibility.md](https://github.com/garamsh/adam/blob/dev/docs/architecture/compatibility.md)).
+- What is `v1` today keeps its name and its promise: the capabilities garam's connector uses now (`node-api/v1`, `suspend-memory/v1`, `claim-volume/v1` and the others of the capability specification). The objects of `sandbox.garam.sh` keep their names and their promise too. `display/v1` still ends as §The Driver contract and the drivers says, after garam's screen page has moved.
+- An upgrade in 0.x is from the minor release before, as [cluster-upgrade.md](../operations/cluster-upgrade.md) says, and files in volumes are kept. This does not promise that the memory of a suspended computer outlives an upgrade ([#1364](https://github.com/garamsh/mica/issues/1364)).
 - A black-box conformance suite is published for each contract, with a fake of the other side.
-- Before v1.0.0 the Driver contract has two implementations, Xvfb and a Wayland compositor.
-- The Computer contract has one server by nature, MICA. It has a fake that passes the suite, a black-box suite and three independent callers: the `mica` command, garam's screen page and Adam's connection. This is a recorded exception to the rule of two production implementations ([ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md)).
+- MICA v0.4.0 has two implementations of the Driver contract, Xvfb and a Wayland compositor. The rule of two production implementations before a stable v1 ([interfaces.md](../convention/interfaces.md)) belongs to 1.0.0.
+- The Computer contract has one server by nature, MICA. It has a fake that passes the suite, a black-box suite and three independent callers, all in MICA v0.4.0: the `mica` command, garam's screen page and Adam's connection. This is a recorded exception to the rule of two production implementations ([ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md)).
 - Adam's connection tests its translation against MICA's published fake, for the MICA release it pins and every night for the latest.
 
-Recording is not in v1.0.0: a recorder is one more subscriber of the events, and the format to write is MCAP.
+Recording is not in MICA v0.4.0: a recorder is one more subscriber of the events, and the format to write is MCAP.
 
 ### What moves
 
@@ -196,13 +207,13 @@ Each step ends with something that runs, and garam works after each. The whole o
 | 4 | Adam uses a MICA computer through its connection plugin, and the whole path is measured | |
 | 6 | garam moves over: the screen page onto the session, then `display/v1` is deleted | |
 | 7 | sound and `elements`; copies of computers; WebSocket with keys in sluice | [#1375](https://github.com/garamsh/mica/issues/1375) |
-| 8 | v1.0.0: conformance, the screen driver's second implementation on a Wayland compositor, restore across a VMM change, upgrade from the release before, documents | [#1376](https://github.com/garamsh/mica/issues/1376), [#1364](https://github.com/garamsh/mica/issues/1364) |
+| 8 | MICA v0.4.0: conformance, the screen driver's second implementation on a Wayland compositor, restore across a VMM change, upgrade from the release before, documents | [#1376](https://github.com/garamsh/mica/issues/1376), [#1364](https://github.com/garamsh/mica/issues/1364) |
 
 The goal is [#1377](https://github.com/garamsh/mica/issues/1377). One host without Kubernetes needs [#1371](https://github.com/garamsh/mica/issues/1371) and [#1373](https://github.com/garamsh/mica/issues/1373).
 
 ## Rationale
 
-The reasons and the options each decision rejected are in ADRs 0213 to 0219. The ones with no ADR of their own:
+The reasons and the options each decision rejected are in ADRs 0213 to 0219, and those of the names, the compatibility promise and the target's version in [ADR 0224](./adr/0224-a-contracts-name-carries-its-stage-and-the-target-called-v1-0-0-is-mica-v0-4-0-amending-adr-0213-item-4.md). The ones with no ADR of their own:
 
 | Not chosen | Why |
 |---|---|

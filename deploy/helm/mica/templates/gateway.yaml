@@ -112,8 +112,11 @@ spec:
             {{- with $gw.events.sink }}
             - --events-sink={{ . }}
             {{- end }}
-            {{- if $gw.events.tokenSecretName }}
+            {{- if or $gw.events.tokenSecretName $gw.events.audience }}
             - --events-token-file=/etc/sluice/events/token
+            {{- end }}
+            {{- if $gw.events.ca.configMap }}
+            - --events-ca-file=/etc/sluice/events-ca/ca.crt
             {{- end }}
             {{- with .Values.tokenBroker.address }}
             - --token-broker={{ . }}
@@ -142,9 +145,14 @@ spec:
             - name: keys
               mountPath: /etc/sluice/keys
               readOnly: true
-            {{- if $gw.events.tokenSecretName }}
+            {{- if or $gw.events.tokenSecretName $gw.events.audience }}
             - name: events-token
               mountPath: /etc/sluice/events
+              readOnly: true
+            {{- end }}
+            {{- if $gw.events.ca.configMap }}
+            - name: events-ca
+              mountPath: /etc/sluice/events-ca
               readOnly: true
             {{- end }}
             {{- if .Values.tokenBroker.audience }}
@@ -187,6 +195,28 @@ spec:
             items:
               - key: token
                 path: token
+        {{- end }}
+        {{- if $gw.events.audience }}
+        {{- /* The gateway's ServiceAccount token for the sink, which expires, so no Secret can hold it. */}}
+        - name: events-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $gw.events.audience }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- with $gw.events.ca }}
+        {{- if .configMap }}
+        {{- /* The roots the sink's certificate chains to, from a ConfigMap the caller's install keeps in this namespace. */}}
+        - name: events-ca
+          configMap:
+            name: {{ .configMap }}
+            items:
+              - key: {{ required "gateway.events.ca.key must name the CA's key in gateway.events.ca.configMap" .key }}
+                path: ca.crt
+        {{- end }}
         {{- end }}
         {{- if .Values.tokenBroker.audience }}
         {{- /* The gateway's ServiceAccount token for the broker, which checks it by a TokenReview (ADR 0174 item 2). */}}

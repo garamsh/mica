@@ -123,6 +123,11 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 		{"an unknown image cache integrity", "node.imageStore.integrity=none", "node.imageStore.integrity must be fs-verity or digest-at-pull"},
 		{"a relative state directory", "node.stateDir=var/lib/mica", "node.stateDir must be an absolute path"},
 		{"a gateway address without a transparent port", "gateway.listenAddress=10.77.0.1,gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
+		{"an events token from both a Secret and a projected audience", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token,gateway.events.audience=events", "choose one"},
+		{"an events Secret without a sink", "gateway.events.tokenSecretName=events-token", "need gateway.events.sink"},
+		{"an events audience without a sink", "gateway.events.audience=events", "need gateway.events.sink"},
+		{"an events CA without a sink", "gateway.events.ca.configMap=sink-ca", "need gateway.events.sink"},
+		{"an events CA for an http sink", "gateway.events.sink=http://events.example.test/,gateway.events.ca.configMap=sink-ca", "needs an https:// gateway.events.sink"},
 		{"a dns token broker without an audience", "tokenBroker.address=dns:///broker:443", "tokenBroker.audience must be set"},
 		{"a token audience without a broker", "tokenBroker.audience=broker", "tokenBroker.audience is set without tokenBroker.address"},
 		{"a broker CA without a broker", "tokenBroker.ca.configMap=broker-ca", "tokenBroker.ca.configMap is set without a dns:/// tokenBroker.address"},
@@ -491,6 +496,87 @@ func TestChart_TokenBrokerIsSetOnlyWhenNamed(t *testing.T) {
 		assert.NotContains(t, a, "--token-broker", "no broker is named")
 	}
 	assert.Nil(t, brokerToken(volumes), "no broker token is projected")
+}
+
+// TestChart_EventsSinkTokenAndCA checks garamsh/mica#1400: the gateway sends the sink a token from
+// the Secret named or a projected one of the audience, trusts the roots of the ConfigMap named, and
+// has none of the three without a value that names it.
+func TestChart_EventsSinkTokenAndCA(t *testing.T) {
+	const (
+		sink      = "gateway.events.sink=https://events.example.test/"
+		tokenFile = "--events-token-file=/etc/sluice/events/token"
+		caFile    = "--events-ca-file=/etc/sluice/events-ca/ca.crt"
+	)
+	// gateway is the gateway's arguments and its events mounts and volumes by name.
+	gateway := func(t *testing.T, set string) (args []string, mounts, volumes map[string]any) {
+		ds := find(t, render(t, "--set", set), "DaemonSet", "sluice")
+		automount, found, _ := unstructured.NestedBool(ds.Object, "spec", "template", "spec", "automountServiceAccountToken")
+		assert.True(t, found)
+		assert.False(t, automount)
+		containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+		container := containers[0].(map[string]any)
+		args, _, _ = unstructured.NestedStringSlice(container, "args")
+		byName := func(list []any) map[string]any {
+			m := map[string]any{}
+			for _, e := range list {
+				if name := e.(map[string]any)["name"].(string); strings.HasPrefix(name, "events-") {
+					require.NotContains(t, m, name, "one of each name")
+					m[name] = e
+				}
+			}
+			return m
+		}
+		ms, _, _ := unstructured.NestedSlice(container, "volumeMounts")
+		vs, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+		return args, byName(ms), byName(vs)
+	}
+	mount := func(name, path string) map[string]any {
+		return map[string]any{"name": name, "mountPath": path, "readOnly": true}
+	}
+
+	t.Run("a token of a Secret", func(t *testing.T) {
+		args, mounts, volumes := gateway(t, sink+",gateway.events.tokenSecretName=events-token")
+		assert.Contains(t, args, tokenFile)
+		assert.NotContains(t, args, caFile)
+		assert.Equal(t, map[string]any{"events-token": mount("events-token", "/etc/sluice/events")}, mounts)
+		name, _, _ := unstructured.NestedString(volumes, "events-token", "secret", "secretName")
+		assert.Equal(t, "events-token", name)
+	})
+	t.Run("a projected token", func(t *testing.T) {
+		args, mounts, volumes := gateway(t, sink+",gateway.events.audience=events.example.test")
+		assert.Contains(t, args, tokenFile)
+		assert.Equal(t, map[string]any{"events-token": mount("events-token", "/etc/sluice/events")}, mounts)
+		sources, _, _ := unstructured.NestedSlice(volumes, "events-token", "projected", "sources")
+		require.Len(t, sources, 1)
+		token, _, _ := unstructured.NestedMap(sources[0].(map[string]any), "serviceAccountToken")
+		assert.Equal(t, "events.example.test", token["audience"])
+		assert.Equal(t, "token", token["path"])
+		assert.NotContains(t, volumes["events-token"], "secret")
+	})
+	for _, c := range []struct{ name, set, key string }{
+		{"a CA under the default key", sink + ",gateway.events.ca.configMap=sink-ca", "ca.crt"},
+		{"a CA under a key named", sink + ",gateway.events.ca.configMap=sink-ca,gateway.events.ca.key=root.pem", "root.pem"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args, mounts, volumes := gateway(t, c.set)
+			assert.Contains(t, args, caFile)
+			assert.NotContains(t, args, tokenFile)
+			// The whole directory, with no subPath, so that a renewed ConfigMap arrives.
+			assert.Equal(t, map[string]any{"events-ca": mount("events-ca", "/etc/sluice/events-ca")}, mounts)
+			name, _, _ := unstructured.NestedString(volumes, "events-ca", "configMap", "name")
+			assert.Equal(t, "sink-ca", name)
+			items, _, _ := unstructured.NestedSlice(volumes, "events-ca", "configMap", "items")
+			assert.Equal(t, []any{map[string]any{"key": c.key, "path": "ca.crt"}}, items)
+		})
+	}
+	t.Run("a sink alone", func(t *testing.T) {
+		args, mounts, volumes := gateway(t, sink)
+		assert.Contains(t, args, "--events-sink=https://events.example.test/")
+		assert.NotContains(t, args, tokenFile)
+		assert.NotContains(t, args, caFile)
+		assert.Empty(t, mounts)
+		assert.Empty(t, volumes)
+	})
 }
 
 // TestChart_TokenBrokerCAIsMountedOnlyWhenNamed checks garamsh/mica#1239: with tokenBroker.ca the

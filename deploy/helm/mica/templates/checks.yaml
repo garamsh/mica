@@ -22,6 +22,17 @@ or the render with the reason; none makes an object.
 {{- fail "gateway.transparent.httpPort, tlsPort and dnsPort must each be set with gateway.listenAddress: micad opens the gateway to a workspace only with all three" -}}
 {{- end -}}
 {{- end -}}
+{{- with .Values.gateway.events -}}
+{{- if and .tokenSecretName .audience -}}
+{{- fail "gateway.events.tokenSecretName and gateway.events.audience are both set: choose one, the Secret's token or a projected token of the audience" -}}
+{{- end -}}
+{{- if and (not .sink) (or .tokenSecretName .audience .ca.configMap) -}}
+{{- fail "gateway.events.tokenSecretName, audience and ca.configMap need gateway.events.sink" -}}
+{{- end -}}
+{{- if and .ca.configMap (not (hasPrefix "https://" .sink)) -}}
+{{- fail "gateway.events.ca.configMap needs an https:// gateway.events.sink: the gateway checks a certificate only over TLS" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.tokenBroker.address (not .Values.gateway.enabled) -}}
 {{- fail "tokenBroker.address is the gateway's setting, and gateway.enabled is false" -}}
 {{- end -}}
