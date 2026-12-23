@@ -30,6 +30,8 @@ updates:
       - /shim
       - /tooling/bench
       - /tooling/importcheck
+      # Outside go.work; its go line is the toolchain nfpm builds with.
+      - /tooling/nfpm
       - /tooling/packages
       - /tooling/protogen
     target-branch: dev
