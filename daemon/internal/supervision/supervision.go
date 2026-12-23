@@ -83,6 +83,9 @@ type Adapter struct {
 	// starting counts the Starts in progress by Machine. Until one returns, the
 	// Machine's cgroup and socket are its own and no listing removes them.
 	starting map[machine.MachineID]int
+	// ending counts the Terminates in progress by Machine, whose supervisor's
+	// end is theirs and is not reported.
+	ending map[machine.MachineID]int
 }
 
 var _ fencing.Supervisors = (*Adapter)(nil)
@@ -112,7 +115,7 @@ func New(cfg Config) (*Adapter, error) {
 	if cfg.CgroupRoot == "" {
 		cfg.CgroupRoot = DefaultCgroupRoot
 	}
-	return &Adapter{cfg: cfg, starting: map[machine.MachineID]int{}}, nil
+	return &Adapter{cfg: cfg, starting: map[machine.MachineID]int{}, ending: map[machine.MachineID]int{}}, nil
 }
 
 // beginStart marks the Machine as starting and returns the function that ends
@@ -135,16 +138,43 @@ func (a *Adapter) beginStart(id machine.MachineID) (end func()) {
 // beginStart, so a Machine whose start began or finished after the caller's
 // probe is left as it is.
 func (a *Adapter) removeEnded(id machine.MachineID, sock string) {
+	a.takeEnded(id, sock)()
+}
+
+// takeEnded is removeEnded under the lock, and returns what is left to do
+// outside it: logging why the VMM ended.
+func (a *Adapter) takeEnded(id machine.MachineID, sock string) (report func()) {
+	report = func() {}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.starting[id] > 0 {
-		return
+		return report
 	}
 	if _, err := peerPID(sock); !isAbsent(err) {
-		return
+		return report
 	}
-	_ = os.Remove(sock)
+	// The socket's removal is the one report of an end: a later look finds
+	// none. The supervisor a Terminate is ending is not reported.
+	if os.Remove(sock) == nil && a.ending[id] == 0 {
+		report = a.endReport(id)
+	}
 	_ = a.removeVMMCgroup(id)
+	return report
+}
+
+// beginEnd marks the Machine as being terminated and returns the function that
+// ends the mark.
+func (a *Adapter) beginEnd(id machine.MachineID) (end func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ending[id]++
+	return func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.ending[id]--; a.ending[id] == 0 {
+			delete(a.ending, id)
+		}
+	}
 }
 
 // machineDir returns the Machine's state directory. The identifier is the
@@ -370,14 +400,15 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	sock := statedir.SupervisorSocket(dir)
 	h, err := attach(ctx, sock)
 	if isAbsent(err) {
-		_ = os.Remove(sock)
-		_ = a.removeVMMCgroup(id)
+		// A supervisor that ended by itself, which no listing has seen yet.
+		a.removeEnded(id, sock)
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("reach the supervisor of %q: %w", id, err)
 	}
 	defer h.close()
+	defer a.beginEnd(id)()
 	if err := unix.PidfdSendSignal(h.supFD, unix.SIGKILL, nil, 0); err != nil && !errors.Is(err, unix.ESRCH) {
 		return fmt.Errorf("kill the supervisor of %q: %w", id, err)
 	}

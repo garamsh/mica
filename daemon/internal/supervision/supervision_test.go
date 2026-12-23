@@ -1,7 +1,9 @@
 package supervision_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -287,6 +289,40 @@ func TestVMMPidfd_TerminateWaitsForTheVMM(t *testing.T) {
 	require.NoError(t, again.Terminate(ctx, "m"))
 	assert.Empty(t, inCgroup("m", " vmm "), "the VMM has ended when Terminate returns")
 	assert.Empty(t, members(ns))
+}
+
+// A listing that runs while a Terminate ends a supervisor finds its socket
+// absent, and must not report the VM the Terminate killed as one that ended.
+func TestTerminate_AListingMeanwhileReportsNoEndedVMM(t *testing.T) {
+	n := newNode(t)
+	n.run(t, "m", time.Hour)
+	logged := &bytes.Buffer{}
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	listing, stop, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for first := true; ; first = false {
+			_, _ = n.a.Live(ctx)
+			if first {
+				close(listing)
+			}
+			select {
+			case <-stop:
+				return
+			default:
+			}
+		}
+	}()
+	<-listing
+
+	err := n.a.Terminate(ctx, "m")
+	close(stop)
+	<-stopped
+
+	require.NoError(t, err)
+	assert.NotContains(t, logged.String(), "a Machine's VMM")
 }
 
 func TestTerminate_ReturnsOnceTheNamespaceIsEmpty(t *testing.T) {
