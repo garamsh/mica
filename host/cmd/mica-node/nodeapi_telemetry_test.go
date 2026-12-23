@@ -58,7 +58,7 @@ func spanAttrs(s sdktrace.ReadOnlySpan) map[attribute.Key]attribute.Value {
 // keeps its path.
 func TestNodeAPIMiddleware_APortProxyCallsSpanCarriesItsRoute(t *testing.T) {
 	tel, spans, _ := recordingTelemetry(t)
-	call(t, tel, "node:7443", "/v1/namespaces/ns/sandboxes/ws/ports/8080/proxy/reset/token-abc")
+	call(t, tel, "node:7443", "/v1/namespaces/ns/sandboxes/ws/ports/8080/proxy/reset/token-abc?key=secret-query")
 	call(t, tel, "node:7443", "/v1/namespaces/ns/sandboxes/ws/wake")
 
 	ended := spans.Ended()
@@ -67,6 +67,7 @@ func TestNodeAPIMiddleware_APortProxyCallsSpanCarriesItsRoute(t *testing.T) {
 	assert.Equal(t, "/v1/namespaces/{namespace}/sandboxes/{name}/ports/{port}/proxy/{path...}", proxied[urlPath].AsString())
 	for k, v := range proxied {
 		assert.NotContains(t, v.Emit(), "token-abc", "%s holds the proxied path", k)
+		assert.NotContains(t, v.Emit(), "secret-query", "%s holds the query", k)
 	}
 	assert.Equal(t, "/v1/namespaces/ns/sandboxes/ws/wake", spanAttrs(ended[1])[urlPath].AsString(), "control: another route keeps its path")
 }
@@ -85,6 +86,21 @@ func TestNodeAPIMiddleware_APanickingPortProxyCallsSpanCarriesItsRoute(t *testin
 	ended := spans.Ended()
 	require.Len(t, ended, 1)
 	assert.Equal(t, "/v1/namespaces/{namespace}/sandboxes/{name}/ports/{port}/proxy/{path...}", spanAttrs(ended[0])[urlPath].AsString())
+}
+
+// The handler behind the middleware is served the query the span does not carry.
+func TestNodeAPIMiddleware_TheHandlerIsServedTheQuery(t *testing.T) {
+	tel, spans, _ := recordingTelemetry(t)
+	mux := http.NewServeMux()
+	var served string
+	mux.HandleFunc(nodeapi.CallPortProxy.Pattern, func(_ http.ResponseWriter, r *http.Request) { served = r.URL.RawQuery })
+	r := httptest.NewRequest(http.MethodGet, "/v1/namespaces/ns/sandboxes/ws/ports/8080/proxy/x?key=secret-query", nil)
+	nodeAPIMiddleware(tel, ":7443")(mux).ServeHTTP(httptest.NewRecorder(), r)
+
+	assert.Equal(t, "key=secret-query", served)
+	ended := spans.Ended()
+	require.Len(t, ended, 1)
+	assert.NotContains(t, spanAttrs(ended[0]), attribute.Key("url.query"))
 }
 
 // The server of a node API call is the address it is served on, whatever Host
@@ -109,10 +125,8 @@ func TestNodeAPIMiddleware_TheServerIsTheServedAddressNotTheHostHeader(t *testin
 			}
 			for _, p := range m.Data.(metricdata.Histogram[float64]).DataPoints {
 				points++
-				address, _ := p.Attributes.Value("server.address")
-				port, _ := p.Attributes.Value("server.port")
-				assert.Equal(t, "", address.AsString())
-				assert.Equal(t, int64(7443), port.AsInt64())
+				assert.False(t, p.Attributes.HasValue("server.address"), "the served address names no host")
+				assert.False(t, p.Attributes.HasValue("server.port"), "server.port goes with server.address")
 				assert.Equal(t, uint64(2), p.Count, "both calls are one series")
 			}
 		}
