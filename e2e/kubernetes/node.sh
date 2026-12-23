@@ -35,7 +35,7 @@ if [ "${1:-}" = logs ]; then
   # The files of each Machine that is still on the node.
   find /var/lib/mica -path '*/machines/*' \( -name supervisor.log -o -name firecracker.log -o -name vmm.log \) \
     -print -exec tail -n 40 {} \;
-  dmesg -T | tail -300
+  dmesg -T | grep -v 'veth\|cni0' | tail -600
   free -m
   cat /proc/pressure/memory /proc/pressure/io
   findmnt -R /mnt/mica-e2e
@@ -73,7 +73,9 @@ echo "node.sh: the state directory, an ext4 with fs-verity"
 mkdir -p /var/lib/mica /var/lib/mica-e2e
 truncate -s 40G /var/lib/mica-e2e/state.img
 mkfs.ext4 -q -O verity /var/lib/mica-e2e/state.img
-mount -o loop /var/lib/mica-e2e/state.img /var/lib/mica
+# Direct I/O: a buffered loop device caches what a suspend writes a second time, unthrottled, in the
+# Pod's memory limit, and the kernel then kills the VM (issue 1416).
+mount "$(losetup --find --show --direct-io=on /var/lib/mica-e2e/state.img)" /var/lib/mica
 
 echo "node.sh: docs/operations/cluster-install.md"
 # The registry holds no image of this commit, so the node is given them under the chart's names.

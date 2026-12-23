@@ -65,7 +65,7 @@ To have the cluster itself refuse an unsigned image, name that identity in the s
 |---|---|
 | Kubernetes 1.35 or later | in-place Pod resize is GA there; the chart refuses an older cluster by name |
 | Each workspace node prepared and labelled | [kubernetes-node.md](./kubernetes-node.md): the requirements, the shim and its runtime handlers, the label `mica.garam.sh/node=true` (the value `nodeSelector`) |
-| The state directory on each node | the value `node.stateDir`, an ext4 with fs-verity for the image cache, or any file system with `node.imageStore.integrity: digest-at-pull` ([ADR 0171](../architecture/adr/0171-an-operator-may-choose-an-image-cache-checked-by-a-digest-taken-at-pull-on-a-node-whose-kernel-has-no-fs-verity-amending-adr-0008.md)) |
+| The state directory on each node | the value `node.stateDir`, an ext4 with fs-verity for the image cache, or any file system with `node.imageStore.integrity: digest-at-pull` ([ADR 0171](../architecture/adr/0171-an-operator-may-choose-an-image-cache-checked-by-a-digest-taken-at-pull-on-a-node-whose-kernel-has-no-fs-verity-amending-adr-0008.md)). A state directory on a loop device needs the device in direct I/O (`losetup --direct-io=on`): buffered, what a suspend writes is cached twice within the Pod's memory limit, and the kernel kills the VM |
 | cert-manager, only with `controller.webhook.certManager.enabled` | an issuer the value `controller.webhook.certManager.issuerRef` names, or none, and the chart makes a self-signed one |
 
 At install and upgrade the chart reads each selected node: one whose kubelet reports runtime handlers without `mica-light` and `mica-computer` refuses the install, naming the node. `helm template` and a dry run read no node.
