@@ -183,7 +183,7 @@ func routeSecret(r *workspaceapi.EgressRoute) (egressapi.Secret, error) {
 	}
 	if l := spec.LLM; l != nil {
 		s.Provider = egressapi.ProviderLLM
-		s.LLM = &egressapi.LLM{Provider: l.Provider, AllowedModels: slices.Clone(l.AllowedModels)}
+		s.LLM = &egressapi.LLM{Provider: l.Provider, AllowedModels: slices.Clone(l.AllowedModels), BasePath: l.BasePath, KeyHeader: l.KeyHeader, RemoteTools: l.RemoteTools}
 		if l.Limits != nil {
 			s.LLM.Limits = egressapi.LLMLimits{RequestsPerMinute: l.Limits.RequestsPerMinute, TokensPerDay: l.Limits.TokensPerDay}
 		}

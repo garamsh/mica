@@ -68,6 +68,8 @@ helm upgrade mica oci://registry.garam.sh/mica/charts/mica --version <version> \
 
 The CRDs are templates of the chart, so Helm applies them before the controller, and an uninstall keeps them. The node agent's DaemonSet replaces one node's agent at a time (`maxUnavailable: 1`); a node agent's restart keeps the VMs of its node. Each node then writes its window condition, and `upgrade-check --to <tag>` run again shows each step at the new release.
 
+A node agent keys a template snapshot by what its VM depends on, so an upgrade can leave every snapshot without a key that names it: a new guest or default kernel does, and so does any upgrade from v0.3.0 or earlier. A Sandbox of an annotated `SandboxTemplate` then boots instead of restoring, until its node has made the template again, which the first such Sandbox there asks for. Making it costs a boot, the wait for its probes, a snapshot, a restore and a second snapshot, one template at a time, and a warm pool member created meanwhile boots and runs instead of waiting on the node's disk. The node agent removes each old snapshot once `--reclaim-after` (30 minutes) has passed and no waiting Sandbox is to be restored from it, with a `Reclaimed` event on the Node, so none is removed by hand; until then the disk holds it beside the new one.
+
 ## Upgrade each node
 
 A VM keeps the shim and the VMM it started with; a new shim or VMM applies to the VMs started after it.

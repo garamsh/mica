@@ -90,6 +90,28 @@ spec:
                         type: string
                         minLength: 1
                         maxLength: 128
+                    basePath:
+                      description: >-
+                        The path on the host below which the model API is, such as "/api": the
+                        gateway sends a workspace's /v1/messages to <basePath>/v1/messages.
+                        Absent, the host's root.
+                      type: string
+                      maxLength: 1024
+                      pattern: '^(/([!"$&-\-0->@-\[\]-~][!"$&-.0->@-\[\]-~]*|\.[!"$&-\-0-:<->@-\[\]-~][!"$&-.0->@-\[\]-~]*|\.\.[!"$&-.0-:<->@-\[\]-~][!"$&-.0->@-\[\]-~]*))+$'
+                    keyHeader:
+                      description: >-
+                        The header the key goes in, the second as a bearer token. Absent, the
+                        provider's own, x-api-key for anthropic and authorization for openai.
+                      type: string
+                      enum: [x-api-key, authorization]
+                    remoteTools:
+                      description: >-
+                        With deny, the gateway refuses a request that asks the model API to run,
+                        fetch or store something itself, such as a web search, an MCP server, a
+                        plugin or an image by URL, which carries the prompt around the
+                        workspace's egress policy. Absent, allow.
+                      type: string
+                      enum: [allow, deny]
                     limits:
                       type: object
                       properties:

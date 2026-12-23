@@ -1,6 +1,7 @@
 package workspaceapi
 
 import (
+	"maps"
 	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -74,12 +75,29 @@ type SandboxSnapshotStatus struct {
 	// Images are the image digests of the Pod's containers the snapshotted VM runs, by their
 	// Kubernetes names; a Sandbox created from it pins the same by name (ADR 0193 item 6.4).
 	Images map[string]string `json:"images,omitempty"`
+	// Limits are the CPU and memory limits the Pod of the snapshotted VM declared; a Sandbox
+	// created from it declares the same. Absent where the node does not know the VM's.
+	Limits *PodLimits `json:"limits,omitempty"`
 	// SizeBytes is the disk space the node's files for the snapshot occupy, as micad counts it.
 	SizeBytes int64 `json:"sizeBytes,omitempty"`
 	// TakenAt is when the snapshot was stored.
 	TakenAt *metav1.Time `json:"takenAt,omitempty"`
 	// Conditions holds ConditionReady.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// PodLimits are the CPU and memory limits a Pod declares, which size its VM.
+type PodLimits struct {
+	// Pod are the limits of the Pod's own resources.
+	Pod Limits `json:"pod,omitzero"`
+	// Containers are each container's, init containers included, by name.
+	Containers map[string]Limits `json:"containers,omitempty"`
+}
+
+// Limits are a CPU and a memory limit as quantities, each empty where none is declared.
+type Limits struct {
+	CPU    string `json:"cpu,omitempty"`
+	Memory string `json:"memory,omitempty"`
 }
 
 // Ready answers whether s's snapshot is stored and can be restored.
@@ -123,6 +141,9 @@ func (s *SandboxSnapshot) DeepCopyObject() runtime.Object { return s.DeepCopy() 
 // DeepCopyInto copies s into out.
 func (s *SandboxSnapshotStatus) DeepCopyInto(out *SandboxSnapshotStatus) {
 	*out = *s
+	if s.Limits != nil {
+		out.Limits = &PodLimits{Pod: s.Limits.Pod, Containers: maps.Clone(s.Limits.Containers)}
+	}
 	if s.TakenAt != nil {
 		out.TakenAt = s.TakenAt.DeepCopy()
 	}

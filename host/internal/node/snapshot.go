@@ -196,6 +196,9 @@ func (s *Snapshotter) take(ctx context.Context, snap *workspaceapi.SandboxSnapsh
 	snap.Status.Digest = held1.GetDigest()
 	snap.Status.ImageDigest = held1.GetImageDigest()
 	snap.Status.Images = s.shim.podImages(sandbox)
+	if declared := s.shim.declarationFor(sandbox); declared != nil && !declared.LimitsUnknown {
+		snap.Status.Limits = &declared.Limits
+	}
 	snap.Status.SizeBytes = int64(min(held1.GetSizeBytes(), uint64(1<<63-1)))
 	taken := metav1.NewTime(s.now())
 	if held1.GetCreatedAt() != nil {
@@ -324,9 +327,9 @@ func heldSnapshot(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, id
 // restored from, by the SandboxSnapshot its annotation names in its own
 // namespace, or nil when it names none. A SandboxSnapshot that is not ready,
 // names a snapshot not of its own uid, is held on another node or handler,
-// or is of another image is refused as a failed precondition, and an API
+// or is of another image or other limits is refused as a failed precondition, and an API
 // server that cannot be read as unavailable, so the kubelet tries again.
-func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler string, images map[string]string) (*snapshotRef, error) {
+func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler string, images map[string]string, declared *declaration) (*snapshotRef, error) {
 	obj, err := s.sandboxes.Sandbox(ctx, sandbox)
 	if errors.Is(err, ErrSandboxNotFound) {
 		return nil, nil
@@ -363,12 +366,20 @@ func (s *Snapshotter) snapshotToRestore(ctx context.Context, sandbox nodeapi.San
 	if why := imagesMismatch(snap.Status.Images, snap.Status.ImageDigest, images); why != "" {
 		return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s does not match the Pod's images: %s", sandbox.Namespace, name, why)
 	}
+	if snap.Status.Limits != nil && declared != nil {
+		if why := limitsMismatch(*snap.Status.Limits, declared.Limits); len(why) > 0 {
+			return nil, status.Errorf(codes.FailedPrecondition, "SandboxSnapshot %s/%s does not match the Pod's limits: %s", sandbox.Namespace, name, strings.Join(why, "; "))
+		}
+	}
+	if declared != nil && snap.Status.Limits == nil {
+		declared.LimitsUnknown = true
+	}
 	return &snapshotRef{ID: snap.Status.SnapshotID, Digest: snap.Status.Digest}, nil
 }
 
 // restoreSource answers the snapshot a new Pod's VM is restored from.
 type restoreSource interface {
-	snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler string, images map[string]string) (*snapshotRef, error)
+	snapshotToRestore(ctx context.Context, sandbox nodeapi.Sandbox, handler string, images map[string]string, declared *declaration) (*snapshotRef, error)
 }
 
 // errNotHeld is a Sandbox whose Pod's VM this node does not run.

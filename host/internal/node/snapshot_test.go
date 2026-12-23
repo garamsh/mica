@@ -154,6 +154,13 @@ type snapshotFixture struct {
 	cgroup string
 }
 
+// snapshotPod is the snapshot fixture's Pod of uid, with limits.
+func snapshotPod(uid string) *Pod {
+	p := podWithMemory(uid, "1Gi")
+	p.Spec.Containers[0].Resources.Limits = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("2Gi")}
+	return p
+}
+
 // newSnapshotFixture runs Pod team-a/ws-1 as pod-1 and ctr-1 on a node
 // whose cluster holds its Sandbox and the snapshots given.
 func newSnapshotFixture(t *testing.T, snaps ...*workspaceapi.SandboxSnapshot) *snapshotFixture {
@@ -164,7 +171,7 @@ func newSnapshotFixture(t *testing.T, snaps ...*workspaceapi.SandboxSnapshot) *s
 		rt: rt, shim: shim, client: shimClient(t, path), snapshots: newFakeSnapshots(snaps...),
 		sandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{ws1: {ResourceVersion: "1", Annotations: map[string]string{}}}},
 		cluster: newFakeCluster(map[string]*Pod{
-			"team-a/ws-1": podWithMemory("uid-1", "1Gi"), "team-a/ws-2": podWithMemory("uid-2", "1Gi"),
+			"team-a/ws-1": snapshotPod("uid-1"), "team-a/ws-2": snapshotPod("uid-2"),
 		}),
 	}
 	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, f.cluster))
@@ -186,7 +193,7 @@ func (f *snapshotFixture) sandboxFrom(name, from string) {
 func (f *snapshotFixture) createPod(t *testing.T, sandbox, id, name, uid string) error {
 	t.Helper()
 	f.cluster.mu.Lock()
-	f.cluster.pods["team-a/"+name] = podWithMemory(uid, "1Gi")
+	f.cluster.pods["team-a/"+name] = snapshotPod(uid)
 	f.cluster.mu.Unlock()
 	return f.createPodFromSpec(t, sandbox, id, []byte(strings.NewReplacer(`"ws-1"`, `"`+name+`"`, `"uid-1"`, `"`+uid+`"`).Replace(testSpec)))
 }
@@ -333,6 +340,36 @@ func TestARestoreWaitsForAReadySnapshotOfThisNodeAndImage(t *testing.T) {
 	err = f.createPod(t, "pod-4", "ctr-4", "ws-2", "uid-4")
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "of another image: %v", err)
 	assert.Empty(t, f.rt.restores)
+}
+
+// A SandboxSnapshot states the limits of the VM it was taken of, and a Pod of
+// others is refused naming both sizes; one an earlier release took states none.
+func TestARestoreOfASandboxSnapshotIntoOtherLimitsIsRefused(t *testing.T) {
+	f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"))
+	require.NoError(t, f.sn.pass(t.Context()))
+	snap := f.snapshots.get(t, "team-a", "snap")
+	require.NotNil(t, snap.Status.Limits)
+	assert.Equal(t, workspaceapi.Limits{CPU: "2", Memory: "2Gi"}, snap.Status.Limits.Containers["ws"])
+
+	snap.Status.Limits.Containers["ws"] = workspaceapi.Limits{CPU: "2", Memory: "3Gi"}
+	f.snapshots.add(snap)
+	f.sandboxFrom("ws-2", "snap")
+	err := f.createPod(t, "pod-2", "ctr-2", "ws-2", "uid-2")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.Contains(t, status.Convert(err).Message(), "container ws: memory 3Gi, now 2Gi")
+	assert.Empty(t, f.rt.restores)
+
+	snap.Status.Limits = nil
+	f.snapshots.add(snap)
+	require.NoError(t, f.createPod(t, "pod-3", "ctr-3", "ws-2", "uid-3"))
+	assert.NotNil(t, f.rt.restores["pod-3"])
+
+	// The VM's limits are not known, so a snapshot of it states none.
+	f.snapshots.add(sandboxSnapshot("team-a", "again", "ws-2", "u2"))
+	require.NoError(t, f.sn.pass(t.Context()))
+	again := f.snapshots.get(t, "team-a", "again")
+	require.True(t, again.Ready(), "the setup: %v", again.Status.Conditions)
+	assert.Nil(t, again.Status.Limits)
 }
 
 func TestASnapshotNamedByAnotherIDIsNeitherRestoredNorDeleted(t *testing.T) {
