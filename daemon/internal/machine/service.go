@@ -328,7 +328,7 @@ type service struct {
 	probeRetry         time.Duration
 	// boot names the host's boot, or is nil where the node names none.
 	boot BootIdentity
-	// restarts counts the restarts Watch has begun and that have not ended.
+	// restarts counts the restarts, and the ends of VMMs, that Watch has begun and that have not ended.
 	restarts sync.WaitGroup
 	// hostDirs resolves a Machine's host directory, nil where the node allows
 	// none (ADR 0110). hostDirMu is held by a Create that names a directory from
@@ -625,6 +625,9 @@ func (s *service) commit(ctx context.Context, rec *Record, next Machine) error {
 // record is commit without the rule on StartedInBoot, for the start that sets it.
 func (s *service) record(ctx context.Context, rec *Record, next Machine) error {
 	next = next.clone()
+	if next.State != StateFaulted {
+		next.EndPending = false
+	}
 	if next.State == StateStopped || next.State == StateFaulted {
 		// What ran in the VM is cut short: each container ends with 255.
 		next = next.endContainers(s.clock.Now())

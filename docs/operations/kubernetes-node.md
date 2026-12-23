@@ -6,6 +6,7 @@ Checked against the files this document names in the repository, by reading them
 
 ## Contents
 - The node's requirements
+- Kernels whose CPU limits a page fault escapes
 - Talos
 - Debian 13 with kubeadm
 - Debian 13 with k3s
@@ -27,6 +28,24 @@ The node agent checks each of these and names on the Node the ones the node does
 | the runtime handlers `mica-light` and `mica-computer` | checked only where the kubelet reports runtime handlers in the Node's `status.runtimeHandlers`; the Talos extension or the `mica-node` package below adds them |
 
 Label each node that meets them `mica.garam.sh/node=true`: the RuntimeClasses' node selector keeps MICA's Pods on such nodes (`packaging/kubernetes/runtimeclasses.yaml`).
+
+## Kernels whose CPU limits a page fault escapes
+
+On Linux 6.18 and later, a thread that waits in the kernel for a userfaultfd page with a signal pending is not held by its cgroup's `cpu.max`, and uses it up. MICA v0.3.3 and earlier kept a restored VM's page server under the same limit, so a Pod with a CPU limit could stop for ever in a restore ("the Guest Agent is not reachable", "still running after 10s"). A later MICA keeps the page server outside the Pod's cgroup and needs nothing of the operator ([ADR 0226](../architecture/adr/0226-a-restores-page-server-runs-in-a-cgroup-of-its-own-outside-the-pods-and-a-machine-that-is-ended-leaves-its-cpu-limits-first-amending-adr-0015-and-adr-0177-item-3.md)).
+
+What each kernel did with a program that takes such faults beside a program that answers them, under one `cpu.max` of half a CPU, on 2026-12-24:
+
+| Kernel | Result |
+|---|---|
+| 6.12.117 (Debian 13) | no hang |
+| 6.18.42 | hangs |
+| 7.0.0-1020-azure (Ubuntu 24.04) | hangs |
+| 7.3.9 (Arch) | hangs |
+| 7.4 | hangs |
+
+No release has a fix: 7.4 was the newest. The fix of CVE-2026-143491, in 6.18.67 and 7.4, is for another fault of the same limits and does not change this one.
+
+On a node that must stay on v0.3.3 or earlier, either run a kernel before 6.18, or give the Pods of `mica-light` no CPU limit. A Pod that hangs already goes on when the limit of its cgroup is lifted on the node, `echo max > cpu.max` in the Pod's directory under `/sys/fs/cgroup/kubepods` (`kubepods.slice` with the systemd driver), or ends when it is deleted after that.
 
 ## Talos
 

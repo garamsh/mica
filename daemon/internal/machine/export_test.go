@@ -64,6 +64,14 @@ func RestartDue(ctx context.Context, s Service) {
 	s.(*service).restartDue(ctx, true)
 }
 
+// EndPending runs one pass of the ends Watch begins on each tick, and returns
+// when they are done.
+func EndPending(ctx context.Context, s Service) {
+	svc := s.(*service)
+	svc.endPending(ctx)
+	svc.restarts.Wait()
+}
+
 // SettleEnd settles one Machine as a look does once its listing named it, so a
 // test can give it a listing that is stale.
 func SettleEnd(ctx context.Context, s Service, id MachineID) {

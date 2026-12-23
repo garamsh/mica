@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -163,4 +164,27 @@ func TestTerminate_ReportsNothingWhileAnotherIsEndingTheSupervisor(t *testing.T)
 	require.NoError(t, a.Terminate(context.Background(), "m"))
 
 	assert.Empty(t, logged.String())
+}
+
+// A supervisor killed before is absent while its VMM still ends: that is no end.
+func TestTerminate_WaitsForTheProcessesOfAnAbsentSupervisor(t *testing.T) {
+	a, _ := endedNode(t, "")
+	procs := filepath.Join(a.cfg.VMMCgroup, "m", "cgroup.procs")
+	require.NoError(t, os.WriteFile(procs, []byte("4242\n"), 0o600))
+	ended := make(chan error, 1)
+	go func() { ended <- a.Terminate(context.Background(), "m") }()
+
+	select {
+	case err := <-ended:
+		t.Fatalf("it returned %v while a process was in the Machine's cgroup", err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	require.NoError(t, os.WriteFile(procs, nil, 0o600))
+	assert.NoError(t, <-ended)
+}
+
+func TestWaitCgroupsEmpty_NamesWhatRemains(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte("4242\n"), 0o600))
+	assert.ErrorContains(t, waitCgroupsEmpty([]string{filepath.Join(dir, "absent"), dir}, 0), "4242")
 }

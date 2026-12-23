@@ -20,7 +20,7 @@ func TestStore_KeepsTheRestartOnBootFacts(t *testing.T) {
 	db := open(t, dir)
 
 	set := pausedMachine()
-	set.RestartOnBoot, set.StartedInBoot, set.RestartPending = true, "boot-1", true
+	set.RestartOnBoot, set.StartedInBoot, set.RestartPending, set.EndPending = true, "boot-1", true, true
 	request := machine.Request{ID: "r1", Spec: set.Spec}
 	require.NoError(t, db.Machines().Save(ctx, machine.Record{ID: "m", Machine: set, Request: request}))
 	none := pausedMachine()
@@ -36,6 +36,7 @@ func TestStore_KeepsTheRestartOnBootFacts(t *testing.T) {
 	assert.NotContains(t, control, "RestartOnBoot")
 	assert.NotContains(t, control, "StartedInBoot")
 	assert.NotContains(t, control, "RestartPending")
+	assert.NotContains(t, control, "EndPending")
 
 	db = open(t, dir)
 	defer db.Close()
@@ -49,6 +50,7 @@ func TestStore_KeepsTheRestartOnBootFacts(t *testing.T) {
 	assert.True(t, m.RestartOnBoot)
 	assert.Equal(t, "boot-1", m.StartedInBoot)
 	assert.True(t, m.RestartPending)
+	assert.True(t, m.EndPending)
 	assert.True(t, byID["m"].Request.Spec.RestartOnBoot)
 	assert.False(t, byID["none"].Machine.RestartOnBoot)
 }
