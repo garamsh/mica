@@ -136,6 +136,13 @@ PUBLISHED_MODULES := lib/runtimeapi
 lint-modules:
 	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
 
+# deps-sync makes the modules of go.work agree again after a bump in some of them: it raises each
+# shared dependency to the highest version any of them requires, tidies every module, and then checks
+# what lint-modules checks. It is built outside the workspace, which a half-done bump can break.
+.PHONY: deps-sync
+deps-sync:
+	cd tooling/importcheck && GOWORK=off go run ./cmd/modcheck -root $(CURDIR) -fix $(addprefix -published ,$(PUBLISHED_MODULES))
+
 format: format-go format-rust
 
 format-go:

@@ -1,7 +1,9 @@
 // Command modcheck fails when two modules of go.work require one dependency at different versions,
 // when a go.mod's go directive is not go.work's, or when a module other repositories require, named
 // by -published, requires a module of the workspace at the placeholder version
-// (docs/architecture/naru/structure.md). `make lint-modules` runs it.
+// (docs/architecture/naru/structure.md). `make lint-modules` runs it. With -fix it first raises
+// every module to the highest version of each shared dependency and tidies them all, which
+// `make deps-sync` runs.
 package main
 
 import (
@@ -19,7 +21,14 @@ func main() {
 		published = append(published, v)
 		return nil
 	})
+	fix := flag.Bool("fix", false, "raise every module to the highest version of each shared dependency and tidy them all, then check")
 	flag.Parse()
+	if *fix {
+		if err := align(*root, published); err != nil {
+			fmt.Fprintln(os.Stderr, "modcheck:", err)
+			os.Exit(1)
+		}
+	}
 	res, err := modcheck.Check(*root, published...)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "modcheck:", err)
