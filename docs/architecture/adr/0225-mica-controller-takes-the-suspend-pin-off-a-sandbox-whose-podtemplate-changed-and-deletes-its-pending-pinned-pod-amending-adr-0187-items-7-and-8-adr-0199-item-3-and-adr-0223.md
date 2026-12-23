@@ -12,16 +12,19 @@ A Suspended Sandbox is pinned to the node that holds its memory by required node
 ## Decision
 
 1. **`mica-controller` releases the Sandbox, not the node agent.** The pinned node's agent is the one that cannot act when its node is down.
-2. **The suspend annotation carries a digest of the podTemplate its VM was made from**, `templateDigest`: the node agent takes it from the Sandbox as it makes the VM and keeps it with the Pod's declaration. It covers what ADR 0223 item 1 lists, each limit by its size, each container's image and the runtime class. It holds no value of the environment, only digests, and begins with its version. A podTemplate is compared with itself at another time and never with a Pod, whose spec the API server has filled in.
-3. **A Sandbox is released when its annotation's digest, of a version the controller knows, differs from its podTemplate's, and no Pod of it is scheduled.** One patch, against the version read, removes the annotation, takes the pin's requirement off every term and sets the annotation `sandbox.garam.sh/suspend-released` (JSON `node`, `snapshotId`). The Sandbox gets a Warning event `SuspendSnapshotDiscarded`.
+2. **The suspend annotation carries a digest of the podTemplate its VM was made from**, `templateDigest`: the node agent takes it from the Sandbox as it makes the VM and keeps it with the Pod's declaration. It covers what ADR 0223 item 1 lists, each limit by its size, each container's image and the runtime class. It holds no value of the environment, only digests, and begins with its version. An empty list or map counts as an absent one, since a typed client writes a Sandbox back without the empty ones. A podTemplate is compared with itself at another time and never with a Pod, whose spec the API server has filled in.
+3. **A Sandbox is released when its annotation's digest, of a version the controller knows, differs from its podTemplate's, and no Pod of it is scheduled.** One patch, against the version read, removes the annotation, takes the pin's requirement off every term, puts back what the pin had replaced and sets the annotation `sandbox.garam.sh/suspend-released` (JSON `node`, `snapshotId`). The Sandbox gets a Warning event `SuspendSnapshotDiscarded`.
+
+   Where the pin replaced a requirement of the Sandbox's own on a node's name, the annotation also carries `termsBeforePin`, the required terms as they were. A pinned term gets those requirements back from the term of the same match expressions, or, its expressions changed since, from the one in its place.
 4. **A Pod of a released Sandbox that is not scheduled and requires the pin is deleted**, on its uid and resource version, so that the Sandbox controller makes it again without the pin. A scheduled Pod is never deleted: its node decides what to restore, as before.
 5. **A released Sandbox is not restored from its SandboxSnapshot**, which is older than what was discarded: while `suspend-released` is there and no suspend snapshot is named, the node agent boots its Pods cold and the webhook pins none to the SandboxSnapshot's node. The node agent takes the annotation off once a later suspend's memory is restored.
-6. **The node that holds the snapshot reclaims it** by its pass (ADR 0187 item 8), the annotation no longer naming it. It then puts back the terms it recorded, including a requirement of the Sandbox's own on the node's name that the pin had replaced.
+6. **The node that holds the snapshot reclaims it** by its pass (ADR 0187 item 8), the annotation no longer naming it. It takes the pin off by the same function, with the terms it recorded, so after a release it finds nothing to do and adds no requirement twice.
 7. **What only the node can compare stays with the node**: resolved values and the claim's disk. An annotation without a digest, written by v0.3.2 or before, is left as it is.
 
 ## What this amends
 
-- ADR 0187 items 7 and 8 and ADR 0199 item 3: `mica-controller` too removes the annotation and the pin, in the case of item 3. The ClusterRole `mica-controller` gains `watch` and `patch` on `sandboxes`, and `get`, `list`, `watch` and `delete` on `pods`.
+- ADR 0187 items 7 and 8 and ADR 0199 item 3: `mica-controller` too removes the annotation and the pin, in the case of item 3. The ClusterRole `mica-controller` gains `watch` and `patch` on `sandboxes`, and `get`, `list`, `watch` and `delete` on `pods`. The chart's ValidatingAdmissionPolicy `mica-controller-pod-delete` lets that ServiceAccount delete only a Pod with no `spec.nodeName` whose controller is a Sandbox, and matches nobody else's deletes.
+- ADR 0187 item 7: terms changed since the pin get back what it replaced, rather than only losing their requirement on the node's name.
 - ADR 0223 item 2: such a Sandbox's snapshot is discarded before a Pod reaches a node.
 - ADR 0223 Consequences, a suspend cut off before it named its snapshot: the pass that discards it, or a Pod made before that pass, now has the next Pod boot cold (issue #1405).
 
@@ -29,8 +32,8 @@ A Suspended Sandbox is pinned to the node that holds its memory by required node
 
 - A changed Suspended Sandbox is scheduled wherever its volumes allow. Its memory is gone once it is released: changing the podTemplate back does not bring it back.
 - A podTemplate changed between the making of a Pod and the making of its VM gives the VM's digest the new podTemplate, so that change releases nothing. The node still compares the declarations.
-- A requirement of the Sandbox's own on a node's name, which the pin replaced, is absent from release until the pinned node is back.
-- `mica-controller` may delete any Pod of the cluster, as RBAC cannot say "not scheduled", and holds every Sandbox and every Pod's metadata in its cache.
+- `mica-controller`'s token may patch any Sandbox of the cluster, so whoever holds it can rewrite any `podTemplate`, and with it what the next Pod runs. No policy narrows this: one that allows only the two annotations and the required node affinity to change has to compare a Sandbox field by field at each level above them.
+- It holds every Sandbox in its cache, and the metadata of the Pods labelled `agents.x-k8s.io/sandbox-name-hash`, the label agent-sandbox gives a Sandbox's Pod. A release of agent-sandbox that renames it would leave a released Sandbox's Pending Pod undeleted until the Sandbox next changes.
 - Without `mica-controller` running, a changed Sandbox stays pinned until it runs again.
 
 ## Signs the decision was wrong
@@ -43,4 +46,5 @@ A Suspended Sandbox is pinned to the node that holds its memory by required node
 - **The node agent releases.** Rejected: nothing acts while its node is down.
 - **Refuse or rewrite the change in an admission webhook.** Rejected: it puts `mica-controller` in the path of every Sandbox write and cannot delete a Pod already made.
 - **Compare the Pending Pod with the node's declaration.** Rejected: the API server and webhooks fill the Pod in, and a Sandbox with no Pod would wait for one.
+- **Add the pin beside a term's own requirement on the node's name**, so that taking it off is its exact inverse and nothing need be carried. Rejected: affinity changed while the Sandbox runs would be ANDed with the pin, which can leave the Pod that should restore its memory Pending.
 - **Remove the pin from the Pending Pod.** Rejected: the API server does not let a Pod's required node affinity change.

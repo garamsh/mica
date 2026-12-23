@@ -463,7 +463,6 @@ func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *sus
 	if rec.Declared != nil {
 		named.TemplateDigest = rec.Declared.Template
 	}
-	value := named.String()
 	var err error
 	for range 3 {
 		var obj SandboxObject
@@ -476,6 +475,10 @@ func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *sus
 				return err
 			}
 		}
+		if named.TermsBeforePin, err = suspendpin.Replaced(rec.OriginalTerms); err != nil {
+			return err
+		}
+		value := named.String()
 		rv := obj.ResourceVersion
 		if obj.Annotations[workspaceapi.AnnotationSuspendSnapshot] != value {
 			if rv, err = sp.api.SetAnnotation(ctx, ref, rv, workspaceapi.AnnotationSuspendSnapshot, &value); err != nil {
@@ -499,9 +502,9 @@ func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *sus
 }
 
 // unmark takes rec's snapshot out of the Sandbox's suspend annotation and its
-// pin off the podTemplate: the terms rec recorded are put back while the
-// podTemplate holds just the pin over them, and only the pin's requirement is
-// taken off terms changed since. The annotation is left when keepAnnotation
+// pin off the podTemplate, putting back from the terms rec recorded what the
+// pin replaced (suspendpin.Restore), which finds nothing to do where the
+// controller did it. The annotation is left when keepAnnotation
 // is set, as it is the Sandbox's owner's to clear. A Sandbox not found has
 // nothing to take off.
 func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspendSnapshot, keepAnnotation bool) error {
@@ -525,14 +528,7 @@ func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspen
 			}
 		}
 		if rec.TermsKept {
-			want := suspendpin.UnpinTerms(obj.NodeSelectorTerms, sp.node)
-			// The controller takes only the pin off (ADR 0225), which leaves
-			// out a term's own requirement on the node's name it replaced.
-			pinned := suspendpin.PinTerms(rec.OriginalTerms, sp.node)
-			_, released := obj.Annotations[workspaceapi.AnnotationSuspendReleased]
-			if termsEqual(obj.NodeSelectorTerms, pinned) || released && termsEqual(obj.NodeSelectorTerms, suspendpin.UnpinTerms(pinned, sp.node)) {
-				want = rec.OriginalTerms
-			}
+			want := suspendpin.Restore(obj.NodeSelectorTerms, rec.OriginalTerms, sp.node)
 			if !termsEqual(want, obj.NodeSelectorTerms) {
 				if _, err = sp.api.SetNodeSelectorTerms(ctx, ref, rv, want); err != nil {
 					if errors.Is(err, ErrSandboxConflict) {

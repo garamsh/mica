@@ -7,14 +7,18 @@ package suspendrelease
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/client-go/tools/events"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -26,6 +30,20 @@ import (
 // controller released, the one a node agent records as it discards a suspend
 // snapshot.
 const ReasonDiscarded = "SuspendSnapshotDiscarded"
+
+// PodsWatched selects the Pods the manager's cache is to hold for this
+// Reconciler: those the Sandbox controller labels as a Sandbox's.
+func PodsWatched() (cache.ByObject, error) {
+	sandboxes, err := labels.NewRequirement(sandboxNameHashLabel, selection.Exists, nil)
+	if err != nil {
+		return cache.ByObject{}, err
+	}
+	return cache.ByObject{Label: labels.NewSelector().Add(*sandboxes)}, nil
+}
+
+// sandboxNameHashLabel is the label agent-sandbox's controller puts on each
+// Sandbox's Pod.
+const sandboxNameHashLabel = "agents.x-k8s.io/sandbox-name-hash"
 
 // Reconciler releases each Sandbox whose podTemplate changed from what its
 // suspend snapshot was taken of, while no Pod of it is scheduled: it takes the
@@ -96,7 +114,9 @@ func (r *Reconciler) release(ctx context.Context, box *sandboxv1beta1.Sandbox) e
 	patch := client.MergeFromWithOptions(box.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	delete(box.Annotations, workspaceapi.AnnotationSuspendSnapshot)
 	box.Annotations[workspaceapi.AnnotationSuspendReleased] = workspaceapi.SuspendReleased{Node: named.Node, SnapshotID: named.SnapshotID}.String()
-	unpin(&box.Spec.PodTemplate.Spec, named.Node)
+	if err := unpin(&box.Spec.PodTemplate.Spec, named); err != nil {
+		return err
+	}
 	if err := r.Client.Patch(ctx, box, patch); err != nil {
 		return client.IgnoreNotFound(err)
 	}
@@ -128,24 +148,32 @@ func waitsFor(pod *corev1.Pod, node string) bool {
 		suspendpin.Pinned(suspendpin.RequiredTerms(pod.Spec.Affinity), node)
 }
 
-// unpin takes node's pin out of spec's required node affinity, and the
-// requirement whole when nothing else was required.
-func unpin(spec *corev1.PodSpec, node string) {
+// unpin takes the pin of named's node out of spec's required node affinity,
+// putting back what it replaced, and takes the requirement whole when nothing
+// else was required.
+func unpin(spec *corev1.PodSpec, named workspaceapi.SuspendSnapshot) error {
 	terms := suspendpin.RequiredTerms(spec.Affinity)
-	if !suspendpin.Pinned(terms, node) {
-		return
+	if len(terms) == 0 {
+		return nil
+	}
+	var original []corev1.NodeSelectorTerm
+	if len(named.TermsBeforePin) > 0 {
+		if err := json.Unmarshal(named.TermsBeforePin, &original); err != nil {
+			return fmt.Errorf("the terms before the pin in %s: %w", workspaceapi.AnnotationSuspendSnapshot, err)
+		}
 	}
 	required := &spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution
-	if rest := suspendpin.UnpinTerms(terms, node); len(rest) > 0 {
+	if rest := suspendpin.Restore(terms, original, named.Node); len(rest) > 0 {
 		(*required).NodeSelectorTerms = rest
 	} else {
 		*required = nil
 	}
+	return nil
 }
 
 // SetupWithManager runs the Reconciler for every Sandbox, and for the Sandbox
 // of a Pod again when that Pod changes. Pods are watched by their metadata
-// alone.
+// alone, and the manager's cache holds those of Sandboxes (PodsWatched).
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("suspendrelease").

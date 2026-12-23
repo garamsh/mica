@@ -66,6 +66,11 @@ type SuspendSnapshot struct {
 	// podTemplate as that VM was made, which mica-controller holds the
 	// podTemplate to (ADR 0225). A release before wrote none.
 	TemplateDigest string `json:"templateDigest,omitempty"`
+	// TermsBeforePin is the podTemplate's required node affinity terms as they
+	// were before the pin, a JSON list of NodeSelectorTerm, where the pin
+	// replaced a requirement on a node's name: whoever takes the pin off puts
+	// it back from here (ADR 0225).
+	TermsBeforePin json.RawMessage `json:"termsBeforePin,omitempty"`
 }
 
 // ParseSuspendSnapshot reads the value of AnnotationSuspendSnapshot, refusing one that does not

@@ -64,3 +64,58 @@ func TestTemplateDigest_ChangesWithWhatASuspendSnapshotIsRestoredInto(t *testing
 		assert.Equal(t, was, digest(t, spec), name)
 	}
 }
+
+func TestTemplateDigest_TakesAnEmptyListOrMapAsAbsent(t *testing.T) {
+	spec := template()
+	spec.Containers[0].Env = nil
+	spec.Containers[0].Command = nil
+	was := digest(t, spec)
+	for name, change := range map[string]func(*corev1.PodSpec){
+		"command": func(s *corev1.PodSpec) { s.Containers[0].Command = []string{} },
+		"args":    func(s *corev1.PodSpec) { s.Containers[0].Args = []string{} },
+		"env":     func(s *corev1.PodSpec) { s.Containers[0].Env = []corev1.EnvVar{} },
+		"envFrom": func(s *corev1.PodSpec) { s.Containers[0].EnvFrom = []corev1.EnvFromSource{} },
+		"volumes": func(s *corev1.PodSpec) { s.Volumes = []corev1.Volume{} },
+	} {
+		empty := *spec.DeepCopy()
+		change(&empty)
+		assert.Equal(t, was, digest(t, empty), name)
+	}
+}
+
+// A changed value here releases every unchanged suspended Sandbox of the
+// release before: give templateDigestVersion a new value with it, so that the
+// digests of the two releases are not compared.
+func TestTemplateDigest_OfEveryDigestedFieldDoesNotChange(t *testing.T) {
+	always := corev1.ContainerRestartPolicyAlways
+	container := func(name string) corev1.Container {
+		return corev1.Container{
+			Name: name, Image: "img:1", Command: []string{"serve"}, Args: []string{"-v"}, WorkingDir: "/w",
+			Env: []corev1.EnvVar{
+				{Name: "A", Value: "1"},
+				{Name: "B", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
+			},
+			EnvFrom:         []corev1.EnvFromSource{{Prefix: "C_", ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "cm"}}}},
+			SecurityContext: &corev1.SecurityContext{RunAsUser: new(int64(1000))},
+			VolumeMounts:    []corev1.VolumeMount{{Name: "data", MountPath: "/data", ReadOnly: true}},
+			Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+				corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("1Gi"),
+			}},
+		}
+	}
+	side := container("side")
+	side.RestartPolicy = &always
+	spec := corev1.PodSpec{
+		InitContainers:        []corev1.Container{side},
+		Containers:            []corev1.Container{container("main")},
+		SecurityContext:       &corev1.PodSecurityContext{FSGroup: new(int64(2000))},
+		ShareProcessNamespace: new(true),
+		RuntimeClassName:      new("mica"),
+		Volumes:               []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}},
+		Resources: &corev1.ResourceRequirements{Limits: corev1.ResourceList{
+			corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("4Gi"),
+		}},
+	}
+
+	assert.Equal(t, "v1:1a746a263927be8e578019e7672d9691acfcc2c838944bd0953c072e2d3ef0b0", digest(t, spec))
+}

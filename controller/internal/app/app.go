@@ -16,11 +16,17 @@ import (
 	"strconv"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -89,6 +95,27 @@ func (c Config) validate() error {
 	return errors.Join(errs...)
 }
 
+// podMapper answers a Pod's mapping itself: the cache asks for it as the
+// manager is made, to select the Pods it holds, and the webhooks serve while
+// the API server is not reached.
+type podMapper struct{ meta.RESTMapper }
+
+func (m podMapper) RESTMapping(gk schema.GroupKind, versions ...string) (*meta.RESTMapping, error) {
+	if gk != corev1.SchemeGroupVersion.WithKind("Pod").GroupKind() {
+		return m.RESTMapper.RESTMapping(gk, versions...)
+	}
+	return &meta.RESTMapping{
+		Resource:         corev1.SchemeGroupVersion.WithResource("pods"),
+		GroupVersionKind: corev1.SchemeGroupVersion.WithKind("Pod"),
+		Scope:            meta.RESTScopeNamespace,
+	}, nil
+}
+
+func newRESTMapper(config *rest.Config, httpClient *http.Client) (meta.RESTMapper, error) {
+	mapper, err := apiutil.NewDynamicRESTMapper(config, httpClient)
+	return podMapper{mapper}, err
+}
+
 // Run serves the webhooks against the cluster restConfig reaches until ctx ends. Each webhook call
 // is measured and traced as ADR 0161 says; workspace.md §mica-controller's telemetry catalogues it.
 func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
@@ -114,7 +141,13 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 		return err
 	}
 	defer shutdownTelemetry(ctx, tel)
+	watchedPods, err := suspendrelease.PodsWatched()
+	if err != nil {
+		return fmt.Errorf("suspend release: %w", err)
+	}
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
+		Cache:                  cache.Options{ByObject: map[client.Object]cache.ByObject{&corev1.Pod{}: watchedPods}},
+		MapperProvider:         newRESTMapper,
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: cfg.MetricsAddress},
 		HealthProbeBindAddress: cfg.HealthAddress,

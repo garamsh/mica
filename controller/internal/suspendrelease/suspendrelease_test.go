@@ -1,6 +1,7 @@
 package suspendrelease_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -230,4 +231,57 @@ func TestOfAReleasedSandboxsPodsOnlyAPendingPinnedOneIsDeleted(t *testing.T) {
 			assert.Equal(t, tc.held, f.podHeld(t))
 		})
 	}
+}
+
+// A release puts back what the pin replaced, from the annotation it takes off.
+func TestAReleasePutsBackTheNodeNameRequirementThePinReplaced(t *testing.T) {
+	box := suspended(t)
+	own := []corev1.NodeSelectorTerm{*zone.DeepCopy()}
+	own[0].MatchFields = []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpNotIn, Values: []string{"node-b"}}}
+	named, err := workspaceapi.ParseSuspendSnapshot(box.Annotations[workspaceapi.AnnotationSuspendSnapshot])
+	require.NoError(t, err)
+	named.TermsBeforePin, err = suspendpin.Replaced(own)
+	require.NoError(t, err)
+	box.Annotations[workspaceapi.AnnotationSuspendSnapshot] = named.String()
+	box.Spec.PodTemplate.Spec.Affinity = affinity(suspendpin.PinTerms(own, "node-a"))
+	enlarge(box)
+	f := newFixture(t, box)
+
+	f.reconcile(t)
+
+	assert.Equal(t, own, suspendpin.RequiredTerms(f.sandbox(t).Spec.PodTemplate.Spec.Affinity))
+}
+
+// A Sandbox changed between the controller's read and its patch is read again
+// rather than written over: the patch names the version that was read.
+func TestASandboxChangedSinceItWasReadIsNotPatched(t *testing.T) {
+	box := suspended(t)
+	enlarge(box)
+	f := newFixture(t, box)
+	f.r.Client = changedAfterRead{f.c.(client.WithWatch)}
+
+	_, err := f.r.Reconcile(t.Context(), reconcile.Request{NamespacedName: key})
+
+	assert.True(t, apierrors.IsConflict(err), "the patch is refused: %v", err)
+	got := f.sandbox(t)
+	assert.Contains(t, got.Annotations, workspaceapi.AnnotationSuspendSnapshot)
+	assert.NotContains(t, got.Annotations, workspaceapi.AnnotationSuspendReleased)
+	assert.Empty(t, f.recorder.Events)
+}
+
+// changedAfterRead changes each Sandbox it answers before its caller acts on
+// what was read.
+type changedAfterRead struct{ client.WithWatch }
+
+func (c changedAfterRead) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := c.WithWatch.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	box, ok := obj.(*sandboxv1beta1.Sandbox)
+	if !ok {
+		return nil
+	}
+	other := box.DeepCopy()
+	other.Spec.OperatingMode = sandboxv1beta1.SandboxOperatingModeRunning
+	return c.Update(ctx, other)
 }

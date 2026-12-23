@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -844,9 +845,15 @@ func TestTheSuspendAnnotationCarriesTheDigestOfTheTemplateTheVMWasMadeFrom(t *te
 // longer declares what its suspend snapshot's VM was made from.
 func (f *suspendFixture) release() {
 	o := f.sandbox()
+	var original []corev1.NodeSelectorTerm
+	if named, err := workspaceapi.ParseSuspendSnapshot(o.Annotations[workspaceapi.AnnotationSuspendSnapshot]); err == nil && named.TermsBeforePin != nil {
+		if err := json.Unmarshal(named.TermsBeforePin, &original); err != nil {
+			panic(err)
+		}
+	}
 	delete(o.Annotations, workspaceapi.AnnotationSuspendSnapshot)
 	o.Annotations[workspaceapi.AnnotationSuspendReleased] = workspaceapi.SuspendReleased{Node: testNode, SnapshotID: "suspend-pod-1"}.String()
-	o.NodeSelectorTerms = suspendpin.UnpinTerms(o.NodeSelectorTerms, testNode)
+	o.NodeSelectorTerms = suspendpin.Restore(o.NodeSelectorTerms, original, testNode)
 }
 
 // A Pod of a Sandbox the controller released boots cold and not from the
@@ -883,21 +890,30 @@ func TestAReleasedSandboxBootsColdAndItsSnapshotIsReclaimed(t *testing.T) {
 	})
 }
 
-// The controller takes only the pin off, which leaves out the Sandbox's own
-// requirement on a node's name that the pin replaced; the node puts it back.
-func TestTheNodePutsBackItsOwnNodeNameTermAfterAReleaseTookThePinOff(t *testing.T) {
-	f := newSuspendFixture(t)
-	own := []corev1.NodeSelectorTerm{{MatchExpressions: userTerm.MatchExpressions, MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"node-2", testNode}}}}}
-	f.sandbox().NodeSelectorTerms = own
-	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
-	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
-	f.release()
-	require.NotEqual(t, own, f.sandbox().NodeSelectorTerms, "the setup: the unpin alone does not give it back")
+// A Sandbox whose own requirement on a node's name the pin replaced has it in
+// the annotation, so a release puts it back, and the node then finds nothing
+// left to do, whether or not the requirement names this node.
+func TestTheNodeAddsNothingToTermsAReleaseRestored(t *testing.T) {
+	for name, values := range map[string][]string{"another node": {"node-2"}, "this node": {testNode}} {
+		t.Run(name, func(t *testing.T) {
+			f := newSuspendFixture(t)
+			own := []corev1.NodeSelectorTerm{{MatchExpressions: userTerm.MatchExpressions, MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpNotIn, Values: values}}}}
+			if name == "this node" {
+				own[0].MatchFields[0].Operator = corev1.NodeSelectorOpIn
+			}
+			f.sandbox().NodeSelectorTerms = own
+			f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+			require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+			f.release()
+			require.Equal(t, own, f.sandbox().NodeSelectorTerms, "the release alone gives it back")
 
-	f.sp.now = func() time.Time { return time.Now().Add(DefaultSuspendKeepGrace) }
-	f.sp.pass(t.Context())
+			f.sp.now = func() time.Time { return time.Now().Add(DefaultSuspendKeepGrace) }
+			f.sp.pass(t.Context())
 
-	assert.Equal(t, own, f.sandbox().NodeSelectorTerms)
+			require.Nil(t, f.shim.suspendRecord(ws1), "the setup: the pass discarded the snapshot")
+			assert.Equal(t, own, f.sandbox().NodeSelectorTerms)
+		})
+	}
 }
 
 // keep, the other half of a cut-off suspend: a Kill that finds its Sandbox no

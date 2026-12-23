@@ -23,7 +23,7 @@ metadata:
 rules:
   # It takes the suspend snapshot and the pin off a Suspended Sandbox whose podTemplate changed, and
   # deletes a Pod of it made with the pin that is not scheduled (ADR 0225). RBAC cannot narrow the
-  # delete to such Pods: the controller does.
+  # delete to such Pods: the ValidatingAdmissionPolicy mica-controller-pod-delete does.
   - apiGroups: [agents.x-k8s.io]
     resources: [sandboxes]
     verbs: [get, list, watch, patch]
@@ -66,6 +66,43 @@ subjects:
   - kind: ServiceAccount
     name: mica-controller
     namespace: {{ $ns }}
+---
+# mica-controller's ServiceAccount may delete only a Pod that is not scheduled and that a Sandbox
+# controls (ADR 0225); anyone else's deletes are not matched.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mica-controller-pod-delete
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [DELETE]
+        resources: [pods]
+  matchConditions:
+    - name: mica-controller
+      expression: request.userInfo.username == 'system:serviceaccount:{{ $ns }}:mica-controller'
+  validations:
+    - expression: "!has(oldObject.spec.nodeName) || oldObject.spec.nodeName == ''"
+      message: mica-controller deletes no scheduled Pod
+    - expression: >-
+        has(oldObject.metadata.ownerReferences) && oldObject.metadata.ownerReferences.exists(o,
+        has(o.controller) && o.controller && o.kind == 'Sandbox' && o.apiVersion.startsWith('agents.x-k8s.io/'))
+      message: mica-controller deletes only a Sandbox's Pod
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mica-controller-pod-delete
+  labels:
+    {{- include "mica.labels" . | nindent 4 }}
+spec:
+  policyName: mica-controller-pod-delete
+  validationActions: [Deny]
 ---
 apiVersion: v1
 kind: Service
