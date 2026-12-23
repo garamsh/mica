@@ -22,12 +22,12 @@ func request(memory uint64, vcpus uint32, over uint64, tasks uint32, cpus float6
 func TestLimitsFor_AddsTheDriversOverheadToTheGuest(t *testing.T) {
 	got, err := limitsFor(request(1<<30, 2, 64<<20, 40, 0.5))
 	require.NoError(t, err)
-	assert.Equal(t, limits{memoryMax: 1<<30 + 64<<20, pidsMax: 40, cpuQuota: 250000, cpuPeriod: 100000}, got)
+	assert.Equal(t, limits{memoryMax: 1<<30 + 64<<20, memoryHigh: 1<<30 + 32<<20, pidsMax: 40, cpuQuota: 250000, cpuPeriod: 100000}, got)
 
 	// Control: another guest and overhead give other limits.
 	other, err := limitsFor(request(2<<30, 1, 0, 8, 0.25))
 	require.NoError(t, err)
-	assert.Equal(t, limits{memoryMax: 2 << 30, pidsMax: 8, cpuQuota: 125000, cpuPeriod: 100000}, other)
+	assert.Equal(t, limits{memoryMax: 2 << 30, memoryHigh: 2<<30 - 32<<20, pidsMax: 8, cpuQuota: 125000, cpuPeriod: 100000}, other)
 }
 
 // A Machine with a host directory has the tasks of its virtiofsd added: the
