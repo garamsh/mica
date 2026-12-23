@@ -14,6 +14,7 @@ import (
 	"github.com/garamsh/mica/daemon/internal/diskdevice"
 	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/daemon/internal/pageserver"
+	"github.com/garamsh/mica/daemon/internal/snapshotroom"
 	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
@@ -45,6 +46,9 @@ const (
 func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.DriverSnapshot, error) {
 	dir, err := d.cfg.Dirs.RunDir(id)
 	if err != nil {
+		return machine.DriverSnapshot{}, err
+	}
+	if err := snapshotroom.Check(dir); err != nil {
 		return machine.DriverSnapshot{}, err
 	}
 	c := newClient(filepath.Join(dir, vmmconfig.APISocket))

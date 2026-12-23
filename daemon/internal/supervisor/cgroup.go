@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/garamsh/mica/daemon/internal/snapshotroom"
 	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
@@ -62,6 +63,15 @@ func limitsFor(req *pb.StartRequest) (limits, error) {
 	}, nil
 }
 
+// memoryHigh is memory.max less the room a snapshot is written in, or none for
+// a limit no larger than that room.
+func (l limits) memoryHigh() string {
+	if l.memoryMax <= snapshotroom.Bytes {
+		return "max"
+	}
+	return fmt.Sprint(l.memoryMax - snapshotroom.Bytes)
+}
+
 // write sets the limits in the cgroup's files. A file that does not exist is a
 // controller not enabled for the cgroup, which fails the write.
 func (l limits) write(dir string) error {
@@ -69,6 +79,9 @@ func (l limits) write(dir string) error {
 		{"memory.max", fmt.Sprint(l.memoryMax)},
 		{"pids.max", fmt.Sprint(l.pidsMax)},
 		{"cpu.max", fmt.Sprintf("%d %d", l.cpuQuota, l.cpuPeriod)},
+		// Where the writer of a snapshot is throttled, ahead of memory.max,
+		// where the kernel ends it (issue 1420).
+		{"memory.high", l.memoryHigh()},
 	} {
 		file, err := os.OpenFile(filepath.Join(dir, f.name), os.O_WRONLY|os.O_TRUNC, 0)
 		if err != nil {

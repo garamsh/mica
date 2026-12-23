@@ -57,12 +57,12 @@ func TestLimitsFor_RefusesALimitThatLimitsNothingOrEverything(t *testing.T) {
 // enabled; a missing file is a controller that is not, and fails the write.
 func TestLimitsWrite_FillsTheControllersFiles(t *testing.T) {
 	dir := t.TempDir()
-	for _, f := range []string{"memory.max", "pids.max", "cpu.max"} {
+	for _, f := range []string{"memory.max", "memory.high", "pids.max", "cpu.max"} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, f), []byte("max"), 0o644))
 	}
 	l := limits{memoryMax: 1000, pidsMax: 7, cpuQuota: 150000, cpuPeriod: 100000}
 	require.NoError(t, l.write(dir))
-	for f, want := range map[string]string{"memory.max": "1000", "pids.max": "7", "cpu.max": "150000 100000"} {
+	for f, want := range map[string]string{"memory.max": "1000", "memory.high": "max", "pids.max": "7", "cpu.max": "150000 100000"} {
 		got, err := os.ReadFile(filepath.Join(dir, f))
 		require.NoError(t, err)
 		assert.Equal(t, want, string(got), f)
