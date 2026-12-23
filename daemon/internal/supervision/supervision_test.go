@@ -56,6 +56,41 @@ func TestExpiry_EndsTheProcessTree(t *testing.T) {
 	assert.Less(t, d, time.Second)
 }
 
+// The supervisor's locked memory counts against the Pod's limit: what it maps
+// of files is locked whole, so its path to exit takes no page-in, and what it
+// never touches is not populated.
+func TestSupervisor_LocksItsFilesWholeAndNoUntouchedMemory(t *testing.T) {
+	n := newNode(t)
+	n.run(t, "m", time.Hour)
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(supervisorOf(t, "m")) + "/smaps")
+	require.NoError(t, err)
+
+	var file, locked, size int
+	var fileMapping bool
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 0:
+		case !strings.HasSuffix(f[0], ":"):
+			fileMapping = len(f) >= 6 && strings.HasPrefix(f[1], "r") && strings.HasPrefix(f[5], "/")
+		case f[0] == "Size:":
+			size, err = strconv.Atoi(f[1])
+			require.NoError(t, err)
+		case f[0] == "Locked:":
+			kib, err := strconv.Atoi(f[1])
+			require.NoError(t, err)
+			locked += kib
+			if fileMapping {
+				file++
+				assert.Equal(t, size, kib, "a mapping of a file is locked whole")
+			}
+		}
+	}
+	require.NotZero(t, file, "the setup: the program's mappings were read")
+	t.Logf("locked: %d KiB", locked)
+	assert.Less(t, locked, 40<<10, "KiB locked")
+}
+
 func TestSupervisorKilled_EndsTheProcessTreeAtOnce(t *testing.T) {
 	n := newNode(t)
 	_, ns := n.run(t, "m", time.Hour)
