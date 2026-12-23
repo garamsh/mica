@@ -169,7 +169,7 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 **Enables.**
 - CRD `EgressPolicy` (`sandbox.garam.sh/v1alpha1`, namespaced): `spec.hosts` and `spec.routes`.
-- CRD `EgressRoute` (`sandbox.garam.sh/v1alpha1`, cluster-scoped): a route's hosts, path prefix, model limits and credential source, written by the cluster's administrator. A caller needs only `get`, `list` and `watch` on it.
+- CRD `EgressRoute` (`sandbox.garam.sh/v1alpha1`, cluster-scoped): a route's hosts, path prefix, its model API's models, limits, base path, key header and whether it may run tools of its own, and credential source, written by the cluster's administrator. A caller needs only `get`, `list` and `watch` on it.
 - Pod annotation `sandbox.garam.sh/egress-policy`, naming the `EgressPolicy` of the Pod's namespace.
 - Sandbox annotation `sandbox.garam.sh/principal`, an opaque string the gateway passes on when it asks a caller's token broker for an app connection's token.
 - The placeholder `{sandbox-route:<name>}`, which the workload sends in place of a route's credential.
