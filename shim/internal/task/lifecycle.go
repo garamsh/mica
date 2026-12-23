@@ -83,7 +83,9 @@ func (s *Service) Start(ctx context.Context, r *taskapi.StartRequest) (*taskapi.
 }
 
 // Delete forwards a delete and raises /tasks/delete for a container's own
-// process; the shim stops counting the container once it is gone.
+// process; the shim stops counting the container once it is gone. containerd
+// closes the container's connection once this is answered, so the Waits on the
+// container and its execs are answered first.
 func (s *Service) Delete(ctx context.Context, r *taskapi.DeleteRequest) (*taskapi.DeleteResponse, error) {
 	fwd, err := s.forwarder()
 	if err != nil {
@@ -108,6 +110,7 @@ func (s *Service) Delete(ctx context.Context, r *taskapi.DeleteRequest) (*taskap
 			ExitStatus:  resp.GetExitStatus(),
 			ExitedAt:    resp.GetExitedAt(),
 		})
+		s.awaitWaits(ctx, r.GetID())
 	}
 	return resp, nil
 }
@@ -156,6 +159,7 @@ func (s *Service) Wait(ctx context.Context, r *taskapi.WaitRequest) (*taskapi.Wa
 	if err != nil {
 		return nil, err
 	}
+	s.keepWait(ctx, r.GetID())
 	for {
 		exit, err := fwd.Wait(ctx, r.GetID(), r.GetExecID())
 		if err == nil {
