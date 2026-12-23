@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/stretchr/testify v1.12.1
+	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
 	sigs.k8s.io/yaml v1.6.0
 )

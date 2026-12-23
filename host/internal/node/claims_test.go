@@ -342,6 +342,19 @@ func TestAPodBootsColdWhenItsClaimChangedSinceTheSuspend(t *testing.T) {
 	assert.Equal(t, ReasonSuspendSnapshotDiscarded, f.api.podEvents[0].reason)
 	assert.Contains(t, f.api.podEvents[0].message, `the claim of volume "work"`)
 	assert.True(t, f.api.podEvents[0].warning)
+
+	// The VM booted instead keeps the digest of the podTemplate it was made
+	// from, for its own suspend's annotation.
+	_, err := f.client.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "ctr-2", SandboxId: "pod-2", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_CONTAINER, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: uidSpec("uid-2")})
+	require.NoError(t, err)
+	_, err = f.client.Start(t.Context(), &v1alpha1.StartRequest{ContainerId: "ctr-2"})
+	require.NoError(t, err)
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	require.NoError(t, f.endPod(t, "pod-2", "ctr-2"))
+	named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
+	require.NoError(t, err)
+	require.Equal(t, "suspend-pod-2", named.SnapshotID, "the setup: the second suspend")
+	assert.Equal(t, madeFrom, named.TemplateDigest)
 }
 
 // Any other refusal of a restore is the start's failure, as without a claim.

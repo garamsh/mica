@@ -75,3 +75,35 @@ kubectl -n mica-system rollout status daemonset/mica-node --timeout=240s
 kubectl -n mica-system wait --for=condition=Available deployment --all --timeout=240s
 timeout 120 sh -c "until kubectl wait --for=condition=mica.garam.sh/NodeReady node/$node --timeout=60s; do sleep 1; done"
 echo "node.sh: the node $node runs MICA $version"
+
+# The tests' images are fetched once, here, so that one registry's limit does not fail them. Each goes
+# into containerd under the name the tests give it, and into micad's cache, which holds an image by
+# its digest, by a Pod of mica-light that names the source. A Docker Hub mirror is the first source,
+# so every run uses an image from another name than the tests'.
+fetch() {
+  local ref=$1 source from
+  for _ in 1 2 3; do
+    for source in mirror.gcr.io/library public.ecr.aws/docker/library docker.io/library; do
+      from=$source/${ref##*/}
+      if k3s ctr -n k8s.io images pull "$from" >/dev/null &&
+        kubectl run fetch --image="$from" --restart=Never \
+          --overrides='{"spec":{"runtimeClassName":"mica-light","automountServiceAccountToken":false}}' --command -- true &&
+        kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/fetch --timeout=120s; then
+        kubectl delete pod fetch
+        k3s ctr -n k8s.io images tag --force "$from" "$ref"
+        timeout 60 sh -c "until k3s crictl inspecti -q $ref >/dev/null 2>&1; do sleep 1; done"
+        echo "node.sh: $ref fetched from $source"
+        return
+      fi
+      kubectl describe pod fetch || true
+      kubectl delete pod fetch --ignore-not-found
+    done
+    sleep 20
+  done
+  echo "node.sh: no source gave $ref" >&2
+  return 1
+}
+refs=$(grep -oE 'public\.ecr\.aws/docker/library/[a-z]+@sha256:[0-9a-f]{64}' "$here/cluster_test.go")
+for ref in $refs; do
+  fetch "$ref"
+done

@@ -54,6 +54,9 @@ type SandboxObject struct {
 	// NodeSelectorTerms are the required node affinity terms of the Sandbox's
 	// podTemplate, which its next Pod is scheduled by.
 	NodeSelectorTerms []corev1.NodeSelectorTerm
+	// TemplateDigest is the suspendpin.TemplateDigest of the podTemplate's
+	// spec.
+	TemplateDigest string
 }
 
 // SandboxReader reads a Sandbox from the cluster's API server as the node agent's own
