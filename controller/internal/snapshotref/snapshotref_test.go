@@ -66,6 +66,7 @@ func checker() snapshotref.Checker {
 			"team-a/bot":      {},
 			"team-a/restored": {workspaceapi.AnnotationFromSnapshot: "snap"},
 			"team-a/waiting":  {workspaceapi.AnnotationFromSnapshot: "pending"},
+			"team-a/released": {workspaceapi.AnnotationFromSnapshot: "snap", workspaceapi.AnnotationSuspendReleased: `{"node":"node-2","snapshotId":"suspend-1"}`},
 		},
 	})
 }
@@ -142,7 +143,7 @@ func TestNodeFor_PinsAPodOfASandboxCreatedFromASnapshot(t *testing.T) {
 	assert.Empty(t, refusal)
 	assert.Equal(t, "node-1", node)
 
-	for _, pod := range []*corev1.Pod{podOwnedBy("bot"), podOwnedBy("gone"), {ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "plain"}}} {
+	for _, pod := range []*corev1.Pod{podOwnedBy("bot"), podOwnedBy("released"), podOwnedBy("gone"), {ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "plain"}}} {
 		node, refusal, err := c.NodeFor(t.Context(), pod)
 		require.NoError(t, err)
 		assert.Empty(t, refusal, pod.Name)

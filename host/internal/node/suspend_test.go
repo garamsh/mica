@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 	"github.com/garamsh/mica/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi/suspendpin"
 )
 
 // fakeSuspendAPI is fakeSandboxes with the podTemplate's node affinity terms
@@ -97,7 +99,7 @@ func suspendFixtureOf(t *testing.T, rt *fakeRuntime, pod *Pod, configure func(*S
 	path, shim := serveShim(t, t.TempDir()+"/state.json", rt, rt.serve(t))
 	configure(shim)
 	f := &suspendFixture{rt: rt, shim: shim, client: shimClient(t, path), api: &fakeSuspendAPI{fakeSandboxes: &fakeSandboxes{objects: map[nodeapi.Sandbox]*SandboxObject{
-		ws1: {UID: "sb-uid", ResourceVersion: "1", Annotations: map[string]string{}, OperatingMode: "Running", NodeSelectorTerms: []corev1.NodeSelectorTerm{userTerm}},
+		ws1: {UID: "sb-uid", ResourceVersion: "1", Annotations: map[string]string{}, OperatingMode: "Running", NodeSelectorTerms: []corev1.NodeSelectorTerm{userTerm}, TemplateDigest: madeFrom},
 	}}}}
 	f.cluster = newFakeCluster(map[string]*Pod{"team-a/ws-1": pod})
 	require.NoError(t, shim.SetMachineSizing(DefaultMachineDefaults, f.cluster))
@@ -107,6 +109,10 @@ func suspendFixtureOf(t *testing.T, rt *fakeRuntime, pod *Pod, configure func(*S
 }
 
 func (f *suspendFixture) sandbox() *SandboxObject { return f.api.objects[ws1] }
+
+// madeFrom is the digest of the fixture's Sandbox's podTemplate as its first
+// VM is made.
+const madeFrom = "v1:made"
 
 // endPod kills the container as the kubelet does when its Sandbox is
 // Suspended, answering Kill's error, and, when it stopped, deletes the
@@ -150,7 +156,7 @@ func TestASuspendedSandboxsVMIsRestoredIntoItsNextPod(t *testing.T) {
 	assert.Less(t, snap, stop, "before it is stopped: %v", calls)
 	named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
 	require.NoError(t, err)
-	assert.Equal(t, workspaceapi.SuspendSnapshot{Node: testNode, Handler: testHandler, SnapshotID: "suspend-pod-1", Digest: fakeDigest("suspend-pod-1"), ImageDigest: testDigest, Images: map[string]string{"ws": testDigest}}, named)
+	assert.Equal(t, workspaceapi.SuspendSnapshot{Node: testNode, Handler: testHandler, SnapshotID: "suspend-pod-1", Digest: fakeDigest("suspend-pod-1"), ImageDigest: testDigest, Images: map[string]string{"ws": testDigest}, TemplateDigest: madeFrom}, named)
 	require.Len(t, f.sandbox().NodeSelectorTerms, 1)
 	pinned := f.sandbox().NodeSelectorTerms[0]
 	assert.Equal(t, userTerm.MatchExpressions, pinned.MatchExpressions, "the Sandbox's own term still applies")
@@ -512,23 +518,6 @@ func TestASuspendSnapshotGoesWithItsSandbox(t *testing.T) {
 	assert.Empty(t, f.shim.recs.Suspended)
 }
 
-func TestPinTerms_AddTheNodeToEveryTermAndUnpinTakesOnlyItOff(t *testing.T) {
-	pin := corev1.NodeSelectorRequirement{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"n1"}}
-	other := corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"old"}}}}
-
-	assert.Equal(t, []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{pin}}}, pinTerms(nil, "n1"), "no terms: one that requires the node")
-	assert.Nil(t, unpinTerms(pinTerms(nil, "n1"), "n1"), "which unpin removes whole")
-
-	got := pinTerms([]corev1.NodeSelectorTerm{userTerm, other}, "n1")
-	require.Len(t, got, 2)
-	assert.Equal(t, userTerm.MatchExpressions, got[0].MatchExpressions)
-	assert.Equal(t, []corev1.NodeSelectorRequirement{pin}, got[0].MatchFields)
-	assert.Equal(t, []corev1.NodeSelectorRequirement{pin}, got[1].MatchFields, "a term's own requirement on the node's name is replaced")
-	assert.Empty(t, userTerm.MatchFields, "the terms given are not changed")
-	assert.Equal(t, []corev1.NodeSelectorTerm{userTerm}, unpinTerms(got, "n1"))
-	assert.Equal(t, []corev1.NodeSelectorTerm{userTerm}, unpinTerms([]corev1.NodeSelectorTerm{userTerm}, "n1"), "an unpinned list is unchanged")
-}
-
 // A Sandbox whose own term requires a node's name has it back once restored:
 // the pin replaced it, and taking the pin off puts back the terms recorded
 // before it.
@@ -541,7 +530,7 @@ func TestTakingThePinOffPutsBackTheSandboxsOwnNodeNameTerm(t *testing.T) {
 	f.sandbox().NodeSelectorTerms = own
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
-	assert.Equal(t, pinTerms(own, testNode), f.sandbox().NodeSelectorTerms, "pinned")
+	assert.Equal(t, suspendpin.PinTerms(own, testNode), f.sandbox().NodeSelectorTerms, "pinned")
 
 	f.sandbox().OperatingMode = "Running"
 	startPod(t, f.client, "pod-2", "ctr-2")
@@ -793,4 +782,198 @@ func TestAPassKeepsAJustFinishedSuspendUntilTheSandboxShowsALaterState(t *testin
 		f.sp.pass(t.Context())
 		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "deleted within the grace")
 	})
+}
+
+// A suspend cut off before the annotation named its snapshot kept no memory
+// the next Pod can have, so the pass that discards its record has that Pod
+// boot cold, as a suspend that gave up does, and not from the SandboxSnapshot
+// the Sandbox was created from, which is older.
+func TestASuspendCutOffBeforeItNamedItsSnapshotBootsTheNextPodCold(t *testing.T) {
+	cutOff := func(t *testing.T, annotated, passed bool) *suspendFixture {
+		f := newSuspendFixture(t)
+		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+		require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+		if !annotated {
+			// What a node agent that stopped after the snapshot finds.
+			rec := f.shim.suspendRecord(ws1)
+			rec.Annotated = false
+			require.NoError(t, f.shim.putSuspend(ws1, rec))
+			delete(f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
+		}
+		if passed {
+			f.sp.pass(t.Context())
+		}
+		f.sandbox().OperatingMode = "Running"
+		f.shim.restores = restoresFrom{ID: "older"}
+		startPod(t, f.client, "pod-2", "ctr-2")
+		return f
+	}
+	f := cutOff(t, false, true)
+	require.Empty(t, f.shim.recs.Suspended, "the setup: the pass discarded the record")
+	assert.Nil(t, f.rt.restores["pod-2"], "nothing older is restored")
+	assert.Contains(t, f.rt.created, "pod-2", "it boots cold")
+
+	t.Run("a Pod made before the first pass", func(t *testing.T) {
+		f := cutOff(t, false, false)
+		assert.Nil(t, f.rt.restores["pod-2"], "nothing older is restored")
+		assert.Contains(t, f.rt.created, "pod-2", "it boots cold")
+	})
+
+	t.Run("the control: a finished suspend is restored", func(t *testing.T) {
+		f := cutOff(t, true, true)
+		require.NotNil(t, f.rt.restores["pod-2"])
+		assert.Equal(t, "suspend-pod-1", f.rt.restores["pod-2"].GetSnapshotId())
+	})
+}
+
+// The annotation carries the digest of the podTemplate the VM was made from,
+// not of the one the Sandbox holds as it is suspended, so that a change made
+// while the VM ran is one the controller sees (ADR 0225).
+func TestTheSuspendAnnotationCarriesTheDigestOfTheTemplateTheVMWasMadeFrom(t *testing.T) {
+	f := newSuspendFixture(t)
+	f.sandbox().TemplateDigest = "v1:changed"
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+
+	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+
+	named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
+	require.NoError(t, err)
+	assert.Equal(t, madeFrom, named.TemplateDigest)
+}
+
+// release does what mica-controller does to a Sandbox whose podTemplate no
+// longer declares what its suspend snapshot's VM was made from.
+func (f *suspendFixture) release() {
+	o := f.sandbox()
+	var original []corev1.NodeSelectorTerm
+	if named, err := workspaceapi.ParseSuspendSnapshot(o.Annotations[workspaceapi.AnnotationSuspendSnapshot]); err == nil && named.TermsBeforePin != nil {
+		if err := json.Unmarshal(named.TermsBeforePin, &original); err != nil {
+			panic(err)
+		}
+	}
+	delete(o.Annotations, workspaceapi.AnnotationSuspendSnapshot)
+	o.Annotations[workspaceapi.AnnotationSuspendReleased] = workspaceapi.SuspendReleased{Node: testNode, SnapshotID: "suspend-pod-1"}.String()
+	o.NodeSelectorTerms = suspendpin.Restore(o.NodeSelectorTerms, original, testNode)
+}
+
+// A Pod of a Sandbox the controller released boots cold and not from the
+// SandboxSnapshot the Sandbox was created from, which is older, and the pass
+// reclaims the snapshot the node holds.
+func TestAReleasedSandboxBootsColdAndItsSnapshotIsReclaimed(t *testing.T) {
+	suspended := func(t *testing.T) *suspendFixture {
+		f := newSuspendFixture(t)
+		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+		require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+		require.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1", "the setup: the node holds the memory")
+		return f
+	}
+	t.Run("a Pod on the node", func(t *testing.T) {
+		f := suspended(t)
+		f.release()
+		f.sandbox().OperatingMode = "Running"
+		f.shim.restores = restoresFrom{ID: "older"}
+		startPod(t, f.client, "pod-2", "ctr-2")
+
+		assert.Nil(t, f.rt.restores["pod-2"], "nothing older is restored")
+		assert.Contains(t, f.rt.created, "pod-2", "it boots cold")
+	})
+	t.Run("no Pod on the node", func(t *testing.T) {
+		f := suspended(t)
+		f.release()
+		f.sandbox().OperatingMode = "Running"
+
+		f.sp.now = func() time.Time { return time.Now().Add(DefaultSuspendKeepGrace) }
+		f.sp.pass(t.Context())
+
+		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1")
+		assert.Nil(t, f.shim.suspendRecord(ws1))
+	})
+}
+
+// A Sandbox whose own requirement on a node's name the pin replaced has it in
+// the annotation, so a release puts it back, and the node then finds nothing
+// left to do, whether or not the requirement names this node.
+func TestTheNodeAddsNothingToTermsAReleaseRestored(t *testing.T) {
+	for name, values := range map[string][]string{"another node": {"node-2"}, "this node": {testNode}} {
+		t.Run(name, func(t *testing.T) {
+			f := newSuspendFixture(t)
+			own := []corev1.NodeSelectorTerm{{MatchExpressions: userTerm.MatchExpressions, MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpNotIn, Values: values}}}}
+			if name == "this node" {
+				own[0].MatchFields[0].Operator = corev1.NodeSelectorOpIn
+			}
+			f.sandbox().NodeSelectorTerms = own
+			f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+			require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+			f.release()
+			require.Equal(t, own, f.sandbox().NodeSelectorTerms, "the release alone gives it back")
+
+			f.sp.now = func() time.Time { return time.Now().Add(DefaultSuspendKeepGrace) }
+			f.sp.pass(t.Context())
+
+			require.Nil(t, f.shim.suspendRecord(ws1), "the setup: the pass discarded the snapshot")
+			assert.Equal(t, own, f.sandbox().NodeSelectorTerms)
+		})
+	}
+}
+
+// A node that lost its record of a snapshot takes the pin off from what the
+// annotation says, so a later suspend does not record it as the Sandbox's own
+// and a release then leaves none.
+func TestAPinWithoutARecordIsNotKeptByALaterRelease(t *testing.T) {
+	lost := func(t *testing.T, edit func(*workspaceapi.SuspendSnapshot)) *suspendFixture {
+		f := newSuspendFixture(t)
+		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+		require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+		named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
+		require.NoError(t, err)
+		edit(&named)
+		f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = named.String()
+		require.True(t, f.shim.forgetSuspend(ws1, "suspend-pod-1"), "the setup: the record is lost")
+		f.sandbox().OperatingMode = "Running"
+		startPod(t, f.client, "pod-2", "ctr-2")
+		return f
+	}
+
+	f := lost(t, func(*workspaceapi.SuspendSnapshot) {})
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	require.NoError(t, f.endPod(t, "pod-2", "ctr-2"))
+	require.True(t, suspendpin.Pinned(f.sandbox().NodeSelectorTerms, testNode), "the setup: pinned by the later suspend")
+	f.release()
+	assert.Equal(t, []corev1.NodeSelectorTerm{userTerm}, f.sandbox().NodeSelectorTerms)
+
+	t.Run("an annotation of v0.3.2 says nothing, so the pin stays", func(t *testing.T) {
+		f := lost(t, func(n *workspaceapi.SuspendSnapshot) { n.TemplateDigest = "" })
+		assert.True(t, suspendpin.Pinned(f.sandbox().NodeSelectorTerms, testNode))
+	})
+}
+
+// keep, the other half of a cut-off suspend: a Kill that finds its Sandbox no
+// longer Suspended discards the record and has the next Pod boot cold.
+func TestAKillAfterACutOffSuspendBootsTheNextPodCold(t *testing.T) {
+	f := newSuspendFixture(t)
+	require.NoError(t, f.shim.putSuspend(ws1, &suspendSnapshot{Handler: testHandler, Snapshot: snapshotRef{ID: "suspend-pod-1"}, ContainerID: "pod-1", SandboxUID: "sb-uid"}))
+	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+	require.Nil(t, f.shim.suspendRecord(ws1), "the setup: the Kill discarded the record")
+
+	f.shim.restores = restoresFrom{ID: "older"}
+	startPod(t, f.client, "pod-2", "ctr-2")
+
+	assert.Nil(t, f.rt.restores["pod-2"], "nothing older is restored")
+	assert.Contains(t, f.rt.created, "pod-2", "it boots cold")
+}
+
+// Once a later suspend's memory is restored, the mark of an earlier release
+// goes with that suspend's annotation and pin.
+func TestARestoreTakesTheMarkOfAnEarlierReleaseOff(t *testing.T) {
+	f := newSuspendFixture(t)
+	f.sandbox().Annotations[workspaceapi.AnnotationSuspendReleased] = workspaceapi.SuspendReleased{Node: "node-2", SnapshotID: "suspend-gone"}.String()
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+	f.sandbox().OperatingMode = "Running"
+	startPod(t, f.client, "pod-2", "ctr-2")
+	require.NotNil(t, f.rt.restores["pod-2"], "the setup: the later memory is restored")
+
+	f.sp.pass(t.Context())
+
+	assert.NotContains(t, f.sandbox().Annotations, workspaceapi.AnnotationSuspendReleased)
 }

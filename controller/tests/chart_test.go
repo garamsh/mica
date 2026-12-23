@@ -785,6 +785,15 @@ func assertAccess(t *testing.T, cl client.Client) {
 		{node, authorizationv1.ResourceAttributes{Group: "coordination.k8s.io", Resource: "leases", Verb: "update", Namespace: "kube-node-lease", Name: "node-1"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "authorization.k8s.io", Resource: "subjectaccessreviews", Verb: "create"}, true},
 		{controller, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "list"}, true},
+		// A changed Suspended Sandbox's pin (ADR 0225): the controller watches Sandboxes and Pods,
+		// patches the Sandbox and deletes a Pod; it makes and changes no Pod.
+		{controller, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "watch"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "patch", Namespace: "team-a"}, true},
+		{controller, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "delete", Namespace: "team-a"}, false},
+		{controller, authorizationv1.ResourceAttributes{Resource: "pods", Verb: "watch"}, true},
+		{controller, authorizationv1.ResourceAttributes{Resource: "pods", Verb: "delete", Namespace: "team-a"}, true},
+		{controller, authorizationv1.ResourceAttributes{Resource: "pods", Verb: "patch", Namespace: "team-a"}, false},
+		{controller, authorizationv1.ResourceAttributes{Resource: "pods", Verb: "create", Namespace: "team-a"}, false},
 		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "trustpolicies", Verb: "get", Name: "default"}, true},
 		{controller, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "sandboxsnapshots", Verb: "get", Namespace: "team-a"}, true},
 		// A gone node's SandboxSnapshot (ADR 0191): the controller watches Nodes and

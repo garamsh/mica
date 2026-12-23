@@ -3,6 +3,7 @@
 package kubernetes_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -52,8 +53,8 @@ func TestClaim_ARunningPodOutlivesTheNodeAgentAndMicad(t *testing.T) {
 	deletePod(t, "restarts")
 }
 
-// The image is changed as a client changes it: Suspended with the new template in one call, the
-// memory of the old image given up, and Running again.
+// The image is changed as a client changes it: Suspended with the new template in one call, and
+// Running again once mica-controller has released the memory of the old image.
 func TestClaim_TheFilesOutliveAChangeOfImageAndUser(t *testing.T) {
 	t.Parallel()
 	v := newVolume(t, "image")
@@ -63,7 +64,6 @@ func TestClaim_TheFilesOutliveAChangeOfImageAndUser(t *testing.T) {
 	require.Contains(t, written, "./a/b/run regular file 755 1000:1000", "the setup")
 
 	suspend(t, "image", podSpec(alpine, 2000, v.name))
-	must(t, "kubectl", "annotate", "sandbox", "image", suspendAnnotation+"-")
 	resume(t, "image")
 	assert.NotEqual(t, boot, bootID(t, "image"))
 	sh(t, "image", "test -f /etc/alpine-release")
@@ -114,7 +114,7 @@ func templateSpec(claim string) object {
 }
 
 // The sizes are changed as the image is: Suspended with the new template in one call, and Running
-// again. The annotation stays, and the node gives the memory of the old size up itself.
+// again.
 func TestClaim_ASuspendedSandboxStartedWithOtherSizesBootsWithThem(t *testing.T) {
 	t.Parallel()
 	v := newVolume(t, "size")
@@ -129,7 +129,7 @@ func TestClaim_ASuspendedSandboxStartedWithOtherSizesBootsWithThem(t *testing.T)
 		"requests": object{"cpu": "250m", "memory": "256Mi"}, "limits": object{"cpu": "1500m", "memory": "512Mi"},
 	}
 	suspend(t, "size", larger)
-	uid := resume(t, "size")
+	resume(t, "size")
 
 	assert.NotEqual(t, boot, bootID(t, "size"))
 	assert.Equal(t, "2\n", sh(t, "size", "nproc"))
@@ -139,11 +139,40 @@ func TestClaim_ASuspendedSandboxStartedWithOtherSizesBootsWithThem(t *testing.T)
 	assert.Greater(t, kilobytes, 256*1024)
 	assert.LessOrEqual(t, kilobytes, 512*1024)
 	assert.Equal(t, written, sh(t, "size", listTree))
-	events := podEvents(t, uid)
+	must(t, "kubectl", "delete", "sandbox", "size")
+}
+
+// A suspend annotation with no templateDigest, as v0.3.2 wrote it, is one mica-controller leaves
+// (ADR 0225 item 7), so the Pod reaches the node, which discards the memory of another size itself.
+// With a digest, whether the node or the controller sees the change first is a race.
+func TestNoClaim_TheNodeDiscardsTheMemoryOfOtherSizes(t *testing.T) {
+	t.Parallel()
+	startSandbox(t, "undigested", podSpec(busybox, 1000, ""))
+	boot := bootID(t, "undigested")
+	suspend(t, "undigested", nil)
+	var kept map[string]any
+	require.NoError(t, json.Unmarshal([]byte(annotation(t, "undigested", suspendAnnotation)), &kept))
+	require.Contains(t, kept, "templateDigest", "the setup")
+	delete(kept, "templateDigest")
+	undigested, err := json.Marshal(kept)
+	require.NoError(t, err)
+	must(t, "kubectl", "annotate", "sandbox", "undigested", "--overwrite", suspendAnnotation+"="+string(undigested))
+
+	larger := podSpec(busybox, 1000, "")
+	larger["containers"].([]object)[0]["resources"] = object{
+		"requests": object{"cpu": "250m", "memory": "256Mi"}, "limits": object{"cpu": "1500m", "memory": "512Mi"},
+	}
+	patch(t, "undigested", object{"spec": object{"operatingMode": "Running", "podTemplate": object{"spec": larger}}})
+	uid := ready(t, "undigested")
+
+	assert.NotEqual(t, boot, bootID(t, "undigested"))
+	events := eventsOf(t, uid)
 	assert.Contains(t, events, "Warning SuspendSnapshotDiscarded: ")
 	assert.Contains(t, events, "container main: cpu 250m, now 1500m")
 	assert.Contains(t, events, "container main: memory 256Mi, now 512Mi")
-	must(t, "kubectl", "delete", "sandbox", "size")
+	assert.JSONEq(t, string(undigested), annotation(t, "undigested", suspendAnnotation), "the annotation is its owner's")
+	assert.Empty(t, annotation(t, "undigested", releasedAnnotation))
+	must(t, "kubectl", "delete", "sandbox", "undigested")
 }
 
 func TestClaim_AClaimAnotherPodWroteToBootsColdWithItsFiles(t *testing.T) {
@@ -162,7 +191,7 @@ func TestClaim_AClaimAnotherPodWroteToBootsColdWithItsFiles(t *testing.T) {
 	uid := resume(t, "stale")
 	assert.NotEqual(t, boot, bootID(t, "stale"))
 	assert.Equal(t, "first\nsecond\n", sh(t, "stale", "cat /workspace/first /workspace/second"))
-	assert.Contains(t, podEvents(t, uid), "Warning SuspendSnapshotDiscarded: ")
+	assert.Contains(t, eventsOf(t, uid), "Warning SuspendSnapshotDiscarded: ")
 	must(t, "kubectl", "delete", "sandbox", "stale")
 }
 
@@ -192,7 +221,6 @@ func TestNoClaim_ASandboxWorksAsBefore(t *testing.T) {
 	assert.Equal(t, written, sh(t, "plain", listTree))
 
 	suspend(t, "plain", podSpec(alpine, 2000, ""))
-	must(t, "kubectl", "annotate", "sandbox", "plain", suspendAnnotation+"-")
 	resume(t, "plain")
 	assert.Empty(t, sh(t, "plain", "ls -A /workspace"), "an emptyDir is its Pod's")
 	must(t, "kubectl", "delete", "sandbox", "plain")

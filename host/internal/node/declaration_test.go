@@ -12,6 +12,7 @@ import (
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mica/lib/shimapi/v1alpha1"
 	"github.com/garamsh/mica/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi/suspendpin"
 )
 
 // apiPod is a Pod of one template as the API server returns it: with its
@@ -97,7 +98,7 @@ func TestASuspendSnapshotIsRestoredIntoAnotherPodOfTheSameTemplate(t *testing.T)
 	next := apiPod("uid-2", testNode, "kube-api-access-zyxwv")
 	next.Annotations = map[string]string{"example.com/revision": "2"}
 	next.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
-		NodeSelectorTerms: pinTerms([]corev1.NodeSelectorTerm{userTerm}, testNode),
+		NodeSelectorTerms: suspendpin.PinTerms([]corev1.NodeSelectorTerm{userTerm}, testNode),
 	}}}
 	for i := range next.Spec.Containers {
 		next.Spec.Containers[i].Resources.Requests[corev1.ResourceMemory] = resource.MustParse("16Mi")
