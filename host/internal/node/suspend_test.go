@@ -794,3 +794,37 @@ func TestAPassKeepsAJustFinishedSuspendUntilTheSandboxShowsALaterState(t *testin
 		assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1", "deleted within the grace")
 	})
 }
+
+// A suspend cut off before the annotation named its snapshot kept no memory
+// the next Pod can have, so the pass that discards its record has that Pod
+// boot cold, as a suspend that gave up does, and not from the SandboxSnapshot
+// the Sandbox was created from, which is older.
+func TestASuspendCutOffBeforeItNamedItsSnapshotBootsTheNextPodCold(t *testing.T) {
+	cutOff := func(t *testing.T, annotated bool) *suspendFixture {
+		f := newSuspendFixture(t)
+		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+		require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+		if !annotated {
+			// What a node agent that stopped after the snapshot finds.
+			rec := f.shim.suspendRecord(ws1)
+			rec.Annotated = false
+			require.NoError(t, f.shim.putSuspend(ws1, rec))
+			delete(f.sandbox().Annotations, workspaceapi.AnnotationSuspendSnapshot)
+		}
+		f.sp.pass(t.Context())
+		f.sandbox().OperatingMode = "Running"
+		f.shim.restores = restoresFrom{ID: "older"}
+		startPod(t, f.client, "pod-2", "ctr-2")
+		return f
+	}
+	f := cutOff(t, false)
+	require.Empty(t, f.shim.recs.Suspended, "the setup: the pass discarded the record")
+	assert.Nil(t, f.rt.restores["pod-2"], "nothing older is restored")
+	assert.Contains(t, f.rt.created, "pod-2", "it boots cold")
+
+	t.Run("the control: a finished suspend is restored", func(t *testing.T) {
+		f := cutOff(t, true)
+		require.NotNil(t, f.rt.restores["pod-2"])
+		assert.Equal(t, "suspend-pod-1", f.rt.restores["pod-2"].GetSnapshotId())
+	})
+}

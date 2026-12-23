@@ -304,6 +304,9 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 	fail.uid = obj.UID
 	if obj.Deleting || obj.OperatingMode != workspaceapi.OperatingModeSuspended {
 		if rec != nil && !rec.Restored && rec.ContainerID == containerID {
+			if err := sp.bootColdIfCutOff(ref, *rec); err != nil {
+				return status.Errorf(codes.Unavailable, "record that the Sandbox boots cold: %v", err)
+			}
 			if err := sp.discard(ctx, ref, *rec, true); err != nil {
 				return status.Errorf(codes.Unavailable, "take the suspend snapshot %s, older than the VM, off the Sandbox before the VM ends: %v", rec.Snapshot.ID, err)
 			}
@@ -576,11 +579,30 @@ func (s *Shim) giveUpSuspend(ref nodeapi.Sandbox, containerID, uid string) error
 	if f, ok := s.recs.SuspendFailures[suspendKey(ref)]; ok && f.ContainerID == containerID {
 		f.GaveUp = true
 	}
+	s.markColdBoot(ref, uid)
+	return s.recs.save(s.path)
+}
+
+// markColdBoot records that the Pods of the Sandbox of uid boot cold. The
+// caller holds s.mu and saves.
+func (s *Shim) markColdBoot(ref nodeapi.Sandbox, uid string) {
 	if s.recs.ColdBoots == nil {
 		s.recs.ColdBoots = map[string]string{}
 	}
 	s.recs.ColdBoots[suspendKey(ref)] = uid
-	return s.recs.save(s.path)
+}
+
+// bootColdIfCutOff marks the Sandbox to boot cold, as a suspend that gave up
+// does, when rec is of a suspend that did not finish: the SandboxSnapshot the
+// Sandbox was created from is older than the VM that was to be kept.
+func (sp *Suspender) bootColdIfCutOff(ref nodeapi.Sandbox, rec suspendSnapshot) error {
+	if rec.Annotated {
+		return nil
+	}
+	sp.shim.mu.Lock()
+	defer sp.shim.mu.Unlock()
+	sp.shim.markColdBoot(ref, rec.SandboxUID)
+	return sp.shim.save()
 }
 
 // suspendGaveUp says whether the Sandbox's VM containerID ends without its
@@ -831,7 +853,11 @@ func (sp *Suspender) lookAfter(ctx context.Context, ref nodeapi.Sandbox) {
 		err = sp.discard(ctx, ref, rec, false)
 	case rec.Restored:
 		err = sp.release(ctx, ref, rec)
-	case !rec.Annotated, namesAnother(obj, rec.Snapshot.ID):
+	case !rec.Annotated:
+		if err = sp.bootColdIfCutOff(ref, rec); err == nil {
+			err = sp.discard(ctx, ref, rec, true)
+		}
+	case namesAnother(obj, rec.Snapshot.ID):
 		err = sp.discard(ctx, ref, rec, true)
 	case sp.now().Before(rec.AnnotatedAt.Add(sp.keepGrace)):
 	case !namesSnapshot(obj, rec.Snapshot.ID):
