@@ -16,6 +16,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/workspaceapi/suspendpin"
 )
 
 // fakeCluster answers a Pod and a Sandbox, and records each patch with its
@@ -200,6 +201,10 @@ func TestAPIServer_ReadsASandboxsOperatingModeAndRequiredNodeTerms(t *testing.T)
 	assert.Empty(t, obj.OperatingMode)
 	assert.False(t, obj.Deleting)
 	assert.Nil(t, obj.NodeSelectorTerms, "the control: a podTemplate with no affinity has no terms")
+
+	want, err := suspendpin.TemplateDigest(corev1.PodSpec{})
+	require.NoError(t, err)
+	assert.Equal(t, want, obj.TemplateDigest, "the digest mica-controller takes of the same podTemplate")
 }
 
 func TestAPIServer_SetsAndRemovesTheRequiredNodeTermsAgainstTheVersionRead(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -35,6 +36,7 @@ import (
 	"github.com/garamsh/mica/controller/internal/snapshotref"
 	snapshotkube "github.com/garamsh/mica/controller/internal/snapshotref/kube"
 	"github.com/garamsh/mica/controller/internal/snapshotrelease"
+	"github.com/garamsh/mica/controller/internal/suspendrelease"
 	"github.com/garamsh/mica/controller/internal/webhook"
 	"github.com/garamsh/mica/lib/release"
 	"github.com/garamsh/mica/lib/workspaceapi"
@@ -100,6 +102,9 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	if err := workspaceapi.AddToScheme(scheme); err != nil {
 		return fmt.Errorf("scheme: %w", err)
 	}
+	if err := sandboxv1beta1.AddToScheme(scheme); err != nil {
+		return fmt.Errorf("scheme: %w", err)
+	}
 	registryClient, err := newRegistryClient(cfg.RegistryCAFile)
 	if err != nil {
 		return fmt.Errorf("registry client: %w", err)
@@ -151,6 +156,10 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	release := &snapshotrelease.Reconciler{Client: mgr.GetClient(), Events: mgr.GetEventRecorder("mica-controller")}
 	if err := release.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("snapshot release: %w", err)
+	}
+	suspended := &suspendrelease.Reconciler{Client: mgr.GetClient(), Pods: mgr.GetAPIReader(), Events: mgr.GetEventRecorder("mica-controller")}
+	if err := suspended.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("suspend release: %w", err)
 	}
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		return fmt.Errorf("healthz: %w", err)

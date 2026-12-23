@@ -15,6 +15,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/node"
 	"github.com/garamsh/mica/lib/nodeapi"
+	"github.com/garamsh/mica/lib/workspaceapi/suspendpin"
 )
 
 // mergePatch is a JSON merge patch's media type (RFC 7386).
@@ -110,9 +111,7 @@ type sandboxDocument struct {
 	Spec *struct {
 		OperatingMode string `json:"operatingMode"`
 		PodTemplate   struct {
-			Spec struct {
-				Affinity *corev1.Affinity `json:"affinity"`
-			} `json:"spec"`
+			Spec corev1.PodSpec `json:"spec"`
 		} `json:"podTemplate"`
 	} `json:"spec,omitempty"`
 	Status *struct {
@@ -143,9 +142,12 @@ func (a *APIServer) Sandbox(ctx context.Context, ref nodeapi.Sandbox) (node.Sand
 	obj.Deleting = doc.Metadata.DeletionTimestamp != nil
 	if doc.Spec != nil {
 		obj.OperatingMode = doc.Spec.OperatingMode
-		if a := doc.Spec.PodTemplate.Spec.Affinity; a != nil && a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
-			obj.NodeSelectorTerms = a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+		obj.NodeSelectorTerms = suspendpin.RequiredTerms(doc.Spec.PodTemplate.Spec.Affinity)
+		digest, err := suspendpin.TemplateDigest(doc.Spec.PodTemplate.Spec)
+		if err != nil {
+			return node.SandboxObject{}, fmt.Errorf("digest the podTemplate of Sandbox %s/%s: %w", ref.Namespace, ref.Name, err)
 		}
+		obj.TemplateDigest = digest
 	}
 	return obj, nil
 }

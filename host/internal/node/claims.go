@@ -330,6 +330,9 @@ func (s *Shim) bootInstead(ctx context.Context, c *container, stale string, refu
 	}
 	s.mu.Lock()
 	c.FromSnapshot, c.FromSuspend = nil, false
+	if c.Declared != nil {
+		plan.declared.Template = c.Declared.Template
+	}
 	c.Layout, c.Claims, c.Declared = plan.layout, plan.claims, plan.declared
 	err = s.save()
 	s.mu.Unlock()
