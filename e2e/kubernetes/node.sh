@@ -75,7 +75,10 @@ truncate -s 40G /var/lib/mica-e2e/state.img
 mkfs.ext4 -q -O verity /var/lib/mica-e2e/state.img
 # Direct I/O: a buffered loop device caches what a suspend writes a second time, unthrottled, in the
 # Pod's memory limit, and the kernel then kills the VM (issue 1416).
-mount "$(losetup --find --show --direct-io=on /var/lib/mica-e2e/state.img)" /var/lib/mica
+dev="$(losetup --find --show --direct-io=on /var/lib/mica-e2e/state.img)"
+# The kernel can drop direct I/O without an error.
+[ "$(losetup --noheadings --output DIO "$dev" | tr -d ' ')" = 1 ]
+mount "$dev" /var/lib/mica
 
 echo "node.sh: docs/operations/cluster-install.md"
 # The registry holds no image of this commit, so the node is given them under the chart's names.

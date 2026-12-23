@@ -14,33 +14,50 @@ import (
 
 const (
 	// reportedTail is how much of the end of each file a report of an ended
-	// VMM holds, and reportedLogs how many of the run directory's logs.
-	reportedTail = 2048
-	reportedLogs = 4
+	// VMM holds, and consoleSearched how much of the console's end is searched
+	// for guestPanic.
+	reportedTail    = 2048
+	consoleSearched = 64 << 10
+	guestPanic      = "Kernel panic"
 	// exitedCleanly is in the supervisor's log of a VMM that ended with exit
 	// status 0 (supervisor, "the VMM ended"), as a guest's own shutdown ends it.
 	exitedCleanly = `the VMM ended pid=`
 	cleanStatus   = `status="exit status 0"`
 )
 
-// reportEnded logs why the supervisor of a Machine that nothing here ended has
+// ownLogs are the logs in the run directory that the VMMs and the page server
+// write of themselves. The console's log is not among them: a guest can print
+// secrets, which the node's log must not hold.
+var ownLogs = []string{"firecracker.log", "cloud-hypervisor.log", "pageserver.log"}
+
+// endReport reads why the supervisor of a Machine that nothing here ended has
 // ended: its own log, which names how the VMM ended, what the kernel counted
-// against the VMM's cgroup, and the end of each log in the run directory. It
-// is read here because the cgroup goes next and the state directory with the
-// Machine. A VMM that exited with status 0 is reported by one line alone.
-func (a *Adapter) reportEnded(id machine.MachineID) {
+// against the VMM's cgroup, the end of each of ownLogs, and whether the console
+// ends in a kernel panic. It reads here because the cgroup goes next and the
+// state directory with the Machine, and returns the function that logs it, for
+// the caller to run without a.mu. A VMM that exited with status 0 is reported
+// by one line alone.
+func (a *Adapter) endReport(id machine.MachineID) (log func()) {
 	dir, err := a.machineDir(id)
 	if err != nil {
-		return
+		return func() {}
 	}
+	// The run directory is the VMM user's, so what is read in it is bounded in
+	// size, and a link is not followed.
+	run := statedir.Run(dir)
+	var guest []any
+	if strings.Contains(fileTail(statedir.VMMLog(run), consoleSearched), guestPanic) {
+		guest = []any{"console", "its end holds a kernel panic of the guest"}
+	}
+
 	supervisor := fileTail(statedir.SupervisorLog(dir), reportedTail)
 	for line := range strings.SplitSeq(supervisor, "\n") {
 		if strings.Contains(line, exitedCleanly) && strings.HasSuffix(line, cleanStatus) {
-			slog.Info("a Machine's VMM exited", "machine", id, "supervisor_log", line)
-			return
+			attrs := append([]any{"machine", id, "supervisor_log", line}, guest...)
+			return func() { slog.Info("a Machine's VMM exited", attrs...) }
 		}
 	}
-	attrs := []any{"machine", id, "supervisor_log", supervisor}
+	attrs := append([]any{"machine", id, "supervisor_log", supervisor}, guest...)
 
 	cgroup := filepath.Join(a.cfg.VMMCgroup, string(id))
 	if own, err := os.ReadFile(statedir.Cgroup(dir)); err == nil {
@@ -48,18 +65,13 @@ func (a *Adapter) reportEnded(id machine.MachineID) {
 	}
 	attrs = append(attrs, "memory_events", fileTail(filepath.Join(cgroup, "memory.events"), reportedTail))
 
-	// The run directory is the VMM user's, so what it names is bounded in
-	// number and in size, and a link is not followed.
-	run := statedir.Run(dir)
-	entries, _ := os.ReadDir(run)
-	n := 0
-	for _, e := range entries {
-		if n < reportedLogs && e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".log") {
-			attrs = append(attrs, e.Name(), fileTail(filepath.Join(run, e.Name()), reportedTail))
-			n++
+	for _, name := range ownLogs {
+		path := filepath.Join(run, name)
+		if _, err := os.Lstat(path); err == nil {
+			attrs = append(attrs, name, fileTail(path, reportedTail))
 		}
 	}
-	slog.Warn("a Machine's VMM ended", attrs...)
+	return func() { slog.Warn("a Machine's VMM ended", attrs...) }
 }
 
 // fileTail is at most the last n bytes of the regular file at path, or why it

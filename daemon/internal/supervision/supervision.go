@@ -138,19 +138,28 @@ func (a *Adapter) beginStart(id machine.MachineID) (end func()) {
 // beginStart, so a Machine whose start began or finished after the caller's
 // probe is left as it is.
 func (a *Adapter) removeEnded(id machine.MachineID, sock string) {
+	a.takeEnded(id, sock)()
+}
+
+// takeEnded is removeEnded under the lock, and returns what is left to do
+// outside it: logging why the VMM ended.
+func (a *Adapter) takeEnded(id machine.MachineID, sock string) (report func()) {
+	report = func() {}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.starting[id] > 0 {
-		return
+		return report
 	}
 	if _, err := peerPID(sock); !isAbsent(err) {
-		return
+		return report
 	}
-	// The socket's removal is the one report of an end: a later look finds none.
+	// The socket's removal is the one report of an end: a later look finds
+	// none. The supervisor a Terminate is ending is not reported.
 	if os.Remove(sock) == nil && a.ending[id] == 0 {
-		a.reportEnded(id)
+		report = a.endReport(id)
 	}
 	_ = a.removeVMMCgroup(id)
+	return report
 }
 
 // beginEnd marks the Machine as being terminated and returns the function that
@@ -392,10 +401,7 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	h, err := attach(ctx, sock)
 	if isAbsent(err) {
 		// A supervisor that ended by itself, which no listing has seen yet.
-		if os.Remove(sock) == nil {
-			a.reportEnded(id)
-		}
-		_ = a.removeVMMCgroup(id)
+		a.removeEnded(id, sock)
 		return nil
 	}
 	if err != nil {
