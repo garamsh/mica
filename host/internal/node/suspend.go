@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"github.com/garamsh/mica/lib/nodeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 	"github.com/garamsh/mica/lib/workspaceapi"
+	"github.com/garamsh/mica/lib/workspaceapi/suspendpin"
 )
 
 // SuspendResources are what the Suspender reads and writes on the cluster as
@@ -54,9 +56,6 @@ const DefaultSuspendInterval = 2 * time.Second
 // its snapshot though the Sandbox read does not yet name it or show it
 // Suspended (ADR 0202).
 const DefaultSuspendKeepGrace = 5 * time.Minute
-
-// nodeNameField is the node field a pin's node affinity term matches.
-const nodeNameField = "metadata.name"
 
 // The bound on keeping a VM's memory (ADR 0202): once this many suspends of
 // one VM have failed, or its Pod's termination grace period has passed since
@@ -304,6 +303,9 @@ func (sp *Suspender) keep(ctx context.Context, ref nodeapi.Sandbox, containerID,
 	fail.uid = obj.UID
 	if obj.Deleting || obj.OperatingMode != workspaceapi.OperatingModeSuspended {
 		if rec != nil && !rec.Restored && rec.ContainerID == containerID {
+			if err := sp.bootColdIfCutOff(ref, *rec); err != nil {
+				return status.Errorf(codes.Unavailable, "record that the Sandbox boots cold: %v", err)
+			}
 			if err := sp.discard(ctx, ref, *rec, true); err != nil {
 				return status.Errorf(codes.Unavailable, "take the suspend snapshot %s, older than the VM, off the Sandbox before the VM ends: %v", rec.Snapshot.ID, err)
 			}
@@ -458,7 +460,10 @@ func (sp *Suspender) event(ctx context.Context, ref nodeapi.Sandbox, uid, reason
 // again after a conflict. The terms the podTemplate had are recorded in rec
 // before the pin is written, so taking the pin off puts them back.
 func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *suspendSnapshot) error {
-	value := workspaceapi.SuspendSnapshot{Node: sp.node, Handler: rec.Handler, SnapshotID: rec.Snapshot.ID, Digest: rec.Snapshot.Digest, ImageDigest: rec.ImageDigest, Images: rec.Images}.String()
+	named := workspaceapi.SuspendSnapshot{Node: sp.node, Handler: rec.Handler, SnapshotID: rec.Snapshot.ID, Digest: rec.Snapshot.Digest, ImageDigest: rec.ImageDigest, Images: rec.Images}
+	if rec.Declared != nil {
+		named.TemplateDigest = rec.Declared.Template
+	}
 	var err error
 	for range 3 {
 		var obj SandboxObject
@@ -471,6 +476,10 @@ func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *sus
 				return err
 			}
 		}
+		if named.TermsBeforePin, err = suspendpin.Replaced(rec.OriginalTerms); err != nil {
+			return err
+		}
+		value := named.String()
 		rv := obj.ResourceVersion
 		if obj.Annotations[workspaceapi.AnnotationSuspendSnapshot] != value {
 			if rv, err = sp.api.SetAnnotation(ctx, ref, rv, workspaceapi.AnnotationSuspendSnapshot, &value); err != nil {
@@ -480,7 +489,7 @@ func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *sus
 				return err
 			}
 		}
-		if pinned := pinTerms(rec.OriginalTerms, sp.node); !termsEqual(pinned, obj.NodeSelectorTerms) {
+		if pinned := suspendpin.PinTerms(rec.OriginalTerms, sp.node); !termsEqual(pinned, obj.NodeSelectorTerms) {
 			if _, err = sp.api.SetNodeSelectorTerms(ctx, ref, rv, pinned); err != nil {
 				if errors.Is(err, ErrSandboxConflict) {
 					continue
@@ -494,9 +503,9 @@ func (sp *Suspender) annotate(ctx context.Context, ref nodeapi.Sandbox, rec *sus
 }
 
 // unmark takes rec's snapshot out of the Sandbox's suspend annotation and its
-// pin off the podTemplate: the terms rec recorded are put back while the
-// podTemplate holds just the pin over them, and only the pin's requirement is
-// taken off terms changed since. The annotation is left when keepAnnotation
+// pin off the podTemplate, putting back from the terms rec recorded what the
+// pin replaced (suspendpin.Restore), which finds nothing to do where the
+// controller did it. The annotation is left when keepAnnotation
 // is set, as it is the Sandbox's owner's to clear. A Sandbox not found has
 // nothing to take off.
 func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspendSnapshot, keepAnnotation bool) error {
@@ -520,10 +529,7 @@ func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspen
 			}
 		}
 		if rec.TermsKept {
-			want := unpinTerms(obj.NodeSelectorTerms, sp.node)
-			if termsEqual(obj.NodeSelectorTerms, pinTerms(rec.OriginalTerms, sp.node)) {
-				want = rec.OriginalTerms
-			}
+			want := suspendpin.Restore(obj.NodeSelectorTerms, rec.OriginalTerms, sp.node)
 			if !termsEqual(want, obj.NodeSelectorTerms) {
 				if _, err = sp.api.SetNodeSelectorTerms(ctx, ref, rv, want); err != nil {
 					if errors.Is(err, ErrSandboxConflict) {
@@ -534,6 +540,38 @@ func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspen
 			}
 		}
 		return nil
+	}
+	return err
+}
+
+// unpinNamed takes off the Sandbox the pin of a snapshot this node holds no
+// record of, from what named, its annotation, says the pin replaced. Without a
+// digest or terms an annotation says nothing of that, as one of v0.3.2 or
+// before, and the pin is left: the requirement may be the user's (ADR 0225).
+func (sp *Suspender) unpinNamed(ctx context.Context, ref nodeapi.Sandbox, named workspaceapi.SuspendSnapshot) error {
+	var original []corev1.NodeSelectorTerm
+	switch {
+	case len(named.TermsBeforePin) > 0:
+		if err := json.Unmarshal(named.TermsBeforePin, &original); err != nil {
+			sp.log.Warn("leave the pin of a suspend snapshot whose terms before it cannot be read", "namespace", ref.Namespace, "name", ref.Name, "error", err)
+			return nil
+		}
+	case !suspendpin.Comparable(named.TemplateDigest):
+		return nil
+	}
+	var err error
+	for range 3 {
+		var obj SandboxObject
+		if obj, err = sp.api.Sandbox(ctx, ref); err != nil {
+			return err
+		}
+		want := suspendpin.Restore(obj.NodeSelectorTerms, original, named.Node)
+		if termsEqual(want, obj.NodeSelectorTerms) {
+			return nil
+		}
+		if _, err = sp.api.SetNodeSelectorTerms(ctx, ref, obj.ResourceVersion, want); !errors.Is(err, ErrSandboxConflict) {
+			return err
+		}
 	}
 	return err
 }
@@ -576,11 +614,30 @@ func (s *Shim) giveUpSuspend(ref nodeapi.Sandbox, containerID, uid string) error
 	if f, ok := s.recs.SuspendFailures[suspendKey(ref)]; ok && f.ContainerID == containerID {
 		f.GaveUp = true
 	}
+	s.markColdBoot(ref, uid)
+	return s.recs.save(s.path)
+}
+
+// markColdBoot records that the Pods of the Sandbox of uid boot cold. The
+// caller holds s.mu and saves.
+func (s *Shim) markColdBoot(ref nodeapi.Sandbox, uid string) {
 	if s.recs.ColdBoots == nil {
 		s.recs.ColdBoots = map[string]string{}
 	}
 	s.recs.ColdBoots[suspendKey(ref)] = uid
-	return s.recs.save(s.path)
+}
+
+// bootColdIfCutOff marks the Sandbox to boot cold, as a suspend that gave up
+// does, when rec is of a suspend that did not finish: the SandboxSnapshot the
+// Sandbox was created from is older than the VM that was to be kept.
+func (sp *Suspender) bootColdIfCutOff(ref nodeapi.Sandbox, rec suspendSnapshot) error {
+	if rec.Annotated {
+		return nil
+	}
+	sp.shim.mu.Lock()
+	defer sp.shim.mu.Unlock()
+	sp.shim.markColdBoot(ref, rec.SandboxUID)
+	return sp.shim.save()
 }
 
 // suspendGaveUp says whether the Sandbox's VM containerID ends without its
@@ -678,8 +735,10 @@ func (s *Shim) restoredSuspend(c *container) {
 // as a failed precondition, so the kubelet tries again and the Pod does not
 // boot without the memory its Sandbox kept nor with memory it outdated.
 // discarded says the Pod boots without the memory its Sandbox last had, its
-// snapshot not matching or its suspend having given up, so it is not restored
-// from a SandboxSnapshot, which is older.
+// snapshot not matching, its suspend having given up or the controller having
+// released it (ADR 0225), so it is not restored from a SandboxSnapshot, which
+// is older. declared gets the digest of the Sandbox's podTemplate, which the
+// VM is made from.
 func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, handler string, images map[string]string, claims []heldClaim, declared *declaration) (from *snapshotRef, discarded bool, err error) {
 	obj, err := sp.api.Sandbox(ctx, ref)
 	if errors.Is(err, ErrSandboxNotFound) {
@@ -688,13 +747,25 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 	if err != nil {
 		return nil, false, status.Errorf(codes.Unavailable, "read the Sandbox %s/%s: %v", ref.Namespace, ref.Name, err)
 	}
+	if declared != nil {
+		declared.Template = obj.TemplateDigest
+	}
 	value, ok := obj.Annotations[workspaceapi.AnnotationSuspendSnapshot]
 	if !ok {
-		return nil, sp.shim.coldBoot(ref, obj.UID), nil
+		// A suspend cut off before it named its snapshot, which no pass has
+		// discarded yet, such as right after the node agent restarted.
+		if rec := sp.shim.suspendRecord(ref); rec != nil && (rec.SandboxUID == "" || rec.SandboxUID == obj.UID) {
+			if err := sp.bootColdIfCutOff(ref, *rec); err != nil {
+				return nil, false, status.Errorf(codes.Unavailable, "record that the Sandbox boots cold: %v", err)
+			}
+		}
+		cold := sp.shim.coldBoot(ref, obj.UID)
+		_, released := obj.Annotations[workspaceapi.AnnotationSuspendReleased]
+		return nil, cold || released, nil
 	}
 	named, err := workspaceapi.ParseSuspendSnapshot(value)
 	if err != nil {
-		return nil, true, sp.discardMismatch(ctx, ref, uid, "", fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
+		return nil, true, sp.discardMismatch(ctx, ref, uid, "", nil, fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
 	}
 	rec := sp.shim.suspendRecord(ref)
 	held := rec != nil && rec.Snapshot.ID == named.SnapshotID && rec.Snapshot.Digest == named.Digest
@@ -718,7 +789,7 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 		if rec != nil && rec.Snapshot.ID == named.SnapshotID {
 			owned = named.SnapshotID
 		}
-		return nil, true, sp.discardMismatch(ctx, ref, uid, owned, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
+		return nil, true, sp.discardMismatch(ctx, ref, uid, owned, &named, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
 	}
 	switch {
 	case !rec.Annotated:
@@ -736,11 +807,18 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 
 // discardMismatch lets a Pod boot though its Sandbox names a suspend snapshot
 // that does not match it: the snapshot the node holds under owned, if any, is
-// deleted with its record and its pin taken off the Sandbox, a Warning Event
+// deleted with its record and its pin taken off the Sandbox, which without a
+// record is taken off as named, what the annotation says, holds it; a Warning
+// Event
 // naming the mismatch is recorded on the Pod, and the annotation is left,
 // which the Sandbox's owner clears. What fails is answered as unavailable, and
 // the kubelet tries again.
-func (sp *Suspender) discardMismatch(ctx context.Context, ref nodeapi.Sandbox, uid, owned, message string) error {
+func (sp *Suspender) discardMismatch(ctx context.Context, ref nodeapi.Sandbox, uid, owned string, named *workspaceapi.SuspendSnapshot, message string) error {
+	if owned == "" && named != nil {
+		if err := sp.unpinNamed(ctx, ref, *named); err != nil {
+			return status.Errorf(codes.Unavailable, "take the pin of suspend snapshot %s off the Sandbox: %v", named.SnapshotID, err)
+		}
+	}
 	if owned != "" {
 		if rec := sp.shim.suspendRecord(ref); rec != nil && rec.Snapshot.ID == owned {
 			if err := sp.unmark(ctx, ref, *rec, true); err != nil {
@@ -831,7 +909,11 @@ func (sp *Suspender) lookAfter(ctx context.Context, ref nodeapi.Sandbox) {
 		err = sp.discard(ctx, ref, rec, false)
 	case rec.Restored:
 		err = sp.release(ctx, ref, rec)
-	case !rec.Annotated, namesAnother(obj, rec.Snapshot.ID):
+	case !rec.Annotated:
+		if err = sp.bootColdIfCutOff(ref, rec); err == nil {
+			err = sp.discard(ctx, ref, rec, true)
+		}
+	case namesAnother(obj, rec.Snapshot.ID):
 		err = sp.discard(ctx, ref, rec, true)
 	case sp.now().Before(rec.AnnotatedAt.Add(sp.keepGrace)):
 	case !namesSnapshot(obj, rec.Snapshot.ID):
@@ -869,6 +951,9 @@ func (sp *Suspender) release(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 	if err := sp.unmark(ctx, ref, rec, false); err != nil {
 		return err
 	}
+	if err := sp.forgetRelease(ctx, ref); err != nil {
+		return err
+	}
 	sp.shim.mu.Lock()
 	orphan := false
 	if sp.shim.forgetSuspend(ref, rec.Snapshot.ID) {
@@ -890,6 +975,29 @@ func (sp *Suspender) release(ctx context.Context, ref nodeapi.Sandbox, rec suspe
 	}
 	sp.event(ctx, ref, rec.SandboxUID, ReasonSuspendSnapshotRestored, "the Pod's VM was restored from suspend snapshot "+rec.Snapshot.ID+"; the Sandbox is no longer pinned to node "+sp.node, false)
 	return nil
+}
+
+// forgetRelease takes off a Sandbox restored from its memory the annotation
+// the controller left when it released an earlier one.
+func (sp *Suspender) forgetRelease(ctx context.Context, ref nodeapi.Sandbox) error {
+	var err error
+	for range 3 {
+		var obj SandboxObject
+		obj, err = sp.api.Sandbox(ctx, ref)
+		if errors.Is(err, ErrSandboxNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, ok := obj.Annotations[workspaceapi.AnnotationSuspendReleased]; !ok {
+			return nil
+		}
+		if _, err = sp.api.SetAnnotation(ctx, ref, obj.ResourceVersion, workspaceapi.AnnotationSuspendReleased, nil); !errors.Is(err, ErrSandboxConflict) {
+			return err
+		}
+	}
+	return err
 }
 
 // discard deletes a suspend snapshot no Pod is to be restored from and its
@@ -946,43 +1054,6 @@ func cloneTerms(terms []corev1.NodeSelectorTerm) []corev1.NodeSelectorTerm {
 	out := make([]corev1.NodeSelectorTerm, len(terms))
 	for i, t := range terms {
 		out[i] = *t.DeepCopy()
-	}
-	return out
-}
-
-// pinTerms answers terms with each term also requiring the node named node,
-// so the Pod is scheduled there and still by every term it had: a node
-// affinity's terms are ORed and a term's requirements ANDed. A term's own
-// requirement on the node's name is replaced. No terms is one term that
-// requires the node.
-func pinTerms(terms []corev1.NodeSelectorTerm, node string) []corev1.NodeSelectorTerm {
-	pin := corev1.NodeSelectorRequirement{Key: nodeNameField, Operator: corev1.NodeSelectorOpIn, Values: []string{node}}
-	if len(terms) == 0 {
-		return []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{pin}}}
-	}
-	out := make([]corev1.NodeSelectorTerm, len(terms))
-	for i, t := range terms {
-		out[i] = *t.DeepCopy()
-		out[i].MatchFields = append(slices.DeleteFunc(out[i].MatchFields, func(r corev1.NodeSelectorRequirement) bool { return r.Key == nodeNameField }), pin)
-	}
-	return out
-}
-
-// unpinTerms answers terms without the requirement pinTerms adds for node,
-// dropping a term that requires nothing else.
-func unpinTerms(terms []corev1.NodeSelectorTerm, node string) []corev1.NodeSelectorTerm {
-	var out []corev1.NodeSelectorTerm
-	for _, t := range terms {
-		t = *t.DeepCopy()
-		t.MatchFields = slices.DeleteFunc(t.MatchFields, func(r corev1.NodeSelectorRequirement) bool {
-			return r.Key == nodeNameField && r.Operator == corev1.NodeSelectorOpIn && slices.Equal(r.Values, []string{node})
-		})
-		if len(t.MatchFields) == 0 {
-			t.MatchFields = nil
-		}
-		if len(t.MatchExpressions) > 0 || len(t.MatchFields) > 0 {
-			out = append(out, t)
-		}
 	}
 	return out
 }

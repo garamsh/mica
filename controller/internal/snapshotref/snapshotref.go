@@ -104,7 +104,8 @@ func notRestorable(snap *workspaceapi.SandboxSnapshot) string {
 
 // NodeFor answers the node a new Pod has to run on because its controlling Sandbox is created
 // from a SandboxSnapshot, which is stored on that node; empty when its owner is no Sandbox or
-// names none. A Sandbox that names a SandboxSnapshot that cannot be restored now refuses the Pod.
+// names none or had its suspend snapshot released. A Sandbox that names a SandboxSnapshot that
+// cannot be restored now refuses the Pod.
 func (c Checker) NodeFor(ctx context.Context, pod *corev1.Pod) (node, refusal string, err error) {
 	owner := metav1.GetControllerOf(pod)
 	if owner == nil || owner.Kind != sandboxKind || !strings.HasPrefix(owner.APIVersion, sandboxGroup+"/") {
@@ -118,7 +119,9 @@ func (c Checker) NodeFor(ctx context.Context, pod *corev1.Pod) (node, refusal st
 		return "", "", err
 	}
 	name, ok := annotations[workspaceapi.AnnotationFromSnapshot]
-	if !ok {
+	// A Sandbox whose suspend snapshot was released is not restored from its
+	// SandboxSnapshot, so nothing holds it to that one's node (ADR 0225).
+	if _, released := annotations[workspaceapi.AnnotationSuspendReleased]; !ok || released {
 		return "", "", nil
 	}
 	snap, err := c.reader.SandboxSnapshot(ctx, pod.Namespace, name)

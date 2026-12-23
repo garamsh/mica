@@ -321,7 +321,7 @@ func (s *Shim) bootInstead(ctx context.Context, c *container, stale string, refu
 	s.mu.Unlock()
 	runtime, ref := s.runtimes[c.Handler], nodeapi.Sandbox{Namespace: p.Namespace, Name: p.Name}
 	message := fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: the claim of volume %q does not match it: %s", from.ID, stale, status.Convert(refused).Message())
-	if err := suspends.discardMismatch(ctx, ref, p.UID, from.ID, message); err != nil {
+	if err := suspends.discardMismatch(ctx, ref, p.UID, from.ID, nil, message); err != nil {
 		return err
 	}
 	plan, err := s.planOf(ctx, p, nil)
@@ -330,6 +330,9 @@ func (s *Shim) bootInstead(ctx context.Context, c *container, stale string, refu
 	}
 	s.mu.Lock()
 	c.FromSnapshot, c.FromSuspend = nil, false
+	if c.Declared != nil {
+		plan.declared.Template = c.Declared.Template
+	}
 	c.Layout, c.Claims, c.Declared = plan.layout, plan.claims, plan.declared
 	err = s.save()
 	s.mu.Unlock()

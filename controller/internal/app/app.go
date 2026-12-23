@@ -16,10 +16,17 @@ import (
 	"strconv"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -35,6 +42,7 @@ import (
 	"github.com/garamsh/mica/controller/internal/snapshotref"
 	snapshotkube "github.com/garamsh/mica/controller/internal/snapshotref/kube"
 	"github.com/garamsh/mica/controller/internal/snapshotrelease"
+	"github.com/garamsh/mica/controller/internal/suspendrelease"
 	"github.com/garamsh/mica/controller/internal/webhook"
 	"github.com/garamsh/mica/lib/release"
 	"github.com/garamsh/mica/lib/workspaceapi"
@@ -87,6 +95,27 @@ func (c Config) validate() error {
 	return errors.Join(errs...)
 }
 
+// podMapper answers a Pod's mapping itself: the cache asks for it as the
+// manager is made, to select the Pods it holds, and the webhooks serve while
+// the API server is not reached.
+type podMapper struct{ meta.RESTMapper }
+
+func (m podMapper) RESTMapping(gk schema.GroupKind, versions ...string) (*meta.RESTMapping, error) {
+	if gk != corev1.SchemeGroupVersion.WithKind("Pod").GroupKind() {
+		return m.RESTMapper.RESTMapping(gk, versions...)
+	}
+	return &meta.RESTMapping{
+		Resource:         corev1.SchemeGroupVersion.WithResource("pods"),
+		GroupVersionKind: corev1.SchemeGroupVersion.WithKind("Pod"),
+		Scope:            meta.RESTScopeNamespace,
+	}, nil
+}
+
+func newRESTMapper(config *rest.Config, httpClient *http.Client) (meta.RESTMapper, error) {
+	mapper, err := apiutil.NewDynamicRESTMapper(config, httpClient)
+	return podMapper{mapper}, err
+}
+
 // Run serves the webhooks against the cluster restConfig reaches until ctx ends. Each webhook call
 // is measured and traced as ADR 0161 says; workspace.md §mica-controller's telemetry catalogues it.
 func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
@@ -100,6 +129,9 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	if err := workspaceapi.AddToScheme(scheme); err != nil {
 		return fmt.Errorf("scheme: %w", err)
 	}
+	if err := sandboxv1beta1.AddToScheme(scheme); err != nil {
+		return fmt.Errorf("scheme: %w", err)
+	}
 	registryClient, err := newRegistryClient(cfg.RegistryCAFile)
 	if err != nil {
 		return fmt.Errorf("registry client: %w", err)
@@ -109,7 +141,13 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 		return err
 	}
 	defer shutdownTelemetry(ctx, tel)
+	watchedPods, err := suspendrelease.PodsWatched()
+	if err != nil {
+		return fmt.Errorf("suspend release: %w", err)
+	}
 	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
+		Cache:                  cache.Options{ByObject: map[client.Object]cache.ByObject{&corev1.Pod{}: watchedPods}},
+		MapperProvider:         newRESTMapper,
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: cfg.MetricsAddress},
 		HealthProbeBindAddress: cfg.HealthAddress,
@@ -151,6 +189,10 @@ func Run(ctx context.Context, restConfig *rest.Config, cfg Config) error {
 	release := &snapshotrelease.Reconciler{Client: mgr.GetClient(), Events: mgr.GetEventRecorder("mica-controller")}
 	if err := release.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("snapshot release: %w", err)
+	}
+	suspended := &suspendrelease.Reconciler{Client: mgr.GetClient(), Pods: mgr.GetAPIReader(), Events: mgr.GetEventRecorder("mica-controller")}
+	if err := suspended.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("suspend release: %w", err)
 	}
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		return fmt.Errorf("healthz: %w", err)
