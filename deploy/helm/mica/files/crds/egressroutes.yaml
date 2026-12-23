@@ -104,6 +104,14 @@ spec:
                         provider's own, x-api-key for anthropic and authorization for openai.
                       type: string
                       enum: [x-api-key, authorization]
+                    remoteTools:
+                      description: >-
+                        With deny, the gateway refuses a request that asks the model API to run,
+                        fetch or store something itself, such as a web search, an MCP server, a
+                        plugin or an image by URL, which carries the prompt around the
+                        workspace's egress policy. Absent, allow.
+                      type: string
+                      enum: [allow, deny]
                     limits:
                       type: object
                       properties:

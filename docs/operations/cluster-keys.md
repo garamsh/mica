@@ -9,6 +9,7 @@ Checked by reading `lib/workspaceapi/egressroutes.yaml`, `deploy/helm/mica/` and
 - The gateway's key
 - Registering a route
 - A gateway of many models
+- Tools the model API runs itself
 - Replacing a key
 - Removing a route
 - A Secret kept by External Secrets
@@ -113,6 +114,14 @@ spec:
 ```
 
 Upgrade the chart before you write such a route. The `EgressRoute` CRD of an older chart does not have the two fields, so the API server drops them: `kubectl`'s default strict validation refuses the manifest, and a client that does not ask for strict validation writes the route without them and gets no error. Such a route reads `Ready` `True`, and its requests go to the host's `/v1/messages` with the provider's own header.
+
+## Tools the model API runs itself
+
+A model API that searches the web, fetches a page, calls an MCP server or runs a plugin does so from its own network, so the prompt leaves around the workspace's `EgressPolicy`. `llm.remoteTools: deny` has the gateway refuse, with 403, a request that asks the model API to run, fetch or store something itself: web search, an MCP server, a plugin or an image by URL among them. `allow`, and a route without the setting, send every request on as before. [sluice ADR 0018](https://github.com/garamsh/sluice/blob/9af446101b4a584804f89219a56f8df343a20936/docs/architecture/adr/0018-an-llm-secret-may-deny-the-tools-a-model-api-runs-itself-and-with-deny-only-a-tool-known-to-run-at-the-client-passes.md) says exactly what passes and what stops.
+
+With `deny`, a client's features that rely on the model API stop working: Claude Code's web search is one, and on OpenAI's Responses API every built-in tool, `shell` and `apply_patch` included. A tool the client runs itself keeps working, its own MCP servers' among them. The prompt still goes to the model API, and through a gateway of many models to whichever provider serves the model; what an allowed model name has that side do, and what the model API's account is set to store or forward, is not stopped.
+
+Upgrade the chart before a route states `remoteTools`, and with it a `gateway.image.tag` the cluster sets itself. An older `EgressRoute` CRD does not have the field, so a client that does not ask for strict validation writes the route without it: the route reads `Ready` `True` and allows everything. A gateway from before the setting refuses the whole table that holds it.
 
 ## Replacing a key
 
