@@ -916,6 +916,37 @@ func TestTheNodeAddsNothingToTermsAReleaseRestored(t *testing.T) {
 	}
 }
 
+// A node that lost its record of a snapshot takes the pin off from what the
+// annotation says, so a later suspend does not record it as the Sandbox's own
+// and a release then leaves none.
+func TestAPinWithoutARecordIsNotKeptByALaterRelease(t *testing.T) {
+	lost := func(t *testing.T, edit func(*workspaceapi.SuspendSnapshot)) *suspendFixture {
+		f := newSuspendFixture(t)
+		f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+		require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
+		named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
+		require.NoError(t, err)
+		edit(&named)
+		f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = named.String()
+		require.True(t, f.shim.forgetSuspend(ws1, "suspend-pod-1"), "the setup: the record is lost")
+		f.sandbox().OperatingMode = "Running"
+		startPod(t, f.client, "pod-2", "ctr-2")
+		return f
+	}
+
+	f := lost(t, func(*workspaceapi.SuspendSnapshot) {})
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	require.NoError(t, f.endPod(t, "pod-2", "ctr-2"))
+	require.True(t, suspendpin.Pinned(f.sandbox().NodeSelectorTerms, testNode), "the setup: pinned by the later suspend")
+	f.release()
+	assert.Equal(t, []corev1.NodeSelectorTerm{userTerm}, f.sandbox().NodeSelectorTerms)
+
+	t.Run("an annotation of v0.3.2 says nothing, so the pin stays", func(t *testing.T) {
+		f := lost(t, func(n *workspaceapi.SuspendSnapshot) { n.TemplateDigest = "" })
+		assert.True(t, suspendpin.Pinned(f.sandbox().NodeSelectorTerms, testNode))
+	})
+}
+
 // keep, the other half of a cut-off suspend: a Kill that finds its Sandbox no
 // longer Suspended discards the record and has the next Pod boot cold.
 func TestAKillAfterACutOffSuspendBootsTheNextPodCold(t *testing.T) {

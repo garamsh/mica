@@ -46,11 +46,15 @@ func Replaced(original []corev1.NodeSelectorTerm) (json.RawMessage, error) {
 
 // Restore answers current with node's pin taken off, and with the requirements
 // on a node's name that PinTerms replaced put back from original, the terms
-// before the pin, or nil where it replaced none. Each pinned term takes them
-// from the original term of its match expressions, and one whose expressions
-// changed since from the original in its place. A term without the pin is left
+// before the pin, or nil where it replaced none. A term without the pin is left
 // as it is, one that requires nothing is dropped, and terms already equal to
 // original are left, so restoring twice adds nothing.
+//
+// A pinned term takes the requirements of the original term of its match
+// expressions, in order where as many terms have them as had them. Where that
+// does not say which one it was, one of them removed or its expressions edited,
+// it takes those of every one it may have been: together they can allow fewer
+// nodes than the user's term did, or none, and never one it forbade.
 func Restore(current, original []corev1.NodeSelectorTerm, node string) []corev1.NodeSelectorTerm {
 	switch {
 	case equality.Semantic.DeepEqual(current, original):
@@ -61,41 +65,60 @@ func Restore(current, original []corev1.NodeSelectorTerm, node string) []corev1.
 	pinned := func(t corev1.NodeSelectorTerm) bool {
 		return slices.ContainsFunc(t.MatchFields, func(r corev1.NodeSelectorRequirement) bool { return isPin(r, node) })
 	}
-	from := map[int]int{} // a pinned term of current to its term of original
-	taken := map[int]bool{}
-	for i, t := range current {
-		for j, o := range original {
-			if pinned(t) && !taken[j] && equality.Semantic.DeepEqual(t.MatchExpressions, o.MatchExpressions) {
-				from[i], taken[j] = j, true
-				break
+	same := func(a, b corev1.NodeSelectorTerm) bool {
+		return equality.Semantic.DeepEqual(a.MatchExpressions, b.MatchExpressions)
+	}
+	// of answers the indices of the original terms with t's expressions, and
+	// of the pinned current ones.
+	of := func(t corev1.NodeSelectorTerm) (was, is []int) {
+		for i, o := range original {
+			if same(t, o) {
+				was = append(was, i)
 			}
 		}
+		for i, c := range current {
+			if pinned(c) && same(t, c) {
+				is = append(is, i)
+			}
+		}
+		return was, is
 	}
-	for i, t := range current {
-		if _, ok := from[i]; !ok && pinned(t) && i < len(original) && !taken[i] {
-			from[i], taken[i] = i, true
+	// unsure are the original terms whose expressions no longer say which
+	// current term each one is.
+	var unsure []int
+	for i, o := range original {
+		if was, is := of(o); len(was) != len(is) {
+			unsure = append(unsure, i)
 		}
 	}
 	var out []corev1.NodeSelectorTerm
 	for i, t := range current {
+		if !pinned(t) {
+			out = append(out, t)
+			continue
+		}
+		from, is := of(t)
+		switch {
+		case len(from) == 0:
+			from = unsure
+		case len(from) == len(is):
+			from = []int{from[slices.Index(is, i)]}
+		}
 		t = *t.DeepCopy()
-		if pinned(t) {
-			t.MatchFields = slices.DeleteFunc(t.MatchFields, func(r corev1.NodeSelectorRequirement) bool { return isPin(r, node) })
-			if j, ok := from[i]; ok {
-				for _, r := range original[j].MatchFields {
-					if onName(r) {
-						t.MatchFields = append(t.MatchFields, *r.DeepCopy())
-					}
+		t.MatchFields = slices.DeleteFunc(t.MatchFields, func(r corev1.NodeSelectorRequirement) bool { return isPin(r, node) })
+		for _, j := range from {
+			for _, r := range original[j].MatchFields {
+				if onName(r) && !slices.ContainsFunc(t.MatchFields, func(h corev1.NodeSelectorRequirement) bool { return equality.Semantic.DeepEqual(h, r) }) {
+					t.MatchFields = append(t.MatchFields, *r.DeepCopy())
 				}
 			}
-			if len(t.MatchFields) == 0 {
-				t.MatchFields = nil
-			}
-			if len(t.MatchExpressions) == 0 && len(t.MatchFields) == 0 {
-				continue
-			}
 		}
-		out = append(out, t)
+		if len(t.MatchFields) == 0 {
+			t.MatchFields = nil
+		}
+		if len(t.MatchExpressions) > 0 || len(t.MatchFields) > 0 {
+			out = append(out, t)
+		}
 	}
 	return out
 }

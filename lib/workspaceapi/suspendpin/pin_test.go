@@ -56,7 +56,7 @@ func TestRestore_PutsBackWhatThePinReplaced(t *testing.T) {
 	edited := []corev1.NodeSelectorTerm{{MatchExpressions: zone("b"), MatchFields: pinned[0].MatchFields}, pinned[1]}
 	got := suspendpin.Restore(edited, original, "n1")
 	require.Len(t, got, 2)
-	assert.Equal(t, original[0].MatchFields, got[0].MatchFields, "one edited since, by its place")
+	assert.Equal(t, original[0].MatchFields, got[0].MatchFields, "the one edited since, the only one it can have been")
 	assert.Equal(t, original[1], got[1])
 }
 
@@ -68,4 +68,27 @@ func TestReplaced_HoldsTheTermsOnlyWhereThePinReplacesSomething(t *testing.T) {
 	raw, err = suspendpin.Replaced(suspendpin.PinTerms(nil, "n1"))
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "metadata.name")
+}
+
+// Terms of the same expressions cannot be told apart once pinned, so a
+// survivor of them may allow no node one of them forbade.
+func TestRestore_AllowsNoForbiddenNodeWhereATermCannotBeTold(t *testing.T) {
+	forbid := func(node string) corev1.NodeSelectorTerm {
+		return corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpNotIn, Values: []string{node}}}}
+	}
+	original := []corev1.NodeSelectorTerm{forbid("x"), forbid("y")}
+	pinned := suspendpin.PinTerms(original, "n1")
+	both := append(forbid("x").MatchFields, forbid("y").MatchFields...)
+
+	got := suspendpin.Restore(pinned[1:], original, "n1")
+	require.Len(t, got, 1)
+	assert.Equal(t, both, got[0].MatchFields)
+	assert.Equal(t, got, suspendpin.Restore(got, original, "n1"), "twice adds nothing")
+
+	edited := *pinned[0].DeepCopy()
+	edited.MatchExpressions = []corev1.NodeSelectorRequirement{{Key: "zone", Operator: corev1.NodeSelectorOpExists}}
+	got = suspendpin.Restore([]corev1.NodeSelectorTerm{edited, pinned[1]}, original, "n1")
+	require.Len(t, got, 2)
+	assert.Equal(t, both, got[0].MatchFields, "the edited one")
+	assert.Equal(t, both, got[1].MatchFields, "and the one left of its expressions")
 }

@@ -94,12 +94,12 @@ func Of(spec corev1.PodSpec) (*Declaration, error) {
 }
 
 // TemplateDigest answers a digest of what a podTemplate declares that a
-// suspend snapshot of its VM is restored into, taking an empty list or map as
-// an absent one, as a typed client writes a Sandbox back without it: what Of answers, each limit by
+// suspend snapshot of its VM is restored into: what Of answers, each limit by
 // its size however it is written, each container's image and the runtime
-// class. Two specs of one digest declare the same. It is for comparing a
-// Sandbox's podTemplate with itself at another time, not with a Pod, whose
-// spec the API server has filled in.
+// class. An empty list or map counts as an absent one, as a typed client
+// writes a Sandbox back without it. Two specs of one digest declare the same.
+// It is for comparing a Sandbox's podTemplate with itself at another time, not
+// with a Pod, whose spec the API server has filled in.
 func TemplateDigest(spec corev1.PodSpec) (string, error) {
 	spec, err := normalised(spec)
 	if err != nil {

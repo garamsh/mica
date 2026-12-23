@@ -3,6 +3,7 @@ package node
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -543,6 +544,38 @@ func (sp *Suspender) unmark(ctx context.Context, ref nodeapi.Sandbox, rec suspen
 	return err
 }
 
+// unpinNamed takes off the Sandbox the pin of a snapshot this node holds no
+// record of, from what named, its annotation, says the pin replaced. Without a
+// digest or terms an annotation says nothing of that, as one of v0.3.2 or
+// before, and the pin is left: the requirement may be the user's (ADR 0225).
+func (sp *Suspender) unpinNamed(ctx context.Context, ref nodeapi.Sandbox, named workspaceapi.SuspendSnapshot) error {
+	var original []corev1.NodeSelectorTerm
+	switch {
+	case len(named.TermsBeforePin) > 0:
+		if err := json.Unmarshal(named.TermsBeforePin, &original); err != nil {
+			sp.log.Warn("leave the pin of a suspend snapshot whose terms before it cannot be read", "namespace", ref.Namespace, "name", ref.Name, "error", err)
+			return nil
+		}
+	case !suspendpin.Comparable(named.TemplateDigest):
+		return nil
+	}
+	var err error
+	for range 3 {
+		var obj SandboxObject
+		if obj, err = sp.api.Sandbox(ctx, ref); err != nil {
+			return err
+		}
+		want := suspendpin.Restore(obj.NodeSelectorTerms, original, named.Node)
+		if termsEqual(want, obj.NodeSelectorTerms) {
+			return nil
+		}
+		if _, err = sp.api.SetNodeSelectorTerms(ctx, ref, obj.ResourceVersion, want); !errors.Is(err, ErrSandboxConflict) {
+			return err
+		}
+	}
+	return err
+}
+
 // putSuspend records rec, a copy of it, as the Sandbox's suspend snapshot.
 func (s *Shim) putSuspend(ref nodeapi.Sandbox, rec *suspendSnapshot) error {
 	s.mu.Lock()
@@ -732,7 +765,7 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 	}
 	named, err := workspaceapi.ParseSuspendSnapshot(value)
 	if err != nil {
-		return nil, true, sp.discardMismatch(ctx, ref, uid, "", fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
+		return nil, true, sp.discardMismatch(ctx, ref, uid, "", nil, fmt.Sprintf("the annotation %s is not a suspend snapshot: %v", workspaceapi.AnnotationSuspendSnapshot, err))
 	}
 	rec := sp.shim.suspendRecord(ref)
 	held := rec != nil && rec.Snapshot.ID == named.SnapshotID && rec.Snapshot.Digest == named.Digest
@@ -756,7 +789,7 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 		if rec != nil && rec.Snapshot.ID == named.SnapshotID {
 			owned = named.SnapshotID
 		}
-		return nil, true, sp.discardMismatch(ctx, ref, uid, owned, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
+		return nil, true, sp.discardMismatch(ctx, ref, uid, owned, &named, fmt.Sprintf("the Sandbox's suspend snapshot %s is not restored: %s", named.SnapshotID, why))
 	}
 	switch {
 	case !rec.Annotated:
@@ -774,11 +807,18 @@ func (sp *Suspender) toRestore(ctx context.Context, ref nodeapi.Sandbox, uid, ha
 
 // discardMismatch lets a Pod boot though its Sandbox names a suspend snapshot
 // that does not match it: the snapshot the node holds under owned, if any, is
-// deleted with its record and its pin taken off the Sandbox, a Warning Event
+// deleted with its record and its pin taken off the Sandbox, which without a
+// record is taken off as named, what the annotation says, holds it; a Warning
+// Event
 // naming the mismatch is recorded on the Pod, and the annotation is left,
 // which the Sandbox's owner clears. What fails is answered as unavailable, and
 // the kubelet tries again.
-func (sp *Suspender) discardMismatch(ctx context.Context, ref nodeapi.Sandbox, uid, owned, message string) error {
+func (sp *Suspender) discardMismatch(ctx context.Context, ref nodeapi.Sandbox, uid, owned string, named *workspaceapi.SuspendSnapshot, message string) error {
+	if owned == "" && named != nil {
+		if err := sp.unpinNamed(ctx, ref, *named); err != nil {
+			return status.Errorf(codes.Unavailable, "take the pin of suspend snapshot %s off the Sandbox: %v", named.SnapshotID, err)
+		}
+	}
 	if owned != "" {
 		if rec := sp.shim.suspendRecord(ref); rec != nil && rec.Snapshot.ID == owned {
 			if err := sp.unmark(ctx, ref, *rec, true); err != nil {
