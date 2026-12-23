@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -227,6 +228,27 @@ func TestASuspendedVMWithAClaimDoesNotRunAfterItsSnapshot(t *testing.T) {
 	require.Len(t, restore.GetClaims(), 1)
 	assert.True(t, proto.Equal(&v1alpha2.ClaimPath{Volume: "work", HostPath: at}, restore.GetClaims()[0]), "%v", restore.GetClaims())
 	assert.NotContains(t, f.rt.created, "pod-2")
+}
+
+// An exec a suspend cuts off while its reader takes none of its output is
+// answered 137 to containerd.
+func TestAnExecASuspendCutsOffWithItsOutputHeldBackEnds137(t *testing.T) {
+	f := newClaimFixture(t)
+	fifo, r := openReader(t)
+	id := startExec(t, f.client, f.shim, fifo)
+	awaitRelay(t, r)
+	// The command still runs: the suspend's stop of the VM is what ends it.
+	f.rt.mu.Lock()
+	f.rt.execs[id].output = bytes.Repeat([]byte("x"), 1<<20)
+	f.rt.mu.Unlock()
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+
+	// The container's Kill, as the kubelet's of a Suspended Sandbox's Pod.
+	_, err := f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
+	require.NoError(t, err)
+	require.Contains(t, f.rt.callsMade(), "StopMachine pod-1", "the setup: the suspend stopped the VM")
+	blocked(t, r)
+	assert.Equal(t, uint32(exitCutShort), waitFor(t, f.client, "ctr-1", "e1").GetExit().GetStatus())
 }
 
 // Each Kill of the Pod after the one that kept the VM finds it ended: no wake
