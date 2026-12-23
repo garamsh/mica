@@ -28,6 +28,16 @@ if [ "${1:-}" = logs ]; then
     kubectl -n mica-system logs "$pod" --all-containers --prefix --tail=400
     kubectl -n mica-system logs "$pod" --all-containers --prefix --tail=200 --previous
   done
+  # micad's report of a VMM that ended, from the whole log, which the tails above may have passed.
+  for pod in $(kubectl -n mica-system get pods -o name); do
+    kubectl -n mica-system logs "$pod" --all-containers --prefix | grep 'VMM ended\|VMM exited'
+  done
+  # The files of each Machine that is still on the node.
+  find /var/lib/mica -path '*/machines/*' \( -name supervisor.log -o -name firecracker.log -o -name vmm.log \) \
+    -print -exec tail -n 40 {} \;
+  dmesg -T | tail -300
+  free -m
+  cat /proc/pressure/memory /proc/pressure/io
   findmnt -R /mnt/mica-e2e
   losetup -l
   df -h
