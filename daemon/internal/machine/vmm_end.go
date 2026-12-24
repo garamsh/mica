@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -14,8 +15,9 @@ import (
 // vmmEndPoll, until ctx ends. The supervisor exits with its VMM (ADR 0003), so
 // a Machine with no supervisor has no VMM. It also starts the Machines Restore
 // marked for a restart once the Start Permitter permits starts, which is when
-// the fencing deadline is first armed in the boot (ADR 0062), and it returns
-// when those starts have ended.
+// the fencing deadline is first armed in the boot (ADR 0062), and it ends the
+// VMMs that a call could not (ADR 0226). It returns when those starts and ends
+// have ended.
 func (s *service) Watch(ctx context.Context) {
 	defer s.restarts.Wait()
 	tick := time.NewTicker(s.vmmEndPoll)
@@ -23,6 +25,7 @@ func (s *service) Watch(ctx context.Context) {
 	for {
 		s.observeEnds(ctx)
 		s.restartDue(ctx, false)
+		s.endPending(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -64,6 +67,82 @@ func (s *service) restartDue(ctx context.Context, wait bool) {
 	}
 	if wait {
 		started.Wait()
+	}
+}
+
+// endPending ends the VMM of each Machine marked EndPending, side by side, since
+// one that still does not end takes as long as the call that marked it waited.
+// A Machine a call or an earlier pass holds is left to it.
+func (s *service) endPending(ctx context.Context) {
+	s.mu.Lock()
+	var pending []MachineID
+	for id, rec := range s.records {
+		if m := rec.Machine; m != nil && rec.Unreadable == "" && m.EndPending {
+			pending = append(pending, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range pending {
+		unlock, ok := s.tryLock(id)
+		if !ok {
+			continue
+		}
+		s.restarts.Go(func() {
+			defer unlock()
+			s.endLater(ctx, id)
+		})
+	}
+}
+
+// endLater ends the VMM that an earlier call could not and does what that call
+// would have done next: the Machine of a failed restore ceases to exist, with
+// the failure kept under its request, and any other is Stopped, one that a
+// Delete could not end too. While the VMM does not end, the Machine stays
+// Faulted with its reason. The caller holds the Machine's lock.
+func (s *service) endLater(ctx context.Context, id MachineID) {
+	rec, err := s.machine(id)
+	if err != nil || !rec.Machine.EndPending {
+		return
+	}
+	ctx, cancel := s.accepted(ctx, 0)
+	defer cancel()
+	if err := s.supervisor.Terminate(ctx, id); err != nil {
+		s.warnUnended(id, err)
+		return
+	}
+	s.mu.Lock()
+	delete(s.endWarned, id)
+	s.mu.Unlock()
+	if asked := rec.Request; asked.Snapshot != "" && asked.Failure != nil {
+		asked.FailedAt = s.clock.Now()
+		err = s.remove(ctx, id, rec, &asked)
+	} else {
+		err = s.stopped(ctx, id, rec)
+	}
+	if err != nil {
+		slog.Warn("the VMM of a Faulted Machine has ended, and not all it held is released", "machine", id, "error", err)
+		return
+	}
+	slog.Info("ended the VMM of a Faulted Machine, which a call could not", "machine", id)
+}
+
+// unendedEvery is how often the log repeats that a VMM still does not end, which
+// each pass of Watch finds anew.
+const unendedEvery = 10 * time.Minute
+
+// warnUnended logs that the Machine's VMM still does not end, once per
+// unendedEvery.
+func (s *service) warnUnended(id MachineID, err error) {
+	now := s.monotonic()
+	s.mu.Lock()
+	last, warned := s.endWarned[id]
+	due := !warned || now.Sub(last) >= unendedEvery
+	if due {
+		s.endWarned[id] = now
+	}
+	s.mu.Unlock()
+	if due {
+		slog.Warn("the VMM of a Faulted Machine still does not end; it is tried again", "machine", id, "error", err)
 	}
 }
 

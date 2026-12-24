@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -64,7 +65,9 @@ type Config struct {
 	Cgroup string
 	// VMMCgroup is the cgroup v2 directory under which each VMM gets a cgroup
 	// of its own, created before its supervisor starts and removed after the
-	// VMM has ended (ADR 0015). It must be outside micad's cgroup. Empty means
+	// VMM has ended (ADR 0015). It must be outside micad's cgroup. Beside it, in
+	// directories of its name with a suffix, are the cgroups of the page servers
+	// and of the Machines that are being ended (ADR 0226). Empty means
 	// DefaultVMMCgroup.
 	VMMCgroup string
 	// CgroupRoot is the mount point of the cgroup v2 hierarchy, which the
@@ -255,7 +258,7 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			_ = a.removeVMMCgroup(id)
 		}
 	}()
-	cgroups, err := a.placeCgroups(id, dir, process.Cgroup)
+	cgroups, err := a.placeCgroups(id, dir, process.Cgroup, process.PageServer != nil)
 	if err != nil {
 		return err
 	}
@@ -350,7 +353,7 @@ func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machi
 			RunDirInPath:     machine.InRunDir,
 			Cgroup:           cgroups.vmm,
 			HostDirectory:    toHostDirectory(process, runDir),
-			PageServer:       toPageServer(process, runDir),
+			PageServer:       toPageServer(process, runDir, cgroups.pageServer),
 		})
 		return err
 	})
@@ -389,6 +392,13 @@ func (a *Adapter) SetExpiry(ctx context.Context, id machine.MachineID, expiry fe
 	})
 }
 
+// leaveLimits is liftLimits for an end that goes on without it, only slower.
+func (a *Adapter) leaveLimits(id machine.MachineID) {
+	if err := a.liftLimits(id); err != nil {
+		slog.Warn("a Machine that is ending stays under its CPU limit", "machine", id, "error", err)
+	}
+}
+
 // Terminate implements fencing.Supervisors. It kills the supervisor through a
 // pidfd taken from its socket and returns once the supervisor, its VMM and
 // every process of its namespace have ended.
@@ -402,6 +412,13 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	if isAbsent(err) {
 		// A supervisor that ended by itself, which no listing has seen yet.
 		a.removeEnded(id, sock)
+		// A supervisor whose VMM has not ended yet, killed before or by its
+		// expiry, is absent too.
+		a.leaveLimits(id)
+		if err := waitCgroupsEmpty(a.cgroupsOf(id), endTimeout); err != nil {
+			return fmt.Errorf("wait for the processes of %q to end: %w", id, err)
+		}
+		a.removeEnded(id, sock)
 		return nil
 	}
 	if err != nil {
@@ -412,6 +429,7 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	if err := unix.PidfdSendSignal(h.supFD, unix.SIGKILL, nil, 0); err != nil && !errors.Is(err, unix.ESRCH) {
 		return fmt.Errorf("kill the supervisor of %q: %w", id, err)
 	}
+	a.leaveLimits(id)
 	if err := waitReadable(h.supFD, endTimeout); err != nil {
 		return fmt.Errorf("wait for the supervisor of %q to end: %w", id, err)
 	}
@@ -684,9 +702,9 @@ func tail(raw []byte, n int) string {
 }
 
 // toPageServer is the page server of a process description as the supervisor
-// is asked to start it, its socket a file in the run directory (ADR 0177); nil
-// for a process with none.
-func toPageServer(p machine.ProcessDescription, runDir string) *pb.PageServer {
+// is asked to start it, its socket a file in the run directory (ADR 0177) and
+// its cgroup its own (ADR 0226); nil for a process with none.
+func toPageServer(p machine.ProcessDescription, runDir, cgroup string) *pb.PageServer {
 	if p.PageServer == nil {
 		return nil
 	}
@@ -694,6 +712,11 @@ func toPageServer(p machine.ProcessDescription, runDir string) *pb.PageServer {
 		Index:  p.PageServer.Index,
 		Chunks: p.PageServer.Chunks,
 		Socket: filepath.Join(runDir, machine.PageServerSocket),
+
+		Cgroup:      cgroup,
+		MemoryBytes: p.PageServer.Limits.MemoryBytes,
+		Tasks:       p.PageServer.Limits.Tasks,
+		Cpus:        p.PageServer.Limits.CPUs,
 	}
 }
 

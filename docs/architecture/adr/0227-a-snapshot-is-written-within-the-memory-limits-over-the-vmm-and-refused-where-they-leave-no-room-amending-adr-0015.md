@@ -21,7 +21,7 @@ The 32 MiB are a chosen margin, not a measured minimum.
 
 ## What this amends
 
-- [ADR 0015](./0015-the-supervisor-confines-every-vmm-process-the-same-way.md): the VMM's cgroup has `memory.high` beside `memory.max`. A page server in a cgroup of its own (ADR 0226) has none.
+- [ADR 0015](./0015-the-supervisor-confines-every-vmm-process-the-same-way.md): the VMM's cgroup has `memory.high` beside `memory.max`. A page server in a cgroup of its own ([ADR 0226](./0226-a-restores-page-server-runs-in-a-cgroup-of-its-own-outside-the-pods-and-a-machine-that-is-ended-leaves-its-cpu-limits-first-amending-adr-0015-and-adr-0177-item-3.md)) has none.
 
 ## Consequences
 
