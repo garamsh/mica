@@ -45,7 +45,7 @@ func TestCheck(t *testing.T) {
 			state := t.TempDir()
 			require.NoError(t, os.WriteFile(statedir.Cgroup(state), []byte(own), 0o600))
 
-			err := snapshotroom.Check(statedir.Run(state), 0)
+			err := snapshotroom.Check(statedir.Run(state), 0, 0)
 
 			if c.refused {
 				assert.ErrorContains(t, err, "on cgroup "+pod+" leaves")
@@ -59,7 +59,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestCheck_AMachineWithNoRecordedCgroupIsNotChecked(t *testing.T) {
-	assert.NoError(t, snapshotroom.Check(statedir.Run(t.TempDir()), 0))
+	assert.NoError(t, snapshotroom.Check(statedir.Run(t.TempDir()), 0, 0))
 }
 
 // A limit that is not the Pod's own, such as a QoS slice's or the node's, is
@@ -75,7 +75,7 @@ func TestCheck_ALimitAboveThePodIsNamedWithoutAdvisingThePod(t *testing.T) {
 	state := t.TempDir()
 	require.NoError(t, os.WriteFile(statedir.Cgroup(state), []byte(own), 0o600))
 
-	err := snapshotroom.Check(statedir.Run(state), 0)
+	err := snapshotroom.Check(statedir.Run(state), 0, 0)
 
 	assert.ErrorContains(t, err, "on cgroup "+slice+" leaves 4 MiB")
 	assert.NotContains(t, err.Error(), "give the Pod more memory")
@@ -89,21 +89,33 @@ func TestCheck_TheVMMCgroupOfAMachineThatNamesNoneIsChecked(t *testing.T) {
 	state := t.TempDir()
 	require.NoError(t, os.WriteFile(statedir.VMMCgroup(state), []byte(vmm), 0o600))
 
-	assert.ErrorContains(t, snapshotroom.Check(statedir.Run(state), 0), "on cgroup "+vmm)
+	assert.ErrorContains(t, snapshotroom.Check(statedir.Run(state), 0, 0), "on cgroup "+vmm)
 }
 
-// The write of a lazily restored guest faults in what it has not read, which
-// counts against the limit beside what is resident now.
-func TestCheck_GuestMemoryALazyRestoreHasNotReadIsNeededToo(t *testing.T) {
-	vmm := filepath.Join(t.TempDir(), "vmm")
-	group(t, vmm, "402653184", 100, 0, 0)
-	require.NoError(t, os.WriteFile(filepath.Join(vmm, "memory.stat"), fmt.Appendf(nil, "anon %d\nfile 0\n", 90<<20), 0o600))
+// lazyUnder is the run directory of a lazily restored VMM holding 100 MiB of
+// guest memory, under a slice with 1 GiB free.
+func lazyUnder(t *testing.T) string {
+	t.Helper()
+	slice := filepath.Join(t.TempDir(), "kubepods")
+	vmm := filepath.Join(slice, "pod1", "container", "vmm")
+	group(t, vmm, "max", 100, 0, 0)
+	require.NoError(t, os.WriteFile(filepath.Join(vmm, "memory.stat"), fmt.Appendf(nil, "anon %d\nfile 0\n", 100<<20), 0o600))
+	group(t, filepath.Dir(vmm), "max", 100, 0, 0)
+	group(t, filepath.Join(slice, "pod1"), "max", 100, 0, 0)
+	group(t, slice, "8589934592", 7168, 0, 0)
 	state := t.TempDir()
 	require.NoError(t, os.WriteFile(statedir.VMMCgroup(state), []byte(vmm), 0o600))
-	run := statedir.Run(state)
+	return statedir.Run(state)
+}
 
-	// 284 MiB are free: a 256 MiB guest has 166 MiB unread, and a 512 MiB
-	// guest 422 MiB.
-	assert.NoError(t, snapshotroom.Check(run, 256<<20))
-	assert.ErrorContains(t, snapshotroom.Check(run, 512<<20), "422 of it guest memory not yet read")
+// The write of a lazily restored guest faults in only what the snapshot
+// stores: the rest is the kernel's zero page, which charges nothing.
+func TestCheck_AnIdleLazilyRestoredGuestNeedsOnlyWhatItsSnapshotStores(t *testing.T) {
+	assert.NoError(t, snapshotroom.Check(lazyUnder(t), 4<<30, 200<<20))
+}
+
+func TestCheck_AFullLazilyRestoredGuestIsRefused(t *testing.T) {
+	err := snapshotroom.Check(lazyUnder(t), 4<<30, 4<<30)
+
+	assert.ErrorContains(t, err, "3996 of it guest memory the write may still read")
 }

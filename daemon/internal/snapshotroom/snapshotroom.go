@@ -37,12 +37,13 @@ func (e shortError) Error() string        { return string(e) }
 func (e shortError) Is(target error) bool { return target == machine.ErrPreconditionFailed }
 
 // Check fails when a memory limit over the VMM of the Machine whose run
-// directory is runDir leaves less than the write of a snapshot takes beside
+// directory is runDir leaves less than the write of a snapshot may take beside
 // what the kernel cannot reclaim: Bytes, and for a VMM that reads its guest
-// memory as it is first touched, given that memory's size as lazyGuest, what
-// it has not read yet, which the write faults in. A Machine whose state
-// records no cgroup is not checked.
-func Check(runDir string, lazyGuest uint64) error {
+// memory as it is first touched, what the write may still have it read. That
+// VMM is given as lazyGuest, its guest memory's size, and stored, the bytes of
+// the chunks the snapshot it was restored from holds; both are 0 for any
+// other. A Machine whose state records no cgroup is not checked.
+func Check(runDir string, lazyGuest, stored uint64) error {
 	state := statedir.Of(runDir)
 	own, err := record(statedir.Cgroup(state))
 	if err != nil {
@@ -61,13 +62,16 @@ func Check(runDir string, lazyGuest uint64) error {
 	}
 	var faultIn int64
 	if lazyGuest > 0 {
-		// The VMM cgroup's anonymous memory is the guest memory already read
-		// and the VMM's own few MiB, which Bytes covers.
+		// What the write may read is at most the guest memory not resident,
+		// the VMM cgroup's anonymous memory being that read already and the
+		// VMM's own few MiB, which Bytes covers, and at most what the
+		// snapshot stores: a page it stores no chunk of is mapped with the
+		// kernel's zero page, which charges nothing.
 		figures, err := stat(vmm)
 		if err != nil {
 			return fmt.Errorf("read the memory of %s: %w", vmm, err)
 		}
-		faultIn = max(int64(lazyGuest)-figures["anon"], 0)
+		faultIn = max(min(int64(lazyGuest)-figures["anon"], int64(stored)), 0)
 	}
 	for dir := vmm; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		limit, err := os.ReadFile(filepath.Join(dir, "memory.max"))
@@ -90,7 +94,7 @@ func Check(runDir string, lazyGuest uint64) error {
 		}
 		msg := fmt.Sprintf("not enough memory to write a snapshot: the limit of %s MiB on cgroup %s leaves %d MiB, and the write takes %d", mib(strings.TrimSpace(string(limit))), dir, max(room, 0)>>20, (Bytes+faultIn)>>20)
 		if faultIn > 0 {
-			msg += fmt.Sprintf(", %d of it guest memory not yet read from the snapshot the VM was restored from", faultIn>>20)
+			msg += fmt.Sprintf(", %d of it guest memory the write may still read from the snapshot the VM was restored from", faultIn>>20)
 		}
 		// The Pod's own limit is the one on the parent of the Machine's
 		// cgroup; no other is raised by giving the Pod more.

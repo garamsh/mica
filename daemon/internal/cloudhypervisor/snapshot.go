@@ -40,7 +40,7 @@ func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.Dr
 	if err != nil {
 		return machine.DriverSnapshot{}, err
 	}
-	if err := snapshotroom.Check(dir, 0); err != nil {
+	if err := snapshotroom.Check(dir, 0, 0); err != nil {
 		return machine.DriverSnapshot{}, err
 	}
 	files := make([]string, 0, len(snapshotNames))

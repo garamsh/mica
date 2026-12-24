@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -51,11 +52,11 @@ func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.Dr
 		return machine.DriverSnapshot{}, err
 	}
 	c := newClient(filepath.Join(dir, vmmconfig.APISocket))
-	lazy, err := lazyGuest(ctx, c, dir)
+	guest, stored, err := lazyGuest(ctx, c, dir)
 	if err != nil {
 		return machine.DriverSnapshot{}, err
 	}
-	if err := snapshotroom.Check(dir, lazy); err != nil {
+	if err := snapshotroom.Check(dir, guest, stored); err != nil {
 		return machine.DriverSnapshot{}, err
 	}
 	err = c.do(ctx, "PUT", "/snapshot/create", map[string]any{
@@ -78,21 +79,27 @@ func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.Dr
 }
 
 // lazyGuest is the guest memory's size of a VMM, of the run directory dir,
-// that was restored lazily; 0 for any other.
-func lazyGuest(ctx context.Context, c *client, dir string) (uint64, error) {
-	switch _, err := os.Lstat(statedir.LazyRestore(statedir.Of(dir))); {
+// that was restored lazily, and the bytes its snapshot stored, the guest's size
+// where that was not recorded; both are 0 for any other VMM.
+func lazyGuest(ctx context.Context, c *client, dir string) (guest, stored uint64, err error) {
+	record, err := os.ReadFile(statedir.LazyRestore(statedir.Of(dir)))
+	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return 0, nil
+		return 0, 0, nil
 	case err != nil:
-		return 0, fmt.Errorf("look whether the VMM was restored lazily: %w", err)
+		return 0, 0, fmt.Errorf("read whether the VMM was restored lazily: %w", err)
 	}
 	var cfg struct {
 		MemSizeMiB uint64 `json:"mem_size_mib"`
 	}
 	if err := c.do(ctx, "GET", "/machine-config", nil, &cfg); err != nil {
-		return 0, fmt.Errorf("read the guest memory's size: %w", err)
+		return 0, 0, fmt.Errorf("read the guest memory's size: %w", err)
 	}
-	return cfg.MemSizeMiB * vmmboot.MiB, nil
+	guest = cfg.MemSizeMiB * vmmboot.MiB
+	if stored, err = strconv.ParseUint(string(record), 10, 64); err != nil {
+		stored = guest
+	}
+	return guest, stored, nil
 }
 
 // carryPages writes the page list a snapshot of the Machine whose run
@@ -167,7 +174,7 @@ func pageServerLimits(guest machine.Resources) machine.ProcessOverhead {
 // index there as machine.RecordPages, which has the page server record the
 // guest's first touches for the Machine's next snapshot to carry (ADR 0181).
 // A restore that is not lazy reads no list.
-func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec machine.BootSpec, files []string) (machine.ProcessDescription, error) {
+func (d *Driver) DescribeRestore(_ context.Context, id machine.MachineID, spec machine.BootSpec, files []string) (machine.ProcessDescription, error) {
 	lazy := d.cfg.Userfaultfd != ""
 	var state, memory, pages string
 	for _, f := range files {
@@ -198,10 +205,11 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 	p.RunFiles = append(p.RunFiles, diskdevice.RunFiles(spec.RecordedDisks)...)
 	if lazy {
 		index := memory + machine.StateIndexSuffix
-		chunks, err := indexedChunks(index)
+		chunks, stored, err := indexedChunks(index)
 		if err != nil {
 			return machine.ProcessDescription{}, err
 		}
+		d.describedStored(id, stored)
 		p.PageServer = &machine.PageServer{Index: index, Chunks: chunks, Limits: pageServerLimits(spec.Ceiling.OrElse(spec.Resources))}
 		switch {
 		case pages != "":
@@ -215,24 +223,52 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 }
 
 // indexedChunks reads the StateIndex the store wrote at path and returns the
-// host paths of its chunks.
-func indexedChunks(path string) ([]string, error) {
+// host paths of its chunks and the bytes they hold.
+func indexedChunks(path string) ([]string, uint64, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read the memory file's chunk index: %w", err)
+		return nil, 0, fmt.Errorf("read the memory file's chunk index: %w", err)
 	}
 	var idx machine.StateIndex
 	if err := json.Unmarshal(raw, &idx); err != nil {
-		return nil, fmt.Errorf("read the memory file's chunk index %s: %w", path, err)
+		return nil, 0, fmt.Errorf("read the memory file's chunk index %s: %w", path, err)
 	}
 	chunks := make([]string, 0, len(idx.Chunks))
+	var stored uint64
 	for _, c := range idx.Chunks {
 		if filepath.Base(c.Path) != c.SHA256 {
-			return nil, fmt.Errorf("the chunk %s of %s is not a file named by its digest", c.Path, path)
+			return nil, 0, fmt.Errorf("the chunk %s of %s is not a file named by its digest", c.Path, path)
 		}
 		chunks = append(chunks, c.Path)
+		stored += uint64(max(c.SizeBytes, 0))
 	}
-	return chunks, nil
+	return chunks, stored, nil
+}
+
+func (d *Driver) describedStored(id machine.MachineID, stored uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stored == nil {
+		d.stored = map[machine.MachineID]uint64{}
+	}
+	d.stored[id] = stored
+}
+
+// recordLazyRestore marks the Machine of the state directory state as restored
+// lazily, with what its snapshot stores where its description was made here.
+func (d *Driver) recordLazyRestore(state string, id machine.MachineID) error {
+	d.mu.Lock()
+	stored, described := d.stored[id]
+	delete(d.stored, id)
+	d.mu.Unlock()
+	var content []byte
+	if described {
+		content = strconv.AppendUint(nil, stored, 10)
+	}
+	if err := os.WriteFile(statedir.LazyRestore(state), content, 0o600); err != nil {
+		return fmt.Errorf("record the lazy restore: %w", err)
+	}
+	return nil
 }
 
 // Restore implements machine.Driver. It loads the snapshot DescribeRestore
@@ -258,8 +294,8 @@ func (d *Driver) Restore(ctx context.Context, id machine.MachineID, spec machine
 			return fmt.Errorf("wait for the page server: %w", err)
 		}
 		backend = map[string]any{"backend_type": "Uffd", "backend_path": vmmconfig.InRun(machine.PageServerSocket)}
-		if err := os.WriteFile(statedir.LazyRestore(statedir.Of(filepath.Dir(sock))), nil, 0o600); err != nil {
-			return fmt.Errorf("record the lazy restore: %w", err)
+		if err := d.recordLazyRestore(statedir.Of(filepath.Dir(sock)), id); err != nil {
+			return err
 		}
 	}
 	load := map[string]any{

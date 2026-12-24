@@ -14,8 +14,8 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 ## Decision
 
 1. **The VMM cgroup's `memory.high` is 32 MiB below its `memory.max`**, where the kernel throttles the writer.
-2. **A Driver refuses a snapshot as precondition failed where a limit over the VMM leaves less than the write takes** beside what the kernel cannot reclaim: 32 MiB, and the guest memory a lazily restored VMM has not read. The refusal names the cgroup, and the VM goes on running.
-3. **ADR 0202's bound stays.** A refusal counts as any other failed suspend. The refusal leaves the VM running at the micad API; on Kubernetes the Pod then ends within that bound, without its memory, with a `SuspendMemoryNotKept` event that carries the reason. A Pod that is being ended must end, or it blocks a node drain.
+2. **A Driver refuses a snapshot as precondition failed where a limit over the VMM leaves less than the write takes** beside what the kernel cannot reclaim: 32 MiB, and for a lazily restored VMM what the write may still read, which is at most the guest memory not resident and at most the bytes of the chunks the snapshot it was restored from stores. A page with no stored chunk is mapped with the zero page, which charges nothing. The refusal names the cgroup, and the VM goes on running.
+3. **ADR 0202's bound stays.** A refusal counts as any other failed suspend. The refusal leaves the VM running at the micad API; on Kubernetes the Pod then ends, after three failed attempts or the grace period of the Pod ([ADR 0202](./0202-a-suspend-that-keeps-failing-ends-its-pod-without-its-memory-after-three-attempts-or-its-grace-period-a-suspends-take-runs-on-a-bound-of-its-own-and-a-pass-keeps-a-just-finished-suspends-snapshot-for-a-grace-amending-adr-0187-items-2-4-and-8.md)), without its memory, with a `SuspendMemoryNotKept` event that carries the reason. A Pod that is being ended must end, or it blocks a node drain.
 
 The 32 MiB are a chosen margin, not a measured minimum.
 

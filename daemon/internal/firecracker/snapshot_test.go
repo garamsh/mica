@@ -380,9 +380,41 @@ func TestSnapshot_ALazilyRestoredGuestNeedsItsUnreadMemoryToo(t *testing.T) {
 	require.NoError(t, n.driver.Restore(context.Background(), "m1", n.restoreSpec("tap-m1")))
 
 	_, err := n.driver.Snapshot(context.Background(), "m1")
-	assert.ErrorContains(t, err, "guest memory not yet read")
+	assert.ErrorContains(t, err, "guest memory the write may still read")
 
 	require.NoError(t, n.driver.Boot(context.Background(), "m1", n.spec()))
 	_, err = n.driver.Snapshot(context.Background(), "m1")
 	assert.NoError(t, err, "control: a booted guest has nothing to read in")
+}
+
+// What the snapshot a Machine was restored from stores bounds what its next
+// write reads in, so a large guest that holds little is not refused.
+func TestSnapshot_ALazilyRestoredGuestIsBoundedByWhatItsSnapshotStores(t *testing.T) {
+	n := lazyNode(t)
+	f := &fakeAPI{answer: func(r request) (int, string) {
+		switch {
+		case r.Path == "/version":
+			return http.StatusOK, `{"firecracker_version":"1.17.0"}`
+		case r.Method == "GET" && r.Path == "/machine-config":
+			return http.StatusOK, `{"mem_size_mib":4096}`
+		}
+		return http.StatusNoContent, ""
+	}}
+	f.listen(t, n.apiSocket())
+	require.NoError(t, os.WriteFile(filepath.Join(n.run, machine.PageServerSocket), nil, 0o600))
+	state := filepath.Dir(n.run)
+	vmm := filepath.Join(state, "vmm-cgroup")
+	require.NoError(t, os.Mkdir(vmm, 0o700))
+	for name, content := range map[string]string{"memory.max": "402653184", "memory.current": "104857600", "memory.stat": "anon 0\nfile 0\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(vmm, name), []byte(content), 0o600))
+	}
+	require.NoError(t, os.WriteFile(statedir.VMMCgroup(state), []byte(vmm), 0o600))
+	files, _ := indexedFiles(t)
+	_, err := n.driver.DescribeRestore(context.Background(), "m1", n.restoreSpec("tap-m1"), files)
+	require.NoError(t, err)
+	require.NoError(t, n.driver.Restore(context.Background(), "m1", n.restoreSpec("tap-m1")))
+
+	_, err = n.driver.Snapshot(context.Background(), "m1")
+
+	assert.NoError(t, err)
 }
