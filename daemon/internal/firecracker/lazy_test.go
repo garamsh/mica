@@ -71,14 +71,13 @@ func TestDescribeRestore_ServesAnIndexedMemoryFileThroughThePageServer(t *testin
 		{Host: "/images/erofs", In: machine.InDisk(0), ReadOnly: true},
 		{Host: "/disks/restored-root.img", In: machine.InDisk(1)},
 	}, p.BootFiles, "the VMM is given no memory file")
-	assert.Equal(t, &machine.PageServer{Index: files[1] + machine.StateIndexSuffix, Chunks: chunks}, p.PageServer)
+	assert.Equal(t, &machine.PageServer{Index: files[1] + machine.StateIndexSuffix, Chunks: chunks, Limits: machine.ProcessOverhead{Tasks: 16, MemoryBytes: 64<<20 + spec.Resources.MemoryBytes/512, CPUs: 1}}, p.PageServer)
 	assert.Equal(t, []string{"/dev/kvm", "/dev/net/tun", "/dev/null"}, p.DeviceNodes, "the VMM makes its userfaultfd from the device")
 
 	whole, err := newNode(t).driver.DescribeRestore(context.Background(), "m2", spec, snapshotFiles())
 	require.NoError(t, err)
 	assert.Nil(t, whole.PageServer)
-	assert.Greater(t, p.Overhead.Tasks, whole.Overhead.Tasks, "the page server runs in the VMM's cgroup")
-	assert.Greater(t, p.Overhead.MemoryBytes, whole.Overhead.MemoryBytes)
+	assert.Equal(t, whole.Overhead, p.Overhead, "the page server is not in the VMM's cgroup")
 }
 
 func TestDescribeRestore_RefusesAMemoryFileWithNoIndexOnANodeWithUserfaultfd(t *testing.T) {

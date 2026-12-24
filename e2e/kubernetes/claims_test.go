@@ -5,6 +5,8 @@ package kubernetes_test
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -224,4 +226,38 @@ func TestNoClaim_ASandboxWorksAsBefore(t *testing.T) {
 	resume(t, "plain")
 	assert.Empty(t, sh(t, "plain", "ls -A /workspace"), "an emptyDir is its Pod's")
 	must(t, "kubectl", "delete", "sandbox", "plain")
+}
+
+// A restored VM's page server is under no limit of the Pod's: on Linux 6.18 and later a vCPU that
+// waits for a page can use up the Pod's CPU limit, and the page server under it would never answer
+// (ADR 0226). The loop in the guest keeps the Pod at its limit over the suspends and restores.
+func TestNoClaim_ARestoredVMsPageServerIsOutsideThePodsCPULimit(t *testing.T) {
+	t.Parallel()
+	startSandbox(t, "limited", podSpec(busybox, 1000, ""))
+	sh(t, "limited", "(while :; do :; done) >/dev/null 2>&1 &")
+	boot := bootID(t, "limited")
+	for range 3 {
+		n := count(t, "limited")
+		suspend(t, "limited", nil)
+		resume(t, "limited")
+		requireMemory(t, "limited", boot, n)
+	}
+
+	servers := 0
+	cmdlines, err := filepath.Glob("/proc/[0-9]*/cmdline")
+	require.NoError(t, err)
+	for _, path := range cmdlines {
+		line, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(line), "\x00serve-memory\x00") {
+			continue
+		}
+		cgroup, err := os.ReadFile(filepath.Join(filepath.Dir(path), "cgroup"))
+		if err != nil || len(cgroup) == 0 {
+			continue // Another test's VM ended.
+		}
+		servers++
+		assert.Regexp(t, `^0::/[^/]+-vmm-pages/[^/]+\n$`, string(cgroup))
+	}
+	assert.Positive(t, servers, "control: the restored VM has a page server")
+	must(t, "kubectl", "delete", "sandbox", "limited")
 }

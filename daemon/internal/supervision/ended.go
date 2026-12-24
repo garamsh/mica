@@ -65,6 +65,10 @@ func (a *Adapter) endReport(id machine.MachineID) (log func()) {
 	}
 	attrs = append(attrs, "memory_events", fileTail(filepath.Join(cgroup, "memory.events"), reportedTail))
 
+	if events := fileTail(filepath.Join(a.pageServerCgroups(), string(id), "memory.events"), reportedTail); strings.Contains(events, "oom_kill") {
+		attrs = append(attrs, "page_server_memory_events", events)
+	}
+
 	for _, name := range ownLogs {
 		path := filepath.Join(run, name)
 		if _, err := os.Lstat(path); err == nil {

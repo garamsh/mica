@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -50,6 +51,14 @@ func checkPageServer(req *pb.StartRequest) error {
 	if filepath.Dir(ps.GetSocket()) != req.GetRunDir() {
 		return fmt.Errorf("the page server's socket %q is not directly in the run directory %q", ps.GetSocket(), req.GetRunDir())
 	}
+	if ps.GetCgroup() != "" {
+		if err := clean("cgroup", ps.GetCgroup()); err != nil {
+			return err
+		}
+		if ps.GetMemoryBytes() == 0 || ps.GetTasks() == 0 || !(ps.GetCpus() > 0) || math.IsInf(ps.GetCpus(), 0) {
+			return fmt.Errorf("the page server's limits of %d bytes, %d tasks and %v CPUs limit nothing or everything", ps.GetMemoryBytes(), ps.GetTasks(), ps.GetCpus())
+		}
+	}
 	seen := map[string]bool{}
 	for _, c := range ps.GetChunks() {
 		if err := clean("chunk", c); err != nil {
@@ -68,14 +77,18 @@ func checkPageServer(req *pb.StartRequest) error {
 }
 
 // pageServerRequest describes the page server as a process for the
-// confinement: this executable, as the Machine's user, in the VMM's cgroup and
-// run directory, holding read-only only the chunk index and the chunks, with
-// no device node and a network namespace of its own.
+// confinement: this executable, as the Machine's user, in its own cgroup and
+// the VMM's run directory, holding read-only only the chunk index and the
+// chunks, with no device node and a network namespace of its own.
 func pageServerRequest(self string, req *pb.StartRequest) *pb.StartRequest {
 	ps := req.GetPageServer()
 	files := []*pb.BlockDevice{{Path: ps.GetIndex(), InPath: inPageIndex, ReadOnly: true}}
 	for _, c := range ps.GetChunks() {
 		files = append(files, &pb.BlockDevice{Path: c, InPath: filepath.Join(inPageChunks, filepath.Base(c)), ReadOnly: true})
+	}
+	cgroup := ps.GetCgroup()
+	if cgroup == "" {
+		cgroup = req.GetCgroup()
 	}
 	return &pb.StartRequest{
 		Process: &pb.Process{
@@ -87,12 +100,26 @@ func pageServerRequest(self string, req *pb.StartRequest) *pb.StartRequest {
 		Gid:          req.GetGid(),
 		RunDir:       req.GetRunDir(),
 		RunDirInPath: req.GetRunDirInPath(),
-		Cgroup:       req.GetCgroup(),
+		Cgroup:       cgroup,
+	}
+}
+
+// pageServerLimits are the limits of the page server's cgroup: its own, or the
+// VMM's where the request puts it in the VMM's cgroup.
+func pageServerLimits(ps *pb.PageServer, vmm limits) limits {
+	if ps.GetCgroup() == "" {
+		return vmm
+	}
+	return limits{
+		memoryMax: ps.GetMemoryBytes(),
+		pidsMax:   ps.GetTasks(),
+		cpuQuota:  uint64(math.Round(ps.GetCpus() * cpuPeriod)),
+		cpuPeriod: cpuPeriod,
 	}
 }
 
 // startPageServer starts the page server confined by the steps the VMM is
-// (ADR 0015), before the VMM, and returns its id. Its standard input is empty
+// (ADR 0015), before the VMM, and returns its id. lim are the VMM's limits. Its standard input is empty
 // and its output goes to its log in the run directory. The supervisor reaps it
 // with its other children, and the namespace ends when it does (see reap).
 func startPageServer(socket string, req *pb.StartRequest, lim limits) (int, error) {
@@ -114,7 +141,7 @@ func startPageServer(socket string, req *pb.StartRequest, lim limits) (int, erro
 		return 0, err
 	}
 	defer in.Close()
-	return start(socket, sub, lim, log, in, log)
+	return start(socket, sub, pageServerLimits(req.GetPageServer(), lim), log, in, log)
 }
 
 // openLog makes a log a confined process's output goes to, as its user. A

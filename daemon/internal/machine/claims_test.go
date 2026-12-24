@@ -192,7 +192,7 @@ func TestClaims_APauseConfirmedLateIsUndoneAndTriedAgain(t *testing.T) {
 	ctx := context.Background()
 	now, slow := epoch, 0
 	var e *env
-	e = newEnvWith(podCaps, machine.PausingOn(func() time.Time {
+	e = newEnvWith(podCaps, machine.TellingTimeBy(func() time.Time {
 		if e.driver.Calls("pause") > 0 && slow > 0 {
 			slow--
 			now = now.Add(6 * time.Second)
