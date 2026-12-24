@@ -27,11 +27,11 @@ func (s *Service) keepWait(ctx context.Context, containerID string) {
 }
 
 // awaitWaits returns once each Wait on a deleted container is answered, the
-// caller gives up, or answerWait has passed.
+// caller gives up, or answerWait has passed. The container stays counted
+// meanwhile, so that a Shutdown does not cut the answers off.
 func (s *Service) awaitWaits(ctx context.Context, containerID string) {
 	s.mu.Lock()
-	pending := s.waits[containerID]
-	delete(s.waits, containerID)
+	pending := slices.Clone(s.waits[containerID])
 	s.mu.Unlock()
 	timeout := time.NewTimer(answerWait)
 	defer timeout.Stop()
