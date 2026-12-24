@@ -15,6 +15,8 @@ import (
 	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/daemon/internal/pageserver"
 	"github.com/garamsh/mica/daemon/internal/snapshotroom"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/vmmboot"
 	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
@@ -48,10 +50,14 @@ func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.Dr
 	if err != nil {
 		return machine.DriverSnapshot{}, err
 	}
-	if err := snapshotroom.Check(dir); err != nil {
+	c := newClient(filepath.Join(dir, vmmconfig.APISocket))
+	lazy, err := lazyGuest(ctx, c, dir)
+	if err != nil {
 		return machine.DriverSnapshot{}, err
 	}
-	c := newClient(filepath.Join(dir, vmmconfig.APISocket))
+	if err := snapshotroom.Check(dir, lazy); err != nil {
+		return machine.DriverSnapshot{}, err
+	}
 	err = c.do(ctx, "PUT", "/snapshot/create", map[string]any{
 		"snapshot_type": "Full",
 		"snapshot_path": vmmconfig.InRun(stateName),
@@ -69,6 +75,24 @@ func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.Dr
 		files = append(files, pages)
 	}
 	return machine.DriverSnapshot{Files: files}, nil
+}
+
+// lazyGuest is the guest memory's size of a VMM, of the run directory dir,
+// that was restored lazily; 0 for any other.
+func lazyGuest(ctx context.Context, c *client, dir string) (uint64, error) {
+	switch _, err := os.Lstat(statedir.LazyRestore(statedir.Of(dir))); {
+	case errors.Is(err, os.ErrNotExist):
+		return 0, nil
+	case err != nil:
+		return 0, fmt.Errorf("look whether the VMM was restored lazily: %w", err)
+	}
+	var cfg struct {
+		MemSizeMiB uint64 `json:"mem_size_mib"`
+	}
+	if err := c.do(ctx, "GET", "/machine-config", nil, &cfg); err != nil {
+		return 0, fmt.Errorf("read the guest memory's size: %w", err)
+	}
+	return cfg.MemSizeMiB * vmmboot.MiB, nil
 }
 
 // carryPages writes the page list a snapshot of the Machine whose run
@@ -234,6 +258,9 @@ func (d *Driver) Restore(ctx context.Context, id machine.MachineID, spec machine
 			return fmt.Errorf("wait for the page server: %w", err)
 		}
 		backend = map[string]any{"backend_type": "Uffd", "backend_path": vmmconfig.InRun(machine.PageServerSocket)}
+		if err := os.WriteFile(statedir.LazyRestore(statedir.Of(filepath.Dir(sock))), nil, 0o600); err != nil {
+			return fmt.Errorf("record the lazy restore: %w", err)
+		}
 	}
 	load := map[string]any{
 		"snapshot_path": inSnapshot(inStateName),

@@ -115,6 +115,9 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 		return asFailure(err)
 	}
 	taken, err := s.driver.Snapshot(ctx, m.ID)
+	if errors.Is(err, ErrPreconditionFailed) {
+		return fail(ErrPreconditionFailed, "snapshot: %v", err)
+	}
 	if err != nil {
 		return fail(ErrFailed, "snapshot: %v", err)
 	}

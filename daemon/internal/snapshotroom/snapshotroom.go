@@ -13,31 +13,63 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/daemon/internal/statedir"
 )
 
 // Bytes is the room below a memory limit that a snapshot is written in: the
 // supervisor sets the VMM cgroup's memory.high this far below its memory.max,
 // where the kernel throttles the writer, and Check refuses a snapshot when any
-// limit above the VMM leaves less.
+// limit above the VMM leaves less. It is a chosen margin for the dirty and
+// written-back page cache of a write throttled to it, not a measured minimum:
+// the least a full guest was measured to leave at a suspend is 116 MiB.
 const Bytes = 32 << 20
 
 // vmmCgroup is the VMM's cgroup below the one its Machine's state records
 // (package supervision).
 const vmmCgroup = "vmm"
 
+// shortError is Check's refusal: a rule forbids the snapshot, so the call's
+// outcome is precondition failed (runtime-api.md §Calling rules).
+type shortError string
+
+func (e shortError) Error() string        { return string(e) }
+func (e shortError) Is(target error) bool { return target == machine.ErrPreconditionFailed }
+
 // Check fails when a memory limit over the VMM of the Machine whose run
-// directory is runDir leaves less than Bytes beside what the kernel cannot
-// reclaim. A Machine whose state records no cgroup is not checked.
-func Check(runDir string) error {
-	own, err := os.ReadFile(statedir.Cgroup(statedir.Of(runDir)))
-	if errors.Is(err, fs.ErrNotExist) {
+// directory is runDir leaves less than the write of a snapshot takes beside
+// what the kernel cannot reclaim: Bytes, and for a VMM that reads its guest
+// memory as it is first touched, given that memory's size as lazyGuest, what
+// it has not read yet, which the write faults in. A Machine whose state
+// records no cgroup is not checked.
+func Check(runDir string, lazyGuest uint64) error {
+	state := statedir.Of(runDir)
+	own, err := record(statedir.Cgroup(state))
+	if err != nil {
+		return err
+	}
+	vmm, err := record(statedir.VMMCgroup(state))
+	if err != nil {
+		return err
+	}
+	// A VMM an earlier release started records no cgroup of its own.
+	if vmm == "" && own != "" {
+		vmm = filepath.Join(own, vmmCgroup)
+	}
+	if vmm == "" {
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("read the Machine's cgroup: %w", err)
+	var faultIn int64
+	if lazyGuest > 0 {
+		// The VMM cgroup's anonymous memory is the guest memory already read
+		// and the VMM's own few MiB, which Bytes covers.
+		figures, err := stat(vmm)
+		if err != nil {
+			return fmt.Errorf("read the memory of %s: %w", vmm, err)
+		}
+		faultIn = max(int64(lazyGuest)-figures["anon"], 0)
 	}
-	for dir := filepath.Join(string(own), vmmCgroup); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+	for dir := vmm; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		limit, err := os.ReadFile(filepath.Join(dir, "memory.max"))
 		if errors.Is(err, fs.ErrNotExist) {
 			// The root of the hierarchy, or above it, has no limit.
@@ -53,11 +85,47 @@ func Check(runDir string) error {
 		if err != nil {
 			return fmt.Errorf("read the memory of %s: %w", dir, err)
 		}
-		if room < Bytes {
-			return fmt.Errorf("the memory limit of %s MiB leaves %d MiB to write a snapshot in, and it takes %d: give the Pod more memory", mib(strings.TrimSpace(string(limit))), max(room, 0)>>20, Bytes>>20)
+		if room >= Bytes+faultIn {
+			continue
 		}
+		msg := fmt.Sprintf("not enough memory to write a snapshot: the limit of %s MiB on cgroup %s leaves %d MiB, and the write takes %d", mib(strings.TrimSpace(string(limit))), dir, max(room, 0)>>20, (Bytes+faultIn)>>20)
+		if faultIn > 0 {
+			msg += fmt.Sprintf(", %d of it guest memory not yet read from the snapshot the VM was restored from", faultIn>>20)
+		}
+		// The Pod's own limit is the one on the parent of the Machine's
+		// cgroup; no other is raised by giving the Pod more.
+		if own != "" && dir == filepath.Dir(own) && strings.Contains(filepath.Base(dir), "pod") {
+			msg += ": give the Pod more memory"
+		}
+		return shortError(msg)
 	}
 	return nil
+}
+
+// record is the cgroup path a state file holds, "" when there is none.
+func record(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the Machine's cgroup: %w", err)
+	}
+	return string(raw), nil
+}
+
+// stat is the figures of the memory.stat of the cgroup dir.
+func stat(dir string) (map[string]int64, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	if err != nil {
+		return nil, err
+	}
+	figures := map[string]int64{}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		name, value, _ := strings.Cut(line, " ")
+		figures[name], _ = strconv.ParseInt(value, 10, 64)
+	}
+	return figures, nil
 }
 
 // roomIn is the limit less what the cgroup holds that the kernel cannot
@@ -76,14 +144,9 @@ func roomIn(dir, limit string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	stat, err := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	figures, err := stat(dir)
 	if err != nil {
 		return 0, err
-	}
-	figures := map[string]int64{}
-	for line := range strings.SplitSeq(string(stat), "\n") {
-		name, value, _ := strings.Cut(line, " ")
-		figures[name], _ = strconv.ParseInt(value, 10, 64)
 	}
 	reclaimable := figures["slab_reclaimable"]
 	if cache := figures["file"] - figures["shmem"]; cache > 0 {

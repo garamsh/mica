@@ -28,6 +28,7 @@ import (
 type fakeSuspendAPI struct {
 	*fakeSandboxes
 	events    []string
+	messages  []string
 	warnings  []string
 	podEvents []podEvent
 	termsErr  error
@@ -55,8 +56,9 @@ func (f *fakeSuspendAPI) SetNodeSelectorTerms(_ context.Context, ref nodeapi.San
 	return o.ResourceVersion, nil
 }
 
-func (f *fakeSuspendAPI) RecordSandboxEvent(_ context.Context, ref nodeapi.Sandbox, _, reason, _ string, warning bool) error {
+func (f *fakeSuspendAPI) RecordSandboxEvent(_ context.Context, ref nodeapi.Sandbox, _, reason, message string, warning bool) error {
 	f.events = append(f.events, ref.Name+" "+reason)
+	f.messages = append(f.messages, reason+": "+message)
 	if warning {
 		f.warnings = append(f.warnings, ref.Name+" "+reason)
 	}
@@ -634,6 +636,29 @@ func TestASuspendThatKeepsFailingEndsThePodAfterItsAttempts(t *testing.T) {
 			assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 		})
 	}
+}
+
+// micad's refusal of a snapshot for want of memory leaves the VM running only
+// while the suspend's bound allows (ADR 0202): then the Pod ends without its
+// memory, and the event says why.
+func TestARefusedSuspendLeavesTheVMRunningUntilTheBoundThenSaysWhy(t *testing.T) {
+	f := newSuspendFixture(t)
+	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
+	const refusal = "not enough memory to write a snapshot"
+	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, refusal)
+
+	for attempt := 1; attempt < maxSuspendAttempts; attempt++ {
+		err := f.endPod(t, "pod-1", "ctr-1")
+		require.Equal(t, codes.Unavailable, status.Code(err), "attempt %d: %v", attempt, err)
+		assert.Contains(t, err.Error(), refusal)
+		assert.Equal(t, v1alpha2.MachineState_MACHINE_STATE_RUNNING, f.rt.state("pod-1"), "the VM runs on")
+	}
+	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"), "at the bound the Pod ends")
+
+	last := f.api.messages[len(f.api.messages)-1]
+	assert.True(t, strings.HasPrefix(last, ReasonSuspendMemoryNotKept+": "), last)
+	assert.Contains(t, last, refusal)
+	assert.NotContains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 }
 
 // A suspend that failed is retried within the Pod's termination grace period

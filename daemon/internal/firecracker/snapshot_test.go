@@ -13,6 +13,7 @@ import (
 	"github.com/garamsh/mica/daemon/internal/diskdevice"
 	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/daemon/internal/pageserver"
+	"github.com/garamsh/mica/daemon/internal/statedir"
 )
 
 // snapshotFiles are the two files Snapshot returns, as the Snapshot Store hands
@@ -333,4 +334,55 @@ func TestSnapshot_CarriesTheMachinesPageList(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(n.run, machine.TouchedPages)))
 	require.NoError(t, os.Symlink(other, filepath.Join(n.run, machine.TouchedPages)))
 	assert.Nil(t, carried(), "a list behind a link is not read")
+}
+
+func TestSnapshot_ALimitWithNoRoomRefusesItAndSendsNothing(t *testing.T) {
+	n := newNode(t)
+	f := &fakeAPI{}
+	n.booted(f)
+	state := filepath.Dir(n.run)
+	vmm := filepath.Join(state, "vmm-cgroup")
+	require.NoError(t, os.Mkdir(vmm, 0o700))
+	for name, content := range map[string]string{"memory.max": "402653184", "memory.current": "398458880", "memory.stat": "anon 0\nfile 0\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(vmm, name), []byte(content), 0o600))
+	}
+	require.NoError(t, os.WriteFile(statedir.VMMCgroup(state), []byte(vmm), 0o600))
+	before := len(f.seen())
+
+	_, err := n.driver.Snapshot(context.Background(), "m1")
+
+	assert.ErrorIs(t, err, machine.ErrPreconditionFailed)
+	assert.Empty(t, since(f, before), "the VMM is asked for nothing")
+}
+
+// A guest restored lazily has memory its snapshot's write reads in, so a limit
+// with room for the write alone is not enough; a boot forgets the restore.
+func TestSnapshot_ALazilyRestoredGuestNeedsItsUnreadMemoryToo(t *testing.T) {
+	n := lazyNode(t)
+	f := &fakeAPI{answer: func(r request) (int, string) {
+		switch {
+		case r.Path == "/version":
+			return http.StatusOK, `{"firecracker_version":"1.17.0"}`
+		case r.Method == "GET" && r.Path == "/machine-config":
+			return http.StatusOK, `{"mem_size_mib":512}`
+		}
+		return http.StatusNoContent, ""
+	}}
+	f.listen(t, n.apiSocket())
+	require.NoError(t, os.WriteFile(filepath.Join(n.run, machine.PageServerSocket), nil, 0o600))
+	state := filepath.Dir(n.run)
+	vmm := filepath.Join(state, "vmm-cgroup")
+	require.NoError(t, os.Mkdir(vmm, 0o700))
+	for name, content := range map[string]string{"memory.max": "402653184", "memory.current": "104857600", "memory.stat": "anon 0\nfile 0\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(vmm, name), []byte(content), 0o600))
+	}
+	require.NoError(t, os.WriteFile(statedir.VMMCgroup(state), []byte(vmm), 0o600))
+	require.NoError(t, n.driver.Restore(context.Background(), "m1", n.restoreSpec("tap-m1")))
+
+	_, err := n.driver.Snapshot(context.Background(), "m1")
+	assert.ErrorContains(t, err, "guest memory not yet read")
+
+	require.NoError(t, n.driver.Boot(context.Background(), "m1", n.spec()))
+	_, err = n.driver.Snapshot(context.Background(), "m1")
+	assert.NoError(t, err, "control: a booted guest has nothing to read in")
 }
