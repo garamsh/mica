@@ -72,7 +72,7 @@ A node agent keys a template snapshot by what its VM depends on, so an upgrade c
 
 ## Upgrade each node
 
-A VM keeps the shim and the VMM it started with; a new shim or VMM applies to the VMs started after it.
+A VM keeps the shim and the VMM it started with; a new shim or VMM applies to the VMs started after it. So a VM that v0.3.3 or earlier restored under a CPU limit can hang until it is restored again or its Pod is replaced ([kubernetes-node.md](./kubernetes-node.md) §Kernels whose CPU limits a page fault escapes).
 
 | Node | Shim upgrade | Reboots |
 |---|---|---|
@@ -95,6 +95,6 @@ Neither command reboots, drains or upgrades anything.
 
 ## Going back
 
-Within the window, going back is the previous release's chart: `helm rollback mica <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mica-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the format of the previous minor's snapshots. A node agent from before the condition `mica.garam.sh/VMMReplaced` neither writes nor removes it, so one left on a Sandbox says nothing there, nor does `suspend-node`'s warning of it.
+Within the window, going back is the previous release's chart: `helm rollback mica <revision>`, or `helm upgrade` to the previous version. No CRD version is removed within a minor, so every version the previous chart's objects are written in is still served. A node goes back by installing the previous `mica-node` version, or on Talos by upgrading to an installer with the previous extension, suspending it first as above. A snapshot written by the current release is not promised to be read by the previous one: the window promises only that a release reads the format of the previous minor's snapshots. A node agent from before the condition `mica.garam.sh/VMMReplaced` neither writes nor removes it, so one left on a Sandbox says nothing there, nor does `suspend-node`'s warning of it. What going back to v0.3.3 or earlier leaves of a VM that did not end in time is in [upgrade.md](./upgrade.md) §Going back.
 
 Going back further than one minor is outside the window, and this document gives no steps for it.

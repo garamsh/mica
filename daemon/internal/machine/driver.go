@@ -350,6 +350,9 @@ type PageServer struct {
 	// Chunks are the host paths of the chunks Index names, each a file named by
 	// its SHA-256 in hex.
 	Chunks []string
+	// Limits are what the page server may use, in a cgroup of its own: the
+	// whole of each figure, with nothing of the guest's added (ADR 0226).
+	Limits ProcessOverhead
 }
 
 // RunFile is a host file the supervisor hard links into the Machine's run

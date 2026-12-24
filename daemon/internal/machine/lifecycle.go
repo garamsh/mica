@@ -651,6 +651,7 @@ func (s *service) bootFailed(ctx context.Context, rec *Record, boot bootResult) 
 	next.EntrypointEnd = nil
 	if boot.endErr != nil || boot.withdrawErr != nil {
 		next.State = StateFaulted
+		next.EndPending = boot.endErr != nil
 	}
 	if err := s.commit(ctx, rec, next); err != nil {
 		return s.unrecorded(rec, err)
@@ -715,7 +716,7 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 			return fail(ErrFailed, "the stop never began: %v", err)
 		}
 		next := m.clone()
-		next.State = StateFaulted
+		next.State, next.EndPending = StateFaulted, true
 		next.FailureReason = fmt.Sprintf("the stop began and could not be confirmed: %v", err)
 		if err := s.commit(ctx, rec, next); err != nil {
 			return s.unrecorded(rec, err)
@@ -723,8 +724,13 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 		return fail(ErrFailed, "%s", next.FailureReason)
 	}
 
-	// The VMM has ended, so its tap goes (ADR 0011).
-	next := m.clone()
+	return s.stopped(ctx, id, rec)
+}
+
+// stopped records the Machine, whose VMM has ended, as Stopped once its tap has
+// gone (ADR 0011).
+func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error {
+	next := rec.Machine.clone()
 	next.State = StateStopped
 	if err := s.network.Withdraw(ctx, id); err != nil {
 		next.State = StateFaulted
@@ -837,9 +843,23 @@ func (s *service) Delete(ctx context.Context, id MachineID) error {
 	case StateFaulted:
 		// The disks are released only once the VMM has ended.
 		if err := s.supervisor.Terminate(ctx, id); err != nil {
+			if !rec.Machine.EndPending && rec.Unreadable == "" && !errors.Is(err, ErrNotAttempted) {
+				next := rec.Machine.clone()
+				next.EndPending = true
+				if cerr := s.commit(ctx, rec, next); cerr != nil {
+					return s.unrecorded(rec, cerr)
+				}
+			}
 			return fail(ErrFailed, "the VMM of Faulted Machine %q could not be ended: %v", id, err)
 		}
 	}
+	return s.remove(ctx, id, rec, nil)
+}
+
+// remove releases everything the Machine, whose VMM has ended, holds, and
+// removes its record. A failed attempt to keep replaces it, so that a repeat of
+// the call that made the Machine still answers its failure.
+func (s *service) remove(ctx context.Context, id MachineID, rec *Record, keep *Request) error {
 	if err := s.network.Release(ctx, id); err != nil {
 		return fail(ErrFailed, "release the network: %v", err)
 	}
@@ -862,11 +882,21 @@ func (s *service) Delete(ctx context.Context, id MachineID) error {
 	if err := s.supervisor.RemoveState(ctx, id); err != nil {
 		return fail(ErrFailed, "%v", err)
 	}
-	if err := s.store.Remove(ctx, id); err != nil {
+	var attempt *Record
+	if keep != nil {
+		attempt = &Record{ID: id, Request: *keep}
+		if err := s.store.Save(ctx, *attempt); err != nil {
+			return fail(ErrFailed, "replace the record: %v", err)
+		}
+	} else if err := s.store.Remove(ctx, id); err != nil {
 		return fail(ErrFailed, "remove the record: %v", err)
 	}
 	s.mu.Lock()
-	delete(s.records, id)
+	if attempt != nil {
+		s.records[id] = attempt
+	} else {
+		delete(s.records, id)
+	}
 	delete(s.held, rec.Machine.RootDisk)
 	for _, a := range rec.Machine.Disks {
 		delete(s.held, a.Disk)

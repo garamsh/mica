@@ -110,14 +110,16 @@ func carryPages(dir string) (string, error) {
 	return out, nil
 }
 
-// The page server's share of a lazy restore's process overhead: the threads of
-// its Go runtime, which a blocked read of the userfaultfd or a chunk adds to,
-// and its memory beside the page cache of the chunks it reads, which the
-// kernel reclaims under the cgroup's limit (ADR 0177).
-const (
-	pageServerTasks  = 16
-	pageServerMemory = 64 << 20
-)
+// pageServerLimits are what the page server of a lazy restore may use in its
+// own cgroup (ADR 0226): the threads of its Go runtime, which a blocked read of
+// the userfaultfd or a chunk adds to; its memory with the page cache of the
+// chunks it reads, which the kernel reclaims under the limit, and the guest's
+// page tables, 8 bytes per 4 KiB page, which the kernel charges to the process
+// that resolves a page ahead of its fault; and one CPU, since one goroutine
+// answers the faults. The Pod's limits do not hold it, so these do.
+func pageServerLimits(guest machine.Resources) machine.ProcessOverhead {
+	return machine.ProcessOverhead{Tasks: 16, MemoryBytes: 64<<20 + guest.MemoryBytes/512, CPUs: 1}
+}
 
 // DescribeRestore implements machine.Driver. The files are the two Snapshot
 // returned, wherever the Snapshot Store holds them now, and are told apart by
@@ -172,7 +174,7 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 		if err != nil {
 			return machine.ProcessDescription{}, err
 		}
-		p.PageServer = &machine.PageServer{Index: index, Chunks: chunks}
+		p.PageServer = &machine.PageServer{Index: index, Chunks: chunks, Limits: pageServerLimits(spec.Ceiling.OrElse(spec.Resources))}
 		switch {
 		case pages != "":
 			p.RunFiles = append(p.RunFiles, machine.RunFile{Name: machine.PrefetchPages, Path: pages})
@@ -180,8 +182,6 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 			p.RunFiles = append(p.RunFiles, machine.RunFile{Name: machine.RecordPages, Path: index})
 		}
 		p.DeviceNodes = append(p.DeviceNodes, d.cfg.Userfaultfd)
-		p.Overhead.Tasks += pageServerTasks
-		p.Overhead.MemoryBytes += pageServerMemory
 	}
 	return p, nil
 }

@@ -399,9 +399,10 @@ func (s *service) reconcileNetwork(ctx context.Context) error {
 // an error.
 func (s *service) endUnclaimed(ctx context.Context, id MachineID, rec *Record, recorded bool) error {
 	failure := ""
+	unended := false
 	var cause error
 	if err := s.supervisor.Terminate(ctx, id); err != nil {
-		cause = err
+		cause, unended = err, true
 		failure = fmt.Sprintf("a supervisor that no record claimed could not be ended: %v", err)
 	} else if recorded && rec.Machine != nil {
 		if err := s.network.Withdraw(ctx, id); err != nil {
@@ -416,7 +417,7 @@ func (s *service) endUnclaimed(ctx context.Context, id MachineID, rec *Record, r
 		return fmt.Errorf("end the unclaimed supervisor of %q: %w", id, cause)
 	}
 	next := rec.Machine.clone()
-	next.State, next.FailureReason = StateFaulted, failure
+	next.State, next.FailureReason, next.EndPending = StateFaulted, failure, unended
 	if err := s.commit(ctx, rec, next); err != nil {
 		s.setMachine(rec, &next)
 		return fmt.Errorf("record the restored state of %q: %w", id, err)
