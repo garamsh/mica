@@ -166,7 +166,8 @@ func TestTerminate_ReportsNothingWhileAnotherIsEndingTheSupervisor(t *testing.T)
 	assert.Empty(t, logged.String())
 }
 
-// A supervisor killed before is absent while its VMM still ends: that is no end.
+// A supervisor killed before is absent while its VMM still ends: that is no end,
+// and the VMM leaves its limits as one with a supervisor does.
 func TestTerminate_WaitsForTheProcessesOfAnAbsentSupervisor(t *testing.T) {
 	a, _ := endedNode(t, "")
 	procs := filepath.Join(a.cfg.VMMCgroup, "m", "cgroup.procs")
@@ -179,7 +180,16 @@ func TestTerminate_WaitsForTheProcessesOfAnAbsentSupervisor(t *testing.T) {
 		t.Fatalf("it returned %v while a process was in the Machine's cgroup", err)
 	case <-time.After(1500 * time.Millisecond):
 	}
+	killed, err := os.ReadFile(filepath.Join(a.cfg.VMMCgroup, "m", "cgroup.kill"))
+	require.NoError(t, err)
+	assert.Equal(t, "1", string(killed))
+	unlimited := filepath.Join(a.endingCgroups(), "m", "cgroup.procs")
+	moved, err := os.ReadFile(unlimited)
+	require.NoError(t, err)
+	assert.Equal(t, "4242", string(moved))
+	// In a directory that is no cgroup the process is in both files.
 	require.NoError(t, os.WriteFile(procs, nil, 0o600))
+	require.NoError(t, os.WriteFile(unlimited, nil, 0o600))
 	assert.NoError(t, <-ended)
 }
 

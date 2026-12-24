@@ -141,49 +141,12 @@ func TestPageServer_AnswersAVMMThatUsesUpThePodsCPULimit(t *testing.T) {
 // the VMM keeps the cgroup overrun.
 func TestTerminate_EndsAMachineWhosePodHasUsedUpItsCPULimit(t *testing.T) {
 	n := newNode(t)
-	startInAUsedUpPod(t, n)
-	ns := namespaceOf(supervisorOf(t, "m"))
-
-	began := time.Now()
-	require.NoError(t, n.a.Terminate(ctx, "m"))
-	assert.Less(t, time.Since(began), 8*time.Second)
-	assert.Empty(t, members(ns))
-}
-
-// A supervisor killed before, or by its expiry, is gone for its callers while its
-// VMM waits for the quota, and a later Terminate ends that VMM as fast.
-func TestTerminate_EndsAVMMThatOutlivesItsSupervisorUnderAUsedUpCPULimit(t *testing.T) {
-	n := newNode(t)
-	vmmCgroup := startInAUsedUpPod(t, n)
-	supervisor := supervisorOf(t, "m")
-	ns := namespaceOf(supervisor)
-	// Out of the limit the supervisor gets to its own exit, which then waits for
-	// the VMM.
-	require.NoError(t, os.WriteFile("/sys/fs/cgroup/cgroup.procs", []byte(strconv.Itoa(supervisor)), 0o644))
-	require.NoError(t, syscall.Kill(supervisor, syscall.SIGKILL))
-	require.Eventually(t, func() bool {
-		live, err := n.a.Live(ctx)
-		return err == nil && len(live) == 0
-	}, 5*time.Second, 10*time.Millisecond, "the setup: the supervisor is gone")
-	left, err := os.ReadFile(filepath.Join(vmmCgroup, "cgroup.procs"))
-	require.NoError(t, err)
-	require.NotEmpty(t, left, "the setup: the VMM has not ended")
-
-	began := time.Now()
-	require.NoError(t, n.a.Terminate(ctx, "m"))
-	assert.Less(t, time.Since(began), 8*time.Second)
-	assert.Empty(t, members(ns))
-}
-
-// startInAUsedUpPod starts a Machine in the cgroup of a Pod whose cpu.max is then
-// overrun without end, and answers the VMM's cgroup.
-func startInAUsedUpPod(t *testing.T, n *node) string {
-	t.Helper()
 	pod, machineCgroup := podCgroup(t, "max 100000")
 	proc := vmmProcess(runDir(n.dir, "m"))
 	proc.Cgroup = machineCgroup
 	require.NoError(t, n.a.Start(ctx, "m", proc, vmmUser, fencing.BootTime(boottime(t)+int64(time.Hour))))
 	untilReady(t, runDir(n.dir, "m"))
+	ns := namespaceOf(supervisorOf(t, "m"))
 
 	beside := filepath.Join(pod, "beside")
 	require.NoError(t, os.Mkdir(beside, 0o755))
@@ -201,5 +164,9 @@ func startInAUsedUpPod(t *testing.T, n *node) string {
 	})
 	setCPUMax(t, pod, "1000 1000000")
 	time.Sleep(2 * time.Second)
-	return filepath.Join(pod, "vm", "vmm")
+
+	began := time.Now()
+	require.NoError(t, n.a.Terminate(ctx, "m"))
+	assert.Less(t, time.Since(began), 8*time.Second)
+	assert.Empty(t, members(ns))
 }
