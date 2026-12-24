@@ -18,15 +18,20 @@ const (
 	reasonNetworkLost = "the Machine's network could not be restored after micad restarted"
 )
 
+// restoreEndTimeout bounds how long Restore waits, over all Machines, for VMMs
+// that outlived their supervisors.
+const restoreEndTimeout = 5 * time.Second
+
 // Restore rebuilds the lifecycle from the State Store after a restart: the
 // records, the request-ID memory, the exec entries and the disk-holder index. It then checks each
 // Machine recorded as Running or Paused against the live supervisors. It runs
 // once, before any other call.
 //
 // A VMM runs in its supervisor's PID namespace, which dies with its init
-// (ADR 0003), so a Machine with no live supervisor has no VMM: it becomes
-// Stopped with the reason, and its network is withdrawn. A Machine whose
-// supervisor lives keeps its recorded state. If the supervisors cannot be
+// (ADR 0003), so the VMM of a Machine with no live supervisor has ended or is
+// ending: the Machine becomes Stopped with the reason, and its network is
+// withdrawn, once the VMM is gone, and is Faulted where it is not in time. A
+// Machine whose supervisor lives keeps its recorded state. If the supervisors cannot be
 // listed, the Machines that claim to run are Faulted, since micad cannot
 // establish their state; so is a Machine whose record cannot be decoded. A
 // live supervisor that no Running or Paused record claims is terminated: its
@@ -83,6 +88,9 @@ func (s *service) Restore(ctx context.Context) error {
 	for _, id := range ids {
 		live[id] = true
 	}
+	// One bound for all, so that VMMs that do not end hold the start up once.
+	ending, cancel := context.WithTimeout(ctx, restoreEndTimeout)
+	defer cancel()
 	for _, rec := range records {
 		m := rec.Machine
 		if rec.Unreadable != "" || m == nil {
@@ -93,15 +101,15 @@ func (s *service) Restore(ctx context.Context) error {
 		case m.State == StateRunning || m.State == StatePaused:
 			switch {
 			case liveErr != nil:
-				err = s.settleRestored(ctx, stored, StateFaulted, fmt.Sprintf("the supervisors could not be listed: %v", liveErr), nil, false)
+				err = s.faultRestored(ctx, stored, "the supervisors could not be listed: %v", liveErr)
 			case !live[rec.ID]:
 				// Only a Running Machine is restarted: a Paused one was asked to pause.
 				if reason, at, lapsed := s.fenceLapse(ctx, *m); lapsed {
-					err = s.settleLapsed(ctx, stored, reason, at)
+					err = s.settleLapsed(ctx, stored, reason, at, s.supervisor.Terminate(ending, rec.ID))
 					break
 				}
 				cause, end := s.endCause(ctx, rec.ID)
-				err = s.settleRestored(ctx, stored, StateStopped, reasonVMMEnded+": "+cause, end, m.State == StateRunning && s.bootChanged(*m))
+				err = s.settleRestored(ctx, stored, reasonVMMEnded+": "+cause, end, m.State == StateRunning && s.bootChanged(*m), s.supervisor.Terminate(ending, rec.ID))
 			}
 		case m.StartedInBoot != "" && (m.State == StateCreated || m.State == StateStopped):
 			err = s.settleInterruptedStart(ctx, stored)
@@ -464,8 +472,7 @@ func (s *service) settleInterrupted(ctx context.Context, id MachineID) error {
 	if err := s.supervisor.Terminate(ctx, id); err != nil {
 		return fail(ErrPreconditionFailed, "an interrupted restore of %q left a VMM that could not be ended: %v", id, err)
 	}
-	// Also ErrNotAttempted: a VMM that outlived the kill of its supervisor holds
-	// its cgroup, and Terminate then finds no supervisor and reports success.
+	// Also ErrNotAttempted: a cgroup that stays keeps the mark.
 	if err := s.supervisor.RemoveState(ctx, id); err != nil {
 		return fail(ErrPreconditionFailed, "remove the state an interrupted restore of %q left: %v", id, err)
 	}
@@ -548,15 +555,12 @@ func (s *service) settleInterruptedStart(ctx context.Context, rec *Record) error
 	return nil
 }
 
-// settleLapsed brings a Machine found without a supervisor to Stopped with the
-// reason its own fence gives, and the time the fence lapsed.
-func (s *service) settleLapsed(ctx context.Context, rec *Record, reason string, at time.Time) error {
+// settleLapsed vacates a Machine found without a supervisor with the reason its
+// own fence gives, and the time the fence lapsed.
+func (s *service) settleLapsed(ctx context.Context, rec *Record, reason string, at time.Time, ended error) error {
 	next := rec.Machine.clone()
-	next.State, next.FailureReason, next.FenceLapsedAt = StateStopped, reason, at
-	if err := s.network.Withdraw(ctx, rec.ID); err != nil {
-		next.State = StateFaulted
-		next.FailureReason += fmt.Sprintf("; the network could not be removed: %v", err)
-	}
+	next.FailureReason, next.FenceLapsedAt = reason, at
+	s.vacate(ctx, &next, ended)
 	if err := s.commit(ctx, rec, next); err != nil {
 		s.setMachine(rec, &next)
 		return fmt.Errorf("record the restored state of %q: %w", rec.ID, err)
@@ -564,19 +568,12 @@ func (s *service) settleLapsed(ctx context.Context, rec *Record, reason string, 
 	return nil
 }
 
-// settleRestored records the state a restored Machine was found in. A VMM that
-// has ended no longer holds its tap, so it goes with the state change. A
-// Machine that ends Stopped with restart set is marked for the restart ADR 0062
-// describes.
-func (s *service) settleRestored(ctx context.Context, rec *Record, state State, reason string, end *ExecRecord, restart bool) error {
+// settleRestored vacates a Machine found without a supervisor. One that ends
+// Stopped with restart set is marked for the restart ADR 0062 describes.
+func (s *service) settleRestored(ctx context.Context, rec *Record, reason string, end *ExecRecord, restart bool, ended error) error {
 	next := rec.Machine.clone()
-	next.State, next.FailureReason, next.EntrypointEnd = state, reason, end
-	if state == StateStopped {
-		if err := s.network.Withdraw(ctx, rec.ID); err != nil {
-			next.State = StateFaulted
-			next.FailureReason += fmt.Sprintf("; the network could not be removed: %v", err)
-		}
-	}
+	next.FailureReason, next.EntrypointEnd = reason, end
+	s.vacate(ctx, &next, ended)
 	next.RestartPending = restart && next.State == StateStopped
 	if err := s.commit(ctx, rec, next); err != nil {
 		// The record could not be updated: hold the finding in memory.

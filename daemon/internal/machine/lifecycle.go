@@ -745,6 +745,24 @@ func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error 
 	return nil
 }
 
+// vacate makes next, a Machine whose supervisor is gone, Stopped once its VMM is
+// gone too and its tap has been removed. ended is what Terminate said of the VMM,
+// which can outlive its supervisor (ADR 0226 item 4): while it does, the Machine
+// keeps all it holds and is Faulted until a later pass of Watch ends the VMM.
+// next carries the reason the VMM ended for.
+func (s *service) vacate(ctx context.Context, next *Machine, ended error) {
+	next.State = StateStopped
+	if ended != nil {
+		next.State, next.EndPending = StateFaulted, true
+		next.FailureReason += fmt.Sprintf("; the VMM is not gone yet: %v", ended)
+		return
+	}
+	if err := s.network.Withdraw(ctx, next.ID); err != nil {
+		next.State = StateFaulted
+		next.FailureReason += fmt.Sprintf("; the network could not be removed: %v", err)
+	}
+}
+
 // vmmPoll is how often a stop looks for the end of the VMM.
 const vmmPoll = 50 * time.Millisecond
 
@@ -840,18 +858,20 @@ func (s *service) Delete(ctx context.Context, id MachineID) error {
 	switch rec.Machine.State {
 	case StateRunning, StatePaused:
 		return fail(ErrPreconditionFailed, "Machine %q is %s; delete needs Created, Stopped or Faulted", id, rec.Machine.State)
-	case StateFaulted:
-		// The disks are released only once the VMM has ended.
-		if err := s.supervisor.Terminate(ctx, id); err != nil {
-			if !rec.Machine.EndPending && rec.Unreadable == "" && !errors.Is(err, ErrNotAttempted) {
-				next := rec.Machine.clone()
-				next.EndPending = true
-				if cerr := s.commit(ctx, rec, next); cerr != nil {
-					return s.unrecorded(rec, cerr)
-				}
+	}
+	// Whatever the state says, nothing is released before the VMM has ended.
+	if err := s.supervisor.Terminate(ctx, id); err != nil {
+		if !rec.Machine.EndPending && rec.Unreadable == "" && !errors.Is(err, ErrNotAttempted) {
+			next := rec.Machine.clone()
+			next.EndPending = true
+			if next.State != StateFaulted {
+				next.State, next.FailureReason = StateFaulted, fmt.Sprintf("the VMM could not be ended for a delete: %v", err)
 			}
-			return fail(ErrFailed, "the VMM of Faulted Machine %q could not be ended: %v", id, err)
+			if cerr := s.commit(ctx, rec, next); cerr != nil {
+				return s.unrecorded(rec, cerr)
+			}
 		}
+		return fail(ErrFailed, "the VMM of Machine %q could not be ended: %v", id, err)
 	}
 	return s.remove(ctx, id, rec, nil)
 }

@@ -1,6 +1,7 @@
 package supervision
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -153,11 +154,10 @@ func (a *Adapter) cgroupsOf(id machine.MachineID) []string {
 }
 
 // removeVMMCgroup removes the Machine's cgroups once its processes have gone,
-// and then the record of a Machine's own. The kernel releases a cgroup of exited
-// processes a moment after the last exit, so a busy cgroup is retried briefly.
-// A cgroup that stays keeps its record and is the error: the next start of the
-// Machine removes it, and RemoveState refuses to remove the state directory,
-// and the record in it, while it stays.
+// and then the record of a Machine's own. A caller that expects the processes to
+// be gone calls it through untilNotBusy. A cgroup that stays keeps its record and
+// is the error: the next start of the Machine removes it, and RemoveState refuses
+// to remove the state directory, and the record in it, while it stays.
 func (a *Adapter) removeVMMCgroup(id machine.MachineID) error {
 	stateDir, err := a.machineDir(id)
 	if err != nil {
@@ -165,8 +165,8 @@ func (a *Adapter) removeVMMCgroup(id machine.MachineID) error {
 	}
 	var errs []error
 	for _, c := range a.cgroupsOf(id) {
-		if err := removeCgroup(c); err != nil {
-			errs = append(errs, err)
+		if err := os.Remove(c); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("remove the cgroup %s: %w", c, err))
 		}
 	}
 	if len(errs) > 0 {
@@ -222,8 +222,9 @@ func processesIn(cgroup string) []string {
 	return strings.Fields(string(raw))
 }
 
-// waitCgroupsEmpty waits until no process is in any of the cgroups.
-func waitCgroupsEmpty(cgroups []string, timeout time.Duration) error {
+// waitCgroupsEmpty waits until no process is in any of the cgroups, for at most
+// timeout or until ctx ends. It looks once whatever ctx says.
+func waitCgroupsEmpty(ctx context.Context, cgroups []string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
 		var left []string
@@ -236,25 +237,27 @@ func waitCgroupsEmpty(cgroups []string, timeout time.Duration) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("processes %s remain after %v", strings.Join(left, ", "), timeout)
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("processes %s remain: %w", strings.Join(left, ", "), ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
 
-// removeCgroup removes an empty cgroup, retrying while the kernel still holds
-// it busy, and succeeds when it is gone.
-func removeCgroup(path string) error {
-	var err error
+// untilNotBusy repeats a removal of cgroups for a second while it says that one
+// is busy: the kernel releases a cgroup a moment after its last process has
+// exited. It waits, so the caller does not hold a.mu, which every start takes.
+func untilNotBusy(remove func() error) error {
+	err := remove()
 	for range 20 {
-		err = os.Remove(path)
-		if err == nil || errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
 		if !errors.Is(err, syscall.EBUSY) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
+		err = remove()
 	}
-	return fmt.Errorf("remove the cgroup %s: %w", path, err)
+	return err
 }
 
 // recreateCgroup makes an empty cgroup again with the mode and owner it had.

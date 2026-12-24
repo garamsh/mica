@@ -55,7 +55,9 @@ func DiskLockUsers(s Service, disk DiskID) int {
 // ObserveEnds runs one look for the VMMs that have ended, as Watch does on each
 // tick.
 func ObserveEnds(ctx context.Context, s Service) {
-	s.(*service).observeEnds(ctx)
+	svc := s.(*service)
+	svc.observeEnds(ctx)
+	svc.restarts.Wait()
 }
 
 // RestartDue runs one pass of the restarts Watch begins on each tick, and
