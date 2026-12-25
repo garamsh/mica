@@ -27,6 +27,8 @@ micad's Machines run as processes of their own: each VMM runs under its own `mic
 
 The supervisor outlives the upgrade. A Machine's supervisor is the binary that started it, and it stays until the Machine is next started. A new micad speaks to the supervisors of its own release and of earlier releases that reported no API version, and refuses to start, before it changes anything, beside a supervisor that reports another: the error names the Machine and the version, and the operator stops that Machine with the micad that started it, or waits for its fencing expiry (`docs/architecture/adr/0070-micad-speaks-the-supervisor-api-of-its-own-release-and-refuses-to-start-beside-a-supervisor-that-speaks-another.md`).
 
+**From v0.3.3 or earlier, on a node with userfaultfd:** a Firecracker Machine that release restored from a snapshot carries no record that it reads its memory from the snapshot as it is first touched, so the room a snapshot of it takes is not counted, and the kernel can kill its VMM while it writes one ([#1420](https://github.com/garamsh/mica/issues/1420)). After the upgrade, stop and start such a Machine, after saving its work, **before** you take a snapshot of it. On Kubernetes, [cluster-upgrade.md](./cluster-upgrade.md) §Upgrade the chart says what to do with Pods.
+
 ## Before you stop micad
 
 1. **Read the deadline.** The fencing deadline keeps counting while micad is down, and the client cannot renew it then. If the expiry passes in the gap, every supervisor ends its VMM (`docs/architecture/runtime-api.md` §Fencing deadline). Ask the node to Inspect the deadline, and find the time left and the last renewal number.

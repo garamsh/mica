@@ -54,6 +54,16 @@ func createCgroup(parent string, id machine.MachineID) (string, error) {
 	return path, nil
 }
 
+// recordVMMCgroup keeps the path of the VMM's cgroup in the Machine's state
+// directory, where a snapshot reads the limits over the VMM (package
+// snapshotroom).
+func recordVMMCgroup(stateDir, vmm string) error {
+	if err := os.WriteFile(statedir.VMMCgroup(stateDir), []byte(vmm), 0o600); err != nil {
+		return fmt.Errorf("record the VMM's cgroup: %w", err)
+	}
+	return nil
+}
+
 // Names of the two cgroups micad makes below a Machine's own cgroup: the
 // cgroup v2 rule that a cgroup with controllers enabled for its children holds
 // no process of its own puts the VMM and its supervisor in children of it.
@@ -88,7 +98,13 @@ func (a *Adapter) placeCgroups(id machine.MachineID, stateDir, cgroup string, pa
 	}
 	if cgroup == "" {
 		vmm, err := createCgroup(a.cfg.VMMCgroup, id)
-		return cgroupPlacement{supervisor: a.cfg.Cgroup, vmm: vmm, pageServer: pages}, err
+		if err != nil {
+			return cgroupPlacement{}, err
+		}
+		if err := recordVMMCgroup(stateDir, vmm); err != nil {
+			return cgroupPlacement{}, err
+		}
+		return cgroupPlacement{supervisor: a.cfg.Cgroup, vmm: vmm, pageServer: pages}, nil
 	}
 	rel, err := machine.CgroupPath(cgroup)
 	if err != nil {
@@ -123,6 +139,9 @@ func (a *Adapter) placeCgroups(id machine.MachineID, stateDir, cgroup string, pa
 		return cgroupPlacement{}, fmt.Errorf("enable %q in %s: %w", vmmControllers, dir, err)
 	}
 	p := cgroupPlacement{supervisor: filepath.Join(dir, machineSupervisorCgroup), vmm: filepath.Join(dir, machineVMMCgroup), pageServer: pages}
+	if err := recordVMMCgroup(stateDir, p.vmm); err != nil {
+		return cgroupPlacement{}, err
+	}
 	for _, c := range []string{p.supervisor, p.vmm} {
 		if err := os.Mkdir(c, 0o755); err != nil {
 			return cgroupPlacement{}, fmt.Errorf("create the cgroup %s: %w", c, err)

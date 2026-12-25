@@ -13,6 +13,7 @@ import (
 
 	"github.com/garamsh/mica/daemon/internal/diskdevice"
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/statedir"
 )
 
 // snapshotFiles are the three files Snapshot returns, as the Snapshot Store
@@ -325,4 +326,23 @@ func TestRestore_FailsForAVMThatIsNotPaused(t *testing.T) {
 	err := n.driver.Restore(context.Background(), "m2", n.restoreSpec("tap-m2"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the VM is Running, not Paused")
+}
+
+func TestSnapshot_ALimitWithNoRoomRefusesItAndSendsNothing(t *testing.T) {
+	n := newNode(t)
+	v := &vmm{run: n.run}
+	f := &fakeAPI{answer: v.answer}
+	n.booted(f)
+	state := filepath.Dir(n.run)
+	cgroup := filepath.Join(state, "vmm-cgroup")
+	require.NoError(t, os.Mkdir(cgroup, 0o700))
+	for name, content := range map[string]string{"memory.max": "402653184", "memory.current": "398458880", "memory.stat": "anon 0\nfile 0\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(cgroup, name), []byte(content), 0o600))
+	}
+	require.NoError(t, os.WriteFile(statedir.VMMCgroup(state), []byte(cgroup), 0o600))
+
+	_, err := n.driver.Snapshot(context.Background(), "m1")
+
+	assert.ErrorIs(t, err, machine.ErrPreconditionFailed)
+	assert.Empty(t, v.present, "the VMM is asked for no snapshot")
 }

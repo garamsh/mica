@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 
 	"github.com/garamsh/mica/daemon/internal/guestaccess"
 	"github.com/garamsh/mica/daemon/internal/hostcpu"
@@ -81,6 +82,12 @@ func (c Config) Validate() error { return vmmconfig.Validate("firecracker", c.fi
 // Driver implements machine.Driver for Firecracker.
 type Driver struct {
 	guestaccess.Access
+
+	// stored is, for a Machine a lazy restore is described for and not yet
+	// loaded, the bytes of the chunks its snapshot stores.
+	mu     sync.Mutex
+	stored map[machine.MachineID]uint64
+
 	cfg      Config
 	cpuModel string
 	// goarch is the architecture the VMM runs on; whether Shutdown can send Ctrl-Alt-Del depends on it.

@@ -65,3 +65,15 @@ func VMMLog(runDir string) string {
 func Cgroup(stateDir string) string {
 	return filepath.Join(stateDir, "cgroup")
 }
+
+// VMMCgroup records the host path of the cgroup the Machine's VMM runs in,
+// whether or not the Machine names a cgroup of its own.
+func VMMCgroup(stateDir string) string {
+	return filepath.Join(stateDir, "vmm_cgroup")
+}
+
+// LazyRestore exists while the Machine's VMM is one restored from a snapshot
+// whose guest memory it reads as the guest first touches it.
+func LazyRestore(stateDir string) string {
+	return filepath.Join(stateDir, "lazy_restore")
+}
