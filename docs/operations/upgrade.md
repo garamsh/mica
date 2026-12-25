@@ -20,7 +20,7 @@ micad's Machines run as processes of their own: each VMM runs under its own `mic
 
 | Kept | Lost |
 |---|---|
-| Every Running and Paused Machine, until the recorded fencing expiry | The clients' calls while micad is down. A `SIGTERM` waits for the calls in flight (the server's graceful stop, `daemon/internal/app/app.go:427`, read), so a long call delays it; a kill leaves the state each operation's "After failure" column names (`docs/architecture/runtime-api.md` §Operations) |
+| Every Running and Paused Machine, until the recorded fencing expiry | The clients' calls while micad is down. A `SIGTERM` waits for the calls in flight (the server's graceful stop, `daemon/internal/app/app.go:433`, read), so a long call delays it; a kill leaves the state each operation's "After failure" column names (`docs/architecture/runtime-api.md` §Operations) |
 | The records, the disks, the snapshots, the images, the boot sets a client added (`state_dir`) | The clients' open streams, console sessions and exec output reads; a client opens them again |
 | The fencing deadline, which keeps counting while micad is down | The event log, which is in memory and holds the last 1024 events (`daemon/internal/app/app.go:57`); a client that watches events starts from what Inspect and List say |
 | The taps, and the nftables table `mcad`, which micad replaces from its records before it serves a call | The results of probes, which the daemon reads again from each guest it follows (`docs/architecture/adr/0057-a-machine-keeps-its-probes-and-the-daemon-follows-the-agents-results-in-memory-and-streams-each-change.md`) |
@@ -42,7 +42,7 @@ The supervisor outlives the upgrade. A Machine's supervisor is the binary that s
 
 1. Stop micad with `SIGTERM`, as `systemctl stop micad` does. It stops serving, ends its streams and exits with code 0, and removes the socket (run on the `memory` Driver). The supervisors and their VMMs go on.
 2. Move the `supervision.binary` and the other paths to the new files in the configuration, if they changed.
-3. Start micad: `systemctl start micad`. Wait for the socket, which exists only after the restore (`daemon/internal/app/app.go:382`, read). micad then, in this order, reattaches to each supervisor, settles each Machine against the live supervisors, compares the deadline with the clock, where a passed expiry stops every Machine and otherwise the remaining time is what is left of the recorded expiry, never the full length, and then ends the converter VMs a previous micad left and sweeps the image cache (`docs/architecture/runtime.md` §State and stability; `docs/architecture/runtime-api.md` §Fencing deadline).
+3. Start micad: `systemctl start micad`. Wait for the socket, which exists only after the restore (`daemon/internal/app/app.go:388`, read). micad then, in this order, reattaches to each supervisor, settles each Machine against the live supervisors, compares the deadline with the clock, where a passed expiry stops every Machine and otherwise the remaining time is what is left of the recorded expiry, never the full length, and then ends the converter VMs a previous micad left and sweeps the image cache (`docs/architecture/runtime.md` §State and stability; `docs/architecture/runtime-api.md` §Fencing deadline).
 4. Ask the node to list its Machines and Inspect the deadline. A Machine that was Running has its state, unless its supervisor is gone: then it is Stopped with the reason "the VMM ended while micad was not running" ([recovery.md](./recovery.md) §After micad crashes).
 5. Have the client renew the deadline as it did, and let it resume its calls.
 
@@ -64,7 +64,7 @@ The supervisors and VMMs are in `/sys/fs/cgroup/mica-supervisors` and `/sys/fs/c
 
 ## What this does not cover
 
-- A change to the shape of `micad.db` between two releases: the repository holds no migration, and whether an older micad reads what a newer wrote has not been tried. A record a micad cannot read is not discarded: the Machine is Faulted with the reason, and its stored bytes stay (`daemon/internal/machine/restore.go:22`, read).
+- A change to the shape of `micad.db` between two releases: the repository holds no migration, and whether an older micad reads what a newer wrote has not been tried. A record a micad cannot read is not discarded: the Machine is Faulted with the reason, and its stored bytes stay (`daemon/internal/machine/restore.go:23`, read).
 - A change of the host's kernel or of the VMM binary under running Machines. A new VMM binary applies to the next start of each Machine, and until then the new micad drives a VMM of the previous version, which the Driver checks only at Boot. A new host kernel needs a reboot, which is [recovery.md](./recovery.md) §After the host reboots.
 
 ## Going back
