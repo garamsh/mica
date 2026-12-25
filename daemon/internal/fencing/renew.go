@@ -30,7 +30,7 @@ func (s *service) Renew(ctx context.Context, length time.Duration, number uint64
 				return Status{}, err
 			}
 		}
-		return s.reported(ctx, machines, status(rec, stopped, now))
+		return status(rec, stopped, now), nil
 	}
 
 	event := EventRenewed

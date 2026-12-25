@@ -179,7 +179,7 @@ func (s *service) observeEnds(ctx context.Context) {
 // holds it, or to Faulted while a VMM outlives its supervisor (vacate). A call
 // in progress owns the Machine: whatever the VMM's end does to that call is the
 // call's outcome, so a Machine a call holds is left, and found again by a later look. A Machine the fencing deadline no longer
-// permits to start is left to the expiry's ForceStop. The listing that named the Machine is older than
+// permits to start is left to the expiry's Expire. The listing that named the Machine is older than
 // the lock, so the end is established again once the Machine is held.
 func (s *service) settleEnd(ctx context.Context, id MachineID) {
 	unlock, ok := s.tryLock(id)
@@ -214,8 +214,8 @@ func (s *service) settleEnd(ctx context.Context, id MachineID) {
 	}
 	// A Machine whose start the fencing deadline refuses is not one the VMM
 	// ended: the expiry kills the supervisors, releases its ordering and only
-	// then force-stops the Machines, so the end in that gap is the expiry's,
-	// and its ForceStop settles the Machine (ADR 0033).
+	// then settles the Machines, so the end in that gap is the expiry's, and its
+	// Expire settles the Machine (ADR 0033).
 	if err := s.permitter.PermitStart(ctx, id); err != nil {
 		return
 	}

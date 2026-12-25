@@ -2,6 +2,8 @@ package fencing_test
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -144,4 +146,133 @@ func TestReconcile_WaitsOnceForAllThatDoNotEnd(t *testing.T) {
 	for _, id := range ids {
 		assert.Equal(t, machine.StateFaulted, e.state(t, id), id)
 	}
+}
+
+// expireNow has the expiry pass while micad serves, with the VMM of id not
+// ending, and returns once the expiry has been carried out.
+func (e *fenceEnv) expireNow(t *testing.T, id machine.MachineID) {
+	t.Helper()
+	e.sup.FailAt("terminate:"+string(id), errBoom)
+	e.run(t)
+	e.clock.Advance(time.Hour)
+	require.Eventually(t, func() bool {
+		return slices.Contains(e.events.Seen(), fencing.EventExpired)
+	}, 5*time.Second, time.Millisecond)
+}
+
+// run serves the deadline until the test ends.
+func (e *fenceEnv) run(t *testing.T) {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	ran := make(chan error, 1)
+	go func() { ran <- e.svc.Run(ctx) }()
+	t.Cleanup(func() { stop(); assert.ErrorIs(t, <-ran, context.Canceled) })
+}
+
+// requireStoppedOnceEnded requires that the deadline is expired, and not
+// stopped, for as long as the VMM of id does not end.
+func (e *fenceEnv) requireStoppedOnceEnded(t *testing.T, id machine.MachineID) {
+	t.Helper()
+	assert.Equal(t, fencing.PhaseExpired, e.status(t).Phase)
+	calls := e.sup.Calls("terminate:" + string(id))
+	require.Eventually(t, func() bool { return e.sup.Calls("terminate:"+string(id)) > calls }, 5*time.Second, time.Millisecond, "it is tried again")
+	assert.Equal(t, fencing.PhaseExpired, e.status(t).Phase)
+	e.sup.Heal("terminate:" + string(id))
+	require.Eventually(t, func() bool { return e.status(t).Phase == fencing.PhaseStopped }, 5*time.Second, time.Millisecond)
+}
+
+// The deadline answers for the VMMs and not for the records: a call that holds
+// the Machine keeps it from being marked, and from nothing else.
+func TestInspect_IsExpiredWhileACallHoldsTheMachineOfAVMMThatDoesNotEnd(t *testing.T) {
+	ctx := context.Background()
+	e := newFenceEnv(t)
+	e.renew(t, time.Minute, 1)
+	e.create(t, "m", false, false)
+	require.NoError(t, e.m.Start(ctx, "m"))
+	pausing, release := e.driver.Hold("pause")
+	release = sync.OnceFunc(release)
+	defer release()
+	paused := make(chan error, 1)
+	go func() { paused <- e.m.Pause(ctx, "m") }()
+	<-pausing
+
+	e.expireNow(t, "m")
+	require.Equal(t, machine.StateRunning, e.state(t, "m"), "the setup: the call keeps the Machine from being marked")
+	e.requireStoppedOnceEnded(t, "m")
+
+	// And the Machine is settled once the call lets it go.
+	release()
+	<-paused
+	require.Eventually(t, func() bool { return e.state(t, "m") == machine.StateStopped }, 5*time.Second, time.Millisecond)
+}
+
+func TestInspect_IsExpiredWhileTheVMMOfARunningRestoreDoesNotEnd(t *testing.T) {
+	ctx := context.Background()
+	e := newFenceEnv(t)
+	e.renew(t, time.Minute, 1)
+	e.create(t, "m", false, false)
+	require.NoError(t, e.m.Start(ctx, "m"))
+	require.NoError(t, e.m.Pause(ctx, "m"))
+	require.NoError(t, e.m.Snapshot(ctx, "m", "s", "r-s"))
+	require.NoError(t, e.m.Stop(ctx, "m", 0))
+	resuming, release := e.driver.Hold("resume")
+	restored := make(chan error, 1)
+	go func() { restored <- e.m.RestoreSnapshot(ctx, "q", "r-q", "s", machine.NetworkPolicy{}) }()
+	select {
+	case <-resuming:
+	case err := <-restored:
+		require.FailNow(t, "the restore ended before the resume", err)
+	}
+	defer func() { release(); <-restored }()
+
+	e.expireNow(t, "q")
+	_, err := e.m.Inspect(ctx, "q")
+	require.ErrorIs(t, err, machine.ErrNotFound, "the setup: no Machine is listed")
+	e.requireStoppedOnceEnded(t, "q")
+}
+
+// A record that cannot be read is never marked, over any number of starts.
+func TestInspect_IsExpiredAfterARestartWhileAVMMDoesNotEnd(t *testing.T) {
+	ctx := context.Background()
+	for name, unreadable := range map[string]bool{"a record": false, "a record that cannot be read": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newFenceEnv(t)
+			e.renew(t, time.Minute, 1)
+			e.create(t, "m", false, false)
+			require.NoError(t, e.m.Start(ctx, "m"))
+			if unreadable {
+				require.NoError(t, e.states.Save(ctx, machine.Record{ID: "m", Unreadable: "torn"}))
+			}
+			e.sup.FailAt("terminate:m", errBoom)
+			e.clock.Advance(time.Hour)
+			for range 2 {
+				e.restart(t)
+				assert.Equal(t, fencing.PhaseExpired, e.status(t).Phase)
+			}
+			e.run(t)
+			e.requireStoppedOnceEnded(t, "m")
+		})
+	}
+}
+
+// What an expiry left is not gone on with once a renewal has armed the deadline,
+// so a VMM started since runs on.
+func TestRun_DoesNotEndAVMMStartedAfterARenewal(t *testing.T) {
+	ctx := context.Background()
+	e := newFenceEnv(t)
+	e.renew(t, time.Minute, 1)
+	e.create(t, "m", false, false)
+	require.NoError(t, e.m.Start(ctx, "m"))
+	e.expireNow(t, "m")
+	require.Eventually(t, func() bool { return e.state(t, "m") == machine.StateFaulted }, 5*time.Second, time.Millisecond)
+
+	e.renew(t, 24*time.Hour, 2)
+	e.sup.Heal("terminate:m")
+	require.NoError(t, e.m.Stop(ctx, "m", 0))
+	require.NoError(t, e.m.Start(ctx, "m"))
+	calls := e.sup.Calls("terminate:m")
+	time.Sleep(1500 * time.Millisecond) // More than one pass over what an expiry left.
+	assert.Equal(t, calls, e.sup.Calls("terminate:m"))
+	assert.Equal(t, fencing.PhaseArmed, e.status(t).Phase)
+	assert.Equal(t, machine.StateRunning, e.state(t, "m"))
 }

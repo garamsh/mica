@@ -687,19 +687,27 @@ func (s *service) ForceStop(ctx context.Context, id MachineID) error {
 }
 
 // Expire implements Service. A VMM that Watch goes on to end already is left to
-// it, and one whose record cannot be read has no mark to set, so that its
-// Delete ends it.
-func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) {
-	defer s.lock(id)()
+// it, and one whose record cannot be read has no mark to set, so that the
+// deadline alone goes on to end it. A Machine that may start again, since the
+// deadline has been renewed meanwhile, is left to the look for ended VMMs.
+func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) bool {
+	unlock, ok := s.tryLock(id)
+	if !ok {
+		return false
+	}
+	defer unlock()
+	if s.permitter.PermitStart(ctx, id) == nil {
+		return true
+	}
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
 	rec, err := s.machine(id)
 	if err != nil {
-		return // Deleted since.
+		return true // Deleted since.
 	}
 	m := *rec.Machine
 	if m.EndPending || m.State == StateCreated || m.State == StateStopped {
-		return
+		return true
 	}
 	ending, cancelEnding := context.WithDeadline(ctx, endBy)
 	defer cancelEnding()
@@ -720,6 +728,7 @@ func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) {
 	if err != nil {
 		slog.Warn("a Machine is not stopped at the fencing expiry", "machine", id, "error", err)
 	}
+	return true
 }
 
 // stop ends a Machine's VMM, asking the guest first only when graceful.

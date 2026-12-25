@@ -45,11 +45,12 @@ type Service interface {
 	// ForceStop ends the Machine's VMM at once, with no request to the guest and
 	// no grace period, as Stop does otherwise.
 	ForceStop(ctx context.Context, id MachineID) error
-	// Expire is ForceStop for a passed fencing expiry. It waits no longer than
-	// endBy: a VMM not gone by then leaves its Machine Faulted for Watch to go
-	// on with. What fails is on the Machine and in the log, not an error: one
-	// Machine does not end the daemon.
-	Expire(ctx context.Context, id MachineID, endBy time.Time)
+	// Expire is ForceStop for a passed fencing expiry. It waits for the VMM no
+	// longer than endBy: one not gone by then leaves its Machine Faulted for
+	// Watch to go on with. It does nothing and reports false while a call holds
+	// the Machine. What fails is on the Machine and in the log, not an error:
+	// one Machine does not end the daemon.
+	Expire(ctx context.Context, id MachineID, endBy time.Time) bool
 	Pause(ctx context.Context, id MachineID) error
 	Resume(ctx context.Context, id MachineID) error
 	Delete(ctx context.Context, id MachineID) error
