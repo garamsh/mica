@@ -25,6 +25,8 @@ type fenceEnv struct {
 	// ended is how often the lifecycle looks for an end; a test runs Watch only
 	// where it needs it.
 	poll time.Duration
+	// over, where set, is put between the deadline and the supervisors.
+	over func(fencing.Supervisors) fencing.Supervisors
 }
 
 func newFenceEnv(t *testing.T) *fenceEnv {
@@ -51,13 +53,23 @@ func newFenceEnv(t *testing.T) *fenceEnv {
 // does.
 func (e *fenceEnv) restart(t *testing.T) {
 	t.Helper()
-	e.svc = fencing.NewService(e.clock, e.store, e.sup, e.events, fencing.WithFences(e.fences))
+	e.restartBy(t, time.Now().Add(time.Second))
+}
+
+// restartBy is restart with the time its waits end by.
+func (e *fenceEnv) restartBy(t *testing.T, endBy time.Time) {
+	t.Helper()
+	sup := fencing.Supervisors(e.sup)
+	if e.over != nil {
+		sup = e.over(sup)
+	}
+	e.svc = fencing.NewService(e.clock, e.store, sup, e.events, fencing.WithFences(e.fences))
 	e.m = machine.NewService(e.driver, e.svc, machinememory.NewNetwork(), e.disks, e.images, e.snaps, machinememory.NewGuest(0), e.wall, e.states, e.svc,
 		machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), machinememory.NewEvents(),
 		machine.WithKernels(machinememory.Kernels()), machine.WithFences(e.svc), machine.WithBootIdentity(e.clock), machine.WithVMMEndPoll(e.poll))
 	ctx := context.Background()
-	require.NoError(t, e.m.Restore(ctx))
-	require.NoError(t, e.svc.Reconcile(ctx, e.m))
+	require.NoError(t, e.m.Restore(ctx, endBy))
+	require.NoError(t, e.svc.Reconcile(ctx, e.m, endBy))
 }
 
 // create makes a Machine, fenced or not.

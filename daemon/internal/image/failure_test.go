@@ -86,7 +86,11 @@ func TestPull_FailureAtAStepLeavesNothingVisible(t *testing.T) {
 			if step != "locate" { // the injected failure is what Locate answers
 				assert.ErrorIs(t, locateErr, machine.ErrImageAbsent)
 			}
-			assert.Zero(t, r.store.Staging(), "a staging area is left")
+			left := 0
+			if step == "terminate" {
+				left = 1 // The VMM may still use it.
+			}
+			assert.Equal(t, left, r.store.Staging(), "the staging areas left")
 
 			heal(r, step)
 			require.NoError(t, r.pull(ref), "the pull did not succeed once the failure was withdrawn")
@@ -126,12 +130,16 @@ func TestPull_ConverterVMEndsWhateverHappened(t *testing.T) {
 		assert.Zero(t, r.calls("seal"), "the output was used while the VMM may still run")
 		assert.Equal(t, 1, r.uids.Held(), "the user was released with a VMM that may still run")
 		assert.Empty(t, r.store.Listed())
-		assert.Zero(t, r.store.Staging())
+		assert.Equal(t, 1, r.store.Staging(), "the staging area was removed with a VMM that may still use it")
+		image.EndLeft(t.Context(), r.svc)
+		assert.Equal(t, 1, r.uids.Held(), "a pass that does not end the VMM releases nothing")
+		assert.Equal(t, 1, r.store.Staging())
 
-		// The control: where the VMM ends, the user is released.
+		// The next pull ends the VMM, and what it held goes.
 		r.heal("terminate")
 		require.NoError(t, r.pull(ref))
-		assert.Equal(t, 1, r.uids.Held(), "only the first attempt's user is held")
+		assert.Zero(t, r.uids.Held())
+		assert.Zero(t, r.store.Staging())
 	})
 }
 
@@ -180,7 +188,7 @@ func TestPull_FailedPublishLeavesUnreferencedBlobsTheSweepRemoves(t *testing.T) 
 	r.requireNothingVisible(t, ref)
 	assert.NotZero(t, r.store.Unreferenced(), "the blobs were not moved before the replace, so the case is not the one under test")
 
-	require.NoError(t, r.svc.Sweep(t.Context()))
+	require.NoError(t, r.sweep(t))
 	assert.Zero(t, r.store.Unreferenced())
 }
 
@@ -217,7 +225,7 @@ func TestPull_FailureAndFailedCleanupAreBothReported(t *testing.T) {
 	assert.Empty(t, r.store.Listed())
 	assert.Equal(t, 1, r.store.Staging(), "the staging area is what the sweep removes")
 
-	require.NoError(t, r.svc.Sweep(t.Context()))
+	require.NoError(t, r.sweep(t))
 	assert.Zero(t, r.store.Staging())
 }
 
@@ -234,7 +242,7 @@ func TestPull_FailedRemovalAfterThePublishIsSuccess(t *testing.T) {
 	assert.Equal(t, 1, r.store.Staging())
 
 	// The control: the sweep removes the leftover and keeps the image.
-	require.NoError(t, r.svc.Sweep(t.Context()))
+	require.NoError(t, r.sweep(t))
 	assert.Zero(t, r.store.Staging())
 	r.requireListed(t, ref)
 }

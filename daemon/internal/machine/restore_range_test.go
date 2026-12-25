@@ -3,6 +3,7 @@ package machine_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -76,7 +77,7 @@ func TestRestore_UIDZeroIsRefused(t *testing.T) {
 		Request: machine.Request{ID: "req-root", Spec: baseSpec()},
 	}))
 
-	err := e.svc.Restore(context.Background())
+	err := e.svc.Restore(context.Background(), time.Now().Add(time.Second))
 	require.Error(t, err, "Restore must refuse UID 0")
 	require.Contains(t, err.Error(), "UID 0")
 }
@@ -115,7 +116,7 @@ func TestRestore_UIDCollisionIsRefused(t *testing.T) {
 		}))
 	}
 
-	err := e.svc.Restore(context.Background())
+	err := e.svc.Restore(context.Background(), time.Now().Add(time.Second))
 	require.Error(t, err, "Restore must refuse two records sharing a UID")
 	require.Contains(t, err.Error(), "share UID")
 }
@@ -124,6 +125,6 @@ func TestRestore_UIDCollisionIsRefused(t *testing.T) {
 func (e *env) reopenedWithRange(t *testing.T, uidRange machine.UIDRange) machine.Service {
 	t.Helper()
 	svc := machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(uidRange), e.events, machine.WithKernels(memory.Kernels()))
-	require.NoError(t, svc.Restore(context.Background()))
+	require.NoError(t, svc.Restore(context.Background(), time.Now().Add(time.Second)))
 	return svc
 }

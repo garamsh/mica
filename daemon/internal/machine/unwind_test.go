@@ -43,7 +43,7 @@ func (e *env) withUIDs(t *testing.T, uids *machine.UIDs, fences machine.Fences) 
 	t.Helper()
 	e.svc = machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, uids, e.events,
 		machine.WithKernels(memory.Kernels()), machine.WithDiskSnapshots(e.dsnaps), machine.WithFences(fences))
-	require.NoError(t, e.svc.Restore(context.Background()))
+	require.NoError(t, e.svc.Restore(context.Background(), time.Now().Add(time.Second)))
 }
 
 // requireNothingTaken is the state a Create or a RestoreSnapshot that made no Machine leaves: no

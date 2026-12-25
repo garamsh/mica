@@ -3,6 +3,7 @@ package machine_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ func (e *env) reopened(t *testing.T) machine.Service {
 func (e *env) reopenedWith(t *testing.T, options ...machine.Option) machine.Service {
 	t.Helper()
 	svc := machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, append([]machine.Option{machine.WithKernels(memory.Kernels()), machine.WithCatalog(e.catalog)}, options...)...)
-	require.NoError(t, svc.Restore(context.Background()))
+	require.NoError(t, svc.Restore(context.Background(), time.Now().Add(time.Second)))
 	return svc
 }
 
@@ -106,7 +107,7 @@ func TestRestore_ANetworkThatCannotBeReconciledFailsTheRestore(t *testing.T) {
 	e.net.FailAt("reconcile", errBoom)
 
 	svc := machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, machine.WithKernels(memory.Kernels()))
-	require.ErrorIs(t, svc.Restore(context.Background()), errBoom)
+	require.ErrorIs(t, svc.Restore(context.Background(), time.Now().Add(time.Second)), errBoom)
 
 	e.net.Heal("reconcile")
 	e.reopened(t) // control: a restore succeeds once the adapter does
@@ -174,7 +175,7 @@ func TestRestore_AnUnclaimedSupervisorThatCannotBeEndedFaultsOrFails(t *testing.
 
 	// An unrecorded supervisor is not ended, so its failure to end is not met: the daemon serves.
 	require.NoError(t, e.sup.Start(ctx, "ghost", someProcess, someUser))
-	require.NoError(t, machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, machine.WithKernels(memory.Kernels())).Restore(ctx))
+	require.NoError(t, machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, machine.WithKernels(memory.Kernels())).Restore(ctx, time.Now().Add(time.Second)))
 }
 
 // Delete of a Machine restored from an unreadable record removes the record

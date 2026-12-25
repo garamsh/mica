@@ -27,7 +27,7 @@ func TestEndPending_AFailedRestoreIsReleasedOnceItsVMMEnds(t *testing.T) {
 
 	machine.EndPending(ctx, e.svc)
 	m := e.requireState(t, "new", machine.StateFaulted)
-	assert.Contains(t, m.FailureReason, "could not be ended", "the reason stays while the VMM does")
+	assert.Contains(t, m.FailureReason, "not gone yet", "the reason stays while the VMM does")
 	assert.True(t, e.net.Allocated("new"))
 
 	e.sup.Heal("terminate")

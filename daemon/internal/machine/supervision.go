@@ -19,7 +19,9 @@ type Supervision interface {
 	RunDir(id MachineID) (string, error)
 	// Start starts the described VMM process under a new supervisor, as the
 	// Machine's user. The user comes from the lifecycle and never from the
-	// Driver's description (ADR 0015).
+	// Driver's description (ADR 0015). A start that fails can leave the VMM
+	// behind, which the caller ends with Terminate before it releases anything
+	// the VMM holds.
 	Start(ctx context.Context, id MachineID, process ProcessDescription, user User) error
 	// Terminate forces the Machine's VMM process down and returns once it has
 	// ended. It succeeds when no process exists. An error wrapping

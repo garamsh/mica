@@ -386,7 +386,7 @@ func TestStop_StateAfterFailure(t *testing.T) {
 
 		requireKind(t, e.svc.Stop(ctx, "m", time.Second), machine.ErrFailed)
 		m := e.requireState(t, "m", machine.StateFaulted)
-		assert.Contains(t, m.FailureReason, "could not be confirmed")
+		assert.Contains(t, m.FailureReason, "not gone yet")
 		e.requireStored(t, "m", machine.StateFaulted)
 
 		// A Faulted Machine is stopped once the VMM can be confirmed ended.

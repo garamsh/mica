@@ -14,6 +14,8 @@ import (
 	"github.com/garamsh/mica/daemon/internal/boltstore"
 	"github.com/garamsh/mica/daemon/internal/bootclock"
 	"github.com/garamsh/mica/daemon/internal/fencing"
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/lib/runtimeapi"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
@@ -163,4 +165,57 @@ func TestServe_FailedReconciliationServesNothing(t *testing.T) {
 	require.ErrorContains(t, err, "reconcile the fencing deadline")
 	_, statErr := os.Lstat(cfg.Socket.Path)
 	require.ErrorIs(t, statErr, os.ErrNotExist)
+}
+
+// endBys records the time each step of a start is to be done waiting by.
+type endBys struct{ restore, expiry, conversions time.Time }
+
+type timedMachines struct {
+	machine.Service
+	at *endBys
+}
+
+func (m timedMachines) Restore(ctx context.Context, endBy time.Time) error {
+	m.at.restore = endBy
+	return m.Service.Restore(ctx, endBy)
+}
+
+type timedDeadline struct {
+	fencing.Service
+	at *endBys
+}
+
+func (d timedDeadline) Reconcile(ctx context.Context, machines fencing.Machines, endBy time.Time) error {
+	d.at.expiry = endBy
+	return d.Service.Reconcile(ctx, machines, endBy)
+}
+
+type timedImages struct {
+	image.Service
+	at *endBys
+}
+
+func (i timedImages) Sweep(ctx context.Context, endBy time.Time) error {
+	i.at.conversions = endBy
+	return i.Service.Sweep(ctx, endBy)
+}
+
+// Each step that waits for VMMs has a second or more after the one before it,
+// and the last is done 5 s after the first began (ADR 0228).
+func TestServe_EachStepOfAStartHasTimeOfItsOwn(t *testing.T) {
+	a, err := New(config(t))
+	require.NoError(t, err)
+	var at endBys
+	a.machines = timedMachines{a.machines, &at}
+	a.deadline = timedDeadline{a.deadline, &at}
+	a.images.service = timedImages{a.images.service, &at}
+	before := time.Now()
+	stop := serve(t, a)
+	<-a.Ready()
+	after := time.Now()
+	stop()
+
+	assert.WithinRange(t, at.restore, before.Add(3*time.Second), after.Add(3*time.Second))
+	assert.Equal(t, time.Second, at.expiry.Sub(at.restore))
+	assert.Equal(t, time.Second, at.conversions.Sub(at.expiry))
 }

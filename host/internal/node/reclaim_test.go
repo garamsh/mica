@@ -321,6 +321,12 @@ func TestNewReclaimerRefusesNoGrace(t *testing.T) {
 	assert.NoError(t, err, "the control: any grace above zero")
 }
 
+// heldBack is how long a shim call goes unanswered before it is taken as held
+// back until micad answers. The call may wait for a write of the records to the
+// disk, as when the VM's watch records the exit of the VM a reclaim stopped, so
+// this is more than a slow host takes for one.
+const heldBack = 30 * time.Second
+
 // A reclaim whose call to micad is slow to be answered holds back no shim
 // call: the VM of a deleted Pod, a Machine no record holds, the snapshot of
 // a SandboxSnapshot gone and a stale template snapshot are each ended
@@ -366,7 +372,7 @@ func TestAReclaimHoldsNoShimCallBack(t *testing.T) {
 			select {
 			case err := <-answered:
 				assert.NoError(t, err, "a shim call is answered while the reclaim waits on micad")
-			case <-time.After(time.Second):
+			case <-time.After(heldBack):
 				t.Error("a shim call waits on the reclaim's call to micad")
 				close(release)
 				<-answered

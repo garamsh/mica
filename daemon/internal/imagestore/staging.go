@@ -126,18 +126,27 @@ func (s *Store) openOutput(ctx context.Context, staging image.Staging) (*os.File
 // requireDaemonsOutput fails when the output belongs to another user, which is
 // how a Seal knows a Lend was not reclaimed.
 func requireDaemonsOutput(output string) error {
-	info, err := os.Lstat(output)
+	uid, err := ownerOf(output)
 	if err != nil {
 		return err
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return errors.New("the output's owner cannot be read")
-	}
-	if int(st.Uid) != os.Geteuid() {
-		return fmt.Errorf("the output is still held by user %d", st.Uid)
+	if int(uid) != os.Geteuid() {
+		return fmt.Errorf("the output is still held by user %d", uid)
 	}
 	return nil
+}
+
+// ownerOf is the user that owns the output.
+func ownerOf(output string) (uint32, error) {
+	info, err := os.Lstat(output)
+	if err != nil {
+		return 0, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, errors.New("the output's owner cannot be read")
+	}
+	return st.Uid, nil
 }
 
 // PutLayer implements image.Store.

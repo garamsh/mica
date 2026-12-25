@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -24,9 +25,10 @@ const (
 // once, before any other call.
 //
 // A VMM runs in its supervisor's PID namespace, which dies with its init
-// (ADR 0003), so a Machine with no live supervisor has no VMM: it becomes
-// Stopped with the reason, and its network is withdrawn. A Machine whose
-// supervisor lives keeps its recorded state. If the supervisors cannot be
+// (ADR 0003), so the VMM of a Machine with no live supervisor has ended or is
+// ending: the Machine becomes Stopped with the reason, and its network is
+// withdrawn, once the VMM is gone, and is Faulted where it is not in time. A
+// Machine whose supervisor lives keeps its recorded state. If the supervisors cannot be
 // listed, the Machines that claim to run are Faulted, since micad cannot
 // establish their state; so is a Machine whose record cannot be decoded. A
 // live supervisor that no Running or Paused record claims is terminated: its
@@ -36,7 +38,9 @@ const (
 // A disk a Running Machine's record lists is checked against the VMM and the
 // guest, since the call that recorded it may have died before either had it
 // (ADR 0023): reconcileDisks.
-func (s *service) Restore(ctx context.Context) error {
+//
+// It waits for VMMs to end no longer than endBy, all of them together.
+func (s *service) Restore(ctx context.Context, endBy time.Time) error {
 	records, err := s.store.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("load the records: %w", err)
@@ -83,6 +87,10 @@ func (s *service) Restore(ctx context.Context) error {
 	for _, id := range ids {
 		live[id] = true
 	}
+	// One bound for all, so that VMMs that do not end hold the start up once.
+	ending, cancel := context.WithDeadline(ctx, endBy)
+	defer cancel()
+	s.endAtStart(ending, live, liveErr == nil)
 	for _, rec := range records {
 		m := rec.Machine
 		if rec.Unreadable != "" || m == nil {
@@ -93,18 +101,23 @@ func (s *service) Restore(ctx context.Context) error {
 		case m.State == StateRunning || m.State == StatePaused:
 			switch {
 			case liveErr != nil:
-				err = s.settleRestored(ctx, stored, StateFaulted, fmt.Sprintf("the supervisors could not be listed: %v", liveErr), nil, false)
+				err = s.faultRestored(ctx, stored, "the supervisors could not be listed: %v", liveErr)
 			case !live[rec.ID]:
 				// Only a Running Machine is restarted: a Paused one was asked to pause.
 				if reason, at, lapsed := s.fenceLapse(ctx, *m); lapsed {
-					err = s.settleLapsed(ctx, stored, reason, at)
+					err = s.settleLapsed(ctx, stored, reason, at, s.supervisor.Terminate(ending, rec.ID))
 					break
 				}
 				cause, end := s.endCause(ctx, rec.ID)
-				err = s.settleRestored(ctx, stored, StateStopped, reasonVMMEnded+": "+cause, end, m.State == StateRunning && s.bootChanged(*m))
+				err = s.settleRestored(ctx, stored, reasonVMMEnded+": "+cause, end, m.State == StateRunning && s.bootChanged(*m), s.supervisor.Terminate(ending, rec.ID))
 			}
 		case m.StartedInBoot != "" && (m.State == StateCreated || m.State == StateStopped):
-			err = s.settleInterruptedStart(ctx, stored)
+			var ended error
+			if !live[rec.ID] {
+				// A live supervisor is ended below, with the others no record claims.
+				ended = s.supervisor.Terminate(ending, rec.ID)
+			}
+			err = s.settleInterruptedStart(ctx, stored, ended)
 		}
 		if err != nil {
 			return err
@@ -133,13 +146,43 @@ func (s *service) Restore(ctx context.Context) error {
 		if stored.interrupted() {
 			continue // Ended below.
 		}
-		if err := s.endUnclaimed(ctx, id, stored, recorded); err != nil {
+		if err := s.endUnclaimed(ctx, ending, id, stored, recorded); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	s.settleInterruptedRestores(ctx)
+	s.settleInterruptedRestores(ctx, ending)
 	s.refollowProbes()
-	return errors.Join(append(errs, s.sweepState(ctx), s.reconcileDisks(ctx), s.reconcileOwners(ctx), s.reconcileNetwork(ctx))...)
+	return errors.Join(append(errs, s.sweepState(ctx, ending), s.reconcileDisks(ctx), s.reconcileOwners(ctx), s.reconcileNetwork(ctx))...)
+}
+
+// endAtStart kills the VMMs the start is to end, side by side, and waits for
+// them until ending ends: after a wait for one that is stuck there is no time
+// left to see another end. What each has come to is asked again by the step that
+// settles its Machine. Where the supervisors were not listed, a Running or
+// Paused Machine is Faulted and its VMM left.
+func (s *service) endAtStart(ending context.Context, live map[MachineID]bool, listed bool) {
+	s.mu.Lock()
+	var ids []MachineID
+	for id, rec := range s.records {
+		m := rec.Machine
+		switch {
+		case rec.interrupted():
+			ids = append(ids, id)
+		case rec.Unreadable != "" || m == nil && !live[id]:
+		case m != nil && (m.State == StateRunning || m.State == StatePaused):
+			if listed && !live[id] {
+				ids = append(ids, id)
+			}
+		case live[id] || m.StartedInBoot != "":
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	var ends sync.WaitGroup
+	for _, id := range ids {
+		ends.Go(func() { _ = s.supervisor.Terminate(ending, id) })
+	}
+	ends.Wait()
 }
 
 // markOrphan records a live supervisor no record holds and reports it.
@@ -201,7 +244,7 @@ func (s *service) forgetEndedOrphans(live []MachineID) {
 // State the supervision did not attempt to remove, which a cgroup of the
 // Machine's that the host still holds keeps, is logged and left for the next
 // start, so a stuck cgroup does not stop the daemon from starting.
-func (s *service) sweepState(ctx context.Context) error {
+func (s *service) sweepState(ctx, ending context.Context) error {
 	ids, err := s.supervisor.ListState(ctx)
 	if err != nil {
 		return fmt.Errorf("list the state kept on the host: %w", err)
@@ -213,7 +256,7 @@ func (s *service) sweepState(ctx context.Context) error {
 		if rec, recorded := s.lookup(id); recorded && (rec.Machine != nil || rec.interrupted()) || s.isOrphan(id) {
 			continue
 		}
-		err := s.supervisor.RemoveState(ctx, id)
+		err := s.supervisor.RemoveState(ending, id)
 		switch {
 		case errors.Is(err, ErrNotAttempted):
 			// Nothing was removed, so the next start's sweep tries again.
@@ -397,13 +440,13 @@ func (s *service) reconcileNetwork(ctx context.Context) error {
 // running and withdraws its network. A recorded Machine whose VMM cannot be
 // ended, or whose network cannot be removed, is Faulted; an unrecorded one is
 // an error.
-func (s *service) endUnclaimed(ctx context.Context, id MachineID, rec *Record, recorded bool) error {
+func (s *service) endUnclaimed(ctx, ending context.Context, id MachineID, rec *Record, recorded bool) error {
 	failure := ""
 	unended := false
 	var cause error
-	if err := s.supervisor.Terminate(ctx, id); err != nil {
+	if err := s.supervisor.Terminate(ending, id); err != nil {
 		cause, unended = err, true
-		failure = fmt.Sprintf("a supervisor that no record claimed could not be ended: %v", err)
+		failure = "a supervisor that no record claimed was found" + vmmNotGone + err.Error()
 	} else if recorded && rec.Machine != nil {
 		if err := s.network.Withdraw(ctx, id); err != nil {
 			cause = err
@@ -433,8 +476,9 @@ func (r *Record) interrupted() bool {
 
 // settleInterruptedRestores settles every marked restore at a start. One that
 // cannot be settled is logged and keeps its mark, which refuses its identifier
-// alone: the node's other Machines do not wait for it.
-func (s *service) settleInterruptedRestores(ctx context.Context) {
+// alone: the node's other Machines do not wait for it. One whose VMM is not
+// gone is a Machine from here on (holdInterrupted).
+func (s *service) settleInterruptedRestores(ctx, ending context.Context) {
 	s.mu.Lock()
 	var ids []MachineID
 	for id, rec := range s.records {
@@ -444,10 +488,52 @@ func (s *service) settleInterruptedRestores(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	for _, id := range ids {
-		if err := s.settleInterrupted(ctx, id); err != nil {
+		if held, err := s.holdInterrupted(ctx, ending, id); err != nil {
+			slog.Error("the Machine of an interrupted restore, whose VMM is not gone yet, is not recorded", "machine", id, "error", err)
+		} else if held {
+			continue
+		}
+		if err := s.settleInterrupted(ctx, ending, id); err != nil {
 			slog.Error("an interrupted restore is not cleared away; the next start or call for its identifier tries again", "machine", id, "error", err)
 		}
 	}
+}
+
+// holdInterrupted makes the Machine an interrupted restore was making exist if
+// its VMM is not gone, as a failed restore does (faultedRestore): Faulted and
+// holding its network, UID and disks, until Watch has ended the VMM or a Delete
+// does. It reports whether it did.
+func (s *service) holdInterrupted(ctx, ending context.Context, id MachineID) (bool, error) {
+	marked, _ := s.lookup(id)
+	if marked.Request.Restoring == nil {
+		return false, nil
+	}
+	ended := s.supervisor.Terminate(ending, id)
+	if ended == nil {
+		return false, nil
+	}
+	m := marked.Request.Restoring.clone()
+	if err := s.uids.restoreMachine(id, m.User.UID); err != nil {
+		return false, err
+	}
+	if busy, holder, ok := s.claim(id, append(diskIDs(m.Disks), m.RootDisk)...); !ok {
+		s.uids.ReleaseMachine(id)
+		return false, fmt.Errorf("disk %q is %s", busy, holderIs(holder))
+	}
+	asked := marked.Request
+	asked.Interrupted, asked.Restoring = false, nil
+	m.State, m.EndPending = StateFaulted, true
+	m.FailureReason = asked.Failure.Reason + vmmNotGone + ended.Error()
+	rec := &Record{ID: id, Request: asked}
+	s.mu.Lock()
+	s.records[id] = rec
+	s.mu.Unlock()
+	if err := s.commit(ctx, rec, m); err != nil {
+		// Held in memory; the record keeps the mark for the next start.
+		s.setMachine(rec, &m)
+		return true, err
+	}
+	return true, nil
 }
 
 // settleInterrupted clears away what a restore of id left when micad's end cut
@@ -456,17 +542,16 @@ func (s *service) settleInterruptedRestores(ctx context.Context) {
 // record it does nothing. An error leaves the mark, and the caller takes and
 // records nothing under id. The disks of the claims are no disks of the node
 // and are not touched. The caller holds id's lock, or is the start.
-func (s *service) settleInterrupted(ctx context.Context, id MachineID) error {
+func (s *service) settleInterrupted(ctx, ending context.Context, id MachineID) error {
 	rec, ok := s.lookup(id)
 	if !ok || !rec.interrupted() {
 		return nil
 	}
-	if err := s.supervisor.Terminate(ctx, id); err != nil {
+	if err := s.supervisor.Terminate(ending, id); err != nil {
 		return fail(ErrPreconditionFailed, "an interrupted restore of %q left a VMM that could not be ended: %v", id, err)
 	}
-	// Also ErrNotAttempted: a VMM that outlived the kill of its supervisor holds
-	// its cgroup, and Terminate then finds no supervisor and reports success.
-	if err := s.supervisor.RemoveState(ctx, id); err != nil {
+	// Also ErrNotAttempted: a cgroup that stays keeps the mark.
+	if err := s.supervisor.RemoveState(ending, id); err != nil {
 		return fail(ErrPreconditionFailed, "remove the state an interrupted restore of %q left: %v", id, err)
 	}
 	// Held, so that no other Machine takes the disk while it is removed.
@@ -489,7 +574,7 @@ func (s *service) settleInterrupted(ctx context.Context, id MachineID) error {
 		return fail(ErrPreconditionFailed, "remove the root disk %q of an interrupted restore: %v", root, err)
 	}
 	settled := *rec
-	settled.Request.Interrupted = false
+	settled.Request.Interrupted, settled.Request.Restoring = false, nil
 	if err := s.store.Save(ctx, settled); err != nil {
 		return fail(ErrPreconditionFailed, "record the interrupted restore of %q as cleared away: %v", id, err)
 	}
@@ -533,10 +618,16 @@ func (s *service) bootChanged(m Machine) bool {
 // settleInterruptedStart settles a Machine whose record says a start began and
 // no state followed: micad or its host went down during the start. A Machine
 // with RestartOnBoot whose host's boot has changed is marked for a restart; the
-// record's commit clears the boot the start began in either way.
-func (s *service) settleInterruptedStart(ctx context.Context, rec *Record) error {
+// record's commit clears the boot the start began in either way. ended is what
+// Terminate said of the VMM that start may have left: one that is not gone
+// keeps all the Machine holds, as in vacate.
+func (s *service) settleInterruptedStart(ctx context.Context, rec *Record, ended error) error {
 	next := rec.Machine.clone()
-	if s.bootChanged(next) {
+	switch {
+	case ended != nil:
+		next.FailureReason = "micad ended during the start"
+		s.vacate(ctx, &next, ended)
+	case s.bootChanged(next):
 		next.RestartPending = true
 		next.State = StateStopped
 		next.FailureReason = reasonVMMEnded + ": the host's boot changed during the start"
@@ -548,15 +639,12 @@ func (s *service) settleInterruptedStart(ctx context.Context, rec *Record) error
 	return nil
 }
 
-// settleLapsed brings a Machine found without a supervisor to Stopped with the
-// reason its own fence gives, and the time the fence lapsed.
-func (s *service) settleLapsed(ctx context.Context, rec *Record, reason string, at time.Time) error {
+// settleLapsed vacates a Machine found without a supervisor with the reason its
+// own fence gives, and the time the fence lapsed.
+func (s *service) settleLapsed(ctx context.Context, rec *Record, reason string, at time.Time, ended error) error {
 	next := rec.Machine.clone()
-	next.State, next.FailureReason, next.FenceLapsedAt = StateStopped, reason, at
-	if err := s.network.Withdraw(ctx, rec.ID); err != nil {
-		next.State = StateFaulted
-		next.FailureReason += fmt.Sprintf("; the network could not be removed: %v", err)
-	}
+	next.FailureReason, next.FenceLapsedAt = reason, at
+	s.vacate(ctx, &next, ended)
 	if err := s.commit(ctx, rec, next); err != nil {
 		s.setMachine(rec, &next)
 		return fmt.Errorf("record the restored state of %q: %w", rec.ID, err)
@@ -564,19 +652,12 @@ func (s *service) settleLapsed(ctx context.Context, rec *Record, reason string, 
 	return nil
 }
 
-// settleRestored records the state a restored Machine was found in. A VMM that
-// has ended no longer holds its tap, so it goes with the state change. A
-// Machine that ends Stopped with restart set is marked for the restart ADR 0062
-// describes.
-func (s *service) settleRestored(ctx context.Context, rec *Record, state State, reason string, end *ExecRecord, restart bool) error {
+// settleRestored vacates a Machine found without a supervisor. One that ends
+// Stopped with restart set is marked for the restart ADR 0062 describes.
+func (s *service) settleRestored(ctx context.Context, rec *Record, reason string, end *ExecRecord, restart bool, ended error) error {
 	next := rec.Machine.clone()
-	next.State, next.FailureReason, next.EntrypointEnd = state, reason, end
-	if state == StateStopped {
-		if err := s.network.Withdraw(ctx, rec.ID); err != nil {
-			next.State = StateFaulted
-			next.FailureReason += fmt.Sprintf("; the network could not be removed: %v", err)
-		}
-	}
+	next.FailureReason, next.EntrypointEnd = reason, end
+	s.vacate(ctx, &next, ended)
 	next.RestartPending = restart && next.State == StateStopped
 	if err := s.commit(ctx, rec, next); err != nil {
 		// The record could not be updated: hold the finding in memory.
