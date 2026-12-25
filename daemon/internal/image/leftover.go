@@ -18,6 +18,9 @@ import (
 type leftovers struct {
 	conversions []machine.MachineID
 	staging     []Staging
+	// ending has each conversion that is being ended, with the channel that is
+	// closed once the try is over.
+	ending map[machine.MachineID]chan struct{}
 }
 
 const (
@@ -44,48 +47,98 @@ func (s *service) Watch(ctx context.Context) {
 
 // endLeft tries once to end the converters that are left.
 func (s *service) endLeft(ctx context.Context) {
-	s.leftMu.Lock()
-	defer s.leftMu.Unlock()
 	ending, cancel := context.WithTimeout(ctx, leftWait)
 	defer cancel()
-	s.left.conversions = slices.DeleteFunc(s.left.conversions, func(id machine.MachineID) bool {
-		return s.supervisor.Terminate(ending, id) == nil
-	})
+	s.leftMu.Lock()
+	ids := slices.Clone(s.left.conversions)
+	s.leftMu.Unlock()
+	var ends sync.WaitGroup
+	for _, id := range ids {
+		ends.Go(func() {
+			// One a pull has ended meanwhile may run again, as that pull's.
+			if left, err := s.takeEnd(ending, id); err == nil {
+				if left {
+					err = s.supervisor.Terminate(ending, id)
+				}
+				s.endOver(id, left && err == nil)
+			}
+		})
+	}
+	ends.Wait()
 	s.releaseLeft(ctx)
+}
+
+// endEarlier ends the converter an earlier pull of the image left.
+func (s *service) endEarlier(ctx context.Context, id machine.MachineID) error {
+	left, err := s.takeEnd(ctx, id)
+	if err != nil {
+		return err
+	}
+	err = s.supervisor.Terminate(ctx, id)
+	s.endOver(id, err == nil)
+	if left && err == nil {
+		s.releaseLeft(ctx)
+	}
+	return err
+}
+
+// takeEnd makes the caller the one that ends the conversion, until endOver, and
+// says whether it is left. It waits for another that does until ctx ends, so
+// that Watch never ends the converter a pull starts under the same identifier.
+func (s *service) takeEnd(ctx context.Context, id machine.MachineID) (left bool, err error) {
+	for {
+		s.leftMu.Lock()
+		over, busy := s.left.ending[id]
+		if !busy {
+			if s.left.ending == nil {
+				s.left.ending = make(map[machine.MachineID]chan struct{})
+			}
+			s.left.ending[id] = make(chan struct{})
+			left = slices.Contains(s.left.conversions, id)
+			s.leftMu.Unlock()
+			return left, nil
+		}
+		s.leftMu.Unlock()
+		select {
+		case <-over:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+}
+
+// endOver ends what takeEnd began. ended is whether the converter has ended.
+func (s *service) endOver(id machine.MachineID, ended bool) {
+	s.leftMu.Lock()
+	defer s.leftMu.Unlock()
+	if ended {
+		s.left.conversions = slices.DeleteFunc(s.left.conversions, func(left machine.MachineID) bool { return left == id })
+	}
+	close(s.left.ending[id])
+	delete(s.left.ending, id)
 }
 
 // releaseLeft removes the kept staging areas and releases their users once no
 // converter is left. An area that cannot be removed is kept for the next try.
-// The caller holds leftMu.
 func (s *service) releaseLeft(ctx context.Context) {
+	s.leftMu.Lock()
 	if len(s.left.conversions) > 0 {
+		s.leftMu.Unlock()
 		return
 	}
-	s.left.staging = slices.DeleteFunc(s.left.staging, func(staging Staging) bool {
-		if err := s.store.Discard(ctx, staging); err != nil {
-			slog.Warn("the staging area of a conversion that has ended is not removed", "staging", staging.ID, "error", err)
-			return false
+	staging := s.left.staging
+	s.left.staging = nil
+	s.leftMu.Unlock()
+	for _, area := range staging {
+		if err := s.store.Discard(ctx, area); err != nil {
+			slog.Warn("the staging area of a conversion that has ended is not removed", "staging", area.ID, "error", err)
+			s.leftMu.Lock()
+			s.left.staging = append(s.left.staging, area)
+			s.leftMu.Unlock()
+			continue
 		}
-		s.uids.ReleaseConversion(staging.ID)
-		return true
-	})
-}
-
-// endEarlier ends the converter an earlier pull of the image left. One that
-// Watch may be ending is ended under its lock, so that Watch never ends the
-// converter this pull starts under the same identifier.
-func (s *service) endEarlier(ctx context.Context, id machine.MachineID) error {
-	s.leftMu.Lock()
-	defer s.leftMu.Unlock()
-	if !slices.Contains(s.left.conversions, id) {
-		return s.supervisor.Terminate(ctx, id)
+		s.uids.ReleaseConversion(area.ID)
 	}
-	if err := s.supervisor.Terminate(ctx, id); err != nil {
-		return err
-	}
-	s.left.conversions = slices.DeleteFunc(s.left.conversions, func(left machine.MachineID) bool { return left == id })
-	s.releaseLeft(ctx)
-	return nil
 }
 
 // leave keeps the staging area of a conversion whose VMM did not end.

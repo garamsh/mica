@@ -98,3 +98,44 @@ func (slowEnds) Terminate(ctx context.Context, _ machine.MachineID) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
+
+// stuckEnd is a conversion supervision in which one converter does not end within
+// any caller's wait. entered gets each call that waits for it.
+type stuckEnd struct {
+	machine.Supervision
+	id      machine.MachineID
+	entered chan struct{}
+}
+
+func (s stuckEnd) Terminate(ctx context.Context, id machine.MachineID) error {
+	if id != s.id {
+		return s.Supervision.Terminate(ctx, id)
+	}
+	s.entered <- struct{}{}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A pull that waits for a converter that is stuck holds up no other pull, and
+// nobody that waits for the same converter longer than their own context.
+func TestPull_AConverterThatIsStuckHoldsUpItsOwnImageAlone(t *testing.T) {
+	r := newRig(t)
+	stuck, other := r.add("stuck"), r.add("other")
+	sup := stuckEnd{r.sup, conversionID(stuck), make(chan struct{}, 8)}
+	r.sup.KeepState(sup.id)
+	r.svc = image.NewService(r.registry, r.conv, r.store, r.uids, r.driver, sup, r.settings, image.WithPullTimeout(3*time.Second))
+	require.NoError(t, r.svc.Sweep(t.Context(), time.Now().Add(20*time.Millisecond)))
+	<-sup.entered
+
+	pulled := make(chan error, 1)
+	go func() { pulled <- r.pull(stuck) }()
+	<-sup.entered
+
+	began := time.Now()
+	require.NoError(t, r.pull(other))
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	image.EndLeft(ctx, r.svc)
+	assert.Less(t, time.Since(began), 2*time.Second)
+	assert.Error(t, <-pulled)
+}
