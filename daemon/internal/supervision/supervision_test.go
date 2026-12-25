@@ -1,11 +1,14 @@
 package supervision_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -52,6 +55,43 @@ func TestExpiry_EndsTheProcessTree(t *testing.T) {
 	d := untilEnds(t, "expiry reached, from the expiry", ns, expiry)
 	assert.GreaterOrEqual(t, d, time.Duration(0)-time.Millisecond, "nothing ended before the expiry")
 	assert.Less(t, d, time.Second)
+}
+
+// The supervisor's locked memory counts against the Pod's limit: what it maps
+// of files is locked whole, so its path to exit takes no page-in, and what it
+// never touches is not populated. Rss is what is read: the kernel divides
+// Locked by the processes that share a page.
+func TestSupervisor_LocksItsFilesWholeAndNoUntouchedMemory(t *testing.T) {
+	n := newNode(t)
+	n.run(t, "m", time.Hour)
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(supervisorOf(t, "m")) + "/smaps")
+	require.NoError(t, err)
+
+	var file, locked, size, rss int
+	var fileMapping bool
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 0:
+		case !strings.HasSuffix(f[0], ":"):
+			fileMapping = len(f) >= 6 && strings.HasPrefix(f[1], "r") && strings.HasPrefix(f[5], "/")
+		case f[0] == "Size:":
+			size, err = strconv.Atoi(f[1])
+			require.NoError(t, err)
+		case f[0] == "Rss:":
+			rss, err = strconv.Atoi(f[1])
+			require.NoError(t, err)
+		case f[0] == "VmFlags:" && slices.Contains(f, "lo"):
+			locked += rss
+			if fileMapping {
+				file++
+				assert.Equal(t, size, rss, "a mapping of a file is locked whole")
+			}
+		}
+	}
+	require.NotZero(t, file, "the setup: the program's locked mappings were read")
+	t.Logf("locked: %d KiB", locked)
+	assert.Less(t, locked, 40<<10, "KiB locked")
 }
 
 func TestSupervisorKilled_EndsTheProcessTreeAtOnce(t *testing.T) {
@@ -287,6 +327,40 @@ func TestVMMPidfd_TerminateWaitsForTheVMM(t *testing.T) {
 	require.NoError(t, again.Terminate(ctx, "m"))
 	assert.Empty(t, inCgroup("m", " vmm "), "the VMM has ended when Terminate returns")
 	assert.Empty(t, members(ns))
+}
+
+// A listing that runs while a Terminate ends a supervisor finds its socket
+// absent, and must not report the VM the Terminate killed as one that ended.
+func TestTerminate_AListingMeanwhileReportsNoEndedVMM(t *testing.T) {
+	n := newNode(t)
+	n.run(t, "m", time.Hour)
+	logged := &bytes.Buffer{}
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	listing, stop, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for first := true; ; first = false {
+			_, _ = n.a.Live(ctx)
+			if first {
+				close(listing)
+			}
+			select {
+			case <-stop:
+				return
+			default:
+			}
+		}
+	}()
+	<-listing
+
+	err := n.a.Terminate(ctx, "m")
+	close(stop)
+	<-stopped
+
+	require.NoError(t, err)
+	assert.NotContains(t, logged.String(), "a Machine's VMM")
 }
 
 func TestTerminate_ReturnsOnceTheNamespaceIsEmpty(t *testing.T) {

@@ -27,9 +27,9 @@ func CompensatingOnTheCallsContext() Option {
 	}
 }
 
-// PausingOn makes a service read the time a pause over frozen claims takes from
-// now.
-func PausingOn(now func() time.Time) Option {
+// TellingTimeBy makes a service read from now how long a pause over frozen claims
+// takes and how long ago the log named a VMM that does not end.
+func TellingTimeBy(now func() time.Time) Option {
 	return func(s *service) { s.monotonic = now }
 }
 
@@ -62,6 +62,14 @@ func ObserveEnds(ctx context.Context, s Service) {
 // returns when the starts it began have ended.
 func RestartDue(ctx context.Context, s Service) {
 	s.(*service).restartDue(ctx, true)
+}
+
+// EndPending runs one pass of the ends Watch begins on each tick, and returns
+// when they are done.
+func EndPending(ctx context.Context, s Service) {
+	svc := s.(*service)
+	svc.endPending(ctx)
+	svc.restarts.Wait()
 }
 
 // SettleEnd settles one Machine as a look does once its listing named it, so a

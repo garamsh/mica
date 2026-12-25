@@ -6,6 +6,7 @@
 //	probe report <dir> <try>...   write <dir>/report.json, then run on
 //	probe check <dir> <try>...    write <dir>/report.json and exit
 //	probe pids <dir> <n>          start up to n processes, write <dir>/pids.json, run on
+//	probe faults <dir>            fault on memory the page server at <dir>/memory.sock serves, as a vCPU does, counting the pages in <dir>/faults
 //	probe events <dir> <fd> <text>  write text to descriptor fd in two pieces, write <dir>/drained once the pipe is empty, run on
 //
 // A try is one of: open:PATH, opendir:PATH, openw:PATH (open for writing, never
@@ -54,6 +55,11 @@ func main() {
 	case "events":
 		events(args[0], args[1], args[2])
 		sleep()
+	case "faults":
+		if err := faults(args[0]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "pids":
 		n, _ := strconv.Atoi(args[1])
 		pids(args[0], n)

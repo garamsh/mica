@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -14,6 +15,9 @@ import (
 	"github.com/garamsh/mica/daemon/internal/diskdevice"
 	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/daemon/internal/pageserver"
+	"github.com/garamsh/mica/daemon/internal/snapshotroom"
+	"github.com/garamsh/mica/daemon/internal/statedir"
+	"github.com/garamsh/mica/daemon/internal/vmmboot"
 	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
@@ -48,6 +52,13 @@ func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.Dr
 		return machine.DriverSnapshot{}, err
 	}
 	c := newClient(filepath.Join(dir, vmmconfig.APISocket))
+	guest, stored, err := lazyGuest(ctx, c, dir)
+	if err != nil {
+		return machine.DriverSnapshot{}, err
+	}
+	if err := snapshotroom.Check(dir, guest, stored); err != nil {
+		return machine.DriverSnapshot{}, err
+	}
 	err = c.do(ctx, "PUT", "/snapshot/create", map[string]any{
 		"snapshot_type": "Full",
 		"snapshot_path": vmmconfig.InRun(stateName),
@@ -65,6 +76,30 @@ func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.Dr
 		files = append(files, pages)
 	}
 	return machine.DriverSnapshot{Files: files}, nil
+}
+
+// lazyGuest is the guest memory's size of a VMM, of the run directory dir,
+// that was restored lazily, and the bytes its snapshot stored, the guest's size
+// where that was not recorded; both are 0 for any other VMM.
+func lazyGuest(ctx context.Context, c *client, dir string) (guest, stored uint64, err error) {
+	record, err := os.ReadFile(statedir.LazyRestore(statedir.Of(dir)))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return 0, 0, nil
+	case err != nil:
+		return 0, 0, fmt.Errorf("read whether the VMM was restored lazily: %w", err)
+	}
+	var cfg struct {
+		MemSizeMiB uint64 `json:"mem_size_mib"`
+	}
+	if err := c.do(ctx, "GET", "/machine-config", nil, &cfg); err != nil {
+		return 0, 0, fmt.Errorf("read the guest memory's size: %w", err)
+	}
+	guest = cfg.MemSizeMiB * vmmboot.MiB
+	if stored, err = strconv.ParseUint(string(record), 10, 64); err != nil {
+		stored = guest
+	}
+	return guest, stored, nil
 }
 
 // carryPages writes the page list a snapshot of the Machine whose run
@@ -110,14 +145,16 @@ func carryPages(dir string) (string, error) {
 	return out, nil
 }
 
-// The page server's share of a lazy restore's process overhead: the threads of
-// its Go runtime, which a blocked read of the userfaultfd or a chunk adds to,
-// and its memory beside the page cache of the chunks it reads, which the
-// kernel reclaims under the cgroup's limit (ADR 0177).
-const (
-	pageServerTasks  = 16
-	pageServerMemory = 64 << 20
-)
+// pageServerLimits are what the page server of a lazy restore may use in its
+// own cgroup (ADR 0226): the threads of its Go runtime, which a blocked read of
+// the userfaultfd or a chunk adds to; its memory with the page cache of the
+// chunks it reads, which the kernel reclaims under the limit, and the guest's
+// page tables, 8 bytes per 4 KiB page, which the kernel charges to the process
+// that resolves a page ahead of its fault; and one CPU, since one goroutine
+// answers the faults. The Pod's limits do not hold it, so these do.
+func pageServerLimits(guest machine.Resources) machine.ProcessOverhead {
+	return machine.ProcessOverhead{Tasks: 16, MemoryBytes: 64<<20 + guest.MemoryBytes/512, CPUs: 1}
+}
 
 // DescribeRestore implements machine.Driver. The files are the two Snapshot
 // returned, wherever the Snapshot Store holds them now, and are told apart by
@@ -137,7 +174,7 @@ const (
 // index there as machine.RecordPages, which has the page server record the
 // guest's first touches for the Machine's next snapshot to carry (ADR 0181).
 // A restore that is not lazy reads no list.
-func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec machine.BootSpec, files []string) (machine.ProcessDescription, error) {
+func (d *Driver) DescribeRestore(_ context.Context, id machine.MachineID, spec machine.BootSpec, files []string) (machine.ProcessDescription, error) {
 	lazy := d.cfg.Userfaultfd != ""
 	var state, memory, pages string
 	for _, f := range files {
@@ -168,11 +205,12 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 	p.RunFiles = append(p.RunFiles, diskdevice.RunFiles(spec.RecordedDisks)...)
 	if lazy {
 		index := memory + machine.StateIndexSuffix
-		chunks, err := indexedChunks(index)
+		chunks, stored, err := indexedChunks(index)
 		if err != nil {
 			return machine.ProcessDescription{}, err
 		}
-		p.PageServer = &machine.PageServer{Index: index, Chunks: chunks}
+		d.describedStored(id, stored)
+		p.PageServer = &machine.PageServer{Index: index, Chunks: chunks, Limits: pageServerLimits(spec.Ceiling.OrElse(spec.Resources))}
 		switch {
 		case pages != "":
 			p.RunFiles = append(p.RunFiles, machine.RunFile{Name: machine.PrefetchPages, Path: pages})
@@ -180,31 +218,57 @@ func (d *Driver) DescribeRestore(_ context.Context, _ machine.MachineID, spec ma
 			p.RunFiles = append(p.RunFiles, machine.RunFile{Name: machine.RecordPages, Path: index})
 		}
 		p.DeviceNodes = append(p.DeviceNodes, d.cfg.Userfaultfd)
-		p.Overhead.Tasks += pageServerTasks
-		p.Overhead.MemoryBytes += pageServerMemory
 	}
 	return p, nil
 }
 
 // indexedChunks reads the StateIndex the store wrote at path and returns the
-// host paths of its chunks.
-func indexedChunks(path string) ([]string, error) {
+// host paths of its chunks and the bytes they hold.
+func indexedChunks(path string) ([]string, uint64, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read the memory file's chunk index: %w", err)
+		return nil, 0, fmt.Errorf("read the memory file's chunk index: %w", err)
 	}
 	var idx machine.StateIndex
 	if err := json.Unmarshal(raw, &idx); err != nil {
-		return nil, fmt.Errorf("read the memory file's chunk index %s: %w", path, err)
+		return nil, 0, fmt.Errorf("read the memory file's chunk index %s: %w", path, err)
 	}
 	chunks := make([]string, 0, len(idx.Chunks))
+	var stored uint64
 	for _, c := range idx.Chunks {
 		if filepath.Base(c.Path) != c.SHA256 {
-			return nil, fmt.Errorf("the chunk %s of %s is not a file named by its digest", c.Path, path)
+			return nil, 0, fmt.Errorf("the chunk %s of %s is not a file named by its digest", c.Path, path)
 		}
 		chunks = append(chunks, c.Path)
+		stored += uint64(max(c.SizeBytes, 0))
 	}
-	return chunks, nil
+	return chunks, stored, nil
+}
+
+func (d *Driver) describedStored(id machine.MachineID, stored uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stored == nil {
+		d.stored = map[machine.MachineID]uint64{}
+	}
+	d.stored[id] = stored
+}
+
+// recordLazyRestore marks the Machine of the state directory state as restored
+// lazily, with what its snapshot stores where its description was made here.
+func (d *Driver) recordLazyRestore(state string, id machine.MachineID) error {
+	d.mu.Lock()
+	stored, described := d.stored[id]
+	delete(d.stored, id)
+	d.mu.Unlock()
+	var content []byte
+	if described {
+		content = strconv.AppendUint(nil, stored, 10)
+	}
+	if err := os.WriteFile(statedir.LazyRestore(state), content, 0o600); err != nil {
+		return fmt.Errorf("record the lazy restore: %w", err)
+	}
+	return nil
 }
 
 // Restore implements machine.Driver. It loads the snapshot DescribeRestore
@@ -230,6 +294,9 @@ func (d *Driver) Restore(ctx context.Context, id machine.MachineID, spec machine
 			return fmt.Errorf("wait for the page server: %w", err)
 		}
 		backend = map[string]any{"backend_type": "Uffd", "backend_path": vmmconfig.InRun(machine.PageServerSocket)}
+		if err := d.recordLazyRestore(statedir.Of(filepath.Dir(sock)), id); err != nil {
+			return err
+		}
 	}
 	load := map[string]any{
 		"snapshot_path": inSnapshot(inStateName),

@@ -22,12 +22,12 @@ func request(memory uint64, vcpus uint32, over uint64, tasks uint32, cpus float6
 func TestLimitsFor_AddsTheDriversOverheadToTheGuest(t *testing.T) {
 	got, err := limitsFor(request(1<<30, 2, 64<<20, 40, 0.5))
 	require.NoError(t, err)
-	assert.Equal(t, limits{memoryMax: 1<<30 + 64<<20, pidsMax: 40, cpuQuota: 250000, cpuPeriod: 100000}, got)
+	assert.Equal(t, limits{memoryMax: 1<<30 + 64<<20, memoryHigh: 1<<30 + 32<<20, pidsMax: 40, cpuQuota: 250000, cpuPeriod: 100000}, got)
 
 	// Control: another guest and overhead give other limits.
 	other, err := limitsFor(request(2<<30, 1, 0, 8, 0.25))
 	require.NoError(t, err)
-	assert.Equal(t, limits{memoryMax: 2 << 30, pidsMax: 8, cpuQuota: 125000, cpuPeriod: 100000}, other)
+	assert.Equal(t, limits{memoryMax: 2 << 30, memoryHigh: 2<<30 - 32<<20, pidsMax: 8, cpuQuota: 125000, cpuPeriod: 100000}, other)
 }
 
 // A Machine with a host directory has the tasks of its virtiofsd added: the
@@ -57,12 +57,12 @@ func TestLimitsFor_RefusesALimitThatLimitsNothingOrEverything(t *testing.T) {
 // enabled; a missing file is a controller that is not, and fails the write.
 func TestLimitsWrite_FillsTheControllersFiles(t *testing.T) {
 	dir := t.TempDir()
-	for _, f := range []string{"memory.max", "pids.max", "cpu.max"} {
+	for _, f := range []string{"memory.max", "memory.high", "pids.max", "cpu.max"} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, f), []byte("max"), 0o644))
 	}
 	l := limits{memoryMax: 1000, pidsMax: 7, cpuQuota: 150000, cpuPeriod: 100000}
 	require.NoError(t, l.write(dir))
-	for f, want := range map[string]string{"memory.max": "1000", "pids.max": "7", "cpu.max": "150000 100000"} {
+	for f, want := range map[string]string{"memory.max": "1000", "memory.high": "max", "pids.max": "7", "cpu.max": "150000 100000"} {
 		got, err := os.ReadFile(filepath.Join(dir, f))
 		require.NoError(t, err)
 		assert.Equal(t, want, string(got), f)

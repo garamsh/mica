@@ -27,6 +27,8 @@ micad's Machines run as processes of their own: each VMM runs under its own `mic
 
 The supervisor outlives the upgrade. A Machine's supervisor is the binary that started it, and it stays until the Machine is next started. A new micad speaks to the supervisors of its own release and of earlier releases that reported no API version, and refuses to start, before it changes anything, beside a supervisor that reports another: the error names the Machine and the version, and the operator stops that Machine with the micad that started it, or waits for its fencing expiry (`docs/architecture/adr/0070-micad-speaks-the-supervisor-api-of-its-own-release-and-refuses-to-start-beside-a-supervisor-that-speaks-another.md`).
 
+**From v0.3.3 or earlier, on a node with userfaultfd:** a Firecracker Machine that release restored from a snapshot carries no record that it reads its memory from the snapshot as it is first touched, so the room a snapshot of it takes is not counted, and the kernel can kill its VMM while it writes one ([#1420](https://github.com/garamsh/mica/issues/1420)). After the upgrade, stop and start such a Machine, after saving its work, **before** you take a snapshot of it. On Kubernetes, [cluster-upgrade.md](./cluster-upgrade.md) §Upgrade the chart says what to do with Pods.
+
 ## Before you stop micad
 
 1. **Read the deadline.** The fencing deadline keeps counting while micad is down, and the client cannot renew it then. If the expiry passes in the gap, every supervisor ends its VMM (`docs/architecture/runtime-api.md` §Fencing deadline). Ask the node to Inspect the deadline, and find the time left and the last renewal number.
@@ -46,7 +48,7 @@ The supervisor outlives the upgrade. A Machine's supervisor is the binary that s
 
 Only one process holds `micad.db`, so the new micad cannot start while the old one runs: it fails after a second with `open .../micad.db: timeout` (run on the `memory` Driver). Stop the old one first.
 
-A Machine that is stopped and started again now runs under the new supervisor binary, and a Machine that is not stays on the old one. To move every Machine, the client stops and starts each, which is its decision.
+A Machine that is stopped and started again now runs under the new supervisor binary, and a Machine that is not stays on the old one, with its page server where the old one put it: one restored by v0.3.3 or earlier under a CPU limit can hang until its next start or restore ([kubernetes-node.md](./kubernetes-node.md) §Kernels whose CPU limits a page fault escapes). To move every Machine, the client stops and starts each, which is its decision.
 
 ## Upgrading the packages
 
@@ -57,7 +59,7 @@ On a host installed from the packages ([install.md](./install.md) §Install the 
 3. Each package's post-install script, which pacman runs as `post_upgrade` ([ADR 0086](../architecture/adr/0086-each-package-is-also-built-as-an-arch-package-file-that-a-release-carries-beside-its-deb-and-rpm-with-no-pacman-repository-amending-adr-0080-items-1-9-and-10-and-naru-adr-0143-item-3.md)), reloads systemd and runs `systemctl try-restart` on its own unit: a unit that ran restarts on the new binary, and one that was stopped stays stopped. `micad.service` renders its configuration again from `/etc/mica/micad.json.tmpl`, the new `guest.json` and the new `vmm.json` of each VMM package, so a release that changes the guest kernel, the initrds or a VMM binary needs no change to the template. A VMM package's post-install script restarts `micad.service` the same way and stops nothing ([ADR 0090](../architecture/adr/0090-each-vmm-ships-as-a-mica-vmm-package-of-its-pinned-upstream-binary-and-licence-notices-whose-vmm-json-gives-micads-template-its-path-and-digest-amending-adr-0080-items-1-7-8-and-9-adr-0085-item-1-and-adr-0086-item-4.md)): the package manager replaces the binary at its path by rename, a running VMM keeps the file its supervisor started it from, and each Machine runs the new VMM from its next start (read; dpkg's rename was run here with a stand-in binary, rpm's and pacman's were not). A Machine's supervisor stays the one that started it, as above; the new `micad-supervisor` replaces the file at its path by rename, which a running supervisor does not notice.
 4. Do steps 4 and 5 of The order.
 
-The supervisors and VMMs are in `/sys/fs/cgroup/mica-supervisors` and `/sys/fs/cgroup/mica-vmm`, outside every unit, so neither the restart nor a removal of the packages stops a Machine. A removal stops and disables the package's units and leaves the Machines running until their fencing expiry.
+The supervisors and VMMs are in `/sys/fs/cgroup/mica-supervisors` and `/sys/fs/cgroup/mica-vmm`, and the page servers of restored Machines in `/sys/fs/cgroup/mica-vmm-pages`, outside every unit, so neither the restart nor a removal of the packages stops a Machine. A removal stops and disables the package's units and leaves the Machines running until their fencing expiry.
 
 
 ## What this does not cover
@@ -68,3 +70,8 @@ The supervisors and VMMs are in `/sys/fs/cgroup/mica-supervisors` and `/sys/fs/c
 ## Going back
 
 Put the old binaries and configuration back and start micad as above, within the same deadline. On a package host, install the previous release's packages, all of them: `apt install --allow-downgrades ./<package>_<version>_amd64.deb ...` from that release's files at `https://dl.garam.sh/mica/<version>/`, which the store never deletes; on dnf, `dnf downgrade` to the version, or `dnf install ./*.rpm` with the files; on Arch, `pacman -U` with the previous release's `.pkg.tar.zst` files. The units restart as on an upgrade. Nothing here was tried: the old micad has to read the records the new one wrote, and no step of this document has been run against a pair of releases.
+
+Going back to v0.3.3 or earlier has two effects of its own ([ADR 0226](../architecture/adr/0226-a-restores-page-server-runs-in-a-cgroup-of-its-own-outside-the-pods-and-a-machine-that-is-ended-leaves-its-cpu-limits-first-amending-adr-0015-and-adr-0177-item-3.md)), read from the code:
+
+- The old micad does not know the mark that has a Faulted Machine's VMM ended later, and drops it from the record. Such a Machine stays Faulted until the client stops or deletes it.
+- The empty cgroups below `/sys/fs/cgroup/mica-vmm-pages` and `/sys/fs/cgroup/mica-vmm-ending` stay until the node reboots. They hold nothing.

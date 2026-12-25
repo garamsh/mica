@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/garamsh/mica/daemon/internal/snapshotroom"
 	pb "github.com/garamsh/mica/daemon/internal/supervisorapi/v1alpha1"
 )
 
@@ -24,9 +25,12 @@ const virtiofsdTasks = 16
 // limits are the cgroup limits of one VMM process (ADR 0015).
 type limits struct {
 	memoryMax uint64
-	pidsMax   uint32
-	cpuQuota  uint64
-	cpuPeriod uint64
+	// memoryHigh is where the kernel throttles what the cgroup holds; zero for
+	// no such point.
+	memoryHigh uint64
+	pidsMax    uint32
+	cpuQuota   uint64
+	cpuPeriod  uint64
 }
 
 // limitsFor computes the limits from the Machine's guest and the Driver's
@@ -54,21 +58,34 @@ func limitsFor(req *pb.StartRequest) (limits, error) {
 	if req.GetHostDirectory() != nil {
 		tasks += virtiofsdTasks
 	}
+	memoryMax := req.GetGuestMemoryBytes() + p.GetOverheadMemoryBytes()
+	// The writer of a snapshot is throttled this far ahead of memory.max, where
+	// the kernel ends it (issue 1420).
+	var memoryHigh uint64
+	if memoryMax > snapshotroom.Bytes {
+		memoryHigh = memoryMax - snapshotroom.Bytes
+	}
 	return limits{
-		memoryMax: req.GetGuestMemoryBytes() + p.GetOverheadMemoryBytes(),
-		pidsMax:   tasks,
-		cpuQuota:  uint64(math.Round(cpus * cpuPeriod)),
-		cpuPeriod: cpuPeriod,
+		memoryMax:  memoryMax,
+		memoryHigh: memoryHigh,
+		pidsMax:    tasks,
+		cpuQuota:   uint64(math.Round(cpus * cpuPeriod)),
+		cpuPeriod:  cpuPeriod,
 	}, nil
 }
 
 // write sets the limits in the cgroup's files. A file that does not exist is a
 // controller not enabled for the cgroup, which fails the write.
 func (l limits) write(dir string) error {
+	high := "max"
+	if l.memoryHigh > 0 {
+		high = fmt.Sprint(l.memoryHigh)
+	}
 	for _, f := range []struct{ name, value string }{
 		{"memory.max", fmt.Sprint(l.memoryMax)},
 		{"pids.max", fmt.Sprint(l.pidsMax)},
 		{"cpu.max", fmt.Sprintf("%d %d", l.cpuQuota, l.cpuPeriod)},
+		{"memory.high", high},
 	} {
 		file, err := os.OpenFile(filepath.Join(dir, f.name), os.O_WRONLY|os.O_TRUNC, 0)
 		if err != nil {

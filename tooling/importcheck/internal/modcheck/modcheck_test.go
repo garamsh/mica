@@ -60,3 +60,12 @@ func TestCheck_APublishedModuleRequiringAWorkspaceModuleAtThePlaceholderFails(t 
 	require.NoError(t, err)
 	assert.Empty(t, res.Unresolvable, "control: with nothing published, the placeholder passes")
 }
+
+// b requires x/sys below a, so b alone is raised, to a's version. v0.10.0 is above v0.9.0, which
+// comparing the strings would order the other way.
+func TestUpgrades_RaisesTheLowerModulesToTheHighestVersion(t *testing.T) {
+	assert.Equal(t, map[string][]string{"b": {"golang.org/x/sys@v0.49.0"}},
+		modcheck.Upgrades(check(t, "skew").Skews))
+	assert.Equal(t, map[string][]string{"a": {"example.test/m@v0.10.0"}},
+		modcheck.Upgrades([]modcheck.Skew{{Path: "example.test/m", Modules: map[string][]string{"v0.9.0": {"a"}, "v0.10.0": {"b"}}}}))
+}

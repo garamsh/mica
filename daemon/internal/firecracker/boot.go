@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/garamsh/mica/daemon/internal/diskdevice"
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/statedir"
 	"github.com/garamsh/mica/daemon/internal/unixsock"
 	"github.com/garamsh/mica/daemon/internal/vmmboot"
 	"github.com/garamsh/mica/daemon/internal/vmmconfig"
@@ -21,6 +24,15 @@ func (d *Driver) Boot(ctx context.Context, id machine.MachineID, spec machine.Bo
 	c, err := d.started(ctx, id)
 	if err != nil {
 		return err
+	}
+	// A booted guest reads nothing from a snapshot, whatever an earlier VMM of
+	// the Machine was restored from.
+	dir, err := d.cfg.Dirs.RunDir(id)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(statedir.LazyRestore(statedir.Of(dir))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("forget an earlier lazy restore: %w", err)
 	}
 
 	type put struct {

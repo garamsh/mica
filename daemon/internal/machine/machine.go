@@ -289,6 +289,9 @@ type Machine struct {
 	// VMM ended because the host's boot changed, and cleared by the next start
 	// of it and by a Stop (ADR 0062).
 	RestartPending bool
+	// EndPending is set on a Faulted Machine whose VMM was told to end and did
+	// not in time: Watch ends it later (ADR 0226). Every other state clears it.
+	EndPending bool
 	// FenceLapsedAt is when the Machine's own fence lapsed and ended its VMM,
 	// zero if it did not. A start clears it (ADR 0064).
 	FenceLapsedAt time.Time

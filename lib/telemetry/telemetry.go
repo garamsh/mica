@@ -73,6 +73,9 @@ func New(ctx context.Context, cfg Config) (*Telemetry, error) {
 	if cfg.Service == "" || cfg.Registry == nil {
 		return nil, errors.New("telemetry: a service name and a registry are required")
 	}
+	if err := keepBodySizes(); err != nil {
+		return nil, err
+	}
 	res, err := newResource(ctx, cfg.Service, cfg.Version)
 	if err != nil {
 		return nil, err
@@ -99,6 +102,22 @@ func New(ctx context.Context, cfg Config) (*Telemetry, error) {
 		return nil, err
 	}
 	return t, nil
+}
+
+// httpMetricsOptIn lists the metrics OpenTelemetry's HTTP instrumentation makes only when asked.
+const httpMetricsOptIn = "OTEL_GO_X_HTTP_METRICS_OPTIN"
+
+// keepBodySizes asks the HTTP instrumentation for the request and response body sizes, which the
+// programs' catalogues list, unless the environment already says which opt-in metrics to make. The
+// instrumentation reads the environment as each handler is made, so New, which comes first, sets it.
+func keepBodySizes() error {
+	if os.Getenv(httpMetricsOptIn) != "" {
+		return nil
+	}
+	if err := os.Setenv(httpMetricsOptIn, "http.server.request.body.size,http.server.response.body.size"); err != nil {
+		return fmt.Errorf("telemetry: %s: %w", httpMetricsOptIn, err)
+	}
+	return nil
 }
 
 // NewTracing builds the providers of a program that serves no metrics: its spans are recorded and
