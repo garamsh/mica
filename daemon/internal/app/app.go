@@ -364,15 +364,6 @@ func (a *App) Serve(ctx context.Context) error {
 	// What still ends is waited for once, over all the steps before the socket
 	// opens. Watch goes on with it.
 	endBy := time.Now().Add(startEndTimeout)
-	// The conversions go first: the sweep removes the staging area of one
-	// whose VMM has ended, and no pull is running, so none is mistaken for a
-	// leftover.
-	if err := a.images.reap(ctx); err != nil {
-		return fmt.Errorf("end the conversions of a previous micad: %w", err)
-	}
-	if err := a.images.service.Sweep(ctx); err != nil {
-		return fmt.Errorf("sweep the Image Store: %w", err)
-	}
 	if err := a.machines.Restore(ctx, endBy); err != nil {
 		return fmt.Errorf("restore the Machines: %w", err)
 	}
@@ -381,6 +372,12 @@ func (a *App) Serve(ctx context.Context) error {
 	}
 	if err := a.deadline.Reconcile(ctx, a.machines, endBy); err != nil {
 		return fmt.Errorf("reconcile the fencing deadline: %w", err)
+	}
+	// After Restore, which takes the users of the Machines from the allocator
+	// that a converter's user is held in. No pull is running, so none is mistaken
+	// for a leftover.
+	if err := a.images.service.Sweep(ctx, endBy); err != nil {
+		return fmt.Errorf("sweep the Image Store: %w", err)
 	}
 	l, err := listen(a.cfg.Socket)
 	if err != nil {
@@ -410,6 +407,7 @@ func (a *App) Serve(ctx context.Context) error {
 			}
 		})
 	}
+	wg.Go(func() { a.images.service.Watch(ctx) })
 	wg.Add(3)
 	go func() {
 		defer wg.Done()

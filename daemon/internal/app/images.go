@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -24,7 +23,7 @@ import (
 // (machine.Supervision). It is its own instance over its own state directory
 // and VMM cgroup, never the one the fencing deadline renews: a conversion's
 // supervisor expires at the end of the conversion limit, and a renewal of the
-// deadline would extend it. Its Live is what a restart reaps (see reap).
+// deadline would extend it. Its ListState is what a restart ends (image.Service, Sweep).
 type conversionSupervision struct {
 	sup   fencing.Supervisors
 	clock fencing.Clock
@@ -65,35 +64,12 @@ func (c conversionSupervision) Live(ctx context.Context) ([]machine.MachineID, e
 	return ids, nil
 }
 
-// images is the image domain as the composition site holds it: the pull use
-// case, and the supervision its converter VMs run under.
+// images is the image domain as the composition site holds it.
 type images struct {
-	service     image.Service
-	conversions machine.Supervision
+	service image.Service
 	// driver is the Driver the converter VMs boot on; the memory images leave
 	// it to the substitutes.
 	driver machine.Driver
-}
-
-// reap ends the converter VMs a previous micad left running, before anything is
-// served. The VMM of a conversion can outlive micad, and the user it runs as was
-// allocated in the memory of the micad that is gone: the allocator of this one
-// holds nothing for it, so that user could be handed to a Machine while the VMM
-// still runs as it. Ending the VMM frees the user without the allocator having
-// to learn it. The conversion's staging area is what the sweep removes next
-// (image.md §Pull image).
-func (i images) reap(ctx context.Context) error {
-	live, err := i.conversions.Live(ctx)
-	if err != nil {
-		return fmt.Errorf("list the conversions that outlived micad: %w", err)
-	}
-	var errs []error
-	for _, id := range live {
-		if err := i.conversions.Terminate(ctx, id); err != nil {
-			errs = append(errs, fmt.Errorf("end conversion %q: %w", id, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // memorySettings are the settings of the pull use case over the in-memory
@@ -118,8 +94,7 @@ func memoryImages(sub *Substitutes, uids *machine.UIDs, pullTimeout time.Duratio
 	sub.ConversionDriver = machinememory.NewDriver(machine.DriverInfo{Name: "memory", Version: "1"})
 	sub.ConversionSupervision = machinememory.NewSupervision()
 	return images{
-		service:     image.NewService(sub.Registry, sub.Converter, sub.Cache, uids, sub.ConversionDriver, sub.ConversionSupervision, memorySettings(), image.WithPullTimeout(pullTimeout)),
-		conversions: sub.ConversionSupervision,
+		service: image.NewService(sub.Registry, sub.Converter, sub.Cache, uids, sub.ConversionDriver, sub.ConversionSupervision, memorySettings(), image.WithPullTimeout(pullTimeout)),
 	}
 }
 
@@ -174,5 +149,5 @@ func realImages(cfg Config, clock fencing.Clock, uids *machine.UIDs, pullTimeout
 		return images{}, nil, err
 	}
 	service := image.NewService(registry, convertchannel.New(driver), store, uids, driver, conversions, settings, image.WithPullTimeout(pullTimeout), image.WithProvenance(pulls))
-	return images{service: service, conversions: conversions, driver: driver}, store, nil
+	return images{service: service, driver: driver}, store, nil
 }

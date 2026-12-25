@@ -59,10 +59,10 @@ func (u *UIDs) ReleaseMachine(id MachineID) {
 	u.release(uidHolder{name: string(id)})
 }
 
-// AllocateConversion gives the conversion of the image the lowest free UID in
+// AllocateConversion gives the conversion of the name the lowest free UID in
 // the range, as the user whose UID and GID are equal.
-func (u *UIDs) AllocateConversion(image ImageDigest) (User, error) {
-	uid, err := u.allocate(uidHolder{conversion: true, name: string(image)})
+func (u *UIDs) AllocateConversion(name string) (User, error) {
+	uid, err := u.allocate(uidHolder{conversion: true, name: name})
 	if err != nil {
 		return User{}, err
 	}
@@ -71,8 +71,22 @@ func (u *UIDs) AllocateConversion(image ImageDigest) (User, error) {
 
 // ReleaseConversion returns the conversion's UID to the range. The caller
 // releases it only once no VMM process of the user exists.
-func (u *UIDs) ReleaseConversion(image ImageDigest) {
-	u.release(uidHolder{conversion: true, name: string(image)})
+func (u *UIDs) ReleaseConversion(name string) {
+	u.release(uidHolder{conversion: true, name: name})
+}
+
+// HoldConversion marks the UID that a conversion of an earlier micad still runs
+// as as held by the name, until ReleaseConversion. One that is outside the range
+// is given to nobody, and one that a restored Machine has is held already.
+func (u *UIDs) HoldConversion(name string, uid uint32) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if _, held := u.byUID[uid]; held || !u.rng.Contains(uid) {
+		return
+	}
+	h := uidHolder{conversion: true, name: name}
+	u.byHolder[h] = uid
+	u.byUID[uid] = h
 }
 
 // Held returns how many UIDs are allocated and not released.

@@ -19,13 +19,13 @@ import (
 // VMM has ended, and the daemon's again before this returns (ADR 0024). The
 // user is released only after both.
 func (s *service) convert(ctx context.Context, image machine.ImageDigest, staging Staging, job ConversionJob) (uint64, error) {
-	user, err := s.uids.AllocateConversion(image)
+	user, err := s.uids.AllocateConversion(staging.ID)
 	if err != nil {
 		return 0, fmt.Errorf("allocate the converter's user: %w", err)
 	}
 	if err := s.store.Lend(ctx, staging, user); err != nil {
 		// Nothing was started, and a Lend that fails gave nothing away.
-		s.uids.ReleaseConversion(image)
+		s.uids.ReleaseConversion(staging.ID)
 		return 0, fmt.Errorf("give the output to the converter's user: %w", err)
 	}
 	id := conversionID(image)
@@ -34,12 +34,14 @@ func (s *service) convert(ctx context.Context, image machine.ImageDigest, stagin
 	ctx, cancel := compensating(ctx)
 	defer cancel()
 	if ended := s.supervisor.Terminate(ctx, id); ended != nil {
+		// The VMM may still use the output and run as the user.
+		s.leave(id, staging)
 		return 0, errors.Join(err, fmt.Errorf("end the converter's VMM: %w", ended))
 	}
 	if back := s.store.Reclaim(ctx, staging); back != nil {
 		return 0, errors.Join(err, fmt.Errorf("take the output back from the converter's user: %w", back))
 	}
-	s.uids.ReleaseConversion(image)
+	s.uids.ReleaseConversion(staging.ID)
 	return length, err
 }
 

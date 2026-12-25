@@ -98,6 +98,12 @@ func (r *rig) add(tag string) image.Reference {
 	})
 }
 
+// sweep is the sweep of a micad's start.
+func (r *rig) sweep(t *testing.T) error {
+	t.Helper()
+	return r.svc.Sweep(t.Context(), time.Now().Add(time.Second))
+}
+
 func (r *rig) pull(ref image.Reference) error {
 	return r.svc.Pull(context.Background(), ref)
 }

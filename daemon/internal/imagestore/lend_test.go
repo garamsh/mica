@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/garamsh/mica/daemon/internal/image"
+	"github.com/garamsh/mica/daemon/internal/imagestore"
 	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
@@ -165,4 +167,33 @@ func TestStore_LendAndReclaimRefuseAnOutputThatIsALink(t *testing.T) {
 
 	assert.Error(t, s.Lend(ctx, staging, user))
 	assert.Error(t, s.Reclaim(ctx, staging))
+}
+
+// A store opened by the next micad finds the output that is still lent, and its
+// sweep keeps that area alone.
+func TestStore_AnEarlierRunsLentOutputIsListedAndKept(t *testing.T) {
+	if !runsAsRoot(t, "TestStore_AnEarlierRunsLentOutputIsListedAndKept") {
+		return
+	}
+	s, dir := newStore(t)
+	lent, err := s.Stage(ctx, imageA, 8192)
+	require.NoError(t, err)
+	require.NoError(t, s.Lend(ctx, lent, machine.User{UID: converterUID, GID: converterGID}))
+	other, err := s.Stage(ctx, imageB, 8192)
+	require.NoError(t, err)
+	bare := filepath.Join(filepath.Dir(filepath.Dir(other.Output)), "00000000000000000000000000000000")
+	require.NoError(t, os.Mkdir(bare, 0o700), "an area cut short before its output")
+
+	next, err := imagestore.New(dir, testClock)
+	require.NoError(t, err)
+	found, err := next.LentOutputs(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []image.LentOutput{{Staging: lent, UID: converterUID}}, found)
+
+	require.NoError(t, next.Sweep(ctx, lent))
+	assert.FileExists(t, lent.Output)
+	assert.NoFileExists(t, other.Output)
+	assert.NoDirExists(t, bare)
+	require.NoError(t, next.Discard(ctx, lent))
+	assert.NoFileExists(t, lent.Output)
 }
