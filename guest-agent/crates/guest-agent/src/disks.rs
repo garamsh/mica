@@ -1026,12 +1026,10 @@ mod tests {
         fs::write(target.join(".grown"), device_bytes.to_string())
     }
 
-    /// A writable device appears a moment after the rescan was asked for.
-    fn appear_writable(sys: PathBuf, name: &'static str, address: &'static str) {
-        std::thread::spawn(move || {
-            sleep(Duration::from_millis(120));
-            let _ = device_in(&sys, name, address, "254:16", false);
-        });
+    /// Adds a writable device, there before the find that takes it: what these tests check does
+    /// not depend on the wait for a device, and so not on the speed of the host.
+    fn appear_writable(sys: &Path, name: &str, address: &str) -> io::Result<()> {
+        device_in(sys, name, address, "254:16", false)
     }
 
     fn mount_at(path: &str, read_only: bool) -> DiskMount {
@@ -1052,7 +1050,7 @@ mod tests {
             fake_unmount,
             fake_grow,
         ));
-        appear_writable(tree.sys(), "vdb", "0000:00:05.0");
+        appear_writable(&tree.sys(), "vdb", "0000:00:05.0")?;
         ok(disks.find("data", mount))?;
         Ok(disks)
     }
@@ -1133,7 +1131,7 @@ mod tests {
             fake_grow,
         ));
         ok(disks.mount_recorded())?;
-        appear_writable(tree.sys(), "vdb", "0000:00:05.0");
+        appear_writable(&tree.sys(), "vdb", "0000:00:05.0")?;
 
         ok(disks.find("data", Some(&mount_at("/mnt/data", false))))?;
         let target = root.path().join("mnt/data");
@@ -1152,7 +1150,7 @@ mod tests {
         let tree = Tree::new()?;
         let root = tempfile::tempdir()?;
         let disks = found_with(&tree, root.path(), Some(&mount_at("/mnt/data", false)))?;
-        appear_writable(tree.sys(), "vdc", "0000:00:06.0");
+        appear_writable(&tree.sys(), "vdc", "0000:00:06.0")?;
 
         let same_path = disks.find("more", Some(&mount_at("/mnt/data", false)));
         let other_mount = disks.find("data", Some(&mount_at("/mnt/other", false)));
@@ -1282,11 +1280,11 @@ mod tests {
         let tree = Tree::new()?;
         let root = tempfile::tempdir()?;
         let disks = faking(&tree, root.path());
-        appear_writable(tree.sys(), "vdb", "0000:00:05.0");
+        appear_writable(&tree.sys(), "vdb", "0000:00:05.0")?;
         ok(disks.find("rw", Some(&mount_at("/mnt/rw", false))))?;
-        appear_writable(tree.sys(), "vdc", "0000:00:06.0");
+        appear_writable(&tree.sys(), "vdc", "0000:00:06.0")?;
         ok(disks.find("ro", Some(&mount_at("/mnt/ro", true))))?;
-        appear_writable(tree.sys(), "vdd", "0000:00:07.0");
+        appear_writable(&tree.sys(), "vdd", "0000:00:07.0")?;
         ok(disks.find("raw", None))?;
         ok(disks.mount_recorded())?;
         assert_eq!(
@@ -1318,7 +1316,7 @@ mod tests {
         let disks = faking(&tree, root.path());
         ok(disks.mount_recorded())?;
         ok(disks.set_owner(1000, 2000))?;
-        appear_writable(tree.sys(), "vdb", "0000:00:05.0");
+        appear_writable(&tree.sys(), "vdb", "0000:00:05.0")?;
 
         ok(disks.find("data", Some(&mount_at("/mnt/data", false))))?;
 
@@ -1336,7 +1334,7 @@ mod tests {
         let tree = Tree::new()?;
         let root = tempfile::tempdir()?;
         let disks = faking(&tree, root.path());
-        appear_writable(tree.sys(), "vdb", "0000:00:05.0");
+        appear_writable(&tree.sys(), "vdb", "0000:00:05.0")?;
         ok(disks.find("data", Some(&mount_at("/mnt/data", false))))?;
 
         ok(disks.set_owner(1000, 2000))?;
@@ -1365,7 +1363,7 @@ mod tests {
         );
         ok(disks.mount_recorded())?;
         ok(disks.set_owner(1000, 2000))?;
-        appear_writable(tree.sys(), "vdb", "0000:00:05.0");
+        appear_writable(&tree.sys(), "vdb", "0000:00:05.0")?;
 
         let refused = disks.find("data", Some(&mount_at("/mnt/data", false)));
 
@@ -1382,12 +1380,12 @@ mod tests {
         let tree = Tree::new()?;
         let root = tempfile::tempdir()?;
         let disks = faking(&tree, root.path());
-        appear_writable(tree.sys(), "vdb", "0000:00:05.0");
+        appear_writable(&tree.sys(), "vdb", "0000:00:05.0")?;
         ok(disks.find("first", Some(&mount_at("/mnt/first", false))))?;
         ok(disks.mount_recorded())?;
 
         ok(disks.set_owner(0, 0))?;
-        appear_writable(tree.sys(), "vdc", "0000:00:06.0");
+        appear_writable(&tree.sys(), "vdc", "0000:00:06.0")?;
         ok(disks.find("second", Some(&mount_at("/mnt/second", false))))?;
 
         assert_eq!(given(root.path(), "mnt/first"), None);
