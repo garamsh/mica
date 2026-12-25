@@ -50,7 +50,7 @@ func records() []machine.Record {
 		{ID: "m", Machine: &m, Request: machine.Request{ID: "r1", Snapshot: "snap-1", Spec: spec()}},
 		// A failed creating call: no Machine, and the original outcome.
 		{ID: "failed", Request: machine.Request{ID: "r2", Spec: spec(), Failure: machine.NewError(machine.ErrFailed, "create root disk: boom")}},
-		{ID: "restoring", Request: machine.Request{ID: "r3", Snapshot: "snap-1", Spec: spec(), Claims: []machine.ClaimPath{{Volume: "data", HostPath: "/pods/one/data"}}, Interrupted: true, Failure: machine.NewError(machine.ErrFailed, "micad ended"), FailedAt: time.Unix(9, 0).UTC()}},
+		{ID: "restoring", Request: machine.Request{ID: "r3", Snapshot: "snap-1", Spec: spec(), Claims: []machine.ClaimPath{{Volume: "data", HostPath: "/pods/one/data"}}, Interrupted: true, Restoring: &m, Failure: machine.NewError(machine.ErrFailed, "micad ended"), FailedAt: time.Unix(9, 0).UTC()}},
 	}
 }
 

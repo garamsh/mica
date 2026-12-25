@@ -354,7 +354,11 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return fail(ErrPreconditionFailed, "%s", s.giveUp(ctx, t, fmt.Sprintf("disk %q is %s", busy, holderIs(holder))))
 	}
 	t.slots = append(t.slots, RootDiskID(id))
-	if err := s.recordRestoring(ctx, id, asked); err != nil {
+	spec.Disks = attachments(held.Disks)
+	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: RootDiskID(id), RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: info.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
+	m.Layers = slices.Clone(held.Layers)
+	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
+	if err := s.recordRestoring(ctx, m, asked); err != nil {
 		return fail(err.Kind, "%s", s.giveUp(ctx, t, err.Reason))
 	}
 	root, err := s.disks.CreateRootFrom(ctx, DiskOwner{ID: id, UID: uid, GID: uid}, files.RootDisk)
@@ -368,11 +372,6 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 		return s.failRestore(ctx, t, asked, fail(ErrFailed, "%s", s.giveUp(ctx, t, err.Error())))
 	}
 	t.given = disks
-	spec.Disks = attachments(held.Disks)
-	m := Machine{ID: id, State: StateRunning, Spec: spec, BootMemoryBytes: held.Spec.BootMemoryBytes, RootDisk: root, RootDiskUUID: held.RootDiskUUID, KernelDigest: held.Compat.KernelDigest, VMMVersion: info.Version, Entrypoint: held.Entrypoint, Agent: held.Agent.clone(), User: User{UID: uid, GID: uid}, Network: identity}
-
-	m.Layers = slices.Clone(held.Layers)
-	m.Images, m.Containers = slices.Clone(held.Images), cloneContainers(held.Containers)
 	plan := s.restorePlan(m, request, files)
 	plan.restoredLayers, plan.claims = layers, claims
 	res := s.bringUp(ctx, plan)
@@ -397,16 +396,16 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 // of the two would refuse every repeat under id. settleInterrupted ends the one
 // and removes the other. So a root disk that is there already, which this
 // restore did not make, refuses it first. The caller holds the disk's slot.
-func (s *service) recordRestoring(ctx context.Context, id MachineID, asked Request) *Error {
-	switch _, err := s.disks.Stat(ctx, RootDiskID(id)); {
+func (s *service) recordRestoring(ctx context.Context, m Machine, asked Request) *Error {
+	switch _, err := s.disks.Stat(ctx, m.RootDisk); {
 	case err == nil:
 		return fail(ErrPreconditionFailed, "create root disk: %v", ErrDiskExists)
 	case !errors.Is(err, ErrDiskAbsent):
 		return fail(ErrFailed, "read the root disk: %v", err)
 	}
-	asked.Interrupted = true
+	asked.Interrupted, asked.Restoring = true, &m
 	asked.Failure, asked.FailedAt = fail(ErrFailed, "micad ended during the restore"), s.clock.Now()
-	if err := s.store.Save(ctx, Record{ID: id, Request: asked}); err != nil {
+	if err := s.store.Save(ctx, Record{ID: m.ID, Request: asked}); err != nil {
 		return fail(ErrFailed, "record the restore: %v", err)
 	}
 	return nil

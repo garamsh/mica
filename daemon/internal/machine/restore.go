@@ -444,7 +444,8 @@ func (r *Record) interrupted() bool {
 
 // settleInterruptedRestores settles every marked restore at a start. One that
 // cannot be settled is logged and keeps its mark, which refuses its identifier
-// alone: the node's other Machines do not wait for it.
+// alone: the node's other Machines do not wait for it. One whose VMM is not
+// gone is a Machine from here on (holdInterrupted).
 func (s *service) settleInterruptedRestores(ctx, ending context.Context) {
 	s.mu.Lock()
 	var ids []MachineID
@@ -455,10 +456,52 @@ func (s *service) settleInterruptedRestores(ctx, ending context.Context) {
 	}
 	s.mu.Unlock()
 	for _, id := range ids {
+		if held, err := s.holdInterrupted(ctx, ending, id); err != nil {
+			slog.Error("the Machine of an interrupted restore, whose VMM is not gone yet, is not recorded", "machine", id, "error", err)
+		} else if held {
+			continue
+		}
 		if err := s.settleInterrupted(ctx, ending, id); err != nil {
 			slog.Error("an interrupted restore is not cleared away; the next start or call for its identifier tries again", "machine", id, "error", err)
 		}
 	}
+}
+
+// holdInterrupted makes the Machine an interrupted restore was making exist if
+// its VMM is not gone, as a failed restore does (faultedRestore): Faulted and
+// holding its network, UID and disks, until Watch has ended the VMM or a Delete
+// does. It reports whether it did.
+func (s *service) holdInterrupted(ctx, ending context.Context, id MachineID) (bool, error) {
+	marked, _ := s.lookup(id)
+	if marked.Request.Restoring == nil {
+		return false, nil
+	}
+	ended := s.supervisor.Terminate(ending, id)
+	if ended == nil {
+		return false, nil
+	}
+	m := marked.Request.Restoring.clone()
+	if err := s.uids.restoreMachine(id, m.User.UID); err != nil {
+		return false, err
+	}
+	if busy, holder, ok := s.claim(id, append(diskIDs(m.Disks), m.RootDisk)...); !ok {
+		s.uids.ReleaseMachine(id)
+		return false, fmt.Errorf("disk %q is %s", busy, holderIs(holder))
+	}
+	asked := marked.Request
+	asked.Interrupted, asked.Restoring = false, nil
+	m.State, m.EndPending = StateFaulted, true
+	m.FailureReason = asked.Failure.Reason + vmmNotGone + ended.Error()
+	rec := &Record{ID: id, Request: asked}
+	s.mu.Lock()
+	s.records[id] = rec
+	s.mu.Unlock()
+	if err := s.commit(ctx, rec, m); err != nil {
+		// Held in memory; the record keeps the mark for the next start.
+		s.setMachine(rec, &m)
+		return true, err
+	}
+	return true, nil
 }
 
 // settleInterrupted clears away what a restore of id left when micad's end cut
@@ -499,7 +542,7 @@ func (s *service) settleInterrupted(ctx, ending context.Context, id MachineID) e
 		return fail(ErrPreconditionFailed, "remove the root disk %q of an interrupted restore: %v", root, err)
 	}
 	settled := *rec
-	settled.Request.Interrupted = false
+	settled.Request.Interrupted, settled.Request.Restoring = false, nil
 	if err := s.store.Save(ctx, settled); err != nil {
 		return fail(ErrPreconditionFailed, "record the interrupted restore of %q as cleared away: %v", id, err)
 	}

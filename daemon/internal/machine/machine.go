@@ -327,6 +327,10 @@ type Request struct {
 	// that failed and could not remove its root disk, so that
 	// settleInterrupted knows the root disk is that restore's to remove.
 	Interrupted bool
+	// Restoring is, on the record of a restore while it runs, the Machine it
+	// makes, whose network, UID and disks a VMM it leaves goes on to use. It is
+	// nil on a record written before it was kept.
+	Restoring *Machine
 }
 
 // Record is micad's durable record of one identifier: the Machine, if one
