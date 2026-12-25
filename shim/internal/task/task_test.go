@@ -209,7 +209,10 @@ func TestLifecycle_RaisesEventsAndExitOnKill(t *testing.T) {
 
 	_, err = h.svc.Kill(t.Context(), &taskapi.KillRequest{ID: "pod-1", Signal: uint32(syscall.SIGTERM)})
 	require.NoError(t, err)
-	wait, err := h.svc.Wait(t.Context(), &taskapi.WaitRequest{ID: "pod-1"})
+	// ttrpc ends a call's context once it is answered.
+	call, answered := context.WithCancel(t.Context())
+	wait, err := h.svc.Wait(call, &taskapi.WaitRequest{ID: "pod-1"})
+	answered()
 	require.NoError(t, err)
 	assert.Equal(t, uint32(128+syscall.SIGTERM), wait.GetExitStatus())
 

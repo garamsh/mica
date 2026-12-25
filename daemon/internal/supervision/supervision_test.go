@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -54,6 +55,43 @@ func TestExpiry_EndsTheProcessTree(t *testing.T) {
 	d := untilEnds(t, "expiry reached, from the expiry", ns, expiry)
 	assert.GreaterOrEqual(t, d, time.Duration(0)-time.Millisecond, "nothing ended before the expiry")
 	assert.Less(t, d, time.Second)
+}
+
+// The supervisor's locked memory counts against the Pod's limit: what it maps
+// of files is locked whole, so its path to exit takes no page-in, and what it
+// never touches is not populated. Rss is what is read: the kernel divides
+// Locked by the processes that share a page.
+func TestSupervisor_LocksItsFilesWholeAndNoUntouchedMemory(t *testing.T) {
+	n := newNode(t)
+	n.run(t, "m", time.Hour)
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(supervisorOf(t, "m")) + "/smaps")
+	require.NoError(t, err)
+
+	var file, locked, size, rss int
+	var fileMapping bool
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		f := strings.Fields(line)
+		switch {
+		case len(f) == 0:
+		case !strings.HasSuffix(f[0], ":"):
+			fileMapping = len(f) >= 6 && strings.HasPrefix(f[1], "r") && strings.HasPrefix(f[5], "/")
+		case f[0] == "Size:":
+			size, err = strconv.Atoi(f[1])
+			require.NoError(t, err)
+		case f[0] == "Rss:":
+			rss, err = strconv.Atoi(f[1])
+			require.NoError(t, err)
+		case f[0] == "VmFlags:" && slices.Contains(f, "lo"):
+			locked += rss
+			if fileMapping {
+				file++
+				assert.Equal(t, size, rss, "a mapping of a file is locked whole")
+			}
+		}
+	}
+	require.NotZero(t, file, "the setup: the program's locked mappings were read")
+	t.Logf("locked: %d KiB", locked)
+	assert.Less(t, locked, 40<<10, "KiB locked")
 }
 
 func TestSupervisorKilled_EndsTheProcessTreeAtOnce(t *testing.T) {
