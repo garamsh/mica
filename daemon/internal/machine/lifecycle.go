@@ -903,6 +903,15 @@ func (s *service) Delete(ctx context.Context, id MachineID) error {
 	case StateRunning, StatePaused:
 		return fail(ErrPreconditionFailed, "Machine %q is %s; delete needs Created, Stopped or Faulted", id, rec.Machine.State)
 	}
+	if rec.Machine.RestartPending && rec.Unreadable == "" {
+		// Before anything that can fail: a Machine a client asked to delete is
+		// not restarted (ADR 0062).
+		next := rec.Machine.clone()
+		next.RestartPending = false
+		if err := s.commit(ctx, rec, next); err != nil {
+			return fail(ErrFailed, "record the delete: %v", err)
+		}
+	}
 	// Whatever the state says, nothing is released before the VMM has ended.
 	if err := s.supervisor.Terminate(ctx, id); err != nil {
 		if !rec.Machine.EndPending && rec.Unreadable == "" && !errors.Is(err, ErrNotAttempted) {
