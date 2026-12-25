@@ -596,6 +596,10 @@ mod tests {
         }
     }
 
+    /// The bound of a wait for what another thread does. No test waits this long, unless what it
+    /// waits for never comes, so it only has to be more than a slow host takes.
+    const SLOW_HOST: Duration = Duration::from_secs(30);
+
     /// A fake `/sys` and `/dev` in a directory, with the root disk `vda` on the bus.
     struct Tree {
         dir: tempfile::TempDir,
@@ -623,8 +627,11 @@ mod tests {
         }
 
         fn disks(&self) -> LinuxDisks {
-            let disks =
-                LinuxDisks::at(self.sys(), self.dev(), Duration::from_millis(400)).claiming(claim);
+            self.disks_waiting(SLOW_HOST)
+        }
+
+        fn disks_waiting(&self, wait: Duration) -> LinuxDisks {
+            let disks = LinuxDisks::at(self.sys(), self.dev(), wait).claiming(claim);
             disks.account_for_boot().expect("the fake tree lists");
             disks
         }
@@ -697,14 +704,11 @@ mod tests {
         symlink(&real, sys.join("class/block").join(name))
     }
 
-    /// Make the devices appear a moment after the rescan was asked for.
-    fn appear_later(sys: PathBuf, names: Vec<(&'static str, &'static str)>) {
+    /// Make the device appear a moment from now.
+    fn appear_later(sys: PathBuf, name: &'static str, address: &'static str) {
         std::thread::spawn(move || {
             sleep(Duration::from_millis(120));
-            for (index, (name, address)) in names.into_iter().enumerate() {
-                let number = format!("254:{}", 16 * (index + 1));
-                let _ = device_in(&sys, name, address, &number, true);
-            }
+            let _ = device_in(&sys, name, address, "254:16", true);
         });
     }
 
@@ -744,7 +748,7 @@ mod tests {
 
     fn found(tree: &Tree) -> io::Result<Arc<LinuxDisks>> {
         let disks = Arc::new(tree.disks());
-        appear_later(tree.sys(), vec![("vdb", "0000:00:05.0")]);
+        tree.device("vdb", "0000:00:05.0", "254:16", true)?;
         ok(disks.find("data", None))?;
         Ok(disks)
     }
@@ -795,7 +799,7 @@ mod tests {
         let tree = Tree::new()?;
         let disks = tree.disks();
         // It comes some time after the call began, whatever the rescan did.
-        appear_later(tree.sys(), vec![("vdb", "0000:00:05.0")]);
+        appear_later(tree.sys(), "vdb", "0000:00:05.0");
 
         assert_eq!(ok(disks.find("data", None))?.name, "vdb");
         Ok(())
@@ -805,7 +809,7 @@ mod tests {
     fn find_does_not_take_the_device_another_record_holds() -> io::Result<()> {
         let tree = Tree::new()?;
         let disks = found(&tree)?;
-        appear_later(tree.sys(), vec![("vdc", "0000:00:06.0")]);
+        tree.device("vdc", "0000:00:06.0", "254:32", true)?;
 
         assert_eq!(ok(disks.find("more", None))?.name, "vdc");
         Ok(())
@@ -814,7 +818,8 @@ mod tests {
     #[test]
     fn find_without_a_new_device_fails_and_records_nothing() -> io::Result<()> {
         let tree = Tree::new()?;
-        let disks = tree.disks();
+        // The device never comes, so this wait runs out.
+        let disks = tree.disks_waiting(Duration::from_millis(100));
 
         assert!(matches!(
             disks.find("data", None),
@@ -823,7 +828,7 @@ mod tests {
         assert!(matches!(disks.release("data"), Err(DiskError::Unknown)));
 
         // Control: the same disk ID is found once a device appears.
-        appear_later(tree.sys(), vec![("vdb", "0000:00:05.0")]);
+        tree.device("vdb", "0000:00:05.0", "254:16", true)?;
         assert_eq!(ok(disks.find("data", None))?.name, "vdb");
         Ok(())
     }
@@ -832,10 +837,8 @@ mod tests {
     fn find_with_two_new_devices_fails_and_records_nothing() -> io::Result<()> {
         let tree = Tree::new()?;
         let disks = tree.disks();
-        appear_later(
-            tree.sys(),
-            vec![("vdb", "0000:00:05.0"), ("vdc", "0000:00:06.0")],
-        );
+        tree.device("vdb", "0000:00:05.0", "254:16", true)?;
+        tree.device("vdc", "0000:00:06.0", "254:32", true)?;
 
         assert!(matches!(
             disks.find("data", None),
@@ -878,7 +881,7 @@ mod tests {
         ];
         let mut names = Vec::new();
         for (id, name, address) in wanted {
-            appear_later(tree.sys(), vec![(name, address)]);
+            tree.device(name, address, "254:16", true)?;
             names.push(ok(disks.find(id, None))?.name);
         }
         let expected: Vec<_> = wanted
@@ -997,7 +1000,7 @@ mod tests {
         let disks = found(&tree)?;
         released(&tree, &disks)?;
         fs::write(tree.sys().join("bus/pci/rescan"), "untouched")?;
-        appear_later(tree.sys(), vec![("vdb", "0000:00:05.0")]);
+        tree.device("vdb", "0000:00:05.0", "254:16", true)?;
 
         let again = ok(disks.find("data", None))?;
 
@@ -1104,11 +1107,7 @@ mod tests {
             fake_unmount,
             fake_grow,
         ));
-        let sys = tree.sys();
-        std::thread::spawn(move || {
-            sleep(Duration::from_millis(120));
-            let _ = device_in(&sys, "vdb", "0000:00:05.0", "254:16", true);
-        });
+        tree.device("vdb", "0000:00:05.0", "254:16", true)?;
         ok(disks.find("data", Some(&mount_at("/mnt/data", false))))?;
 
         ok(disks.mount_recorded())?;
@@ -1545,16 +1544,10 @@ mod tests {
             // The release path, on a disk found at a fake PCI address whose block device is the
             // real one.
             let tree = Tree::new()?;
-            let disks = LinuxDisks::at(tree.sys(), "/dev", Duration::from_millis(400));
+            let disks = LinuxDisks::at(tree.sys(), "/dev", SLOW_HOST);
             disks.account_for_boot()?;
-            let sys = tree.sys();
-            let (new_name, new_address) = (name.clone(), "0000:00:05.0");
-            let appear = std::thread::spawn(move || {
-                sleep(Duration::from_millis(120));
-                device_in(&sys, &new_name, new_address, "7:0", false)
-            });
+            tree.device(&name, "0000:00:05.0", "7:0", false)?;
             ok(disks.find("data", None))?;
-            appear.join().map_err(|_| io::Error::other("appear"))??;
             let remove = tree.sys().join("bus/pci/devices/0000:00:05.0/remove");
 
             assert!(matches!(disks.release("data"), Err(DiskError::InUse)));
@@ -1630,7 +1623,7 @@ mod tests {
             address: &str,
             root: &Path,
         ) -> io::Result<LinuxDisks> {
-            let disks = LinuxDisks::at(tree.sys(), "/dev", Duration::from_millis(400)).under(root);
+            let disks = LinuxDisks::at(tree.sys(), "/dev", SLOW_HOST).under(root);
             disks.account_for_boot()?;
             device_in(&tree.sys(), &disk.name(), address, "7:0", false)?;
             Ok(disks)
