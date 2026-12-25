@@ -241,10 +241,9 @@ func processesIn(cgroup string) []string {
 	return strings.Fields(string(raw))
 }
 
-// waitCgroupsEmpty waits until no process is in any of the cgroups, for at most
-// timeout or until ctx ends. It looks once whatever ctx says.
-func waitCgroupsEmpty(ctx context.Context, cgroups []string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
+// waitCgroupsEmpty waits until no process is in any of the cgroups, or until ctx
+// ends. It looks once whatever ctx says.
+func waitCgroupsEmpty(ctx context.Context, cgroups []string) error {
 	for {
 		var left []string
 		for _, c := range cgroups {
@@ -252,9 +251,6 @@ func waitCgroupsEmpty(ctx context.Context, cgroups []string, timeout time.Durati
 		}
 		if len(left) == 0 {
 			return nil
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("processes %s remain after %v", strings.Join(left, ", "), timeout)
 		}
 		select {
 		case <-ctx.Done():
@@ -264,13 +260,13 @@ func waitCgroupsEmpty(ctx context.Context, cgroups []string, timeout time.Durati
 	}
 }
 
-// untilNotBusy repeats a removal of cgroups for a second while it says that one
-// is busy: the kernel releases a cgroup a moment after its last process has
+// untilNotBusy repeats a removal of cgroups for a second, or until ctx ends,
+// while it says that one is busy: the kernel releases a cgroup a moment after its last process has
 // exited. It waits, so the caller does not hold a.mu, which every start takes.
-func untilNotBusy(remove func() error) error {
+func untilNotBusy(ctx context.Context, remove func() error) error {
 	err := remove()
 	for range 20 {
-		if !errors.Is(err, syscall.EBUSY) {
+		if !errors.Is(err, syscall.EBUSY) || ctx.Err() != nil {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)

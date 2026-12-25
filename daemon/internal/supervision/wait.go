@@ -1,6 +1,7 @@
 package supervision
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -10,16 +11,15 @@ import (
 )
 
 // waitReadable waits until the pidfd is readable, which is when its process
-// has terminated.
-func waitReadable(pidfd int, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
+// has terminated, or until ctx ends. It looks once whatever ctx says.
+func waitReadable(ctx context.Context, pidfd int) error {
 	for {
-		left := time.Until(deadline)
-		if left <= 0 {
-			return fmt.Errorf("still running after %v", timeout)
+		slice := 10
+		if ctx.Err() != nil {
+			slice = 0
 		}
 		fds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
-		n, err := unix.Poll(fds, int(left.Milliseconds())+1)
+		n, err := unix.Poll(fds, slice)
 		if err == unix.EINTR {
 			continue
 		}
@@ -29,20 +29,23 @@ func waitReadable(pidfd int, timeout time.Duration) error {
 		if n > 0 {
 			return nil
 		}
+		if slice == 0 {
+			return fmt.Errorf("still running: %w", ctx.Err())
+		}
 	}
 }
 
 // waitNamespaceEmpty waits until no process is in the PID namespace whose
 // /proc/<pid>/ns/pid link reads ns. The kernel kills the namespace's processes
-// when its init ends, and that happens after the init's pidfd turns readable.
-func waitNamespaceEmpty(ns string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
+// when its init ends, and that happens after the init's pidfd turns readable. It
+// looks once whatever ctx says.
+func waitNamespaceEmpty(ctx context.Context, ns string) error {
 	for {
 		if !namespaceOccupied(ns) {
 			return nil
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("processes remain after %v", timeout)
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("processes remain: %w", err)
 		}
 		time.Sleep(time.Millisecond)
 	}

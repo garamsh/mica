@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,6 +47,10 @@ var (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__micad__" {
 		micad(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == muteSupervisorArg {
+		muteSupervisor(os.Args[2:])
 		return
 	}
 	if os.Geteuid() != 0 {
@@ -163,6 +169,18 @@ func micad(args []string) {
 		os.Exit(1)
 	}
 	fmt.Println("started")
+	time.Sleep(24 * time.Hour)
+}
+
+// muteSupervisorArg makes the test binary a supervisor that listens on its
+// socket and answers nothing.
+const muteSupervisorArg = "__mute-supervisor__"
+
+func muteSupervisor(args []string) {
+	if _, err := net.Listen("unix", args[slices.Index(args, "--socket")+1]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	time.Sleep(24 * time.Hour)
 }
 

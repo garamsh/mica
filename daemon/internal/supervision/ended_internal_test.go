@@ -193,20 +193,17 @@ func TestTerminate_WaitsForTheProcessesOfAnAbsentSupervisor(t *testing.T) {
 	assert.NoError(t, <-ended)
 }
 
-func TestWaitCgroupsEmpty_NamesWhatRemains(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte("4242\n"), 0o600))
-	assert.ErrorContains(t, waitCgroupsEmpty(t.Context(), []string{filepath.Join(dir, "absent"), dir}, 0), "4242")
-}
-
-// A caller that has no more time still learns whether the processes are gone.
+// A caller that has no more time still learns whether the processes are gone,
+// and which are not.
 func TestWaitCgroupsEmpty_LooksOnceWithAContextThatHasEnded(t *testing.T) {
 	dir := t.TempDir()
 	procs := filepath.Join(dir, "cgroup.procs")
 	require.NoError(t, os.WriteFile(procs, []byte("4242\n"), 0o600))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	assert.ErrorIs(t, waitCgroupsEmpty(ctx, []string{dir}, time.Hour), context.Canceled)
+	err := waitCgroupsEmpty(ctx, []string{filepath.Join(dir, "absent"), dir})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorContains(t, err, "4242")
 	require.NoError(t, os.WriteFile(procs, nil, 0o600))
-	assert.NoError(t, waitCgroupsEmpty(ctx, []string{dir}, time.Hour))
+	assert.NoError(t, waitCgroupsEmpty(ctx, []string{dir}))
 }

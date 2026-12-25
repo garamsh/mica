@@ -165,3 +165,28 @@ func TestLive_MachinesThatDoNotEndDelayNoStart(t *testing.T) {
 	assert.Less(t, <-listed, 3*time.Second, "the listing")
 	assert.DirExists(t, filepath.Join(vmmCgroup, "stuck0"), "control: a cgroup in use stays")
 }
+
+// A start that fails holds the lock of every start for its call to the
+// supervisor, 5 s, and one second more for all it ends: here the supervisor
+// answers neither the start nor the question for its VMM.
+func TestStart_ThatFailsWaitsOneSecondForItsEnd(t *testing.T) {
+	n := newNode(t)
+	bin := filepath.Join(shortDir(t), "mute-supervisor")
+	self, err := os.Executable()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\nexec "+self+" "+muteSupervisorArg+" \"$@\"\n"), 0o755))
+	cfg := adapterConfig(n.dir)
+	cfg.Binary = bin
+	a, err := supervision.New(cfg)
+	require.NoError(t, err)
+
+	began := time.Now()
+	err = a.Start(ctx, "m", vmmProcess(runDir(n.dir, "m")), vmmUser, fencing.BootTime(boottime(t)+int64(time.Hour)))
+	took := time.Since(began)
+	require.ErrorContains(t, err, "start the process under its supervisor")
+	assert.Greater(t, took, 5*time.Second, "control: the start's call was not answered")
+	assert.Less(t, took, 7*time.Second)
+
+	require.NoError(t, a.Terminate(ctx, "m"), "the caller ends what is left")
+	assert.NoDirExists(t, filepath.Join(vmmCgroup, "m"))
+}

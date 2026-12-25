@@ -50,7 +50,8 @@ const (
 	rpcTimeout   = 5 * time.Second
 	startTimeout = 10 * time.Second
 	endTimeout   = 10 * time.Second
-	// failedStartTimeout is endTimeout for the end of a start that failed.
+	// failedStartTimeout is endTimeout where a start failed, under the lock every
+	// start takes.
 	failedStartTimeout = time.Second
 )
 
@@ -206,7 +207,8 @@ func (a *Adapter) RunDir(id machine.MachineID) (string, error) {
 }
 
 // Start implements fencing.Supervisors. The caller holds the lock every start
-// takes, so a start that fails does not wait long for what it began to end.
+// takes, so a start that fails waits at most failedStartTimeout for what it began
+// to end.
 func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machine.ProcessDescription, user machine.User, expiry fencing.BootTime) error {
 	dir, err := a.machineDir(id)
 	if err != nil {
@@ -411,8 +413,12 @@ func (a *Adapter) Terminate(ctx context.Context, id machine.MachineID) error {
 	return a.terminate(ctx, id, endTimeout)
 }
 
-// terminate is Terminate with each of its waits bounded by timeout.
+// terminate is Terminate with all its waits together bounded by timeout, and by
+// ctx's own end. A bound that has passed still kills, and looks once whether all
+// has ended.
 func (a *Adapter) terminate(ctx context.Context, id machine.MachineID, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	dir, err := a.machineDir(id)
 	if err != nil {
 		return err
@@ -425,10 +431,10 @@ func (a *Adapter) terminate(ctx context.Context, id machine.MachineID, timeout t
 		// A supervisor whose VMM has not ended yet, killed before or by its
 		// expiry, is absent too.
 		a.leaveLimits(id)
-		if err := waitCgroupsEmpty(ctx, a.cgroupsOf(id), timeout); err != nil {
+		if err := waitCgroupsEmpty(ctx, a.cgroupsOf(id)); err != nil {
 			return fmt.Errorf("wait for the processes of %q to end: %w", id, err)
 		}
-		_ = untilNotBusy(func() error { return a.removeEnded(id, sock) })
+		_ = untilNotBusy(ctx, func() error { return a.removeEnded(id, sock) })
 		return nil
 	}
 	if err != nil {
@@ -440,19 +446,19 @@ func (a *Adapter) terminate(ctx context.Context, id machine.MachineID, timeout t
 		return fmt.Errorf("kill the supervisor of %q: %w", id, err)
 	}
 	a.leaveLimits(id)
-	if err := waitReadable(h.supFD, timeout); err != nil {
+	if err := waitReadable(ctx, h.supFD); err != nil {
 		return fmt.Errorf("wait for the supervisor of %q to end: %w", id, err)
 	}
 	if h.vmmFD >= 0 {
-		if err := waitReadable(h.vmmFD, timeout); err != nil {
+		if err := waitReadable(ctx, h.vmmFD); err != nil {
 			return fmt.Errorf("wait for the VMM of %q to end: %w", id, err)
 		}
 	}
-	if err := waitNamespaceEmpty(h.ns, timeout); err != nil {
+	if err := waitNamespaceEmpty(ctx, h.ns); err != nil {
 		return fmt.Errorf("wait for the namespace of %q to empty: %w", id, err)
 	}
 	_ = os.Remove(sock)
-	_ = untilNotBusy(func() error { return a.removeVMMCgroup(id) })
+	_ = untilNotBusy(ctx, func() error { return a.removeVMMCgroup(id) })
 	return nil
 }
 
@@ -464,12 +470,12 @@ func (a *Adapter) terminate(ctx context.Context, id machine.MachineID, timeout t
 // Machine's VMM cgroup goes first: one the kernel still holds keeps the
 // directory, whose record names it, so that a cgroup below a Pod's does not
 // outlive every record of it and hold up the Pod cgroup's removal.
-func (a *Adapter) RemoveState(_ context.Context, id machine.MachineID) error {
+func (a *Adapter) RemoveState(ctx context.Context, id machine.MachineID) error {
 	dir, err := a.machineDir(id)
 	if err != nil {
 		return err
 	}
-	return untilNotBusy(func() error { return a.removeState(id, dir) })
+	return untilNotBusy(ctx, func() error { return a.removeState(id, dir) })
 }
 
 // removeState is one attempt of RemoveState.
