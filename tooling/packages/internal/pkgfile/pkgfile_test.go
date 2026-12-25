@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -66,7 +67,12 @@ func buildPackage(t *testing.T, packager, target string) string {
 	dir := t.TempDir()
 	build := exec.Command("go", "build", "-o", filepath.Join(dir, "nfpm"), "github.com/goreleaser/nfpm/v2/cmd/nfpm")
 	build.Dir = "../../../nfpm"
-	build.Env = append(os.Environ(), "GOWORK=off")
+	// nfpm builds with the Go its own module names, as in packaging/build.sh.
+	mod, err := os.ReadFile(filepath.Join(build.Dir, "go.mod"))
+	require.NoError(t, err)
+	version := regexp.MustCompile(`(?m)^go (\S+)$`).FindSubmatch(mod)
+	require.NotNil(t, version, "tooling/nfpm/go.mod has a go line")
+	build.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=go"+string(version[1]))
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	for name, content := range map[string]string{

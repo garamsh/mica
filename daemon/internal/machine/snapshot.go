@@ -115,6 +115,9 @@ func (s *service) capture(ctx context.Context, m Machine, snapshot SnapshotID, r
 		return asFailure(err)
 	}
 	taken, err := s.driver.Snapshot(ctx, m.ID)
+	if errors.Is(err, ErrPreconditionFailed) {
+		return fail(ErrPreconditionFailed, "snapshot: %v", err)
+	}
 	if err != nil {
 		return fail(ErrFailed, "snapshot: %v", err)
 	}
@@ -560,13 +563,14 @@ func (s *service) forgetRestore(ctx context.Context, id MachineID) error {
 }
 
 // faultedRestore is the outcome of a failed restore whose VMM could not be
-// ended: the Machine exists, Faulted, holding what the restore allocated, and
-// Delete releases it as it does for any Faulted Machine. The failure is
+// ended: the Machine exists, Faulted, holding what the restore allocated, until
+// Watch has ended the VMM or a Delete does, and releases it. The failure is
 // remembered under the request ID, so a repeat returns it.
 func (s *service) faultedRestore(ctx context.Context, m Machine, asked Request, reason string) error {
 	ctx, cancel := s.compensating(ctx)
 	defer cancel()
 	m.State = StateFaulted
+	m.EndPending = true
 	m.FailureReason = reason
 	asked.Failure = fail(ErrFailed, "%s", reason)
 	if err := s.store.Save(ctx, Record{ID: m.ID, Machine: &m, Request: asked}); err != nil {

@@ -1,0 +1,148 @@
+name: deps-sync
+
+# Dependabot updates the Go modules one directory at a time, so its pull request can leave the
+# modules of go.work disagreeing on a dependency's version, or a module untidy because one it
+# requires was bumped, and a bump of the generator leaves the generated files behind. This runs
+# `make deps-sync generate` on such a pull request and commits what it changes.
+#
+# Those targets run code of the bumped modules, so they run in a job that can only read, and a
+# second job, which runs none of it, takes the result over as a patch that may change nothing but
+# tracked go.mod, go.sum and *.pb.go files, and in a go.mod nothing but requirements.
+#
+# The pull_request runs that a push by the workflow's token creates wait for approval, so ci is
+# dispatched on the branch.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [dev]
+    paths:
+      - "**/go.mod"
+      - "**/go.sum"
+
+# A run is not cancelled: it may have pushed and not yet dispatched ci.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'dependabot/go_modules/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: false
+      - run: make deps-sync generate
+      - name: Write what changed as a patch
+        id: patch
+        run: |
+          set -euo pipefail
+          git diff --binary --no-renames --no-ext-diff --no-textconv HEAD >"$RUNNER_TEMP/deps-sync.patch"
+          if [ -s "$RUNNER_TEMP/deps-sync.patch" ]; then
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "deps-sync changed nothing"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.patch.outputs.changed == 'true'
+        with:
+          name: deps-sync-patch
+          path: ${{ runner.temp }}/deps-sync.patch
+          if-no-files-found: error
+
+  # Runs no make, no go and nothing from the patch. The patch comes from a job that ran the bumped
+  # code, so it is untrusted.
+  push:
+    needs: sync
+    if: needs.sync.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # to push the commit to Dependabot's branch
+      actions: write # to dispatch ci on it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deps-sync-patch
+          path: ${{ runner.temp }}/deps-sync
+      - name: Apply the patch
+        run: |
+          set -euo pipefail
+          patch=$RUNNER_TEMP/deps-sync/deps-sync.patch
+          # Fails unless every staged change is to the content of a file that is already tracked,
+          # is a regular file before and after, and has an allowed name, and unless a go.mod differs
+          # in its requirements alone. --no-renames lists a rename as a removal and an addition.
+          #
+          # What is left of a go.mod without its require lines and blocks, read as text so that no
+          # go command runs. A line that is not plainly a requirement stays, and so differs.
+          rest() {
+            git cat-file blob "$1" | awk '
+              block {
+                if ($0 == ")") { block = 0; next }
+                if ($0 ~ /^\t[^ \t()"`]+ v[^ \t()"`]+([ \t]+\/\/.*)?$/ || $0 ~ /^[ \t]*(\/\/.*)?$/) next
+                print; next
+              }
+              $0 == "require (" { block = 1; next }
+              $0 ~ /^require [^ \t()"`]+ v[^ \t()"`]+([ \t]+\/\/.*)?$/ { next }
+              $0 == "" { next }
+              { print }'
+          }
+          check() {
+            local meta path old new n=0
+            while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+              if ! [[ $meta =~ ^:100644\ 100644\ [0-9a-f]+\ [0-9a-f]+\ M$ && $path =~ (^|/)(go\.mod|go\.sum|[^/]+\.pb\.go)$ ]]; then
+                printf 'the patch may not make this change: %q %q\n' "$meta" "$path" >&2
+                return 1
+              fi
+              if [[ $path =~ (^|/)go\.mod$ ]]; then
+                read -r _ _ old new _ <<<"$meta"
+                rest "$old" >"$RUNNER_TEMP/go.mod.before"
+                rest "$new" >"$RUNNER_TEMP/go.mod.after"
+                if ! cmp -s "$RUNNER_TEMP/go.mod.before" "$RUNNER_TEMP/go.mod.after"; then
+                  printf 'the patch may change only requirements in %q\n' "$path" >&2
+                  return 1
+                fi
+              fi
+              n=$((n + 1))
+            done < <(git diff --cached --raw --no-renames --no-abbrev -z HEAD)
+            if [ "$n" -eq 0 ]; then echo "the patch changes nothing" >&2; return 1; fi
+            echo "the patch changes $n file(s)"
+          }
+          # Checked in a scratch index first, so a refused patch writes no file.
+          (
+            export GIT_INDEX_FILE="$RUNNER_TEMP/scratch-index"
+            git read-tree HEAD
+            git apply --cached "$patch"
+            check
+          )
+          git apply --index "$patch"
+          check
+      - name: Commit, push and run ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # [dependabot skip] lets Dependabot still rebase the branch over this commit.
+          git commit -m "chore: bring the modules back into agreement [dependabot skip]" \
+            -m "Read this commit's go.mod, go.sum and *.pb.go differences before the merge, since GitHub may collapse them."
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$BRANCH"
+          gh workflow run ci.yml --ref "$BRANCH"

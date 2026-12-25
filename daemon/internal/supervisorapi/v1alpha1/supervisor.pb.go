@@ -461,7 +461,16 @@ type PageServer struct {
 	// checks each before it serves a page of it.
 	Chunks []string `protobuf:"bytes,2,rep,name=chunks,proto3" json:"chunks,omitempty"`
 	// The socket the page server listens on: a file directly in run_dir.
-	Socket        string `protobuf:"bytes,3,opt,name=socket,proto3" json:"socket,omitempty"`
+	Socket string `protobuf:"bytes,3,opt,name=socket,proto3" json:"socket,omitempty"`
+	// The cgroup v2 directory the page server starts in, absolute and clean, and
+	// the limits the supervisor sets in it: memory.max, pids.max and cpu.max in
+	// CPUs per period. It is not below the VMM's cgroup or a Pod's, whose
+	// cpu.max a vCPU that waits for a page can use up (ADR 0226). A request of
+	// an earlier release has none, and its page server starts in the VMM's.
+	Cgroup        string  `protobuf:"bytes,4,opt,name=cgroup,proto3" json:"cgroup,omitempty"`
+	MemoryBytes   uint64  `protobuf:"varint,5,opt,name=memory_bytes,json=memoryBytes,proto3" json:"memory_bytes,omitempty"`
+	Tasks         uint32  `protobuf:"varint,6,opt,name=tasks,proto3" json:"tasks,omitempty"`
+	Cpus          float64 `protobuf:"fixed64,7,opt,name=cpus,proto3" json:"cpus,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -515,6 +524,34 @@ func (x *PageServer) GetSocket() string {
 		return x.Socket
 	}
 	return ""
+}
+
+func (x *PageServer) GetCgroup() string {
+	if x != nil {
+		return x.Cgroup
+	}
+	return ""
+}
+
+func (x *PageServer) GetMemoryBytes() uint64 {
+	if x != nil {
+		return x.MemoryBytes
+	}
+	return 0
+}
+
+func (x *PageServer) GetTasks() uint32 {
+	if x != nil {
+		return x.Tasks
+	}
+	return 0
+}
+
+func (x *PageServer) GetCpus() float64 {
+	if x != nil {
+		return x.Cpus
+	}
+	return 0
 }
 
 // HostDirectory is the directory a virtiofsd serves to one Machine's guest.
@@ -900,12 +937,16 @@ const file_mica_supervisor_v1alpha1_supervisor_proto_rawDesc = "" +
 	"\x0ehost_directory\x18\n" +
 	" \x01(\v2'.mica.supervisor.v1alpha1.HostDirectoryR\rhostDirectory\x12E\n" +
 	"\vpage_server\x18\v \x01(\v2$.mica.supervisor.v1alpha1.PageServerR\n" +
-	"pageServer\"R\n" +
+	"pageServer\"\xb7\x01\n" +
 	"\n" +
 	"PageServer\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\tR\x05index\x12\x16\n" +
 	"\x06chunks\x18\x02 \x03(\tR\x06chunks\x12\x16\n" +
-	"\x06socket\x18\x03 \x01(\tR\x06socket\"\x91\x01\n" +
+	"\x06socket\x18\x03 \x01(\tR\x06socket\x12\x16\n" +
+	"\x06cgroup\x18\x04 \x01(\tR\x06cgroup\x12!\n" +
+	"\fmemory_bytes\x18\x05 \x01(\x04R\vmemoryBytes\x12\x14\n" +
+	"\x05tasks\x18\x06 \x01(\rR\x05tasks\x12\x12\n" +
+	"\x04cpus\x18\a \x01(\x01R\x04cpus\"\x91\x01\n" +
 	"\rHostDirectory\x12\x1c\n" +
 	"\tvirtiofsd\x18\x01 \x01(\tR\tvirtiofsd\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x10\n" +

@@ -1,9 +1,9 @@
 # MICA's two RuntimeClasses (ADR 0118 item 3, ADR 0126 item 6). Each handler is a
 # containerd runtime handler of type io.containerd.mica.v2 of the same name, placed
-# on a node with the shim; the overhead covers what runs beside the guest's memory
-# in the Pod's cgroup, at least what micad adds to its VMM's cgroup beside the guest,
-# which each Driver's test checks (ADR 0192), and the node selector keeps a Pod off
-# nodes without the shim. The annotation sandbox.garam.sh/capabilities announces what every node
+# on a node with the shim; the overhead covers what runs for a Pod beside its guest's
+# memory: at least what micad adds to its VMM's cgroup, and for mica-light the 64 MiB of a restored
+# VM's page server, which runs outside the Pod's cgroup (ADR 0226). Each Driver's test checks it
+# (ADR 0192). The node selector keeps a Pod off nodes without the shim. The annotation sandbox.garam.sh/capabilities announces what every node
 # of the class serves (ADR 0194 item 6): the node API and wake, which need the node agent's nodeAPI
 # section, and egress, which needs the gateway; drop those entries from a node without them. It has
 # no grow-disk, since a root disk does not grow.

@@ -52,17 +52,42 @@ func shimServerOptions(tel *telemetry.Telemetry) []grpc.ServerOption {
 // caller puts in its Host header is not a series of its own; and a call whose
 // route ends in a wildcard, the port proxy's, carries its route as url.path,
 // since the rest of its path is the guest app's and may hold what the app
-// keeps secret.
+// keeps secret. No call's span carries its query, which holds guest paths and,
+// on the port proxy, whatever the guest app takes there.
 func nodeAPIMiddleware(tel *telemetry.Telemetry, address string) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
-		return otelhttp.NewHandler(shortenProxiedPath(h), "node API",
+		return hideQuery(otelhttp.NewHandler(restoreQuery(shortenProxiedPath(h)), "node API",
 			otelhttp.WithMeterProvider(tel.Meters),
 			otelhttp.WithTracerProvider(tel.Tracers),
 			otelhttp.WithPropagators(tel.Propagator),
 			otelhttp.WithSpanNameFormatter(spanName),
 			otelhttp.WithServerName(address),
-		)
+		))
 	}
+}
+
+// queryKey is the context key of the query hideQuery takes off a call.
+type queryKey struct{}
+
+// hideQuery passes h each call without its query, which OpenTelemetry's HTTP
+// instrumentation would put on the call's span; restoreQuery, inside it, puts
+// the query back.
+func hideQuery(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bare := r.WithContext(context.WithValue(r.Context(), queryKey{}, r.URL.RawQuery))
+		u := *r.URL
+		u.RawQuery = ""
+		bare.URL = &u
+		h.ServeHTTP(w, bare)
+	})
+}
+
+// restoreQuery gives h the query hideQuery took off the call.
+func restoreQuery(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.URL.RawQuery, _ = r.Context().Value(queryKey{}).(string)
+		h.ServeHTTP(w, r)
+	})
 }
 
 // shortenProxiedPath has the span of a call whose route ends in a wildcard

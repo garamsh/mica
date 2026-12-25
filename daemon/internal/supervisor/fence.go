@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -75,11 +76,36 @@ func (t *timer) enforce(ready chan<- error) {
 	}
 }
 
-// lockMemory locks the supervisor's pages so that its path to exit takes no
-// page-in.
+// lockMemory locks the supervisor's pages so that its path to exit reads
+// nothing from a disk: what is resident is locked, what is touched later is
+// locked then, and every mapping of a file, the program's code and data among
+// them, is read in and locked whole. Anonymous memory nothing has touched is
+// not populated, since the Go runtime maps tens of MiB it never touches, a
+// 32 MiB entropy buffer of its FIPS module among them, which would all count
+// against the Pod's memory limit. A stack or heap page first touched on the
+// way to exit is still zero-filled then, which charges the cgroup and can
+// wait on reclaim there.
 func lockMemory() error {
-	if err := unix.Mlockall(unix.MCL_CURRENT | unix.MCL_FUTURE); err != nil {
+	if err := unix.Mlockall(unix.MCL_CURRENT | unix.MCL_FUTURE | unix.MCL_ONFAULT); err != nil {
 		return fmt.Errorf("lock the memory: %w", err)
+	}
+	maps, err := os.ReadFile("/proc/self/maps")
+	if err != nil {
+		return fmt.Errorf("read the mappings to lock: %w", err)
+	}
+	for line := range strings.SplitSeq(string(maps), "\n") {
+		// address perms offset dev inode path
+		f := strings.Fields(line)
+		if len(f) < 6 || !strings.HasPrefix(f[1], "r") || !strings.HasPrefix(f[5], "/") {
+			continue
+		}
+		var lo, hi uintptr
+		if _, err := fmt.Sscanf(f[0], "%x-%x", &lo, &hi); err != nil {
+			return fmt.Errorf("read the mapping %q: %w", f[0], err)
+		}
+		if _, _, errno := unix.Syscall(unix.SYS_MLOCK, lo, hi-lo, 0); errno != 0 {
+			return fmt.Errorf("lock the mapping of %s: %w", f[5], errno)
+		}
 	}
 	return nil
 }

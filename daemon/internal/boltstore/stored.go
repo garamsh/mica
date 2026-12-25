@@ -43,6 +43,9 @@ type storedMachine struct {
 	// they existed (ADR 0062), and from one that holds neither.
 	StartedInBoot  string `json:"StartedInBoot,omitempty"`
 	RestartPending bool   `json:"RestartPending,omitempty"`
+	// EndPending is absent from a record written before it existed (ADR 0226),
+	// and from one whose Machine is not waiting for its VMM to end.
+	EndPending bool `json:"EndPending,omitempty"`
 	// FenceLapsedAt is absent from a record written before it existed (ADR
 	// 0064), and from one whose Machine's fence has not ended its VMM.
 	FenceLapsedAt time.Time `json:"FenceLapsedAt,omitzero"`
@@ -620,7 +623,7 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		User:          storedUser{UID: m.User.UID, GID: m.User.GID},
 		Network:       storedNetwork{MAC: m.Network.MAC, Addresses: m.Network.Addresses, Gateways: m.Network.Gateways, Resolvers: m.Network.Resolvers, RoutedPrefixes: m.Network.RoutedPrefixes},
 		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest, VMMVersion: m.VMMVersion,
-		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending,
+		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending, EndPending: m.EndPending,
 		FenceLapsedAt:        m.FenceLapsedAt,
 		Entrypoint:           storeIDs(m.Entrypoint),
 		EntrypointEnd:        end,
@@ -729,7 +732,7 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		FailureReason: s.FailureReason,
 		KernelDigest:  s.KernelDigest,
 		VMMVersion:    s.VMMVersion,
-		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending,
+		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending, EndPending: s.EndPending,
 		FenceLapsedAt: s.FenceLapsedAt,
 		Entrypoint:    s.Entrypoint.ids(),
 		EntrypointEnd: end,

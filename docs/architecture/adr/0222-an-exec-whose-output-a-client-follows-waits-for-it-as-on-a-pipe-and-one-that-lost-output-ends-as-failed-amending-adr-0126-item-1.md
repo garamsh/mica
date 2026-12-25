@@ -45,3 +45,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 - **Every command held.** A detached command nobody reads would stop.
 - **A record before each chunk is written.** It would tell which execs a kill left in doubt, for twice the writes of the state file on every exec's output.
 - **gRPC's own flow control.** What it has let through is in buffers on the way, not taken, so a channel reset would lose it.
+
+## Errata
+
+- 2026-12-23. The decision stands. §Consequences says "An exec delivers every byte to a reader of any speed", and Decision item 4 that an exec that lost output ends with a line on stderr and 137. Both hold as far as containerd, and not as far as the client: `kubectl exec` can lose the end of its output, the line and the status after containerd has them, and then ends with success (garamsh/mica#1412; [kubernetes/kubernetes#142376](https://github.com/kubernetes/kubernetes/issues/142376), open on 2026-12-23). Reproduced without MICA's code over `k8s.io/cri-streaming` and `k8s.io/apiserver` v0.36.8: a server that writes the exec's status 137 and closes while the client has stalled for 11 seconds, behind the apiserver's translating handler, whose client pings the connection every 5 seconds. The client returned no error and part of the output. [shim-api.md](../shim-api.md) SA-9 says what a client can do.

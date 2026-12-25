@@ -1,6 +1,7 @@
 .PHONY: lint lint-go lint-rust lint-shell lint-vuln lint-filters lint-imports lint-modules format format-go format-rust format-apply test test-glob test-rust test-scripts test-go channel-binaries build build-go build-bin build-rust build-initrd audit generate generate-check ci release guest-kernel builder-check packages repository
 
-# The one statement of the Go toolchain is the toolchain line of go.work.
+# The one statement of the Go toolchain is the toolchain line of go.work. nfpm alone, a tool that
+# ships in nothing, builds with the go line of tooling/nfpm/go.mod (packaging/build.sh).
 export GOTOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.work)
 # The generator is pinned in its own module, which workspace mode refuses.
 PROTOGEN = $(CURDIR)/tooling/protogen/go.mod
@@ -135,6 +136,13 @@ lint-imports:
 PUBLISHED_MODULES := lib/runtimeapi
 lint-modules:
 	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
+
+# deps-sync makes the modules of go.work agree again after a bump in some of them: it raises each
+# shared dependency to the highest version any of them requires, tidies every module, and then checks
+# what lint-modules checks. It is built outside the workspace, which a half-done bump can break.
+.PHONY: deps-sync
+deps-sync:
+	cd tooling/importcheck && GOWORK=off go run ./cmd/modcheck -root $(CURDIR) -fix $(addprefix -published ,$(PUBLISHED_MODULES))
 
 format: format-go format-rust
 

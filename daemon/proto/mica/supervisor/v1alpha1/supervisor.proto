@@ -121,6 +121,15 @@ message PageServer {
   repeated string chunks = 2;
   // The socket the page server listens on: a file directly in run_dir.
   string socket = 3;
+  // The cgroup v2 directory the page server starts in, absolute and clean, and
+  // the limits the supervisor sets in it: memory.max, pids.max and cpu.max in
+  // CPUs per period. It is not below the VMM's cgroup or a Pod's, whose
+  // cpu.max a vCPU that waits for a page can use up (ADR 0226). A request of
+  // an earlier release has none, and its page server starts in the VMM's.
+  string cgroup = 4;
+  uint64 memory_bytes = 5;
+  uint32 tasks = 6;
+  double cpus = 7;
 }
 
 // HostDirectory is the directory a virtiofsd serves to one Machine's guest.

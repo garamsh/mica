@@ -70,7 +70,11 @@ func run(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, "create a cgroup, which needs a writable cgroup v2 mount:", err)
 		return 1
 	}
-	defer os.Remove(vmmCgroup)
+	defer func() {
+		for _, dir := range []string{vmmCgroup, vmmCgroup + "-pages", vmmCgroup + "-ending"} {
+			_ = os.Remove(dir)
+		}
+	}()
 	if err := os.Mkdir(vmmBareCgroup, 0o755); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -99,7 +103,7 @@ func buildBinaries() (string, error) {
 		return "", err
 	}
 	for _, b := range []struct{ out, pkg, env string }{
-		{"micad-supervisor", "../../cmd/micad-supervisor", "GOFLAGS="},
+		{"micad-supervisor", "../../cmd/micad-supervisor", "CGO_ENABLED=0"},
 		{"probe", "../supervisor/testdata/probe", "CGO_ENABLED=0"},
 	} {
 		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, b.out), b.pkg)

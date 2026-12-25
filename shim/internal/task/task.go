@@ -54,6 +54,9 @@ type Service struct {
 	containers map[string]struct{}
 	// streams are the stdio paths of each exec registered and not yet ended.
 	streams map[execKey]*streams
+	// waits are the contexts of the Waits on each container and its execs that
+	// are not yet answered, for its Delete to be answered after them.
+	waits map[string][]context.Context
 }
 
 // New returns a Service whose events go to publisher and which calls shutdown
@@ -62,7 +65,7 @@ type Service struct {
 // watches of running processes. tel's tracer provider and propagator trace
 // each call.
 func New(ctx context.Context, publisher Publisher, shutdown func(), tel *telemetry.Telemetry) *Service {
-	return &Service{ctx: ctx, publisher: publisher, shutdown: shutdown, telemetry: tel, containers: map[string]struct{}{}, streams: map[execKey]*streams{}}
+	return &Service{ctx: ctx, publisher: publisher, shutdown: shutdown, telemetry: tel, containers: map[string]struct{}{}, streams: map[execKey]*streams{}, waits: map[string][]context.Context{}}
 }
 
 // UnaryServerInterceptor makes each Task API call a server span that

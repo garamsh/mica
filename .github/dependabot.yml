@@ -30,11 +30,16 @@ updates:
       - /shim
       - /tooling/bench
       - /tooling/importcheck
+      # Outside go.work; its go line is the toolchain nfpm builds with.
+      - /tooling/nfpm
       - /tooling/packages
       - /tooling/protogen
     target-branch: dev
     schedule:
       interval: weekly
+    # Dependabot does not tidy the modules that require a bumped one through a replace line, and a
+    # dependency a group has handled is skipped by the next: .github/workflows/deps-sync.yml runs
+    # `make deps-sync generate` on its pull requests.
     # Without this, a module that requires a dependency only indirectly is left at the old version.
     allow:
       - dependency-type: all
@@ -51,6 +56,58 @@ updates:
         group-by: dependency-name
         update-types:
           - major
+    # What this list holds back would fail the whole group run or the checks. Dependabot updates one
+    # directory at a time, so a dependency whose go directive is above go.work's `go` line raises one
+    # module's, after which the go command refuses the workspace in every directory that follows.
+    # Each entry is lifted with what holds it.
+    ignore:
+      # Require Go 1.27.
+      - dependency-name: k8s.io/api
+        versions: [">= 0.38"]
+      - dependency-name: k8s.io/apimachinery
+        versions: [">= 0.38"]
+      - dependency-name: k8s.io/client-go
+        versions: [">= 0.38"]
+      - dependency-name: k8s.io/kube-openapi
+      - dependency-name: github.com/digitorus/pkcs7
+      - dependency-name: github.com/digitorus/timestamp
+      - dependency-name: github.com/sigstore/sigstore
+        versions: [">= 1.11"]
+      - dependency-name: github.com/sigstore/sigstore/pkg/signature/kms/*
+        versions: [">= 1.11"]
+      - dependency-name: github.com/sigstore/sigstore-go
+        versions: [">= 1.4"]
+      - dependency-name: github.com/sigstore/rekor
+        versions: ["> 1.5.4"]
+      - dependency-name: github.com/sigstore/rekor-tiles/v2
+        versions: ["> 2.3.0"]
+      - dependency-name: github.com/sigstore/timestamp-authority/v2
+        versions: ["> 2.1.3"]
+      - dependency-name: github.com/theupdateframework/go-tuf/v2
+        versions: ["> 2.4.2"]
+      # Require a Go 1.26 patch release above go.work's `go` line.
+      - dependency-name: github.com/google/certificate-transparency-go
+        versions: [">= 1.5"]
+      # controller-runtime stays on v0.24, which agent-sandbox v1.0.1 is built on, and
+      # apiextensions-apiserver on v0.36 (controller/go.mod).
+      - dependency-name: sigs.k8s.io/controller-runtime
+        versions: [">= 0.25"]
+      - dependency-name: sigs.k8s.io/agent-sandbox
+        versions: ["> 1.0.1"]
+      - dependency-name: k8s.io/apiextensions-apiserver
+        versions: [">= 0.37"]
+      # The shim stays on containerd's 2.2 line and its API v1.10 (ADR 0154); hcsshim v0.15
+      # requires containerd 2.3.
+      - dependency-name: github.com/containerd/containerd/v2
+        versions: [">= 2.3"]
+      - dependency-name: github.com/containerd/containerd/api
+        versions: [">= 1.11"]
+      - dependency-name: github.com/Microsoft/hcsshim
+        versions: [">= 0.15"]
+      # buf v1.75 and later require an unreleased google.golang.org/protobuf or go.lsp.dev module.
+      - dependency-name: github.com/bufbuild/buf
+        versions: [">= 1.75"]
+      - dependency-name: go.lsp.dev/*
   - package-ecosystem: cargo
     directories:
       - /guest-agent

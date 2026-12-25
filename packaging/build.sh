@@ -107,7 +107,10 @@ script that built the kernel as its assets:
 $RELEASES_URL/$version/
 EOF
 
-(cd "$root/tooling/nfpm" && GOWORK=off go build -o "$work/nfpm" github.com/goreleaser/nfpm/v2/cmd/nfpm)
+# nfpm needs a newer Go than the product's, so it alone builds with the one the go line of its
+# module names, whatever GOTOOLCHAIN the caller set.
+(cd "$root/tooling/nfpm" && nfpm_go=$(sed -n 's/^go /go/p' go.mod) &&
+  GOWORK=off GOTOOLCHAIN=$nfpm_go go build -o "$work/nfpm" github.com/goreleaser/nfpm/v2/cmd/nfpm)
 
 # Each package, with the units its scripts restart on an upgrade and stop on a removal, the
 # sysctl.d file its post-install script applies, and the other packages' units its scripts restart

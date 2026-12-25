@@ -12,6 +12,7 @@ import (
 
 	"github.com/garamsh/mica/daemon/internal/diskdevice"
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/snapshotroom"
 	"github.com/garamsh/mica/daemon/internal/vmmconfig"
 )
 
@@ -37,6 +38,9 @@ var snapshotNames = []string{configName, stateName, memoryName}
 func (d *Driver) Snapshot(ctx context.Context, id machine.MachineID) (machine.DriverSnapshot, error) {
 	dir, err := d.cfg.Dirs.RunDir(id)
 	if err != nil {
+		return machine.DriverSnapshot{}, err
+	}
+	if err := snapshotroom.Check(dir, 0, 0); err != nil {
 		return machine.DriverSnapshot{}, err
 	}
 	files := make([]string, 0, len(snapshotNames))
