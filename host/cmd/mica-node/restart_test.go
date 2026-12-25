@@ -56,13 +56,37 @@ func TestDialRuntime_WaitsForTheSocketToBeServed(t *testing.T) {
 	assert.Equal(t, connectivity.Ready, conn.GetState())
 }
 
-// A wait the node agent's stop ends answers the stop.
+// endedAtTheDial is a context that ends while a dial fails for a reason of its
+// own: the dial does not see it end, and its caller finds it ended.
+type endedAtTheDial struct{ context.Context }
+
+func (endedAtTheDial) Err() error { return context.Canceled }
+
+// onLog calls itself for each line logged through it.
+type onLog func()
+
+func (f onLog) Write(line []byte) (int, error) {
+	f()
+	return len(line), nil
+}
+
+// A wait the node agent's stop ends answers the stop, and what it waited for,
+// whether the stop comes during a dial or between two.
 func TestDialRuntime_EndsWithTheNodeAgentsStop(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	_, err := dialRuntime(ctx, "mica-light", socketPath(t), nil, 20*time.Millisecond, slog.New(slog.DiscardHandler))
-	require.Error(t, err)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	requireStopped := func(t *testing.T, ctx context.Context, log *slog.Logger) {
+		t.Helper()
+		_, err := dialRuntime(ctx, "mica-light", socketPath(t), nil, time.Hour, log)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	}
+	t.Run("during a dial", func(t *testing.T) {
+		requireStopped(t, endedAtTheDial{t.Context()}, slog.New(slog.DiscardHandler))
+	})
+	t.Run("between two dials", func(t *testing.T) {
+		// The first dial that fails is logged before the wait for the next.
+		ctx, stop := context.WithCancel(t.Context())
+		requireStopped(t, ctx, slog.New(slog.NewTextHandler(onLog(stop), nil)))
+	})
 }
 
 // waitForever is a shim API whose Wait never answers, as a running
