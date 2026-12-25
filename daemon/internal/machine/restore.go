@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -89,6 +90,7 @@ func (s *service) Restore(ctx context.Context, endBy time.Time) error {
 	// One bound for all, so that VMMs that do not end hold the start up once.
 	ending, cancel := context.WithDeadline(ctx, endBy)
 	defer cancel()
+	s.endAtStart(ending, live, liveErr == nil)
 	for _, rec := range records {
 		m := rec.Machine
 		if rec.Unreadable != "" || m == nil {
@@ -151,6 +153,36 @@ func (s *service) Restore(ctx context.Context, endBy time.Time) error {
 	s.settleInterruptedRestores(ctx, ending)
 	s.refollowProbes()
 	return errors.Join(append(errs, s.sweepState(ctx, ending), s.reconcileDisks(ctx), s.reconcileOwners(ctx), s.reconcileNetwork(ctx))...)
+}
+
+// endAtStart kills the VMMs the start is to end, side by side, and waits for
+// them until ending ends: after a wait for one that is stuck there is no time
+// left to see another end. What each has come to is asked again by the step that
+// settles its Machine. Where the supervisors were not listed, a Running or
+// Paused Machine is Faulted and its VMM left.
+func (s *service) endAtStart(ending context.Context, live map[MachineID]bool, listed bool) {
+	s.mu.Lock()
+	var ids []MachineID
+	for id, rec := range s.records {
+		m := rec.Machine
+		switch {
+		case rec.interrupted():
+			ids = append(ids, id)
+		case rec.Unreadable != "" || m == nil && !live[id]:
+		case m != nil && (m.State == StateRunning || m.State == StatePaused):
+			if listed && !live[id] {
+				ids = append(ids, id)
+			}
+		case live[id] || m.StartedInBoot != "":
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	var ends sync.WaitGroup
+	for _, id := range ids {
+		ends.Go(func() { _ = s.supervisor.Terminate(ending, id) })
+	}
+	ends.Wait()
 }
 
 // markOrphan records a live supervisor no record holds and reports it.

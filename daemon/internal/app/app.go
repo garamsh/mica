@@ -328,9 +328,15 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 // reconciliation.
 func (a *App) Ready() <-chan struct{} { return a.ready }
 
-// startEndTimeout bounds how long a start waits for VMMs that are to end, all of
-// them together, before it serves.
-const startEndTimeout = 5 * time.Second
+// A start waits for the VMMs that are to end at most conversionsEndBy before it
+// serves, all of them together. Each step that ends some has its time by when it
+// is to be done, counted from the start of the first, so that one VMM that is
+// stuck leaves the later steps the time to see theirs end.
+const (
+	restoreEndBy     = 3 * time.Second
+	expiryEndBy      = 4 * time.Second
+	conversionsEndBy = 5 * time.Second
+)
 
 // Serve ends the converter VMs a previous micad left, sweeps the Image Store
 // (ADR 0007), restores the Machines from the state directory and reconciles
@@ -363,20 +369,20 @@ func (a *App) Serve(ctx context.Context) error {
 	}
 	// What still ends is waited for once, over all the steps before the socket
 	// opens. Watch goes on with it.
-	endBy := time.Now().Add(startEndTimeout)
-	if err := a.machines.Restore(ctx, endBy); err != nil {
+	began := time.Now()
+	if err := a.machines.Restore(ctx, began.Add(restoreEndBy)); err != nil {
 		return fmt.Errorf("restore the Machines: %w", err)
 	}
 	for _, id := range a.machines.Orphans(ctx) {
 		slog.Warn("a supervisor no record holds was found and left running", "machine", id)
 	}
-	if err := a.deadline.Reconcile(ctx, a.machines, endBy); err != nil {
+	if err := a.deadline.Reconcile(ctx, a.machines, began.Add(expiryEndBy)); err != nil {
 		return fmt.Errorf("reconcile the fencing deadline: %w", err)
 	}
 	// After Restore, which takes the users of the Machines from the allocator
 	// that a converter's user is held in. No pull is running, so none is mistaken
 	// for a leftover.
-	if err := a.images.service.Sweep(ctx, endBy); err != nil {
+	if err := a.images.service.Sweep(ctx, began.Add(conversionsEndBy)); err != nil {
 		return fmt.Errorf("sweep the Image Store: %w", err)
 	}
 	l, err := listen(a.cfg.Socket)

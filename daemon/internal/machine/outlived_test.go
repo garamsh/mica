@@ -2,12 +2,15 @@ package machine_test
 
 import (
 	"context"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/daemon/internal/machine"
+	"github.com/garamsh/mica/daemon/internal/machine/memory"
 )
 
 // outlived ends the Machine's supervisor and leaves its VMM, which no Terminate
@@ -160,4 +163,47 @@ func TestDelete_AStoppedMachineWhoseVMMDoesNotEndKeepsItsDisks(t *testing.T) {
 	require.NoError(t, e.svc.Delete(ctx, "m"))
 	_, disk = e.disks.Holds(machine.RootDiskID("m"))
 	assert.False(t, disk)
+}
+
+// slowEnds are supervisors whose VMMs take a moment to end, and that of stuck
+// does not within any caller's wait.
+type slowEnds struct {
+	machine.Supervision
+	stuck machine.MachineID
+}
+
+func (s slowEnds) Terminate(ctx context.Context, id machine.MachineID) error {
+	takes := time.After(50 * time.Millisecond)
+	if live, err := s.Live(ctx); err != nil || !slices.Contains(live, id) && id != s.stuck {
+		return err
+	}
+	if id == s.stuck {
+		takes = nil
+	}
+	select {
+	case <-takes:
+		return s.Supervision.Terminate(ctx, id)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// One VMM that is stuck does not use up the time of the others at a start.
+func TestRestore_AStuckVMMLeavesTheOthersTheTimeToEnd(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	e.inState(t, "a", machine.StateRunning)
+	require.NoError(t, e.sup.Terminate(ctx, "a"))
+	for _, id := range []machine.MachineID{"b", "c"} {
+		// The supervisor of a start that micad's end cut short.
+		e.inState(t, id, machine.StateCreated)
+		require.NoError(t, e.sup.Start(ctx, id, machine.ProcessDescription{}, machine.User{}))
+	}
+
+	svc := machine.NewService(e.driver, slowEnds{e.sup, "a"}, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, machine.WithKernels(memory.Kernels()))
+	require.NoError(t, svc.Restore(ctx, time.Now().Add(500*time.Millisecond)))
+
+	assert.Equal(t, machine.StateFaulted, inspected(t, svc, "a").State)
+	assert.Equal(t, machine.StateCreated, inspected(t, svc, "b").State)
+	assert.Equal(t, machine.StateCreated, inspected(t, svc, "c").State)
 }
