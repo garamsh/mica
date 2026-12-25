@@ -206,9 +206,11 @@ func (a *Adapter) RunDir(id machine.MachineID) (string, error) {
 	return statedir.Run(dir), nil
 }
 
-// Start implements fencing.Supervisors. The caller holds the lock every start
-// takes, so a start that fails waits at most failedStartTimeout for what it began
-// to end.
+// Start implements fencing.Supervisors. The caller holds the lock that every
+// start, every renewal and the fencing expiry take, so a start that fails waits
+// for what it began to end at most failedStartTimeout. The waits before that,
+// for the supervisor's socket and its answers, have bounds of their own, and the
+// lock is held for all of them.
 func (a *Adapter) Start(ctx context.Context, id machine.MachineID, process machine.ProcessDescription, user machine.User, expiry fencing.BootTime) error {
 	dir, err := a.machineDir(id)
 	if err != nil {
