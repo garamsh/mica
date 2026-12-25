@@ -686,6 +686,10 @@ func (s *service) ForceStop(ctx context.Context, id MachineID) error {
 	return s.stop(ctx, id, 0, false)
 }
 
+// reasonExpiryPassed begins the reason of a Machine whose VMM the fencing expiry
+// ended, where the expiry did not settle the Machine itself.
+const reasonExpiryPassed = "the fencing expiry passed"
+
 // Expire implements Service. A VMM that Watch goes on to end already is left to
 // it, and one whose record cannot be read has no mark to set, so that the
 // deadline alone goes on to end it. A Machine that may start again, since the
@@ -718,7 +722,7 @@ func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) boo
 	case rec.Unreadable == "":
 		next := m.clone()
 		next.State, next.EndPending = StateFaulted, true
-		next.FailureReason = "the fencing expiry passed" + vmmNotGone + err.Error()
+		next.FailureReason = reasonExpiryPassed + vmmNotGone + err.Error()
 		if cerr := s.commit(ctx, rec, next); cerr != nil {
 			// Held in memory, so that Watch goes on with it.
 			s.setMachine(rec, &next)

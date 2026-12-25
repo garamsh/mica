@@ -222,9 +222,14 @@ func (s *service) settleEnd(ctx context.Context, id MachineID) {
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
 
-	cause, end := s.endCause(ctx, id)
 	next := m.clone()
-	next.FailureReason, next.EntrypointEnd = reasonVMMEndedOnItsOwn+": "+cause, end
+	if s.permitter.EndedByExpiry(id) {
+		// A renewal came before the expiry settled the Machine.
+		next.FailureReason = reasonExpiryPassed
+	} else {
+		cause, end := s.endCause(ctx, id)
+		next.FailureReason, next.EntrypointEnd = reasonVMMEndedOnItsOwn+": "+cause, end
+	}
 	s.vacate(ctx, &next, s.supervisor.Terminate(ctx, id))
 	if err := s.commit(ctx, rec, next); err != nil {
 		s.unrecorded(rec, err)

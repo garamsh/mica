@@ -19,3 +19,6 @@ func NewStartPermitter() *StartPermitter { return &StartPermitter{} }
 func (p *StartPermitter) PermitStart(_ context.Context, _ machine.MachineID) error {
 	return p.Enter("permit")
 }
+
+// EndedByExpiry implements machine.StartPermitter. No expiry passes here.
+func (p *StartPermitter) EndedByExpiry(machine.MachineID) bool { return false }

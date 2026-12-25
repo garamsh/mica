@@ -63,6 +63,9 @@ type service struct {
 	// unended are the Machines whose VMM the expiry could not confirm ended, and
 	// held those a call held when it was to settle them. Run goes on with both.
 	unended, held []machine.MachineID
+	// endedByExpiry are the Machines whose VMM the last expiry ended and that no
+	// start has given another since. It outlives a renewal.
+	endedByExpiry map[machine.MachineID]bool
 	machines      Machines
 	changed       chan struct{}
 	// fences holds each fenced Machine's own fence; nil until loaded.
@@ -129,6 +132,13 @@ func (s *service) PermitStart(ctx context.Context, id machine.MachineID) error {
 	return s.permitFence(ctx, id)
 }
 
+// EndedByExpiry implements machine.StartPermitter.
+func (s *service) EndedByExpiry(id machine.MachineID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.endedByExpiry[id]
+}
+
 func permitted(machines Machines, st Status) error {
 	switch {
 	case machines == nil:
@@ -157,6 +167,9 @@ func (s *service) Start(ctx context.Context, id machine.MachineID, process machi
 	if err := s.permitFence(ctx, id); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	delete(s.endedByExpiry, id)
+	s.mu.Unlock()
 	return s.sup.Start(ctx, id, process, user, s.effective(id, rec.Expiry))
 }
 

@@ -136,6 +136,12 @@ func (s *service) expire(ctx context.Context, endBy time.Time) error {
 		s.order.Unlock()
 		return err
 	}
+	s.mu.Lock()
+	s.endedByExpiry = make(map[machine.MachineID]bool, len(ids))
+	for _, id := range ids {
+		s.endedByExpiry[id] = true
+	}
+	s.mu.Unlock()
 	unended := s.end(ctx, ids, endBy)
 	for _, id := range unended {
 		slog.Warn("a VMM has not ended at the fencing expiry; micad goes on to end it", "machine", id)

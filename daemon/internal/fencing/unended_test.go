@@ -276,3 +276,53 @@ func TestRun_DoesNotEndAVMMStartedAfterARenewal(t *testing.T) {
 	assert.Equal(t, fencing.PhaseArmed, e.status(t).Phase)
 	assert.Equal(t, machine.StateRunning, e.state(t, "m"))
 }
+
+// A renewal that comes before the Machine of a VMM the expiry ended is settled
+// does not make the end the VMM's own (ADR 0033).
+func TestWatch_AVMMTheExpiryEndedIsNotOneThatEndedOnItsOwnAfterARenewal(t *testing.T) {
+	ctx := context.Background()
+	e := newFenceEnv(t)
+	e.renew(t, time.Minute, 1)
+	e.create(t, "m", false, false)
+	require.NoError(t, e.m.Start(ctx, "m"))
+	pausing, release := e.driver.Hold("pause")
+	paused := make(chan error, 1)
+	go func() { paused <- e.m.Pause(ctx, "m") }()
+	<-pausing
+	e.clock.Advance(time.Hour)
+	require.NoError(t, e.svc.Reconcile(ctx, e.m, time.Now().Add(time.Second)))
+	require.Equal(t, fencing.PhaseStopped, e.status(t).Phase)
+	e.renew(t, time.Hour, 2)
+	release()
+	<-paused
+
+	e.watch(t)
+	stopped := func() bool { return e.state(t, "m") == machine.StateStopped }
+	require.Eventually(t, stopped, 5*time.Second, time.Millisecond)
+	assert.Equal(t, "the fencing expiry passed", e.inspect(t, "m").FailureReason)
+
+	// The control: a VMM started since that ends by itself is told as one.
+	require.NoError(t, e.m.Start(ctx, "m"))
+	require.NoError(t, e.sup.Terminate(ctx, "m"))
+	require.Eventually(t, stopped, 5*time.Second, time.Millisecond)
+	assert.Contains(t, e.inspect(t, "m").FailureReason, "the VMM ended with no call asking it to")
+}
+
+// An expiry that comes to its Machines only after a renewal ends no VMM that may
+// run again.
+func TestExpire_DoesNotEndAVMMARenewalPermits(t *testing.T) {
+	ctx := context.Background()
+	e := newFenceEnv(t)
+	e.renew(t, time.Hour, 1)
+	e.create(t, "m", false, false)
+	require.NoError(t, e.m.Start(ctx, "m"))
+
+	assert.True(t, e.m.Expire(ctx, "m", time.Now().Add(time.Second)))
+	assert.Equal(t, machine.StateRunning, e.state(t, "m"))
+	e.expiry(t, "m") // Its supervisor lives.
+
+	// The control: with the deadline expired, the same call ends it.
+	e.clock.Advance(2 * time.Hour)
+	assert.True(t, e.m.Expire(ctx, "m", time.Now().Add(time.Second)))
+	assert.Equal(t, machine.StateStopped, e.state(t, "m"))
+}
