@@ -151,7 +151,7 @@ func TestBringUp_AVMMThatCannotBeEndedKeepsItsNetwork(t *testing.T) {
 	out := machine.BringUp(context.Background(), e.svc, m, plan)
 	require.NotNil(t, out.Failure)
 	require.Error(t, out.EndErr)
-	assert.Contains(t, out.Reason, "the VMM could not be ended")
+	assert.Contains(t, out.Reason, "the VMM is not gone yet")
 	assert.True(t, out.VMM)
 	_, running := e.sup.Running("m")
 	assert.True(t, running)

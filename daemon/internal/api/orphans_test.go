@@ -29,7 +29,7 @@ func TestGetRuntimeInfo_ListsTheOrphanedSupervisors(t *testing.T) {
 		svc := machine.NewService(memory.NewDriver(info), sup, memory.NewNetwork(), memory.NewDisk(), memory.NewImageStore(), memory.NewSnapshotStore(),
 			memory.NewGuest(0), memory.NewWallClock(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)), memory.NewStateStore(), memory.NewStartPermitter(),
 			machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), memory.NewEvents(), machine.WithKernels(memory.Kernels()))
-		require.NoError(t, svc.Restore(ctx))
+		require.NoError(t, svc.Restore(ctx, time.Now().Add(time.Second)))
 		return api.New(svc, emptyCatalog(), nil, nil, info, capacitymemory.NewReader(nodecapacity.Capacity{}), nil)
 	}
 

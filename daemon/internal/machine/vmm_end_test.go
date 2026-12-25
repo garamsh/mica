@@ -167,7 +167,7 @@ func TestVMMEnd_WatchObservesWhileItRuns(t *testing.T) {
 	e := newEnv()
 	e.inState(t, "m", machine.StateRunning)
 	svc := machine.NewService(e.driver, e.sup, e.net, e.disks, e.images, e.snaps, e.guest, e.clock, e.store, e.permit, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), e.events, machine.WithKernels(memory.Kernels()), machine.WithVMMEndPoll(5*time.Millisecond))
-	require.NoError(t, svc.Restore(context.Background()))
+	require.NoError(t, svc.Restore(context.Background(), time.Now().Add(time.Second)))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { svc.Watch(ctx); close(done) }()

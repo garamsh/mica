@@ -48,8 +48,10 @@ type bootPlan struct {
 	guestWhile string
 }
 
-// begun is what a bring-up has made that its unwind removes.
-type begun struct{ network, vmm bool }
+// begun is what a bring-up has made that its unwind removes. start says that the
+// supervisor was asked to start the VMM, which a start that fails can leave
+// behind, and vmm that a VMM process exists or existed.
+type begun struct{ network, start, vmm bool }
 
 // bootResult is the outcome of a bring-up or of its unwind. failure is nil when
 // the VMM is up. Otherwise the first-stage unwind has run: endErr is set when
@@ -69,7 +71,7 @@ type bootResult struct {
 func (r bootResult) reason() string {
 	reason := r.failure.Reason
 	if r.endErr != nil {
-		reason += fmt.Sprintf("; the VMM could not be ended: %v", r.endErr)
+		reason += vmmNotGone + r.endErr.Error()
 	}
 	if r.withdrawErr != nil {
 		reason += fmt.Sprintf("; the network could not be removed: %v", r.withdrawErr)
@@ -127,6 +129,7 @@ func (s *service) bringUp(ctx context.Context, p bootPlan) bootResult {
 	}
 	process = process.For(boot)
 	process.HeldFiles = p.claims.locks()
+	up.start = true
 	if err := s.supervisor.Start(ctx, id, process, m.User); err != nil {
 		return stopped(fail(ErrFailed, "start the VMM process: %v", err))
 	}
@@ -238,9 +241,9 @@ func (s *service) unwind(ctx context.Context, id MachineID, up begun, failure *E
 	}
 	ctx, cancel := s.compensating(ctx)
 	defer cancel()
-	if up.vmm {
+	if up.start {
 		if err := s.supervisor.Terminate(ctx, id); err != nil {
-			res.endErr = err
+			res.begun.vmm, res.endErr = true, err
 			return res
 		}
 	}

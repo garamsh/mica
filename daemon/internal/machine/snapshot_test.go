@@ -484,9 +484,9 @@ func TestRestoreSnapshot_StateAfterFailure(t *testing.T) {
 
 			err := e.svc.RestoreSnapshot(ctx, "new", "r-new", "snap", narrowPolicy)
 			requireKind(t, err, machine.ErrFailed)
-			assert.Contains(t, err.Error(), "could not be ended")
+			assert.Contains(t, err.Error(), "not gone yet")
 			m := e.requireState(t, "new", machine.StateFaulted)
-			assert.Contains(t, m.FailureReason, "could not be ended")
+			assert.Contains(t, m.FailureReason, "not gone yet")
 			assert.Equal(t, []machine.State{machine.StateFaulted}, e.events.States("new"), "the Faulted state is reported")
 			assert.True(t, e.net.Allocated("new"), "what it allocated is still its own")
 			_, diskHeld := e.disks.Holds("new-root")

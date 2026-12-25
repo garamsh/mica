@@ -23,7 +23,7 @@ func TestSweep_RemovesWhatACrashedPullLeftAndKeepsListedImages(t *testing.T) {
 	require.Equal(t, 1, r.store.Staging(), "the setup did not leave a staging area")
 	require.Equal(t, 1, r.store.Unreferenced(), "the setup did not leave a blob")
 
-	require.NoError(t, r.svc.Sweep(t.Context()))
+	require.NoError(t, r.sweep(t))
 
 	assert.Zero(t, r.store.Staging())
 	assert.Zero(t, r.store.Unreferenced())
@@ -37,14 +37,14 @@ func TestSweep_FailureIsReported(t *testing.T) {
 	r.store.Leave(r.add("crashed").Digest)
 	r.failAt("sweep", errors.New("injected"))
 
-	err := requireKind(t, r.svc.Sweep(t.Context()), machine.ErrFailed)
+	err := requireKind(t, r.sweep(t), machine.ErrFailed)
 
 	assert.Contains(t, err.Reason, "injected")
 	assert.Equal(t, 1, r.store.Staging(), "the leftover was removed by a sweep that failed")
 
 	// The control: the same leftover goes once the sweep works.
 	r.heal("sweep")
-	require.NoError(t, r.svc.Sweep(t.Context()))
+	require.NoError(t, r.sweep(t))
 	assert.Zero(t, r.store.Staging())
 }
 
@@ -54,7 +54,7 @@ func TestPull_DoesNotSweep(t *testing.T) {
 	require.NoError(t, r.pull(r.add("one")))
 	assert.Zero(t, r.calls("sweep"))
 
-	require.NoError(t, r.svc.Sweep(t.Context()))
+	require.NoError(t, r.sweep(t))
 	assert.Equal(t, 1, r.calls("sweep"))
 }
 
@@ -77,11 +77,11 @@ func TestSweep_ForgetsThePullRecordsOfRemovedImages(t *testing.T) {
 	require.False(t, public(removed), "the setup left no record")
 
 	r.failAt("locate", errors.New("injected"))
-	require.NoError(t, r.svc.Sweep(t.Context()))
+	require.NoError(t, r.sweep(t))
 	assert.False(t, public(removed), "a record was dropped on an image the cache could not be asked about")
 
 	r.heal("locate")
-	require.NoError(t, r.svc.Sweep(t.Context()))
+	require.NoError(t, r.sweep(t))
 	assert.True(t, public(removed))
 	assert.False(t, public(kept))
 }

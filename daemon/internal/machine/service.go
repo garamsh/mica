@@ -24,8 +24,9 @@ type Service interface {
 	// Restore rebuilds the lifecycle from the State Store after a restart and
 	// reconciles its Machines against the live supervisors. The composition
 	// site calls it once, before the fencing Reconcile and before any other
-	// call.
-	Restore(ctx context.Context) error
+	// call. It waits for VMMs to end no longer than endBy, and leaves one that
+	// has not to Watch.
+	Restore(ctx context.Context, endBy time.Time) error
 	// Create configures a Machine without booting it.
 	Create(ctx context.Context, id MachineID, request RequestID, spec Spec) error
 	Start(ctx context.Context, id MachineID) error
@@ -42,8 +43,14 @@ type Service interface {
 	// Stop asks the guest to stop, waits up to grace, then forces the VMM down.
 	Stop(ctx context.Context, id MachineID, grace time.Duration) error
 	// ForceStop ends the Machine's VMM at once, with no request to the guest and
-	// no grace period, as Stop does otherwise. The fencing expiry uses it.
+	// no grace period, as Stop does otherwise.
 	ForceStop(ctx context.Context, id MachineID) error
+	// Expire is ForceStop for a passed fencing expiry. It waits for the VMM no
+	// longer than endBy: one not gone by then leaves its Machine Faulted for
+	// Watch to go on with. It does nothing and reports false while a call holds
+	// the Machine. What fails is on the Machine and in the log, not an error:
+	// one Machine does not end the daemon.
+	Expire(ctx context.Context, id MachineID, endBy time.Time) bool
 	Pause(ctx context.Context, id MachineID) error
 	Resume(ctx context.Context, id MachineID) error
 	Delete(ctx context.Context, id MachineID) error

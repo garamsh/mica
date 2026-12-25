@@ -248,8 +248,10 @@ func TestRestoreSnapshot_ARootDiskItCouldNotRemoveIsRemovedByTheNextCall(t *test
 }
 
 // A VMM that cannot be ended keeps its own identifier and claim from use, and
-// not micad from its start. The next call tries again.
-func TestRestoreSnapshot_AVMMOfOneCutShortThatCannotBeEndedFailsNoStart(t *testing.T) {
+// not micad from its start. Its Machine is Faulted and holds the tap, the UID
+// and the disks the VMM uses until Watch or a Delete has ended it, after which
+// the restore can be repeated.
+func TestRestoreSnapshot_AVMMOfOneCutShortThatCannotBeEndedKeepsWhatItHolds(t *testing.T) {
 	ctx := context.Background()
 	for name, tt := range map[string]struct {
 		spec    machine.Spec
@@ -274,22 +276,35 @@ func TestRestoreSnapshot_AVMMOfOneCutShortThatCannotBeEndedFailsNoStart(t *testi
 			_, err := e.disks.Stat(ctx, "q-root")
 			require.NoError(t, err, "nor its disk removed")
 			rec, _ := e.store.Record("q")
-			assert.True(t, rec.Request.Interrupted)
+			assert.False(t, rec.Request.Interrupted, "the Machine is what the next start finds")
+			e.svc = next
+			uid := e.requireHeld(t, "q").User.UID
 			again := func() error {
 				return next.RestoreSnapshotRef(ctx, "q", "again", machine.SnapshotRef{ID: "s"}, machine.RestoreOptions{}, machine.NetworkPolicy{})
 			}
-			err = again()
-			require.ErrorIs(t, err, machine.ErrPreconditionFailed)
-			require.ErrorContains(t, err, "a VMM that could not be ended")
-			require.ErrorIs(t, next.Create(ctx, "q", "create", tt.spec), machine.ErrPreconditionFailed)
+			require.ErrorIs(t, again(), machine.ErrConflict)
+			require.ErrorIs(t, next.Create(ctx, "q", "create", tt.spec), machine.ErrConflict)
 			require.NoError(t, next.Create(ctx, "other", "other", podSpec()), "the node goes on")
 			require.NoError(t, next.Start(ctx, "other"))
 
-			// The next call ends it. The first process is only let go after that.
+			other, err := next.Inspect(ctx, "other")
+			require.NoError(t, err)
+			assert.NotEqual(t, uid, other.User.UID)
+
+			// The first process is only let go after its VMM has ended.
 			e.sup.Heal("terminate")
-			require.NoError(t, next.Create(ctx, "q", "create", tt.spec))
+			if name == "a claim" {
+				require.NoError(t, next.Delete(ctx, "q"))
+			} else {
+				machine.EndPending(ctx, next)
+			}
+			e.requireNoMachine(t, "q")
 			_, running = e.sup.Running("q")
 			assert.False(t, running)
+			assert.False(t, e.net.Allocated("q"))
+			_, err = e.disks.Stat(ctx, "q-root")
+			require.ErrorIs(t, err, machine.ErrDiskAbsent)
+			require.NoError(t, next.Create(ctx, "q", "create", tt.spec))
 			release()
 			<-ended
 		})

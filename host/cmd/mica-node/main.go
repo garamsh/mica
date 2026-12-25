@@ -588,7 +588,7 @@ func dialRuntime(ctx context.Context, handler, socket string, opts []grpc.DialOp
 			return conn, nil
 		}
 		if ctx.Err() != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", ctx.Err(), err)
 		}
 		if !waiting {
 			log.Info("waiting for the runtime socket", "handler", handler, "socket", socket, "error", err)

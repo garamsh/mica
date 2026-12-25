@@ -49,7 +49,8 @@ const (
 	// PhaseExpired is an expiry that has passed and whose Machines are not yet
 	// all stopped.
 	PhaseExpired
-	// PhaseStopped is an expiry that has passed after micad stopped everything.
+	// PhaseStopped is an expiry that has passed after micad stopped everything,
+	// each VMM known to have ended.
 	PhaseStopped
 )
 

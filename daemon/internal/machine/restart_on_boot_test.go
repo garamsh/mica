@@ -114,6 +114,32 @@ func TestRestartOnBoot_AStopPauseOrDeleteAfterTheMachineRanCancelsTheRestart(t *
 	assert.ErrorIs(t, err, machine.ErrNotFound)
 }
 
+// A Delete that fails cancels the restart too, whatever it failed at.
+func TestRestartOnBoot_ADeleteThatFailsCancelsTheRestart(t *testing.T) {
+	ctx := context.Background()
+	for name, step := range map[string]struct {
+		fail, heal func(*env)
+	}{
+		"the VMM does not end":           {func(e *env) { e.sup.FailAt("terminate", errBoom) }, func(e *env) { e.sup.Heal("terminate") }},
+		"the network cannot be released": {func(e *env) { e.net.FailAt("release", errBoom) }, func(e *env) { e.net.Heal("release") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, boot := restartEnv()
+			e.createdRestarting(t, "m", true)
+			require.NoError(t, e.svc.Start(ctx, "m"))
+			boot.Reboot("boot-2")
+			svc := e.restarted(t, boot)
+			step.fail(e)
+			requireKind(t, svc.Delete(ctx, "m"), machine.ErrFailed)
+			step.heal(e)
+
+			machine.EndPending(ctx, svc)
+			machine.RestartDue(ctx, svc)
+			assert.Equal(t, machine.StateStopped, inspected(t, svc, "m").State)
+		})
+	}
+}
+
 func TestRestartOnBoot_AStartThePermitterRefusesLeavesTheRestartPending(t *testing.T) {
 	ctx := context.Background()
 	e, boot := restartEnv()
