@@ -40,6 +40,7 @@ func (e *env) requireEndedLater(t *testing.T, id machine.MachineID) {
 	machine.EndPending(context.Background(), e.svc)
 	m := e.requireState(t, id, machine.StateStopped)
 	assert.False(t, m.EndPending)
+	assert.NotContains(t, m.FailureReason, "not gone yet")
 	_, tap := e.net.Applied(id)
 	assert.False(t, tap)
 }

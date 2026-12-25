@@ -71,7 +71,7 @@ type bootResult struct {
 func (r bootResult) reason() string {
 	reason := r.failure.Reason
 	if r.endErr != nil {
-		reason += fmt.Sprintf("; the VMM could not be ended: %v", r.endErr)
+		reason += vmmNotGone + r.endErr.Error()
 	}
 	if r.withdrawErr != nil {
 		reason += fmt.Sprintf("; the network could not be removed: %v", r.withdrawErr)

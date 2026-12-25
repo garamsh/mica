@@ -409,7 +409,7 @@ func (s *service) endUnclaimed(ctx, ending context.Context, id MachineID, rec *R
 	var cause error
 	if err := s.supervisor.Terminate(ending, id); err != nil {
 		cause, unended = err, true
-		failure = fmt.Sprintf("a supervisor that no record claimed could not be ended: %v", err)
+		failure = "a supervisor that no record claimed was found" + vmmNotGone + err.Error()
 	} else if recorded && rec.Machine != nil {
 		if err := s.network.Withdraw(ctx, id); err != nil {
 			cause = err

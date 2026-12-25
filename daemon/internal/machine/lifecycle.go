@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -709,7 +710,7 @@ func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) {
 	case rec.Unreadable == "":
 		next := m.clone()
 		next.State, next.EndPending = StateFaulted, true
-		next.FailureReason = fmt.Sprintf("the fencing expiry passed and the stop could not be confirmed: %v", err)
+		next.FailureReason = "the fencing expiry passed" + vmmNotGone + err.Error()
 		if cerr := s.commit(ctx, rec, next); cerr != nil {
 			// Held in memory, so that Watch goes on with it.
 			s.setMachine(rec, &next)
@@ -754,7 +755,7 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 		}
 		next := m.clone()
 		next.State, next.EndPending = StateFaulted, true
-		next.FailureReason = fmt.Sprintf("the stop began and could not be confirmed: %v", err)
+		next.FailureReason = "a stop began" + vmmNotGone + err.Error()
 		if err := s.commit(ctx, rec, next); err != nil {
 			return s.unrecorded(rec, err)
 		}
@@ -769,6 +770,8 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error {
 	next := rec.Machine.clone()
 	next.State = StateStopped
+	// The VMM is gone by now; what it ended for stays.
+	next.FailureReason, _, _ = strings.Cut(next.FailureReason, vmmNotGone)
 	if err := s.network.Withdraw(ctx, id); err != nil {
 		next.State = StateFaulted
 		next.FailureReason = fmt.Sprintf("the VMM ended and the network could not be removed: %v", err)
@@ -782,6 +785,10 @@ func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error 
 	return nil
 }
 
+// vmmNotGone is what the reason of a Machine says, before Terminate's error,
+// while its VMM is still to end.
+const vmmNotGone = "; the VMM is not gone yet: "
+
 // vacate makes next, a Machine whose supervisor is gone, Stopped once its VMM is
 // gone too and its tap has been removed. ended is what Terminate said of the VMM,
 // which can outlive its supervisor (ADR 0226 item 4): while it does, the Machine
@@ -791,7 +798,7 @@ func (s *service) vacate(ctx context.Context, next *Machine, ended error) {
 	next.State = StateStopped
 	if ended != nil {
 		next.State, next.EndPending = StateFaulted, true
-		next.FailureReason += fmt.Sprintf("; the VMM is not gone yet: %v", ended)
+		next.FailureReason += vmmNotGone + ended.Error()
 		return
 	}
 	if err := s.network.Withdraw(ctx, next.ID); err != nil {
@@ -902,7 +909,7 @@ func (s *service) Delete(ctx context.Context, id MachineID) error {
 			next := rec.Machine.clone()
 			next.EndPending = true
 			if next.State != StateFaulted {
-				next.State, next.FailureReason = StateFaulted, fmt.Sprintf("the VMM could not be ended for a delete: %v", err)
+				next.State, next.FailureReason = StateFaulted, "a delete began"+vmmNotGone+err.Error()
 			}
 			if cerr := s.commit(ctx, rec, next); cerr != nil {
 				return s.unrecorded(rec, cerr)
