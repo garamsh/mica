@@ -110,7 +110,12 @@ func (s *service) Restore(ctx context.Context, endBy time.Time) error {
 				err = s.settleRestored(ctx, stored, reasonVMMEnded+": "+cause, end, m.State == StateRunning && s.bootChanged(*m), s.supervisor.Terminate(ending, rec.ID))
 			}
 		case m.StartedInBoot != "" && (m.State == StateCreated || m.State == StateStopped):
-			err = s.settleInterruptedStart(ctx, stored)
+			var ended error
+			if !live[rec.ID] {
+				// A live supervisor is ended below, with the others no record claims.
+				ended = s.supervisor.Terminate(ending, rec.ID)
+			}
+			err = s.settleInterruptedStart(ctx, stored, ended)
 		}
 		if err != nil {
 			return err
@@ -538,10 +543,16 @@ func (s *service) bootChanged(m Machine) bool {
 // settleInterruptedStart settles a Machine whose record says a start began and
 // no state followed: micad or its host went down during the start. A Machine
 // with RestartOnBoot whose host's boot has changed is marked for a restart; the
-// record's commit clears the boot the start began in either way.
-func (s *service) settleInterruptedStart(ctx context.Context, rec *Record) error {
+// record's commit clears the boot the start began in either way. ended is what
+// Terminate said of the VMM that start may have left: one that is not gone
+// keeps all the Machine holds, as in vacate.
+func (s *service) settleInterruptedStart(ctx context.Context, rec *Record, ended error) error {
 	next := rec.Machine.clone()
-	if s.bootChanged(next) {
+	switch {
+	case ended != nil:
+		next.FailureReason = "micad ended during the start"
+		s.vacate(ctx, &next, ended)
+	case s.bootChanged(next):
 		next.RestartPending = true
 		next.State = StateStopped
 		next.FailureReason = reasonVMMEnded + ": the host's boot changed during the start"

@@ -76,6 +76,38 @@ func TestRestore_AVMMThatOutlivesItsSupervisorKeepsWhatItHolds(t *testing.T) {
 	}
 }
 
+// A micad that ends during a start leaves a record that is not Running, and a VMM
+// that uses the Machine's tap and disks.
+func TestRestore_AVMMOfAStartCutShortKeepsWhatItHolds(t *testing.T) {
+	ctx := context.Background()
+	for _, state := range []machine.State{machine.StateCreated, machine.StateStopped} {
+		t.Run(state.String(), func(t *testing.T) {
+			e, boot := restartEnv()
+			e.createdRestarting(t, "m", true)
+			if state == machine.StateStopped {
+				require.NoError(t, e.svc.Start(ctx, "m"))
+				require.NoError(t, e.svc.Stop(ctx, "m", 0))
+			}
+			started, release := e.driver.Hold("boot")
+			ended := make(chan error, 1)
+			go func() { ended <- e.svc.Start(ctx, "m") }()
+			<-started
+			rec, _ := e.store.Record("m")
+			require.Equal(t, state, rec.Machine.State)
+			e.outlived(t, "m")
+
+			svc := e.reopenedWith(t, machine.WithBootIdentity(boot))
+			release()
+			<-ended
+
+			e.svc = svc
+			e.requireHeld(t, "m")
+			e.requireEndedLater(t, "m")
+			require.NoError(t, e.svc.Start(ctx, "m"))
+		})
+	}
+}
+
 // A start that fails after its VMM was launched, and cannot end it, leaves a VMM
 // that uses the Machine's tap and disks.
 func TestStart_AVMMAFailedStartLeavesKeepsWhatItHolds(t *testing.T) {
