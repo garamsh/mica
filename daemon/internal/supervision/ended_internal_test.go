@@ -80,7 +80,7 @@ func TestRemoveEnded_LogsOnceWhyTheVMMEnded(t *testing.T) {
 	a, logged := endedNode(t, `2026/12/23 08:01:15 INFO the VMM ended pid=2 status="signal: killed"`+"\n")
 	sock := statedir.SupervisorSocket(filepath.Join(a.cfg.Dir, "m"))
 
-	a.removeEnded("m", sock)
+	_ = a.removeEnded("m", sock)
 
 	for _, want := range []string{"level=WARN", "signal: killed", "oom_kill 1", "the VMM's own last line"} {
 		assert.Contains(t, logged.String(), want)
@@ -88,14 +88,14 @@ func TestRemoveEnded_LogsOnceWhyTheVMMEnded(t *testing.T) {
 	assert.NotContains(t, logged.String(), "the console's last line", "a guest's console can hold secrets")
 	assert.NotContains(t, logged.String(), "kernel panic")
 	logged.Reset()
-	a.removeEnded("m", sock)
+	_ = a.removeEnded("m", sock)
 	assert.Empty(t, logged.String(), "a later look reports nothing")
 }
 
 func TestRemoveEnded_ReportsACleanExitWithoutItsLogs(t *testing.T) {
 	a, logged := endedNode(t, `2026/12/23 08:01:15 INFO the VMM ended pid=2 status="exit status 0"`+"\n")
 
-	a.removeEnded("m", statedir.SupervisorSocket(filepath.Join(a.cfg.Dir, "m")))
+	_ = a.removeEnded("m", statedir.SupervisorSocket(filepath.Join(a.cfg.Dir, "m")))
 
 	assert.Contains(t, logged.String(), "level=INFO")
 	assert.NotContains(t, logged.String(), "the VMM's own last line")
@@ -106,12 +106,12 @@ func TestRemoveEnded_ReportsNothingOfASupervisorATerminateIsEnding(t *testing.T)
 	sock := statedir.SupervisorSocket(filepath.Join(a.cfg.Dir, "m"))
 	end := a.beginEnd("m")
 
-	a.removeEnded("m", sock)
+	_ = a.removeEnded("m", sock)
 
 	assert.Empty(t, logged.String())
 	end()
 	require.NoError(t, os.WriteFile(sock, nil, 0o600))
-	a.removeEnded("m", sock)
+	_ = a.removeEnded("m", sock)
 	assert.Contains(t, logged.String(), "level=WARN", "the control: with no Terminate the same end is reported")
 }
 
@@ -123,7 +123,7 @@ func TestRemoveEnded_NamesAGuestsPanicWithoutItsConsole(t *testing.T) {
 	require.NoError(t, os.WriteFile(statedir.VMMLog(statedir.Run(dir)),
 		[]byte("a password the guest printed\nKernel panic - not syncing: sysrq triggered crash\n"), 0o600))
 
-	a.removeEnded("m", statedir.SupervisorSocket(dir))
+	_ = a.removeEnded("m", statedir.SupervisorSocket(dir))
 
 	assert.Contains(t, logged.String(), "kernel panic of the guest")
 	assert.NotContains(t, logged.String(), "password")
@@ -141,7 +141,7 @@ func TestRemoveEnded_ReportsOnlyTheEndOfALogAndFollowsNoLink(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(run, "pageserver.log"),
 		[]byte("an early line\n"+strings.Repeat("a line\n", reportedTail)+"the last line\n"), 0o600))
 
-	a.removeEnded("m", statedir.SupervisorSocket(dir))
+	_ = a.removeEnded("m", statedir.SupervisorSocket(dir))
 
 	assert.Contains(t, logged.String(), "the last line")
 	assert.NotContains(t, logged.String(), "an early line")
@@ -193,8 +193,17 @@ func TestTerminate_WaitsForTheProcessesOfAnAbsentSupervisor(t *testing.T) {
 	assert.NoError(t, <-ended)
 }
 
-func TestWaitCgroupsEmpty_NamesWhatRemains(t *testing.T) {
+// A caller that has no more time still learns whether the processes are gone,
+// and which are not.
+func TestWaitCgroupsEmpty_LooksOnceWithAContextThatHasEnded(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte("4242\n"), 0o600))
-	assert.ErrorContains(t, waitCgroupsEmpty([]string{filepath.Join(dir, "absent"), dir}, 0), "4242")
+	procs := filepath.Join(dir, "cgroup.procs")
+	require.NoError(t, os.WriteFile(procs, []byte("4242\n"), 0o600))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := waitCgroupsEmpty(ctx, []string{filepath.Join(dir, "absent"), dir})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorContains(t, err, "4242")
+	require.NoError(t, os.WriteFile(procs, nil, 0o600))
+	assert.NoError(t, waitCgroupsEmpty(ctx, []string{dir}))
 }

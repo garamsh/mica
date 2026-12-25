@@ -119,7 +119,7 @@ func (s *service) pull(ctx context.Context, ref Reference) error {
 	// conversion's identifier, under which the supervision starts no second
 	// one. Pulls of one digest are one pull, so what runs under it now is left
 	// over.
-	if err := s.supervisor.Terminate(ctx, conversionID(ref.Digest)); err != nil {
+	if err := s.endEarlier(ctx, conversionID(ref.Digest)); err != nil {
 		return failed("end the converter an earlier pull left running", err)
 	}
 	staging, err := s.store.Stage(ctx, ref.Digest, s.settings.OutputBytes)
@@ -127,6 +127,9 @@ func (s *service) pull(ctx context.Context, ref Reference) error {
 		return failed("create the staging area", err)
 	}
 	if err := s.build(ctx, ref, staging); err != nil {
+		if s.isLeft(staging) {
+			return err
+		}
 		ctx, cancel := compensating(ctx)
 		defer cancel()
 		if removed := s.store.Discard(ctx, staging); removed != nil {

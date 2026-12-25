@@ -17,7 +17,7 @@ import (
 
 // Store is an in-memory image.Store. Its steps are "locate", "list", "remove", "stage", "lend",
 // "reclaim", "put-layer", "seal", "record", "publish", "publish-sync",
-// "discard" and "sweep"; "publish-sync" fails after the index was replaced, as
+// "discard", "lent-outputs" and "sweep"; "publish-sync" fails after the index was replaced, as
 // the final sync of the adapter can. It holds the protocol of ADR 0007: a call
 // out of order is an error, an image is listed only by a Publish that
 // succeeded, and a Publish that fails has moved its blobs and left them
@@ -357,14 +357,32 @@ func (s *Store) Discard(ctx context.Context, staging image.Staging) error {
 	return nil
 }
 
+// LentOutputs implements image.Store. Its step is "lent-outputs".
+func (s *Store) LentOutputs(context.Context) ([]image.LentOutput, error) {
+	if err := s.Enter("lent-outputs"); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []image.LentOutput
+	for id, st := range s.staging {
+		if st.lent != nil {
+			out = append(out, image.LentOutput{Staging: image.Staging{ID: id, Output: "/staging/" + id + "/output"}, UID: st.lent.UID})
+		}
+	}
+	return out, nil
+}
+
 // Sweep implements image.Store.
-func (s *Store) Sweep(context.Context) error {
+func (s *Store) Sweep(_ context.Context, keep ...image.Staging) error {
 	if err := s.Enter("sweep"); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	clear(s.staging)
+	maps.DeleteFunc(s.staging, func(id string, _ *stage) bool {
+		return !slices.ContainsFunc(keep, func(k image.Staging) bool { return k.ID == id })
+	})
 	reached := make(map[string]bool)
 	for _, names := range s.reached {
 		for _, n := range names {

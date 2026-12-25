@@ -13,8 +13,8 @@ import (
 
 // Watch looks for the end of each Running or Paused Machine's VMM every
 // vmmEndPoll, until ctx ends. The supervisor exits with its VMM (ADR 0003), so
-// a Machine with no supervisor has no VMM. It also starts the Machines Restore
-// marked for a restart once the Start Permitter permits starts, which is when
+// a Machine with no supervisor is one whose VMM has ended or is ending. It also
+// starts the Machines Restore marked for a restart once the Start Permitter permits starts, which is when
 // the fencing deadline is first armed in the boot (ADR 0062), and it ends the
 // VMMs that a call could not (ADR 0226). It returns when those starts and ends
 // have ended.
@@ -169,16 +169,17 @@ func (s *service) observeEnds(ctx context.Context) {
 	s.forgetEndedOrphans(live)
 	for _, id := range running {
 		if !slices.Contains(live, id) {
-			s.settleEnd(ctx, id)
+			// Beside the others: a VMM that outlives its supervisor is waited for.
+			s.restarts.Go(func() { s.settleEnd(ctx, id) })
 		}
 	}
 }
 
 // settleEnd moves the Machine to Stopped when its VMM has ended and no call
-// holds it. A call in progress owns the Machine: whatever the VMM's end does to
-// that call is the call's outcome, so a Machine a call holds is left, and
-// found again by a later look. A Machine the fencing deadline no longer
-// permits to start is left to the expiry's ForceStop. The listing that named the Machine is older than
+// holds it, or to Faulted while a VMM outlives its supervisor (vacate). A call
+// in progress owns the Machine: whatever the VMM's end does to that call is the
+// call's outcome, so a Machine a call holds is left, and found again by a later look. A Machine the fencing deadline no longer
+// permits to start is left to the expiry's Expire. The listing that named the Machine is older than
 // the lock, so the end is established again once the Machine is held.
 func (s *service) settleEnd(ctx context.Context, id MachineID) {
 	unlock, ok := s.tryLock(id)
@@ -204,11 +205,8 @@ func (s *service) settleEnd(ctx context.Context, id MachineID) {
 		ctx, cancel := s.accepted(ctx, 0)
 		defer cancel()
 		next := m.clone()
-		next.State, next.FailureReason, next.FenceLapsedAt = StateStopped, reason, at
-		if err := s.network.Withdraw(ctx, id); err != nil {
-			next.State = StateFaulted
-			next.FailureReason = fmt.Sprintf("%s; the network could not be removed: %v", reason, err)
-		}
+		next.FailureReason, next.FenceLapsedAt = reason, at
+		s.vacate(ctx, &next, s.supervisor.Terminate(ctx, id))
 		if err := s.commit(ctx, rec, next); err != nil {
 			s.unrecorded(rec, err)
 		}
@@ -216,22 +214,23 @@ func (s *service) settleEnd(ctx context.Context, id MachineID) {
 	}
 	// A Machine whose start the fencing deadline refuses is not one the VMM
 	// ended: the expiry kills the supervisors, releases its ordering and only
-	// then force-stops the Machines, so the end in that gap is the expiry's,
-	// and its ForceStop settles the Machine (ADR 0033).
+	// then settles the Machines, so the end in that gap is the expiry's, and its
+	// Expire settles the Machine (ADR 0033).
 	if err := s.permitter.PermitStart(ctx, id); err != nil {
 		return
 	}
 	ctx, cancel := s.accepted(ctx, 0)
 	defer cancel()
 
-	cause, end := s.endCause(ctx, id)
-	reason := reasonVMMEndedOnItsOwn + ": " + cause
 	next := m.clone()
-	next.State, next.FailureReason, next.EntrypointEnd = StateStopped, reason, end
-	if err := s.network.Withdraw(ctx, id); err != nil {
-		next.State = StateFaulted
-		next.FailureReason = fmt.Sprintf("%s; the network could not be removed: %v", reason, err)
+	if s.permitter.EndedByExpiry(id) {
+		// A renewal came before the expiry settled the Machine.
+		next.FailureReason = reasonExpiryPassed
+	} else {
+		cause, end := s.endCause(ctx, id)
+		next.FailureReason, next.EntrypointEnd = reasonVMMEndedOnItsOwn+": "+cause, end
 	}
+	s.vacate(ctx, &next, s.supervisor.Terminate(ctx, id))
 	if err := s.commit(ctx, rec, next); err != nil {
 		s.unrecorded(rec, err)
 	}

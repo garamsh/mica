@@ -247,6 +247,9 @@ type storedRequest struct {
 	// Interrupted is absent but from the record of a restore that has not ended
 	// or left its root disk.
 	Interrupted bool `json:"Interrupted,omitempty"`
+	// Restoring is absent but from the record of a restore that has not ended,
+	// and from one written before it was kept.
+	Restoring *storedMachine `json:"Restoring,omitempty"`
 }
 
 type failureJSON struct {

@@ -23,10 +23,12 @@ type Service interface {
 	// Reconcile runs once on start, before any call is served. It compares the
 	// recorded expiry with the boot clock and brings the supervisors that
 	// survived to it, or stops everything if it has passed. The Machines are
-	// kept for the stops that follow.
-	Reconcile(ctx context.Context, machines Machines) error
+	// kept for the stops that follow. It waits for VMMs to end no longer than
+	// endBy.
+	Reconcile(ctx context.Context, machines Machines, endBy time.Time) error
 	// Run stops every Machine by force when the expiry passes, and returns when
-	// the context ends or a stop fails.
+	// the context ends or the supervisors cannot be listed. A Machine that cannot
+	// be stopped is no error of the daemon's: Run goes on to end it.
 	Run(ctx context.Context) error
 
 	// RenewFence and InspectFence are Renew and Inspect for the own fence of
@@ -52,11 +54,20 @@ type service struct {
 	order sync.Mutex
 
 	// mu guards the fields below, and is never held across a port call.
-	mu       sync.Mutex
-	rec      *Record
-	stopped  bool
-	machines Machines
-	changed  chan struct{}
+	mu  sync.Mutex
+	rec *Record
+	// expired is set once the expiry of rec has been carried out, and stopped
+	// once all it was to end is known to have ended.
+	expired bool
+	stopped bool
+	// unended are the Machines whose VMM the expiry could not confirm ended, and
+	// held those a call held when it was to settle them. Run goes on with both.
+	unended, held []machine.MachineID
+	// endedByExpiry are the Machines whose VMM the last expiry ended and that no
+	// start has given another since. It outlives a renewal.
+	endedByExpiry map[machine.MachineID]bool
+	machines      Machines
+	changed       chan struct{}
 	// fences holds each fenced Machine's own fence; nil until loaded.
 	fences map[machine.MachineID]Record
 
@@ -86,6 +97,7 @@ func (s *service) current() (rec *Record, stopped bool, machines Machines) {
 func (s *service) set(rec *Record, stopped bool, event Event) {
 	s.mu.Lock()
 	s.rec, s.stopped = rec, stopped
+	s.expired, s.unended, s.held = false, nil, nil
 	close(s.changed)
 	s.changed = make(chan struct{})
 	s.mu.Unlock()
@@ -107,7 +119,7 @@ func status(rec *Record, stopped bool, now BootTime) Status {
 	}
 }
 
-func (s *service) Inspect(ctx context.Context) (Status, error) {
+func (s *service) Inspect(context.Context) (Status, error) {
 	rec, stopped, _ := s.current()
 	return status(rec, stopped, s.clock.Now()), nil
 }
@@ -118,6 +130,13 @@ func (s *service) PermitStart(ctx context.Context, id machine.MachineID) error {
 		return err
 	}
 	return s.permitFence(ctx, id)
+}
+
+// EndedByExpiry implements machine.StartPermitter.
+func (s *service) EndedByExpiry(id machine.MachineID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.endedByExpiry[id]
 }
 
 func permitted(machines Machines, st Status) error {
@@ -148,6 +167,9 @@ func (s *service) Start(ctx context.Context, id machine.MachineID, process machi
 	if err := s.permitFence(ctx, id); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	delete(s.endedByExpiry, id)
+	s.mu.Unlock()
 	return s.sup.Start(ctx, id, process, user, s.effective(id, rec.Expiry))
 }
 

@@ -49,7 +49,7 @@ func newEnv(t *testing.T) *env {
 	images := machinememory.NewImageStore()
 	images.Provide(image)
 	e.m = machine.NewService(e.driver, e.svc, machinememory.NewNetwork(), e.disks, images, e.snaps, machinememory.NewGuest(0), machinememory.NewWallClock(time.Now()), machinememory.NewStateStore(), e.svc, machine.NewUIDs(machine.UIDRange{First: 1000, Count: 256}), machinememory.NewEvents(), machine.WithKernels(machinememory.Kernels()))
-	require.NoError(t, e.svc.Reconcile(context.Background(), e.m))
+	require.NoError(t, e.svc.Reconcile(context.Background(), e.m, time.Now().Add(time.Second)))
 	return e
 }
 
@@ -58,7 +58,7 @@ func newEnv(t *testing.T) *env {
 func (e *env) restart(t *testing.T) error {
 	t.Helper()
 	e.svc = fencing.NewService(e.clock, e.store, e.sup, e.events)
-	return e.svc.Reconcile(context.Background(), e.m)
+	return e.svc.Reconcile(context.Background(), e.m, time.Now().Add(time.Second))
 }
 
 // running creates the Machines and starts them, which needs an armed deadline.

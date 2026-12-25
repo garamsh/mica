@@ -3,7 +3,6 @@ package app_test
 import (
 	"context"
 	"errors"
-	"os"
 	"runtime"
 	"testing"
 	"time"
@@ -230,25 +229,30 @@ func TestPull_ConversionsOfAPreviousMicadAreEndedAtStart(t *testing.T) {
 	assert.Equal(t, uint32(1000), user2.UID, "control: a Machine takes the first user when no conversion holds it")
 }
 
-// A conversion that cannot be ended stops the start: its user would otherwise
-// be handed to a Machine while the VMM runs as it.
-func TestPull_AConversionThatCannotBeEndedStopsTheStart(t *testing.T) {
-	cfg := testConfig(t)
-	a, err := app.New(cfg)
-	require.NoError(t, err)
+// A conversion that cannot be ended does not stop the start (ADR 0228). What its
+// VMM may still use is kept, and its user goes to no Machine.
+func TestPull_AConversionThatCannotBeEndedKeepsItsStagingAndItsUser(t *testing.T) {
 	ctx := context.Background()
-	require.NoError(t, a.Substitutes.ConversionSupervision.Start(ctx, "convert-0123", machine.ProcessDescription{}, machine.User{UID: 1000, GID: 1000}))
-	a.Substitutes.ConversionSupervision.FailAt("terminate", errors.New("cgroup busy"))
+	user := machine.User{UID: 1000, GID: 1000}
+	n := startWith(t, testConfig(t), func(a *app.App) {
+		a.Substitutes.Images.Provide(digest)
+		cache, sup := a.Substitutes.Cache, a.Substitutes.ConversionSupervision
+		staging, err := cache.Stage(ctx, digest, 1)
+		require.NoError(t, err)
+		require.NoError(t, cache.Lend(ctx, staging, user))
+		require.NoError(t, sup.Start(ctx, "convert-0123", machine.ProcessDescription{}, user))
+		sup.FailAt("terminate", errors.New("cgroup busy"))
+	})
 
-	serveCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-	defer stop()
-	err = a.Serve(serveCtx)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "convert-0123")
-	assert.ErrorContains(t, err, "cgroup busy")
-	_, statErr := os.Stat(cfg.Socket.Path)
-	assert.True(t, os.IsNotExist(statErr), "nothing was served")
-	assert.Equal(t, 0, a.Substitutes.Cache.Calls("sweep"), "the sweep did not run over a conversion still writing")
+	assert.Equal(t, 1, n.app.Substitutes.Cache.Staging())
+	renew(t, n, 1)
+	_, err := n.client.CreateMachine(ctx, create("m"))
+	require.NoError(t, err)
+	_, err = n.client.StartMachine(ctx, &v1alpha2.StartMachineRequest{MachineId: "m"})
+	require.NoError(t, err)
+	got, ok := n.app.Substitutes.Supervisors.User("m")
+	require.True(t, ok)
+	assert.NotEqual(t, user.UID, got.UID, "a Machine runs as the user of a converter that is not gone")
 }
 
 // The Machines' supervisors and the conversions' are separate: a conversion is

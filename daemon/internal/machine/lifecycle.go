@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -42,7 +44,7 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 	if err := s.refuseOrphan(ctx, id); err != nil {
 		return err
 	}
-	if err := s.settleInterrupted(ctx, id); err != nil {
+	if err := s.settleInterrupted(ctx, ctx, id); err != nil {
 		return err
 	}
 	held := spec
@@ -684,6 +686,55 @@ func (s *service) ForceStop(ctx context.Context, id MachineID) error {
 	return s.stop(ctx, id, 0, false)
 }
 
+// reasonExpiryPassed begins the reason of a Machine whose VMM the fencing expiry
+// ended, where the expiry did not settle the Machine itself.
+const reasonExpiryPassed = "the fencing expiry passed"
+
+// Expire implements Service. A VMM that Watch goes on to end already is left to
+// it, and one whose record cannot be read has no mark to set, so that the
+// deadline alone goes on to end it. A Machine that may start again, since the
+// deadline has been renewed meanwhile, is left to the look for ended VMMs.
+func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) bool {
+	unlock, ok := s.tryLock(id)
+	if !ok {
+		return false
+	}
+	defer unlock()
+	if s.permitter.PermitStart(ctx, id) == nil {
+		return true
+	}
+	ctx, cancel := s.accepted(ctx, 0)
+	defer cancel()
+	rec, err := s.machine(id)
+	if err != nil {
+		return true // Deleted since.
+	}
+	m := *rec.Machine
+	if m.EndPending || m.State == StateCreated || m.State == StateStopped {
+		return true
+	}
+	ending, cancelEnding := context.WithDeadline(ctx, endBy)
+	defer cancelEnding()
+	err = s.supervisor.Terminate(ending, id)
+	switch {
+	case err == nil:
+		err = s.stopped(ctx, id, rec)
+	case rec.Unreadable == "":
+		next := m.clone()
+		next.State, next.EndPending = StateFaulted, true
+		next.FailureReason = reasonExpiryPassed + vmmNotGone + err.Error()
+		if cerr := s.commit(ctx, rec, next); cerr != nil {
+			// Held in memory, so that Watch goes on with it.
+			s.setMachine(rec, &next)
+			err = errors.Join(err, cerr)
+		}
+	}
+	if err != nil {
+		slog.Warn("a Machine is not stopped at the fencing expiry", "machine", id, "error", err)
+	}
+	return true
+}
+
 // stop ends a Machine's VMM, asking the guest first only when graceful.
 func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, graceful bool) error {
 	defer s.lock(id)()
@@ -717,7 +768,7 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 		}
 		next := m.clone()
 		next.State, next.EndPending = StateFaulted, true
-		next.FailureReason = fmt.Sprintf("the stop began and could not be confirmed: %v", err)
+		next.FailureReason = "a stop began" + vmmNotGone + err.Error()
 		if err := s.commit(ctx, rec, next); err != nil {
 			return s.unrecorded(rec, err)
 		}
@@ -732,6 +783,8 @@ func (s *service) stop(ctx context.Context, id MachineID, grace time.Duration, g
 func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error {
 	next := rec.Machine.clone()
 	next.State = StateStopped
+	// The VMM is gone by now; what it ended for stays.
+	next.FailureReason, _, _ = strings.Cut(next.FailureReason, vmmNotGone)
 	if err := s.network.Withdraw(ctx, id); err != nil {
 		next.State = StateFaulted
 		next.FailureReason = fmt.Sprintf("the VMM ended and the network could not be removed: %v", err)
@@ -743,6 +796,28 @@ func (s *service) stopped(ctx context.Context, id MachineID, rec *Record) error 
 		return fail(ErrFailed, "%s", next.FailureReason)
 	}
 	return nil
+}
+
+// vmmNotGone is what the reason of a Machine says, before Terminate's error,
+// while its VMM is still to end.
+const vmmNotGone = "; the VMM is not gone yet: "
+
+// vacate makes next, a Machine whose supervisor is gone, Stopped once its VMM is
+// gone too and its tap has been removed. ended is what Terminate said of the VMM,
+// which can outlive its supervisor (ADR 0226 item 4): while it does, the Machine
+// keeps all it holds and is Faulted until a later pass of Watch ends the VMM.
+// next carries the reason the VMM ended for.
+func (s *service) vacate(ctx context.Context, next *Machine, ended error) {
+	next.State = StateStopped
+	if ended != nil {
+		next.State, next.EndPending = StateFaulted, true
+		next.FailureReason += vmmNotGone + ended.Error()
+		return
+	}
+	if err := s.network.Withdraw(ctx, next.ID); err != nil {
+		next.State = StateFaulted
+		next.FailureReason += fmt.Sprintf("; the network could not be removed: %v", err)
+	}
 }
 
 // vmmPoll is how often a stop looks for the end of the VMM.
@@ -840,18 +915,29 @@ func (s *service) Delete(ctx context.Context, id MachineID) error {
 	switch rec.Machine.State {
 	case StateRunning, StatePaused:
 		return fail(ErrPreconditionFailed, "Machine %q is %s; delete needs Created, Stopped or Faulted", id, rec.Machine.State)
-	case StateFaulted:
-		// The disks are released only once the VMM has ended.
-		if err := s.supervisor.Terminate(ctx, id); err != nil {
-			if !rec.Machine.EndPending && rec.Unreadable == "" && !errors.Is(err, ErrNotAttempted) {
-				next := rec.Machine.clone()
-				next.EndPending = true
-				if cerr := s.commit(ctx, rec, next); cerr != nil {
-					return s.unrecorded(rec, cerr)
-				}
-			}
-			return fail(ErrFailed, "the VMM of Faulted Machine %q could not be ended: %v", id, err)
+	}
+	if rec.Machine.RestartPending && rec.Unreadable == "" {
+		// Before anything that can fail: a Machine a client asked to delete is
+		// not restarted (ADR 0062).
+		next := rec.Machine.clone()
+		next.RestartPending = false
+		if err := s.commit(ctx, rec, next); err != nil {
+			return fail(ErrFailed, "record the delete: %v", err)
 		}
+	}
+	// Whatever the state says, nothing is released before the VMM has ended.
+	if err := s.supervisor.Terminate(ctx, id); err != nil {
+		if !rec.Machine.EndPending && rec.Unreadable == "" && !errors.Is(err, ErrNotAttempted) {
+			next := rec.Machine.clone()
+			next.EndPending = true
+			if next.State != StateFaulted {
+				next.State, next.FailureReason = StateFaulted, "a delete began"+vmmNotGone+err.Error()
+			}
+			if cerr := s.commit(ctx, rec, next); cerr != nil {
+				return s.unrecorded(rec, cerr)
+			}
+		}
+		return fail(ErrFailed, "the VMM of Machine %q could not be ended: %v", id, err)
 	}
 	return s.remove(ctx, id, rec, nil)
 }

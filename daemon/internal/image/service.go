@@ -17,10 +17,16 @@ type Service interface {
 	// a call naming a digest being pulled waits for that pull's outcome. A pull
 	// runs to its end, within a bound, whether or not its caller waits.
 	Pull(ctx context.Context, ref Reference) error
-	// Sweep removes the staging areas and the unreferenced blobs a crash left,
-	// and the pull records of images the cache no longer holds.
-	// The composition site calls it once, before any other call.
-	Sweep(ctx context.Context) error
+	// Sweep ends the converters an earlier micad left running, and removes the
+	// staging areas and the unreferenced blobs a crash left, and the pull records
+	// of images the cache no longer holds. It waits for VMMs to end no longer
+	// than endBy: what one that has not may still use is kept, and left to Watch.
+	// The composition site calls it once, before any other call but after the
+	// Machines hold their users again.
+	Sweep(ctx context.Context, endBy time.Time) error
+	// Watch goes on to end the converters that did not end, and then releases
+	// what they held, until the context ends.
+	Watch(ctx context.Context)
 }
 
 // Settings are the node's configuration of a conversion and of the images it
@@ -91,6 +97,10 @@ type service struct {
 	// mu guards pulls and is never held across a port call.
 	mu    sync.Mutex
 	pulls map[machine.ImageDigest]*pullCall
+
+	// leftMu guards what the converters that did not end hold.
+	leftMu sync.Mutex
+	left   leftovers
 }
 
 // NewService returns the image domain over the given ports. The driver and the

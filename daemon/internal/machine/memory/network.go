@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -193,7 +194,8 @@ func (n *Network) Release(ctx context.Context, id machine.MachineID) error {
 }
 
 // Reconcile implements machine.Network. It takes the identities the Machines
-// hold, and reports as lost the Machines LoseAtReconcile named that are Running
+// hold, forgets those and the taps of every other, deletes the tap of a Machine
+// that is neither Running, Paused nor Faulted, and reports as lost the Machines LoseAtReconcile named that are Running
 // or Paused. Its step is "reconcile".
 func (n *Network) Reconcile(_ context.Context, machines []machine.Machine) ([]machine.MachineID, error) {
 	if err := n.Enter("reconcile"); err != nil {
@@ -203,8 +205,11 @@ func (n *Network) Reconcile(_ context.Context, machines []machine.Machine) ([]ma
 	defer n.mu.Unlock()
 	n.reconciled = n.reconciled[:0]
 	var lost []machine.MachineID
+	kept, tapped := map[machine.MachineID]bool{}, map[machine.MachineID]bool{}
 	for _, m := range machines {
 		n.reconciled = append(n.reconciled, m.ID)
+		kept[m.ID] = true
+		tapped[m.ID] = m.State == machine.StateRunning || m.State == machine.StatePaused || m.State == machine.StateFaulted
 		if m.Network.MAC != "" {
 			if _, ok := n.allocated[m.ID]; !ok {
 				n.allocated[m.ID] = m.Network
@@ -214,6 +219,8 @@ func (n *Network) Reconcile(_ context.Context, machines []machine.Machine) ([]ma
 			lost = append(lost, m.ID)
 		}
 	}
+	maps.DeleteFunc(n.allocated, func(id machine.MachineID, _ machine.NetworkIdentity) bool { return !kept[id] })
+	maps.DeleteFunc(n.applied, func(id machine.MachineID, _ machine.NetworkPolicy) bool { return !tapped[id] })
 	return lost, nil
 }
 

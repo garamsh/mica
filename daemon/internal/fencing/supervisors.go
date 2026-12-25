@@ -24,8 +24,9 @@ type Supervisors interface {
 	// description gives it.
 	RunDir(id machine.MachineID) (string, error)
 	// Start starts a supervisor for the Machine with the process to run, the
-	// user to run it as and the
-	// expiry it counts.
+	// user to run it as and the expiry it counts. A start that fails can leave
+	// the VMM behind, which the caller ends with Terminate before it releases
+	// anything the VMM holds.
 	Start(ctx context.Context, id machine.MachineID, process machine.ProcessDescription, user machine.User, expiry BootTime) error
 	// SetExpiry passes the supervisor a new expiry, which replaces its own.
 	SetExpiry(ctx context.Context, id machine.MachineID, expiry BootTime) error

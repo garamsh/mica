@@ -49,7 +49,17 @@ type Store interface {
 	ReplaceRun(ctx context.Context, image machine.ImageDigest, run machine.ImageRun) error
 	// Discard removes the staging area. What Publish moved is left.
 	Discard(ctx context.Context, staging Staging) error
-	// Sweep removes every staging area and every blob no listed image
-	// reaches.
-	Sweep(ctx context.Context) error
+	// LentOutputs lists the staging areas whose output a user holds, those an
+	// earlier run left among them.
+	LentOutputs(ctx context.Context) ([]LentOutput, error)
+	// Sweep removes every staging area but those to keep, and every blob no
+	// listed image reaches.
+	Sweep(ctx context.Context, keep ...Staging) error
+}
+
+// LentOutput is a staging area whose output Lend gave to a user and no Reclaim
+// has taken back.
+type LentOutput struct {
+	Staging Staging
+	UID     uint32
 }
