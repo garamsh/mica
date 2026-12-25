@@ -218,28 +218,6 @@ func TestExpiry_FollowsRenewalsAndJumps(t *testing.T) {
 	e.eventually(t, "stopped after the jump", func() bool { return e.state(t, "a") == machine.StateStopped })
 }
 
-// A supervisor that cannot be killed at the expiry is reported, and the phase
-// does not claim everything is stopped.
-func TestExpiry_KillFailureIsReported(t *testing.T) {
-	e := newEnv(t)
-	e.renew(t, time.Minute, 1)
-	e.running(t, "a")
-	e.sup.FailAt("terminate:a", errBoom)
-
-	ctx := t.Context()
-	done := make(chan error, 1)
-	go func() { done <- e.svc.Run(ctx) }()
-	e.clock.Advance(time.Minute)
-
-	select {
-	case err := <-done:
-		require.ErrorIs(t, err, errBoom)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not report the failed kill")
-	}
-	assert.Equal(t, fencing.PhaseExpired, e.status(t).Phase)
-}
-
 // runtime-api.md: "On start, before it serves any call, micad reattaches ...
 // if the expiry has passed, it stops every Machine first; if not, the remaining
 // time is what is left of the recorded expiry, never the full length. If the

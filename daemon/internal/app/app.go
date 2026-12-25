@@ -328,6 +328,10 @@ func build(cfg Config, newClock func() (fencing.Clock, error)) (*App, error) {
 // reconciliation.
 func (a *App) Ready() <-chan struct{} { return a.ready }
 
+// startEndTimeout bounds how long a start waits for VMMs that are to end, all of
+// them together, before it serves.
+const startEndTimeout = 5 * time.Second
+
 // Serve ends the converter VMs a previous micad left, sweeps the Image Store
 // (ADR 0007), restores the Machines from the state directory and reconciles
 // the fencing deadline against them, then serves the runtime API on the
@@ -357,6 +361,9 @@ func (a *App) Serve(ctx context.Context) error {
 	if err := supervision.Incompatible(live); err != nil {
 		return err
 	}
+	// What still ends is waited for once, over all the steps before the socket
+	// opens. Watch goes on with it.
+	endBy := time.Now().Add(startEndTimeout)
 	// The conversions go first: the sweep removes the staging area of one
 	// whose VMM has ended, and no pull is running, so none is mistaken for a
 	// leftover.
@@ -366,13 +373,13 @@ func (a *App) Serve(ctx context.Context) error {
 	if err := a.images.service.Sweep(ctx); err != nil {
 		return fmt.Errorf("sweep the Image Store: %w", err)
 	}
-	if err := a.machines.Restore(ctx); err != nil {
+	if err := a.machines.Restore(ctx, endBy); err != nil {
 		return fmt.Errorf("restore the Machines: %w", err)
 	}
 	for _, id := range a.machines.Orphans(ctx) {
 		slog.Warn("a supervisor no record holds was found and left running", "machine", id)
 	}
-	if err := a.deadline.Reconcile(ctx, a.machines); err != nil {
+	if err := a.deadline.Reconcile(ctx, a.machines, endBy); err != nil {
 		return fmt.Errorf("reconcile the fencing deadline: %w", err)
 	}
 	l, err := listen(a.cfg.Socket)

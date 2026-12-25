@@ -2,6 +2,7 @@ package fencing
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,10 +24,12 @@ type Service interface {
 	// Reconcile runs once on start, before any call is served. It compares the
 	// recorded expiry with the boot clock and brings the supervisors that
 	// survived to it, or stops everything if it has passed. The Machines are
-	// kept for the stops that follow.
-	Reconcile(ctx context.Context, machines Machines) error
+	// kept for the stops that follow. It waits for VMMs to end no longer than
+	// endBy.
+	Reconcile(ctx context.Context, machines Machines, endBy time.Time) error
 	// Run stops every Machine by force when the expiry passes, and returns when
-	// the context ends or a stop fails.
+	// the context ends or the supervisors cannot be listed. A Machine that cannot
+	// be stopped is no error of the daemon's.
 	Run(ctx context.Context) error
 
 	// RenewFence and InspectFence are Renew and Inspect for the own fence of
@@ -108,8 +111,24 @@ func status(rec *Record, stopped bool, now BootTime) Status {
 }
 
 func (s *service) Inspect(ctx context.Context) (Status, error) {
-	rec, stopped, _ := s.current()
-	return status(rec, stopped, s.clock.Now()), nil
+	rec, stopped, machines := s.current()
+	return s.reported(ctx, machines, status(rec, stopped, s.clock.Now()))
+}
+
+// reported is st as a client is told it: everything is stopped only once no
+// Machine waits for the end of its VMM.
+func (s *service) reported(ctx context.Context, machines Machines, st Status) (Status, error) {
+	if st.Phase != PhaseStopped {
+		return st, nil
+	}
+	all, err := machines.List(ctx)
+	if err != nil {
+		return Status{}, machine.NewError(machine.ErrFailed, "list the Machines: %v", err)
+	}
+	if slices.ContainsFunc(all, func(m machine.Machine) bool { return m.EndPending }) {
+		st.Phase = PhaseExpired
+	}
+	return st, nil
 }
 
 func (s *service) PermitStart(ctx context.Context, id machine.MachineID) error {

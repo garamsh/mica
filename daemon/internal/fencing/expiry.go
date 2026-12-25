@@ -2,13 +2,15 @@ package fencing
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"log/slog"
+	"sync"
+	"time"
 
 	"github.com/garamsh/mica/daemon/internal/machine"
 )
 
-func (s *service) Reconcile(ctx context.Context, machines Machines) error {
+func (s *service) Reconcile(ctx context.Context, machines Machines, endBy time.Time) error {
 	if err := s.loadFences(ctx); err != nil {
 		return err
 	}
@@ -33,7 +35,7 @@ func (s *service) Reconcile(ctx context.Context, machines Machines) error {
 		// A passed expiry is never extended: everything stops first.
 		s.set(&rec, false, 0)
 		s.order.Unlock()
-		return s.expire(ctx)
+		return s.expire(ctx, endBy)
 	}
 
 	// Otherwise the recorded expiry is passed to each supervisor that
@@ -85,16 +87,28 @@ func (s *service) Run(ctx context.Context) error {
 			}
 			continue
 		}
-		if err := s.expire(ctx); err != nil {
+		if err := s.expire(ctx, time.Now().Add(expireTimeout)); err != nil {
 			return err
 		}
 	}
 }
 
+// expireTimeout bounds how long an expiry that passes while micad serves waits
+// for the VMMs, all of them together.
+const expireTimeout = 10 * time.Second
+
 // expire stops every Machine by force if the expiry has passed: no grace
 // period, supervisors killed through their port, disks kept. Nothing starts
 // again until a later renewal.
-func (s *service) expire(ctx context.Context) error {
+//
+// It waits for the VMMs no longer than endBy, and one that is not gone by then
+// is not an error: micad serves the other Machines, and the lifecycle goes on
+// to end it. The fence holds without that end (ADR 0228). No guest code runs
+// past the expiry: the supervisor counts it by itself, and its end, by that or
+// by micad's kill, kills every process of its PID namespace, after which no
+// vCPU enters the guest. And the Machine is Faulted until the VMM is gone, a
+// state no start is accepted in, whatever renewal comes meanwhile.
+func (s *service) expire(ctx context.Context, endBy time.Time) error {
 	s.order.Lock()
 	rec, stopped, machines := s.current()
 	if rec == nil || stopped || s.clock.Now() < rec.Expiry {
@@ -106,30 +120,30 @@ func (s *service) expire(ctx context.Context) error {
 		s.order.Unlock()
 		return fmt.Errorf("list the supervisors: %w", err)
 	}
-	var errs []error
+	ending, cancel := context.WithDeadline(ctx, endBy)
+	defer cancel()
+	var ends sync.WaitGroup
 	for _, sv := range live {
-		if err := s.sup.Terminate(ctx, sv.Machine); err != nil {
-			errs = append(errs, fmt.Errorf("kill the supervisor of %q: %w", sv.Machine, err))
-		}
+		ends.Go(func() {
+			if err := s.sup.Terminate(ending, sv.Machine); err != nil {
+				slog.Warn("a VMM has not ended at the fencing expiry; micad goes on to end it", "machine", sv.Machine, "error", err)
+			}
+		})
 	}
-	if len(errs) > 0 {
-		s.order.Unlock()
-		return errors.Join(errs...)
-	}
+	ends.Wait()
 	s.set(rec, true, EventExpired)
 	s.order.Unlock()
 
-	// The supervisors are gone; the lifecycle learns that its Machines stopped.
+	// The supervisors are killed; the lifecycle learns that its Machines stopped.
 	all, err := machines.List(ctx)
 	if err != nil {
 		return fmt.Errorf("list the Machines: %w", err)
 	}
 	for _, m := range all {
 		if m.State == machine.StateRunning || m.State == machine.StatePaused || m.State == machine.StateFaulted {
-			if err := machines.ForceStop(ctx, m.ID); err != nil {
-				errs = append(errs, fmt.Errorf("stop %q: %w", m.ID, err))
-			}
+			ends.Go(func() { machines.Expire(ctx, m.ID, endBy) })
 		}
 	}
-	return errors.Join(errs...)
+	ends.Wait()
+	return nil
 }

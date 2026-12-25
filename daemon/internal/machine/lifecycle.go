@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 )
@@ -42,7 +43,7 @@ func (s *service) Create(ctx context.Context, id MachineID, request RequestID, s
 	if err := s.refuseOrphan(ctx, id); err != nil {
 		return err
 	}
-	if err := s.settleInterrupted(ctx, id); err != nil {
+	if err := s.settleInterrupted(ctx, ctx, id); err != nil {
 		return err
 	}
 	held := spec
@@ -682,6 +683,42 @@ func (s *service) Stop(ctx context.Context, id MachineID, grace time.Duration) e
 
 func (s *service) ForceStop(ctx context.Context, id MachineID) error {
 	return s.stop(ctx, id, 0, false)
+}
+
+// Expire implements Service. A VMM that Watch goes on to end already is left to
+// it, and one whose record cannot be read has no mark to set, so that its
+// Delete ends it.
+func (s *service) Expire(ctx context.Context, id MachineID, endBy time.Time) {
+	defer s.lock(id)()
+	ctx, cancel := s.accepted(ctx, 0)
+	defer cancel()
+	rec, err := s.machine(id)
+	if err != nil {
+		return // Deleted since.
+	}
+	m := *rec.Machine
+	if m.EndPending || m.State == StateCreated || m.State == StateStopped {
+		return
+	}
+	ending, cancelEnding := context.WithDeadline(ctx, endBy)
+	defer cancelEnding()
+	err = s.supervisor.Terminate(ending, id)
+	switch {
+	case err == nil:
+		err = s.stopped(ctx, id, rec)
+	case rec.Unreadable == "":
+		next := m.clone()
+		next.State, next.EndPending = StateFaulted, true
+		next.FailureReason = fmt.Sprintf("the fencing expiry passed and the stop could not be confirmed: %v", err)
+		if cerr := s.commit(ctx, rec, next); cerr != nil {
+			// Held in memory, so that Watch goes on with it.
+			s.setMachine(rec, &next)
+			err = errors.Join(err, cerr)
+		}
+	}
+	if err != nil {
+		slog.Warn("a Machine is not stopped at the fencing expiry", "machine", id, "error", err)
+	}
 }
 
 // stop ends a Machine's VMM, asking the guest first only when graceful.

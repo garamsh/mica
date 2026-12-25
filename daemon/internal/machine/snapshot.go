@@ -302,7 +302,7 @@ func (s *service) RestoreSnapshotRef(ctx context.Context, id MachineID, request 
 
 	// Before the claims are taken, which a VMM of an interrupted restore has
 	// locked, and before a failure is recorded in place of the mark.
-	if err := s.settleInterrupted(ctx, id); err != nil {
+	if err := s.settleInterrupted(ctx, ctx, id); err != nil {
 		return err
 	}
 	pod, err := placeClaims(held.Spec.Pod, opts.Claims)

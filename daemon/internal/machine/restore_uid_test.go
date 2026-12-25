@@ -3,6 +3,7 @@ package machine_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,6 +72,6 @@ func TestRestore_UIDOutsideRangeIsRejected(t *testing.T) {
 		Request: machine.Request{ID: "req-rogue", Spec: baseSpec()},
 	}))
 
-	err := e.svc.Restore(context.Background())
+	err := e.svc.Restore(context.Background(), time.Now().Add(time.Second))
 	require.Error(t, err, "Restore must reject a UID outside the configured range")
 }
