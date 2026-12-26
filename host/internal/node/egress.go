@@ -188,16 +188,39 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	uids := map[string]bool{}
 	bound := map[string]bool{}
 	connected := map[string]egressapi.Secret{}
-	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
+	sandboxes := slices.SortedFunc(maps.Keys(held), compareSandbox)
+	// Every address is read before a workspace is put in: the gateway refuses a
+	// table that gives one address to two, so a kept address another holds now
+	// is known first.
+	sources := map[string]vmSource{}
+	taken := map[netip.Addr]bool{}
+	for _, sandbox := range sandboxes {
 		h := held[sandbox]
 		uids[h.podUID] = true
 		if h.stopped {
 			continue
 		}
-		source, known, fresh := e.source(ctx, h)
+		if s, known := e.source(ctx, h); known {
+			sources[h.podUID] = s
+			if s.answered {
+				taken[s.addr] = true
+			}
+		}
+	}
+	for _, sandbox := range sandboxes {
+		h := held[sandbox]
+		s, known := sources[h.podUID]
 		if !known {
 			continue
 		}
+		// A kept address another workspace is at is left out.
+		if !s.answered {
+			if taken[s.addr] {
+				continue
+			}
+			taken[s.addr] = true
+		}
+		source, fresh := s.addr, s.fresh
 		f, gone := e.factsOf(ctx, sandbox.Namespace, sandbox.Name, h.podUID)
 		if gone {
 			continue
@@ -326,12 +349,18 @@ type sourceRead struct {
 	read    time.Time
 }
 
-// source answers the VM's IPv4 address, which the gateway knows its
-// connections by; known is false for a VM micad does not hold, such as one
-// asleep on the node's disk. Where micad does not answer, the address it
-// answered last stands, and after readKept fresh is false: the VM stays at it
-// with no right.
-func (e *Egress) source(ctx context.Context, h heldVM) (addr netip.Addr, known, fresh bool) {
+// vmSource is a VM's IPv4 address, which the gateway knows its connections by.
+// answered is false for one micad did not answer now, and fresh false for one
+// kept past readKept, whose VM stays at it with no right.
+type vmSource struct {
+	addr            netip.Addr
+	answered, fresh bool
+}
+
+// source is the address of h's VM; known is false for a VM micad does not hold,
+// such as one asleep on the node's disk. Where micad does not answer, the
+// address it answered last stands.
+func (e *Egress) source(ctx context.Context, h heldVM) (vmSource, bool) {
 	resp, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: h.machineID})
 	switch {
 	case err == nil:
@@ -342,18 +371,18 @@ func (e *Egress) source(ctx context.Context, h heldVM) (addr netip.Addr, known, 
 			}
 			if err == nil && addr.Is4() {
 				e.sources[h.podUID] = sourceRead{machine: h.machineID, addr: addr, read: e.now()}
-				return addr, true, true
+				return vmSource{addr: addr, answered: true, fresh: true}, true
 			}
 		}
 	case v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
 		e.log.Warn("inspect a VM", "machine", h.machineID, "error", err)
 		if last, ok := e.sources[h.podUID]; ok && last.machine == h.machineID {
-			return last.addr, true, e.now().Sub(last.read) < readKept
+			return vmSource{addr: last.addr, fresh: e.now().Sub(last.read) < readKept}, true
 		}
-		return netip.Addr{}, false, false
+		return vmSource{}, false
 	}
 	delete(e.sources, h.podUID)
-	return netip.Addr{}, false, false
+	return vmSource{}, false
 }
 
 // podFacts is what the node agent reads of a workspace besides its VM: the name its Pod's

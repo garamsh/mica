@@ -157,3 +157,27 @@ func TestEgress_GivesAWorkspaceTheGatewayWouldRefuseNoRightAndSetsTheOthers(t *t
 		})
 	}
 }
+
+// The address kept for a VM micad does not answer about may be another's by now. The gateway
+// refuses a table that gives one address to two, so the one whose address was not read is left out.
+func TestEgress_LeavesOutAWorkspaceWhoseKeptAddressIsAnothers(t *testing.T) {
+	e, gw, _, rt := newReadsEgress(t)
+	startPodOf(t, e.shim, "pod-2", "ctr-2", strings.NewReplacer("ws-1", "ws-2", "uid-1", "uid-2").Replace(testSpec))
+	rt.mu.Lock()
+	rt.inspect["pod-2"] = &v1alpha2.Machine{Addresses: []string{"10.77.0.6/24"}}
+	rt.mu.Unlock()
+	e.pods.(*fakePods).pods["team-a/ws-2"] = Pod{UID: "uid-2"}
+	require.NoError(t, e.sync(t.Context()))
+	require.Len(t, gw.table(t).Workspaces, 2, "control")
+
+	rt.mu.Lock()
+	rt.inspectFails = map[string]error{"pod-1": errors.New("connection refused")}
+	rt.inspect["pod-2"] = &v1alpha2.Machine{Addresses: []string{vmAddress.String() + "/24"}}
+	rt.mu.Unlock()
+	require.NoError(t, e.sync(t.Context()))
+
+	table := gw.table(t)
+	require.Len(t, table.Workspaces, 1)
+	assert.Equal(t, "uid-2", table.Workspaces[0].ID)
+	assert.Equal(t, vmAddress, table.Workspaces[0].Source)
+}

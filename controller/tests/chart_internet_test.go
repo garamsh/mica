@@ -112,26 +112,28 @@ func TestChart_RefusesValuesTheNodeWouldNotTake(t *testing.T) {
 	render(t, "--set", internetValues+",node.egressForbidden={10.0.0.0/8,192.168.1.10/32,fd00::/8,::/0},node.egressInternal={git.example.test:443,db:65535}")
 	const forbidden, internal, tcp = "node.egressForbidden holds", "node.egressInternal", "gateway.transparent.tcpPort"
 	for set, reason := range map[string]string{
-		"node.egressForbidden={}":                      forbidden,
-		`node.egressForbidden={""}`:                    forbidden,
-		"node.egressForbidden={not-a-range}":           forbidden,
-		"node.egressForbidden={10.0.0.0}":              forbidden,
-		"node.egressForbidden={10.0.0.256/8}":          forbidden,
-		"node.egressForbidden={10.0.0.0/33}":           forbidden,
-		"node.egressForbidden={fd00:::/8}":             forbidden,
-		"node.egressInternal={}":                       internal,
-		"node.egressInternal={git.example.test}":       internal,
-		"node.egressInternal={git.example.test:0}":     internal,
-		"node.egressInternal={git.example.test:65536}": internal,
-		"node.egressInternal={*.example.test:443}":     internal,
-		"node.egressInternal={10.0.0.1:443}":           internal,
-		"node.egressInternal={Git.example.test:443}":   internal,
-		"node.egressInternal={a.test:443,a.test:443}":  "names a destination twice",
-		"gateway.transparent.tcpPort=70000":            tcp,
-		"gateway.transparent.tcpPort=-1":               tcp,
-		"gateway.transparent.tcpPort=3128":             "gateway.proxyPort is too",
-		"gateway.transparent.tcpPort=3180":             "gateway.transparent.httpPort is too",
-		"gateway.transparent.tcpPort=3181.5":           tcp,
+		"node.egressForbidden={}":                         forbidden,
+		`node.egressForbidden={""}`:                       forbidden,
+		"node.egressForbidden={not-a-range}":              forbidden,
+		"node.egressForbidden={10.0.0.0}":                 forbidden,
+		"node.egressForbidden={10.0.0.256/8}":             forbidden,
+		"node.egressForbidden={10.0.0.0/33}":              forbidden,
+		"node.egressForbidden={fd00:::/8}":                forbidden,
+		"node.egressForbidden={::ffff:a00:0/104}":         forbidden,
+		"node.egressForbidden={0:0:0:0:0:FFFF:a00:0/104}": forbidden,
+		"node.egressInternal={}":                          internal,
+		"node.egressInternal={git.example.test}":          internal,
+		"node.egressInternal={git.example.test:0}":        internal,
+		"node.egressInternal={git.example.test:65536}":    internal,
+		"node.egressInternal={*.example.test:443}":        internal,
+		"node.egressInternal={10.0.0.1:443}":              internal,
+		"node.egressInternal={Git.example.test:443}":      internal,
+		"node.egressInternal={a.test:443,a.test:443}":     "names a destination twice",
+		"gateway.transparent.tcpPort=70000":               tcp,
+		"gateway.transparent.tcpPort=-1":                  tcp,
+		"gateway.transparent.tcpPort=3128":                "gateway.proxyPort is too",
+		"gateway.transparent.tcpPort=3180":                "gateway.transparent.httpPort is too",
+		"gateway.transparent.tcpPort=3181.5":              tcp,
 	} {
 		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", internetValues+","+set)
 		require.Error(t, err, set)
@@ -140,6 +142,20 @@ func TestChart_RefusesValuesTheNodeWouldNotTake(t *testing.T) {
 	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", internetValues, "--set-string", "gateway.transparent.tcpPort=0")
 	require.Error(t, err)
 	assert.Contains(t, out, tcp)
+}
+
+// A values file can give either list as something else, which Helm ranges over as it can.
+func TestChart_RefusesAListOfTheNodesThatIsNoList(t *testing.T) {
+	for name, values := range map[string]string{
+		"node.egressForbidden": "node:\n  egressForbidden:\n    a: 10.0.0.0/8\n",
+		"node.egressInternal":  "node:\n  egressInternal: git.example.test:443\n",
+	} {
+		file := filepath.Join(t.TempDir(), "values.yaml")
+		require.NoError(t, os.WriteFile(file, []byte(values), 0o600))
+		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", "gateway.listenAddress=10.77.255.1", "-f", file)
+		require.Error(t, err, name)
+		assert.Contains(t, out, name+" must be a list")
+	}
 }
 
 // A number of a values file is written as the integer it is: Helm reads it as a float, whose own
