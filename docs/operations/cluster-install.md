@@ -265,11 +265,22 @@ The CRD commands are checked by `controller/tests/chart_crd_test.go` against an 
 
 ## Turning on internet egress
 
-Set `node.egressForbidden` to every range of the installation's own, and `node.egressInternal` to what a workspace may still reach inside them. The node agent and the gateway are upgraded together, by the chart: a gateway before the release the chart pins refuses the node agent's table, so keep `gateway.image.tag` at the chart's own unless it is later. `kubectl get runtimeclass mica-light -o yaml` then shows `internet-egress/v1` in its capabilities, and a workspace whose `EgressPolicy` sets `internet: true` reaches public addresses. Upgrade in the order of §Moving from EgressRoute to ModelProvider when you come from a release that reads `EgressRoute`.
+Set `node.egressForbidden` to every range of the installation's own, and `node.egressInternal` to what a workspace may still reach inside them. The chart refuses a value that is not a range or a `name:port`, and a destination named twice. A name in `node.egressInternal`, and the `host` of every `ModelProvider`, must not resolve to a Sandbox's Pod or to a Service in front of one: the addresses the gateway refuses as another workspace's are the Machines', and a Pod's address, where a Sandbox's wake ports are served, is not among them.
+
+The chart applies both sides, and keep `gateway.image.tag` at the chart's own unless it is later: a gateway before the release the chart pins refuses the node agent's table. `kubectl get runtimeclass mica-light -o yaml` shows `internet-egress/v1` in its capabilities as soon as the chart is applied, while the two DaemonSets are replaced node by node; until a node has both of the new release, its gateway takes no table from its node agent, so a new workspace there reaches nothing through it, and after the gateway restarted none does. Set `internet: true` on a policy once both rollouts ended:
+
+```
+kubectl -n mica-system rollout status daemonset/mica-node
+kubectl -n mica-gateway rollout status daemonset/sluice
+```
+
+A workspace whose `EgressPolicy` sets `internet: true` then reaches public addresses. Upgrade in the order of §Moving from EgressRoute to ModelProvider when you come from a release that reads `EgressRoute`.
+
+**Going back** to a chart before internet egress, empty `node.egressForbidden` first and apply that: the capability is no longer announced and no workspace is on the internet. Then apply the previous chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back). Its `EgressPolicy` CRD has no `internet` and no `connections`, so the API server drops both from every policy written after it.
 
 ## What the gateway holds open
 
-One gateway serves every workspace of its node, and each connection it carries is two file descriptors, the workspace's side and the destination's. A node of N workspaces that each use their whole bound needs about `2 × N × gateway.maxConnections` descriptors: 204,800 for 100 workspaces at 1024. The chart sets no file limit, so the gateway has what the container runtime gives it. Read it on a node with `grep 'open files' /proc/$(pidof sluice)/limits`. A limit too low does not stop the gateway: it lowers what a workspace may hold and logs `egress holds fewer connections than it is asked to`. Then raise the runtime's limit or lower `gateway.maxConnections`.
+One gateway serves every workspace of its node, and it counts three file descriptors for each connection it carries and keeps 256 for itself. A node of N workspaces that each use their whole bound needs about `3 × N × gateway.maxConnections + 256` descriptors: 307,456 for 100 workspaces at 1024. The chart sets no file limit, so the gateway has what the container runtime gives it. Read it on a node with `grep 'open files' /proc/$(pidof sluice)/limits`. A limit too low does not stop the gateway: it holds fewer connections in all. It lowers what one workspace may hold, and logs `egress holds fewer connections than it is asked to`, only below about `6 × gateway.maxConnections + 256`, 6,400 at 1024. Above that it reaches its total with no such line, and a few busy workspaces can take the whole of it, two of them at 6,400. Where the limit is below what the node needs, raise the runtime's limit or lower `gateway.maxConnections`.
 
 The chart sets no memory limit on the gateway either. Its memory per connection has not been measured; where you set one in `gateway.resources`, plan on 0.1 MiB for each connection you expect open at once, above what the gateway holds at rest, and watch for restarts.
 

@@ -17,7 +17,7 @@ A release is `v<high>.<mid>.<low>`.
 
 A number is released as `-dev.N`, then `-rc.N`, then without a suffix. A tag already pushed is never moved or changed.
 
-The node agent and the shim work with any low of their own mid and with the mid before it, within one high (the release window, [ADR 0188](../architecture/adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mica-checks-upgrades-and-suspends-a-rebooting-node.md)), so a change that breaks them against each other is not released as a low.
+The node agent and the shim work with any low of their own mid and with the mid before it, within one high (the release window, [ADR 0188](../architecture/adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mica-checks-upgrades-and-suspends-a-rebooting-node.md)), so a change that breaks them against each other is not released as a low. One too small for a mid is split over two releases.
 
 ## Before the tag
 
