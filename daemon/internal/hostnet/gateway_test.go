@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/nftables"
+	"github.com/google/nftables/expr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -55,7 +57,8 @@ func (g *guest) answered(dst netip.Addr, sport, dport uint16) bool {
 	g.port.drain()
 	g.port.send(syn4(g.hostMAC, g.mac, g.ip4, dst, sport, dport))
 	return g.port.receives(func(s seen) bool {
-		return s.proto == 6 && s.src == dst && s.sport == dport && s.dport == sport
+		const synAck = 0x12
+		return s.proto == 6 && s.src == dst && s.sport == dport && s.dport == sport && s.flags == synAck
 	})
 }
 
@@ -155,6 +158,7 @@ func TestGateway_DropsAMachinesOtherUDPAndICMPAndIPv6(t *testing.T) {
 			{"UDP to another port", udp4(g.hostMAC, g.mac, g.ip4, other4, 40000, 5000), other4, 17, 5000},
 			{"an ICMP echo", echo4(g.hostMAC, g.mac, g.ip4, outside4), outside4, 1, 0},
 			{"IPv6 UDP", udp6(g.hostMAC, g.mac, g.ip6, outside6, 40000, 5000), outside6, 17, 5000},
+			{"IPv6 TCP", syn6(g.hostMAC, g.mac, g.ip6, outside6, 40000, 5000), outside6, 6, 0},
 		}
 		for _, f := range frames {
 			require.True(t, g.leaves(t, f.frame, f.dst, f.proto, f.dport), "control: without the gateway, %s leaves by the policy", f.name)
@@ -289,4 +293,81 @@ func TestGateway_LeavesTheAnswersOfAConnectionMadeToAMachine(t *testing.T) {
 		g.port.send(tcp4(g.hostMAC, g.mac, g.ip4, outside4, 8080, 40100, 0x12))
 		assert.True(t, l.outside.receives(func(s seen) bool { return s.dst == outside4 && s.sport == 8080 && s.dport == 40100 }), "the SYN-ACK leaves for the caller")
 	})
+}
+
+// wide lets the guest send to every IPv4 address, the node's own among them.
+func wide() machine.NetworkPolicy {
+	return machine.NetworkPolicy{Egress: []machine.NetworkRule{allow("0.0.0.0/0", machine.ProtocolAny)}}
+}
+
+// A port of the gateway's address that is not one of the gateway's is not sent to the listener,
+// and no policy opens it: it is a port of the node's own. The control is the proxy port.
+func TestGateway_ClosesTheOtherPortsOfTheGatewaysAddressToAPolicyThatAllowsThem(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, withTCPGateway(ipv4Only()))
+		g := l.start("m", wide())
+		listenTCP(t, gatewayProxy)
+		listenTCP(t, gatewayProxy+1)
+		gw := l.cfg.IPv4Gateway
+
+		require.True(t, g.answered(gw, 40001, gatewayProxy), "control")
+		assert.False(t, g.answered(gw, 40002, gatewayProxy+1))
+	})
+}
+
+// A connection a Machine made by its policy before the listener was set is not carried on
+// directly once it is.
+func TestGateway_DropsAConnectionMadeBeforeTheTCPListenerWasSet(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, withGateway(ipv4Only()))
+		g := l.start("m", wide())
+		l.outside.drain()
+		g.port.send(syn4(g.hostMAC, g.mac, g.ip4, outside4, 40001, 22))
+		var sport uint16
+		require.True(t, l.outside.receives(func(s seen) bool { sport = s.sport; return s.proto == 6 && s.dport == 22 }))
+		g.port.drain()
+		l.outside.send(tcp4(l.upMAC, l.outsideMAC, outside4, hostUp4, 22, sport, 0x12))
+		require.True(t, g.port.receives(func(s seen) bool { return s.proto == 6 && s.sport == 22 }), "control: the connection is made")
+		const ack = 0x10
+		require.True(t, g.reachesOutside(tcp4(g.hostMAC, g.mac, g.ip4, outside4, 40001, 22, ack), outside4, 6), "control: and carried on")
+
+		n, err := hostnet.New(withTCPGateway(ipv4Only()))
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = n.Reconcile(context.Background(), nil) })
+		lost, err := n.Reconcile(context.Background(), []machine.Machine{record(g, machine.StateRunning, wide())})
+		require.NoError(t, err)
+		require.Empty(t, lost)
+
+		assert.False(t, g.reachesOutside(tcp4(g.hostMAC, g.mac, g.ip4, outside4, 40001, 22, ack), outside4, 6))
+	})
+}
+
+// A table that keeps a packet out of connection tracking, as some network plugins' do, leaves it
+// untranslated: it does not leave by the policy for that. The control is the same SYN before the
+// table, which the listener answers.
+func TestGateway_DropsAMachinesUntrackedTCP(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, withTCPGateway(ipv4Only()))
+		g := l.start("m", wide())
+		listenTCP(t, gatewayTCP)
+		require.True(t, g.answered(outside4, 40001, 22), "control")
+
+		notrackEverything(t)
+
+		assert.False(t, g.reachesOutside(syn4(g.hostMAC, g.mac, g.ip4, outside4, 40002, 22), outside4, 6))
+	})
+}
+
+// notrackEverything adds a table that keeps every packet out of connection tracking.
+func notrackEverything(t *testing.T) {
+	t.Helper()
+	c, err := nftables.New()
+	require.NoError(t, err)
+	table := c.AddTable(&nftables.Table{Family: nftables.TableFamilyIPv4, Name: "raw"})
+	chain := c.AddChain(&nftables.Chain{
+		Table: table, Name: "pre", Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookPrerouting, Priority: nftables.ChainPriorityRaw,
+	})
+	c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: []expr.Any{&expr.Notrack{}}})
+	require.NoError(t, c.Flush())
 }

@@ -135,10 +135,11 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 // 0118 item 7): the translation of their TCP 80 and 443 and their port 53 to
 // the gateway's listeners, with a TCP port of the gateway's set the rest of
 // their TCP but port 25 to it (ADR 0231), and the chain each Machine's packets
-// meet before its policy, which admits the gateway's ports and drops port 25
-// with that port set, every other protocol of the Machine's and its IPv6. The
+// meet before its policy, which admits the gateway's ports and drops every
+// other protocol of the Machine's and its IPv6, and, with that port set, port
+// 25 and the rest of the TCP of the connections the Machine opens. The
 // translation is of a connection's first packet alone, so the answers of a
-// connection made to a Machine are not translated.
+// connection made to a Machine are not translated, nor dropped.
 func (n *Network) addGateway(c *nftables.Conn, t tables) {
 	g := n.cfg.Gateway
 	pre := c.AddChain(&nftables.Chain{
@@ -183,6 +184,14 @@ func (n *Network) addGateway(c *nftables.Conn, t tables) {
 	}
 	add(toGateway, l4protoIs(unix.IPPROTO_UDP), portIn(g.DNSPort, g.DNSPort), accept)
 	add(nfprotoIs(unix.NFPROTO_IPV6), drop)
+	// What is left of the TCP of a connection the Machine opens was not
+	// translated: one that another table kept out of connection tracking, one
+	// made before the listener was set, and one to the gateway's address at a
+	// port it does not listen on. None of it leaves by the policy.
+	if g.TCPPort != 0 {
+		add(l4protoIs(unix.IPPROTO_TCP), ctStateIs(expr.CtStateBitUNTRACKED), drop)
+		add(l4protoIs(unix.IPPROTO_TCP), ctDirectionIsOriginal(), drop)
+	}
 	// Whatever is left that is not TCP, UDP and ICMP among it, has no way
 	// through the gateway.
 	add(l4protoNot(unix.IPPROTO_TCP), drop)

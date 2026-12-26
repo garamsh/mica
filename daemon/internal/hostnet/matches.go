@@ -186,6 +186,12 @@ func ctStateIs(states uint32) []expr.Any {
 	}
 }
 
+// ctDirectionIsOriginal matches a packet going the way the first packet of its
+// connection went.
+func ctDirectionIsOriginal() []expr.Any {
+	return []expr.Any{&expr.Ct{Register: 1, Key: expr.CtKeyDIRECTION}, cmp(expr.CmpOpEq, []byte{0})}
+}
+
 // markHas matches a packet whose mark holds every bit of mark.
 func markHas(mark uint32) []expr.Any {
 	m := binaryutil.NativeEndian.PutUint32(mark)
