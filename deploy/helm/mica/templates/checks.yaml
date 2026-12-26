@@ -104,6 +104,9 @@ host trusts; the warning is in the rendered manifest and in the notes helm insta
 {{- with include "mica.tokenBrokerCAWarning" . }}
 # WARNING: {{ . }}
 {{- end }}
+{{- with include "mica.gatewayTagWarning" . }}
+# WARNING: {{ . }}
+{{- end }}
 {{- /*
 Each labelled node that reports its runtime handlers must have MICA's: the shim's, from the Talos
 extension or the mica-node package (docs/operations/kubernetes-node.md). lookup reads the cluster at

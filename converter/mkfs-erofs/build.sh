@@ -163,8 +163,10 @@ install_zig() {
 
 gnu_tool() {
   local src="$cache/src/$1"
-  # ftpmirror.gnu.org redirects to a nearby mirror of ftp.gnu.org's files.
-  fetch "$3" "$2" "https://ftpmirror.gnu.org/gnu/${2#https://ftp.gnu.org/gnu/}"
+  # ftpmirror.gnu.org redirects to a nearby mirror of ftp.gnu.org's files, which can be
+  # ftp.gnu.org itself; mirrors.kernel.org serves its own copy.
+  local path=${2#https://ftp.gnu.org/gnu/}
+  fetch "$3" "$2" "https://ftpmirror.gnu.org/gnu/$path" "https://mirrors.kernel.org/gnu/$path"
   unpack "$fetched" "$src"
   (cd "$src" && CC="$cache/wrap/hostcc" ./configure --prefix="$prefix" >/dev/null \
     && make -j"$jobs" >/dev/null && make install >/dev/null)

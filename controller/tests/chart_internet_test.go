@@ -4,12 +4,15 @@ package tests_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
 // internetValues is a release that serves internet egress: the gateway's address, the
@@ -63,6 +66,91 @@ func TestChart_InternetEgressIsAnnouncedOnlyWhereItIsServed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest holds that a digest after
+// the tag's version does not hide the version, and that where the tag keeps internet egress off
+// the render and the install's notes say so while still succeeding.
+func TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest(t *testing.T) {
+	const warning = "WARNING: node.egressForbidden is set, but gateway.image.tag"
+	digest := "@sha256:" + strings.Repeat("0123456789abcdef", 4)
+	kubeconfig := bareClusterKubeconfig(t)
+	for _, c := range []struct {
+		name   string
+		set    string
+		served bool
+	}{
+		{"a version", internetValues, true},
+		{"a version and a digest", internetValues + ",gateway.image.tag=v0.1.0-dev.8" + digest, true},
+		{"an old version and a digest", internetValues + ",gateway.image.tag=v0.1.0-dev.7" + digest, false},
+		{"a digest alone", internetValues + ",gateway.image.repository=registry.example.test/sluice@sha256,gateway.image.tag=" + strings.Repeat("0123456789abcdef", 4), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			objs := render(t, "--set", c.set)
+			caps, _, err := unstructured.NestedString(find(t, objs, "RuntimeClass", "mica-light").Object, "metadata", "annotations", "sandbox.garam.sh/capabilities")
+			require.NoError(t, err)
+			data, _, err := unstructured.NestedStringMap(find(t, objs, "ConfigMap", "micad-config").Object, "data")
+			require.NoError(t, err)
+			require.NotEmpty(t, data)
+			containers, _, err := unstructured.NestedSlice(find(t, objs, "DaemonSet", "sluice").Object, "spec", "template", "spec", "containers")
+			require.NoError(t, err)
+			args := containers[0].(map[string]any)["args"]
+
+			manifest, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", c.set)
+			require.NoError(t, err, manifest)
+			notes := installNotes(t, kubeconfig, c.set)
+
+			if c.served {
+				assert.Contains(t, caps, "internet-egress/v1")
+				assert.Contains(t, args, "--transparent-tcp-port=3181")
+				for name, doc := range data {
+					assert.Contains(t, doc, `"tcp_port": 3181`, name)
+				}
+				assert.NotContains(t, manifest, warning)
+				assert.NotContains(t, notes, warning)
+			} else {
+				assert.NotContains(t, caps, "internet-egress")
+				assert.NotContains(t, args, "--transparent-tcp-port=3181")
+				for name, doc := range data {
+					assert.NotContains(t, doc, "tcp_port", name)
+				}
+				assert.Contains(t, manifest, "# "+warning)
+				assert.Contains(t, notes, warning)
+			}
+		})
+	}
+
+	// The tag is not the reason where the ranges are not named.
+	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", "gateway.listenAddress=10.77.255.1,gateway.image.tag=latest")
+	require.NoError(t, err, out)
+	assert.NotContains(t, out, warning)
+}
+
+// installNotes is what helm install prints for the chart with set, from a client dry run, which
+// installs nothing; helm 3 asks the cluster of kubeconfig for its version even so.
+func installNotes(t *testing.T, kubeconfig, set string) string {
+	t.Helper()
+	out, err := exec.Command("helm", "install", "mica", chartDir, "--namespace", releaseNamespace, "--dry-run=client", "--kubeconfig", kubeconfig, "--set", set).CombinedOutput()
+	require.NoError(t, err, "helm install --dry-run=client: %s", out)
+	_, notes, found := strings.Cut(string(out), "\nNOTES:\n")
+	require.True(t, found, "no NOTES in: %s", out)
+	return notes
+}
+
+// bareClusterKubeconfig starts an API server holding nothing and returns a kubeconfig of it.
+func bareClusterKubeconfig(t *testing.T) string {
+	t.Helper()
+	env := &envtest.Environment{}
+	_, err := env.Start()
+	require.NoError(t, err, "start envtest; KUBEBUILDER_ASSETS names its binaries")
+	t.Cleanup(func() { assert.NoError(t, env.Stop()) })
+	user, err := env.AddUser(envtest.User{Name: "helm", Groups: []string{"system:masters"}}, nil)
+	require.NoError(t, err)
+	kubeconfig, err := user.KubeConfig()
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(file, kubeconfig, 0o600))
+	return file
 }
 
 // TestChart_TheInternalDestinationsReachTheNodeAgent holds that node.egressInternal is what

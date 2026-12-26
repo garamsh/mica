@@ -34,12 +34,23 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{/*
 mica.gatewayTCP is "true" where a workspace's TCP to other ports than 80, 443 and 53 goes to the
 gateway (ADR 0231): egress control, gateway.transparent.tcpPort set, and a gateway release that
-serves it. A tag that is not a version, such as a digest's, counts as one that does not.
+serves it. A digest after the tag's version is read past; a tag that is then no version, such as a
+digest alone, counts as a release that does not serve it.
 */}}
 {{- define "mica.gatewayTCP" -}}
-{{- $tag := toString .Values.gateway.image.tag -}}
+{{- $tag := regexReplaceAll "@sha256:[0-9a-f]{64}$" (toString .Values.gateway.image.tag) "" -}}
 {{- if and (include "mica.egressControl" .) .Values.gateway.transparent.tcpPort (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" $tag) -}}
 {{- if semverCompare ">=0.1.0-dev.8" $tag -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+mica.gatewayTagWarning is the warning where node.egressForbidden is set and the gateway's tag alone
+keeps internet egress off, and empty otherwise (checks.yaml, NOTES.txt).
+*/}}
+{{- define "mica.gatewayTagWarning" -}}
+{{- if and .Values.node.egressForbidden (include "mica.egressControl" .) .Values.gateway.transparent.tcpPort (not (include "mica.gatewayTCP" .)) -}}
+node.egressForbidden is set, but gateway.image.tag {{ toString .Values.gateway.image.tag | quote }} is not read as v0.1.0-dev.8 or later, so internet egress is not turned on; use a version tag of v0.1.0-dev.8 or later, with or without @sha256:<digest> after it
 {{- end -}}
 {{- end -}}
 
