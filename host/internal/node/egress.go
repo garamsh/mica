@@ -169,11 +169,9 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	}
 
 	t := egressapi.Table{Listen: e.opts.Listen, Forbidden: slices.Clone(e.opts.Forbidden), Workspaces: []egressapi.Workspace{}}
-	prefixes, err := e.machinePrefixes(ctx)
-	if err != nil {
+	if t.WorkspacePrefixes, err = e.machinePrefixes(ctx); err != nil {
 		return egressapi.Table{}, err
 	}
-	t.Forbidden = append(t.Forbidden, prefixes...)
 
 	held := e.shim.heldVMs()
 	uids := map[string]bool{}
@@ -236,7 +234,8 @@ func checkHosts(hosts []string) ([]string, error) {
 }
 
 // machinePrefixes are the Machine prefixes every handler's micad reports, which
-// no destination of the gateway's may resolve into.
+// each workspace's source is in and no destination of the gateway's may resolve
+// into.
 func (e *Egress) machinePrefixes(ctx context.Context) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, handler := range slices.Sorted(maps.Keys(e.shim.runtimes)) {

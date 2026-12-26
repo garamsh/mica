@@ -167,7 +167,7 @@ kubectl -n <broker-namespace> get configmap <broker-ca> -o jsonpath='{.data.ca\.
 kubectl -n mica-gateway create configmap broker-ca --from-file=ca.crt=broker-ca.crt
 ```
 
-and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. garam's connector issues a new certificate each time it starts and replaces it every 60 days. sluice v0.1.0-dev.7, which this chart's `gateway.image.tag` names and `host/go.mod` pins, reads the CA file again at each new connection to the broker and keeps the connections open (garamsh/sluice#23, #25), so the gateway follows the ConfigMap with no restart. sluice v0.1.0-dev.3 and earlier read the file once, at start: a cluster that sets `gateway.image.tag` to one of them restarts it after the CA changes, `kubectl -n mica-gateway rollout restart daemonset/sluice`.
+and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. garam's connector issues a new certificate each time it starts and replaces it every 60 days. sluice v0.1.0-dev.8, which this chart's `gateway.image.tag` names and `host/go.mod` pins, reads the CA file again at each new connection to the broker and keeps the connections open (garamsh/sluice#23, #25), so the gateway follows the ConfigMap with no restart. sluice v0.1.0-dev.3 and earlier read the file once, at start: a cluster that sets `gateway.image.tag` to one of them restarts it after the CA changes, `kubectl -n mica-gateway rollout restart daemonset/sluice`.
 
 Our own test cluster's values are `deploy/helm/mica/ci/test-cluster-values.yaml`: Talos nodes with the state on a user volume at `/var/mnt/mica-state` without verity, and the taint `mica.garam.sh/bot`.
 
@@ -246,7 +246,7 @@ The CRD commands are checked by `controller/tests/chart_crd_test.go` against an 
    ```
 
 3. **Write the `ModelProvider`s** ([cluster-keys.md](./cluster-keys.md) §Registering a model API), beside the `EgressRoute`s, which stay. The release you run does not read them, so they show no `Ready` yet.
-4. **Upgrade the chart** ([cluster-upgrade.md](./cluster-upgrade.md) §Upgrade the chart). The new chart grants no node agent `egressroutes`, so until a node's agent is replaced it writes no table to the gateway: on that node a new workspace reaches nothing through the gateway, and a changed key is not applied.
+4. **Upgrade the chart** ([cluster-upgrade.md](./cluster-upgrade.md) §Upgrade the chart). The new chart grants no node agent `egressroutes`, and its node agent and its gateway take a table only from each other, so until both are replaced on a node no table is set there: a new workspace reaches nothing through the gateway, a changed key is not applied, and after the gateway restarted no workspace reaches anything.
 5. **Check.** `kubectl get modelproviders` shows each `Ready` `True` `Accepted`. From a workspace whose policy names one, a model request at the LLM listener is answered, and a request to the provider's host, where the policy's `hosts` do not name it, is refused.
 6. **Delete the old kind**, once you will not go back:
 
@@ -255,7 +255,7 @@ The CRD commands are checked by `controller/tests/chart_crd_test.go` against an 
    kubectl delete crd egressroutes.sandbox.garam.sh
    ```
 
-**Going back**, before step 6, is the previous release's chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back): the `EgressRoute`s are still there and it reads them. The `ModelProvider`s stay, unread. The same gap opens in this direction: the previous chart grants no node agent `modelproviders`, so a node's agent writes no table until it is replaced. After step 6, apply the previous chart first, then write the `EgressRoute`s again.
+**Going back**, before step 6, is the previous release's chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back): the `EgressRoute`s are still there and it reads them. The `ModelProvider`s stay, unread. The same gap opens in this direction: the previous chart grants no node agent `modelproviders`, so no table is set on a node until both are replaced. After step 6, apply the previous chart first, then write the `EgressRoute`s again.
 
 ## Plain manifests
 
