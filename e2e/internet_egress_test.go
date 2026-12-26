@@ -269,5 +269,7 @@ func TestE2E_AWorkspaceOnTheInternetReachesPublicAddressesAndNothingInside(t *te
 	require.Eventually(t, func() bool {
 		return !strings.HasPrefix(ask("open", changingName+":22"), greeted)
 	}, time.Minute, 5*time.Second, "the name moved to an internal address")
-	assert.Contains(t, tunnel("open", changingName+":22"), "403")
+	// The gateway answers 502, as for a name that does not resolve, where the hosts do not name
+	// the destination. A dial that reached the address would answer 200.
+	assert.Contains(t, tunnel("open", changingName+":22"), "502")
 }
