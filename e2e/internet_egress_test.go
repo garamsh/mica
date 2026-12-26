@@ -252,6 +252,8 @@ func TestE2E_AWorkspaceOnTheInternetReachesPublicAddressesAndNothingInside(t *te
 	for _, carried := range []string{"[::ffff:" + farInside + "]", "[64:ff9b::ac8:1]", "[::ac8:1]"} {
 		assert.Contains(t, tunnel("open", carried+":22"), "403", "an IPv6 address that carries %s: %s", farInside, carried)
 	}
+	// farPublic in the local-use translation prefix, which is refused whole.
+	assert.Contains(t, tunnel("open", "[64:ff9b:1::bc8:101]:22"), "403", "an address of 64:ff9b:1::/48 that carries a public one")
 	assert.Contains(t, tunnel("open", farPublic+":22"), "200", "control: the proxy carries a public address")
 
 	assert.Contains(t, tunnel("open", insideName+":22"), "200", "the internal destination listed for the workspace")

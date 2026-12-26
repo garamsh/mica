@@ -189,9 +189,11 @@ func TestChart_LabelsEveryObjectWithItsReleaseOutsideSelectors(t *testing.T) {
 }
 
 // TestChart_RuntimeClassesAreThePackagedOnes holds the default render of the RuntimeClasses to
-// packaging/kubernetes/runtimeclasses.yaml, the chart adding its labels alone.
+// packaging/kubernetes/runtimeclasses.yaml, the chart adding its labels alone. That file knows no
+// installation's ranges, so it announces no internet-egress/v1; the render has no TCP listener,
+// which leaves the entry out as naming no range does.
 func TestChart_RuntimeClassesAreThePackagedOnes(t *testing.T) {
-	objs := render(t, allOnValues...)
+	objs := render(t, append(slices.Clone(allOnValues), "--set", "gateway.transparent.tcpPort=0")...)
 	b, err := os.ReadFile(filepath.Join("..", "..", "packaging", "kubernetes", "runtimeclasses.yaml"))
 	require.NoError(t, err)
 	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096)
@@ -226,7 +228,7 @@ func TestChart_RuntimeClassesAnnounceWhatTheirNodesServe(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, "no node API and no gateway table: %s", class)
 		got, _ = announced(render(t, allOnValues...), class)
-		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, class)
+		assert.Equal(t, "node-api/v1,node-wake/v1,suspend-memory/v1,snapshot/v1,template-restore/v1,plugins/v1,display/v1,egress/v1,internet-egress/v1,trust-policy/v1,multi-container/v1,claim-volume/v1", got, class)
 		assert.NotContains(t, got, "grow-disk")
 	}
 	objs := render(t, "--set", "runtimeClassCapabilities.mica-light=snapshot/v1,runtimeClassCapabilities.mica-computer=")
@@ -936,7 +938,7 @@ func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *t
 		require.Len(t, data, 2)
 		return data
 	}
-	gateway := regexp.MustCompile(`"gateway": \{\s*"address": "10\.77\.255\.1",\s*"dns_port": 3053,\s*"http_port": 3180,\s*"ports": \[\s*3128,\s*3129\s*\],\s*"tls_port": 3443\s*\}`)
+	gateway := regexp.MustCompile(`"gateway": \{\s*"address": "10\.77\.255\.1",\s*"dns_port": 3053,\s*"http_port": 3180,\s*"ports": \[\s*3128,\s*3129\s*\],\s*"tcp_port": 3181,\s*"tls_port": 3443\s*\}`)
 	for name, doc := range configs("--set", "gateway.listenAddress=10.77.255.1") {
 		assert.Regexp(t, gateway, doc, name)
 	}
@@ -946,7 +948,7 @@ func TestChart_AGatewayAddressAloneSendsEveryHandlersWorkspacesToTheGateway(t *t
 	sluice := find(t, render(t, "--set", "gateway.listenAddress=10.77.255.1"), "DaemonSet", "sluice")
 	containers, _, _ := unstructured.NestedSlice(sluice.Object, "spec", "template", "spec", "containers")
 	args := containers[0].(map[string]any)["args"]
-	for _, want := range []string{"--transparent-http-port=3180", "--transparent-tls-port=3443", "--transparent-dns-port=3053"} {
+	for _, want := range []string{"--transparent-http-port=3180", "--transparent-tls-port=3443", "--transparent-dns-port=3053", "--transparent-tcp-port=3181"} {
 		assert.Contains(t, args, want)
 	}
 }
