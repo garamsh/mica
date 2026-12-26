@@ -3,9 +3,11 @@
 package e2e_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -97,6 +99,40 @@ func startFarNetwork(t *testing.T) {
 	}
 }
 
+// startNodeGreeter listens on a port of the node's own address and greets as the far network's
+// listener does; it answers the address and port.
+func startNodeGreeter(t *testing.T, address string) string {
+	t.Helper()
+	listener, err := net.Listen("tcp4", address+":0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			fmt.Fprintf(conn, "hello from %s\n", conn.LocalAddr())
+			_ = conn.Close()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+// greetsNode reports whether a listener at address greets the node itself.
+func greetsNode(address string) bool {
+	conn, err := net.DialTimeout("tcp4", address, 5*time.Second)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return false
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	return err == nil && strings.HasPrefix(line, "hello from ")
+}
+
 // hostsNames puts the lines in the host's /etc/hosts, which the gateway resolves by, and puts the
 // file back after the test.
 func hostsNames(t *testing.T) func(lines ...string) {
@@ -166,7 +202,12 @@ func TestE2E_AWorkspaceOnTheInternetReachesPublicAddressesAndNothingInside(t *te
 	names(farPublic+" "+changingName, farInside+" "+insideName)
 
 	open := n.policyMachine(t, ctx, "open", pulled.Digest, &v1alpha2.NetworkPolicy{})
-	without := n.policyMachine(t, ctx, "without", pulled.Digest, &v1alpha2.NetworkPolicy{})
+	const served = 8081
+	without := n.policyMachine(t, ctx, "without", pulled.Digest, &v1alpha2.NetworkPolicy{
+		Ingress: []*v1alpha2.NetworkRule{tcpAllow(gateway, served)},
+	})
+	n.startServing(t, ctx, "without", "greet", "greeting", served)
+	ownPort := startNodeGreeter(t, farNearEnd)
 	client := startSluice(t)
 	require.NoError(t, client.SetTable(ctx, egressapi.Table{
 		Listen:            netip.MustParseAddr(gateway),
@@ -196,11 +237,17 @@ func TestE2E_AWorkspaceOnTheInternetReachesPublicAddressesAndNothingInside(t *te
 	assert.Equal(t, greeted+farPublic+":22", ask("open", farPublic+":22"))
 	assert.Equal(t, greeted+farPublic+":22", ask("open", changingName+":22"))
 
-	for name, address := range farRefused {
-		assert.NotContains(t, ask("open", address+":22"), greeted, "%s: %s", name, address)
+	// Each refused address is one the node reaches, so that what keeps the workspace from it is
+	// the gateway.
+	refused := func(what, address string) {
+		require.True(t, greetsNode(address), "control: the node reaches %s", address)
+		assert.NotContains(t, ask("open", address), greeted, "%s: %s", what, address)
 	}
-	assert.NotContains(t, ask("open", farNearEnd+":22"), greeted, "an address of the node's own")
-	assert.NotContains(t, ask("open", without+":22"), greeted, "another workspace's address")
+	for name, address := range farRefused {
+		refused(name, address+":22")
+	}
+	refused("an address of the node's own", ownPort)
+	refused("another workspace's address", fmt.Sprintf("%s:%d", without, served))
 
 	for _, carried := range []string{"[::ffff:" + farInside + "]", "[64:ff9b::ac8:1]", "[::ac8:1]"} {
 		assert.Contains(t, tunnel("open", carried+":22"), "403", "an IPv6 address that carries %s: %s", farInside, carried)
