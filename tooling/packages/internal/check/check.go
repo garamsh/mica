@@ -181,6 +181,7 @@ func Dir(dir, tag string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		s := s.withRestores(deb)
 		errs = append(errs, s.check(deb, debV, func(n string) string { return n + " (= " + debV + ")" })...)
 		errs = append(errs, s.check(rpm, rpmV, func(n string) string { return n + " = " + rpmV })...)
 		errs = append(errs, s.check(arch, archV, func(n string) string { return n + "=" + archV })...)
@@ -439,8 +440,58 @@ func checkGuest(root string) []error {
 	return errs
 }
 
+// vmmBinary is one binary a vmm.json names.
+type vmmBinary struct{ Version, Path, SHA256 string }
+
+// vmmManifest is a VMM package's vmm.json: the VMM it boots, and the earlier versions it restores a
+// saved VM with (ADR 0234).
+type vmmManifest struct {
+	vmmBinary
+	Restores []vmmBinary `json:"restores"`
+}
+
+func decodeVMM(b []byte) (vmmManifest, error) {
+	var m vmmManifest
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&m)
+	return m, err
+}
+
+var upstreamTag = regexp.MustCompile(`^v[0-9][0-9A-Za-z.]*$`)
+
+// restoredPath is where the package of the manifest at path installs the binary of the earlier
+// version r names: beside its own, under restores/<version>/ and the same name.
+func restoredPath(path string, m vmmManifest, r vmmBinary) string {
+	return filepath.Join(filepath.Dir(path), "restores", r.Version, filepath.Base(m.Path))
+}
+
+// withRestores adds to s's files the earlier versions of its VMM that p's vmm.json names where
+// restoredPath has them. A manifest that does not parse adds none; checkVMMs reports it.
+func (s spec) withRestores(p pkgfile.Package) spec {
+	for path := range s.files {
+		if !strings.HasPrefix(path, vmmDir) || filepath.Base(path) != "vmm.json" {
+			continue
+		}
+		m, err := decodeVMM(p.Files[path].Data)
+		if err != nil {
+			continue
+		}
+		files := maps.Clone(s.files)
+		for _, r := range m.Restores {
+			if upstreamTag.MatchString(r.Version) && r.Path == restoredPath(path, m, r) {
+				files[r.Path] = exe
+			}
+		}
+		s.files = files
+		break
+	}
+	return s
+}
+
 // checkVMMs reads the vmm.json each VMM package installs and fails unless it names, by its path and
-// SHA-256, the binary the package installs beside it, with an upstream version (ADR 0090).
+// SHA-256, the binary the package installs beside it, with an upstream version (ADR 0090), and in
+// the same way each earlier version it restores, listed once and not the one it boots (ADR 0234).
 func checkVMMs(root string) []error {
 	var errs []error
 	n := 0
@@ -457,27 +508,37 @@ func checkVMMs(root string) []error {
 				errs = append(errs, err)
 				continue
 			}
-			var m struct{ Version, Path, SHA256 string }
-			dec := json.NewDecoder(bytes.NewReader(b))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&m); err != nil {
+			m, err := decodeVMM(b)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %s: %w", s.name, path, err))
 				continue
 			}
-			if !regexp.MustCompile(`^v[0-9]`).MatchString(m.Version) {
+			if !upstreamTag.MatchString(m.Version) {
 				errs = append(errs, fmt.Errorf("%s: %s names the version %q, not an upstream tag", s.name, path, m.Version))
 			}
 			if filepath.Dir(m.Path) != filepath.Dir(path) || s.files[m.Path] != exe {
 				errs = append(errs, fmt.Errorf("%s: %s names %s, which is not the binary the package installs in %s%s", s.name, path, m.Path, vmmDir, dir))
 				continue
 			}
-			f, err := os.ReadFile(filepath.Join(root, m.Path))
-			if err != nil {
-				errs = append(errs, err)
-				continue
+			named := []vmmBinary{m.vmmBinary}
+			seen := map[string]bool{m.Version: true}
+			for _, r := range m.Restores {
+				if !upstreamTag.MatchString(r.Version) || seen[r.Version] || r.Path != restoredPath(path, m, r) {
+					errs = append(errs, fmt.Errorf("%s: %s restores the version %q at %s, which is not one earlier version at %s", s.name, path, r.Version, r.Path, restoredPath(path, m, r)))
+					continue
+				}
+				seen[r.Version] = true
+				named = append(named, r)
 			}
-			if sum := sha256.Sum256(f); hex.EncodeToString(sum[:]) != m.SHA256 {
-				errs = append(errs, fmt.Errorf("%s: %s names %s with SHA-256 %s, and it has %x", s.name, path, m.Path, m.SHA256, sum))
+			for _, v := range named {
+				f, err := os.ReadFile(filepath.Join(root, v.Path))
+				if err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				if sum := sha256.Sum256(f); hex.EncodeToString(sum[:]) != v.SHA256 {
+					errs = append(errs, fmt.Errorf("%s: %s names %s with SHA-256 %s, and it has %x", s.name, path, v.Path, v.SHA256, sum))
+				}
 			}
 		}
 	}

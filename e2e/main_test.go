@@ -28,6 +28,12 @@ const (
 	envGuestInitrd     = "MICA_INITRD"
 	envGuestInitrdSHA  = "MICA_INITRD_SHA256"
 	envFsckErofs       = "FSCK_EROFS"
+	// The release before, for a restore across a VMM change: a micad that holds an earlier version
+	// of the Driver's VMM, that version's binary, its digest and the version itself.
+	envPreviousMicad   = "MICA_E2E_PREVIOUS_MICAD"
+	envPreviousVMM     = "MICA_E2E_PREVIOUS_VMM"
+	envPreviousVMMSHA  = "MICA_E2E_PREVIOUS_VMM_SHA256"
+	envPreviousVersion = "MICA_E2E_PREVIOUS_VMM_VERSION"
 )
 
 // vmm is what differs between the Drivers the tests run under: the name the node's configuration
@@ -48,6 +54,7 @@ var requiredInputs = []string{
 	envMicad, envSupervisor, envConverterInitrd, envDriver,
 	envKernel, envKernelSHA, envGuestInitrd, envGuestInitrdSHA, envConverterSHA, envFsckErofs,
 	envContainerd, envCrictl, envShim, envNodeAgent,
+	envPreviousMicad, envPreviousVMM, envPreviousVMMSHA, envPreviousVersion,
 }
 
 // TestMain checks the inputs, then runs the tests as root. The daemon starts supervisors, makes

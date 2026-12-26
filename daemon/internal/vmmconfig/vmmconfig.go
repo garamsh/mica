@@ -28,9 +28,19 @@ type RunDirs interface {
 	RunDir(id machine.MachineID) (string, error)
 }
 
+// Executable is a VMM binary by its absolute path and SHA-256, in hex, and the
+// version it is of.
+type Executable struct {
+	Version string
+	Binary  string
+	SHA256  string
+}
+
 // Files are the files a node pins for a VMM and the guest it boots (ADR 0010,
 // ADR 0015). The digests are SHA-256, in hex.
 type Files struct {
+	// Version is the VMM's version of Binary, the Driver's.
+	Version      string
 	Binary       string
 	BinarySHA256 string
 	// Kernels are the guest kernels the node offers; a boot is given the one
@@ -38,6 +48,32 @@ type Files struct {
 	Kernels      []machine.KernelFile
 	Initrd       string
 	InitrdSHA256 string
+	// Restores are the VMMs of other versions the node restores a snapshot
+	// with, each the version that made it (ADR 0234). None boots a Machine.
+	Restores []Executable
+}
+
+// Executable is the binary of a VMM of version, the pinned Binary for Version
+// or for an empty version. A version the node holds none of is an error.
+func (f Files) Executable(version string) (Executable, error) {
+	if version == "" || version == f.Version {
+		return Executable{Version: f.Version, Binary: f.Binary, SHA256: f.BinarySHA256}, nil
+	}
+	for _, e := range f.Restores {
+		if e.Version == version {
+			return e, nil
+		}
+	}
+	return Executable{}, fmt.Errorf("the node holds no VMM of version %s", version)
+}
+
+// RestoredVersions are the versions of Restores.
+func (f Files) RestoredVersions() []string {
+	var versions []string
+	for _, e := range f.Restores {
+		versions = append(versions, e.Version)
+	}
+	return versions
 }
 
 type pinned struct{ name, path, sum string }
@@ -46,6 +82,9 @@ func (f Files) pinned() []pinned {
 	files := []pinned{{"binary", f.Binary, f.BinarySHA256}, {"initrd", f.Initrd, f.InitrdSHA256}}
 	for _, k := range f.Kernels {
 		files = append(files, pinned{"kernel", k.Path, k.SHA256})
+	}
+	for _, e := range f.Restores {
+		files = append(files, pinned{"binary of version " + e.Version, e.Binary, e.SHA256})
 	}
 	return files
 }
@@ -57,6 +96,13 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func Validate(vmm string, f Files) error {
 	if len(f.Kernels) == 0 {
 		return fmt.Errorf("%s lists no kernel", vmm)
+	}
+	seen := map[string]bool{f.Version: true}
+	for _, e := range f.Restores {
+		if e.Version == "" || seen[e.Version] {
+			return fmt.Errorf("%s restores version %q, which is empty, listed twice or the version it boots", vmm, e.Version)
+		}
+		seen[e.Version] = true
 	}
 	for _, p := range f.pinned() {
 		if !filepath.IsAbs(p.path) {

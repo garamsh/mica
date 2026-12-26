@@ -180,3 +180,32 @@ func TestGenMicadConfig_NeedsEveryFlag(t *testing.T) {
 	_, err := run(t, "gen", "micad-config", "--template", "t", "--guest", "g")
 	require.EqualError(t, err, "--out is required")
 }
+
+// The restores a package's vmm.json lists reach the section that names its
+// binary, so a template from before them still has the node restore with them,
+// and a section that states its own keeps it.
+func TestGenMicadConfig_GivesASectionItsPackagesRestores(t *testing.T) {
+	dir := t.TempDir()
+	guest := writeIn(t, dir, "guest.json", micadGuest)
+	sum := strings.Repeat("6", 64)
+	writeIn(t, dir, "vmm/firecracker/vmm.json", `{"version": "v2", "path": "/vmm/firecracker", "sha256": "`+sum+`",
+		"restores": [{"version": "v1", "path": "/vmm/restores/v1/firecracker", "sha256": "`+sum+`"}]}`)
+	out := filepath.Join(dir, "micad.json")
+	render := func(template string) string {
+		tmpl := writeIn(t, dir, "micad.json.tmpl", template)
+		got, err := run(t, "gen", "micad-config", "--template", tmpl, "--guest", guest, "--vmm-dir", filepath.Join(dir, "vmm"), "--out", out)
+		require.NoError(t, err, got)
+		raw, err := os.ReadFile(out)
+		require.NoError(t, err)
+		return string(raw)
+	}
+	assert.JSONEq(t, `{"driver": "firecracker", "firecracker": {"binary": "/vmm/firecracker",
+		"restores": [{"version": "v1", "binary": "/vmm/restores/v1/firecracker", "binary_sha256": "`+sum+`"}]}}`,
+		render(`{"driver": "firecracker", "firecracker": {"binary": {{json .vmm.firecracker.path}}}}`))
+	for name, template := range map[string]string{
+		"its own restores": `{"firecracker": {"binary": "/vmm/firecracker", "restores": []}}`,
+		"another binary":   `{"firecracker": {"binary": "/opt/firecracker"}}`,
+	} {
+		assert.Equal(t, template, render(template), name)
+	}
+}

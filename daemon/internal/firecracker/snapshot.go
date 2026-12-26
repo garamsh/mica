@@ -1,6 +1,7 @@
 package firecracker
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -280,7 +281,7 @@ func (d *Driver) recordLazyRestore(state string, id machine.MachineID) error {
 // recorded. Firecracker takes a load on a fresh process only, so after a
 // failed one the lifecycle ends the VMM and a repeat is made on a new process.
 func (d *Driver) Restore(ctx context.Context, id machine.MachineID, spec machine.BootSpec) error {
-	c, err := d.started(ctx, id)
+	c, err := d.started(ctx, id, cmp.Or(spec.VMMVersion, Version))
 	if err != nil {
 		return err
 	}

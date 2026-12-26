@@ -5,9 +5,8 @@ import (
 	"fmt"
 )
 
-// The VMMs a release ships, by the name each micad reports, at the one version
-// its Driver is written against. A change of a version keeps every VM saved
-// under the one before from being restored (ADR 0211).
+// The VMMs a release boots Machines on, by the name each micad reports, at the
+// one version its Driver is written against.
 const (
 	Firecracker            = "firecracker"
 	FirecrackerVersion     = "1.17.0"
@@ -15,17 +14,27 @@ const (
 	CloudHypervisorVersion = "54.0"
 )
 
-// ShippedVMMs answers the version of each VMM, by name, that the release tag
-// ships. A program knows only its own release's, so any other tag, and every
+// restored are the other versions of each VMM that a release ships beside the
+// one it boots Machines on, each to restore the VMs that version saved: the
+// versions the minor release before booted them on (ADR 0234). That release
+// ran the versions above, so there is none. Each is pinned in the VMM's
+// tooling/*/fetch.sh too.
+var restored = map[string][]string{Firecracker: nil, CloudHypervisor: nil}
+
+// ShippedVMMs answers the versions of each VMM, by name, whose saved VMs the
+// release tag restores, the one it boots Machines on first. A program knows only its own release's, so any other tag, and every
 // tag for a build that was not stamped, is an error.
-func ShippedVMMs(tag string) (map[string]string, error) {
+func ShippedVMMs(tag string) (map[string][]string, error) {
 	if version == "" {
 		return nil, fmt.Errorf("this program was built from a checkout and is of no release")
 	}
 	if !Same(version, tag) {
 		return nil, fmt.Errorf("this program is of %s and knows only that release's VMMs", version)
 	}
-	return map[string]string{Firecracker: FirecrackerVersion, CloudHypervisor: CloudHypervisorVersion}, nil
+	return map[string][]string{
+		Firecracker:     append([]string{FirecrackerVersion}, restored[Firecracker]...),
+		CloudHypervisor: append([]string{CloudHypervisorVersion}, restored[CloudHypervisor]...),
+	}, nil
 }
 
 // Same answers whether two tags name one release, a leading v or not. A tag
@@ -50,10 +59,12 @@ const AnnotationNodeVMMs = "mica.garam.sh/vmms"
 // message names both. It is absent otherwise (ADR 0211).
 const ConditionVMMReplaced = "mica.garam.sh/VMMReplaced"
 
-// VMM is a VMM's name and version, as micad reports them.
+// VMM is a VMM as micad reports it: its name, the version it boots Machines
+// on, and the other versions whose saved VMs it restores.
 type VMM struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name     string   `json:"name"`
+	Version  string   `json:"version"`
+	Restores []string `json:"restores,omitempty"`
 }
 
 // NodeVMMs is the value of AnnotationNodeVMMs.

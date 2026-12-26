@@ -3,6 +3,7 @@ package release
 import (
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,7 +19,7 @@ func TestShippedVMMs_AnswersOnlyForThisProgramsRelease(t *testing.T) {
 	for _, tag := range []string{"v0.2.0", "0.2.0"} {
 		vmms, err := ShippedVMMs(tag)
 		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"firecracker": FirecrackerVersion, "cloud-hypervisor": CloudHypervisorVersion}, vmms)
+		assert.Equal(t, map[string][]string{"firecracker": {FirecrackerVersion}, "cloud-hypervisor": {CloudHypervisorVersion}}, vmms)
 	}
 	_, err := ShippedVMMs("v0.2.1")
 	require.ErrorContains(t, err, "is of v0.2.0")
@@ -31,15 +32,23 @@ func TestShippedVMMs_AnswersOnlyForThisProgramsRelease(t *testing.T) {
 // The VMMs a release packs are the ones its fetch scripts pin, so a pin moved
 // without the version here would have upgrade-check compare another VMM.
 func TestVMMVersions_AreThePinnedOnes(t *testing.T) {
-	for _, c := range []struct{ script, pin, version string }{
-		{"../../tooling/firecracker/fetch.sh", "FIRECRACKER_VERSION", FirecrackerVersion},
-		{"../../tooling/cloud-hypervisor/fetch.sh", "CLOUD_HYPERVISOR_VERSION", CloudHypervisorVersion},
+	for _, c := range []struct{ name, script, pin, version string }{
+		{Firecracker, "../../tooling/firecracker/fetch.sh", "FIRECRACKER_VERSION", FirecrackerVersion},
+		{CloudHypervisor, "../../tooling/cloud-hypervisor/fetch.sh", "CLOUD_HYPERVISOR_VERSION", CloudHypervisorVersion},
 	} {
 		script, err := os.ReadFile(c.script)
 		require.NoError(t, err)
 		pin := regexp.MustCompile(`(?m)^` + c.pin + `=v(\S+)$`).FindSubmatch(script)
 		require.NotNil(t, pin, "%s pins %s", c.script, c.pin)
 		assert.Equal(t, string(pin[1]), c.version, c.script)
+
+		restores := regexp.MustCompile(`(?m)^` + strings.Replace(c.pin, "_VERSION", "_RESTORES", 1) + `="([^"]*)"$`).FindSubmatch(script)
+		require.NotNil(t, restores, "%s lists the versions it restores", c.script)
+		var pinned []string
+		for _, v := range strings.Fields(string(restores[1])) {
+			pinned = append(pinned, strings.TrimPrefix(v, "v"))
+		}
+		assert.ElementsMatch(t, restored[c.name], pinned, c.script)
 	}
 }
 

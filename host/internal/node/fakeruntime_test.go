@@ -60,10 +60,12 @@ type fakeRuntime struct {
 	snapCtrs map[string][]*fakeCtr
 	// vmms is the version of the VMM each machine runs in, where a test sets
 	// it, beside the Driver's, fakeVMM.
-	vmms    map[string]string
-	release uint32
-	files   map[string][]byte
-	patches []*v1alpha2.PatchFileRequest
+	vmms map[string]string
+	// restoredVMMs are the other VMM versions the node restores.
+	restoredVMMs []string
+	release      uint32
+	files        map[string][]byte
+	patches      []*v1alpha2.PatchFileRequest
 	// patchErr, when set, is what a patch of an existing file answers, after
 	// onPatch runs.
 	patchErr error
@@ -447,7 +449,7 @@ func (f *fakeRuntime) InspectMachine(_ context.Context, req *v1alpha2.InspectMac
 		Id: req.GetMachineId(), State: s, EntrypointEnd: f.ends[req.GetMachineId()],
 		Resources: &v1alpha2.Resources{CpuCount: 1, MemoryBytes: fakeMemory}, NetworkPolicy: f.policies[req.GetMachineId()],
 		GuestAgent: &v1alpha2.GuestAgent{Version: "fake", Features: []string{"terminal/v1"}},
-		Driver:     &v1alpha2.Driver{Name: "firecracker", Version: fakeVMM}, VmmVersion: f.vmms[req.GetMachineId()],
+		Driver:     &v1alpha2.Driver{Name: "firecracker", Version: fakeVMM, Restores: f.restoredVMMs}, VmmVersion: f.vmms[req.GetMachineId()],
 	}
 	for _, c := range f.ctrs[req.GetMachineId()] {
 		held := &v1alpha2.Container{Name: c.req.GetName(), KubernetesName: c.req.GetKubernetesName(), ImageDigest: c.req.GetImageDigest(), State: v1alpha2.ContainerState_CONTAINER_STATE_CREATED}

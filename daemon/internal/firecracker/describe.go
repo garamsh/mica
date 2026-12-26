@@ -74,9 +74,13 @@ func (d *Driver) process(spec machine.BootSpec, files []machine.File) (machine.P
 	if spec.Network.Tap != "" {
 		nodes = append(nodes, "/dev/net/tun")
 	}
+	vmm, err := d.cfg.files().Executable(spec.VMMVersion)
+	if err != nil {
+		return machine.ProcessDescription{}, err
+	}
 	return machine.ProcessDescription{
-		Executable:       d.cfg.Binary,
-		ExecutableSHA256: d.cfg.BinarySHA256,
+		Executable:       vmm.Binary,
+		ExecutableSHA256: vmm.SHA256,
 		Args:             []string{"--api-sock", vmmconfig.InRun(vmmconfig.APISocket), "--enable-pci", "--log-path", vmmconfig.InRun(logName)},
 		BootFiles:        files,
 		ReadFiles:        cpuReadFiles(runtime.GOARCH),

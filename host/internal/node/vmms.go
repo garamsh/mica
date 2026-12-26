@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/garamsh/mica/lib/release"
@@ -111,19 +113,19 @@ func vmmOf(ctx context.Context, runtime v1alpha2.RuntimeServiceClient) (release.
 	}
 	// A node's micad serves one Driver (docs/architecture/driver.md).
 	for _, d := range info.GetDrivers() {
-		return release.VMM{Name: d.GetDriver().GetName(), Version: d.GetDriver().GetVersion()}, nil
+		return release.VMM{Name: d.GetDriver().GetName(), Version: d.GetDriver().GetVersion(), Restores: d.GetDriver().GetRestores()}, nil
 	}
 	return release.VMM{}, errors.New("its micad names no Driver")
 }
 
-// vmmReplaced says how the VMM a Machine runs in differs from the one its node
-// restores Machines with, which then refuses a snapshot of it. It is empty
-// where they are the same, for a Machine that runs in none, and for a micad of
+// vmmReplaced says that a Machine runs in a VMM of a version its node does not
+// restore, which then refuses a snapshot of it. It is empty where the node
+// restores that version, for a Machine that runs in none, and for a micad of
 // a runtime API release before 15, which does not say.
 func vmmReplaced(m *v1alpha2.Machine) string {
 	runs, restores := m.GetVmmVersion(), m.GetDriver()
-	if runs == "" || runs == restores.GetVersion() {
+	if runs == "" || runs == restores.GetVersion() || slices.Contains(restores.GetRestores(), runs) {
 		return ""
 	}
-	return fmt.Sprintf("it runs in %s %s and the node restores a snapshot of %s alone", restores.GetName(), runs, restores.GetVersion())
+	return fmt.Sprintf("it runs in %s %s and the node restores a snapshot of %s alone", restores.GetName(), runs, strings.Join(append([]string{restores.GetVersion()}, restores.GetRestores()...), " or "))
 }

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/garamsh/mica/tooling/packages/internal/check"
+	"github.com/garamsh/mica/tooling/packages/internal/pkgfile"
 	"github.com/garamsh/mica/tooling/packages/internal/standin"
 )
 
@@ -350,4 +352,35 @@ func rewriteArch(t *testing.T, pkg, member string, edit func(string) string) {
 	require.NoError(t, w.Close())
 	require.NoError(t, zw.Close())
 	require.NoError(t, os.WriteFile(pkg, b.Bytes(), 0o644))
+}
+
+// A release that restores saved VMs with an earlier VMM version installs that version's binary in
+// the VMM's package and names it in vmm.json (ADR 0234). The control is the manifest as built.
+func TestDir_ChecksTheEarlierVMMVersionsAPackageRestores(t *testing.T) {
+	in := t.TempDir()
+	out, b, err := buildIn(t, tag, in, func() {
+		write(t, filepath.Join(in, "vmm/firecracker/restores/v1.16.2/firecracker"), "#!/bin/sh\necho earlier\n", 0o755)
+	})
+	require.NoError(t, err, "%s", b)
+	_, err = check.Dir(out, tag)
+	require.NoError(t, err, "the control: the packages as built")
+
+	deb := filepath.Join(out, "mica-vmm-firecracker_0.1.0~rc.1_amd64.deb")
+	p, err := pkgfile.Read(deb)
+	require.NoError(t, err)
+	const restored = "/usr/lib/mica/vmm/firecracker/restores/v1.16.2/firecracker"
+	require.Contains(t, p.Files, restored)
+	var m struct {
+		Restores []struct{ Version, Path, SHA256 string }
+	}
+	require.NoError(t, json.Unmarshal(p.Files["/usr/lib/mica/vmm/firecracker/vmm.json"].Data, &m))
+	require.Len(t, m.Restores, 1)
+	require.Equal(t, "v1.16.2", m.Restores[0].Version)
+	require.Equal(t, restored, m.Restores[0].Path)
+
+	rewriteDebFile(t, deb, "./usr/lib/mica/vmm/firecracker/vmm.json", func(s string) string {
+		return strings.Replace(s, m.Restores[0].SHA256, strings.Repeat("0", 64), 1)
+	})
+	_, err = check.Dir(out, tag)
+	require.ErrorContains(t, err, restored+" with SHA-256 "+strings.Repeat("0", 64))
 }
