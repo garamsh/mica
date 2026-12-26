@@ -1,0 +1,12 @@
+# What a workspace's operator, such as garam's, is granted on ModelProviders: it reads them, so it
+# can tell a caller which providers exist, and writes none. It is granted nothing on Secrets and
+# nothing in the egress gateway's namespace. An operator's chart makes its own Role from this;
+# controller/tests/modelprovider_rbac_test.go holds it to that.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mica-modelprovider-reader
+rules:
+  - apiGroups: [sandbox.garam.sh]
+    resources: [modelproviders]
+    verbs: [get, list, watch]

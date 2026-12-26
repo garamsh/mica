@@ -21,7 +21,7 @@ Checked by reading `deploy/helm/mica/`, `mica/internal/cluster/` and `mica/inter
 | 3 | the egress gateway | the chart |
 | 4 | each node's agent, then its shim | the chart rolls the node agent one node at a time; the shim is the node's (§Upgrade each node) |
 
-A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mica.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A program built from a checkout carries no release and is not checked.
+A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. The egress gateway's table is the exception across the change from `EgressRoute` to `ModelProvider` ([cluster-install.md](./cluster-install.md) §Moving from EgressRoute to ModelProvider). Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mica.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A program built from a checkout carries no release and is not checked.
 
 A snapshot taken under the previous minor, of a Suspended Sandbox, a VM asleep on the node's disk or a `SandboxSnapshot`, is restored under the current one only while these are as they were:
 
@@ -65,6 +65,8 @@ Check the new release's chart and images as [cluster-install.md](./cluster-insta
 helm upgrade mica oci://registry.garam.sh/mica/charts/mica --version <version> \
   --namespace mica-system --values <your values>
 ```
+
+**From a release that reads `EgressRoute`:** first do steps 1 to 3 of [cluster-install.md](./cluster-install.md) §Moving from EgressRoute to ModelProvider; under Argo CD with pruning, skipping step 1 deletes every `EgressRoute`.
 
 **From v0.3.3 or earlier:** the supervisor of those releases locks about 76 MiB of the Pod's memory limit, and a suspend of a VM that has used most of its memory can end in the kernel killing it, which loses its memory ([#1420](https://github.com/garamsh/mica/issues/1420)); `mica-computer` is the class seen to do so. A VM keeps the supervisor it started with, so after the upgrade a suspend of such a VM can be refused for want of room. The refusal leaves the VM running at the micad API; on Kubernetes the Pod then ends, after three failed attempts or the grace period of the Pod ([ADR 0202](../architecture/adr/0202-a-suspend-that-keeps-failing-ends-its-pod-without-its-memory-after-three-attempts-or-its-grace-period-a-suspends-take-runs-on-a-bound-of-its-own-and-a-pass-keeps-a-just-finished-suspends-snapshot-for-a-grace-amending-adr-0187-items-2-4-and-8.md)), without its memory, with a `SuspendMemoryNotKept` event that carries the reason. So after the upgrade, recreate every Pod started before it, after saving its work, **before** you suspend it or run `mica cluster suspend`. The RuntimeClasses' overhead is unchanged.
 

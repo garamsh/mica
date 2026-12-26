@@ -15,6 +15,7 @@ Checked by reading `deploy/helm/mica/`, `.github/workflows/release.yml` and `lib
 - The signing policy
 - Plugins in your own registry
 - Connecting the cluster to garam
+- Moving from EgressRoute to ModelProvider
 - Plain manifests
 - Uninstall
 
@@ -92,7 +93,7 @@ The chart makes no Secret holding a value of the operator's.
 | Secret | Namespace | What it holds |
 |---|---|---|
 | `gateway.keySecretName` (`sluice-keys`) | `gateway.namespace` (`mica-gateway`) | the gateway's X25519 private key: [cluster-keys.md](./cluster-keys.md) §The gateway's key |
-| each EgressRoute's `secretRef` | `gateway.namespace` | a model's or an API's key: [cluster-keys.md](./cluster-keys.md) §Registering a route |
+| each `ModelProvider`'s `secretRef` | `gateway.namespace` | a model API's key: [cluster-keys.md](./cluster-keys.md) §Registering a model API |
 | `node.nodeAPI.tlsSecretName` | the release's | the node API's serving pair (`kubernetes.io/tls`) from the operator's CA |
 | `gateway.events.tokenSecretName` | `gateway.namespace` | the bearer token, key `token`, sent to the CloudEvents sink |
 
@@ -166,7 +167,7 @@ kubectl -n <broker-namespace> get configmap <broker-ca> -o jsonpath='{.data.ca\.
 kubectl -n mica-gateway create configmap broker-ca --from-file=ca.crt=broker-ca.crt
 ```
 
-and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. garam's connector issues a new certificate each time it starts and replaces it every 60 days. sluice v0.1.0-dev.7, which this chart's `gateway.image.tag` names and `host/go.mod` pins, reads the CA file again at each new connection to the broker and keeps the connections open (garamsh/sluice#23, #25), so the gateway follows the ConfigMap with no restart. sluice v0.1.0-dev.3 and earlier read the file once, at start: a cluster that sets `gateway.image.tag` to one of them restarts it after the CA changes, `kubectl -n mica-gateway rollout restart daemonset/sluice`.
+and setting `tokenBroker.ca.configMap: broker-ca`, or have a tool such as trust-manager keep it there. A copy made by hand does not follow the broker's certificate when it is replaced. garam's connector issues a new certificate each time it starts and replaces it every 60 days. sluice v0.1.0-dev.8, which this chart's `gateway.image.tag` names and `host/go.mod` pins, reads the CA file again at each new connection to the broker and keeps the connections open (garamsh/sluice#23, #25), so the gateway follows the ConfigMap with no restart. sluice v0.1.0-dev.3 and earlier read the file once, at start: a cluster that sets `gateway.image.tag` to one of them restarts it after the CA changes, `kubectl -n mica-gateway rollout restart daemonset/sluice`.
 
 Our own test cluster's values are `deploy/helm/mica/ci/test-cluster-values.yaml`: Talos nodes with the state on a user volume at `/var/mnt/mica-state` without verity, and the taint `mica.garam.sh/bot`.
 
@@ -182,7 +183,7 @@ helm install mica mica-chart-<tag>.tgz --namespace mica-system --create-namespac
 
 `deploy/helm/mica` in a checkout is the same chart at version `0.0.0-dev`, whose images no release built.
 
-The chart installs the CRDs, the RuntimeClasses, agent-sandbox's controller, `mica-controller` and its webhooks, the node agent DaemonSet and the gateway DaemonSet. MICA's CRDs carry `helm.sh/resource-policy: keep`, so an uninstall leaves them and the objects of their kinds.
+The chart installs the CRDs, the RuntimeClasses, agent-sandbox's controller, `mica-controller` and its webhooks, the node agent DaemonSet and the gateway DaemonSet. MICA's CRDs carry `helm.sh/resource-policy: keep`, so an uninstall leaves them and the objects of their kinds, and `argocd.argoproj.io/sync-options: Prune=false`, so an Argo CD prune does too.
 
 ## Pod Security
 
@@ -216,7 +217,45 @@ Plugins your workspaces use come from the registry their references name. To ser
 
 ## Connecting the cluster to garam
 
-MICA does not connect to garam, and garam has no access to the cluster through MICA's chart. Connecting is garam's install, which you run on this cluster after MICA's: follow garam's setup guide, [garamsh/garam#2996](https://github.com/garamsh/garam/issues/2996). The values of MICA's chart a connection may set are `tokenBroker` (§The token broker's CA), `gateway.events.sink` with `gateway.events.tokenSecretName`, and `node.nodeAPI.authorization.authzen.url`; garam's guide says which it needs and what to put in them. garam reads the names of your `EgressRoute`s and never their keys ([cluster-keys.md](./cluster-keys.md)).
+MICA does not connect to garam, and garam has no access to the cluster through MICA's chart. Connecting is garam's install, which you run on this cluster after MICA's: follow garam's setup guide, [garamsh/garam#2996](https://github.com/garamsh/garam/issues/2996). The values of MICA's chart a connection may set are `tokenBroker` (§The token broker's CA), `gateway.events.sink` with `gateway.events.tokenSecretName`, and `node.nodeAPI.authorization.authzen.url`; garam's guide says which it needs and what to put in them. garam reads your `ModelProvider`s and never their keys ([cluster-keys.md](./cluster-keys.md)).
+
+## Moving from EgressRoute to ModelProvider
+
+A release that reads `ModelProvider` reads no `EgressRoute` ([ADR 0229](../architecture/adr/0229-a-model-api-is-a-cluster-scoped-modelprovider-which-takes-egressroutes-place-and-adds-no-host-to-the-workspaces-that-name-it.md)). An `EgressRoute` with `llm` becomes a `ModelProvider` of the same name, so no `EgressPolicy` changes: `hosts[0]` is `host`, the fields of `llm` move up into `spec`, `limits` goes, and `secretRef` stays. An `EgressRoute` without `llm` has no `ModelProvider`, and no credential is put in for it after the upgrade. A workspace no longer reaches a model API's host unless its policy's `hosts` name it.
+
+The CRD commands are checked by `controller/tests/chart_crd_test.go` against an API server. No step was run on a cluster with nodes, or under Argo CD.
+
+1. **Under Argo CD with pruning, keep the old CRD first.** A prune does not read `helm.sh/resource-policy`, and the new chart no longer holds this CRD, so without this the prune deletes it and every `EgressRoute`:
+
+   ```
+   kubectl annotate crd egressroutes.sandbox.garam.sh --overwrite argocd.argoproj.io/sync-options=Prune=false
+   ```
+
+2. **Apply the `ModelProvider` CRD alone**, from the new release's checked chart:
+
+   ```
+   tar -xzOf mica-chart-<tag>.tgz mica/files/crds/modelproviders.yaml | kubectl apply --server-side -f -
+   ```
+
+   Where Helm installs the chart, give the CRD to your release, or the upgrade refuses it with "invalid ownership metadata":
+
+   ```
+   kubectl label crd modelproviders.sandbox.garam.sh app.kubernetes.io/managed-by=Helm
+   kubectl annotate crd modelproviders.sandbox.garam.sh meta.helm.sh/release-name=mica meta.helm.sh/release-namespace=mica-system \
+     helm.sh/resource-policy=keep argocd.argoproj.io/sync-options=Prune=false
+   ```
+
+3. **Write the `ModelProvider`s** ([cluster-keys.md](./cluster-keys.md) §Registering a model API), beside the `EgressRoute`s, which stay. The release you run does not read them, so they show no `Ready` yet.
+4. **Upgrade the chart** ([cluster-upgrade.md](./cluster-upgrade.md) §Upgrade the chart). The new chart grants no node agent `egressroutes`, and its node agent and its gateway take a table only from each other, so until both are replaced on a node no table is set there: a new workspace reaches nothing through the gateway, a changed key is not applied, and after the gateway restarted no workspace reaches anything.
+5. **Check.** `kubectl get modelproviders` shows each `Ready` `True` `Accepted`. From a workspace whose policy names one, a model request at the LLM listener is answered, and a request to the provider's host, where the policy's `hosts` do not name it, is refused.
+6. **Delete the old kind**, once you will not go back:
+
+   ```
+   kubectl delete egressroutes --all
+   kubectl delete crd egressroutes.sandbox.garam.sh
+   ```
+
+**Going back**, before step 6, is the previous release's chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back): the `EgressRoute`s are still there and it reads them. The `ModelProvider`s stay, unread. The same gap opens in this direction: the previous chart grants no node agent `modelproviders`, so no table is set on a node until both are replaced. After step 6, apply the previous chart first, then write the `EgressRoute`s again.
 
 ## Plain manifests
 
@@ -227,14 +266,14 @@ MICA does not connect to garam, and garam has no access to the cluster through M
 The rehearsal on a k3s node (garamsh/mica#1119) ran `helm uninstall` and `apt purge mica-node` and found the k3s template, `/var/lib/mica`, `/run/mica` and the CRDs left. The commands below that remove those were not run.
 
 1. Delete the workspaces (`SandboxClaim`s, `SandboxWarmPool`s and `Sandbox`es) while the chart still runs.
-2. `helm uninstall mica --namespace mica-system`. It deletes the gateway's namespace with the Secrets in it, the gateway's key and the routes' keys among them, so keep a copy of any you need.
+2. `helm uninstall mica --namespace mica-system`. It deletes the gateway's namespace with the Secrets in it, the gateway's key and the providers' keys among them, so keep a copy of any you need.
 3. On each node, remove the package where one was installed, `sudo apt purge mica-node` or `sudo dnf remove mica-node`, then the directories the chart's Pods wrote: `sudo rm -rf /var/lib/mica /run/mica /var/lib/sluice/state /run/sluice`. Where you set `node.stateDir`, remove that directory in place of `/var/lib/mica`. A Talos node has no shell, and this step does not cover it.
 4. On a k3s node, remove the template you copied, `sudo rm /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl`, or only the two `runtimes` tables you added to a template of your own, then restart `k3s` or `k3s-agent`. On a kubeadm node, restart containerd.
 5. Delete the CRDs, which Helm keeps. **Deleting a CRD deletes every object of its kind in the cluster.** Leave agent-sandbox's four, the last four below, where anything else uses them.
 
    ```
    kubectl delete crd \
-     egresspolicies.sandbox.garam.sh egressroutes.sandbox.garam.sh \
+     egresspolicies.sandbox.garam.sh modelproviders.sandbox.garam.sh \
      sandboxsnapshots.sandbox.garam.sh trustpolicies.sandbox.garam.sh \
      sandboxes.agents.x-k8s.io sandboxclaims.extensions.agents.x-k8s.io \
      sandboxtemplates.extensions.agents.x-k8s.io sandboxwarmpools.extensions.agents.x-k8s.io

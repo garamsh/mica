@@ -95,7 +95,7 @@ The whole cluster moves at once. The two charts cannot run side by side: both ma
    | `node.image.repository`, `controller.image.repository` | `registry.garam.sh/mvmd/mvm-node`, `.../mvm-controller` | `registry.garam.sh/mica/mica-node`, `.../mica-controller` |
    | `gateway.namespace` | `mvmd-gateway` | `mica-gateway` |
 
-6. **Install the new chart** as [cluster-install.md](./cluster-install.md) §Install says. It refuses while a labelled node reports no `mica-light` and `mica-computer`. Then make the Secrets again in `mica-gateway` and `mica-system`. An `EgressRoute` names its Secret without a namespace, so it needs no edit.
+6. **Install the new chart** as [cluster-install.md](./cluster-install.md) §Install says. It refuses while a labelled node reports no `mica-light` and `mica-computer`. Then make the Secrets again in `mica-gateway` and `mica-system`. A release that reads `ModelProvider` reads no `EgressRoute`: write a `ModelProvider` for each model route ([cluster-install.md](./cluster-install.md) §Moving from EgressRoute to ModelProvider).
 7. **Change the `TrustPolicy`** where it names our release workflow: the identity is `garamsh/mica` in place of `garamsh/mvmd`. With `requireSignature` on, our new plugins are refused until it does.
 8. **Change the callers** (§What callers change) and start them again.
 

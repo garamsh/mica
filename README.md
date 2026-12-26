@@ -4,7 +4,7 @@ MICA (Modular Isolated Computer Architecture) runs isolated computers. Each one 
 
 MICA runs on one Linux host, or on a Kubernetes cluster you run.
 
-The target of MICA v0.4.0 is a computer that a person, a program or an agent can ask what it offers, and use its commands, files and chosen devices (screen, pointer, keyboard, sound) through one contract, on a cluster or on one host. It is accepted and not built: [docs/architecture/target.md](./docs/architecture/target.md).
+The target of MICA v0.5.0 is a computer that a person, a program or an agent can ask what it offers, and use its commands, files and chosen devices (screen, pointer, keyboard, sound) through one contract, on a cluster or on one host. It is accepted and not built: [docs/architecture/target.md](./docs/architecture/target.md).
 
 ## What works today
 

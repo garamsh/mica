@@ -163,7 +163,7 @@ controller:
         name: ""
 
 # The egress gateway, sluice (ADR 0151), a DaemonSet in a namespace of its own, which also holds
-# its key Secret and the EgressRoutes' Secrets (ADR 0175).
+# its key Secret and the ModelProviders' Secrets (ADR 0229).
 gateway:
   enabled: true
   namespace: mica-gateway
@@ -177,7 +177,7 @@ gateway:
   image:
     repository: registry.garam.sh/sluice
     # The sluice release MICA pins (host/go.mod's sluice egressapi); the chart test holds the two equal.
-    tag: v0.1.0-dev.7
+    tag: v0.1.0-dev.8
     pullPolicy: IfNotPresent
   # The Secret in the gateway's namespace holding the gateway's private keys, one X25519 PKCS#8
   # PEM per key (docs/operations/cluster-keys.md §The gateway's key). The operator makes it.
@@ -230,7 +230,7 @@ gateway:
 
 # The app token broker the caller runs (ADR 0174): its address, unix:///<path> or
 # dns:///<host>:<port>, and the audience of the gateway's projected ServiceAccount token it checks.
-# Empty installs no broker setting, and a route naming a connection is refused.
+# Empty installs no broker setting.
 tokenBroker:
   address: ""
   audience: ""

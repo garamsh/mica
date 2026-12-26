@@ -68,10 +68,10 @@ rules:
     resources: [sandboxsnapshots/status]
     verbs: [patch]
   - apiGroups: [sandbox.garam.sh]
-    resources: [egresspolicies, egressroutes]
+    resources: [egresspolicies, modelproviders]
     verbs: [list]
   - apiGroups: [sandbox.garam.sh]
-    resources: [egressroutes/status]
+    resources: [modelproviders/status]
     verbs: [patch]
   - apiGroups: [sandbox.garam.sh]
     resources: [trustpolicies]
@@ -133,7 +133,7 @@ subjects:
     namespace: {{ $ns }}
 {{- if .Values.gateway.enabled }}
 ---
-{{- /* The EgressRoutes' keys, which mica-node alone reads and seals to the gateway's key (ADR 0175). */}}
+{{- /* The ModelProviders' keys, which mica-node alone reads and seals to the gateway's key (ADR 0229). */}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

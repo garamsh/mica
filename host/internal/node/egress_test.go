@@ -120,16 +120,16 @@ var (
 // newEgress runs the test Pod, team-a/ws-1 of uid uid-1, whose VM has
 // vmAddress, under a Pod annotated with policy (none when empty), beside the
 // EgressPolicy web of team-a and one of the same name in team-b. It reads no
-// EgressRoute.
+// ModelProvider.
 func newEgress(t *testing.T, policy string) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
 	t.Helper()
 	return newEgressWith(t, policy, nil, testLog())
 }
 
-// newEgressWith is newEgress whose Egress reads routes, with the Secrets of
-// the namespace sluice, unless routes is nil, and logs to log. Its gateway
+// newEgressWith is newEgress whose Egress reads providers, with the Secrets of
+// the namespace sluice, unless providers is nil, and logs to log. Its gateway
 // holds a key.
-func newEgressWith(t *testing.T, policy string, routes *fakeRoutes, log *slog.Logger) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
+func newEgressWith(t *testing.T, policy string, providers *fakeProviders, log *slog.Logger) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
 	t.Helper()
 	rt := newFakeRuntime()
 	rt.prefixes = []string{"10.77.0.0/24", "fd77::/64"}
@@ -153,9 +153,9 @@ func newEgressWith(t *testing.T, policy string, routes *fakeRoutes, log *slog.Lo
 	require.NoError(t, err)
 	gw := &fakeGateway{key: key}
 	opts := EgressOptions{Listen: egressListen, Forbidden: []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")}}
-	var store EgressRouteStore
-	if routes != nil {
-		opts.SecretNamespace, store = "sluice", routes
+	var store ModelProviderStore
+	if providers != nil {
+		opts.SecretNamespace, store = "sluice", providers
 	}
 	return NewEgress(shim, pods, nil, policies, store, gw, opts, time.Hour, log), gw, policies, rt
 }
@@ -166,9 +166,11 @@ func TestEgress_GivesTheGatewayEachVMByItsAddressWithTheHostsOfItsPodsPolicy(t *
 
 	table := gw.table(t)
 	assert.Equal(t, egressListen, table.Listen)
-	assert.Equal(t, []netip.Prefix{
-		netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("10.77.0.0/24"), netip.MustParsePrefix("fd77::/64"),
-	}, table.Forbidden, "the configured prefixes and the Machine prefixes micad reports")
+	assert.Equal(t, []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")}, table.Forbidden, "the configured prefixes")
+	assert.Equal(t, []netip.Prefix{netip.MustParsePrefix("10.77.0.0/24"), netip.MustParsePrefix("fd77::/64")},
+		table.WorkspacePrefixes, "the Machine prefixes micad reports")
+	_, err := table.Check()
+	require.NoError(t, err, "the gateway takes the table")
 	assert.Equal(t, []egressapi.Workspace{{ID: "uid-1", Source: vmAddress, Hosts: []string{"example.org", "*.github.com", "example.org:80"}}},
 		table.Workspaces, "the VM by its IPv4 address and its Pod's uid, with the hosts of its namespace's policy, not team-b's of the same name")
 }

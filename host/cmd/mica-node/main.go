@@ -6,7 +6,7 @@
 // endpoint and the guest's health (ADR 0118 items 2 and 4), sleeps an idle
 // VM in memory or on the node's disk (ADR 0167), gives the egress gateway
 // its VMs and the hosts of their EgressPolicies (ADR 0118 items 6 and 7) and
-// the EgressRoutes those name (ADR 0175), reclaims from each handler's micad
+// the ModelProviders those name (ADR 0229), reclaims from each handler's micad
 // what nothing owns any more after a grace (ADR 0176), and serves its metrics
 // and exports its spans as ADR 0161 says.
 package main
@@ -96,7 +96,7 @@ func run() error {
 		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which micad's network.gateway.address names; required with --egress-control")
 		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's micad reports, such as the node's LAN")
-		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the credentials of the EgressRoutes, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no route")
+		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the keys of the ModelProviders, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no provider")
 		keepGrace  = flag.Duration("suspend-keep-grace", node.DefaultSuspendKeepGrace, "how long after a Suspended Sandbox's VM was kept the node agent keeps its snapshot though the Sandbox read does not yet name it or show it Suspended; above zero")
 		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's micad; above zero")
 		bakeBudget = flag.String("template-disk-budget", "0", "the most disk, as a Kubernetes quantity such as 20Gi, the node's template snapshots hold together, the least used dropped first past it; 0 is no budget")

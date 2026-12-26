@@ -303,7 +303,7 @@ test-cloud-hypervisor: guest-initrd $(GUEST_VMLINUX)
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
 # test-controller runs mica-controller's webhooks, wired as the binary wires them, the
-# EgressRoute reader role's refusals, and the install bundle's chart (deploy/helm/mica: helm lint,
+# ModelProvider reader role's refusals, and the install bundle's chart (deploy/helm/mica: helm lint,
 # its checks' refusals, and every object it renders created on the API server, whose RBAC is then
 # asked by SubjectAccessReview) against the API server and etcd of envtest, with agent-sandbox's
 # CRDs from the module controller/go.mod pins. It needs helm on the PATH and the envtest binaries of
@@ -339,7 +339,8 @@ envtest-assets:
 # tests serve themselves. The tests pull images through the runtime API, read what the converter
 # microVM made, and check the pre-boot check of the cache. One runs a Pod through the pinned
 # containerd's CRI plugin and crictl (tooling/containerd/fetch.sh), the built shim and the built
-# mica-node onto that micad, as on a cluster node. They run as root, and under passwordless
+# mica-node onto that micad, as on a cluster node. host/internal/node's own run the node agent's table through
+# the pinned gateway. They run as root, and under passwordless
 # sudo when this user is not; they need read and write access to /dev/kvm, under Cloud Hypervisor
 # the host's virtiofsd at /usr/libexec/virtiofsd, and a Linux with fs-verity on ext4 and loop
 # mounts. Like test-firecracker, it is not part of ci and a missing
@@ -362,6 +363,12 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	(cd daemon && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad ./cmd/micad && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/micad-supervisor ./cmd/micad-supervisor); \
 	(cd shim && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/containerd-shim-mica-v2 ./cmd/containerd-shim-mica-v2); \
 	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node); \
+	v=$$(cd host && go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi); \
+	case "$$v" in *.20????????????-*) v=$${v##*-};; esac; \
+	rm -rf e2e/target/sluice-source; git clone -q https://github.com/garamsh/sluice e2e/target/sluice-source; \
+	git -C e2e/target/sluice-source checkout -q "$$v"; \
+	(cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/sluice ./cmd/sluice); \
+	export MICA_E2E_SLUICE=$(CURDIR)/e2e/target/sluice; \
 	tooling/containerd/fetch.sh tooling/containerd/target; \
 	set -a; . tooling/containerd/target/inputs.env; set +a; \
 	export MICA_E2E_SHIM=$(CURDIR)/e2e/target/containerd-shim-mica-v2; \
@@ -384,6 +391,8 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	export FSCK_EROFS=$(CURDIR)/$(EROFS_UTILS)/fsck.erofs; \
 	log=$$(mktemp); trap 'rm -f "$$log"' EXIT; \
 	if ! (cd e2e && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) -run '^TestE2E_' ./...) >"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	root=; [ "$$(id -u)" = 0 ] || root='-exec=sudo -n -E'; \
+	if ! (cd host && go test -tags e2e_real -count=1 -v -timeout $(E2E_TIMEOUT) $${root:+"$$root"} -run '^TestE2E_' ./internal/node/) >>"$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
 	n=$$(grep -c '^--- PASS: TestE2E_' "$$log" || true); \
 	echo "$@: $$n test(s) passed under $(E2E_DRIVER), selected by -run '^TestE2E_' under the e2e_real tag"; \

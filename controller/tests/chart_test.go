@@ -762,11 +762,11 @@ func assertAccess(t *testing.T, cl client.Client) {
 		want bool
 	}{
 		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egresspolicies", Verb: "list"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Verb: "list"}, true},
-		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Subresource: "status", Verb: "patch", Name: "anthropic"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "modelproviders", Verb: "list"}, true},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "modelproviders", Subresource: "status", Verb: "patch", Name: "anthropic"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "mica-gateway", Name: "anthropic-key"}, true},
 		{node, authorizationv1.ResourceAttributes{Resource: "secrets", Verb: "get", Namespace: "team-a", Name: "anthropic-key"}, false},
-		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "egressroutes", Verb: "update", Name: "anthropic"}, false},
+		{node, authorizationv1.ResourceAttributes{Group: "sandbox.garam.sh", Resource: "modelproviders", Verb: "update", Name: "anthropic"}, false},
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Verb: "get", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "agents.x-k8s.io", Resource: "sandboxes", Subresource: "status", Verb: "patch", Namespace: "team-a"}, true},
 		{node, authorizationv1.ResourceAttributes{Group: "extensions.agents.x-k8s.io", Resource: "sandboxtemplates", Verb: "get", Namespace: "team-a"}, true},

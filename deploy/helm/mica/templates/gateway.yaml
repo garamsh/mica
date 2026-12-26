@@ -1,7 +1,7 @@
 {{- /*
 The egress gateway, sluice at the release MICA pins (ADR 0151), one per selected node on the host's
-network, in a namespace of its own that holds its key Secret and the EgressRoutes' Secrets
-(ADR 0175). It reads no API object; its control socket, which mica-node sets the table on, is on the
+network, in a namespace of its own that holds its key Secret and the ModelProviders' Secrets
+(ADR 0229). It reads no API object; its control socket, which mica-node sets the table on, is on the
 node at /run/sluice. It runs as root with no capability by default (gateway.podSecurityContext and
 gateway.securityContext), so it owns the node directories it writes and reads its keys at mode 0400.
 */ -}}

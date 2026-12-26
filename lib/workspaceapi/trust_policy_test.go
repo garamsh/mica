@@ -24,6 +24,7 @@ type schema struct {
 	MaxLength  int               `json:"maxLength"`
 	Pattern    string            `json:"pattern"`
 	Enum       []string          `json:"enum"`
+	Required   []string          `json:"required"`
 }
 
 type crd struct {

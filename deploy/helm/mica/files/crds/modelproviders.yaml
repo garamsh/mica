@@ -1,0 +1,149 @@
+# The ModelProvider CRD. MICA's chart installs it; the Go type is model_provider.go, and
+# model_provider_test.go holds the two to the same fields.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: modelproviders.sandbox.garam.sh
+spec:
+  group: sandbox.garam.sh
+  scope: Cluster
+  names:
+    kind: ModelProvider
+    listKind: ModelProviderList
+    plural: modelproviders
+    singular: modelprovider
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Host
+          type: string
+          jsonPath: .spec.host
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Reason
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].reason
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: >-
+            A model API the cluster's administrator lets workspaces use: where it is, the models it
+            allows, and the Secret of the egress gateway's namespace that holds its key, never the
+            key itself. Its key is put in only at the gateway's LLM listener, for a workspace whose
+            EgressPolicy names it by its name, a DNS label, and for a model it allows. A workspace
+            sends "{sandbox-route:<name>}" in place of the key.
+          type: object
+          required: [spec]
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 63
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+            spec:
+              type: object
+              required: [provider, host, secretRef, allowedModels]
+              properties:
+                provider:
+                  description: The form of the model API.
+                  type: string
+                  enum: [anthropic, openai]
+                host:
+                  description: >-
+                    The model API's host: one lowercase DNS name, followed by ":<port>" for a port
+                    other than 443. It may resolve to an address of the cluster's own network,
+                    which the LLM listener alone then reaches.
+                  type: string
+                  maxLength: 259
+                  pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$'
+                basePath:
+                  description: >-
+                    The path on the host below which the model API is, such as "/api": the gateway
+                    sends a workspace's /v1/messages to <basePath>/v1/messages. Absent, the host's
+                    root.
+                  type: string
+                  maxLength: 1024
+                  pattern: "^(/([!\"$&-\\-0->@-\\[\\]-~][!\"$&-.0->@-\\[\\]-~]*|\\.[!\"$&-\\-0-:<->@-\\[\\]-~][!\"$&-.0->@-\\[\\]-~]*\
+                    |\\.\\.[!\"$&-.0-:<->@-\\[\\]-~][!\"$&-.0->@-\\[\\]-~]*))+$"
+                secretRef:
+                  description: >-
+                    The key of a Secret of the egress gateway's namespace that holds the model API's
+                    key. It names no namespace.
+                  type: object
+                  required: [name, key]
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                    key:
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                allowedModels:
+                  description: The models a workspace may ask for, by the names the model API gives them.
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 128
+                keyHeader:
+                  description: >-
+                    The header the key goes in, the second as a bearer token. Absent, the provider's
+                    own, x-api-key for anthropic and authorization for openai.
+                  type: string
+                  enum: [x-api-key, authorization]
+                remoteTools:
+                  description: >-
+                    With deny, the gateway refuses a request that asks the model API to run, fetch or
+                    store something itself, such as a web search, an MCP server, a plugin or an image
+                    by URL, which carries the prompt around the workspace's egress policy. Absent,
+                    allow.
+                  type: string
+                  enum: [allow, deny]
+            status:
+              type: object
+              properties:
+                conditions:
+                  description: >-
+                    Ready is True with the reason Accepted when the gateway can use the provider, and
+                    False with the reason KeyMissing or Rejected when it cannot. No condition holds a
+                    value or a part of one.
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                        enum: ["True", "False", "Unknown"]
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
