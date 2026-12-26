@@ -116,8 +116,13 @@ node:
     vcpus: 1
     memory: 1Gi
     rootDisk: 16Gi
-  # Prefixes no destination of the gateway's may resolve into, such as the nodes' LAN.
+  # The installation's own ranges, such as its service, Pod and node networks: no destination of
+  # the gateway's may resolve into one. A workspace whose EgressPolicy sets internet reaches the
+  # internet only when this is not empty.
   egressForbidden: []
+  # The destinations inside those ranges a workspace may still reach, each name:port; a workspace
+  # reaches one when its EgressPolicy's hosts name it, without a port standing for 443 (ADR 0231).
+  egressInternal: []
   # The address mica-node's metrics are served on, host:port; empty serves none.
   metricsAddress: ""
   resources: {}
@@ -195,6 +200,14 @@ gateway:
     httpPort: 3180
     tlsPort: 3443
     dnsPort: 3053
+    # Where micad sends a workspace's TCP to every other port but 25 (ADR 0231); 0 sends none.
+    # It is used only with a gateway release that serves it, v0.1.0-dev.8 or later.
+    tcpPort: 3181
+  # What one workspace may hold open at the gateway at once, and how long a connection that carries
+  # nothing is kept, such as 1h; empty leaves the gateway's defaults, 1024 and 2h4m. They need a
+  # gateway release of v0.1.0-dev.8 or later.
+  maxConnections: ""
+  idleTimeout: ""
   # The CloudEvents sink, an http or https URL, the gateway sends usage and limits to (ADR 0118
   # item 6); empty sends none, and the other values here then stay empty. One sink per gateway
   # (sluice ADR 0006). The bearer token sent with the events is one of two, or none: the key token

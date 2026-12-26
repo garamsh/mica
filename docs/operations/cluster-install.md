@@ -16,6 +16,8 @@ Checked by reading `deploy/helm/mica/`, `.github/workflows/release.yml` and `lib
 - Plugins in your own registry
 - Connecting the cluster to garam
 - Moving from EgressRoute to ModelProvider
+- Turning on internet egress
+- What the gateway holds open
 - Plain manifests
 - Uninstall
 
@@ -110,6 +112,10 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `node.handlers.<handler>.config` | each handler's micad configuration over the chart's defaults: the defaults name the image's VMM, kernel and initrds, whose paths and digests the handler's init container reads from the image's `guest.json` and `vmm.json` at each start of the Pod, so a value here only overrides; `vmm_uid_range` and `network` are each handler's own |
 | `node.nodeAPI` | the node API's serving pair, authentication, authorization (an AuthZEN decision server in `authorization.authzen.url`, optional) and preview URL template |
 | `gateway.listenAddress` | the node address the gateway listens on; set, the node agent sets the gateway's table and each handler's micad sends its workspaces there, to the ports of `gateway.transparent` |
+| `node.egressForbidden` | the installation's own ranges, such as its service, Pod and node networks, as CIDRs; no workspace reaches into one, and without any no workspace reaches the internet |
+| `node.egressInternal` | the destinations inside those ranges a workspace may reach, each `name:port`; its `EgressPolicy`'s `hosts` must name one too, without a port standing for 443 |
+| `gateway.transparent.tcpPort` (3181) | the gateway's listener for a workspace's TCP to other ports than 80, 443 and 53; 0 leaves that TCP to the Machine's policy. Internet egress needs it and a `gateway.image.tag` of `v0.1.0-dev.8` or later ([ADR 0231](../architecture/adr/0231-a-workspace-reaches-the-internet-and-its-app-connections-through-the-gateway-which-takes-its-other-tcp-amending-adr-0173-items-2-3-and-6.md)) |
+| `gateway.maxConnections`, `gateway.idleTimeout` | the connections one workspace may hold at the gateway at once (1024), and how long a silent one is kept (2h4m); §What the gateway holds open |
 | `gateway.podSecurity`, `podSecurity` | the Pod Security Admission labels `enforce`, `audit` and `warn` of the gateway's namespace and of the release's namespace (§Pod Security), each `privileged` by default; a mode set to `""` puts no label |
 | `gateway.events.sink` | the CloudEvents sink of the gateway's usage and limits, an `http` or `https` URL; one per gateway |
 | `gateway.events.tokenSecretName`, `gateway.events.audience` | the bearer token sent with the events, from a Secret (§The Secrets the operator makes first) or a projected token of the ServiceAccount `sluice` of `gateway.namespace` for that audience, which the kubelet refreshes; one of the two, or neither |
@@ -256,6 +262,16 @@ The CRD commands are checked by `controller/tests/chart_crd_test.go` against an 
    ```
 
 **Going back**, before step 6, is the previous release's chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back): the `EgressRoute`s are still there and it reads them. The `ModelProvider`s stay, unread. The same gap opens in this direction: the previous chart grants no node agent `modelproviders`, so no table is set on a node until both are replaced. After step 6, apply the previous chart first, then write the `EgressRoute`s again.
+
+## Turning on internet egress
+
+Set `node.egressForbidden` to every range of the installation's own, and `node.egressInternal` to what a workspace may still reach inside them. The node agent and the gateway are upgraded together, by the chart: a gateway before the release the chart pins refuses the node agent's table, so keep `gateway.image.tag` at the chart's own unless it is later. `kubectl get runtimeclass mica-light -o yaml` then shows `internet-egress/v1` in its capabilities, and a workspace whose `EgressPolicy` sets `internet: true` reaches public addresses. Upgrade in the order of §Moving from EgressRoute to ModelProvider when you come from a release that reads `EgressRoute`.
+
+## What the gateway holds open
+
+One gateway serves every workspace of its node, and each connection it carries is two file descriptors, the workspace's side and the destination's. A node of N workspaces that each use their whole bound needs about `2 × N × gateway.maxConnections` descriptors: 204,800 for 100 workspaces at 1024. The chart sets no file limit, so the gateway has what the container runtime gives it. Read it on a node with `grep 'open files' /proc/$(pidof sluice)/limits`. A limit too low does not stop the gateway: it lowers what a workspace may hold and logs `egress holds fewer connections than it is asked to`. Then raise the runtime's limit or lower `gateway.maxConnections`.
+
+The chart sets no memory limit on the gateway either. Its memory per connection has not been measured; where you set one in `gateway.resources`, plan on 0.1 MiB for each connection you expect open at once, above what the gateway holds at rest, and watch for restarts.
 
 ## Plain manifests
 

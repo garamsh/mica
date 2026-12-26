@@ -79,6 +79,21 @@ func l4protoIs(proto byte) []expr.Any {
 	return []expr.Any{&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1}, cmp(expr.CmpOpEq, []byte{proto})}
 }
 
+func l4protoNot(proto byte) []expr.Any {
+	return []expr.Any{&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1}, cmp(expr.CmpOpNeq, []byte{proto})}
+}
+
+// addrNot matches a header address that is not a.
+func addrNot(a netip.Addr, daddr bool) []expr.Any {
+	offset, length := headerAddress(a, daddr)
+	return []expr.Any{payload(expr.PayloadBaseNetworkHeader, offset, length), cmp(expr.CmpOpNeq, a.AsSlice())}
+}
+
+// portNot matches a destination port that is not port.
+func portNot(port uint16) []expr.Any {
+	return []expr.Any{payload(expr.PayloadBaseTransportHeader, 2, 2), cmp(expr.CmpOpNeq, be16(port))}
+}
+
 func etherSaddrIs(mac net.HardwareAddr) []expr.Any {
 	return []expr.Any{payload(expr.PayloadBaseLLHeader, 6, 6), cmp(expr.CmpOpEq, mac)}
 }

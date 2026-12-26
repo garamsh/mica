@@ -204,7 +204,11 @@ data:
   }}
   {{- $t := $.Values.gateway.transparent }}
   {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
-  {{- $_ := set $set "network" (dict "gateway" (dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort))) }}
+  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
+  {{- if include "mica.gatewayTCP" $ }}
+  {{- $_ := set $gateway "tcp_port" $t.tcpPort }}
+  {{- end }}
+  {{- $_ := set $set "network" (dict "gateway" $gateway) }}
   {{- end }}
   {{- $doc := mustMergeOverwrite $defaults (deepCopy ($handler.config | default dict)) $set | toPrettyJson }}
   {{- /* A "{{" of the values is written as the text it is before the actions go in. */}}
@@ -366,6 +370,9 @@ spec:
             - --egress-secret-namespace={{ .Values.gateway.namespace }}
             {{- with .Values.node.egressForbidden }}
             - --egress-forbidden={{ join "," . }}
+            {{- end }}
+            {{- with .Values.node.egressInternal }}
+            - --egress-internal={{ join "," . }}
             {{- end }}
             {{- end }}
           env:

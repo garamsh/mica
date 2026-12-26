@@ -172,3 +172,121 @@ func TestGateway_DropsAMachinesOtherUDPAndICMPAndIPv6(t *testing.T) {
 		}
 	})
 }
+
+const gatewayTCP = 19000
+
+func withTCPGateway(cfg hostnet.Config) hostnet.Config {
+	cfg = withGateway(cfg)
+	cfg.Gateway.TCPPort = gatewayTCP
+	return cfg
+}
+
+// tcp4 is syn4 with other TCP flags.
+func tcp4(dst, src net.HardwareAddr, from, to netip.Addr, sport, dport uint16, flags byte) []byte {
+	s := make([]byte, 20)
+	binary.BigEndian.PutUint16(s, sport)
+	binary.BigEndian.PutUint16(s[2:], dport)
+	binary.BigEndian.PutUint32(s[4:], 1)
+	s[12], s[13] = 5<<4, flags
+	binary.BigEndian.PutUint16(s[14:], 65535)
+	binary.BigEndian.PutUint16(s[16:], pseudoChecksum(from, to, 6, s))
+	return ethernet(dst, src, 0x0800, ipv4Packet(from, to, 6, s))
+}
+
+// reachesOutside reports whether the guest's frame comes out of the uplink as a packet to dst of
+// the protocol. With the gateway's TCP port set nothing of a Machine's leaves, so there is no
+// control frame to wait for: the caller shows the frame leaving without the gateway, or answered.
+func (g *guest) reachesOutside(frame []byte, dst netip.Addr, proto byte) bool {
+	g.l.outside.drain()
+	g.port.send(frame)
+	return g.l.outside.receives(func(s seen) bool { return s.dst == dst && s.proto == proto })
+}
+
+// ADR 0231: with the gateway's TCP port set, a Machine's TCP to any other port goes to that
+// listener and is answered from the address it was sent to, though its policy would let it leave.
+// Port 25 goes nowhere, and the gateway's own address is left as it is.
+func TestGateway_SendsTheRestOfAMachinesTCPButPort25ToTheTCPListener(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, withTCPGateway(ipv4Only()))
+		g := l.start("m", open())
+		for _, port := range []int{gatewayTCP, gatewayProxy, gatewayProxy + 1} {
+			listenTCP(t, port)
+		}
+		gw := l.cfg.IPv4Gateway
+
+		assert.True(t, g.answered(outside4, 40001, 22), "port 22 is answered by the gateway's TCP listener")
+		assert.True(t, g.answered(other4, 40002, 8080), "and so is any other port")
+		assert.False(t, g.reachesOutside(syn4(g.hostMAC, g.mac, g.ip4, outside4, 40003, 22), outside4, 6), "port 22 does not leave the node")
+		assert.False(t, g.answered(outside4, 40004, 25), "port 25 is not answered")
+		assert.False(t, g.reachesOutside(syn4(g.hostMAC, g.mac, g.ip4, outside4, 40005, 25), outside4, 6), "nor does it leave")
+		assert.True(t, g.answered(gw, 40006, gatewayProxy), "the proxy is reached at its own port")
+		assert.False(t, g.answered(gw, 40007, gatewayProxy+1), "another port of the gateway's address is not sent to the listener")
+	})
+}
+
+// A TCP packet connection tracking finds invalid is not translated, so nothing but the drop of
+// it keeps it from leaving by a policy that allows its destination. The control is the SYN of
+// the same ports, which the listener answers.
+func TestGateway_DropsAMachinesInvalidTCP(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, withTCPGateway(ipv4Only()))
+		g := l.start("m", open())
+		listenTCP(t, gatewayTCP)
+		require.True(t, g.answered(outside4, 40001, 22), "control")
+
+		const synFin = 0x03
+		assert.False(t, g.reachesOutside(tcp4(g.hostMAC, g.mac, g.ip4, outside4, 40002, 22, synFin), outside4, 6))
+	})
+}
+
+// A protocol that is neither TCP, UDP nor ICMP has no way through the gateway, so it is dropped
+// though the policy allows it. The control is the same Machine before the gateway is configured.
+func TestGateway_DropsAMachinesOtherProtocols(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, ipv4Only())
+		g := l.start("m", open())
+		frames := map[string]struct {
+			proto byte
+			body  []byte
+		}{
+			"the experimental 253": {253, []byte{0, 0, 0, 0}},
+			"ESP":                  {50, []byte{0, 0, 1, 0, 0, 0, 0, 1}},
+		}
+		frame := func(proto byte, body []byte) []byte {
+			return ethernet(g.hostMAC, g.mac, 0x0800, ipv4Packet(g.ip4, outside4, proto, body))
+		}
+		for name, f := range frames {
+			require.True(t, g.reachesOutside(frame(f.proto, f.body), outside4, f.proto), "control: without the gateway, %s leaves", name)
+		}
+
+		n, err := hostnet.New(withTCPGateway(ipv4Only()))
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = n.Reconcile(context.Background(), nil) })
+		lost, err := n.Reconcile(context.Background(), []machine.Machine{record(g, machine.StateRunning, open())})
+		require.NoError(t, err)
+		require.Empty(t, lost)
+
+		for name, f := range frames {
+			assert.False(t, g.reachesOutside(frame(f.proto, f.body), outside4, f.proto), "with the gateway, %s is dropped", name)
+		}
+	})
+}
+
+// The answers of a connection made to a Machine are not sent to the gateway: only a connection
+// the Machine opens is translated.
+func TestGateway_LeavesTheAnswersOfAConnectionMadeToAMachine(t *testing.T) {
+	inNamespace(t, func(t *testing.T) {
+		l := newLab(t, withTCPGateway(ipv4Only()))
+		policy := open()
+		policy.Ingress = []machine.NetworkRule{allow("192.0.2.0/24", machine.ProtocolAny)}
+		g := l.start("m", policy)
+
+		g.port.drain()
+		l.outside.send(tcp4(l.upMAC, l.outsideMAC, outside4, g.ip4, 40100, 8080, 0x02))
+		require.True(t, g.port.receives(func(s seen) bool { return s.proto == 6 && s.dport == 8080 }), "control: the SYN reaches the Machine")
+
+		l.outside.drain()
+		g.port.send(tcp4(g.hostMAC, g.mac, g.ip4, outside4, 8080, 40100, 0x12))
+		assert.True(t, l.outside.receives(func(s seen) bool { return s.dst == outside4 && s.sport == 8080 && s.dport == 40100 }), "the SYN-ACK leaves for the caller")
+	})
+}

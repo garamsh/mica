@@ -1,6 +1,6 @@
 # ADR 0173: A node sends a workspace's TCP 80 and 443 and port 53 to the egress gateway and drops its other UDP, ICMP and IPv6, and the node agent gives the gateway each VM with the hosts of the EgressPolicy its Pod names
 
-> Status: proposed; items 2 and 3 amended, from v1.0.0, by [ADR 0219](./0219-sluice-is-a-part-of-mica-installed-with-it-and-the-door-of-each-box-we-close-not-a-layer-under-everything-amending-adr-0081-item-2-adr-0151-items-2-and-7-and-adr-0173-items-2-and-3.md)
+> Status: proposed; items 2 and 3 amended, from v1.0.0, by [ADR 0219](./0219-sluice-is-a-part-of-mica-installed-with-it-and-the-door-of-each-box-we-close-not-a-layer-under-everything-amending-adr-0081-item-2-adr-0151-items-2-and-7-and-adr-0173-items-2-and-3.md); items 2, 3 and 6 amended by [ADR 0231](./0231-a-workspace-reaches-the-internet-and-its-app-connections-through-the-gateway-which-takes-its-other-tcp-amending-adr-0173-items-2-3-and-6.md)
 > Date: 2026-12-18
 
 Append-only: once merged, the body below is not rewritten. A fact later found wrong is corrected in an appended note, not edited out; a revised decision is a new ADR that supersedes this one.

@@ -49,9 +49,14 @@ type EgressOptions struct {
 	// Listen is the address the gateway listens on, which micad's
 	// network.gateway.address names.
 	Listen netip.Addr
-	// Forbidden are prefixes no destination may resolve into, beside the
-	// Machine prefixes each handler's micad reports.
+	// Forbidden are the installation's own ranges, its Services', Pods' and
+	// nodes', which no destination may resolve into. Empty, no workspace is
+	// given the internet.
 	Forbidden []netip.Prefix
+	// Internal are the destinations, each "<name>:<port>", that may resolve
+	// into an internal address for a workspace whose policy's hosts name the
+	// same one.
+	Internal []string
 	// SecretNamespace is the gateway's namespace, which holds the Secrets
 	// the ModelProviders name; empty, no provider is read or bound.
 	SecretNamespace string
@@ -62,7 +67,8 @@ type EgressOptions struct {
 // EgressPolicy its Pod's AnnotationEgressPolicy names and the ModelProviders
 // its routes name, each provider's key read from its Secret and sealed to the
 // gateway's key (ADR 0229). The gateway knows nothing of Kubernetes; the
-// table is all it is told.
+// table is all it is told. A policy's internet and connections are in the
+// table as well (ADR 0231).
 type Egress struct {
 	shim      *Shim
 	pods      PodReader
@@ -151,8 +157,7 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 			return egressapi.Table{}, err
 		}
 	}
-	hostsOf := map[string][]string{}
-	routesOf := map[string][]string{}
+	specs := map[string]workspaceapi.EgressPolicySpec{}
 	for _, p := range policies {
 		key := p.Namespace + "/" + p.Name
 		hosts, err := checkHosts(p.Spec.Hosts)
@@ -164,8 +169,9 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 			continue
 		}
 		delete(e.refused, key)
-		hostsOf[key] = hosts
-		routesOf[key] = p.Spec.Routes
+		spec := p.Spec
+		spec.Hosts = hosts
+		specs[key] = spec
 	}
 
 	t := egressapi.Table{Listen: e.opts.Listen, Forbidden: slices.Clone(e.opts.Forbidden), Workspaces: []egressapi.Workspace{}}
@@ -176,6 +182,7 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	held := e.shim.heldVMs()
 	uids := map[string]bool{}
 	bound := map[string]bool{}
+	connected := map[string]egressapi.Secret{}
 	for _, sandbox := range slices.SortedFunc(maps.Keys(held), compareSandbox) {
 		h := held[sandbox]
 		uids[h.podUID] = true
@@ -191,16 +198,23 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 			e.log.Warn("the EgressPolicy of the Pod", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
 			continue
 		}
-		hosts := hostsOf[sandbox.Namespace+"/"+f.policy]
-		if f.policy == "" || hosts == nil {
-			hosts = []string{}
+		var spec workspaceapi.EgressPolicySpec
+		if f.policy != "" {
+			spec = specs[sandbox.Namespace+"/"+f.policy]
 		}
-		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: hosts, Sandbox: f.sandbox, Principal: f.principal}
-		bindRoutes(&w, routesOf[sandbox.Namespace+"/"+f.policy], ready, bound)
+		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: []string{}, Sandbox: f.sandbox, Principal: f.principal}
+		w.Hosts = append(w.Hosts, spec.Hosts...)
+		w.Internet = spec.Internet && len(e.opts.Forbidden) > 0
+		w.Internal = internalOf(e.opts.Internal, spec.Hosts)
+		bindRoutes(&w, withoutBoth(spec.Routes, spec.Connections), ready, bound)
+		e.bindConnections(&w, spec, connected)
 		t.Workspaces = append(t.Workspaces, w)
 	}
 	for _, name := range slices.Sorted(maps.Keys(bound)) {
 		t.Secrets = append(t.Secrets, ready[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(connected)) {
+		t.Secrets = append(t.Secrets, connected[name])
 	}
 	maps.DeleteFunc(e.facts, func(uid string, _ podFacts) bool { return !uids[uid] })
 	return t, nil
@@ -208,11 +222,12 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 
 // bindRoutes binds w to each ready ModelProvider of names, by the provider's
 // placeholder, marking each it binds in bound. It adds no host to w's: a
-// model is reached at the gateway's LLM listener alone.
+// model is reached at the gateway's LLM listener alone. A name that is also a
+// connection's of the policy is taken out of names before, by withoutBoth.
 func bindRoutes(w *egressapi.Workspace, names []string, ready map[string]egressapi.Secret, bound map[string]bool) {
 	for _, name := range names {
 		s, ok := ready[name]
-		if !ok {
+		if !ok || slices.ContainsFunc(w.Bindings, func(b egressapi.Binding) bool { return b.Secret == s.SecretRef }) {
 			continue
 		}
 		w.Bindings = append(w.Bindings, egressapi.Binding{Placeholder: workspaceapi.RoutePlaceholder(name), Secret: s.SecretRef})
