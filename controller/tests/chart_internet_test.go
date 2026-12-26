@@ -3,6 +3,8 @@
 package tests_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -101,4 +103,68 @@ func TestChart_TheGatewaysBoundsAreSetOnlyWhenNamed(t *testing.T) {
 		assert.NotContains(t, a, "--idle-timeout")
 		assert.NotContains(t, a, "--max-llm-bodies-mib")
 	}
+}
+
+// TestChart_RefusesValuesTheNodeWouldNotTake holds the values of internet egress to what the node
+// agent, micad and the gateway take: a range of the installation's own that is not one, --set's {}
+// among them, would announce internet-egress/v1 to a node that gives no workspace the internet.
+func TestChart_RefusesValuesTheNodeWouldNotTake(t *testing.T) {
+	render(t, "--set", internetValues+",node.egressForbidden={10.0.0.0/8,192.168.1.10/32,fd00::/8,::/0},node.egressInternal={git.example.test:443,db:65535}")
+	const forbidden, internal, tcp = "node.egressForbidden holds", "node.egressInternal", "gateway.transparent.tcpPort"
+	for set, reason := range map[string]string{
+		"node.egressForbidden={}":                      forbidden,
+		`node.egressForbidden={""}`:                    forbidden,
+		"node.egressForbidden={not-a-range}":           forbidden,
+		"node.egressForbidden={10.0.0.0}":              forbidden,
+		"node.egressForbidden={10.0.0.256/8}":          forbidden,
+		"node.egressForbidden={10.0.0.0/33}":           forbidden,
+		"node.egressForbidden={fd00:::/8}":             forbidden,
+		"node.egressInternal={}":                       internal,
+		"node.egressInternal={git.example.test}":       internal,
+		"node.egressInternal={git.example.test:0}":     internal,
+		"node.egressInternal={git.example.test:65536}": internal,
+		"node.egressInternal={*.example.test:443}":     internal,
+		"node.egressInternal={10.0.0.1:443}":           internal,
+		"node.egressInternal={Git.example.test:443}":   internal,
+		"node.egressInternal={a.test:443,a.test:443}":  "names a destination twice",
+		"gateway.transparent.tcpPort=70000":            tcp,
+		"gateway.transparent.tcpPort=-1":               tcp,
+		"gateway.transparent.tcpPort=3128":             "gateway.proxyPort is too",
+		"gateway.transparent.tcpPort=3180":             "gateway.transparent.httpPort is too",
+		"gateway.transparent.tcpPort=3181.5":           tcp,
+	} {
+		out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", internetValues+","+set)
+		require.Error(t, err, set)
+		assert.Contains(t, out, reason, set)
+	}
+	out, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", internetValues, "--set-string", "gateway.transparent.tcpPort=0")
+	require.Error(t, err)
+	assert.Contains(t, out, tcp)
+}
+
+// A number of a values file is written as the integer it is: Helm reads it as a float, whose own
+// form for a large one the gateway does not take.
+func TestChart_WritesTheGatewaysBoundsOfAValuesFileAsIntegers(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	require.NoError(t, os.WriteFile(values, []byte("gateway:\n  maxConnections: 1000000\n  maxLLMBodiesMiB: 2000000\n"), 0o600))
+	containers, _, err := unstructured.NestedSlice(find(t, render(t, "--set", internetValues, "-f", values), "DaemonSet", "sluice").Object, "spec", "template", "spec", "containers")
+	require.NoError(t, err)
+	args := containers[0].(map[string]any)["args"]
+	assert.Contains(t, args, "--max-connections=1000000")
+	assert.Contains(t, args, "--max-llm-bodies-mib=2000000")
+}
+
+// micad reads its configuration when it starts, so the DaemonSet's Pods are restarted when a value
+// changes it, though nothing else of the DaemonSet does.
+func TestChart_RestartsTheNodeAgentWhenMicadsConfigurationChanges(t *testing.T) {
+	sum := func(set string) string {
+		a, _, err := unstructured.NestedString(find(t, render(t, "--set", set), "DaemonSet", "mica-node").Object, "spec", "template", "metadata", "annotations", "checksum/micad-config")
+		require.NoError(t, err)
+		require.NotEmpty(t, a)
+		return a
+	}
+	base := sum(internetValues)
+	assert.Equal(t, base, sum(internetValues), "the same values")
+	assert.NotEqual(t, base, sum(internetValues+",gateway.transparent.tcpPort=3190"), "another TCP port")
+	assert.NotEqual(t, base, sum(internetValues+",gateway.image.tag=v0.1.0-dev.7"), "a gateway release without the listener")
 }

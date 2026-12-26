@@ -1,4 +1,62 @@
 {{- /*
+mica.micadConfigData is the data of the ConfigMap micad-config, which the DaemonSet's Pod template
+holds the digest of.
+*/}}
+{{- define "mica.micadConfigData" -}}
+{{- $state := clean .Values.node.stateDir -}}
+{{- $egress := include "mica.egressControl" . -}}
+  {{- range $h, $handler := .Values.node.handlers }}
+  {{- $vmm := $handler.driver | replace "-" "_" }}
+  {{- $defaults := dict
+    $vmm (dict
+      "binary" "@vmm.path@" "binary_sha256" "@vmm.sha256@"
+      "kernels" "@kernels@" "default_kernel" "@default_kernel@"
+      "initrd" "@guest_initrd.path@" "initrd_sha256" "@guest_initrd.sha256@")
+    "conversion" (dict
+      "kernel" "@default_kernel.path@" "kernel_sha256" "@default_kernel.sha256@"
+      "initrd" "@converter_initrd.path@" "initrd_sha256" "@converter_initrd.sha256@"
+      "converter" "mica-converter" "vcpus" 2 "memory_bytes" 2147483648 "output_bytes" 8589934592
+      "name_set_bytes" 67108864 "limit" "10m")
+    "disk" (dict "mkfs" "/usr/sbin/mkfs.ext4")
+    "supervision" (dict "binary" "/usr/libexec/mica/micad-supervisor" "vmm_cgroup" (printf "/sys/fs/cgroup/%s-vmm" $h))
+  }}
+  {{- $set := dict
+    "socket" (dict "path" (include "mica.runtimeSocket" $h) "mode" "0660")
+    "state_dir" (printf "%s/%s" $state $h)
+    "driver" $handler.driver
+    "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
+    "layers" (dict "directory" (printf "%s/mica-node/plugins/sha256" $state))
+  }}
+  {{- $t := $.Values.gateway.transparent }}
+  {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
+  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
+  {{- if include "mica.gatewayTCP" $ }}
+  {{- $_ := set $gateway "tcp_port" $t.tcpPort }}
+  {{- end }}
+  {{- $_ := set $set "network" (dict "gateway" $gateway) }}
+  {{- end }}
+  {{- $doc := mustMergeOverwrite $defaults (deepCopy ($handler.config | default dict)) $set | toPrettyJson }}
+  {{- /* A "{{" of the values is written as the text it is before the actions go in. */}}
+  {{- $doc = $doc | replace "{{" "{{\"{{\"}}" }}
+  {{- range $ref, $action := dict
+    "@vmm.path@" (printf "{{json .vmm.%s.path}}" $vmm)
+    "@vmm.sha256@" (printf "{{json .vmm.%s.sha256}}" $vmm)
+    "@kernels@" "{{json .kernels}}"
+    "@default_kernel@" "{{json .default_kernel}}"
+    "@default_kernel.path@" "{{json (index .kernels .default_kernel).path}}"
+    "@default_kernel.sha256@" "{{json (index .kernels .default_kernel).sha256}}"
+    "@guest_initrd.path@" "{{json .guest_initrd.path}}"
+    "@guest_initrd.sha256@" "{{json .guest_initrd.sha256}}"
+    "@converter_initrd.path@" "{{json .converter_initrd.path}}"
+    "@converter_initrd.sha256@" "{{json .converter_initrd.sha256}}"
+  }}
+  {{- $doc = $doc | replace (quote $ref) $action }}
+  {{- end }}
+{{ $h }}.json.tmpl: |
+  {{- $doc | nindent 2 }}
+  {{- end }}
+{{- end }}
+{{- /*
 The node agent DaemonSet (ADR 0120 item 4): mica-node and one micad per RuntimeClass handler in one
 Pod per selected node. It is privileged and on the host's network and PID namespace: micad makes taps
 and nftables tables, runs each VMM in its Pod's cgroup and reads /dev/kvm, and the shim on the node
@@ -180,56 +238,7 @@ metadata:
   labels:
     {{- include "mica.labels" . | nindent 4 }}
 data:
-  {{- range $h, $handler := .Values.node.handlers }}
-  {{- $vmm := $handler.driver | replace "-" "_" }}
-  {{- $defaults := dict
-    $vmm (dict
-      "binary" "@vmm.path@" "binary_sha256" "@vmm.sha256@"
-      "kernels" "@kernels@" "default_kernel" "@default_kernel@"
-      "initrd" "@guest_initrd.path@" "initrd_sha256" "@guest_initrd.sha256@")
-    "conversion" (dict
-      "kernel" "@default_kernel.path@" "kernel_sha256" "@default_kernel.sha256@"
-      "initrd" "@converter_initrd.path@" "initrd_sha256" "@converter_initrd.sha256@"
-      "converter" "mica-converter" "vcpus" 2 "memory_bytes" 2147483648 "output_bytes" 8589934592
-      "name_set_bytes" 67108864 "limit" "10m")
-    "disk" (dict "mkfs" "/usr/sbin/mkfs.ext4")
-    "supervision" (dict "binary" "/usr/libexec/mica/micad-supervisor" "vmm_cgroup" (printf "/sys/fs/cgroup/%s-vmm" $h))
-  }}
-  {{- $set := dict
-    "socket" (dict "path" (include "mica.runtimeSocket" $h) "mode" "0660")
-    "state_dir" (printf "%s/%s" $state $h)
-    "driver" $handler.driver
-    "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
-    "layers" (dict "directory" (printf "%s/mica-node/plugins/sha256" $state))
-  }}
-  {{- $t := $.Values.gateway.transparent }}
-  {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
-  {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
-  {{- if include "mica.gatewayTCP" $ }}
-  {{- $_ := set $gateway "tcp_port" $t.tcpPort }}
-  {{- end }}
-  {{- $_ := set $set "network" (dict "gateway" $gateway) }}
-  {{- end }}
-  {{- $doc := mustMergeOverwrite $defaults (deepCopy ($handler.config | default dict)) $set | toPrettyJson }}
-  {{- /* A "{{" of the values is written as the text it is before the actions go in. */}}
-  {{- $doc = $doc | replace "{{" "{{\"{{\"}}" }}
-  {{- range $ref, $action := dict
-    "@vmm.path@" (printf "{{json .vmm.%s.path}}" $vmm)
-    "@vmm.sha256@" (printf "{{json .vmm.%s.sha256}}" $vmm)
-    "@kernels@" "{{json .kernels}}"
-    "@default_kernel@" "{{json .default_kernel}}"
-    "@default_kernel.path@" "{{json (index .kernels .default_kernel).path}}"
-    "@default_kernel.sha256@" "{{json (index .kernels .default_kernel).sha256}}"
-    "@guest_initrd.path@" "{{json .guest_initrd.path}}"
-    "@guest_initrd.sha256@" "{{json .guest_initrd.sha256}}"
-    "@converter_initrd.path@" "{{json .converter_initrd.path}}"
-    "@converter_initrd.sha256@" "{{json .converter_initrd.sha256}}"
-  }}
-  {{- $doc = $doc | replace (quote $ref) $action }}
-  {{- end }}
-  {{ $h }}.json.tmpl: |
-    {{- $doc | nindent 4 }}
-  {{- end }}
+  {{- include "mica.micadConfigData" . | trim | nindent 2 }}
 {{- if $nodeConfig }}
 ---
 apiVersion: v1
@@ -274,6 +283,9 @@ spec:
         app.kubernetes.io/name: mica-node
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+      annotations:
+        # micad reads its configuration when it starts, so a change to it restarts the Pods.
+        checksum/micad-config: {{ include "mica.micadConfigData" . | sha256sum }}
     spec:
       serviceAccountName: mica-node
       hostNetwork: true
