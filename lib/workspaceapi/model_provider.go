@@ -18,7 +18,7 @@ const (
 	// takes.
 	ReasonAccepted = "Accepted"
 	// ReasonKeyMissing is a provider whose Secret, or the key of it the provider names, is not in
-	// the gateway's namespace, or holds a value the gateway does not take.
+	// the gateway's namespace.
 	ReasonKeyMissing = "KeyMissing"
 	// ReasonRejected is a provider the gateway cannot use: its spec, or the value of its key, is one
 	// the gateway does not take.
