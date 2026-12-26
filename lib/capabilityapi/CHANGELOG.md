@@ -1,6 +1,6 @@
 # Changelog
 
-The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md).
+The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md). The tag `specs/sandbox-capabilities/v1.0.0` is not the release 1.0.0 of this spec, and an implementation does not use it: the first release is numbered 1.0.1.
 
 ## 1.0.0-rc.6
 

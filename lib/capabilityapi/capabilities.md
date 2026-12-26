@@ -36,6 +36,7 @@ A caller takes the RuntimeClass from its configuration, or picks one whose annou
 - A capability's version goes up only on an incompatible change: a removed or renamed field, annotation or call, a changed value format, or a weaker guarantee.
 - A compatible change, such as an optional field, a new problem name or a new call, keeps the version. A caller ignores what it does not know.
 - The spec's own semantic version is separate. A new capability, or a compatible change, is a minor version. A new version of a capability is a major version of the spec.
+- The first release is 1.0.1. The tag `specs/sandbox-capabilities/v1.0.0` is not a release of this spec, and an implementation does not use it: a rule that speaks of the release 1.0.0 means 1.0.1.
 
 ## Basic functions
 
