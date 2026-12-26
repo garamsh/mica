@@ -113,7 +113,7 @@ Each statement that a destination is not reached is checked against a listener t
 - **INET-1.** A Pod whose policy sets `internet: true` and names no host reaches a public host by name on TCP 443 and 80, and on another port unless the implementation's documentation says it opens those two alone.
 - **INET-2.** The same Pod does not reach an address of each row of the table in [capabilities.md](capabilities.md#internet-egress), by a name that resolves to it and by the literal address, on 80, 443 and another port.
 - **INET-3.** A name that answers a public address first and a refused one next reaches the public address or nothing. The refused one sees no connection.
-- **INET-4.** A refused IPv4 address carried in each IPv6 form of the table is not reached.
+- **INET-4.** A refused IPv4 address carried in each IPv6 form of the table is not reached, and no address of `64:ff9b:1::/48` is, a public IPv4 address carried in it included.
 - **INET-5.** A redirect from a public host to a name or an address of the table is not followed to it: the guest's next request is refused.
 - **INET-6.** A destination the installation lists as internal is reached by a Pod whose policy's `hosts` names it, and is not reached by one whose policy has `internet: true` or a wildcard above it alone.
 - **INET-7.** A host the policy's `hosts` names and the installation does not list is not reached where it resolves to an address of the table.

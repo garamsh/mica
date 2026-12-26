@@ -193,9 +193,10 @@ Naming a `ModelProvider` in `routes` opens the LLM listener for it and nothing e
 | Private | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `fec0::/10` |
 | Shared address space | `100.64.0.0/10` |
 | Multicast, broadcast and reserved | `224.0.0.0/4`, `240.0.0.0/4`, `ff00::/8` |
-| Special-purpose | `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `100::/64`, `2001:2::/48`, `2001:10::/28`, `2001:20::/28`, `2001:db8::/32` |
-| IPv6 that relays to IPv4 | `2002::/16` and `2001::/32`, whole |
-| IPv4 carried in IPv6 | `::ffff:0:0/96`, `::/96`, `64:ff9b::/96` and `64:ff9b:1::/48`, when the IPv4 address they carry is refused |
+| Special-purpose of IPv4 | `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `168.63.129.16/32` |
+| IPv6 outside global unicast | Every address outside `2000::/3`, `64:ff9b:1::/48` among them, but those of `::ffff:0:0/96` and `64:ff9b::/96` that carry an IPv4 address not refused |
+| Special-purpose of IPv6 | `2001::/23` (Teredo among it), `2001:db8::/32`, `2002::/16`, `3fff::/20` |
+| IPv4 carried in IPv6 | `::ffff:0:0/96` and `64:ff9b::/96`, the two exceptions to the row on global unicast, when the IPv4 address they carry is refused |
 | The cluster's own | The Service, Pod and node ranges the installation names, public ones among them |
 
 Two ways lead to such an address, both the operator's to open:
