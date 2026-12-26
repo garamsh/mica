@@ -112,6 +112,8 @@ env:
   AWS_REQUEST_CHECKSUM_CALCULATION: when_required
   AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
   AWS_EC2_METADATA_DISABLED: "true"
+  # The release store answers 503 above its limit of concurrent requests; each request gets ten attempts.
+  AWS_MAX_ATTEMPTS: "10"
 
 jobs:
   build:
