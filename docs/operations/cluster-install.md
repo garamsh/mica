@@ -115,7 +115,7 @@ The gateway's namespace is made by the chart; a Secret in it is made after the n
 | `node.egressForbidden` | the installation's own ranges, such as its service, Pod and node networks, as CIDRs; no workspace reaches into one, and without any no workspace reaches the internet |
 | `node.egressInternal` | the destinations inside those ranges a workspace may reach, each `name:port`; its `EgressPolicy`'s `hosts` must name one too, without a port standing for 443 |
 | `gateway.transparent.tcpPort` (3181) | the gateway's listener for a workspace's TCP to other ports than 80, 443 and 53; 0 leaves that TCP to the Machine's policy. Internet egress needs it and a `gateway.image.tag` of `v0.1.0-dev.8` or later ([ADR 0231](../architecture/adr/0231-a-workspace-reaches-the-internet-and-its-app-connections-through-the-gateway-which-takes-its-other-tcp-amending-adr-0173-items-2-3-and-6.md)) |
-| `gateway.maxConnections`, `gateway.idleTimeout` | the connections one workspace may hold at the gateway at once (1024), and how long a silent one is kept (2h4m); §What the gateway holds open |
+| `gateway.maxConnections`, `gateway.idleTimeout`, `gateway.maxLLMBodiesMiB` | the connections one workspace may hold at the gateway at once (1024), how long a silent one is kept (2h4m), and the MiB of model requests' bodies the gateway holds for one workspace at once (128); §What the gateway holds open |
 | `gateway.podSecurity`, `podSecurity` | the Pod Security Admission labels `enforce`, `audit` and `warn` of the gateway's namespace and of the release's namespace (§Pod Security), each `privileged` by default; a mode set to `""` puts no label |
 | `gateway.events.sink` | the CloudEvents sink of the gateway's usage and limits, an `http` or `https` URL; one per gateway |
 | `gateway.events.tokenSecretName`, `gateway.events.audience` | the bearer token sent with the events, from a Secret (§The Secrets the operator makes first) or a projected token of the ServiceAccount `sluice` of `gateway.namespace` for that audience, which the kubelet refreshes; one of the two, or neither |
@@ -272,6 +272,8 @@ Set `node.egressForbidden` to every range of the installation's own, and `node.e
 One gateway serves every workspace of its node, and each connection it carries is two file descriptors, the workspace's side and the destination's. A node of N workspaces that each use their whole bound needs about `2 × N × gateway.maxConnections` descriptors: 204,800 for 100 workspaces at 1024. The chart sets no file limit, so the gateway has what the container runtime gives it. Read it on a node with `grep 'open files' /proc/$(pidof sluice)/limits`. A limit too low does not stop the gateway: it lowers what a workspace may hold and logs `egress holds fewer connections than it is asked to`. Then raise the runtime's limit or lower `gateway.maxConnections`.
 
 The chart sets no memory limit on the gateway either. Its memory per connection has not been measured; where you set one in `gateway.resources`, plan on 0.1 MiB for each connection you expect open at once, above what the gateway holds at rest, and watch for restarts.
+
+Add the bodies of model requests, which the gateway holds in memory: for each workspace up to `gateway.maxLLMBodiesMiB` and one body of 32 MiB beside it, 160 MiB at the default. A node whose 100 workspaces all did so at once would need 16,000 MiB for them alone; lower the value where the node cannot give it. A request above it is answered 429.
 
 ## Plain manifests
 

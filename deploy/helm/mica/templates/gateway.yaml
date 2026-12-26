@@ -115,6 +115,9 @@ spec:
             {{- with $gw.idleTimeout }}
             - --idle-timeout={{ . }}
             {{- end }}
+            {{- with $gw.maxLLMBodiesMiB }}
+            - --max-llm-bodies-mib={{ . }}
+            {{- end }}
             {{- with $gw.transparent.dnsPort }}
             - --transparent-dns-port={{ . }}
             {{- end }}

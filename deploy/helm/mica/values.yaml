@@ -204,10 +204,13 @@ gateway:
     # It is used only with a gateway release that serves it, v0.1.0-dev.8 or later.
     tcpPort: 3181
   # What one workspace may hold open at the gateway at once, and how long a connection that carries
-  # nothing is kept, such as 1h; empty leaves the gateway's defaults, 1024 and 2h4m. They need a
-  # gateway release of v0.1.0-dev.8 or later.
+  # nothing is kept, such as 1h; empty leaves the gateway's defaults, 1024 and 2h4m.
+  # maxLLMBodiesMiB is the MiB of model requests' bodies one workspace may have the gateway hold at
+  # once, beside one that came alone; empty leaves 128. All three need a gateway release of
+  # v0.1.0-dev.8 or later.
   maxConnections: ""
   idleTimeout: ""
+  maxLLMBodiesMiB: ""
   # The CloudEvents sink, an http or https URL, the gateway sends usage and limits to (ADR 0118
   # item 6); empty sends none, and the other values here then stay empty. One sink per gateway
   # (sluice ADR 0006). The bearer token sent with the events is one of two, or none: the key token

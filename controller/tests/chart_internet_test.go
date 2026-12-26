@@ -92,11 +92,13 @@ func TestChart_TheGatewaysBoundsAreSetOnlyWhenNamed(t *testing.T) {
 		require.NoError(t, err)
 		return containers[0].(map[string]any)["args"].([]any)
 	}
-	named := args(internetValues + ",gateway.maxConnections=256,gateway.idleTimeout=1h")
+	named := args(internetValues + ",gateway.maxConnections=256,gateway.idleTimeout=1h,gateway.maxLLMBodiesMiB=64")
 	assert.Contains(t, named, "--max-connections=256")
 	assert.Contains(t, named, "--idle-timeout=1h")
+	assert.Contains(t, named, "--max-llm-bodies-mib=64")
 	for _, a := range args(internetValues) {
 		assert.NotContains(t, a, "--max-connections")
 		assert.NotContains(t, a, "--idle-timeout")
+		assert.NotContains(t, a, "--max-llm-bodies-mib")
 	}
 }
