@@ -21,7 +21,7 @@ import (
 )
 
 // DefaultEgressInterval is how often the Egress looks at the node's VMs and
-// the cluster's EgressPolicies and EgressRoutes for the gateway's table.
+// the cluster's EgressPolicies and ModelProviders for the gateway's table.
 const DefaultEgressInterval = 5 * time.Second
 
 // EgressPolicyReader lists the EgressPolicies of every namespace.
@@ -53,22 +53,22 @@ type EgressOptions struct {
 	// Machine prefixes each handler's micad reports.
 	Forbidden []netip.Prefix
 	// SecretNamespace is the gateway's namespace, which holds the Secrets
-	// the EgressRoutes name; empty, no route is read or bound.
+	// the ModelProviders name; empty, no provider is read or bound.
 	SecretNamespace string
 }
 
 // Egress gives the egress gateway the node's workspaces (ADR 0118 items 6
 // and 7): each VM by its address and the Pod's uid, with the hosts of the
-// EgressPolicy its Pod's AnnotationEgressPolicy names and the EgressRoutes
-// it names, each route's credential read from its Secret and sealed to the
-// gateway's key (ADR 0175). The gateway knows nothing of Kubernetes; the
+// EgressPolicy its Pod's AnnotationEgressPolicy names and the ModelProviders
+// its routes name, each provider's key read from its Secret and sealed to the
+// gateway's key (ADR 0229). The gateway knows nothing of Kubernetes; the
 // table is all it is told.
 type Egress struct {
 	shim      *Shim
 	pods      PodReader
 	sandboxes SandboxReader
 	policies  EgressPolicyReader
-	routes    EgressRouteStore
+	providers ModelProviderStore
 	gateway   GatewayTable
 	opts      EgressOptions
 	interval  time.Duration
@@ -83,9 +83,9 @@ type Egress struct {
 	// refused holds the policies whose hosts were refused, by namespace/name
 	// and resource version, so each is logged once.
 	refused map[string]string
-	// sealedRoutes holds the value of each ready route as it was sealed
-	// last, by route name.
-	sealedRoutes map[string]routeSealed
+	// sealedProviders holds the key of each ready provider as it was sealed
+	// last, by provider name.
+	sealedProviders map[string]providerSealed
 	// keyless is set while the gateway answers no key, so that is logged
 	// once.
 	keyless bool
@@ -93,12 +93,12 @@ type Egress struct {
 
 // NewEgress answers an Egress over shim's VMs. interval zero is
 // DefaultEgressInterval.
-func NewEgress(shim *Shim, pods PodReader, sandboxes SandboxReader, policies EgressPolicyReader, routes EgressRouteStore, gateway GatewayTable, opts EgressOptions, interval time.Duration, log *slog.Logger) *Egress {
+func NewEgress(shim *Shim, pods PodReader, sandboxes SandboxReader, policies EgressPolicyReader, providers ModelProviderStore, gateway GatewayTable, opts EgressOptions, interval time.Duration, log *slog.Logger) *Egress {
 	if interval == 0 {
 		interval = DefaultEgressInterval
 	}
-	return &Egress{shim: shim, pods: pods, sandboxes: sandboxes, policies: policies, routes: routes, gateway: gateway, opts: opts, interval: interval, log: log,
-		facts: map[string]podFacts{}, now: time.Now, refused: map[string]string{}, sealedRoutes: map[string]routeSealed{}}
+	return &Egress{shim: shim, pods: pods, sandboxes: sandboxes, policies: policies, providers: providers, gateway: gateway, opts: opts, interval: interval, log: log,
+		facts: map[string]podFacts{}, now: time.Now, refused: map[string]string{}, sealedProviders: map[string]providerSealed{}}
 }
 
 // Run sets the gateway's table every interval until ctx ends.
@@ -147,7 +147,7 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	}
 	ready := map[string]egressapi.Secret{}
 	if e.opts.SecretNamespace != "" {
-		if ready, err = e.readyRoutes(ctx); err != nil {
+		if ready, err = e.readyProviders(ctx); err != nil {
 			return egressapi.Table{}, err
 		}
 	}
@@ -198,7 +198,7 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 			hosts = []string{}
 		}
 		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: hosts, Sandbox: f.sandbox, Principal: f.principal}
-		e.bindRoutes(&w, routesOf[sandbox.Namespace+"/"+f.policy], ready, bound)
+		bindRoutes(&w, routesOf[sandbox.Namespace+"/"+f.policy], ready, bound)
 		t.Workspaces = append(t.Workspaces, w)
 	}
 	for _, name := range slices.Sorted(maps.Keys(bound)) {
@@ -208,36 +208,18 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 	return t, nil
 }
 
-// bindRoutes binds w to each ready route of names, by the route's
-// placeholder, and lets it reach the route's hosts, marking each route it
-// binds in bound. A workspace whose hosts would then be more than the
-// gateway takes binds none.
-func (e *Egress) bindRoutes(w *egressapi.Workspace, names []string, ready map[string]egressapi.Secret, bound map[string]bool) {
-	hosts := slices.Clone(w.Hosts)
-	var bindings []egressapi.Binding
+// bindRoutes binds w to each ready ModelProvider of names, by the provider's
+// placeholder, marking each it binds in bound. It adds no host to w's: a
+// model is reached at the gateway's LLM listener alone.
+func bindRoutes(w *egressapi.Workspace, names []string, ready map[string]egressapi.Secret, bound map[string]bool) {
 	for _, name := range names {
 		s, ok := ready[name]
 		if !ok {
 			continue
 		}
-		if s.Provider == egressapi.ProviderBroker && (w.Sandbox == nil || w.Principal == "") {
-			continue
-		}
-		bindings = append(bindings, egressapi.Binding{Placeholder: workspaceapi.RoutePlaceholder(name), Secret: s.SecretRef})
-		for _, h := range s.Hosts {
-			if !slices.Contains(hosts, h) {
-				hosts = append(hosts, h)
-			}
-		}
+		w.Bindings = append(w.Bindings, egressapi.Binding{Placeholder: workspaceapi.RoutePlaceholder(name), Secret: s.SecretRef})
+		bound[name] = true
 	}
-	if len(hosts) > egressapi.MaxHosts {
-		e.log.Warn("a workspace's hosts and its routes' hosts are more than the gateway takes: it binds no route", "workspace", w.ID, "max", egressapi.MaxHosts)
-		return
-	}
-	for _, b := range bindings {
-		bound[b.Secret.Name] = true
-	}
-	w.Hosts, w.Bindings = hosts, bindings
 }
 
 // checkHosts answers the hosts when the gateway takes every one of them.
@@ -296,7 +278,7 @@ func (e *Egress) source(ctx context.Context, h heldVM) (netip.Addr, bool) {
 // podFacts is what the node agent reads of a workspace besides its VM: the name its Pod's
 // AnnotationEgressPolicy gives, empty for none, and the Sandbox that owns the Pod with the
 // principal on it (ADR 0174 item 7), both nil and empty unless the Pod has a Sandbox owner whose
-// AnnotationPrincipal is set, so that no broker secret is bound for a workspace without them.
+// AnnotationPrincipal is set.
 type podFacts struct {
 	policy    string
 	sandbox   *egressapi.Sandbox

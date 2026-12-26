@@ -163,7 +163,7 @@ controller:
         name: ""
 
 # The egress gateway, sluice (ADR 0151), a DaemonSet in a namespace of its own, which also holds
-# its key Secret and the EgressRoutes' Secrets (ADR 0175).
+# its key Secret and the ModelProviders' Secrets (ADR 0229).
 gateway:
   enabled: true
   namespace: mica-gateway
@@ -230,7 +230,7 @@ gateway:
 
 # The app token broker the caller runs (ADR 0174): its address, unix:///<path> or
 # dns:///<host>:<port>, and the audience of the gateway's projected ServiceAccount token it checks.
-# Empty installs no broker setting, and a route naming a connection is refused.
+# Empty installs no broker setting.
 tokenBroker:
   address: ""
   audience: ""

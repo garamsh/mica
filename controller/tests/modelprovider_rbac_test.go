@@ -22,21 +22,21 @@ import (
 	"github.com/garamsh/mica/lib/workspaceapi"
 )
 
-// The namespaces of the test: the egress gateway's, which holds the routes' Secrets, and a
+// The namespaces of the test: the egress gateway's, which holds the providers' Secrets, and a
 // workspace's, where the operator makes Pods.
 const (
 	gatewayNamespace   = "sluice"
 	workspaceNamespace = "team-a"
 )
 
-// operatorClient starts an API server with the EgressRoute CRD, the route anthropic and its key
+// operatorClient starts an API server with the ModelProvider CRD, the provider anthropic and its key
 // Secret in the gateway's namespace, and answers an admin's client and the client of an operator
-// granted lib/workspaceapi/egressroutes-reader.yaml cluster-wide and Pod create in the workspace's
+// granted lib/workspaceapi/modelproviders-reader.yaml cluster-wide and Pod create in the workspace's
 // namespace, as an operator that makes workspaces is.
 func operatorClient(t *testing.T) (admin, operator client.Client) {
 	t.Helper()
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "lib", "workspaceapi", "egressroutes.yaml")},
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "lib", "workspaceapi", "modelproviders.yaml")},
 		ErrorIfCRDPathMissing: true,
 	}
 	cfg, err := env.Start()
@@ -57,23 +57,24 @@ func operatorClient(t *testing.T) (admin, operator client.Client) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: gatewayNamespace, Name: "anthropic-key"},
 		Data:       map[string][]byte{"key": []byte("sk-ant-test")},
 	}))
-	require.NoError(t, admin.Create(ctx, &workspaceapi.EgressRoute{
+	require.NoError(t, admin.Create(ctx, &workspaceapi.ModelProvider{
 		ObjectMeta: metav1.ObjectMeta{Name: "anthropic"},
-		Spec: workspaceapi.EgressRouteSpec{
-			Hosts:     []string{"api.anthropic.com"},
-			LLM:       &workspaceapi.EgressRouteLLM{Provider: "anthropic", AllowedModels: []string{"claude-opus-5-5"}},
-			SecretRef: &workspaceapi.EgressRouteSecretRef{Name: "anthropic-key", Key: "key"},
+		Spec: workspaceapi.ModelProviderSpec{
+			Provider:      "anthropic",
+			Host:          "api.anthropic.com",
+			AllowedModels: []string{"claude-opus-5-5"},
+			SecretRef:     workspaceapi.ModelProviderSecretRef{Name: "anthropic-key", Key: "key"},
 		},
 	}))
 
-	b, err := os.ReadFile(filepath.Join("..", "..", "lib", "workspaceapi", "egressroutes-reader.yaml"))
+	b, err := os.ReadFile(filepath.Join("..", "..", "lib", "workspaceapi", "modelproviders-reader.yaml"))
 	require.NoError(t, err)
 	var reader rbacv1.ClusterRole
 	require.NoError(t, yaml.Unmarshal(b, &reader))
 	require.NoError(t, admin.Create(ctx, &reader))
 	user := rbacv1.Subject{Kind: rbacv1.UserKind, Name: "operator"}
 	require.NoError(t, admin.Create(ctx, &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "operator-egressroutes"},
+		ObjectMeta: metav1.ObjectMeta{Name: "operator-modelproviders"},
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: reader.Name},
 		Subjects:   []rbacv1.Subject{user},
 	}))
@@ -94,7 +95,7 @@ func operatorClient(t *testing.T) (admin, operator client.Client) {
 	return admin, operator
 }
 
-// podMounting is a Pod of namespace that mounts the route's key Secret.
+// podMounting is a Pod of namespace that mounts the provider's key Secret.
 func podMounting(namespace string) *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "mounts-the-key"},
@@ -105,20 +106,20 @@ func podMounting(namespace string) *corev1.Pod {
 	}
 }
 
-// An operator granted the reader role reads the routes, and cannot read their key, mount it in a
-// Pod, or change where a route sends it. Each refusal has its control: the admin reads the same
+// An operator granted the reader role reads the providers, and cannot read their key, mount it in a
+// Pod, or change where a provider sends it. Each refusal has its control: the admin reads the same
 // Secret, the operator makes the same Pod in its workspace's namespace, where no such Secret is,
-// and the operator reads the route it cannot change.
-func TestRBAC_TheEgressRouteReaderReadsRoutesAndNeitherReadsMountsNorRedirectsTheirKeys(t *testing.T) {
+// and the operator reads the provider it cannot change.
+func TestRBAC_TheModelProviderReaderReadsProvidersAndNeitherReadsMountsNorRedirectsTheirKeys(t *testing.T) {
 	admin, operator := operatorClient(t)
 	ctx := t.Context()
 	key := client.ObjectKey{Namespace: gatewayNamespace, Name: "anthropic-key"}
 
-	var route workspaceapi.EgressRoute
-	require.NoError(t, operator.Get(ctx, client.ObjectKey{Name: "anthropic"}, &route), "control: the operator reads a route")
-	var routes workspaceapi.EgressRouteList
-	require.NoError(t, operator.List(ctx, &routes), "control: the operator lists the routes")
-	assert.Len(t, routes.Items, 1)
+	var provider workspaceapi.ModelProvider
+	require.NoError(t, operator.Get(ctx, client.ObjectKey{Name: "anthropic"}, &provider), "control: the operator reads a provider")
+	var providers workspaceapi.ModelProviderList
+	require.NoError(t, operator.List(ctx, &providers), "control: the operator lists the providers")
+	assert.Len(t, providers.Items, 1)
 
 	t.Run("reading the key Secret", func(t *testing.T) {
 		require.NoError(t, admin.Get(ctx, key, &corev1.Secret{}), "control: the Secret is there")
@@ -133,18 +134,18 @@ func TestRBAC_TheEgressRouteReaderReadsRoutesAndNeitherReadsMountsNorRedirectsTh
 		assert.True(t, apierrors.IsForbidden(operator.Create(ctx, podMounting(gatewayNamespace))), "a Pod in the gateway's namespace, where the key is")
 	})
 
-	t.Run("changing where a route sends the key", func(t *testing.T) {
-		moved := route.DeepCopy()
-		moved.Spec.Hosts = []string{"attacker.example"}
+	t.Run("changing where a provider sends the key", func(t *testing.T) {
+		moved := provider.DeepCopy()
+		moved.Spec.Host = "attacker.example"
 		assert.True(t, apierrors.IsForbidden(operator.Update(ctx, moved)))
-		assert.True(t, apierrors.IsForbidden(operator.Patch(ctx, moved, client.MergeFrom(&route))))
-		assert.True(t, apierrors.IsForbidden(operator.Delete(ctx, &route)))
-		other := &workspaceapi.EgressRoute{
+		assert.True(t, apierrors.IsForbidden(operator.Patch(ctx, moved, client.MergeFrom(&provider))))
+		assert.True(t, apierrors.IsForbidden(operator.Delete(ctx, &provider)))
+		other := &workspaceapi.ModelProvider{
 			ObjectMeta: metav1.ObjectMeta{Name: "elsewhere"},
-			Spec:       workspaceapi.EgressRouteSpec{Hosts: []string{"attacker.example"}, SecretRef: &workspaceapi.EgressRouteSecretRef{Name: "anthropic-key", Key: "key"}},
+			Spec:       workspaceapi.ModelProviderSpec{Provider: "anthropic", Host: "attacker.example", AllowedModels: []string{"m"}, SecretRef: workspaceapi.ModelProviderSecretRef{Name: "anthropic-key", Key: "key"}},
 		}
-		assert.True(t, apierrors.IsForbidden(operator.Create(ctx, other)), "a new route naming the same Secret")
-		require.NoError(t, admin.Get(ctx, client.ObjectKey{Name: "anthropic"}, &route))
-		assert.Equal(t, []string{"api.anthropic.com"}, route.Spec.Hosts)
+		assert.True(t, apierrors.IsForbidden(operator.Create(ctx, other)), "a new provider naming the same Secret")
+		require.NoError(t, admin.Get(ctx, client.ObjectKey{Name: "anthropic"}, &provider))
+		assert.Equal(t, "api.anthropic.com", provider.Spec.Host)
 	})
 }

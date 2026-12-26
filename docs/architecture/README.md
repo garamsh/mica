@@ -24,7 +24,7 @@ Current architecture of the system and the decisions behind it. This file is the
 
 Responsibility documents:
 
-- [target.md](./target.md) — the target of MICA v0.4.0, not built: the Computer and Driver contracts, the computers MICA makes, speed, the order of the work
+- [target.md](./target.md) — the target of MICA v0.5.0, not built: the Computer and Driver contracts, the computers MICA makes, speed, the order of the work
 - [structure.md](./structure.md) — the hexagonal shape, repository layout, boundaries and dependency direction, ports
 - [runtime.md](./runtime.md) — what micad owns on a node, its boundary with its client, fencing, the node network, VMM confinement, registry access, invariants
 - [runtime-api.md](./runtime-api.md) — the runtime API: operations, calling rules, version v1alpha2, its numbered requirements, releases and deprecation, conformance test, fencing deadline
@@ -39,7 +39,7 @@ The steps an operator runs to install, upgrade and recover micad, and naru's ope
 
 Evidence:
 
-- [evidence/drivers.md](./evidence/drivers.md) — the measured paths for screen, input, sound and wake behind the drivers of MICA v0.4.0, with [drivers-results.txt](./evidence/drivers-results.txt)
+- [evidence/drivers.md](./evidence/drivers.md) — the measured paths for screen, input, sound and wake behind the drivers of MICA v0.5.0, with [drivers-results.txt](./evidence/drivers-results.txt)
 
 Decisions:
 
@@ -246,5 +246,7 @@ Decisions:
 - [ADR 0226](./adr/0226-a-restores-page-server-runs-in-a-cgroup-of-its-own-outside-the-pods-and-a-machine-that-is-ended-leaves-its-cpu-limits-first-amending-adr-0015-and-adr-0177-item-3.md) — a restore's page server runs in a cgroup of its own, `<vmm_cgroup>-pages/<Machine>`, with limits of its own and below no Pod's, since a vCPU's thread in which KVM itself faults on guest memory with a signal pending spins past any `cpu.max` on Linux 6.18 and later and starves a page server under the same one; a Machine that is ended is moved out of its limits first, and one whose VMM did not end in time is ended later by micad itself (amends ADR 0015 and ADR 0177 item 3; what marks a Machine for a later end, item 5, is amended by ADR 0228)
 - [ADR 0227](./adr/0227-a-snapshot-is-written-within-the-memory-limits-over-the-vmm-and-refused-where-they-leave-no-room-amending-adr-0015.md) — a snapshot is written below the VMM cgroup's `memory.high` and refused where a limit over the VMM leaves no room for it; on Kubernetes the Pod then ends within ADR 0202's bound; amends ADR 0015
 - [ADR 0228](./adr/0228-a-machine-whose-vmm-is-not-gone-is-faulted-until-it-is-and-an-end-that-is-pending-stops-neither-micad-nor-another-machine-amending-adr-0033-adr-0024-and-adr-0226-item-5.md) — a Machine whose VMM is not gone is Faulted until it is, whoever finds that, and keeps its network, user and disks; an end that is pending fails neither a start of micad, which waits at most 5 s for all of them, nor a fencing expiry; a converter's staging area and user are kept the same way (amends ADR 0033, ADR 0024 and ADR 0226 item 5)
+- [ADR 0229](./adr/0229-a-model-api-is-a-cluster-scoped-modelprovider-which-takes-egressroutes-place-and-adds-no-host-to-the-workspaces-that-name-it.md) — a model API is a cluster-scoped `ModelProvider`, which takes `EgressRoute`'s place and adds no host to the workspaces that name it (supersedes ADR 0175, amends ADR 0174 item 6)
+- [ADR 0230](./adr/0230-the-target-of-contracts-and-computers-is-mica-v0-5-0-amending-adr-0224.md) — the target of contracts and computers is MICA v0.5.0 (amends ADR 0224)
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).

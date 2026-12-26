@@ -303,7 +303,7 @@ test-cloud-hypervisor: guest-initrd $(GUEST_VMLINUX)
 	if [ "$$n" -eq 0 ]; then echo "$@: no test ran" >&2; exit 1; fi
 
 # test-controller runs mica-controller's webhooks, wired as the binary wires them, the
-# EgressRoute reader role's refusals, and the install bundle's chart (deploy/helm/mica: helm lint,
+# ModelProvider reader role's refusals, and the install bundle's chart (deploy/helm/mica: helm lint,
 # its checks' refusals, and every object it renders created on the API server, whose RBAC is then
 # asked by SubjectAccessReview) against the API server and etcd of envtest, with agent-sandbox's
 # CRDs from the module controller/go.mod pins. It needs helm on the PATH and the envtest binaries of

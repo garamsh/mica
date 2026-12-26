@@ -120,16 +120,16 @@ var (
 // newEgress runs the test Pod, team-a/ws-1 of uid uid-1, whose VM has
 // vmAddress, under a Pod annotated with policy (none when empty), beside the
 // EgressPolicy web of team-a and one of the same name in team-b. It reads no
-// EgressRoute.
+// ModelProvider.
 func newEgress(t *testing.T, policy string) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
 	t.Helper()
 	return newEgressWith(t, policy, nil, testLog())
 }
 
-// newEgressWith is newEgress whose Egress reads routes, with the Secrets of
-// the namespace sluice, unless routes is nil, and logs to log. Its gateway
+// newEgressWith is newEgress whose Egress reads providers, with the Secrets of
+// the namespace sluice, unless providers is nil, and logs to log. Its gateway
 // holds a key.
-func newEgressWith(t *testing.T, policy string, routes *fakeRoutes, log *slog.Logger) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
+func newEgressWith(t *testing.T, policy string, providers *fakeProviders, log *slog.Logger) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
 	t.Helper()
 	rt := newFakeRuntime()
 	rt.prefixes = []string{"10.77.0.0/24", "fd77::/64"}
@@ -153,9 +153,9 @@ func newEgressWith(t *testing.T, policy string, routes *fakeRoutes, log *slog.Lo
 	require.NoError(t, err)
 	gw := &fakeGateway{key: key}
 	opts := EgressOptions{Listen: egressListen, Forbidden: []netip.Prefix{netip.MustParsePrefix("192.168.0.0/16")}}
-	var store EgressRouteStore
-	if routes != nil {
-		opts.SecretNamespace, store = "sluice", routes
+	var store ModelProviderStore
+	if providers != nil {
+		opts.SecretNamespace, store = "sluice", providers
 	}
 	return NewEgress(shim, pods, nil, policies, store, gw, opts, time.Hour, log), gw, policies, rt
 }
