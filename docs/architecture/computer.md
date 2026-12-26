@@ -37,7 +37,7 @@ A client needs a URL and a credential. The base calls, `describe` and the sessio
 | `session/v1alpha1/control` | GET, an upgrade | the session's control connection |
 | `session/v1alpha1/media` | GET, an upgrade | its media connection |
 
-- **[CC-3] Two bindings.** Over a network the upgrade is a WebSocket (RFC 6455) with the subprotocol `mica.session.v1alpha1`, and each binary message is one protobuf message. On a Unix socket the same request carries `Upgrade: mica.session.v1alpha1`, and after `101` each message is its length, four bytes with the highest first, then the protobuf message. Everything else is the same in both.
+- **[CC-3] Two bindings.** Over a network the upgrade is a WebSocket (RFC 6455) with the subprotocol `mica.session.v1alpha1`, and each binary message is one protobuf message. On a Unix socket the same request carries `Upgrade: mica.session.v1alpha1`, and after `101` each message is its length, four bytes with the highest first, then the protobuf message. Everything else is the same in both. A Unix socket serves HTTP/1.1 and, for the terminal, HTTP/2 without TLS.
 - **[CC-4] Bounds.** A message on the control connection is at most 1 MiB, and one on the media connection at most 16 MiB. A longer one, or one that is not a protobuf message, ends the connection.
 - The credential is given at the upgrade as to a base call: a bearer token, a client certificate, or on one host the socket itself, which MICA made for the computers and roles it opens. An error before the upgrade is a problem of RFC 9457, as the node API's are.
 - **[CC-5] A token bound to a key** has the claim `cnf.jkt` and comes with a DPoP proof (RFC 9449): the header `DPoP` at the upgrade and at `describe`, and `Renew.proof` at a renewal. A renewal's proof has `htm` `GET`, the control connection's URL as `htu`, `ath` for the token, and the `nonce` last given. A bound token without its proof is refused, and so is a token with another member of `cnf`. A token with no `cnf` is accepted as today.
@@ -107,7 +107,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 ## Halt
 
 - **[CC-26] A halt of the session** needs no right but the session. Its epoch goes up, its actions are cancelled, its devices made neutral and the groups of its processes sent SIGTERM, and SIGKILL after 5 seconds. Until its `Resume`, every action and start is refused as `HALTED`. An action that carries an epoch from before is refused after it too, so nothing sent before the halt is done after it.
-- **[CC-27] A halt of the computer** does this to every session's agent leases, ends agents' running `exec` and `terminal` calls, and refuses new ones. A person's leases go on. A program that runs on its own in the guest goes on unless the computer is paused.
+- **[CC-27] A halt of the computer** does this to every session's agent leases, ends agents' running `exec` and `terminal` calls, and refuses new ones. A session whose epoch this raised is told by `EpochRaised`. A person's leases go on. A program that runs on its own in the guest goes on unless the computer is paused.
 - **[CC-28] What a person halted, only a person resumes.** A resume in the role agent is then refused as `FORBIDDEN`. A computer an agent halted is resumed by either role.
 - **[CC-29] Who a base call counts as.** `exec` and `terminal` state no role. While the computer is halted, and for a call that runs when it is, a caller with an actor is an agent; another is a person if the policy grants them that role, and an agent when it refuses or cannot be asked. Such a call is refused with status 409 and the problem `halted`.
 - A halt survives sleep and a restart of MICA's programs, since it is about the computer and not about a connection.
@@ -128,7 +128,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 - **[CC-35] A start is done once.** The key is the caller's on this computer, across sessions, and the same start under it answers the process that is there. A caller sees only its own processes; a caller acting through an actor is another caller.
 - **[CC-36] The start says what ends the process.** `END_OF_LIFE_LEASE` ends it with the lease, as a halt does. `END_OF_LIFE_ITSELF` lets it go on, and a later session of the caller attaches to it by id or key.
 - **[CC-37] Output has offsets.** A read begins at any offset that is kept and goes on to the end; one that is no longer kept is refused as `EXPIRED` with the earliest that is. A slow reader does not stop the process and sees a gap.
-- **[CC-38] Input has offsets.** What was taken is not written twice, a piece that leaves a gap is refused as `INVALID`, and one beyond the window as `BUSY`.
+- **[CC-38] Input has offsets.** What was sent is not written twice, a piece that leaves a gap is refused as `INVALID`, and one that goes further than the window beyond what the command took as `BUSY`.
 - **[CC-39]** A signal goes to the whole group.
 - An ended process, its output and its key are kept at least 10 minutes, while the computer's memory is.
 

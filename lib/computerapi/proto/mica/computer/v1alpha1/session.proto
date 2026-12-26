@@ -315,12 +315,14 @@ message ProcessStatus {
   // The output that is kept: from the earliest offset to the next one to be written.
   uint64 earliest_offset = 2;
   uint64 next_offset = 3;
-  // The offset of the input's next byte.
+  // The offset of the first byte of input the computer was not sent yet.
   uint64 input_offset = 4;
-  // The most bytes of input that may be sent beyond what was taken.
+  // The most bytes of input that may be sent beyond input_taken.
   uint64 input_window = 5;
   // Set once it has ended.
   ProcessEnd end = 6;
+  // The offset up to which the command took its input.
+  uint64 input_taken = 7;
 }
 
 // ProcessEnd is how a process ended.
@@ -408,7 +410,14 @@ message ControlEvent {
     mica.pointer.v1alpha1.State pointer = 8;
     mica.keyboard.v1alpha1.State keyboard = 9;
     ProcessEnded process_ended = 10;
+    EpochRaised epoch_raised = 11;
   }
+}
+
+// EpochRaised tells a session that a halt of the computer, which another session asked for, raised
+// its epoch. It is on the stream "computer".
+message EpochRaised {
+  uint64 epoch = 1;
 }
 
 // Holders is who controls a device now, on the stream "computer".
@@ -435,7 +444,8 @@ enum LeaseLostReason {
 }
 
 // DeviceNeutral says a device was told to let everything go: after a halt, a lost or released
-// lease, a person taking over, or the end of its program.
+// lease, a person taking over, or the end of its program. Every session is told, on the stream
+// "computer".
 message DeviceNeutral {
   string capability = 1;
   // True when the device said it is neutral; false when it did not answer, which a dead or
@@ -530,15 +540,16 @@ message ProcessInput {
   string lease = 1;
   string process = 2;
   uint64 epoch = 3;
-  // Where data begins in the whole input. What was taken before is not written again, and a
-  // piece that would leave a gap is refused.
+  // Where data begins in the whole input. What was sent before is not written again, and a piece
+  // that would leave a gap is refused.
   uint64 offset = 4;
   bytes data = 5;
   // True ends the input after data.
   bool end = 6;
 }
 
-// ReadProcess asks for a process's output from an offset until its end.
+// ReadProcess asks for a process's output from an offset until its end. It takes the place of an
+// earlier read of the process on this connection.
 message ReadProcess {
   string lease = 1;
   string process = 2;
@@ -612,9 +623,9 @@ message ProcessOutput {
   bytes data = 4;
 }
 
-// ProcessInputTaken says how much of a process's input was taken, so the window moves.
+// ProcessInputTaken says how much of a process's input its command took, so the window moves.
 message ProcessInputTaken {
   string process = 1;
-  // The offset of the input's next byte.
+  // The offset up to which it was taken.
   uint64 offset = 2;
 }

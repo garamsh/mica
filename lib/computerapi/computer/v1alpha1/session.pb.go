@@ -2530,12 +2530,14 @@ type ProcessStatus struct {
 	// The output that is kept: from the earliest offset to the next one to be written.
 	EarliestOffset uint64 `protobuf:"varint,2,opt,name=earliest_offset,json=earliestOffset,proto3" json:"earliest_offset,omitempty"`
 	NextOffset     uint64 `protobuf:"varint,3,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
-	// The offset of the input's next byte.
+	// The offset of the first byte of input the computer was not sent yet.
 	InputOffset uint64 `protobuf:"varint,4,opt,name=input_offset,json=inputOffset,proto3" json:"input_offset,omitempty"`
-	// The most bytes of input that may be sent beyond what was taken.
+	// The most bytes of input that may be sent beyond input_taken.
 	InputWindow uint64 `protobuf:"varint,5,opt,name=input_window,json=inputWindow,proto3" json:"input_window,omitempty"`
 	// Set once it has ended.
-	End           *ProcessEnd `protobuf:"bytes,6,opt,name=end,proto3" json:"end,omitempty"`
+	End *ProcessEnd `protobuf:"bytes,6,opt,name=end,proto3" json:"end,omitempty"`
+	// The offset up to which the command took its input.
+	InputTaken    uint64 `protobuf:"varint,7,opt,name=input_taken,json=inputTaken,proto3" json:"input_taken,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2610,6 +2612,13 @@ func (x *ProcessStatus) GetEnd() *ProcessEnd {
 		return x.End
 	}
 	return nil
+}
+
+func (x *ProcessStatus) GetInputTaken() uint64 {
+	if x != nil {
+		return x.InputTaken
+	}
+	return 0
 }
 
 // ProcessEnd is how a process ended.
@@ -3000,6 +3009,7 @@ type ControlEvent struct {
 	//	*ControlEvent_Pointer
 	//	*ControlEvent_Keyboard
 	//	*ControlEvent_ProcessEnded
+	//	*ControlEvent_EpochRaised
 	Event         isControlEvent_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3130,6 +3140,15 @@ func (x *ControlEvent) GetProcessEnded() *ProcessEnded {
 	return nil
 }
 
+func (x *ControlEvent) GetEpochRaised() *EpochRaised {
+	if x != nil {
+		if x, ok := x.Event.(*ControlEvent_EpochRaised); ok {
+			return x.EpochRaised
+		}
+	}
+	return nil
+}
+
 type isControlEvent_Event interface {
 	isControlEvent_Event()
 }
@@ -3171,6 +3190,10 @@ type ControlEvent_ProcessEnded struct {
 	ProcessEnded *ProcessEnded `protobuf:"bytes,10,opt,name=process_ended,json=processEnded,proto3,oneof"`
 }
 
+type ControlEvent_EpochRaised struct {
+	EpochRaised *EpochRaised `protobuf:"bytes,11,opt,name=epoch_raised,json=epochRaised,proto3,oneof"`
+}
+
 func (*ControlEvent_State) isControlEvent_Event() {}
 
 func (*ControlEvent_Holders) isControlEvent_Event() {}
@@ -3189,6 +3212,54 @@ func (*ControlEvent_Keyboard) isControlEvent_Event() {}
 
 func (*ControlEvent_ProcessEnded) isControlEvent_Event() {}
 
+func (*ControlEvent_EpochRaised) isControlEvent_Event() {}
+
+// EpochRaised tells a session that a halt of the computer, which another session asked for, raised
+// its epoch. It is on the stream "computer".
+type EpochRaised struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Epoch         uint64                 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EpochRaised) Reset() {
+	*x = EpochRaised{}
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EpochRaised) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EpochRaised) ProtoMessage() {}
+
+func (x *EpochRaised) ProtoReflect() protoreflect.Message {
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EpochRaised.ProtoReflect.Descriptor instead.
+func (*EpochRaised) Descriptor() ([]byte, []int) {
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *EpochRaised) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
 // Holders is who controls a device now, on the stream "computer".
 type Holders struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -3200,7 +3271,7 @@ type Holders struct {
 
 func (x *Holders) Reset() {
 	*x = Holders{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[30]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3212,7 +3283,7 @@ func (x *Holders) String() string {
 func (*Holders) ProtoMessage() {}
 
 func (x *Holders) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[30]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3225,7 +3296,7 @@ func (x *Holders) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Holders.ProtoReflect.Descriptor instead.
 func (*Holders) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{30}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Holders) GetCapability() string {
@@ -3253,7 +3324,7 @@ type LeaseLost struct {
 
 func (x *LeaseLost) Reset() {
 	*x = LeaseLost{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[31]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3265,7 +3336,7 @@ func (x *LeaseLost) String() string {
 func (*LeaseLost) ProtoMessage() {}
 
 func (x *LeaseLost) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[31]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3278,7 +3349,7 @@ func (x *LeaseLost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseLost.ProtoReflect.Descriptor instead.
 func (*LeaseLost) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{31}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *LeaseLost) GetLease() string {
@@ -3296,7 +3367,8 @@ func (x *LeaseLost) GetReason() LeaseLostReason {
 }
 
 // DeviceNeutral says a device was told to let everything go: after a halt, a lost or released
-// lease, a person taking over, or the end of its program.
+// lease, a person taking over, or the end of its program. Every session is told, on the stream
+// "computer".
 type DeviceNeutral struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Capability string                 `protobuf:"bytes,1,opt,name=capability,proto3" json:"capability,omitempty"`
@@ -3309,7 +3381,7 @@ type DeviceNeutral struct {
 
 func (x *DeviceNeutral) Reset() {
 	*x = DeviceNeutral{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[32]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3321,7 +3393,7 @@ func (x *DeviceNeutral) String() string {
 func (*DeviceNeutral) ProtoMessage() {}
 
 func (x *DeviceNeutral) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[32]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3334,7 +3406,7 @@ func (x *DeviceNeutral) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceNeutral.ProtoReflect.Descriptor instead.
 func (*DeviceNeutral) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{32}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DeviceNeutral) GetCapability() string {
@@ -3362,7 +3434,7 @@ type ActionProgress struct {
 
 func (x *ActionProgress) Reset() {
 	*x = ActionProgress{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[33]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3374,7 +3446,7 @@ func (x *ActionProgress) String() string {
 func (*ActionProgress) ProtoMessage() {}
 
 func (x *ActionProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[33]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3387,7 +3459,7 @@ func (x *ActionProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionProgress.ProtoReflect.Descriptor instead.
 func (*ActionProgress) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{33}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ActionProgress) GetKey() string {
@@ -3420,7 +3492,7 @@ type ActionEnd struct {
 
 func (x *ActionEnd) Reset() {
 	*x = ActionEnd{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[34]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3432,7 +3504,7 @@ func (x *ActionEnd) String() string {
 func (*ActionEnd) ProtoMessage() {}
 
 func (x *ActionEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[34]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3445,7 +3517,7 @@ func (x *ActionEnd) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionEnd.ProtoReflect.Descriptor instead.
 func (*ActionEnd) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{34}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ActionEnd) GetKey() string {
@@ -3493,7 +3565,7 @@ type Applied struct {
 
 func (x *Applied) Reset() {
 	*x = Applied{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[35]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3505,7 +3577,7 @@ func (x *Applied) String() string {
 func (*Applied) ProtoMessage() {}
 
 func (x *Applied) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[35]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3518,7 +3590,7 @@ func (x *Applied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Applied.ProtoReflect.Descriptor instead.
 func (*Applied) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{35}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Applied) GetApplied() isApplied_Applied {
@@ -3618,7 +3690,7 @@ type ProcessEnded struct {
 
 func (x *ProcessEnded) Reset() {
 	*x = ProcessEnded{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[36]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3630,7 +3702,7 @@ func (x *ProcessEnded) String() string {
 func (*ProcessEnded) ProtoMessage() {}
 
 func (x *ProcessEnded) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[36]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3643,7 +3715,7 @@ func (x *ProcessEnded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessEnded.ProtoReflect.Descriptor instead.
 func (*ProcessEnded) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{36}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ProcessEnded) GetProcess() string {
@@ -3680,7 +3752,7 @@ type MediaRequest struct {
 
 func (x *MediaRequest) Reset() {
 	*x = MediaRequest{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[37]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3692,7 +3764,7 @@ func (x *MediaRequest) String() string {
 func (*MediaRequest) ProtoMessage() {}
 
 func (x *MediaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[37]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3705,7 +3777,7 @@ func (x *MediaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaRequest.ProtoReflect.Descriptor instead.
 func (*MediaRequest) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{37}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *MediaRequest) GetId() uint64 {
@@ -3812,7 +3884,7 @@ type OpenMedia struct {
 
 func (x *OpenMedia) Reset() {
 	*x = OpenMedia{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[38]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3824,7 +3896,7 @@ func (x *OpenMedia) String() string {
 func (*OpenMedia) ProtoMessage() {}
 
 func (x *OpenMedia) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[38]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3837,7 +3909,7 @@ func (x *OpenMedia) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenMedia.ProtoReflect.Descriptor instead.
 func (*OpenMedia) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{38}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *OpenMedia) GetSession() string {
@@ -3866,7 +3938,7 @@ type ReleaseSlot struct {
 
 func (x *ReleaseSlot) Reset() {
 	*x = ReleaseSlot{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[39]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3878,7 +3950,7 @@ func (x *ReleaseSlot) String() string {
 func (*ReleaseSlot) ProtoMessage() {}
 
 func (x *ReleaseSlot) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[39]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3891,7 +3963,7 @@ func (x *ReleaseSlot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseSlot.ProtoReflect.Descriptor instead.
 func (*ReleaseSlot) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{39}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ReleaseSlot) GetPool() uint64 {
@@ -3921,7 +3993,7 @@ type MicrophoneSound struct {
 
 func (x *MicrophoneSound) Reset() {
 	*x = MicrophoneSound{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[40]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3933,7 +4005,7 @@ func (x *MicrophoneSound) String() string {
 func (*MicrophoneSound) ProtoMessage() {}
 
 func (x *MicrophoneSound) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[40]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3946,7 +4018,7 @@ func (x *MicrophoneSound) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MicrophoneSound.ProtoReflect.Descriptor instead.
 func (*MicrophoneSound) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{40}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *MicrophoneSound) GetAction() string {
@@ -3976,8 +4048,8 @@ type ProcessInput struct {
 	Lease   string                 `protobuf:"bytes,1,opt,name=lease,proto3" json:"lease,omitempty"`
 	Process string                 `protobuf:"bytes,2,opt,name=process,proto3" json:"process,omitempty"`
 	Epoch   uint64                 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
-	// Where data begins in the whole input. What was taken before is not written again, and a
-	// piece that would leave a gap is refused.
+	// Where data begins in the whole input. What was sent before is not written again, and a piece
+	// that would leave a gap is refused.
 	Offset uint64 `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
 	Data   []byte `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
 	// True ends the input after data.
@@ -3988,7 +4060,7 @@ type ProcessInput struct {
 
 func (x *ProcessInput) Reset() {
 	*x = ProcessInput{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[41]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4000,7 +4072,7 @@ func (x *ProcessInput) String() string {
 func (*ProcessInput) ProtoMessage() {}
 
 func (x *ProcessInput) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[41]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4013,7 +4085,7 @@ func (x *ProcessInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessInput.ProtoReflect.Descriptor instead.
 func (*ProcessInput) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{41}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ProcessInput) GetLease() string {
@@ -4058,7 +4130,8 @@ func (x *ProcessInput) GetEnd() bool {
 	return false
 }
 
-// ReadProcess asks for a process's output from an offset until its end.
+// ReadProcess asks for a process's output from an offset until its end. It takes the place of an
+// earlier read of the process on this connection.
 type ReadProcess struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Lease         string                 `protobuf:"bytes,1,opt,name=lease,proto3" json:"lease,omitempty"`
@@ -4070,7 +4143,7 @@ type ReadProcess struct {
 
 func (x *ReadProcess) Reset() {
 	*x = ReadProcess{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[42]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4082,7 +4155,7 @@ func (x *ReadProcess) String() string {
 func (*ReadProcess) ProtoMessage() {}
 
 func (x *ReadProcess) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[42]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4095,7 +4168,7 @@ func (x *ReadProcess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadProcess.ProtoReflect.Descriptor instead.
 func (*ReadProcess) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{42}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ReadProcess) GetLease() string {
@@ -4137,7 +4210,7 @@ type MediaMessage struct {
 
 func (x *MediaMessage) Reset() {
 	*x = MediaMessage{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[43]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4149,7 +4222,7 @@ func (x *MediaMessage) String() string {
 func (*MediaMessage) ProtoMessage() {}
 
 func (x *MediaMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[43]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4162,7 +4235,7 @@ func (x *MediaMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaMessage.ProtoReflect.Descriptor instead.
 func (*MediaMessage) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{43}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *MediaMessage) GetMessage() isMediaMessage_Message {
@@ -4275,7 +4348,7 @@ type MediaOpened struct {
 
 func (x *MediaOpened) Reset() {
 	*x = MediaOpened{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[44]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4287,7 +4360,7 @@ func (x *MediaOpened) String() string {
 func (*MediaOpened) ProtoMessage() {}
 
 func (x *MediaOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[44]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4300,7 +4373,7 @@ func (x *MediaOpened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaOpened.ProtoReflect.Descriptor instead.
 func (*MediaOpened) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{44}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{45}
 }
 
 // MediaRefused answers a MediaRequest that was not taken.
@@ -4314,7 +4387,7 @@ type MediaRefused struct {
 
 func (x *MediaRefused) Reset() {
 	*x = MediaRefused{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[45]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4326,7 +4399,7 @@ func (x *MediaRefused) String() string {
 func (*MediaRefused) ProtoMessage() {}
 
 func (x *MediaRefused) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[45]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4339,7 +4412,7 @@ func (x *MediaRefused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaRefused.ProtoReflect.Descriptor instead.
 func (*MediaRefused) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{45}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *MediaRefused) GetId() uint64 {
@@ -4371,7 +4444,7 @@ type PoolOpened struct {
 
 func (x *PoolOpened) Reset() {
 	*x = PoolOpened{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[46]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4383,7 +4456,7 @@ func (x *PoolOpened) String() string {
 func (*PoolOpened) ProtoMessage() {}
 
 func (x *PoolOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[46]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4396,7 +4469,7 @@ func (x *PoolOpened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PoolOpened.ProtoReflect.Descriptor instead.
 func (*PoolOpened) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{46}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *PoolOpened) GetPool() uint64 {
@@ -4437,7 +4510,7 @@ type PoolClosed struct {
 
 func (x *PoolClosed) Reset() {
 	*x = PoolClosed{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[47]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4449,7 +4522,7 @@ func (x *PoolClosed) String() string {
 func (*PoolClosed) ProtoMessage() {}
 
 func (x *PoolClosed) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[47]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4462,7 +4535,7 @@ func (x *PoolClosed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PoolClosed.ProtoReflect.Descriptor instead.
 func (*PoolClosed) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{47}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *PoolClosed) GetPool() uint64 {
@@ -4492,7 +4565,7 @@ type MediaEvent struct {
 
 func (x *MediaEvent) Reset() {
 	*x = MediaEvent{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[48]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4504,7 +4577,7 @@ func (x *MediaEvent) String() string {
 func (*MediaEvent) ProtoMessage() {}
 
 func (x *MediaEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[48]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4517,7 +4590,7 @@ func (x *MediaEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaEvent.ProtoReflect.Descriptor instead.
 func (*MediaEvent) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{48}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *MediaEvent) GetHeader() *EventHeader {
@@ -4620,7 +4693,7 @@ type ProcessOutput struct {
 
 func (x *ProcessOutput) Reset() {
 	*x = ProcessOutput{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[49]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4632,7 +4705,7 @@ func (x *ProcessOutput) String() string {
 func (*ProcessOutput) ProtoMessage() {}
 
 func (x *ProcessOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[49]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4645,7 +4718,7 @@ func (x *ProcessOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessOutput.ProtoReflect.Descriptor instead.
 func (*ProcessOutput) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{49}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ProcessOutput) GetProcess() string {
@@ -4676,11 +4749,11 @@ func (x *ProcessOutput) GetData() []byte {
 	return nil
 }
 
-// ProcessInputTaken says how much of a process's input was taken, so the window moves.
+// ProcessInputTaken says how much of a process's input its command took, so the window moves.
 type ProcessInputTaken struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Process string                 `protobuf:"bytes,1,opt,name=process,proto3" json:"process,omitempty"`
-	// The offset of the input's next byte.
+	// The offset up to which it was taken.
 	Offset        uint64 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4688,7 +4761,7 @@ type ProcessInputTaken struct {
 
 func (x *ProcessInputTaken) Reset() {
 	*x = ProcessInputTaken{}
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[50]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4700,7 +4773,7 @@ func (x *ProcessInputTaken) String() string {
 func (*ProcessInputTaken) ProtoMessage() {}
 
 func (x *ProcessInputTaken) ProtoReflect() protoreflect.Message {
-	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[50]
+	mi := &file_mica_computer_v1alpha1_session_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4713,7 +4786,7 @@ func (x *ProcessInputTaken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessInputTaken.ProtoReflect.Descriptor instead.
 func (*ProcessInputTaken) Descriptor() ([]byte, []int) {
-	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{50}
+	return file_mica_computer_v1alpha1_session_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ProcessInputTaken) GetProcess() string {
@@ -4872,7 +4945,7 @@ const file_mica_computer_v1alpha1_session_proto_rawDesc = "" +
 	"\x05lease\x18\x01 \x01(\tR\x05lease\x12\x10\n" +
 	"\x02id\x18\x02 \x01(\tH\x00R\x02id\x12\x12\n" +
 	"\x03key\x18\x03 \x01(\tH\x00R\x03keyB\t\n" +
-	"\aprocess\"\xef\x01\n" +
+	"\aprocess\"\x90\x02\n" +
 	"\rProcessStatus\x12\x18\n" +
 	"\aprocess\x18\x01 \x01(\tR\aprocess\x12'\n" +
 	"\x0fearliest_offset\x18\x02 \x01(\x04R\x0eearliestOffset\x12\x1f\n" +
@@ -4880,7 +4953,9 @@ const file_mica_computer_v1alpha1_session_proto_rawDesc = "" +
 	"nextOffset\x12!\n" +
 	"\finput_offset\x18\x04 \x01(\x04R\vinputOffset\x12!\n" +
 	"\finput_window\x18\x05 \x01(\x04R\vinputWindow\x124\n" +
-	"\x03end\x18\x06 \x01(\v2\".mica.computer.v1alpha1.ProcessEndR\x03end\"o\n" +
+	"\x03end\x18\x06 \x01(\v2\".mica.computer.v1alpha1.ProcessEndR\x03end\x12\x1f\n" +
+	"\vinput_taken\x18\a \x01(\x04R\n" +
+	"inputTaken\"o\n" +
 	"\n" +
 	"ProcessEnd\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x16\n" +
@@ -4911,7 +4986,7 @@ const file_mica_computer_v1alpha1_session_proto_rawDesc = "" +
 	"\x05Cause\x12\x18\n" +
 	"\x06action\x18\x01 \x01(\tH\x00R\x06action\x12\"\n" +
 	"\vobservation\x18\x02 \x01(\x04H\x00R\vobservationB\a\n" +
-	"\x05cause\"\xb7\x05\n" +
+	"\x05cause\"\x81\x06\n" +
 	"\fControlEvent\x12;\n" +
 	"\x06header\x18\x01 \x01(\v2#.mica.computer.v1alpha1.EventHeaderR\x06header\x125\n" +
 	"\x05state\x18\x02 \x01(\v2\x1d.mica.computer.v1alpha1.StateH\x00R\x05state\x12;\n" +
@@ -4925,8 +5000,11 @@ const file_mica_computer_v1alpha1_session_proto_rawDesc = "" +
 	"\apointer\x18\b \x01(\v2\x1c.mica.pointer.v1alpha1.StateH\x00R\apointer\x12;\n" +
 	"\bkeyboard\x18\t \x01(\v2\x1d.mica.keyboard.v1alpha1.StateH\x00R\bkeyboard\x12K\n" +
 	"\rprocess_ended\x18\n" +
-	" \x01(\v2$.mica.computer.v1alpha1.ProcessEndedH\x00R\fprocessEndedB\a\n" +
-	"\x05event\"]\n" +
+	" \x01(\v2$.mica.computer.v1alpha1.ProcessEndedH\x00R\fprocessEnded\x12H\n" +
+	"\fepoch_raised\x18\v \x01(\v2#.mica.computer.v1alpha1.EpochRaisedH\x00R\vepochRaisedB\a\n" +
+	"\x05event\"#\n" +
+	"\vEpochRaised\x12\x14\n" +
+	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\"]\n" +
 	"\aHolders\x12\x1e\n" +
 	"\n" +
 	"capability\x18\x01 \x01(\tR\n" +
@@ -5101,7 +5179,7 @@ func file_mica_computer_v1alpha1_session_proto_rawDescGZIP() []byte {
 }
 
 var file_mica_computer_v1alpha1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_mica_computer_v1alpha1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_mica_computer_v1alpha1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_mica_computer_v1alpha1_session_proto_goTypes = []any{
 	(RefusalReason)(0),          // 0: mica.computer.v1alpha1.RefusalReason
 	(Mode)(0),                   // 1: mica.computer.v1alpha1.Mode
@@ -5142,51 +5220,52 @@ var file_mica_computer_v1alpha1_session_proto_goTypes = []any{
 	(*EventHeader)(nil),         // 36: mica.computer.v1alpha1.EventHeader
 	(*Cause)(nil),               // 37: mica.computer.v1alpha1.Cause
 	(*ControlEvent)(nil),        // 38: mica.computer.v1alpha1.ControlEvent
-	(*Holders)(nil),             // 39: mica.computer.v1alpha1.Holders
-	(*LeaseLost)(nil),           // 40: mica.computer.v1alpha1.LeaseLost
-	(*DeviceNeutral)(nil),       // 41: mica.computer.v1alpha1.DeviceNeutral
-	(*ActionProgress)(nil),      // 42: mica.computer.v1alpha1.ActionProgress
-	(*ActionEnd)(nil),           // 43: mica.computer.v1alpha1.ActionEnd
-	(*Applied)(nil),             // 44: mica.computer.v1alpha1.Applied
-	(*ProcessEnded)(nil),        // 45: mica.computer.v1alpha1.ProcessEnded
-	(*MediaRequest)(nil),        // 46: mica.computer.v1alpha1.MediaRequest
-	(*OpenMedia)(nil),           // 47: mica.computer.v1alpha1.OpenMedia
-	(*ReleaseSlot)(nil),         // 48: mica.computer.v1alpha1.ReleaseSlot
-	(*MicrophoneSound)(nil),     // 49: mica.computer.v1alpha1.MicrophoneSound
-	(*ProcessInput)(nil),        // 50: mica.computer.v1alpha1.ProcessInput
-	(*ReadProcess)(nil),         // 51: mica.computer.v1alpha1.ReadProcess
-	(*MediaMessage)(nil),        // 52: mica.computer.v1alpha1.MediaMessage
-	(*MediaOpened)(nil),         // 53: mica.computer.v1alpha1.MediaOpened
-	(*MediaRefused)(nil),        // 54: mica.computer.v1alpha1.MediaRefused
-	(*PoolOpened)(nil),          // 55: mica.computer.v1alpha1.PoolOpened
-	(*PoolClosed)(nil),          // 56: mica.computer.v1alpha1.PoolClosed
-	(*MediaEvent)(nil),          // 57: mica.computer.v1alpha1.MediaEvent
-	(*ProcessOutput)(nil),       // 58: mica.computer.v1alpha1.ProcessOutput
-	(*ProcessInputTaken)(nil),   // 59: mica.computer.v1alpha1.ProcessInputTaken
-	nil,                         // 60: mica.computer.v1alpha1.StartProcess.EnvEntry
-	(*State)(nil),               // 61: mica.computer.v1alpha1.State
-	(Role)(0),                   // 62: mica.computer.v1alpha1.Role
-	(*durationpb.Duration)(nil), // 63: google.protobuf.Duration
-	(*v1alpha1.Watch)(nil),      // 64: mica.monitor.v1alpha1.Watch
-	(*v1alpha11.Watch)(nil),     // 65: mica.speaker.v1alpha1.Watch
-	(*v1alpha12.Watch)(nil),     // 66: mica.elements.v1alpha1.Watch
-	(v1alpha1.Format)(0),        // 67: mica.monitor.v1alpha1.Format
-	(*v1alpha1.Action)(nil),     // 68: mica.monitor.v1alpha1.Action
-	(*v1alpha13.Action)(nil),    // 69: mica.pointer.v1alpha1.Action
-	(*v1alpha14.Action)(nil),    // 70: mica.keyboard.v1alpha1.Action
-	(*v1alpha15.Action)(nil),    // 71: mica.microphone.v1alpha1.Action
-	(*v1alpha12.Action)(nil),    // 72: mica.elements.v1alpha1.Action
-	(*v1alpha13.State)(nil),     // 73: mica.pointer.v1alpha1.State
-	(*v1alpha14.State)(nil),     // 74: mica.keyboard.v1alpha1.State
-	(*v1alpha1.Applied)(nil),    // 75: mica.monitor.v1alpha1.Applied
-	(*v1alpha13.Applied)(nil),   // 76: mica.pointer.v1alpha1.Applied
-	(*v1alpha14.Applied)(nil),   // 77: mica.keyboard.v1alpha1.Applied
-	(*v1alpha15.Applied)(nil),   // 78: mica.microphone.v1alpha1.Applied
-	(*v1alpha12.Applied)(nil),   // 79: mica.elements.v1alpha1.Applied
-	(*v1alpha15.Sound)(nil),     // 80: mica.microphone.v1alpha1.Sound
-	(*v1alpha1.Frame)(nil),      // 81: mica.monitor.v1alpha1.Frame
-	(*v1alpha12.Tree)(nil),      // 82: mica.elements.v1alpha1.Tree
-	(*v1alpha11.Sound)(nil),     // 83: mica.speaker.v1alpha1.Sound
+	(*EpochRaised)(nil),         // 39: mica.computer.v1alpha1.EpochRaised
+	(*Holders)(nil),             // 40: mica.computer.v1alpha1.Holders
+	(*LeaseLost)(nil),           // 41: mica.computer.v1alpha1.LeaseLost
+	(*DeviceNeutral)(nil),       // 42: mica.computer.v1alpha1.DeviceNeutral
+	(*ActionProgress)(nil),      // 43: mica.computer.v1alpha1.ActionProgress
+	(*ActionEnd)(nil),           // 44: mica.computer.v1alpha1.ActionEnd
+	(*Applied)(nil),             // 45: mica.computer.v1alpha1.Applied
+	(*ProcessEnded)(nil),        // 46: mica.computer.v1alpha1.ProcessEnded
+	(*MediaRequest)(nil),        // 47: mica.computer.v1alpha1.MediaRequest
+	(*OpenMedia)(nil),           // 48: mica.computer.v1alpha1.OpenMedia
+	(*ReleaseSlot)(nil),         // 49: mica.computer.v1alpha1.ReleaseSlot
+	(*MicrophoneSound)(nil),     // 50: mica.computer.v1alpha1.MicrophoneSound
+	(*ProcessInput)(nil),        // 51: mica.computer.v1alpha1.ProcessInput
+	(*ReadProcess)(nil),         // 52: mica.computer.v1alpha1.ReadProcess
+	(*MediaMessage)(nil),        // 53: mica.computer.v1alpha1.MediaMessage
+	(*MediaOpened)(nil),         // 54: mica.computer.v1alpha1.MediaOpened
+	(*MediaRefused)(nil),        // 55: mica.computer.v1alpha1.MediaRefused
+	(*PoolOpened)(nil),          // 56: mica.computer.v1alpha1.PoolOpened
+	(*PoolClosed)(nil),          // 57: mica.computer.v1alpha1.PoolClosed
+	(*MediaEvent)(nil),          // 58: mica.computer.v1alpha1.MediaEvent
+	(*ProcessOutput)(nil),       // 59: mica.computer.v1alpha1.ProcessOutput
+	(*ProcessInputTaken)(nil),   // 60: mica.computer.v1alpha1.ProcessInputTaken
+	nil,                         // 61: mica.computer.v1alpha1.StartProcess.EnvEntry
+	(*State)(nil),               // 62: mica.computer.v1alpha1.State
+	(Role)(0),                   // 63: mica.computer.v1alpha1.Role
+	(*durationpb.Duration)(nil), // 64: google.protobuf.Duration
+	(*v1alpha1.Watch)(nil),      // 65: mica.monitor.v1alpha1.Watch
+	(*v1alpha11.Watch)(nil),     // 66: mica.speaker.v1alpha1.Watch
+	(*v1alpha12.Watch)(nil),     // 67: mica.elements.v1alpha1.Watch
+	(v1alpha1.Format)(0),        // 68: mica.monitor.v1alpha1.Format
+	(*v1alpha1.Action)(nil),     // 69: mica.monitor.v1alpha1.Action
+	(*v1alpha13.Action)(nil),    // 70: mica.pointer.v1alpha1.Action
+	(*v1alpha14.Action)(nil),    // 71: mica.keyboard.v1alpha1.Action
+	(*v1alpha15.Action)(nil),    // 72: mica.microphone.v1alpha1.Action
+	(*v1alpha12.Action)(nil),    // 73: mica.elements.v1alpha1.Action
+	(*v1alpha13.State)(nil),     // 74: mica.pointer.v1alpha1.State
+	(*v1alpha14.State)(nil),     // 75: mica.keyboard.v1alpha1.State
+	(*v1alpha1.Applied)(nil),    // 76: mica.monitor.v1alpha1.Applied
+	(*v1alpha13.Applied)(nil),   // 77: mica.pointer.v1alpha1.Applied
+	(*v1alpha14.Applied)(nil),   // 78: mica.keyboard.v1alpha1.Applied
+	(*v1alpha15.Applied)(nil),   // 79: mica.microphone.v1alpha1.Applied
+	(*v1alpha12.Applied)(nil),   // 80: mica.elements.v1alpha1.Applied
+	(*v1alpha15.Sound)(nil),     // 81: mica.microphone.v1alpha1.Sound
+	(*v1alpha1.Frame)(nil),      // 82: mica.monitor.v1alpha1.Frame
+	(*v1alpha12.Tree)(nil),      // 83: mica.elements.v1alpha1.Tree
+	(*v1alpha11.Sound)(nil),     // 84: mica.speaker.v1alpha1.Sound
 }
 var file_mica_computer_v1alpha1_session_proto_depIdxs = []int32{
 	14, // 0: mica.computer.v1alpha1.ControlRequest.acquire:type_name -> mica.computer.v1alpha1.Acquire
@@ -5203,7 +5282,7 @@ var file_mica_computer_v1alpha1_session_proto_depIdxs = []int32{
 	11, // 11: mica.computer.v1alpha1.ControlMessage.welcome:type_name -> mica.computer.v1alpha1.Welcome
 	12, // 12: mica.computer.v1alpha1.ControlMessage.answer:type_name -> mica.computer.v1alpha1.Answer
 	38, // 13: mica.computer.v1alpha1.ControlMessage.event:type_name -> mica.computer.v1alpha1.ControlEvent
-	61, // 14: mica.computer.v1alpha1.Welcome.state:type_name -> mica.computer.v1alpha1.State
+	62, // 14: mica.computer.v1alpha1.Welcome.state:type_name -> mica.computer.v1alpha1.State
 	13, // 15: mica.computer.v1alpha1.Answer.refusal:type_name -> mica.computer.v1alpha1.Refusal
 	15, // 16: mica.computer.v1alpha1.Answer.acquired:type_name -> mica.computer.v1alpha1.Acquired
 	17, // 17: mica.computer.v1alpha1.Answer.renewed:type_name -> mica.computer.v1alpha1.Renewed
@@ -5216,75 +5295,76 @@ var file_mica_computer_v1alpha1_session_proto_depIdxs = []int32{
 	32, // 24: mica.computer.v1alpha1.Answer.process:type_name -> mica.computer.v1alpha1.ProcessStatus
 	35, // 25: mica.computer.v1alpha1.Answer.signal_sent:type_name -> mica.computer.v1alpha1.SignalSent
 	0,  // 26: mica.computer.v1alpha1.Refusal.reason:type_name -> mica.computer.v1alpha1.RefusalReason
-	62, // 27: mica.computer.v1alpha1.Acquire.role:type_name -> mica.computer.v1alpha1.Role
+	63, // 27: mica.computer.v1alpha1.Acquire.role:type_name -> mica.computer.v1alpha1.Role
 	1,  // 28: mica.computer.v1alpha1.Acquire.mode:type_name -> mica.computer.v1alpha1.Mode
-	63, // 29: mica.computer.v1alpha1.Acquire.ttl:type_name -> google.protobuf.Duration
-	63, // 30: mica.computer.v1alpha1.Acquire.still:type_name -> google.protobuf.Duration
-	64, // 31: mica.computer.v1alpha1.Acquire.monitor:type_name -> mica.monitor.v1alpha1.Watch
-	65, // 32: mica.computer.v1alpha1.Acquire.speaker:type_name -> mica.speaker.v1alpha1.Watch
-	66, // 33: mica.computer.v1alpha1.Acquire.elements:type_name -> mica.elements.v1alpha1.Watch
-	63, // 34: mica.computer.v1alpha1.Acquired.ttl:type_name -> google.protobuf.Duration
-	67, // 35: mica.computer.v1alpha1.Acquired.format:type_name -> mica.monitor.v1alpha1.Format
-	68, // 36: mica.computer.v1alpha1.Act.monitor:type_name -> mica.monitor.v1alpha1.Action
-	69, // 37: mica.computer.v1alpha1.Act.pointer:type_name -> mica.pointer.v1alpha1.Action
-	70, // 38: mica.computer.v1alpha1.Act.keyboard:type_name -> mica.keyboard.v1alpha1.Action
-	71, // 39: mica.computer.v1alpha1.Act.microphone:type_name -> mica.microphone.v1alpha1.Action
-	72, // 40: mica.computer.v1alpha1.Act.elements:type_name -> mica.elements.v1alpha1.Action
+	64, // 29: mica.computer.v1alpha1.Acquire.ttl:type_name -> google.protobuf.Duration
+	64, // 30: mica.computer.v1alpha1.Acquire.still:type_name -> google.protobuf.Duration
+	65, // 31: mica.computer.v1alpha1.Acquire.monitor:type_name -> mica.monitor.v1alpha1.Watch
+	66, // 32: mica.computer.v1alpha1.Acquire.speaker:type_name -> mica.speaker.v1alpha1.Watch
+	67, // 33: mica.computer.v1alpha1.Acquire.elements:type_name -> mica.elements.v1alpha1.Watch
+	64, // 34: mica.computer.v1alpha1.Acquired.ttl:type_name -> google.protobuf.Duration
+	68, // 35: mica.computer.v1alpha1.Acquired.format:type_name -> mica.monitor.v1alpha1.Format
+	69, // 36: mica.computer.v1alpha1.Act.monitor:type_name -> mica.monitor.v1alpha1.Action
+	70, // 37: mica.computer.v1alpha1.Act.pointer:type_name -> mica.pointer.v1alpha1.Action
+	71, // 38: mica.computer.v1alpha1.Act.keyboard:type_name -> mica.keyboard.v1alpha1.Action
+	72, // 39: mica.computer.v1alpha1.Act.microphone:type_name -> mica.microphone.v1alpha1.Action
+	73, // 40: mica.computer.v1alpha1.Act.elements:type_name -> mica.elements.v1alpha1.Action
 	2,  // 41: mica.computer.v1alpha1.Halt.scope:type_name -> mica.computer.v1alpha1.Scope
-	62, // 42: mica.computer.v1alpha1.Halt.role:type_name -> mica.computer.v1alpha1.Role
+	63, // 42: mica.computer.v1alpha1.Halt.role:type_name -> mica.computer.v1alpha1.Role
 	2,  // 43: mica.computer.v1alpha1.Resume.scope:type_name -> mica.computer.v1alpha1.Scope
-	62, // 44: mica.computer.v1alpha1.Resume.role:type_name -> mica.computer.v1alpha1.Role
-	60, // 45: mica.computer.v1alpha1.StartProcess.env:type_name -> mica.computer.v1alpha1.StartProcess.EnvEntry
+	63, // 44: mica.computer.v1alpha1.Resume.role:type_name -> mica.computer.v1alpha1.Role
+	61, // 45: mica.computer.v1alpha1.StartProcess.env:type_name -> mica.computer.v1alpha1.StartProcess.EnvEntry
 	3,  // 46: mica.computer.v1alpha1.StartProcess.end_of_life:type_name -> mica.computer.v1alpha1.EndOfLife
 	33, // 47: mica.computer.v1alpha1.ProcessStatus.end:type_name -> mica.computer.v1alpha1.ProcessEnd
 	4,  // 48: mica.computer.v1alpha1.EventHeader.happened_clock:type_name -> mica.computer.v1alpha1.Clock
 	37, // 49: mica.computer.v1alpha1.EventHeader.causes:type_name -> mica.computer.v1alpha1.Cause
 	5,  // 50: mica.computer.v1alpha1.EventHeader.trust:type_name -> mica.computer.v1alpha1.Trust
 	36, // 51: mica.computer.v1alpha1.ControlEvent.header:type_name -> mica.computer.v1alpha1.EventHeader
-	61, // 52: mica.computer.v1alpha1.ControlEvent.state:type_name -> mica.computer.v1alpha1.State
-	39, // 53: mica.computer.v1alpha1.ControlEvent.holders:type_name -> mica.computer.v1alpha1.Holders
-	40, // 54: mica.computer.v1alpha1.ControlEvent.lease_lost:type_name -> mica.computer.v1alpha1.LeaseLost
-	41, // 55: mica.computer.v1alpha1.ControlEvent.device_neutral:type_name -> mica.computer.v1alpha1.DeviceNeutral
-	42, // 56: mica.computer.v1alpha1.ControlEvent.action_progress:type_name -> mica.computer.v1alpha1.ActionProgress
-	43, // 57: mica.computer.v1alpha1.ControlEvent.action_end:type_name -> mica.computer.v1alpha1.ActionEnd
-	73, // 58: mica.computer.v1alpha1.ControlEvent.pointer:type_name -> mica.pointer.v1alpha1.State
-	74, // 59: mica.computer.v1alpha1.ControlEvent.keyboard:type_name -> mica.keyboard.v1alpha1.State
-	45, // 60: mica.computer.v1alpha1.ControlEvent.process_ended:type_name -> mica.computer.v1alpha1.ProcessEnded
-	62, // 61: mica.computer.v1alpha1.Holders.roles:type_name -> mica.computer.v1alpha1.Role
-	6,  // 62: mica.computer.v1alpha1.LeaseLost.reason:type_name -> mica.computer.v1alpha1.LeaseLostReason
-	44, // 63: mica.computer.v1alpha1.ActionProgress.applied:type_name -> mica.computer.v1alpha1.Applied
-	7,  // 64: mica.computer.v1alpha1.ActionEnd.outcome:type_name -> mica.computer.v1alpha1.Outcome
-	44, // 65: mica.computer.v1alpha1.ActionEnd.applied:type_name -> mica.computer.v1alpha1.Applied
-	75, // 66: mica.computer.v1alpha1.Applied.monitor:type_name -> mica.monitor.v1alpha1.Applied
-	76, // 67: mica.computer.v1alpha1.Applied.pointer:type_name -> mica.pointer.v1alpha1.Applied
-	77, // 68: mica.computer.v1alpha1.Applied.keyboard:type_name -> mica.keyboard.v1alpha1.Applied
-	78, // 69: mica.computer.v1alpha1.Applied.microphone:type_name -> mica.microphone.v1alpha1.Applied
-	79, // 70: mica.computer.v1alpha1.Applied.elements:type_name -> mica.elements.v1alpha1.Applied
-	33, // 71: mica.computer.v1alpha1.ProcessEnded.end:type_name -> mica.computer.v1alpha1.ProcessEnd
-	47, // 72: mica.computer.v1alpha1.MediaRequest.open_media:type_name -> mica.computer.v1alpha1.OpenMedia
-	48, // 73: mica.computer.v1alpha1.MediaRequest.release_slot:type_name -> mica.computer.v1alpha1.ReleaseSlot
-	49, // 74: mica.computer.v1alpha1.MediaRequest.microphone_sound:type_name -> mica.computer.v1alpha1.MicrophoneSound
-	50, // 75: mica.computer.v1alpha1.MediaRequest.process_input:type_name -> mica.computer.v1alpha1.ProcessInput
-	51, // 76: mica.computer.v1alpha1.MediaRequest.read_process:type_name -> mica.computer.v1alpha1.ReadProcess
-	80, // 77: mica.computer.v1alpha1.MicrophoneSound.sound:type_name -> mica.microphone.v1alpha1.Sound
-	53, // 78: mica.computer.v1alpha1.MediaMessage.media_opened:type_name -> mica.computer.v1alpha1.MediaOpened
-	54, // 79: mica.computer.v1alpha1.MediaMessage.media_refused:type_name -> mica.computer.v1alpha1.MediaRefused
-	55, // 80: mica.computer.v1alpha1.MediaMessage.pool_opened:type_name -> mica.computer.v1alpha1.PoolOpened
-	56, // 81: mica.computer.v1alpha1.MediaMessage.pool_closed:type_name -> mica.computer.v1alpha1.PoolClosed
-	57, // 82: mica.computer.v1alpha1.MediaMessage.event:type_name -> mica.computer.v1alpha1.MediaEvent
-	59, // 83: mica.computer.v1alpha1.MediaMessage.process_input_taken:type_name -> mica.computer.v1alpha1.ProcessInputTaken
-	13, // 84: mica.computer.v1alpha1.MediaRefused.refusal:type_name -> mica.computer.v1alpha1.Refusal
-	36, // 85: mica.computer.v1alpha1.MediaEvent.header:type_name -> mica.computer.v1alpha1.EventHeader
-	81, // 86: mica.computer.v1alpha1.MediaEvent.frame:type_name -> mica.monitor.v1alpha1.Frame
-	82, // 87: mica.computer.v1alpha1.MediaEvent.tree:type_name -> mica.elements.v1alpha1.Tree
-	83, // 88: mica.computer.v1alpha1.MediaEvent.sound:type_name -> mica.speaker.v1alpha1.Sound
-	58, // 89: mica.computer.v1alpha1.MediaEvent.process_output:type_name -> mica.computer.v1alpha1.ProcessOutput
-	8,  // 90: mica.computer.v1alpha1.ProcessOutput.output:type_name -> mica.computer.v1alpha1.Output
-	91, // [91:91] is the sub-list for method output_type
-	91, // [91:91] is the sub-list for method input_type
-	91, // [91:91] is the sub-list for extension type_name
-	91, // [91:91] is the sub-list for extension extendee
-	0,  // [0:91] is the sub-list for field type_name
+	62, // 52: mica.computer.v1alpha1.ControlEvent.state:type_name -> mica.computer.v1alpha1.State
+	40, // 53: mica.computer.v1alpha1.ControlEvent.holders:type_name -> mica.computer.v1alpha1.Holders
+	41, // 54: mica.computer.v1alpha1.ControlEvent.lease_lost:type_name -> mica.computer.v1alpha1.LeaseLost
+	42, // 55: mica.computer.v1alpha1.ControlEvent.device_neutral:type_name -> mica.computer.v1alpha1.DeviceNeutral
+	43, // 56: mica.computer.v1alpha1.ControlEvent.action_progress:type_name -> mica.computer.v1alpha1.ActionProgress
+	44, // 57: mica.computer.v1alpha1.ControlEvent.action_end:type_name -> mica.computer.v1alpha1.ActionEnd
+	74, // 58: mica.computer.v1alpha1.ControlEvent.pointer:type_name -> mica.pointer.v1alpha1.State
+	75, // 59: mica.computer.v1alpha1.ControlEvent.keyboard:type_name -> mica.keyboard.v1alpha1.State
+	46, // 60: mica.computer.v1alpha1.ControlEvent.process_ended:type_name -> mica.computer.v1alpha1.ProcessEnded
+	39, // 61: mica.computer.v1alpha1.ControlEvent.epoch_raised:type_name -> mica.computer.v1alpha1.EpochRaised
+	63, // 62: mica.computer.v1alpha1.Holders.roles:type_name -> mica.computer.v1alpha1.Role
+	6,  // 63: mica.computer.v1alpha1.LeaseLost.reason:type_name -> mica.computer.v1alpha1.LeaseLostReason
+	45, // 64: mica.computer.v1alpha1.ActionProgress.applied:type_name -> mica.computer.v1alpha1.Applied
+	7,  // 65: mica.computer.v1alpha1.ActionEnd.outcome:type_name -> mica.computer.v1alpha1.Outcome
+	45, // 66: mica.computer.v1alpha1.ActionEnd.applied:type_name -> mica.computer.v1alpha1.Applied
+	76, // 67: mica.computer.v1alpha1.Applied.monitor:type_name -> mica.monitor.v1alpha1.Applied
+	77, // 68: mica.computer.v1alpha1.Applied.pointer:type_name -> mica.pointer.v1alpha1.Applied
+	78, // 69: mica.computer.v1alpha1.Applied.keyboard:type_name -> mica.keyboard.v1alpha1.Applied
+	79, // 70: mica.computer.v1alpha1.Applied.microphone:type_name -> mica.microphone.v1alpha1.Applied
+	80, // 71: mica.computer.v1alpha1.Applied.elements:type_name -> mica.elements.v1alpha1.Applied
+	33, // 72: mica.computer.v1alpha1.ProcessEnded.end:type_name -> mica.computer.v1alpha1.ProcessEnd
+	48, // 73: mica.computer.v1alpha1.MediaRequest.open_media:type_name -> mica.computer.v1alpha1.OpenMedia
+	49, // 74: mica.computer.v1alpha1.MediaRequest.release_slot:type_name -> mica.computer.v1alpha1.ReleaseSlot
+	50, // 75: mica.computer.v1alpha1.MediaRequest.microphone_sound:type_name -> mica.computer.v1alpha1.MicrophoneSound
+	51, // 76: mica.computer.v1alpha1.MediaRequest.process_input:type_name -> mica.computer.v1alpha1.ProcessInput
+	52, // 77: mica.computer.v1alpha1.MediaRequest.read_process:type_name -> mica.computer.v1alpha1.ReadProcess
+	81, // 78: mica.computer.v1alpha1.MicrophoneSound.sound:type_name -> mica.microphone.v1alpha1.Sound
+	54, // 79: mica.computer.v1alpha1.MediaMessage.media_opened:type_name -> mica.computer.v1alpha1.MediaOpened
+	55, // 80: mica.computer.v1alpha1.MediaMessage.media_refused:type_name -> mica.computer.v1alpha1.MediaRefused
+	56, // 81: mica.computer.v1alpha1.MediaMessage.pool_opened:type_name -> mica.computer.v1alpha1.PoolOpened
+	57, // 82: mica.computer.v1alpha1.MediaMessage.pool_closed:type_name -> mica.computer.v1alpha1.PoolClosed
+	58, // 83: mica.computer.v1alpha1.MediaMessage.event:type_name -> mica.computer.v1alpha1.MediaEvent
+	60, // 84: mica.computer.v1alpha1.MediaMessage.process_input_taken:type_name -> mica.computer.v1alpha1.ProcessInputTaken
+	13, // 85: mica.computer.v1alpha1.MediaRefused.refusal:type_name -> mica.computer.v1alpha1.Refusal
+	36, // 86: mica.computer.v1alpha1.MediaEvent.header:type_name -> mica.computer.v1alpha1.EventHeader
+	82, // 87: mica.computer.v1alpha1.MediaEvent.frame:type_name -> mica.monitor.v1alpha1.Frame
+	83, // 88: mica.computer.v1alpha1.MediaEvent.tree:type_name -> mica.elements.v1alpha1.Tree
+	84, // 89: mica.computer.v1alpha1.MediaEvent.sound:type_name -> mica.speaker.v1alpha1.Sound
+	59, // 90: mica.computer.v1alpha1.MediaEvent.process_output:type_name -> mica.computer.v1alpha1.ProcessOutput
+	8,  // 91: mica.computer.v1alpha1.ProcessOutput.output:type_name -> mica.computer.v1alpha1.Output
+	92, // [92:92] is the sub-list for method output_type
+	92, // [92:92] is the sub-list for method input_type
+	92, // [92:92] is the sub-list for extension type_name
+	92, // [92:92] is the sub-list for extension extendee
+	0,  // [0:92] is the sub-list for field type_name
 }
 
 func init() { file_mica_computer_v1alpha1_session_proto_init() }
@@ -5354,22 +5434,23 @@ func file_mica_computer_v1alpha1_session_proto_init() {
 		(*ControlEvent_Pointer)(nil),
 		(*ControlEvent_Keyboard)(nil),
 		(*ControlEvent_ProcessEnded)(nil),
+		(*ControlEvent_EpochRaised)(nil),
 	}
-	file_mica_computer_v1alpha1_session_proto_msgTypes[35].OneofWrappers = []any{
+	file_mica_computer_v1alpha1_session_proto_msgTypes[36].OneofWrappers = []any{
 		(*Applied_Monitor)(nil),
 		(*Applied_Pointer)(nil),
 		(*Applied_Keyboard)(nil),
 		(*Applied_Microphone)(nil),
 		(*Applied_Elements)(nil),
 	}
-	file_mica_computer_v1alpha1_session_proto_msgTypes[37].OneofWrappers = []any{
+	file_mica_computer_v1alpha1_session_proto_msgTypes[38].OneofWrappers = []any{
 		(*MediaRequest_OpenMedia)(nil),
 		(*MediaRequest_ReleaseSlot)(nil),
 		(*MediaRequest_MicrophoneSound)(nil),
 		(*MediaRequest_ProcessInput)(nil),
 		(*MediaRequest_ReadProcess)(nil),
 	}
-	file_mica_computer_v1alpha1_session_proto_msgTypes[43].OneofWrappers = []any{
+	file_mica_computer_v1alpha1_session_proto_msgTypes[44].OneofWrappers = []any{
 		(*MediaMessage_MediaOpened)(nil),
 		(*MediaMessage_MediaRefused)(nil),
 		(*MediaMessage_PoolOpened)(nil),
@@ -5377,7 +5458,7 @@ func file_mica_computer_v1alpha1_session_proto_init() {
 		(*MediaMessage_Event)(nil),
 		(*MediaMessage_ProcessInputTaken)(nil),
 	}
-	file_mica_computer_v1alpha1_session_proto_msgTypes[48].OneofWrappers = []any{
+	file_mica_computer_v1alpha1_session_proto_msgTypes[49].OneofWrappers = []any{
 		(*MediaEvent_Frame)(nil),
 		(*MediaEvent_Tree)(nil),
 		(*MediaEvent_Sound)(nil),
@@ -5389,7 +5470,7 @@ func file_mica_computer_v1alpha1_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mica_computer_v1alpha1_session_proto_rawDesc), len(file_mica_computer_v1alpha1_session_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   52,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
