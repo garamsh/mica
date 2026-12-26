@@ -267,6 +267,8 @@ The CRD commands are checked by `controller/tests/chart_crd_test.go` against an 
 
 Set `node.egressForbidden` to every range of the installation's own, and `node.egressInternal` to what a workspace may still reach inside them. The chart refuses a value that is not a range or a `name:port`, and a destination named twice. A name in `node.egressInternal`, and the `host` of every `ModelProvider`, must not resolve to a Sandbox's Pod or to a Service in front of one: the addresses the gateway refuses as another workspace's are the Machines', and a Pod's address, where a Sandbox's wake ports are served, is not among them.
 
+A digest may follow the version in `gateway.image.tag`, as `<version>@sha256:<digest>`; with `node.egressForbidden` set, a tag that keeps internet egress off, a digest alone among them, is named in a `WARNING` of the render and of the install notes.
+
 The chart applies both sides, and keep `gateway.image.tag` at the chart's own unless it is later: a gateway before the release the chart pins refuses the node agent's table. `kubectl get runtimeclass mica-light -o yaml` shows `internet-egress/v1` in its capabilities as soon as the chart is applied, while the two DaemonSets are replaced node by node; until a node has both of the new release, its gateway takes no table from its node agent, so a new workspace there reaches nothing through it, and after the gateway restarted none does. Set `internet: true` on a policy once both rollouts ended:
 
 ```
