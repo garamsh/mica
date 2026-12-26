@@ -1,0 +1,346 @@
+package drivertest
+
+import (
+	"slices"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	"github.com/garamsh/mica/lib/computerapi"
+	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	pointerv1alpha1 "github.com/garamsh/mica/lib/computerapi/pointer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
+)
+
+func checkOpen(s *suite) {
+	h := s.open()
+	described := map[string]bool{
+		computerapi.CapabilityMonitor:    h.ready.GetMonitor() != nil,
+		computerapi.CapabilityPointer:    h.ready.GetPointer() != nil,
+		computerapi.CapabilityKeyboard:   h.ready.GetKeyboard() != nil,
+		computerapi.CapabilitySpeaker:    h.ready.GetSpeaker() != nil,
+		computerapi.CapabilityMicrophone: h.ready.GetMicrophone() != nil,
+		computerapi.CapabilityElements:   h.ready.GetElements() != nil,
+	}
+	assert.True(s, described[s.Kind], "Ready describes the device")
+	if s.Kind != computerapi.CapabilitySpeaker {
+		silence := h.ready.GetMaxSilence().AsDuration()
+		assert.Positive(s, silence)
+		assert.LessOrEqual(s, silence, 5*time.Second)
+	}
+	other := *s
+	other.Kind = "teleporter/v1alpha1"
+	conn := other.connect(driverv1alpha1.Channel_CHANNEL_ACTIONS)
+	_ = conn.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: &driverv1alpha1.Open{Settings: "{}", Epoch: 1}}})
+	m := &driverv1alpha1.DriverMessage{}
+	_, err := conn.Receive(m)
+	assert.True(s, err != nil || m.GetFault() != nil, "a driver serves its own device alone")
+	assert.False(s, h.isOver(), "a connection for another device ends none of this one's")
+}
+
+func checkOpenRefused(s *suite) {
+	conn := s.connect(driverv1alpha1.Channel_CHANNEL_ACTIONS)
+	require.NoError(s, conn.Send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Open{Open: &driverv1alpha1.Open{Settings: "{}", Epoch: 1}}}))
+	m := &driverv1alpha1.DriverMessage{}
+	_, err := conn.Receive(m)
+	require.NoError(s, err)
+	assert.NotEmpty(s, m.GetFault().GetDetail(), "a monitor with no memory says why it cannot start")
+	_, err = conn.Receive(m)
+	assert.Error(s, err, "a driver that cannot start closes the connection")
+}
+
+func checkBounds(s *suite) {
+	h := s.open()
+	_ = h.actions.SendBytes(make([]byte, wire.MaxDriver+1))
+	h.eventually("the connection to end after a message above the bound", h.isOver)
+	s.open()
+}
+
+func checkOneHost(s *suite) {
+	first, second := s.open(), s.open()
+	first.eventually("the first host's connection to end", first.isOver)
+	assert.False(s, second.isOver())
+	if s.Kind == computerapi.CapabilityKeyboard || s.Kind == computerapi.CapabilityPointer {
+		_, code := second.pressing(true)
+		assert.Equal(s, []uint32{code}, second.holding(true))
+	}
+}
+
+func checkActionsEnd(s *suite) {
+	h := s.open()
+	h.holding(false)
+	require.NoError(s, h.actions.Close())
+	again := s.open()
+	_, code := again.pressing(true)
+	assert.Equal(s, []uint32{code}, again.holding(true), "nothing is held after the connection ended")
+}
+
+func checkStopEnds(s *suite) {
+	h := s.open()
+	h.holding(false)
+	require.NoError(s, h.stop.Close())
+	_, second := h.pressing(true)
+	s.eventually("the device to let go when the stop connection ended", func() bool {
+		held := h.holding(true)
+		return len(held) == 1 && held[0] == second
+	})
+}
+
+func checkSpeakStopEnds(s *suite) {
+	h := s.open()
+	id := h.begun()
+	require.NoError(s, h.stop.Close())
+	assert.NotZero(s, h.ended(id, driverv1alpha1.Outcome_OUTCOME_CANCELLED).GetApplied().GetMicrophone().GetHeard())
+}
+
+func checkStop(s *suite) {
+	h := s.open()
+	h.holding(false)
+	action, _ := h.pressing(false)
+	old := h.performing(action)
+	h.halt()
+	h.sendPerform(old)
+	h.ended(old.GetId(), driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH)
+	_, second := h.pressing(true)
+	assert.Equal(s, []uint32{second}, h.holding(true), "a stop lets everything go, and nothing old is done after it")
+}
+
+func checkStopAtOnce(s *suite) {
+	h := s.open()
+	running := h.begun()
+	var waiting []uint64
+	for range 3 {
+		waiting = append(waiting, h.perform(h.speaking()))
+	}
+	sent := time.Now()
+	h.halt()
+	assert.Less(s, time.Since(sent), 250*time.Millisecond, "a stop waits for no action")
+	assert.NotZero(s, h.ended(running, driverv1alpha1.Outcome_OUTCOME_CANCELLED).GetApplied().GetMicrophone().GetHeard())
+	for _, id := range waiting {
+		// One that the driver read after the stop is of the old epoch.
+		outcome := h.message("the end of an action that waited", 0, endOf(id)).GetActionEnd().GetOutcome()
+		assert.Contains(s, []driverv1alpha1.Outcome{driverv1alpha1.Outcome_OUTCOME_CANCELLED, driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH}, outcome)
+	}
+}
+
+func checkSilence(s *suite) {
+	h := s.open()
+	silence := h.ready.GetMaxSilence().AsDuration()
+	h.holding(false)
+	for range 6 {
+		s.sleep(silence / 3)
+		h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_KeepAlive{KeepAlive: &driverv1alpha1.KeepAlive{}}})
+	}
+	went := func(m *driverv1alpha1.DriverMessage) bool { return m.GetWentNeutral() != nil }
+	assert.Empty(s, h.all(0, went), "a host that is heard keeps the device")
+	h.message("the device to go neutral by itself", 0, went)
+	action, second := h.pressing(true)
+	h.ended(h.perform(action), driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH)
+	h.halt()
+	assert.Equal(s, []uint32{second}, h.holding(true))
+}
+
+func checkOrder(s *suite) {
+	h := s.open()
+	var ids []uint64
+	for _, text := range []string{"a", "bb", "ccc"} {
+		ids = append(ids, h.perform(typing(text)))
+	}
+	for i, id := range ids {
+		assert.Equal(s, uint32(i+1), h.ended(id, driverv1alpha1.Outcome_OUTCOME_DONE).GetApplied().GetKeyboard().GetTextBytes(), "an end says what was entered")
+	}
+	// The stop's answer comes after the ends of everything before it.
+	h.halt()
+	s.sleep(50 * time.Millisecond)
+	ends := h.all(0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetActionEnd() != nil })
+	require.Len(s, ends, len(ids), "an action ends once")
+	for i, e := range ends {
+		assert.Equal(s, ids[i], e.GetActionEnd().GetId(), "actions are done in the order they came")
+	}
+}
+
+func checkExpiry(s *suite) {
+	h := s.open()
+	running := h.begun()
+	late := h.performing(h.speaking())
+	late.ValidFor = durationpb.New(100 * time.Millisecond)
+	h.sendPerform(late)
+	s.sleep(200 * time.Millisecond)
+	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Cancel{Cancel: &driverv1alpha1.Cancel{Id: running}}})
+	h.sound(late.GetId(), 0, 0, true)
+	h.ended(running, driverv1alpha1.Outcome_OUTCOME_CANCELLED)
+	h.ended(late.GetId(), driverv1alpha1.Outcome_OUTCOME_EXPIRED)
+}
+
+func checkSpeak(s *suite) {
+	h := s.open()
+	piece := uint64(h.ready.GetMicrophone().GetFormats()[0].GetRate() / 20)
+	id := h.perform(h.speaking())
+	h.sound(id, 0, piece, false)
+	h.sound(id, piece, piece, true)
+	assert.Equal(s, 2*piece, h.ended(id, driverv1alpha1.Outcome_OUTCOME_DONE).GetApplied().GetMicrophone().GetHeard())
+}
+
+func checkState(s *suite) {
+	h := s.open()
+	_, first := h.pressing(false)
+	_, second := h.pressing(true)
+	assert.Equal(s, []uint32{first}, h.holding(false))
+	assert.ElementsMatch(s, []uint32{first, second}, h.holding(true))
+	if s.Kind != computerapi.CapabilityPointer {
+		return
+	}
+	to := &pointerv1alpha1.Position{X: 7, Y: 9}
+	id := h.perform(&pointerv1alpha1.Action{Action: &pointerv1alpha1.Action_Move{Move: &pointerv1alpha1.Move{To: to}}})
+	at := h.ended(id, driverv1alpha1.Outcome_OUTCOME_DONE).GetApplied().GetPointer().GetPosition()
+	assert.Equal(s, [2]uint32{7, 9}, [2]uint32{at.GetX(), at.GetY()})
+}
+
+func after(id uint64) func(*driverv1alpha1.DriverMessage) bool {
+	return func(m *driverv1alpha1.DriverMessage) bool {
+		return slices.Contains(m.GetEvent().GetAfter(), id)
+	}
+}
+
+func checkResize(s *suite) {
+	h := s.open()
+	h.watch()
+	first := h.message("a frame", 0, isFrame).GetEvent().GetFrame()
+	want := &monitorv1alpha1.Size{Width: first.GetSize().GetWidth() - 16, Height: first.GetSize().GetHeight() - 16}
+	id := h.perform(&monitorv1alpha1.Action{Action: &monitorv1alpha1.Action_Resize{Resize: &monitorv1alpha1.Resize{Size: want}}})
+	got := h.ended(id, driverv1alpha1.Outcome_OUTCOME_DONE).GetApplied().GetMonitor().GetSize()
+	next := h.message("a frame after the resize", 0, after(id)).GetEvent().GetFrame()
+	assert.Equal(s, [2]uint32{got.GetWidth(), got.GetHeight()}, [2]uint32{next.GetSize().GetWidth(), next.GetSize().GetHeight()}, "the end says the size the monitor has")
+}
+
+func checkSetValue(s *suite) {
+	h := s.open()
+	h.watch()
+	tree := h.message("a tree", 0, func(m *driverv1alpha1.DriverMessage) bool { return m.GetEvent().GetTree() != nil }).GetEvent()
+	node := uint32(0)
+	for _, n := range tree.GetTree().GetNodes() {
+		if n.GetRole() == "textbox" {
+			node = n.GetId()
+		}
+	}
+	require.NotZero(s, node, "the tested elements show a text field")
+	set := func(tree uint64) uint64 {
+		return h.perform(&driverv1alpha1.ElementsAction{Tree: tree, Action: &elementsv1alpha1.Action{
+			Node: node, Action: &elementsv1alpha1.Action_SetValue{SetValue: &elementsv1alpha1.SetValue{Value: "set"}},
+		}})
+	}
+	h.ended(set(tree.GetSequence()+1000), driverv1alpha1.Outcome_OUTCOME_FAILED)
+	id := set(tree.GetSequence())
+	h.ended(id, driverv1alpha1.Outcome_OUTCOME_DONE)
+	next := h.message("a tree after the action", 0, after(id)).GetEvent().GetTree()
+	for _, n := range next.GetNodes() {
+		if n.GetRole() == "textbox" {
+			assert.Equal(s, "set", n.GetValue())
+		}
+	}
+}
+
+func checkWatch(s *suite) {
+	h := s.open()
+	if s.Kind != computerapi.CapabilitySpeaker {
+		s.need(s.Change != nil, "Change")
+		s.Change()
+	}
+	s.sleep(100 * time.Millisecond)
+	assert.Empty(s, h.all(0, isEvent), "nothing is observed before Watch")
+	h.watch()
+	h.message("an event", 0, isEvent)
+	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_Watch{Watch: &driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Off{Off: &driverv1alpha1.Off{}}}}})
+	// What was under way may still come.
+	s.sleep(100 * time.Millisecond)
+	from := h.mark()
+	if s.Kind != computerapi.CapabilitySpeaker {
+		s.Change()
+	}
+	s.sleep(100 * time.Millisecond)
+	assert.Empty(s, h.all(from, isEvent), "nothing is observed after Off")
+}
+
+func checkSlots(s *suite) {
+	s.need(s.Change != nil, "Change")
+	h := s.open()
+	h.holds = true
+	h.watch()
+	require.GreaterOrEqual(s, h.slots, uint32(2))
+	kept := map[uint32][]byte{}
+	var first *monitorv1alpha1.Frame
+	for n := range int(h.slots) {
+		h.eventually("a frame in a free slot", func() bool { return len(h.all(0, isFrame)) > n })
+		f := h.all(0, isFrame)[n].GetEvent().GetFrame()
+		require.NotContains(s, kept, f.GetSlot().GetSlot(), "a slot that is held came again")
+		assert.Equal(s, uint64(f.GetStride())*uint64(f.GetSize().GetHeight()), f.GetSlot().GetLength())
+		kept[f.GetSlot().GetSlot()] = h.pixels(f.GetSlot())
+		if first == nil {
+			first = f
+		}
+		s.Change()
+	}
+	s.Change()
+	s.sleep(100 * time.Millisecond)
+	require.Len(s, h.all(0, isFrame), int(h.slots), "frames go on although every slot is held")
+	for slot, data := range kept {
+		assert.Equal(s, data, h.pixels(&monitorv1alpha1.Slot{Pool: h.pool, Slot: slot, Length: uint64(len(data))}), "slot %d was written while it was held", slot)
+	}
+	h.giveBack(first.GetSlot().GetSlot())
+	h.eventually("the newest frame", func() bool { return len(h.all(0, isFrame)) > int(h.slots) })
+	next := h.all(0, isFrame)[h.slots].GetEvent().GetFrame()
+	assert.Equal(s, first.GetSlot().GetSlot(), next.GetSlot().GetSlot())
+	assert.NotZero(s, next.GetSkipped(), "the frames left out are counted")
+	assert.NotEqual(s, kept[next.GetSlot().GetSlot()], h.pixels(next.GetSlot()))
+}
+
+func checkRedraw(s *suite) {
+	s.need(s.Change != nil, "Change")
+	h := s.open()
+	h.watch()
+	h.message("a frame", 0, isFrame)
+	s.sleep(100 * time.Millisecond)
+	from := h.mark()
+	s.Change()
+	f := h.message("a frame of the redraw", from, isFrame).GetEvent().GetFrame()
+	s.sleep(100 * time.Millisecond)
+	assert.Len(s, h.all(from, isFrame), 1, "the parts of one redraw come as one frame")
+	assert.NotEmpty(s, f.GetDamage(), "a frame lists what changed")
+}
+
+func checkSendWhole(s *suite) {
+	h := s.open()
+	h.watch()
+	h.message("an event", 0, isEvent)
+	s.sleep(100 * time.Millisecond)
+	from := h.mark()
+	h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_SendWhole{SendWhole: &driverv1alpha1.SendWhole{}}})
+	e := h.message("all of it, although nothing changed", from, isEvent).GetEvent()
+	if s.Kind == computerapi.CapabilityMonitor {
+		assert.True(s, e.GetFrame().GetWhole())
+	}
+}
+
+func checkUnknownFields(s *suite) {
+	h := s.open()
+	action, _ := h.pressing(false)
+	p := h.performing(action)
+	unknown := protowire.AppendVarint(protowire.AppendTag(nil, 1999, protowire.VarintType), 1)
+	if key := p.GetKeyboard().GetPress(); key != nil {
+		key.GetKey().ProtoReflect().SetUnknown(unknown)
+	} else {
+		p.GetPointer().GetPress().ProtoReflect().SetUnknown(unknown)
+	}
+	h.sendPerform(p)
+	h.ended(p.GetId(), driverv1alpha1.Outcome_OUTCOME_FAILED)
+	alive := &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_KeepAlive{KeepAlive: &driverv1alpha1.KeepAlive{}}}
+	alive.ProtoReflect().SetUnknown(unknown)
+	h.send(alive)
+	_, second := h.pressing(true)
+	assert.Equal(s, []uint32{second}, h.holding(true), "nothing of a refused action was done, and an unknown field elsewhere is ignored")
+}

@@ -176,6 +176,7 @@ jobs:
               - lib/**
               - '!lib/initrd/**'
               - docs/architecture/computer.md
+              - docs/architecture/device-driver.md
               - tooling/firecracker/fetch.sh
               - tooling/cloud-hypervisor/fetch.sh
               - *check-host

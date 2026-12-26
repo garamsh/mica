@@ -1,0 +1,33 @@
+package driverfake
+
+// Fault is a way a test breaks the driver.
+type Fault = fault
+
+// Break makes the driver have a fault.
+func (d *Driver) Break(f Fault) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.faults[f] = true
+}
+
+// LastFault is the last there is, so a test can see that it names them all.
+const LastFault = faultIgnoresUnknownFields
+
+// The faults, for the test beside this file.
+const (
+	KeepsTheOldHost      = faultKeepsTheOldHost
+	KeepsHeldWithoutHost = faultKeepsHeldWithoutHost
+	StopWaits            = faultStopWaits
+	StopKeepsHeld        = faultStopKeepsHeld
+	DoesAnOldEpoch       = faultDoesAnOldEpoch
+	IgnoresSilence       = faultIgnoresSilence
+	EndsTwice            = faultEndsTwice
+	DoesALateAction      = faultDoesALateAction
+	HidesWhatWasDone     = faultHidesWhatWasDone
+	ObservesUnasked      = faultObservesUnasked
+	NamesNoAction        = faultNamesNoAction
+	WritesHeldSlots      = faultWritesHeldSlots
+	SplitsARedraw        = faultSplitsARedraw
+	IgnoresSendWhole     = faultIgnoresSendWhole
+	IgnoresUnknownFields = faultIgnoresUnknownFields
+)
