@@ -2,7 +2,7 @@
 
 The target of MICA v0.5.0: the Computer and Driver contracts, the computers MICA makes, their speed and the order of the work.
 
-**Nothing in this document is built.** The owner accepted this design on 2026-12-22. Implementation starts after garam 0.1.0, codehub and the move to our own service. What MICA does today is in the other responsibility documents. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
+**Nothing in this document is built, but the definitions of the two contracts** ([computer.md](./computer.md), [device-driver.md](./device-driver.md)). The owner accepted this design on 2026-12-22. Implementation starts after garam 0.1.0, codehub and the move to our own service. What MICA does today is in the other responsibility documents. A number marked **T** is a target and one marked **M** was measured; a measured number here is provisional, most of them taken while other jobs ran.
 
 ## Current decisions
 
@@ -228,9 +228,6 @@ The reasons and the options each decision rejected are in ADRs 0213 to 0219, and
 ## Open questions
 
 - p99 on a quiet machine, the first frame after a wake, 1, 4 and 8 copies, the element tree and the microphone are not measured. The tests are on the branches `spike/drivers` here and `spike/fast-path` in adam; the commands are in [evidence/drivers.md](./evidence/drivers.md) section 12.
-- The exact fields of each contract are settled in step 1, against the fakes.
 - How an element tree and a screen are joined under one observation is settled with the `elements` driver.
-- How the cluster's RBAC or the built-in rule grants the roles person and agent when there is no policy server: the role is asked for as a resource of its own at `acquire`, so RBAC can grant it without looking at the actor ([ADR 0204](./adr/0204-the-node-api-passes-the-callers-actor-to-the-decision-server-in-context-actor-and-caches-a-decision-per-actor-amending-adr-0125-items-6-and-8.md) item 3). The exact names are settled in step 1 ([#1371](https://github.com/garamsh/mica/issues/1371)).
-- Shared frames are open for step 1 ([#1371](https://github.com/garamsh/mica/issues/1371), [#1372](https://github.com/garamsh/mica/issues/1372)): a client states at `acquire` how many readers will hold slots, so that the pool is large enough; when a reader is removed, a new pool is made, since an old mapping still shows new frames.
 - What Adam's connection adds to the path is expected to be about 10 µs each way and is measured in step 4.
 - This repository carries no open-source licence ([ADR 0085](./adr/0085-mica-carries-no-open-source-licence-and-its-packages-and-the-images-sbom-declare-its-own-code-licenseref-proprietary-amending-adr-0080-item-1.md)); step 1 chooses one.

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "drivers",
+  "description": "The devices a workspace plugin declares, the list drivers of its config (MICA ADR 0233).",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["kind", "contract", "service", "port"],
+    "properties": {
+      "kind": {"type": "string", "pattern": "^[a-z][a-z0-9-]*/v[1-9][0-9]*((alpha|beta)[1-9][0-9]*)?$"},
+      "contract": {"const": "v1alpha1"},
+      "service": {"type": "string", "minLength": 1},
+      "port": {"type": "integer", "minimum": 1025, "maximum": 4294967294},
+      "settings": {"type": "object"},
+      "sharedMemoryBytes": {"type": "integer", "minimum": 1}
+    },
+    "if": {"properties": {"kind": {"pattern": "^monitor/"}}},
+    "then": {"required": ["sharedMemoryBytes"]},
+    "else": {"not": {"required": ["sharedMemoryBytes"]}}
+  }
+}

@@ -1,0 +1,236 @@
+// The MICA Driver contract, version v1alpha1: what a computer's host asks the program of one device
+// in the guest. The host opens an actions connection, whose messages are HostMessage and
+// DriverMessage, and a stop connection, whose messages are StopRequest and StopAnswer.
+// docs/architecture/device-driver.md states the rules; this file is the encoding.
+syntax = "proto3";
+
+package mica.driver.v1alpha1;
+
+import "google/protobuf/duration.proto";
+import "mica/elements/v1alpha1/elements.proto";
+import "mica/keyboard/v1alpha1/keyboard.proto";
+import "mica/microphone/v1alpha1/microphone.proto";
+import "mica/monitor/v1alpha1/monitor.proto";
+import "mica/pointer/v1alpha1/pointer.proto";
+import "mica/speaker/v1alpha1/speaker.proto";
+
+option go_package = "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1;driverv1alpha1";
+
+// Preamble is the host's first message on each connection.
+message Preamble {
+  // The device and its version, such as "monitor/v1alpha1".
+  string kind = 1;
+  Channel channel = 2;
+}
+
+// Channel is what a connection is for.
+enum Channel {
+  CHANNEL_UNSPECIFIED = 0;
+  CHANNEL_ACTIONS = 1;
+  CHANNEL_STOP = 2;
+}
+
+// HostMessage is the host's message on the actions connection after the Preamble. The first is
+// Open.
+message HostMessage {
+  oneof message {
+    Open open = 1;
+    Configure configure = 2;
+    Watch watch = 3;
+    Perform perform = 4;
+    Cancel cancel = 5;
+    KeepAlive keep_alive = 6;
+    SendWhole send_whole = 7;
+    ReleaseSlot release_slot = 8;
+    MicrophoneSound microphone_sound = 9;
+  }
+}
+
+// Open starts the device.
+message Open {
+  // The settings of the device on this computer: a JSON object that its declaration's schema
+  // accepts.
+  string settings = 1;
+  // The epoch every Perform carries from now on.
+  uint64 epoch = 2;
+  // The memory frames are written to; only a monitor is given one.
+  SharedMemory memory = 3;
+}
+
+// SharedMemory is memory the guest and the host both map.
+message SharedMemory {
+  // Names it in Slot.pool.
+  uint64 pool = 1;
+  // The device or file to map in the guest.
+  string path = 2;
+  uint32 slots = 3;
+  uint64 slot_bytes = 4;
+}
+
+// Configure replaces the settings while the device runs.
+message Configure {
+  string settings = 1;
+}
+
+// Watch turns what the device observes on or off. It is off after Open.
+message Watch {
+  oneof watch {
+    // The formats and the readers are the host's own matter; a driver writes FORMAT_XRGB8888.
+    mica.monitor.v1alpha1.Watch monitor = 1;
+    mica.speaker.v1alpha1.Watch speaker = 2;
+    mica.elements.v1alpha1.Watch elements = 3;
+    Off off = 4;
+  }
+}
+
+// Off ends a watch.
+message Off {}
+
+// Perform asks for one action. The host has checked it, and sends each once.
+message Perform {
+  // Names the action; higher than every one before it on this connection.
+  uint64 id = 1;
+  uint64 epoch = 2;
+  // How long after it arrives it may still begin.
+  google.protobuf.Duration valid_for = 3;
+  oneof action {
+    mica.monitor.v1alpha1.Action monitor = 4;
+    mica.pointer.v1alpha1.Action pointer = 5;
+    mica.keyboard.v1alpha1.Action keyboard = 6;
+    mica.microphone.v1alpha1.Action microphone = 7;
+    ElementsAction elements = 8;
+  }
+}
+
+// ElementsAction is an action on a node of one tree.
+message ElementsAction {
+  // The sequence of the DriverEvent that carried the tree.
+  uint64 tree = 1;
+  mica.elements.v1alpha1.Action action = 2;
+}
+
+// Cancel asks that one action stop. Its end shows whether it came in time.
+message Cancel {
+  uint64 id = 1;
+}
+
+// KeepAlive says that the holder of the device is alive.
+message KeepAlive {}
+
+// SendWhole asks for a whole frame or tree now, whether or not anything changed.
+message SendWhole {}
+
+// ReleaseSlot gives a slot back once the host has copied it.
+message ReleaseSlot {
+  uint32 slot = 1;
+}
+
+// MicrophoneSound is sound for the Speak that Perform named.
+message MicrophoneSound {
+  uint64 id = 1;
+  mica.microphone.v1alpha1.Sound sound = 2;
+}
+
+// DriverMessage is the driver's message on the actions connection. The first is Ready or a Fault.
+message DriverMessage {
+  oneof message {
+    Ready ready = 1;
+    Fault fault = 2;
+    DriverEvent event = 3;
+    ActionProgress action_progress = 4;
+    ActionEnd action_end = 5;
+    WentNeutral went_neutral = 6;
+  }
+}
+
+// Ready answers Open.
+message Ready {
+  oneof description {
+    mica.monitor.v1alpha1.Description monitor = 1;
+    mica.pointer.v1alpha1.Description pointer = 2;
+    mica.keyboard.v1alpha1.Description keyboard = 3;
+    mica.speaker.v1alpha1.Description speaker = 4;
+    mica.microphone.v1alpha1.Description microphone = 5;
+    mica.elements.v1alpha1.Description elements = 6;
+  }
+  // The longest time without a message from the host that the device goes on holding or doing
+  // anything. Required of a device that takes actions.
+  google.protobuf.Duration max_silence = 7;
+}
+
+// Fault says the driver cannot serve the device; it closes the connection after it.
+message Fault {
+  // For a person to read.
+  string detail = 1;
+}
+
+// DriverEvent is something the device observed.
+message DriverEvent {
+  // Counts the events of this connection from 1.
+  uint64 sequence = 1;
+  // On the guest's monotonic clock.
+  uint64 happened_ns = 2;
+  // The actions done since the event before it, which this one may show the effect of.
+  repeated uint64 after = 3;
+  oneof event {
+    mica.monitor.v1alpha1.Frame frame = 4;
+    mica.speaker.v1alpha1.Sound sound = 5;
+    mica.elements.v1alpha1.Tree tree = 6;
+    mica.pointer.v1alpha1.State pointer = 7;
+    mica.keyboard.v1alpha1.State keyboard = 8;
+  }
+}
+
+// ActionProgress is how far a running action got.
+message ActionProgress {
+  uint64 id = 1;
+  Applied applied = 2;
+}
+
+// ActionEnd is the one end of a Perform.
+message ActionEnd {
+  uint64 id = 1;
+  Outcome outcome = 2;
+  // What was really done.
+  Applied applied = 3;
+  // For a person to read, with OUTCOME_FAILED.
+  string detail = 4;
+}
+
+// Outcome is how a Perform ended. What the driver never says is the host's to call uncertain.
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_DONE = 1;
+  OUTCOME_FAILED = 2;
+  OUTCOME_CANCELLED = 3;
+  // It could not begin within its valid_for. Nothing was done.
+  OUTCOME_EXPIRED = 4;
+  // Its epoch is not the device's. Nothing was done.
+  OUTCOME_OLD_EPOCH = 5;
+}
+
+// Applied is what an action did, for its device.
+message Applied {
+  oneof applied {
+    mica.monitor.v1alpha1.Applied monitor = 1;
+    mica.pointer.v1alpha1.Applied pointer = 2;
+    mica.keyboard.v1alpha1.Applied keyboard = 3;
+    mica.microphone.v1alpha1.Applied microphone = 4;
+    mica.elements.v1alpha1.Applied elements = 5;
+  }
+}
+
+// WentNeutral says the device let everything go by itself, since the host was silent for
+// max_silence. It takes no action until a Stop gives it a new epoch.
+message WentNeutral {}
+
+// StopRequest is the host's message on the stop connection after the Preamble.
+message StopRequest {
+  // The epoch from now on, higher than the one before it. A Perform of another is not done.
+  uint64 epoch = 1;
+}
+
+// StopAnswer says that the device is neutral and every action of an earlier epoch has ended.
+message StopAnswer {
+  uint64 epoch = 1;
+}
