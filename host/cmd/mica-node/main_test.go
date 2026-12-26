@@ -106,6 +106,7 @@ func TestEgressOptions(t *testing.T) {
 		{"/run/sluice/control.sock", "10.77.0.1", "", "git.corp.test", ""},
 		{"/run/sluice/control.sock", "10.77.0.1", "", "*.corp.test:443", ""},
 		{"/run/sluice/control.sock", "10.77.0.1", "", "git.corp.test:0", ""},
+		{"/run/sluice/control.sock", "10.77.0.1", "", "git.corp.test:22, git.corp.test:22", ""},
 		{"/run/sluice/control.sock", "10.77.0.1", "", "", "Not_A_Namespace"},
 	} {
 		if _, err := egressOptions(tc.control, tc.listen, tc.forbidden, tc.internal, tc.namespace); err == nil {

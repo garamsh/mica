@@ -135,3 +135,16 @@ func TestEgress_LeavesOutAConnectionPastTheGatewaysBoundsAndSetsTheTable(t *test
 	})
 	assert.Len(t, table.Workspaces[0].Bindings, egressapi.MaxBindings)
 }
+
+// The gateway refuses a workspace of more than MaxHosts hosts, so a connection whose hosts would
+// pass the bound gives none of them and the workspace keeps its own.
+func TestEgress_GivesNoneOfAConnectionsHostsPastTheGatewaysBound(t *testing.T) {
+	table := syncPolicy(t, func(_ *Egress, s *workspaceapi.EgressPolicySpec) {
+		var hosts []string
+		for i := range egressapi.MaxHosts - len(s.Hosts) + 1 {
+			hosts = append(hosts, fmt.Sprintf("h%d.test", i))
+		}
+		s.Connections = []workspaceapi.EgressConnection{{Name: "wide", Hosts: hosts}}
+	})
+	assert.Equal(t, []string{"example.org", "*.github.com", "example.org:80"}, table.Workspaces[0].Hosts)
+}

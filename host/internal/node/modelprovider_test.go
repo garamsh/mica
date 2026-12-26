@@ -373,7 +373,8 @@ func TestEgress_ReadsASandboxAgainAfterTheAPIServerFailed(t *testing.T) {
 	e, gw, sandboxes := newIdentityEgress(t, "p")
 	sandboxes.err = errors.New("connection refused")
 	require.NoError(t, e.sync(t.Context()))
-	assert.Empty(t, gw.table(t).Workspaces, "a workspace whose Sandbox is not read is left out of the table")
+	require.Len(t, gw.table(t).Workspaces, 1, "a workspace that runs stays in the table")
+	assert.Empty(t, gw.table(t).Workspaces[0].Hosts, "and is given nothing until it is read")
 	sandboxes.err = nil
 	require.NoError(t, e.sync(t.Context()))
 	assert.Equal(t, "p", gw.table(t).Workspaces[0].Principal)

@@ -83,12 +83,17 @@ type Egress struct {
 	// facts holds, by Pod uid, what the Pod and its Sandbox say of the
 	// workspace, read again once older than factsResync.
 	facts map[string]podFacts
-	now   func() time.Time
+	// sources holds, by Pod uid, the address its Machine last answered.
+	sources map[string]sourceRead
+	now     func() time.Time
 	// set is the table the gateway took last; nil before it took one.
 	set *egressapi.Table
 	// refused holds the policies whose hosts were refused, by namespace/name
 	// and resource version, so each is logged once.
 	refused map[string]string
+	// unfit holds, by Pod uid, why the gateway would refuse what a workspace
+	// was last given, so each reason is logged once.
+	unfit map[string]string
 	// sealedProviders holds the key of each ready provider as it was sealed
 	// last, by provider name.
 	sealedProviders map[string]providerSealed
@@ -104,7 +109,7 @@ func NewEgress(shim *Shim, pods PodReader, sandboxes SandboxReader, policies Egr
 		interval = DefaultEgressInterval
 	}
 	return &Egress{shim: shim, pods: pods, sandboxes: sandboxes, policies: policies, providers: providers, gateway: gateway, opts: opts, interval: interval, log: log,
-		facts: map[string]podFacts{}, now: time.Now, refused: map[string]string{}, sealedProviders: map[string]providerSealed{}}
+		facts: map[string]podFacts{}, sources: map[string]sourceRead{}, now: time.Now, refused: map[string]string{}, unfit: map[string]string{}, sealedProviders: map[string]providerSealed{}}
 }
 
 // Run sets the gateway's table every interval until ctx ends.
@@ -189,25 +194,41 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		if h.stopped {
 			continue
 		}
-		source, ok := e.source(ctx, h)
-		if !ok {
+		source, known, fresh := e.source(ctx, h)
+		if !known {
 			continue
 		}
-		f, err := e.factsOf(ctx, sandbox.Namespace, sandbox.Name, h.podUID)
-		if err != nil {
-			e.log.Warn("the EgressPolicy of the Pod", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+		f, gone := e.factsOf(ctx, sandbox.Namespace, sandbox.Name, h.podUID)
+		if gone {
 			continue
 		}
-		var spec workspaceapi.EgressPolicySpec
-		if f.policy != "" {
-			spec = specs[sandbox.Namespace+"/"+f.policy]
+		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: []string{}}
+		var names map[string]bool
+		var secrets map[string]egressapi.Secret
+		if fresh {
+			var spec workspaceapi.EgressPolicySpec
+			if f.policy != "" {
+				spec = specs[sandbox.Namespace+"/"+f.policy]
+			}
+			w.Sandbox, w.Principal = f.sandbox, f.principal
+			w, names, secrets = e.rightsOf(w, spec, ready)
 		}
-		w := egressapi.Workspace{ID: h.podUID, Source: source, Hosts: []string{}, Sandbox: f.sandbox, Principal: f.principal}
-		w.Hosts = append(w.Hosts, spec.Hosts...)
-		w.Internet = spec.Internet && len(e.opts.Forbidden) > 0
-		w.Internal = internalOf(e.opts.Internal, spec.Hosts)
-		bindRoutes(&w, withoutBoth(spec.Routes, spec.Connections), ready, bound)
-		e.bindConnections(&w, spec, connected)
+		if err := checkAlone(t, w, names, ready, secrets); err != nil {
+			if e.unfit[h.podUID] != err.Error() {
+				e.log.Warn("the gateway would refuse what a workspace is given: it is given no right", "namespace", sandbox.Namespace, "name", sandbox.Name, "error", err)
+				e.unfit[h.podUID] = err.Error()
+			}
+			w, names, secrets = egressapi.Workspace{ID: h.podUID, Source: source, Hosts: []string{}}, nil, nil
+			// One the gateway takes with no right either, as one at an
+			// address outside every Machine prefix, is left out.
+			if checkAlone(t, w, nil, nil, nil) != nil {
+				continue
+			}
+		} else {
+			delete(e.unfit, h.podUID)
+		}
+		maps.Copy(bound, names)
+		maps.Copy(connected, secrets)
 		t.Workspaces = append(t.Workspaces, w)
 	}
 	for _, name := range slices.Sorted(maps.Keys(bound)) {
@@ -217,7 +238,36 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		t.Secrets = append(t.Secrets, connected[name])
 	}
 	maps.DeleteFunc(e.facts, func(uid string, _ podFacts) bool { return !uids[uid] })
+	maps.DeleteFunc(e.sources, func(uid string, _ sourceRead) bool { return !uids[uid] })
+	maps.DeleteFunc(e.unfit, func(uid, _ string) bool { return !uids[uid] })
 	return t, nil
+}
+
+// rightsOf answers w with what spec gives it, the names of the ready
+// ModelProviders it binds and the secrets of the connections it binds.
+func (e *Egress) rightsOf(w egressapi.Workspace, spec workspaceapi.EgressPolicySpec, ready map[string]egressapi.Secret) (egressapi.Workspace, map[string]bool, map[string]egressapi.Secret) {
+	w.Hosts = append(w.Hosts, spec.Hosts...)
+	w.Internet = spec.Internet && len(e.opts.Forbidden) > 0
+	w.Internal = internalOf(e.opts.Internal, spec.Hosts)
+	names, secrets := map[string]bool{}, map[string]egressapi.Secret{}
+	bindRoutes(&w, withoutBoth(spec.Routes, spec.Connections), ready, names)
+	e.bindConnections(&w, spec, secrets)
+	return w, names, secrets
+}
+
+// checkAlone is the gateway's check of t with w as its one workspace, beside
+// the secrets w's bindings name. The gateway refuses a table whole, so what it
+// would refuse of one workspace is found before that one is put in.
+func checkAlone(t egressapi.Table, w egressapi.Workspace, names map[string]bool, ready, connected map[string]egressapi.Secret) error {
+	t.Workspaces, t.Secrets = []egressapi.Workspace{w}, nil
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		t.Secrets = append(t.Secrets, ready[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(connected)) {
+		t.Secrets = append(t.Secrets, connected[name])
+	}
+	_, err := t.Check()
+	return err
 }
 
 // bindRoutes binds w to each ready ModelProvider of names, by the provider's
@@ -269,24 +319,41 @@ func (e *Egress) machinePrefixes(ctx context.Context) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// sourceRead is the address a Machine last answered and when.
+type sourceRead struct {
+	machine string
+	addr    netip.Addr
+	read    time.Time
+}
+
 // source answers the VM's IPv4 address, which the gateway knows its
-// connections by; false for a VM micad does not run now, such as one asleep on
-// the node's disk.
-func (e *Egress) source(ctx context.Context, h heldVM) (netip.Addr, bool) {
+// connections by; known is false for a VM micad does not hold, such as one
+// asleep on the node's disk. Where micad does not answer, the address it
+// answered last stands, and after readKept fresh is false: the VM stays at it
+// with no right.
+func (e *Egress) source(ctx context.Context, h heldVM) (addr netip.Addr, known, fresh bool) {
 	resp, err := h.runtime.InspectMachine(ctx, &v1alpha2.InspectMachineRequest{MachineId: h.machineID})
-	if err != nil {
-		return netip.Addr{}, false
-	}
-	for _, a := range resp.GetMachine().GetAddresses() {
-		addr, err := netip.ParseAddr(a)
-		if prefix, perr := netip.ParsePrefix(a); perr == nil {
-			addr, err = prefix.Addr(), nil
+	switch {
+	case err == nil:
+		for _, a := range resp.GetMachine().GetAddresses() {
+			addr, err := netip.ParseAddr(a)
+			if prefix, perr := netip.ParsePrefix(a); perr == nil {
+				addr, err = prefix.Addr(), nil
+			}
+			if err == nil && addr.Is4() {
+				e.sources[h.podUID] = sourceRead{machine: h.machineID, addr: addr, read: e.now()}
+				return addr, true, true
+			}
 		}
-		if err == nil && addr.Is4() {
-			return addr, true
+	case v1alpha2.KindOf(err) != v1alpha2.OutcomeKind_OUTCOME_KIND_NOT_FOUND:
+		e.log.Warn("inspect a VM", "machine", h.machineID, "error", err)
+		if last, ok := e.sources[h.podUID]; ok && last.machine == h.machineID {
+			return last.addr, true, e.now().Sub(last.read) < readKept
 		}
+		return netip.Addr{}, false, false
 	}
-	return netip.Addr{}, false
+	delete(e.sources, h.podUID)
+	return netip.Addr{}, false, false
 }
 
 // podFacts is what the node agent reads of a workspace besides its VM: the name its Pod's
@@ -300,23 +367,50 @@ type podFacts struct {
 	read      time.Time
 }
 
-// factsResync is how long what a Pod and its Sandbox give is kept before it is read again, so a
-// principal set on the Sandbox after its Pod started, or taken off, is seen.
-const factsResync = 30 * time.Second
+// factsResync is how long what a Pod and its Sandbox give is used before it is read again, so a
+// principal set on the Sandbox after its Pod started, or taken off, is seen. readKept is how long
+// after its last read what a Pod, its Sandbox or its Machine gave still stands while reading it
+// fails. With the table's interval readKept stays within 30 seconds, so what is taken back while
+// the reads fail is taken from the gateway within them too.
+const (
+	factsResync = 15 * time.Second
+	readKept    = 25 * time.Second
+)
 
-// factsOf answers what the Pod and its Sandbox give, reading each again once factsResync has
-// passed. A Sandbox that cannot be read leaves the facts unread, to be tried again on the next
-// pass; one that is not there, or whose uid is not the owner reference's, gives no identity.
-func (e *Egress) factsOf(ctx context.Context, namespace, name, uid string) (podFacts, error) {
-	if f, ok := e.facts[uid]; ok && e.now().Sub(f.read) < factsResync {
-		return f, nil
+// factsOf answers what the Pod and its Sandbox give, reading them again once factsResync has
+// passed; gone is a Pod the API server no longer holds. Where they are not read, what was read last
+// stands until readKept, and then nothing is given: the facts are empty.
+func (e *Egress) factsOf(ctx context.Context, namespace, name, uid string) (f podFacts, gone bool) {
+	last, held := e.facts[uid]
+	if held && e.now().Sub(last.read) < factsResync {
+		return last, false
 	}
+	f, err := e.readFacts(ctx, namespace, name, uid)
+	switch {
+	case errors.Is(err, ErrPodNotFound):
+		delete(e.facts, uid)
+		return podFacts{}, true
+	case err != nil:
+		e.log.Warn("the EgressPolicy of the Pod", "namespace", namespace, "name", name, "error", err)
+		if held && e.now().Sub(last.read) < readKept {
+			return last, false
+		}
+		return podFacts{}, false
+	}
+	e.facts[uid] = f
+	return f, false
+}
+
+// readFacts reads the Pod and its Sandbox. A Pod of another uid than the VM's is not the VM's Pod,
+// which is gone. A Sandbox that is not there, or whose uid is not the owner reference's, gives no
+// identity.
+func (e *Egress) readFacts(ctx context.Context, namespace, name, uid string) (podFacts, error) {
 	pod, err := e.pods.Pod(ctx, namespace, name)
 	if err != nil {
 		return podFacts{}, err
 	}
 	if pod.UID != uid {
-		return podFacts{}, fmt.Errorf("the Pod's uid is %q, the VM's %q", pod.UID, uid)
+		return podFacts{}, fmt.Errorf("%w: the Pod's uid is %q, the VM's %q", ErrPodNotFound, pod.UID, uid)
 	}
 	f := podFacts{policy: pod.Annotations[workspaceapi.AnnotationEgressPolicy], read: e.now()}
 	if owner, ok := sandboxOwner(pod.Owners); ok && e.sandboxes != nil {
@@ -330,7 +424,6 @@ func (e *Egress) factsOf(ctx context.Context, namespace, name, uid string) (podF
 			f.principal = obj.Annotations[workspaceapi.AnnotationPrincipal]
 		}
 	}
-	e.facts[uid] = f
 	return f, nil
 }
 

@@ -475,6 +475,11 @@ func egressOptions(control, listen, forbidden, internal, secretNamespace string)
 		if strings.HasPrefix(s, "*.") || !strings.Contains(s, ":") {
 			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %q is not <name>:<port> with no \"*.\"", s)
 		}
+		// A workspace is given each entry its hosts name, and the gateway
+		// takes a bounded number of them, which a repeated one would fill.
+		if slices.Contains(opts.Internal, s) {
+			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %q is named twice", s)
+		}
 		opts.Internal = append(opts.Internal, s)
 	}
 	return opts, nil
