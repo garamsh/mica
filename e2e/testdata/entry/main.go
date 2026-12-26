@@ -231,6 +231,10 @@ func command(name string, args []string) {
 		dial(args[0])
 	case "listen":
 		listen(args)
+	case "greet":
+		greet(args)
+	case "ask":
+		ask(args[0], strings.Join(args[1:], " "))
 	case "serve":
 		serve(args[0])
 	default:
@@ -434,6 +438,57 @@ func dial(address string) {
 }
 
 // serve answers HTTP on the port for good: 200 to /ok, 500 to /broken and 404 to any other path.
+// ask connects to address, sends line and the empty line after it when line is not empty, and
+// prints the first line of the answer, or how the connection ended without one.
+func ask(address, line string) {
+	conn, err := net.DialTimeout("tcp", address, 4*time.Second)
+	var timeout net.Error
+	if err == nil {
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+		if line != "" {
+			fmt.Fprintf(conn, "%s\r\n\r\n", line)
+		}
+		var answer string
+		if answer, err = bufio.NewReader(conn).ReadString('\n'); err == nil {
+			fmt.Println("got", strings.TrimSpace(answer))
+			return
+		}
+	}
+	switch {
+	case errors.As(err, &timeout) && timeout.Timeout():
+		fmt.Println("timeout")
+	default:
+		fmt.Println("closed", err)
+	}
+}
+
+// greet answers each connection on the ports with one line that names the address it came to.
+func greet(ports []string) {
+	var wg sync.WaitGroup
+	for _, port := range ports {
+		listener, err := net.Listen("tcp", ":"+port)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Println("greeting", port)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				fmt.Fprintf(conn, "hello from %s\n", conn.LocalAddr())
+				conn.Close()
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func serve(port string) {
 	listener, err := net.Listen("tcp", ":"+port)
 	if err != nil {

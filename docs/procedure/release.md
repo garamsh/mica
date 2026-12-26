@@ -1,10 +1,23 @@
 # Release
 
-How to tag a release: the run to read before the tag, the commands, and what the tag starts.
+How to tag a release: the number to give it, the run to read before the tag, the commands, and what the tag starts.
 
 ## Contents
+- The number
 - Before the tag
 - The tag
+
+## The number
+
+A release is `v<high>.<mid>.<low>`.
+
+- **low** is raised by most releases: a feature added, and a change to one part's compatibility that whoever uses it or a system connected to it has to follow. The release notes of such a low say what to change. In doubt, raise low.
+- **mid** is raised only for a decisive and broad change of the product's direction or structure.
+- **high** is raised when everything there was is rebuilt.
+
+A number is released as `-dev.N`, then `-rc.N`, then without a suffix. A tag already pushed is never moved or changed.
+
+The node agent and the shim work with any low of their own mid and with the mid before it, within one high (the release window, [ADR 0188](../architecture/adr/0188-programs-carry-their-release-the-node-agent-checks-the-shim-and-controller-within-one-minor-a-store-reads-the-previous-format-and-mica-checks-upgrades-and-suspends-a-rebooting-node.md)), so a change that breaks them against each other is not released as a low. One too small for a mid is split over two releases.
 
 ## Before the tag
 

@@ -62,8 +62,9 @@ type Config struct {
 
 // Gateway is where the node sends what its Machines send out: TCP 80 and
 // 443 and port 53 to the gateway's listeners, at an IPv4 address of the node.
-// The rest of a Machine's UDP, its ICMP and its IPv6 are dropped, and the rest
-// of its TCP follows its policy.
+// With TCPPort set the rest of a Machine's TCP goes to that listener too, but
+// port 25, which is dropped; without it the rest of its TCP follows its policy.
+// Every other protocol of IPv4 and all IPv6 are dropped.
 type Gateway struct {
 	// Address is the IPv4 address of the node the gateway listens on.
 	Address netip.Addr
@@ -73,6 +74,9 @@ type Gateway struct {
 	// Ports are the gateway's other TCP ports a Machine reaches at Address
 	// itself: its proxy and its LLM listener.
 	Ports []uint16
+	// TCPPort is the gateway's listener a Machine's TCP to any other port is
+	// sent to, which reads where the connection was going; zero sends none.
+	TCPPort uint16
 }
 
 // On reports whether the node sends its Machines to a gateway.
@@ -80,12 +84,16 @@ func (g Gateway) On() bool { return g.Address.IsValid() }
 
 // tcpPorts are the gateway's TCP ports a Machine reaches.
 func (g Gateway) tcpPorts() []uint16 {
-	return append([]uint16{g.HTTPPort, g.TLSPort, g.DNSPort}, g.Ports...)
+	ports := append([]uint16{g.HTTPPort, g.TLSPort, g.DNSPort}, g.Ports...)
+	if g.TCPPort != 0 {
+		ports = append(ports, g.TCPPort)
+	}
+	return ports
 }
 
 func (g Gateway) validate(servesIPv4 bool) error {
 	if !g.On() {
-		if g.HTTPPort != 0 || g.TLSPort != 0 || g.DNSPort != 0 || len(g.Ports) > 0 {
+		if g.HTTPPort != 0 || g.TLSPort != 0 || g.DNSPort != 0 || g.TCPPort != 0 || len(g.Ports) > 0 {
 			return errors.New("the gateway's ports are set and its address is not")
 		}
 		return nil

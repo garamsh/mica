@@ -36,6 +36,10 @@ const (
 	icmpv6MLDv2Report      = 143
 )
 
+// smtpPort is the port the gateway reaches for no workspace's internet, so the
+// node sends nothing to it either.
+const smtpPort = 25
+
 type tables struct {
 	netdev, inet *nftables.Table
 	// tap starts the name of every tap of the daemon, which the rules that
@@ -129,9 +133,13 @@ func (n *Network) addBase(c *nftables.Conn, t tables) {
 
 // addGateway adds what sends the node's Machines to the egress gateway (ADR
 // 0118 item 7): the translation of their TCP 80 and 443 and their port 53 to
-// the gateway's listeners, and the chain each Machine's packets meet before
-// its policy, which admits the gateway's ports and drops the rest of the
-// Machine's UDP, its ICMP and its IPv6.
+// the gateway's listeners, with a TCP port of the gateway's set the rest of
+// their TCP but port 25 to it (ADR 0231), and the chain each Machine's packets
+// meet before its policy, which admits the gateway's ports and drops every
+// other protocol of the Machine's and its IPv6, and, with that port set, port
+// 25 and the rest of the TCP of the connections the Machine opens. The
+// translation is of a connection's first packet alone, so the answers of a
+// connection made to a Machine are not translated, nor dropped.
 func (n *Network) addGateway(c *nftables.Conn, t tables) {
 	g := n.cfg.Gateway
 	pre := c.AddChain(&nftables.Chain{
@@ -154,17 +162,39 @@ func (n *Network) addGateway(c *nftables.Conn, t tables) {
 		})
 	}
 
+	// The rules above end the chain for what they translate. What is sent to
+	// the gateway's address is left as it is: the proxy, the LLM listener and,
+	// at any other port, nothing.
+	if g.TCPPort != 0 {
+		c.AddRule(&nftables.Rule{
+			Table: t.inet, Chain: pre,
+			Exprs: join(fromTap, l4protoIs(unix.IPPROTO_TCP), addrNot(g.Address, true), portNot(smtpPort), dnatTo(g.Address, g.TCPPort)),
+		})
+	}
+
 	gw := c.AddChain(&nftables.Chain{Table: t.inet, Name: chainGateway})
 	add := func(exprs ...[]expr.Any) { c.AddRule(&nftables.Rule{Table: t.inet, Chain: gw, Exprs: join(exprs...)}) }
 	toGateway := join(nfprotoIs(unix.NFPROTO_IPV4), addrIs(g.Address, true))
 	accept, drop := verdict(expr.VerdictAccept), verdict(expr.VerdictDrop)
+	if g.TCPPort != 0 {
+		add(l4protoIs(unix.IPPROTO_TCP), portIn(smtpPort, smtpPort), drop)
+	}
 	for _, p := range g.tcpPorts() {
 		add(toGateway, l4protoIs(unix.IPPROTO_TCP), portIn(p, p), accept)
 	}
 	add(toGateway, l4protoIs(unix.IPPROTO_UDP), portIn(g.DNSPort, g.DNSPort), accept)
 	add(nfprotoIs(unix.NFPROTO_IPV6), drop)
-	add(l4protoIs(unix.IPPROTO_UDP), drop)
-	add(l4protoIs(unix.IPPROTO_ICMP), drop)
+	// What is left of the TCP of a connection the Machine opens was not
+	// translated: one that another table kept out of connection tracking, one
+	// made before the listener was set, and one to the gateway's address at a
+	// port it does not listen on. None of it leaves by the policy.
+	if g.TCPPort != 0 {
+		add(l4protoIs(unix.IPPROTO_TCP), ctStateIs(expr.CtStateBitUNTRACKED), drop)
+		add(l4protoIs(unix.IPPROTO_TCP), ctDirectionIsOriginal(), drop)
+	}
+	// Whatever is left that is not TCP, UDP and ICMP among it, has no way
+	// through the gateway.
+	add(l4protoNot(unix.IPPROTO_TCP), drop)
 }
 
 // machinePlan is everything one Machine adds to the kernel: its chains, then

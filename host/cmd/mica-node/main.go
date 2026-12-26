@@ -95,7 +95,8 @@ func run() error {
 		endpoint   = flag.String("node-api-endpoint", "", "the node API's address as callers reach it, written on each Sandbox the node runs in the annotation "+node.AnnotationNodeEndpoint+"; empty is https:// and $NODE_IP with --node-api-address's port")
 		egressCtl  = flag.String("egress-control", "", "the egress gateway's control socket, such as /run/sluice/control.sock, where the node agent sets the gateway's table of its VMs and the hosts of their EgressPolicies; empty sets none")
 		egressAt   = flag.String("egress-listen", "", "the IPv4 address the egress gateway listens on, which micad's network.gateway.address names; required with --egress-control")
-		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, beside the Machine prefixes each handler's micad reports, such as the node's LAN")
+		forbidden  = flag.String("egress-forbidden", "", "comma-separated prefixes no destination of the gateway's may resolve into, such as the cluster's Service, Pod and node ranges, beside the Machine prefixes each handler's micad reports; empty, no VM is given the internet")
+		internal   = flag.String("egress-internal", "", "comma-separated <name>:<port> destinations that may be at an internal address for a VM whose EgressPolicy's hosts name the same one")
 		secretsNS  = flag.String("egress-secret-namespace", "", "the egress gateway's namespace, whose Secrets hold the keys of the ModelProviders, which the node agent seals to the gateway's key and binds for the VMs whose EgressPolicy names them; empty binds no provider")
 		keepGrace  = flag.Duration("suspend-keep-grace", node.DefaultSuspendKeepGrace, "how long after a Suspended Sandbox's VM was kept the node agent keeps its snapshot though the Sandbox read does not yet name it or show it Suspended; above zero")
 		reclaimAt  = flag.Duration("reclaim-after", 30*time.Minute, "how long a Machine or snapshot the node agent made stays found with no owner, its Pod, SandboxSnapshot or SandboxTemplate gone, before it is deleted from its handler's micad; above zero")
@@ -120,7 +121,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden, *secretsNS)
+	egressOpts, err := egressOptions(*egressCtl, *egressAt, *forbidden, *internal, *secretsNS)
 	if err != nil {
 		return err
 	}
@@ -436,7 +437,7 @@ func diskSleeperOptions(after time.Duration, reserve, sleepMemory string) (node.
 
 // egressOptions answers the gateway table's settings from their flags; with
 // no control socket they are not read.
-func egressOptions(control, listen, forbidden, secretNamespace string) (node.EgressOptions, error) {
+func egressOptions(control, listen, forbidden, internal, secretNamespace string) (node.EgressOptions, error) {
 	if control == "" {
 		return node.EgressOptions{}, nil
 	}
@@ -459,7 +460,27 @@ func egressOptions(control, listen, forbidden, secretNamespace string) (node.Egr
 		if err != nil {
 			return node.EgressOptions{}, fmt.Errorf("--egress-forbidden: %w", err)
 		}
+		if p.Addr().Is4In6() {
+			return node.EgressOptions{}, fmt.Errorf("--egress-forbidden: %s is IPv4 mapped into IPv6; write it as IPv4", s)
+		}
 		opts.Forbidden = append(opts.Forbidden, p.Masked())
+	}
+	for s := range strings.SplitSeq(internal, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		if _, err := egressapi.ParseDestination(s); err != nil {
+			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %w", err)
+		}
+		if strings.HasPrefix(s, "*.") || !strings.Contains(s, ":") {
+			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %q is not <name>:<port> with no \"*.\"", s)
+		}
+		// A workspace is given each entry its hosts name, and the gateway
+		// takes a bounded number of them, which a repeated one would fill.
+		if slices.Contains(opts.Internal, s) {
+			return node.EgressOptions{}, fmt.Errorf("--egress-internal: %q is named twice", s)
+		}
+		opts.Internal = append(opts.Internal, s)
 	}
 	return opts, nil
 }

@@ -1,3 +1,7 @@
+github.com/garamsh/sluice/egressapi v0.1.0-dev.8 h1:0hkh7Vb5UWK2d+ft0fLkOh4wjxz81aDEk7EBr7cEVrE=
+github.com/garamsh/sluice/egressapi v0.1.0-dev.8/go.mod h1:pjjxUrIDMgCJ1gJFCAqwxBOoNkkVNoXvy2fP3uuYLTg=
+github.com/garamsh/sluice/sealed v0.1.0-dev.8 h1:pCaDc2SoUYh4TYk3+NStO6/6QUrnTXBc4znGaIizghs=
+github.com/garamsh/sluice/sealed v0.1.0-dev.8/go.mod h1:DsK83vkTw50dTS2CkUegzcBTqu4doc37SYEYFSrPz/c=
 github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=
 github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=

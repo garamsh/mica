@@ -12,7 +12,7 @@ import (
 
 // specCRDs holds copies of the CRDs of sandbox capabilities at the tag its name carries,
 // specs/sandbox-capabilities of garamsh/garam.
-const specCRDs = "testdata/sandbox-capabilities-v1.0.0-rc.7"
+const specCRDs = "testdata/sandbox-capabilities-v1.0.0-rc.8"
 
 // Comments aside, a CRD of the specification is the specification's: a field, a bound or a
 // pattern that differs would accept what another implementation refuses.
