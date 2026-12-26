@@ -216,6 +216,7 @@ func (e *Egress) table(ctx context.Context) (egressapi.Table, error) {
 		// A kept address another workspace is at is left out.
 		if !s.answered {
 			if taken[s.addr] {
+				delete(e.sources, h.podUID)
 				continue
 			}
 			taken[s.addr] = true

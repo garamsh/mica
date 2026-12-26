@@ -180,4 +180,15 @@ func TestEgress_LeavesOutAWorkspaceWhoseKeptAddressIsAnothers(t *testing.T) {
 	require.Len(t, table.Workspaces, 1)
 	assert.Equal(t, "uid-2", table.Workspaces[0].ID)
 	assert.Equal(t, vmAddress, table.Workspaces[0].Source)
+
+	// The address is forgotten with the workspace left out, so it does not come back to it when
+	// micad answers for neither.
+	rt.mu.Lock()
+	rt.inspectFails["pod-2"] = errors.New("connection refused")
+	rt.mu.Unlock()
+	require.NoError(t, e.sync(t.Context()))
+
+	table = gw.table(t)
+	require.Len(t, table.Workspaces, 1)
+	assert.Equal(t, "uid-2", table.Workspaces[0].ID)
 }
