@@ -365,7 +365,9 @@ test-e2e: guest-initrd converter-initrd $(GUEST_VMLINUX)
 	(cd host && CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/mica-node ./cmd/mica-node); \
 	v=$$(cd host && go list -m -f '{{.Version}}' github.com/garamsh/sluice/egressapi); \
 	case "$$v" in *.20??????????????-*) v=$${v##*-};; esac; \
-	GOWORK=off CGO_ENABLED=0 GOBIN=$(CURDIR)/e2e/target go install github.com/garamsh/sluice/cmd/sluice@$$v; \
+	rm -rf e2e/target/sluice-source; git clone -q https://github.com/garamsh/sluice e2e/target/sluice-source; \
+	git -C e2e/target/sluice-source checkout -q "$$v"; \
+	(cd e2e/target/sluice-source && GOWORK=off CGO_ENABLED=0 go build -o $(CURDIR)/e2e/target/sluice ./cmd/sluice); \
 	export MICA_E2E_SLUICE=$(CURDIR)/e2e/target/sluice; \
 	tooling/containerd/fetch.sh tooling/containerd/target; \
 	set -a; . tooling/containerd/target/inputs.env; set +a; \
