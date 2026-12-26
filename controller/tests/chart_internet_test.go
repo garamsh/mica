@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
 // internetValues is a release that serves internet egress: the gateway's address, the
@@ -73,6 +74,7 @@ func TestChart_InternetEgressIsAnnouncedOnlyWhereItIsServed(t *testing.T) {
 func TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest(t *testing.T) {
 	const warning = "WARNING: node.egressForbidden is set, but gateway.image.tag"
 	digest := "@sha256:" + strings.Repeat("0123456789abcdef", 4)
+	kubeconfig := bareClusterKubeconfig(t)
 	for _, c := range []struct {
 		name   string
 		set    string
@@ -96,7 +98,7 @@ func TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest(t *testi
 
 			manifest, err := helmTemplate(t, "--kube-version", kubeVersion, "--set", c.set)
 			require.NoError(t, err, manifest)
-			notes := installNotes(t, c.set)
+			notes := installNotes(t, kubeconfig, c.set)
 
 			if c.served {
 				assert.Contains(t, caps, "internet-egress/v1")
@@ -124,15 +126,31 @@ func TestChart_InternetEgressReadsTheVersionOfAGatewayTagPinnedByDigest(t *testi
 	assert.NotContains(t, out, warning)
 }
 
-// installNotes is what helm install prints for the chart with set, from a dry run that reads no
-// cluster. helm install takes no --kube-version, so the dry run has helm's own Kubernetes version,
-// which the chart's checks accept from helm 3.20.
-func installNotes(t *testing.T, set string) string {
+// installNotes is what helm install prints for the chart with set, from a client dry run, which
+// installs nothing; helm 3 asks the cluster of kubeconfig for its version even so.
+func installNotes(t *testing.T, kubeconfig, set string) string {
 	t.Helper()
-	out, err := exec.Command("helm", "install", "mica", chartDir, "--namespace", releaseNamespace, "--dry-run=client", "--set", set).CombinedOutput()
+	out, err := exec.Command("helm", "install", "mica", chartDir, "--namespace", releaseNamespace, "--dry-run=client", "--kubeconfig", kubeconfig, "--set", set).CombinedOutput()
 	require.NoError(t, err, "helm install --dry-run=client: %s", out)
-	_, notes, _ := strings.Cut(string(out), "\nNOTES:\n")
+	_, notes, found := strings.Cut(string(out), "\nNOTES:\n")
+	require.True(t, found, "no NOTES in: %s", out)
 	return notes
+}
+
+// bareClusterKubeconfig starts an API server holding nothing and returns a kubeconfig of it.
+func bareClusterKubeconfig(t *testing.T) string {
+	t.Helper()
+	env := &envtest.Environment{}
+	_, err := env.Start()
+	require.NoError(t, err, "start envtest; KUBEBUILDER_ASSETS names its binaries")
+	t.Cleanup(func() { assert.NoError(t, env.Stop()) })
+	user, err := env.AddUser(envtest.User{Name: "helm", Groups: []string{"system:masters"}}, nil)
+	require.NoError(t, err)
+	kubeconfig, err := user.KubeConfig()
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(file, kubeconfig, 0o600))
+	return file
 }
 
 // TestChart_TheInternalDestinationsReachTheNodeAgent holds that node.egressInternal is what
