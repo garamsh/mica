@@ -1,0 +1,174 @@
+package computerfake
+
+import (
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"strings"
+
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/garamsh/mica/lib/computerapi"
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/internal/dpop"
+	"github.com/garamsh/mica/lib/computerapi/wire"
+)
+
+// problemType is what the type URI of every problem of the node API starts with.
+const problemType = "tag:sandbox.garam.sh,2026:node-api/"
+
+type problem struct {
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Status   int    `json:"status"`
+	Detail   string `json:"detail,omitempty"`
+	Instance string `json:"instance,omitempty"`
+}
+
+func refuseHTTP(w http.ResponseWriter, status int, name, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	switch status {
+	case http.StatusUnauthorized:
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	case http.StatusServiceUnavailable:
+		w.Header().Set("Retry-After", "1")
+	}
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(problem{Type: problemType + name, Title: name, Status: status, Detail: detail})
+}
+
+// ServeHTTP serves the paths below the computer's URL, whatever comes before them.
+func (c *Computer) ServeHTTP(w http.ResponseWriter, r *http.Request) { c.mux.ServeHTTP(w, r) }
+
+func (c *Computer) routes() {
+	c.mux = http.NewServeMux()
+	handle := func(pattern string, action computerapi.Action, h func(http.ResponseWriter, *http.Request, Caller)) {
+		c.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			caller, err := c.authenticate(r)
+			if err != nil {
+				refuseHTTP(w, http.StatusUnauthorized, "unauthenticated", err.Error())
+				return
+			}
+			switch c.ask(Ask{Caller: caller, Action: action}) {
+			case Refuse:
+				refuseHTTP(w, http.StatusForbidden, "forbidden", "")
+			case Unavailable:
+				refuseHTTP(w, http.StatusServiceUnavailable, "authorization-unavailable", "")
+			case Allow:
+				h(w, r, caller)
+			}
+		})
+	}
+	c.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		refuseHTTP(w, http.StatusBadRequest, "invalid-request", "no such call")
+	})
+	handle("GET /"+computerapi.PathDescribe, computerapi.ActionDescribe, c.serveDescribe)
+	handle("GET /"+computerapi.PathControl, computerapi.ActionDescribe, c.serveControl)
+	handle("GET /"+computerapi.PathMedia, computerapi.ActionDescribe, c.serveMedia)
+	c.baseRoutes(handle)
+}
+
+func requestURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host + strings.SplitN(r.RequestURI, "?", 2)[0]
+}
+
+func onSocket(r *http.Request) bool {
+	addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	return addr != nil && addr.Network() == "unix"
+}
+
+func (c *Computer) authenticate(r *http.Request) (Caller, error) {
+	given := r.Header.Get("Authorization")
+	if given == "" {
+		if c.opts.SocketCaller != nil && onSocket(r) {
+			return *c.opts.SocketCaller, nil
+		}
+		return Caller{}, errors.New("no credential")
+	}
+	token, _ := strings.CutPrefix(given, "Bearer ")
+	return c.callerOf(token, r.Header.Get("DPoP"), requestURL(r), "")
+}
+
+// callerOf answers who token speaks for, once its proof is checked where it is bound to a key.
+func (c *Computer) callerOf(token, proof, url, nonce string) (Caller, error) {
+	caller, ok := c.opts.Callers[token]
+	if !ok {
+		return Caller{}, errors.New("the token does not verify")
+	}
+	if caller.KeyThumbprint != "" && !c.faults[faultTakesAnyProof] {
+		if err := dpop.Verify(proof, caller.KeyThumbprint, http.MethodGet, url, token, nonce); err != nil {
+			return Caller{}, err
+		}
+	}
+	return caller, nil
+}
+
+func (c *Computer) serveDescribe(w http.ResponseWriter, r *http.Request, _ Caller) {
+	c.mu.Lock()
+	d := c.describe(onSocket(r))
+	c.mu.Unlock()
+	data, err := protojson.Marshal(d)
+	if err != nil {
+		refuseHTTP(w, http.StatusBadGateway, "runtime-failed", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(data)
+}
+
+func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller Caller) {
+	conn, err := wire.Accept(w, r, wire.MaxControl)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	s := c.openSession(conn, caller, requestURL(r), r.Header.Get("Authorization") != "")
+	defer func() {
+		c.mu.Lock()
+		c.endSession(s)
+		c.mu.Unlock()
+	}()
+	go s.sendControl()
+	for {
+		req := &computerv1alpha1.ControlRequest{}
+		if _, err := conn.Receive(req); err != nil {
+			return
+		}
+		if !c.control(s, req) {
+			return
+		}
+	}
+}
+
+func (c *Computer) serveMedia(w http.ResponseWriter, r *http.Request, caller Caller) {
+	conn, err := wire.Accept(w, r, wire.MaxMedia)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	first := &computerv1alpha1.MediaRequest{}
+	if _, err := conn.Receive(first); err != nil {
+		return
+	}
+	s, ok := c.openMedia(conn, caller, first)
+	if !ok {
+		_ = conn.Send(&computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaRefused{MediaRefused: &computerv1alpha1.MediaRefused{
+			Id: first.GetId(), Refusal: refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such session"),
+		}}})
+		return
+	}
+	go s.sendMedia(conn)
+	for {
+		req := &computerv1alpha1.MediaRequest{}
+		if _, err := conn.Receive(req); err != nil {
+			c.closeMedia(s, conn)
+			return
+		}
+		c.media(s, conn, req)
+	}
+}

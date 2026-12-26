@@ -1,0 +1,310 @@
+package computertest
+
+import (
+	"errors"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/garamsh/mica/lib/computerapi"
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
+)
+
+func sessionScenarios() []Scenario {
+	return []Scenario{
+		{Name: "Describe", Part: PartSession, Covers: []string{"CC-1", "CC-7"}, run: checkDescribe},
+		{Name: "DescribeDoesNotWake", Part: PartSession, Covers: []string{"CC-8"}, run: checkDescribeAsleep},
+		{Name: "Upgrade", Part: PartSession, Covers: []string{"CC-3"}, run: checkUpgrade},
+		{Name: "UnsupportedCapability", Part: PartSession, Covers: []string{"CC-7"}, run: checkUnsupported},
+		{Name: "UnknownFields", Part: PartSession, Covers: []string{"CC-2"}, Needs: needsKeyboard, run: checkUnknownFields},
+		{Name: "Bounds", Part: PartSession, Covers: []string{"CC-4"}, run: checkBounds},
+		{Name: "BoundToken", Part: PartSession, Covers: []string{"CC-5"}, Needs: needsKeyboard, run: checkBoundToken},
+		{Name: "MediaConnection", Part: PartSession, Covers: []string{"CC-6"}, Needs: needsKeyboard, run: checkMediaConnection},
+		{Name: "Roles", Part: PartSession, Covers: []string{"CC-9"}, Needs: needsKeyboard, run: checkRoles},
+		{Name: "RightRevoked", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsPointer, run: checkRevoked},
+		{Name: "PolicyDown", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkPolicyDown},
+		{Name: "RenewalNamesTheCaller", Part: PartSession, Covers: []string{"CC-10"}, Needs: needsKeyboard, run: checkRenewalCaller},
+		{Name: "SessionEnd", Part: PartSession, Covers: []string{"CC-11"}, Needs: needsKeyboard, run: checkSessionEnd},
+		{Name: "LeaseExpiry", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkLeaseExpiry},
+		{Name: "LeaseRelease", Part: PartSession, Covers: []string{"CC-12"}, Needs: needsKeyboard, run: checkLeaseRelease},
+	}
+}
+
+var capabilityName = regexp.MustCompile(`^[a-z][a-z-]*/v[1-9][0-9]*((alpha|beta)[1-9][0-9]*)?$`)
+
+func checkDescribe(s *suite) {
+	d := s.describe(s.Agent)
+	assert.NotEmpty(s, d.GetId())
+	assert.Equal(s, computerv1alpha1.Power_POWER_RUNNING.String(), d.GetState().GetPower().String())
+	assert.NotZero(s, d.GetState().GetGeneration())
+	seen := map[string]bool{}
+	for _, c := range d.GetCapabilities() {
+		assert.Regexp(s, capabilityName, c.GetName())
+		assert.False(s, seen[c.GetName()], "%s is named twice", c.GetName())
+		seen[c.GetName()] = true
+		switch c.GetName() {
+		case computerapi.CapabilityProcess:
+			assert.NotZero(s, c.GetProcess().GetKeptOutputBytes())
+		case computerapi.CapabilityMonitor:
+			assert.NotZero(s, c.GetMonitor().GetSize().GetWidth())
+			assert.NotEmpty(s, c.GetMonitor().GetFormats())
+		case computerapi.CapabilityPointer:
+			assert.Contains(s, c.GetPointer().GetButtons(), uint32(leftButton))
+		case computerapi.CapabilityKeyboard:
+			assert.NotZero(s, c.GetKeyboard().GetMaxTextBytes())
+		case computerapi.CapabilitySpeaker:
+			assert.NotEmpty(s, c.GetSpeaker().GetFormats())
+		case computerapi.CapabilityMicrophone:
+			assert.NotEmpty(s, c.GetMicrophone().GetFormats())
+			assert.NotZero(s, c.GetMicrophone().GetMaxAhead())
+		case computerapi.CapabilityElements:
+			assert.NotZero(s, c.GetElements().GetMaxNodes())
+		}
+	}
+	assert.Equal(s, d.GetId(), s.describe(s.Person).GetId(), "the identifier is the computer's")
+	s.problem(Credential{Token: "not-a-token"}, http.MethodGet, computerapi.PathDescribe, "", http.StatusUnauthorized, "unauthenticated")
+	s.need(s.Outsider.Token != "", "Outsider")
+	s.problem(s.Outsider, http.MethodGet, computerapi.PathDescribe, "", http.StatusForbidden, "forbidden")
+}
+
+func checkDescribeAsleep(s *suite) {
+	s.power("pause", "Paused")
+	for range 2 {
+		assert.Equal(s, computerv1alpha1.Power_POWER_ASLEEP.String(), s.describe(s.Agent).GetState().GetPower().String())
+	}
+	s.power("wake", "Running")
+}
+
+func (s *suite) upgradeRefused(cred Credential, status int) {
+	s.Helper()
+	_, err := s.dial(cred, computerapi.PathControl, wire.MaxControl)
+	refused, ok := errors.AsType[*wire.RefusedError](err)
+	require.True(s, ok, "the upgrade gave %v", err)
+	assert.Equal(s, status, refused.Status)
+}
+
+func checkUpgrade(s *suite) {
+	c := s.open(s.Agent)
+	assert.NotEmpty(s, c.welcome.GetSession())
+	assert.NotEmpty(s, c.welcome.GetMediaToken())
+	assert.NotZero(s, c.welcome.GetEpoch())
+	assert.NotZero(s, c.welcome.GetNowNs())
+	assert.NotZero(s, c.welcome.GetState().GetGeneration())
+	s.upgradeRefused(Credential{Token: "not-a-token"}, http.StatusUnauthorized)
+	s.need(s.Outsider.Token != "", "Outsider")
+	s.upgradeRefused(s.Outsider, http.StatusForbidden)
+	// A request that asks for no upgrade gets none.
+	status, _, _ := s.request(s.Agent, http.MethodGet, computerapi.PathControl, nil)
+	assert.GreaterOrEqual(s, status, 400)
+	assert.Less(s, status, 500)
+}
+
+func checkUnsupported(s *suite) {
+	c := s.open(s.Agent)
+	has := s.capabilities()
+	for _, name := range []string{
+		computerapi.CapabilityMonitor, computerapi.CapabilityPointer, computerapi.CapabilityKeyboard,
+		computerapi.CapabilitySpeaker, computerapi.CapabilityMicrophone, computerapi.CapabilityElements,
+		"keyboard/v99", "teleporter/v1",
+	} {
+		if !slices.Contains(has, name) {
+			c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, acquire(name, agent, controlling))
+		}
+	}
+}
+
+// unknown is a field no message of the contract has.
+func unknown() []byte {
+	return protowire.AppendVarint(protowire.AppendTag(nil, 1999, protowire.VarintType), 1)
+}
+
+func checkUnknownFields(s *suite) {
+	const reason = computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD
+	c := s.open(s.Agent)
+	r := acquire(computerapi.CapabilityKeyboard, agent, controlling)
+	r.GetAcquire().ProtoReflect().SetUnknown(unknown())
+	c.refused(reason, r)
+	lease := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+
+	deep := c.act(lease, typing("a"))
+	deep.GetKeyboard().GetType().ProtoReflect().SetUnknown(unknown())
+	c.refused(reason, acting(deep))
+	// Nothing was done, so its key is still free.
+	plain := c.act(lease, typing("a"))
+	plain.Key = deep.GetKey()
+	assert.False(s, c.must(acting(plain)).GetAccepted().GetRepeated())
+	c.ended(plain.GetKey(), computerv1alpha1.Outcome_OUTCOME_DONE)
+
+	top := &computerv1alpha1.ControlRequest{}
+	top.ProtoReflect().SetUnknown(unknown())
+	c.refused(reason, top)
+}
+
+func checkBounds(s *suite) {
+	for what, data := range map[string][]byte{"a message above the bound": make([]byte, wire.MaxControl+1), "bytes that are no message": {0xff, 0xff}} {
+		c := s.open(s.Agent)
+		// The computer may end the connection before it took all of it.
+		_ = c.conn.SendBytes(data)
+		c.eventually("the connection to end after "+what, c.isOver)
+	}
+	// A message at the bound is only an answer like any other.
+	c := s.open(s.Agent)
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, acquire(strings.Repeat("a", wire.MaxControl-1000), agent, controlling))
+}
+
+func checkBoundToken(s *suite) {
+	s.need(s.Bound.Key != nil, "Bound")
+	without := Credential{Token: s.Bound.Token}
+	s.upgradeRefused(without, http.StatusUnauthorized)
+	s.problem(without, http.MethodGet, computerapi.PathDescribe, "", http.StatusUnauthorized, "unauthenticated")
+	s.describe(s.Bound)
+
+	c := s.open(s.Bound)
+	c.acquire(computerapi.CapabilityKeyboard, agent, controlling)
+	first := c.renewal()
+	c.renew()
+	const forbidden = computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN
+	// The proof of an earlier renewal answers a challenge that is over.
+	c.refused(forbidden, first)
+	missing := c.renewal()
+	missing.GetRenew().Proof = ""
+	c.refused(forbidden, missing)
+	c.renew()
+}
+
+func checkMediaConnection(s *suite) {
+	c := s.open(s.Agent)
+	lease := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	assert.Nil(s, c.dialMedia(s.Agent, c.welcome.GetSession(), "wrong"), "a wrong secret opens nothing")
+	assert.Nil(s, c.dialMedia(s.Agent, "no-such-session", c.welcome.GetMediaToken()))
+	assert.Nil(s, c.dialMedia(s.Person, c.welcome.GetSession(), c.welcome.GetMediaToken()), "another caller opens nothing")
+	first := c.openMedia()
+	second := c.openMedia()
+	over := func(m *media) func() bool {
+		return func() bool {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return m.over
+		}
+	}
+	c.eventually("the first media connection to end", over(first))
+	require.False(s, over(second)())
+	require.NoError(s, second.conn.Close())
+	c.done(c.act(lease, typing("a")))
+}
+
+func checkRoles(s *suite) {
+	const forbidden = computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN
+	c := s.open(s.Agent)
+	c.refused(forbidden, acquire(computerapi.CapabilityKeyboard, person, controlling))
+	c.refused(forbidden, halting(computerv1alpha1.Scope_SCOPE_COMPUTER, person))
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, acquire(computerapi.CapabilityKeyboard, 0, controlling))
+	c.acquire(computerapi.CapabilityKeyboard, agent, controlling)
+	s.open(s.Person).acquire(computerapi.CapabilityKeyboard, person, controlling)
+}
+
+func lost(lease string) func(*computerv1alpha1.ControlEvent) bool {
+	return func(e *computerv1alpha1.ControlEvent) bool { return e.GetLeaseLost().GetLease() == lease }
+}
+
+func checkRevoked(s *suite) {
+	s.need(s.Revoke != nil, "Revoke")
+	c := s.open(s.Agent)
+	pointer := c.acquire(computerapi.CapabilityPointer, agent, controlling).GetLease()
+	kept := c.acquire(computerapi.CapabilityMonitor, agent, watching).GetLease()
+	assert.ElementsMatch(s, []string{pointer, kept}, c.renew().GetLeases())
+	defer s.Revoke(computerapi.CapabilityPointer)()
+	assert.Equal(s, []string{kept}, c.renew().GetLeases())
+	e := c.event("the lease to be lost", 0, lost(pointer))
+	assert.Equal(s, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN.String(), e.GetLeaseLost().GetReason().String())
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, acquire(computerapi.CapabilityPointer, agent, controlling))
+}
+
+func checkPolicyDown(s *suite) {
+	s.need(s.PolicyDown != nil, "PolicyDown")
+	c := s.open(s.Agent)
+	lease := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	restore := s.PolicyDown()
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE, c.renewal())
+	c.done(c.act(lease, typing("a")))
+	restore()
+	assert.Equal(s, []string{lease}, c.renew().GetLeases(), "the client may ask again")
+}
+
+func checkRenewalCaller(s *suite) {
+	c := s.open(s.Agent)
+	c.acquire(computerapi.CapabilityKeyboard, agent, controlling)
+	r := c.renewal()
+	r.GetRenew().Token = s.OtherAgent.Token
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, r)
+	c.renew()
+}
+
+// held is the keys a session was last told are down.
+func (c *session) held(from int) []uint32 {
+	return c.event("the keyboard's state", from, func(e *computerv1alpha1.ControlEvent) bool { return e.GetKeyboard() != nil }).GetKeyboard().GetHeld()
+}
+
+func checkSessionEnd(s *suite) {
+	c := s.open(s.Agent)
+	lease := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	c.done(c.act(lease, pressing()))
+	other := s.open(s.OtherAgent)
+	require.NoError(s, c.conn.Close())
+	other.neutral(computerapi.CapabilityKeyboard, 0)
+	// The device is free long before the lease would have ended by itself.
+	var id uint64
+	s.eventually("the device to be free", func() bool {
+		id = other.send(acquire(computerapi.CapabilityKeyboard, agent, controlling))
+		return other.answer(id).GetRefusal() == nil
+	})
+	assert.Empty(s, other.held(0))
+}
+
+func checkLeaseExpiry(s *suite) {
+	c := s.open(s.Agent)
+	got := c.acquire(computerapi.CapabilityKeyboard, agent, controlling, ttl(time.Second))
+	assert.LessOrEqual(s, got.GetTtl().AsDuration(), time.Second)
+	assert.Positive(s, got.GetTtl().AsDuration())
+	c.done(c.act(got.GetLease(), pressing()))
+	for range 3 {
+		s.sleep(got.GetTtl().AsDuration() / 2)
+		c.renew()
+	}
+	from := c.mark()
+	e, _ := c.saw(0, lost(got.GetLease()))
+	require.Nil(s, e, "a lease that is renewed goes on")
+	e = c.event("the lease to end", 0, lost(got.GetLease()))
+	assert.Equal(s, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_EXPIRED.String(), e.GetLeaseLost().GetReason().String())
+	c.neutral(computerapi.CapabilityKeyboard, from)
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, acting(c.act(got.GetLease(), typing("a"))))
+	from = c.mark()
+	again := c.acquire(computerapi.CapabilityKeyboard, agent, controlling, ttl(time.Hour))
+	assert.LessOrEqual(s, again.GetTtl().AsDuration(), time.Minute)
+	assert.Empty(s, c.held(from), "no key is held after its lease")
+}
+
+func checkLeaseRelease(s *suite) {
+	c := s.open(s.Agent)
+	lease := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	c.done(c.act(lease, pressing()))
+	c.event("the key to be held", 0, func(e *computerv1alpha1.ControlEvent) bool {
+		return slices.Contains(e.GetKeyboard().GetHeld(), keyA)
+	})
+	from := c.mark()
+	c.release(lease)
+	assert.True(s, c.neutral(computerapi.CapabilityKeyboard, from).GetConfirmed())
+	from = c.mark()
+	lease = c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	assert.Empty(s, c.held(from), "no key is held after its lease")
+	c.done(c.act(lease, pressing()))
+	c.done(c.act(lease, &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Release{Release: &keyboardv1alpha1.Release{Code: keyA}}}))
+}

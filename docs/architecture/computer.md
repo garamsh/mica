@@ -1,8 +1,8 @@
 # The Computer contract
 
-What a client may ask of a computer, whoever the client is: the description, the session and its bindings, the rights, and the rules of version `v1alpha1` ([ADR 0232](./adr/0232-the-computer-contracts-v1alpha1-is-messages-over-an-upgraded-http-connection-the-first-holder-of-a-role-keeps-a-device-and-the-role-is-asked-for-as-a-resource-of-its-own-amending-adr-0125-items-6-and-7.md), after [ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md) and [ADR 0215](./adr/0215-the-session-has-a-unix-socket-binding-on-one-host-and-a-websocket-binding-over-a-network-and-webrtc-can-join-later-as-a-third-amending-adr-0118-items-13-and-18.md)). The encoding is `lib/computerapi/proto/mica/`; the comments there say what each field holds, and this file says what a computer must do. A `[CC-<n>]` tag names a requirement for the conformance suite.
+What a client may ask of a computer, whoever the client is: the description, the session and its bindings, the rights, and the rules of version `v1alpha1` ([ADR 0232](./adr/0232-the-computer-contracts-v1alpha1-is-messages-over-an-upgraded-http-connection-the-first-holder-of-a-role-keeps-a-device-and-the-role-is-asked-for-as-a-resource-of-its-own-amending-adr-0125-items-6-and-7.md), after [ADR 0213](./adr/0213-a-computer-must-answer-only-describe-everything-else-is-a-versioned-capability-and-devices-and-processes-are-held-in-a-session-by-lease-amending-adr-0194-and-adr-0125-items-2-3-and-6.md) and [ADR 0215](./adr/0215-the-session-has-a-unix-socket-binding-on-one-host-and-a-websocket-binding-over-a-network-and-webrtc-can-join-later-as-a-third-amending-adr-0118-items-13-and-18.md)). The encoding is `lib/computerapi/proto/mica/`; the comments there say what each field holds, and this file says what a computer must do. A `[CC-<n>]` tag names a requirement, and each scenario of the conformance suite, `lib/computerapi/computer/v1alpha1/computertest/`, names those it covers.
 
-**The contract is defined and no program of MICA serves it yet.** The session is built by [#1373](https://github.com/garamsh/mica/issues/1373), the devices by [#1372](https://github.com/garamsh/mica/issues/1372) and [#1374](https://github.com/garamsh/mica/issues/1374). What a computer answers today is the node API ([workspace.md](./workspace.md)).
+**The contract is defined and no program of MICA serves it yet.** A fake computer, `lib/computerapi/computer/v1alpha1/computerfake/`, serves all of it for a client's tests. The session is built by [#1373](https://github.com/garamsh/mica/issues/1373), the devices by [#1372](https://github.com/garamsh/mica/issues/1372) and [#1374](https://github.com/garamsh/mica/issues/1374). What a computer answers today is the node API ([workspace.md](./workspace.md)), whose tests run the suite's base part.
 
 ## Contents
 
@@ -146,6 +146,7 @@ The computer asks the policy when a right is taken, not at each action: the deci
 
 ## Open questions
 
+- [CC-13] has no scenario: when a computer goes to sleep by itself is its owner's rule, which the suite cannot set.
 - How a tree of elements and a frame are joined under one observation: with the `elements` driver ([#1375](https://github.com/garamsh/mica/issues/1375)).
 - Where H.264 is encoded ([#1373](https://github.com/garamsh/mica/issues/1373)).
 - `touch`, `camera`, `clipboard`, `snapshot`, `restore` and `copy` have names and no messages.

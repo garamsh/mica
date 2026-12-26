@@ -1,0 +1,260 @@
+package computertest
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/garamsh/mica/lib/computerapi"
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/internal/baseapi"
+	"github.com/garamsh/mica/lib/computerapi/computer/v1alpha1/internal/script"
+)
+
+const (
+	ofSession  = computerv1alpha1.Scope_SCOPE_SESSION
+	ofComputer = computerv1alpha1.Scope_SCOPE_COMPUTER
+
+	reasonHeld   = computerv1alpha1.RefusalReason_REFUSAL_REASON_HELD
+	reasonHalted = computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED
+)
+
+func stopScenarios() []Scenario {
+	needsSound := []string{computerapi.CapabilityKeyboard, computerapi.CapabilityMicrophone}
+	return []Scenario{
+		{Name: "FirstHolderKeeps", Part: PartSession, Covers: []string{"CC-23"}, Needs: needsKeyboard, run: checkHeld},
+		{Name: "PersonTakesOver", Part: PartSession, Covers: []string{"CC-24", "CC-25"}, Needs: needsSound, run: checkPerson},
+		{Name: "PersonIsStill", Part: PartSession, Covers: []string{"CC-25"}, Needs: needsKeyboard, run: checkStill},
+		{Name: "SessionHalt", Part: PartSession, Covers: []string{"CC-26"}, Needs: slices.Concat(needsSound, needsProcess), run: checkSessionHalt},
+		{Name: "ComputerHalt", Part: PartSession, Covers: []string{"CC-27", "CC-28"}, Needs: needsKeyboard, run: checkComputerHalt},
+		{Name: "ComputerHaltByAPerson", Part: PartSession, Covers: []string{"CC-28"}, Needs: needsKeyboard, run: checkPersonHalt},
+		{Name: "ComputerHaltOfBaseCalls", Part: PartSession, Covers: []string{"CC-27", "CC-29"}, run: checkBaseHalt},
+		{Name: "HaltWithAFullQueue", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkHaltNotBlocked},
+		{Name: "SleepAndWake", Part: PartSession, Covers: []string{"CC-40", "CC-41"}, Needs: needsPointer, run: checkSessionSleep},
+	}
+}
+
+func holders(capability string, roles ...computerv1alpha1.Role) func(*computerv1alpha1.ControlEvent) bool {
+	return func(e *computerv1alpha1.ControlEvent) bool {
+		return e.GetHolders().GetCapability() == capability && len(e.GetHolders().GetRoles()) == len(roles) &&
+			!slices.ContainsFunc(roles, func(r computerv1alpha1.Role) bool { return !slices.Contains(e.GetHolders().GetRoles(), r) })
+	}
+}
+
+func state(is func(*computerv1alpha1.State) bool) func(*computerv1alpha1.ControlEvent) bool {
+	return func(e *computerv1alpha1.ControlEvent) bool { return e.GetState() != nil && is(e.GetState()) }
+}
+
+func checkHeld(s *suite) {
+	const capability = computerapi.CapabilityKeyboard
+	first, second := s.open(s.Agent), s.open(s.OtherAgent)
+	lease := first.acquire(capability, agent, controlling).GetLease()
+	second.event("the holders", 0, holders(capability, agent))
+	second.refused(reasonHeld, acquire(capability, agent, controlling))
+	// The same caller in another session is another client.
+	s.open(s.Agent).refused(reasonHeld, acquire(capability, agent, controlling))
+	first.done(first.act(lease, typing("mine")))
+	from := second.mark()
+	first.release(lease)
+	second.event("the device to be free", from, holders(capability))
+	second.acquire(capability, agent, controlling)
+}
+
+func checkPerson(s *suite) {
+	c := s.speaks()
+	keyboard := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	c.done(c.act(keyboard, pressing()))
+	running := c.begun()
+	p := s.open(s.Person)
+	lease := p.acquire(computerapi.CapabilityKeyboard, person, controlling).GetLease()
+	before := s.describe(s.Person).GetState()
+	assert.False(s, before.GetPersonActive(), "a lease alone takes nothing")
+	c.done(c.act(keyboard, typing("still the agent's")))
+
+	from := c.mark()
+	p.done(p.act(lease, typing("mine")))
+	c.ended(running.GetKey(), computerv1alpha1.Outcome_OUTCOME_CANCELLED)
+	c.neutral(computerapi.CapabilityKeyboard, from)
+	c.neutral(computerapi.CapabilityMicrophone, from)
+	taken := c.event("the person to be active", from, state((*computerv1alpha1.State).GetPersonActive)).GetState()
+	assert.Greater(s, taken.GetGeneration(), before.GetGeneration())
+	c.refused(reasonHeld, acting(c.act(keyboard, typing("no"))))
+	c.refused(reasonHeld, acting(c.speak()))
+	assert.Contains(s, c.renew().GetLeases(), keyboard, "the agent keeps its leases")
+
+	from = c.mark()
+	p.release(lease)
+	back := c.event("the person to be gone", from, state(func(st *computerv1alpha1.State) bool { return !st.GetPersonActive() })).GetState()
+	assert.Greater(s, back.GetGeneration(), taken.GetGeneration())
+	c.done(c.act(keyboard, typing("again")))
+}
+
+func checkStill(s *suite) {
+	c, p := s.open(s.Agent), s.open(s.Person)
+	keyboard := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	lease := p.acquire(computerapi.CapabilityKeyboard, person, controlling, still(500*time.Millisecond)).GetLease()
+	p.done(p.act(lease, typing("mine")))
+	c.refused(reasonHeld, acting(c.act(keyboard, typing("no"))))
+	c.event("the person to be still", 0, state(func(st *computerv1alpha1.State) bool {
+		return !st.GetPersonActive() && st.GetGeneration() > c.welcome.GetState().GetGeneration()+1
+	}))
+	c.done(c.act(keyboard, typing("again")))
+}
+
+func checkSessionHalt(s *suite) {
+	c := s.speaks()
+	keyboard := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	processes := c.acquire(computerapi.CapabilityProcess, agent, 0).GetLease()
+	c.done(c.act(keyboard, pressing()))
+	waits := c.start(processes, script.Wait(), itself).GetProcess()
+	stubborn := c.start(processes, script.Shell(script.Stubborn), withLease).GetProcess()
+	c.printed(processes, stubborn, 0, "ready\n")
+	running := c.begun()
+	other := s.open(s.Person)
+
+	before, from, sent := c.act(keyboard, typing("before")), c.mark(), time.Now()
+	epoch := c.epochNow()
+	c.halt(ofSession, 0)
+	require.Greater(s, c.epochNow(), epoch, "a halt raises the epoch")
+	c.ended(running.GetKey(), computerv1alpha1.Outcome_OUTCOME_CANCELLED)
+	c.neutral(computerapi.CapabilityKeyboard, from)
+	c.neutral(computerapi.CapabilityMicrophone, from)
+	assert.Equal(s, int32(15), c.exit(waits).GetSignal())
+	c.refused(reasonHalted, acting(before))
+	c.refused(reasonHalted, acting(c.act(keyboard, typing("halted"))))
+	c.refused(reasonHalted, c.starting(processes, script.Wait(), withLease))
+	assert.Zero(s, s.describe(s.Agent).GetState().GetHaltedBy(), "the computer is not halted")
+	other.done(other.act(other.acquire(computerapi.CapabilityKeyboard, person, controlling).GetLease(), typing("mine")))
+	require.NoError(s, other.conn.Close())
+
+	assert.Equal(s, int32(9), c.exit(stubborn).GetSignal(), "what ignores SIGTERM is killed")
+	assert.InDelta(s, 5, time.Since(sent).Seconds(), 2)
+	c.resume(ofSession, 0)
+	c.refused(reasonHalted, acting(before))
+	s.eventually("the person to be gone", func() bool { return !s.describe(s.Agent).GetState().GetPersonActive() })
+	c.done(c.act(keyboard, typing("after")))
+}
+
+func checkComputerHalt(s *suite) {
+	c, other, p := s.open(s.Agent), s.open(s.OtherAgent), s.open(s.Person)
+	keyboard := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	mine := p.acquire(computerapi.CapabilityKeyboard, person, controlling).GetLease()
+	c.done(c.act(keyboard, pressing()))
+	before, epoch, from := c.act(keyboard, typing("before")), c.epochNow(), c.mark()
+
+	other.halt(ofComputer, agent)
+	c.neutral(computerapi.CapabilityKeyboard, from)
+	c.event("the epoch to be raised", from, func(e *computerv1alpha1.ControlEvent) bool { return e.GetEpochRaised().GetEpoch() > epoch })
+	assert.Equal(s, agent.String(), s.describe(s.Agent).GetState().GetHaltedBy().String())
+	c.refused(reasonHalted, acting(c.act(keyboard, typing("halted"))))
+	p.done(p.act(mine, typing("a person's leases go on")))
+	p.release(mine)
+
+	other.resume(ofComputer, agent)
+	assert.Zero(s, s.describe(s.Agent).GetState().GetHaltedBy())
+	c.refused(reasonHalted, acting(before))
+	c.done(c.act(keyboard, typing("after")))
+
+	other.halt(ofComputer, agent)
+	p.resume(ofComputer, person)
+}
+
+func checkPersonHalt(s *suite) {
+	c, p := s.open(s.Agent), s.open(s.Person)
+	keyboard := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	p.halt(ofComputer, person)
+	c.event("the computer to be halted", 0, state(func(st *computerv1alpha1.State) bool { return st.GetHaltedBy() == person }))
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, resuming(ofComputer, agent))
+	c.halt(ofComputer, agent)
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, resuming(ofComputer, agent))
+	c.refused(reasonHalted, acting(c.act(keyboard, typing("halted"))))
+	p.resume(ofComputer, person)
+	c.done(c.act(keyboard, typing("after")))
+}
+
+func checkBaseHalt(s *suite) {
+	c := s.open(s.Agent)
+	run := func(cred Credential) *http.Response {
+		resp := s.do(cred, http.MethodPost, "exec", strings.NewReader(s.marshal(baseapi.Exec{Command: script.Wait()})))
+		require.Equal(s, http.StatusOK, resp.StatusCode)
+		return resp
+	}
+	running, persons := run(s.OtherAgent), run(s.Person)
+	c.halt(ofComputer, agent)
+	_, exit := s.lines(running.Body)
+	if exit != nil {
+		assert.NotZero(s, exit.Code, "a command that was ended is no success")
+	}
+	body := s.marshal(baseapi.Exec{Command: script.Echo("no")})
+	s.problem(s.Agent, http.MethodPost, "exec", body, http.StatusConflict, computerapi.ProblemHalted)
+	start := s.marshal(baseapi.TerminalStart{Command: script.Copy(), Size: baseapi.Size{Rows: 24, Columns: 80}}) + "\n"
+	s.problem(s.Agent, http.MethodPost, "terminal", start, http.StatusConflict, computerapi.ProblemHalted)
+	printed, _ := s.exec(s.Person, script.Echo("yes"))
+	assert.Equal(s, "yes\n", printed["stdout"], "a person's calls go on")
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_, _ = persons.Body.Read(make([]byte, 1))
+	}()
+	select {
+	case <-ended:
+		assert.Fail(s, "the halt ended a person's call")
+	case <-time.After(200 * time.Millisecond):
+	}
+	_ = persons.Body.Close()
+	c.resume(ofComputer, agent)
+	printed, _ = s.exec(s.Agent, script.Echo("again"))
+	assert.Equal(s, "again\n", printed["stdout"])
+}
+
+func checkHaltNotBlocked(s *suite) {
+	c := s.speaks()
+	keys := []string{c.begun().GetKey()}
+	for range c.most - 1 {
+		a := c.speak()
+		c.must(acting(a))
+		keys = append(keys, a.GetKey())
+	}
+	sent := time.Now()
+	c.halt(ofSession, 0)
+	assert.Less(s, time.Since(sent), time.Second, "a halt waits for no action")
+	for _, key := range keys {
+		c.ended(key, computerv1alpha1.Outcome_OUTCOME_CANCELLED)
+	}
+}
+
+func checkSessionSleep(s *suite) {
+	c := s.looks(s.Agent, agent)
+	first := c.frame(0, 0)
+	from := c.mark()
+	s.power("pause", "Paused")
+	c.event("the computer to sleep", from, state(func(st *computerv1alpha1.State) bool {
+		return st.GetPower() == computerv1alpha1.Power_POWER_ASLEEP
+	}))
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, acting(c.click(first.GetObservation())))
+	assert.Contains(s, c.renew().GetLeases(), c.pointer, "a lease goes on through sleep")
+
+	from, seen := c.mark(), c.mediaMark()
+	if slices.Contains(s.capabilities(), computerapi.CapabilityKeyboard) {
+		c.acquire(computerapi.CapabilityKeyboard, agent, controlling)
+	} else {
+		s.power("wake", "Running")
+	}
+	awake := c.event("the computer to wake", from, state(func(st *computerv1alpha1.State) bool {
+		return st.GetPower() == computerv1alpha1.Power_POWER_RUNNING
+	})).GetState()
+	assert.Greater(s, awake.GetGeneration(), first.GetHeader().GetGeneration(), "a wake raises the generation")
+	c.neutral(computerapi.CapabilityPointer, from)
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_OBSERVATION_STALE, acting(c.click(first.GetObservation())))
+	fresh := c.frame(first.GetObservation(), awake.GetGeneration())
+	assert.True(s, fresh.GetFrame().GetWhole())
+	if old := first.GetFrame().GetSlot(); old != nil {
+		c.message("the old pool to be closed", seen, func(m *computerv1alpha1.MediaMessage) bool { return m.GetPoolClosed().GetPool() == old.GetPool() })
+		assert.NotEqual(s, old.GetPool(), fresh.GetFrame().GetSlot().GetPool())
+	}
+	c.done(c.click(fresh.GetObservation()))
+}
