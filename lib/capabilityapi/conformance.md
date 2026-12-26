@@ -92,11 +92,35 @@ An implementation conforms to spec version X when it passes every statement for 
 
 ## egress (EGR)
 
-- **EGR-1.** A Pod whose `sandbox.garam.sh/egress-policy` names a policy with `hosts: [example.org]` reaches `https://example.org` and fails to reach any other host.
+- **EGR-1.** A Pod whose `sandbox.garam.sh/egress-policy` names a policy with `hosts: [example.org]` and no `internet` reaches `https://example.org` and fails to reach any other host.
 - **EGR-2.** A Pod with no policy reaches no host through the gateway.
-- **EGR-3.** A request carrying `{sandbox-route:<name>}` to a host of a `Ready` route named by the policy reaches the host with the credential put in; the guest never sees the credential.
-- **EGR-4.** A caller with only `get`, `list`, `watch` on `egressroutes` can read routes and cannot read their Secrets.
+- **EGR-3.** Retired in 1.0.0-rc.7, with `EgressRoute`. EGR-6 and EGR-8 took its place.
+- **EGR-4.** Retired in 1.0.0-rc.7, with `EgressRoute`. EGR-10 took its place.
 - **EGR-5.** A change to the Sandbox's `sandbox.garam.sh/principal` reaches the gateway, and so the token broker's requests, within 30 seconds.
+- **EGR-6.** A request at the LLM listener under a `Ready` `ModelProvider` the policy names, carrying `{sandbox-route:<name>}` and a model of `allowedModels`, reaches the provider's host with the key put in; the guest never sees the key.
+- **EGR-7.** The same request is refused, and the provider sees nothing, where the policy does not name the provider, or the model is not one it allows. A request the guest sends to the provider's host itself, not to the LLM listener, never carries the key, with or without `internet`.
+- **EGR-8.** A request carrying `{sandbox-route:<name>}` of one of the policy's `connections`, to a host that both the connection and the token broker's answer name, below the connection's `pathPrefix`, reaches the host with the token put in; the guest never sees the token.
+- **EGR-9.** The same placeholder, sent to a host only one of the two names, or to a path outside `pathPrefix`, is not replaced, and no token reaches that host, with `internet: true` as without it.
+- **EGR-10.** A caller with only `get`, `list`, `watch` on `modelproviders` can read them and cannot read their Secrets.
+- **EGR-11.** A name that is in both `routes` and `connections` of one policy has nothing put in.
+- **EGR-12.** A `ModelProvider` whose Secret or key is missing is `Ready` `False` with `KeyMissing`, one the implementation cannot use is `Rejected`, and neither condition holds a value or a part of one.
+- **EGR-13.** A Pod whose policy names a `ModelProvider` in `routes`, and neither its host in `hosts` nor `internet`, does not reach that host itself, and its request at the LLM listener is answered.
+
+## internet-egress (INET)
+
+Each statement that a destination is not reached is checked against a listener that answers at that destination, and the check first shows the listener reached with the implementation's rule off, so a destination that was never there does not pass for a refused one.
+
+- **INET-1.** A Pod whose policy sets `internet: true` and names no host reaches a public host by name on TCP 443 and 80, and on another port unless the implementation's documentation says it opens those two alone.
+- **INET-2.** The same Pod does not reach an address of each row of the table in [capabilities.md](capabilities.md#internet-egress), by a name that resolves to it and by the literal address, on 80, 443 and another port.
+- **INET-3.** A name that answers a public address first and a refused one next reaches the public address or nothing. The refused one sees no connection.
+- **INET-4.** A refused IPv4 address carried in each IPv6 form of the table is not reached.
+- **INET-5.** A redirect from a public host to a name or an address of the table is not followed to it: the guest's next request is refused.
+- **INET-6.** A destination the installation lists as internal is reached by a Pod whose policy's `hosts` names it, and is not reached by one whose policy has `internet: true` or a wildcard above it alone.
+- **INET-7.** A host the policy's `hosts` names and the installation does not list is not reached where it resolves to an address of the table.
+- **INET-8.** A `ModelProvider` whose host resolves to an address of the table answers at the LLM listener, and the guest does not reach that host itself.
+- **INET-9.** TCP port 25 of a public address is not reached.
+- **INET-10.** With `internet` taken off the policy, a new connection to a host the policy does not name is refused within 30 seconds.
+- **INET-11.** A destination the installation lists as internal and the policy names, and a `ModelProvider`'s host, are not reached where they resolve to loopback, link-local, an unspecified or multicast address, the node the gateway runs on, or another Sandbox.
 
 ## trust-policy (TRUST)
 

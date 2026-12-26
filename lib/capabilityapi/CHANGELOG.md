@@ -2,6 +2,16 @@
 
 The spec's own versions, [semver](https://semver.org/). Capability versions are in [capabilities.md](capabilities.md). The tag `specs/sandbox-capabilities/v1.0.0` is not the release 1.0.0 of this spec, and an implementation does not use it: the first release is numbered 1.0.1.
 
+## 1.0.0-rc.7
+
+- New kind `ModelProvider` (cluster-scoped): one model API's `provider`, `host`, `basePath`, `secretRef`, `allowedModels`, `keyHeader` and `remoteTools`, with the condition `Ready`.
+- `EgressRoute` is removed. Its model API part is `ModelProvider`, without `limits`. Its `connection`, `hosts` and `pathPrefix` are an entry of `EgressPolicy.spec.connections`.
+- `EgressPolicy.spec.routes` names `ModelProvider`s, and opens each at the LLM listener alone: a caller that wants a Sandbox to reach a provider's host itself names it in `hosts`. The placeholder `{sandbox-route:<name>}` is unchanged, for a provider and for a connection.
+- New capability `internet-egress/v1`: `EgressPolicy.spec.internet`, and the addresses no Sandbox of the class reaches.
+- `EgressPolicy` and `SandboxSnapshot` are marked internal, by their description and the annotation `sandbox.garam.sh/internal`.
+- Conformance: EGR-3 and EGR-4 are retired; EGR-6 to EGR-13 and INET-1 to INET-11 are new.
+- `egress` stays at v1, as the spec is before its first release: a caller writes `hosts` and `routes` as before.
+
 ## 1.0.0-rc.6
 
 - `EgressRoute`: `spec.llm` gains three optional fields, `basePath` (the path on the host below which the model API is), `keyHeader` (`x-api-key` or `authorization`) and `remoteTools` (`allow` or `deny`, which refuses a request that asks the model API to run, fetch or store something itself). A route that names none of them behaves as before. No capability's version changes.

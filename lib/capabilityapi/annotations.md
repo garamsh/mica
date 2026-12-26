@@ -99,7 +99,16 @@ General rules:
 ### `sandbox.garam.sh/principal` (egress)
 
 - **On:** Sandbox. **Writes:** caller, usually at create. **Reads:** implementation.
-- **Value:** an opaque string. The implementation does not read meaning into it; its gateway passes it to the caller's token broker, which compares it with its own record. Read again at least every 30 seconds, so a later change is seen.
+- **Value:** an opaque string. The implementation does not read meaning into it; its gateway passes it to the caller's token broker when it asks for the token of one of the policy's `connections`, and the broker compares it with its own record. Read again at least every 30 seconds, so a later change is seen.
+
+### `sandbox.garam.sh/internal`
+
+- **On:** CustomResourceDefinition. **Writes:** this spec. **Reads:** people and tools.
+- **Value:** `"true"`: the kind is [internal](#internal-kinds).
+
+## Internal kinds
+
+`EgressPolicy` and `SandboxSnapshot` are internal: a program that makes Sandboxes writes and deletes their objects, and a person writes none. Their CRDs carry `sandbox.garam.sh/internal: "true"` and say so in their description. A cluster's administrator writes `ModelProvider` and, where they want one, `TrustPolicy`.
 
 ## Conditions
 
@@ -125,5 +134,5 @@ Conditions are on the Sandbox's `status.conditions`, standard `metav1.Condition`
 | Make Sandboxes | `agents.x-k8s.io`, `extensions.agents.x-k8s.io` | the agent-sandbox resources it uses |
 | Node API | `agents.x-k8s.io` | `sandboxes/<subresource>` as [node-api.md](node-api.md#authorization) says; bind the ClusterRole `sandbox-node-api` |
 | snapshot | `sandbox.garam.sh` | `sandboxsnapshots`: what it uses |
-| egress | `sandbox.garam.sh` | `egresspolicies`: what it uses; `egressroutes`: `get`, `list`, `watch` only |
+| egress | `sandbox.garam.sh` | `egresspolicies`: what it uses; `modelproviders`: `get`, `list`, `watch` only |
 | trust-policy | `sandbox.garam.sh` | `trustpolicies`: `get` to read; writing only where the operator grants it |

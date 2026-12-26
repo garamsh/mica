@@ -3,6 +3,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   name: sandboxsnapshots.sandbox.garam.sh
+  annotations:
+    sandbox.garam.sh/internal: "true"
 spec:
   group: sandbox.garam.sh
   scope: Namespaced
@@ -36,7 +38,8 @@ spec:
       schema:
         openAPIV3Schema:
           description: >-
-            A snapshot of a Sandbox's VM, its memory and its disks. Creating one takes the
+            Internal: a caller writes and deletes it, and a person writes none by hand. A snapshot
+            of a Sandbox's VM, its memory and its disks. Creating one takes the
             snapshot on the node that runs the Sandbox, deleting one deletes the snapshot there,
             and a Sandbox of the same namespace annotated sandbox.garam.sh/from-snapshot with its
             name is restored from it on that node.

@@ -35,6 +35,7 @@ A caller takes the RuntimeClass from its configuration, or picks one whose annou
 
 - A capability's version goes up only on an incompatible change: a removed or renamed field, annotation or call, a changed value format, or a weaker guarantee.
 - A compatible change, such as an optional field, a new problem name or a new call, keeps the version. A caller ignores what it does not know.
+- Until the spec is released as 1.0.0, a release candidate may change a v1 capability incompatibly without a new version. [CHANGELOG.md](CHANGELOG.md) names each such change.
 - The spec's own semantic version is separate. A new capability, or a compatible change, is a minor version. A new version of a capability is a major version of the spec.
 - The first release is 1.0.1. The tag `specs/sandbox-capabilities/v1.0.0` is not a release of this spec, and an implementation does not use it: a rule that speaks of the release 1.0.0 means 1.0.1.
 
@@ -166,18 +167,52 @@ Each section says what v1 guarantees, what it enables, and what happens when it 
 
 ### egress
 
-**Guarantees.** All traffic out of the sandbox goes through an egress gateway that allows only the hosts and routes the Sandbox's `EgressPolicy` names. A credential is put in by the gateway, so the sandbox never holds it.
+**Guarantees.** All traffic out of the sandbox goes through an egress gateway that allows only what the Sandbox's `EgressPolicy` names. A credential is put in by the gateway, so the sandbox never holds it. A model provider's key is put in only at the gateway's LLM listener, for a policy that names the provider and a model the provider allows. An app connection's token is put in only on a request to a host that both the connection's entry of the policy and the caller's token broker name, whatever else the sandbox may reach.
 
 **Enables.**
-- CRD `EgressPolicy` (`sandbox.garam.sh/v1alpha1`, namespaced): `spec.hosts` and `spec.routes`.
-- CRD `EgressRoute` (`sandbox.garam.sh/v1alpha1`, cluster-scoped): a route's hosts, path prefix, its model API's models, limits, base path, key header and whether it may run tools of its own, and credential source, written by the cluster's administrator. A caller needs only `get`, `list` and `watch` on it.
+- CRD `ModelProvider` (`sandbox.garam.sh/v1alpha1`, cluster-scoped): a model API's host, base path, key header, allowed models, whether it may run tools of its own, and the Secret that holds its key, written by the cluster's administrator. A caller needs only `get`, `list` and `watch` on it.
+- CRD `EgressPolicy` (`sandbox.garam.sh/v1alpha1`, namespaced), [internal](annotations.md#internal-kinds): `spec.hosts`, `spec.routes`, which names `ModelProvider`s, and `spec.connections`, each an app connection's name, hosts and path prefix. `spec.internet` needs [`internet-egress`](#internet-egress).
 - Pod annotation `sandbox.garam.sh/egress-policy`, naming the `EgressPolicy` of the Pod's namespace.
 - Sandbox annotation `sandbox.garam.sh/principal`, an opaque string the gateway passes on when it asks a caller's token broker for an app connection's token.
-- The placeholder `{sandbox-route:<name>}`, which the workload sends in place of a route's credential.
+- The placeholder `{sandbox-route:<name>}`, which the workload sends in place of a provider's key or a connection's token.
+
+Naming a `ModelProvider` in `routes` opens the LLM listener for it and nothing else: the provider's host is not added to what the sandbox reaches itself. That host may be an address of the cluster's own network, which the listener alone reaches.
 
 **Without it.** Egress control depends on the implementation; the caller cannot rely on any. The CRDs may not be installed and the annotations are ignored.
 
-**Known implementations.** mvmd uses the sluice gateway. It passes TCP 80 and 443 and DNS through the gateway and drops other UDP, ICMP and IPv6. A Pod without a policy reaches no host. A model route's key is put in only at the gateway's LLM listener, whose address the operator configures. mvmd's placeholder today is `{mvmd-route:<name>}`.
+**Known implementations.** MICA, which was mvmd, uses the sluice gateway. It passes TCP 80 and 443 and DNS through the gateway and drops other UDP, ICMP and IPv6. A Pod without a policy reaches no host. The operator configures the LLM listener's address. Reading `ModelProvider` and `connections` follows this version of the spec.
+
+### internet-egress
+
+**Guarantees.** A Sandbox whose policy sets `internet: true` reaches every public address over TCP, on every port but 25, beside what `egress` allows it. No Sandbox of the class, whatever its policy, reaches an address of the list below, but by the two ways under it. The address checked is the one connected to: a name is resolved once, each address it answers is checked, and the connection is made to an address that passed. The name's text, an earlier answer and the sandbox's own resolver decide nothing. The rule holds for a connection made by a name and by a literal address, on every port.
+
+| Refused | Ranges |
+|---|---|
+| This host | `0.0.0.0/8`, `127.0.0.0/8`, `::`, `::1` |
+| Link-local, the metadata services among them | `169.254.0.0/16`, `fe80::/10` |
+| Private | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `fec0::/10` |
+| Shared address space | `100.64.0.0/10` |
+| Multicast, broadcast and reserved | `224.0.0.0/4`, `240.0.0.0/4`, `ff00::/8` |
+| Special-purpose | `192.0.0.0/24`, `192.0.2.0/24`, `192.88.99.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `100::/64`, `2001:2::/48`, `2001:10::/28`, `2001:20::/28`, `2001:db8::/32` |
+| IPv6 that relays to IPv4 | `2002::/16` and `2001::/32`, whole |
+| IPv4 carried in IPv6 | `::ffff:0:0/96`, `::/96`, `64:ff9b::/96` and `64:ff9b:1::/48`, when the IPv4 address they carry is refused |
+| The cluster's own | The Service, Pod and node ranges the installation names, public ones among them |
+
+Two ways lead to such an address, both the operator's to open:
+
+- **A named destination.** The installation lists `<name>:<port>` destinations that may be internal. A Sandbox reaches one only where its policy's `hosts` names the same destination; a wildcard and `internet` do not name it. A host a policy names and the installation does not list stays refused where it resolves to such an address.
+- **A model provider's host**, at the LLM listener alone.
+
+Both ways open only the private ranges of the table and the ranges the installation names as its own. Neither opens an address of this host, link-local with the metadata services, multicast, broadcast and reserved, the node the gateway runs on, or another Sandbox, whatever name resolves to it.
+
+UDP, ICMP and IPv6 out of the sandbox may be dropped whole, and DNS may be answered by the gateway. An implementation MAY open TCP 80 and 443 alone; its documentation then says so. It MUST NOT open a port on which it cannot hold the rule above, and MUST NOT announce the capability while the installation names no range of the cluster's own.
+
+**Enables.**
+- `EgressPolicy.spec.internet`.
+
+**Without it.** A caller does not write `internet`, and each Sandbox reaches the hosts its policy names.
+
+**Known implementations.** None announces it yet.
 
 ### trust-policy
 

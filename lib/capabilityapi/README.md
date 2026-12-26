@@ -2,7 +2,7 @@
 
 A small, runner-neutral, versioned spec. It says how a Kubernetes cluster announces what its sandbox runtime can do, the names a caller uses for each of those things, and the workspace node API.
 
-Spec version: **1.0.0-rc.4**. See [CHANGELOG.md](CHANGELOG.md).
+Spec version: **1.0.0-rc.7**. See [CHANGELOG.md](CHANGELOG.md).
 
 ## 결정 (sauce, 2026-12-20, cupa 정리)
 
@@ -40,4 +40,4 @@ The spec has its own semantic version, separate from any caller or implementatio
 
 ## Known implementations
 
-- **mvmd** (github.com/garamsh/mvmd). Each capability section says how far mvmd goes today. From its dev.11 release mvmd uses the names here.
+- **MICA** (github.com/garamsh/mica), which was mvmd. Each capability section says how far it goes today. From its dev.11 release mvmd used the names here.
