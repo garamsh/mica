@@ -21,7 +21,7 @@ Checked by reading `deploy/helm/mica/`, `mica/internal/cluster/` and `mica/inter
 | 3 | the egress gateway | the chart |
 | 4 | each node's agent, then its shim | the chart rolls the node agent one node at a time; the shim is the node's (§Upgrade each node) |
 
-A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mica.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A program built from a checkout carries no release and is not checked.
+A node agent and a shim of the previous minor release work with the controller and chart of the current one, so the nodes upgrade one at a time and a cluster runs two minors while they do. The egress gateway's table is the exception across the change from `EgressRoute` to `ModelProvider` ([cluster-install.md](./cluster-install.md) §Moving from EgressRoute to ModelProvider). Outside that window the node agent refuses new containers, keeps every VM it runs, and writes the Node condition `mica.garam.sh/ReleaseWindow` `False` with a reason (`ControllerOutsideWindow`, `ShimOutsideWindow`) and a message naming the node agent's, the shim's and the controller's releases. A program built from a checkout carries no release and is not checked.
 
 A snapshot taken under the previous minor, of a Suspended Sandbox, a VM asleep on the node's disk or a `SandboxSnapshot`, is restored under the current one only while these are as they were:
 

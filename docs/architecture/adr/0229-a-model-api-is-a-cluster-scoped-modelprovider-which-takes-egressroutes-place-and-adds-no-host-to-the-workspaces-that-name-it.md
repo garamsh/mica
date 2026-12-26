@@ -9,7 +9,7 @@ Append-only: once merged, the body below is not rewritten. A fact later found wr
 
 `EgressRoute` ([ADR 0175](./0175-a-clusters-administrator-registers-a-model-or-api-route-as-a-cluster-scoped-egressroute-whose-key-is-a-secret-of-the-gateways-namespace-which-the-node-agent-seals-to-its-gateways-key-and-the-caller-sees-only-its-name.md)) declares two different things in one kind: a model API, whose key is put in only at the gateway's LLM listener, and any other API, whose credential, a key or an app connection's token, is put in a request on its hosts. An app connection belongs to the workspace that uses it, not to the cluster's administrator, and its hosts may differ from one workspace to the next. A model API is the cluster's, and a workspace needs only its name.
 
-A workspace that binds a route also reaches the route's hosts. For a model API that gives the workspace a destination it never asked for, beside the LLM listener at which the provider's models and `remoteTools` are judged.
+A model is reached at the gateway's LLM listener alone, where the provider's models and `remoteTools` are judged, so naming a provider adds no host.
 
 Alternatives:
 
@@ -31,7 +31,7 @@ Alternatives:
 ## Consequences
 
 - An `EgressRoute` without `llm`, an API's key or an app connection, has no `ModelProvider`. From this decision until a connection is declared elsewhere, no credential is put in for either.
-- The gateway has to serve a provider whose host the workspace's `hosts` lack. sluice `v0.1.0-dev.7`, which MICA pins as this is written, refuses such a request at its LLM listener (`internal/gateway/llm.go`), so the pin moves before MICA is released with this.
+- The gateway has to serve a provider whose host the workspace's `hosts` lack, so MICA pins a sluice that does.
 - A live `EgressRoute` CRD does not carry `Prune=false`, and Argo CD's prune does not read `helm.sh/resource-policy` (v3.6.7: [the prune's check](https://github.com/argoproj/argo-cd/blob/803c55c4f03d8800ec228b9c24dd302c23df2ec1/gitops-engine/pkg/sync/sync_context.go#L348-L357); [the annotation as `Delete=false`](https://github.com/argoproj/argo-cd/blob/803c55c4f03d8800ec228b9c24dd302c23df2ec1/docs/user-guide/helm.md?plain=1#L524)). Under Argo CD with pruning, the operator annotates that CRD before the upgrade, or the prune deletes it and every `EgressRoute` with it.
 - A CRD applied by hand carries none of Helm's ownership marks, so an operator who installs with Helm adds them, or the upgrade refuses it.
 

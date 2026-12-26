@@ -1,7 +1,7 @@
 {{- /*
 MICA's own CRDs, copies of lib/workspaceapi's, which the chart test holds equal. They are templates
-and not crds/, so an upgrade applies them first, as ADR 0120 item 6's order asks. No CRD is deleted
-by an uninstall, or by an upgrade or an Argo CD prune of a chart that holds it no more (ADR 0229).
+and not crds/, so an upgrade applies them first, as ADR 0120 item 6's order asks. No CRD of MICA's
+is deleted by an uninstall, or by an upgrade or an Argo CD prune of a chart that holds it no more (ADR 0229).
 agent-sandbox's CRDs are its chart's crds/.
 */ -}}
 {{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}

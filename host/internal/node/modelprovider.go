@@ -104,9 +104,8 @@ func (e *Egress) gatewayKey(ctx context.Context) (egressapi.Key, error) {
 	return keys[0], nil
 }
 
-// checkProvider judges p: Rejected for a spec the gateway does not take, KeyMissing for a Secret
-// or key that is absent or holds a value the gateway does not take, and Accepted with its secret
-// otherwise, sealed to key when key is set and with no value when it is not.
+// checkProvider judges p: KeyMissing for a Secret or key that is absent, Rejected for a spec or a
+// key's value the gateway does not take, and Accepted with its secret otherwise, sealed to key when key is set and with no value when it is not.
 func (e *Egress) checkProvider(ctx context.Context, p *workspaceapi.ModelProvider, key egressapi.Key) providerOutcome {
 	cond := func(reason, message string) metav1.Condition {
 		status := metav1.ConditionFalse
@@ -138,7 +137,7 @@ func (e *Egress) checkProvider(ctx context.Context, p *workspaceapi.ModelProvide
 		return providerOutcome{condition: cond(workspaceapi.ReasonKeyMissing, fmt.Sprintf("the Secret %s holds no key %s", ref.Name, ref.Key)), ok: true}
 	}
 	if err := egressapi.CheckValue(s.Provider, value); err != nil {
-		return providerOutcome{condition: cond(workspaceapi.ReasonKeyMissing, fmt.Sprintf("the key %s of the Secret %s holds a value the gateway does not take: %v", ref.Key, ref.Name, err)), ok: true}
+		return providerOutcome{condition: cond(workspaceapi.ReasonRejected, fmt.Sprintf("the key %s of the Secret %s holds a value the gateway does not take: %v", ref.Key, ref.Name, err)), ok: true}
 	}
 	accepted := providerOutcome{secret: s, ready: true, condition: cond(workspaceapi.ReasonAccepted, "the provider is bound for the workspaces whose EgressPolicy names it"), ok: true}
 	if key.ID == "" {

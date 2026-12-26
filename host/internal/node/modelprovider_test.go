@@ -185,7 +185,7 @@ func TestEgress_WritesEachProvidersReadyConditionAndBindsOnlyTheReadyOnes(t *tes
 		{anthropicProvider("anthropic", "anthropic-key"), workspaceapi.ReasonAccepted, "bound"},
 		{anthropicProvider("no-secret", "absent"), workspaceapi.ReasonKeyMissing, "not in the gateway's namespace"},
 		{anthropicProvider("no-key", "other-key"), workspaceapi.ReasonKeyMissing, "holds no key"},
-		{anthropicProvider("bad-value", "line-break"), workspaceapi.ReasonKeyMissing, "a value the gateway does not take"},
+		{anthropicProvider("bad-value", "line-break"), workspaceapi.ReasonRejected, "a value the gateway does not take"},
 		{noRef, workspaceapi.ReasonRejected, "names no Secret or no key"},
 		{wildcard, workspaceapi.ReasonRejected, "other than one host"},
 		{anthropicProvider("not.a-label", "anthropic-key"), workspaceapi.ReasonRejected, "not a DNS label"},
@@ -262,7 +262,7 @@ func TestEgress_PutsNoKeyInItsLogStatusOrTable(t *testing.T) {
 	require.NoError(t, err)
 	statuses := strings.Join(providers.written, "\n")
 	require.Contains(t, logged.String(), `"provider":"bad-value"`, "control: the log records the providers")
-	require.Contains(t, statuses, workspaceapi.ReasonKeyMissing, "control: the statuses were written")
+	require.Contains(t, statuses, workspaceapi.ReasonRejected, "control: the statuses were written")
 	require.Contains(t, string(table), `"sealed":"`, "control: the table carries a key, sealed")
 	for _, fragment := range []string{"ANTHROPIC", "OPENAI", "BROKEN", "CONTROL", "sk-ant", "sk-proj"} {
 		for what, text := range map[string]string{"log": logged.String(), "status": statuses, "table": string(table)} {

@@ -64,7 +64,7 @@ A model API is a cluster-scoped `ModelProvider`, `sandbox.garam.sh/v1alpha1`, wh
        key: api-key
    ```
 
-3. Check that every node took it: `kubectl get modelproviders` prints each provider's `Ready` and its reason. `True` `Accepted` means the node agents sealed it. `False` `KeyMissing` means the Secret or its key is absent, or holds a value the gateway does not take; `False` `Rejected` means the gateway does not take the spec. The message names the cause and never the key.
+3. Check that every node took it: `kubectl get modelproviders` prints each provider's `Ready` and its reason. `True` `Accepted` means the node agents sealed it. `False` `KeyMissing` means the Secret or its key is absent; `False` `Rejected` means the gateway does not take the spec or the key's value. The message names the cause and never the key.
 
 ## A gateway of many models
 

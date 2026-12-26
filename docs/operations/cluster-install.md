@@ -246,7 +246,7 @@ The CRD commands are checked by `controller/tests/chart_crd_test.go` against an 
    ```
 
 3. **Write the `ModelProvider`s** ([cluster-keys.md](./cluster-keys.md) §Registering a model API), beside the `EgressRoute`s, which stay. The release you run does not read them, so they show no `Ready` yet.
-4. **Upgrade the chart** ([cluster-upgrade.md](./cluster-upgrade.md) §Upgrade the chart).
+4. **Upgrade the chart** ([cluster-upgrade.md](./cluster-upgrade.md) §Upgrade the chart). The new chart grants no node agent `egressroutes`, so until a node's agent is replaced it writes no table to the gateway: on that node a new workspace reaches nothing through the gateway, and a changed key is not applied.
 5. **Check.** `kubectl get modelproviders` shows each `Ready` `True` `Accepted`. From a workspace whose policy names one, a model request at the LLM listener is answered, and a request to the provider's host, where the policy's `hosts` do not name it, is refused.
 6. **Delete the old kind**, once you will not go back:
 
@@ -255,7 +255,7 @@ The CRD commands are checked by `controller/tests/chart_crd_test.go` against an 
    kubectl delete crd egressroutes.sandbox.garam.sh
    ```
 
-**Going back**, before step 6, is the previous release's chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back): the `EgressRoute`s are still there and it reads them. The `ModelProvider`s stay, unread. After step 6, apply the previous chart first, then write the `EgressRoute`s again.
+**Going back**, before step 6, is the previous release's chart ([cluster-upgrade.md](./cluster-upgrade.md) §Going back): the `EgressRoute`s are still there and it reads them. The `ModelProvider`s stay, unread. The same gap opens in this direction: the previous chart grants no node agent `modelproviders`, so a node's agent writes no table until it is replaced. After step 6, apply the previous chart first, then write the `EgressRoute`s again.
 
 ## Plain manifests
 
