@@ -622,7 +622,7 @@ repository:
 
 # test-devices runs the drivers of a computer's devices (drivers/) on real X screens: the tests of
 # e2e/devices/, the Driver contract's suite among them. It needs Xvfb and neither root nor a VM, and
-# it is not part of ci: the pipeline runs it as a job of its own.
+# it is not part of ci: the pipeline runs it in the job of the drivers' Rust workspace.
 .PHONY: test-devices
 test-devices:
 	cd drivers && cargo build --locked --bin mica-device-driver-unix
