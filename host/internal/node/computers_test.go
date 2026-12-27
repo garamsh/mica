@@ -196,7 +196,9 @@ func newDevices(t *testing.T) *devicesFixture {
 	t.Helper()
 	f := &devicesFixture{pluginsFixture: newPlugins(t, nil, nil), drivers: newFakeDrivers(t)}
 	f.rt.drivers = f.drivers
-	f.rt.setGuest(f.machine(t, ws1), &v1alpha2.GuestAgent{Version: "fake", Features: []string{featurePlugins, featureDrivers, featureSharedMemory}})
+	agent := &v1alpha2.GuestAgent{Version: "fake", Features: []string{featurePlugins, featureDrivers, featureSharedMemory}}
+	f.rt.setGuest(f.machine(t, ws1), agent)
+	f.rt.onRestore = func(id string) { f.rt.setGuest(id, agent) }
 	computers := NewComputers(f.plugins.shim, ComputerOptions{Start: f.start, MemoryBytes: 1 << 20, Sockets: map[string]string{testHandler: f.drivers.socket}}, testLog())
 	t.Cleanup(computers.Close)
 	f.plugins.computers = computers
@@ -412,7 +414,7 @@ func TestDevices_ComeAgainWhenTheVMWakesFromTheDisk(t *testing.T) {
 
 	_, err = wakeVM(t.Context(), target)
 	require.NoError(t, err)
-	f.eventually(t, "input", "is up")
+	require.Eventually(t, func() bool { return f.plugins.computers.states(target.key)[aPointer].Up }, 10*time.Second, time.Millisecond, "it is up again without a pass")
 }
 
 func TestDevices_ATemplateSnapshotHasNoDriver(t *testing.T) {
