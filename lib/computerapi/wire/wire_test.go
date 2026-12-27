@@ -117,3 +117,35 @@ func TestOriginAllowed(t *testing.T) {
 	}
 	assert.True(t, wire.OriginAllowed(&http.Request{}, nil), "a program that is no browser names none")
 }
+
+func TestConn_TakesNoDescriptorsItDoesNotAskFor(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	lis, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	defer lis.Close()
+	raw, err := net.Dial("unix", socket)
+	require.NoError(t, err)
+	peer := wire.NewConn(raw, 64)
+	defer peer.Close()
+	taken, err := lis.Accept()
+	require.NoError(t, err)
+	c := wire.NewConn(taken, 64)
+	defer c.Close()
+	f, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	defer f.Close()
+	require.NoError(t, peer.Send(&computerv1alpha1.PoolClosed{Pool: 8}, f))
+	files, err := c.Receive(&computerv1alpha1.PoolClosed{})
+	require.ErrorIs(t, err, wire.ErrProtocol)
+	assert.Empty(t, files)
+	_, err = peer.Receive(&computerv1alpha1.PoolClosed{})
+	assert.Error(t, err, "the connection ended")
+}
+
+func TestConn_SendsNoMessageAboveTheLimit(t *testing.T) {
+	c, err := serve(t).Dial(t.Context(), "media", nil, 64)
+	require.NoError(t, err)
+	defer c.Close()
+	require.ErrorIs(t, c.Send(&computerv1alpha1.LeaseLost{Lease: strings.Repeat("x", 65)}), wire.ErrTooLong)
+	require.NoError(t, c.Send(&computerv1alpha1.MediaRequest{Id: 1}), "the connection goes on")
+}

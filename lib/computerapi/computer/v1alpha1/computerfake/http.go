@@ -160,22 +160,23 @@ func (c *Computer) namedRole(w http.ResponseWriter, r *http.Request, caller Call
 	return role, true
 }
 
-// sessionFits answers whether caller may have one more session. One that named the role person has
-// one more than the bounds.
-func (c *Computer) sessionFits(caller Caller, named computerv1alpha1.Role) bool {
+// sessionFits answers whether caller may have one more session within the bounds.
+func (c *Computer) sessionFits(caller Caller) bool {
 	mine := 0
 	for _, s := range c.sessions {
 		if s.caller.same(caller) {
 			mine++
 		}
 	}
-	if named == person && !c.faults[faultKeepsNoRoomForAPerson] {
-		return mine <= maxSessions
-	}
 	return mine < maxSessions && len(c.sessions) < maxAllSessions
 }
 
 func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller Caller) {
+	if c.faults[faultReplacesBeforeItAsks] {
+		c.mu.Lock()
+		c.endKept(caller)
+		c.mu.Unlock()
+	}
 	if c.refuseUpgrade(w, r) {
 		return
 	}
@@ -184,7 +185,14 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 		return
 	}
 	c.mu.Lock()
-	full := !c.sessionFits(caller, named) && !c.faults[faultBoundsNothing]
+	// A person is let in beyond the bounds, in place of the session they had there.
+	room := named == person && !c.faults[faultKeepsNoRoomForAPerson]
+	if c.faults[faultKeptPlaceIsNotGivenAnew] {
+		for _, s := range c.sessions {
+			room = room && !(s.kept && s.caller.same(caller))
+		}
+	}
+	full := !room && !c.sessionFits(caller) && !c.faults[faultBoundsNothing]
 	c.mu.Unlock()
 	if full {
 		refuseHTTP(w, http.StatusTooManyRequests, computerapi.ProblemLimit, "too many sessions")

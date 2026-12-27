@@ -33,6 +33,10 @@ type session struct {
 	role computerv1alpha1.Role
 	// named is the role the upgrade named, if it did.
 	named computerv1alpha1.Role
+	// kept says that the session has the place that is kept for a person.
+	kept bool
+	// closedSlots are the slots of its pools that closed, which its client may still hold.
+	closedSlots int
 
 	conn   *wire.Conn
 	ended  bool
@@ -101,6 +105,10 @@ func (c *Computer) openSession(conn *wire.Conn, caller Caller, url, bearer strin
 		sequences: map[string]uint64{}, leases: map[string]*lease{}, acts: map[string]*action{},
 		mediaSeq: map[string]uint64{}, readers: map[string]*reader{}, procs: map[string]*process{},
 	}
+	if !c.sessionFits(caller) && named == person {
+		s.kept = true
+		c.endKept(caller)
+	}
 	c.sessions[s.id] = s
 	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Welcome{Welcome: &computerv1alpha1.Welcome{
 		Session: s.id, MediaToken: s.token, Epoch: s.epoch, State: c.state(), NowNs: c.nowNS(), Nonce: s.nonce, SessionTtl: durationpb.New(c.opts.SessionTTL),
@@ -111,7 +119,15 @@ func (c *Computer) openSession(conn *wire.Conn, caller Caller, url, bearer strin
 	return s
 }
 
-// endSession ends the session's leases with its connections.
+// endKept ends the session that caller has on the place that is kept for a person.
+func (c *Computer) endKept(caller Caller) {
+	for _, s := range c.sessions {
+		if s.kept && s.caller.same(caller) {
+			c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_REPLACED)
+		}
+	}
+}
+
 // endSession ends a session, and tells its client why where the computer had a reason of its own.
 func (c *Computer) endSession(s *session, reason computerv1alpha1.SessionEndReason) {
 	if s.ended {
@@ -161,6 +177,9 @@ func (s *session) push(m *computerv1alpha1.ControlMessage, latest string) {
 }
 
 func (s *session) answer(id uint64, a *computerv1alpha1.Answer) {
+	if s.ended {
+		return
+	}
 	a.Id = id
 	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Answer{Answer: a}}, "")
 }
@@ -229,11 +248,20 @@ func asks(caller Caller, role computerv1alpha1.Role, capability string, control 
 	return []Ask{{Caller: caller, Action: computerapi.ActionRoleAssume, Role: role}, what}
 }
 
+// unasked answers whether a fault keeps the policy from being asked for an action.
+func (c *Computer) unasked(a computerapi.Action) bool {
+	f, broken := map[computerapi.Action]fault{
+		computerapi.ActionRoleAssume: faultRoleIsNotAsked, computerapi.ActionProcess: faultProcessIsNotAsked,
+		computerapi.ActionHalt: faultHaltIsNotAsked, computerapi.ActionResume: faultResumeIsNotAsked,
+	}[a]
+	return broken && c.faults[f]
+}
+
 // decide answers the worst of the decisions.
 func (c *Computer) decide(asks []Ask) Decision {
 	worst := Allow
 	for _, a := range asks {
-		if a.Action == computerapi.ActionRoleAssume && c.faults[faultRoleIsNotAsked] {
+		if c.unasked(a.Action) {
 			continue
 		}
 		switch c.ask(a) {
@@ -279,8 +307,10 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 		s.refuse(req.GetId(), computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
 		return true
 	}
+	// A halt that arrived is carried out, also when its session ended meanwhile.
+	halts := req.GetHalt() != nil
 	c.mu.Lock()
-	if s.ended {
+	if s.ended && !halts {
 		// Its connection stays only for the last message.
 		c.mu.Unlock()
 		return true
@@ -306,14 +336,18 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 		}
 	case *computerv1alpha1.ControlRequest_Resume:
 		if r.Resume.GetScope() == computerv1alpha1.Scope_SCOPE_COMPUTER {
-			decision = c.decide([]Ask{{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: r.Resume.GetRole()}, {Caller: s.caller, Action: computerapi.ActionResume}})
+			questions := []Ask{{Caller: s.caller, Action: computerapi.ActionResume}}
+			if !c.faults[faultResumeAsksNoRole] {
+				questions = append(questions, Ask{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: r.Resume.GetRole()})
+			}
+			decision = c.decide(questions)
 		}
 	}
 	people := c.callsOfPeople(req)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s.ended {
+	if s.ended && !halts {
 		return false
 	}
 	id := req.GetId()
@@ -446,16 +480,21 @@ func (c *Computer) renewals(s *session) map[string]Decision {
 	leases := slices.Collect(maps.Values(s.leases))
 	c.mu.Unlock()
 	// The session itself is asked for under the empty name.
-	got := map[string]Decision{"": c.ask(Ask{Caller: s.caller, Action: computerapi.ActionDescribe})}
-	if s.named != 0 && got[""] == Allow {
-		got[""] = c.ask(Ask{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: s.named})
+	own := []Ask{{Caller: s.caller, Action: computerapi.ActionDescribe}}
+	if s.named != 0 {
+		own = append(own, Ask{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: s.named})
 	}
+	got := map[string]Decision{"": c.decide(own)}
 	for _, l := range leases {
 		if c.faults[faultRenewalAsksNobody] {
 			got[l.id] = Allow
 			continue
 		}
-		got[l.id] = c.decide(asks(s.caller, l.role, l.capability, l.control))
+		questions := asks(s.caller, l.role, l.capability, l.control)
+		if c.faults[faultRenewalAsksNoRole] {
+			questions = questions[1:]
+		}
+		got[l.id] = c.decide(questions)
 	}
 	return got
 }
@@ -484,14 +523,20 @@ func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, inval
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, invalid.Error())
 		return true
 	}
-	for _, d := range decisions {
-		if d == Unavailable {
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE, "")
-			return true
-		}
-	}
-	if decisions[""] == Refuse && !c.faults[faultRenewalAsksNobody] {
+	unanswered := slices.Contains(slices.Collect(maps.Values(decisions)), Unavailable)
+	hidden := unanswered && c.faults[faultNoAnswerHidesARefusal]
+	if decisions[""] == Refuse && !c.faults[faultRenewalAsksNobody] && !hidden {
 		c.endSession(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_FORBIDDEN)
+		return true
+	}
+	if unanswered {
+		// What was refused ends all the same, and the rest keeps the time it had.
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE, "")
+		for _, l := range slices.Collect(maps.Values(s.leases)) {
+			if d, asked := decisions[l.id]; asked && d == Refuse && !hidden {
+				c.loseLease(l, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN)
+			}
+		}
 		return true
 	}
 	s.nonce, s.bearer, s.until = rand.Text(), r.GetToken(), time.Now().Add(c.opts.SessionTTL)
@@ -526,11 +571,12 @@ func (c *Computer) endLease(l *lease) {
 	s := l.s
 	delete(s.leases, l.id)
 	if l.watch != nil && l.watch.pool != nil {
+		s.closedSlots += l.watch.pool.slots
 		c.closePool(s, l.watch.pool)
 	}
 	if l.capability == computerapi.CapabilityProcess {
 		for _, p := range c.procs {
-			if p.lease == l && p.endOfLife == computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE {
+			if p.lease == l && p.endOfLife == computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE && (s.ended || !c.faults[faultExpiredLeaseLeavesItsProcess]) {
 				p.stop()
 			}
 		}
@@ -577,7 +623,6 @@ func (c *Computer) personActs() {
 	c.tellState()
 }
 
-// settlePerson gives the devices back once the person who has them released them or is still.
 // has answers the role that has the devices now.
 func (c *Computer) has() computerv1alpha1.Role {
 	if c.personSince.IsZero() {
@@ -586,6 +631,8 @@ func (c *Computer) has() computerv1alpha1.Role {
 	return person
 }
 
+// settlePerson gives the devices back, with nothing held down, once the person who has them released
+// them or is still.
 func (c *Computer) settlePerson(now time.Time) {
 	if c.personSince.IsZero() {
 		return
@@ -601,6 +648,12 @@ func (c *Computer) settlePerson(now time.Time) {
 	if any && (forever || now.Sub(c.personSince) < still) {
 		return
 	}
+	for _, d := range c.devices {
+		c.cancelActions(d, func(a *action) bool { return a.lease.role == person })
+		if !c.faults[faultStillPersonHolds] {
+			c.neutral(d)
+		}
+	}
 	c.personSince = time.Time{}
 	c.raise(false)
 	c.tellState()
@@ -611,6 +664,9 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 	case computerv1alpha1.Scope_SCOPE_SESSION:
 		s.halted = true
 		c.stopSession(s)
+		for _, p := range s.procs {
+			p.stop()
+		}
 	case computerv1alpha1.Scope_SCOPE_COMPUTER:
 		if !validRole(r.GetRole()) {
 			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "role is required")
@@ -622,7 +678,7 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 		}
 		s.role = r.GetRole()
 		// A person's halt is not made an agent's by a later one.
-		if c.haltedBy != person {
+		if c.haltedBy != person && (c.haltedBy == 0 || !c.faults[faultFirstHaltStays]) {
 			c.haltedBy = r.GetRole()
 		}
 		for _, other := range c.sessions {
@@ -635,7 +691,9 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 			}
 		}
 		for _, p := range c.procs {
-			if p.role == agent && !c.faults[faultHaltLeavesDetached] {
+			attached := slices.ContainsFunc(slices.Collect(maps.Keys(p.leases)), func(s *session) bool { return !s.ended && s.role == agent })
+			detached := !attached && c.faults[faultHaltLeavesDetached]
+			if (p.role == agent && !detached) || (attached && c.faults[faultHaltEndsAPersonsProcess]) {
 				p.stop()
 			}
 		}
@@ -657,7 +715,7 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Halted{Halted: &computerv1alpha1.Halted{Epoch: s.epoch}}})
 }
 
-// stopSession ends what the session has under way, and raises its epoch.
+// stopSession ends the actions the session has under way, and raises its epoch.
 func (c *Computer) stopSession(s *session) {
 	if !c.faults[faultHaltKeepsEpoch] {
 		s.epoch++
@@ -672,13 +730,10 @@ func (c *Computer) stopSession(s *session) {
 		}
 		c.cancelActions(d, mine)
 		for role, l := range d.held {
-			if l.s == s && role == c.has() {
+			if (l.s == s || c.faults[faultHaltStopsOtherSessions]) && role == c.has() {
 				c.neutral(d)
 			}
 		}
-	}
-	for _, p := range s.procs {
-		p.stop()
 	}
 }
 
@@ -696,6 +751,9 @@ func (c *Computer) resume(s *session, id uint64, r *computerv1alpha1.Resume) {
 			return
 		}
 		s.role = r.GetRole()
+		if c.faults[faultComputerResumeEndsAll] {
+			s.halted = false
+		}
 		c.haltedBy = computerv1alpha1.Role_ROLE_UNSPECIFIED
 		c.tellState()
 	default:

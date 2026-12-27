@@ -42,4 +42,28 @@ const (
 	faultAnyLeaseEndLetsGo
 	faultSilentStopIsCancelled
 	faultEndsASessionUntold
+	faultStillPersonHolds
+	faultHaltStopsOtherSessions
+	faultKeptPlaceIsNotGivenAnew
+	faultClosedPoolsAreFree
+	faultReplacesBeforeItAsks
+	faultResumeAsksNoRole
+	faultFirstHaltStays
+	faultHaltedComputerStarts
+	faultStartsWithAnOldEpoch
+	faultInputUnderAHalt
+	faultSignalsUnderAHalt
+	faultHaltEndsAPersonsProcess
+	faultComputerResumeEndsAll
+	faultSleepEndsAHalt
+	faultHaltIsNotAsked
+	faultResumeIsNotAsked
+	faultProcessIsNotAsked
+	faultRenewalAsksNoRole
+	faultNoAnswerHidesARefusal
+	faultReadsOthersProcesses
+	faultWritesToOthersProcesses
+	faultExpiredLeaseLeavesItsProcess
+	faultMediaOutlivesTheCredential
+	faultSignalNeedsNoLease
 )

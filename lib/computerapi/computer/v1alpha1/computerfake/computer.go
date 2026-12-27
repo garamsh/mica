@@ -61,6 +61,9 @@ const (
 	// maxPoolSlots is the most slots the pools of a caller have, and maxAllPoolSlots those of all.
 	maxPoolSlots    = 32
 	maxAllPoolSlots = 64
+	// maxNewPools is how many pools a caller's requests may open in a minute, and how many
+	// more in the room that is kept for a person.
+	maxNewPools = 16
 	// stopWait is how long a device may take to answer a stop.
 	stopWait = time.Second
 )
@@ -75,6 +78,14 @@ type Caller struct {
 }
 
 func (c Caller) same(o Caller) bool { return c.Name == o.Name && c.Actor == o.Actor }
+
+// newPool is when a request of caller opened a pool.
+type newPool struct {
+	caller Caller
+	at     time.Time
+	// kept says that it is in the room that is kept for a person.
+	kept bool
+}
 
 // Ask is one question to the policy.
 type Ask struct {
@@ -135,6 +146,8 @@ type Computer struct {
 	haltedBy computerv1alpha1.Role
 	// personSince is when the person who has the devices last did something; zero is nobody.
 	personSince time.Time
+	// newPools are the pools requests opened within the last minute.
+	newPools []newPool
 
 	sessions map[string]*session
 	devices  map[string]*device
@@ -350,6 +363,9 @@ func (c *Computer) sleep() {
 		c.endActions(d, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN)
 	}
 	c.power = computerv1alpha1.Power_POWER_ASLEEP
+	if c.faults[faultSleepEndsAHalt] {
+		c.haltedBy = 0
+	}
 	c.tellState()
 }
 

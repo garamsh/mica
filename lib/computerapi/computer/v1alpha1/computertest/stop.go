@@ -30,9 +30,12 @@ func stopScenarios() []Scenario {
 		{Name: "PersonTakesOver", Part: PartSession, Covers: []string{"CC-24", "CC-25"}, Needs: needsSound, run: checkPerson},
 		{Name: "PersonIsStill", Part: PartSession, Covers: []string{"CC-25"}, Needs: needsKeyboard, run: checkStill},
 		{Name: "SessionHalt", Part: PartSession, Covers: []string{"CC-26"}, Needs: slices.Concat(needsSound, needsProcess), run: checkSessionHalt},
+		{Name: "HaltOfAnotherSession", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsKeyboard, run: checkOtherHalt},
 		{Name: "ComputerHalt", Part: PartSession, Covers: []string{"CC-27", "CC-28"}, Needs: needsKeyboard, run: checkComputerHalt},
 		{Name: "ComputerHaltByAPerson", Part: PartSession, Covers: []string{"CC-28"}, Needs: needsKeyboard, run: checkPersonHalt},
 		{Name: "ComputerHaltOfDetachedProcesses", Part: PartSession, Covers: []string{"CC-27"}, Needs: needsProcess, run: checkDetachedHalt},
+		{Name: "HaltOfAPersonsProcess", Part: PartSession, Covers: []string{"CC-27"}, Needs: needsProcess, run: checkPersonsProcess},
+		{Name: "HaltOutlivesSleep", Part: PartSession, Covers: []string{"CC-27"}, run: checkHaltAsleep},
 		{Name: "ComputerHaltOfBaseCalls", Part: PartSession, Covers: []string{"CC-27", "CC-29"}, run: checkBaseHalt},
 		{Name: "HaltWithAFullQueue", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkHaltNotBlocked},
 		{Name: "HaltOfASilentDevice", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkSilentHalt},
@@ -103,12 +106,25 @@ func checkStill(s *suite) {
 	c, p := s.open(s.Agent), s.open(s.Person)
 	keyboard := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
 	lease := p.acquire(computerapi.CapabilityKeyboard, person, controlling, still(500*time.Millisecond)).GetLease()
-	p.done(p.act(lease, typing("mine")))
+	p.done(p.act(lease, pressing()))
 	c.refused(reasonHeld, acting(c.act(keyboard, typing("no"))))
 	c.event("the person to be still", 0, state(func(st *computerv1alpha1.State) bool {
 		return !st.GetPersonActive() && st.GetGeneration() > c.welcome.GetState().GetGeneration()+1
 	}))
-	c.done(c.act(keyboard, typing("again")))
+	from := c.mark()
+	c.done(c.act(keyboard, pressingKey(keyB)))
+	held := c.event("the agent's key to be held", from, func(e *computerv1alpha1.ControlEvent) bool {
+		return slices.Contains(e.GetKeyboard().GetHeld(), keyB)
+	}).GetKeyboard().GetHeld()
+	assert.NotContains(s, held, uint32(keyA), "what the person held down does not pass to the agent")
+}
+
+func checkOtherHalt(s *suite) {
+	c, other := s.open(s.Agent), s.open(s.OtherAgent)
+	keyboard := c.acquire(computerapi.CapabilityKeyboard, agent, controlling).GetLease()
+	c.done(c.act(keyboard, pressing()))
+	other.halt(ofSession, 0)
+	c.holdsBoth(keyboard)
 }
 
 func checkSessionHalt(s *suite) {
@@ -123,6 +139,7 @@ func checkSessionHalt(s *suite) {
 	other := s.open(s.Person)
 
 	before, from, sent := c.act(keyboard, typing("before")), c.mark(), time.Now()
+	starts := c.starting(processes, script.Wait(), withLease)
 	epoch := c.epochNow()
 	c.halt(ofSession, 0)
 	require.Greater(s, c.epochNow(), epoch, "a halt raises the epoch")
@@ -133,6 +150,10 @@ func checkSessionHalt(s *suite) {
 	c.refused(reasonHalted, acting(before))
 	c.refused(reasonHalted, acting(c.act(keyboard, typing("halted"))))
 	c.refused(reasonHalted, c.starting(processes, script.Wait(), withLease))
+	// The process that ignores SIGTERM runs still.
+	c.input(80, processes, stubborn, 0, []byte("no"), false)
+	assert.Equal(s, reasonHalted.String(), c.refusal(80).GetReason().String())
+	c.refused(reasonHalted, signalling(processes, stubborn, 9))
 	assert.Zero(s, s.describe(s.Agent).GetState().GetHaltedBy(), "the computer is not halted")
 	other.done(other.act(other.acquire(computerapi.CapabilityKeyboard, person, controlling).GetLease(), typing("mine")))
 	require.NoError(s, other.conn.Close())
@@ -141,6 +162,7 @@ func checkSessionHalt(s *suite) {
 	assert.InDelta(s, 5, time.Since(sent).Seconds(), 2)
 	c.resume(ofSession, 0)
 	c.refused(reasonHalted, acting(before))
+	c.refused(reasonHalted, starts)
 	s.eventually("the person to be gone", func() bool { return !s.describe(s.Agent).GetState().GetPersonActive() })
 	c.done(c.act(keyboard, typing("after")))
 }
@@ -167,6 +189,13 @@ func checkComputerHalt(s *suite) {
 
 	other.halt(ofComputer, agent)
 	p.resume(ofComputer, person)
+
+	c.halt(ofSession, 0)
+	c.halt(ofComputer, agent)
+	c.resume(ofComputer, agent)
+	c.refused(reasonHalted, acting(c.act(keyboard, typing("the session is halted still"))))
+	c.resume(ofSession, 0)
+	c.done(c.act(keyboard, typing("again")))
 }
 
 func checkPersonHalt(s *suite) {
@@ -178,8 +207,15 @@ func checkPersonHalt(s *suite) {
 	c.halt(ofComputer, agent)
 	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, resuming(ofComputer, agent))
 	c.refused(reasonHalted, acting(c.act(keyboard, typing("halted"))))
+	// A session with no role yet, which says it is a person's.
+	s.open(s.Agent).refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, resuming(ofComputer, person))
 	p.resume(ofComputer, person)
 	c.done(c.act(keyboard, typing("after")))
+
+	c.halt(ofComputer, agent)
+	p.halt(ofComputer, person)
+	c.refused(computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, resuming(ofComputer, agent))
+	p.resume(ofComputer, person)
 }
 
 func checkDetachedHalt(s *suite) {
@@ -191,13 +227,45 @@ func checkDetachedHalt(s *suite) {
 
 	other := s.open(s.OtherAgent)
 	other.halt(ofComputer, agent)
-	other.resume(ofComputer, agent)
 	later, again := s.runs(s.Agent, agent)
+	later.refused(reasonHalted, later.starting(again, script.Wait(), withLease))
+	other.resume(ofComputer, agent)
 	s.eventually("the process of a session that is over to end", func() bool {
 		return later.must(attaching(again, left, "")).GetProcess().GetEnd() != nil
 	})
 	assert.Nil(s, p.must(attaching(mine, persons, "")).GetProcess().GetEnd(), "a person's process goes on")
 	p.must(signalling(mine, persons, 9))
+}
+
+func checkPersonsProcess(s *suite) {
+	p, mine := s.runs(s.Person, person)
+	id := p.start(mine, script.Copy(), itself).GetProcess()
+	// The same caller has a session of the role agent, which is attached to it.
+	c, lease := s.runs(s.Person, agent)
+	c.must(attaching(lease, id, ""))
+	started := c.start(lease, script.Wait(), itself).GetProcess()
+	c.halt(ofComputer, agent)
+	c.input(81, lease, id, 0, []byte("no"), false)
+	assert.Equal(s, reasonHalted.String(), c.refusal(81).GetReason().String())
+	c.refused(reasonHalted, signalling(lease, id, 9))
+	assert.Equal(s, int32(15), c.exit(started).GetSignal(), "what the agent's session started ends")
+	p.input(82, mine, id, 0, []byte("a person's process goes on"), true)
+	assert.Zero(s, p.exit(id).GetCode())
+	p.printed(mine, id, 0, "a person's process goes on")
+	c.resume(ofComputer, agent)
+}
+
+func checkHaltAsleep(s *suite) {
+	c := s.open(s.Agent)
+	c.halt(ofComputer, agent)
+	halted := func(when string) {
+		assert.Equal(s, agent.String(), s.describe(s.Agent).GetState().GetHaltedBy().String(), when)
+	}
+	s.power("pause", "Paused")
+	halted("asleep")
+	s.power("wake", "Running")
+	halted("awake again")
+	c.resume(ofComputer, agent)
 }
 
 func checkBaseHalt(s *suite) {

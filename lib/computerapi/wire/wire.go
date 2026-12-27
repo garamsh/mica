@@ -40,6 +40,8 @@ type Conn struct {
 	raw     net.Conn
 	// early holds what was read of raw before the upgrade ended.
 	early io.Reader
+	// takesFiles says that the peer may send descriptors.
+	takesFiles bool
 }
 
 // NewConn answers a connection of messages of at most limit bytes over raw, each its length in four
@@ -65,16 +67,24 @@ func (c *Conn) Binding() Binding {
 	return BindingUnix
 }
 
-// Send sends m, and with it the descriptors of files, which stay the caller's.
+// ErrTooLong is what a Send of a message above the connection's limit gives.
+var ErrTooLong = errors.New("the message is above the limit of the connection")
+
+// Send sends m, and with it the descriptors of files, which stay the caller's. It waits for as long as
+// the peer does not read, and other sends with it; Close ends the wait.
 func (c *Conn) Send(m proto.Message, files ...*os.File) error {
 	data, err := proto.Marshal(m)
 	if err != nil {
 		return fmt.Errorf("encode the message: %w", err)
 	}
+	if len(data) > c.max {
+		return fmt.Errorf("%w: %d bytes, above %d", ErrTooLong, len(data), c.max)
+	}
 	return c.SendBytes(data, files...)
 }
 
-// SendBytes sends data as one message, whatever it holds.
+// SendBytes sends data as one message, whatever it holds and however long it is, for a test of what
+// the peer does with it.
 func (c *Conn) SendBytes(data []byte, files ...*os.File) error {
 	c.sending.Lock()
 	defer c.sending.Unlock()
@@ -94,7 +104,8 @@ func (c *Conn) SendBytes(data []byte, files ...*os.File) error {
 }
 
 // Receive reads the next message into m and answers the descriptors that came with it, which are
-// the caller's to close. It closes the connection when the peer broke the protocol.
+// the caller's to close. Only a connection that was made by Dial takes any; on another they are a
+// break of the protocol, so that a peer cannot fill the table of this process. It closes the connection when the peer broke the protocol.
 func (c *Conn) Receive(m proto.Message) ([]*os.File, error) {
 	data, files, err := c.receive()
 	if err == nil {
@@ -129,6 +140,9 @@ func (c *Conn) receive() ([]byte, []*os.File, error) {
 	}
 	var head [4]byte
 	files, err := c.readHead(head[:])
+	if len(files) > 0 && !c.takesFiles {
+		return nil, files, fmt.Errorf("%w: descriptors", ErrProtocol)
+	}
 	if err != nil {
 		return nil, files, err
 	}
