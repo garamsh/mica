@@ -51,10 +51,10 @@ func (v *realVMs) add(t *testing.T, machineID string) {
 		Pod: pod{Namespace: "e2e", Name: machineID, UID: machineID}, Proc: &process{Status: statusRunning},
 	}
 	v.shim.mu.Unlock()
-	v.computers.set(v.held(t, machineID), []deviceOn{{
+	v.computers.set(t.Context(), v.held(t, machineID), []deviceOn{{
 		Declaration: driverv1alpha1.Declaration{Kind: aMonitor, Contract: driverv1alpha1.ContractVersion, Service: "monitor", Port: 5003, SharedMemory: &driverv1alpha1.SlotLayout{Slots: 3, SlotBytes: 2 << 20}},
 		settings:    "{}",
-	}})
+	}}, false)
 	v.up(t, machineID)
 	p := &pictures{given: make(chan picture, 64)}
 	pools := map[uint64]*devices.Pool{}
@@ -173,7 +173,7 @@ func TestRealVM_FramesCrossAndGoOnAfterASleepAndInACopy(t *testing.T) {
 	shim, err := NewShim(filepath.Join(t.TempDir(), "state.json"), Runtimes{testHandler: runtime}, log, 0)
 	require.NoError(t, err)
 	defer shim.Close()
-	starter, err := confine.New(confine.Config{Program: reader, Cgroup: cgroup, Users: confine.Users{First: 200000, Count: 8}})
+	starter, err := confine.New(confine.Config{Program: reader, Cgroup: cgroup, MemoryBytes: 1 << 30, Users: confine.Users{First: 200000, Count: 8}})
 	require.NoError(t, err)
 	defer starter.Close()
 	computers := NewComputers(shim, ComputerOptions{Start: Confined(starter), MemoryBytes: 64 << 20, Sockets: map[string]string{testHandler: socket}}, log)
@@ -197,7 +197,10 @@ func TestRealVM_FramesCrossAndGoOnAfterASleepAndInACopy(t *testing.T) {
 	v.changes(t, machineID)
 
 	for _, name := range []string{machineID, "copy"} {
-		computers.set(v.held(t, name), nil)
+		computers.set(t.Context(), v.held(t, name), nil, true)
+		m, err := runtime.InspectMachine(t.Context(), &v1alpha2.InspectMachineRequest{MachineId: name})
+		require.NoError(t, err)
+		assert.Zero(t, m.GetMachine().GetSharedMemoryBytes(), "%s has memory of a device that is off", name)
 	}
 	left, err := filepath.Glob(filepath.Join(cgroup, "*", "cgroup.procs"))
 	require.NoError(t, err)
