@@ -22,7 +22,7 @@ func sendFiles(raw net.Conn, frame []byte, files []*os.File) error {
 		fds[i] = int(f.Fd())
 	}
 	n, _, err := conn.WriteMsgUnix(frame, syscall.UnixRights(fds...), nil)
-	if err != nil {
+	if err != nil || n == len(frame) {
 		return err
 	}
 	_, err = conn.Write(frame[n:])

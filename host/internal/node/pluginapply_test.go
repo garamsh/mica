@@ -253,7 +253,7 @@ func TestShim_TheWatchSkipsAVMTheNodeAgentRestarts(t *testing.T) {
 // recorded, and the plugin Failed rather than asking for another restart.
 func TestPlugins_ReportsHardwareTheRuntimeRefusesAtTheRestart(t *testing.T) {
 	f := newPlugins(t, nil, nil)
-	f.rt.noNested = true
+	f.rt.set(func() { f.rt.noNested = true })
 	kvm := addPluginOf(t, f.reg, "kvm", "ubuntu", plugin.Requirements{NestedVirtualization: true})
 	m := f.machine(t, ws1)
 	f.sandboxes.objects[ws1].Annotations = listOf(entry("kvm", "registry.test/plugins/kvm@"+kvm.manifest, true))

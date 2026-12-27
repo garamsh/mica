@@ -197,7 +197,7 @@ func TestASuspendedSandboxsVMIsRestoredIntoItsNextPod(t *testing.T) {
 func TestASuspendedSandboxsPodDoesNotEndWhenItsSnapshotFails(t *testing.T) {
 	f := newSuspendFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
-	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full")
+	f.rt.set(func() { f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full") })
 
 	err := f.endPod(t, "pod-1", "ctr-1")
 	require.Error(t, err)
@@ -212,7 +212,7 @@ func TestASuspendedSandboxsPodDoesNotEndWhenItsSnapshotFails(t *testing.T) {
 	assert.Equal(t, []corev1.NodeSelectorTerm{userTerm}, f.sandbox().NodeSelectorTerms, "nor pinned")
 	assert.Contains(t, f.api.events, "ws-1 "+ReasonSuspendSnapshotFailed)
 
-	f.rt.snapshotErr = nil
+	f.rt.set(func() { f.rt.snapshotErr = nil })
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"), "the kubelet's next Kill keeps it and ends the Pod")
 	assert.Contains(t, f.rt.heldSnapshots(), "suspend-pod-1")
 }
@@ -323,14 +323,14 @@ func TestASuspendSnapshotCutShortByARestartIsDeleted(t *testing.T) {
 	f := newSuspendFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 	var recorded *suspendSnapshot
-	f.rt.onSnapshot = func(string) { recorded = f.shim.suspendRecord(ws1) }
+	f.rt.set(func() { f.rt.onSnapshot = func(string) { recorded = f.shim.suspendRecord(ws1) } })
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 	require.NotNil(t, recorded, "the record is written before the snapshot")
 	assert.Equal(t, snapshotRef{ID: "suspend-pod-1"}, recorded.Snapshot)
 
 	// What a node agent that restarted at the snapshot finds.
 	f2 := newSuspendFixture(t)
-	f2.rt.onSnapshot = nil
+	f2.rt.set(func() { f2.rt.onSnapshot = nil })
 	_, err := f2.rt.SnapshotMachine(t.Context(), &v1alpha2.SnapshotMachineRequest{SnapshotId: "suspend-pod-1", MachineId: "pod-1"})
 	require.NoError(t, err)
 	require.NoError(t, f2.shim.putSuspend(ws1, recorded))
@@ -548,14 +548,14 @@ func TestTakingThePinOffPutsBackTheSandboxsOwnNodeNameTerm(t *testing.T) {
 func TestASuspendOutlivesTheKillsDeadline(t *testing.T) {
 	f := newSuspendFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
-	f.rt.onSnapshot = func(string) { time.Sleep(300 * time.Millisecond) }
+	f.rt.set(func() { f.rt.onSnapshot = func(string) { time.Sleep(300 * time.Millisecond) } })
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 
 	_, err := f.client.Kill(ctx, &v1alpha1.KillRequest{ContainerId: "ctr-1", Signal: 15})
 	require.Equal(t, codes.DeadlineExceeded, status.Code(err), "the setup: the kubelet stops waiting during the snapshot: %v", err)
 	f.sp.turn(ws1)() // the Kill's until it signalled the VM
-	f.rt.onSnapshot = nil
+	f.rt.set(func() { f.rt.onSnapshot = nil })
 
 	named, err := workspaceapi.ParseSuspendSnapshot(f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot])
 	require.NoError(t, err, "the Sandbox names the snapshot")
@@ -584,12 +584,14 @@ func TestASuspendReplacesASnapshotAnEarlierTakeLeftUnderItsID(t *testing.T) {
 	f := newSuspendFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 	landed := false
-	f.rt.onSnapshot = func(id string) {
-		if !landed {
-			landed = true
-			f.rt.snapshots[id] = "pod-1" // f.rt.mu is held
+	f.rt.set(func() {
+		f.rt.onSnapshot = func(id string) {
+			if !landed {
+				landed = true
+				f.rt.snapshots[id] = "pod-1" // f.rt.mu is held
+			}
 		}
-	}
+	})
 
 	require.NoError(t, f.endPod(t, "pod-1", "ctr-1"))
 	require.True(t, landed, "the setup: the leftover landed at the first snapshot")
@@ -612,7 +614,7 @@ func TestASuspendThatKeepsFailingEndsThePodAfterItsAttempts(t *testing.T) {
 		fail func(f *suspendFixture)
 	}{
 		{"its snapshot fails", func(f *suspendFixture) {
-			f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full")
+			f.rt.set(func() { f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full") })
 		}},
 		{"the API server times out", func(f *suspendFixture) { f.api.sandboxErr = context.DeadlineExceeded }},
 	} {
@@ -645,7 +647,9 @@ func TestARefusedSuspendLeavesTheVMRunningUntilTheBoundThenSaysWhy(t *testing.T)
 	f := newSuspendFixture(t)
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 	const refusal = "not enough memory to write a snapshot"
-	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, refusal)
+	f.rt.set(func() {
+		f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, refusal)
+	})
 
 	for attempt := 1; attempt < maxSuspendAttempts; attempt++ {
 		err := f.endPod(t, "pod-1", "ctr-1")
@@ -680,7 +684,7 @@ func TestASuspendThatFailsPastThePodsGraceEndsThePod(t *testing.T) {
 			f := newSuspendFixture(t)
 			f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 			f.cluster.pods["team-a/ws-1"].Spec.TerminationGracePeriodSeconds = tc.grace
-			f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full")
+			f.rt.set(func() { f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full") })
 			start := time.Now()
 			f.sp.now = func() time.Time { return start }
 			require.Error(t, f.endPod(t, "pod-1", "ctr-1"), "the first failure is refused")
@@ -730,7 +734,7 @@ func TestAfterASuspendGivesUpTheNextPodBootsCold(t *testing.T) {
 	f.sandbox().OperatingMode = workspaceapi.OperatingModeSuspended
 	owners := workspaceapi.SuspendSnapshot{Node: "node-b", Handler: testHandler, SnapshotID: "suspend-old", Digest: fakeDigest("suspend-old")}.String()
 	f.sandbox().Annotations[workspaceapi.AnnotationSuspendSnapshot] = owners
-	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full")
+	f.rt.set(func() { f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_FAILED, "disk full") })
 	kill := func(id string, signal uint32) error {
 		_, err := f.client.Kill(t.Context(), &v1alpha1.KillRequest{ContainerId: id, Signal: signal})
 		return err
@@ -744,7 +748,7 @@ func TestAfterASuspendGivesUpTheNextPodBootsCold(t *testing.T) {
 	_, err := f.client.Delete(t.Context(), &v1alpha1.DeleteRequest{ContainerId: "ctr-1"})
 	require.NoError(t, err)
 
-	f.rt.snapshotErr = nil
+	f.rt.set(func() { f.rt.snapshotErr = nil })
 	before := len(callsWith(f.rt, "SnapshotMachine"))
 	require.NoError(t, kill("pod-1", 9))
 	waitFor(t, f.client, "pod-1", "")

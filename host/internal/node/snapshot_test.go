@@ -393,7 +393,9 @@ func TestASnapshotNamedByAnotherIDIsNeitherRestoredNorDeleted(t *testing.T) {
 
 func TestAFailedSnapshotStaysInTheConditionAndIsNotTriedAgain(t *testing.T) {
 	f := newSnapshotFixture(t, sandboxSnapshot("team-a", "snap", "ws-1", "u1"))
-	f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, "the snapshot store is full")
+	f.rt.set(func() {
+		f.rt.snapshotErr = v1alpha2.NewError(v1alpha2.OutcomeKind_OUTCOME_KIND_EXHAUSTED, "the snapshot store is full")
+	})
 	require.NoError(t, f.sn.pass(t.Context()))
 	require.NoError(t, f.sn.pass(t.Context()))
 

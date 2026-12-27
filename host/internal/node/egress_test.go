@@ -132,7 +132,7 @@ func newEgress(t *testing.T, policy string) (*Egress, *fakeGateway, *fakePolicie
 func newEgressWith(t *testing.T, policy string, providers *fakeProviders, log *slog.Logger) (*Egress, *fakeGateway, *fakePolicies, *fakeRuntime) {
 	t.Helper()
 	rt := newFakeRuntime()
-	rt.prefixes = []string{"10.77.0.0/24", "fd77::/64"}
+	rt.set(func() { rt.prefixes = []string{"10.77.0.0/24", "fd77::/64"} })
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	startPod(t, shimClient(t, path), "pod-1", "ctr-1")
 	rt.mu.Lock()

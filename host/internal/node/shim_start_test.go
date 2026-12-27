@@ -48,7 +48,7 @@ func createContainer(t *testing.T, api v1alpha1.ShimServiceClient, sandbox, id s
 func TestAStartingVMHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("pod-2")
-	rt.onStart = hook
+	rt.set(func() { rt.onStart = hook })
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
@@ -84,7 +84,7 @@ func TestAStartingVMHoldsNoOtherContainerBack(t *testing.T) {
 func TestAKillWhileTheVMStartsStopsIt(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("pod-1")
-	rt.onStart = hook
+	rt.set(func() { rt.onStart = hook })
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	_, err := api.Create(t.Context(), &v1alpha1.CreateRequest{ContainerId: "pod-1", SandboxId: "pod-1", Kind: v1alpha1.ContainerKind_CONTAINER_KIND_SANDBOX, Bundle: t.TempDir(), RuntimeHandler: testHandler, Spec: []byte(testSpec)})
@@ -142,7 +142,7 @@ func TestDeleteWakesTheWaitersOfAProcessThatNeverRan(t *testing.T) {
 func TestADeleteWhileTheImageIsPulledLeavesNoContainer(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("registry.example/ws/base")
-	rt.onPull = hook
+	rt.set(func() { rt.onPull = hook })
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	ctx := t.Context()
@@ -171,7 +171,7 @@ func TestADeleteWhileTheImageIsPulledLeavesNoContainer(t *testing.T) {
 func TestARestoreFromATemplateHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("pod-2")
-	rt.onRestore = hook
+	rt.set(func() { rt.onRestore = hook })
 	path, shim := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
@@ -260,7 +260,7 @@ func answeredMeanwhile(t *testing.T, api v1alpha1.ShimServiceClient, other strin
 func TestADeleteHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("pod-2")
-	rt.onDelete = hook
+	rt.set(func() { rt.onDelete = hook })
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
@@ -295,7 +295,7 @@ func TestADeleteHoldsNoOtherContainerBack(t *testing.T) {
 func TestAnExecStartHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("pod-1")
-	rt.onExec = hook
+	rt.set(func() { rt.onExec = hook })
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
@@ -327,7 +327,7 @@ func TestAnExecStartHoldsNoOtherContainerBack(t *testing.T) {
 func TestAKillWhileAnExecStartsKillsIt(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("pod-1")
-	rt.onExec = hook
+	rt.set(func() { rt.onExec = hook })
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")
@@ -355,7 +355,7 @@ func TestAKillWhileAnExecStartsKillsIt(t *testing.T) {
 func TestASignalToAnExecHoldsNoOtherContainerBack(t *testing.T) {
 	rt := newFakeRuntime()
 	hook, held, release := holdCall("pod-1")
-	rt.onSignal = hook
+	rt.set(func() { rt.onSignal = hook })
 	path, _ := serveShim(t, filepath.Join(t.TempDir(), "state.json"), rt, rt.serve(t))
 	api := shimClient(t, path)
 	startPod(t, api, "pod-1", "ctr-1")

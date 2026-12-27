@@ -260,3 +260,22 @@ func TestLink_AWatchHasRoomBehindTheActions(t *testing.T) {
 		require.NoError(t, link.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
 	}
 }
+
+// A process a guest broke into may say more than a Link lets through.
+func TestRelayed_LeavesOutWhatTheHostDoesNotKnow(t *testing.T) {
+	r := driver.NewRelayed(computerapi.CapabilityElements, nil)
+	raw := func(m proto.Message) []byte {
+		b, err := proto.Marshal(m)
+		require.NoError(t, err)
+		return b
+	}
+	_, err := r.Ready(raw(ready(computerapi.CapabilityElements)))
+	require.NoError(t, err)
+	require.NoError(t, r.Watch(&driverv1alpha1.Watch{Watch: &driverv1alpha1.Watch_Elements{}}))
+	e := &driverv1alpha1.DriverEvent{Sequence: 1, Event: treeOf(10)}
+	want := proto.CloneOf(e)
+	stuffed(e.GetTree().GetNodes()[0], 1000)
+	got, err := r.Event(raw(e))
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(want, got))
+}

@@ -171,7 +171,7 @@ func newPlugins(t *testing.T, ws1Annotations, ws2Annotations map[string]string) 
 	f.plugins, err = NewPlugins(shim, f.sandboxes, f.templates, PluginOptions{Registry: f.reg, Policies: f.policy, Dir: f.dir, Endpoint: "https://10.0.0.5:7443", Interval: time.Hour}, testLog())
 	require.NoError(t, err)
 	f.plugins.now = func() time.Time { return f.now }
-	rt.layerDir = filepath.Join(f.dir, "sha256")
+	rt.set(func() { rt.layerDir = filepath.Join(f.dir, "sha256") })
 	return f
 }
 

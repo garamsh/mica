@@ -49,8 +49,11 @@ type running struct {
 // checker holds what the host knows of a driver and checks what it says against it. It has no lock and
 // touches no connection.
 type checker struct {
-	kind   string
-	memory *Memory
+	// relayed says that a Link let the messages through: it left out events nobody watches, and says
+	// of an action it has no end of that it is uncertain.
+	relayed bool
+	kind    string
+	memory  *Memory
 
 	// largest is the size no picture is above, in either direction.
 	largest *monitorv1alpha1.Size
@@ -225,7 +228,7 @@ func (c *checker) message(m *driverv1alpha1.DriverMessage) (tell bool, err error
 			return false, err
 		}
 		switch o := e.GetOutcome(); {
-		case o == driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED:
+		case o == driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED && !c.relayed:
 			return false, broken("action %d ended with no outcome", e.GetId())
 		case o < 0 || o > driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH:
 			e.Outcome = driverv1alpha1.Outcome_OUTCOME_UNSPECIFIED // One the host does not know (DC-16).
@@ -315,10 +318,10 @@ func held(codes []uint32) error {
 }
 
 func (c *checker) event(e *driverv1alpha1.DriverEvent) (tell bool, err error) {
-	if e.GetSequence() != c.sequence+1 {
+	if n := e.GetSequence(); n != c.sequence+1 && (!c.relayed || n <= c.sequence) {
 		return false, broken("event %d came after %d", e.GetSequence(), c.sequence)
 	}
-	c.sequence++
+	c.sequence = e.GetSequence()
 	if e.GetAnswers() > c.asked {
 		return false, broken("an event answers what nobody asked")
 	}
