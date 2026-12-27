@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // TestChart_RegistryMirrorsReachEveryHandlersMicad holds that node.registryMirrors is
@@ -31,4 +33,30 @@ func TestChart_RegistryMirrorsReachEveryHandlersMicad(t *testing.T) {
 			assert.Contains(t, doc, `"ca_file": "/etc/mica/ca.pem"`)
 		}
 	}
+}
+
+// TestChart_TheContainerdContentStoreReachesEveryHandlersMicad holds that
+// node.containerdContentDir is registry.layer_directory of each handler's micad, mounted
+// read-only into its container.
+func TestChart_TheContainerdContentStoreReachesEveryHandlersMicad(t *testing.T) {
+	const dir = "/var/lib/containerd/io.containerd.content.v1.content"
+	objects := render(t, "--set", "node.containerdContentDir="+dir)
+	data, _, err := unstructured.NestedStringMap(find(t, objects, "ConfigMap", "micad-config").Object, "data")
+	require.NoError(t, err)
+	for name, doc := range data {
+		assert.Contains(t, doc, `"layer_directory": "`+dir+`"`, name)
+	}
+
+	var node appsv1.DaemonSet
+	require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(find(t, objects, "DaemonSet", "mica-node").Object, &node))
+	mounted := 0
+	for _, c := range node.Spec.Template.Spec.Containers {
+		for _, m := range c.VolumeMounts {
+			if m.MountPath == dir {
+				assert.True(t, m.ReadOnly, c.Name)
+				mounted++
+			}
+		}
+	}
+	assert.Equal(t, len(data), mounted, "one mount for each handler's micad, and none for the node agent")
 }

@@ -301,13 +301,13 @@ func TestPull_RefusesALengthTheConverterCannotHaveWritten(t *testing.T) {
 type mirrored struct{ *memory.Registry }
 
 func (m mirrored) Layer(ctx context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
-	if image.MirrorsAllowed(ctx) {
-		return io.NopCloser(iotest.ErrReader(image.ErrMirrored)), nil
+	if image.OtherSourcesAllowed(ctx) {
+		return io.NopCloser(iotest.ErrReader(image.ErrNotFromRegistry)), nil
 	}
 	return m.Registry.Layer(ctx, ref, layer)
 }
 
-func TestPull_ALayerAMirrorSpoiledIsFetchedAgainWithoutMirrors(t *testing.T) {
+func TestPull_ALayerAMirrorSpoiledIsFetchedAgainFromRegistryAlone(t *testing.T) {
 	r := newRig(t)
 	ref := r.add("a")
 	r.svc = image.NewService(mirrored{r.registry}, r.conv, r.store, r.uids, r.driver, r.sup, r.settings)

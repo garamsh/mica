@@ -255,5 +255,6 @@ Decisions:
 - [ADR 0233](./adr/0233-the-driver-contracts-v1alpha1-is-one-program-for-each-device-on-a-vsock-port-with-a-stop-connection-of-its-own-declared-under-drivers-in-the-plugins-config.md) — the Driver contract's v1alpha1 is one program for each device on a vsock port with a stop connection of its own, declared under `drivers` in the plugin's config (it settles what ADR 0214 left to step 1)
 - [ADR 0235](./adr/0235-a-node-names-a-registrys-mirrors-in-keys-of-its-own-the-registry-still-says-who-may-read-and-a-mirror-gets-no-credential-a-call-brings.md) — a node names a registry's mirrors in keys of its own, the registry still says who may read, a mirror gets no credential a call brings, and a broken layer stream is resumed
 - [ADR 0236](./adr/0236-the-node-agent-reports-a-running-image-pull-as-pod-events-from-a-get-image-pull-call-of-the-runtime-api.md) — the node agent reports a running image pull as Pod events, from a Get image pull call of the runtime API (release 19)
+- [ADR 0237](./adr/0237-micad-reads-a-layer-from-a-directory-of-blobs-the-node-holds-after-the-registry-says-the-repository-holds-it.md) — `micad` reads a layer from a directory of blobs the node holds, such as containerd's content store, after the registry says the repository holds it
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).

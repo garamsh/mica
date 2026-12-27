@@ -304,10 +304,10 @@ func (s *service) fetchLayers(ctx context.Context, ref Reference, staging Stagin
 	for i, l := range layers {
 		before := call.read.Load()
 		path, err := s.fetchLayer(ctx, ref, staging, i, l, call)
-		if errors.Is(err, ErrMirrored) {
+		if errors.Is(err, ErrNotFromRegistry) {
 			// The layer is read from its start again.
 			call.read.Store(before)
-			path, err = s.fetchLayer(WithoutMirrors(ctx), ref, staging, i, l, call)
+			path, err = s.fetchLayer(FromRegistryAlone(ctx), ref, staging, i, l, call)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("layer %d (%s): %w", i, l.Digest, err)

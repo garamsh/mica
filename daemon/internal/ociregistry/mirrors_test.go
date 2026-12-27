@@ -320,9 +320,9 @@ func TestMirror_BytesThatDoNotVerifyAreBlamedOnIt(t *testing.T) {
 	ref := origin.reference(layer.Digest)
 
 	_, err := readThrough(context.Background(), r, ref, layer)
-	require.ErrorIs(t, err, image.ErrMirrored)
+	require.ErrorIs(t, err, image.ErrNotFromRegistry)
 
-	got, err := readThrough(image.WithoutMirrors(context.Background()), r, ref, layer)
+	got, err := readThrough(image.FromRegistryAlone(context.Background()), r, ref, layer)
 	require.NoError(t, err)
 	assert.Equal(t, content, got)
 }

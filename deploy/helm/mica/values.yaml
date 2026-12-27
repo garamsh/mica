@@ -77,6 +77,11 @@ node:
   # or https://host[:port]. The registry still says whether a pull may read the image, and serves
   # what no mirror does. A mirror gets no Pod's pull secret (docs/operations/cluster-install.md).
   registryMirrors: {}
+  # containerd's content store on the node, such as
+  # /var/lib/containerd/io.containerd.content.v1.content: each handler's micad reads a layer the
+  # node's containerd already holds from it in place of the registry, after the registry says the
+  # pull may read it. Empty reads none (docs/operations/cluster-install.md).
+  containerdContentDir: ""
   # Each RuntimeClass handler's micad: its Driver and the rest of its configuration, merged over the
   # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers
   # and network.gateway), which a value here does not override. The defaults are the image's files:

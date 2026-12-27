@@ -30,12 +30,15 @@ type Sources struct {
 	CAFile string
 	// Mirrors maps a registry to the base URLs of its mirrors.
 	Mirrors map[string][]string
+	// LayerDirectory is the absolute path of a directory of blobs, as
+	// Options.LayerDirectory.
+	LayerDirectory string
 }
 
 // NewFromSources checks every input at start and returns a Registry whose
 // lookup and roots read the file, run the helper and read the CA at each call.
 func NewFromSources(s Sources) (*Registry, error) {
-	var opts Options
+	opts := Options{LayerDirectory: s.LayerDirectory}
 	for registry, urls := range s.Mirrors {
 		for _, raw := range urls {
 			m, err := ParseMirror(raw)

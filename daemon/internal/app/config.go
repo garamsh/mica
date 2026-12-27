@@ -289,6 +289,11 @@ type RegistryConfig struct {
 	// does. A mirror gets no credential a call brings; over https it gets the
 	// node's own credential for the mirror's host, over http none.
 	Mirrors map[string][]string `json:"mirrors,omitempty"`
+	// LayerDirectory is the absolute path of a directory holding blobs as an
+	// OCI image layout does, blobs/sha256/<hex>, such as containerd's content
+	// store: a layer found there, which the registry says the pull may read, is
+	// not fetched (ADR 0237).
+	LayerDirectory string `json:"layer_directory,omitempty"`
 }
 
 // callTimeout returns the configured bound, or the default when none is set.
