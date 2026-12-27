@@ -279,6 +279,7 @@ jobs:
               - e2e/kubernetes/**
               - tooling/k3s/**
               - .github/workflows/kubernetes.yml
+              - .github/actions/package-downloads/**
       # The paths no job reads: the documents, the files of the repository's own housekeeping and
       # the workflows other than this one. Any other path is one this file has not classified, and
       # the run takes it for a change to everything.
@@ -693,19 +694,21 @@ jobs:
             shim/go.sum
             tooling/protogen/go.sum
       - uses: ./.github/actions/erofs-downloads
-      # The downloads of both Drivers' fetch.sh scripts, since the tests run under each Driver and
-      # fetch Firecracker under both, and of the containerd and crictl the containerd
-      # path's test runs.
+      # The downloads of both Drivers' fetch.sh scripts and of the containerd and crictl the
+      # containerd path's test runs. Each driver has a cache of its own: the Firecracker run fetches
+      # no Cloud Hypervisor, and under one key whichever run saved first left the other's files out.
+      # The key takes the Makefile's earlier VMM versions too, since they choose what is fetched.
       - name: Name the pinned downloads
         id: pins
-        run: echo "key=$(cat tooling/firecracker/fetch.sh tooling/cloud-hypervisor/fetch.sh tooling/containerd/fetch.sh | grep -E '^[A-Za-z0-9_]+=[0-9a-f]{64}$' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: echo "key=$(cat tooling/firecracker/fetch.sh tooling/cloud-hypervisor/fetch.sh tooling/containerd/fetch.sh Makefile | grep -E '^([A-Za-z0-9_]+=[0-9a-f]{64}$|E2E_PREVIOUS_)' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             tooling/firecracker/target/dl
             tooling/cloud-hypervisor/target/dl
             tooling/containerd/target/dl
-          key: e2e-inputs-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
+          key: e2e-inputs-${{ matrix.driver }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.key }}
+          restore-keys: e2e-inputs-${{ matrix.driver }}-${{ runner.os }}-${{ runner.arch }}-
       # The built virtiofsd is kept under its version, so only a new version builds it again.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ matrix.driver == 'cloud-hypervisor' }}

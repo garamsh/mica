@@ -58,8 +58,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 archive=go$version.linux-$arch.tar.gz
-curl -fsSL "https://dl.google.com/go/$archive" -o "$work/$archive"
-curl -fsSL "https://dl.google.com/go/$archive.sha256" -o "$work/$archive.sha256"
+curl -fsSL --retry 7 "https://dl.google.com/go/$archive" -o "$work/$archive"
+curl -fsSL --retry 7 "https://dl.google.com/go/$archive.sha256" -o "$work/$archive.sha256"
 sum=$(tr -d '[:space:]' <"$work/$archive.sha256")
 [[ $sum =~ ^[0-9a-f]{64}$ ]] || fail "go.dev's SHA-256 of $archive is not a digest"
 echo "$sum  $work/$archive" | sha256sum -c --quiet - || fail "$archive does not match go.dev's SHA-256"
