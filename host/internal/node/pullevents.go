@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
@@ -95,11 +96,30 @@ func pullMessage(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, ref
 	return fmt.Sprintf("%s: %d of %d MiB of its layers read", message, read>>20, total>>20)
 }
 
+// deadlineSlack is how close to an attempt's deadline a runtime's answer that
+// time ran out is the attempt's own end: the runtime keeps the same deadline,
+// and its answer can arrive before the caller's context has ended.
+const deadlineSlack = time.Second
+
+// gaveUpWith answers whether err is of an attempt that ended before its pull
+// did, and the code its caller is answered with.
+func gaveUpWith(ctx context.Context, err error) (codes.Code, bool) {
+	if ended := ctx.Err(); ended != nil {
+		return status.FromContextError(ended).Code(), true
+	}
+	code := status.Code(err)
+	deadline, bounded := ctx.Deadline()
+	if bounded && (code == codes.DeadlineExceeded || code == codes.Canceled) && time.Until(deadline) < deadlineSlack {
+		return codes.DeadlineExceeded, true
+	}
+	return codes.OK, false
+}
+
 // gaveUp is the error of an attempt that ended before its pull of ref did,
 // which it also records on the Pod while the Pod is held: the runtime runs a
 // pull to its end whether or not its caller waits. The attempt's pull may have
 // waited for one of another credential, so it is not said to be running.
-func (s *Shim) gaveUp(ctx context.Context, p pod, ref *v1alpha2.ImageRef) error {
+func (s *Shim) gaveUp(ctx context.Context, p pod, ref *v1alpha2.ImageRef, code codes.Code) error {
 	message := "this attempt gave up before image " + ref.GetRepository() + "@" + ref.GetDigest() +
 		" was pulled; a pull that runs on the node goes on, and a later attempt joins it or follows it"
 	if s.pullEvents != nil && p.Namespace != "" && p.Name != "" {
@@ -109,7 +129,7 @@ func (s *Shim) gaveUp(ctx context.Context, p pod, ref *v1alpha2.ImageRef) error 
 			s.pullEvent(recording, p, message, true)
 		}
 	}
-	return status.Error(status.FromContextError(ctx.Err()).Code(), message)
+	return status.Error(code, message)
 }
 
 // podGone answers whether the API server says it holds p no longer, as when
