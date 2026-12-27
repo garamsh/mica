@@ -220,7 +220,7 @@ func TestEnter_ACallOutsideTheAllowedEndsTheProgram(t *testing.T) {
 	tries := []string{
 		"open", "inet", "vsock", "unix", "pair", "connect", "exec", "execfd", "fork", "clone3", "unshare", "setns",
 		"mount", "chroot", "setuid", "ptrace", "readother", "pidfd", "signal", "tgsignal", "bpf", "uring",
-		"userfault", "keyring", "ioctl", "rlimit", "mapcode", "makecode", "undeath", "dumpable", "owner",
+		"userfault", "keyring", "ioctl", "rlimit", "mapcode", "makecode", "hugemap", "hugepool", "undeath", "dumpable", "owner",
 	}
 	if _, err := os.Stat("/lib64/ld-linux-x86-64.so.2"); err == nil {
 		tries = append(tries, "x32")

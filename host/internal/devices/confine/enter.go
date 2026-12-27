@@ -56,27 +56,32 @@ var allowed = []uint32{
 	unix.SYS_RECVMSG, unix.SYS_SENDMSG,
 	unix.SYS_EPOLL_CREATE1, unix.SYS_EPOLL_CTL, unix.SYS_EPOLL_PWAIT, unix.SYS_EVENTFD2,
 	unix.SYS_MEMFD_CREATE, unix.SYS_FTRUNCATE,
-	unix.SYS_MUNMAP, unix.SYS_MADVISE,
+	unix.SYS_MMAP, unix.SYS_MPROTECT, unix.SYS_MUNMAP, unix.SYS_MADVISE,
 	unix.SYS_FUTEX, unix.SYS_SCHED_YIELD, unix.SYS_NANOSLEEP, unix.SYS_CLOCK_GETTIME,
 	unix.SYS_RT_SIGACTION, unix.SYS_RT_SIGPROCMASK, unix.SYS_RT_SIGRETURN, unix.SYS_SIGALTSTACK,
 	unix.SYS_RESTART_SYSCALL, unix.SYS_GETPID, unix.SYS_GETTID, unix.SYS_GETRANDOM,
 	unix.SYS_EXIT, unix.SYS_EXIT_GROUP,
 }
 
-// restricted is a call that is allowed while one of its arguments is among some values, or, when
-// without is set, has none of its bits.
+// forbidden are bits that no argument of an allowed call may have.
+var forbidden = []struct{ nr, arg, bits uint32 }{
+	// No memory becomes code.
+	{unix.SYS_MMAP, 2, unix.PROT_EXEC},
+	{unix.SYS_MPROTECT, 2, unix.PROT_EXEC},
+	// A node's huge pages, which its VMs may run on, do not count against a cgroup's memory limit.
+	{unix.SYS_MMAP, 3, unix.MAP_HUGETLB},
+	{unix.SYS_MEMFD_CREATE, 1, unix.MFD_HUGETLB},
+}
+
+// restricted is a call that is allowed while one of its arguments is among some values.
 type restricted struct {
 	nr, arg uint32
 	values  []uint32
-	without uint32
 }
 
 func restrictions() []restricted {
 	return []restricted{
 		{nr: unix.SYS_CLONE, arg: 0, values: []uint32{threadFlags, threadFlags | unix.CLONE_SETTLS}},
-		// No memory becomes code.
-		{nr: unix.SYS_MMAP, arg: 2, without: unix.PROT_EXEC},
-		{nr: unix.SYS_MPROTECT, arg: 2, without: unix.PROT_EXEC},
 		// The Go runtime signals its own threads.
 		{nr: unix.SYS_TGKILL, arg: 0, values: []uint32{uint32(os.Getpid())}},
 		// The Go runtime names its mappings; every other use would undo what holds the program.
@@ -112,6 +117,10 @@ func filter() ([]unix.SockFilter, error) {
 		verdict(verdictKill),
 		load(offsetNR),
 	}
+	for _, f := range forbidden {
+		prog = append(prog, test(unix.BPF_JEQ, f.nr, 4),
+			load(offsetArgs+8*f.arg), test(unix.BPF_JSET, f.bits, 1), verdict(verdictKill), load(offsetNR))
+	}
 	for _, nr := range allowed {
 		prog = append(prog, test(unix.BPF_JEQ, nr, 1), verdict(verdictAllow))
 	}
@@ -119,9 +128,6 @@ func filter() ([]unix.SockFilter, error) {
 		// The low half of the argument, on the little-endian machines above; the kernel reads none
 		// of these arguments beyond it.
 		body := []unix.SockFilter{load(offsetArgs + 8*r.arg)}
-		if r.without != 0 {
-			body = append(body, test(unix.BPF_JSET, r.without, 1), verdict(verdictKill), verdict(verdictAllow))
-		}
 		for _, v := range r.values {
 			body = append(body, test(unix.BPF_JEQ, v, 1), verdict(verdictAllow))
 		}

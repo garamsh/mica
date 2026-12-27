@@ -262,6 +262,14 @@ var tries = map[string]func(string) string{
 		}
 		return call(unix.SYS_MPROTECT, uintptr(unsafe.Pointer(&b[0])), page, unix.PROT_READ|unix.PROT_EXEC)
 	},
+	// Memory its limit does not count. Without a reservation neither takes a page of the node's.
+	"hugemap": func(string) string {
+		return call(unix.SYS_MMAP, 0, 2<<20, unix.PROT_READ|unix.PROT_WRITE,
+			unix.MAP_PRIVATE|unix.MAP_ANON|unix.MAP_HUGETLB|unix.MAP_NORESERVE, ^uintptr(0), 0)
+	},
+	"hugepool": func(string) string {
+		return call(unix.SYS_MEMFD_CREATE, text("pool"), unix.MFD_CLOEXEC|unix.MFD_HUGETLB)
+	},
 	// Outlive mica-node, and be readable by others of the same user.
 	"undeath":  func(string) string { return call(unix.SYS_PRCTL, unix.PR_SET_PDEATHSIG, 0) },
 	"dumpable": func(string) string { return call(unix.SYS_PRCTL, unix.PR_SET_DUMPABLE, 1) },
