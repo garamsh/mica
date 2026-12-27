@@ -532,12 +532,16 @@ func TestReader_OpensADeviceWithSettingsItsDeclarationTakes(t *testing.T) {
 			{"a deep schema", strings.Repeat(`{"not":`, 70) + "{}" + strings.Repeat("}", 70), `{}`, "nested more than 64 deep"},
 			{"a dynamic schema", `{"$dynamicAnchor":"a","properties":{"a":{"$dynamicRef":"#a"}}}`, `{}`, "$dynamicRef"},
 			{"a schema that grows as it is followed", doubling(20, ""), `{"a":1}`, "too much to check"},
-			{"much of both", doubling(8, ""), `{"a":"` + strings.Repeat("a", 10_000) + `"}`, "too much to check"},
+			{"nearly 10000 parts", doubling(11, ""), `{}`, "do not fit"}, // 8190 parts.
+			{"above 10000 parts", doubling(12, ""), `{}`, "too much to check"},
+			{"nearly 1 MiB of parts by bytes", doubling(8, ""), `{"a":"` + strings.Repeat("a", 900) + `"}`, "do not fit"}, // 1022 parts.
+			{"above 1 MiB of parts by bytes", doubling(8, ""), `{"a":"` + strings.Repeat("a", 1100) + `"}`, "too much to check"},
 		} {
 			guest := n.attachWith(&readerapi.Attach{Device: keyboard, Settings: c.settings, SettingsSchema: []byte(c.schema)}, 0)
 			down, _ := next[*readerapi.FromReader_Down](n)
 			assert.Contains(t, down.Down.GetDetail(), c.why, c.name)
 			assert.LessOrEqual(t, len(down.Down.GetDetail()), 1024, c.name)
+			assert.LessOrEqual(t, strings.Count(down.Down.GetDetail(), "want "), 1, "%s: it says more than the first", c.name)
 			_, err := guest[0].Read(make([]byte, 1))
 			assert.ErrorIs(t, err, io.EOF, "%s: the driver was told something", c.name)
 		}
