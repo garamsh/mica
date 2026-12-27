@@ -60,7 +60,7 @@ where
     end(&system).await
 }
 
-fn failure_line(context: &str, error: impl std::fmt::Display) -> String {
+pub(crate) fn failure_line(context: &str, error: impl std::fmt::Display) -> String {
     format!("mica-guest-agent: failed to {context}: {error}")
 }
 

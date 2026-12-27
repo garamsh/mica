@@ -92,7 +92,8 @@ struct Exec {
 }
 
 /// The most commands that run at once, with an input or without. The Machine's entrypoint and the
-/// plugins' services are not among them: only the commands an exec started count.
+/// plugins' services are not among them and start however many run: only the commands an exec
+/// started count. The services have a limit of their own, that of the list which names them.
 pub(crate) const MAX_RUNNING: usize = 16;
 
 /// The most commands with a process group of their own that run at once. They are counted apart
@@ -209,8 +210,8 @@ pub(crate) struct Follower {
     done: bool,
 }
 
-/// Whether a running command counts towards `MAX_RUNNING`: the entrypoint and the plugins'
-/// services do not, since the client starts neither.
+/// Whether a command counts towards `MAX_RUNNING` and is held to it: the entrypoint and the
+/// plugins' services are not, since the client starts neither.
 fn counted(exec_id: &str) -> bool {
     exec_id != ENTRYPOINT && !exec_id.starts_with(SERVICE_PREFIX)
 }
@@ -386,7 +387,7 @@ impl Execs {
 
         // The table stays locked across the spawn, so two starts of one ID cannot both run.
         let mut table = lock(&self.table);
-        if !table.contains_key(&request.exec_id) {
+        if counted(&request.exec_id) && !table.contains_key(&request.exec_id) {
             let running = table
                 .iter()
                 .filter(|(id, exec)| {
