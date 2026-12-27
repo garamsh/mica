@@ -23,8 +23,17 @@ type Media struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	out    chan *computerv1alpha1.MediaMessage
-	// reads is guarded by s.c.mu: the read of each process, which a later one replaces.
+	// wake has Receive look at taken.
+	wake chan struct{}
+
+	// What follows is guarded by s.c.mu.
+
+	// reads is the read of each process, which a later one replaces.
 	reads map[string]context.CancelFunc
+	// taken is how far each process took the input, not yet told: only the latest is kept, so that a
+	// client that does not read holds up no one's input.
+	taken     map[string]uint64
+	sequences map[string]uint64
 }
 
 // OpenMedia makes the session's media connection, in place of one it had (CC-6).
@@ -38,7 +47,10 @@ func (s *Session) OpenMedia() (*Media, error) {
 		s.media.cancel()
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	m := &Media{s: s, ctx: ctx, cancel: cancel, out: make(chan *computerv1alpha1.MediaMessage, mediaQueue), reads: map[string]context.CancelFunc{}}
+	m := &Media{
+		s: s, ctx: ctx, cancel: cancel, out: make(chan *computerv1alpha1.MediaMessage, mediaQueue), wake: make(chan struct{}, 1),
+		reads: map[string]context.CancelFunc{}, taken: map[string]uint64{}, sequences: map[string]uint64{},
+	}
 	s.media = m
 	m.out <- &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_MediaOpened{MediaOpened: &computerv1alpha1.MediaOpened{}}}
 	return m, nil
@@ -49,16 +61,63 @@ func (m *Media) Close() { m.cancel() }
 
 // Receive waits for the next message of the media connection.
 func (m *Media) Receive(ctx context.Context) (*computerv1alpha1.MediaMessage, error) {
-	if m.ctx.Err() != nil {
-		return nil, ErrEnded
+	for {
+		if m.ctx.Err() != nil {
+			return nil, ErrEnded
+		}
+		select {
+		case msg := <-m.out:
+			if m.stamp(msg.GetEvent()) {
+				return msg, nil
+			}
+		case <-m.wake:
+			if msg := m.takenNext(); msg != nil {
+				return msg, nil
+			}
+		case <-m.ctx.Done():
+			return nil, ErrEnded
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
+}
+
+// stamp numbers an event as it leaves, and answers false for one whose lease ended while it waited.
+func (m *Media) stamp(e *computerv1alpha1.MediaEvent) bool {
+	if e == nil {
+		return true
+	}
+	m.s.c.mu.Lock()
+	defer m.s.c.mu.Unlock()
+	stream := e.GetHeader().GetStream()
+	if m.s.leases[stream] == nil {
+		return false
+	}
+	m.sequences[stream]++
+	e.Header.Sequence = m.sequences[stream]
+	return true
+}
+
+// takenNext answers one of what waits to be told of the input, or nil.
+func (m *Media) takenNext() *computerv1alpha1.MediaMessage {
+	m.s.c.mu.Lock()
+	defer m.s.c.mu.Unlock()
+	for process, offset := range m.taken {
+		delete(m.taken, process)
+		if len(m.taken) > 0 {
+			m.tellTaken()
+		}
+		return &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_ProcessInputTaken{
+			ProcessInputTaken: &computerv1alpha1.ProcessInputTaken{Process: process, Offset: offset},
+		}}
+	}
+	return nil
+}
+
+func (m *Media) tellTaken() {
 	select {
-	case msg := <-m.out:
-		return msg, nil
-	case <-m.ctx.Done():
-		return nil, ErrEnded
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	case m.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -140,11 +199,13 @@ func (m *Media) output(ctx context.Context, l *lease, p *process, from uint64) {
 			c.mu.Lock()
 			held := m.s.leases[l.id] == l
 			p.next = max(p.next, offset+uint64(len(piece)))
+			header := c.header(l.id, 0, true)
 			c.mu.Unlock()
 			if !held {
 				return errLeaseOver
 			}
 			msg := &computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_Event{Event: &computerv1alpha1.MediaEvent{
+				Header: header,
 				Event: &computerv1alpha1.MediaEvent_ProcessOutput{ProcessOutput: &computerv1alpha1.ProcessOutput{
 					Process: p.ref.ID, Offset: offset, Output: output, Data: piece,
 				}},
@@ -167,7 +228,7 @@ func (m *Media) output(ctx context.Context, l *lease, p *process, from uint64) {
 			from = lost.Earliest
 			continue
 		}
-		if err == nil || errors.Is(err, errLeaseOver) {
+		if err == nil || errors.Is(err, errLeaseOver) || errors.Is(err, ErrNoProcess) {
 			return
 		}
 		select {
@@ -194,7 +255,7 @@ func (m *Media) input(r *computerv1alpha1.ProcessInput) *computerv1alpha1.Refusa
 	}
 	end := r.GetOffset() + uint64(len(r.GetData()))
 	switch {
-	case !p.start.GetTakesInput():
+	case !p.takesInput:
 		return refusal(invalid, "the process takes no input")
 	case r.GetOffset() > p.sent:
 		return refusal(invalid, "the piece leaves a gap")
@@ -206,6 +267,7 @@ func (m *Media) input(r *computerv1alpha1.ProcessInput) *computerv1alpha1.Refusa
 	if end > p.sent {
 		p.pending = append(p.pending, r.GetData()[p.sent-r.GetOffset():]...)
 		p.sent = end
+		p.agentInput = p.agentInput || l.role == roleAgent
 	}
 	p.closed, p.writer = p.closed || r.GetEnd(), s
 	if !p.writing {
@@ -226,9 +288,16 @@ func (c *Computer) write(p *process) {
 			c.mu.Unlock()
 			return
 		}
+		ctx, cancel := context.WithCancel(c.ctx)
+		p.stopWrite = cancel
 		c.mu.Unlock()
-		taken, err := c.processes.WriteInput(c.ctx, p.ref, offset, data, closing)
+		taken, err := c.processes.WriteInput(ctx, p.ref, offset, data, closing)
+		dropped := ctx.Err() != nil && c.ctx.Err() == nil
+		cancel()
 		if err != nil {
+			if dropped {
+				continue
+			}
 			select {
 			case <-c.ctx.Done():
 				return
@@ -240,14 +309,10 @@ func (c *Computer) write(p *process) {
 		c.mu.Lock()
 		p.pending = p.pending[min(taken-p.taken, uint64(len(p.pending))):]
 		p.taken, p.sent = taken, max(p.sent, taken)
-		m := p.writer.media
-		c.mu.Unlock()
-		if m == nil {
-			continue
+		if m := p.writer.media; m != nil {
+			m.taken[p.ref.ID] = taken
+			m.tellTaken()
 		}
-		// A connection that is over is told at its next ProcessStatus.
-		_ = m.send(&computerv1alpha1.MediaMessage{Message: &computerv1alpha1.MediaMessage_ProcessInputTaken{
-			ProcessInputTaken: &computerv1alpha1.ProcessInputTaken{Process: p.ref.ID, Offset: taken},
-		}})
+		c.mu.Unlock()
 	}
 }

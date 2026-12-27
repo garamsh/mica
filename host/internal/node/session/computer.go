@@ -72,12 +72,11 @@ type Authority interface {
 	Renew(ctx context.Context, p Principal, r Renewal) (Principal, error)
 }
 
-// The bounds of CC-42, and how they are shared out so that no caller keeps a person from the
-// computer: each is counted by caller, and a part is for persons alone.
+// The bounds of CC-42. Sessions are counted by caller and over all callers, and beyond both one
+// more is kept for each caller that names the role person at its upgrade.
 const (
 	sessionsPerCaller = 8
-	sharedSessions    = 24
-	personSessions    = 8
+	allSessions       = 24
 	leasesPerSession  = 16
 	waitingRequests   = 32
 	unreadBytes       = 4 << 20
@@ -88,6 +87,9 @@ const (
 	defaultTTL = 10 * time.Second
 	minTTL     = time.Second
 	maxTTL     = time.Minute
+	// haltAskTimeout bounds what the policy is asked for a halt or a resume of the computer, which
+	// is asked whether or not the session that sent it goes on.
+	haltAskTimeout = 5 * time.Second
 )
 
 // The reasons Open gives no session.
@@ -96,6 +98,7 @@ var (
 	ErrPolicyUnavailable = errors.New("no decision could be had from the policy")
 	ErrLimit             = errors.New("the computer has as many sessions as it allows")
 	ErrClosed            = errors.New("the computer is closed")
+	ErrRole              = errors.New("the upgrade names no role there is")
 )
 
 // Computer is the sessions of one computer and what they share.
@@ -103,11 +106,11 @@ type Computer struct {
 	authority Authority
 	processes Processes
 	// id tells this run's process ids from an earlier one's.
-	id string
-	// ctx ends with the computer, and bounds what is asked of processes for no one session.
+	id   string
+	made time.Time
+	// ctx ends with the computer, and bounds what is asked for no one session.
 	ctx    context.Context
 	cancel context.CancelFunc
-	made   time.Time
 
 	// mu guards what follows and the sessions. No call that can wait is made while it is held, so no
 	// caller's work delays another's halt.
@@ -117,6 +120,10 @@ type Computer struct {
 	haltedBy computerv1alpha1.Role
 	last     uint64
 	procs    map[string]*process
+	// arrivals numbers the halts of the computer as they arrive, and lastHalt is the highest number
+	// of one that was done, so that no Resume undoes a halt that came after it.
+	arrivals uint64
+	lastHalt uint64
 }
 
 // NewComputer makes the sessions' side of a computer. The caller closes it.
@@ -128,77 +135,108 @@ func NewComputer(authority Authority, processes Processes) *Computer {
 	}
 }
 
-// Close ends every session, and with it what its leases held.
+// Close ends every session, and with it what its leases held. It returns once what is being ended
+// has ended, or when the guest did not do that in closeTimeout.
 func (c *Computer) Close() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.closed = true
 	for _, s := range slices.Collect(maps.Keys(c.sessions)) {
-		c.end(s)
+		c.end(s, computerv1alpha1.SessionEndReason_SESSION_END_REASON_COMPUTER_GONE)
 	}
-	c.cancel()
+	var stops []<-chan struct{}
+	for _, p := range c.procs {
+		if p.stopped != nil {
+			stops = append(stops, p.stopped)
+		}
+	}
+	c.mu.Unlock()
+	defer c.cancel()
+	expired := time.After(closeTimeout)
+	for _, stopped := range stops {
+		select {
+		case <-stopped:
+		case <-expired:
+			return
+		}
+	}
 }
 
-// Open opens a session for p, which ctx bounds the asking for.
-func (c *Computer) Open(ctx context.Context, p Principal) (*Session, error) {
-	switch c.authority.Decide(ctx, p, Ask{Action: computerapi.ActionDescribe}) {
+// Open opens a session for p, which ctx bounds the asking for. role is the one the upgrade names,
+// or unspecified when it names none.
+func (c *Computer) Open(ctx context.Context, p Principal, role computerv1alpha1.Role) (*Session, error) {
+	asks := []Ask{{Action: computerapi.ActionDescribe}}
+	if role != computerv1alpha1.Role_ROLE_UNSPECIFIED {
+		if !validRole(role) {
+			return nil, ErrRole
+		}
+		asks = append(asks, Ask{Action: computerapi.ActionRoleAssume, Role: role})
+	}
+	switch c.decide(ctx, p, asks...) {
 	case Allow:
 	case Unavailable:
 		return nil, ErrPolicyUnavailable
 	case Refuse:
 		return nil, ErrForbidden
 	}
-	s, err := c.admit(p, false)
-	// A person's share is only for a caller nobody acts for, whom the policy makes a person.
-	if errors.Is(err, errSharedFull) && p.Actor == "" &&
-		c.authority.Decide(ctx, p, Ask{Action: computerapi.ActionRoleAssume, Role: rolePerson}) == Allow {
-		s, err = c.admit(p, true)
-	}
-	if errors.Is(err, errSharedFull) {
-		return nil, ErrLimit
-	}
-	return s, err
+	return c.admit(p, role)
 }
 
-var errSharedFull = errors.New("the shared sessions are taken")
-
-// admit adds a session of p where there is room for it.
-func (c *Computer) admit(p Principal, asPerson bool) (*Session, error) {
+// admit adds a session of p where there is room for it. It is called once everything the upgrade
+// needs was allowed, so that no refused upgrade replaces a session.
+func (c *Computer) admit(p Principal, role computerv1alpha1.Role) (*Session, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
 		return nil, ErrClosed
 	}
-	own, shared, persons := 0, 0, 0
+	own, all := 0, 0
+	var kept *Session
 	for s := range c.sessions {
-		if s.principal.caller() == p.caller() {
-			own++
-		}
-		if s.asPerson {
-			persons++
-		} else {
-			shared++
+		same := s.principal.caller() == p.caller()
+		switch {
+		case !s.kept:
+			all++
+			if same {
+				own++
+			}
+		case same:
+			kept = s
 		}
 	}
-	switch {
-	case own >= sessionsPerCaller:
+	full := own >= sessionsPerCaller || all >= allSessions
+	if full && role != rolePerson {
 		return nil, ErrLimit
-	case !asPerson && shared >= sharedSessions:
-		return nil, errSharedFull
-	case asPerson && persons >= personSessions:
-		return nil, ErrLimit
+	}
+	if full && kept != nil {
+		c.end(kept, computerv1alpha1.SessionEndReason_SESSION_END_REASON_REPLACED)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
-		c: c, id: rand.Text(), mediaToken: rand.Text(), asPerson: asPerson, principal: p, nonce: rand.Text(),
+		c: c, id: rand.Text(), mediaToken: rand.Text(), kept: full, role: role, named: role, principal: p, nonce: rand.Text(),
 		epoch: 1, until: time.Now().Add(sessionTTL), leases: map[string]*lease{}, procs: map[string]*process{}, sequences: map[string]uint64{},
-		requests: make(chan queued, waitingRequests), ready: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
+		requests: make(chan queued, waitingRequests), halting: make(chan struct{}, waitingRequests),
+		waiting: map[uint64]bool{}, ready: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
 	}
 	s.timer = time.AfterFunc(sessionTTL, s.expire)
 	c.sessions[s] = struct{}{}
 	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Welcome{Welcome: s.welcome()}}, "")
 	go s.work()
 	return s, nil
+}
+
+// decide answers the worst of the policy's decisions.
+func (c *Computer) decide(ctx context.Context, p Principal, asks ...Ask) Decision {
+	worst := Allow
+	for _, a := range asks {
+		switch c.authority.Decide(ctx, p, a) {
+		case Refuse:
+			return Refuse
+		case Unavailable:
+			worst = Unavailable
+		case Allow:
+		}
+	}
+	return worst
 }
 
 func (c *Computer) nowNS() uint64 { return uint64(time.Since(c.made)) }

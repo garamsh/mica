@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"path"
 	"slices"
@@ -13,7 +14,8 @@ import (
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
 )
 
-// The errors of Processes that the contract tells a client.
+// The errors of Processes. ErrAsleep, ErrTooMany, ErrUnsupported and ErrNotStarted from Start say
+// that the command did not start and will not.
 var (
 	// ErrAsleep is a start on a computer that sleeps.
 	ErrAsleep = errors.New("the computer sleeps")
@@ -21,6 +23,11 @@ var (
 	ErrTooMany = errors.New("the computer runs as many commands as it can")
 	// ErrUnsupported is a start on a computer whose guest cannot signal a command's whole group.
 	ErrUnsupported = errors.New("the computer cannot run a process")
+	// ErrNotStarted is a start of a command the guest could not run.
+	ErrNotStarted = errors.New("the command did not start")
+	// ErrNoProcess is a signal or a read of a command that does not run and will not, and whose group
+	// has no process left.
+	ErrNoProcess = errors.New("there is no such process")
 )
 
 // NotKeptError is a read of output from before what is kept.
@@ -41,12 +48,15 @@ type ProcessRef struct {
 
 // Processes runs the commands of the computer's sessions.
 type Processes interface {
-	// Start starts the command of spec in a process group of its own.
+	// Start starts the command of spec in a process group of its own. An error that is none of those
+	// above says nothing about whether the command started. Once Start returned, ErrNoProcess from
+	// Signal or Output says that it does not run and will not.
 	Start(ctx context.Context, ref ProcessRef, spec *computerv1alpha1.StartProcess) error
 	// Signal sends the signal of this number to the command's whole group.
 	Signal(ctx context.Context, ref ProcessRef, signal int32) error
 	// WriteInput writes data that begins at offset of the whole input, and ends the input after it if
-	// end is true. It waits until the command took it, and answers the offset taken up to.
+	// end is true. It waits until the command took it, and answers the offset taken up to. It gives the
+	// command nothing more once ctx ended.
 	WriteInput(ctx context.Context, ref ProcessRef, offset uint64, data []byte, end bool) (uint64, error)
 	// Output calls fn with each piece of output from offset on until the command ends, and answers how
 	// it ended. A *NotKeptError says the output at from is gone.
@@ -55,14 +65,15 @@ type Processes interface {
 	KeptBytes() uint64
 }
 
-// Running commands and ended ones that are kept are counted for each role on its own, so agents
-// neither take a person's room nor push out what a person ran.
+// Commands are counted by caller, and over all the callers of a role on their own, so that agents
+// do not take the room a person runs in (CC-42).
 const (
-	runningPerRole = 64
-	endedPerRole   = 64
-	keptEnded      = 10 * time.Minute
-	maxKeyBytes    = 128
-	inputWindow    = 64 << 10
+	runningPerCaller = 64
+	runningPerRole   = 2 * runningPerCaller
+	endedPerCaller   = 64
+	keptEnded        = 10 * time.Minute
+	maxKeyBytes      = 128
+	inputWindow      = 64 << 10
 )
 
 const (
@@ -72,13 +83,21 @@ const (
 	killGrace = 5 * time.Second
 	// retry is how long after a failed call to Processes it is made again.
 	retry = time.Second
+	// startTimeout and signalTimeout bound what is waited for the guest.
+	startTimeout  = 30 * time.Second
+	signalTimeout = 5 * time.Second
+	closeTimeout  = killGrace + signalTimeout
 )
 
 // process is a command a session started. It outlives the session when it was asked to.
 type process struct {
-	ref   ProcessRef
-	owner caller
-	start *computerv1alpha1.StartProcess
+	ref        ProcessRef
+	owner      caller
+	key        string
+	endOfLife  computerv1alpha1.EndOfLife
+	takesInput bool
+	// digest tells whether another start under the key asks for the same thing.
+	digest [sha256.Size]byte
 	// role is the one it was started in, which outlives the session (CC-27).
 	role computerv1alpha1.Role
 	// lease is the one it was started under.
@@ -86,30 +105,46 @@ type process struct {
 
 	// What follows is guarded by c.mu.
 
-	// started is true once Processes has the command.
-	started  bool
+	// started is true once the command may run.
+	started bool
+	// stopping is true once its group is being ended, and stopped is closed when that is done.
 	stopping bool
-	end      *computerv1alpha1.ProcessEnd
-	ended    time.Time
+	stopped  chan struct{}
+	// refused is true for a start that was refused: there is no command to end.
+	refused bool
+	end     *computerv1alpha1.ProcessEnd
+	ended   time.Time
 	// next is the offset of the next byte of output.
 	next uint64
 	// sent is how much of the input came and taken how much of it the command took; pending is what
 	// lies between, not yet given to the command.
 	sent, taken uint64
 	pending     []byte
-	// closed says the input ends at sent, and writing that a goroutine gives it to the command.
-	closed, writing bool
+	// closed says the input ends at sent, writing that a goroutine gives it to the command, and
+	// agentInput that some of it came from an agent's session.
+	closed, writing, agentInput bool
 	// writer is the session that sent the latest input.
 	writer *Session
+	// stopWrite ends the write that is under way.
+	stopWrite context.CancelFunc
 	// reached are the sessions that may signal, read and write the process, each with the lease it
 	// does so under.
 	reached map[*Session]*lease
 }
 
+// dropInput forgets the input that still waits to be given to the command, also what a write under
+// way holds.
+func (p *process) dropInput() {
+	p.pending, p.sent = nil, p.taken
+	if p.stopWrite != nil {
+		p.stopWrite()
+	}
+}
+
 func (c *Computer) status(p *process) *computerv1alpha1.ProcessStatus {
 	return &computerv1alpha1.ProcessStatus{
 		Process: p.ref.ID, EarliestOffset: c.earliest(p), NextOffset: p.next, InputOffset: p.sent,
-		InputWindow: inputWindow, InputTaken: p.taken, End: p.end, Key: p.start.GetKey(),
+		InputWindow: inputWindow, InputTaken: p.taken, End: p.end, Key: p.key,
 	}
 }
 
@@ -139,14 +174,12 @@ func (s *Session) stops(l *lease, epoch uint64) bool {
 	return s.halted || epoch != s.epoch || (s.c.haltedBy != 0 && l.role == roleAgent)
 }
 
-// sameStart answers whether two starts ask for the same thing (CC-35).
-func sameStart(a, b *computerv1alpha1.StartProcess) bool {
-	strip := func(m *computerv1alpha1.StartProcess) *computerv1alpha1.StartProcess {
-		m = proto.CloneOf(m)
-		m.Lease, m.Epoch = "", 0
-		return m
-	}
-	return proto.Equal(strip(a), strip(b))
+// digest is the same for two starts that ask for the same thing (CC-35).
+func digest(r *computerv1alpha1.StartProcess) ([sha256.Size]byte, error) {
+	r = proto.CloneOf(r)
+	r.Lease, r.Epoch = "", 0
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(r)
+	return sha256.Sum256(data), err
 }
 
 func checkStart(r *computerv1alpha1.StartProcess) string {
@@ -164,36 +197,49 @@ func checkStart(r *computerv1alpha1.StartProcess) string {
 	return ""
 }
 
+// startProcess records the start and leaves the guest to another goroutine, so that no request waits
+// for the guest behind it.
 func (s *Session) startProcess(id uint64, r *computerv1alpha1.StartProcess) {
-	p := s.newProcess(id, r)
-	if p == nil {
-		return
+	if p := s.newProcess(id, r); p != nil {
+		go s.c.start(s, id, p, proto.CloneOf(r))
 	}
-	// The computer's context, not the session's: a session that ends here leaves the command known.
-	err := s.c.processes.Start(s.c.ctx, p.ref, p.start)
+}
 
-	s.c.mu.Lock()
-	defer s.c.mu.Unlock()
+func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alpha1.StartProcess) {
+	// The computer's context, not the session's: a session that ends here leaves the command known.
+	ctx, cancel := context.WithTimeout(c.ctx, startTimeout)
+	defer cancel()
+	err := c.processes.Start(ctx, p.ref, spec)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	notStarted := &computerv1alpha1.ProcessEnd{Code: 127, Reason: "the command did not start"}
 	if refused := startRefusal(err); refused != nil {
-		s.c.drop(p)
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
+		// Another session may have attached to it meanwhile, and is told that it ended.
+		delete(p.reached, s)
+		delete(s.procs, p.ref.ID)
+		p.refused = true
+		c.finish(p, notStarted)
+		c.drop(p)
 		return
 	}
 	s.answerStatus(id, p)
-	if err != nil {
-		s.c.finish(p, &computerv1alpha1.ProcessEnd{Code: 127, Reason: "the command did not start"})
+	if errors.Is(err, ErrNotStarted) {
+		c.finish(p, notStarted)
 		return
 	}
+	// With any other error the command may run: it is kept, for a halt to reach, until the guest says
+	// how it ended or that there is none.
 	p.started = true
 	// A halt, or the end of its lease, came while it started.
 	if p.stopping {
-		go s.c.kill(p, sigTerm)
+		go func() { _ = c.signal(p, sigTerm) }()
 	}
-	go s.c.follow(p)
+	go c.follow(p)
 }
 
-// startRefusal is the refusal of a start that failed with err, or nil when the failure is an end of
-// the process.
+// startRefusal is the refusal of a start that failed with err, or nil when it is not refused.
 func startRefusal(err error) *computerv1alpha1.Refusal {
 	switch {
 	case errors.Is(err, ErrAsleep):
@@ -220,8 +266,13 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, why)
 		return nil
 	}
+	sum, err := digest(r)
+	if err != nil {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the request cannot be encoded")
+		return nil
+	}
 	if p := s.c.find(s.principal.caller(), "", r.GetKey()); p != nil {
-		if !sameStart(p.start, r) {
+		if p.digest != sum {
 			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_KEY_REUSED, "")
 			return nil
 		}
@@ -233,21 +284,27 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
 		return nil
 	}
-	running := 0
+	own, role := 0, 0
 	for _, p := range s.c.procs {
-		if p.end == nil && p.role == l.role {
-			running++
+		if p.end != nil {
+			continue
+		}
+		if p.owner == s.principal.caller() {
+			own++
+		}
+		if p.role == l.role {
+			role++
 		}
 	}
-	if running >= runningPerRole {
+	if own >= runningPerCaller || role >= runningPerRole {
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many processes run")
 		return nil
 	}
 	s.c.last++
 	p := &process{
 		ref:   ProcessRef{ID: "process-" + s.c.id + "-" + strconv.FormatUint(s.c.last, 10), Container: r.GetContainer()},
-		owner: s.principal.caller(), start: proto.CloneOf(r), role: l.role, lease: l,
-		closed: !r.GetTakesInput(), reached: map[*Session]*lease{},
+		owner: s.principal.caller(), key: r.GetKey(), endOfLife: r.GetEndOfLife(), takesInput: r.GetTakesInput(), digest: sum,
+		role: l.role, lease: l, closed: !r.GetTakesInput(), reached: map[*Session]*lease{},
 	}
 	s.c.procs[p.ref.ID] = p
 	// Reached before it starts, so that a halt of the session meanwhile ends it.
@@ -258,7 +315,7 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 // find answers the caller's process that has the id or the key.
 func (c *Computer) find(owner caller, id, key string) *process {
 	for _, p := range c.procs {
-		if p.owner == owner && (p.ref.ID == id || (key != "" && p.start.GetKey() == key)) {
+		if p.owner == owner && (p.ref.ID == id || (key != "" && p.key == key)) {
 			return p
 		}
 	}
@@ -310,62 +367,81 @@ func (s *Session) listProcesses(id uint64, r *computerv1alpha1.ListProcesses) {
 	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
 }
 
+// signalProcess asks the guest apart from the queue, and answers when it did.
 func (s *Session) signalProcess(id uint64, r *computerv1alpha1.SignalProcess) {
 	s.c.mu.Lock()
-	_, refused := s.processLease(r.GetLease())
+	defer s.c.mu.Unlock()
+	l, refused := s.processLease(r.GetLease())
 	p := s.procs[r.GetProcess()]
 	switch {
+	case s.ended:
+		return
 	case refused != nil:
 	case p == nil || p.end != nil:
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process, or it ended")
 	case r.GetSignal() < 1 || r.GetSignal() > 64:
 		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "no such signal")
+	case s.stops(l, s.epoch):
+		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "")
+	case s.signals >= waitingRequests:
+		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many signals wait")
 	}
-	s.c.mu.Unlock()
-	if refused == nil && s.c.processes.Signal(s.ctx, p.ref, r.GetSignal()) != nil {
-		refused = refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "the signal was not delivered")
-	}
-
-	s.c.mu.Lock()
-	defer s.c.mu.Unlock()
 	if refused != nil {
 		s.refuse(id, refused.GetReason(), refused.GetDetail())
 		return
 	}
-	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_SignalSent{SignalSent: &computerv1alpha1.SignalSent{}}})
+	s.signals++
+	go func() {
+		err := s.c.signal(p, r.GetSignal())
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		s.signals--
+		if err != nil {
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "the signal was not delivered")
+			return
+		}
+		s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_SignalSent{SignalSent: &computerv1alpha1.SignalSent{}}})
+	}()
 }
 
-// stopProcess ends the process's group: SIGTERM now, and SIGKILL when that did not do. It waits for
-// neither.
+// stopProcess ends the process's group: SIGTERM now, and SIGKILL after killGrace, also when the
+// command ended before the others of its group did. It waits for neither.
 func (c *Computer) stopProcess(p *process) {
-	if p.end != nil || p.stopping {
+	// A command that ended without ever running has no group.
+	if p.stopping || (p.end != nil && !p.started) {
 		return
 	}
-	p.stopping = true
+	p.stopping, p.stopped = true, make(chan struct{})
 	// Input that still waits is not given to a process that is being ended.
-	p.pending, p.sent = nil, p.taken
+	p.dropInput()
 	if p.started {
-		go c.kill(p, sigTerm)
+		go func() { _ = c.signal(p, sigTerm) }()
 	}
-	time.AfterFunc(killGrace, func() { c.killUntilEnded(p) })
+	time.AfterFunc(killGrace, func() { c.killGroup(p) })
 }
 
-func (c *Computer) kill(p *process, signal int32) {
-	// A failure is made good by the SIGKILL that is sent until the command ended.
-	_ = c.processes.Signal(c.ctx, p.ref, signal)
+func (c *Computer) signal(p *process, signal int32) error {
+	ctx, cancel := context.WithTimeout(c.ctx, signalTimeout)
+	defer cancel()
+	return c.processes.Signal(ctx, p.ref, signal)
 }
 
-func (c *Computer) killUntilEnded(p *process) {
+// killGroup sends SIGKILL to the group until the command ended and the signal was delivered, or the
+// guest has none of it.
+func (c *Computer) killGroup(p *process) {
 	c.mu.Lock()
-	over, started := p.end != nil || c.closed, p.started
+	started, ended := p.started, p.end != nil
+	over := p.refused || c.ctx.Err() != nil || (ended && (!started || time.Since(p.ended) >= keptEnded))
 	c.mu.Unlock()
+	if !over && started {
+		err := c.signal(p, sigKill)
+		over = errors.Is(err, ErrNoProcess) || (ended && err == nil)
+	}
 	if over {
+		close(p.stopped)
 		return
 	}
-	if started {
-		c.kill(p, sigKill)
-	}
-	time.AfterFunc(retry, func() { c.killUntilEnded(p) })
+	time.AfterFunc(retry, func() { c.killGroup(p) })
 }
 
 // follow reads the process's output to its end, so that the computer knows how long it is and when
@@ -383,6 +459,9 @@ func (c *Computer) follow(p *process) {
 		if lost, ok := errors.AsType[*NotKeptError](err); ok {
 			from = lost.Earliest
 			continue
+		}
+		if errors.Is(err, ErrNoProcess) {
+			end, err = &computerv1alpha1.ProcessEnd{Code: 127, Reason: "the computer has no such process"}, nil
 		}
 		if err == nil {
 			c.mu.Lock()
@@ -409,7 +488,7 @@ func (c *Computer) finish(p *process, end *computerv1alpha1.ProcessEnd) {
 			}}, "")
 		}
 	}
-	c.forget(p.role)
+	c.forget(p.owner)
 	time.AfterFunc(keptEnded, func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -417,16 +496,16 @@ func (c *Computer) finish(p *process, end *computerv1alpha1.ProcessEnd) {
 	})
 }
 
-// forget drops the oldest ended processes of a role past those that are kept.
-func (c *Computer) forget(role computerv1alpha1.Role) {
+// forget drops the oldest ended processes of a caller past those that are kept.
+func (c *Computer) forget(owner caller) {
 	var ended []*process
 	for _, p := range c.procs {
-		if p.end != nil && p.role == role {
+		if p.end != nil && p.owner == owner {
 			ended = append(ended, p)
 		}
 	}
 	slices.SortFunc(ended, func(a, b *process) int { return a.ended.Compare(b.ended) })
-	for _, p := range ended[:max(0, len(ended)-endedPerRole)] {
+	for _, p := range ended[:max(0, len(ended)-endedPerCaller)] {
 		c.drop(p)
 	}
 }

@@ -28,6 +28,11 @@ type commands struct {
 	// startErr is what the next starts answer; hold, when set, keeps a start from returning.
 	startErr error
 	hold     chan struct{}
+	// late is answered by a start whose command began all the same.
+	late error
+	// hang keeps every signal from being answered, and fails is how many signals are lost.
+	hang  bool
+	fails int
 }
 
 type command struct {
@@ -36,6 +41,8 @@ type command struct {
 	signals []int32
 	// ignores keeps the command running through SIGTERM.
 	ignores bool
+	// members are processes of the group that are left when the command ended.
+	members bool
 	end     *computerv1alpha1.ProcessEnd
 	input   []byte
 	// takes is how much input the command takes; a write beyond it waits.
@@ -74,14 +81,34 @@ func (f *commands) Start(_ context.Context, ref ProcessRef, _ *computerv1alpha1.
 	c := &command{ref: ref, takes: 1 << 20}
 	f.run[ref.ID] = c
 	f.order = append(f.order, c)
-	return nil
+	return f.late
 }
 
-func (f *commands) Signal(_ context.Context, ref ProcessRef, signal int32) error {
+func (f *commands) Signal(ctx context.Context, ref ProcessRef, signal int32) error {
+	f.mu.Lock()
+	hang := f.hang
+	f.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c := f.run[ref.ID]
+	if c == nil {
+		return ErrNoProcess
+	}
+	if f.fails > 0 {
+		f.fails--
+		return errors.New("the signal was lost")
+	}
+	if c.end != nil && !c.members {
+		return ErrNoProcess
+	}
 	c.signals = append(c.signals, signal)
+	c.members = c.members && signal != sigKill
 	if c.end == nil && (signal == sigKill || (signal == sigTerm && !c.ignores)) {
 		c.end = &computerv1alpha1.ProcessEnd{Code: 128 + signal, Signal: signal}
 	}
@@ -119,6 +146,10 @@ func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn f
 	for {
 		f.mu.Lock()
 		c, changed := f.run[ref.ID], f.changed
+		if c == nil {
+			f.mu.Unlock()
+			return nil, ErrNoProcess
+		}
 		length, end := uint64(len(c.output)), c.end
 		if earliest := length - min(length, f.kept); from < earliest {
 			f.mu.Unlock()
@@ -256,17 +287,17 @@ func TestAProcessEnds(t *testing.T) {
 	})
 }
 
-func TestEndedProcessesAreKeptByRole(t *testing.T) {
+func TestEndedProcessesAreKeptByCaller(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
 		person, agent := runs(t, c, aPerson), runs(t, c, anAgent)
 		mine := person.start("mine")
 		person.must(signal(person.l, mine.GetProcess(), sigKill))
-		for n := range endedPerRole + 1 {
+		for n := range endedPerCaller + 1 {
 			p := agent.start(strconv.Itoa(n))
 			agent.must(signal(agent.l, p.GetProcess(), sigKill))
-			agent.next(ended)
+			synctest.Wait()
 		}
-		assert.Len(t, agent.must(list(agent.l)).GetProcesses().GetProcesses(), endedPerRole)
+		assert.Len(t, agent.must(list(agent.l)).GetProcesses().GetProcesses(), endedPerCaller)
 		assert.Len(t, person.must(list(person.l)).GetProcesses().GetProcesses(), 1)
 		time.Sleep(keptEnded)
 		synctest.Wait()
@@ -284,21 +315,27 @@ func TestAStartThatFails(t *testing.T) {
 			f.set(func() { f.startErr = err })
 			s.refused(reason, start(s.l, "k"))
 		}
-		f.set(func() { f.startErr = errors.New("no such container") })
+		f.set(func() { f.startErr = ErrNotStarted })
 		p := s.must(start(s.l, "k")).GetProcess()
 		assert.Equal(t, p.GetProcess(), s.next(ended).GetProcessEnded().GetProcess())
 		assert.NotEmpty(t, s.must(attach(s.l, "k")).GetProcess().GetEnd().GetReason())
 	})
 }
 
-// Agents take every process they can, and a person still runs a terminal.
+// Each caller has its own room, and agents take every process they can while a person still runs
+// a terminal.
 func TestAgentsCannotKeepAPersonFromRunning(t *testing.T) {
 	run(t, func(t *testing.T, c *Computer, _ *policy) {
-		agent := runs(t, c, anAgent)
-		for n := range runningPerRole {
-			agent.start(strconv.Itoa(n))
+		fill := func(r runner) {
+			for n := range runningPerCaller {
+				r.start(strconv.Itoa(n))
+			}
+			r.refused(reasonLimit, start(r.l, "more"))
 		}
-		agent.refused(reasonLimit, start(agent.l, "more"))
+		fill(runs(t, c, anAgent))
+		fill(runs(t, c, Principal{Name: "tool", Actor: "second"}))
+		third := runs(t, c, Principal{Name: "tool", Actor: "third"})
+		third.refused(reasonLimit, start(third.l, "k"))
 		runs(t, c, aPerson).start("terminal")
 	})
 }
@@ -542,5 +579,219 @@ func TestMedia(t *testing.T) {
 		s.s.Close()
 		_, err = s.s.OpenMedia()
 		require.ErrorIs(t, err, ErrEnded)
+	})
+}
+
+// A command that may have started is reached by a halt, and is not started again.
+func TestAStartWithAnUnknownOutcome(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		f.set(func() { f.late = errors.New("the connection to the guest broke") })
+		p := s.start("k")
+		assert.Nil(t, p.GetEnd())
+		assert.Equal(t, p.GetProcess(), s.start("k").GetProcess())
+		require.Len(t, f.order, 1)
+		runs(t, c, aPerson).must(halt(computerScope, rolePerson))
+		synctest.Wait()
+		assert.Equal(t, []int32{sigTerm}, f.signals(0))
+	})
+}
+
+// A start the guest never answers is bounded, and ends once the guest says it has no such command.
+func TestAStartThatNeverBegan(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		f.set(func() { f.startErr = context.DeadlineExceeded })
+		p := s.must(start(s.l, "k")).GetProcess()
+		assert.Equal(t, p.GetProcess(), s.next(ended).GetProcessEnded().GetProcess())
+		assert.NotEmpty(t, s.must(attach(s.l, "k")).GetProcess().GetEnd().GetReason())
+	})
+}
+
+// A guest that answers no signal and no start holds up no renewal and no release.
+func TestAGuestThatDoesNotAnswer(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, aPerson), commandsOf(c)
+		p := s.start("k").GetProcess()
+		hold := make(chan struct{})
+		f.set(func() { f.hang, f.hold = true, hold })
+		var waiting []uint64
+		for range waitingRequests {
+			waiting = append(waiting, s.send(signal(s.l, p, 1)))
+		}
+		s.refused(reasonLimit, signal(s.l, p, 1))
+		starting := s.send(start(s.l, "other"))
+		sent := time.Now()
+		s.must(renew(""))
+		s.must(release(s.l))
+		assert.Zero(t, time.Since(sent))
+		assert.Equal(t, reasonGone, s.answer(waiting[0]).GetRefusal().GetReason())
+		assert.Equal(t, signalTimeout, time.Since(sent))
+		close(hold)
+		require.NotNil(t, s.answer(starting).GetProcess())
+	})
+}
+
+// A person's process goes on through a computer halt, also one an agent's session attached to,
+// which only loses what it may do with it.
+func TestAComputerHaltLeavesAPersonsProcess(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		person := runs(t, c, aPerson)
+		p := person.start("terminal").GetProcess()
+		script := runner{client: openAs(t, c, aPerson, roleAgent)}
+		script.l = script.lease(time.Minute)
+		script.must(attach(script.l, "terminal"))
+		f, m := commandsOf(c), script.media()
+		f.set(func() { f.order[0].takes = 1 })
+		m.write(script.l, p, 0, "ab", false)
+		assert.Equal(t, uint64(1), m.taken())
+
+		runs(t, c, anAgent).must(halt(computerScope, roleAgent))
+		f.set(func() { f.order[0].takes = 1 << 20 })
+		synctest.Wait()
+		assert.Empty(t, f.signals(0))
+		assert.Equal(t, "a", string(f.order[0].input), "what waited is dropped")
+		script.refused(reasonHalted, signal(script.l, p, sigTerm))
+		m.write(script.l, p, 1, "c", false)
+		assert.Equal(t, reasonHalted, m.refusal().GetReason())
+		person.must(signal(person.l, p, 1))
+	})
+}
+
+// The rest of a group is ended also when its command ended first.
+func TestAHaltEndsAGroupWhoseCommandEnded(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		s.start("leads and leaves")
+		s.start("ended long before")
+		f.set(func() { f.order[0].members, f.order[1].members = true, true })
+		f.set(func() { f.order[1].end = &computerv1alpha1.ProcessEnd{} })
+		s.next(ended)
+
+		s.must(halt(sessionScope, 0))
+		time.Sleep(killGrace)
+		synctest.Wait()
+		assert.Equal(t, []int32{sigTerm, sigKill}, f.signals(0))
+		assert.Equal(t, []int32{sigTerm, sigKill}, f.signals(1))
+	})
+}
+
+func TestAKillThatIsLostIsSentAgain(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		s.start("k")
+		f.set(func() { f.fails = 3 })
+		s.must(halt(sessionScope, 0))
+		e := s.next(ended)
+		assert.Equal(t, int32(sigKill), e.GetProcessEnded().GetEnd().GetSignal())
+	})
+}
+
+func TestCloseEndsWhatItsLeasesHeld(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		s.start("obeys", withLease)
+		s.start("stubborn", withLease)
+		s.start("by itself")
+		f.set(func() { f.order[1].ignores = true })
+		c.Close()
+		assert.Equal(t, []int32{sigTerm}, f.signals(0))
+		assert.Equal(t, []int32{sigTerm, sigKill}, f.signals(1))
+		assert.Empty(t, f.signals(2))
+	})
+}
+
+func TestTheEndOfASessionEndsWhatItsLeasesHeld(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		s.start("k", withLease)
+		s.s.Close()
+		synctest.Wait()
+		assert.Equal(t, []int32{sigTerm}, f.signals(0))
+	})
+}
+
+// A start goes on when its session ends before the guest answered.
+func TestAStartOutlivesItsSession(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		hold := make(chan struct{})
+		f.set(func() { f.hold = hold })
+		s.send(start(s.l, "k"))
+		synctest.Wait()
+		s.s.Close()
+		close(hold)
+		synctest.Wait()
+		again := runs(t, c, anAgent)
+		assert.Nil(t, again.must(attach(again.l, "k")).GetProcess().GetEnd())
+	})
+}
+
+// A process is the caller's own also on the media connection, and needs its lease and a credential.
+func TestWhoMayReadAndWrite(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s := runs(t, c, anAgent)
+		p := s.start("k").GetProcess()
+		other := runs(t, c, Principal{Name: "other"})
+		m := other.media()
+		m.read(other.l, p, 0)
+		assert.Equal(t, reasonGone, m.refusal().GetReason())
+		m.write(other.l, p, 0, "x", false)
+		assert.Equal(t, reasonGone, m.refusal().GetReason())
+
+		s.refused(reasonGone, signal("lease-none", p, 1))
+		s.refused(reasonGone, list("lease-none"))
+
+		expiring := runs(t, c, Principal{Name: "tool", Expires: time.Now().Add(time.Second)})
+		own := expiring.start("own").GetProcess()
+		em := expiring.media()
+		time.Sleep(time.Second)
+		em.read(expiring.l, own, 0)
+		assert.Equal(t, reasonExpired, em.refusal().GetReason())
+		em.write(expiring.l, own, 0, "x", false)
+		assert.Equal(t, reasonExpired, em.refusal().GetReason())
+		assert.Empty(t, commandsOf(c).order[1].input)
+	})
+}
+
+func TestOutputIsMarkedAndEndsWithItsLease(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		p := s.start("k").GetProcess()
+		m := s.media()
+		m.read(s.l, p, 0)
+		for n := range 2 {
+			f.print(0, "ab")
+			e := m.receive().GetEvent()
+			h := e.GetHeader()
+			assert.Equal(t, s.l, h.GetStream())
+			assert.Equal(t, uint64(n+1), h.GetSequence())
+			assert.Equal(t, "process/v1alpha1", h.GetSource())
+			assert.Equal(t, computerv1alpha1.Trust_TRUST_GUEST, h.GetTrust())
+		}
+		for range mediaQueue + 1 {
+			f.print(0, "ab")
+			synctest.Wait()
+		}
+		s.must(release(s.l))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := m.m.Receive(ctx)
+		assert.ErrorIs(t, err, context.DeadlineExceeded, "what waited is not given after the lease")
+	})
+}
+
+// A session that reads nothing of what was taken holds up no other session's input.
+func TestInputOfAClientThatDoesNotRead(t *testing.T) {
+	run(t, func(t *testing.T, c *Computer, _ *policy) {
+		s, f := runs(t, c, anAgent), commandsOf(c)
+		p := s.start("k").GetProcess()
+		m := s.media()
+		for n := range mediaQueue + 8 {
+			m.write(s.l, p, uint64(n), "x", false)
+			synctest.Wait()
+		}
+		assert.Len(t, f.order[0].input, mediaQueue+8)
+		assert.Equal(t, uint64(mediaQueue+8), m.taken())
 	})
 }
