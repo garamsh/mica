@@ -189,6 +189,11 @@ func (s *service) Exec(ctx context.Context, id MachineID, exec ExecID, request R
 				return ExecSpec{}, err
 			}
 		}
+		if spec.ProcessGroup {
+			if err := s.requireFeature(id, FeatureProcessGroup, "an exec with a process group of its own"); err != nil {
+				return ExecSpec{}, err
+			}
+		}
 		asked := spec
 		asked.HoldOutput = spec.HoldOutput && s.agentServes(id, FeatureHoldOutput)
 		return asked, nil

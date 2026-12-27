@@ -26,6 +26,7 @@ import (
 	"github.com/garamsh/mica/daemon/internal/imagestore"
 	"github.com/garamsh/mica/daemon/internal/machine"
 	"github.com/garamsh/mica/daemon/internal/vmmconfig"
+	handoverclient "github.com/garamsh/mica/lib/runtimeapi/handover"
 	"github.com/garamsh/mica/lib/runtimeapi/v1alpha2"
 )
 
@@ -768,6 +769,9 @@ func ParseConfig(raw []byte) (Config, error) {
 	return c, nil
 }
 
+// maxSocketPath is what the address of a Unix socket holds beside its final zero.
+const maxSocketPath = 107
+
 func (c Config) check() error {
 	if c.MetricsAddress != "" {
 		if _, _, err := net.SplitHostPort(c.MetricsAddress); err != nil {
@@ -777,6 +781,8 @@ func (c Config) check() error {
 	switch {
 	case !filepath.IsAbs(c.Socket.Path):
 		return fmt.Errorf("socket.path %q is not an absolute path", c.Socket.Path)
+	case len(handoverclient.Socket(c.Socket.Path)) > maxSocketPath:
+		return fmt.Errorf("socket.path %q is too long: with the %q of the second socket it may have %d bytes", c.Socket.Path, handoverclient.Socket(""), maxSocketPath)
 	case !filepath.IsAbs(c.StateDir):
 		return fmt.Errorf("state_dir %q is not an absolute path", c.StateDir)
 	case c.Driver != DriverMemory && c.Driver != DriverFirecracker && c.Driver != DriverCloudHypervisor:

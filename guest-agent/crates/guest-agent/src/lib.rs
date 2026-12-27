@@ -12,8 +12,10 @@ mod end_method;
 mod error;
 mod exec;
 mod files;
+mod group;
 mod init;
 mod layers;
+mod limits;
 mod mounts;
 mod network;
 mod plugins;
@@ -131,6 +133,7 @@ where
     IO: AsyncRead + AsyncWrite + Connected + Unpin + Send + 'static,
     IO::ConnectInfo: Clone + Send + Sync + 'static,
 {
+    limits::raise_descriptors();
     let service = v1alpha1::guest_service_server::GuestServiceServer::new(service::Guest {
         execs: execs.clone(),
         locks: files::Locks::default(),

@@ -34,7 +34,7 @@ const apiVersion = "v1alpha1"
 // features are the Guest Agent features this adapter serves, which Boot names
 // in its Hello: the agent answers those it serves too, and the Machine records
 // them (guest.md §Hello).
-var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory}
+var features = []string{machine.FeatureTerminal, machine.FeatureRemoveFile, machine.FeaturePlugins, machine.FeatureContainers, machine.FeatureClaims, machine.FeatureHoldOutput, machine.FeatureSharedMemory, machine.FeatureProcessGroup}
 
 // Connector opens a byte stream to a Machine's guest port. machine.Driver is
 // one: whatever the VMM needs before the first byte is the Driver's.
@@ -484,6 +484,7 @@ func (g *Guest) Exec(ctx context.Context, id machine.MachineID, exec machine.Exe
 			TimeoutSeconds: spec.TimeoutSeconds,
 			Terminal:       terminalSize(spec.Terminal),
 			HoldOutput:     spec.HoldOutput,
+			ProcessGroup:   spec.ProcessGroup,
 		})
 		if err != nil {
 			return err

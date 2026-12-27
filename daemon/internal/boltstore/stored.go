@@ -39,6 +39,8 @@ type storedMachine struct {
 	KernelDigest string `json:"KernelDigest"`
 	// VMMVersion is absent from a record written before it existed (ADR 0211).
 	VMMVersion string `json:"VMMVersion,omitempty"`
+	// Run is absent from a record written before it existed.
+	Run string `json:"Run,omitempty"`
 	// StartedInBoot and RestartPending are absent from a record written before
 	// they existed (ADR 0062), and from one that holds neither.
 	StartedInBoot  string `json:"StartedInBoot,omitempty"`
@@ -298,6 +300,9 @@ type storedExecSpec struct {
 	// HoldOutput is absent from an entry written before it existed, and from one
 	// of a command that does not wait for its reader.
 	HoldOutput bool `json:"HoldOutput,omitempty"`
+	// ProcessGroup is absent from an entry written before it existed, and from
+	// one of a command without one.
+	ProcessGroup bool `json:"ProcessGroup,omitempty"`
 }
 
 type storedExecRecord struct {
@@ -625,7 +630,7 @@ func storeMachine(m *machine.Machine) (*storedMachine, error) {
 		RootDisk: m.RootDisk, RootDiskUUID: m.RootDiskUUID,
 		User:          storedUser{UID: m.User.UID, GID: m.User.GID},
 		Network:       storedNetwork{MAC: m.Network.MAC, Addresses: m.Network.Addresses, Gateways: m.Network.Gateways, Resolvers: m.Network.Resolvers, RoutedPrefixes: m.Network.RoutedPrefixes},
-		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest, VMMVersion: m.VMMVersion,
+		FailureReason: m.FailureReason, BootMemoryBytes: m.BootMemoryBytes, KernelDigest: m.KernelDigest, VMMVersion: m.VMMVersion, Run: m.Run,
 		StartedInBoot: m.StartedInBoot, RestartPending: m.RestartPending, EndPending: m.EndPending,
 		FenceLapsedAt:        m.FenceLapsedAt,
 		Entrypoint:           storeIDs(m.Entrypoint),
@@ -735,6 +740,7 @@ func (s *storedMachine) load() (*machine.Machine, error) {
 		FailureReason: s.FailureReason,
 		KernelDigest:  s.KernelDigest,
 		VMMVersion:    s.VMMVersion,
+		Run:           s.Run,
 		StartedInBoot: s.StartedInBoot, RestartPending: s.RestartPending, EndPending: s.EndPending,
 		FenceLapsedAt: s.FenceLapsedAt,
 		Entrypoint:    s.Entrypoint.ids(),
@@ -760,7 +766,7 @@ func storeExec(e machine.ExecEntry) (storedExec, error) {
 	}
 	return storedExec{
 		Machine: e.Machine, ID: e.ID, Request: e.Request, Answered: e.Answered,
-		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container, HoldOutput: e.Spec.HoldOutput},
+		Spec:   storedExecSpec{Command: e.Spec.Command, Env: e.Spec.Env, WorkingDir: e.Spec.WorkingDir, User: e.Spec.User, Stdin: e.Spec.Stdin, TimeoutSeconds: e.Spec.TimeoutSeconds, Terminal: storeTerminal(e.Spec.Terminal), Container: e.Spec.Container, HoldOutput: e.Spec.HoldOutput, ProcessGroup: e.Spec.ProcessGroup},
 		Record: record,
 	}, nil
 }
@@ -772,7 +778,7 @@ func (s storedExec) load() (machine.ExecEntry, error) {
 	}
 	return machine.ExecEntry{
 		Machine: s.Machine, ID: s.ID, Request: s.Request, Answered: s.Answered,
-		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container, HoldOutput: s.Spec.HoldOutput},
+		Spec:   machine.ExecSpec{Command: s.Spec.Command, Env: s.Spec.Env, WorkingDir: s.Spec.WorkingDir, User: s.Spec.User, Stdin: s.Spec.Stdin, TimeoutSeconds: s.Spec.TimeoutSeconds, Terminal: s.Spec.Terminal.size(), Container: s.Spec.Container, HoldOutput: s.Spec.HoldOutput, ProcessGroup: s.Spec.ProcessGroup},
 		Record: record,
 	}, nil
 }

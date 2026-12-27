@@ -171,6 +171,27 @@ func (s *Server) CreateDiskFromStream(stream grpc.ClientStreamingServer[v1alpha2
 	return stream.SendAndClose(&v1alpha2.CreateDiskFromStreamResponse{Disk: proto.CloneOf(d.pb)})
 }
 
+// ConnectGuestPort implements v1alpha2.RuntimeServiceServer. No program of the fake's guests listens
+// on a port, so a Running Machine answers as one whose guest refuses it.
+func (s *Server) ConnectGuestPort(_ context.Context, req *v1alpha2.ConnectGuestPortRequest) (*v1alpha2.ConnectGuestPortResponse, error) {
+	if req.GetMachineId() == "" {
+		return nil, invalid("machine_id is empty")
+	}
+	if err := req.Validate(); err != nil {
+		return nil, invalid(err.Error())
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.lookup(req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	if state := m.pb.GetState(); state != v1alpha2.MachineState_MACHINE_STATE_RUNNING {
+		return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "Machine "+m.pb.GetId()+" is "+state.String()+"; a guest's port needs Running")
+	}
+	return nil, fail(v1alpha2.OutcomeKind_OUTCOME_KIND_PRECONDITION_FAILED, "nothing in the guest of Machine "+m.pb.GetId()+" answers on the port")
+}
+
 // Console implements v1alpha2.RuntimeServiceServer. The console writes back what a session sends
 // it, to that session alone, so a session is given nothing written before it opened. A session
 // ends when the client ends its side, or when the Machine leaves Running and Paused.
