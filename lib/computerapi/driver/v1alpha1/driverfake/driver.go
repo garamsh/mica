@@ -165,6 +165,13 @@ func (d *Driver) Change() {
 	d.observe()
 }
 
+// Held answers the codes of the buttons or keys that are down.
+func (d *Driver) Held() []uint32 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Concat(d.device.buttons, d.device.keys)
+}
+
 // Fill has the elements show more than one tree holds.
 func (d *Driver) Fill() {
 	d.mu.Lock()
@@ -197,9 +204,19 @@ func (d *Driver) tick(now time.Time) {
 		return
 	}
 	if d.takesActions() && !d.deaf && d.busy() && now.Sub(d.heard) > d.silence && !d.faults[faultIgnoresSilence] {
+		went := &driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_WentNeutral{WentNeutral: &driverv1alpha1.WentNeutral{}}}
+		if d.faults[faultSaysNeutralFirst] {
+			d.send(went)
+		}
+		held := d.device
 		d.neutral()
+		if d.faults[faultSaysNeutralAndHolds] {
+			d.device = held
+		}
 		d.deaf = true
-		d.send(&driverv1alpha1.DriverMessage{Message: &driverv1alpha1.DriverMessage_WentNeutral{WentNeutral: &driverv1alpha1.WentNeutral{}}})
+		if !d.faults[faultSaysNeutralFirst] {
+			d.send(went)
+		}
 	}
 	d.pump(now)
 	if d.watching && d.kind == computerapi.CapabilitySpeaker {
@@ -307,6 +324,9 @@ func (d *Driver) mapMemory(m *driverv1alpha1.SharedMemory) error {
 		return nil
 	}
 	if m.GetSlots() == 0 || m.GetSlotBytes() < maxWidth*maxHeight*4 {
+		if d.faults[faultStartsWithoutMemory] {
+			return nil
+		}
 		return errors.New("the monitor needs shared memory with slots of its largest picture")
 	}
 	file, err := os.OpenFile(m.GetPath(), os.O_RDWR, 0)

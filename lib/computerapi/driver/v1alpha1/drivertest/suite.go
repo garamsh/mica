@@ -39,6 +39,9 @@ type Config struct {
 	Change func()
 	// Fill has a program show more elements than one tree holds; for the elements.
 	Fill func()
+	// Held answers the codes of the buttons or keys that are down as a program in the computer sees
+	// them, whatever the driver says; for a pointer and a keyboard.
+	Held func() []uint32
 	// Wait is how long the suite waits for what has to happen; 10 seconds when it is 0.
 	Wait time.Duration
 }

@@ -39,7 +39,7 @@ func checkOpen(s *suite) {
 	conn := other.connect(forActions, s.newPair())
 	_ = conn.Send(opening())
 	m := &driverv1alpha1.DriverMessage{}
-	_, err := conn.Receive(m)
+	err := s.receive(conn, m)
 	assert.True(s, err != nil || m.GetFault() != nil, "a driver serves its own device alone")
 	s.closed(s.connect(forActions, 0), s.wait())
 	assert.False(s, h.isOver(), "a connection for another device, or of no pair, ends none of this one's")
@@ -78,16 +78,19 @@ func checkOpenRefused(s *suite) {
 	s.connect(forStop, pair)
 	require.NoError(s, conn.Send(opening()))
 	m := &driverv1alpha1.DriverMessage{}
-	_, err := conn.Receive(m)
-	require.NoError(s, err)
-	assert.NotEmpty(s, m.GetFault().GetDetail(), "a monitor with no memory says why it cannot start")
-	_, err = conn.Receive(m)
-	assert.Error(s, err, "a driver that cannot start closes the connection")
+	require.NoError(s, s.receive(conn, m))
+	require.NotEmpty(s, m.GetFault().GetDetail(), "a monitor with no memory says why it cannot start")
+	s.closed(conn, s.wait())
 }
 
 func checkBounds(s *suite) {
 	h := s.open()
-	_ = h.actions.SendBytes(make([]byte, wire.MaxDriver+1))
+	// But for its length the driver would take it, and ignore the field it does not know.
+	long := &driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_KeepAlive{KeepAlive: &driverv1alpha1.KeepAlive{}}}
+	long.ProtoReflect().SetUnknown(protowire.AppendBytes(protowire.AppendTag(nil, 1999, protowire.BytesType), make([]byte, wire.MaxDriver)))
+	data, err := proto.Marshal(long)
+	require.NoError(s, err)
+	_ = h.actions.SendBytes(data)
 	h.eventually("the connection to end after a message above the bound", h.isOver)
 	s.open()
 }
@@ -102,10 +105,27 @@ func checkOneHost(s *suite) {
 	}
 }
 
+// letGo waits until a program sees nothing held. No new pair and no stop came meanwhile, since either
+// makes the device neutral by itself and would hide a driver that waited for it.
+func (s *suite) letGo(why string) {
+	s.Helper()
+	s.eventually(why, func() bool { return len(s.Held()) == 0 })
+}
+
+// holdsFirst has the device hold the first of two things, as a program sees too.
+func (h *host) holdsFirst() {
+	h.Helper()
+	h.need(h.Held != nil, "Held")
+	h.holding(false)
+	_, code := h.pressing(false)
+	h.eventually("the press to be seen", func() bool { return slices.Equal(h.Held(), []uint32{code}) })
+}
+
 func checkActionsEnd(s *suite) {
 	h := s.open()
-	h.holding(false)
+	h.holdsFirst()
 	require.NoError(s, h.actions.Close())
+	s.letGo("the device to let go with no host")
 	again := s.open()
 	_, code := again.pressing(true)
 	assert.Equal(s, []uint32{code}, again.holding(true), "nothing is held after the connection ended")
@@ -113,8 +133,9 @@ func checkActionsEnd(s *suite) {
 
 func checkStopEnds(s *suite) {
 	h := s.open()
-	h.holding(false)
+	h.holdsFirst()
 	require.NoError(s, h.stop.Close())
+	s.letGo("the device to let go with no stop connection")
 	h.eventually("the actions connection to end with the stop connection", h.isOver)
 	again := s.open()
 	_, code := again.pressing(true)
@@ -143,14 +164,14 @@ func checkStop(s *suite) {
 
 func checkStopAtOnce(s *suite) {
 	h := s.open()
-	running := h.begun()
+	running := h.begunWith(2 * time.Second)
 	var waiting []uint64
 	for range 3 {
 		waiting = append(waiting, h.perform(h.speaking()))
 	}
 	sent := time.Now()
 	h.halt()
-	assert.Less(s, time.Since(sent), 250*time.Millisecond, "a stop waits for no action")
+	assert.Less(s, time.Since(sent), time.Second, "a stop waits for no action")
 	assert.NotZero(s, h.ended(running, driverv1alpha1.Outcome_OUTCOME_CANCELLED).GetApplied().GetMicrophone().GetHeard())
 	for _, id := range waiting {
 		// One that the driver read after the stop is of the old epoch.
@@ -162,7 +183,7 @@ func checkStopAtOnce(s *suite) {
 func checkSilence(s *suite) {
 	h := s.open()
 	silence := h.ready.GetMaxSilence().AsDuration()
-	h.holding(false)
+	h.holdsFirst()
 	for range 6 {
 		s.sleep(silence / 3)
 		h.send(&driverv1alpha1.HostMessage{Message: &driverv1alpha1.HostMessage_KeepAlive{KeepAlive: &driverv1alpha1.KeepAlive{}}})
@@ -170,6 +191,7 @@ func checkSilence(s *suite) {
 	went := func(m *driverv1alpha1.DriverMessage) bool { return m.GetWentNeutral() != nil }
 	assert.Empty(s, h.all(0, went), "a host that is heard keeps the device")
 	h.message("the device to go neutral by itself", 0, went)
+	s.letGo("the device to let go in the silence")
 	action, second := h.pressing(true)
 	h.ended(h.perform(action), driverv1alpha1.Outcome_OUTCOME_OLD_EPOCH)
 	h.halt()

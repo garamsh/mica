@@ -41,6 +41,7 @@ func serve(t *testing.T, kind string, broken ...driverfake.Fault) drivertest.Con
 		Dial:   func(ctx context.Context) (net.Conn, error) { return new(net.Dialer).DialContext(ctx, "unix", path) },
 		Change: d.Change,
 		Fill:   d.Fill,
+		Held:   d.Held,
 		Memory: func() (*driverv1alpha1.SharedMemory, io.ReaderAt) {
 			pools++
 			file, err := os.CreateTemp(t.TempDir(), "frames")
@@ -97,6 +98,12 @@ func TestABrokenFakeFailsTheSuite(t *testing.T) {
 		driverfake.ForgetsTrees:         {elements, "SetValue"},
 		driverfake.CutsNoTree:           {elements, "Tree"},
 		driverfake.ForgetsOldPairs:      {keyboard, "OldPairEnds"},
+		driverfake.LetsGoForTheNextHost: {keyboard, "ActionsConnectionEnds"},
+		driverfake.SaysNeutralAndHolds:  {keyboard, "Silence"},
+		driverfake.SaysNeutralFirst:     {microphone, "SilenceEndsASpeak"},
+		driverfake.OutlivesItsStop:      {keyboard, "StopConnectionEnds"},
+		driverfake.TakesAnyLength:       {keyboard, "Bounds"},
+		driverfake.StartsWithoutMemory:  {monitor, "OpenRefused"},
 	}
 	require.Len(t, broken, int(driverfake.LastFault), "every fault has a scenario")
 	for fault, found := range broken {
