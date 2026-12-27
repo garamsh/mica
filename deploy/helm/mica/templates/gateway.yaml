@@ -121,6 +121,9 @@ spec:
             {{- with $gw.transparent.dnsPort }}
             - --transparent-dns-port={{ . }}
             {{- end }}
+            {{- with include "mica.limitedNameArgs" . }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
             {{- with $gw.events.sink }}
             - --events-sink={{ . }}
             {{- end }}
