@@ -16,6 +16,7 @@ use guest_agent::v1alpha1::{
     write_file_request,
 };
 use hyper_util::rt::TokioIo;
+use nix::sys::resource::{Resource, getrlimit, setrlimit};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio::net::{UnixListener, UnixStream};
@@ -821,20 +822,15 @@ async fn ends(pid: i32) -> Result {
 const SIGKILL: i32 = 9;
 const SIGTERM: i32 = 15;
 
-/// The soft limit of descriptors this process was started with.
-fn descriptor_limit_at_start() -> &'static str {
-    static LIMIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LIMIT.get_or_init(descriptor_limit)
-}
-
-fn descriptor_limit() -> String {
-    std::fs::read_to_string("/proc/self/limits")
-        .unwrap_or_default()
-        .lines()
-        .find_map(|line| line.strip_prefix("Max open files"))
-        .and_then(|limits| limits.split_whitespace().next())
-        .unwrap_or_default()
-        .to_owned()
+/// The soft limit of descriptors this process had before its first agent. It is lowered first, so
+/// that a host whose limit is already high still shows whether the agent raises it.
+fn descriptor_limit_at_start() -> u64 {
+    static LIMIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let (soft, hard) = getrlimit(Resource::RLIMIT_NOFILE).unwrap_or_default();
+        let lowered = soft.min(4096);
+        setrlimit(Resource::RLIMIT_NOFILE, lowered, hard).map_or(soft, |()| lowered)
+    })
 }
 
 /// The test's descriptors that serve these processes: the other ends of their standard streams and
@@ -958,10 +954,14 @@ async fn the_agent_raises_its_descriptor_limit_and_a_command_keeps_the_one_it_ha
     let stdout: Vec<u8> = chunks.into_iter().flat_map(|chunk| chunk.data).collect();
     assert_eq!(
         String::from_utf8_lossy(&stdout).trim(),
-        descriptor_limit_at_start()
+        descriptor_limit_at_start().to_string()
     );
-    let raised: u64 = descriptor_limit().parse()?;
-    assert!(raised >= descriptor_limit_at_start().parse()?);
+    // To what the agent asks for, or without the privilege for that to the hard limit.
+    let (raised, hard) = getrlimit(Resource::RLIMIT_NOFILE)?;
+    assert!(
+        raised >= hard.min(65536),
+        "the agent left the limit at {raised}"
+    );
     Ok(())
 }
 
