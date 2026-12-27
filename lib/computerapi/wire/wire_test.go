@@ -107,3 +107,13 @@ func TestUnknownField(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(data, &got))
 	assert.True(t, wire.UnknownField(&got), "a field three messages down")
 }
+
+func TestOriginAllowed(t *testing.T) {
+	listed := []string{"https://screen.example"}
+	for origin, want := range map[string]bool{"https://screen.example": true, "https://page.example": false, "http://screen.example": false, "null": false, "": false} {
+		r := &http.Request{Header: http.Header{"Origin": {origin}}}
+		assert.Equal(t, want, wire.OriginAllowed(r, listed), origin)
+		assert.False(t, wire.OriginAllowed(r, nil), origin)
+	}
+	assert.True(t, wire.OriginAllowed(&http.Request{}, nil), "a program that is no browser names none")
+}

@@ -400,9 +400,13 @@ func (c *session) ends(key string) int {
 	return n
 }
 
+func cancelling(key string) *computerv1alpha1.ControlRequest {
+	return &computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Cancel{Cancel: &computerv1alpha1.Cancel{Key: key}}}
+}
+
 func (c *session) cancel(key string) {
 	c.Helper()
-	c.must(&computerv1alpha1.ControlRequest{Request: &computerv1alpha1.ControlRequest_Cancel{Cancel: &computerv1alpha1.Cancel{Key: key}}})
+	c.must(cancelling(key))
 }
 
 func halting(scope computerv1alpha1.Scope, role computerv1alpha1.Role) *computerv1alpha1.ControlRequest {

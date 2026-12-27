@@ -21,6 +21,9 @@ message Preamble {
   // The device and its version, such as "monitor/v1alpha1".
   string kind = 1;
   Channel channel = 2;
+  // The host's two connections carry the same number, drawn at random and not 0. A new number takes
+  // the place of the pair before it.
+  uint64 pair = 3;
 }
 
 // Channel is what a connection is for.
@@ -63,6 +66,7 @@ message SharedMemory {
   uint64 pool = 1;
   // The device or file to map in the guest.
   string path = 2;
+  // Both as the device's declaration has them.
   uint32 slots = 3;
   uint64 slot_bytes = 4;
 }
@@ -75,7 +79,8 @@ message Configure {
 // Watch turns what the device observes on or off. It is off after Open.
 message Watch {
   oneof watch {
-    // The formats and the readers are the host's own matter; a driver writes FORMAT_XRGB8888.
+    // The formats and the readers are the host's own matter; a driver writes FORMAT_XRGB8888, and
+    // the host makes H.264 of it.
     mica.monitor.v1alpha1.Watch monitor = 1;
     mica.speaker.v1alpha1.Watch speaker = 2;
     mica.elements.v1alpha1.Watch elements = 3;
@@ -118,7 +123,10 @@ message Cancel {
 message KeepAlive {}
 
 // SendWhole asks for a whole frame or tree now, whether or not anything changed.
-message SendWhole {}
+message SendWhole {
+  // Higher than the one before it on this connection; DriverEvent.answers names it.
+  uint64 id = 1;
+}
 
 // ReleaseSlot gives a slot back once the host has copied it.
 message ReleaseSlot {
@@ -172,6 +180,8 @@ message DriverEvent {
   uint64 happened_ns = 2;
   // The actions done since the event before it, which this one may show the effect of.
   repeated uint64 after = 3;
+  // The latest SendWhole this whole frame or tree answers; 0 when it answers none.
+  uint64 answers = 9;
   oneof event {
     mica.monitor.v1alpha1.Frame frame = 4;
     mica.speaker.v1alpha1.Sound sound = 5;
@@ -205,7 +215,8 @@ enum Outcome {
   OUTCOME_CANCELLED = 3;
   // It could not begin within its valid_for. Nothing was done.
   OUTCOME_EXPIRED = 4;
-  // Its epoch is not the device's. Nothing was done.
+  // Its epoch is not the device's, or the device went neutral by itself and was given no new one.
+  // Nothing was done.
   OUTCOME_OLD_EPOCH = 5;
 }
 
@@ -221,7 +232,8 @@ message Applied {
 }
 
 // WentNeutral says the device let everything go by itself, since the host was silent for
-// max_silence. It takes no action until a Stop gives it a new epoch.
+// max_silence. The ends of what it cancelled came before. It ends every Perform as
+// OUTCOME_OLD_EPOCH until a stop gives it a new epoch.
 message WentNeutral {}
 
 // StopRequest is the host's message on the stop connection after the Preamble.

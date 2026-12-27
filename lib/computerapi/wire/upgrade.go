@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/coder/websocket"
@@ -20,12 +21,20 @@ import (
 
 // Accept upgrades a request for one of a session's connections: to a WebSocket, or to the plain
 // framing for a request that came on a Unix socket and asks for it. It answers a request it does not
-// upgrade itself, with status 400 or 426.
-func Accept(w http.ResponseWriter, r *http.Request, limit int) (*Conn, error) {
+// upgrade itself, with status 400 or 426, and with 403 one OriginAllowed refuses.
+func Accept(w http.ResponseWriter, r *http.Request, limit int, origins ...string) (*Conn, error) {
+	if !OriginAllowed(r, origins) {
+		http.Error(w, "the origin is not allowed", http.StatusForbidden)
+		return nil, errors.New("the request came from a browser's page of an origin that is not allowed")
+	}
 	if strings.EqualFold(r.Header.Get("Upgrade"), computerapi.SessionProtocol) {
 		return acceptUnix(w, r, limit)
 	}
-	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{computerapi.SessionProtocol}})
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols: []string{computerapi.SessionProtocol},
+		// The library lets in a page of the computer's own host; OriginAllowed, above, does not.
+		InsecureSkipVerify: true,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("accept the WebSocket: %w", err)
 	}
@@ -35,6 +44,13 @@ func Accept(w http.ResponseWriter, r *http.Request, limit int) (*Conn, error) {
 	}
 	ws.SetReadLimit(int64(limit))
 	return &Conn{ws: ws, max: limit}, nil
+}
+
+// OriginAllowed answers whether r may be upgraded: it names no origin, as no program but a browser
+// does, or one of origins, such as "https://screen.example.com".
+func OriginAllowed(r *http.Request, origins []string) bool {
+	given := r.Header.Values("Origin")
+	return len(given) == 0 || (len(given) == 1 && slices.Contains(origins, given[0]))
 }
 
 func acceptUnix(w http.ResponseWriter, r *http.Request, limit int) (*Conn, error) {

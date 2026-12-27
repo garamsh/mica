@@ -31,12 +31,13 @@ The `ci` dispatch of the commit to be tagged must be green, `e2e` included, befo
 
 ## The tag
 
-Push the release's tag and the runtime API library's tag together, both on that commit:
+Push the release's tag and the tags of the two libraries other repositories require together, all on that commit:
 
 ```
 git tag <tag> <full commit>
 git tag lib/runtimeapi/<tag> <full commit>
-git push origin <tag> lib/runtimeapi/<tag>
+git tag lib/computerapi/<tag> <full commit>
+git push origin <tag> lib/runtimeapi/<tag> lib/computerapi/<tag>
 ```
 
 The push of `<tag>` starts `release.yml`, whose header comment says what it builds, signs and publishes.

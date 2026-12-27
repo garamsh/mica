@@ -93,7 +93,8 @@ const (
 	Outcome_OUTCOME_CANCELLED   Outcome = 3
 	// It could not begin within its valid_for. Nothing was done.
 	Outcome_OUTCOME_EXPIRED Outcome = 4
-	// Its epoch is not the device's. Nothing was done.
+	// Its epoch is not the device's, or the device went neutral by itself and was given no new one.
+	// Nothing was done.
 	Outcome_OUTCOME_OLD_EPOCH Outcome = 5
 )
 
@@ -148,8 +149,11 @@ func (Outcome) EnumDescriptor() ([]byte, []int) {
 type Preamble struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The device and its version, such as "monitor/v1alpha1".
-	Kind          string  `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Channel       Channel `protobuf:"varint,2,opt,name=channel,proto3,enum=mica.driver.v1alpha1.Channel" json:"channel,omitempty"`
+	Kind    string  `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Channel Channel `protobuf:"varint,2,opt,name=channel,proto3,enum=mica.driver.v1alpha1.Channel" json:"channel,omitempty"`
+	// The host's two connections carry the same number, drawn at random and not 0. A new number takes
+	// the place of the pair before it.
+	Pair          uint64 `protobuf:"varint,3,opt,name=pair,proto3" json:"pair,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -196,6 +200,13 @@ func (x *Preamble) GetChannel() Channel {
 		return x.Channel
 	}
 	return Channel_CHANNEL_UNSPECIFIED
+}
+
+func (x *Preamble) GetPair() uint64 {
+	if x != nil {
+		return x.Pair
+	}
+	return 0
 }
 
 // HostMessage is the host's message on the actions connection after the Preamble. The first is
@@ -465,7 +476,8 @@ type SharedMemory struct {
 	// Names it in Slot.pool.
 	Pool uint64 `protobuf:"varint,1,opt,name=pool,proto3" json:"pool,omitempty"`
 	// The device or file to map in the guest.
-	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Both as the device's declaration has them.
 	Slots         uint32 `protobuf:"varint,3,opt,name=slots,proto3" json:"slots,omitempty"`
 	SlotBytes     uint64 `protobuf:"varint,4,opt,name=slot_bytes,json=slotBytes,proto3" json:"slot_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -667,7 +679,8 @@ type isWatch_Watch interface {
 }
 
 type Watch_Monitor struct {
-	// The formats and the readers are the host's own matter; a driver writes FORMAT_XRGB8888.
+	// The formats and the readers are the host's own matter; a driver writes FORMAT_XRGB8888, and
+	// the host makes H.264 of it.
 	Monitor *v1alpha1.Watch `protobuf:"bytes,1,opt,name=monitor,proto3,oneof"`
 }
 
@@ -1023,7 +1036,9 @@ func (*KeepAlive) Descriptor() ([]byte, []int) {
 
 // SendWhole asks for a whole frame or tree now, whether or not anything changed.
 type SendWhole struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Higher than the one before it on this connection; DriverEvent.answers names it.
+	Id            uint64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1056,6 +1071,13 @@ func (x *SendWhole) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SendWhole.ProtoReflect.Descriptor instead.
 func (*SendWhole) Descriptor() ([]byte, []int) {
 	return file_mica_driver_v1alpha1_driver_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SendWhole) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
 }
 
 // ReleaseSlot gives a slot back once the host has copied it.
@@ -1515,6 +1537,8 @@ type DriverEvent struct {
 	HappenedNs uint64 `protobuf:"varint,2,opt,name=happened_ns,json=happenedNs,proto3" json:"happened_ns,omitempty"`
 	// The actions done since the event before it, which this one may show the effect of.
 	After []uint64 `protobuf:"varint,3,rep,packed,name=after,proto3" json:"after,omitempty"`
+	// The latest SendWhole this whole frame or tree answers; 0 when it answers none.
+	Answers uint64 `protobuf:"varint,9,opt,name=answers,proto3" json:"answers,omitempty"`
 	// Types that are valid to be assigned to Event:
 	//
 	//	*DriverEvent_Frame
@@ -1576,6 +1600,13 @@ func (x *DriverEvent) GetAfter() []uint64 {
 		return x.After
 	}
 	return nil
+}
+
+func (x *DriverEvent) GetAnswers() uint64 {
+	if x != nil {
+		return x.Answers
+	}
+	return 0
 }
 
 func (x *DriverEvent) GetEvent() isDriverEvent_Event {
@@ -1920,7 +1951,8 @@ func (*Applied_Microphone) isApplied_Applied() {}
 func (*Applied_Elements) isApplied_Applied() {}
 
 // WentNeutral says the device let everything go by itself, since the host was silent for
-// max_silence. It takes no action until a Stop gives it a new epoch.
+// max_silence. The ends of what it cancelled came before. It ends every Perform as
+// OUTCOME_OLD_EPOCH until a stop gives it a new epoch.
 type WentNeutral struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2052,10 +2084,11 @@ var File_mica_driver_v1alpha1_driver_proto protoreflect.FileDescriptor
 
 const file_mica_driver_v1alpha1_driver_proto_rawDesc = "" +
 	"\n" +
-	"!mica/driver/v1alpha1/driver.proto\x12\x14mica.driver.v1alpha1\x1a\x1egoogle/protobuf/duration.proto\x1a%mica/elements/v1alpha1/elements.proto\x1a%mica/keyboard/v1alpha1/keyboard.proto\x1a)mica/microphone/v1alpha1/microphone.proto\x1a#mica/monitor/v1alpha1/monitor.proto\x1a#mica/pointer/v1alpha1/pointer.proto\x1a#mica/speaker/v1alpha1/speaker.proto\"W\n" +
+	"!mica/driver/v1alpha1/driver.proto\x12\x14mica.driver.v1alpha1\x1a\x1egoogle/protobuf/duration.proto\x1a%mica/elements/v1alpha1/elements.proto\x1a%mica/keyboard/v1alpha1/keyboard.proto\x1a)mica/microphone/v1alpha1/microphone.proto\x1a#mica/monitor/v1alpha1/monitor.proto\x1a#mica/pointer/v1alpha1/pointer.proto\x1a#mica/speaker/v1alpha1/speaker.proto\"k\n" +
 	"\bPreamble\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x127\n" +
-	"\achannel\x18\x02 \x01(\x0e2\x1d.mica.driver.v1alpha1.ChannelR\achannel\"\xd3\x04\n" +
+	"\achannel\x18\x02 \x01(\x0e2\x1d.mica.driver.v1alpha1.ChannelR\achannel\x12\x12\n" +
+	"\x04pair\x18\x03 \x01(\x04R\x04pair\"\xd3\x04\n" +
 	"\vHostMessage\x120\n" +
 	"\x04open\x18\x01 \x01(\v2\x1a.mica.driver.v1alpha1.OpenH\x00R\x04open\x12?\n" +
 	"\tconfigure\x18\x02 \x01(\v2\x1f.mica.driver.v1alpha1.ConfigureH\x00R\tconfigure\x123\n" +
@@ -2105,8 +2138,9 @@ const file_mica_driver_v1alpha1_driver_proto_rawDesc = "" +
 	"\x06action\x18\x02 \x01(\v2\x1e.mica.elements.v1alpha1.ActionR\x06action\"\x18\n" +
 	"\x06Cancel\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\"\v\n" +
-	"\tKeepAlive\"\v\n" +
-	"\tSendWhole\"!\n" +
+	"\tKeepAlive\"\x1b\n" +
+	"\tSendWhole\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\"!\n" +
 	"\vReleaseSlot\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\rR\x04slot\"X\n" +
 	"\x0fMicrophoneSound\x12\x0e\n" +
@@ -2134,12 +2168,13 @@ const file_mica_driver_v1alpha1_driver_proto_rawDesc = "" +
 	"maxSilenceB\r\n" +
 	"\vdescription\"\x1f\n" +
 	"\x05Fault\x12\x16\n" +
-	"\x06detail\x18\x01 \x01(\tR\x06detail\"\x80\x03\n" +
+	"\x06detail\x18\x01 \x01(\tR\x06detail\"\x9a\x03\n" +
 	"\vDriverEvent\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12\x1f\n" +
 	"\vhappened_ns\x18\x02 \x01(\x04R\n" +
 	"happenedNs\x12\x14\n" +
-	"\x05after\x18\x03 \x03(\x04R\x05after\x124\n" +
+	"\x05after\x18\x03 \x03(\x04R\x05after\x12\x18\n" +
+	"\aanswers\x18\t \x01(\x04R\aanswers\x124\n" +
 	"\x05frame\x18\x04 \x01(\v2\x1c.mica.monitor.v1alpha1.FrameH\x00R\x05frame\x124\n" +
 	"\x05sound\x18\x05 \x01(\v2\x1c.mica.speaker.v1alpha1.SoundH\x00R\x05sound\x122\n" +
 	"\x04tree\x18\x06 \x01(\v2\x1c.mica.elements.v1alpha1.TreeH\x00R\x04tree\x128\n" +

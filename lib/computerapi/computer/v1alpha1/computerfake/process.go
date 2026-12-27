@@ -22,10 +22,12 @@ type process struct {
 	// lease is the one it was started under, and leases those each session reaches it by.
 	lease     *lease
 	endOfLife computerv1alpha1.EndOfLife
-	leases    map[*session]*lease
-	killAt    time.Time
-	end       *computerv1alpha1.ProcessEnd
-	ended     time.Time
+	// role is the one it was started in, which outlives the session.
+	role   computerv1alpha1.Role
+	leases map[*session]*lease
+	killAt time.Time
+	end    *computerv1alpha1.ProcessEnd
+	ended  time.Time
 
 	// base is the offset of the first piece that is kept, and next of the next byte.
 	pieces     []piece
@@ -87,7 +89,7 @@ func (p *process) stop() {
 
 func (p *process) status() *computerv1alpha1.Answer {
 	return &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Process{Process: &computerv1alpha1.ProcessStatus{
-		Process: p.id, EarliestOffset: p.base, NextOffset: p.next, InputOffset: p.sent, InputWindow: inputWindow, InputTaken: p.taken, End: p.end,
+		Process: p.id, EarliestOffset: p.base, NextOffset: p.next, InputOffset: p.sent, InputWindow: inputWindow, InputTaken: p.taken, End: p.end, Key: p.start.GetKey(),
 	}}}
 }
 
@@ -117,8 +119,8 @@ func (c *Computer) startProcess(s *session, id uint64, r *computerv1alpha1.Start
 	}
 	life := r.GetEndOfLife()
 	switch {
-	case r.GetKey() == "" || len(r.GetCommand()) == 0 || r.GetCommand()[0] == "":
-		no(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "key and command are required")
+	case r.GetKey() == "" || len(r.GetKey()) > maxKeyBytes || len(r.GetCommand()) == 0 || r.GetCommand()[0] == "":
+		no(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "key, at most 128 bytes, and command are required")
 		return
 	case life != computerv1alpha1.EndOfLife_END_OF_LIFE_LEASE && life != computerv1alpha1.EndOfLife_END_OF_LIFE_ITSELF:
 		no(computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "end_of_life is required")
@@ -147,9 +149,19 @@ func (c *Computer) startProcess(s *session, id uint64, r *computerv1alpha1.Start
 		no(computerv1alpha1.RefusalReason_REFUSAL_REASON_ASLEEP, "")
 		return
 	}
+	running := 0
+	for _, p := range c.procs {
+		if p.end == nil {
+			running++
+		}
+	}
+	if running >= maxProcesses && !c.faults[faultBoundsNothing] {
+		no(computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many processes run")
+		return
+	}
 	p := &process{
 		c: c, id: "process-" + strconv.FormatUint(c.next(), 10), owner: s.caller, start: proto.CloneOf(r),
-		lease: l, endOfLife: life, leases: map[*session]*lease{}, closed: !r.GetTakesInput(),
+		lease: l, endOfLife: life, role: l.role, leases: map[*session]*lease{}, closed: !r.GetTakesInput(),
 	}
 	p.prog = &program{write: p.write, done: p.done}
 	c.procs[p.id] = p
@@ -186,6 +198,20 @@ func (c *Computer) attachProcess(s *session, id uint64, r *computerv1alpha1.Atta
 		}
 	}
 	s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_GONE, "no such process")
+}
+
+func (c *Computer) listProcesses(s *session, id uint64, r *computerv1alpha1.ListProcesses) {
+	if _, refused := s.processLease(r.GetLease()); refused != nil {
+		s.refuse(id, refused.GetReason(), refused.GetDetail())
+		return
+	}
+	list := &computerv1alpha1.ProcessList{}
+	for _, p := range c.procs {
+		if p.owner.same(s.caller) || c.faults[faultShowsOthersProcesses] {
+			list.Processes = append(list.Processes, p.status().GetProcess())
+		}
+	}
+	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Processes{Processes: list}})
 }
 
 func (c *Computer) signalProcess(s *session, id uint64, r *computerv1alpha1.SignalProcess) {

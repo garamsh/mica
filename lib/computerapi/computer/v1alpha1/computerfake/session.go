@@ -3,6 +3,7 @@ package computerfake
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -22,15 +23,20 @@ type session struct {
 	id     string
 	token  string
 	caller Caller
-	// url is the control connection's, for the proof of a renewal; bearer says that the session was
-	// opened with a token.
+	// url is the control connection's, for the proof of a renewal; bearer is the token last given, empty
+	// for a session that was opened with none.
 	url    string
-	bearer bool
+	bearer string
 	nonce  string
+	until  time.Time
+	// role is the one role of the session, once a request named it.
+	role computerv1alpha1.Role
 
 	conn   *wire.Conn
 	ended  bool
 	outbox []outgoing
+	// unread is how many bytes wait in outbox.
+	unread int
 	// sequences counts the events of each stream.
 	sequences map[string]uint64
 
@@ -38,7 +44,7 @@ type session struct {
 	halted bool
 	leases map[string]*lease
 	acts   map[string]*action
-	// observed are the last observations, oldest first.
+	// observed are the observations that may still be named, oldest first.
 	observed []*observation
 	lastObs  uint64
 
@@ -54,6 +60,7 @@ type session struct {
 type outgoing struct {
 	msg    *computerv1alpha1.ControlMessage
 	latest string
+	size   int
 }
 
 type lease struct {
@@ -71,6 +78,7 @@ type lease struct {
 
 type observation struct {
 	id         uint64
+	sent       time.Time
 	generation uint64
 	// serial is the desk's change the observation shows, up to it.
 	serial uint64
@@ -83,17 +91,17 @@ func refusal(reason computerv1alpha1.RefusalReason, detail string) *computerv1al
 	return &computerv1alpha1.Refusal{Reason: reason, Detail: detail}
 }
 
-func (c *Computer) openSession(conn *wire.Conn, caller Caller, url string, bearer bool) *session {
+func (c *Computer) openSession(conn *wire.Conn, caller Caller, url, bearer string) *session {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := &session{
-		c: c, id: rand.Text(), token: rand.Text(), caller: caller, url: url, bearer: bearer, nonce: rand.Text(), conn: conn, epoch: 1,
+		c: c, id: rand.Text(), token: rand.Text(), caller: caller, url: url, bearer: bearer, nonce: rand.Text(), conn: conn, epoch: 1, until: time.Now().Add(c.opts.SessionTTL),
 		sequences: map[string]uint64{}, leases: map[string]*lease{}, acts: map[string]*action{},
 		mediaSeq: map[string]uint64{}, readers: map[string]*reader{}, procs: map[string]*process{},
 	}
 	c.sessions[s.id] = s
 	s.push(&computerv1alpha1.ControlMessage{Message: &computerv1alpha1.ControlMessage_Welcome{Welcome: &computerv1alpha1.Welcome{
-		Session: s.id, MediaToken: s.token, Epoch: s.epoch, State: c.state(), NowNs: c.nowNS(), Nonce: s.nonce,
+		Session: s.id, MediaToken: s.token, Epoch: s.epoch, State: c.state(), NowNs: c.nowNS(), Nonce: s.nonce, SessionTtl: durationpb.New(c.opts.SessionTTL),
 	}}}, "")
 	if c.closed {
 		c.endSession(s)
@@ -124,9 +132,21 @@ func (c *Computer) endSession(s *session) {
 
 func (s *session) push(m *computerv1alpha1.ControlMessage, latest string) {
 	if latest != "" {
-		s.outbox = slices.DeleteFunc(s.outbox, func(o outgoing) bool { return o.latest == latest })
+		s.outbox = slices.DeleteFunc(s.outbox, func(o outgoing) bool {
+			if o.latest != latest {
+				return false
+			}
+			s.unread -= o.size
+			return true
+		})
 	}
-	s.outbox = append(s.outbox, outgoing{msg: m, latest: latest})
+	o := outgoing{msg: m, latest: latest, size: proto.Size(m)}
+	s.outbox = append(s.outbox, o)
+	s.unread += o.size
+	if s.unread > maxUnread && !s.c.faults[faultBoundsNothing] {
+		// Its reader sees the end and ends the session.
+		_ = s.conn.Close()
+	}
 	s.c.changed.Broadcast()
 }
 
@@ -176,6 +196,7 @@ func (s *session) sendControl() {
 			return
 		}
 		m := s.outbox[0].msg
+		s.unread -= s.outbox[0].size
 		s.outbox = s.outbox[1:]
 		c.mu.Unlock()
 		if err := s.conn.Send(m); err != nil {
@@ -215,6 +236,27 @@ func (c *Computer) decide(asks []Ask) Decision {
 	return worst
 }
 
+// lapsed answers whether the credential the session last gave has expired.
+func (s *session) lapsed() bool {
+	return s.bearer != "" && s.c.expired[s.bearer] && !s.c.faults[faultTakesAnExpiredCredential]
+}
+
+// needsCredential answers whether req may not be asked with a credential that expired.
+func needsCredential(req *computerv1alpha1.ControlRequest) bool {
+	switch r := req.GetRequest().(type) {
+	case *computerv1alpha1.ControlRequest_Renew, *computerv1alpha1.ControlRequest_Cancel, *computerv1alpha1.ControlRequest_ReleaseLease:
+		return false
+	case *computerv1alpha1.ControlRequest_Halt:
+		return r.Halt.GetScope() != computerv1alpha1.Scope_SCOPE_SESSION
+	}
+	return true
+}
+
+// hasOtherRole answers whether the session took a request that names the role that is not role.
+func (s *session) hasOtherRole(role computerv1alpha1.Role) bool {
+	return s.role != 0 && s.role != role && !s.c.faults[faultTakesBothRoles]
+}
+
 // control does what req asks, and answers false when the session is over.
 func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) bool {
 	if req.GetId() == 0 {
@@ -226,14 +268,22 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 		s.refuse(req.GetId(), computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, "")
 		return true
 	}
+	c.mu.Lock()
+	if needsCredential(req) && s.lapsed() {
+		s.refuse(req.GetId(), computerv1alpha1.RefusalReason_REFUSAL_REASON_CREDENTIAL_EXPIRED, "")
+		c.mu.Unlock()
+		return true
+	}
+	c.mu.Unlock()
 	// The policy is asked before the computer is locked.
 	decision := Allow
 	var renewals map[string]Decision
+	var renewed error
 	switch r := req.GetRequest().(type) {
 	case *computerv1alpha1.ControlRequest_Acquire:
 		decision = c.decide(asks(s.caller, r.Acquire.GetRole(), r.Acquire.GetCapability(), r.Acquire.GetMode() == computerv1alpha1.Mode_MODE_CONTROL))
 	case *computerv1alpha1.ControlRequest_Renew:
-		renewals = c.renewals(s)
+		renewals, renewed = c.renewals(s), c.checkRenewal(s, r.Renew)
 	case *computerv1alpha1.ControlRequest_Halt:
 		if r.Halt.GetScope() == computerv1alpha1.Scope_SCOPE_COMPUTER {
 			decision = c.decide([]Ask{{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: r.Halt.GetRole()}, {Caller: s.caller, Action: computerapi.ActionHalt}})
@@ -264,7 +314,7 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 	case *computerv1alpha1.ControlRequest_Acquire:
 		c.acquire(s, id, r.Acquire)
 	case *computerv1alpha1.ControlRequest_Renew:
-		c.renew(s, id, r.Renew, renewals)
+		return c.renew(s, id, r.Renew, renewed, renewals)
 	case *computerv1alpha1.ControlRequest_ReleaseLease:
 		l := s.leases[r.ReleaseLease.GetLease()]
 		if l == nil {
@@ -289,6 +339,8 @@ func (c *Computer) control(s *session, req *computerv1alpha1.ControlRequest) boo
 		c.attachProcess(s, id, r.AttachProcess)
 	case *computerv1alpha1.ControlRequest_SignalProcess:
 		c.signalProcess(s, id, r.SignalProcess)
+	case *computerv1alpha1.ControlRequest_ListProcesses:
+		c.listProcesses(s, id, r.ListProcesses)
 	default:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the request is empty")
 	}
@@ -320,6 +372,18 @@ func (c *Computer) acquire(s *session, id uint64, r *computerv1alpha1.Acquire) {
 		invalid("only a watch has what a watch needs")
 		return
 	}
+	if s.hasOtherRole(r.GetRole()) {
+		invalid("the session has the other role")
+		return
+	}
+	if d != nil && !d.restarts.IsZero() {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_DEVICE_DOWN, "")
+		return
+	}
+	if len(s.leases) >= maxLeases && !c.faults[faultBoundsNothing] {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_LIMIT, "too many leases")
+		return
+	}
 	if control && !controllable(r.GetCapability()) {
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_UNSUPPORTED, "the device takes no action")
 		return
@@ -345,6 +409,7 @@ func (c *Computer) acquire(s *session, id uint64, r *computerv1alpha1.Acquire) {
 		}
 	}
 	c.wake()
+	s.role = l.role
 	l.until = time.Now().Add(l.ttl)
 	s.leases[l.id] = l
 	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Acquired{Acquired: got}})
@@ -364,7 +429,8 @@ func (c *Computer) renewals(s *session) map[string]Decision {
 	c.mu.Lock()
 	leases := slices.Collect(maps.Values(s.leases))
 	c.mu.Unlock()
-	got := map[string]Decision{}
+	// The session itself is asked for under the empty name.
+	got := map[string]Decision{"": c.ask(Ask{Caller: s.caller, Action: computerapi.ActionDescribe})}
 	for _, l := range leases {
 		if c.faults[faultRenewalAsksNobody] {
 			got[l.id] = Allow
@@ -375,24 +441,40 @@ func (c *Computer) renewals(s *session) map[string]Decision {
 	return got
 }
 
-func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, decisions map[string]Decision) {
-	if s.bearer {
-		caller, err := c.callerOf(r.GetToken(), r.GetProof(), s.url, s.nonce)
-		if err != nil || !caller.same(s.caller) {
-			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, "the credential is not the session's caller's")
-			return
+// checkRenewal answers why the credential of a renewal is not one, or nil.
+func (c *Computer) checkRenewal(s *session, r *computerv1alpha1.Renew) error {
+	c.mu.Lock()
+	bearer, nonce := s.bearer, s.nonce
+	c.mu.Unlock()
+	if bearer == "" {
+		if r.GetToken() != "" {
+			return errors.New("the session was opened with no token")
 		}
-	} else if r.GetToken() != "" {
-		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the session was opened with no token")
-		return
+		return nil
+	}
+	caller, err := c.callerOf(r.GetToken(), r.GetProof(), s.url, nonce)
+	if err == nil && !caller.same(s.caller) {
+		err = errors.New("the credential is not the session's caller's")
+	}
+	return err
+}
+
+// renew extends the session and its leases, and answers false when the session is over.
+func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, invalid error, decisions map[string]Decision) bool {
+	if invalid != nil {
+		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, invalid.Error())
+		return true
 	}
 	for _, d := range decisions {
 		if d == Unavailable {
 			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_POLICY_UNAVAILABLE, "")
-			return
+			return true
 		}
 	}
-	s.nonce = rand.Text()
+	if decisions[""] == Refuse && !c.faults[faultRenewalAsksNobody] {
+		return false
+	}
+	s.nonce, s.bearer, s.until = rand.Text(), r.GetToken(), time.Now().Add(c.opts.SessionTTL)
 	got := &computerv1alpha1.Renewed{NowNs: c.nowNS(), Nonce: s.nonce}
 	now := time.Now()
 	var lost []*lease
@@ -411,6 +493,7 @@ func (c *Computer) renew(s *session, id uint64, r *computerv1alpha1.Renew, decis
 	for _, l := range lost {
 		c.loseLease(l, computerv1alpha1.LeaseLostReason_LEASE_LOST_REASON_FORBIDDEN)
 	}
+	return true
 }
 
 func (c *Computer) loseLease(l *lease, reason computerv1alpha1.LeaseLostReason) {
@@ -500,23 +583,33 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 	switch r.GetScope() {
 	case computerv1alpha1.Scope_SCOPE_SESSION:
 		s.halted = true
-		c.stopSession(s, func(*lease) bool { return true })
+		c.stopSession(s)
 	case computerv1alpha1.Scope_SCOPE_COMPUTER:
 		if !validRole(r.GetRole()) {
 			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "role is required")
 			return
 		}
+		if s.hasOtherRole(r.GetRole()) {
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the session has the other role")
+			return
+		}
+		s.role = r.GetRole()
 		// A person's halt is not made an agent's by a later one.
 		if c.haltedBy != person {
 			c.haltedBy = r.GetRole()
 		}
 		for _, other := range c.sessions {
-			ofAgent := func(l *lease) bool { return l.role == agent }
-			if slices.ContainsFunc(slices.Collect(maps.Values(other.leases)), ofAgent) {
-				c.stopSession(other, ofAgent)
-				if other != s {
-					other.event("computer", &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_EpochRaised{EpochRaised: &computerv1alpha1.EpochRaised{Epoch: other.epoch}}}, "epoch")
-				}
+			if other.role != agent {
+				continue
+			}
+			c.stopSession(other)
+			if other != s {
+				other.event("computer", &computerv1alpha1.ControlEvent{Event: &computerv1alpha1.ControlEvent_EpochRaised{EpochRaised: &computerv1alpha1.EpochRaised{Epoch: other.epoch}}}, "epoch")
+			}
+		}
+		for _, p := range c.procs {
+			if p.role == agent && !c.faults[faultHaltLeavesDetached] {
+				p.stop()
 			}
 		}
 		for call := range c.calls {
@@ -537,23 +630,21 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Halted{Halted: &computerv1alpha1.Halted{Epoch: s.epoch}}})
 }
 
-// stopSession ends what the leases that in answers for have under way, and raises the epoch.
-func (c *Computer) stopSession(s *session, in func(*lease) bool) {
+// stopSession ends what the session has under way, and raises its epoch.
+func (c *Computer) stopSession(s *session) {
 	if !c.faults[faultHaltKeepsEpoch] {
 		s.epoch++
 	}
 	for _, d := range c.devices {
-		c.cancelActions(d, func(a *action) bool { return a.s == s && in(a.lease) })
+		c.cancelActions(d, func(a *action) bool { return a.s == s })
 		for role, l := range d.held {
-			if l.s == s && in(l) && (role == person || c.personSince.IsZero()) {
+			if l.s == s && (role == person || c.personSince.IsZero()) {
 				c.neutral(d)
 			}
 		}
 	}
 	for _, p := range s.procs {
-		if in(p.leases[s]) {
-			p.stop()
-		}
+		p.stop()
 	}
 }
 
@@ -562,10 +653,15 @@ func (c *Computer) resume(s *session, id uint64, r *computerv1alpha1.Resume) {
 	case computerv1alpha1.Scope_SCOPE_SESSION:
 		s.halted = false
 	case computerv1alpha1.Scope_SCOPE_COMPUTER:
+		if !validRole(r.GetRole()) || s.hasOtherRole(r.GetRole()) {
+			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "the role is required, and is the session's")
+			return
+		}
 		if c.haltedBy == person && r.GetRole() != person && !c.faults[faultAgentResumesAPersonsHalt] {
 			s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_FORBIDDEN, "a person halted the computer")
 			return
 		}
+		s.role = r.GetRole()
 		c.haltedBy = computerv1alpha1.Role_ROLE_UNSPECIFIED
 		c.tellState()
 	default:

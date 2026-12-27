@@ -41,10 +41,20 @@ var faultNames = map[string]Fault{
 	"an action ends twice":                   faultEndsTwice,
 	"the guest's word is told as the host's": faultSaysHostForGuest,
 	"a bound token needs no proof":           faultTakesAnyProof,
+
+	"the end of a device keeps the generation": faultDeviceEndKeepsGeneration,
+	"a halt leaves a detached process":         faultHaltLeavesDetached,
+	"an old observation is forgotten":          faultForgetsObservations,
+	"a session needs no renewal":               faultSessionNeedsNoRenewal,
+	"an expired credential is taken":           faultTakesAnExpiredCredential,
+	"a session takes both roles":               faultTakesBothRoles,
+	"nothing is bounded":                       faultBoundsNothing,
+	"a browser's page is let in":               faultLetsPagesIn,
+	"new media begins anywhere":                faultNewMediaBeginsAnywhere,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultTakesAnyProof; f++ {
+	for f := faultLeaseNeverEnds; f <= faultNewMediaBeginsAnywhere; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f

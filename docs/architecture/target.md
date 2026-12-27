@@ -87,7 +87,7 @@ A driver is a workspace plugin whose config also declares its devices: a kind, v
 | Where | Binding |
 |---|---|
 | Same host | a Unix socket; MICA hands its frame slots as sealed, read-only descriptors and takes a slot back when the client releases it |
-| Over a network | WebSocket, which browsers and today's terminal call already use, one connection for control and one for media so video never delays a stop; video is H.264 |
+| Over a network | WebSocket, which browsers and today's terminal call already use, one connection for control and one for media so video never delays a stop; video is H.264, made on the host once for a computer's screen. A browser's page goes through a program of its own server |
 | Later, for poor networks | WebRTC can join as a third binding |
 
 On a cluster, garam asks for a body on its computer's node as a preference, not a condition.

@@ -24,7 +24,10 @@ import (
 )
 
 // base are the capabilities whose calls are those of the node API, version v1.
-var base = []string{"exec/v1", "terminal/v1", "files/v1", "ports/v1", "sleep/v1"}
+var base = []string{
+	computerapi.CapabilityExec, computerapi.CapabilityTerminal, computerapi.CapabilityFiles, computerapi.CapabilityPorts,
+	computerapi.CapabilitySleep,
+}
 
 // call is an exec or a terminal that runs.
 type call struct {

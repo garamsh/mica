@@ -97,6 +97,9 @@ func (c *Computer) authenticate(r *http.Request) (Caller, error) {
 // callerOf answers who token speaks for, once its proof is checked where it is bound to a key.
 func (c *Computer) callerOf(token, proof, url, nonce string) (Caller, error) {
 	caller, ok := c.opts.Callers[token]
+	c.mu.Lock()
+	ok = ok && !c.expired[token]
+	c.mu.Unlock()
 	if !ok {
 		return Caller{}, errors.New("the token does not verify")
 	}
@@ -121,13 +124,35 @@ func (c *Computer) serveDescribe(w http.ResponseWriter, r *http.Request, _ Calle
 	_, _ = w.Write(data)
 }
 
+// refuseUpgrade refuses an upgrade a page of a browser asks for, unless its origin is listed.
+func (c *Computer) refuseUpgrade(w http.ResponseWriter, r *http.Request) bool {
+	c.mu.Lock()
+	allowed := wire.OriginAllowed(r, c.opts.Origins) || c.faults[faultLetsPagesIn]
+	c.mu.Unlock()
+	if !allowed {
+		refuseHTTP(w, http.StatusForbidden, computerapi.ProblemOrigin, "")
+	}
+	return !allowed
+}
+
 func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller Caller) {
-	conn, err := wire.Accept(w, r, wire.MaxControl)
+	if c.refuseUpgrade(w, r) {
+		return
+	}
+	c.mu.Lock()
+	full := len(c.sessions) >= maxSessions && !c.faults[faultBoundsNothing]
+	c.mu.Unlock()
+	if full {
+		refuseHTTP(w, http.StatusTooManyRequests, computerapi.ProblemLimit, "too many sessions")
+		return
+	}
+	conn, err := wire.Accept(w, r, wire.MaxControl, r.Header.Get("Origin"))
 	if err != nil {
 		return
 	}
 	defer conn.Close()
-	s := c.openSession(conn, caller, requestURL(r), r.Header.Get("Authorization") != "")
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	s := c.openSession(conn, caller, requestURL(r), token)
 	defer func() {
 		c.mu.Lock()
 		c.endSession(s)
@@ -146,7 +171,10 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 }
 
 func (c *Computer) serveMedia(w http.ResponseWriter, r *http.Request, caller Caller) {
-	conn, err := wire.Accept(w, r, wire.MaxMedia)
+	if c.refuseUpgrade(w, r) {
+		return
+	}
+	conn, err := wire.Accept(w, r, wire.MaxMedia, r.Header.Get("Origin"))
 	if err != nil {
 		return
 	}

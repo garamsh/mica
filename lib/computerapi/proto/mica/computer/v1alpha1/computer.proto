@@ -14,10 +14,12 @@ import "mica/speaker/v1alpha1/speaker.proto";
 
 option go_package = "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1;computerv1alpha1";
 
-// Role is who a client acts as.
+// Role says whether a person is at the device now, and nothing else about the client.
 enum Role {
   ROLE_UNSPECIFIED = 0;
+  // The client passes on what a person does as they do it.
   ROLE_PERSON = 1;
+  // Everything else, a script among them.
   ROLE_AGENT = 2;
 }
 
@@ -33,10 +35,11 @@ enum Power {
 // State is what is true of the whole computer now.
 message State {
   Power power = 1;
-  // Goes up by at least one when what a client saw may no longer hold: a resize, a wake, a
-  // person taking the devices.
+  // Goes up by at least one when what a client saw may no longer hold: a resize, a wake, the
+  // end of a device's program, a person taking the devices.
   uint64 generation = 2;
-  // The role that halted the computer; unspecified while it is not halted.
+  // The role that halted the computer; unspecified while it is not halted. A person's halt stays a
+  // person's when an agent halts after.
   Role halted_by = 3;
   // True while a person has the devices, so an agent's actions are refused.
   bool person_active = 4;
@@ -53,7 +56,7 @@ message Description {
 // Capability is one thing the computer can do.
 message Capability {
   // The capability and its version, such as "exec/v1", "process/v1alpha1" or
-  // "monitor/v1alpha1".
+  // "monitor/v1alpha1". "session/v1alpha1" is one.
   string name = 1;
   // What this computer offers of it, for the capabilities that say more than their name.
   oneof detail {
