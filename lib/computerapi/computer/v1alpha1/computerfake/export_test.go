@@ -79,10 +79,11 @@ var faultNames = map[string]Fault{
 	"an expired lease leaves its process":         faultExpiredLeaseLeavesItsProcess,
 	"media goes on with an expired credential":    faultMediaOutlivesTheCredential,
 	"a signal needs no lease":                     faultSignalNeedsNoLease,
+	"a message has no bound":                      faultTakesAnyLength,
 }
 
 func init() {
-	for f := faultLeaseNeverEnds; f <= faultSignalNeedsNoLease; f++ {
+	for f := faultLeaseNeverEnds; f <= faultTakesAnyLength; f++ {
 		found := false
 		for _, named := range faultNames {
 			found = found || named == f

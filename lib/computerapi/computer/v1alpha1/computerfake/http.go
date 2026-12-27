@@ -198,7 +198,13 @@ func (c *Computer) serveControl(w http.ResponseWriter, r *http.Request, caller C
 		refuseHTTP(w, http.StatusTooManyRequests, computerapi.ProblemLimit, "too many sessions")
 		return
 	}
-	conn, err := wire.Accept(w, r, wire.MaxControl, r.Header.Get("Origin"))
+	limit := wire.MaxControl
+	c.mu.Lock()
+	if c.faults[faultTakesAnyLength] {
+		limit *= 2
+	}
+	c.mu.Unlock()
+	conn, err := wire.Accept(w, r, limit, r.Header.Get("Origin"))
 	if err != nil {
 		return
 	}

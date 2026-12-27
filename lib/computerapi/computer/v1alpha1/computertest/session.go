@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/garamsh/mica/lib/computerapi"
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
@@ -301,7 +302,12 @@ func checkUnknownFields(s *suite) {
 }
 
 func checkBounds(s *suite) {
-	for what, data := range map[string][]byte{"a message above the bound": make([]byte, wire.MaxControl+1), "bytes that are no message": {0xff, 0xff}} {
+	// But for its length it would be refused as the one at the end is.
+	ask := acquire(strings.Repeat("a", wire.MaxControl), agent, controlling)
+	ask.Id = 1
+	long, err := proto.Marshal(ask)
+	require.NoError(s, err)
+	for what, data := range map[string][]byte{"a message above the bound": long, "bytes that are no message": {0xff, 0xff}} {
 		c := s.open(s.Agent)
 		// The computer may end the connection before it took all of it.
 		_ = c.conn.SendBytes(data)
