@@ -37,6 +37,15 @@ jobs:
         with:
           path: tooling/k3s/target
           key: k3s-${{ runner.os }}-${{ runner.arch }}-${{ steps.k3s.outputs.key }}
+      # The registry's release and the tests' images it serves (e2e/kubernetes/registry.sh), so that
+      # a run asks an outside registry only when a pin changed. Both are checked by digest on each use.
+      - name: Key the tests' images
+        id: images
+        run: echo "key=$(grep -hE '^REGISTRY_[A-Z0-9_]+=|@sha256:' e2e/kubernetes/registry.sh e2e/kubernetes/cluster_test.go | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/test-images
+          key: test-images-${{ runner.os }}-${{ runner.arch }}-${{ steps.images.outputs.key }}
       # The guest kernel ci.yml's jobs keep, under the same key.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
