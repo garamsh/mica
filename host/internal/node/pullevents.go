@@ -37,8 +37,8 @@ const (
 )
 
 // pullProgressRelease is the release of the runtime API that added Get image
-// pull (RA-203).
-const pullProgressRelease = 19
+// pull (RA-205).
+const pullProgressRelease = 21
 
 // pullEventTimeout bounds the recording of the event of a pull an attempt gave
 // up on, whose own context has ended.

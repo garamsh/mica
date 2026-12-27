@@ -73,7 +73,7 @@ service RuntimeService {
 
   // Images.
   rpc PullImage(PullImageRequest) returns (PullImageResponse);
-  // Release 19 (runtime-api.md, RA-203).
+  // Release 21 (runtime-api.md, RA-205).
   rpc GetImagePull(GetImagePullRequest) returns (GetImagePullResponse);
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
   rpc RemoveImage(RemoveImageRequest) returns (RemoveImageResponse);

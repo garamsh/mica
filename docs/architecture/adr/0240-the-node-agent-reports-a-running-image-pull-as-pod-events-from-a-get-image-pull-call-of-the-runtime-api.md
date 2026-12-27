@@ -11,7 +11,7 @@ Alternatives: an event of the node agent's own that says only that a pull runs a
 
 ## Decision
 
-The runtime API gets **Get image pull** (release 19): by digest, it answers how many of the image's layer bytes the running pull has read and how many its manifest names, and nothing when the node runs no pull of the digest. While its own Pull image call runs, the node agent records an event of reason `PullingImage` on the Pod after 5 seconds, again 30 seconds later, and then after twice the wait each time up to 5 minutes, naming the image and, from a node of release 19, how far it is. An attempt that ends before its pull does records a warning that a pull running on the node goes on, unless the Pod is gone, and returns that as its error.
+The runtime API gets **Get image pull** (release 21): by digest, it answers how many of the image's layer bytes the running pull has read and how many its manifest names, and nothing when the node runs no pull of the digest. While its own Pull image call runs, the node agent records an event of reason `PullingImage` on the Pod after 5 seconds, again 30 seconds later, and then after twice the wait each time up to 5 minutes, naming the image and, from a node of release 21, how far it is. An attempt that ends before its pull does records a warning that a pull running on the node goes on, unless the Pod is gone, and returns that as its error.
 
 ## Consequences
 

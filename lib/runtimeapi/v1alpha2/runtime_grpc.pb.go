@@ -139,7 +139,7 @@ type RuntimeServiceClient interface {
 	Console(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ConsoleRequest, ConsoleResponse], error)
 	// Images.
 	PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*PullImageResponse, error)
-	// Release 19 (runtime-api.md, RA-203).
+	// Release 21 (runtime-api.md, RA-205).
 	GetImagePull(ctx context.Context, in *GetImagePullRequest, opts ...grpc.CallOption) (*GetImagePullResponse, error)
 	ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error)
 	RemoveImage(ctx context.Context, in *RemoveImageRequest, opts ...grpc.CallOption) (*RemoveImageResponse, error)
@@ -829,7 +829,7 @@ type RuntimeServiceServer interface {
 	Console(grpc.BidiStreamingServer[ConsoleRequest, ConsoleResponse]) error
 	// Images.
 	PullImage(context.Context, *PullImageRequest) (*PullImageResponse, error)
-	// Release 19 (runtime-api.md, RA-203).
+	// Release 21 (runtime-api.md, RA-205).
 	GetImagePull(context.Context, *GetImagePullRequest) (*GetImagePullResponse, error)
 	ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error)
 	RemoveImage(context.Context, *RemoveImageRequest) (*RemoveImageResponse, error)
