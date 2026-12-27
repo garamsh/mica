@@ -239,6 +239,25 @@ func (c *Computer) decide(ctx context.Context, p Principal, asks ...Ask) Decisio
 	return worst
 }
 
+// Description is what describe answers of the sessions: the computer's id, its state, and
+// session/v1alpha1 and process/v1alpha1, after base, the capabilities of the base calls (CC-7). It
+// wakes no computer and keeps none awake (CC-8).
+func (c *Computer) Description(id string, base []string) *computerv1alpha1.Description {
+	c.mu.Lock()
+	d := &computerv1alpha1.Description{Id: id, State: c.state()}
+	c.mu.Unlock()
+	for _, name := range append(slices.Clone(base), computerapi.CapabilitySession) {
+		d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{Name: name})
+	}
+	d.Capabilities = append(d.Capabilities, &computerv1alpha1.Capability{
+		Name: computerapi.CapabilityProcess,
+		Detail: &computerv1alpha1.Capability_Process{
+			Process: &computerv1alpha1.ProcessDescription{KeptOutputBytes: c.processes.KeptBytes()},
+		},
+	})
+	return d
+}
+
 func (c *Computer) nowNS() uint64 { return uint64(time.Since(c.made)) }
 
 func (c *Computer) state() *computerv1alpha1.State {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
 )
 
 const (
@@ -142,6 +143,11 @@ func (m *Media) refuse(id uint64, r *computerv1alpha1.Refusal) {
 func (m *Media) Handle(req *computerv1alpha1.MediaRequest) {
 	m.s.c.mu.Lock()
 	var refused *computerv1alpha1.Refusal
+	if wire.UnknownField(req) {
+		m.s.c.mu.Unlock()
+		m.refuse(req.GetId(), refusal(computerv1alpha1.RefusalReason_REFUSAL_REASON_UNKNOWN_FIELD, ""))
+		return
+	}
 	switch r := req.GetRequest().(type) {
 	case *computerv1alpha1.MediaRequest_ReadProcess:
 		refused = m.read(r.ReadProcess)
