@@ -80,6 +80,9 @@ type Options struct {
 	// HTTPClient carries every request; nil is a client with the default
 	// transport. Registries are reached over HTTPS only.
 	HTTPClient *http.Client
+	// Mirrors maps a registry, named as a reference names it, to the servers
+	// asked for its manifests and blobs before it, in order.
+	Mirrors map[string][]Mirror
 }
 
 // Registry is an image.Registry over OCI distribution registries.
@@ -89,7 +92,8 @@ type Registry struct {
 	// client serves every call that brings no credential for its registry,
 	// with the node's own credentials and one token cache. A call that does
 	// is served by a client of its own (clientFor).
-	client *auth.Client
+	client  *auth.Client
+	mirrors map[string][]mirrorClient
 }
 
 // New returns a Registry.
@@ -100,6 +104,12 @@ func New(opts Options) *Registry {
 	}
 	r := &Registry{httpClient: httpClient, node: opts.Credentials}
 	r.client = r.newClient(false)
+	r.mirrors = make(map[string][]mirrorClient, len(opts.Mirrors))
+	for registry, mirrors := range opts.Mirrors {
+		for _, m := range mirrors {
+			r.mirrors[registry] = append(r.mirrors[registry], r.newMirrorClient(registry, m))
+		}
+	}
 	return r
 }
 
@@ -145,12 +155,24 @@ func (r *Registry) clientFor(ctx context.Context, ref image.Reference) *auth.Cli
 	return own.(*auth.Client)
 }
 
-// Manifest implements image.Registry.
+// Manifest implements image.Registry. Before a mirror is asked, the registry
+// says whether the pull may read the manifest, as it would without one.
 func (r *Registry) Manifest(ctx context.Context, ref image.Reference, platform image.Platform) (image.Manifest, error) {
-	repo, err := r.repository(ctx, ref)
+	sources, err := r.sources(ctx, ref)
 	if err != nil {
 		return image.Manifest{}, err
 	}
+	if len(sources) > 1 {
+		if err := r.Check(ctx, ref); err != nil {
+			return image.Manifest{}, err
+		}
+	}
+	return fromFirst(ctx, sources, func(repo *remote.Repository) (image.Manifest, error) {
+		return manifest(ctx, repo, ref, platform)
+	})
+}
+
+func manifest(ctx context.Context, repo *remote.Repository, ref image.Reference, platform image.Platform) (image.Manifest, error) {
 	desc, body, err := repo.Manifests().FetchReference(ctx, string(ref.Digest))
 	if err != nil {
 		return image.Manifest{}, fail(ctx, "fetch the manifest", err)
@@ -183,7 +205,7 @@ func (r *Registry) Manifest(ctx context.Context, ref image.Reference, platform i
 
 // Config implements image.Registry.
 func (r *Registry) Config(ctx context.Context, ref image.Reference, config image.Descriptor) (image.Config, error) {
-	repo, err := r.repository(ctx, ref)
+	sources, err := r.sources(ctx, ref)
 	if err != nil {
 		return image.Config{}, err
 	}
@@ -191,6 +213,12 @@ func (r *Registry) Config(ctx context.Context, ref image.Reference, config image
 	if err != nil {
 		return image.Config{}, err
 	}
+	return fromFirst(ctx, sources, func(repo *remote.Repository) (image.Config, error) {
+		return configOf(ctx, repo, desc)
+	})
+}
+
+func configOf(ctx context.Context, repo *remote.Repository, desc ocispec.Descriptor) (image.Config, error) {
 	body, err := repo.Blobs().Fetch(ctx, desc)
 	if err != nil {
 		return image.Config{}, fail(ctx, "fetch the config", err)
@@ -209,15 +237,16 @@ func (r *Registry) Config(ctx context.Context, ref image.Reference, config image
 		}
 	}
 	if err := json.Unmarshal(content, &decoded); err != nil {
-		return image.Config{}, fmt.Errorf("decode the config %s: %v", config.Digest, err)
+		return image.Config{}, fmt.Errorf("decode the config %s: %v", desc.Digest, err)
 	}
 	c := decoded.Config
 	return image.Config{Entrypoint: c.Entrypoint, Cmd: c.Cmd, Env: c.Env, WorkingDir: c.WorkingDir, User: c.User}, nil
 }
 
-// Layer implements image.Registry.
+// Layer implements image.Registry. A stream that breaks is resumed, so the
+// reader fails only when no source serves the rest.
 func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.Descriptor) (io.ReadCloser, error) {
-	repo, err := r.repository(ctx, ref)
+	sources, err := r.sources(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -225,11 +254,26 @@ func (r *Registry) Layer(ctx context.Context, ref image.Reference, layer image.D
 	if err != nil {
 		return nil, err
 	}
-	body, err := repo.Blobs().Fetch(ctx, desc)
-	if err != nil {
+	body := &resuming{ctx: ctx, desc: desc, sources: sources}
+	if err := body.open(); err != nil {
 		return nil, fail(ctx, "fetch the layer", err)
 	}
-	return newVerifying(body, layer), nil
+	return &blamed{verifying: newVerifying(body, layer), from: body}, nil
+}
+
+// blamed marks a layer that does not verify with image.ErrMirrored when a
+// mirror served bytes of it.
+type blamed struct {
+	*verifying
+	from *resuming
+}
+
+func (b *blamed) Read(p []byte) (int, error) {
+	n, err := b.verifying.Read(p)
+	if b.from.mirrored && (errors.Is(err, errSize) || errors.Is(err, errDigest)) {
+		err = fmt.Errorf("%w: %w", err, image.ErrMirrored)
+	}
+	return n, err
 }
 
 // repository is the client of the reference's repository, refusing a

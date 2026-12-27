@@ -72,6 +72,11 @@ node:
   imageStore:
     integrity: fs-verity
     rehashOnBoot: false
+  # The mirrors each handler's micad asks for an image before its registry, by registry host, such
+  # as {"registry.example.com": ["http://mirror.example.svc:5000"]}; a mirror is http://host[:port]
+  # or https://host[:port]. The registry still says whether a pull may read the image, and serves
+  # what no mirror does. A mirror gets no Pod's pull secret (docs/operations/cluster-install.md).
+  registryMirrors: {}
   # Each RuntimeClass handler's micad: its Driver and the rest of its configuration, merged over the
   # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers
   # and network.gateway), which a value here does not override. The defaults are the image's files:

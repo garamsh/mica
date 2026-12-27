@@ -27,6 +27,9 @@ holds the digest of.
     "image_store" (dict "integrity" $.Values.node.imageStore.integrity "rehash_on_boot" $.Values.node.imageStore.rehashOnBoot)
     "layers" (dict "directory" (printf "%s/mica-node/plugins/sha256" $state))
   }}
+  {{- with $.Values.node.registryMirrors }}
+  {{- $_ := set $set "registry" (dict "mirrors" (deepCopy .)) }}
+  {{- end }}
   {{- $t := $.Values.gateway.transparent }}
   {{- if and $egress $t.httpPort $t.tlsPort $t.dnsPort }}
   {{- $gateway := dict "address" $.Values.gateway.listenAddress "http_port" $t.httpPort "tls_port" $t.tlsPort "dns_port" $t.dnsPort "ports" (list $.Values.gateway.proxyPort $.Values.gateway.llmPort) }}
