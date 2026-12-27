@@ -23,6 +23,9 @@ const (
 	MaxControl = 1 << 20
 	MaxMedia   = 16 << 20
 	MaxDriver  = 1 << 20
+	// MaxMediaOpening is the most bytes of a media connection's first message, which a computer
+	// reads before it knows which session the connection is of.
+	MaxMediaOpening = 4 << 10
 )
 
 // ErrProtocol is what a peer's message that breaks the framing or is no protobuf message gives. The

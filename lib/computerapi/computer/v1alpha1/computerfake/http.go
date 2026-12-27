@@ -325,7 +325,13 @@ func (c *Computer) serveMedia(w http.ResponseWriter, r *http.Request, caller Cal
 	if c.refuseUpgrade(w, r) {
 		return
 	}
-	conn, err := wire.Accept(w, r, wire.MaxMedia, r.Header.Get("Origin"))
+	limit := wire.MaxMediaOpening
+	c.mu.Lock()
+	if c.faults[faultTakesAnyOpening] {
+		limit = wire.MaxMedia
+	}
+	c.mu.Unlock()
+	conn, err := wire.Accept(w, r, limit, r.Header.Get("Origin"))
 	if err != nil {
 		return
 	}
@@ -341,6 +347,7 @@ func (c *Computer) serveMedia(w http.ResponseWriter, r *http.Request, caller Cal
 		}}})
 		return
 	}
+	conn.SetLimit(wire.MaxMedia)
 	go s.sendMedia(conn)
 	for {
 		req := &computerv1alpha1.MediaRequest{}

@@ -31,8 +31,6 @@ const (
 	flushTimeout = 5 * time.Second
 	// openTimeout bounds the wait for the first message of a media connection.
 	openTimeout = 10 * time.Second
-	// openLimit is the most bytes of a media connection's first message, which names its session.
-	openLimit = 4 << 10
 	// The most media connections that have named no session yet, of one caller and of all: each may
 	// have a session, and one that replaces it.
 	openingPerCaller = 2 * sessionsPerCaller
@@ -89,7 +87,8 @@ func (c *Computer) ServeControl(w http.ResponseWriter, r *http.Request, p Princi
 }
 
 // ServeMedia upgrades r to the media connection of the session of p that its first message names,
-// and serves it until either end closes it.
+// and serves it until either end closes it. Three callers can fill the places of the connections that
+// have named none, which delays another's by up to openTimeout; no halt goes over this connection.
 func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principal, origins []string) error {
 	if !wire.OriginAllowed(r, origins) {
 		return ErrOrigin
@@ -110,7 +109,7 @@ func (c *Computer) ServeMedia(w http.ResponseWriter, r *http.Request, p Principa
 		return fmt.Errorf("%w: media connections that have named no session", ErrLimit)
 	}
 	defer named()
-	conn, err := wire.Accept(w, r, openLimit, origins...)
+	conn, err := wire.Accept(w, r, wire.MaxMediaOpening, origins...)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUpgrade, err)
 	}
