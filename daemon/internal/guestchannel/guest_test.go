@@ -802,7 +802,7 @@ func TestBoot_NegotiatesTheFeaturesAndReturnsTheAgent(t *testing.T) {
 			got, err := h.guest.Boot(context.Background(), "m", machine.GuestBoot{})
 			require.NoError(t, err)
 			assert.Equal(t, machine.GuestAgent{Version: "9.9.9", Features: tt.want}, got.Agent)
-			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1", "shared-memory/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
+			assert.Equal(t, []string{"terminal/v1", "remove-file/v1", "plugins/v1", "containers/v1", "claims/v1", "hold-output/v1", "shared-memory/v1", "drivers/v1"}, a.hello.GetFeatures(), "the daemon names what it serves")
 		})
 	}
 }

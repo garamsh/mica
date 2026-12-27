@@ -80,6 +80,10 @@ const FeatureHoldOutput = "hold-output/v1"
 // ReleaseSharedMemory (guest.md §Hello).
 const FeatureSharedMemory = "shared-memory/v1"
 
+// FeatureDrivers is the Guest Agent's feature of what a device's driver needs:
+// PluginService.Restart, and the shared memory at one path (guest.md §Hello).
+const FeatureDrivers = "drivers/v1"
+
 // GuestAgent is what a Machine's Guest Agent said of itself at the Machine's
 // boot: its version, and the features both it and the daemon serve.
 type GuestAgent struct {

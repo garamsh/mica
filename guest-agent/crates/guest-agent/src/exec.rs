@@ -437,6 +437,17 @@ impl Execs {
         })
     }
 
+    /// Whether the exec's command runs.
+    pub(crate) fn running(&self, exec_id: &str) -> bool {
+        self.record(exec_id)
+            .is_some_and(|record| record.status() == ExecStatus::Started)
+    }
+
+    /// Let go of the record of an exec that ended, and of its output.
+    pub(crate) fn forget(&self, exec_id: &str) {
+        lock(&self.table).remove(exec_id);
+    }
+
     /// The final record of an exec, once the command has ended or failed to start.
     pub(crate) async fn wait(&self, exec_id: &str) -> Result<ExecRecord, Error> {
         let exec = self.find(exec_id)?;

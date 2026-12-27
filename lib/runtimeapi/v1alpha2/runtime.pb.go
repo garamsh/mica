@@ -7217,7 +7217,12 @@ type PluginService struct {
 	// 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// The program and its arguments; the first element is the program.
-	Argv          []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
+	Argv []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
+	// Optional (release 23, runtime-api.md, RA-209). Start it again when it ends,
+	// each time under a new exec ID. It needs the feature "drivers/v1" of
+	// the Machine's Guest Agent; with an agent that does not serve it the service
+	// runs as without the field.
+	Restart       bool `protobuf:"varint,3,opt,name=restart,proto3" json:"restart,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7266,9 +7271,16 @@ func (x *PluginService) GetArgv() []string {
 	return nil
 }
 
+func (x *PluginService) GetRestart() bool {
+	if x != nil {
+		return x.Restart
+	}
+	return false
+}
+
 type ApplyPluginsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Each merged plugin's service and the exec ID it runs under, which the
+	// Each merged plugin's service and the exec ID it runs under now, which the
 	// exec calls read.
 	Services      []*PluginServiceExec `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -12803,10 +12815,11 @@ const file_mica_runtime_v1alpha2_runtime_proto_rawDesc = "" +
 	"PluginBase\x12\x13\n" +
 	"\x05os_id\x18\x01 \x01(\tR\x04osId\x12\"\n" +
 	"\ros_version_id\x18\x02 \x01(\tR\vosVersionId\x12\"\n" +
-	"\farchitecture\x18\x03 \x01(\tR\farchitecture\"7\n" +
+	"\farchitecture\x18\x03 \x01(\tR\farchitecture\"Q\n" +
 	"\rPluginService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04argv\x18\x02 \x03(\tR\x04argv\"\\\n" +
+	"\x04argv\x18\x02 \x03(\tR\x04argv\x12\x18\n" +
+	"\arestart\x18\x03 \x01(\bR\arestart\"\\\n" +
 	"\x14ApplyPluginsResponse\x12D\n" +
 	"\bservices\x18\x01 \x03(\v2(.mica.runtime.v1alpha2.PluginServiceExecR\bservices\"^\n" +
 	"\x11PluginServiceExec\x12\x16\n" +

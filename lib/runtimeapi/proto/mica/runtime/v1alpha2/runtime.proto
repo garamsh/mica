@@ -1321,10 +1321,15 @@ message PluginService {
   string name = 1;
   // The program and its arguments; the first element is the program.
   repeated string argv = 2;
+  // Optional (release 23, runtime-api.md, RA-209). Start it again when it ends,
+  // each time under a new exec ID. It needs the feature "drivers/v1" of
+  // the Machine's Guest Agent; with an agent that does not serve it the service
+  // runs as without the field.
+  bool restart = 3;
 }
 
 message ApplyPluginsResponse {
-  // Each merged plugin's service and the exec ID it runs under, which the
+  // Each merged plugin's service and the exec ID it runs under now, which the
   // exec calls read.
   repeated PluginServiceExec services = 1;
 }

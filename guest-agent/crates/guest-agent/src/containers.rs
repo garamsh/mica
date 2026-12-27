@@ -440,9 +440,7 @@ impl Container {
     }
 
     fn running(&self) -> bool {
-        self.execs
-            .record(ENTRYPOINT)
-            .is_some_and(|record| record.status() == ExecStatus::Started)
+        self.execs.running(ENTRYPOINT)
     }
 
     fn plugin_context(&self, host: &Host, counted: &Arc<Counted>) -> plugins::Context {

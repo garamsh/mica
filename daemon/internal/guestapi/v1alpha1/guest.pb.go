@@ -5263,7 +5263,8 @@ func (*FindSharedMemoryRequest) Descriptor() ([]byte, []int) {
 
 type FindSharedMemoryResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The device's name, for example dax0.0; its node is /dev/<device>.
+	// The device's name, for example dax0.0; its node is /dev/<device>, and
+	// with "drivers/v1" /dev/mica/memory too, in each container as well.
 	Device string `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
 	// How many bytes of it a program can map.
 	SizeBytes     uint64 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
@@ -5693,14 +5694,19 @@ func (x *PluginBase) GetArchitecture() string {
 // A command the agent starts as root, after the plugin's layers are merged,
 // with the run configuration's environment and working directory, and stops
 // with SIGTERM, then SIGKILL after ten seconds, before they are unmerged. It
-// runs as an exec record, read with the exec calls; the agent does not restart
-// it when it ends.
+// runs as an exec record, read with the exec calls. A service that a new list
+// names as it is, of a plugin whose layers stay, goes on running.
 type PluginService struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1 to 63 bytes of letters, digits, "_", "." and "-", unique in the plugin.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// The program and its arguments; the first element is the program.
-	Argv          []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
+	Argv []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
+	// Start it again when it ends, under a new exec ID, until the container it
+	// runs in has ended: after 250 milliseconds, doubled for each end in a row up
+	// to 30 seconds, an end after a minute counting as the first. The record of
+	// the run before is let go. The feature "drivers/v1".
+	Restart       bool `protobuf:"varint,3,opt,name=restart,proto3" json:"restart,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5749,9 +5755,16 @@ func (x *PluginService) GetArgv() []string {
 	return nil
 }
 
+func (x *PluginService) GetRestart() bool {
+	if x != nil {
+		return x.Restart
+	}
+	return false
+}
+
 type ApplyPluginsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The service of each merged plugin and the exec ID it runs under, in the
+	// The service of each merged plugin and the exec ID it runs under now, in the
 	// order of the request: "service/<plugin>/<service>/<n>", n counting the
 	// starts. The agent refuses an Exec whose ID starts with "service/".
 	Services      []*RunningService `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
@@ -5996,8 +6009,9 @@ type HelloResponse struct {
 	// "plugins/v1": ApplyPlugins; "remove-file/v1": RemoveFile;
 	// "containers/v1": BootRequest.pod, the container calls and the container
 	// field of the guest access calls; "hold-output/v1":
-	// ExecRequest.hold_output; and "shared-memory/v1": FindSharedMemory and
-	// ReleaseSharedMemory.
+	// ExecRequest.hold_output; "shared-memory/v1": FindSharedMemory and
+	// ReleaseSharedMemory; and "drivers/v1": PluginService.restart and the
+	// shared memory at /dev/mica/memory.
 	Features      []string `protobuf:"bytes,3,rep,name=features,proto3" json:"features,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6694,10 +6708,11 @@ const file_guest_v1alpha1_guest_proto_rawDesc = "" +
 	"PluginBase\x12\x13\n" +
 	"\x05os_id\x18\x01 \x01(\tR\x04osId\x12\"\n" +
 	"\ros_version_id\x18\x02 \x01(\tR\vosVersionId\x12\"\n" +
-	"\farchitecture\x18\x03 \x01(\tR\farchitecture\"7\n" +
+	"\farchitecture\x18\x03 \x01(\tR\farchitecture\"Q\n" +
 	"\rPluginService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04argv\x18\x02 \x03(\tR\x04argv\"W\n" +
+	"\x04argv\x18\x02 \x03(\tR\x04argv\x12\x18\n" +
+	"\arestart\x18\x03 \x01(\bR\arestart\"W\n" +
 	"\x14ApplyPluginsResponse\x12?\n" +
 	"\bservices\x18\x01 \x03(\v2#.mica.guest.v1alpha1.RunningServiceR\bservices\"[\n" +
 	"\x0eRunningService\x12\x16\n" +

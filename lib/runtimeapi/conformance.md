@@ -211,6 +211,7 @@ A scenario is the exported function of that name in `lib/runtimeapi/v1alpha2/run
 | RA-206 | Shared memory: Attach and Detach shared memory | `SharedMemory`, or unsupported without the capability | An older Guest Agent or VMM, the node's limit and the host's memory, a program that maps the memory at a detach |
 | RA-207 | Shared memory: Open shared memory | `SharedMemory` (a ticket and an offset; the run and the memory, before and after a detach and an attach; refused for a Created Machine and one with none) | The descriptor, which the tests of the daemon check, and a micad that lost the directory |
 | RA-208 | Shared memory: The memory is new and empty at each start and each restore | `SharedMemory` (the size after a start and a restore) | That it is empty and freed; a restore on a node without the capability |
+| RA-209 | Plugin layers: A plugin's service may be started again when it ends | `Layers` (a service that asks for it is taken and runs) | The start after an end and its waits, which the tests of the Guest Agent check |
 
 ## What an implementation supplies
 
