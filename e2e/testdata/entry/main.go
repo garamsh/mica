@@ -8,7 +8,8 @@
 // connection and prints connected, refused or timeout, and "listen PORT..." accepts TCP connections
 // on each port, prints "listening PORT" once each is bound, and stays running, "serve PORT" answers
 // HTTP on the port, 200 to GET /ok, 500 to GET /broken and 404 to any other path, prints "serving
-// PORT" once it is bound, and stays running, "uname" prints the
+// PORT" once it is bound, and stays running, "monitor PORT" is a driver of a monitor whose picture
+// changes five times a second, on the vsock port, prints "monitor PORT" once it is bound, and stays running, "uname" prints the
 // release and the version of the kernel the guest booted, one to a line, "shm" creates a System V
 // shared memory segment, attaches it, writes and reads it back, removes it, and prints "shm ok", and "ignore-term" ignores
 // SIGTERM, prints "ignoring SIGTERM" once it does, and stays running, "probe NAME..." prints one line
@@ -237,6 +238,8 @@ func command(name string, args []string) {
 		ask(args[0], strings.Join(args[1:], " "))
 	case "serve":
 		serve(args[0])
+	case "monitor":
+		monitor(args[0])
 	default:
 		fmt.Fprintln(os.Stderr, "unknown command", name)
 		os.Exit(2)

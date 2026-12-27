@@ -128,6 +128,8 @@ func (d *Driver) drop(p *pair) {
 		}
 	}
 	d.pair, d.open, d.watching = nil, false, false
+	// The host may take the memory away now, and gives new memory with the next Open.
+	d.screen.unmap()
 	if !d.faults[faultKeepsHeldWithoutHost] && !d.faults[faultLetsGoForTheNextHost] {
 		d.neutral()
 	}

@@ -1,11 +1,17 @@
 package driverfake
 
 import (
-	"os"
+	"io"
 
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
 )
+
+// slots is the memory frames are written to.
+type slots interface {
+	io.WriterAt
+	io.Closer
+}
 
 // screen is a monitor's picture and the slots it is written to. For the elements it only says
 // whether there is something new.
@@ -17,10 +23,10 @@ type screen struct {
 	dirty, all    bool
 	skipped       uint64
 
-	file      *os.File
+	mem       slots
 	pool      uint64
 	slotBytes int64
-	slots     uint32
+	count     uint32
 	busy      map[uint32]bool
 }
 
@@ -57,34 +63,34 @@ func (s *screen) change() {
 func (s *screen) sent() { s.dirty, s.all, s.damage, s.skipped = false, false, nil, 0 }
 
 // give has the pictures written to new memory from now on.
-func (s *screen) give(file *os.File, m *driverv1alpha1.SharedMemory) {
+func (s *screen) give(mem slots, m *driverv1alpha1.SharedMemory) {
 	s.unmap()
-	s.file, s.pool, s.slots, s.slotBytes, s.busy = file, m.GetPool(), m.GetSlots(), int64(m.GetSlotBytes()), map[uint32]bool{}
+	s.mem, s.pool, s.count, s.slotBytes, s.busy = mem, m.GetPool(), m.GetSlots(), int64(m.GetSlotBytes()), map[uint32]bool{}
 }
 
 func (s *screen) unmap() {
-	if s.file != nil {
-		_ = s.file.Close()
-		s.file = nil
+	if s.mem != nil {
+		_ = s.mem.Close()
+		s.mem = nil
 	}
 }
 
 // frame writes the picture to a free slot, or answers nil when nothing changed or none is free.
 func (s *screen) frame(held bool) *monitorv1alpha1.Frame {
-	if !s.dirty || s.file == nil {
+	if !s.dirty || s.mem == nil {
 		return nil
 	}
 	slot := uint32(0)
-	for slot < s.slots && s.busy[slot] {
+	for slot < s.count && s.busy[slot] {
 		slot++
 	}
-	if slot == s.slots {
+	if slot == s.count {
 		if !held {
 			return nil
 		}
 		slot = 0
 	}
-	if _, err := s.file.WriteAt(s.pixels, int64(slot)*s.slotBytes); err != nil {
+	if _, err := s.mem.WriteAt(s.pixels, int64(slot)*s.slotBytes); err != nil {
 		return nil
 	}
 	s.busy[slot] = true

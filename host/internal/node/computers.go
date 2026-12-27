@@ -14,6 +14,7 @@ import (
 
 	"github.com/garamsh/mica/host/internal/devices"
 	"github.com/garamsh/mica/host/internal/devices/computer"
+	"github.com/garamsh/mica/host/internal/devices/confine"
 	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
 	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
 	"github.com/garamsh/mica/lib/runtimeapi/handover"
@@ -40,6 +41,23 @@ type ComputerOptions struct {
 	MemoryBytes uint64
 	// Sockets are the runtime API sockets of the handlers.
 	Sockets map[string]string
+}
+
+// Confined starts each process with starter.
+func Confined(starter *confine.Starter) func(name string, memoryBytes uint64) (net.Conn, computer.Process, error) {
+	return func(name string, memoryBytes uint64) (net.Conn, computer.Process, error) {
+		p, err := starter.Start(name, memoryBytes)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer p.Conn.Close()
+		conn, err := net.FileConn(p.Conn)
+		if err != nil {
+			p.Kill()
+			return nil, nil, fmt.Errorf("the connection to the process: %w", err)
+		}
+		return conn, p, nil
+	}
 }
 
 // Computers holds the devices of each VM that has any turned on. A VM with none has no process and no
