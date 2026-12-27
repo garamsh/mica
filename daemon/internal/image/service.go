@@ -3,6 +3,7 @@ package image
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/garamsh/mica/daemon/internal/machine"
@@ -17,6 +18,9 @@ type Service interface {
 	// a call naming a digest being pulled waits for that pull's outcome. A pull
 	// runs to its end, within a bound, whether or not its caller waits.
 	Pull(ctx context.Context, ref Reference) error
+	// Progress is how far the pull of the digest is, and false when none is
+	// running.
+	Progress(digest machine.ImageDigest) (Progress, bool)
 	// Sweep ends the converters an earlier micad left running, and removes the
 	// staging areas and the unreferenced blobs a crash left, and the pull records
 	// of images the cache no longer holds. It waits for VMMs to end no longer
@@ -27,6 +31,14 @@ type Service interface {
 	// Watch goes on to end the converters that did not end, and then releases
 	// what they held, until the context ends.
 	Watch(ctx context.Context)
+}
+
+// Progress is how far a running pull is: the bytes of the image's layers it
+// has read, of the bytes its manifest names, which are zero until the manifest
+// is read.
+type Progress struct {
+	LayerBytesRead  uint64
+	LayerBytesTotal uint64
 }
 
 // Settings are the node's configuration of a conversion and of the images it
@@ -74,6 +86,8 @@ type pullCall struct {
 	// creds is the hash of the credentials the pull brought for the image's
 	// registry, "" for none. Only a call with the same hash joins it.
 	creds string
+	// read and total are the pull's Progress.
+	read, total atomic.Uint64
 }
 
 type service struct {

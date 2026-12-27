@@ -26,6 +26,7 @@ const (
 	ActionPortList   Action = "sandbox.port.list"
 	ActionPortClose  Action = "sandbox.port.close"
 	ActionPortProxy  Action = "sandbox.port.proxy"
+	ActionPrepare    Action = "sandbox.prepare"
 )
 
 // QueryContainer is the optional query parameter of the exec, terminal, file
@@ -68,12 +69,15 @@ var (
 	// CallPortProxy passes a request of any method, a WebSocket's upgrade
 	// included, to the guest port as the path after "proxy" (ADR 0166).
 	CallPortProxy = Call{Pattern: pathSandboxPrefix + "/ports/{port}/proxy/{path...}", Action: ActionPortProxy}
+	// CallPrepare has the Sandbox's node fetch an image before the Sandbox
+	// changes to it (ADR 0242).
+	CallPrepare = Call{Method: "POST", Pattern: pathSandboxPrefix + "/prepare", Action: ActionPrepare}
 )
 
 // Calls answers every call this version serves.
 func Calls() []Call {
 	return []Call{CallWake, CallPause, CallExec, CallFileRead, CallFileWrite, CallFilePatch, CallFileRemove, CallFileList, CallFileSearch, CallTerminal,
-		CallPortExpose, CallPortList, CallPortClose, CallPortProxy}
+		CallPortExpose, CallPortList, CallPortClose, CallPortProxy, CallPrepare}
 }
 
 // Sandbox names the Sandbox a call acts on.
@@ -112,6 +116,31 @@ const (
 // StateResponse answers wake and pause: the VM's state after the call.
 type StateResponse struct {
 	State State `json:"state"`
+}
+
+// PrepareRequest is a prepare's body.
+type PrepareRequest struct {
+	// Image is the reference the Sandbox is to change to, as its Pod spec
+	// will name it: pinned by a sha256 digest.
+	Image string `json:"image"`
+}
+
+// PrepareState is how far a preparation is.
+type PrepareState string
+
+// The states a preparation is answered in.
+const (
+	// PreparePreparing is a fetch that goes on: the same call asks again.
+	PreparePreparing PrepareState = "Preparing"
+	// PrepareReady is an image the node holds.
+	PrepareReady PrepareState = "Ready"
+)
+
+// PrepareResponse answers prepare. A fetch that failed is answered as a
+// problem.
+type PrepareResponse struct {
+	Image string       `json:"image"`
+	State PrepareState `json:"state"`
 }
 
 // ExecRequest is an exec's body: a command run in the Sandbox's VM, its

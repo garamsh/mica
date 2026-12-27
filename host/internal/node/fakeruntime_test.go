@@ -94,6 +94,10 @@ type fakeRuntime struct {
 	// PullImage with its repository and each StartMachine and RestoreMachine
 	// with its machine, outside mu, so a test holds the call where it wants.
 	onPull func(repository string)
+	// holdPull, when set, holds each PullImage until it is closed or the call
+	// ends; imagePull is what GetImagePull reports meanwhile.
+	holdPull  chan struct{}
+	imagePull *v1alpha2.ImagePull
 	// pullCreds are the registry credentials of each PullImage, in order.
 	pullCreds []map[string]*v1alpha2.RegistryCredential
 	onStart   func(id string)
@@ -335,9 +339,16 @@ func (f *fakeRuntime) callsMade() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
+func (f *fakeRuntime) PullImage(ctx context.Context, req *v1alpha2.PullImageRequest) (*v1alpha2.PullImageResponse, error) {
 	if f.onPull != nil {
 		f.onPull(req.GetImage().GetRepository())
+	}
+	if f.holdPull != nil {
+		select {
+		case <-f.holdPull:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -345,6 +356,12 @@ func (f *fakeRuntime) PullImage(_ context.Context, req *v1alpha2.PullImageReques
 	f.pulled = append(f.pulled, req.GetImage())
 	f.pullCreds = append(f.pullCreds, req.GetRegistryCredentials())
 	return &v1alpha2.PullImageResponse{}, nil
+}
+
+func (f *fakeRuntime) GetImagePull(context.Context, *v1alpha2.GetImagePullRequest) (*v1alpha2.GetImagePullResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &v1alpha2.GetImagePullResponse{Pull: f.imagePull}, nil
 }
 
 func (f *fakeRuntime) CreateMachine(_ context.Context, req *v1alpha2.CreateMachineRequest) (*v1alpha2.CreateMachineResponse, error) {

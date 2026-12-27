@@ -67,6 +67,12 @@ node:
   # container's stdio through the FIFOs the CRI makes under it (<dir>/io.containerd.grpc.v1.cri/
   # containers/<id>/io/); without it exec and logs have nothing to open.
   containerdRunDir: /run/containerd
+  # Lets a caller of the node API have a Sandbox's next image fetched on its node before it ends the
+  # Pod: mica-node pulls it through containerd's CRI socket, <containerdRunDir>/containerd.sock, and
+  # the ClusterRole sandbox-node-api grants sandboxes/prepare. An image fetched this way can be run
+  # by another Pod of the node without credentials of its own unless the kubelet's
+  # imagePullCredentialsVerificationPolicy is AlwaysVerify.
+  prepareImages: false
   # image_store of each handler's micad: integrity is fs-verity or digest-at-pull (ADR 0171), and
   # rehashOnBoot, under digest-at-pull alone, measures an image's file again before each boot.
   imageStore:
@@ -77,6 +83,15 @@ node:
   # or https://host[:port]. The registry still says whether a pull may read the image, and serves
   # what no mirror does. A mirror gets no Pod's pull secret (docs/operations/cluster-install.md).
   registryMirrors: {}
+  # containerd's content store on the node, such as
+  # /var/lib/containerd/io.containerd.content.v1.content: each handler's micad reads a layer the
+  # node's containerd already holds from it in place of the registry, after the registry says the
+  # pull may read it. Empty reads none (docs/operations/cluster-install.md).
+  containerdContentDir: ""
+  # The registry hosts, such as ["registry.example.com"], whose images' layers are read from
+  # containerdContentDir; with none it is not read. Each is trusted to say which layers a
+  # repository holds, so name only registries no Pod's creator controls.
+  containerdContentRegistries: []
   # Each RuntimeClass handler's micad: its Driver and the rest of its configuration, merged over the
   # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers
   # and network.gateway), which a value here does not override. The defaults are the image's files:

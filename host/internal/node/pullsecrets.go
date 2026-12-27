@@ -95,12 +95,19 @@ func registryName(name string) string {
 // pullImage pulls ref on the runtime for a container of the Pod p with the
 // credential its image pull secrets hold. A node agent with no kubelet
 // identity refuses it, as a failed precondition, when the Pod names a secret.
+// A pull that runs long is reported on the Pod.
 func (s *Shim) pullImage(ctx context.Context, runtime v1alpha2.RuntimeServiceClient, p pod, ref *v1alpha2.ImageRef) error {
 	req, err := s.pullRequest(ctx, p, ref)
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
-	if _, err := runtime.PullImage(ctx, req); err != nil {
+	stop := s.reportPull(ctx, runtime, p, ref)
+	_, err = runtime.PullImage(ctx, req)
+	stop()
+	if err != nil {
+		if code, gave := gaveUpWith(ctx, err); gave {
+			return s.gaveUp(ctx, p, ref, code)
+		}
 		return runtimeError("pull image "+ref.GetRepository()+"@"+ref.GetDigest(), err)
 	}
 	return nil
