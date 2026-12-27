@@ -70,7 +70,7 @@ var (
 	// included, to the guest port as the path after "proxy" (ADR 0166).
 	CallPortProxy = Call{Pattern: pathSandboxPrefix + "/ports/{port}/proxy/{path...}", Action: ActionPortProxy}
 	// CallPrepare has the Sandbox's node fetch an image before the Sandbox
-	// changes to it (ADR 0238).
+	// changes to it (ADR 0242).
 	CallPrepare = Call{Method: "POST", Pattern: pathSandboxPrefix + "/prepare", Action: ActionPrepare}
 )
 
