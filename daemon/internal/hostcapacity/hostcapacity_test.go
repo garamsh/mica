@@ -91,6 +91,13 @@ func TestRead_ReportsTheHostsCPUsAndMemory(t *testing.T) {
 	assert.Equal(t, memTotalBytes(t), got.MemoryBytes)
 }
 
+func TestAvailableMemory_IsPartOfTheHostsMemory(t *testing.T) {
+	got, err := hostcapacity.AvailableMemory()
+	require.NoError(t, err)
+	assert.Less(t, got, memTotalBytes(t))
+	assert.Greater(t, got, uint64(1<<20), "a figure in kB read as bytes would be 1024 times too small")
+}
+
 func TestRead_ReportsTheSpaceOfTheStateDirectorysFilesystem(t *testing.T) {
 	dir := t.TempDir()
 	got, err := hostcapacity.New(dir).Read()

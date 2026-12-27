@@ -29,6 +29,8 @@ const (
 	// accessFile is a boot file the process may write.
 	accessFile = unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
 		unix.LANDLOCK_ACCESS_FS_TRUNCATE
+	// accessFixedFile is a file the process may write and not make shorter.
+	accessFixedFile = accessFile &^ unix.LANDLOCK_ACCESS_FS_TRUNCATE
 	// accessDevice is a device node the process opens and sends ioctls to.
 	accessDevice = unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
 		unix.LANDLOCK_ACCESS_FS_IOCTL_DEV
