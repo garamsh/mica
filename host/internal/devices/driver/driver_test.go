@@ -339,6 +339,8 @@ func TestLink_EndsWithADriverThatBreaksTheContract(t *testing.T) {
 		{"a picture past the slot", monitor, "does not fit", size(1024, 257, 4096, 1<<20)},
 		{"a size whose bytes overflow", monitor, "does not fit", size(1<<30, 1, 0, 1<<20)},
 		{"rows whose bytes overflow", monitor, "does not fit", size(1, 1<<31, 1<<31, 1<<20)},
+		{"a picture wider than the largest", monitor, "above the monitor's largest", size(65, 32, 260, 1<<20)},
+		{"a picture higher than the largest", monitor, "above the monitor's largest", size(64, 33, 256, 1<<20)},
 		{"a change outside the picture", monitor, "outside itself", of(func(f *monitorv1alpha1.Frame) { f.Damage[0].Width = 5 })},
 		{"a change that overflows into it", monitor, "outside itself", of(func(f *monitorv1alpha1.Frame) { f.Damage[0].X, f.Damage[0].Width = 1<<32-1, 2 })},
 	} {

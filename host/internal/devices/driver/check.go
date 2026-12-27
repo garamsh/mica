@@ -32,7 +32,8 @@ type checker struct {
 	kind   string
 	memory *Memory
 
-	size *monitorv1alpha1.Size
+	// largest is the size no picture is above, in either direction.
+	largest *monitorv1alpha1.Size
 	// running are the actions that have not ended, and true once their end came.
 	running map[uint64]bool
 	last    uint64
@@ -86,7 +87,9 @@ func (c *checker) ready(r *driverv1alpha1.Ready) (time.Duration, error) {
 		if m.GetSize() == nil {
 			return 0, broken("its monitor has no size")
 		}
-		c.size = m.GetSize()
+		if c.largest = m.GetMaxSize(); c.largest == nil {
+			c.largest = m.GetSize()
+		}
 	}
 	if c.kind == computerapi.CapabilitySpeaker {
 		return 0, nil
@@ -289,6 +292,10 @@ func (c *checker) frame(f *monitorv1alpha1.Frame) error {
 		return broken("a frame of %dx%d in rows of %d bytes does not fit its slot", f.GetSize().GetWidth(), f.GetSize().GetHeight(), f.GetStride())
 	}
 	w, h := uint64(f.GetSize().GetWidth()), uint64(f.GetSize().GetHeight())
+	// A pool is made for the largest.
+	if w > uint64(c.largest.GetWidth()) || h > uint64(c.largest.GetHeight()) {
+		return broken("a frame of %dx%d is above the monitor's largest, %dx%d", w, h, c.largest.GetWidth(), c.largest.GetHeight())
+	}
 	if need := uint64(f.GetStride())*(h-1) + w*pixel; slot.GetLength() < need || slot.GetLength() > c.memory.SlotBytes {
 		return broken("a frame has %d bytes and needs %d", slot.GetLength(), need)
 	}
@@ -301,6 +308,5 @@ func (c *checker) frame(f *monitorv1alpha1.Frame) error {
 		f.Damage = nil
 	}
 	c.slots[slot.GetSlot()] = true
-	c.size = f.GetSize()
 	return nil
 }

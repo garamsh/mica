@@ -52,7 +52,7 @@ func FuzzChecker(f *testing.F) {
 		const slotBytes = 4096
 		memory := &Memory{Pool: 9, Slots: 2, SlotBytes: slotBytes, At: slots{t, 2 * slotBytes}}
 		c := newChecker(kinds[int(kind)%len(kinds)], memory)
-		c.watching, c.asked, c.last = true, 1, 3
+		c.watching, c.asked, c.last, c.largest = true, 1, 3, &monitorv1alpha1.Size{Width: 64, Height: 16}
 		for id := range uint64(3) {
 			c.running[id+1] = false
 			c.done = append(c.done, id+1)
