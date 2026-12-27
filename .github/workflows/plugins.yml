@@ -6,6 +6,8 @@ name: plugins
 # tag, on the same runner label, so a change to plugins/ is proved before a tag is pushed.
 on:
   pull_request:
+    # closed cancels the run a closed or merged pull request left, and runs no job.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "plugins/**"
       - ".github/actions/build-plugins/**"
@@ -21,6 +23,7 @@ permissions:
 
 jobs:
   plugins:
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
