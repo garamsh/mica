@@ -94,7 +94,8 @@ func run(t *testing.T, test func(t *testing.T, c *Computer, p *policy)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		p := &policy{}
-		c := NewComputer(p, newCommands())
+		c, err := NewComputer(p, newCommands(), &memory{})
+		require.NoError(t, err)
 		defer c.Close()
 		test(t, c, p)
 	})

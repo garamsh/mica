@@ -187,6 +187,18 @@ func (f *commands) Output(ctx context.Context, ref ProcessRef, from uint64, fn f
 	}
 }
 
+func (f *commands) Adopt(ProcessRef) {}
+
+func (f *commands) InputTaken(_ context.Context, ref ProcessRef) (uint64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := f.run[ref.ID]
+	if c == nil || c.broken {
+		return 0, errors.New("the guest does not answer")
+	}
+	return uint64(len(c.input)), nil
+}
+
 func (f *commands) KeptBytes() uint64 { return f.kept }
 
 func (f *commands) signals(n int) []int32 {

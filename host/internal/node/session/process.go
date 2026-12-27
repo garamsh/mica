@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -62,6 +63,11 @@ type Processes interface {
 	// Output calls fn with each piece of output from offset on until the command ends, and answers how
 	// it ended. A *NotKeptError says the output at from is gone.
 	Output(ctx context.Context, ref ProcessRef, from uint64, fn func(offset uint64, output computerv1alpha1.Output, data []byte) error) (*computerv1alpha1.ProcessEnd, error)
+	// Adopt takes up a command an earlier run of this program asked Start for, which may not have
+	// been answered.
+	Adopt(ref ProcessRef)
+	// InputTaken answers how much of the command's input it took.
+	InputTaken(ctx context.Context, ref ProcessRef) (uint64, error)
 	// KeptBytes is how much of a command's newest output is kept.
 	KeptBytes() uint64
 }
@@ -119,6 +125,8 @@ type process struct {
 
 	// What follows is guarded by c.mu.
 
+	// inputUnknown is true of a restored command until the guest said how much input it took.
+	inputUnknown bool
 	// started is true once the command may run.
 	started bool
 	// stopping is true once its group is being ended, and stopped is closed when that is done.
@@ -266,7 +274,13 @@ func (c *Computer) start(s *Session, id uint64, p *process, spec *computerv1alph
 	// The computer's context, not the session's: a session that ends here leaves the command known.
 	ctx, cancel := context.WithTimeout(c.ctx, startTimeout)
 	defer cancel()
-	err := c.processes.Start(ctx, p.ref, spec)
+	// The command is saved before it can run, so that a halt after a restart knows of it.
+	err := c.persist()
+	if err != nil {
+		err = fmt.Errorf("%w: %w", ErrNotStarted, err)
+	} else {
+		err = c.processes.Start(ctx, p.ref, spec)
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -366,6 +380,7 @@ func (s *Session) newProcess(id uint64, r *computerv1alpha1.StartProcess) *proce
 		reached: map[*Session]*lease{},
 	}
 	s.c.procs[p.ref.ID] = p
+	s.c.changed()
 	// Reached before it starts, so that a halt of the session meanwhile ends it.
 	s.reach(l, p)
 	return p
@@ -471,6 +486,7 @@ func (c *Computer) stopProcess(p *process) {
 		return
 	}
 	p.stopping, p.stopped = true, make(chan struct{})
+	c.changed()
 	// Input that still waits is not given to a process that is being ended.
 	p.dropInput(func(*inputPiece) bool { return true })
 	if p.started {
@@ -597,6 +613,7 @@ func (c *Computer) forget(owner caller) {
 
 func (c *Computer) drop(p *process) {
 	delete(c.procs, p.ref.ID)
+	c.changed()
 	for s := range p.reached {
 		delete(s.procs, p.ref.ID)
 	}

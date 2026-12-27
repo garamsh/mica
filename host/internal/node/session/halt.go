@@ -44,8 +44,8 @@ func (s *Session) answerHalted(id uint64) {
 func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival uint64) {
 	decision := s.mayFor(role, computerapi.ActionHalt)
 	s.c.mu.Lock()
-	defer s.c.mu.Unlock()
 	if s.refuseFor(id, role, decision) {
+		s.c.mu.Unlock()
 		return
 	}
 	s.role = role
@@ -80,6 +80,13 @@ func (s *Session) haltComputer(id uint64, role computerv1alpha1.Role, arrival ui
 		}
 	}
 	s.c.tellState()
+	s.c.changed()
+	s.c.mu.Unlock()
+	// Saved before it is answered, so that a restart after the answer keeps the halt. One that cannot
+	// be saved holds all the same, and the saving is tried again.
+	_ = s.c.persist()
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
 	s.answerHalted(id)
 }
 
@@ -168,6 +175,7 @@ func (s *Session) resume(r *computerv1alpha1.Resume, q queued) {
 		}
 		s.role = r.GetRole()
 		s.c.haltedBy = computerv1alpha1.Role_ROLE_UNSPECIFIED
+		s.c.changed()
 		s.c.tellState()
 	default:
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_INVALID, "scope is required")
