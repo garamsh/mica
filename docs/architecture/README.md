@@ -32,6 +32,8 @@ Responsibility documents:
 - [image.md](./image.md) — image pull and conversion, MachineImage, node image cache, integrity
 - [guest.md](./guest.md) — the Guest Agent, guest boot order, guest kernel scope
 - [shim-api.md](./shim-api.md) — the shim API: what containerd's shim asks the node agent, version v1alpha1, its outcomes
+- [computer.md](./computer.md) — the Computer contract, version v1alpha1, defined and not served yet: describe, the session, leases, actions, halt, the policy's actions
+- [device-driver.md](./device-driver.md) — the Driver contract, version v1alpha1, defined and not built yet: a device's declaration in a plugin and the stream its program serves
 - [workspace.md](./workspace.md) — a workspace as an agent-sandbox Sandbox on a MICA RuntimeClass on a cluster, and the gateway alone on a desktop: the extension points under it, the node API, the gateway's boundary, snapshots, who runs where
 - [naru/README.md](./naru/README.md) — the index of naru's documents and decisions: the node files and the Node image, whose units joined this repository (ADR 0077); the hosts' daemons, orch, the signer and the proxy were removed by PR #1250
 
@@ -249,5 +251,7 @@ Decisions:
 - [ADR 0229](./adr/0229-a-model-api-is-a-cluster-scoped-modelprovider-which-takes-egressroutes-place-and-adds-no-host-to-the-workspaces-that-name-it.md) — a model API is a cluster-scoped `ModelProvider`, which takes `EgressRoute`'s place and adds no host to the workspaces that name it (supersedes ADR 0175, amends ADR 0174 item 6)
 - [ADR 0230](./adr/0230-the-target-of-contracts-and-computers-is-mica-v0-5-0-amending-adr-0224.md) — the target of contracts and computers is MICA v0.5.0 (amends ADR 0224)
 - [ADR 0231](./adr/0231-a-workspace-reaches-the-internet-and-its-app-connections-through-the-gateway-which-takes-its-other-tcp-amending-adr-0173-items-2-3-and-6.md) — a workspace reaches the internet and its app connections through the gateway, which takes its other TCP (amends ADR 0173 items 2, 3 and 6)
+- [ADR 0232](./adr/0232-the-computer-contracts-v1alpha1-is-messages-over-an-upgraded-http-connection-the-first-holder-of-a-role-keeps-a-device-and-the-role-is-asked-for-as-a-resource-of-its-own-amending-adr-0125-items-6-and-7.md) — the Computer contract's v1alpha1 is messages over an upgraded HTTP connection, the first holder of a role keeps a device, and the role is asked for as a resource of its own (it amends ADR 0125 items 6 and 7 and settles what ADR 0213 left to step 1)
+- [ADR 0233](./adr/0233-the-driver-contracts-v1alpha1-is-one-program-for-each-device-on-a-vsock-port-with-a-stop-connection-of-its-own-declared-under-drivers-in-the-plugins-config.md) — the Driver contract's v1alpha1 is one program for each device on a vsock port with a stop connection of its own, declared under `drivers` in the plugin's config (it settles what ADR 0214 left to step 1)
 
 The template for a new ADR is [adr/0000-template.md](./adr/0000-template.md).

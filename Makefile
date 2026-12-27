@@ -133,7 +133,7 @@ lint-imports:
 # go.mod's go directive is not go.work's, or a module of PUBLISHED_MODULES, which other repositories
 # require, requires a module of go.work at the placeholder version, which they cannot resolve. It
 # prints how many dependencies it compared.
-PUBLISHED_MODULES := lib/runtimeapi
+PUBLISHED_MODULES := lib/computerapi lib/runtimeapi
 lint-modules:
 	cd tooling/importcheck && go run ./cmd/modcheck -root $(CURDIR) $(addprefix -published ,$(PUBLISHED_MODULES))
 

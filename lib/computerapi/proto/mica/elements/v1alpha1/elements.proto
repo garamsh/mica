@@ -1,0 +1,69 @@
+// The device elements, version v1alpha1: the tree of what a computer's programs show, as their
+// accessibility interfaces give it. Both the Computer contract and the Driver contract carry these
+// messages. docs/architecture/computer.md states their rules.
+syntax = "proto3";
+
+package mica.elements.v1alpha1;
+
+import "mica/monitor/v1alpha1/monitor.proto";
+
+option go_package = "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1;elementsv1alpha1";
+
+// Description is what the elements of one computer offer.
+message Description {
+  // The most nodes one Tree holds.
+  uint32 max_nodes = 1;
+}
+
+// Watch is what a client asks for when it acquires the elements.
+message Watch {}
+
+// Tree is the whole tree at one moment.
+message Tree {
+  // Parents come before their children, and siblings in their order.
+  repeated Node nodes = 1;
+  // True when the tree had more nodes than Description.max_nodes, or than fit in 1,000,000 bytes.
+  bool cut = 2;
+}
+
+// Node is one element.
+message Node {
+  // Names the element within this tree alone.
+  uint32 id = 1;
+  // The parent's id; 0 for a root. No node has the id 0.
+  uint32 parent = 2;
+  // The WAI-ARIA role that fits it best, such as "button"; empty when none does.
+  string role = 3;
+  string name = 4;
+  string value = 5;
+  // In pixels of the monitor; absent when it is not shown.
+  mica.monitor.v1alpha1.Rect bounds = 6;
+  bool focused = 7;
+  bool disabled = 8;
+}
+
+// Action is one thing done to an element. It needs an observation, which is a tree, and names a
+// node of it.
+message Action {
+  uint32 node = 1;
+  oneof action {
+    // Does what a click on it would.
+    Invoke invoke = 2;
+    Focus focus = 3;
+    SetValue set_value = 4;
+  }
+}
+
+// Invoke does the element's own action.
+message Invoke {}
+
+// Focus gives the element the keyboard.
+message Focus {}
+
+// SetValue replaces the element's value.
+message SetValue {
+  string value = 1;
+}
+
+// Applied is what an action did.
+message Applied {}
