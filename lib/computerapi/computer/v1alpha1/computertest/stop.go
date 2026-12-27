@@ -37,8 +37,11 @@ func stopScenarios() []Scenario {
 		{Name: "HaltOfAPersonsProcess", Part: PartSession, Covers: []string{"CC-27"}, Needs: needsProcess, run: checkPersonsProcess},
 		{Name: "HaltOutlivesSleep", Part: PartSession, Covers: []string{"CC-27"}, run: checkHaltAsleep},
 		{Name: "HaltOfASleepingComputer", Part: PartSession, Covers: []string{"CC-27"}, Needs: needsProcess, run: checkSleepingHalt},
+		{Name: "SessionHaltOfAttachedProcesses", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsProcess, run: checkAttachedHalt},
 		{Name: "HaltPastAWaitingRequest", Part: PartSession, Covers: []string{"CC-42"}, run: checkHaltFirst},
 		{Name: "ResumeBeforeAnotherHalt", Part: PartSession, Covers: []string{"CC-26", "CC-28"}, run: checkLaterHalt},
+		{Name: "SessionResumeBeforeAnotherHalt", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsProcess, run: checkLaterSessionHalt},
+		{Name: "ResumeAfterItsHalt", Part: PartSession, Covers: []string{"CC-26"}, run: checkOwnHalt},
 		{Name: "ComputerHaltOfBaseCalls", Part: PartSession, Covers: []string{"CC-27", "CC-29"}, run: checkBaseHalt},
 		{Name: "HaltWithAFullQueue", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkHaltNotBlocked},
 		{Name: "HaltOfASilentDevice", Part: PartSession, Covers: []string{"CC-26"}, Needs: needsMicrophone, run: checkSilentHalt},
@@ -287,6 +290,30 @@ func checkSleepingHalt(s *suite) {
 	c.resume(ofComputer, agent)
 }
 
+func checkAttachedHalt(s *suite) {
+	starter, first := s.runs(s.Agent, agent)
+	id := starter.start(first, script.Copy(), itself).GetProcess()
+	leased := starter.start(first, script.Wait(), withLease).GetProcess()
+	c, lease := s.runs(s.Agent, agent)
+	c.must(attaching(lease, id, ""))
+	c.must(attaching(lease, leased, ""))
+
+	c.halt(ofSession, 0)
+	c.input(85, lease, id, 0, []byte("no"), false)
+	assert.Equal(s, reasonHalted.String(), c.refusal(85).GetReason().String())
+	c.refused(reasonHalted, signalling(lease, id, 9))
+	starter.input(86, first, id, 0, []byte("goes on"), false)
+	starter.printed(first, id, 0, "goes on")
+	c.resume(ofSession, 0)
+
+	require.NoError(s, starter.conn.Close())
+	// It ends with the lease of the session that started it, so that session is over.
+	c.exit(leased)
+	c.halt(ofSession, 0)
+	assert.Equal(s, int32(15), c.exit(id).GetSignal(), "what a session took over is its own")
+	c.resume(ofSession, 0)
+}
+
 func checkHaltFirst(s *suite) {
 	s.need(s.Delayed != nil, "Delayed")
 	c := s.open(s.Agent)
@@ -316,6 +343,37 @@ func checkLaterHalt(s *suite) {
 	assert.Equal(s, agent.String(), s.describe(s.Agent).GetState().GetHaltedBy().String(), "the later halt stands")
 	c.resume(ofComputer, agent)
 	c.resume(ofSession, 0)
+}
+
+func checkLaterSessionHalt(s *suite) {
+	s.need(s.Delayed != nil, "Delayed")
+	c := s.open(s.Agent)
+	answers := s.Delayed(Right{Action: computerapi.ActionProcess})
+	s.Cleanup(answers)
+	acquires := c.send(acquire(computerapi.CapabilityProcess, agent, 0))
+	c.halt(ofSession, 0)
+	resumes := c.send(resuming(ofSession, 0))
+	c.halt(ofSession, 0)
+	answers()
+	lease := c.answer(acquires).GetAcquired().GetLease()
+	assert.Equal(s, reasonHalted.String(), c.answer(resumes).GetRefusal().GetReason().String())
+	c.refused(reasonHalted, c.starting(lease, script.Wait(), withLease))
+	c.resume(ofSession, 0)
+	c.start(lease, script.Wait(), withLease)
+}
+
+func checkOwnHalt(s *suite) {
+	s.need(s.Delayed != nil, "Delayed")
+	c := s.open(s.Agent)
+	answers := s.Delayed(Right{Action: computerapi.ActionHalt})
+	s.Cleanup(answers)
+	halts, resumes := c.send(halting(ofComputer, agent)), c.send(resuming(ofComputer, agent))
+	// A computer that does not wait has the time to resume first.
+	s.sleep(100 * time.Millisecond)
+	answers()
+	assert.NotNil(s, c.answer(halts).GetHalted())
+	assert.NotNil(s, c.answer(resumes).GetResumed())
+	assert.Zero(s, s.describe(s.Agent).GetState().GetHaltedBy(), "the resume came after the halt")
 }
 
 func checkBaseHalt(s *suite) {

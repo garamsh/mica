@@ -168,10 +168,11 @@ func (c *Computer) startProcess(s *session, id uint64, r *computerv1alpha1.Start
 		if p.end != nil {
 			continue
 		}
-		if p.owner.same(s.caller) || c.faults[faultCountsEverybodysProcesses] {
+		sameRole := p.role == l.role
+		if (p.owner.same(s.caller) || c.faults[faultCountsEverybodysProcesses]) && (sameRole || c.faults[faultCountsBothRolesTogether]) {
 			own++
 		}
-		if p.role == l.role || c.faults[faultAgentsTakeAPersonsRoom] {
+		if sameRole || c.faults[faultAgentsTakeAPersonsRoom] {
 			ofRole++
 		}
 	}

@@ -55,7 +55,7 @@ const (
 	maxSessions    = 16
 	maxAllSessions = 32
 	maxLeases      = 32
-	// maxProcesses is how many a caller may run, and maxRoleProcesses how many all callers of a role.
+	// maxProcesses is how many a caller may run in each role, and maxRoleProcesses how many all callers of a role.
 	maxProcesses     = 64
 	maxRoleProcesses = 128
 	// maxWaiting is how many requests of a session wait for their turn.

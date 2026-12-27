@@ -82,4 +82,9 @@ const (
 	faultKeptPoolsWithoutEnd
 	faultHaltWaitsItsTurn
 	faultResumeUndoesALaterHalt
+	faultHaltEndsWhatIsOnlyAttached
+	faultHaltLeavesWhatWasTakenOver
+	faultCountsBothRolesTogether
+	faultResumeUndoesALaterSessionHalt
+	faultResumeOvertakesItsHalt
 )

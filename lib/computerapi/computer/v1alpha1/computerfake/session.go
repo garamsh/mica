@@ -343,7 +343,7 @@ func (c *Computer) control(s *session, q queued) {
 				questions = append(questions, Ask{Caller: s.caller, Action: computerapi.ActionRoleAssume, Role: r.Resume.GetRole()})
 			}
 			// The halts this session asked for before it are carried out first.
-			if q.after != nil {
+			if q.after != nil && !c.faults[faultResumeOvertakesItsHalt] {
 				<-q.after
 			}
 			decision = c.decide(questions)
@@ -674,7 +674,9 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 		s.halted = true
 		c.stopSession(s)
 		for _, p := range s.procs {
-			p.stop()
+			if s.owns(p) {
+				p.stop()
+			}
 		}
 	case computerv1alpha1.Scope_SCOPE_COMPUTER:
 		if !validRole(r.GetRole()) {
@@ -724,6 +726,16 @@ func (c *Computer) halt(s *session, id uint64, r *computerv1alpha1.Halt, people 
 	s.answer(id, &computerv1alpha1.Answer{Answer: &computerv1alpha1.Answer_Halted{Halted: &computerv1alpha1.Halted{Epoch: s.epoch}}})
 }
 
+// owns answers whether a halt of the session ends p: the session started it, or has a lease that reaches
+// it while the session that started it is over.
+func (s *session) owns(p *process) bool {
+	if p.lease.s == s || s.c.faults[faultHaltEndsWhatIsOnlyAttached] {
+		return true
+	}
+	l := p.leases[s]
+	return p.lease.s.ended && l != nil && s.leases[l.id] == l && !s.c.faults[faultHaltLeavesWhatWasTakenOver]
+}
+
 // stopSession ends the actions the session has under way, and raises its epoch.
 func (c *Computer) stopSession(s *session) {
 	if !c.faults[faultHaltKeepsEpoch] {
@@ -748,11 +760,11 @@ func (c *Computer) stopSession(s *session) {
 
 func (c *Computer) resume(s *session, q queued, r *computerv1alpha1.Resume) {
 	id := q.req.GetId()
-	later := s.arrived != q.halts
+	later := s.arrived != q.halts && !c.faults[faultResumeUndoesALaterSessionHalt]
 	if r.GetScope() == computerv1alpha1.Scope_SCOPE_COMPUTER {
-		later = c.lastHalt > q.arrivals
+		later = c.lastHalt > q.arrivals && !c.faults[faultResumeUndoesALaterHalt]
 	}
-	if later && !c.faults[faultResumeUndoesALaterHalt] {
+	if later {
 		s.refuse(id, computerv1alpha1.RefusalReason_REFUSAL_REASON_HALTED, "a halt came after it")
 		return
 	}

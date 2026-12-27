@@ -26,6 +26,7 @@ func limitScenarios() []Scenario {
 		{Name: "RoomForAPerson", Part: PartSession, Covers: []string{"CC-42"}, run: checkRoom},
 		{Name: "LeaseLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkLeaseLimit},
 		{Name: "ProcessLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkProcessLimit},
+		{Name: "ProcessLimitOfEachRole", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsProcess, run: checkRolesProcesses},
 		{Name: "PoolLimit", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkPoolLimit},
 		{Name: "PoolsThatClosed", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkClosedPools},
 		{Name: "PoolOfAnExpiredLease", Part: PartSession, Covers: []string{"CC-42"}, Needs: needsMonitor, Binding: wire.BindingUnix, run: checkExpiredPools},
@@ -125,6 +126,15 @@ func checkProcessLimit(s *suite) {
 	c.must(signalling(lease, first, 9))
 	c.exit(first)
 	c.must(more())
+}
+
+func checkRolesProcesses(s *suite) {
+	scripts, lease := s.runs(s.Person, agent)
+	assert.GreaterOrEqual(s, scripts.until(unbounded, func() *computerv1alpha1.ControlRequest {
+		return scripts.starting(lease, script.Wait(), withLease)
+	}), 64)
+	p, own := s.runs(s.Person, person)
+	p.start(own, script.Wait(), withLease)
 }
 
 func checkPoolLimit(s *suite) {
