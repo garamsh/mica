@@ -41,6 +41,9 @@ type Driver struct {
 	paused  map[machine.MachineID]bool
 	// shared are the Machines whose VMM holds shared memory.
 	shared map[machine.MachineID]bool
+	// snapshotShared is whether the VMM of the last Snapshot held shared memory,
+	// which the VMM of the next Restore then holds.
+	snapshotShared bool
 	// pausedAtSnapshot is what paused was when the Machine was last snapshotted.
 	pausedAtSnapshot map[machine.MachineID]bool
 	hold             chan struct{}
@@ -303,6 +306,7 @@ func (d *Driver) Describe(_ context.Context, id machine.MachineID, spec machine.
 func (d *Driver) Boot(_ context.Context, id machine.MachineID, spec machine.BootSpec) error {
 	d.mu.Lock()
 	d.booted[id] = spec
+	delete(d.shared, id)
 	d.running[id] = true
 	d.mu.Unlock()
 	return d.Enter("boot")
@@ -541,6 +545,7 @@ func (d *Driver) Snapshot(_ context.Context, id machine.MachineID) (machine.Driv
 	d.mu.Lock()
 	run := d.specs[id].RunDir
 	d.pausedAtSnapshot[id] = d.paused[id]
+	d.snapshotShared = d.shared[id]
 	d.mu.Unlock()
 	return machine.DriverSnapshot{Files: []string{run + "/snapshot.mem", run + "/snapshot.state"}}, nil
 }
@@ -568,6 +573,7 @@ func (d *Driver) Restore(_ context.Context, id machine.MachineID, spec machine.B
 	}
 	d.mu.Lock()
 	d.restoreSpec[id] = spec
+	d.shared[id] = d.snapshotShared
 	d.running[id], d.paused[id] = true, true
 	d.mu.Unlock()
 	return nil
