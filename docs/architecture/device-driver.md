@@ -73,7 +73,17 @@ A plugin's config blob lists its devices under `drivers`. The Go type and the JS
 - **`mica-node` does not trust it either**, since a guest may have broken into it. It checks each message before it uses it: its length, at most 1 MiB, or 16 MiB with a picture or sound; that a number in it names an action, a watch, a pool or a slot that is there; that a frame's rows fit its slot; and that a size, a position, a code or a sample's number that comes back is one there can be. It checks a pool's descriptor before a client gets it: that it is a memfd as large as its slots, sealed so that nobody can resize it, change the seals or map it for writing from then on. What fails ends the process. When a device was told to become neutral, the process answers for a silent driver after 1 second, by taking it as ended. `mica-node` measures too, and ends the process when it has no answer after 1.5 seconds. It cannot check the H.264, which only a client decodes.
 - What the sessions of a computer ask of this side, and what it tells them, is the Go interface `host/internal/devices/`. This side keeps the connections, the memory, the pools, the record of what changed on the screen, which it tells by the pixels it copied and not by what the driver says, and the epoch of each device. The sessions keep the leases, the roles, the order and expiry of actions, the generation and the session's epoch, and turn a position into a pixel. [#1372](https://github.com/garamsh/mica/issues/1372) and [#1373](https://github.com/garamsh/mica/issues/1373) build the two. Nothing calls it yet.
 - The host's end of one driver, with its epoch, its silence and every check of what it says, is `host/internal/devices/driver/`. The process of the computer runs it: `host/internal/devices/reader/`, built as `host/cmd/mica-device-reader/`. It says what it was told in the messages of `host/proto/mica/devicereader/`, which are no public contract: a node ships both ends together.
-- Nothing in `mica-node` starts it yet.
+- `mica-node`'s side of one computer is `host/internal/devices/computer/`: it has the process started, opens the devices, and checks each message. Nothing in `mica-node` makes one yet.
+
+## Restart
+
+A driver ends when either of its connections does, when it is silent at a stop, or when it breaks the contract. `mica-node` opens the device again by itself ([ADR 0247](./adr/0247-a-driver-that-ends-again-and-again-is-started-after-at-most-30-seconds-and-given-up-after-ten-ends-in-a-row-until-the-computer-wakes.md)):
+
+- **The wait before the next start is 250 milliseconds and doubles with each end in a row, up to 30 seconds.** An attempt that never came up counts as an end. The end of one that was up for a minute is the first again.
+- **After the tenth end in a row the device is given up** until the computer wakes or its devices are made anew. It stays among the capabilities, and whatever is asked of it is answered as of a device that is down. The other devices go on.
+- The process that reads the guest is started again by the same rule, with a count of its own. Every device of the computer is down while it is not there.
+- Each start gives a monitor new and empty memory, and the pictures of the watches that were open go on in new pools. An action that had no end ends as uncertain first.
+- While the computer sleeps nothing is started, and a wake begins the count anew.
 
 ## What the host does not trust
 

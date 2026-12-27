@@ -1,0 +1,1060 @@
+package computer_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	"github.com/garamsh/mica/host/internal/devices"
+	"github.com/garamsh/mica/host/internal/devices/computer"
+	"github.com/garamsh/mica/host/internal/devices/confine"
+	"github.com/garamsh/mica/host/internal/devices/confine/confinetest"
+	"github.com/garamsh/mica/host/internal/devices/reader"
+	"github.com/garamsh/mica/host/internal/devices/readerapi"
+	"github.com/garamsh/mica/lib/computerapi"
+	computerv1alpha1 "github.com/garamsh/mica/lib/computerapi/computer/v1alpha1"
+	driverv1alpha1 "github.com/garamsh/mica/lib/computerapi/driver/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/driver/v1alpha1/driverfake"
+	elementsv1alpha1 "github.com/garamsh/mica/lib/computerapi/elements/v1alpha1"
+	keyboardv1alpha1 "github.com/garamsh/mica/lib/computerapi/keyboard/v1alpha1"
+	microphonev1alpha1 "github.com/garamsh/mica/lib/computerapi/microphone/v1alpha1"
+	monitorv1alpha1 "github.com/garamsh/mica/lib/computerapi/monitor/v1alpha1"
+	speakerv1alpha1 "github.com/garamsh/mica/lib/computerapi/speaker/v1alpha1"
+	"github.com/garamsh/mica/lib/computerapi/wire"
+)
+
+const (
+	monitor    = computerapi.CapabilityMonitor
+	keyboard   = computerapi.CapabilityKeyboard
+	microphone = computerapi.CapabilityMicrophone
+	elements   = computerapi.CapabilityElements
+	speaker    = computerapi.CapabilitySpeaker
+	slow       = 20 * time.Second
+	slotBytes  = 1 << 20
+)
+
+func TestMain(m *testing.M) {
+	confinetest.Main(m, map[string]string{"mica-device-reader": "../../../cmd/mica-device-reader"})
+}
+
+// here is the reader in this process.
+type here struct {
+	conn net.Conn
+	done chan struct{}
+	err  error
+}
+
+func (h *here) Kill()                 { _ = h.conn.Close(); <-h.done }
+func (h *here) Done() <-chan struct{} { return h.done }
+func (h *here) Err() error            { return h.err }
+
+func startHere(t *testing.T) func() (net.Conn, computer.Process, error) {
+	return func() (net.Conn, computer.Process, error) {
+		ours, theirs := pair(t)
+		h := &here{conn: theirs, done: make(chan struct{})}
+		go func() { defer close(h.done); h.err = reader.Serve(theirs) }()
+		return ours, h, nil
+	}
+}
+
+// pair answers both ends of a connection.
+func pair(t *testing.T) (ours, theirs net.Conn) {
+	t.Helper()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	require.NoError(t, err)
+	var conns [2]net.Conn
+	for i, fd := range fds {
+		f := os.NewFile(uintptr(fd), "pair")
+		conns[i], err = net.FileConn(f)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		t.Cleanup(func() { _ = conns[i].Close() })
+	}
+	return conns[0], conns[1]
+}
+
+// guest runs a fake driver for each device, a new one each time it is opened.
+type guest struct {
+	t     *testing.T
+	mu    sync.Mutex
+	fakes map[string]*driverfake.Driver
+	n     int
+}
+
+func (g *guest) Open(_ context.Context, device string) (*computer.Connections, error) {
+	fake := driverfake.New(driverfake.Options{Kind: device})
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if old := g.fakes[device]; old != nil {
+		old.Close()
+	}
+	g.fakes[device] = fake
+	g.n++
+	c := &computer.Connections{}
+	for _, f := range []**os.File{&c.Actions, &c.Stop} {
+		ours, theirs := pair(g.t)
+		go fake.Handle(theirs)
+		file, err := ours.(*net.UnixConn).File()
+		if err != nil {
+			return nil, err
+		}
+		_ = ours.Close()
+		*f = file
+	}
+	if device == monitor {
+		path := filepath.Join(g.t.TempDir(), fmt.Sprint("memory", g.n))
+		file, err := os.Create(path)
+		if err == nil {
+			err = file.Truncate(3 * slotBytes)
+		}
+		if err != nil {
+			return nil, err
+		}
+		c.Memory = &computer.Memory{File: file, Path: path, Slots: 3, SlotBytes: slotBytes}
+	}
+	return c, nil
+}
+
+func (g *guest) fake(device string) *driverfake.Driver {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.fakes[device]
+}
+
+// told keeps what the Listener and the watches were told, in one order.
+type told struct {
+	t  *testing.T
+	ch chan any
+	// hold is held by a test that has the Listener wait in Down.
+	hold sync.Mutex
+}
+
+type (
+	up      string
+	down    string
+	neutral string
+	state   *driverv1alpha1.DriverEvent
+	resized *monitorv1alpha1.Size
+)
+
+func (l *told) Progressed(uint64, *driverv1alpha1.Applied) {}
+func (l *told) Ended(e devices.End)                        { l.ch <- e }
+func (l *told) State(_ string, e *driverv1alpha1.DriverEvent) {
+	l.ch <- state(e)
+}
+func (l *told) WentNeutral(c string)            { l.ch <- neutral(c) }
+func (l *told) Up(c string)                     { l.ch <- up(c) }
+func (l *told) Resized(s *monitorv1alpha1.Size) { l.ch <- resized(s) }
+func (l *told) Down(c string)                   { l.ch <- down(c); l.hold.Lock(); l.hold.Unlock() } //nolint:staticcheck // It waits.
+func (l *told) frame(f devices.Frame)           { l.ch <- f }
+func (l *told) tree(t devices.Tree)             { l.ch <- t }
+func (l *told) sound(s *speakerv1alpha1.Sound)  { l.ch <- s }
+
+// next waits for the next thing told that is a T.
+func next[T any](l *told) T {
+	l.t.Helper()
+	for late := time.After(slow); ; {
+		select {
+		case m := <-l.ch:
+			if is, ok := m.(T); ok {
+				return is
+			}
+		case <-late:
+			require.Fail(l.t, "nothing was told", "%T", *new(T))
+		}
+	}
+}
+
+type fixture struct {
+	*computer.Computer
+	*told
+	guest *guest
+	log   *log
+}
+
+type log struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *log) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(b)
+}
+
+func (l *log) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// awake makes a computer and waits until each device is up.
+func awake(t *testing.T, start func() (net.Conn, computer.Process, error), on ...string) *fixture {
+	t.Helper()
+	x := &fixture{told: &told{t: t, ch: make(chan any, 1<<16)}, guest: &guest{t: t, fakes: map[string]*driverfake.Driver{}}, log: &log{}}
+	cfg := computer.Config{Guest: x.guest, Start: start, Listener: x.told, Log: slog.New(slog.NewTextHandler(io.MultiWriter(x.log, t.Output()), nil))}
+	for _, d := range on {
+		cfg.Devices = append(cfg.Devices, computer.Device{Capability: d, Settings: "{}"})
+	}
+	x.Computer = computer.New(cfg)
+	t.Cleanup(func() {
+		x.Close()
+		for _, f := range x.guest.fakes {
+			f.Close()
+		}
+	})
+	return x
+}
+
+func (x *fixture) wait(on ...string) {
+	x.t.Helper()
+	left := map[string]bool{}
+	for _, d := range on {
+		left[d] = true
+	}
+	for len(left) > 0 {
+		delete(left, string(next[up](x.told)))
+	}
+}
+
+// each runs a test with the reader in this process, and as mica-node starts it.
+func each(t *testing.T, on []string, test func(t *testing.T, x *fixture)) {
+	t.Run("here", func(t *testing.T) {
+		x := awake(t, startHere(t), on...)
+		x.wait(on...)
+		test(t, x)
+	})
+	t.Run("confined", func(t *testing.T) {
+		s, err := confine.New(confine.Config{Program: confinetest.Program(t, "mica-device-reader", "mica-device-reader"), Cgroup: confinetest.Cgroup(), Users: confinetest.Users})
+		require.NoError(t, err)
+		t.Cleanup(s.Close)
+		x := awake(t, func() (net.Conn, computer.Process, error) {
+			p, err := s.Start("reader", 256<<20)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer p.Conn.Close()
+			conn, err := net.FileConn(p.Conn)
+			return conn, p, err
+		}, on...)
+		x.wait(on...)
+		test(t, x)
+	})
+}
+
+func press(id uint64) devices.Action {
+	return devices.Action{Capability: keyboard, ID: id, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Keyboard{
+		Keyboard: &keyboardv1alpha1.Action{Action: &keyboardv1alpha1.Action_Press{Press: &keyboardv1alpha1.Press{Key: &keyboardv1alpha1.Key{Code: 30}}}},
+	}}}
+}
+
+func resize(id uint64, w, h uint32) devices.Action {
+	return devices.Action{Capability: monitor, ID: id, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Monitor{
+		Monitor: &monitorv1alpha1.Action{Action: &monitorv1alpha1.Action_Resize{Resize: &monitorv1alpha1.Resize{Size: &monitorv1alpha1.Size{Width: w, Height: h}}}},
+	}}}
+}
+
+func options(readers uint32) devices.MonitorOptions {
+	return devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_XRGB8888}, Readers: readers, Caller: "agent", Session: "1"}
+}
+
+// pixels maps a frame's pool as a client does and answers the picture.
+func pixels(t *testing.T, p *devices.Pool, f devices.Frame) []byte {
+	t.Helper()
+	mem, err := unix.Mmap(int(p.File.Fd()), 0, int(uint64(p.Slots)*p.SlotBytes), unix.PROT_READ, unix.MAP_SHARED)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, unix.Munmap(mem)) }()
+	at := uint64(f.Message.GetSlot().GetSlot()) * p.SlotBytes
+	return append([]byte(nil), mem[at:at+f.Message.GetSlot().GetLength()]...)
+}
+
+func TestComputer_TheScreen(t *testing.T) {
+	each(t, []string{monitor, keyboard}, func(t *testing.T, x *fixture) {
+		_, err := x.WatchMonitor(devices.MonitorOptions{Formats: []monitorv1alpha1.Format{monitorv1alpha1.Format_FORMAT_H264}, Readers: 1}, x.frame)
+		require.ErrorIs(t, err, devices.ErrFormat)
+		for _, readers := range []uint32{0, 5} {
+			_, err = x.WatchMonitor(options(readers), x.frame)
+			require.ErrorIs(t, err, devices.ErrLimit, "%d readers", readers)
+		}
+		w, err := x.WatchMonitor(options(1), x.frame)
+		require.NoError(t, err)
+		first := next[devices.Frame](x.told)
+		require.NotNil(t, first.Pool)
+		assert.Equal(t, uint32(3), first.Pool.Slots)
+		file, err := unix.Dup(int(first.Pool.File.Fd()))
+		require.NoError(t, err)
+		mine := &devices.Pool{Slots: first.Pool.Slots, SlotBytes: first.Pool.SlotBytes, File: os.NewFile(uintptr(file), "pool")}
+		defer mine.File.Close()
+
+		require.NoError(t, x.Perform(press(1)))
+		assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_DONE, next[devices.End](x.told).Outcome)
+		x.guest.fake(monitor).Change()
+		second := next[devices.Frame](x.told)
+		assert.Nil(t, second.Pool)
+		assert.Greater(t, second.Picture, first.Picture)
+		assert.Equal(t, []uint64{1}, second.After, "an action of another device names itself in the next frame")
+		require.Len(t, second.Message.GetDamage(), 1)
+		r := second.Message.GetDamage()[0]
+		assert.Contains(t, pixels(t, mine, second), byte(0xff))
+
+		same, known := x.Unchanged(first.Picture, r)
+		assert.Equal(t, []bool{false, true}, []bool{same, known})
+		same, known = x.Unchanged(first.Picture, &monitorv1alpha1.Rect{X: 0, Y: 100, Width: 300, Height: 50})
+		assert.Equal(t, []bool{true, true}, []bool{same, known})
+
+		// Two slots are held of three. The third is written, and then the newest waits.
+		for range 4 {
+			x.guest.fake(monitor).Change()
+		}
+		third := next[devices.Frame](x.told)
+		w.Release(first.Message.GetSlot().GetPool(), first.Message.GetSlot().GetSlot())
+		last := next[devices.Frame](x.told)
+		assert.Equal(t, first.Message.GetSlot().GetSlot(), last.Message.GetSlot().GetSlot())
+		assert.Greater(t, last.Picture, third.Picture)
+
+		w.ReleaseAll()
+		require.NoError(t, x.Perform(resize(2, 100, 80)))
+		size := next[resized](x.told)
+		assert.Equal(t, uint32(100), (*monitorv1alpha1.Size)(size).GetWidth())
+		for f := next[devices.Frame](x.told); f.Message.GetSize().GetWidth() != 100; {
+			f = next[devices.Frame](x.told)
+		}
+		assert.Equal(t, uint32(80), x.Capabilities()[1].GetMonitor().GetSize().GetHeight())
+
+		require.ErrorIs(t, w.SetReaders(4), devices.ErrLimit)
+		require.ErrorIs(t, w.SetReaders(5), devices.ErrLimit)
+		w.ReleaseAll()
+		w.Whole()
+		assert.Nil(t, next[devices.Frame](x.told).Pool, "the old pool goes on")
+		require.NoError(t, w.SetReaders(1))
+		again := next[devices.Frame](x.told)
+		require.NotNil(t, again.Pool)
+		assert.NotEqual(t, first.Message.GetSlot().GetPool(), again.Pool.ID)
+		w.Close()
+		w.Close()
+		_, err = x.WatchMonitor(options(1), x.frame)
+		require.ErrorIs(t, err, devices.ErrLimit, "a client may hold what it closed until its session ends")
+		x.SessionEnded("1")
+		w, err = x.WatchMonitor(options(1), x.frame)
+		require.NoError(t, err)
+		require.NotNil(t, next[devices.Frame](x.told).Pool)
+		w.Close()
+	})
+}
+
+func TestComputer_TheOtherDevices(t *testing.T) {
+	on := []string{keyboard, microphone, speaker, elements}
+	each(t, on, func(t *testing.T, x *fixture) {
+		for _, c := range x.Capabilities() {
+			assert.NotNil(t, c.GetDetail(), c.GetName())
+		}
+		x.Hold(keyboard, true)
+		require.NoError(t, x.Perform(press(1)))
+		e := next[devices.End](x.told)
+		assert.Equal(t, devices.End{ID: 1, Outcome: computerv1alpha1.Outcome_OUTCOME_DONE, Applied: e.Applied, FromGuest: true}, e)
+		assert.NotEmpty(t, (*driverv1alpha1.DriverEvent)(next[state](x.told)).GetKeyboard().GetHeld())
+		require.Error(t, x.Perform(press(1)), "an ID comes once")
+		late := press(2)
+		late.Expires = time.Now().Add(-time.Second)
+		require.NoError(t, x.Perform(late))
+		assert.Equal(t, devices.End{ID: 2, Outcome: computerv1alpha1.Outcome_OUTCOME_EXPIRED}, next[devices.End](x.told))
+
+		confirmed, err := x.Neutral(t.Context(), keyboard)
+		require.NoError(t, err)
+		assert.True(t, confirmed)
+		require.NoError(t, x.Perform(press(3)))
+		assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_DONE, next[devices.End](x.told).Outcome)
+
+		require.NoError(t, x.Perform(devices.Action{Capability: microphone, ID: 4, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Microphone{
+			Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: 48000, Channels: 1}}}},
+		}}}))
+		require.NoError(t, x.Sound(4, &microphonev1alpha1.Sound{Samples: make([]byte, 960)}))
+		x.Cancel(4)
+		assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_CANCELLED, next[devices.End](x.told).Outcome)
+		require.NoError(t, x.Sound(4, &microphonev1alpha1.Sound{Samples: make([]byte, 960)}), "what comes late is left out")
+
+		_, err = x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 1, Channels: 1}, x.sound)
+		require.ErrorIs(t, err, devices.ErrFormat)
+		s, err := x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 48000, Channels: 2}, x.sound)
+		require.NoError(t, err)
+		assert.NotEmpty(t, next[*speakerv1alpha1.Sound](x.told).GetSamples())
+		s.Close()
+
+		el, err := x.WatchElements(x.tree)
+		require.NoError(t, err)
+		tree := next[devices.Tree](x.told)
+		el.Whole()
+		assert.Greater(t, next[devices.Tree](x.told).ID, tree.ID)
+		focus := devices.Action{Capability: elements, ID: 5, Tree: tree.ID, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Elements{
+			Elements: &elementsv1alpha1.Action{Node: tree.Message.GetNodes()[0].GetId(), Action: &elementsv1alpha1.Action_Focus{Focus: &elementsv1alpha1.Focus{}}},
+		}}}
+		require.NoError(t, x.Perform(focus))
+		assert.Equal(t, uint64(5), next[devices.End](x.told).ID)
+		focus.ID, focus.Tree = 6, tree.ID+1000
+		require.ErrorIs(t, x.Perform(focus), devices.ErrDown)
+		el.Close()
+	})
+}
+
+func TestComputer_ADriverThatEndsComesAgain(t *testing.T) {
+	each(t, []string{monitor, keyboard, microphone}, func(t *testing.T, x *fixture) {
+		_, err := x.WatchMonitor(options(1), x.frame)
+		require.NoError(t, err)
+		first := next[devices.Frame](x.told)
+		speak := devices.Action{Capability: microphone, ID: 1, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Microphone{
+			Microphone: &microphonev1alpha1.Action{Action: &microphonev1alpha1.Action_Speak{Speak: &microphonev1alpha1.Speak{Format: &microphonev1alpha1.Format{Rate: 48000, Channels: 1}}}},
+		}}}
+		require.NoError(t, x.Perform(speak))
+
+		x.hold.Lock()
+		x.guest.fake(microphone).Close()
+		end := next[devices.End](x.told)
+		assert.Equal(t, []any{uint64(1), computerv1alpha1.Outcome_OUTCOME_UNCERTAIN, false}, []any{end.ID, end.Outcome, end.FromGuest})
+		require.Equal(t, down(microphone), next[down](x.told))
+		require.ErrorIs(t, x.Perform(press(2)), devices.ErrDown, "no action of any device goes while the Listener is told of a change")
+		x.hold.Unlock()
+		x.wait(microphone)
+		require.Eventually(t, func() bool { return x.Perform(press(3)) == nil }, slow, time.Millisecond)
+
+		x.guest.fake(monitor).Close()
+		require.Equal(t, down(monitor), next[down](x.told))
+		_, known := x.Unchanged(first.Picture, &monitorv1alpha1.Rect{Width: 1, Height: 1})
+		assert.False(t, known)
+		require.Equal(t, up(monitor), next[up](x.told))
+		again := next[devices.Frame](x.told)
+		require.NotNil(t, again.Pool)
+		assert.NotEqual(t, first.Pool.ID, again.Pool.ID)
+		assert.Greater(t, again.Picture, first.Picture)
+	})
+}
+
+func TestComputer_SleepsAndWakes(t *testing.T) {
+	each(t, []string{monitor, keyboard}, func(t *testing.T, x *fixture) {
+		_, err := x.WatchMonitor(options(1), x.frame)
+		require.NoError(t, err)
+		first := next[devices.Frame](x.told)
+		x.Sleep()
+		next[down](x.told)
+		next[down](x.told)
+		require.ErrorIs(t, x.Perform(press(1)), devices.ErrDown)
+		confirmed, err := x.Neutral(t.Context(), keyboard)
+		require.NoError(t, err)
+		assert.False(t, confirmed)
+		opened := x.guest.opened()
+		time.Sleep(300 * time.Millisecond)
+		assert.Equal(t, opened, x.guest.opened(), "a sleeping guest is not asked")
+
+		x.Wake()
+		again := next[devices.Frame](x.told)
+		require.NotNil(t, again.Pool)
+		assert.NotEqual(t, first.Pool.ID, again.Pool.ID)
+	})
+}
+
+func (g *guest) opened() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.n
+}
+
+// taken is a process a guest broke into: the test speaks for it.
+type taken struct {
+	t    *testing.T
+	conn *wire.Conn
+	got  chan got
+	here
+}
+
+type got struct {
+	m     *readerapi.ToReader
+	files []*os.File
+}
+
+// broken makes a computer whose process is the test's, and answers the first there is. Each later one
+// says nothing.
+func broken(t *testing.T, on ...string) (*fixture, *taken) {
+	t.Helper()
+	made := make(chan *taken, 64)
+	x := awake(t, func() (net.Conn, computer.Process, error) {
+		ours, theirs := pair(t)
+		k := &taken{t: t, conn: wire.NewConn(theirs, wire.MaxMedia), got: make(chan got, 4096), here: here{conn: theirs, done: make(chan struct{})}}
+		k.conn.TakeFiles()
+		go func() {
+			defer close(k.done)
+			defer close(k.got)
+			for {
+				m := &readerapi.ToReader{}
+				files, err := k.conn.Receive(m)
+				if err != nil {
+					return
+				}
+				k.got <- got{m, files}
+			}
+		}()
+		made <- k
+		return ours, k, nil
+	}, on...)
+	return x, <-made
+}
+
+func (k *taken) say(m proto.Message, files ...*os.File) {
+	k.t.Helper()
+	from := &readerapi.FromReader{}
+	switch m := m.(type) {
+	case *readerapi.Hello:
+		from.Message = &readerapi.FromReader_Hello{Hello: m}
+	case *readerapi.Up:
+		from.Message = &readerapi.FromReader_Up{Up: m}
+	case *readerapi.Down:
+		from.Message = &readerapi.FromReader_Down{Down: m}
+	case *readerapi.Progress:
+		from.Message = &readerapi.FromReader_Progress{Progress: m}
+	case *readerapi.End:
+		from.Message = &readerapi.FromReader_End{End: m}
+	case *readerapi.WentNeutral:
+		from.Message = &readerapi.FromReader_WentNeutral{WentNeutral: m}
+	case *readerapi.IsNeutral:
+		from.Message = &readerapi.FromReader_IsNeutral{IsNeutral: m}
+	case *readerapi.Event:
+		from.Message = &readerapi.FromReader_Event{Event: m}
+	case *readerapi.PoolOpened:
+		from.Message = &readerapi.FromReader_PoolOpened{PoolOpened: m}
+	case *readerapi.PoolFrame:
+		from.Message = &readerapi.FromReader_PoolFrame{PoolFrame: m}
+	}
+	require.NoError(k.t, k.conn.Send(from, files...))
+}
+
+// asked waits for the next message of mica-node that holds a T.
+func asked[T any](k *taken) (T, []*os.File) {
+	k.t.Helper()
+	for late := time.After(slow); ; {
+		select {
+		case g, ok := <-k.got:
+			require.True(k.t, ok, "mica-node ended the process")
+			if m, ok := g.m.GetMessage().(T); ok {
+				return m, g.files
+			}
+		case <-late:
+			require.Fail(k.t, "mica-node did not ask", "%T", *new(T))
+		}
+	}
+}
+
+func raw(t *testing.T, m proto.Message) []byte {
+	b, err := proto.Marshal(m)
+	require.NoError(t, err)
+	return b
+}
+
+func ready(device string) *driverv1alpha1.Ready {
+	r := &driverv1alpha1.Ready{MaxSilence: durationpb.New(time.Second)}
+	if device == monitor {
+		r.Description = &driverv1alpha1.Ready_Monitor{Monitor: &monitorv1alpha1.Description{Size: &monitorv1alpha1.Size{Width: 256, Height: 64}, MaxSize: &monitorv1alpha1.Size{Width: 256, Height: 128}}}
+	} else {
+		r.Description = &driverv1alpha1.Ready_Keyboard{Keyboard: &keyboardv1alpha1.Description{}}
+	}
+	switch device {
+	case speaker:
+		r.Description = &driverv1alpha1.Ready_Speaker{Speaker: &speakerv1alpha1.Description{Formats: []*speakerv1alpha1.Format{{Rate: 48000, Channels: 2}, {Rate: 48000, Channels: 1}}}}
+	case microphone:
+		r.Description = &driverv1alpha1.Ready_Microphone{Microphone: &microphonev1alpha1.Description{}}
+	case elements:
+		r.Description = &driverv1alpha1.Ready_Elements{Elements: &elementsv1alpha1.Description{MaxNodes: 1 << 20}}
+	}
+	return r
+}
+
+// The largest picture of ready is of this size, and a pool for one reader has three slots of it.
+const poolBytes = 3 * 256 * 128 * 4
+
+// sealed answers memory with the seals.
+func sealed(t *testing.T, size int64, seals int) *os.File {
+	t.Helper()
+	fd, err := unix.MemfdCreate("pool", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
+	require.NoError(t, err)
+	f := os.NewFile(uintptr(fd), "pool")
+	t.Cleanup(func() { _ = f.Close() })
+	require.NoError(t, f.Truncate(size))
+	_, err = unix.FcntlInt(uintptr(fd), unix.F_ADD_SEALS, seals)
+	require.NoError(t, err)
+	return f
+}
+
+const allSeals = unix.F_SEAL_SHRINK | unix.F_SEAL_GROW | unix.F_SEAL_FUTURE_WRITE | unix.F_SEAL_SEAL
+
+// A process a guest broke into says anything. What it says wrong ends it, and nobody is told of it.
+func TestComputer_EndsAProcessThatSaysWhatIsNotSo(t *testing.T) {
+	frame := func(size *monitorv1alpha1.Size, sequence, pool uint64) *driverv1alpha1.DriverEvent {
+		return &driverv1alpha1.DriverEvent{Sequence: sequence, Event: &driverv1alpha1.DriverEvent_Frame{Frame: &monitorv1alpha1.Frame{
+			Size: size, Format: monitorv1alpha1.Format_FORMAT_XRGB8888, Stride: size.GetWidth() * 4, Whole: true,
+			Pixels: &monitorv1alpha1.Frame_Slot{Slot: &monitorv1alpha1.Slot{Pool: pool, Slot: 0, Length: uint64(size.GetWidth()) * uint64(size.GetHeight()) * 4}},
+		}}}
+	}
+	// at is where a case begins: both devices up, action 1 performed, the monitor watched, and pool asked for.
+	type at struct {
+		k            *taken
+		pool, memory uint64
+	}
+	event := func(a at, e *driverv1alpha1.DriverEvent) *readerapi.Event {
+		return &readerapi.Event{Device: monitor, Event: raw(t, e)}
+	}
+	opened := func(a at) {
+		a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals))
+	}
+	shown := func(a at) {
+		opened(a)
+		a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 128}, 1, a.memory)))
+	}
+	good := func(a at) {
+		shown(a)
+		a.k.say(&readerapi.PoolFrame{Pool: a.pool, Slot: 2})
+	}
+	for _, c := range []struct {
+		name, why string
+		do        func(a at)
+	}{
+		{"nothing wrong", "", good},
+		{"a slot twice", "slot 2, which a client has", func(a at) { good(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool, Slot: 2}) }},
+		{"a slot past the last", "slot 3 of 3", func(a at) { shown(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool, Slot: 3}) }},
+		{"a slot far past it", "slot 4294967295 of 3", func(a at) { shown(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool, Slot: 1<<32 - 1}) }},
+		{"a pool nobody asked for", "which nobody asked for", func(a at) { shown(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool + 1}) }},
+		{"a frame without a picture", "nobody saw", func(a at) { opened(a); a.k.say(&readerapi.PoolFrame{Pool: a.pool}) }},
+		{"a frame before its pool", "before it opened it", func(a at) {
+			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 128}, 1, a.memory)))
+			a.k.say(&readerapi.PoolFrame{Pool: a.pool})
+		}},
+		{"a picture above the largest", "above the monitor's largest", func(a at) {
+			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 129}, 1, a.memory)))
+		}},
+		{"a picture past the guest's slot", "does not fit", func(a at) {
+			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 1 << 14, Height: 1 << 14}, 1, a.memory)))
+		}},
+		{"an event again", "came after", func(a at) {
+			shown(a)
+			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 64}, 1, a.memory)))
+		}},
+		{"a number that would run over", "has the number", func(a at) {
+			a.k.say(event(a, frame(&monitorv1alpha1.Size{Width: 256, Height: 64}, 1<<64-1, a.memory)))
+		}},
+		{"a pool that can shrink", "the seals", func(a at) {
+			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals&^unix.F_SEAL_SHRINK))
+		}},
+		{"a pool that can be written", "the seals", func(a at) {
+			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals&^unix.F_SEAL_FUTURE_WRITE))
+		}},
+		{"a pool that can be sealed more", "the seals", func(a at) {
+			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals&^unix.F_SEAL_SEAL))
+		}},
+		{"a pool that is a file", "the seals", func(a at) {
+			f, err := os.Open("/etc/passwd")
+			require.NoError(t, err)
+			defer f.Close()
+			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, f)
+		}},
+		{"a pool that is too small", "is not of", func(a at) {
+			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes-1, allSeals))
+		}},
+		{"a pool without memory", "with 0 descriptors", func(a at) { a.k.say(&readerapi.PoolOpened{Pool: a.pool}) }},
+		{"a pool twice", "twice", func(a at) { opened(a); opened(a) }},
+		{"a pool of two descriptors", "with 2 descriptors", func(a at) {
+			a.k.say(&readerapi.PoolOpened{Pool: a.pool}, sealed(t, poolBytes, allSeals), sealed(t, 1, allSeals))
+		}},
+		{"a device that is not up", "is not up", func(a at) {
+			a.k.say(&readerapi.Down{Device: keyboard})
+			m, files := asked[*readerapi.ToReader_Attach](a.k)
+			require.Equal(t, keyboard, m.Attach.GetDevice())
+			for _, f := range files {
+				_ = f.Close()
+			}
+			a.k.say(&readerapi.WentNeutral{Device: keyboard})
+		}},
+		{"another pool", "which nobody asked for", func(a at) { a.k.say(&readerapi.PoolOpened{Pool: 99}, sealed(t, poolBytes, allSeals)) }},
+		{"a descriptor nobody asked for", "sent 1 descriptors", func(a at) {
+			a.k.say(&readerapi.Down{Device: monitor}, sealed(t, 1, allSeals))
+		}},
+		{"an end of no action", "does not run", func(a at) {
+			a.k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 9, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
+		}},
+		{"an end by another device", "does not run", func(a at) {
+			a.k.say(&readerapi.End{Device: monitor, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
+		}},
+		{"an end twice", "does not run", func(a at) {
+			for range 2 {
+				a.k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
+			}
+		}},
+		{"progress of no action", "does not run", func(a at) {
+			a.k.say(&readerapi.Progress{Device: keyboard, Progress: raw(t, &driverv1alpha1.ActionProgress{Id: 7})})
+		}},
+		{"a device that is not on", "is not attached", func(a at) { a.k.say(&readerapi.Up{Device: speaker}) }},
+		{"a device that came up", "came up twice", func(a at) { a.k.say(&readerapi.Up{Device: keyboard, Ready: raw(t, ready(keyboard))}) }},
+		{"a stop nobody asked for", "nobody asked for", func(a at) { a.k.say(&readerapi.IsNeutral{Device: keyboard, Number: 1, Confirmed: true}) }},
+		{"bytes that are no message", "broke the contract", func(a at) { a.k.say(&readerapi.Event{Device: monitor, Event: []byte{0xff}}) }},
+		{"Hello again", "is not attached", func(a at) { a.k.say(&readerapi.Hello{}) }},
+		{"a length above the most", "broke the protocol", func(a at) {
+			_, err := a.k.here.conn.Write([]byte{0xff, 0xff, 0xff, 0xff})
+			require.NoError(t, err)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			x, k := broken(t, keyboard, monitor)
+			k.say(&readerapi.Hello{})
+			a := at{k: k}
+			for range 2 {
+				m, files := asked[*readerapi.ToReader_Attach](k)
+				for _, f := range files {
+					_ = f.Close()
+				}
+				if m.Attach.GetMemory() != nil {
+					a.memory = m.Attach.GetMemory().GetPool()
+				}
+				k.say(&readerapi.Up{Device: m.Attach.GetDevice(), Ready: raw(t, ready(m.Attach.GetDevice()))})
+			}
+			x.wait(keyboard, monitor)
+			require.Eventually(t, func() bool { return x.Perform(press(1)) == nil }, slow, time.Millisecond)
+			_, err := x.WatchMonitor(options(1), x.frame)
+			require.NoError(t, err)
+			o, _ := asked[*readerapi.ToReader_OpenPool](k)
+			a.pool = o.OpenPool.GetPool()
+			require.Equal(t, uint64(poolBytes), uint64(o.OpenPool.GetSlots())*o.OpenPool.GetSlotBytes())
+
+			c.do(a)
+			if c.why == "" {
+				assert.NotNil(t, next[devices.Frame](x.told).Pool)
+				return
+			}
+			select {
+			case <-k.done:
+			case <-time.After(slow):
+				require.Fail(t, "the process goes on")
+			}
+			next[down](x.told)
+			next[down](x.told)
+			require.Eventually(t, func() bool { return strings.Contains(x.log.String(), "not to be trusted") }, slow, time.Millisecond)
+			assert.Contains(t, x.log.String(), c.why)
+		})
+	}
+}
+
+// started answers a computer whose process, the test's, has each device up.
+func started(t *testing.T, on ...string) (*fixture, *taken) {
+	t.Helper()
+	x, k := broken(t, on...)
+	k.say(&readerapi.Hello{})
+	for range on {
+		m, files := asked[*readerapi.ToReader_Attach](k)
+		for _, f := range files {
+			_ = f.Close()
+		}
+		k.say(&readerapi.Up{Device: m.Attach.GetDevice(), Ready: raw(t, ready(m.Attach.GetDevice()))})
+	}
+	x.wait(on...)
+	return x, k
+}
+
+// settled has f done once the Listener is told of no change any more.
+func settled(t *testing.T, f func() error) {
+	t.Helper()
+	require.Eventually(t, func() bool { return !errors.Is(f(), devices.ErrDown) }, slow, time.Millisecond)
+}
+
+func TestNeutral_IsConfirmedByTheDriverAlone(t *testing.T) {
+	x, k := started(t, keyboard)
+	settled(t, func() error { return x.Perform(press(1)) })
+	answer := make(chan bool, 1)
+	go func() {
+		confirmed, err := x.Neutral(t.Context(), keyboard)
+		assert.NoError(t, err)
+		answer <- confirmed
+	}()
+	m, _ := asked[*readerapi.ToReader_Neutral](k)
+	require.ErrorIs(t, x.Perform(press(2)), devices.ErrDown, "until it answered")
+	k.say(&readerapi.IsNeutral{Device: keyboard, Number: m.Neutral.GetNumber()})
+	k.say(&readerapi.Down{Device: keyboard})
+	assert.False(t, <-answer)
+}
+
+func TestWatch_IsToldNothingAfterItsClose(t *testing.T) {
+	x, k := started(t, elements, monitor)
+	var w devices.Watch
+	during, goes := make(chan struct{}), make(chan struct{})
+	times := 0
+	settled(t, func() (err error) {
+		w, err = x.WatchElements(func(devices.Tree) {
+			times++
+			close(during)
+			<-goes
+		})
+		return err
+	})
+	asked[*readerapi.ToReader_Observe](k)
+	for n := range uint64(2) {
+		k.say(&readerapi.Event{Device: elements, Event: raw(t, &driverv1alpha1.DriverEvent{Sequence: n + 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: &elementsv1alpha1.Tree{}}})})
+	}
+	<-during
+	// The second is read once what follows it is.
+	screen, err := x.WatchMonitor(options(1), x.frame)
+	require.NoError(t, err)
+	o, _ := asked[*readerapi.ToReader_OpenPool](k)
+	k.say(&readerapi.Down{Device: elements})
+	require.Eventually(t, func() bool {
+		_, err := x.WatchElements(x.tree)
+		return errors.Is(err, devices.ErrDown)
+	}, slow, time.Millisecond)
+	w.Close()
+	close(goes)
+	next[down](x.told)
+	assert.Equal(t, 1, times)
+
+	screen.Close()
+	c, _ := asked[*readerapi.ToReader_ClosePool](k)
+	assert.Equal(t, o.OpenPool.GetPool(), c.ClosePool.GetPool(), "the pool goes with its watch")
+}
+
+func TestWatch_OneFormatOfTheSpeakerAtATime(t *testing.T) {
+	x, _ := started(t, speaker)
+	settled(t, func() error {
+		_, err := x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 48000, Channels: 2}, x.sound)
+		return err
+	})
+	_, err := x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 48000, Channels: 1}, x.sound)
+	require.ErrorIs(t, err, devices.ErrFormat)
+	_, err = x.WatchSpeaker(&speakerv1alpha1.Format{Rate: 48000, Channels: 2}, x.sound)
+	require.NoError(t, err)
+}
+
+func TestWatch_GivesASlotBackOnce(t *testing.T) {
+	x, k := started(t, monitor)
+	var w devices.MonitorWatch
+	settled(t, func() (err error) {
+		w, err = x.WatchMonitor(options(1), x.frame)
+		return err
+	})
+	o, _ := asked[*readerapi.ToReader_OpenPool](k)
+	id := o.OpenPool.GetPool()
+	k.say(&readerapi.PoolOpened{Pool: id}, sealed(t, poolBytes, allSeals))
+	w.Release(id, 0) // Nobody was given it.
+	w.Release(id, 9)
+	w.Whole()
+	for {
+		g := <-k.got
+		require.Nil(t, g.m.GetReleaseSlots())
+		if g.m.GetSendPicture() != nil {
+			return
+		}
+	}
+}
+
+func TestComputer_RefusesWhatIsTooMuch(t *testing.T) {
+	x, k := started(t, microphone, keyboard)
+	speak := devices.Action{Capability: microphone, ID: 1, Expires: time.Now().Add(time.Minute), Request: &computerv1alpha1.Act{Action: &computerv1alpha1.Act_Microphone{Microphone: &microphonev1alpha1.Action{}}}}
+	settled(t, func() error { return x.Perform(speak) })
+	require.ErrorIs(t, x.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 1<<20)}), devices.ErrTooLong)
+
+	// It reads no more, so what it is sent waits here.
+	for len(k.got) < cap(k.got) {
+		k.got <- got{m: &readerapi.ToReader{}}
+	}
+	defer func() {
+		go func() {
+			for range k.got { // Its end is waited for.
+			}
+		}()
+	}()
+	var err error
+	n := 0
+	for ; err == nil && n < 32; n++ {
+		err = x.Sound(1, &microphonev1alpha1.Sound{Samples: make([]byte, 1<<20-100)})
+	}
+	require.ErrorIs(t, err, devices.ErrBusy)
+	typing := func(id uint64) devices.Action {
+		a := press(id)
+		a.Request.GetKeyboard().Action = &keyboardv1alpha1.Action_Type{Type: &keyboardv1alpha1.Type{Text: strings.Repeat("a", 1<<20)}}
+		return a
+	}
+	for n, err = 0, nil; err == nil && n < 32; n++ {
+		err = x.Perform(typing(uint64(n + 2)))
+	}
+	require.ErrorIs(t, err, devices.ErrBusy)
+	assert.Greater(t, n, 4, "there is room for actions besides sound")
+}
+
+// What is told is bounded by its bytes too: a tree of empty nodes is small on the wire alone.
+func TestComputer_ReadsNoMoreThanTheListenerTakes(t *testing.T) {
+	x, k := started(t, elements)
+	goes := make(chan struct{})
+	settled(t, func() error {
+		_, err := x.WatchElements(func(devices.Tree) { <-goes })
+		return err
+	})
+	tree := &elementsv1alpha1.Tree{}
+	for range 200_000 {
+		tree.Nodes = append(tree.Nodes, &elementsv1alpha1.Node{})
+	}
+	var sent atomic.Int32
+	go func() {
+		for n := range uint64(12) {
+			e := &driverv1alpha1.DriverEvent{Sequence: n + 1, Event: &driverv1alpha1.DriverEvent_Tree{Tree: tree}}
+			if k.conn.Send(&readerapi.FromReader{Message: &readerapi.FromReader_Event{Event: &readerapi.Event{Device: elements, Event: raw(t, e)}}}) != nil {
+				return
+			}
+			sent.Add(1)
+		}
+	}()
+	require.Eventually(t, func() bool { return sent.Load() >= 2 }, slow, time.Millisecond)
+	time.Sleep(500 * time.Millisecond)
+	assert.Less(t, sent.Load(), int32(8), "it waits")
+	close(goes)
+	require.Eventually(t, func() bool { return sent.Load() == 12 }, slow, time.Millisecond)
+}
+
+// lost is a guest nobody reaches.
+type lost struct{ tried atomic.Int32 }
+
+func (g *lost) Open(context.Context, string) (*computer.Connections, error) {
+	g.tried.Add(1)
+	return nil, errors.New("nobody is there")
+}
+
+func TestComputer_GivesUpUntilAWake(t *testing.T) {
+	made := func(l *told, guest computer.Guest, start func() (net.Conn, computer.Process, error)) *computer.Computer {
+		return computer.New(computer.Config{Devices: []computer.Device{{Capability: keyboard}}, Guest: guest, Start: start, Listener: l, Log: slog.New(slog.DiscardHandler)})
+	}
+	t.Run("a driver", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			guest := &lost{}
+			c := made(&told{t: t, ch: make(chan any, 16)}, guest, func() (net.Conn, computer.Process, error) {
+				ours, theirs := net.Pipe()
+				h := &here{conn: theirs, done: make(chan struct{})}
+				go func() {
+					defer close(h.done)
+					_ = wire.NewConn(theirs, wire.MaxMedia).Send(&readerapi.FromReader{Message: &readerapi.FromReader_Hello{Hello: &readerapi.Hello{}}})
+					_, _ = io.Copy(io.Discard, theirs)
+				}()
+				return ours, h, nil
+			})
+			defer c.Close()
+			time.Sleep(time.Hour)
+			require.Equal(t, int32(10), guest.tried.Load())
+			c.Sleep()
+			c.Wake()
+			time.Sleep(time.Hour)
+			require.Equal(t, int32(20), guest.tried.Load())
+		})
+	})
+	t.Run("the process", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var tried atomic.Int32
+			c := made(&told{t: t, ch: make(chan any, 16)}, &lost{}, func() (net.Conn, computer.Process, error) {
+				tried.Add(1)
+				return nil, nil, errors.New("it does not start")
+			})
+			defer c.Close()
+			time.Sleep(time.Hour)
+			require.Equal(t, int32(10), tried.Load())
+			c.Wake()
+			time.Sleep(time.Hour)
+			require.Equal(t, int32(20), tried.Load())
+		})
+	})
+	t.Run("one that says nothing is ended", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var tried atomic.Int32
+			c := made(&told{t: t, ch: make(chan any, 16)}, &lost{}, func() (net.Conn, computer.Process, error) {
+				tried.Add(1)
+				ours, theirs := net.Pipe()
+				h := &here{conn: theirs, done: make(chan struct{})}
+				go func() { defer close(h.done); _, _ = io.Copy(io.Discard, theirs) }()
+				return ours, h, nil
+			})
+			defer c.Close()
+			time.Sleep(11 * time.Second)
+			require.Equal(t, int32(2), tried.Load())
+		})
+	})
+}
+
+func TestComputer_GivesNothingToAProcessThatDidNotSayHello(t *testing.T) {
+	x, k := broken(t, keyboard)
+	k.say(&readerapi.Up{Device: keyboard, Ready: raw(t, ready(keyboard))})
+	select {
+	case <-k.done:
+	case <-time.After(slow):
+		require.Fail(t, "the process goes on")
+	}
+	assert.Empty(t, k.got)
+	assert.Zero(t, x.guest.opened(), "the guest was reached for it")
+}
+
+func TestNeutral_DoesNotWaitForAProcessThatHangs(t *testing.T) {
+	x, k := broken(t, keyboard)
+	k.say(&readerapi.Hello{})
+	asked[*readerapi.ToReader_Attach](k)
+	k.say(&readerapi.Up{Device: keyboard, Ready: raw(t, ready(keyboard))})
+	x.wait(keyboard)
+	require.Eventually(t, func() bool { return x.Perform(press(1)) == nil }, slow, time.Millisecond)
+
+	start := time.Now()
+	confirmed, err := x.Neutral(t.Context(), keyboard)
+	require.NoError(t, err)
+	assert.False(t, confirmed)
+	assert.GreaterOrEqual(t, time.Since(start), 1400*time.Millisecond)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	e := next[devices.End](x.told)
+	assert.Equal(t, computerv1alpha1.Outcome_OUTCOME_UNCERTAIN, e.Outcome, "it was told before Neutral returned")
+	assert.Equal(t, down(keyboard), next[down](x.told))
+	<-k.done
+}
+
+// One that says more than any driver does is read no faster than the bound.
+func TestComputer_ReadsAProcessNoFasterThanTheBound(t *testing.T) {
+	x, k := broken(t, keyboard)
+	k.say(&readerapi.Hello{})
+	asked[*readerapi.ToReader_Attach](k)
+	k.say(&readerapi.Up{Device: keyboard, Ready: raw(t, ready(keyboard))})
+	x.wait(keyboard)
+	require.Eventually(t, func() bool { return x.Perform(press(1)) == nil }, slow, time.Millisecond)
+	start := time.Now()
+	progress := raw(t, &driverv1alpha1.ActionProgress{Id: 1})
+	for range 50_000 {
+		k.say(&readerapi.Progress{Device: keyboard, Progress: progress})
+	}
+	k.say(&readerapi.End{Device: keyboard, End: raw(t, &driverv1alpha1.ActionEnd{Id: 1, Outcome: driverv1alpha1.Outcome_OUTCOME_DONE})})
+	assert.Equal(t, uint64(1), next[devices.End](x.told).ID)
+	assert.GreaterOrEqual(t, time.Since(start), 1500*time.Millisecond)
+}
+
+func TestClose_TellsNothingAfter(t *testing.T) {
+	x := awake(t, startHere(t), keyboard, monitor)
+	x.wait(keyboard, monitor)
+	_, err := x.WatchMonitor(options(1), x.frame)
+	require.NoError(t, err)
+	next[devices.Frame](x.told)
+	x.Close()
+	for len(x.ch) > 0 {
+		<-x.ch
+	}
+	time.Sleep(50 * time.Millisecond)
+	assert.Empty(t, x.ch)
+	assert.True(t, errors.Is(x.Perform(press(1)), devices.ErrDown))
+}

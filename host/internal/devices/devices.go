@@ -35,6 +35,10 @@ var (
 	ErrLimit = errors.New("the caller's pools would hold too much memory")
 	// ErrFormat is a watch that names no format the device has.
 	ErrFormat = errors.New("the device has none of the formats")
+	// ErrBusy is an action or a piece of sound that came while too much waits for the driver, and
+	// ErrTooLong a piece that is too long for one message to it; nothing was done with either.
+	ErrBusy    = errors.New("the device has too much to do")
+	ErrTooLong = errors.New("a piece of sound is too long")
 )
 
 // Computer is the devices of one computer. An implementation is made with its Listener. Every method,
@@ -56,7 +60,7 @@ type Computer interface {
 	Perform(Action) error
 	// Cancel asks that an action stop; its end shows whether it came in time.
 	Cancel(id uint64)
-	// Sound gives samples to a Speak that Perform took.
+	// Sound gives samples to a Speak that Perform took, or answers ErrBusy or ErrTooLong.
 	Sound(id uint64, sound *microphonev1alpha1.Sound) error
 	// Neutral has the device let everything go. It returns when every action given to it before has
 	// ended, by a driver's answer or, after a second without one, by taking the driver as ended.
@@ -195,8 +199,10 @@ type Frame struct {
 	Pool *Pool
 	// Message is as a client gets it. Its slot was copied from the guest's memory and checked.
 	Message *monitorv1alpha1.Frame
-	// After are the IDs of the actions done since the frame before it.
-	After []uint64
+	// After are the IDs of the actions done since the frame before it. When Before is not 0 there were
+	// more, and the frame shows every action with a lower ID that has ended too.
+	After  []uint64
+	Before uint64
 	// GuestNs is the guest's clock.
 	GuestNs uint64
 }
@@ -205,6 +211,8 @@ type Frame struct {
 type Tree struct {
 	ID      uint64
 	Message *elementsv1alpha1.Tree
+	// After and Before are as a Frame's.
 	After   []uint64
+	Before  uint64
 	GuestNs uint64
 }
