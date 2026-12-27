@@ -1,0 +1,37 @@
+name: Keep files between runs
+description: Restores a cache entry, and saves it at the end of the job only in a run of dev, so a pull request reads what dev saved and writes none of its own. actions/cache takes the choice by which of its actions a step names, not by an input.
+
+inputs:
+  path:
+    description: The files and directories to keep, one per line.
+    required: true
+  key:
+    description: The key of the entry.
+    required: true
+  restore-keys:
+    description: The key prefixes to fall back on, one per line.
+    required: false
+    default: ""
+
+outputs:
+  cache-hit:
+    description: true when the entry of the exact key was restored.
+    value: ${{ steps.save.outputs.cache-hit || steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: save
+      if: ${{ github.ref == 'refs/heads/dev' }}
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: restore
+      if: ${{ github.ref != 'refs/heads/dev' }}
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}

@@ -3,6 +3,7 @@ package confine
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"runtime"
 	"unsafe"
@@ -16,7 +17,7 @@ const maxFiles = 256
 // Enter gives up what the program needs for nothing but its start, and answers its connection to
 // mica-node. A program calls it before it reads anything. After it a system call that is not among
 // the allowed ends the program.
-func Enter() (*os.File, error) {
+func Enter() (*net.UnixConn, error) {
 	if os.Geteuid() == 0 {
 		return nil, errors.New("this program reads what a hostile guest sends and does not run as root")
 	}
@@ -28,8 +29,17 @@ func Enter() (*os.File, error) {
 	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: maxFiles, Max: maxFiles}); err != nil {
 		return nil, fmt.Errorf("bound the descriptors: %w", err)
 	}
-	// Opened before the filter, which allows no question about the descriptor's kind.
-	conn := os.NewFile(connFD, "mica-node")
+	// Made before the filter, which allows no question about the descriptor's kind.
+	file := os.NewFile(connFD, "mica-node")
+	defer file.Close()
+	made, err := net.FileConn(file)
+	if err != nil {
+		return nil, fmt.Errorf("take the connection to mica-node: %w", err)
+	}
+	conn, ok := made.(*net.UnixConn)
+	if !ok {
+		return nil, fmt.Errorf("the connection to mica-node is a %T and not a Unix socket", made)
+	}
 	if err := installFilter(); err != nil {
 		return nil, err
 	}
@@ -89,7 +99,7 @@ func restrictions() []restricted {
 		{nr: unix.SYS_TGKILL, arg: 0, values: []uint32{uint32(os.Getpid())}},
 		// The Go runtime names its mappings; every other use would undo what holds the program.
 		{nr: unix.SYS_PRCTL, arg: 0, values: []uint32{unix.PR_SET_VMA}},
-		{nr: unix.SYS_FCNTL, arg: 1, values: []uint32{unix.F_GETFL, unix.F_SETFL, unix.F_ADD_SEALS, unix.F_GET_SEALS, unix.F_DUPFD_CLOEXEC}},
+		{nr: unix.SYS_FCNTL, arg: 1, values: []uint32{unix.F_GETFL, unix.F_SETFL, unix.F_SETFD, unix.F_ADD_SEALS, unix.F_GET_SEALS, unix.F_DUPFD_CLOEXEC}},
 	}
 }
 

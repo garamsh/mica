@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/garamsh/mica/host/internal/devices/confine"
+	"github.com/garamsh/mica/host/internal/devices/confine/confinetest"
 )
 
 const (
@@ -29,23 +30,11 @@ const (
 
 // program puts the probe in a directory of its own. One named with nofilter asks for no filter of
 // system calls, so what stops it is only what Start gave it.
-func program(t *testing.T, name string) string {
-	t.Helper()
-	if unprivileged {
-		t.Skip("needs root or passwordless sudo")
-	}
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o755))
-	raw, err := os.ReadFile(filepath.Join(os.Getenv(programsEnv), "probe"))
-	require.NoError(t, err)
-	path := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(path, raw, 0o755))
-	return path
-}
+func program(t *testing.T, name string) string { return confinetest.Program(t, "probe", name) }
 
 func starter(t *testing.T, name string) *confine.Starter {
 	t.Helper()
-	s, err := confine.New(confine.Config{Program: program(t, name), Cgroup: os.Getenv(cgroupEnv), User: readerUser})
+	s, err := confine.New(confine.Config{Program: program(t, name), Cgroup: confinetest.Cgroup(), Users: confinetest.Users})
 	require.NoError(t, err)
 	t.Cleanup(s.Close)
 	return s
@@ -101,7 +90,7 @@ func TestStart_AProgramWorksAndEndsWithItsConnection(t *testing.T) {
 	}
 	require.NoError(t, r.Conn.Close())
 	assert.NoError(t, r.ended())
-	assert.NoDirExists(t, filepath.Join(os.Getenv(cgroupEnv), "a"))
+	assert.NoDirExists(t, filepath.Join(confinetest.Cgroup(), "a"))
 }
 
 // TestStart_WithoutTheFilterAProgramStillReachesNothing is of what Start gives alone, for a program
@@ -174,7 +163,7 @@ func TestStart_WhatHoldsAProgramIsSeenFromTheHost(t *testing.T) {
 	assert.Equal(t, uint32(readerUser), owner(t, of(dumpable.PID(), "environ")))
 
 	for file, want := range map[string]int{"memory.max": limit, "memory.swap.max": 0} {
-		got, err := os.ReadFile(filepath.Join(os.Getenv(cgroupEnv), "dumpable", file))
+		got, err := os.ReadFile(filepath.Join(confinetest.Cgroup(), "dumpable", file))
 		require.NoError(t, err)
 		assert.Equal(t, strconv.Itoa(want), strings.TrimSpace(string(got)), file)
 	}
@@ -343,7 +332,7 @@ func TestKill_ReturnsWhateverHoldsTheProgramsStandardError(t *testing.T) {
 			}
 			_, err = held.Stat()
 			require.NoError(t, err, "the control: it is open")
-			assert.NoDirExists(t, filepath.Join(os.Getenv(cgroupEnv), "a"))
+			assert.NoDirExists(t, filepath.Join(confinetest.Cgroup(), "a"))
 		})
 	}
 }
@@ -393,15 +382,21 @@ func TestNew_EndsWhatAnEarlierOneLeft(t *testing.T) {
 
 func TestNew_RefusesARootThatHoldsMoreOrThatOthersWrite(t *testing.T) {
 	good := program(t, "probe")
-	cfg := confine.Config{Program: good, Cgroup: os.Getenv(cgroupEnv), User: readerUser}
+	cfg := confine.Config{Program: good, Cgroup: confinetest.Cgroup(), Users: confinetest.Users}
 	s, err := confine.New(cfg)
 	require.NoError(t, err)
 	s.Close()
 
 	asRoot := cfg
-	asRoot.User = 0
+	asRoot.Users.First = 0
 	_, err = confine.New(asRoot)
 	assert.ErrorContains(t, err, "root")
+	for _, none := range []confine.Users{{First: 1}, {First: 1<<32 - 1, Count: 1}, {First: 2, Count: 1<<32 - 2}} {
+		of := cfg
+		of.Users = none
+		_, err = confine.New(of)
+		assert.ErrorContains(t, err, "none to run", "%+v", none)
+	}
 
 	require.NoError(t, os.Chmod(good, 0o777))
 	_, err = confine.New(cfg)
@@ -414,13 +409,71 @@ func TestNew_RefusesARootThatHoldsMoreOrThatOthersWrite(t *testing.T) {
 }
 
 func TestNew_RefusesWhatIsNotItsCgroup(t *testing.T) {
-	cfg := confine.Config{Program: program(t, "probe"), User: readerUser}
+	cfg := confine.Config{Program: program(t, "probe"), Users: confinetest.Users}
 	cfg.Cgroup = t.TempDir()
 	_, err := confine.New(cfg)
 	assert.ErrorContains(t, err, "no cgroup")
 	cfg.Cgroup = "/sys/fs/cgroup"
 	_, err = confine.New(cfg)
 	assert.ErrorContains(t, err, "processes of its own")
+}
+
+// TestStart_WhatIsCountedForAUserStopsNoOtherProcess has one process send descriptors nobody receives
+// until the kernel lets its user send no more.
+func TestStart_WhatIsCountedForAUserStopsNoOtherProcess(t *testing.T) {
+	s := starter(t, "probe")
+	flooding, other := start(t, s, "flooding"), start(t, s, "other")
+	_, err := fmt.Fprintln(flooding.Conn, "flood")
+	require.NoError(t, err)
+	// Its answer waits behind the descriptors, and to read those would take them off the count.
+	require.Eventually(t, func() bool { return waiting(t, flooding.Conn) > 100 }, slow, 10*time.Millisecond)
+
+	assert.Equal(t, "ok", other.ask("giveaway"))
+
+	said, err := flooding.answers.ReadString('\n')
+	require.NoError(t, err)
+	assert.Contains(t, said, unix.ETOOMANYREFS.Error(), "the control: its own user may send no more")
+}
+
+// waiting is the number of bytes that can be read.
+func waiting(t *testing.T, conn *os.File) int {
+	t.Helper()
+	raw, err := conn.SyscallConn()
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, raw.Control(func(fd uintptr) { n, err = unix.IoctlGetInt(int(fd), unix.TIOCINQ) }))
+	require.NoError(t, err)
+	return n
+}
+
+func TestStart_GivesEachProcessAUserOfItsOwn(t *testing.T) {
+	s := starter(t, "probe")
+	var running []*reader
+	seen := map[uint32]bool{}
+	for i := range int(confinetest.Users.Count) {
+		r := start(t, s, strconv.Itoa(i))
+		require.Equal(t, "ok", r.ask("nothing"))
+		seen[userOf(t, r)] = true
+		running = append(running, r)
+	}
+	assert.Len(t, seen, len(running))
+	_, err := s.Start("more", limit)
+	assert.ErrorContains(t, err, "has one that runs")
+
+	third := userOf(t, running[2])
+	running[2].Kill()
+	assert.Equal(t, third, userOf(t, start(t, s, "again")))
+}
+
+func userOf(t *testing.T, r *reader) uint32 {
+	t.Helper()
+	status, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(r.PID()), "status"))
+	require.NoError(t, err)
+	_, after, _ := strings.Cut(string(status), "\nUid:")
+	var user uint32
+	_, err = fmt.Sscan(after, &user)
+	require.NoError(t, err)
+	return user
 }
 
 func TestEnter_RefusesToRunAsRoot(t *testing.T) {

@@ -4,7 +4,7 @@
 //
 //   - its root directory holds the program and nothing else;
 //   - it has a network, a PID and an IPC namespace of its own, which hold nothing;
-//   - it runs as a user without a capability;
+//   - it runs as a user no other process runs as, without a capability;
 //   - its cgroup limits its memory, shared memory it made too, and its threads;
 //   - it ends when mica-node does;
 //   - its system calls are the few a program needs that only reads, writes and maps what it was
@@ -52,13 +52,14 @@ type Config struct {
 	// Cgroup is the directory in the cgroup v2 hierarchy that holds a cgroup for each process. It is
 	// the Starter's alone: New ends what runs there.
 	Cgroup string
-	// User is the numeric user and group a process runs as, which owns nothing on the host.
-	User uint32
+	// Users are who the processes run as, each as another one.
+	Users Users
 }
 
 // Starter starts confined processes.
 type Starter struct {
 	cfg    Config
+	users  users
 	starts chan func()
 	done   chan struct{}
 	close  sync.Once
@@ -67,8 +68,8 @@ type Starter struct {
 // New checks the configuration, makes the cgroup and ends every process an earlier Starter left in
 // it. Close it when no process is to be started any more; that ends those it started.
 func New(cfg Config) (*Starter, error) {
-	if cfg.User == 0 {
-		return nil, errors.New("a confined process does not run as root")
+	if err := cfg.Users.check(); err != nil {
+		return nil, err
 	}
 	if err := checkRoot(cfg.Program); err != nil {
 		return nil, err
@@ -76,7 +77,7 @@ func New(cfg Config) (*Starter, error) {
 	if err := prepareCgroup(cfg.Cgroup); err != nil {
 		return nil, err
 	}
-	s := &Starter{cfg: cfg, starts: make(chan func()), done: make(chan struct{})}
+	s := &Starter{cfg: cfg, users: users{of: cfg.Users, taken: map[uint32]bool{}}, starts: make(chan func()), done: make(chan struct{})}
 	go s.run()
 	return s, nil
 }
@@ -158,8 +159,14 @@ func (s *Starter) Start(name string, memoryBytes uint64) (*Process, error) {
 	}
 	ours, theirs := os.NewFile(uintptr(pair[0]), "device reader"), os.NewFile(uintptr(pair[1]), "mica-node")
 	defer theirs.Close()
-	p, err := s.start(name, memoryBytes, theirs)
+	user, err := s.users.take()
 	if err != nil {
+		ours.Close()
+		return nil, err
+	}
+	p, err := s.start(name, memoryBytes, user, theirs)
+	if err != nil {
+		s.users.free(user)
 		ours.Close()
 		return nil, err
 	}
@@ -167,7 +174,7 @@ func (s *Starter) Start(name string, memoryBytes uint64) (*Process, error) {
 	return p, nil
 }
 
-func (s *Starter) start(name string, memoryBytes uint64, conn *os.File) (*Process, error) {
+func (s *Starter) start(name string, memoryBytes uint64, user uint32, conn *os.File) (*Process, error) {
 	p := &Process{cgroup: filepath.Join(s.cfg.Cgroup, name), done: make(chan struct{})}
 	if err := makeCgroup(p.cgroup, memoryBytes); err != nil {
 		return nil, err
@@ -190,7 +197,7 @@ func (s *Starter) start(name string, memoryBytes uint64, conn *os.File) (*Proces
 		ExtraFiles: []*os.File{conn},
 		SysProcAttr: &syscall.SysProcAttr{
 			Chroot:      filepath.Dir(s.cfg.Program),
-			Credential:  &syscall.Credential{Uid: s.cfg.User, Gid: s.cfg.User},
+			Credential:  &syscall.Credential{Uid: user, Gid: user},
 			Cloneflags:  syscall.CLONE_NEWNET | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS,
 			Pdeathsig:   syscall.SIGKILL,
 			Setsid:      true,
@@ -207,7 +214,11 @@ func (s *Starter) start(name string, memoryBytes uint64, conn *os.File) (*Proces
 	if err := <-started; err != nil {
 		return nil, errors.Join(fmt.Errorf("start the confined process: %w", err), removeCgroup(p.cgroup))
 	}
-	go p.wait(said)
+	go func() {
+		p.wait(said)
+		s.users.free(user)
+		close(p.done)
+	}()
 	return p, nil
 }
 
@@ -220,7 +231,6 @@ func (p *Process) wait(said *tail) {
 		err = fmt.Errorf("%w; it said last: %q", err, text)
 	}
 	p.err = errors.Join(err, removeCgroup(p.cgroup))
-	close(p.done)
 }
 
 // PID is the process's number on the host.
