@@ -35,7 +35,8 @@ while read -r line; do
 done <"$work/build"
 grep -q -- '--service mica-docker' "$work/build" || fail "docker's build names no mica-docker service"
 [ "$(grep -oE -- '--service mica-display-[a-z]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = \
-  "mica-display-screen mica-display-wm mica-display-vnc mica-display-web " ] || fail "display's services are not the screen, wm, vnc and web in order"
+  "mica-display-screen mica-display-wm mica-display-vnc mica-display-web mica-display-monitor mica-display-pointer mica-display-keyboard " ] \
+  || fail "display's services are not the screen, wm, vnc, web and the three drivers in order"
 [ "$(grep -oE -- '--listen [^ ]+' "$work/build" | cut -d' ' -f2 | tr '\n' ' ')" = "unix:/var/run/docker.sock tcp:5900 tcp:6080 " ] \
   || fail "docker is not declared to listen on its socket, and display on 5900 and 6080"
 
@@ -74,7 +75,7 @@ fi
 mkdir -p "$work/node"
 echo '{"socket": {"mode": "0600"}, "image_store": {}, "network": {}}' >"$work/node/template.json"
 "$here/release.sh" node-config "$work/node" 192.0.2.1 192.0.2.2
-jq -e --arg d "$work/node" '.socket.path == $d + "/micad.sock" and .state_dir == $d + "/state"
+jq -e --arg d "$work/node" '.socket.path == $d + "/micad.sock" and .state_dir == $d + "/state" and .layers.directory == $d + "/layers"
   and .network.resolvers == ["192.0.2.1", "192.0.2.2"] and .socket.mode == "0600"' "$work/node/config.json" >/dev/null \
   || fail "node-config wrote $(cat "$work/node/config.json")"
 : >"$work/node/template.json"

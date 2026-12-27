@@ -5,6 +5,10 @@ node:
     kubeconfig: /var/lib/rancher/k3s/agent/kubelet.kubeconfig
     pkiDir: /var/lib/rancher/k3s/agent
   containerdRunDir: /run/k3s/containerd
+  # mica-node and each micad do not start where they cannot confine a reader or share memory.
+  devices:
+    enabled: true
+    sharedMemoryBytes: 1073741824
   # Each handler's micad trusts the certificate of the tests' registry, which node.sh puts in the
   # state directory (registry.sh).
   handlers:

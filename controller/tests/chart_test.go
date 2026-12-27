@@ -47,6 +47,7 @@ var allOnValues = []string{
 	"--set", "node.nodeAPI.tlsSecretName=node-api-tls,node.metricsAddress=:9090",
 	"--set", "node.nodeAPI.authorization.authzen.url=https://pdp.example.test",
 	"--set", "node.egressForbidden={192.168.0.0/16}",
+	"--set", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824",
 }
 
 // helmTemplate renders the chart with args after the release's, and returns what helm printed and
@@ -122,6 +123,9 @@ func TestChart_RefusesValuesItCannotInstall(t *testing.T) {
 	}{
 		{"an unknown image cache integrity", "node.imageStore.integrity=none", "node.imageStore.integrity must be fs-verity or digest-at-pull"},
 		{"a relative state directory", "node.stateDir=var/lib/mica", "node.stateDir must be an absolute path"},
+		{"devices without memory to share", "node.devices.enabled=true", "node.devices.enabled needs node.devices.sharedMemoryBytes"},
+		{"shared memory that is no number of bytes", "node.devices.sharedMemoryBytes=4Gi", "node.devices.sharedMemoryBytes must be a whole number of bytes"},
+		{"device readers that run as a handler's VMMs do", "node.devices.enabled=true,node.devices.sharedMemoryBytes=1073741824,node.devices.users.first=108191", "node.devices.users and the vmm_uid_range of node.handlers.mica-computer overlap"},
 		{"a gateway address without a transparent port", "gateway.listenAddress=10.77.0.1,gateway.transparent.dnsPort=0", "gateway.transparent.httpPort, tlsPort and dnsPort must each be set"},
 		{"an events token from both a Secret and a projected audience", "gateway.events.sink=https://events.example.test/,gateway.events.tokenSecretName=events-token,gateway.events.audience=events", "choose one"},
 		{"an events Secret without a sink", "gateway.events.tokenSecretName=events-token", "need gateway.events.sink"},
@@ -1049,4 +1053,59 @@ func TestChart_MicadSeesTheKubeletsPods(t *testing.T) {
 	}
 	check("/var/lib/kubelet")
 	check("/data/kubelet", "--set", "node.kubelet.rootDir=/data/kubelet/")
+}
+
+// TestChart_DevicesAreOnlyThereWhenTheOperatorEnablesThem checks that mica-node gets the reader's
+// flags and the cgroups only with node.devices.enabled, and each micad a mount that reaches the node
+// for the memory VMs share, without which a micad that starts again finds none of it, only with
+// node.devices.sharedMemoryBytes. The two are apart so that devices can be turned off while VMs still
+// have shared memory.
+func TestChart_DevicesAreOnlyThereWhenTheOperatorEnablesThem(t *testing.T) {
+	reader := []string{
+		"--device-reader=/usr/libexec/mica/device-reader/mica-device-reader",
+		"--device-reader-cgroup=/sys/fs/cgroup/mica-device-readers",
+		"--device-reader-users=108192:1024",
+		"--device-memory-limit=64Mi",
+	}
+	for _, c := range []struct {
+		name            string
+		args            []string
+		devices, memory bool
+	}{
+		{"by default", nil, false, false},
+		{"enabled", []string{"--set", "node.devices.enabled=true,node.devices.sharedMemoryBytes=4294967296"}, true, true},
+		{"turned off again", []string{"--set", "node.devices.sharedMemoryBytes=4294967296"}, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ds := find(t, render(t, c.args...), "DaemonSet", "mica-node")
+			containers, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "containers")
+			require.Len(t, containers, 3)
+			for _, container := range containers {
+				container := container.(map[string]any)
+				mounts, _, _ := unstructured.NestedSlice(container, "volumeMounts")
+				if container["name"] != "mica-node" {
+					want := map[string]any{"name": "shared-memory", "mountPath": "/run/mica-memory", "mountPropagation": "Bidirectional"}
+					assert.Equal(t, c.memory, slices.ContainsFunc(mounts, func(m any) bool { return assert.ObjectsAreEqual(want, m) }), "%s: %v", container["name"], mounts)
+					continue
+				}
+				var got []string
+				args, _, _ := unstructured.NestedStringSlice(container, "args")
+				for _, a := range args {
+					if strings.HasPrefix(a, "--device-") {
+						got = append(got, a)
+					}
+				}
+				cgroup := slices.ContainsFunc(mounts, func(m any) bool { return m.(map[string]any)["mountPath"] == "/sys/fs/cgroup" })
+				assert.Equal(t, c.devices, cgroup, "mica-node makes the readers' cgroups")
+				if c.devices {
+					assert.Equal(t, reader, got)
+				} else {
+					assert.Empty(t, got)
+				}
+			}
+			volumes, _, _ := unstructured.NestedSlice(ds.Object, "spec", "template", "spec", "volumes")
+			want := map[string]any{"name": "shared-memory", "hostPath": map[string]any{"path": "/run/mica-memory", "type": "DirectoryOrCreate"}}
+			assert.Equal(t, c.memory, slices.ContainsFunc(volumes, func(v any) bool { return assert.ObjectsAreEqual(want, v) }))
+		})
+	}
 }

@@ -620,11 +620,18 @@ func TestOpen_TakesTheLongestSides(t *testing.T) {
 
 // piped answers a link whose driver is the test over connections that keep nothing: a message is sent
 // once the test has read it. It is for a bubble, where the time a test waits is not spent.
-func piped(t *testing.T, kind string) (*driver.Link, *guest) {
+func piped(t *testing.T, kind string) (*driver.Link, *told, *guest) {
+	t.Helper()
+	l := newTold()
+	link, g := pipedTo(t, kind, l)
+	return link, l, g
+}
+
+func pipedTo(t *testing.T, kind string, l driver.Listener) (*driver.Link, *guest) {
 	t.Helper()
 	actions, theirActions := net.Pipe()
 	stop, theirStop := net.Pipe()
-	g := &guest{t: t, actions: wire.NewConn(theirActions, wire.MaxDriver), stop: wire.NewConn(theirStop, wire.MaxDriver), raw: theirActions}
+	g := &guest{t: t, actions: wire.NewConn(theirActions, wire.MaxDriver), stop: wire.NewConn(theirStop, wire.MaxDriver), raw: theirActions, heard: make(chan *driverv1alpha1.HostMessage, 4096)}
 	go func() {
 		for _, c := range []*wire.Conn{g.actions, g.stop} {
 			_, err := c.Receive(&driverv1alpha1.Preamble{})
@@ -635,8 +642,14 @@ func piped(t *testing.T, kind string) (*driver.Link, *guest) {
 		r.MaxSilence = durationpb.New(500 * time.Millisecond)
 		assert.NoError(t, g.actions.Send(says(r)))
 	}()
-	link, err := driver.Open(t.Context(), actions, stop, driver.Config{Kind: kind, Settings: "{}", Listener: newTold()})
+	cfg := driver.Config{Kind: kind, Settings: "{}", Listener: l}
+	if kind == monitor {
+		cfg.Memory = memory(t)
+	}
+	link, err := driver.Open(t.Context(), actions, stop, cfg)
 	require.NoError(t, err)
+	t.Cleanup(link.Close)
+	time.AfterFunc(time.Minute, link.Close) // A test that waits for what does not come fails then.
 	return link, g
 }
 
@@ -664,8 +677,7 @@ func TestOpen_WaitsNoLongerThanTenSecondsByItself(t *testing.T) {
 
 func TestLink_OneKeepAliveWaitsAtMost(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		link, g := piped(t, keyboard)
-		defer link.Close()
+		link, _, g := piped(t, keyboard)
 		link.Hold(true)
 		time.Sleep(4 * time.Second)
 		synctest.Wait()
@@ -680,7 +692,7 @@ func TestLink_OneKeepAliveWaitsAtMost(t *testing.T) {
 
 func TestLink_EndsWhenWhatItSentWasNotReadInTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		link, g := piped(t, computerapi.CapabilityMicrophone)
+		link, _, g := piped(t, computerapi.CapabilityMicrophone)
 		require.NoError(t, link.Perform(numbered(1, action(computerapi.CapabilityMicrophone)), time.Minute))
 		require.NotNil(t, g.hears().GetPerform())
 		for range 60 {
@@ -702,8 +714,7 @@ func TestLink_EndsWhenWhatItSentWasNotReadInTime(t *testing.T) {
 
 func TestStop_ReturnsOnlyAfterItsRequestWasSent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		link, g := piped(t, keyboard)
-		defer link.Close()
+		link, _, g := piped(t, keyboard)
 		stopped := make(chan error, 1)
 		go func() { stopped <- link.Stop() }()
 		synctest.Wait()

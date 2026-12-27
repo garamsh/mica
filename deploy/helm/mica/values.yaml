@@ -93,8 +93,9 @@ node:
   # repository holds, so name only registries no Pod's creator controls.
   containerdContentRegistries: []
   # Each RuntimeClass handler's micad: its Driver and the rest of its configuration, merged over the
-  # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers
-  # and network.gateway), which a value here does not override. The defaults are the image's files:
+  # chart's defaults and under what the chart sets (socket, state_dir, driver, image_store, layers,
+  # network.gateway and, with devices.sharedMemoryBytes, shared_memory), which a value here does not
+  # override. The defaults are the image's files:
   # the Driver's section (firecracker or cloud_hypervisor) with the image's VMM, kernel and initrd
   # and their digests, conversion with the image's converter initrd, disk.mkfs and supervision, its
   # VMM cgroups under /sys/fs/cgroup/<handler>-vmm. vmm_uid_range and network have no default:
@@ -136,6 +137,22 @@ node:
     vcpus: 1
     memory: 1Gi
     rootDisk: 16Gi
+  # The devices a plugin has drivers of, such as a screen, which a Sandbox's list of plugins turns on
+  # (docs/architecture/device-driver.md). What a VM's drivers send is read by a confined process of
+  # that VM's own.
+  devices:
+    # Lets mica-node turn devices on. It needs sharedMemoryBytes.
+    enabled: false
+    # The most memory, in bytes such as 4294967296, the VMs of one handler share with the node for
+    # their devices together; the memory each handler reports for the node is less by it. 0 shares
+    # none. Before it goes back to 0, set enabled to false and end the VMs that have devices on:
+    # micad does not start without it while a VM has shared memory.
+    sharedMemoryBytes: 0
+    # The most of it, as a quantity, the devices of one VM may take. A device above it is not turned on.
+    memoryLimit: 64Mi
+    # The user numbers the processes that read run as, each as another one: nothing else on the node
+    # runs as them, and no handler's vmm_uid_range holds them. count is the most VMs with devices on.
+    users: {first: 108192, count: 1024}
   # The installation's own ranges, such as its service, Pod and node networks: no destination of
   # the gateway's may resolve into one. A workspace whose EgressPolicy sets internet reaches the
   # internet only when this is not empty.

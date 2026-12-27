@@ -2,9 +2,6 @@ name: Set up the toolchains
 description: Installs the Go toolchain and, unless a job has no Rust to run, the Rust toolchain every CI job builds with. The caller checks the repository out first, because a local action is read from the checkout.
 
 inputs:
-  cache-dependency-path:
-    description: The go.sum files setup-go keys its module cache on, one per line.
-    required: true
   rust:
     description: Whether to install the Rust toolchain, true or false.
     required: false
@@ -23,22 +20,36 @@ runs:
   steps:
     # Moved by Dependabot (.github/dependabot.yml), which proposes the bump of each pinned
     # action SHA here as it does in the workflows.
+    # Moved by Dependabot (.github/dependabot.yml), which proposes the bump of each pinned
+    # action SHA here as it does in the workflows. setup-go's own cache is off: it keeps one entry
+    # for each job's set of go.sum files, which together pass the repository's limit.
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      id: go
       with:
         go-version-file: go.work
-        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+        cache: false
+    # One module cache and one build cache for every job, which the go-cache job of ci.yml alone
+    # saves, on dev. A job with no entry of its key starts from the newest earlier one.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/go/pkg/mod
+        key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.work.sum', '**/go.sum') }}
+        restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/go-build
+        key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.work.sum', '**/go.sum') }}
+        restore-keys: go-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
     # Installs what guest-agent/rust-toolchain.toml pins. Its cache is off unless the caller asks
     # for it, so a run reads only the pinned inputs; build-warnings is empty so CI sets no cargo
-    # flag that a local run lacks. A run on a pull request restores the cache another event's run
-    # saved (the daily run on dev, a dispatch, a push to main) and saves none, so a pull request's
-    # build never reaches another's.
+    # flag that a local run lacks. Only a run of dev saves the cache.
     - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       if: ${{ inputs.rust == 'true' }}
       with:
         rust-src-dir: guest-agent
         cache: ${{ inputs.rust-cache }}
         cache-workspaces: ${{ inputs.rust-cache-workspaces }}
-        cache-save-if: ${{ github.event_name != 'pull_request' }}
+        cache-save-if: ${{ github.ref == 'refs/heads/dev' }}
         cache-key: ${{ inputs.rust-cache-workspaces }}
         build-warnings: ""
     - name: Record the toolchain and what the runner label resolved to
