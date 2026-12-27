@@ -819,6 +819,44 @@ async fn ends(pid: i32) -> Result {
 const SIGKILL: i32 = 9;
 const SIGTERM: i32 = 15;
 
+/// The test's descriptors that serve these processes: the other ends of their standard streams and
+/// their pidfds. Tests running beside this one hold none of them.
+fn descriptors_of(pids: &[i32]) -> Result<usize> {
+    let mut pipes = std::collections::HashSet::new();
+    for pid in pids {
+        for fd in 0..3 {
+            let link = std::fs::read_link(format!("/proc/{pid}/fd/{fd}"))?;
+            if link.to_string_lossy().starts_with("pipe:") {
+                pipes.insert(link);
+            }
+        }
+    }
+    let mut held = 0;
+    for entry in std::fs::read_dir("/proc/self/fd")? {
+        let entry = entry?;
+        // A descriptor another test closed since the directory was read is not one of these.
+        let Ok(link) = std::fs::read_link(entry.path()) else {
+            continue;
+        };
+        if pipes.contains(&link) {
+            held += 1;
+        } else if link.to_string_lossy().contains("pidfd") {
+            let number = entry.file_name();
+            let info =
+                std::fs::read_to_string(format!("/proc/self/fdinfo/{}", number.to_string_lossy()))
+                    .unwrap_or_default();
+            let pid = info.lines().find_map(|line| line.strip_prefix("Pid:"));
+            if pid
+                .and_then(|p| p.trim().parse().ok())
+                .is_some_and(|p| pids.contains(&p))
+            {
+                held += 1;
+            }
+        }
+    }
+    Ok(held)
+}
+
 #[tokio::test]
 async fn a_signal_reaches_the_whole_group_of_a_command_started_with_one() -> Result {
     let mut h = Harness::start().await?;
@@ -866,15 +904,17 @@ async fn a_signal_reaches_the_first_process_alone_of_a_command_started_without_a
 
 #[tokio::test]
 async fn commands_with_a_group_leave_the_others_their_places() -> Result {
-    let descriptors = || -> Result<usize> { Ok(std::fs::read_dir("/proc/self/fd")?.count()) };
-    let before = descriptors()?;
     let mut h = Harness::start().await?;
+    let mut pids = Vec::new();
     for n in 0..192 {
-        start_shell(&mut h, &format!("g{n}"), "exec sleep 30", true).await?;
+        let id = format!("g{n}");
+        start_shell(&mut h, &id, "echo $$; exec sleep 30", true).await?;
+        pids.push(first_line_id(&mut h, &id).await?);
     }
-    // Within what a process may open by default, 1024, with room for the agent's own.
-    let held = descriptors()?.saturating_sub(before);
-    assert!(held < 768, "192 commands hold {held} descriptors");
+    // Four each at most, so the 208 commands a guest may run stay within the 1024 descriptors a
+    // process may open by default.
+    let held = descriptors_of(&pids)?;
+    assert!(held <= 4 * 192, "192 commands hold {held} descriptors");
     let refused = start_shell(&mut h, "g192", "exec sleep 30", true)
         .await
         .err()
@@ -898,8 +938,15 @@ async fn what_is_kept_of_commands_with_a_group_is_bounded() -> Result {
     let kept: u64 = 256 * 1024;
     let script = "head -c 1048576 /dev/zero";
     start_shell(&mut h, "g0", script, true).await?;
-    let mut read = h.tail("g0", 1).await?;
-    let (_, record) = collect_output(&mut read).await?;
+    // A follower that falls behind what is kept is ended, so follow again until the end is read.
+    let mut followed = Err("the output was not followed".into());
+    for _ in 0..100 {
+        followed = collect_output(&mut h.tail("g0", 1).await?).await;
+        if followed.is_ok() {
+            break;
+        }
+    }
+    let (_, record) = followed?;
     assert_eq!(record.earliest_offset, 1_048_576 - kept);
     // The output of the oldest is dropped once 128 more have ended.
     for n in 1..=129 {
